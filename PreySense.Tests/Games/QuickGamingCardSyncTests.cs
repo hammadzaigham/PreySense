@@ -91,6 +91,40 @@ public class QuickGamingCardSyncTests
     }
 
     [TestMethod]
+    [DataRow(0.0)]
+    [DataRow(15.0)]
+    [DataRow(30.0)]
+    [DataRow(51.0)]
+    public void GamesSettingsRevealKeepsRowCountStable(double currentSettingsHeight)
+    {
+        double row = GamesLibraryViewport.OneRowHeight;
+        // The closed viewport could fit three rows, but the expanded toolbar
+        // fits only two. The row budget must not change during the reveal.
+        Assert.AreEqual(2, GamesLibraryViewport.FitStableRows(3 * row + 20 - currentSettingsHeight,
+            currentSettingsHeight, 51, row));
+        Assert.AreEqual(3, GamesLibraryViewport.FitStableRows(3 * row + 60 - currentSettingsHeight,
+            currentSettingsHeight, 51, row));
+    }
+
+    [TestMethod]
+    public void ClosingUnshownGamesWindowPreservesSavedArtworkKey()
+    {
+        RunIsolatedSta(nameof(ClosingUnshownGamesWindowPreservesSavedArtworkKey), () =>
+        {
+            var service = PreySense.Core.Configuration.ConfigurationService.Instance;
+            string? original = service.GetCurrent().Games.SteamGridDbApiKey;
+            try
+            {
+                service.SetSteamGridDbApiKey("test-artwork-key");
+                var games = new GamesWindow();
+                games.Close();
+                Assert.AreEqual("test-artwork-key", service.GetCurrent().Games.SteamGridDbApiKey);
+            }
+            finally { service.SetSteamGridDbApiKey(original); }
+        });
+    }
+
+    [TestMethod]
     public void LastPlayedUpdatePreservesFocusedLaunchButton()
     {
         RunIsolatedSta(nameof(LastPlayedUpdatePreservesFocusedLaunchButton), () =>
@@ -945,7 +979,7 @@ public class QuickGamingCardSyncTests
                 gamesWin.UpdateLayout();
                 Assert.IsTrue(settings.IsVisible);
                 int expandedRows = GamesLibraryViewport.FitVisibleRows(libraryViewport.ActualHeight, libraryViewport.RowHeight);
-                Assert.IsInRange(1, fittedRows, expandedRows);
+                Assert.AreEqual(fittedRows, expandedRows, "Opening settings must not change the viewport row count.");
                 Assert.IsLessThanOrEqualTo(gamesWin.MaxHeight, gamesWin.ActualHeight);
                 AssertCompleteGameRows(gamesScroll, rowsControl, expandedRows * 5);
                 AssertWheelMovesOneRow(gamesScroll);

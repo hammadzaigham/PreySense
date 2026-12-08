@@ -107,34 +107,36 @@
                         </Grid>
 
                         <!-- Collapsible Game Library Settings Panel (SteamGridDB API Key + Clear Cache) -->
-                        <StackPanel x:Name="LibrarySettingsPanel" services:Motion.Reveal="True" services:Motion.IsExpanded="False" Visibility="Collapsed" ClipToBounds="True">
-                            <Separator Margin="0,10,0,10"/>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="{loc:Translate SteamGridDB_API_Key}"
-                                           Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                <PasswordBox x:Name="SteamGridDbApiKeyBox" Grid.Column="1"
-                                             Style="{StaticResource RoundedPasswordBoxStyle}"
-                                             Height="30"
-                                             PasswordChanged="SteamGridDbApiKeyBox_PasswordChanged"
-                                             LostKeyboardFocus="SteamGridDbApiKeyBox_LostKeyboardFocus"
-                                             KeyDown="SteamGridDbApiKeyBox_KeyDown"
-                                             AutomationProperties.Name="{loc:Translate SteamGridDB_API_Key}"
-                                             ToolTip="{loc:Translate Tooltip_SteamGridDb_Api_Key}"
-                                             AutomationProperties.AutomationId="Games.SteamGridDbApiKeyBox"/>
-                                <Button Grid.Column="2" Height="30" Padding="10,0" Margin="10,0,0,0" Click="ClearCache_Click"
-                                        ToolTip="{loc:Translate Tooltip_Clear_Artwork_Cache}">
-                                    <StackPanel Orientation="Horizontal">
-                                        <controls:ThemedIcon Data="{StaticResource Lucide.RotateCcw}" Width="13" Height="13" Margin="0,0,6,0"/>
-                                        <TextBlock Text="{loc:Translate Clear_Cache}" VerticalAlignment="Center"/>
-                                    </StackPanel>
-                                </Button>
-                            </Grid>
-                        </StackPanel>
+                        <Border x:Name="LibrarySettingsPanel" services:Motion.IsExpanded="False" Visibility="Collapsed" ClipToBounds="True">
+                            <StackPanel x:Name="LibrarySettingsContent">
+                                <Separator Margin="0,10,0,10"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="{loc:Translate SteamGridDB_API_Key}"
+                                               Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <PasswordBox x:Name="SteamGridDbApiKeyBox" Grid.Column="1"
+                                                 Style="{StaticResource RoundedPasswordBoxStyle}"
+                                                 Height="30"
+                                                 PasswordChanged="SteamGridDbApiKeyBox_PasswordChanged"
+                                                 LostKeyboardFocus="SteamGridDbApiKeyBox_LostKeyboardFocus"
+                                                 KeyDown="SteamGridDbApiKeyBox_KeyDown"
+                                                 AutomationProperties.Name="{loc:Translate SteamGridDB_API_Key}"
+                                                 ToolTip="{loc:Translate Tooltip_SteamGridDb_Api_Key}"
+                                                 AutomationProperties.AutomationId="Games.SteamGridDbApiKeyBox"/>
+                                    <Button Grid.Column="2" Height="30" Padding="10,0" Margin="10,0,0,0" Click="ClearCache_Click"
+                                            ToolTip="{loc:Translate Tooltip_Clear_Artwork_Cache}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <controls:ThemedIcon Data="{StaticResource Lucide.RotateCcw}" Width="13" Height="13" Margin="0,0,6,0"/>
+                                            <TextBlock Text="{loc:Translate Clear_Cache}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </Border>
             </StackPanel>

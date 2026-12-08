@@ -26,6 +26,7 @@ public partial class GamesWindow : Window
     private const int FixedColumns = 5;
     private bool _isClosed;
     private bool _isLoadingSteamGridDbKey;
+    private bool _steamGridDbKeyDirty;
     private bool _librarySizingQueued;
     private bool _libraryPrimed;
     private GameConfigWindow? _configurationWindow;
@@ -109,7 +110,15 @@ public partial class GamesWindow : Window
             : 152;
         double scale = VisualTreeHelper.GetDpi(this).DpiScaleY;
         double rowHeight = GamesLibraryViewport.RowHeightForDpi(scale);
-        int rows = GamesLibraryViewport.FitVisibleRows(MaxHeight - chrome, rowHeight);
+        // Budget for the entire settings panel in both states. Its animated height
+        // must not participate in the integer row-count decision on every frame.
+        double settingsHeight = LibrarySettingsPanel.Visibility == Visibility.Visible
+            ? LibrarySettingsPanel.ActualHeight : 0;
+        double settingsWidth = LibrarySettingsPanel.Parent is FrameworkElement parent && parent.ActualWidth > 0
+            ? parent.ActualWidth : Math.Max(1, Math.Min(Width, MaxWidth) - 64);
+        LibrarySettingsContent.Measure(new Size(settingsWidth, double.PositiveInfinity));
+        int rows = GamesLibraryViewport.FitStableRows(MaxHeight - chrome, settingsHeight,
+            LibrarySettingsContent.DesiredSize.Height, rowHeight);
         LibraryViewport.RowHeight = rowHeight;
         LibraryViewport.Height = rows * rowHeight;
         UpdateScrollbarVisibility();
@@ -288,6 +297,7 @@ public partial class GamesWindow : Window
     private void LoadSteamGridDbApiKey()
     {
         _steamGridDbKeyDebouncer.Cancel();
+        _steamGridDbKeyDirty = false;
         _isLoadingSteamGridDbKey = true;
         try
         {
@@ -304,6 +314,7 @@ public partial class GamesWindow : Window
         if (_isLoadingSteamGridDbKey || _isClosed)
             return;
 
+        _steamGridDbKeyDirty = true;
         _steamGridDbKeyDebouncer.Debounce(CommitSteamGridDbApiKey);
     }
 
@@ -327,7 +338,7 @@ public partial class GamesWindow : Window
 
     private void CommitSteamGridDbApiKey()
     {
-        if (_isClosed)
+        if (_isClosed || !_steamGridDbKeyDirty)
             return;
 
         string trimmed = SteamGridDbApiKeyBox.Password?.Trim() ?? string.Empty;
@@ -350,9 +361,13 @@ public partial class GamesWindow : Window
         string? normalizedCurrent = string.IsNullOrWhiteSpace(currentKey) ? null : currentKey.Trim();
 
         if (string.Equals(nextKey, normalizedCurrent, StringComparison.Ordinal))
+        {
+            _steamGridDbKeyDirty = false;
             return;
+        }
 
         ConfigurationService.Instance.SetSteamGridDbApiKey(nextKey);
+        _steamGridDbKeyDirty = false;
         if (nextKey is not null)
         {
             foreach (var item in _allCardItems)

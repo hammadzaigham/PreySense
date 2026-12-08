@@ -28,6 +28,12 @@ public sealed class GamesLibraryViewport : Grid
     internal static double RowHeightForDpi(double scale) =>
         Math.Ceiling(OneRowHeight * scale) / scale;
 
+    // Reserve the full reveal's remaining height so the same number of rows
+    // fits before, during, and after the toolbar's animation.
+    internal static int FitStableRows(double availableHeight, double currentSettingsHeight,
+        double expandedSettingsHeight, double rowHeight) =>
+        FitVisibleRows(availableHeight - Math.Max(0, expandedSettingsHeight - currentSettingsHeight), rowHeight);
+
     internal static int FitVisibleRows(double availableHeight, double rowHeight) =>
         Math.Clamp((int)Math.Floor((availableHeight + 0.0001) / rowHeight), 0, PreferredVisibleRows);
 }
