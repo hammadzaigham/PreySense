@@ -444,16 +444,17 @@ public class Phn16s71HardwareValidationTests
             var baseSt11 = DecodeStage(baseline.Table132, 11);
             Log($"ST11_BASELINE: Stage11=({baseSt11.CpuRpm}/{baseSt11.GpuRpm}) EC=({baseline.EcCpuRpm},{baseline.EcGpuRpm}) Temp=({baseline.Ctmp},{baseline.Gtmp})");
 
-            // Write ONLY Stage 11 CPU/GPU RPM ceiling bytes (0x087F..0x0882) to 4500/4500 RPM (0x1194 / 0x1194).
+            // Apply Stage 11 CPU/GPU RPM ceiling bytes (4500/4500 RPM) via NativeEcFanTableController so ownership is tracked.
             const ushort testCeiling = 4500;
             byte[] payload = [(byte)(testCeiling >> 8), (byte)(testCeiling & 0xFF), (byte)(testCeiling >> 8), (byte)(testCeiling & 0xFF)];
-            bool wrote = backend.TryWriteIteEcXramBytes(0x087F, payload, out string writeDetail, requiredChipId: 0x5570);
+            var expected = baseline.Table132.ToArray();
+            payload.CopyTo(expected, NativeEcFanTableController.TerminalRpmCeilingOffset);
+            var stage11Identity = new FanReferenceIdentity(model, probe.ReadBiosVersion(), probe.ReadEcFirmwareVersion());
+            bool wrote = NativeEcFanTableController.TryApplyNativeTable(backend, stage11Identity, baseline.Fanm, expected, out string writeDetail);
             Log($"ST11_WRITE: Wrote={wrote} Detail='{writeDetail}' Target={testCeiling}/{testCeiling}");
             Assert.IsTrue(wrote, $"Stage 11 RPM ceiling write failed: {writeDetail}");
 
             var afterWrite = CaptureSnapshotChecked(backend, wmi, model, "ST11_AFTER_WRITE");
-            var expected = baseline.Table132.ToArray();
-            payload.CopyTo(expected, NativeEcFanTableController.TerminalRpmCeilingOffset);
             CollectionAssert.AreEqual(expected, afterWrite.Table132, "Write must alter only the four RPM bytes.");
             var modSt11 = DecodeStage(afterWrite.Table132, 11);
             Log($"ST11_READBACK: Stage11=({modSt11.CpuRpm}/{modSt11.GpuRpm}) Raw={Convert.ToHexString(afterWrite.Table132.AsSpan(121, 11))}");

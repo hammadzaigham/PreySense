@@ -57,7 +57,7 @@
       "bios_version": "V1.28 (live)",
       "ec_version": "1.08",
       "ec_architecture": "Quanta-ITE-IT5570 (0x5570)",
-      "ec_sha256": null,
+      "ec_sha256": "e6532bf2204f26ebd3b11ebf00786f6771c0b07b85f6c5f911878e7495203a0d",
       "eram_base": "0xFE800500",
       "erm4_base": "0xFE800400",
       "fan_table_layout": "12x11 coupled (XRAM 0x0800..0x0883; 4 cooling groups; Stage 11 ceiling)",
@@ -65,13 +65,12 @@
       "direct_ec_boost": "physically_verified_community (0x0549/0x054A, 0x0564 mask 0x30, 0x0563 bit 4, cached 0x0AF0..0x0AF2)",
       "software_fan_control": "Newly production-qualifiable (Direct EFN1/EFN2 + 12x11 hybrid baseline physically verified, issue #97)",
       "firmware_fan_control": "Physically verified (Turbo/Perf/Bal + 132-byte restore + 0x016F slot check)",
-      "telemetry_registers": "CTMP 0x0558, GTMP 0x0559, CPUF 0x055C, GPUF 0x056A (EcGpuTempTelemetryQualified pending GTMP/VGAF check)",
+      "telemetry_registers": "CTMP 0x0558, GTMP 0x0559 (direct temperature-only GPU telemetry verified without VGAF), CPUF 0x055C, GPUF 0x056A",
       "actp_status": "physically_verified_community (0xFE80056D; 0x09=330W/8064 <-> 0x08=230W/5632; 180W untested)",
       "charging_gpu_display_lighting": "USB power-off 0x0564 bit 7/0x05D2; LCD overdrive via UEFI variable (0x0563 bit 2 unreliable)",
       "qualification_status": "newly_production_qualifiable",
       "blockers": [
-        "No standalone offline BIOS/EC capsule acquired yet for SHA-256 verification",
-        "180 W ACTP preset and GTMP/VGAF GPU temperature-first qualification remain unverified"
+        "180 W ACTP preset and sleep GTMP/VGAF behavior remain unverified"
       ]
     },
     {
@@ -115,7 +114,7 @@
       "software_fan_control": "Native-table Software Custom (ZgrjSoftwareFanController) in OEM Auto; avoids recurring WMI calls",
       "firmware_fan_control": "Verified writable (i5-13500HX & i9-13900HX SKUs, 550 RPM probe + exact 132-byte restore)",
       "telemetry_registers": "CTMP 0x0558 (12 hits), GTMP 0x0559 (9 hits), CPUF 0x055C (5 hits), GPUF 0x056A (5 hits)",
-      "actp_status": "read_only_diagnostic_gated (0xFE70856D 9 hits; 0x08=230W/5760, 0x09=330W/8064; no EUBC 0x0B4D)",
+      "actp_status": "statically_matched_barrel_gated (0xFE70856D 9 hits; 0x08=230W/5760 + experimental 0x09=330W; gated on XRAM[0x1604].0 && XRAM[0x0540].0; IsLiveTested=false; no EUBC 0x0B4D)",
       "charging_gpu_display_lighting": "Chicony 0x04F2 Mode key; CoolBoost unsupported",
       "qualification_status": "production_verified_native_tables",
       "blockers": [
@@ -185,7 +184,7 @@
       "software_fan_control": "Native 0x0800 table qualified on firmware RE + live factory readback",
       "firmware_fan_control": "Firmware 12-stage native table qualified (`NativeRestorationCapability.VerifiedXramAndModeRestore` via ROM reload 0x121FC/0x12243/0x0AF16 & XRAM readback/rollback)",
       "telemetry_registers": "ERAM 0xFE708500 + DSDT EUBC 0xFE708B00 + EC2I 0x5570",
-      "actp_status": "verified_0xFE70856D (180/230/330 W via ZGRB-E 0x8168[0x07..0x09], factory 330 W 0x09 / XRAM 0x05DE=8064, XRAM[0x1604].0 && XRAM[0x0540].0 barrel staging)",
+      "actp_status": "firmware_qualified_0xFE70856D (180/230/330 W via ZGRB-E 0x8168[0x07..0x09], factory 330 W 0x09 / XRAM 0x05DE=8064, XRAM[0x1604].0 && XRAM[0x0540].0 barrel staging; IsLiveTested=false)",
       "charging_gpu_display_lighting": "330W barrel adapter + EUBC 0xFE708B00 + Chicony 04F2:0117 Predator HID key (04 81 FF / 04 00 00)",
       "qualification_status": "firmware_qualified_native_fans_and_actp",
       "blockers": [

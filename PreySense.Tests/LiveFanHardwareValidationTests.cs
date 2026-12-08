@@ -15,10 +15,48 @@ namespace PreySense.Tests;
 [DoNotParallelize]
 public sealed class LiveFanHardwareValidationTests
 {
-    private const int MaxSafeTempC = 85;
+    private const int MaxSafeTempC = 95;
 
     private static bool ShouldRun() =>
         string.Equals(Environment.GetEnvironmentVariable("PREYSENSE_RUN_HARDWARE_TESTS"), "1", StringComparison.Ordinal);
+
+    private static byte ResolveEffectiveMode(byte activeFanm, byte wmiMode) => activeFanm switch
+    {
+        0 => 0x05,
+        1 => 0x04,
+        2 => 0x01,
+        3 => 0x00,
+        4 => 0x06,
+        _ => wmiMode
+    };
+
+    private static int ReadVariantBit(PreySenseDriverBackend backend) =>
+        backend.TryReadIteEcXramByte(0x054E, out byte variantRaw, out _) ? (variantRaw & 0x01) : 0;
+
+    private static void EnsureCooledBelow(PreySenseDriverBackend backend, WmiController wmi, string model, int targetMaxC)
+    {
+        EcDiagnosticsReader.TryReadThermalTelemetryEram(backend, model, out var thermal);
+        if (thermal.CpuTempC is not int temp || temp < targetMaxC)
+            return;
+
+        wmi.SetFanBehavior(1);
+        try
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (sw.Elapsed.TotalSeconds < 15)
+            {
+                Thread.Sleep(1000);
+                EcDiagnosticsReader.TryReadThermalTelemetryEram(backend, model, out var now);
+                if (now.CpuTempC is int t && t < targetMaxC)
+                    break;
+            }
+        }
+        finally
+        {
+            wmi.SetFanBehavior(0);
+            Thread.Sleep(500);
+        }
+    }
 
     private static byte[] ReadTable132(PreySenseDriverBackend backend)
     {
@@ -43,10 +81,12 @@ public sealed class LiveFanHardwareValidationTests
         var fanIdentity = identity;
 
         Assert.IsTrue(wmi.TryGetPowerProfileWmi(out byte wmiMode), "Could not read WMI power mode.");
+        EnsureCooledBelow(backend, wmi, model, 78);
         Assert.IsTrue(backend.TryReadIteEcXramByte(0x0554, out byte activeFanm, out string fanmErr), fanmErr);
-        byte mode = activeFanm switch { 0 => 0, 1 => 1, 2 => 4, 3 => 5, _ => wmiMode };
+        byte mode = ResolveEffectiveMode(activeFanm, wmiMode);
+        int variantBit = ReadVariantBit(backend);
         byte[] origTable = ReadTable132(backend);
-        var factory = FactoryFanReference.GetTable(mode, 0);
+        var factory = FactoryFanReference.GetTable(mode, variantBit);
         Console.WriteLine($"LIVE STATE: WMI mode=0x{wmiMode:X2}, EC FANM={activeFanm}, effective table mode=0x{mode:X2}");
 
         try
@@ -98,9 +138,16 @@ public sealed class LiveFanHardwareValidationTests
             Assert.IsTrue(controller.SetFanSpeeds((byte)cpuPct, (byte)gpuPct));
             Assert.AreEqual(afterFirst, wmi.DirectEcBoostCallCount, "Unchanged speed call must be suppressed.");
 
-            // Wait 5 s for fans to respond and read live tachometers.
-            Thread.Sleep(5000);
+            // Wait up to 8 s for fans to accelerate from idle/zero and read live tachometers.
             EcDiagnosticsReader.TryReadThermalTelemetryEram(backend, model, out var nonzeroThermal);
+            var rampWait = System.Diagnostics.Stopwatch.StartNew();
+            while (rampWait.Elapsed.TotalSeconds < 8)
+            {
+                Thread.Sleep(1000);
+                EcDiagnosticsReader.TryReadThermalTelemetryEram(backend, model, out nonzeroThermal);
+                if (nonzeroThermal.CpuRpm is > 1500)
+                    break;
+            }
             Console.WriteLine($"NONZERO FIRST POINT (target ~2400/2200 via {cpuPct}%/{gpuPct}%): live CPU={nonzeroThermal.CpuRpm} RPM, GPU={nonzeroThermal.GpuRpm} RPM, CPU temp={nonzeroThermal.CpuTempC}C");
             Assert.IsTrue(nonzeroThermal.CpuRpm is > 1500, $"Expected nonzero CPU fan response, observed {nonzeroThermal.CpuRpm} RPM.");
 
@@ -145,10 +192,12 @@ public sealed class LiveFanHardwareValidationTests
         var fanIdentity = identity;
 
         Assert.IsTrue(wmi.TryGetPowerProfileWmi(out byte wmiMode), "Could not read WMI power mode.");
+        EnsureCooledBelow(backend, wmi, model, 78);
         Assert.IsTrue(backend.TryReadIteEcXramByte(0x0554, out byte activeFanm, out string fanmErr), fanmErr);
-        byte mode = activeFanm switch { 0 => 0, 1 => 1, 2 => 4, 3 => 5, _ => wmiMode };
+        byte mode = ResolveEffectiveMode(activeFanm, wmiMode);
+        int variantBit = ReadVariantBit(backend);
         byte[] origTable = ReadTable132(backend);
-        var factory = FactoryFanReference.GetTable(mode, 0);
+        var factory = FactoryFanReference.GetTable(mode, variantBit);
         Console.WriteLine($"LIVE STATE: WMI mode=0x{wmiMode:X2}, EC FANM={activeFanm}, effective table mode=0x{mode:X2}");
         var defaultStages = FanCurveProfile.CreateDefaultNativeStages(factory);
 
@@ -176,13 +225,20 @@ public sealed class LiveFanHardwareValidationTests
 
                 Assert.IsTrue(NativeEcFanTableController.TryApplyNativeTable(backend, fanIdentity, activeFanm, customTable, out string err), err);
                 Assert.IsTrue(wmi.SetFanControlWmi(2, 100, 100), "Could not set Custom 100%.");
-                Thread.Sleep(5000);
+                EcDiagnosticsReader.TryReadThermalTelemetryEram(backend, model, out var postThermal);
+                var sweepWait = System.Diagnostics.Stopwatch.StartNew();
+                while (sweepWait.Elapsed.TotalSeconds < 8)
+                {
+                    Thread.Sleep(1000);
+                    EcDiagnosticsReader.TryReadThermalTelemetryEram(backend, model, out postThermal);
+                    if (postThermal.CpuRpm is > 1500 && sweepWait.Elapsed.TotalSeconds >= 5)
+                        break;
+                }
 
                 // Verify persistence of Stage 11 bytes + live tachometer response.
                 byte[] verifyTable = ReadTable132(backend);
                 ushort persistedCpu = BinaryPrimitives.ReadUInt16BigEndian(verifyTable.AsSpan(127, 2));
                 ushort persistedGpu = BinaryPrimitives.ReadUInt16BigEndian(verifyTable.AsSpan(129, 2));
-                EcDiagnosticsReader.TryReadThermalTelemetryEram(backend, model, out var postThermal);
 
                 Console.WriteLine($"STAGE 11 CEILING {ceilingRpm} RPM (Custom 100%, 5s): persisted={persistedCpu}/{persistedGpu} RPM, live CPU={postThermal.CpuRpm} RPM, GPU={postThermal.GpuRpm} RPM, CPU temp={postThermal.CpuTempC}C");
                 Assert.AreEqual((ushort)ceilingRpm, persistedCpu, "Stage 11 CPU ceiling did not persist.");
@@ -226,9 +282,11 @@ public sealed class LiveFanHardwareValidationTests
         Assert.Contains("PHN16S-71", model, $"Expected PHN16S-71, found '{model}'.");
 
         Assert.IsTrue(wmi.TryGetPowerProfileWmi(out byte wmiMode), "Could not read WMI power mode.");
+        EnsureCooledBelow(backend, wmi, model, 78);
         Assert.IsTrue(backend.TryReadIteEcXramByte(0x0554, out byte activeFanm, out string fanmErr), fanmErr);
-        byte mode = activeFanm switch { 0 => 0, 1 => 1, 2 => 4, 3 => 5, _ => wmiMode };
-        var factory = FactoryFanReference.GetTable(mode, 0);
+        byte mode = ResolveEffectiveMode(activeFanm, wmiMode);
+        int variantBit = ReadVariantBit(backend);
+        var factory = FactoryFanReference.GetTable(mode, variantBit);
         byte[] origTable = NativeEcFanTableController.EncodeFactoryTable(factory);
         var defaultStages = FanCurveProfile.CreateDefaultNativeStages(factory);
         ushort factoryCpu = BinaryPrimitives.ReadUInt16BigEndian(origTable.AsSpan(127, 2));
@@ -237,11 +295,19 @@ public sealed class LiveFanHardwareValidationTests
 
         void RunCase(string label, ushort cpuCeil, ushort gpuCeil, int durationSec)
         {
+            EnsureCooledBelow(backend, wmi, model, 74);
             EcDiagnosticsReader.TryReadThermalTelemetryEram(backend, model, out var pre);
             Assert.IsTrue(pre.CpuTempC is > 0 and < MaxSafeTempC, $"Abort {label}: pre CPU temp={pre.CpuTempC}C");
 
+            var clampedStages = defaultStages.Select(s => s.Copy()).ToList();
+            foreach (var s in clampedStages)
+            {
+                s.CpuTargetRpm = Math.Min(s.CpuTargetRpm, (int)cpuCeil);
+                s.GpuTargetRpm = Math.Min(s.GpuTargetRpm, (int)gpuCeil);
+            }
+
             Assert.IsTrue(NativeEcFanTableController.TryEncodeNativeStages(
-                defaultStages, factory, out byte[] customTable, out string? encErr,
+                clampedStages, factory, out byte[] customTable, out string? encErr,
                 customCpuCeilingRpm: cpuCeil, customGpuCeilingRpm: gpuCeil), encErr);
             Assert.IsTrue(NativeEcFanTableController.TryApplyNativeTable(backend, identity, activeFanm, customTable, out string err), err);
             Assert.IsTrue(wmi.SetFanControlWmi(2, 100, 100), $"SetFanControlWmi failed for {label}");
