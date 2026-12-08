@@ -12,8 +12,8 @@ public partial class FanCurveWindow
 
     private void EnsureNativeAuthoritativeTable()
     {
-        if (_profile.NativeStages is null && ActiveFactoryTable is { } factory)
-            _profile.NativeStages = FanCurveProfile.CreateDefaultNativeStages(factory);
+        if (ActiveFactoryTable is { } factory)
+            _profile.NativeStages = _profile.ResolveNativeStages(factory);
     }
 
     private static int NativePointCountFor(IReadOnlyList<NativeEcStageConfig> stages, FactoryFanTable factory)

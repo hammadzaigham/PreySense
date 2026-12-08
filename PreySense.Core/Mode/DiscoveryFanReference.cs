@@ -79,7 +79,7 @@ public static class DiscoveryFanReference
         error = null;
         if (stages is null || stages.Count != StageCount)
         {
-            error = "Discovery firmware requires twelve ten-byte records.";
+            error = $"Discovery firmware requires twelve ten-byte records (received {stages?.Count ?? 0}).";
             return false;
         }
         var result = new byte[TableSizeBytes];

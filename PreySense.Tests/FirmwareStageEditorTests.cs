@@ -542,6 +542,173 @@ public class FirmwareStageEditorTests
 
     [TestMethod]
     [TestCategory("UI")]
+    [DoNotParallelize]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void DiscoveryFirmwareEditorRepairsLegacyProfileAndEncodesBothEditPaths(bool advanced)
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            EnsureFrontendResources();
+            var store = ConfigurationService.Instance;
+            var originalConfig = store.GetCurrent();
+            var hw = DispatchProxy.Create<IHardwareService, NoOpHardwareProxy>();
+            var vm = new MainViewModel(hw);
+            var identity = new FanReferenceIdentity("Predator PH16-71", "V1.16", "1.06")
+                { BoardProduct = "Discovery_RTX" };
+            SetField(vm, "_fanReferenceResolution", FanReferenceResolver.Resolve(identity, directEcVariantBit: 1));
+            var window = new FanCurveWindow { DataContext = vm };
+            try
+            {
+                var factory = vm.TryGetFactoryFanTable(1)!;
+                Assert.AreSame(NativeFanTableLayout.Discovery, factory.Layout);
+                var profile = FanCurveProfile.CreateDefault(1, factory);
+                profile.ControlMode = FanControlMode.Custom;
+                profile.CustomMethod = CustomFanControlMethod.NativeEc;
+                profile.NativeStages!.RemoveAt(DiscoveryFanReference.StageCount - 1);
+                SetField(window, "_mode", (byte)1);
+                SetField(window, "_profile", profile);
+                InvokePrivate(window, "EnsureNativeAuthoritativeTable");
+                var stages = profile.NativeStages!;
+                Assert.HasCount(DiscoveryFanReference.StageCount, stages);
+
+                if (advanced)
+                {
+                    var editor = new NativeEcStageEditorWindow(stages, factory);
+                    try
+                    {
+                        editor.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+                        ((ListBox)editor.FindName("NativeStageList")!).SelectedIndex = 1;
+                        var rpm = (SettingValueRow)editor.FindName("NativeCpuRpmRow")!;
+                        rpm.Value = 3000;
+                        // Use the actual editor commit handler rather than changing the model directly.
+                        typeof(NativeEcStageEditorWindow).GetMethod("NativeStageField_Committed",
+                            BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(editor, [rpm, EventArgs.Empty]);
+                        editor.CommitAndSave();
+                        profile.NativeStages = editor.SavedStages!.Select(stage => stage.Copy()).ToList();
+                    }
+                    finally { editor.Close(); }
+                }
+                else
+                {
+                    window.DragNativeStage(1, stages[0].CpuRiseC, false, 3000, stages[1].GpuTargetRpm, 0);
+                }
+
+                Assert.AreEqual(3000, profile.NativeStages![1].CpuTargetRpm);
+                Assert.IsTrue(MainViewModel.TryEncodeFirmwareProfile(profile, factory, out byte[] encoded, out string? error), error);
+                var expected = DiscoveryFanReference.GetRawSlot(5);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(expected.AsSpan(16, 2), 3000);
+                CollectionAssert.AreEqual(expected, encoded);
+            }
+            finally
+            {
+                window.Close();
+                vm.Dispose();
+                store.Update(cfg =>
+                {
+                    cfg.Fans = originalConfig.Fans;
+                    cfg.Session = originalConfig.Session;
+                });
+            }
+        });
+    }
+
+    [TestMethod]
+    [TestCategory("UI")]
+    [DoNotParallelize]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void DiscoveryFirmwareSaveAndApplyPathPersistsAndApplies120BytePayload(bool advanced)
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            EnsureFrontendResources();
+            var store = ConfigurationService.Instance;
+            var originalConfig = store.GetCurrent();
+            var hw = new CapturingDiscoveryHardwareService();
+            var vm = new MainViewModel(hw);
+            var identity = new FanReferenceIdentity("Predator PH16-71", "V1.16", "1.06")
+                { BoardProduct = "Discovery_RTX" };
+            SetField(vm, "_fanReferenceResolution", FanReferenceResolver.Resolve(identity, directEcVariantBit: 1));
+            SetField(vm, "_fanCapabilitiesProbed", true);
+            SetField(vm, "_activePowerMode", (byte)1);
+            var window = new FanCurveWindow { DataContext = vm };
+            try
+            {
+                var factory = vm.TryGetFactoryFanTable(1)!;
+                var legacyStages = FanCurveProfile.CreateDefaultNativeStages(factory);
+                legacyStages.RemoveAt(DiscoveryFanReference.StageCount - 1);
+                store.Update(cfg =>
+                {
+                    cfg.Fans = new FanConfig { CustomMethod = (int)CustomFanControlMethod.NativeEc };
+                    cfg.Fans.Balanced.ControlMode = (int)FanControlMode.Custom;
+                    cfg.Fans.Balanced.NativeStages = legacyStages.Select(s => s.Copy()).ToArray();
+                });
+                store.Reload();
+
+                SetField(window, "_mode", (byte)1);
+                InvokePrivate(window, "LoadProfile");
+                var profile = (FanCurveProfile)typeof(FanCurveWindow).GetField("_profile", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
+                Assert.HasCount(DiscoveryFanReference.StageCount, profile.NativeStages!);
+
+                if (advanced)
+                {
+                    var editor = new NativeEcStageEditorWindow(profile.NativeStages!, factory);
+                    try
+                    {
+                        editor.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+                        ((ListBox)editor.FindName("NativeStageList")!).SelectedIndex = 1;
+                        var rpm = (SettingValueRow)editor.FindName("NativeCpuRpmRow")!;
+                        rpm.Value = 3000;
+                        typeof(NativeEcStageEditorWindow).GetMethod("NativeStageField_Committed",
+                            BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(editor, [rpm, EventArgs.Empty]);
+                        editor.CommitAndSave();
+                        profile.NativeStages = editor.SavedStages!.Select(stage => stage.Copy()).ToList();
+                        InvokePrivate(window, "FinishNativeStageEdit");
+                    }
+                    finally { editor.Close(); }
+                }
+                else
+                {
+                    window.DragNativeStage(1, profile.NativeStages![0].CpuRiseC, false, 3000, profile.NativeStages![1].GpuTargetRpm, 0);
+                }
+
+                var saveTask = (System.Threading.Tasks.Task)typeof(FanCurveWindow)
+                    .GetMethod("SaveAllAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(window, null)!;
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                saveTask.ContinueWith(_ => frame.Continue = false, System.Threading.Tasks.TaskScheduler.Default);
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+                saveTask.GetAwaiter().GetResult();
+
+                store.Reload();
+                var persisted = store.GetCurrent().Fans.Balanced.NativeStages!;
+                Assert.HasCount(DiscoveryFanReference.StageCount, persisted);
+                Assert.AreEqual(3000, persisted[1].CpuTargetRpm);
+
+                Assert.IsTrue(hw.SetAutoFanModeCalled);
+                Assert.AreEqual((byte)1, hw.AppliedMode);
+                Assert.IsNotNull(hw.AppliedTableBytes);
+                Assert.HasCount(DiscoveryFanReference.TableSizeBytes, hw.AppliedTableBytes);
+                var expected = DiscoveryFanReference.GetRawSlot(5);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(expected.AsSpan(16, 2), 3000);
+                CollectionAssert.AreEqual(expected, hw.AppliedTableBytes);
+            }
+            finally
+            {
+                window.Close();
+                vm.Dispose();
+                store.Update(cfg =>
+                {
+                    cfg.Fans = originalConfig.Fans;
+                    cfg.Session = originalConfig.Session;
+                });
+            }
+        });
+    }
+
+    [TestMethod]
+    [TestCategory("UI")]
     public void NativeEcStageEditorWindow_ActiveStageIndicator_UpdatesLiveWithoutResettingSelection()
     {
         WpfTestApplication.Invoke(() =>
@@ -633,6 +800,58 @@ public class FirmwareStageEditorTests
                 : method.ReturnType.IsValueType
                     ? Activator.CreateInstance(method.ReturnType)
                     : null;
+    }
+
+    public sealed class CapturingDiscoveryHardwareService : IHardwareService
+    {
+        public bool SetAutoFanModeCalled { get; private set; }
+        public byte? AppliedMode { get; private set; }
+        public byte[]? AppliedTableBytes { get; private set; }
+
+        public bool IsNativeFanTableSupported => true;
+        public FanReferenceIdentity GetFanReferenceIdentity() =>
+            new("Predator PH16-71", "V1.16", "1.06") { BoardProduct = "Discovery_RTX" };
+        public bool TryGetPowerMode(out byte mode) { mode = 1; return true; }
+        public bool TryReadEcFanTableVariant(out int variantBit, out string? detail) { variantBit = 1; detail = "Group 1"; return true; }
+        public bool SetFanMode(byte cpuMode, byte gpuMode)
+        {
+            if (cpuMode == 0 && gpuMode == 0) SetAutoFanModeCalled = true;
+            return true;
+        }
+        public bool TryApplyNativeEcFanTable(byte mode, ReadOnlySpan<byte> tableBytes, out string detail)
+        {
+            AppliedMode = mode;
+            AppliedTableBytes = tableBytes.ToArray();
+            detail = "Applied";
+            return true;
+        }
+
+        public PowerSourceKind GetPowerSource() => PowerSourceKind.Ac;
+        public byte CurrentPowerMode => 1;
+        public bool SetPowerMode(byte mode) => true;
+        public event EventHandler<byte>? PowerModeChanged { add { } remove { } }
+        public bool SetFanSpeeds(byte cpuPercentage, byte gpuPercentage) => true;
+        public int GetBatteryChargeLimit() => 1;
+        public bool SetBatteryChargeLimit(int limitMode) => true;
+        public int? GetGpuMuxMode() => 1;
+        public bool SetGpuMuxMode(int muxMode) => true;
+        public bool IsBiosDiscreteGpuActive => false;
+        public bool IsDdsAvailable => false;
+        public bool IsDdsSupported() => false;
+        public PreySense.Gpu.DdsStatus? GetDdsStatus() => null;
+        public bool HasDdsBlockers() => false;
+        public (bool Success, string Message) SetDdsMode(PreySense.Gpu.DdsDisplayMode mode) => (false, string.Empty);
+        public void SetRgbAllZones(System.Drawing.Color z1, System.Drawing.Color z2, System.Drawing.Color z3, System.Drawing.Color z4) { }
+        public void SetRgbAllZones(System.Drawing.Color z1, System.Drawing.Color z2, System.Drawing.Color z3, System.Drawing.Color z4, byte brightness) { }
+        public void SetRgbHardwareEffect(int mode, byte r, byte g, byte b, byte brightness, byte speed, byte speedOrDirection) { }
+        public void SetCoverLogoLighting(int mode, System.Drawing.Color color, byte brightness, byte speed, bool enabled = true) { }
+        public bool SetLcdOverdrive(bool enable) => true;
+        public void SetKbdBacklightTimeoutSeconds(int seconds) { }
+        public int GetUsbChargingLevel() => 0;
+        public void SetUsbChargingLevel(int percent) { }
+        public int GetDisplayRefreshRate() => 240;
+        public bool SetDisplayRefreshRate(int hz) => true;
+        public List<int> GetSupportedRefreshRates() => [60, 240];
     }
 
     private static void EnsureFrontendResources()
