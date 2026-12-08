@@ -40,15 +40,17 @@ internal static class LzmaAloneCodec
         if (dictSize < 4096)
             dictSize = 4096;
 
+        const int maxOutputSize = 16 * 1024 * 1024;
         long outSize = BinaryPrimitives.ReadInt64LittleEndian(compressed.Slice(5, 8));
-        if (outSize is < 0 or > 16 * 1024 * 1024)
+        bool unknownSize = outSize == -1;
+        if (outSize < -1 || outSize > maxOutputSize)
             throw new InvalidDataException($"Unsupported LZMA-Alone uncompressed size: {outSize}.");
 
         if (outSize == 0)
             return [];
 
-        var output = new byte[(int)outSize];
-        var rc = new RangeDecoder(compressed.Slice(13));
+        var output = new byte[unknownSize ? 4096 : (int)outSize];
+        var rc = new RangeDecoder(compressed.Slice(13), requireInput: unknownSize);
 
         ushort[] isMatch = InitProbs(NumStates * NumPosStatesMax);
         ushort[] isRep = InitProbs(NumStates);
@@ -76,12 +78,16 @@ internal static class LzmaAloneCodec
         int pos = 0;
         byte prevByte = 0;
 
-        while (pos < output.Length)
+        while (unknownSize || pos < output.Length)
         {
             int posState = pos & posMask;
             if (rc.DecodeBit(ref isMatch[(state << 4) + posState]) == 0)
             {
                 int litOffset = (((pos & lpMask) << lc) + (prevByte >> (8 - lc))) * 0x300;
+                if (unknownSize)
+                    EnsureCapacity(ref output, pos + 1, maxOutputSize);
+                if (state >= 7 && rep0 >= (uint)pos)
+                    throw new InvalidDataException("LZMA-Alone literal back-reference out of range.");
                 byte b = state < 7
                     ? DecodeLiteralNormal(ref rc, literalProbs, litOffset)
                     : DecodeLiteralMatched(ref rc, literalProbs, litOffset, output[pos - (int)rep0 - 1]);
@@ -162,8 +168,16 @@ internal static class LzmaAloneCodec
                     }
                 }
 
+                // LZMA-Alone streams with an unknown uncompressed size must end
+                // with the reserved distance marker, not a normal dictionary copy.
+                if (rep0 == uint.MaxValue && unknownSize && len == MatchMinLen)
+                    return output.AsSpan(0, pos).ToArray();
+
                 if (rep0 >= (uint)pos || rep0 >= dictSize)
                     throw new InvalidDataException($"LZMA-Alone back-reference out of range: rep0={rep0}, pos={pos}.");
+
+                if (unknownSize)
+                    EnsureCapacity(ref output, pos + len, maxOutputSize);
 
                 for (int i = 0; i < len && pos < output.Length; i++)
                 {
@@ -175,6 +189,14 @@ internal static class LzmaAloneCodec
         }
 
         return output;
+    }
+
+    private static void EnsureCapacity(ref byte[] output, int required, int maximum)
+    {
+        if (required > maximum)
+            throw new InvalidDataException("LZMA-Alone uncompressed data exceeds the configured size limit.");
+        if (required > output.Length)
+            Array.Resize(ref output, Math.Min(maximum, Math.Max(required, output.Length * 2)));
     }
 
     public static byte[] Compress(ReadOnlySpan<byte> uncompressed)
@@ -266,13 +288,15 @@ internal static class LzmaAloneCodec
     private ref struct RangeDecoder
     {
         private readonly ReadOnlySpan<byte> _data;
+        private readonly bool _requireInput;
         private int _pos;
         private uint _range;
         private uint _code;
 
-        public RangeDecoder(ReadOnlySpan<byte> data)
+        public RangeDecoder(ReadOnlySpan<byte> data, bool requireInput)
         {
             _data = data;
+            _requireInput = requireInput;
             _pos = 0;
             _range = 0xFFFFFFFFu;
             _code = 0;
@@ -280,7 +304,14 @@ internal static class LzmaAloneCodec
                 _code = (_code << 8) | ReadByte();
         }
 
-        private byte ReadByte() => _pos < _data.Length ? _data[_pos++] : (byte)0;
+        private byte ReadByte()
+        {
+            if (_pos < _data.Length)
+                return _data[_pos++];
+            if (_requireInput)
+                throw new InvalidDataException("Truncated LZMA-Alone stream before end marker.");
+            return 0;
+        }
 
         public int DecodeBit(ref ushort prob)
         {
