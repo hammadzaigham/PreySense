@@ -355,13 +355,14 @@ public class GpuCapabilityDetectionTests
         await vm.RefreshDisplayAndDdsStateAsync();
         Assert.IsFalse(vm.NvidiaDisplayDisabled);
         Assert.IsTrue(vm.IsIgpuOnlyTileEnabled);
+        Assert.AreEqual(1, hardware.DdsStatusReads);
 
         hardware.DeviceStateUnknown = true;
         hardware.GpuAwake = false;
         await vm.RefreshDisplayAndDdsStateAsync();
         Assert.IsNull(vm.NvidiaDisplayDisabled);
         Assert.IsTrue(vm.IsIgpuOnlyTileEnabled);
-        Assert.AreEqual(1, hardware.DdsStatusReads);
+        Assert.AreEqual(2, hardware.DdsStatusReads);
     }
 
     private sealed class CapabilityProbeHardware(
