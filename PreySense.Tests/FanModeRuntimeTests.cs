@@ -281,6 +281,43 @@ public class FanModeRuntimeTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ResumeRestoreRetryOnlyReleasesFailureLatchAfterVerifiedRecovery(bool remainsFailed)
+    {
+        var hardware = new RecordingFans { NativeFanTableSupported = true, FailRestore = true };
+        var vm = Create(hardware);
+        Set(vm, "_fanReferenceResolution", FanReferenceResolver.Resolve(new("Predator PHN16S-71", "V1.28", "1.08")));
+        Select(vm, FanControlMode.Custom);
+        Set(vm, "_nativeEcTableApplied", true);
+        Set(vm, "_nativeEcTableMode", (byte)1);
+        Set(vm, "_fanOverrideActive", true);
+        try
+        {
+            Run(vm, "ReconcileFanOwnershipAfterResume");
+            Assert.AreEqual(FanControllerState.WriteFailed, vm.GetFanControlDiagnostics().State);
+            Run(vm, "RestoreFanMode");
+            Assert.AreEqual(FanControllerState.WriteFailed, vm.GetFanControlDiagnostics().State);
+
+            hardware.FailRestore = remainsFailed;
+            Run(vm, "ProcessFanCurves", hardware.GetCurrentTelemetry());
+            Assert.AreEqual(remainsFailed, (bool)typeof(MainViewModel)
+                .GetField("_resumeFanRecoveryPending", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(vm)!);
+            if (remainsFailed)
+            {
+                Assert.AreEqual(FanControllerState.WriteFailed, vm.GetFanControlDiagnostics().State);
+                Assert.IsEmpty(hardware.NativeTables);
+            }
+            else
+            {
+                Assert.IsNotEmpty(hardware.RestoredModes);
+                Assert.AreNotEqual(FanControllerState.WriteFailed, vm.GetFanControlDiagnostics().State);
+            }
+        }
+        finally { Run(vm, "DisposeFanTelemetry"); }
+    }
+
+    [TestMethod]
     public void ShutdownRestoresOwnedNativeTableEvenWhenFansAreInOemAuto()
     {
         var hardware = new RecordingFans();

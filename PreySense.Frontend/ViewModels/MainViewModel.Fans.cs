@@ -540,7 +540,7 @@ public partial class MainViewModel
         lock (_fanControlGate)
         {
             if (_disposed) return;
-            if (_fanWriteFailed)
+            if (_resumeFanRecoveryPending || _fanWriteFailed)
             {
                 if (_fanRestoreRetries > 0)
                     RecoverFanActuatorFailure();
@@ -877,6 +877,7 @@ public partial class MainViewModel
     }
     private string? _lastFanWriteError;
     private int _fanRestoreRetries;
+    private bool _resumeFanRecoveryPending;
 
     private void RecoverFanActuatorFailure()
     {
@@ -884,6 +885,17 @@ public partial class MainViewModel
         if (TryRestoreFactoryAuto(out string detail))
         {
             _fanRestoreRetries = 0;
+            if (_resumeFanRecoveryPending)
+            {
+                // Resume reconciliation can fail while the EC is settling. Once factory
+                // ownership and OEM Auto are confirmed, reload the active saved/game profile.
+                _resumeFanRecoveryPending = false;
+                _lastFanWriteError = null;
+                _zgrjSoftwareController?.OnResume();
+                _hw.InvalidateFanTargets();
+                RestoreFanMode();
+                return;
+            }
             FanWriteFailed("Fan actuator failed. Factory table and OEM Auto restored.");
         }
         else
@@ -908,7 +920,7 @@ public partial class MainViewModel
     {
         lock (_fanControlGate)
         {
-            if (_resumeRequiresFanOwnershipProof)
+            if (_resumeRequiresFanOwnershipProof || _resumeFanRecoveryPending)
                 return;
             ResetFanFollower();
             if (!_hw.TryGetPowerMode(out byte mode))
@@ -982,11 +994,14 @@ public partial class MainViewModel
                     (resumeLayout == NativeFanTableLayout.Neo16S || resumeLayout == NativeFanTableLayout.Macan);
                 if (!TryRestoreFactoryAuto(out var detail))
                 {
+                    _resumeFanRecoveryPending = true;
                     _fanRestoreRetries = 4;
                     FanWriteFailed($"Resume could not verify factory fan restoration: {detail}");
                     return;
                 }
             }
+            _resumeFanRecoveryPending = false;
+            _fanRestoreRetries = 0;
             _zgrjSoftwareController?.OnResume();
             ResetFanFollower();
         }
@@ -1044,7 +1059,7 @@ public partial class MainViewModel
             {
                 tableOk = TryRestoreFactoryFanTableIfOwned(_nativeEcTableMode);
                 if (!tableOk)
-                    detail = "Native EC factory table restore failed.";
+                    detail = _lastNativeRestoreStatus ?? "Native EC factory table restore failed.";
             }
             catch (Exception ex)
             {
