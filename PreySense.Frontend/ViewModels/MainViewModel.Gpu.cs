@@ -166,9 +166,8 @@ namespace PreySense.Frontend.ViewModels
 
             bool? disabled = ReadWindowsNvidiaDisplayState();
             if (disabled == true) return (false, null, true);
-            // Checking DDS availability itself initializes NvCpl. Only do so passively in D0.
-            if (passive && !_hw.IsNvidiaGpuAwake())
-                return (false, _lastDdsStatus, disabled);
+            // DDS reads the display policy, not GPU sensor telemetry. Retain the last
+            // confirmed selection on a transient background read failure.
 
             DdsStatus? dds = ReadLiveDdsStatus();
             if (passive && dds == null)
@@ -238,16 +237,6 @@ namespace PreySense.Frontend.ViewModels
             _ = RefreshGpuCapabilitiesAsync(passive: true);
         }
 
-        // The visible dashboard already receives GPU telemetry. Retry only when that
-        // snapshot suggests D0, and still require a fresh passive power check before DDS.
-        internal void RetryGpuDiscoveryFromTelemetry(PreySense.Core.Services.TelemetrySnapshot snapshot)
-        {
-            if (snapshot.IsValid && (snapshot.GpuInUse ||
-                snapshot.GpuSensorSupply is GpuSensorSupply.Measured or
-                    GpuSensorSupply.IdleSuppressed or GpuSensorSupply.ActiveMissingTemperature))
-                RetryGpuDiscoveryIfUnknown();
-        }
-
         public async Task RefreshGpuCapabilitiesAsync(bool passive = false)
         {
             if (_disposed || _isGpuDetectionPending) return;
@@ -275,8 +264,7 @@ namespace PreySense.Frontend.ViewModels
                     }).ConfigureAwait(false);
 
                     if (result is not { } state || state.biosDiscrete || state.nvidiaDisabled == true ||
-                        HasKnownDdsSelection(state.dds) || IsDdsUnsupported(state.dds) ||
-                        (passive && !_hw.IsNvidiaGpuAwake()))
+                        HasKnownDdsSelection(state.dds) || IsDdsUnsupported(state.dds))
                         break;
 
                     if (attempt + 1 < attempts)

@@ -12,56 +12,24 @@ namespace PreySense.Tests;
 public class GpuCapabilityDetectionTests
 {
     [TestMethod]
-    public async Task MainViewModel_PassiveRefreshSkipsSleepingGpu_AndExplicitRefreshStillDiscoversIt()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task DisplayPolicyReadDoesNotRequireGpuAwake(bool awake)
     {
         var hw = new CapabilityProbeHardware(
-            biosMuxMode: 1,
-            isDdsAvailable: true,
+            biosMuxMode: 1, isDdsAvailable: true,
             ddsStatus: new DdsStatus(true, false, DdsActiveMux.Optimus, 0, 0),
-            nvidiaDisabled: false) { GpuAwake = false };
+            nvidiaDisabled: false) { GpuAwake = awake };
         var vm = CreateViewModel(hw);
 
-        await vm.RefreshDisplayAndDdsStateAsync();
-        Assert.AreEqual(0, hw.DdsAvailabilityReads);
-        Assert.AreEqual(0, hw.DdsStatusReads);
-        Assert.IsNull(vm.IsDdsHardwareSupported);
-        Assert.IsTrue(vm.IsOptimusTileEnabled);
-        Assert.IsTrue(vm.IsIgpuOnlyTileEnabled);
-
-        await vm.RefreshGpuCapabilitiesAsync();
+        await vm.RefreshGpuCapabilitiesAsync(passive: true);
         Assert.AreEqual(1, hw.DdsAvailabilityReads);
         Assert.AreEqual(1, hw.DdsStatusReads);
         Assert.IsTrue(vm.IsGpuOptimusActive);
 
         await vm.RefreshDisplayAndDdsStateAsync();
-        Assert.AreEqual(1, hw.DdsStatusReads);
-        Assert.IsTrue(vm.IsGpuOptimusActive);
-
-        hw.GpuAwake = true;
-        await vm.RefreshDisplayAndDdsStateAsync();
         Assert.AreEqual(2, hw.DdsStatusReads);
-        Assert.AreEqual(0, hw.DdsWrites);
-    }
-
-    [TestMethod]
-    public async Task PassiveGpuModeDiscoveryRecoversWhenGpuNaturallyWakes()
-    {
-        var hw = new CapabilityProbeHardware(
-            biosMuxMode: 1, isDdsAvailable: true,
-            ddsStatus: new DdsStatus(true, false, DdsActiveMux.Optimus, 0, 0),
-            nvidiaDisabled: false) { GpuAwake = false };
-        var vm = CreateViewModel(hw);
-
-        await vm.RefreshGpuCapabilitiesAsync(passive: true);
-        Assert.AreEqual(0, hw.DdsAvailabilityReads);
-        Assert.AreEqual(0, hw.DdsStatusReads);
-        Assert.IsFalse(vm.IsGpuAutoActive);
-        Assert.IsFalse(vm.IsGpuOptimusActive);
-
-        hw.GpuAwake = true;
-        await vm.RefreshGpuCapabilitiesAsync(passive: true);
         Assert.IsTrue(vm.IsGpuOptimusActive);
-        Assert.AreEqual(1, hw.DdsStatusReads);
         Assert.AreEqual(0, hw.DdsWrites);
     }
 
