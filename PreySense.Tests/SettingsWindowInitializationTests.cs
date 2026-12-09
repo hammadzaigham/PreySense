@@ -105,17 +105,30 @@ public class SettingsWindowInitializationTests
                     Assert.AreEqual("20%", slider.ValueText);
                     slider.Value = 0;
                     Assert.AreEqual("Disabled", slider.ValueText);
-                    Assert.AreEqual(150d, ((SettingDropdownRow)window.FindName("LanguageSelector")).DropdownWidth);
-                    var themes = (SettingDropdownRow)window.FindName("ThemeSelector");
-                    Assert.AreEqual(145d, themes.DropdownMinWidth);
-                    Assert.AreEqual(string.Empty, AutomationProperties.GetAutomationId(themes));
-                    var themePeer = (ComboBoxAutomationPeer)UIElementAutomationPeer.CreatePeerForElement(themes.ComboBox);
-                    Assert.AreEqual("Settings.Theme", themePeer.GetAutomationId());
-                    Assert.IsInstanceOfType<IExpandCollapseProvider>(themePeer.GetPattern(PatternInterface.ExpandCollapse));
-                    Assert.IsInstanceOfType<ISelectionProvider>(themePeer.GetPattern(PatternInterface.Selection));
-                    Assert.AreEqual(ThemeChoices.ApplicationThemeOrder.Length, themes.Items.Count);
-                    Assert.AreEqual("Graphite", ((ThemeChoice)themes.Items[0]).Name);
-                    Assert.AreEqual("Predator", ((ThemeChoice)themes.Items[themes.Items.Count - 1]).Name);
+                    Assert.IsNull(window.FindName("ThemeSelector"));
+                    Assert.IsNull(window.FindName("LanguageSelector"));
+                    var personalization = new PersonalizationWindow();
+                    try
+                    {
+                        Assert.AreEqual(150d, ((SettingDropdownRow)personalization.FindName("LanguageSelector")).DropdownWidth);
+                        var themes = (SettingDropdownRow)personalization.FindName("ThemeSelector");
+                        Assert.AreEqual(145d, themes.DropdownMinWidth);
+                        Assert.AreEqual(string.Empty, AutomationProperties.GetAutomationId(themes));
+                        var themePeer = (ComboBoxAutomationPeer)UIElementAutomationPeer.CreatePeerForElement(themes.ComboBox);
+                        Assert.AreEqual("Settings.Theme", themePeer.GetAutomationId());
+                        Assert.IsInstanceOfType<IExpandCollapseProvider>(themePeer.GetPattern(PatternInterface.ExpandCollapse));
+                        Assert.IsInstanceOfType<ISelectionProvider>(themePeer.GetPattern(PatternInterface.Selection));
+                        Assert.AreEqual(ThemeChoices.ApplicationThemeOrder.Length, themes.Items.Count);
+                        Assert.AreEqual("Graphite", ((ThemeChoice)themes.Items[0]).Name);
+                        Assert.AreEqual("Custom", ((ThemeChoice)themes.Items[themes.Items.Count - 1]).Name);
+                    }
+                    finally { personalization.Close(); }
+                    var hotkeys = new HotkeysWindow();
+                    try { Assert.IsNotNull(hotkeys.FindName("ShortcutInput")); }
+                    finally { hotkeys.Close(); }
+                    var customTheme = new CustomThemeWindow();
+                    try { Assert.IsNotNull(customTheme.FindName("BackgroundHex")); }
+                    finally { customTheme.Close(); }
                     VerifyCenteredCompactSelection(app);
                     VerifySliderGeometry(app);
                     VerifyGameConfigurationNavigation(app);

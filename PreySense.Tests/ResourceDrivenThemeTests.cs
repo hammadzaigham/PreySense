@@ -133,7 +133,8 @@ public sealed class ResourceDrivenThemeTests
             ApplicationTheme.Midnight,
             ApplicationTheme.Mocha,
             ApplicationTheme.Nord,
-            ApplicationTheme.Predator
+            ApplicationTheme.Predator,
+            ApplicationTheme.Custom
         ];
 
         CollectionAssert.AreEqual(expected, PreySense.Frontend.Controls.ThemeChoices.ApplicationThemeOrder);

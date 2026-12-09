@@ -34,7 +34,13 @@ namespace PreySense.Frontend.Views
         private void ThemeSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_syncingPreferences || ThemeSelector.SelectedIndex < 0) return;
-            ThemeManager.Apply(ThemeChoices.ApplicationThemeAt(ThemeSelector.SelectedIndex));
+            var theme = ThemeChoices.ApplicationThemeAt(ThemeSelector.SelectedIndex);
+            if (theme == ApplicationTheme.Custom && ConfigurationService.Instance.GetCurrent().General.CustomTheme is null)
+            {
+                CustomTheme_Click(sender, e);
+                return;
+            }
+            ThemeManager.Apply(theme);
         }
 
         private void CustomTheme_Click(object sender, RoutedEventArgs e)

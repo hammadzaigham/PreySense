@@ -109,10 +109,10 @@
                             <controls:SettingActionRow Title="{loc:Translate Personalization}" ActionText="{loc:Translate Open}" Click="Personalization_Click" AutomationProperties.AutomationId="Settings.Personalization"/>
                             <controls:SettingActionRow Title="{loc:Translate Hotkeys}" ActionText="{loc:Translate Open}" Click="Hotkeys_Click" AutomationProperties.AutomationId="Settings.Hotkeys"/>
                             <controls:SettingActionRow x:Name="BtnHardwareDiagnostics"
-                                                   Title="{loc:Translate Hardware_Diagnostics}"
-                                                   ActionText="{loc:Translate Open}"
-                                                   Click="DiagnosticsButton_Click"
-                                                   AutomationProperties.AutomationId="Settings.HardwareDiagnostics"/>
+                                                       Title="{loc:Translate Hardware_Diagnostics}"
+                                                       ActionText="{loc:Translate Open}"
+                                                       Click="DiagnosticsButton_Click"
+                                                       AutomationProperties.AutomationId="Settings.HardwareDiagnostics"/>
                         </StackPanel>
                     </Border>
 

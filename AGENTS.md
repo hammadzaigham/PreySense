@@ -54,7 +54,7 @@
 
 - Use ConfigurationService and one preysense.json beside the executable.
 - Preserve atomic persistence, coalesced writes and DPAPI-protected credentials.
-- No separate databases, secrets files, custom themes or redundant configuration systems.
+- No separate databases, secrets files, executable theme files or redundant configuration systems. The maintainer-approved editable application palette is stored in General.CustomTheme; keep overlay themes independent.
 - See docs/configuration_json.md for the current schema and supported upgrade baseline.
 
 ## Logging
