@@ -300,10 +300,10 @@ public sealed class AdapterPowerLimitService
             if (DiscoveryFanReference.Matches(identity))
             {
                 if (MatchesModelToken(model, DiscoveryProfile.ModelId) &&
-                    MatchesModelToken(identity!.Model, DiscoveryProfile.ModelId))
+                    MatchesModelToken(identity!.Model!, DiscoveryProfile.ModelId))
                     return DiscoveryProfile;
                 if (MatchesModelToken(model, EqsProfile.ModelId) &&
-                    MatchesModelToken(identity!.Model, EqsProfile.ModelId))
+                    MatchesModelToken(identity!.Model!, EqsProfile.ModelId))
                     return EqsProfile;
             }
             return null;
