@@ -22,15 +22,22 @@ public static class DiscoveryFanReference
 
     public static int DecodeCoolingGroup(byte selector) => selector & VariantSelectorMask;
 
-    public static bool IsModel(string? value) =>
+    private static bool IsExactModel(string? value, string modelId) =>
         value?.Trim() is { } model &&
-        (model.Equals("Predator PH16-71", StringComparison.OrdinalIgnoreCase) ||
-         model.Equals("PH16-71", StringComparison.OrdinalIgnoreCase));
+        (model.Equals($"Predator {modelId}", StringComparison.OrdinalIgnoreCase) ||
+         model.Equals(modelId, StringComparison.OrdinalIgnoreCase));
 
+    public static bool IsModel(string? value) =>
+        IsExactModel(value, "PH16-71") || IsExactModel(value, "PH18-71");
+
+    // #134: EQS_RTX uses the same ZGRB-E EC image and a byte-identical live factory slot.
+    // Require the corresponding board for each model; do not infer compatibility from EC version alone.
     public static bool Matches(FanReferenceIdentity? identity) =>
-        identity is not null && IsModel(identity.Model) &&
-        identity.BoardProduct?.Trim().Equals("Discovery_RTX", StringComparison.OrdinalIgnoreCase) == true &&
-        identity.EcVersion?.Trim() is "1.06" or "1.6";
+        identity is not null && (identity.EcVersion?.Trim() is "1.06" or "1.6") &&
+        ((IsExactModel(identity.Model, "PH16-71") &&
+          string.Equals(identity.BoardProduct?.Trim(), "Discovery_RTX", StringComparison.OrdinalIgnoreCase)) ||
+         (IsExactModel(identity.Model, "PH18-71") &&
+          string.Equals(identity.BoardProduct?.Trim(), "EQS_RTX", StringComparison.OrdinalIgnoreCase)));
 
     // The ROM loader uses FANM plus a five-slot group offset. Mode names are
     // qualified against the actual WMI mode, FANM, loaded slot and full factory bytes.

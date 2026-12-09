@@ -93,7 +93,9 @@ public sealed class Ph1671DiscoveryTuningAndActpTests
     }
 
     [TestMethod]
-    public void DiscoveryEcActpReadsAndAppliesQualifiedPresets()
+    [DataRow("PH16-71", "Discovery_RTX", true)]
+    [DataRow("PH18-71", "EQS_RTX", false)]
+    public void DiscoveryEcActpReadsAndAppliesQualifiedPresets(string model, string board, bool liveTested)
     {
         var ops = new Ph1671FakeDeviceOps();
         ops.SeedErm4(AcerErm4Table.Phn1671Base, LivePh1671Erm4);
@@ -114,16 +116,32 @@ public sealed class Ph1671DiscoveryTuningAndActpTests
         Assert.AreEqual((byte?)0x09, code);
         Assert.IsNull(watts);
 
-        var actp = new AdapterPowerLimitService(() => backend, () => "Predator PH16-71", () => DiscoveryIdentity);
+        var identity = new FanReferenceIdentity($"Predator {model}", EcVersion: "1.06") { BoardProduct = board };
+        var actp = new AdapterPowerLimitService(() => backend, () => $"Predator {model}", () => identity);
+        Assert.IsTrue(actp.IsKnownActpModelCandidate);
         Assert.IsNotNull(actp.CurrentProfile);
-        Assert.IsTrue(actp.CurrentProfile.IsLiveTested);
-        Assert.AreEqual("PH16-71", actp.CurrentProfile.ModelId);
+        Assert.AreEqual(liveTested, actp.CurrentProfile.IsLiveTested);
+        Assert.AreEqual(model, actp.CurrentProfile.ModelId);
         // Without EC staging updating XRAM 0x05DE (EUBC not full-seeded so inlet=Unknown -> verifyStaging=false),
         // ApplyPreset writes 0x08 to 0xFE70856D and reads back 230 W.
         var applied = actp.ApplyPreset(230);
         Assert.IsTrue(applied.Success, applied.Status);
         Assert.AreEqual((byte)0x08, ops.PhysicalBytes[eramBase + 0x6D]);
         Assert.AreEqual(230, applied.ReadbackWatts);
+    }
+
+    [TestMethod]
+    public void EqsActpRejectsUnmatchedBoardVersionAndProduct()
+    {
+        var identity = new FanReferenceIdentity("Predator PH18-71", "V1.18", "1.06") { BoardProduct = "EQS_RTX" };
+        var service = new AdapterPowerLimitService(() => null, () => "Predator PH18-71", () => identity);
+        Assert.IsNotNull(service.CurrentProfile);
+        identity = identity with { BoardProduct = "Discovery_RTX" };
+        Assert.IsNull(service.CurrentProfile);
+        identity = identity with { BoardProduct = "EQS_RTX", EcVersion = "1.07" };
+        Assert.IsNull(service.CurrentProfile);
+        identity = DiscoveryIdentity;
+        Assert.IsNull(service.CurrentProfile);
     }
 
     [TestMethod]

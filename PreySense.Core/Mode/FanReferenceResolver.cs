@@ -319,8 +319,8 @@ public static class FanReferenceResolver
         bool groupKnown = directEcVariantBit is >= 0 and < 4;
         return new FanReferenceResolution(
             hasVerifiedReference: groupKnown,
-            referenceSource: groupKnown ? "Predator PH16-71 (Discovery_RTX ZGRB-E EC 1.06)"
-                : "Discovery_RTX native reference; live factory qualification pending",
+            referenceSource: groupKnown ? $"{identity.Model} ({identity.BoardProduct} ZGRB-E EC 1.06)"
+                : "ZGRB-E native reference; live factory qualification pending",
             variantBit: directEcVariantBit.GetValueOrDefault(),
             variantSource: groupKnown ? FanVariantSource.DirectEcXramSelector : FanVariantSource.None,
             identity: identity, variantDetail: directEcDetail,

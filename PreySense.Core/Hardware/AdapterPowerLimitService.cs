@@ -99,6 +99,14 @@ public sealed class AdapterPowerLimitService
         "PH16-71", "Predator Discovery ACTP", "ACTP (0x6D)", QuantaNitroActpPhysicalAddress, Preset330WWatts, "330 W", true,
         [new(Preset180WCode, Preset180WWatts), new(Preset230WCode, FactoryDefaultWatts), new(Preset330WCode, Preset330WWatts)]);
 
+    // Same ZGRB-E firmware and ERAM/ACTP mapping; physical apply/restore on PH18-71 remains unverified.
+    private static readonly AdapterPowerLimitProfile EqsProfile = DiscoveryProfile with
+    {
+        ModelId = "PH18-71",
+        PlatformName = "Predator EQS ACTP",
+        IsLiveTested = false
+    };
+
     private ulong? _resolvedAddress;
     private string _addressEvidence = string.Empty;
 
@@ -289,8 +297,15 @@ public sealed class AdapterPowerLimitService
                 return ZpcProfile;
             if (MatchesModelToken(model, ZgrjProfile.ModelId) && CompassFanReference.Matches(identity))
                 return ZgrjProfile;
-            if (MatchesModelToken(model, DiscoveryProfile.ModelId) && DiscoveryFanReference.Matches(identity))
-                return DiscoveryProfile;
+            if (DiscoveryFanReference.Matches(identity))
+            {
+                if (MatchesModelToken(model, DiscoveryProfile.ModelId) &&
+                    MatchesModelToken(identity!.Model, DiscoveryProfile.ModelId))
+                    return DiscoveryProfile;
+                if (MatchesModelToken(model, EqsProfile.ModelId) &&
+                    MatchesModelToken(identity!.Model, EqsProfile.ModelId))
+                    return EqsProfile;
+            }
             return null;
         }
     }
@@ -312,7 +327,8 @@ public sealed class AdapterPowerLimitService
             return MatchesModelToken(model, MacanProfile.ModelId) ||
                    MatchesModelToken(model, ZpcProfile.ModelId) ||
                    MatchesModelToken(model, ZgrjProfile.ModelId) ||
-                   MatchesModelToken(model, DiscoveryProfile.ModelId);
+                   MatchesModelToken(model, DiscoveryProfile.ModelId) ||
+                   MatchesModelToken(model, EqsProfile.ModelId);
         }
     }
 
@@ -765,7 +781,10 @@ public sealed class AdapterPowerLimitService
 
     private static bool UsesChargerStaging(AdapterPowerLimitProfile profile) =>
         ReferenceEquals(profile, MacanProfile) || ReferenceEquals(profile, ZpcProfile) ||
-        ReferenceEquals(profile, ZgrjProfile) || ReferenceEquals(profile, DiscoveryProfile);
+        ReferenceEquals(profile, ZgrjProfile) || IsDiscoveryActp(profile);
+
+    private static bool IsDiscoveryActp(AdapterPowerLimitProfile profile) =>
+        ReferenceEquals(profile, DiscoveryProfile) || ReferenceEquals(profile, EqsProfile);
 
     private static bool IsPredatorActp(AdapterPowerLimitProfile profile) =>
         UsesChargerStaging(profile) || profile.ModelId == "PHN16S-71";
@@ -799,7 +818,7 @@ public sealed class AdapterPowerLimitService
         bool TryUseBarrelStaging(out bool active)
         {
             active = inlet.Inlet == PowerInletKind.Barrel;
-            if (!active || (!ReferenceEquals(profile, ZgrjProfile) && !ReferenceEquals(profile, DiscoveryProfile)))
+            if (!active || (!ReferenceEquals(profile, ZgrjProfile) && !IsDiscoveryActp(profile)))
                 return true;
             if (!backend.TryReadIteEcXramByte(0x1604, out byte chargerGate, out _) ||
                 !backend.TryReadIteEcXramByte(0x0540, out byte policyGate, out _))

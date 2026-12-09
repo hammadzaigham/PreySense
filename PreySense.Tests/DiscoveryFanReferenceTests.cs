@@ -10,6 +10,30 @@ public sealed class DiscoveryFanReferenceTests
         { BoardProduct = "Discovery_RTX" };
 
     [TestMethod]
+    public void Ph1871ProbeMatchesDiscoveryFirmwareAndLiveFactorySlot()
+    {
+        var identity = new FanReferenceIdentity("Predator PH18-71", "V1.18", "1.06")
+            { BoardProduct = "EQS_RTX" };
+        Assert.IsTrue(DiscoveryFanReference.Matches(identity));
+        Assert.IsTrue(DiscoveryFanReference.IsModel("PH18-71"));
+        Assert.IsFalse(DiscoveryFanReference.Matches(identity with { BoardProduct = "Discovery_RTX" }));
+        Assert.IsFalse(DiscoveryFanReference.Matches(identity with { EcVersion = "1.07" }));
+        Assert.IsFalse(DiscoveryFanReference.Matches(Identity with { BoardProduct = "EQS_RTX" }));
+        Assert.IsFalse(DiscoveryFanReference.Matches(identity with { BoardProduct = null }));
+
+        // Actual Probe v1.3.3 #134: Performance, selector 0x32, FANM 2, slot 12.
+        byte[] live = Convert.FromHexString("00ff2b002c000000000001052f26302706d606d60205332a342b079e076c0305372e382f0802083404053b323c3308ca08ca05ff3f36403709f609f606ff433a443b0a8c0a8c07ff473e483f0bb80bb808ff4b424c430d160ce409ff7f4650470e740e740aff7f7f534b109a109a0bff7f7f7f4e12c012c0000000000000000000000000");
+        Assert.HasCount(132, live);
+        Assert.IsTrue(DiscoveryFanReference.MatchesFactory(4, 2, 12, 0x32, live));
+        CollectionAssert.AreEqual(DiscoveryFanReference.GetRawSlot(12), live[..120]);
+        Assert.IsFalse(DiscoveryFanReference.MatchesFactory(4, 2, 12, 0x31, live));
+        var resolution = FanReferenceResolver.Resolve(identity, directEcVariantBit: 2);
+        Assert.IsTrue(resolution.HasVerifiedReference);
+        Assert.AreSame(NativeFanTableLayout.Discovery, resolution.Layout);
+        StringAssert.Contains(resolution.ReferenceSource, "PH18-71");
+    }
+
+    [TestMethod]
     public void AllTwentyFactoryTablesRoundTripAndAcceptZero()
     {
         Assert.IsTrue(DiscoveryFanReference.Matches(Identity));
