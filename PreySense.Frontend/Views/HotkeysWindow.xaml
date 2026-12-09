@@ -1,4 +1,4 @@
-<Window x:Class="PreySense.Frontend.Views.HotkeysWindow"
+<Window AutomationProperties.AutomationId="Hotkeys.Window" x:Class="PreySense.Frontend.Views.HotkeysWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:PreySense.Frontend.Controls"

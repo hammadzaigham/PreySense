@@ -10,6 +10,8 @@ public partial class HotkeysWindow : Window
     {
         InitializeComponent();
         ShortcutInput.Text = ConfigurationService.Instance.GetCurrent().General.OverlayHotkey ?? string.Empty;
+        if (ShortcutInput.Text.Length > 0 && Application.Current.MainWindow is MainWindow { IsOverlayHotkeyRegistered: false })
+            StatusText.Text = LocalizationService.Get("Hotkey_Unavailable");
     }
 
     private void Reset_Click(object sender, RoutedEventArgs e)

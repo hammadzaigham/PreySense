@@ -173,6 +173,8 @@ public class LocalizationTests
             "Dark", "Light", "Glass", "Grey", "White", "Auto", "Max", "Manual", "Off", "On",
             "Horizontal", "Vertical", "Custom", "None", "Optimus", "▲", "▼", "—", "•", "%",
             "0%", "50%", "80%", "100%", "True", "False", "NaN",
+            // Physical key legends are intentionally invariant across languages.
+            "Predator", "Predator + G", "Predator + R", "Predator + 1–5",
         };
         var allowContains = new[]
         {

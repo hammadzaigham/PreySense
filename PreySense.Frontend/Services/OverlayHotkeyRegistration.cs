@@ -27,6 +27,8 @@ internal sealed class OverlayHotkeyRegistration : IDisposable
         ConfigurationService.Instance.ConfigurationChanged += OnConfigurationChanged;
     }
 
+    public bool IsRegistered => _registered is not null;
+
     public bool TrySet(KeyboardShortcut? shortcut, bool persist = true)
     {
         if (_disposed) return false;
@@ -79,7 +81,8 @@ internal sealed class OverlayHotkeyRegistration : IDisposable
         if (msg == WmHotkey && _registered is not null && wParam.ToInt32() == _id)
         {
             handled = true;
-            _toggle();
+            try { _toggle(); }
+            catch (Exception ex) { AppLogger.Error($"Overlay hotkey failed: {ex.Message}"); }
         }
         return IntPtr.Zero;
     }
@@ -89,8 +92,11 @@ internal sealed class OverlayHotkeyRegistration : IDisposable
         if (_disposed) return;
         _disposed = true;
         ConfigurationService.Instance.ConfigurationChanged -= OnConfigurationChanged;
-        if (_registered is not null) UnregisterHotKey(_source.Handle, _id);
-        _source.RemoveHook(WndProc);
+        if (!_source.IsDisposed)
+        {
+            if (_registered is not null) UnregisterHotKey(_source.Handle, _id);
+            _source.RemoveHook(WndProc);
+        }
     }
 
     [DllImport("user32.dll", SetLastError = true)]

@@ -1,4 +1,6 @@
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 using PreySense.Core.Configuration;
 using PreySense.Frontend.Services;
 
@@ -23,6 +25,17 @@ public partial class CustomThemeWindow : Window
         BorderHex.Text = palette.Border;
         AccentHex.Text = palette.Accent;
         ErrorText.Text = string.Empty;
+    }
+
+    private void Color_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (sender is not TextBox box || !ThemePalettes.IsRgb(box.Text.Trim())) return;
+        if (FindName(box.Name.Replace("Hex", "Swatch", StringComparison.Ordinal)) is Border swatch)
+        {
+            var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(box.Text.Trim()));
+            brush.Freeze();
+            swatch.Background = brush;
+        }
     }
 
     private void Reset_Click(object sender, RoutedEventArgs e) =>

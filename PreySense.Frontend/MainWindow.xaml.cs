@@ -17,6 +17,8 @@ namespace PreySense.Frontend
         private Services.KeyboardHook? _keyboardHook;
         private OverlayHotkeyRegistration? _overlayHotkey;
 
+        internal bool IsOverlayHotkeyRegistered => _overlayHotkey?.IsRegistered == true;
+
         internal bool TrySetOverlayHotkey(PreySense.Core.Configuration.KeyboardShortcut? shortcut) =>
             _overlayHotkey?.TrySet(shortcut) == true;
         private Services.TrayIconManager? _trayIconManager;

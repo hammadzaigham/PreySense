@@ -37,6 +37,22 @@ public class ThemeConfigurationTests
     }
 
     [TestMethod]
+    public void IncompleteCustomPaletteFallsBackWithoutDiscardingOtherPreferences()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"PreySenseTheme-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(path, """{"SchemaVersion":4,"General":{"Theme":"Custom","CustomTheme":{"Background":"#111111"},"Language":"fr-FR"}}""");
+            using var service = new ConfigurationService(path);
+            var general = service.GetCurrent().General;
+            Assert.AreEqual(ApplicationTheme.Graphite, general.Theme);
+            Assert.IsNull(general.CustomTheme);
+            Assert.AreEqual("fr-FR", general.Language);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [TestMethod]
     public void UnknownSystemThemePreferenceLoadsAndIsSavedAsDark()
     {
         string path = Path.Combine(Path.GetTempPath(), $"PreySenseTheme-{Guid.NewGuid():N}.json");
