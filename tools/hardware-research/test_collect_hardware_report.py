@@ -44,12 +44,16 @@ $raw[120] = 0xA5
 $decoded = ConvertFrom-AcerFanTable $raw $identity 0x5570
 $decoded | ConvertTo-Json -Depth 5 -Compress
 """
-        result = self.run_collector_fixture(script)
-        decoded = json.loads(result.stdout)
-        self.assertEqual(decoded["recordSizeBytes"], 10)
-        self.assertEqual(len(decoded["stages"]), 12)
-        self.assertEqual(decoded["terminalCpuTargetRpm"], 5900)
-        self.assertEqual(decoded["terminalGpuTargetRpm"], 6100)
+        for model, board in (("PH16-71", "Discovery_RTX"), ("PH18-71", "EQS_RTX")):
+            with self.subTest(model=model):
+                result = self.run_collector_fixture(
+                    script.replace("PH16-71", model).replace("Discovery_RTX", board)
+                )
+                decoded = json.loads(result.stdout)
+                self.assertEqual(decoded["recordSizeBytes"], 10)
+                self.assertEqual(len(decoded["stages"]), 12)
+                self.assertEqual(decoded["terminalCpuTargetRpm"], 5900)
+                self.assertEqual(decoded["terminalGpuTargetRpm"], 6100)
 
     def test_discovery_decode_rejects_mismatched_board_product(self):
         script = r"""
@@ -83,8 +87,12 @@ for ($i = 0; $i -lt 12; $i++) {
 $decoded = ConvertFrom-AcerFanTable $raw $identity 0x5570
 if ($null -eq $decoded) { 'null' } else { $decoded | ConvertTo-Json -Depth 5 -Compress }
 """
-        result = self.run_collector_fixture(script)
-        self.assertEqual(result.stdout.strip(), "null")
+        for model, board in (("PH16-71", "Other_Board"), ("PH18-71", "Discovery_RTX"), ("PH16-71", "EQS_RTX")):
+            with self.subTest(model=model, board=board):
+                result = self.run_collector_fixture(
+                    script.replace("PH16-71", model).replace("Other_Board", board)
+                )
+                self.assertEqual(result.stdout.strip(), "null")
 
     def test_max_fan_measurement_skips_when_starting_mode_is_unknown(self):
         script = r"""

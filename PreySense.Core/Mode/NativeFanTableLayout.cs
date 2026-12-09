@@ -306,10 +306,10 @@ public sealed record NativeFanTableLayout
             IsReachableInNormalCooling: true,
             Notes: "Stage 10 is the highest normal cooling stage (Performance carries a meaningful 77 °C GPU fall threshold)."));
 
-    /// <summary>Discovery_RTX ZGRB-E EC 1.06: twelve ten-byte native records, with a common thermal stage.</summary>
+    /// <summary>Discovery_RTX / EQS_RTX ZGRB-E EC 1.06: twelve ten-byte native records, with a common thermal stage.</summary>
     public static NativeFanTableLayout Discovery { get; } = new(
         layoutId: "PH16-71-ZGRB-E",
-        modelFamily: "Predator PH16-71 (Discovery_RTX EC 1.06)",
+        modelFamily: "Predator PH16-71 / PH18-71 (ZGRB-E EC 1.06)",
         recordCount: DiscoveryFanReference.StageCount,
         recordSize: DiscoveryFanReference.RecordSize,
         snapshotLength: StandardSnapshotLength,
