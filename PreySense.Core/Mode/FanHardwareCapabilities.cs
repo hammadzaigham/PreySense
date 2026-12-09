@@ -90,7 +90,7 @@ public sealed record FanHardwareCapabilities
 
     public static FanHardwareCapabilities DiscoveryEc106 { get; } = new()
     {
-        Model = "Predator PH16-71",
+        Model = "Predator PH16-71 / PH18-71",
         EcVersion = "1.06",
         MaxCpuRpm = DiscoveryFanReference.MaxCpuRpm,
         MaxGpuRpm = DiscoveryFanReference.MaxGpuRpm,
@@ -100,7 +100,7 @@ public sealed record FanHardwareCapabilities
         AbsoluteRpmSupported = true,
         NativeTableSoftwareSupported = true,
         FirmwareTableSupported = true,
-        Notes = "Firmware-derived 12 x 10 native table with a common thermal stage, separate RPM words, and verified ROM-reload/XRAM restoration."
+        Notes = "Shared ZGRB-E 12 x 10 native table with a common thermal stage and separate RPM words. ROM-reload/XRAM restoration physically verified on PH16-71; PH18-71 live factory readback matched, physical write/restoration pending."
     };
 
     public string Model { get; init; } = "";

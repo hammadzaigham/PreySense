@@ -12,6 +12,7 @@ public sealed class FanHardwareProfileRegistryTests
         yield return [FanFamilyId.Macan, new FanReferenceIdentity("Predator PHN16-73", BiosVersion: "V1.28", EcVersion: "1.08") { BoardProduct = "Macan_ARX" }, NativeFanTableLayout.Macan, FanHardwareCapabilities.Phn1673Ec108];
         yield return [FanFamilyId.Compass, new FanReferenceIdentity("Predator PHN16-71", EcVersion: "1.05"), NativeFanTableLayout.Compass, FanHardwareCapabilities.Phn1671Ec105];
         yield return [FanFamilyId.Discovery, new FanReferenceIdentity("Predator PH16-71", EcVersion: "1.06") { BoardProduct = "Discovery_RTX" }, NativeFanTableLayout.Discovery, FanHardwareCapabilities.DiscoveryEc106];
+        yield return [FanFamilyId.Discovery, new FanReferenceIdentity("Predator PH18-71", BiosVersion: "V1.18", EcVersion: "1.06") { BoardProduct = "EQS_RTX" }, NativeFanTableLayout.Discovery, FanHardwareCapabilities.DiscoveryEc106];
         yield return [FanFamilyId.Zpc, new FanReferenceIdentity("Predator PH16-73", EcVersion: "1.05"), NativeFanTableLayout.Emira, FanHardwareCapabilities.Ph1673Ec105];
     }
 

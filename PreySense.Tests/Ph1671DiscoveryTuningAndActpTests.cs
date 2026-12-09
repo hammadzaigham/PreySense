@@ -93,7 +93,9 @@ public sealed class Ph1671DiscoveryTuningAndActpTests
     }
 
     [TestMethod]
-    public void DiscoveryEcActpReadsAndAppliesQualifiedPresets()
+    [DataRow("PH16-71", "Discovery_RTX", true)]
+    [DataRow("PH18-71", "EQS_RTX", false)]
+    public void DiscoveryEcActpReadsAndAppliesQualifiedPresets(string model, string board, bool liveTested)
     {
         var ops = new Ph1671FakeDeviceOps();
         ops.SeedErm4(AcerErm4Table.Phn1671Base, LivePh1671Erm4);
@@ -114,16 +116,32 @@ public sealed class Ph1671DiscoveryTuningAndActpTests
         Assert.AreEqual((byte?)0x09, code);
         Assert.IsNull(watts);
 
-        var actp = new AdapterPowerLimitService(() => backend, () => "Predator PH16-71", () => DiscoveryIdentity);
+        var identity = new FanReferenceIdentity($"Predator {model}", EcVersion: "1.06") { BoardProduct = board };
+        var actp = new AdapterPowerLimitService(() => backend, () => $"Predator {model}", () => identity);
+        Assert.IsTrue(actp.IsKnownActpModelCandidate);
         Assert.IsNotNull(actp.CurrentProfile);
-        Assert.IsTrue(actp.CurrentProfile.IsLiveTested);
-        Assert.AreEqual("PH16-71", actp.CurrentProfile.ModelId);
+        Assert.AreEqual(liveTested, actp.CurrentProfile.IsLiveTested);
+        Assert.AreEqual(model, actp.CurrentProfile.ModelId);
         // Without EC staging updating XRAM 0x05DE (EUBC not full-seeded so inlet=Unknown -> verifyStaging=false),
         // ApplyPreset writes 0x08 to 0xFE70856D and reads back 230 W.
         var applied = actp.ApplyPreset(230);
         Assert.IsTrue(applied.Success, applied.Status);
         Assert.AreEqual((byte)0x08, ops.PhysicalBytes[eramBase + 0x6D]);
         Assert.AreEqual(230, applied.ReadbackWatts);
+    }
+
+    [TestMethod]
+    public void EqsActpRejectsUnmatchedBoardVersionAndProduct()
+    {
+        var identity = new FanReferenceIdentity("Predator PH18-71", "V1.18", "1.06") { BoardProduct = "EQS_RTX" };
+        var service = new AdapterPowerLimitService(() => null, () => "Predator PH18-71", () => identity);
+        Assert.IsNotNull(service.CurrentProfile);
+        identity = identity with { BoardProduct = "Discovery_RTX" };
+        Assert.IsNull(service.CurrentProfile);
+        identity = identity with { BoardProduct = "EQS_RTX", EcVersion = "1.07" };
+        Assert.IsNull(service.CurrentProfile);
+        identity = DiscoveryIdentity;
+        Assert.IsNull(service.CurrentProfile);
     }
 
     [TestMethod]
@@ -168,6 +186,34 @@ public sealed class Ph1671DiscoveryTuningAndActpTests
         };
         Assert.IsFalse(controller.TryApply(0x01, target, out _));
         Assert.AreEqual(writesBefore + 1, ops.XramWriteCount);
+    }
+
+    [TestMethod]
+    public void Ph1871ControllerQualifiesCapturedSlotAndRestoresNativeTable()
+    {
+        var ops = new Ph1671FakeDeviceOps();
+        var identity = new FanReferenceIdentity("Predator PH18-71", "V1.18", "1.06") { BoardProduct = "EQS_RTX" };
+        byte[] live = Convert.FromHexString("00ff2b002c000000000001052f26302706d606d60205332a342b079e076c0305372e382f0802083404053b323c3308ca08ca05ff3f36403709f609f606ff433a443b0a8c0a8c07ff473e483f0bb80bb808ff4b424c430d160ce409ff7f4650470e740e740aff7f7f534b109a109a0bff7f7f7f4e12c012c0000000000000000000000000");
+        ops.XramBytes[DiscoveryFanReference.VariantSelectorAddress] = 0x32;
+        ops.XramBytes[DiscoveryFanReference.FanmAddress] = 2;
+        ops.XramBytes[DiscoveryFanReference.LoadedSlotAddress] = 12;
+        ops.XramBytes[DiscoveryFanReference.StageAddress] = 2;
+        for (int i = 0; i < live.Length; i++)
+            ops.XramBytes[(ushort)(DiscoveryFanReference.TableBaseAddress + i)] = live[i];
+
+        using var backend = CreateInitializedBackend(ops);
+        var controller = new DiscoveryFirmwareFanController(() => backend, () => identity,
+            (out byte mode) => { mode = 4; return true; }, () => true);
+        Assert.IsTrue(controller.TryGetFactory(4, out var factory));
+        Assert.IsNotNull(factory);
+        Assert.AreEqual(2, factory.VariantBit);
+        byte[] target = DiscoveryFanReference.BuildSoftwareTargets(factory, 0, 3200);
+        Assert.IsTrue(controller.TryApply(4, target, out string detail), detail);
+        Assert.IsTrue(controller.CheckOwnership());
+        Assert.IsTrue(controller.TryRestore(out detail), detail);
+        for (int i = 0; i < live.Length; i++)
+            Assert.AreEqual(live[i], ops.XramBytes[(ushort)(DiscoveryFanReference.TableBaseAddress + i)]);
+        Assert.IsFalse(controller.HasOwnedTable);
     }
 
     private static PreySenseDriverBackend CreateInitializedBackend(Ph1671FakeDeviceOps ops)

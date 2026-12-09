@@ -267,11 +267,14 @@ function ConvertFrom-AcerFanTable {
         $SystemInfo.bios.smbiosBiosVersion -match '^V?1\.20$' -and $SystemInfo.ecVersion -match '^1\.(05|5)$' -and $chipId -eq 0x5570
     $isEmira = $SystemInfo.computerSystem.model -match '^(Predator\s+)?PH16-73$' -and
         $SystemInfo.bios.smbiosBiosVersion -match '^V?1\.53$' -and $SystemInfo.ecVersion -match '^1\.(05|5)$' -and $chipId -eq 0x5570
-    # Prefer BoardProduct when present (matches app Discovery_RTX gate); allow decode if board is unknown.
-    $isDiscovery = $SystemInfo.computerSystem.model -match '^(Predator\s+)?PH16-71$' -and
-        $SystemInfo.ecVersion -match '^1\.(06|6)$' -and $chipId -eq 0x5570 -and
-        ($null -eq $SystemInfo.baseBoard -or [string]::IsNullOrWhiteSpace([string]$SystemInfo.baseBoard.product) -or
-         [string]$SystemInfo.baseBoard.product -eq 'Discovery_RTX')
+    # Decode the shared ZGRB-E layout for the qualified model/board pair.
+    # Preserve the existing PH16-71 read-only fallback for missing board metadata.
+    $isDiscovery = $SystemInfo.ecVersion -match '^1\.(06|6)$' -and $chipId -eq 0x5570 -and
+        (($SystemInfo.computerSystem.model -match '^(Predator\s+)?PH16-71$' -and
+          ($null -eq $SystemInfo.baseBoard -or [string]::IsNullOrWhiteSpace([string]$SystemInfo.baseBoard.product) -or
+           [string]$SystemInfo.baseBoard.product -eq 'Discovery_RTX')) -or
+         ($SystemInfo.computerSystem.model -match '^(Predator\s+)?PH18-71$' -and
+          [string]$SystemInfo.baseBoard.product -eq 'EQS_RTX'))
     $recordSize = if ($isCompass -or $isDiscovery) { 10 } else { 11 }
     $stageCount = if ($isCompass -or $isEmira) { 11 } else { 12 }
     $stages = New-Object System.Collections.Generic.List[object]
@@ -2487,7 +2490,8 @@ if ($CpuReport.preySenseDriver.status -eq 'supported' -and ('PreySenseEcProbe' -
         $board = [string]$SystemInfo.baseBoard.product
         $base = $null
         if ($model -match '^(Predator\s+)?PHN16S-I51$' -and $board -eq 'FPACE_PTB') { $base = [uint64]4269802496 }
-        elseif ($model -match '^(Predator\s+)?PH16-71$' -and $board -eq 'Discovery_RTX') { $base = [uint64]4268786688 }
+        elseif (($model -match '^(Predator\s+)?PH16-71$' -and $board -eq 'Discovery_RTX') -or
+                ($model -match '^(Predator\s+)?PH18-71$' -and $board -eq 'EQS_RTX')) { $base = [uint64]4268786688 }
         if ($null -ne $base) {
             $confirmed = $false
             foreach ($file in @(Get-ChildItem -LiteralPath $AcpiDir -Filter 'DSDT_*.bin' -File)) {
