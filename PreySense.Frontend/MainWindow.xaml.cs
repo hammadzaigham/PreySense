@@ -15,6 +15,10 @@ namespace PreySense.Frontend
     public partial class MainWindow : Window
     {
         private Services.KeyboardHook? _keyboardHook;
+        private OverlayHotkeyRegistration? _overlayHotkey;
+
+        internal bool TrySetOverlayHotkey(PreySense.Core.Configuration.KeyboardShortcut? shortcut) =>
+            _overlayHotkey?.TrySet(shortcut) == true;
         private Services.TrayIconManager? _trayIconManager;
         private Services.HidDeviceArrivalWatcher? _hidArrivalWatcher;
         private bool _isExplicitExit = false;
@@ -127,6 +131,9 @@ namespace PreySense.Frontend
             Closed += (_, _) => Services.UpdateCheckService.StateChanged -= OnUpdateStateChanged;
             OnUpdateStateChanged(null, EventArgs.Empty);
 
+            if (_hwndSource is not null)
+                _overlayHotkey = new OverlayHotkeyRegistration(_hwndSource, OverlayBridge.Toggle);
+
             // Setup Predator Sense Key & Combos
             try
             {
@@ -197,6 +204,8 @@ namespace PreySense.Frontend
             _hidArrivalWatcher = null;
             _keyboardHook?.Dispose();
             _keyboardHook = null;
+            _overlayHotkey?.Dispose();
+            _overlayHotkey = null;
             if (_trayIconManager != null)
             {
                 _hwndSource?.RemoveHook(_trayIconManager.WndProc);

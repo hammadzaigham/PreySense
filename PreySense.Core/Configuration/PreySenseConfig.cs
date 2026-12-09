@@ -106,7 +106,7 @@ namespace PreySense.Core.Configuration
     }
 
     [JsonConverter(typeof(ApplicationThemeJsonConverter))]
-    public enum ApplicationTheme { Dark, Light, Glass, Charcoal, Graphite, Midnight, Predator, Nord, Mocha, OledBlack, Obsidian, Ember, Forest, Paper }
+    public enum ApplicationTheme { Dark, Light, Glass, Charcoal, Graphite, Midnight, Predator, Nord, Mocha, OledBlack, Obsidian, Ember, Forest, Paper, Custom }
 
     public sealed class ApplicationThemeJsonConverter : JsonConverter<ApplicationTheme>
     {
@@ -161,6 +161,8 @@ namespace PreySense.Core.Configuration
         public ApplicationTheme? Theme { get; set; } = DefaultTheme;
         public AccentColorMode AccentMode { get; set; } = AccentColorMode.ThemeDefault;
         public string CustomAccentColor { get; set; } = "#00AEC7";
+        public ApplicationPalette? CustomTheme { get; set; }
+        public string? OverlayHotkey { get; set; }
 
         /// <summary>Automatic update check frequency. Defaults to Daily.</summary>
         public UpdateCheckFrequency UpdateCheckFrequency { get; set; } = UpdateCheckFrequency.Daily;

@@ -15,10 +15,11 @@ public sealed record OverlayPalette(
 
 public static class ThemePalettes
 {
-    public static ApplicationPalette Application(ApplicationTheme theme) => theme switch
+    public static ApplicationPalette Application(ApplicationTheme theme, GeneralConfig? general = null) => theme switch
     {
         ApplicationTheme.Light => new("#F3F4F6", "#FFFFFF", "#F3F4F6", "#111418", "#4D5562", "#E2E6ED", "#007A8C"),
         ApplicationTheme.Charcoal => new("#0C0D10", "#14161B", "#1B1E25", "#F2F4F8", "#A2AAB8", "#2A2E38", "#00AEC7"),
+        ApplicationTheme.Custom => general?.CustomTheme is { } custom && IsReadable(custom) ? custom : Application(ApplicationTheme.Graphite),
         ApplicationTheme.Graphite => new("#181818", "#232323", "#2E2E2E", "#F6F5F1", "#C2BFB8", "#53514F", "#C8DFC3"),
         ApplicationTheme.Midnight => new("#0B1120", "#111B2E", "#1B2941", "#EDF3FF", "#B3C4E2", "#3C5276", "#88B6FF"),
         ApplicationTheme.Predator => new("#100F1B", "#19172A", "#25223B", "#F3EDFF", "#C4BAE0", "#534A72", "#68E4E5"),
@@ -55,7 +56,7 @@ public static class ThemePalettes
     private static OverlayPalette MatchApplication(GeneralConfig general)
     {
         var theme = general.Theme ?? GeneralConfig.DefaultTheme;
-        var app = Application(theme);
+        var app = Application(theme, general);
         var (cpu, gpu) = theme switch
         {
             ApplicationTheme.Graphite => ("#90D2CF", "#CAB5E0"),
@@ -71,6 +72,28 @@ public static class ThemePalettes
             _ => OverlayGraphs(theme == ApplicationTheme.Light ? OverlayTheme.Light : OverlayTheme.Dark, null)
         };
         return new(app.Background, app.Text, app.Secondary, app.Accent, cpu, gpu, app.Background);
+    }
+
+    public static double Luminance(string hex)
+    {
+        static double Linear(string value, int offset)
+        {
+            double channel = Convert.ToByte(value.Substring(offset, 2), 16) / 255d;
+            return channel <= 0.04045 ? channel / 12.92 : Math.Pow((channel + 0.055) / 1.055, 2.4);
+        }
+        return 0.2126 * Linear(hex, 1) + 0.7152 * Linear(hex, 3) + 0.0722 * Linear(hex, 5);
+    }
+
+    public static bool IsReadable(ApplicationPalette palette)
+    {
+        if (!palette.IsValid()) return false;
+        foreach (var surface in new[] { palette.Background, palette.Surface, palette.Control })
+        foreach (var text in new[] { palette.Text, palette.Secondary })
+        {
+            double a = Luminance(surface), b = Luminance(text);
+            if ((Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05) < 4.5) return false;
+        }
+        return true;
     }
 
     public static bool IsRgb(string? color) =>

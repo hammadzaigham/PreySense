@@ -1,0 +1,50 @@
+<Window x:Class="PreySense.Frontend.Views.HotkeysWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
+        xmlns:loc="clr-namespace:PreySense.Frontend.Services"
+        Style="{DynamicResource AppWindowRenderingStyle}" Title="{loc:Translate Hotkeys}"
+        Width="460" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False" Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{StaticResource AppFontFamily}">
+    <Border Style="{DynamicResource AppWindowShellStyle}">
+        <DockPanel>
+            <controls:WindowTitleBar DockPanel.Dock="Top" Title="{loc:Translate Hotkeys}"/>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="{StaticResource WindowContentMargin}">
+                    <Border Style="{StaticResource OriginalSectionPanelStyle}">
+                        <StackPanel>
+                            <DockPanel Margin="{DynamicResource StandardRowMargin}">
+                                <TextBlock DockPanel.Dock="Right" Text="Predator" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Translate Hotkey_Dashboard}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
+                            </DockPanel>
+                            <DockPanel Margin="{DynamicResource StandardRowMargin}">
+                                <TextBlock DockPanel.Dock="Right" Text="Predator + G" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Translate Games}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
+                            </DockPanel>
+                            <DockPanel Margin="{DynamicResource StandardRowMargin}">
+                                <TextBlock DockPanel.Dock="Right" Text="Predator + R" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Translate Overlay}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
+                            </DockPanel>
+                            <DockPanel Margin="{DynamicResource StandardRowMargin}">
+                                <TextBlock DockPanel.Dock="Right" Text="Predator + 1–5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Translate Performance_Mode}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource OriginalSectionPanelStyle}">
+                        <StackPanel>
+                            <TextBlock Text="{loc:Translate Overlay_Keyboard_Shortcut}" Style="{StaticResource OriginalSectionTitleStyle}"/>
+                            <TextBlock Text="{loc:Translate Overlay_Keyboard_Shortcut_Hint}" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,6,0,8"/>
+                            <TextBox x:Name="ShortcutInput" Height="34" MaxLength="32" AutomationProperties.Name="{loc:Translate Overlay_Keyboard_Shortcut}"/>
+                            <TextBlock x:Name="StatusText" TextWrapping="Wrap" Foreground="{DynamicResource WarningTextBrush}" Margin="0,6,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <UniformGrid Columns="2">
+                        <Button Content="{loc:Translate Reset}" Style="{StaticResource WindowFooterButtonStyle}" Click="Reset_Click"/>
+                        <Button Content="{loc:Translate Apply}" Style="{StaticResource WindowFooterButtonStyle}" Click="Apply_Click"/>
+                    </UniformGrid>
+                </StackPanel>
+            </ScrollViewer>
+        </DockPanel>
+    </Border>
+</Window>
