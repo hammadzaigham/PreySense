@@ -161,7 +161,7 @@ namespace PreySense.Frontend.ViewModels
             _hw = hw;
             _lightingWorker = new(ApplyLightingRequest,
                 MergeLightingRequests);
-            _selectedThemeIndex = Controls.ThemeChoices.IndexOfApplicationTheme(ThemeManager.LoadAndApply());
+            _selectedThemeIndex = Controls.ThemeChoices.IndexOfApplicationTheme(ThemeManager.CurrentTheme);
             AttachSessionLifecycleHooks();
 
             _dispatcher = Dispatcher.CurrentDispatcher;
@@ -246,10 +246,11 @@ namespace PreySense.Frontend.ViewModels
             var tuningStartupTask = InitializeTuningAndSessionAsync();
             _ = ApplyStartupCpuProcessorPolicyAfterSessionAsync(tuningStartupTask);
             InitializeGameMode();
-            _ = InitializeLcdOverdriveAsync(_hw is MockHardwareService
-                ? null : PreySense.Core.Configuration.ConfigurationService.Instance);
             if (_hw is MockHardwareService)
+            {
+                _ = InitializeLcdOverdriveAsync();
                 InitializeMockHardwareDiscovery();
+            }
             else
                 _ = InitializeHardwareDiscoveryAsync();
         }
