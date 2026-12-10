@@ -146,6 +146,7 @@ public static class Strings
     public static string Cancel => Get(nameof(Cancel));
     public static string Center => Get(nameof(Center));
     public static string Charcoal => Get(nameof(Charcoal));
+    public static string Chassis_Key => Get(nameof(Chassis_Key));
     public static string Check_for_Updates => Get(nameof(Check_for_Updates));
     public static string Choose_a_CPU_boost_option => Get(nameof(Choose_a_CPU_boost_option));
     public static string Clear => Get(nameof(Clear));
@@ -177,6 +178,7 @@ public static class Strings
     public static string Custom_Theme_Invalid => Get(nameof(Custom_Theme_Invalid));
     public static string Cyber_Neon => Get(nameof(Cyber_Neon));
     public static string Cyberpunk => Get(nameof(Cyberpunk));
+    public static string Cycle_Modes => Get(nameof(Cycle_Modes));
     public static string Cylon_Scanner => Get(nameof(Cylon_Scanner));
     public static string Dark => Get(nameof(Dark));
     public static string Debug_Logging => Get(nameof(Debug_Logging));
@@ -359,8 +361,10 @@ public static class Strings
     public static string Hindi => Get(nameof(Hindi));
     public static string Horizontal => Get(nameof(Horizontal));
     public static string Horizontal_Position => Get(nameof(Horizontal_Position));
+    public static string Hotkey_Conflict => Get(nameof(Hotkey_Conflict));
     public static string Hotkey_Dashboard => Get(nameof(Hotkey_Dashboard));
     public static string Hotkey_Invalid => Get(nameof(Hotkey_Invalid));
+    public static string Hotkey_Record => Get(nameof(Hotkey_Record));
     public static string Hotkey_Unavailable => Get(nameof(Hotkey_Unavailable));
     public static string Hotkeys => Get(nameof(Hotkeys));
     public static string Ice => Get(nameof(Ice));
@@ -433,6 +437,8 @@ public static class Strings
     public static string Minimal => Get(nameof(Minimal));
     public static string Mocha => Get(nameof(Mocha));
     public static string Mode => Get(nameof(Mode));
+    public static string Mode_Key => Get(nameof(Mode_Key));
+    public static string Mode_Key_Behavior => Get(nameof(Mode_Key_Behavior));
     public static string Mode_Requires_Ac_Power => Get(nameof(Mode_Requires_Ac_Power));
     public static string Name => Get(nameof(Name));
     public static string Name_A_Z => Get(nameof(Name_A_Z));
@@ -476,8 +482,6 @@ public static class Strings
     public static string Optional => Get(nameof(Optional));
     public static string Orientation => Get(nameof(Orientation));
     public static string Overlay => Get(nameof(Overlay));
-    public static string Overlay_Keyboard_Shortcut => Get(nameof(Overlay_Keyboard_Shortcut));
-    public static string Overlay_Keyboard_Shortcut_Hint => Get(nameof(Overlay_Keyboard_Shortcut_Hint));
     public static string Overlay_Metric_Slots => Get(nameof(Overlay_Metric_Slots));
     public static string Overlay_Settings => Get(nameof(Overlay_Settings));
     public static string PCore_Max_Frequency => Get(nameof(PCore_Max_Frequency));
@@ -521,6 +525,7 @@ public static class Strings
     public static string Request => Get(nameof(Request));
     public static string Reset => Get(nameof(Reset));
     public static string Reset_0_to_factory_power_settings_and_apply_them_now => Get(nameof(Reset_0_to_factory_power_settings_and_apply_them_now));
+    public static string Reset_Alternatives => Get(nameof(Reset_Alternatives));
     public static string Reset_Apply => Get(nameof(Reset_Apply));
     public static string Reset_Mode => Get(nameof(Reset_Mode));
     public static string Reset_To_Default => Get(nameof(Reset_To_Default));
@@ -612,6 +617,7 @@ public static class Strings
     public static string Theme_Secondary_Text => Get(nameof(Theme_Secondary_Text));
     public static string Theme_Surface => Get(nameof(Theme_Surface));
     public static string Theme_Text => Get(nameof(Theme_Text));
+    public static string Toggle_Turbo => Get(nameof(Toggle_Turbo));
     public static string Tooltip_Clear_Artwork_Cache => Get(nameof(Tooltip_Clear_Artwork_Cache));
     public static string Tooltip_Clear_Search => Get(nameof(Tooltip_Clear_Search));
     public static string Tooltip_SteamGridDb_Api_Key => Get(nameof(Tooltip_SteamGridDb_Api_Key));

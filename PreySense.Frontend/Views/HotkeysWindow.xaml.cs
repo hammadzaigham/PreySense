@@ -146,10 +146,12 @@ public partial class HotkeysWindow : Window
     private void ModeKey_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_syncing || ModeKeySelector.SelectedIndex is < 0 or > 1) return;
+        var behavior = (ModeKeyBehavior)ModeKeySelector.SelectedIndex;
         CancelCapture();
         try
         {
-            ConfigurationService.Instance.Update(cfg => cfg.General.ModeKeyBehavior = (ModeKeyBehavior)ModeKeySelector.SelectedIndex);
+            ConfigurationService.Instance.Update(cfg => cfg.General.ModeKeyBehavior = behavior);
+            RefreshRows();
             ShowStatus();
         }
         catch (Exception ex)

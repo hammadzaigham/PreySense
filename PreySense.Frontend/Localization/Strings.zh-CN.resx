@@ -1953,16 +1953,34 @@
   <data name="Hotkey_Dashboard" xml:space="preserve">
     <value>仪表板</value>
   </data>
-  <data name="Overlay_Keyboard_Shortcut" xml:space="preserve">
-    <value>附加叠加层快捷键</value>
-  </data>
-  <data name="Overlay_Keyboard_Shortcut_Hint" xml:space="preserve">
-    <value>外接键盘可输入 Ctrl+Alt+O 等组合键。留空可禁用。</value>
-  </data>
   <data name="Hotkey_Invalid" xml:space="preserve">
-    <value>请使用 Ctrl 或 Alt，可加 Shift，再加字母、数字或 F1–F12。</value>
+    <value>请选择带修饰键的受支持组合键。Windows 保留的快捷键不可用。</value>
   </data>
   <data name="Hotkey_Unavailable" xml:space="preserve">
     <value>无法注册此快捷键，可能已被占用。</value>
+  </data>
+  <data name="Mode_Key" xml:space="preserve">
+    <value>模式键</value>
+  </data>
+  <data name="Mode_Key_Behavior" xml:space="preserve">
+    <value>模式键行为</value>
+  </data>
+  <data name="Chassis_Key" xml:space="preserve">
+    <value>机身按键</value>
+  </data>
+  <data name="Cycle_Modes" xml:space="preserve">
+    <value>循环模式</value>
+  </data>
+  <data name="Toggle_Turbo" xml:space="preserve">
+    <value>切换 Turbo</value>
+  </data>
+  <data name="Hotkey_Record" xml:space="preserve">
+    <value>按下快捷键…</value>
+  </data>
+  <data name="Hotkey_Conflict" xml:space="preserve">
+    <value>此快捷键已分配。</value>
+  </data>
+  <data name="Reset_Alternatives" xml:space="preserve">
+    <value>重置备用快捷键</value>
   </data>
 </root>

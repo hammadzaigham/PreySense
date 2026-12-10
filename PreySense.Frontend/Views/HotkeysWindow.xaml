@@ -44,7 +44,7 @@
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
-                        <controls:SettingDropdownRow x:Name="ModeKeySelector" Title="{loc:Translate Mode_Key_Behavior}" DropdownWidth="180"
+                        <controls:SettingDropdownRow x:Name="ModeKeySelector" Title="{loc:Translate Mode_Key_Behavior}" DropdownWidth="NaN" DropdownMinWidth="180"
                                                      SelectionChanged="ModeKey_SelectionChanged" InputAutomationId="Hotkeys.ModeKeyBehavior">
                             <ComboBoxItem Content="{loc:Translate Cycle_Modes}"/>
                             <ComboBoxItem Content="{loc:Translate Toggle_Turbo}"/>

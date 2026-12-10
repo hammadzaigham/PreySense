@@ -124,7 +124,13 @@ public class SettingsWindowInitializationTests
                     }
                     finally { personalization.Close(); }
                     var hotkeys = new HotkeysWindow();
-                    try { Assert.IsNotNull(hotkeys.FindName("ShortcutInput")); }
+                    try
+                    {
+                        var shortcutRows = (System.Windows.Controls.ItemsControl)hotkeys.FindName("ShortcutRows");
+                        Assert.AreEqual(9, shortcutRows.Items.Count);
+                        Assert.IsNotNull(hotkeys.FindName("ModeKeySelector"));
+                        Assert.AreEqual(Visibility.Collapsed, ((FrameworkElement)hotkeys.FindName("StatusText")).Visibility);
+                    }
                     finally { hotkeys.Close(); }
                     var customTheme = new CustomThemeWindow();
                     try { Assert.IsNotNull(customTheme.FindName("BackgroundHex")); }

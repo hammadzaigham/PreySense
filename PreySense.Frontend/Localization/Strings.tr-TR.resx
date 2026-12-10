@@ -1953,16 +1953,34 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Hotkey_Dashboard" xml:space="preserve">
     <value>Gösterge Paneli</value>
   </data>
-  <data name="Overlay_Keyboard_Shortcut" xml:space="preserve">
-    <value>Ek Katman Kısayolu</value>
-  </data>
-  <data name="Overlay_Keyboard_Shortcut_Hint" xml:space="preserve">
-    <value>Harici klavye için Ctrl+Alt+O gibi bir kombinasyon girin. Devre dışı bırakmak için boş bırakın.</value>
-  </data>
   <data name="Hotkey_Invalid" xml:space="preserve">
-    <value>Ctrl veya Alt, isteğe bağlı Shift ve bir harf, rakam veya F1–F12 kullanın.</value>
+    <value>Değiştirici tuş içeren desteklenen bir kombinasyon seçin. Windows'a ayrılmış kısayollar kullanılamaz.</value>
   </data>
   <data name="Hotkey_Unavailable" xml:space="preserve">
     <value>Kısayol kaydedilemedi. Zaten kullanımda olabilir.</value>
+  </data>
+  <data name="Mode_Key" xml:space="preserve">
+    <value>Mod Tuşu</value>
+  </data>
+  <data name="Mode_Key_Behavior" xml:space="preserve">
+    <value>Mod Tuşu Davranışı</value>
+  </data>
+  <data name="Chassis_Key" xml:space="preserve">
+    <value>Kasa Tuşu</value>
+  </data>
+  <data name="Cycle_Modes" xml:space="preserve">
+    <value>Modlar Arasında Geçiş</value>
+  </data>
+  <data name="Toggle_Turbo" xml:space="preserve">
+    <value>Turbo Aç/Kapat</value>
+  </data>
+  <data name="Hotkey_Record" xml:space="preserve">
+    <value>Kısayola basın…</value>
+  </data>
+  <data name="Hotkey_Conflict" xml:space="preserve">
+    <value>Bu kısayol zaten atanmış.</value>
+  </data>
+  <data name="Reset_Alternatives" xml:space="preserve">
+    <value>Alternatif Kısayolları Sıfırla</value>
   </data>
 </root>

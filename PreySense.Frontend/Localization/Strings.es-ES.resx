@@ -1953,16 +1953,34 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Hotkey_Dashboard" xml:space="preserve">
     <value>Panel principal</value>
   </data>
-  <data name="Overlay_Keyboard_Shortcut" xml:space="preserve">
-    <value>Atajo adicional de superposición</value>
-  </data>
-  <data name="Overlay_Keyboard_Shortcut_Hint" xml:space="preserve">
-    <value>Para un teclado externo, introduce una combinación como Ctrl+Alt+O. Déjalo vacío para desactivarla.</value>
-  </data>
   <data name="Hotkey_Invalid" xml:space="preserve">
-    <value>Usa Ctrl o Alt, opcionalmente Shift, y una letra, número o F1–F12.</value>
+    <value>Elige una combinación compatible con un modificador. Los atajos reservados por Windows no están disponibles.</value>
   </data>
   <data name="Hotkey_Unavailable" xml:space="preserve">
     <value>No se pudo registrar el atajo. Puede estar ya en uso.</value>
+  </data>
+  <data name="Mode_Key" xml:space="preserve">
+    <value>Tecla de modo</value>
+  </data>
+  <data name="Mode_Key_Behavior" xml:space="preserve">
+    <value>Comportamiento de la tecla de modo</value>
+  </data>
+  <data name="Chassis_Key" xml:space="preserve">
+    <value>Tecla del chasis</value>
+  </data>
+  <data name="Cycle_Modes" xml:space="preserve">
+    <value>Recorrer modos</value>
+  </data>
+  <data name="Toggle_Turbo" xml:space="preserve">
+    <value>Alternar Turbo</value>
+  </data>
+  <data name="Hotkey_Record" xml:space="preserve">
+    <value>Pulsa el atajo…</value>
+  </data>
+  <data name="Hotkey_Conflict" xml:space="preserve">
+    <value>Este atajo ya está asignado.</value>
+  </data>
+  <data name="Reset_Alternatives" xml:space="preserve">
+    <value>Restablecer atajos alternativos</value>
   </data>
 </root>
