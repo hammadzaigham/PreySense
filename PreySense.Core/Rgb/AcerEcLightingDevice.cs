@@ -85,6 +85,10 @@ public sealed class AcerEcLightingDevice : IDisposable
             if (instance is null) { diagnostic = "Acer gaming WMI instance is unavailable."; return devices; }
             string path = instance.Path.Path;
             if (capabilities.Keyboard) devices.Add(new(path, capabilities, 0, capabilities.KeyboardZoneCount));
+
+            bool withholdLightbarWrites = AcerEcLightingProtocol.HasKnownRejectedLightbarWrites(
+                PreySense.Core.Hardware.AcerModel.ProductName);
+            var detectedLightbars = new List<string>();
             if (capabilities.Lightbars && AcerEcLightingProtocol.GetLedCommandLength(capabilities.Major, capabilities.Minor) >= 12 &&
                 Matches(metadata, "GetGamingLED", CimType.UInt32, false, CimType.UInt8, true, true))
             {
@@ -96,11 +100,27 @@ public sealed class AcerEcLightingDevice : IDisposable
                     foreach (int side in new[] { 1, 2, 4, 8 })
                     {
                         int count = AcerEcLightingProtocol.DecodeLightbarLedCount(capabilities.Major, capabilities.Minor, side, status, bytes);
-                        if (count > 0) devices.Add(new(path, capabilities, side, count));
+                        if (count <= 0) continue;
+
+                        string target = side switch { 1 => "Front", 2 => "Left", 4 => "Right", 8 => "Rear", _ => "Unknown" };
+                        if (withholdLightbarWrites)
+                            detectedLightbars.Add($"{target} ({count} LEDs)");
+                        else
+                            devices.Add(new(path, capabilities, side, count));
                     }
                 }
             }
-            diagnostic = devices.Count == 0 ? "No supported EC lighting targets confirmed." : $"Confirmed {devices.Count} EC lighting target(s), Acer SMBIOS {capabilities.Major}.{capabilities.Minor}.";
+
+            diagnostic = devices.Count == 0
+                ? "No supported EC lighting targets confirmed."
+                : $"Confirmed {devices.Count} EC lighting target(s), Acer SMBIOS {capabilities.Major}.{capabilities.Minor}.";
+            if (withholdLightbarWrites && capabilities.Lightbars)
+            {
+                string detected = detectedLightbars.Count > 0
+                    ? $" Read-only WMI detected {string.Join(", ", detectedLightbars)}."
+                    : string.Empty;
+                diagnostic += $" {PreySense.Core.Hardware.AcerModel.ProductName} lightbar controls are withheld because this firmware rejects the current SetGamingLED write format. {detected} A model-specific write protocol must be verified before enabling them.";
+            }
         }
         catch (Exception ex)
         {
