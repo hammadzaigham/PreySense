@@ -248,7 +248,7 @@ namespace PreySense.Frontend.ViewModels
                     if (_disposed || revision != Volatile.Read(ref _gpuDisplayRevision)) break;
                     result = await Task.Run(async () =>
                     {
-                        using var gate = await HardwareOperationGate.EnterGpuBaselineCaptureAsync();
+                        using var gate = await GpuDisplayPolicyGate.EnterAsync().ConfigureAwait(false);
                         if (_disposed || revision != Volatile.Read(ref _gpuDisplayRevision))
                             return ((bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled)?)null;
 
@@ -491,6 +491,7 @@ namespace PreySense.Frontend.ViewModels
 
         private async Task<(bool RefreshTelemetry, bool ScheduleReconciliation)> ApplyGpuMuxModeLockedAsync(int muxVal, bool persistPreference)
         {
+            using var policyLease = await GpuDisplayPolicyGate.EnterAsync();
             using var hardwareLease = await HardwareOperationGate.EnterDisplaySwitchAsync();
             bool restoringNvidia = IsGpuIgpuOnlyActive || await Task.Run(_hw.ReadNvidiaDisplayDisabled) == true;
             if (restoringNvidia)
@@ -690,6 +691,7 @@ namespace PreySense.Frontend.ViewModels
                 DdsStatus? finalStatus = readyStatus;
                 (System.Collections.Generic.List<int> Rates, int Current, System.Collections.Generic.IReadOnlyList<DisplayTarget>? Targets, string? PanelGpu, int ExpectedSnapshotGen)? displaySnapshot = null;
 
+                using (await GpuDisplayPolicyGate.EnterAsync().ConfigureAwait(false))
                 using (await HardwareOperationGate.EnterDisplaySwitchAsync().ConfigureAwait(false))
                 {
                     if (_disposed ||
@@ -801,6 +803,7 @@ namespace PreySense.Frontend.ViewModels
             {
                 (bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled) current;
                 GpuProcessSnapshot? processSnapshot = null;
+                using (await GpuDisplayPolicyGate.EnterAsync())
                 using (await HardwareOperationGate.EnterDisplaySwitchAsync())
                 {
                     current = await Task.Run(() => ReadGpuDisplayState(passive: false));
@@ -829,6 +832,7 @@ namespace PreySense.Frontend.ViewModels
                         return;
                 }
 
+                using var policyLease = await GpuDisplayPolicyGate.EnterAsync();
                 using var hardwareLease = await HardwareOperationGate.EnterDisplaySwitchAsync();
 
                 current = await Task.Run(() => ReadGpuDisplayState(passive: false));

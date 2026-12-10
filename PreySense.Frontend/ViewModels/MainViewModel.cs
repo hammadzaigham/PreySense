@@ -302,16 +302,8 @@ namespace PreySense.Frontend.ViewModels
             await gpuTask.ConfigureAwait(false);
         }
 
-        private async Task InitializeGpuCapabilitiesAsync()
-        {
-            await RefreshGpuCapabilitiesAsync().ConfigureAwait(false);
-            if (_disposed || _dispatcher.HasShutdownStarted) return;
-            await _dispatcher.InvokeAsync<Task>(async () =>
-            {
-                if (!_disposed && !IsGpuIgpuOnlyActive && (Volatile.Read(ref _nvidiaAdapterPresent) || IsBiosDiscreteGpuActive))
-                    await RefreshGpuPowerCapAsync(allowWake: true);
-            }).Task.Unwrap();
-        }
+        private Task InitializeGpuCapabilitiesAsync() =>
+            RefreshGpuCapabilitiesAsync();
 
         private bool _startupProcessorPolicyApplied;
 
