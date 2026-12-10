@@ -30,6 +30,7 @@ namespace PreySense.Frontend.ViewModels
         private int _telemetryUiUpdateQueued;
         private TelemetrySnapshot _latestUiSnapshot = TelemetrySnapshot.Empty;
         private bool _disposed;
+        private Task<bool>? _startupBatteryCalibrationReconciliation;
 
         [ObservableProperty] private bool _isAcConnected = true;
 
@@ -223,7 +224,13 @@ namespace PreySense.Frontend.ViewModels
             _turboKeyWatcher.PowerSourceReceived += OnAcerPowerSourceReceived;
             _turboKeyWatcher.BatteryCalibrationEventReceived += OnBatteryCalibrationEventReceived;
             if (_hw is not MockHardwareService)
+            {
                 _turboKeyWatcher.Start();
+                // Acquire sleep protection as early as possible, but await reconciliation before
+                // any saved battery charge-limit settings are restored.
+                _startupBatteryCalibrationReconciliation =
+                    ReconcileBatteryCalibrationBeforeRestoreAsync(refreshSleepGuard: false);
+            }
             // Firmware changes illumination; mirror Fn steps into the editor and saved profile.
             _hidModeKeyWatcher = new HidModeKeyWatcher(HandleModeKeyPressed,
                 delta => HandleFnBrightness(delta, "HID"));
