@@ -469,11 +469,22 @@ public static class BatteryCalibrationService
     /// Only restore a saved charge limit when calibration is inactive or the status class is absent.
     /// An unavailable status method on a present class cannot prove that calibration has ended.
     /// </summary>
-    public static bool CanApplyChargeLimit(BatteryHealthControlReading reading)
+    public static bool CanApplyChargeLimit(
+        BatteryHealthControlReading reading,
+        bool persistedCalibrationInProgress = false)
     {
         ArgumentNullException.ThrowIfNull(reading);
-        return reading.State is BatteryHealthControlState.Full or BatteryHealthControlState.Optimized
-            || (reading.State == BatteryHealthControlState.Unsupported && !reading.IsWmiClassPresent);
+
+        if (reading.State is BatteryHealthControlState.Full or BatteryHealthControlState.Optimized)
+            return true;
+        if (reading.State != BatteryHealthControlState.Unsupported)
+            return false;
+        if (!reading.IsWmiClassPresent)
+            return true;
+
+        // Preserve charge-limit support on older WMI implementations unless a calibration
+        // is known to be active or its sleep request is still held.
+        return !persistedCalibrationInProgress && !IsSleepGuardActive;
     }
 
     public static string FormatLastCalibrated(
