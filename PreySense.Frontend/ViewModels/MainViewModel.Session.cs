@@ -410,7 +410,7 @@ namespace PreySense.Frontend.ViewModels
 
                 var reading = _hw.ReadBatteryHealthControlStatus();
                 PreySense.Battery.BatteryCalibrationService.ReconcileFirmwareState(
-                    reading.State, persistedInProgress);
+                    reading, persistedInProgress);
 
                 if (reading.State != PreySense.Battery.BatteryHealthControlState.Calibration)
                     return;
@@ -432,7 +432,7 @@ namespace PreySense.Frontend.ViewModels
 
                 var confirmed = result.Reading ?? reading;
                 PreySense.Battery.BatteryCalibrationService.ReconcileFirmwareState(
-                    confirmed.State, persistedCalibrationInProgress: true);
+                    confirmed, persistedCalibrationInProgress: true);
                 AppLogger.Log($"Battery calibration could not be stopped before system suspend: {result.Message}");
             }
             catch (Exception ex)
