@@ -354,6 +354,10 @@ public static class BatteryCalibrationService
             {
                 updateConfig(cfg => cfg.Battery.CalibrationInProgress = false);
             }
+            catch (Exception ex)
+            {
+                AppLogger.Log($"Could not persist battery calibration cancellation: {ex.Message}");
+            }
             finally
             {
                 releaseSleepGuard();
