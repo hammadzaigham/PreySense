@@ -313,6 +313,7 @@ public partial class MainViewModel
             {
                 try
                 {
+                    using var policyLease = await GpuDisplayPolicyGate.EnterAsync();
                     using var hardwareLease = await HardwareOperationGate.EnterDisplaySwitchAsync();
                     await Task.Run(ReleaseNativeGpuResources);
                 }
