@@ -118,22 +118,52 @@ namespace PreySense.Frontend.ViewModels
             });
         }
 
-        private async Task ReconcileBatteryCalibrationOnStartupAsync()
+        private async Task<bool> ReconcileBatteryCalibrationBeforeRestoreAsync(bool refreshSleepGuard)
         {
+            bool persistedInProgress = false;
             try
             {
-                bool persistedInProgress = false;
-                try { persistedInProgress = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Battery.CalibrationInProgress; }
-                catch { }
-
-                var reading = await Task.Run(() => _hw.ReadBatteryHealthControlStatus());
-                if (_disposed) return;
-                PreySense.Battery.BatteryCalibrationService.ReconcileFirmwareState(reading.State, persistedInProgress);
+                persistedInProgress = PreySense.Core.Configuration.ConfigurationService.Instance
+                    .GetCurrent().Battery.CalibrationInProgress;
             }
             catch (Exception ex)
             {
-                AppLogger.Log($"Battery calibration startup reconciliation skipped: {ex.Message}");
+                AppLogger.Log($"Could not read persisted battery calibration state: {ex.Message}");
             }
+
+            PreySense.Battery.BatteryHealthControlReading reading;
+            try
+            {
+                reading = await Task.Run(() => _hw.ReadBatteryHealthControlStatus());
+            }
+            catch (Exception ex)
+            {
+                reading = new(
+                    PreySense.Battery.BatteryHealthControlState.TemporarilyInaccessible,
+                    null,
+                    null,
+                    true,
+                    $"BatteryControl status read failed: {ex.Message}");
+            }
+
+            if (_disposed)
+                return false;
+
+            PreySense.Battery.BatteryCalibrationService.ReconcileFirmwareState(
+                reading.State, persistedInProgress);
+
+            if (refreshSleepGuard && PreySense.Battery.BatteryCalibrationService.IsSleepGuardActive)
+                PreySense.Battery.BatteryCalibrationService.RefreshSleepGuard();
+
+            bool canApplyChargeLimit =
+                PreySense.Battery.BatteryCalibrationService.CanApplyChargeLimit(reading.State);
+            if (!canApplyChargeLimit)
+            {
+                AppLogger.Log(
+                    $"Battery charge-limit restore deferred because firmware state is {reading.State}: {reading.Detail}");
+            }
+
+            return canApplyChargeLimit;
         }
 
         private void ApplyPowerSourceTransition(PowerSourceKind source)
@@ -175,10 +205,7 @@ namespace PreySense.Frontend.ViewModels
             _turboKeyWatcher.PowerSourceReceived += OnAcerPowerSourceReceived;
             _turboKeyWatcher.BatteryCalibrationEventReceived += OnBatteryCalibrationEventReceived;
             if (_hw is not MockHardwareService)
-            {
                 _turboKeyWatcher.Start();
-                _ = ReconcileBatteryCalibrationOnStartupAsync();
-            }
             // Firmware changes illumination; mirror Fn steps into the editor and saved profile.
             _hidModeKeyWatcher = new HidModeKeyWatcher(HandleModeKeyPressed,
                 delta => HandleFnBrightness(delta, "HID"));
