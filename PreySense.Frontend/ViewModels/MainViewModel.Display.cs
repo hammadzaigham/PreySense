@@ -214,7 +214,7 @@ namespace PreySense.Frontend.ViewModels
             bool awaitingReturn = _hw is PreySense.Frontend.Services.ProductionHardwareService &&
                                   Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) != 0;
 
-            var result = await Task.Run(() =>
+            var result = await Task.Run(async () =>
             {
                 bool biosDiscrete = false;
                 DdsStatus? dds = _lastDdsStatus;
@@ -235,16 +235,11 @@ namespace PreySense.Frontend.ViewModels
 
                 if (!deferred)
                 {
-                    using var gpuLease = _hw is PreySense.Frontend.Services.ProductionHardwareService
-                        ? PreySense.Core.Services.HardwareOperationGate.TryEnterTelemetry()
-                        : null;
-                    if (_hw is not PreySense.Frontend.Services.ProductionHardwareService || gpuLease != null)
+                    // Hold only the policy gate for DDS; release it before enumerating display modes.
+                    using var policyLease = await PreySense.Core.Services.GpuDisplayPolicyGate.EnterAsync().ConfigureAwait(false);
+                    if (!_disposed && revision == Volatile.Read(ref _gpuDisplayRevision) &&
+                        readGeneration == Volatile.Read(ref _displayReadGeneration) && !ShouldDeferDisplayRefresh())
                         (biosDiscrete, dds, nvidiaDisabled) = ReadGpuDisplayState(passive: true);
-                    else
-                    {
-                        biosDiscrete = IsBiosDiscreteGpuActive;
-                        nvidiaDisabled = ReadWindowsNvidiaDisplayState();
-                    }
                 }
 
                 System.Collections.Generic.List<int>? supportedRates = null;
