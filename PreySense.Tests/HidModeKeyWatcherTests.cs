@@ -4,6 +4,7 @@ using PreySense.Frontend.Services;
 namespace PreySense.Tests;
 
 [TestClass]
+[DoNotParallelize]
 public class HidModeKeyWatcherTests
 {
     private const uint ScPredator = 0x75;
@@ -367,6 +368,11 @@ public class HidModeKeyWatcherTests
     [TestMethod]
     public async Task StartWatchersAndImmediateDispose_DoesNotThrowUnobservedException()
     {
+        // Drain unrelated faulted tasks from earlier tests before observing this class's watchers.
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
         Exception? unobserved = null;
         void Handler(object? sender, UnobservedTaskExceptionEventArgs e)
         {
@@ -386,7 +392,7 @@ public class HidModeKeyWatcherTests
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
-            Assert.IsNull(unobserved);
+            Assert.IsNull(unobserved, unobserved?.ToString());
         }
         finally
         {
