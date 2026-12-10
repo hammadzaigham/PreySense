@@ -239,14 +239,44 @@ public sealed class BatteryCalibrationTests
     }
 
     [TestMethod]
-    public void CanApplyChargeLimit_RequiresStableFirmwareState()
+    public void CanApplyChargeLimit_RequiresAConfirmedInactiveOrAbsentStatusInterface()
     {
-        Assert.IsTrue(BatteryCalibrationService.CanApplyChargeLimit(BatteryHealthControlState.Full));
-        Assert.IsTrue(BatteryCalibrationService.CanApplyChargeLimit(BatteryHealthControlState.Optimized));
-        Assert.IsTrue(BatteryCalibrationService.CanApplyChargeLimit(BatteryHealthControlState.Unsupported));
-        Assert.IsFalse(BatteryCalibrationService.CanApplyChargeLimit(BatteryHealthControlState.Calibration));
-        Assert.IsFalse(BatteryCalibrationService.CanApplyChargeLimit(BatteryHealthControlState.Unknown));
-        Assert.IsFalse(BatteryCalibrationService.CanApplyChargeLimit(BatteryHealthControlState.TemporarilyInaccessible));
+        Assert.IsTrue(BatteryCalibrationService.CanApplyChargeLimit(
+            new BatteryHealthControlReading(BatteryHealthControlState.Full, 0, 0, true, "Full")));
+        Assert.IsTrue(BatteryCalibrationService.CanApplyChargeLimit(
+            new BatteryHealthControlReading(BatteryHealthControlState.Optimized, 1, 0, true, "Optimized")));
+        Assert.IsTrue(BatteryCalibrationService.CanApplyChargeLimit(
+            new BatteryHealthControlReading(BatteryHealthControlState.Unsupported, null, null, false, "No WMI class")));
+        Assert.IsFalse(BatteryCalibrationService.CanApplyChargeLimit(
+            new BatteryHealthControlReading(BatteryHealthControlState.Unsupported, null, null, true, "Status method unavailable")));
+        Assert.IsFalse(BatteryCalibrationService.CanApplyChargeLimit(
+            new BatteryHealthControlReading(BatteryHealthControlState.Calibration, 2, 0, true, "Calibration")));
+        Assert.IsFalse(BatteryCalibrationService.CanApplyChargeLimit(
+            new BatteryHealthControlReading(BatteryHealthControlState.Unknown, null, 0, true, "Unknown")));
+        Assert.IsFalse(BatteryCalibrationService.CanApplyChargeLimit(
+            new BatteryHealthControlReading(BatteryHealthControlState.TemporarilyInaccessible, null, null, true, "Transient")));
+    }
+
+    [TestMethod]
+    public void ReconcileFirmwareState_UnsupportedStatusMethodDoesNotClearPersistedCalibration()
+    {
+        var config = new PreySenseConfig();
+        config.Battery.CalibrationInProgress = true;
+        int acquireCalls = 0;
+        int releaseCalls = 0;
+        var reading = new BatteryHealthControlReading(
+            BatteryHealthControlState.Unsupported, null, null, true, "Status method unavailable");
+
+        BatteryCalibrationService.ReconcileFirmwareState(
+            reading,
+            persistedCalibrationInProgress: true,
+            updateConfig: update => update(config),
+            acquireSleepGuard: () => acquireCalls++,
+            releaseSleepGuard: () => releaseCalls++);
+
+        Assert.IsTrue(config.Battery.CalibrationInProgress);
+        Assert.AreEqual(1, acquireCalls);
+        Assert.AreEqual(0, releaseCalls);
     }
 
     [TestMethod]
