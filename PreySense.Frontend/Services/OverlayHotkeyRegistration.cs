@@ -26,31 +26,40 @@ internal sealed class GlobalHotkeyRegistration : IDisposable
 
     public bool IsRegistered(HotkeyAction action) => _registered.ContainsKey(action);
 
-    public bool TrySet(HotkeyAction action, KeyboardShortcut? shortcut)
+    public bool TrySet(HotkeyAction action, KeyboardShortcut? shortcut, HotkeyAction? confirmedOwner = null)
     {
         if (_disposed || (shortcut is { } value && !value.IsValid)) return false;
         var current = ConfigurationService.Instance.GetCurrent().General.Hotkeys;
-        if (shortcut is { } candidate && current.HasConflict(action, candidate)) return false;
-        bool exists = _registered.TryGetValue(action, out var old);
-        bool unchanged = exists && old.Shortcut == shortcut;
-        int baseId = BaseId + (int)action * 2;
-        int id = exists && old.Id == baseId ? baseId + 1 : baseId;
-        bool staged = !unchanged && shortcut is not null;
+        HotkeyAction? owner = shortcut is { } candidate ? current.FindConflict(action, candidate) : null;
+        if (owner != confirmedOwner) return false;
+
+        bool unchanged = _registered.TryGetValue(action, out var old) && old.Shortcut == shortcut;
+        // Transfer our existing registration without releasing it to another process.
+        bool transfer = owner is { } from && _registered.TryGetValue(from, out var owned) && owned.Shortcut == shortcut;
+        int id = transfer ? _registered[owner!.Value].Id : NextFreeId();
+        bool staged = !unchanged && !transfer && shortcut.HasValue;
         if (staged && !RegisterHotKey(_source.Handle, id, shortcut!.Value.Modifiers | NoRepeat, shortcut.Value.VirtualKey))
             return false;
         try
         {
             ConfigurationService.Instance.Update(cfg =>
             {
-                if (shortcut is { } next && cfg.General.Hotkeys.HasConflict(action, next))
-                    throw new InvalidOperationException("Duplicate shortcut.");
-                cfg.General.Hotkeys = cfg.General.Hotkeys.With(action, shortcut?.ToString());
+                if (cfg.General.Hotkeys != current)
+                    throw new InvalidOperationException("Shortcut configuration changed.");
+                var updated = current;
+                if (owner is { } previous) updated = updated.With(previous, null);
+                cfg.General.Hotkeys = updated.With(action, shortcut?.ToString());
             });
         }
         catch
         {
             if (staged) UnregisterHotKey(_source.Handle, id);
             throw;
+        }
+        if (owner is { } prior)
+        {
+            if (transfer) _registered.Remove(prior);
+            else Remove(prior);
         }
         if (!unchanged)
         {
@@ -61,9 +70,20 @@ internal sealed class GlobalHotkeyRegistration : IDisposable
         return true;
     }
 
+    private int NextFreeId()
+    {
+        int id = BaseId;
+        while (_registered.Values.Any(binding => binding.Id == id)) id++;
+        return id;
+    }
+
     public void Reset()
     {
-        ConfigurationService.Instance.Update(cfg => cfg.General.Hotkeys = new());
+        ConfigurationService.Instance.Update(cfg =>
+        {
+            cfg.General.Hotkeys = new();
+            cfg.General.ModeKeyBehavior = ModeKeyBehavior.Cycle;
+        });
         Synchronize(new());
     }
 
@@ -81,7 +101,7 @@ internal sealed class GlobalHotkeyRegistration : IDisposable
         foreach (var action in Enum.GetValues<HotkeyAction>())
         {
             if (_registered.ContainsKey(action) || !KeyboardShortcut.TryParse(current.Get(action), out var shortcut)) continue;
-            int id = BaseId + (int)action * 2;
+            int id = NextFreeId();
             if (RegisterHotKey(_source.Handle, id, shortcut.Modifiers | NoRepeat, shortcut.VirtualKey))
                 _registered[action] = (id, shortcut);
             else AppLogger.Log($"Configured shortcut for {action} is unavailable.");

@@ -45,11 +45,14 @@ public partial class HotkeysWindow : Window
         try
         {
             ModeKeySelector.SelectedIndex = (int)general.ModeKeyBehavior;
+            TogglePerformanceItem.IsEnabled = DataContext is not MainViewModel model || model.IsModeSupported(0x04);
+            ToggleTurboItem.IsEnabled = DataContext is not MainViewModel turboModel || turboModel.IsModeSupported(0x05);
             foreach (var row in _rows)
             {
                 var shortcut = general.Hotkeys.Get(row.Action);
                 row.CanEdit = HotkeyConfig.PowerMode(row.Action) is not byte mode ||
                     DataContext is not MainViewModel vm || vm.IsModeSupported(mode);
+                row.PredatorIndex = general.Hotkeys.PredatorNumber(row.Action) - 1;
                 row.HasShortcut = shortcut is not null;
                 row.Display = row == _recording ? LocalizationService.Get("Hotkey_Record") :
                     shortcut ?? "+ Add shortcut";
@@ -118,9 +121,13 @@ public partial class HotkeysWindow : Window
         ShowStatus();
         try
         {
-            if (shortcut is { } candidate && ConfigurationService.Instance.GetCurrent().General.Hotkeys.HasConflict(row.Action, candidate))
-                ShowStatus("Hotkey_Conflict");
-            else if (Main?.TrySetHotkey(row.Action, shortcut) != true)
+            HotkeyAction? owner = shortcut is { } candidate
+                ? ConfigurationService.Instance.GetCurrent().General.Hotkeys.FindConflict(row.Action, candidate) : null;
+            if (owner is { } prior && MessageBox.Show(this,
+                    LocalizationService.Format("Hotkey_Reassign_0", _rows.First(r => r.Action == prior).Label),
+                    LocalizationService.Get("Hotkeys"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                return;
+            if (Main?.TrySetHotkey(row.Action, shortcut, owner) != true)
                 ShowStatus("Hotkey_Unavailable");
             RefreshRows();
         }
@@ -129,6 +136,27 @@ public partial class HotkeysWindow : Window
             AppLogger.Error($"Could not save keyboard shortcut: {ex.Message}");
             ShowStatus("Settings_Save_Failed");
         }
+    }
+
+    private void Predator_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncing || sender is not ComboBox { DataContext: ShortcutRow row } combo ||
+            !row.IsPredatorMode || !row.CanEdit || combo.SelectedIndex is < 0 or > 4 ||
+            combo.SelectedIndex == row.PredatorIndex) return;
+        int number = combo.SelectedIndex + 1;
+        CancelCapture();
+        try
+        {
+            ConfigurationService.Instance.Update(cfg =>
+                cfg.General.Hotkeys = cfg.General.Hotkeys.ReassignPredatorNumber(row.Action, number));
+            ShowStatus();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"Could not save Predator shortcut: {ex.Message}");
+            ShowStatus("Settings_Save_Failed");
+        }
+        RefreshRows();
     }
 
     private void Reset_Click(object sender, RoutedEventArgs e)
@@ -145,7 +173,7 @@ public partial class HotkeysWindow : Window
 
     private void ModeKey_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_syncing || ModeKeySelector.SelectedIndex is < 0 or > 1) return;
+        if (_syncing || ModeKeySelector.SelectedIndex is < 0 or > 2) return;
         var behavior = (ModeKeyBehavior)ModeKeySelector.SelectedIndex;
         CancelCapture();
         try
@@ -167,6 +195,12 @@ public partial class HotkeysWindow : Window
         public HotkeyAction Action { get; } = action;
         public string Label { get; } = LocalizationService.Get(labelKey);
         public string DefaultShortcut { get; } = defaultShortcut;
+        public bool IsPredatorMode => HotkeyConfig.PowerMode(Action).HasValue;
+        private static readonly IReadOnlyList<string> Choices =
+            Array.AsReadOnly(new[] { "Predator + 1", "Predator + 2", "Predator + 3", "Predator + 4", "Predator + 5" });
+        public IReadOnlyList<string> PredatorOptions => Choices;
+        private int _predatorIndex = -1;
+        public int PredatorIndex { get => _predatorIndex; set => SetProperty(ref _predatorIndex, value); }
         private string _display = string.Empty, _tooltip = string.Empty;
         private bool _canEdit = true, _hasShortcut;
         public string Display { get => _display; set => SetProperty(ref _display, value); }

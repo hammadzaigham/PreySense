@@ -19,8 +19,8 @@ namespace PreySense.Frontend
         private GlobalHotkeyRegistration? _globalHotkeys;
 
         internal bool IsHotkeyRegistered(HotkeyAction action) => _globalHotkeys?.IsRegistered(action) == true;
-        internal bool TrySetHotkey(HotkeyAction action, KeyboardShortcut? shortcut) =>
-            _globalHotkeys?.TrySet(action, shortcut) == true;
+        internal bool TrySetHotkey(HotkeyAction action, KeyboardShortcut? shortcut, HotkeyAction? confirmedOwner = null) =>
+            _globalHotkeys?.TrySet(action, shortcut, confirmedOwner) == true;
         internal void ResetHotkeys() => _globalHotkeys?.Reset();
         internal bool BeginHotkeyCapture(Action<KeyboardShortcut> onCapture) =>
             _keyboardHook?.BeginShortcutCapture(shortcut => RunOnUi(() => onCapture(shortcut))) == true;
@@ -164,25 +164,12 @@ namespace PreySense.Frontend
                     onPredatorSensePressed: ToggleAppVisibility,
                     onPredatorNumberPressed: number =>
                     {
-                        byte mode = number switch
+                        RunOnUi(() =>
                         {
-                            1 => 0x06, // Eco
-                            2 => 0x00, // Quiet
-                            3 => 0x01, // Balanced
-                            4 => 0x04, // Performance
-                            5 => 0x05, // Turbo
-                            _ => 0xFF
-                        };
-                        if (mode != 0xFF)
-                        {
-                            RunOnUi(() =>
-                            {
-                                if (DataContext is MainViewModel mvm)
-                                {
-                                    _ = mvm.SetModeAsync(mode);
-                                }
-                            });
-                        }
+                            var config = ConfigurationService.Instance.GetCurrent().General.Hotkeys;
+                            if (config.PredatorAction(number) is { } action)
+                                InvokeHotkey(action);
+                        });
                     },
                     onPredatorRPressed: () =>
                     {
