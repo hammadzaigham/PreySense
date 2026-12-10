@@ -168,13 +168,13 @@ namespace PreySense.Frontend.ViewModels
                 return false;
 
             PreySense.Battery.BatteryCalibrationService.ReconcileFirmwareState(
-                reading.State, persistedInProgress);
+                reading, persistedInProgress);
 
             if (refreshSleepGuard && PreySense.Battery.BatteryCalibrationService.IsSleepGuardActive)
                 PreySense.Battery.BatteryCalibrationService.RefreshSleepGuard();
 
             bool canApplyChargeLimit =
-                PreySense.Battery.BatteryCalibrationService.CanApplyChargeLimit(reading.State);
+                PreySense.Battery.BatteryCalibrationService.CanApplyChargeLimit(reading);
             if (!canApplyChargeLimit)
             {
                 AppLogger.Log(
