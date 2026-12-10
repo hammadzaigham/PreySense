@@ -121,7 +121,7 @@ namespace PreySense.Frontend.ViewModels
 
         private async Task<bool> ReconcileBatteryCalibrationBeforeRestoreAsync(bool refreshSleepGuard)
         {
-            bool persistedInProgress = false;
+            bool persistedInProgress = true;
             try
             {
                 persistedInProgress = PreySense.Core.Configuration.ConfigurationService.Instance
@@ -175,7 +175,7 @@ namespace PreySense.Frontend.ViewModels
                 PreySense.Battery.BatteryCalibrationService.RefreshSleepGuard();
 
             bool canApplyChargeLimit =
-                PreySense.Battery.BatteryCalibrationService.CanApplyChargeLimit(reading);
+                PreySense.Battery.BatteryCalibrationService.CanApplyChargeLimit(reading, persistedInProgress);
             if (!canApplyChargeLimit)
             {
                 AppLogger.Log(
