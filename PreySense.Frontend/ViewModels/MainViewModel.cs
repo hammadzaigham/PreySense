@@ -302,8 +302,28 @@ namespace PreySense.Frontend.ViewModels
             await gpuTask.ConfigureAwait(false);
         }
 
-        private Task InitializeGpuCapabilitiesAsync() =>
-            RefreshGpuCapabilitiesAsync();
+        private async Task InitializeGpuCapabilitiesAsync()
+        {
+            await RefreshGpuCapabilitiesAsync().ConfigureAwait(false);
+            if (_disposed || _dispatcher.HasShutdownStarted) return;
+
+            // Qualify PCF Bank 5 after DDS discovery, independently of opening Tuning or Games.
+            // Subsequent qualified SET/CLEAR operations can run while NVIDIA is asleep.
+            await _dispatcher.InvokeAsync<Task>(async () =>
+            {
+                if (_disposed || IsGpuIgpuOnlyActive ||
+                    (!Volatile.Read(ref _nvidiaAdapterPresent) && !IsBiosDiscreteGpuActive))
+                    return;
+
+                // Session restoration may already have established the current qualification.
+                if (GpuPowerCapState is not null &&
+                    Volatile.Read(ref _qualifiedGpuDisplayRevision) == Volatile.Read(ref _gpuDisplayRevision) &&
+                    GetGpuPowerCapController().QualifiedContext is not null)
+                    return;
+
+                await RefreshGpuPowerCapAsync(allowWake: true);
+            }).Task.Unwrap();
+        }
 
         private bool _startupProcessorPolicyApplied;
 
