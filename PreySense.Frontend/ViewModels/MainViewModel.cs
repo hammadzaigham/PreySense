@@ -385,7 +385,8 @@ namespace PreySense.Frontend.ViewModels
         {
             _dispatcher.InvokeAsync(async () =>
             {
-                if (_disposed) return;
+                // An exclusive game session owns the mode; ignore the key before changing toggle history.
+                if (_disposed || _exclusiveGameSession?.IsActive == true) return;
                 if ((DateTime.UtcNow - _lastPhysicalModeKeyUtc).TotalMilliseconds < 80)
                     return;
                 _lastPhysicalModeKeyUtc = DateTime.UtcNow;

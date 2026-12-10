@@ -89,6 +89,50 @@ public class GameTuningTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
+    [DataRow(ModeKeyBehavior.ToggleTurbo, 5)]
+    [DataRow(ModeKeyBehavior.TogglePerformance, 4)]
+    public async Task ModeKeyDuringExclusiveGamePreservesToggleHistory(ModeKeyBehavior behavior, int mode)
+    {
+        var (vm, _, select) = Create();
+        var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(MainViewModel);
+        var dispatcher = WpfTestApplication.Ensure().Dispatcher;
+        var coordinator = (GameSessionCoordinator)type.GetField("_exclusiveGameSession", flags)!.GetValue(vm)!;
+        var history = type.GetField("_modeBeforeModeKey", flags)!;
+        var lastKey = type.GetField("_lastPhysicalModeKeyUtc", flags)!;
+        var store = ConfigurationService.Instance;
+        var originalBehavior = store.GetCurrent().General.ModeKeyBehavior;
+        try
+        {
+            store.Update(cfg => cfg.General.ModeKeyBehavior = behavior);
+            await dispatcher.InvokeAsync(() =>
+            {
+                type.GetField("_dispatcher", flags)!.SetValue(vm, dispatcher);
+                type.GetField("_lastModeKeyBehavior", flags)!.SetValue(vm, behavior);
+                history.SetValue(vm, (byte)0);
+                select((byte)mode);
+                Assert.IsTrue(coordinator.TryBegin(GameWithoutGpuCap(), 1234, null, null,
+                    new GlobalTuningSnapshot { PowerMode = (byte)mode }));
+                coordinator.CompleteActivation();
+                vm.HandleModeKeyPressed();
+            });
+            // Drain the queued Mode Key callback before inspecting its state.
+            await dispatcher.InvokeAsync(() =>
+            {
+                Assert.AreEqual<byte?>((byte)0, (byte?)history.GetValue(vm));
+                Assert.AreEqual((byte)mode, vm.ActivePowerMode);
+                Assert.AreEqual(default(DateTime), (DateTime)lastKey.GetValue(vm)!);
+            }, System.Windows.Threading.DispatcherPriority.Background);
+        }
+        finally
+        {
+            coordinator.End();
+            store.Update(cfg => cfg.General.ModeKeyBehavior = originalBehavior);
+        }
+    }
+
+    [TestMethod]
     public async Task ManualModeDoesNotDisplaceGameAndBatteryExitUsesAvailableMode()
     {
         var (vm, _, select) = Create();
