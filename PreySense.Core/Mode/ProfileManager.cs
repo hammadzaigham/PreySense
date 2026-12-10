@@ -106,27 +106,34 @@ namespace PreySense.Mode
             return availableModes.Contains((byte)0x01) ? (byte)0x01 : availableModes[0];
         }
 
-        public static byte ResolveModeKeyTarget(byte currentMode, IReadOnlyList<byte> availableModes,
-            bool toggleTurbo, ref byte? previousMode)
+        public static byte? ModeKeyToggleTarget(ModeKeyBehavior behavior) => behavior switch
         {
-            if (!toggleTurbo)
+            ModeKeyBehavior.ToggleTurbo => 0x05,
+            ModeKeyBehavior.TogglePerformance => 0x04,
+            _ => null
+        };
+
+        public static byte ResolveModeKeyTarget(byte currentMode, IReadOnlyList<byte> availableModes,
+            ModeKeyBehavior behavior, ref byte? previousMode)
+        {
+            if (ModeKeyToggleTarget(behavior) is not byte target)
             {
                 previousMode = null;
                 return CycleMode(currentMode, availableModes);
             }
-            if (currentMode != 0x05)
+            if (currentMode != target)
             {
-                if (!availableModes.Contains((byte)0x05)) return currentMode;
+                if (!availableModes.Contains(target)) return currentMode;
                 previousMode = availableModes.Contains(currentMode) ? currentMode : null;
-                return 0x05;
+                return target;
             }
             byte? restore = previousMode;
             previousMode = null;
-            if (restore is byte previous && previous != 0x05 && availableModes.Contains(previous))
+            if (restore is byte previous && previous != target && availableModes.Contains(previous))
                 return previous;
             if (availableModes.Contains((byte)0x01)) return 0x01;
             foreach (byte mode in availableModes)
-                if (mode != 0x05) return mode;
+                if (mode != target) return mode;
             return currentMode;
         }
 
