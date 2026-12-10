@@ -435,10 +435,46 @@ public static class BatteryCalibrationService
     /// Only restore a saved charge limit when firmware state is readable and stable.
     /// Reapplying the limit while calibration is active can interrupt the firmware cycle.
     /// </summary>
-    public static bool CanApplyChargeLimit(BatteryHealthControlState currentState) =>
-        currentState is BatteryHealthControlState.Full
-            or BatteryHealthControlState.Optimized
-            or BatteryHealthControlState.Unsupported;
+    public static void ReconcileFirmwareState(
+        BatteryHealthControlReading reading,
+        bool persistedCalibrationInProgress,
+        Action<Action<PreySenseConfig>>? updateConfig = null,
+        Action? acquireSleepGuard = null,
+        Action? releaseSleepGuard = null)
+    {
+        ArgumentNullException.ThrowIfNull(reading);
+
+        // A present WMI class with a missing status method is not proof that calibration ended.
+        if (reading.State == BatteryHealthControlState.Unsupported && reading.IsWmiClassPresent)
+        {
+            acquireSleepGuard ??= AcquireSleepGuard;
+            _ = ExecuteSerialized(() =>
+            {
+                if (persistedCalibrationInProgress)
+                    acquireSleepGuard();
+                return true;
+            });
+            return;
+        }
+
+        ReconcileFirmwareState(
+            reading.State,
+            persistedCalibrationInProgress,
+            updateConfig,
+            acquireSleepGuard,
+            releaseSleepGuard);
+    }
+
+    /// <summary>
+    /// Only restore a saved charge limit when calibration is inactive or the status class is absent.
+    /// An unavailable status method on a present class cannot prove that calibration has ended.
+    /// </summary>
+    public static bool CanApplyChargeLimit(BatteryHealthControlReading reading)
+    {
+        ArgumentNullException.ThrowIfNull(reading);
+        return reading.State is BatteryHealthControlState.Full or BatteryHealthControlState.Optimized
+            || (reading.State == BatteryHealthControlState.Unsupported && !reading.IsWmiClassPresent);
+    }
 
     public static string FormatLastCalibrated(
         DateTimeOffset? lastCalibratedUtc,
