@@ -145,25 +145,20 @@ public class ThemeConfigurationTests
     }
 
     [TestMethod]
-    public void IndependentAccentPreferenceRoundTripsAndResolvesWindowsOrCustom()
+    public void GlassAccentRoundTripsAndDoesNotAffectOtherThemes()
     {
-        var general = new GeneralConfig { Theme = ApplicationTheme.Glass,
-            AccentMode = AccentColorMode.Custom, CustomAccentColor = "#FFA500" };
+        var general = new GeneralConfig { Theme = ApplicationTheme.Glass, CustomAccentColor = "#FFA500" };
         var restored = JsonSerializer.Deserialize<GeneralConfig>(JsonSerializer.Serialize(general))!;
         Assert.AreEqual(ApplicationTheme.Glass, restored.Theme);
-        Assert.AreEqual(AccentColorMode.Custom, restored.AccentMode);
-        var windows = System.Windows.Media.Color.FromArgb(100, 12, 34, 56);
         Assert.AreEqual<System.Windows.Media.Color?>(System.Windows.Media.Color.FromRgb(255, 165, 0),
-            ThemeManager.ResolveAccentOverride(restored, windows));
-        restored.AccentMode = AccentColorMode.Windows;
-        Assert.AreEqual<System.Windows.Media.Color?>(System.Windows.Media.Color.FromRgb(12, 34, 56),
-            ThemeManager.ResolveAccentOverride(restored, windows));
-        restored.AccentMode = AccentColorMode.ThemeDefault;
-        Assert.IsNull(ThemeManager.ResolveAccentOverride(restored, windows));
-        restored.AccentMode = AccentColorMode.Custom;
+            ThemeManager.ResolveAccentOverride(restored, ApplicationTheme.Glass));
+        foreach (var theme in Enum.GetValues<ApplicationTheme>().Where(theme => theme != ApplicationTheme.Glass))
+            Assert.IsNull(ThemeManager.ResolveAccentOverride(restored, theme));
+        restored.AccentMode = AccentColorMode.Windows; // Legacy configuration does not enable Windows sync.
+        Assert.AreEqual<System.Windows.Media.Color?>(System.Windows.Media.Color.FromRgb(255, 165, 0),
+            ThemeManager.ResolveAccentOverride(restored, ApplicationTheme.Glass));
         restored.CustomAccentColor = "invalid";
-        Assert.IsNull(ThemeManager.ResolveAccentOverride(restored, windows));
-        Assert.AreEqual(AccentColorMode.ThemeDefault, JsonSerializer.Deserialize<GeneralConfig>("{}")!.AccentMode);
+        Assert.IsNull(ThemeManager.ResolveAccentOverride(restored, ApplicationTheme.Glass));
     }
 
     [TestMethod]

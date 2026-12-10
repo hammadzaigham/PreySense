@@ -147,10 +147,15 @@
             "Balanced": { "type": ["string", "null"] },
             "Performance": { "type": ["string", "null"] },
             "Turbo": { "type": ["string", "null"] },
-            "ModeKey": { "type": ["string", "null"] }
+            "ModeKey": { "type": ["string", "null"] },
+            "PredatorEco": { "type": "integer", "minimum": 1, "maximum": 5, "default": 1 },
+            "PredatorQuiet": { "type": "integer", "minimum": 1, "maximum": 5, "default": 2 },
+            "PredatorBalanced": { "type": "integer", "minimum": 1, "maximum": 5, "default": 3 },
+            "PredatorPerformance": { "type": "integer", "minimum": 1, "maximum": 5, "default": 4 },
+            "PredatorTurbo": { "type": "integer", "minimum": 1, "maximum": 5, "default": 5 }
           }
         },
-        "ModeKeyBehavior": { "type": "integer", "enum": [0, 1], "default": 0, "description": "0 = Cycle Modes, 1 = Toggle Turbo." },
+        "ModeKeyBehavior": { "type": "integer", "enum": [0, 1, 2], "default": 0, "description": "0 = Cycle Modes, 1 = Toggle Turbo, 2 = Toggle Performance." },
         "UpdateCheckFrequency": {
           "type": "string",
           "enum": ["OnStartup", "Daily", "Weekly", "Never"],

@@ -1983,4 +1983,10 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Reset_Alternatives" xml:space="preserve">
     <value>Restablecer atajos alternativos</value>
   </data>
+  <data name="Toggle_Performance" xml:space="preserve">
+    <value>Alternar rendimiento</value>
+  </data>
+  <data name="Hotkey_Reassign_0" xml:space="preserve">
+    <value>Este atajo está asignado a {0}. ¿Moverlo a esta acción?</value>
+  </data>
 </root>

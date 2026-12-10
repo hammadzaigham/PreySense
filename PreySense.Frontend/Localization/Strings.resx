@@ -1979,4 +1979,10 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Reset_Alternatives" xml:space="preserve">
     <value>Reset Alternatives</value>
   </data>
+  <data name="Toggle_Performance" xml:space="preserve">
+    <value>Toggle Performance</value>
+  </data>
+  <data name="Hotkey_Reassign_0" xml:space="preserve">
+    <value>This shortcut is assigned to {0}. Move it to this action?</value>
+  </data>
 </root>

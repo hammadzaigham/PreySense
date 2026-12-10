@@ -24,7 +24,8 @@ namespace PreySense.Frontend.ViewModels
         private readonly TurboKeyWatcher _turboKeyWatcher;
         private readonly HidModeKeyWatcher _hidModeKeyWatcher;
         private DateTime _lastPhysicalModeKeyUtc;
-        private byte? _modeBeforeTurboKey;
+        private byte? _modeBeforeModeKey;
+        private Core.Configuration.ModeKeyBehavior _lastModeKeyBehavior;
         private int _powerSourceUpdateQueued;
         private int _telemetryUiUpdateQueued;
         private TelemetrySnapshot _latestUiSnapshot = TelemetrySnapshot.Empty;
@@ -161,7 +162,7 @@ namespace PreySense.Frontend.ViewModels
             _hw = hw;
             _lightingWorker = new(ApplyLightingRequest,
                 MergeLightingRequests);
-            _selectedThemeIndex = Controls.ThemeChoices.IndexOfApplicationTheme(ThemeManager.LoadAndApply());
+            _selectedThemeIndex = Controls.ThemeChoices.IndexOfApplicationTheme(ThemeManager.CurrentTheme);
             AttachSessionLifecycleHooks();
 
             _dispatcher = Dispatcher.CurrentDispatcher;
@@ -246,10 +247,11 @@ namespace PreySense.Frontend.ViewModels
             var tuningStartupTask = InitializeTuningAndSessionAsync();
             _ = ApplyStartupCpuProcessorPolicyAfterSessionAsync(tuningStartupTask);
             InitializeGameMode();
-            _ = InitializeLcdOverdriveAsync(_hw is MockHardwareService
-                ? null : PreySense.Core.Configuration.ConfigurationService.Instance);
             if (_hw is MockHardwareService)
+            {
+                _ = InitializeLcdOverdriveAsync();
                 InitializeMockHardwareDiscovery();
+            }
             else
                 _ = InitializeHardwareDiscoveryAsync();
         }
@@ -302,8 +304,28 @@ namespace PreySense.Frontend.ViewModels
             await gpuTask.ConfigureAwait(false);
         }
 
-        private Task InitializeGpuCapabilitiesAsync() =>
-            RefreshGpuCapabilitiesAsync();
+        private async Task InitializeGpuCapabilitiesAsync()
+        {
+            await RefreshGpuCapabilitiesAsync().ConfigureAwait(false);
+            if (_disposed || _dispatcher.HasShutdownStarted) return;
+
+            // Qualify PCF Bank 5 after DDS discovery, independently of opening Tuning or Games.
+            // Subsequent qualified SET/CLEAR operations can run while NVIDIA is asleep.
+            await _dispatcher.InvokeAsync<Task>(async () =>
+            {
+                if (_disposed || IsGpuIgpuOnlyActive ||
+                    (!Volatile.Read(ref _nvidiaAdapterPresent) && !IsBiosDiscreteGpuActive))
+                    return;
+
+                // Session restoration may already have established the current qualification.
+                if (GpuPowerCapState is not null &&
+                    Volatile.Read(ref _qualifiedGpuDisplayRevision) == Volatile.Read(ref _gpuDisplayRevision) &&
+                    GetGpuPowerCapController().QualifiedContext is not null)
+                    return;
+
+                await RefreshGpuPowerCapAsync(allowWake: true);
+            }).Task.Unwrap();
+        }
 
         private bool _startupProcessorPolicyApplied;
 
@@ -368,9 +390,13 @@ namespace PreySense.Frontend.ViewModels
                     return;
                 _lastPhysicalModeKeyUtc = DateTime.UtcNow;
                 byte current = PeekPendingOrActiveMode();
-                bool toggleTurbo = Core.Configuration.ConfigurationService.Instance.GetCurrent().General.ModeKeyBehavior
-                    == Core.Configuration.ModeKeyBehavior.ToggleTurbo;
-                byte next = ProfileManager.ResolveModeKeyTarget(current, GetAvailablePowerModes(), toggleTurbo, ref _modeBeforeTurboKey);
+                var behavior = Core.Configuration.ConfigurationService.Instance.GetCurrent().General.ModeKeyBehavior;
+                if (behavior != _lastModeKeyBehavior)
+                {
+                    _lastModeKeyBehavior = behavior;
+                    _modeBeforeModeKey = null;
+                }
+                byte next = ProfileManager.ResolveModeKeyTarget(current, GetAvailablePowerModes(), behavior, ref _modeBeforeModeKey);
                 if (next == current) return;
                 AppLogger.Log($"TurboKey: mode 0x{next:X2} (was 0x{current:X2}); applying.");
                 await SetModeAsync(next);

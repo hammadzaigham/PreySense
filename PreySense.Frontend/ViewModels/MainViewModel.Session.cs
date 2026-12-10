@@ -175,7 +175,6 @@ namespace PreySense.Frontend.ViewModels
             await RestoreSessionSettingsAsync("startup");
             if (_disposed) return;
             _ = ApplyStartupLightingAsync();
-            await _dispatcher.InvokeAsync(InitializeGameMode);
             if (_disposed)
                 return;
             int batteryLimit = IsBatteryLimitEnabled ? 1 : 0;
@@ -285,11 +284,19 @@ namespace PreySense.Frontend.ViewModels
                         : ProfileManager.SourceProfileMode(AcPowerModeIndex);
 
                     bool isStartup = string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase);
-                    restoreWarning = ApplyPersistedHardwareSettings(mode, applyKbdTimeout: isStartup);
+                    restoreWarning = ApplyPersistedHardwareSettings(mode, applyKbdTimeout: isStartup,
+                        restoreLcdOverdrive: !isStartup);
                     if (_hw.TryGetPowerMode(out byte confirmedMode)) mode = confirmedMode;
                 });
 
-                if (!string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Reconcile the panel once, under the session gate, after restoring the saved mode.
+                    // This also discovers the panel when the startup power source is unknown.
+                    if (!_disposed && _hw is not MockHardwareService)
+                        await InitializeLcdOverdriveAsync(PreySense.Core.Configuration.ConfigurationService.Instance);
+                }
+                else
                 {
                     // The restored palette must resolve against the confirmed mode before any LED writes.
                     await _dispatcher.InvokeAsync(() =>
@@ -346,7 +353,8 @@ namespace PreySense.Frontend.ViewModels
                 await _gameLaunchWatcher.RecheckForegroundAfterResumeAsync();
         }
 
-        private string ApplyPersistedHardwareSettings(byte? modeOverride = null, bool applyKbdTimeout = true)
+        private string ApplyPersistedHardwareSettings(byte? modeOverride = null, bool applyKbdTimeout = true,
+            bool restoreLcdOverdrive = true)
         {
             byte mode = modeOverride ?? ActivePowerMode;
             var failures = new System.Collections.Generic.List<string>();
@@ -365,7 +373,8 @@ namespace PreySense.Frontend.ViewModels
             catch (Exception ex) { failures.Add(ex.Message); }
             if (applyKbdTimeout)
                 _hw.SetKbdBacklightTimeoutSeconds(KbdTimeoutSeconds);
-            ApplyPersistedLcdOverdrive();
+            if (restoreLcdOverdrive)
+                ApplyPersistedLcdOverdrive();
             ApplyPersistedAdapterPowerLimit();
             string warning = string.Join("; ", failures);
             if (failures.Count > 0) AppLogger.Log("Settings restore partial: " + warning);

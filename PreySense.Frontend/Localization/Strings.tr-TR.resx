@@ -1983,4 +1983,10 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Reset_Alternatives" xml:space="preserve">
     <value>Alternatif Kısayolları Sıfırla</value>
   </data>
+  <data name="Toggle_Performance" xml:space="preserve">
+    <value>Performans modunu değiştir</value>
+  </data>
+  <data name="Hotkey_Reassign_0" xml:space="preserve">
+    <value>Bu kısayol {0} eylemine atanmış. Bu eyleme taşınsın mı?</value>
+  </data>
 </root>

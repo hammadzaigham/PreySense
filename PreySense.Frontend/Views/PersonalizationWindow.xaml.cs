@@ -28,18 +28,23 @@ namespace PreySense.Frontend.Views
                 ThemeSelector.SelectedIndex = ThemeChoices.IndexOfApplicationTheme(ThemeManager.CurrentTheme);
                 LanguageSelector.SelectedIndex = LocalizationService.LanguageIndex;
                 TemperatureUnitToggle.IsChecked = general.TemperatureUnit == TemperatureUnitPreference.Fahrenheit;
-                SyncCustomThemeVisibility(ThemeManager.CurrentTheme == ApplicationTheme.Custom);
+                SyncPaletteVisibility(ThemeManager.CurrentTheme);
             }
             finally { _syncingPreferences = false; }
         }
 
-        private void SyncCustomThemeVisibility(bool visible)
+        private void SyncPaletteVisibility(ApplicationTheme theme)
         {
-            CustomThemePanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-            if (visible)
+            bool custom = theme == ApplicationTheme.Custom;
+            CustomThemePanel.Visibility = custom || theme == ApplicationTheme.Glass ? Visibility.Visible : Visibility.Collapsed;
+            CustomSurfaceRows.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
+            var general = ConfigurationService.Instance.GetCurrent().General;
+            if (custom)
+                LoadCustomTheme(general.CustomTheme ?? ThemePalettes.Application(GeneralConfig.DefaultTheme, general));
+            else if (theme == ApplicationTheme.Glass)
             {
-                var general = ConfigurationService.Instance.GetCurrent().General;
-                LoadCustomTheme(general.CustomTheme ?? ThemePalettes.Application(ThemeManager.CurrentTheme, general));
+                AccentHex.Text = general.CustomAccentColor;
+                ErrorText.Visibility = Visibility.Collapsed;
             }
         }
 
@@ -60,7 +65,7 @@ namespace PreySense.Frontend.Views
         {
             if (_syncingPreferences || ThemeSelector.SelectedIndex < 0) return;
             var theme = ThemeChoices.ApplicationThemeAt(ThemeSelector.SelectedIndex);
-            SyncCustomThemeVisibility(theme == ApplicationTheme.Custom);
+            SyncPaletteVisibility(theme);
             if (theme == ApplicationTheme.Custom && ConfigurationService.Instance.GetCurrent().General.CustomTheme is null)
                 return;
             ThemeManager.Apply(theme);
@@ -97,11 +102,44 @@ namespace PreySense.Frontend.Views
             }
         }
 
-        private void Reset_Click(object sender, RoutedEventArgs e) =>
-            LoadCustomTheme(ThemePalettes.Application(GeneralConfig.DefaultTheme));
+        private void Reset_Click(object sender, RoutedEventArgs e)
+        {
+            if (ThemeChoices.ApplicationThemeAt(ThemeSelector.SelectedIndex) == ApplicationTheme.Glass)
+                AccentHex.Text = "#00AEC7";
+            else
+                LoadCustomTheme(ThemePalettes.Application(GeneralConfig.DefaultTheme));
+        }
 
         private void Apply_Click(object sender, RoutedEventArgs e)
         {
+            if (ThemeChoices.ApplicationThemeAt(ThemeSelector.SelectedIndex) == ApplicationTheme.Glass)
+            {
+                string accent = AccentHex.Text.Trim().ToUpperInvariant();
+                if (!ThemePalettes.IsRgb(accent))
+                {
+                    ErrorText.Text = LocalizationService.Get("Custom_Theme_Invalid");
+                    ErrorText.Visibility = Visibility.Visible;
+                    return;
+                }
+                try
+                {
+                    ConfigurationService.Instance.Update(cfg =>
+                    {
+                        cfg.General.CustomAccentColor = accent;
+                        cfg.General.Theme = ApplicationTheme.Glass;
+                    });
+                    ThemeManager.Apply(ApplicationTheme.Glass, persist: false);
+                    ErrorText.Visibility = Visibility.Collapsed;
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.Error($"Could not save Glass accent: {ex.Message}");
+                    ErrorText.Text = LocalizationService.Get("Settings_Save_Failed");
+                    ErrorText.Visibility = Visibility.Visible;
+                }
+                return;
+            }
+
             var palette = new ApplicationPalette(
                 BackgroundHex.Text.Trim().ToUpperInvariant(),
                 SurfaceHex.Text.Trim().ToUpperInvariant(),

@@ -664,7 +664,14 @@ namespace PreySense.Frontend.ViewModels
                         System.Threading.Volatile.Read(ref _gpuSwitchInProgress) != 0)
                         return;
 
-                    var status = await Task.Run(ReadLiveDdsStatus).ConfigureAwait(false);
+                    DdsStatus? status;
+                    using (await GpuDisplayPolicyGate.EnterAsync().ConfigureAwait(false))
+                    {
+                        if (_disposed || revision != Volatile.Read(ref _gpuDisplayRevision) ||
+                            Volatile.Read(ref _gpuSwitchInProgress) != 0)
+                            return;
+                        status = await Task.Run(ReadLiveDdsStatus).ConfigureAwait(false);
+                    }
                     if (HasKnownDdsSelection(status))
                     {
                         readyStatus = status;

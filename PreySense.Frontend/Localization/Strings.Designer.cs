@@ -364,6 +364,7 @@ public static class Strings
     public static string Hotkey_Conflict => Get(nameof(Hotkey_Conflict));
     public static string Hotkey_Dashboard => Get(nameof(Hotkey_Dashboard));
     public static string Hotkey_Invalid => Get(nameof(Hotkey_Invalid));
+    public static string Hotkey_Reassign_0 => Get(nameof(Hotkey_Reassign_0));
     public static string Hotkey_Record => Get(nameof(Hotkey_Record));
     public static string Hotkey_Unavailable => Get(nameof(Hotkey_Unavailable));
     public static string Hotkeys => Get(nameof(Hotkeys));
@@ -617,6 +618,7 @@ public static class Strings
     public static string Theme_Secondary_Text => Get(nameof(Theme_Secondary_Text));
     public static string Theme_Surface => Get(nameof(Theme_Surface));
     public static string Theme_Text => Get(nameof(Theme_Text));
+    public static string Toggle_Performance => Get(nameof(Toggle_Performance));
     public static string Toggle_Turbo => Get(nameof(Toggle_Turbo));
     public static string Tooltip_Clear_Artwork_Cache => Get(nameof(Tooltip_Clear_Artwork_Cache));
     public static string Tooltip_Clear_Search => Get(nameof(Tooltip_Clear_Search));

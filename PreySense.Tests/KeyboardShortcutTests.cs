@@ -66,20 +66,52 @@ public sealed class KeyboardShortcutTests
     {
         byte? previous = null;
         byte[] available = [6, 0, 1, 4, 5];
-        Assert.AreEqual((byte)5, PreySense.Mode.ProfileManager.ResolveModeKeyTarget((byte)initial, available, true, ref previous));
+        Assert.AreEqual((byte)5, PreySense.Mode.ProfileManager.ResolveModeKeyTarget((byte)initial, available, ModeKeyBehavior.ToggleTurbo, ref previous));
         Assert.AreEqual((byte)initial, previous);
-        Assert.AreEqual((byte)initial, PreySense.Mode.ProfileManager.ResolveModeKeyTarget(5, available, true, ref previous));
+        Assert.AreEqual((byte)initial, PreySense.Mode.ProfileManager.ResolveModeKeyTarget(5, available, ModeKeyBehavior.ToggleTurbo, ref previous));
         Assert.IsNull(previous);
+    }
+
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(1)]
+    [DataRow(5)]
+    [DataRow(6)]
+    public void PerformanceToggleRestoresPreviousMode(int initial)
+    {
+        byte? previous = null;
+        byte[] available = [6, 0, 1, 4, 5];
+        Assert.AreEqual((byte)4, PreySense.Mode.ProfileManager.ResolveModeKeyTarget((byte)initial, available, ModeKeyBehavior.TogglePerformance, ref previous));
+        Assert.AreEqual((byte)initial, previous);
+        Assert.AreEqual((byte)initial, PreySense.Mode.ProfileManager.ResolveModeKeyTarget(4, available, ModeKeyBehavior.TogglePerformance, ref previous));
+        Assert.IsNull(previous);
+        Assert.AreEqual((byte)1, PreySense.Mode.ProfileManager.ResolveModeKeyTarget(1, [0, 1], ModeKeyBehavior.TogglePerformance, ref previous));
+    }
+
+    [TestMethod]
+    public void PredatorMappingSwapsPersistsAndNormalizes()
+    {
+        var defaults = new HotkeyConfig();
+        var changed = defaults.ReassignPredatorNumber(HotkeyAction.Quiet, 1)
+            .ReassignPredatorNumber(HotkeyAction.Balanced, 2)
+            .ReassignPredatorNumber(HotkeyAction.Performance, 3)
+            .ReassignPredatorNumber(HotkeyAction.Turbo, 4);
+        Assert.AreEqual<HotkeyAction?>(HotkeyAction.Quiet, changed.PredatorAction(1));
+        Assert.AreEqual<HotkeyAction?>(HotkeyAction.Eco, changed.PredatorAction(5));
+        Assert.AreEqual(changed, changed.Normalize());
+        Assert.AreEqual(changed, JsonSerializer.Deserialize<HotkeyConfig>(JsonSerializer.Serialize(changed)));
+        Assert.AreEqual(defaults, (defaults with { PredatorEco = 2 }).Normalize());
+        Assert.AreEqual(defaults, JsonSerializer.Deserialize<HotkeyConfig>("{}"));
     }
 
     [TestMethod]
     public void ModeKeyRespectsAvailabilityAndCycleDefault()
     {
         byte? previous = 4;
-        Assert.AreEqual((byte)1, PreySense.Mode.ProfileManager.ResolveModeKeyTarget(5, [0, 1, 5], true, ref previous));
-        Assert.AreEqual((byte)1, PreySense.Mode.ProfileManager.ResolveModeKeyTarget(1, [0, 1], true, ref previous));
+        Assert.AreEqual((byte)1, PreySense.Mode.ProfileManager.ResolveModeKeyTarget(5, [0, 1, 5], ModeKeyBehavior.ToggleTurbo, ref previous));
+        Assert.AreEqual((byte)1, PreySense.Mode.ProfileManager.ResolveModeKeyTarget(1, [0, 1], ModeKeyBehavior.ToggleTurbo, ref previous));
         previous = 0;
-        Assert.AreEqual((byte)0, PreySense.Mode.ProfileManager.ResolveModeKeyTarget(5, [0, 1], true, ref previous));
-        Assert.AreEqual((byte)4, PreySense.Mode.ProfileManager.ResolveModeKeyTarget(1, [6, 0, 1, 4, 5], false, ref previous));
+        Assert.AreEqual((byte)0, PreySense.Mode.ProfileManager.ResolveModeKeyTarget(5, [0, 1], ModeKeyBehavior.ToggleTurbo, ref previous));
+        Assert.AreEqual((byte)4, PreySense.Mode.ProfileManager.ResolveModeKeyTarget(1, [6, 0, 1, 4, 5], ModeKeyBehavior.Cycle, ref previous));
     }
 }
