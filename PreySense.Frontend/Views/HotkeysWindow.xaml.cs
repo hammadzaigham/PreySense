@@ -45,8 +45,14 @@ public partial class HotkeysWindow : Window
         try
         {
             ModeKeySelector.SelectedIndex = (int)general.ModeKeyBehavior;
-            TogglePerformanceItem.IsEnabled = DataContext is not MainViewModel model || model.IsModeSupported(0x04);
-            ToggleTurboItem.IsEnabled = DataContext is not MainViewModel turboModel || turboModel.IsModeSupported(0x05);
+            // Items live in SettingDropdownRow's namescope, so address them by index.
+            if (ModeKeySelector.Items.Count == 3 &&
+                ModeKeySelector.Items[1] is ComboBoxItem turboItem &&
+                ModeKeySelector.Items[2] is ComboBoxItem performanceItem)
+            {
+                performanceItem.IsEnabled = DataContext is not MainViewModel model || model.IsModeSupported(0x04);
+                turboItem.IsEnabled = DataContext is not MainViewModel turboModel || turboModel.IsModeSupported(0x05);
+            }
             foreach (var row in _rows)
             {
                 var shortcut = general.Hotkeys.Get(row.Action);

@@ -76,8 +76,8 @@
                         <controls:SettingDropdownRow x:Name="ModeKeySelector" Title="{loc:Translate Mode_Key_Behavior}" DropdownWidth="NaN" DropdownMinWidth="180"
                                                      SelectionChanged="ModeKey_SelectionChanged" InputAutomationId="Hotkeys.ModeKeyBehavior">
                             <ComboBoxItem Content="{loc:Translate Cycle_Modes}"/>
-                            <ComboBoxItem x:Name="ToggleTurboItem" Content="{loc:Translate Toggle_Turbo}"/>
-                            <ComboBoxItem x:Name="TogglePerformanceItem" Content="{loc:Translate Toggle_Performance}"/>
+                            <ComboBoxItem Content="{loc:Translate Toggle_Turbo}"/>
+                            <ComboBoxItem Content="{loc:Translate Toggle_Performance}"/>
                         </controls:SettingDropdownRow>
                     </Border>
                     <Border Style="{DynamicResource WindowFooterSurfaceStyle}" Margin="0,10,0,0">

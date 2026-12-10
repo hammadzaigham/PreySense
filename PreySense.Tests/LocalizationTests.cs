@@ -174,7 +174,7 @@ public class LocalizationTests
             "Horizontal", "Vertical", "Custom", "None", "Optimus", "▲", "▼", "—", "•", "%",
             "0%", "50%", "80%", "100%", "True", "False", "NaN",
             // Physical key legends are intentionally invariant across languages.
-            "Predator", "Predator + G", "Predator + R", "Predator + 1–5",
+            "Predator", "Predator +", "Predator + G", "Predator + R", "Predator + 1–5",
         };
         var allowContains = new[]
         {
