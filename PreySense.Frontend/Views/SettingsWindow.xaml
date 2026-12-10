@@ -27,7 +27,7 @@
 
             <!-- Content Area with consistent margins and spacing -->
             <ScrollViewer x:Name="SettingsScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Margin="{StaticResource WindowContentMargin}">
+                <StackPanel Margin="14,8,14,8">
 
                     <!-- Section: Application -->
                     <Border Style="{StaticResource OriginalSectionPanelStyle}">
@@ -36,14 +36,6 @@
                                                       IsEnabled="{Binding CanChangeRunOnStartup}"
                                                       IsChecked="{Binding IsRunOnStartupEnabled, Mode=TwoWay}"
                                                       Command="{Binding ToggleRunOnStartupCommand}"/>
-
-                            <controls:SettingSwitchRow x:Name="TemperatureUnitToggle"
-                                                       Title="{loc:Translate Temperature_Unit}"
-                                                       OffText="°C"
-                                                       OnText="°F"
-                                                       ToggleButton.Checked="TemperatureUnitToggle_Changed"
-                                                       ToggleButton.Unchecked="TemperatureUnitToggle_Changed"
-                                                       InputAutomationId="Settings.TemperatureUnit"/>
 
                             <controls:SettingDropdownRow x:Name="UpdateCheckFrequencySelector"
                                                          Title="{loc:Translate Check_for_Updates}"

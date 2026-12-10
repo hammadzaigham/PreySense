@@ -10,7 +10,7 @@ public sealed class KeyboardShortcutTests
     [DataRow("ctrl+alt+o", "Ctrl+Alt+O", 3u, 79u)]
     [DataRow("Alt + Ctrl + Shift + F5", "Ctrl+Alt+Shift+F5", 7u, 0x74u)]
     [DataRow("Ctrl+1", "Ctrl+1", 2u, 49u)]
-    [DataRow("Win+Ctrl+K", "Ctrl+Win+K", 10u, 75u)]
+    [DataRow("Win+Ctrl+K", "Win+Ctrl+K", 10u, 75u)]
     [DataRow("Shift+F5", "Shift+F5", 4u, 0x74u)]
     [DataRow("Ctrl+Num3", "Ctrl+Num3", 2u, 0x63u)]
     [DataRow("Alt+Left", "Alt+Left", 1u, 0x25u)]

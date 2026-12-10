@@ -66,10 +66,10 @@ public readonly record struct KeyboardShortcut(uint Modifiers, uint VirtualKey)
     public override string ToString()
     {
         var parts = new List<string>();
+        if ((Modifiers & 8) != 0) parts.Add("Win");
         if ((Modifiers & 2) != 0) parts.Add("Ctrl");
         if ((Modifiers & 1) != 0) parts.Add("Alt");
         if ((Modifiers & 4) != 0) parts.Add("Shift");
-        if ((Modifiers & 8) != 0) parts.Add("Win");
         parts.Add(KeyName(VirtualKey) ?? string.Empty);
         return string.Join("+", parts);
     }

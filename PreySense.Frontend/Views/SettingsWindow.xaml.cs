@@ -39,7 +39,6 @@ namespace PreySense.Frontend.Views
             try
             {
                 UpdateUsbChargingLabel();
-                TemperatureUnitToggle.IsChecked = Core.Configuration.ConfigurationService.Instance.GetCurrent().General.TemperatureUnit == Core.Services.TemperatureUnitPreference.Fahrenheit;
                 SyncUpdateCheckFrequencySelection();
                 ApplyLocalizedUpdateLabels();
             }
@@ -199,16 +198,6 @@ namespace PreySense.Frontend.Views
 
         private void Hotkeys_Click(object sender, RoutedEventArgs e) =>
             new HotkeysWindow { Owner = this, DataContext = DataContext }.ShowDialog();
-
-        private void TemperatureUnitToggle_Changed(object sender, RoutedEventArgs e)
-        {
-            if (_syncingPreferences) return;
-            var pref = TemperatureUnitToggle.IsChecked == true
-                ? Core.Services.TemperatureUnitPreference.Fahrenheit
-                : Core.Services.TemperatureUnitPreference.Celsius;
-            Core.Services.TemperatureDisplay.SetPreference(pref);
-            Core.Configuration.ConfigurationService.Instance.Update(cfg => cfg.General.TemperatureUnit = pref);
-        }
 
         private void UpdateCheckFrequencySelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {

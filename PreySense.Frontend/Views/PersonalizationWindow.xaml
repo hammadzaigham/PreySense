@@ -25,42 +25,88 @@
                                 <ComboBoxItem Content="{loc:Translate Language_Turkish}" Tag="tr-TR"/>
                             </controls:SettingDropdownRow>
 
+                            <controls:SettingSwitchRow x:Name="TemperatureUnitToggle"
+                                                       Title="{loc:Translate Temperature_Unit}"
+                                                       OffText="°C"
+                                                       OnText="°F"
+                                                       ToggleButton.Checked="TemperatureUnitToggle_Changed"
+                                                       ToggleButton.Unchecked="TemperatureUnitToggle_Changed"
+                                                       InputAutomationId="Settings.TemperatureUnit"/>
+
                             <controls:SettingDropdownRow x:Name="ThemeSelector" Title="{loc:Translate Theme}" DropdownWidth="NaN" DropdownMinWidth="145"
-                                                         SelectionChanged="ThemeSelector_SelectionChanged"  InputAutomationId="Settings.Theme"/>
-
-                            <Grid MinHeight="28" Margin="{DynamicResource StandardRowMargin}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="{loc:Translate Accent_Color}" Style="{DynamicResource SettingLabelStyle}"
-                                           VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0"/>
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <StackPanel x:Name="AccentCustomPanel" Orientation="Horizontal" Visibility="Collapsed"
-                                                VerticalAlignment="Center" Margin="0,0,8,0">
-                                        <Border Background="{DynamicResource AccentBrush}" CornerRadius="3" Width="22" Height="22"
-                                                BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1" Margin="0,0,6,0"/>
-                                        <TextBox x:Name="AccentHexInput" Width="96" Height="30" MaxLength="7"
-                                                 HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                                                 AutomationProperties.AutomationId="Settings.AccentHex"
-                                                 AutomationProperties.Name="{loc:Translate Accent_Color}"
-                                                 LostKeyboardFocus="AccentHex_LostKeyboardFocus"/>
-                                    </StackPanel>
-                                    <ComboBox x:Name="AccentModeSelector" MinWidth="145" Height="30"
-                                              FontSize="{DynamicResource FontSizeControl}" VerticalContentAlignment="Center"
-                                              SelectionChanged="AccentModeSelector_SelectionChanged"
-                                              AutomationProperties.AutomationId="Settings.AccentMode"
-                                              AutomationProperties.Name="{loc:Translate Accent_Color}">
-                                        <ComboBoxItem Content="{loc:Translate Accent_Theme_Default}"/>
-                                        <ComboBoxItem Content="{loc:Translate Accent_Follow_Windows}"/>
-                                        <ComboBoxItem Content="{loc:Translate Custom}"/>
-                                    </ComboBox>
-                                </StackPanel>
-                            </Grid>
-
-                            <controls:SettingActionRow Title="{loc:Translate Custom_Theme}" ActionText="{loc:Translate Open}" Click="CustomTheme_Click"/>
+                                                         SelectionChanged="ThemeSelector_SelectionChanged" InputAutomationId="Settings.Theme"/>
                         </StackPanel>
                     </Border>
+
+                    <StackPanel x:Name="CustomThemePanel" Visibility="Collapsed" Margin="0,10,0,0">
+                        <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
+                            <StackPanel>
+                                <Grid Margin="{DynamicResource StandardRowMargin}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBlock Text="{loc:Translate Theme_Background}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                        <Border x:Name="BackgroundSwatch" Width="22" Height="22" CornerRadius="3" BorderThickness="1" BorderBrush="{DynamicResource BorderMainBrush}" Margin="0,0,6,0"/>
+                                        <TextBox x:Name="BackgroundHex" Width="112" Height="30" MaxLength="7" AutomationProperties.Name="{loc:Translate Theme_Background}" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" TextChanged="Color_TextChanged"/>
+                                    </StackPanel>
+                                </Grid>
+                                <Grid Margin="{DynamicResource StandardRowMargin}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBlock Text="{loc:Translate Theme_Surface}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                        <Border x:Name="SurfaceSwatch" Width="22" Height="22" CornerRadius="3" BorderThickness="1" BorderBrush="{DynamicResource BorderMainBrush}" Margin="0,0,6,0"/>
+                                        <TextBox x:Name="SurfaceHex" Width="112" Height="30" MaxLength="7" AutomationProperties.Name="{loc:Translate Theme_Surface}" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" TextChanged="Color_TextChanged"/>
+                                    </StackPanel>
+                                </Grid>
+                                <Grid Margin="{DynamicResource StandardRowMargin}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBlock Text="{loc:Translate Theme_Control}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                        <Border x:Name="ControlSwatch" Width="22" Height="22" CornerRadius="3" BorderThickness="1" BorderBrush="{DynamicResource BorderMainBrush}" Margin="0,0,6,0"/>
+                                        <TextBox x:Name="ControlHex" Width="112" Height="30" MaxLength="7" AutomationProperties.Name="{loc:Translate Theme_Control}" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" TextChanged="Color_TextChanged"/>
+                                    </StackPanel>
+                                </Grid>
+                                <Grid Margin="{DynamicResource StandardRowMargin}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBlock Text="{loc:Translate Theme_Text}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                        <Border x:Name="TextSwatch" Width="22" Height="22" CornerRadius="3" BorderThickness="1" BorderBrush="{DynamicResource BorderMainBrush}" Margin="0,0,6,0"/>
+                                        <TextBox x:Name="TextHex" Width="112" Height="30" MaxLength="7" AutomationProperties.Name="{loc:Translate Theme_Text}" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" TextChanged="Color_TextChanged"/>
+                                    </StackPanel>
+                                </Grid>
+                                <Grid Margin="{DynamicResource StandardRowMargin}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBlock Text="{loc:Translate Theme_Secondary_Text}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                        <Border x:Name="SecondarySwatch" Width="22" Height="22" CornerRadius="3" BorderThickness="1" BorderBrush="{DynamicResource BorderMainBrush}" Margin="0,0,6,0"/>
+                                        <TextBox x:Name="SecondaryHex" Width="112" Height="30" MaxLength="7" AutomationProperties.Name="{loc:Translate Theme_Secondary_Text}" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" TextChanged="Color_TextChanged"/>
+                                    </StackPanel>
+                                </Grid>
+                                <Grid Margin="{DynamicResource StandardRowMargin}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBlock Text="{loc:Translate Theme_Border}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                        <Border x:Name="BorderSwatch" Width="22" Height="22" CornerRadius="3" BorderThickness="1" BorderBrush="{DynamicResource BorderMainBrush}" Margin="0,0,6,0"/>
+                                        <TextBox x:Name="BorderHex" Width="112" Height="30" MaxLength="7" AutomationProperties.Name="{loc:Translate Theme_Border}" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" TextChanged="Color_TextChanged"/>
+                                    </StackPanel>
+                                </Grid>
+                                <Grid Margin="{DynamicResource StandardRowMargin}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBlock Text="{loc:Translate Accent_Color}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                        <Border x:Name="AccentSwatch" Width="22" Height="22" CornerRadius="3" BorderThickness="1" BorderBrush="{DynamicResource BorderMainBrush}" Margin="0,0,6,0"/>
+                                        <TextBox x:Name="AccentHex" Width="112" Height="30" MaxLength="7" AutomationProperties.Name="{loc:Translate Accent_Color}" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" TextChanged="Color_TextChanged"/>
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock x:Name="ErrorText" Visibility="Collapsed" Foreground="{DynamicResource WarningTextBrush}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{DynamicResource WindowFooterSurfaceStyle}" Margin="0,10,0,0">
+                            <UniformGrid Columns="2" Rows="1" Style="{StaticResource WindowFooterPanelStyle}">
+                                <Button Content="{loc:Translate Reset}" Style="{StaticResource WindowFooterButtonStyle}" Click="Reset_Click"/>
+                                <Button Content="{loc:Translate Apply}" Style="{StaticResource WindowFooterButtonStyle}" Click="Apply_Click"/>
+                            </UniformGrid>
+                        </Border>
+                    </StackPanel>
                 </StackPanel>
             </ScrollViewer>
         </DockPanel>

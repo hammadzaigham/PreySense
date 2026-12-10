@@ -52,7 +52,7 @@ public partial class HotkeysWindow : Window
                     DataContext is not MainViewModel vm || vm.IsModeSupported(mode);
                 row.HasShortcut = shortcut is not null;
                 row.Display = row == _recording ? LocalizationService.Get("Hotkey_Record") :
-                    shortcut ?? LocalizationService.Get("None");
+                    shortcut ?? "+ Add shortcut";
                 row.Tooltip = shortcut is not null && Main is { } main && !main.IsHotkeyRegistered(row.Action)
                     ? LocalizationService.Get("Hotkey_Unavailable") : LocalizationService.Get("Hotkey_Record");
             }

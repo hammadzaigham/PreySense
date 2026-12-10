@@ -11,7 +11,6 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <controls:WindowTitleBar Grid.Row="0" Title="{loc:Translate Hotkeys}"/>
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -25,18 +24,37 @@
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="104"/>
-                                                <ColumnDefinition Width="154"/>
-                                                <ColumnDefinition Width="28"/>
+                                                <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Text="{Binding Label}" TextWrapping="Wrap" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                             <TextBlock Grid.Column="1" Text="{Binding DefaultShortcut}" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
-                                            <Button Grid.Column="2" Height="30" Padding="6,0" Margin="4,0" Style="{StaticResource OriginalRButtonActionStyle}"
-                                                    Content="{Binding Display}" IsEnabled="{Binding CanEdit}" ToolTip="{Binding Tooltip}"
-                                                    AutomationProperties.Name="{Binding Label}" Click="Record_Click"/>
-                                            <Button Grid.Column="3" Content="{StaticResource Lucide.X}" IsEnabled="{Binding HasShortcut}"
-                                                    Style="{StaticResource InlineResetButtonStyle}" ToolTip="{loc:Translate Clear}"
-                                                    AutomationProperties.Name="{loc:Translate Clear}" Click="Clear_Click"/>
+                                            <Grid Grid.Column="2" x:Name="ShortcutHost" Width="168" Height="30" HorizontalAlignment="Right">
+                                                <Button Style="{StaticResource OriginalRButtonActionStyle}" Height="30" Padding="10,0"
+                                                        Content="{Binding Display}" IsEnabled="{Binding CanEdit}" ToolTip="{Binding Tooltip}"
+                                                        AutomationProperties.Name="{Binding Label}" Click="Record_Click"/>
+                                                <Button x:Name="ClearButton" Content="{StaticResource Lucide.X}" IsEnabled="{Binding HasShortcut}"
+                                                        HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0"
+                                                        Style="{StaticResource InlineResetButtonStyle}" ToolTip="{loc:Translate Clear}"
+                                                        AutomationProperties.Name="{loc:Translate Clear}" Click="Clear_Click"
+                                                        Visibility="Collapsed"/>
+                                            </Grid>
                                         </Grid>
+                                        <DataTemplate.Triggers>
+                                            <MultiDataTrigger>
+                                                <MultiDataTrigger.Conditions>
+                                                    <Condition Binding="{Binding HasShortcut}" Value="True"/>
+                                                    <Condition Binding="{Binding IsMouseOver, ElementName=ShortcutHost}" Value="True"/>
+                                                </MultiDataTrigger.Conditions>
+                                                <Setter TargetName="ClearButton" Property="Visibility" Value="Visible"/>
+                                            </MultiDataTrigger>
+                                            <MultiDataTrigger>
+                                                <MultiDataTrigger.Conditions>
+                                                    <Condition Binding="{Binding HasShortcut}" Value="True"/>
+                                                    <Condition Binding="{Binding IsKeyboardFocusWithin, ElementName=ShortcutHost}" Value="True"/>
+                                                </MultiDataTrigger.Conditions>
+                                                <Setter TargetName="ClearButton" Property="Visibility" Value="Visible"/>
+                                            </MultiDataTrigger>
+                                        </DataTemplate.Triggers>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
@@ -52,11 +70,6 @@
                     </Border>
                 </StackPanel>
             </ScrollViewer>
-            <Border Grid.Row="2" Style="{DynamicResource WindowFooterSurfaceStyle}">
-                <UniformGrid Columns="1" Rows="1" Style="{StaticResource WindowFooterPanelStyle}">
-                    <Button Content="{loc:Translate Reset_Alternatives}" Style="{StaticResource WindowFooterButtonStyle}" Click="Reset_Click"/>
-                </UniformGrid>
-            </Border>
         </Grid>
     </Border>
 </Window>

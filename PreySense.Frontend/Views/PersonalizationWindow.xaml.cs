@@ -1,7 +1,8 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
+using System.Windows.Media;
 using PreySense.Core.Configuration;
+using PreySense.Core.Services;
 using PreySense.Frontend.Controls;
 using PreySense.Frontend.Services;
 
@@ -15,7 +16,6 @@ namespace PreySense.Frontend.Views
         {
             InitializeComponent();
             SyncPreferences();
-            Closing += (_, _) => CommitAccentHex();
         }
 
         private void SyncPreferences()
@@ -23,31 +23,47 @@ namespace PreySense.Frontend.Views
             _syncingPreferences = true;
             try
             {
+                var general = ConfigurationService.Instance.GetCurrent().General;
                 ThemeChoices.ConfigureApplication(ThemeSelector);
                 ThemeSelector.SelectedIndex = ThemeChoices.IndexOfApplicationTheme(ThemeManager.CurrentTheme);
                 LanguageSelector.SelectedIndex = LocalizationService.LanguageIndex;
-                SyncAccentPreferences();
+                TemperatureUnitToggle.IsChecked = general.TemperatureUnit == TemperatureUnitPreference.Fahrenheit;
+                SyncCustomThemeVisibility(ThemeManager.CurrentTheme == ApplicationTheme.Custom);
             }
             finally { _syncingPreferences = false; }
+        }
+
+        private void SyncCustomThemeVisibility(bool visible)
+        {
+            CustomThemePanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            if (visible)
+            {
+                var general = ConfigurationService.Instance.GetCurrent().General;
+                LoadCustomTheme(general.CustomTheme ?? ThemePalettes.Application(ThemeManager.CurrentTheme, general));
+            }
+        }
+
+        private void LoadCustomTheme(ApplicationPalette palette)
+        {
+            BackgroundHex.Text = palette.Background;
+            SurfaceHex.Text = palette.Surface;
+            ControlHex.Text = palette.Control;
+            TextHex.Text = palette.Text;
+            SecondaryHex.Text = palette.Secondary;
+            BorderHex.Text = palette.Border;
+            AccentHex.Text = palette.Accent;
+            ErrorText.Text = string.Empty;
+            ErrorText.Visibility = Visibility.Collapsed;
         }
 
         private void ThemeSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_syncingPreferences || ThemeSelector.SelectedIndex < 0) return;
             var theme = ThemeChoices.ApplicationThemeAt(ThemeSelector.SelectedIndex);
+            SyncCustomThemeVisibility(theme == ApplicationTheme.Custom);
             if (theme == ApplicationTheme.Custom && ConfigurationService.Instance.GetCurrent().General.CustomTheme is null)
-            {
-                CustomTheme_Click(sender, e);
                 return;
-            }
             ThemeManager.Apply(theme);
-        }
-
-        private void CustomTheme_Click(object sender, RoutedEventArgs e)
-        {
-            CommitAccentHex();
-            new CustomThemeWindow { Owner = this }.ShowDialog();
-            SyncPreferences();
         }
 
         private void LanguageSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -60,61 +76,65 @@ namespace PreySense.Frontend.Views
             }
         }
 
-        private static string Loc(string key, string fallback)
+        private void TemperatureUnitToggle_Changed(object sender, RoutedEventArgs e)
         {
-            string value = LocalizationService.Get(key);
-            return value == key ? fallback : value;
+            if (_syncingPreferences) return;
+            var pref = TemperatureUnitToggle.IsChecked == true
+                ? TemperatureUnitPreference.Fahrenheit
+                : TemperatureUnitPreference.Celsius;
+            TemperatureDisplay.SetPreference(pref);
+            ConfigurationService.Instance.Update(cfg => cfg.General.TemperatureUnit = pref);
         }
 
-        private void SyncAccentPreferences()
+        private void Color_TextChanged(object sender, TextChangedEventArgs e)
         {
-            var general = Core.Configuration.ConfigurationService.Instance.GetCurrent().General;
-            AccentModeSelector.SelectedIndex = (int)general.AccentMode;
-            AccentHexInput.Text = general.CustomAccentColor;
-            AccentCustomPanel.Visibility = general.AccentMode == Core.Configuration.AccentColorMode.Custom
-                ? Visibility.Visible : Visibility.Collapsed;
-            AccentHexInput.ClearValue(ToolTipProperty);
-            AccentHexInput.ClearValue(BorderBrushProperty);
-        }
-
-        private void AccentModeSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (_syncingPreferences || AccentCustomPanel is null || AccentModeSelector is null) return;
-            var mode = (Core.Configuration.AccentColorMode)AccentModeSelector.SelectedIndex;
-            if (!Enum.IsDefined(mode)) return;
-            Core.Configuration.ConfigurationService.Instance.Update(cfg => cfg.General.AccentMode = mode);
-            Services.ThemeManager.Apply(Services.ThemeManager.CurrentTheme, persist: false);
-            AccentCustomPanel.Visibility = mode == Core.Configuration.AccentColorMode.Custom
-                ? Visibility.Visible : Visibility.Collapsed;
-            AccentHexInput.ClearValue(ToolTipProperty);
-            AccentHexInput.ClearValue(BorderBrushProperty);
-        }
-
-        private void AccentHex_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) => CommitAccentHex();
-
-        private void CommitAccentHex()
-        {
-            if (_syncingPreferences || AccentHexInput is null ||
-                AccentModeSelector.SelectedIndex != (int)Core.Configuration.AccentColorMode.Custom)
-                return;
-
-            string color = AccentHexInput.Text.Trim().ToUpperInvariant();
-            if (!Core.Configuration.ThemePalettes.IsRgb(color))
+            if (sender is not TextBox box || !ThemePalettes.IsRgb(box.Text.Trim())) return;
+            if (FindName(box.Name.Replace("Hex", "Swatch", StringComparison.Ordinal)) is Border swatch)
             {
-                AccentHexInput.SetResourceReference(BorderBrushProperty, "DangerBrush");
-                AccentHexInput.ToolTip = Loc("Accent_Invalid_Hex", "Enter a color in #RRGGBB format.");
+                var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(box.Text.Trim()));
+                brush.Freeze();
+                swatch.Background = brush;
+            }
+        }
+
+        private void Reset_Click(object sender, RoutedEventArgs e) =>
+            LoadCustomTheme(ThemePalettes.Application(GeneralConfig.DefaultTheme));
+
+        private void Apply_Click(object sender, RoutedEventArgs e)
+        {
+            var palette = new ApplicationPalette(
+                BackgroundHex.Text.Trim().ToUpperInvariant(),
+                SurfaceHex.Text.Trim().ToUpperInvariant(),
+                ControlHex.Text.Trim().ToUpperInvariant(),
+                TextHex.Text.Trim().ToUpperInvariant(),
+                SecondaryHex.Text.Trim().ToUpperInvariant(),
+                BorderHex.Text.Trim().ToUpperInvariant(),
+                AccentHex.Text.Trim().ToUpperInvariant());
+            if (!ThemePalettes.IsReadable(palette))
+            {
+                ErrorText.Text = LocalizationService.Get("Custom_Theme_Invalid");
+                ErrorText.Visibility = Visibility.Visible;
                 return;
             }
 
-            AccentHexInput.Text = color;
-            AccentHexInput.ClearValue(ToolTipProperty);
-            AccentHexInput.ClearValue(BorderBrushProperty);
-            var service = Core.Configuration.ConfigurationService.Instance;
-            if (service.GetCurrent().General.CustomAccentColor == color) return;
-            service.Update(cfg => cfg.General.CustomAccentColor = color);
-            Services.ThemeManager.Apply(Services.ThemeManager.CurrentTheme, persist: false);
+            try
+            {
+                ConfigurationService.Instance.Update(cfg =>
+                {
+                    cfg.General.CustomTheme = palette;
+                    cfg.General.Theme = ApplicationTheme.Custom;
+                    cfg.General.AccentMode = AccentColorMode.ThemeDefault;
+                });
+                ThemeManager.Apply(ApplicationTheme.Custom, persist: false);
+                ErrorText.Text = string.Empty;
+                ErrorText.Visibility = Visibility.Collapsed;
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error($"Could not save custom theme: {ex.Message}");
+                ErrorText.Text = LocalizationService.Get("Settings_Save_Failed");
+                ErrorText.Visibility = Visibility.Visible;
+            }
         }
-
-
     }
 }

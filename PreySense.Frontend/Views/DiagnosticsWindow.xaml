@@ -135,8 +135,8 @@
 
             <StackPanel Grid.Row="0">
                 <controls:WindowTitleBar Title="{loc:Translate Hardware_Diagnostics}"/>
-                <StackPanel Margin="20,6,20,0">
-                    <Grid Margin="4,0,4,10">
+                <StackPanel Margin="14,0,14,0">
+                    <Grid Margin="0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
