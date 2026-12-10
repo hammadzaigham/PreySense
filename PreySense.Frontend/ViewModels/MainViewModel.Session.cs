@@ -201,8 +201,22 @@ namespace PreySense.Frontend.ViewModels
             if (_disposed)
                 return;
 
-            bool applyBatteryChargeLimit = await ReconcileBatteryCalibrationBeforeRestoreAsync(
-                string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase));
+            bool isResume = string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase);
+            bool applyBatteryChargeLimit;
+            if (_startupBatteryCalibrationReconciliation is { } startupReconciliation)
+            {
+                bool startupChargeLimitSafe = await startupReconciliation;
+                _startupBatteryCalibrationReconciliation = null;
+                applyBatteryChargeLimit = isResume
+                    ? await ReconcileBatteryCalibrationBeforeRestoreAsync(refreshSleepGuard: true)
+                    : startupChargeLimitSafe;
+            }
+            else
+            {
+                applyBatteryChargeLimit = await ReconcileBatteryCalibrationBeforeRestoreAsync(
+                    refreshSleepGuard: isResume);
+            }
+
             if (_disposed)
                 return;
 
