@@ -120,7 +120,9 @@ namespace PreySense.Mode
                 previousMode = availableModes.Contains(currentMode) ? currentMode : null;
                 return 0x05;
             }
-            if (previousMode is byte previous && previous != 0x05 && availableModes.Contains(previous))
+            byte? restore = previousMode;
+            previousMode = null;
+            if (restore is byte previous && previous != 0x05 && availableModes.Contains(previous))
                 return previous;
             if (availableModes.Contains((byte)0x01)) return 0x01;
             foreach (byte mode in availableModes)

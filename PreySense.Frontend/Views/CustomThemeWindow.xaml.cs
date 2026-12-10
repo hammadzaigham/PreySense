@@ -25,6 +25,7 @@ public partial class CustomThemeWindow : Window
         BorderHex.Text = palette.Border;
         AccentHex.Text = palette.Accent;
         ErrorText.Text = string.Empty;
+        ErrorText.Visibility = Visibility.Collapsed;
     }
 
     private void Color_TextChanged(object sender, TextChangedEventArgs e)
@@ -47,6 +48,7 @@ public partial class CustomThemeWindow : Window
         if (!ThemePalettes.IsReadable(palette))
         {
             ErrorText.Text = LocalizationService.Get("Custom_Theme_Invalid");
+            ErrorText.Visibility = Visibility.Visible;
             return;
         }
         try
@@ -64,6 +66,7 @@ public partial class CustomThemeWindow : Window
         {
             AppLogger.Error($"Could not save custom theme: {ex.Message}");
             ErrorText.Text = LocalizationService.Get("Settings_Save_Failed");
+            ErrorText.Visibility = Visibility.Visible;
         }
     }
 }

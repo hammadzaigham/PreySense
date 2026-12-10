@@ -58,7 +58,6 @@
                                 </StackPanel>
                             </Grid>
 
-
                             <controls:SettingActionRow Title="{loc:Translate Custom_Theme}" ActionText="{loc:Translate Open}" Click="CustomTheme_Click"/>
                         </StackPanel>
                     </Border>

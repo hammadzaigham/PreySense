@@ -69,7 +69,7 @@
                                     <TextBox x:Name="AccentHex" Width="112" Height="30" MaxLength="7" AutomationProperties.Name="{loc:Translate Accent_Color}" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" TextChanged="Color_TextChanged"/>
                                 </StackPanel>
                             </Grid>
-                            <TextBlock x:Name="ErrorText" Foreground="{DynamicResource WarningTextBrush}" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="ErrorText" Visibility="Collapsed" Foreground="{DynamicResource WarningTextBrush}" TextWrapping="Wrap"/>
                         </StackPanel>
                     </Border>
                     <UniformGrid Columns="2">
