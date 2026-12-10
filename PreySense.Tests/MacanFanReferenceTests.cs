@@ -57,6 +57,16 @@ public sealed class MacanFanReferenceTests
     }
 
     [TestMethod]
+    public void Issue137CaptureMatchesSoftwareHybridBaselineExactly()
+    {
+        var factory = MacanFanReference.GetFactoryTable(0x04, 1)!;
+        byte[] reported = Convert.FromHexString(
+            "00FF2E0037000000000001010533263A2600000000010205382D3D36000000000103053B324039000000000104053E37433C00000000010505423A463F000000000106FF463D4B42000000000007FF4B414E45000000000008FF7F45514A000000000009FF7F7F7F4D00000000000AFF7F7F7F7F00000000000BFF7F7F7F7F1900180600");
+        CollectionAssert.AreEqual(NativeEcFanTableController.BuildAbsoluteHybridBaseline(factory), reported);
+        Assert.IsFalse(MacanFanReference.MatchesFactoryRecords(6, reported));
+    }
+
+    [TestMethod]
     public void ChartsUseTheMacanModeSlots()
     {
         var reference = FanReferenceResolver.Resolve(Identity, directEcVariantBit: 0);
