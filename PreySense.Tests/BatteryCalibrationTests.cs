@@ -12,6 +12,7 @@ using PreySense.Helpers;
 namespace PreySense.Tests;
 
 [TestClass]
+[DoNotParallelize]
 public sealed class BatteryCalibrationTests
 {
     private static BatteryPowerReading MakeAcBatteryReading(bool acConnected = true, bool hasBattery = true) =>
