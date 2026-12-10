@@ -131,19 +131,37 @@ namespace PreySense.Frontend.ViewModels
                 AppLogger.Log($"Could not read persisted battery calibration state: {ex.Message}");
             }
 
-            PreySense.Battery.BatteryHealthControlReading reading;
-            try
+            PreySense.Battery.BatteryHealthControlReading reading = new(
+                PreySense.Battery.BatteryHealthControlState.TemporarilyInaccessible,
+                null,
+                null,
+                true,
+                "BatteryControl status has not been read.");
+
+            // Resume can briefly leave WMI unavailable while the embedded controller wakes.
+            // Retry only uncertain reads before deciding whether it is safe to restore the charge limit.
+            for (int attempt = 0; attempt < 3; attempt++)
             {
-                reading = await Task.Run(() => _hw.ReadBatteryHealthControlStatus());
-            }
-            catch (Exception ex)
-            {
-                reading = new(
-                    PreySense.Battery.BatteryHealthControlState.TemporarilyInaccessible,
-                    null,
-                    null,
-                    true,
-                    $"BatteryControl status read failed: {ex.Message}");
+                try
+                {
+                    reading = await Task.Run(() => _hw.ReadBatteryHealthControlStatus());
+                }
+                catch (Exception ex)
+                {
+                    reading = new(
+                        PreySense.Battery.BatteryHealthControlState.TemporarilyInaccessible,
+                        null,
+                        null,
+                        true,
+                        $"BatteryControl status read failed: {ex.Message}");
+                }
+
+                if (reading.State is not PreySense.Battery.BatteryHealthControlState.Unknown
+                    and not PreySense.Battery.BatteryHealthControlState.TemporarilyInaccessible)
+                    break;
+
+                if (attempt < 2)
+                    await Task.Delay(250);
             }
 
             if (_disposed)
