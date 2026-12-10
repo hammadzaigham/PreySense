@@ -175,7 +175,9 @@ namespace PreySense.Frontend.ViewModels
             await RestoreSessionSettingsAsync("startup");
             if (_disposed) return;
             _ = ApplyStartupLightingAsync();
-            await _dispatcher.InvokeAsync(InitializeGameMode);
+            // Reconcile the panel once, after the saved power mode has been restored.
+            if (_hw is not MockHardwareService)
+                await InitializeLcdOverdriveAsync(PreySense.Core.Configuration.ConfigurationService.Instance);
             if (_disposed)
                 return;
             int batteryLimit = IsBatteryLimitEnabled ? 1 : 0;
@@ -285,7 +287,8 @@ namespace PreySense.Frontend.ViewModels
                         : ProfileManager.SourceProfileMode(AcPowerModeIndex);
 
                     bool isStartup = string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase);
-                    restoreWarning = ApplyPersistedHardwareSettings(mode, applyKbdTimeout: isStartup);
+                    restoreWarning = ApplyPersistedHardwareSettings(mode, applyKbdTimeout: isStartup,
+                        restoreLcdOverdrive: !isStartup);
                     if (_hw.TryGetPowerMode(out byte confirmedMode)) mode = confirmedMode;
                 });
 
@@ -346,7 +349,8 @@ namespace PreySense.Frontend.ViewModels
                 await _gameLaunchWatcher.RecheckForegroundAfterResumeAsync();
         }
 
-        private string ApplyPersistedHardwareSettings(byte? modeOverride = null, bool applyKbdTimeout = true)
+        private string ApplyPersistedHardwareSettings(byte? modeOverride = null, bool applyKbdTimeout = true,
+            bool restoreLcdOverdrive = true)
         {
             byte mode = modeOverride ?? ActivePowerMode;
             var failures = new System.Collections.Generic.List<string>();
@@ -365,7 +369,8 @@ namespace PreySense.Frontend.ViewModels
             catch (Exception ex) { failures.Add(ex.Message); }
             if (applyKbdTimeout)
                 _hw.SetKbdBacklightTimeoutSeconds(KbdTimeoutSeconds);
-            ApplyPersistedLcdOverdrive();
+            if (restoreLcdOverdrive)
+                ApplyPersistedLcdOverdrive();
             ApplyPersistedAdapterPowerLimit();
             string warning = string.Join("; ", failures);
             if (failures.Count > 0) AppLogger.Log("Settings restore partial: " + warning);
