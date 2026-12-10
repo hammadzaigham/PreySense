@@ -250,8 +250,10 @@ namespace PreySense.Core.Configuration
                 throw new ArgumentException("Custom accent color must be #RRGGBB.", "General.CustomAccentColor");
             if (config.General.CustomTheme is { } custom && !ThemePalettes.IsReadable(custom))
                 throw new ArgumentException("Custom theme colors must be valid and readable.");
-            if (config.General.OverlayHotkey is { } hotkey && !KeyboardShortcut.TryParse(hotkey, out _))
-                throw new ArgumentException("Invalid overlay shortcut.");
+            if (config.General.Hotkeys is null || config.General.Hotkeys.Normalize() != config.General.Hotkeys)
+                throw new ArgumentException("Invalid or duplicate shortcut.");
+            if (!Enum.IsDefined(config.General.ModeKeyBehavior))
+                throw new ArgumentException("Invalid Mode Key behavior.");
             if (config.SchemaVersion != PreySenseConfig.CurrentSchemaVersion)
                 throw new ArgumentOutOfRangeException(nameof(config.SchemaVersion),
                     $"This build requires SchemaVersion {PreySenseConfig.CurrentSchemaVersion}.");
@@ -537,8 +539,9 @@ namespace PreySense.Core.Configuration
                 loaded.General.CustomTheme = null;
             if (loaded.General.Theme == ApplicationTheme.Custom && loaded.General.CustomTheme is null)
                 loaded.General.Theme = GeneralConfig.DefaultTheme;
-            if (loaded.General.OverlayHotkey is { } hotkey)
-                loaded.General.OverlayHotkey = KeyboardShortcut.TryParse(hotkey, out var shortcut) ? shortcut.ToString() : null;
+            loaded.General.Hotkeys = (loaded.General.Hotkeys ?? new HotkeyConfig()).Normalize();
+            if (!Enum.IsDefined(loaded.General.ModeKeyBehavior))
+                loaded.General.ModeKeyBehavior = ModeKeyBehavior.Cycle;
             if (!Enum.IsDefined(loaded.General.AccentMode))
                 loaded.General.AccentMode = AccentColorMode.ThemeDefault;
             if (!ThemePalettes.IsRgb(loaded.General.CustomAccentColor))

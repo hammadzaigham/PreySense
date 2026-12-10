@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "PreySense Settings",
-  "description": "Readable PreySense schema version 4 settings. Minimum supported upgrade baseline is public v3.3.3 (SchemaVersion 4). Older schemas (1, 2, 3), future versions, and files without a version are rejected without modifying the file; users on earlier releases should upgrade through v3.3.3 first. SteamGridDB credentials are DPAPI-protected Base64 values in Games.SteamGridDbApiKeyProtected. Custom themes are not supported.",
+  "description": "Readable PreySense schema version 4 settings. Minimum supported upgrade baseline is public v3.3.3 (SchemaVersion 4). Older schemas (1, 2, 3), future versions, and files without a version are rejected without modifying the file; users on earlier releases should upgrade through v3.3.3 first. SteamGridDB credentials are DPAPI-protected Base64 values in Games.SteamGridDbApiKeyProtected. Custom application palettes and alternative shortcuts are stored in General.",
   "type": "object",
   "required": [
     "SchemaVersion",
@@ -107,7 +107,7 @@
         },
         "Theme": {
           "type": ["string", "null"],
-          "enum": ["Dark", "Light", "Glass", "Charcoal", "Graphite", "Midnight", "Predator", "Nord", "Mocha", "OledBlack", "Obsidian", "Ember", "Forest", "Paper", null],
+          "enum": ["Dark", "Light", "Glass", "Charcoal", "Graphite", "Midnight", "Predator", "Nord", "Mocha", "OledBlack", "Obsidian", "Ember", "Forest", "Paper", "Custom", null],
           "title": "Theme",
           "description": "Built-in application appearance. Graphite is the default palette. Dark is true black. Charcoal is an optional darker-gray palette. Glass uses Windows 11 Desktop Acrylic."
         },
@@ -122,6 +122,35 @@
           "pattern": "^#[0-9a-fA-F]{6}$",
           "default": "#00AEC7"
         },
+        "CustomTheme": {
+          "type": ["object", "null"],
+          "required": ["Background", "Surface", "Control", "Text", "Secondary", "Border", "Accent"],
+          "properties": {
+            "Background": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+            "Surface": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+            "Control": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+            "Text": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+            "Secondary": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+            "Border": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+            "Accent": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" }
+          }
+        },
+        "Hotkeys": {
+          "type": "object",
+          "description": "Optional alternative shortcuts; null means unassigned.",
+          "properties": {
+            "Dashboard": { "type": ["string", "null"] },
+            "Games": { "type": ["string", "null"] },
+            "Overlay": { "type": ["string", "null"] },
+            "Eco": { "type": ["string", "null"] },
+            "Quiet": { "type": ["string", "null"] },
+            "Balanced": { "type": ["string", "null"] },
+            "Performance": { "type": ["string", "null"] },
+            "Turbo": { "type": ["string", "null"] },
+            "ModeKey": { "type": ["string", "null"] }
+          }
+        },
+        "ModeKeyBehavior": { "type": "integer", "enum": [0, 1], "default": 0, "description": "0 = Cycle Modes, 1 = Toggle Turbo." },
         "UpdateCheckFrequency": {
           "type": "string",
           "enum": ["OnStartup", "Daily", "Weekly", "Never"],
