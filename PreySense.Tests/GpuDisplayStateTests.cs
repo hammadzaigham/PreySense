@@ -713,7 +713,7 @@ public class GpuDisplayStateTests
     }
 
     [TestMethod]
-    public void ReadGpuDisplayState_Passive_DoesNotInvokeDdsWhenNvidiaAsleep()
+    public void ReadGpuDisplayState_PassiveReadsPolicyWithoutGpuWakeCheck()
     {
         var hardware = new SleepingPassiveDds();
         var vm = CreateDdsViewModel(hardware);
@@ -724,11 +724,11 @@ public class GpuDisplayStateTests
         var readMethod = typeof(MainViewModel).GetMethod("ReadGpuDisplayState", BindingFlags.NonPublic | BindingFlags.Instance)!;
         var result = ((bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled))readMethod.Invoke(vm, [true])!;
 
-        Assert.AreEqual(1, hardware.WakeChecks);
-        Assert.AreEqual(0, hardware.SupportChecks);
-        Assert.AreEqual(0, hardware.StatusReads);
+        Assert.AreEqual(0, hardware.WakeChecks);
+        Assert.AreEqual(1, hardware.SupportChecks);
+        Assert.AreEqual(1, hardware.StatusReads);
         Assert.IsFalse(result.biosDiscrete);
-        Assert.AreEqual(cachedDds, result.dds);
+        Assert.AreEqual(new DdsStatus(true, false, DdsActiveMux.Optimus, 0, 0), result.dds);
         Assert.IsFalse(result.nvidiaDisabled);
     }
 
