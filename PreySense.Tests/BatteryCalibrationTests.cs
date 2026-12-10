@@ -240,7 +240,7 @@ public sealed class BatteryCalibrationTests
     }
 
     [TestMethod]
-    public void CanApplyChargeLimit_RequiresAConfirmedInactiveOrAbsentStatusInterface()
+    public void CanApplyChargeLimit_DefersOnlyWhenCalibrationMayBeActive()
     {
         Assert.IsTrue(BatteryCalibrationService.CanApplyChargeLimit(
             new BatteryHealthControlReading(BatteryHealthControlState.Full, 0, 0, true, "Full")));
@@ -391,6 +391,24 @@ public sealed class BatteryCalibrationTests
         Assert.AreEqual(expectedParsed, parsed);
         if (expectedParsed)
             Assert.AreEqual(expectedOutcome, outcome);
+    }
+
+    [TestMethod]
+    public void NativePowerRequest_CanBeAcquiredAndReleased()
+    {
+        BatteryCalibrationService.ReleaseSleepGuard();
+        try
+        {
+            BatteryCalibrationService.AcquireSleepGuard();
+            Assert.IsTrue(BatteryCalibrationService.IsSleepGuardActive,
+                "PowerCreateRequest/PowerSetRequest should establish a process-owned system power request.");
+        }
+        finally
+        {
+            BatteryCalibrationService.ReleaseSleepGuard();
+        }
+
+        Assert.IsFalse(BatteryCalibrationService.IsSleepGuardActive);
     }
 
     [TestMethod]
