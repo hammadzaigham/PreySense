@@ -218,6 +218,7 @@ public class GpuDisplayStateTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
     public async Task StartupDiscoveryRecoversTransientDriverFailureWithoutAssumingAutomatic()
     {
         var hardware = new StartupDds(biosDiscrete: false, disabled: false) { TransientStatusReads = 1 };
@@ -228,17 +229,42 @@ public class GpuDisplayStateTests
 
         using var telemetry = HardwareOperationGate.TryEnterTelemetry();
         Assert.IsNotNull(telemetry);
+        using var policy = await GpuDisplayPolicyGate.EnterAsync();
         var discovery = vm.RefreshGpuCapabilitiesAsync();
         Assert.IsTrue(vm.IsGpuDetectionPending);
         Assert.IsFalse(discovery.IsCompleted);
         Assert.AreEqual(0, hardware.StatusReads);
         Assert.IsFalse(vm.IsGpuAutoActive);
-        telemetry.Dispose();
-        await discovery;
+        policy.Dispose();
+        // Discovery must finish even while an independent sensor reader holds the hardware gate.
+        await discovery.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.AreEqual(2, hardware.StatusReads);
         Assert.IsTrue(vm.IsGpuOptimusActive);
         Assert.IsTrue(vm.IsIgpuOnlyTileEnabled);
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public async Task DisplayNotificationReadsDdsWithoutWaitingForTelemetryGate()
+    {
+        var hardware = new StartupDds(biosDiscrete: false, disabled: false);
+        var vm = CreateDdsViewModel(hardware);
+        typeof(MainViewModel).GetField("_dispatcher", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, null);
+
+        using var telemetry = HardwareOperationGate.TryEnterTelemetry(1000);
+        Assert.IsNotNull(telemetry);
+        using var policy = await GpuDisplayPolicyGate.EnterAsync();
+        int initialReads = hardware.StatusReads;
+        var refresh = vm.RefreshDisplayAndDdsStateAsync();
+        Assert.IsFalse(refresh.IsCompleted);
+        Assert.AreEqual(initialReads, hardware.StatusReads);
+        policy.Dispose();
+        await refresh.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.AreEqual(initialReads + 1, hardware.StatusReads);
+        Assert.IsTrue(vm.IsGpuOptimusActive);
     }
 
     [TestMethod]
