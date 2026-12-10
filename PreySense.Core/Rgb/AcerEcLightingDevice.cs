@@ -258,9 +258,36 @@ public sealed class AcerEcLightingDevice : IDisposable
         using var input = instance.GetMethodParameters(method);
         input["gmInput"] = value;
         using var output = instance.InvokeMethod(method, input, null);
-        if (output is null || output["gmOutput"] is null || (Convert.ToUInt64(output["gmOutput"]) & 0xFF) != 0)
-            throw new InvalidOperationException($"Acer EC {method} rejected the lighting update.");
+        if (output is null)
+            throw new InvalidOperationException($"Acer EC {method} returned no output for gmInput={FormatWmiInput(value)}.");
+
+        object? rawOutput = output["gmOutput"];
+        if (rawOutput is null)
+            throw new InvalidOperationException($"Acer EC {method} returned no gmOutput for gmInput={FormatWmiInput(value)}.");
+
+        ulong result;
+        try
+        {
+            result = Convert.ToUInt64(rawOutput);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(
+                $"Acer EC {method} returned an unreadable gmOutput ({rawOutput.GetType().Name}) for gmInput={FormatWmiInput(value)}.", ex);
+        }
+
+        if ((result & 0xFF) != 0)
+            throw new InvalidOperationException(
+                $"Acer EC {method} rejected the lighting update (gmOutput=0x{result:X8}, gmInput={FormatWmiInput(value)}).");
     }
+
+    private static string FormatWmiInput(object value) => value switch
+    {
+        byte[] bytes => Convert.ToHexString(bytes),
+        ulong number => $"0x{number:X16}",
+        uint number => $"0x{number:X8}",
+        _ => value.ToString() ?? "<null>"
+    };
 
     public void Dispose()
     {
