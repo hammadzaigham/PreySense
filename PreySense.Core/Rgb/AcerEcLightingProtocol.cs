@@ -9,6 +9,15 @@ public static class AcerEcLightingProtocol
     public const ulong LegacyLightbarLedCommand = 0xFFF5000000000010UL;
     public const uint LightbarCapabilityQuery = 0x10;
 
+    /// <summary>
+    /// PH315-55 advertises lightbar targets through read-only WMI, but its firmware rejects
+    /// the currently qualified SetGamingLED write format. Keep those targets read-only until
+    /// a model-specific write payload is verified on hardware.
+    /// </summary>
+    public static bool HasKnownRejectedLightbarWrites(string? productName) =>
+        !string.IsNullOrWhiteSpace(productName) &&
+        productName.Contains("PH315-55", StringComparison.OrdinalIgnoreCase);
+
     public static byte[] CreateKeyboardMode(byte mode, byte speed, byte brightness, byte direction, byte red, byte green, byte blue)
         => CreateMode(mode, speed, brightness, direction, red, green, blue, 1);
 
