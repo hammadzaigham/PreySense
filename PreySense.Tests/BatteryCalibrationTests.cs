@@ -432,7 +432,7 @@ public sealed class BatteryCalibrationTests
                 BatteryHealthControlState.TemporarilyInaccessible, cfg.Battery.CalibrationInProgress, u => u(cfg));
             Assert.IsTrue(cfg.Battery.CalibrationInProgress);
             Assert.IsTrue(BatteryCalibrationService.IsSleepGuardActive);
-            Assert.AreEqual(0, operations.Count);
+            Assert.IsEmpty(operations);
 
             // A confirmed stable state clears the active flag without claiming calibration success.
             BatteryCalibrationService.ReconcileFirmwareState(
