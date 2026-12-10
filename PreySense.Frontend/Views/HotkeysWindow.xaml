@@ -28,10 +28,13 @@
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Text="{Binding Label}" TextWrapping="Wrap" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                             <TextBlock x:Name="FixedShortcut" Grid.Column="1" Text="{Binding DefaultShortcut}" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
-                                            <ComboBox x:Name="PredatorSelector" Grid.Column="1" Margin="0,0,8,0" Height="30" VerticalAlignment="Center"
-                                                      Visibility="Collapsed" IsEnabled="{Binding CanEdit}" ItemsSource="{Binding PredatorOptions}"
-                                                      SelectedIndex="{Binding PredatorIndex, Mode=OneWay}" SelectionChanged="Predator_SelectionChanged"
-                                                      AutomationProperties.Name="{Binding Label}"/>
+                                            <StackPanel x:Name="PredatorKeyHost" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                                                <TextBlock Text="Predator +" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                <ComboBox x:Name="PredatorSelector" Width="50" MinWidth="0" Height="30" VerticalAlignment="Center"
+                                                          IsEnabled="{Binding CanEdit}" ItemsSource="{Binding PredatorOptions}"
+                                                          SelectedIndex="{Binding PredatorIndex, Mode=OneWay}" SelectionChanged="Predator_SelectionChanged"
+                                                          AutomationProperties.Name="{Binding Label}"/>
+                                            </StackPanel>
                                             <Grid Grid.Column="2" x:Name="ShortcutHost" Width="168" Height="30" HorizontalAlignment="Right">
                                                 <Button Style="{StaticResource OriginalRButtonActionStyle}" Height="30" Padding="10,0"
                                                         Content="{Binding Display}" IsEnabled="{Binding CanEdit}" ToolTip="{Binding Tooltip}"
@@ -46,7 +49,7 @@
                                         <DataTemplate.Triggers>
                                             <DataTrigger Binding="{Binding IsPredatorMode}" Value="True">
                                                 <Setter TargetName="FixedShortcut" Property="Visibility" Value="Collapsed"/>
-                                                <Setter TargetName="PredatorSelector" Property="Visibility" Value="Visible"/>
+                                                <Setter TargetName="PredatorKeyHost" Property="Visibility" Value="Visible"/>
                                             </DataTrigger>
                                             <MultiDataTrigger>
                                                 <MultiDataTrigger.Conditions>

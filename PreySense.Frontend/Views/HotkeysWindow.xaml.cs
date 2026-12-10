@@ -197,7 +197,7 @@ public partial class HotkeysWindow : Window
         public string DefaultShortcut { get; } = defaultShortcut;
         public bool IsPredatorMode => HotkeyConfig.PowerMode(Action).HasValue;
         private static readonly IReadOnlyList<string> Choices =
-            Array.AsReadOnly(new[] { "Predator + 1", "Predator + 2", "Predator + 3", "Predator + 4", "Predator + 5" });
+            Array.AsReadOnly(new[] { "1", "2", "3", "4", "5" });
         public IReadOnlyList<string> PredatorOptions => Choices;
         private int _predatorIndex = -1;
         public int PredatorIndex { get => _predatorIndex; set => SetProperty(ref _predatorIndex, value); }
