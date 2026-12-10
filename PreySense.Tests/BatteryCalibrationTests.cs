@@ -248,8 +248,11 @@ public sealed class BatteryCalibrationTests
             new BatteryHealthControlReading(BatteryHealthControlState.Optimized, 1, 0, true, "Optimized")));
         Assert.IsTrue(BatteryCalibrationService.CanApplyChargeLimit(
             new BatteryHealthControlReading(BatteryHealthControlState.Unsupported, null, null, false, "No WMI class")));
-        Assert.IsFalse(BatteryCalibrationService.CanApplyChargeLimit(
+        Assert.IsTrue(BatteryCalibrationService.CanApplyChargeLimit(
             new BatteryHealthControlReading(BatteryHealthControlState.Unsupported, null, null, true, "Status method unavailable")));
+        Assert.IsFalse(BatteryCalibrationService.CanApplyChargeLimit(
+            new BatteryHealthControlReading(BatteryHealthControlState.Unsupported, null, null, true, "Status method unavailable"),
+            persistedCalibrationInProgress: true));
         Assert.IsFalse(BatteryCalibrationService.CanApplyChargeLimit(
             new BatteryHealthControlReading(BatteryHealthControlState.Calibration, 2, 0, true, "Calibration")));
         Assert.IsFalse(BatteryCalibrationService.CanApplyChargeLimit(
