@@ -175,9 +175,6 @@ namespace PreySense.Frontend.ViewModels
             await RestoreSessionSettingsAsync("startup");
             if (_disposed) return;
             _ = ApplyStartupLightingAsync();
-            // Reconcile the panel once, after the saved power mode has been restored.
-            if (_hw is not MockHardwareService)
-                await InitializeLcdOverdriveAsync(PreySense.Core.Configuration.ConfigurationService.Instance);
             if (_disposed)
                 return;
             int batteryLimit = IsBatteryLimitEnabled ? 1 : 0;
@@ -292,7 +289,14 @@ namespace PreySense.Frontend.ViewModels
                     if (_hw.TryGetPowerMode(out byte confirmedMode)) mode = confirmedMode;
                 });
 
-                if (!string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Reconcile the panel once, under the session gate, after restoring the saved mode.
+                    // This also discovers the panel when the startup power source is unknown.
+                    if (!_disposed && _hw is not MockHardwareService)
+                        await InitializeLcdOverdriveAsync(PreySense.Core.Configuration.ConfigurationService.Instance);
+                }
+                else
                 {
                     // The restored palette must resolve against the confirmed mode before any LED writes.
                     await _dispatcher.InvokeAsync(() =>
