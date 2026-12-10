@@ -467,4 +467,5 @@ public sealed class BatteryCalibrationTests
             BatteryCalibrationService.PowerRequestAcquirer = previousAcquire;
             BatteryCalibrationService.PowerRequestReleaser = previousRelease;
         }
-    }}
+    }
+}
