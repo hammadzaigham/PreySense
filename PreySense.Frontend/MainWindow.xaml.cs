@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using PreySense.Core.Services;
+using PreySense.Core.Configuration;
 using PreySense.Frontend.Services;
 using PreySense.Frontend.ViewModels;
 
@@ -15,12 +16,32 @@ namespace PreySense.Frontend
     public partial class MainWindow : Window
     {
         private Services.KeyboardHook? _keyboardHook;
-        private OverlayHotkeyRegistration? _overlayHotkey;
+        private GlobalHotkeyRegistration? _globalHotkeys;
 
-        internal bool IsOverlayHotkeyRegistered => _overlayHotkey?.IsRegistered == true;
+        internal bool IsHotkeyRegistered(HotkeyAction action) => _globalHotkeys?.IsRegistered(action) == true;
+        internal bool TrySetHotkey(HotkeyAction action, KeyboardShortcut? shortcut) =>
+            _globalHotkeys?.TrySet(action, shortcut) == true;
+        internal void ResetHotkeys() => _globalHotkeys?.Reset();
+        internal bool BeginHotkeyCapture(Action<KeyboardShortcut> onCapture) =>
+            _keyboardHook?.BeginShortcutCapture(shortcut => RunOnUi(() => onCapture(shortcut))) == true;
+        internal void EndHotkeyCapture() => _keyboardHook?.EndShortcutCapture();
 
-        internal bool TrySetOverlayHotkey(PreySense.Core.Configuration.KeyboardShortcut? shortcut) =>
-            _overlayHotkey?.TrySet(shortcut) == true;
+        private void InvokeHotkey(HotkeyAction action)
+        {
+            switch (action)
+            {
+                case HotkeyAction.Dashboard: ToggleAppVisibility(); break;
+                case HotkeyAction.Games: ToggleQuickGaming(); break;
+                case HotkeyAction.Overlay: OverlayBridge.Toggle(); break;
+                case HotkeyAction.ModeKey:
+                    (DataContext as MainViewModel)?.HandleModeKeyPressed();
+                    break;
+                default:
+                    if (HotkeyConfig.PowerMode(action) is byte mode && DataContext is MainViewModel vm)
+                        _ = vm.SetModeAsync(mode);
+                    break;
+            }
+        }
         private Services.TrayIconManager? _trayIconManager;
         private Services.HidDeviceArrivalWatcher? _hidArrivalWatcher;
         private bool _isExplicitExit = false;
@@ -134,7 +155,7 @@ namespace PreySense.Frontend
             OnUpdateStateChanged(null, EventArgs.Empty);
 
             if (_hwndSource is not null)
-                _overlayHotkey = new OverlayHotkeyRegistration(_hwndSource, OverlayBridge.Toggle);
+                _globalHotkeys = new GlobalHotkeyRegistration(_hwndSource, InvokeHotkey);
 
             // Setup Predator Sense Key & Combos
             try
@@ -206,8 +227,8 @@ namespace PreySense.Frontend
             _hidArrivalWatcher = null;
             _keyboardHook?.Dispose();
             _keyboardHook = null;
-            _overlayHotkey?.Dispose();
-            _overlayHotkey = null;
+            _globalHotkeys?.Dispose();
+            _globalHotkeys = null;
             if (_trayIconManager != null)
             {
                 _hwndSource?.RemoveHook(_trayIconManager.WndProc);

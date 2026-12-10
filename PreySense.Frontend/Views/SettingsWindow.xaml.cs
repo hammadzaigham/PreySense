@@ -198,7 +198,7 @@ namespace PreySense.Frontend.Views
         }
 
         private void Hotkeys_Click(object sender, RoutedEventArgs e) =>
-            new HotkeysWindow { Owner = this }.ShowDialog();
+            new HotkeysWindow { Owner = this, DataContext = DataContext }.ShowDialog();
 
         private void TemperatureUnitToggle_Changed(object sender, RoutedEventArgs e)
         {

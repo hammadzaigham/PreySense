@@ -4,85 +4,116 @@ using PreySense.Core.Configuration;
 
 namespace PreySense.Frontend.Services;
 
-/// <summary>Registers only the optional external-keyboard overlay shortcut on the existing dashboard HWND.</summary>
-internal sealed class OverlayHotkeyRegistration : IDisposable
+/// <summary>Registers optional standard-keyboard shortcuts on the existing dashboard HWND.</summary>
+internal sealed class GlobalHotkeyRegistration : IDisposable
 {
-    private const int FirstId = 0x5051, SecondId = 0x5052, WmHotkey = 0x0312;
+    private const int BaseId = 0x5050, WmHotkey = 0x0312;
     private const uint NoRepeat = 0x4000;
     private readonly HwndSource _source;
-    private readonly Action _toggle;
-    private KeyboardShortcut? _registered;
-    private int _id;
+    private readonly Action<HotkeyAction> _invoke;
+    private readonly Dictionary<HotkeyAction, (int Id, KeyboardShortcut Shortcut)> _registered = new();
     private volatile bool _disposed;
-    private volatile string? _lastConfigHotkey;
+    private volatile HotkeyConfig _lastConfig = new();
 
-    public OverlayHotkeyRegistration(HwndSource source, Action toggle)
+    public GlobalHotkeyRegistration(HwndSource source, Action<HotkeyAction> invoke)
     {
         _source = source;
-        _toggle = toggle;
+        _invoke = invoke;
         _source.AddHook(WndProc);
-        var saved = _lastConfigHotkey = ConfigurationService.Instance.GetCurrent().General.OverlayHotkey;
-        if (KeyboardShortcut.TryParse(saved, out var shortcut) && !TrySet(shortcut, persist: false))
-            AppLogger.Log("Configured overlay hotkey is unavailable.");
+        Synchronize(ConfigurationService.Instance.GetCurrent().General.Hotkeys);
         ConfigurationService.Instance.ConfigurationChanged += OnConfigurationChanged;
     }
 
-    public bool IsRegistered => _registered is not null;
+    public bool IsRegistered(HotkeyAction action) => _registered.ContainsKey(action);
 
-    public bool TrySet(KeyboardShortcut? shortcut, bool persist = true)
+    public bool TrySet(HotkeyAction action, KeyboardShortcut? shortcut)
     {
-        if (_disposed) return false;
-        if (_registered == shortcut)
-        {
-            if (persist) ConfigurationService.Instance.Update(cfg => cfg.General.OverlayHotkey = shortcut?.ToString());
-            _lastConfigHotkey = shortcut?.ToString();
-            return true;
-        }
-        int next = _id == FirstId ? SecondId : FirstId;
-        if (shortcut is { } value && !RegisterHotKey(_source.Handle, next, value.Modifiers | NoRepeat, value.VirtualKey))
+        if (_disposed || (shortcut is { } value && !value.IsValid)) return false;
+        var current = ConfigurationService.Instance.GetCurrent().General.Hotkeys;
+        if (shortcut is { } candidate && current.HasConflict(action, candidate)) return false;
+        bool exists = _registered.TryGetValue(action, out var old);
+        bool unchanged = exists && old.Shortcut == shortcut;
+        int baseId = BaseId + (int)action * 2;
+        int id = exists && old.Id == baseId ? baseId + 1 : baseId;
+        bool staged = !unchanged && shortcut is not null;
+        if (staged && !RegisterHotKey(_source.Handle, id, shortcut!.Value.Modifiers | NoRepeat, shortcut.Value.VirtualKey))
             return false;
         try
         {
-            if (persist) ConfigurationService.Instance.Update(cfg => cfg.General.OverlayHotkey = shortcut?.ToString());
+            ConfigurationService.Instance.Update(cfg =>
+            {
+                if (shortcut is { } next && cfg.General.Hotkeys.HasConflict(action, next))
+                    throw new InvalidOperationException("Duplicate shortcut.");
+                cfg.General.Hotkeys = cfg.General.Hotkeys.With(action, shortcut?.ToString());
+            });
         }
         catch
         {
-            if (shortcut is not null) UnregisterHotKey(_source.Handle, next);
+            if (staged) UnregisterHotKey(_source.Handle, id);
             throw;
         }
-        if (_registered is not null) UnregisterHotKey(_source.Handle, _id);
-        _registered = shortcut;
-        _id = shortcut is null ? 0 : next;
-        _lastConfigHotkey = shortcut?.ToString();
+        if (!unchanged)
+        {
+            Remove(action);
+            if (shortcut is { } registered) _registered[action] = (id, registered);
+        }
+        _lastConfig = ConfigurationService.Instance.GetCurrent().General.Hotkeys;
         return true;
+    }
+
+    public void Reset()
+    {
+        ConfigurationService.Instance.Update(cfg => cfg.General.Hotkeys = new());
+        Synchronize(new());
+    }
+
+    private void Remove(HotkeyAction action)
+    {
+        if (_registered.Remove(action, out var old) && !_source.IsDisposed)
+            UnregisterHotKey(_source.Handle, old.Id);
+    }
+
+    private void Synchronize(HotkeyConfig current)
+    {
+        foreach (var action in _registered.Keys.ToArray())
+            if (!KeyboardShortcut.TryParse(current.Get(action), out var shortcut) || _registered[action].Shortcut != shortcut)
+                Remove(action);
+        foreach (var action in Enum.GetValues<HotkeyAction>())
+        {
+            if (_registered.ContainsKey(action) || !KeyboardShortcut.TryParse(current.Get(action), out var shortcut)) continue;
+            int id = BaseId + (int)action * 2;
+            if (RegisterHotKey(_source.Handle, id, shortcut.Modifiers | NoRepeat, shortcut.VirtualKey))
+                _registered[action] = (id, shortcut);
+            else AppLogger.Log($"Configured shortcut for {action} is unavailable.");
+        }
+        _lastConfig = current;
     }
 
     private void OnConfigurationChanged(object? sender, ConfigurationChangeEventArgs e)
     {
-        if (_disposed || _source.Dispatcher.HasShutdownStarted ||
-            e.Snapshot.General.OverlayHotkey == _lastConfigHotkey) return;
+        if (_disposed || _source.Dispatcher.HasShutdownStarted || e.Snapshot.General.Hotkeys == _lastConfig) return;
         _ = _source.Dispatcher.InvokeAsync(() =>
         {
             if (_disposed) return;
-            var current = ConfigurationService.Instance.GetCurrent().General.OverlayHotkey;
-            KeyboardShortcut? shortcut = KeyboardShortcut.TryParse(current, out var parsed) ? parsed : null;
-            if (current == _lastConfigHotkey) return;
-            if (_registered != shortcut && !TrySet(shortcut, persist: false))
-            {
-                _ = TrySet(null, persist: false);
-                AppLogger.Log("Configured overlay hotkey is unavailable.");
-            }
-            _lastConfigHotkey = current;
+            var current = ConfigurationService.Instance.GetCurrent().General.Hotkeys;
+            if (current != _lastConfig) Synchronize(current);
         });
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == WmHotkey && _registered is not null && wParam.ToInt32() == _id)
+        if (msg == WmHotkey)
         {
-            handled = true;
-            try { _toggle(); }
-            catch (Exception ex) { AppLogger.Error($"Overlay hotkey failed: {ex.Message}"); }
+            foreach (var pair in _registered)
+            {
+                if (wParam.ToInt32() != pair.Value.Id) continue;
+                uint packed = unchecked((uint)lParam.ToInt64());
+                if ((packed & 15) != pair.Value.Shortcut.Modifiers || (packed >> 16) != pair.Value.Shortcut.VirtualKey) break;
+                handled = true;
+                try { _invoke(pair.Key); }
+                catch (Exception ex) { AppLogger.Error($"Keyboard shortcut failed: {ex.Message}"); }
+                break;
+            }
         }
         return IntPtr.Zero;
     }
@@ -92,11 +123,8 @@ internal sealed class OverlayHotkeyRegistration : IDisposable
         if (_disposed) return;
         _disposed = true;
         ConfigurationService.Instance.ConfigurationChanged -= OnConfigurationChanged;
-        if (!_source.IsDisposed)
-        {
-            if (_registered is not null) UnregisterHotKey(_source.Handle, _id);
-            _source.RemoveHook(WndProc);
-        }
+        foreach (var action in _registered.Keys.ToArray()) Remove(action);
+        if (!_source.IsDisposed) _source.RemoveHook(WndProc);
     }
 
     [DllImport("user32.dll", SetLastError = true)]
