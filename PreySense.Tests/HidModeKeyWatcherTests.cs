@@ -368,11 +368,6 @@ public class HidModeKeyWatcherTests
     [TestMethod]
     public async Task StartWatchersAndImmediateDispose_DoesNotThrowUnobservedException()
     {
-        // Drain unrelated faulted tasks from earlier tests before observing this class's watchers.
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
-
         Exception? unobserved = null;
         void Handler(object? sender, UnobservedTaskExceptionEventArgs e)
         {
