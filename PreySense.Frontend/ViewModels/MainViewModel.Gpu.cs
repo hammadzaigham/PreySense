@@ -220,8 +220,6 @@ namespace PreySense.Frontend.ViewModels
             }
         }
 
-        private long _nextPassiveGpuDiscoveryTick;
-
         internal void RetryGpuDiscoveryIfUnknown()
         {
             if (_disposed || _isGpuDetectionPending || ActiveGpuMuxMode >= 0 ||
@@ -231,9 +229,6 @@ namespace PreySense.Frontend.ViewModels
                 Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) != 0)
                 return;
 
-            long now = Environment.TickCount64;
-            if (now < _nextPassiveGpuDiscoveryTick) return;
-            _nextPassiveGpuDiscoveryTick = now + 10_000;
             _ = RefreshGpuCapabilitiesAsync(passive: true);
         }
 
