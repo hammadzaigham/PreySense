@@ -245,6 +245,7 @@ namespace PreySense.Frontend.ViewModels
                 _ => 0xFF
             };
             if (_exclusiveGameSession?.IsActive == true || !IsModeAvailable(mode)) return;
+            if (mode != 0x05) _modeBeforeTurboKey = null;
             if (mode == PeekPendingOrActiveMode())
             {
                 if (await Task.Run(() => _hw.TryGetPowerMode(out byte live) && live == mode))

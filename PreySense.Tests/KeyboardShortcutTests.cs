@@ -78,6 +78,8 @@ public sealed class KeyboardShortcutTests
         byte? previous = 4;
         Assert.AreEqual((byte)1, PreySense.Mode.ProfileManager.ResolveModeKeyTarget(5, [0, 1, 5], true, ref previous));
         Assert.AreEqual((byte)1, PreySense.Mode.ProfileManager.ResolveModeKeyTarget(1, [0, 1], true, ref previous));
+        previous = 0;
+        Assert.AreEqual((byte)0, PreySense.Mode.ProfileManager.ResolveModeKeyTarget(5, [0, 1], true, ref previous));
         Assert.AreEqual((byte)4, PreySense.Mode.ProfileManager.ResolveModeKeyTarget(1, [6, 0, 1, 4, 5], false, ref previous));
     }
 }

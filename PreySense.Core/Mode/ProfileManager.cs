@@ -114,9 +114,9 @@ namespace PreySense.Mode
                 previousMode = null;
                 return CycleMode(currentMode, availableModes);
             }
-            if (!availableModes.Contains((byte)0x05)) return currentMode;
             if (currentMode != 0x05)
             {
+                if (!availableModes.Contains((byte)0x05)) return currentMode;
                 previousMode = availableModes.Contains(currentMode) ? currentMode : null;
                 return 0x05;
             }
