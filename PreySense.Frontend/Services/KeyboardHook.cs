@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading;
 using PreySense.Core.Hardware;
+using PreySense.Core.Configuration;
 
 namespace PreySense.Frontend.Services
 {
@@ -32,6 +33,8 @@ namespace PreySense.Frontend.Services
         private uint _hookThreadId;
         private readonly ManualResetEventSlim _hookReady = new(false);
         private bool _isDisposed;
+        private Action<KeyboardShortcut>? _captureShortcut;
+        private uint _capturedKeyDown;
 
         private bool _isPredatorKeyPressed;
         private bool _modeKeyDown;
@@ -168,6 +171,36 @@ namespace PreySense.Frontend.Services
 
         private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
 
+        internal bool BeginShortcutCapture(Action<KeyboardShortcut> capture)
+        {
+            if (_isDisposed || _hookId == IntPtr.Zero) return false;
+            Interlocked.Exchange(ref _captureShortcut, capture);
+            return true;
+        }
+
+        internal void EndShortcutCapture() => Interlocked.Exchange(ref _captureShortcut, null);
+
+        private static bool ModifierDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
+
+        private bool CaptureShortcut(uint vk, uint scanCode, bool down, bool up)
+        {
+            if (_capturedKeyDown != 0 && _capturedKeyDown == vk)
+            {
+                if (up) _capturedKeyDown = 0;
+                return true;
+            }
+            if (!down || Volatile.Read(ref _captureShortcut) is null || vk is 0 or 0xFF or 0x10 or 0x11 or 0x12 or 0x5B or 0x5C or >= 0xA0 and <= 0xA5 ||
+                scanCode == SC_PREDATOR || IsChassisModeKey(vk, scanCode))
+                return false;
+            var callback = Interlocked.Exchange(ref _captureShortcut, null);
+            if (callback is null) return false;
+            uint modifiers = (ModifierDown(0x12) ? 1u : 0u) | (ModifierDown(0x11) ? 2u : 0u) |
+                (ModifierDown(0x10) ? 4u : 0u) | (ModifierDown(0x5B) || ModifierDown(0x5C) ? 8u : 0u);
+            _capturedKeyDown = vk;
+            SafeInvoke(() => callback(new KeyboardShortcut(modifiers, vk)));
+            return true;
+        }
+
         private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
             if (nCode >= 0)
@@ -180,6 +213,8 @@ namespace PreySense.Frontend.Services
                 if (isKeyDown || isKeyUp)
                 {
                     var hookStruct = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+                    if (CaptureShortcut(hookStruct.vkCode, hookStruct.scanCode, isKeyDown, isKeyUp))
+                        return (IntPtr)1;
                     if (ProcessKeyEvent(hookStruct.vkCode, hookStruct.scanCode, isKeyDown, isKeyUp, Environment.TickCount64))
                         return (IntPtr)1;
                 }
@@ -390,6 +425,9 @@ namespace PreySense.Frontend.Services
             public IntPtr dwExtraInfo;
         }
 
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vk);
+
         [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
         private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
 
@@ -441,6 +479,7 @@ namespace PreySense.Frontend.Services
         {
             if (_isDisposed) return;
             _isDisposed = true;
+            EndShortcutCapture();
 
             if (_hookThreadId != 0)
                 PostThreadMessage(_hookThreadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);

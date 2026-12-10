@@ -1,0 +1,68 @@
+<Window AutomationProperties.AutomationId="Personalization.Window" x:Class="PreySense.Frontend.Views.PersonalizationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
+        xmlns:loc="clr-namespace:PreySense.Frontend.Services"
+        Style="{DynamicResource AppWindowRenderingStyle}" Title="{loc:Translate Personalization}"
+        Width="460" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False" Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{StaticResource AppFontFamily}">
+    <Border Style="{DynamicResource AppWindowShellStyle}">
+        <DockPanel>
+            <controls:WindowTitleBar DockPanel.Dock="Top" Title="{loc:Translate Personalization}"/>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="{StaticResource WindowContentMargin}">
+                    <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
+                        <StackPanel>
+                            <controls:SettingDropdownRow x:Name="LanguageSelector"
+                                                         Title="{loc:Translate Language}"
+                                                         DropdownWidth="150"
+                                                         SelectionChanged="LanguageSelector_SelectionChanged" InputAutomationId="Settings.Language">
+                                <ComboBoxItem Content="{loc:Translate Language_English}" Tag="en-US"/>
+                                <ComboBoxItem Content="{loc:Translate Language_Simplified_Chinese}" Tag="zh-CN"/>
+                                <ComboBoxItem Content="{loc:Translate Language_Hindi}" Tag="hi-IN"/>
+                                <ComboBoxItem Content="{loc:Translate Language_Spanish}" Tag="es-ES"/>
+                                <ComboBoxItem Content="{loc:Translate Language_French}" Tag="fr-FR"/>
+                                <ComboBoxItem Content="{loc:Translate Language_Turkish}" Tag="tr-TR"/>
+                            </controls:SettingDropdownRow>
+
+                            <controls:SettingDropdownRow x:Name="ThemeSelector" Title="{loc:Translate Theme}" DropdownWidth="NaN" DropdownMinWidth="145"
+                                                         SelectionChanged="ThemeSelector_SelectionChanged"  InputAutomationId="Settings.Theme"/>
+
+                            <Grid MinHeight="28" Margin="{DynamicResource StandardRowMargin}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{loc:Translate Accent_Color}" Style="{DynamicResource SettingLabelStyle}"
+                                           VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0"/>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <StackPanel x:Name="AccentCustomPanel" Orientation="Horizontal" Visibility="Collapsed"
+                                                VerticalAlignment="Center" Margin="0,0,8,0">
+                                        <Border Background="{DynamicResource AccentBrush}" CornerRadius="3" Width="22" Height="22"
+                                                BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1" Margin="0,0,6,0"/>
+                                        <TextBox x:Name="AccentHexInput" Width="96" Height="30" MaxLength="7"
+                                                 HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                                 AutomationProperties.AutomationId="Settings.AccentHex"
+                                                 AutomationProperties.Name="{loc:Translate Accent_Color}"
+                                                 LostKeyboardFocus="AccentHex_LostKeyboardFocus"/>
+                                    </StackPanel>
+                                    <ComboBox x:Name="AccentModeSelector" MinWidth="145" Height="30"
+                                              FontSize="{DynamicResource FontSizeControl}" VerticalContentAlignment="Center"
+                                              SelectionChanged="AccentModeSelector_SelectionChanged"
+                                              AutomationProperties.AutomationId="Settings.AccentMode"
+                                              AutomationProperties.Name="{loc:Translate Accent_Color}">
+                                        <ComboBoxItem Content="{loc:Translate Accent_Theme_Default}"/>
+                                        <ComboBoxItem Content="{loc:Translate Accent_Follow_Windows}"/>
+                                        <ComboBoxItem Content="{loc:Translate Custom}"/>
+                                    </ComboBox>
+                                </StackPanel>
+                            </Grid>
+
+                            <controls:SettingActionRow Title="{loc:Translate Custom_Theme}" ActionText="{loc:Translate Open}" Click="CustomTheme_Click"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </DockPanel>
+    </Border>
+</Window>

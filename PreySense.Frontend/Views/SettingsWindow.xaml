@@ -37,51 +37,6 @@
                                                       IsChecked="{Binding IsRunOnStartupEnabled, Mode=TwoWay}"
                                                       Command="{Binding ToggleRunOnStartupCommand}"/>
 
-                            <controls:SettingDropdownRow x:Name="LanguageSelector"
-                                                         Title="{loc:Translate Language}"
-                                                         DropdownWidth="150"
-                                                         SelectionChanged="LanguageSelector_SelectionChanged" InputAutomationId="Settings.Language">
-                                <ComboBoxItem Content="{loc:Translate Language_English}" Tag="en-US"/>
-                                <ComboBoxItem Content="{loc:Translate Language_Simplified_Chinese}" Tag="zh-CN"/>
-                                <ComboBoxItem Content="{loc:Translate Language_Hindi}" Tag="hi-IN"/>
-                                <ComboBoxItem Content="{loc:Translate Language_Spanish}" Tag="es-ES"/>
-                                <ComboBoxItem Content="{loc:Translate Language_French}" Tag="fr-FR"/>
-                                <ComboBoxItem Content="{loc:Translate Language_Turkish}" Tag="tr-TR"/>
-                            </controls:SettingDropdownRow>
-
-                            <controls:SettingDropdownRow x:Name="ThemeSelector" Title="{loc:Translate Theme}" DropdownWidth="NaN" DropdownMinWidth="145"
-                                                         SelectedIndex="{Binding SelectedThemeIndex, Mode=TwoWay}"  InputAutomationId="Settings.Theme"/>
-
-                            <Grid MinHeight="28" Margin="{DynamicResource StandardRowMargin}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="{loc:Translate Accent_Color}" Style="{DynamicResource SettingLabelStyle}"
-                                           VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0"/>
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <StackPanel x:Name="AccentCustomPanel" Orientation="Horizontal" Visibility="Collapsed"
-                                                VerticalAlignment="Center" Margin="0,0,8,0">
-                                        <Border Background="{DynamicResource AccentBrush}" CornerRadius="3" Width="22" Height="22"
-                                                BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1" Margin="0,0,6,0"/>
-                                        <TextBox x:Name="AccentHexInput" Width="96" Height="30" MaxLength="7"
-                                                 HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                                                 AutomationProperties.AutomationId="Settings.AccentHex"
-                                                 AutomationProperties.Name="{loc:Translate Accent_Color}"
-                                                 LostKeyboardFocus="AccentHex_LostKeyboardFocus"/>
-                                    </StackPanel>
-                                    <ComboBox x:Name="AccentModeSelector" MinWidth="145" Height="30"
-                                              FontSize="{DynamicResource FontSizeControl}" VerticalContentAlignment="Center"
-                                              SelectionChanged="AccentModeSelector_SelectionChanged"
-                                              AutomationProperties.AutomationId="Settings.AccentMode"
-                                              AutomationProperties.Name="{loc:Translate Accent_Color}">
-                                        <ComboBoxItem Content="{loc:Translate Accent_Theme_Default}"/>
-                                        <ComboBoxItem Content="{loc:Translate Accent_Follow_Windows}"/>
-                                        <ComboBoxItem Content="{loc:Translate Custom}"/>
-                                    </ComboBox>
-                                </StackPanel>
-                            </Grid>
-
                             <controls:SettingSwitchRow x:Name="TemperatureUnitToggle"
                                                        Title="{loc:Translate Temperature_Unit}"
                                                        OffText="°C"
@@ -148,13 +103,17 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Section: Hardware Diagnostics -->
+                    <!-- Secondary settings -->
                     <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
-                        <controls:SettingActionRow x:Name="BtnHardwareDiagnostics"
-                                                   Title="{loc:Translate Hardware_Diagnostics}"
-                                                   ActionText="{loc:Translate Open}"
-                                                   Click="DiagnosticsButton_Click"
-                                                   AutomationProperties.AutomationId="Settings.HardwareDiagnostics"/>
+                        <StackPanel>
+                            <controls:SettingActionRow Title="{loc:Translate Personalization}" ActionText="{loc:Translate Open}" Click="Personalization_Click" AutomationProperties.AutomationId="Settings.Personalization"/>
+                            <controls:SettingActionRow Title="{loc:Translate Hotkeys}" ActionText="{loc:Translate Open}" Click="Hotkeys_Click" AutomationProperties.AutomationId="Settings.Hotkeys"/>
+                            <controls:SettingActionRow x:Name="BtnHardwareDiagnostics"
+                                                       Title="{loc:Translate Hardware_Diagnostics}"
+                                                       ActionText="{loc:Translate Open}"
+                                                       Click="DiagnosticsButton_Click"
+                                                       AutomationProperties.AutomationId="Settings.HardwareDiagnostics"/>
+                        </StackPanel>
                     </Border>
 
                 </StackPanel>

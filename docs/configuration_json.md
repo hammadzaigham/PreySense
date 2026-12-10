@@ -20,7 +20,7 @@ SchemaVersion **4** format details:
 Other current settings:
 
 - SteamGridDB API keys are sealed with Windows DPAPI into `Games.SteamGridDbApiKeyProtected` (never written as plaintext).
-- Unreleased `CustomTheme` objects are discarded. Unsupported overlay theme values fall back to `"MatchApplication"`.
+- Invalid or incomplete `General.CustomTheme` palettes are discarded; a selected Custom theme without a valid palette falls back to Graphite. Unsupported overlay theme values fall back to `"MatchApplication"`.
 - Built-in theme selections are preserved as written. Dark is not remapped to Charcoal. Charcoal remains an ordinary selectable theme.
 - Expanded application and overlay theme catalogs, game favorites/store metadata, and related fields are part of the current format rather than historical migration steps.
 - CPU PL1/PL2 sliders use a 5–250 W configurable range with 5 W drag increments and 1 W keyboard/manual entry; previously saved power requests above 250 W are normalized to 250 W on load while factory calibration readings remain unchanged.
@@ -44,7 +44,7 @@ Current serialized names are `CpuTurboTimeLimitSeconds`, `GpuNominalPowerWatts`,
 
 | Section | Purpose |
 | --- | --- |
-| `General` | Language (`en-US`, `zh-CN`, `hi-IN`, `es-ES`, `fr-FR`, `tr-TR`), built-in theme, tuning enable flag, and `SkippedUpdateVersion`. |
+| `General` | Language (`en-US`, `zh-CN`, `hi-IN`, `es-ES`, `fr-FR`, `tr-TR`), built-in or Custom theme, optional `CustomTheme` RGB palette (Background, Surface, Control, Text, Secondary, Border, Accent), optional `Hotkeys` alternative bindings (e.g. `"Overlay": "Ctrl+Alt+O"`), `ModeKeyBehavior` (0 cycle, 1 toggle Turbo), tuning enable flag, and `SkippedUpdateVersion`. |
 | `Display` | Automatic refresh-rate preference, cached LCD overdrive support, and last verified overdrive state. Set `LcdOverdriveSupported` to `null` to detect support again on startup. |
 | `Battery` | Charge-limit and USB power-off charging preferences. |
 | `Session` | Desired power modes for the session, AC and battery, plus GPU-mode preference. Mode codes: 0 Quiet, 1 Balanced, 4 Performance, 5 Turbo, 6 Eco. |

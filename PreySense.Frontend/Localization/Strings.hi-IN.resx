@@ -1917,4 +1917,70 @@
   <data name="Intel_EPO_Updating" xml:space="preserve">
     <value>Intel EPO अपडेट हो रहा है…</value>
   </data>
+  <data name="Personalization" xml:space="preserve">
+    <value>वैयक्तिकरण</value>
+  </data>
+  <data name="Hotkeys" xml:space="preserve">
+    <value>हॉटकी</value>
+  </data>
+  <data name="Custom_Theme" xml:space="preserve">
+    <value>कस्टम थीम</value>
+  </data>
+  <data name="Theme_Background" xml:space="preserve">
+    <value>विंडो की पृष्ठभूमि</value>
+  </data>
+  <data name="Theme_Surface" xml:space="preserve">
+    <value>कार्ड की सतह</value>
+  </data>
+  <data name="Theme_Control" xml:space="preserve">
+    <value>कंट्रोल की सतह</value>
+  </data>
+  <data name="Theme_Text" xml:space="preserve">
+    <value>मुख्य टेक्स्ट</value>
+  </data>
+  <data name="Theme_Secondary_Text" xml:space="preserve">
+    <value>द्वितीयक टेक्स्ट</value>
+  </data>
+  <data name="Theme_Border" xml:space="preserve">
+    <value>बॉर्डर</value>
+  </data>
+  <data name="Custom_Theme_Invalid" xml:space="preserve">
+    <value>#RRGGBB रंग दर्ज करें और टेक्स्ट का कंट्रास्ट कम से कम 4.5:1 रखें।</value>
+  </data>
+  <data name="Settings_Save_Failed" xml:space="preserve">
+    <value>सेटिंग्स सहेजी नहीं जा सकीं।</value>
+  </data>
+  <data name="Hotkey_Dashboard" xml:space="preserve">
+    <value>डैशबोर्ड</value>
+  </data>
+  <data name="Hotkey_Invalid" xml:space="preserve">
+    <value>मॉडिफ़ायर के साथ समर्थित कुंजी संयोजन चुनें। Windows के आरक्षित शॉर्टकट उपलब्ध नहीं हैं।</value>
+  </data>
+  <data name="Hotkey_Unavailable" xml:space="preserve">
+    <value>शॉर्टकट पंजीकृत नहीं हुआ। संभव है कि यह पहले से उपयोग में हो।</value>
+  </data>
+  <data name="Mode_Key" xml:space="preserve">
+    <value>मोड कुंजी</value>
+  </data>
+  <data name="Mode_Key_Behavior" xml:space="preserve">
+    <value>मोड कुंजी का व्यवहार</value>
+  </data>
+  <data name="Chassis_Key" xml:space="preserve">
+    <value>चेसिस कुंजी</value>
+  </data>
+  <data name="Cycle_Modes" xml:space="preserve">
+    <value>मोड बदलें</value>
+  </data>
+  <data name="Toggle_Turbo" xml:space="preserve">
+    <value>टर्बो टॉगल करें</value>
+  </data>
+  <data name="Hotkey_Record" xml:space="preserve">
+    <value>शॉर्टकट दबाएँ…</value>
+  </data>
+  <data name="Hotkey_Conflict" xml:space="preserve">
+    <value>यह शॉर्टकट पहले से असाइन है।</value>
+  </data>
+  <data name="Reset_Alternatives" xml:space="preserve">
+    <value>वैकल्पिक शॉर्टकट रीसेट करें</value>
+  </data>
 </root>

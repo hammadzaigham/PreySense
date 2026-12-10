@@ -1913,4 +1913,70 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Intel_EPO_Updating" xml:space="preserve">
     <value>Updating Intel EPO…</value>
   </data>
+  <data name="Personalization" xml:space="preserve">
+    <value>Personalization</value>
+  </data>
+  <data name="Hotkeys" xml:space="preserve">
+    <value>Hotkeys</value>
+  </data>
+  <data name="Custom_Theme" xml:space="preserve">
+    <value>Custom Theme</value>
+  </data>
+  <data name="Theme_Background" xml:space="preserve">
+    <value>Window Background</value>
+  </data>
+  <data name="Theme_Surface" xml:space="preserve">
+    <value>Card Surface</value>
+  </data>
+  <data name="Theme_Control" xml:space="preserve">
+    <value>Control Surface</value>
+  </data>
+  <data name="Theme_Text" xml:space="preserve">
+    <value>Primary Text</value>
+  </data>
+  <data name="Theme_Secondary_Text" xml:space="preserve">
+    <value>Secondary Text</value>
+  </data>
+  <data name="Theme_Border" xml:space="preserve">
+    <value>Border</value>
+  </data>
+  <data name="Custom_Theme_Invalid" xml:space="preserve">
+    <value>Enter #RRGGBB colors with readable text contrast (at least 4.5:1).</value>
+  </data>
+  <data name="Settings_Save_Failed" xml:space="preserve">
+    <value>Settings could not be saved.</value>
+  </data>
+  <data name="Hotkey_Dashboard" xml:space="preserve">
+    <value>Dashboard</value>
+  </data>
+  <data name="Hotkey_Invalid" xml:space="preserve">
+    <value>Choose a supported key combination with a modifier. Windows-reserved shortcuts are unavailable.</value>
+  </data>
+  <data name="Hotkey_Unavailable" xml:space="preserve">
+    <value>This shortcut could not be registered. It may already be in use.</value>
+  </data>
+  <data name="Mode_Key" xml:space="preserve">
+    <value>Mode Key</value>
+  </data>
+  <data name="Mode_Key_Behavior" xml:space="preserve">
+    <value>Mode Key Behavior</value>
+  </data>
+  <data name="Chassis_Key" xml:space="preserve">
+    <value>Chassis Key</value>
+  </data>
+  <data name="Cycle_Modes" xml:space="preserve">
+    <value>Cycle Modes</value>
+  </data>
+  <data name="Toggle_Turbo" xml:space="preserve">
+    <value>Toggle Turbo</value>
+  </data>
+  <data name="Hotkey_Record" xml:space="preserve">
+    <value>Press Shortcut…</value>
+  </data>
+  <data name="Hotkey_Conflict" xml:space="preserve">
+    <value>This shortcut is already assigned.</value>
+  </data>
+  <data name="Reset_Alternatives" xml:space="preserve">
+    <value>Reset Alternatives</value>
+  </data>
 </root>

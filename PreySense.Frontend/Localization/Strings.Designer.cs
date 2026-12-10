@@ -146,6 +146,7 @@ public static class Strings
     public static string Cancel => Get(nameof(Cancel));
     public static string Center => Get(nameof(Center));
     public static string Charcoal => Get(nameof(Charcoal));
+    public static string Chassis_Key => Get(nameof(Chassis_Key));
     public static string Check_for_Updates => Get(nameof(Check_for_Updates));
     public static string Choose_a_CPU_boost_option => Get(nameof(Choose_a_CPU_boost_option));
     public static string Clear => Get(nameof(Clear));
@@ -173,8 +174,11 @@ public static class Strings
     public static string Custom => Get(nameof(Custom));
     public static string Custom_Artwork => Get(nameof(Custom_Artwork));
     public static string Custom_Fan_Control => Get(nameof(Custom_Fan_Control));
+    public static string Custom_Theme => Get(nameof(Custom_Theme));
+    public static string Custom_Theme_Invalid => Get(nameof(Custom_Theme_Invalid));
     public static string Cyber_Neon => Get(nameof(Cyber_Neon));
     public static string Cyberpunk => Get(nameof(Cyberpunk));
+    public static string Cycle_Modes => Get(nameof(Cycle_Modes));
     public static string Cylon_Scanner => Get(nameof(Cylon_Scanner));
     public static string Dark => Get(nameof(Dark));
     public static string Debug_Logging => Get(nameof(Debug_Logging));
@@ -357,6 +361,12 @@ public static class Strings
     public static string Hindi => Get(nameof(Hindi));
     public static string Horizontal => Get(nameof(Horizontal));
     public static string Horizontal_Position => Get(nameof(Horizontal_Position));
+    public static string Hotkey_Conflict => Get(nameof(Hotkey_Conflict));
+    public static string Hotkey_Dashboard => Get(nameof(Hotkey_Dashboard));
+    public static string Hotkey_Invalid => Get(nameof(Hotkey_Invalid));
+    public static string Hotkey_Record => Get(nameof(Hotkey_Record));
+    public static string Hotkey_Unavailable => Get(nameof(Hotkey_Unavailable));
+    public static string Hotkeys => Get(nameof(Hotkeys));
     public static string Ice => Get(nameof(Ice));
     public static string Ice_Blue => Get(nameof(Ice_Blue));
     public static string Image_files_filter => Get(nameof(Image_files_filter));
@@ -427,6 +437,8 @@ public static class Strings
     public static string Minimal => Get(nameof(Minimal));
     public static string Mocha => Get(nameof(Mocha));
     public static string Mode => Get(nameof(Mode));
+    public static string Mode_Key => Get(nameof(Mode_Key));
+    public static string Mode_Key_Behavior => Get(nameof(Mode_Key_Behavior));
     public static string Mode_Requires_Ac_Power => Get(nameof(Mode_Requires_Ac_Power));
     public static string Name => Get(nameof(Name));
     public static string Name_A_Z => Get(nameof(Name_A_Z));
@@ -479,6 +491,7 @@ public static class Strings
     public static string PerfCap => Get(nameof(PerfCap));
     public static string Performance => Get(nameof(Performance));
     public static string Performance_Mode => Get(nameof(Performance_Mode));
+    public static string Personalization => Get(nameof(Personalization));
     public static string Plasma_Orb => Get(nameof(Plasma_Orb));
     public static string Police_Strobe => Get(nameof(Police_Strobe));
     public static string Power => Get(nameof(Power));
@@ -512,6 +525,7 @@ public static class Strings
     public static string Request => Get(nameof(Request));
     public static string Reset => Get(nameof(Reset));
     public static string Reset_0_to_factory_power_settings_and_apply_them_now => Get(nameof(Reset_0_to_factory_power_settings_and_apply_them_now));
+    public static string Reset_Alternatives => Get(nameof(Reset_Alternatives));
     public static string Reset_Apply => Get(nameof(Reset_Apply));
     public static string Reset_Mode => Get(nameof(Reset_Mode));
     public static string Reset_To_Default => Get(nameof(Reset_To_Default));
@@ -545,6 +559,7 @@ public static class Strings
     public static string Select_working_directory => Get(nameof(Select_working_directory));
     public static string Set_CPU_limits_and_time_limit_before_applying => Get(nameof(Set_CPU_limits_and_time_limit_before_applying));
     public static string Settings => Get(nameof(Settings));
+    public static string Settings_Save_Failed => Get(nameof(Settings_Save_Failed));
     public static string Show_CPU_Metrics => Get(nameof(Show_CPU_Metrics));
     public static string Show_FPS => Get(nameof(Show_FPS));
     public static string Show_GPU_Metrics => Get(nameof(Show_GPU_Metrics));
@@ -595,7 +610,14 @@ public static class Strings
     public static string Text_Opacity => Get(nameof(Text_Opacity));
     public static string The_saved_CPU_profile_cannot_be_restored => Get(nameof(The_saved_CPU_profile_cannot_be_restored));
     public static string Theme => Get(nameof(Theme));
+    public static string Theme_Background => Get(nameof(Theme_Background));
+    public static string Theme_Border => Get(nameof(Theme_Border));
+    public static string Theme_Control => Get(nameof(Theme_Control));
     public static string Theme_Format => Get(nameof(Theme_Format));
+    public static string Theme_Secondary_Text => Get(nameof(Theme_Secondary_Text));
+    public static string Theme_Surface => Get(nameof(Theme_Surface));
+    public static string Theme_Text => Get(nameof(Theme_Text));
+    public static string Toggle_Turbo => Get(nameof(Toggle_Turbo));
     public static string Tooltip_Clear_Artwork_Cache => Get(nameof(Tooltip_Clear_Artwork_Cache));
     public static string Tooltip_Clear_Search => Get(nameof(Tooltip_Clear_Search));
     public static string Tooltip_SteamGridDb_Api_Key => Get(nameof(Tooltip_SteamGridDb_Api_Key));

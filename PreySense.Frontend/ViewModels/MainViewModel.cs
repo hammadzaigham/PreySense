@@ -24,6 +24,7 @@ namespace PreySense.Frontend.ViewModels
         private readonly TurboKeyWatcher _turboKeyWatcher;
         private readonly HidModeKeyWatcher _hidModeKeyWatcher;
         private DateTime _lastPhysicalModeKeyUtc;
+        private byte? _modeBeforeTurboKey;
         private int _powerSourceUpdateQueued;
         private int _telemetryUiUpdateQueued;
         private TelemetrySnapshot _latestUiSnapshot = TelemetrySnapshot.Empty;
@@ -375,7 +376,10 @@ namespace PreySense.Frontend.ViewModels
                     return;
                 _lastPhysicalModeKeyUtc = DateTime.UtcNow;
                 byte current = PeekPendingOrActiveMode();
-                byte next = CyclePerformanceMode(current);
+                bool toggleTurbo = Core.Configuration.ConfigurationService.Instance.GetCurrent().General.ModeKeyBehavior
+                    == Core.Configuration.ModeKeyBehavior.ToggleTurbo;
+                byte next = ProfileManager.ResolveModeKeyTarget(current, GetAvailablePowerModes(), toggleTurbo, ref _modeBeforeTurboKey);
+                if (next == current) return;
                 AppLogger.Log($"TurboKey: mode 0x{next:X2} (was 0x{current:X2}); applying.");
                 await SetModeAsync(next);
             });

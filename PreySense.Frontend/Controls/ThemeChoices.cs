@@ -23,11 +23,13 @@ internal static class ThemeChoices
         ApplicationTheme.Midnight,
         ApplicationTheme.Mocha,
         ApplicationTheme.Nord,
-        ApplicationTheme.Predator
+        ApplicationTheme.Predator,
+        ApplicationTheme.Custom
     ];
 
     private static ThemeChoice[]? _applicationChoices;
     private static string? _applicationLanguage;
+    private static ApplicationPalette? _applicationCustomPalette;
     private static ThemeChoice[]? _overlayChoices;
     private static string? _overlayLanguage;
     private static string? _overlayGeneralThemeKey;
@@ -46,15 +48,17 @@ internal static class ThemeChoices
     public static void ConfigureApplication(SettingDropdownRow row)
     {
         string language = LocalizationService.CurrentLanguage;
-        if (_applicationChoices is null ||
+        var general = ConfigurationService.Instance.GetCurrent().General;
+        if (_applicationChoices is null || _applicationCustomPalette != general.CustomTheme ||
             !string.Equals(_applicationLanguage, language, StringComparison.Ordinal))
         {
             _applicationChoices = ApplicationThemeOrder.Select(theme =>
             {
-                var palette = ThemePalettes.Application(theme);
+                var palette = ThemePalettes.Application(theme, general);
                 return Create(theme.ToString(), palette.Background, palette.Surface, palette.Text, palette.Accent);
             }).ToArray();
             _applicationLanguage = language;
+            _applicationCustomPalette = general.CustomTheme;
         }
 
         Configure(row, _applicationChoices);
@@ -64,7 +68,7 @@ internal static class ThemeChoices
     {
         var config = ConfigurationService.Instance.GetCurrent();
         string language = LocalizationService.CurrentLanguage;
-        string generalThemeKey = (config.General.Theme ?? GeneralConfig.DefaultTheme).ToString();
+        string generalThemeKey = (config.General.Theme ?? GeneralConfig.DefaultTheme).ToString() + config.General.CustomTheme;
         if (_overlayChoices is null ||
             !string.Equals(_overlayLanguage, language, StringComparison.Ordinal) ||
             !string.Equals(_overlayGeneralThemeKey, generalThemeKey, StringComparison.Ordinal))

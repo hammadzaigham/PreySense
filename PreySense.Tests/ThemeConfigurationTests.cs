@@ -15,12 +15,41 @@ public class ThemeConfigurationTests
         var customOverlay = JsonSerializer.Deserialize<OverlayConfig>("""{"Theme":"Custom","CustomTheme":{"Background":"#111111"}}""")!;
         var amoledOverlay = JsonSerializer.Deserialize<OverlayConfig>("""{"Theme":"AMOLED"}""")!;
         Assert.AreEqual(ApplicationTheme.Dark, amoled.Theme);
-        Assert.AreEqual(ApplicationTheme.Dark, customApp.Theme);
+        Assert.AreEqual(ApplicationTheme.Custom, customApp.Theme);
+        Assert.IsFalse(customApp.CustomTheme!.IsValid());
         Assert.AreEqual(OverlayTheme.MatchApplication, customOverlay.Theme);
         Assert.AreEqual(OverlayTheme.MatchApplication, amoledOverlay.Theme);
         Assert.AreEqual("#000000", ThemePalettes.Overlay(OverlayTheme.Dark)!.Background);
-        Assert.IsNull(typeof(GeneralConfig).GetProperty("CustomTheme"));
+        Assert.IsNotNull(typeof(GeneralConfig).GetProperty("CustomTheme"));
         Assert.IsNull(typeof(OverlayConfig).GetProperty("CustomTheme"));
+    }
+
+    [TestMethod]
+    public void CustomPaletteRoundTripsAndIsUsedByMatchingOverlay()
+    {
+        var palette = ThemePalettes.Application(ApplicationTheme.Graphite) with { Accent = "#FFAA66" };
+        var general = new GeneralConfig { Theme = ApplicationTheme.Custom, CustomTheme = palette };
+        var restored = JsonSerializer.Deserialize<GeneralConfig>(JsonSerializer.Serialize(general))!;
+        Assert.AreEqual(palette, ThemePalettes.Application(ApplicationTheme.Custom, restored));
+        Assert.AreEqual(palette.Accent, ThemePalettes.Overlay(OverlayTheme.MatchApplication, restored)!.Accent);
+        Assert.IsTrue(ThemePalettes.IsReadable(palette));
+        Assert.IsFalse(ThemePalettes.IsReadable(palette with { Text = palette.Background }));
+    }
+
+    [TestMethod]
+    public void IncompleteCustomPaletteFallsBackWithoutDiscardingOtherPreferences()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"PreySenseTheme-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(path, """{"SchemaVersion":4,"General":{"Theme":"Custom","CustomTheme":{"Background":"#111111"},"Language":"fr-FR"}}""");
+            using var service = new ConfigurationService(path);
+            var general = service.GetCurrent().General;
+            Assert.AreEqual(ApplicationTheme.Graphite, general.Theme);
+            Assert.IsNull(general.CustomTheme);
+            Assert.AreEqual("fr-FR", general.Language);
+        }
+        finally { File.Delete(path); }
     }
 
     [TestMethod]

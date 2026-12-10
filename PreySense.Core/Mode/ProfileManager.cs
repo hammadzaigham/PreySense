@@ -106,6 +106,30 @@ namespace PreySense.Mode
             return availableModes.Contains((byte)0x01) ? (byte)0x01 : availableModes[0];
         }
 
+        public static byte ResolveModeKeyTarget(byte currentMode, IReadOnlyList<byte> availableModes,
+            bool toggleTurbo, ref byte? previousMode)
+        {
+            if (!toggleTurbo)
+            {
+                previousMode = null;
+                return CycleMode(currentMode, availableModes);
+            }
+            if (currentMode != 0x05)
+            {
+                if (!availableModes.Contains((byte)0x05)) return currentMode;
+                previousMode = availableModes.Contains(currentMode) ? currentMode : null;
+                return 0x05;
+            }
+            byte? restore = previousMode;
+            previousMode = null;
+            if (restore is byte previous && previous != 0x05 && availableModes.Contains(previous))
+                return previous;
+            if (availableModes.Contains((byte)0x01)) return 0x01;
+            foreach (byte mode in availableModes)
+                if (mode != 0x05) return mode;
+            return currentMode;
+        }
+
         /// <summary>
         /// Resolves a runtime fallback mode when a saved or requested mode is unsupported or unavailable on battery,
         /// without mutating persisted configuration.

@@ -1917,4 +1917,70 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Intel_EPO_Updating" xml:space="preserve">
     <value>Mise à jour d’Intel EPO…</value>
   </data>
+  <data name="Personalization" xml:space="preserve">
+    <value>Personnalisation</value>
+  </data>
+  <data name="Hotkeys" xml:space="preserve">
+    <value>Raccourcis clavier</value>
+  </data>
+  <data name="Custom_Theme" xml:space="preserve">
+    <value>Thème personnalisé</value>
+  </data>
+  <data name="Theme_Background" xml:space="preserve">
+    <value>Arrière-plan de fenêtre</value>
+  </data>
+  <data name="Theme_Surface" xml:space="preserve">
+    <value>Surface des cartes</value>
+  </data>
+  <data name="Theme_Control" xml:space="preserve">
+    <value>Surface des contrôles</value>
+  </data>
+  <data name="Theme_Text" xml:space="preserve">
+    <value>Texte principal</value>
+  </data>
+  <data name="Theme_Secondary_Text" xml:space="preserve">
+    <value>Texte secondaire</value>
+  </data>
+  <data name="Theme_Border" xml:space="preserve">
+    <value>Bordure</value>
+  </data>
+  <data name="Custom_Theme_Invalid" xml:space="preserve">
+    <value>Saisissez des couleurs #RRGGBB avec un contraste du texte d’au moins 4,5:1.</value>
+  </data>
+  <data name="Settings_Save_Failed" xml:space="preserve">
+    <value>Impossible d’enregistrer les paramètres.</value>
+  </data>
+  <data name="Hotkey_Dashboard" xml:space="preserve">
+    <value>Tableau de bord</value>
+  </data>
+  <data name="Hotkey_Invalid" xml:space="preserve">
+    <value>Choisissez une combinaison compatible avec un modificateur. Les raccourcis réservés à Windows sont indisponibles.</value>
+  </data>
+  <data name="Hotkey_Unavailable" xml:space="preserve">
+    <value>Impossible d’enregistrer ce raccourci. Il est peut-être déjà utilisé.</value>
+  </data>
+  <data name="Mode_Key" xml:space="preserve">
+    <value>Touche de mode</value>
+  </data>
+  <data name="Mode_Key_Behavior" xml:space="preserve">
+    <value>Comportement de la touche de mode</value>
+  </data>
+  <data name="Chassis_Key" xml:space="preserve">
+    <value>Touche du châssis</value>
+  </data>
+  <data name="Cycle_Modes" xml:space="preserve">
+    <value>Parcourir les modes</value>
+  </data>
+  <data name="Toggle_Turbo" xml:space="preserve">
+    <value>Basculer en Turbo</value>
+  </data>
+  <data name="Hotkey_Record" xml:space="preserve">
+    <value>Appuyez sur le raccourci…</value>
+  </data>
+  <data name="Hotkey_Conflict" xml:space="preserve">
+    <value>Ce raccourci est déjà attribué.</value>
+  </data>
+  <data name="Reset_Alternatives" xml:space="preserve">
+    <value>Réinitialiser les raccourcis alternatifs</value>
+  </data>
 </root>

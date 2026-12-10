@@ -211,6 +211,11 @@ public class ConfigurationJsonUsabilityTests
         var generalProps = schema.RootElement.GetProperty("properties").GetProperty("General").GetProperty("properties");
         Assert.IsTrue(generalProps.TryGetProperty("TemperatureUnit", out _));
         Assert.IsTrue(generalProps.TryGetProperty("UpdateCheckFrequency", out _));
+        Assert.IsTrue(generalProps.TryGetProperty("CustomTheme", out _));
+        var hotkeys = generalProps.GetProperty("Hotkeys").GetProperty("properties");
+        foreach (string action in Enum.GetNames<HotkeyAction>())
+            Assert.IsTrue(hotkeys.TryGetProperty(action, out _), action);
+        Assert.IsTrue(generalProps.TryGetProperty("ModeKeyBehavior", out _));
         var themeEnum = generalProps.GetProperty("Theme").GetProperty("enum").EnumerateArray().Select(v => v.GetString()).ToHashSet();
         foreach (string theme in Enum.GetNames<ApplicationTheme>())
             Assert.Contains(theme, themeEnum, $"Missing theme '{theme}' in preysense.schema.json.");

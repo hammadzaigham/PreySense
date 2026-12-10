@@ -97,11 +97,12 @@ public static class ThemeManager
     {
         if (!Enum.IsDefined(theme)) throw new ArgumentOutOfRangeException(nameof(theme));
         CurrentTheme = theme;
-        bool isLight = IsLightTheme = theme is ApplicationTheme.Light or ApplicationTheme.Paper;
-        bool glass = IsGlassTheme;
         var config = ConfigurationService.Instance.GetCurrent();
+        bool isLight = IsLightTheme = theme is ApplicationTheme.Light or ApplicationTheme.Paper ||
+            (theme == ApplicationTheme.Custom && ThemePalettes.Luminance(ThemePalettes.Application(theme, config.General).Background) > 0.179);
+        bool glass = IsGlassTheme;
         var palette = theme is not (ApplicationTheme.Dark or ApplicationTheme.Light or ApplicationTheme.Glass)
-            ? Expand(ThemePalettes.Application(theme))
+            ? Expand(ThemePalettes.Application(theme, config.General))
             : null;
         Color ResolveBase(string key)
         {
