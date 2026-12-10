@@ -11,6 +11,16 @@ namespace PreySense.Tests;
 public class AcerEcLightingProtocolTests
 {
     [TestMethod]
+    public void LightbarWriteQualificationBlocksTheKnownRejectedPh31555Model()
+    {
+        Assert.IsTrue(AcerEcLightingProtocol.HasKnownRejectedLightbarWrites("Predator PH315-55"));
+        Assert.IsTrue(AcerEcLightingProtocol.HasKnownRejectedLightbarWrites("PH315-55"));
+        Assert.IsFalse(AcerEcLightingProtocol.HasKnownRejectedLightbarWrites("Predator PH315-54"));
+        Assert.IsFalse(AcerEcLightingProtocol.HasKnownRejectedLightbarWrites("Predator PH16-71"));
+        Assert.IsFalse(AcerEcLightingProtocol.HasKnownRejectedLightbarWrites(null));
+    }
+
+    [TestMethod]
     public void ModeAndBrightnessMatchOemByteOrder()
     {
         CollectionAssert.AreEqual(new byte[] { 5, 2, 80, 0, 1, 0x12, 0x34, 0x56, 3, 1, 0, 0, 0, 0, 0, 0 },
