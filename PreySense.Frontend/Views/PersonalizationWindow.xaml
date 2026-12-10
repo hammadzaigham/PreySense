@@ -41,6 +41,7 @@
                     <StackPanel x:Name="CustomThemePanel" Visibility="Collapsed" Margin="0,10,0,0">
                         <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
                             <StackPanel>
+                                <StackPanel x:Name="CustomSurfaceRows">
                                 <Grid Margin="{DynamicResource StandardRowMargin}">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <TextBlock Text="{loc:Translate Theme_Background}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
@@ -89,6 +90,7 @@
                                         <TextBox x:Name="BorderHex" Width="112" Height="30" MaxLength="7" AutomationProperties.Name="{loc:Translate Theme_Border}" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" TextChanged="Color_TextChanged"/>
                                     </StackPanel>
                                 </Grid>
+                                </StackPanel>
                                 <Grid Margin="{DynamicResource StandardRowMargin}">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <TextBlock Text="{loc:Translate Accent_Color}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
