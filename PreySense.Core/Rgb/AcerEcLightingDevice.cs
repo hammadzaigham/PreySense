@@ -85,6 +85,10 @@ public sealed class AcerEcLightingDevice : IDisposable
             if (instance is null) { diagnostic = "Acer gaming WMI instance is unavailable."; return devices; }
             string path = instance.Path.Path;
             if (capabilities.Keyboard) devices.Add(new(path, capabilities, 0, capabilities.KeyboardZoneCount));
+
+            bool withholdLightbarWrites = AcerEcLightingProtocol.HasKnownRejectedLightbarWrites(
+                PreySense.Core.Hardware.AcerModel.ProductName);
+            var detectedLightbars = new List<string>();
             if (capabilities.Lightbars && AcerEcLightingProtocol.GetLedCommandLength(capabilities.Major, capabilities.Minor) >= 12 &&
                 Matches(metadata, "GetGamingLED", CimType.UInt32, false, CimType.UInt8, true, true))
             {
@@ -96,11 +100,27 @@ public sealed class AcerEcLightingDevice : IDisposable
                     foreach (int side in new[] { 1, 2, 4, 8 })
                     {
                         int count = AcerEcLightingProtocol.DecodeLightbarLedCount(capabilities.Major, capabilities.Minor, side, status, bytes);
-                        if (count > 0) devices.Add(new(path, capabilities, side, count));
+                        if (count <= 0) continue;
+
+                        string target = side switch { 1 => "Front", 2 => "Left", 4 => "Right", 8 => "Rear", _ => "Unknown" };
+                        if (withholdLightbarWrites)
+                            detectedLightbars.Add($"{target} ({count} LEDs)");
+                        else
+                            devices.Add(new(path, capabilities, side, count));
                     }
                 }
             }
-            diagnostic = devices.Count == 0 ? "No supported EC lighting targets confirmed." : $"Confirmed {devices.Count} EC lighting target(s), Acer SMBIOS {capabilities.Major}.{capabilities.Minor}.";
+
+            diagnostic = devices.Count == 0
+                ? "No supported EC lighting targets confirmed."
+                : $"Confirmed {devices.Count} EC lighting target(s), Acer SMBIOS {capabilities.Major}.{capabilities.Minor}.";
+            if (withholdLightbarWrites && capabilities.Lightbars)
+            {
+                string detected = detectedLightbars.Count > 0
+                    ? $" Read-only WMI detected {string.Join(", ", detectedLightbars)}."
+                    : string.Empty;
+                diagnostic += $" {PreySense.Core.Hardware.AcerModel.ProductName} lightbar controls are withheld because this firmware rejects the current SetGamingLED write format. {detected} A model-specific write protocol must be verified before enabling them.";
+            }
         }
         catch (Exception ex)
         {
@@ -238,9 +258,36 @@ public sealed class AcerEcLightingDevice : IDisposable
         using var input = instance.GetMethodParameters(method);
         input["gmInput"] = value;
         using var output = instance.InvokeMethod(method, input, null);
-        if (output is null || output["gmOutput"] is null || (Convert.ToUInt64(output["gmOutput"]) & 0xFF) != 0)
-            throw new InvalidOperationException($"Acer EC {method} rejected the lighting update.");
+        if (output is null)
+            throw new InvalidOperationException($"Acer EC {method} returned no output for gmInput={FormatWmiInput(value)}.");
+
+        object? rawOutput = output["gmOutput"];
+        if (rawOutput is null)
+            throw new InvalidOperationException($"Acer EC {method} returned no gmOutput for gmInput={FormatWmiInput(value)}.");
+
+        ulong result;
+        try
+        {
+            result = Convert.ToUInt64(rawOutput);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(
+                $"Acer EC {method} returned an unreadable gmOutput ({rawOutput.GetType().Name}) for gmInput={FormatWmiInput(value)}.", ex);
+        }
+
+        if ((result & 0xFF) != 0)
+            throw new InvalidOperationException(
+                $"Acer EC {method} rejected the lighting update (gmOutput=0x{result:X8}, gmInput={FormatWmiInput(value)}).");
     }
+
+    private static string FormatWmiInput(object value) => value switch
+    {
+        byte[] bytes => Convert.ToHexString(bytes),
+        ulong number => $"0x{number:X16}",
+        uint number => $"0x{number:X8}",
+        _ => value.ToString() ?? "<null>"
+    };
 
     public void Dispose()
     {
