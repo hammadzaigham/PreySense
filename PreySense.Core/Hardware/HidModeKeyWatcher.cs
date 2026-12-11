@@ -268,25 +268,46 @@ namespace PreySense
                 return;
 
             Core.Hardware.HidArrivalHub.Arrived += OnHidArrived;
-            _ = Task.Run(() =>
-            {
-                if (_disposed)
-                    return;
-                int readers = StartNewReaders();
-                if (readers == 0)
-                    AppLogger.Debug("TurboKey: no 1025174B, Chicony 0x0088, or Nitro 0x0088 HID collections found for special keys.");
-            });
+            _ = Task.Run(StartReadersSafely);
         }
 
         private void OnHidArrived()
         {
-            if (_disposed)
-                return;
-            _ = Task.Run(() =>
+            if (!_disposed)
+                _ = Task.Run(StartReadersSafely);
+        }
+
+        private void StartReadersSafely()
+        {
+            try
             {
-                if (!_disposed)
-                    StartNewReaders();
-            });
+                if (_disposed)
+                    return;
+
+                int readers = StartNewReaders();
+                if (readers == 0)
+                    AppLogger.Debug("TurboKey: no 1025174B, Chicony 0x0088, or Nitro 0x0088 HID collections found for special keys.");
+            }
+            catch (OperationCanceledException) when (_disposed) { }
+            catch (ObjectDisposedException) when (_disposed) { }
+            catch (Exception ex)
+            {
+                AppLogger.Debug(() => $"TurboKey: HID discovery failed: {ex.Message}");
+            }
+        }
+
+        private async Task ReadLoopObservedAsync(string path, HidReportSource source, CancellationToken token)
+        {
+            try
+            {
+                await ReadLoopAsync(path, source, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (ObjectDisposedException) when (_disposed) { }
+            catch (Exception ex)
+            {
+                AppLogger.Debug(() => $"TurboKey: HID reader '{ShortCollection(path)}' failed: {ex.Message}");
+            }
         }
 
         private int StartNewReaders()
@@ -307,7 +328,7 @@ namespace PreySense
                         continue;
                 }
                 started++;
-                _ = Task.Run(() => ReadLoopAsync(path, source, token));
+                _ = Task.Run(() => ReadLoopObservedAsync(path, source, token));
             }
             return started;
         }

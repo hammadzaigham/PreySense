@@ -1,6 +1,8 @@
 using System;
+using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using PreySense.Core.Configuration;
 using PreySense.Core.Services;
 
@@ -71,31 +73,196 @@ public sealed record BatteryCalibrationStartResult(
 public static class BatteryCalibrationService
 {
     private static readonly object OperationGate = new();
+    private static readonly object SleepGuardGate = new();
     private static int _sleepGuardActive;
+    private static SafePowerRequestHandle? _sleepRequest;
 
-    private const uint EsContinuous = 0x80000000;
-    private const uint EsSystemRequired = 0x00000001;
-    private const uint EsDisplayRequired = 0x00000002;
-    internal const uint CalibrationExecutionStateFlags = EsContinuous | EsSystemRequired | EsDisplayRequired; // 0x80000003
-    internal const uint RestoreExecutionStateFlags = EsContinuous; // 0x80000000
+    private const uint PowerRequestContextVersion = 0;
+    private const uint PowerRequestContextSimpleString = 0x00000001;
+    private const string SleepGuardReason = "PreySense battery calibration is active.";
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern uint SetThreadExecutionState(uint esFlags);
+    private enum PowerRequestType : uint
+    {
+        DisplayRequired = 0,
+        SystemRequired = 1,
+        AwayModeRequired = 2,
+        ExecutionRequired = 3
+    }
 
-    internal static Action<uint> ExecutionStateSetter { get; set; } = flags => SetThreadExecutionState(flags);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PowerReasonContext
+    {
+        public uint Version;
+        public uint Flags;
+        public IntPtr SimpleReasonString;
+    }
+
+    private sealed class SafePowerRequestHandle : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        public SafePowerRequestHandle() : base(ownsHandle: true) { }
+
+        protected override bool ReleaseHandle() => CloseHandle(handle);
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern SafePowerRequestHandle PowerCreateRequest(ref PowerReasonContext context);
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern bool PowerSetRequest(SafePowerRequestHandle request, PowerRequestType requestType);
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern bool PowerClearRequest(SafePowerRequestHandle request, PowerRequestType requestType);
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    internal static Func<bool> PowerRequestAcquirer { get; set; } = CreateNativePowerRequest;
+    internal static Action PowerRequestReleaser { get; set; } = ReleaseNativePowerRequest;
 
     public static bool IsSleepGuardActive => System.Threading.Volatile.Read(ref _sleepGuardActive) == 1;
 
     public static void AcquireSleepGuard()
     {
-        if (System.Threading.Interlocked.Exchange(ref _sleepGuardActive, 1) == 0)
-            ExecutionStateSetter(CalibrationExecutionStateFlags);
+        lock (SleepGuardGate)
+            AcquireSleepGuardCore();
+    }
+
+    private static void AcquireSleepGuardCore()
+    {
+        if (_sleepGuardActive == 1)
+            return;
+
+        try
+        {
+            if (!PowerRequestAcquirer())
+            {
+                AppLogger.Log("Battery calibration sleep prevention could not be enabled.");
+                return;
+            }
+
+            System.Threading.Volatile.Write(ref _sleepGuardActive, 1);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Log($"Battery calibration sleep prevention failed: {ex.Message}");
+        }
     }
 
     public static void ReleaseSleepGuard()
     {
-        if (System.Threading.Interlocked.Exchange(ref _sleepGuardActive, 0) == 1)
-            ExecutionStateSetter(RestoreExecutionStateFlags);
+        lock (SleepGuardGate)
+        {
+            if (_sleepGuardActive == 0)
+                return;
+
+            try
+            {
+                PowerRequestReleaser();
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Log($"Battery calibration sleep prevention could not be released: {ex.Message}");
+            }
+            finally
+            {
+                System.Threading.Volatile.Write(ref _sleepGuardActive, 0);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Recreates the process power request after resume. Windows may terminate system-required
+    /// requests when the user explicitly suspends the computer.
+    /// </summary>
+    public static void RefreshSleepGuard()
+    {
+        lock (SleepGuardGate)
+        {
+            if (_sleepGuardActive == 0)
+            {
+                AcquireSleepGuardCore();
+                return;
+            }
+
+            try
+            {
+                PowerRequestReleaser();
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Log($"Battery calibration sleep request refresh cleanup failed: {ex.Message}");
+            }
+            finally
+            {
+                System.Threading.Volatile.Write(ref _sleepGuardActive, 0);
+            }
+
+            AcquireSleepGuardCore();
+        }
+    }
+
+    private static bool CreateNativePowerRequest()
+    {
+        IntPtr reasonString = IntPtr.Zero;
+        SafePowerRequestHandle? request = null;
+        try
+        {
+            reasonString = Marshal.StringToHGlobalUni(SleepGuardReason);
+            var context = new PowerReasonContext
+            {
+                Version = PowerRequestContextVersion,
+                Flags = PowerRequestContextSimpleString,
+                SimpleReasonString = reasonString
+            };
+
+            request = PowerCreateRequest(ref context);
+            if (request is null || request.IsInvalid)
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "PowerCreateRequest failed.");
+
+            if (!PowerSetRequest(request, PowerRequestType.SystemRequired))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "PowerSetRequest(SystemRequired) failed.");
+
+            _sleepRequest = request;
+            request = null;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Log($"Battery calibration power request creation failed: {ex.Message}");
+            return false;
+        }
+        finally
+        {
+            request?.Dispose();
+            if (reasonString != IntPtr.Zero)
+                Marshal.FreeHGlobal(reasonString);
+        }
+    }
+
+    private static void ReleaseNativePowerRequest()
+    {
+        var request = _sleepRequest;
+        _sleepRequest = null;
+        if (request is null)
+            return;
+
+        try
+        {
+            if (!request.IsInvalid && !request.IsClosed &&
+                !PowerClearRequest(request, PowerRequestType.SystemRequired))
+            {
+                int error = Marshal.GetLastWin32Error();
+                AppLogger.Log($"Battery calibration PowerClearRequest failed (Win32 {error}).");
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Log($"Battery calibration power request cleanup failed: {ex.Message}");
+        }
+        finally
+        {
+            request.Dispose();
+        }
     }
 
     public static bool TryParseCalibrationEvent(
@@ -121,8 +288,29 @@ public static class BatteryCalibrationService
     {
         updateConfig ??= cfg => ConfigurationService.Instance.Update(cfg);
         acquireSleepGuard ??= AcquireSleepGuard;
-        updateConfig(cfg => cfg.Battery.CalibrationInProgress = true);
-        acquireSleepGuard();
+
+        _ = ExecuteSerialized(() =>
+        {
+            try
+            {
+                updateConfig(cfg => cfg.Battery.CalibrationInProgress = true);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Log($"Could not persist active battery calibration state: {ex.Message}");
+            }
+
+            try
+            {
+                acquireSleepGuard();
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Log($"Could not enable battery calibration sleep prevention: {ex.Message}");
+            }
+
+            return true;
+        });
     }
 
     public static bool HandleCalibrationEvent(
@@ -147,7 +335,8 @@ public static class BatteryCalibrationService
                     cfg.Battery.LastCalibratedUtc = timestampUtc;
                 correlated = true;
             });
-            releaseSleepGuard();
+            if (correlated)
+                releaseSleepGuard();
             return correlated;
         });
     }
@@ -158,8 +347,24 @@ public static class BatteryCalibrationService
     {
         updateConfig ??= cfg => ConfigurationService.Instance.Update(cfg);
         releaseSleepGuard ??= ReleaseSleepGuard;
-        updateConfig(cfg => cfg.Battery.CalibrationInProgress = false);
-        releaseSleepGuard();
+
+        _ = ExecuteSerialized(() =>
+        {
+            try
+            {
+                updateConfig(cfg => cfg.Battery.CalibrationInProgress = false);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Log($"Could not persist battery calibration cancellation: {ex.Message}");
+            }
+            finally
+            {
+                releaseSleepGuard();
+            }
+
+            return true;
+        });
     }
 
     /// <summary>
@@ -177,20 +382,109 @@ public static class BatteryCalibrationService
         acquireSleepGuard ??= AcquireSleepGuard;
         releaseSleepGuard ??= ReleaseSleepGuard;
 
-        if (currentState == BatteryHealthControlState.Calibration)
+        _ = ExecuteSerialized(() =>
         {
-            if (!persistedCalibrationInProgress)
-                updateConfig(cfg => cfg.Battery.CalibrationInProgress = true);
-            acquireSleepGuard();
+            if (currentState == BatteryHealthControlState.Calibration)
+            {
+                if (!persistedCalibrationInProgress)
+                {
+                    try
+                    {
+                        updateConfig(cfg => cfg.Battery.CalibrationInProgress = true);
+                    }
+                    catch (Exception ex)
+                    {
+                        AppLogger.Log($"Could not persist firmware-reported battery calibration state: {ex.Message}");
+                    }
+                }
+
+                acquireSleepGuard();
+                return true;
+            }
+
+            if (currentState is BatteryHealthControlState.Full
+                or BatteryHealthControlState.Optimized
+                or BatteryHealthControlState.Unsupported)
+            {
+                if (persistedCalibrationInProgress)
+                {
+                    try
+                    {
+                        updateConfig(cfg => cfg.Battery.CalibrationInProgress = false);
+                    }
+                    catch (Exception ex)
+                    {
+                        AppLogger.Log($"Could not clear completed battery calibration state: {ex.Message}");
+                    }
+                }
+
+                releaseSleepGuard();
+                return true;
+            }
+
+            // Unknown and temporarily inaccessible are not proof that calibration has ended.
+            // Preserve the persisted state and any existing sleep request until firmware can be read.
+            if (persistedCalibrationInProgress)
+                acquireSleepGuard();
+
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// Only restore a saved charge limit when firmware state is readable and stable.
+    /// Reapplying the limit while calibration is active can interrupt the firmware cycle.
+    /// </summary>
+    public static void ReconcileFirmwareState(
+        BatteryHealthControlReading reading,
+        bool persistedCalibrationInProgress,
+        Action<Action<PreySenseConfig>>? updateConfig = null,
+        Action? acquireSleepGuard = null,
+        Action? releaseSleepGuard = null)
+    {
+        ArgumentNullException.ThrowIfNull(reading);
+
+        // A present WMI class with a missing status method is not proof that calibration ended.
+        if (reading.State == BatteryHealthControlState.Unsupported && reading.IsWmiClassPresent)
+        {
+            acquireSleepGuard ??= AcquireSleepGuard;
+            _ = ExecuteSerialized(() =>
+            {
+                if (persistedCalibrationInProgress)
+                    acquireSleepGuard();
+                return true;
+            });
             return;
         }
 
-        if (persistedCalibrationInProgress &&
-            currentState is BatteryHealthControlState.Full or BatteryHealthControlState.Optimized or BatteryHealthControlState.Unsupported)
-        {
-            updateConfig(cfg => cfg.Battery.CalibrationInProgress = false);
-        }
-        releaseSleepGuard();
+        ReconcileFirmwareState(
+            reading.State,
+            persistedCalibrationInProgress,
+            updateConfig,
+            acquireSleepGuard,
+            releaseSleepGuard);
+    }
+
+    /// <summary>
+    /// Only restore a saved charge limit when calibration is inactive or the status class is absent.
+    /// An unavailable status method on a present class cannot prove that calibration has ended.
+    /// </summary>
+    public static bool CanApplyChargeLimit(
+        BatteryHealthControlReading reading,
+        bool persistedCalibrationInProgress = false)
+    {
+        ArgumentNullException.ThrowIfNull(reading);
+
+        if (reading.State is BatteryHealthControlState.Full or BatteryHealthControlState.Optimized)
+            return true;
+        if (reading.State != BatteryHealthControlState.Unsupported)
+            return false;
+        if (!reading.IsWmiClassPresent)
+            return true;
+
+        // Preserve charge-limit support on older WMI implementations unless a calibration
+        // is known to be active or its sleep request is still held.
+        return !persistedCalibrationInProgress && !IsSleepGuardActive;
     }
 
     public static string FormatLastCalibrated(
@@ -386,7 +680,8 @@ public static class BatteryCalibrationService
         Func<BatteryHealthControlReading> readStatus,
         BatteryPowerReading? powerReading,
         Func<bool>? invokeQualifiedCalibrationWrite = null,
-        bool isCalibrationWriteQualified = false)
+        bool isCalibrationWriteQualified = false,
+        Action? onStarted = null)
     {
         ArgumentNullException.ThrowIfNull(readStatus);
 
@@ -405,6 +700,7 @@ public static class BatteryCalibrationService
             if (confirmed.State != BatteryHealthControlState.Calibration)
                 return new(false, capability, confirmed, "Firmware did not confirm entry into calibration mode.");
 
+            onStarted?.Invoke();
             return new(true, capability, confirmed, "Firmware entered battery calibration mode.");
         });
     }
@@ -415,7 +711,8 @@ public static class BatteryCalibrationService
     /// </summary>
     public static BatteryCalibrationStartResult TryStopCalibration(
         Func<BatteryHealthControlReading> readStatus,
-        Func<bool>? invokeCalibrationStop = null)
+        Func<bool>? invokeCalibrationStop = null,
+        Action? onStopped = null)
     {
         ArgumentNullException.ThrowIfNull(readStatus);
 
@@ -434,6 +731,7 @@ public static class BatteryCalibrationService
             if (confirmed.State == BatteryHealthControlState.Calibration)
                 return new(false, capability, confirmed, "Firmware reported calibration still active after stop request.");
 
+            onStopped?.Invoke();
             return new(true, capability, confirmed, "Battery calibration cancelled.");
         });
     }

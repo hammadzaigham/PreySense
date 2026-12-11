@@ -44,6 +44,26 @@ namespace PreySense.Battery
             {
                 try
                 {
+                    var firmwareState = wmi.ReadBatteryHealthControlStatus();
+                    bool persistedCalibrationInProgress = true;
+                    try
+                    {
+                        persistedCalibrationInProgress = ConfigurationService.Instance
+                            .GetCurrent().Battery.CalibrationInProgress;
+                    }
+                    catch (Exception ex)
+                    {
+                        AppLogger.Log($"BatteryControl: could not read persisted calibration state: {ex.Message}");
+                    }
+
+                    if (!BatteryCalibrationService.CanApplyChargeLimit(
+                        firmwareState, persistedCalibrationInProgress))
+                    {
+                        AppLogger.Log(
+                            $"BatteryControl: charge limit mode {normalizedMode} was not applied because firmware state is {firmwareState.State}: {firmwareState.Detail}");
+                        return false;
+                    }
+
                     bool applied = wmi.SetBatteryMode(normalizedMode);
                     AppLogger.Log($"BatteryControl: {(applied ? "applied" : "failed to apply")} battery charge limit mode {normalizedMode} ({GetLimitLabel(normalizedMode)}).");
                     return applied;

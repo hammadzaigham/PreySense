@@ -201,6 +201,25 @@ namespace PreySense.Frontend.ViewModels
             if (_disposed)
                 return;
 
+            bool isResume = string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase);
+            bool applyBatteryChargeLimit;
+            if (_startupBatteryCalibrationReconciliation is { } startupReconciliation)
+            {
+                bool startupChargeLimitSafe = await startupReconciliation;
+                _startupBatteryCalibrationReconciliation = null;
+                applyBatteryChargeLimit = isResume
+                    ? await ReconcileBatteryCalibrationBeforeRestoreAsync(refreshSleepGuard: true)
+                    : startupChargeLimitSafe;
+            }
+            else
+            {
+                applyBatteryChargeLimit = await ReconcileBatteryCalibrationBeforeRestoreAsync(
+                    refreshSleepGuard: isResume);
+            }
+
+            if (_disposed)
+                return;
+
             if (string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase))
             {
                 await Task.Run(ReconcileFanOwnershipAfterResume);
@@ -285,7 +304,7 @@ namespace PreySense.Frontend.ViewModels
 
                     bool isStartup = string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase);
                     restoreWarning = ApplyPersistedHardwareSettings(mode, applyKbdTimeout: isStartup,
-                        restoreLcdOverdrive: !isStartup);
+                        restoreLcdOverdrive: !isStartup, applyBatteryChargeLimit: applyBatteryChargeLimit);
                     if (_hw.TryGetPowerMode(out byte confirmedMode)) mode = confirmedMode;
                 });
 
@@ -354,7 +373,7 @@ namespace PreySense.Frontend.ViewModels
         }
 
         private string ApplyPersistedHardwareSettings(byte? modeOverride = null, bool applyKbdTimeout = true,
-            bool restoreLcdOverdrive = true)
+            bool restoreLcdOverdrive = true, bool applyBatteryChargeLimit = true)
         {
             byte mode = modeOverride ?? ActivePowerMode;
             var failures = new System.Collections.Generic.List<string>();
@@ -367,8 +386,15 @@ namespace PreySense.Frontend.ViewModels
             if (!ApplyCpuBoostForMode(mode)) failures.Add("CPU boost could not be applied by Windows");
             RestoreFanMode();
 
-            if (!_hw.SetBatteryChargeLimit(IsBatteryLimitEnabled ? 1 : 0))
-                failures.Add("Battery charge limit was not confirmed");
+            if (applyBatteryChargeLimit)
+            {
+                if (!_hw.SetBatteryChargeLimit(IsBatteryLimitEnabled ? 1 : 0))
+                    failures.Add("Battery charge limit was not confirmed");
+            }
+            else
+            {
+                AppLogger.Log("Battery charge-limit restore skipped because firmware calibration is active or its state is unverified.");
+            }
             try { ApplyUsbChargingCutoff(_usbChargingCutoffPercent); }
             catch (Exception ex) { failures.Add(ex.Message); }
             if (applyKbdTimeout)
@@ -381,8 +407,62 @@ namespace PreySense.Frontend.ViewModels
             return warning;
         }
 
+        private void CancelBatteryCalibrationBeforeSuspend()
+        {
+            if (_disposed)
+                return;
+
+            try
+            {
+                bool persistedInProgress = false;
+                try
+                {
+                    persistedInProgress = PreySense.Core.Configuration.ConfigurationService.Instance
+                        .GetCurrent().Battery.CalibrationInProgress;
+                }
+                catch { }
+
+                var reading = _hw.ReadBatteryHealthControlStatus();
+                PreySense.Battery.BatteryCalibrationService.ReconcileFirmwareState(
+                    reading, persistedInProgress);
+
+                if (reading.State != PreySense.Battery.BatteryHealthControlState.Calibration)
+                    return;
+
+                // A system-required power request cannot prevent an explicit user sleep.
+                // Stop the firmware cycle while Windows is still in the suspend notification.
+                var result = _hw.StopBatteryCalibration();
+                if (result.Started)
+                {
+                    AppLogger.Log("Battery calibration was cancelled before system suspend.");
+                    _dispatcher.BeginInvoke(() =>
+                    {
+                        if (!_disposed)
+                            BatteryCalibrationChanged?.Invoke(
+                                this, PreySense.Battery.BatteryCalibrationEventOutcome.FailedOrInterrupted);
+                    });
+                    return;
+                }
+
+                var confirmed = result.Reading ?? reading;
+                PreySense.Battery.BatteryCalibrationService.ReconcileFirmwareState(
+                    confirmed, persistedCalibrationInProgress: true);
+                AppLogger.Log($"Battery calibration could not be stopped before system suspend: {result.Message}");
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Log($"Battery calibration suspend handling failed: {ex.Message}");
+            }
+        }
+
         private void OnSystemPowerModeChanged(object sender, PowerModeChangedEventArgs e)
         {
+            if (e.Mode == PowerModes.Suspend)
+            {
+                CancelBatteryCalibrationBeforeSuspend();
+                return;
+            }
+
             if (e.Mode != PowerModes.Resume)
                 return;
 

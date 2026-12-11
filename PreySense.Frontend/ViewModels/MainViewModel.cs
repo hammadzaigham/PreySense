@@ -30,6 +30,7 @@ namespace PreySense.Frontend.ViewModels
         private int _telemetryUiUpdateQueued;
         private TelemetrySnapshot _latestUiSnapshot = TelemetrySnapshot.Empty;
         private bool _disposed;
+        private Task<bool>? _startupBatteryCalibrationReconciliation;
 
         [ObservableProperty] private bool _isAcConnected = true;
 
@@ -118,22 +119,70 @@ namespace PreySense.Frontend.ViewModels
             });
         }
 
-        private async Task ReconcileBatteryCalibrationOnStartupAsync()
+        private async Task<bool> ReconcileBatteryCalibrationBeforeRestoreAsync(bool refreshSleepGuard)
         {
+            bool persistedInProgress = true;
             try
             {
-                bool persistedInProgress = false;
-                try { persistedInProgress = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Battery.CalibrationInProgress; }
-                catch { }
-
-                var reading = await Task.Run(() => _hw.ReadBatteryHealthControlStatus());
-                if (_disposed) return;
-                PreySense.Battery.BatteryCalibrationService.ReconcileFirmwareState(reading.State, persistedInProgress);
+                persistedInProgress = PreySense.Core.Configuration.ConfigurationService.Instance
+                    .GetCurrent().Battery.CalibrationInProgress;
             }
             catch (Exception ex)
             {
-                AppLogger.Log($"Battery calibration startup reconciliation skipped: {ex.Message}");
+                AppLogger.Log($"Could not read persisted battery calibration state: {ex.Message}");
             }
+
+            PreySense.Battery.BatteryHealthControlReading reading = new(
+                PreySense.Battery.BatteryHealthControlState.TemporarilyInaccessible,
+                null,
+                null,
+                true,
+                "BatteryControl status has not been read.");
+
+            // Resume can briefly leave WMI unavailable while the embedded controller wakes.
+            // Retry only uncertain reads before deciding whether it is safe to restore the charge limit.
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                try
+                {
+                    reading = await Task.Run(() => _hw.ReadBatteryHealthControlStatus());
+                }
+                catch (Exception ex)
+                {
+                    reading = new(
+                        PreySense.Battery.BatteryHealthControlState.TemporarilyInaccessible,
+                        null,
+                        null,
+                        true,
+                        $"BatteryControl status read failed: {ex.Message}");
+                }
+
+                if (reading.State is not PreySense.Battery.BatteryHealthControlState.Unknown
+                    and not PreySense.Battery.BatteryHealthControlState.TemporarilyInaccessible)
+                    break;
+
+                if (attempt < 2)
+                    await Task.Delay(250);
+            }
+
+            if (_disposed)
+                return false;
+
+            PreySense.Battery.BatteryCalibrationService.ReconcileFirmwareState(
+                reading, persistedInProgress);
+
+            if (refreshSleepGuard && PreySense.Battery.BatteryCalibrationService.IsSleepGuardActive)
+                PreySense.Battery.BatteryCalibrationService.RefreshSleepGuard();
+
+            bool canApplyChargeLimit =
+                PreySense.Battery.BatteryCalibrationService.CanApplyChargeLimit(reading, persistedInProgress);
+            if (!canApplyChargeLimit)
+            {
+                AppLogger.Log(
+                    $"Battery charge-limit restore deferred because firmware state is {reading.State}: {reading.Detail}");
+            }
+
+            return canApplyChargeLimit;
         }
 
         private void ApplyPowerSourceTransition(PowerSourceKind source)
@@ -177,7 +226,10 @@ namespace PreySense.Frontend.ViewModels
             if (_hw is not MockHardwareService)
             {
                 _turboKeyWatcher.Start();
-                _ = ReconcileBatteryCalibrationOnStartupAsync();
+                // Acquire sleep protection as early as possible, but await reconciliation before
+                // any saved battery charge-limit settings are restored.
+                _startupBatteryCalibrationReconciliation =
+                    ReconcileBatteryCalibrationBeforeRestoreAsync(refreshSleepGuard: false);
             }
             // Firmware changes illumination; mirror Fn steps into the editor and saved profile.
             _hidModeKeyWatcher = new HidModeKeyWatcher(HandleModeKeyPressed,

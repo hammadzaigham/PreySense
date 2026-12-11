@@ -126,7 +126,7 @@ public partial class BatteryWindow : Window
                     BatteryCalibrationService.HasExitedCalibration(prev, healthReading.State))
                 {
                     BatteryCalibrationService.ReconcileFirmwareState(
-                        healthReading.State,
+                        healthReading,
                         persistedCalibrationInProgress: true);
                     _details = await Task.Run(BatteryDetails.Read, token);
                 }

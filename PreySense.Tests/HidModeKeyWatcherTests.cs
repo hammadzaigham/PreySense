@@ -4,6 +4,7 @@ using PreySense.Frontend.Services;
 namespace PreySense.Tests;
 
 [TestClass]
+[DoNotParallelize]
 public class HidModeKeyWatcherTests
 {
     private const uint ScPredator = 0x75;
@@ -386,7 +387,7 @@ public class HidModeKeyWatcherTests
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
-            Assert.IsNull(unobserved);
+            Assert.IsNull(unobserved, unobserved?.ToString());
         }
         finally
         {
