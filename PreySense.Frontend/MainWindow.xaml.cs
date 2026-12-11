@@ -21,10 +21,24 @@ namespace PreySense.Frontend
         internal bool IsHotkeyRegistered(HotkeyAction action) => _globalHotkeys?.IsRegistered(action) == true;
         internal bool TrySetHotkey(HotkeyAction action, KeyboardShortcut? shortcut, HotkeyAction? confirmedOwner = null) =>
             _globalHotkeys?.TrySet(action, shortcut, confirmedOwner) == true;
-        internal void ResetHotkeys() => _globalHotkeys?.Reset();
-        internal bool BeginHotkeyCapture(Action<KeyboardShortcut> onCapture) =>
-            _keyboardHook?.BeginShortcutCapture(shortcut => RunOnUi(() => onCapture(shortcut))) == true;
+        internal void ResetHotkeys()
+        {
+            _globalHotkeys?.Reset();
+            RefreshPredatorHotkeys();
+        }
+
+        internal bool BeginHotkeyCapture(bool predator, Action<KeyboardShortcut> onCapture) =>
+            _keyboardHook?.BeginShortcutCapture(predator, shortcut => RunOnUi(() => onCapture(shortcut))) == true;
         internal void EndHotkeyCapture() => _keyboardHook?.EndShortcutCapture();
+
+        internal void RefreshPredatorHotkeys() =>
+            _keyboardHook?.UpdatePredatorKeys(ConfigurationService.Instance.GetCurrent().General.Hotkeys.PredatorKeys);
+
+        private void OnHotkeyConfigurationChanged(object? sender, ConfigurationChangeEventArgs e)
+        {
+            if (e.Snapshot.General.Hotkeys.PredatorKeys != _keyboardHook?.PredatorKeys)
+                RunOnUi(RefreshPredatorHotkeys);
+        }
 
         private void InvokeHotkey(HotkeyAction action)
         {
@@ -162,19 +176,8 @@ namespace PreySense.Frontend
             {
                 _keyboardHook = new Services.KeyboardHook(
                     onPredatorSensePressed: ToggleAppVisibility,
-                    onPredatorNumberPressed: number =>
-                    {
-                        RunOnUi(() =>
-                        {
-                            var config = ConfigurationService.Instance.GetCurrent().General.Hotkeys;
-                            if (config.PredatorAction(number) is { } action)
-                                InvokeHotkey(action);
-                        });
-                    },
-                    onPredatorRPressed: () =>
-                    {
-                        RunOnUi(OverlayBridge.Toggle);
-                    },
+                    onPredatorChord: action => RunOnUi(() => InvokeHotkey(action)),
+                    predatorKeys: ConfigurationService.Instance.GetCurrent().General.Hotkeys.PredatorKeys,
                     onModeKeyPressed: () =>
                     {
                         RunOnUi(() =>
@@ -183,9 +186,8 @@ namespace PreySense.Frontend
                                 mvm.HandleModeKeyPressed();
                         });
                     },
-                    onBrightnessDelta: delta => vm.HandleFnBrightness(delta, "Keyboard"),
-                    onPredatorGPressed: () => RunOnUi(ToggleQuickGaming),
-                    dashboardDeduplicator: HidModeKeyWatcher.DashboardActivationDeduplicator.Shared);
+                    onBrightnessDelta: delta => vm.HandleFnBrightness(delta, "Keyboard"));
+                ConfigurationService.Instance.ConfigurationChanged += OnHotkeyConfigurationChanged;
                 HidModeKeyWatcher.DashboardKeyPressed += OnHidDashboardKeyPressed;
             }
             catch { }
@@ -207,6 +209,7 @@ namespace PreySense.Frontend
             if (_sessionResourcesDisposed) return;
             _sessionResourcesDisposed = true;
             HidModeKeyWatcher.DashboardKeyPressed -= OnHidDashboardKeyPressed;
+            ConfigurationService.Instance.ConfigurationChanged -= OnHotkeyConfigurationChanged;
             DismissQuickGaming(instant: true, restoreFocus: false);
             _windowActivityEvents?.Dispose();
             _windowActivityEvents = null;

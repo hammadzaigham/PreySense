@@ -113,11 +113,8 @@ public class SubsystemSimplificationTests
 
         using var hook = new KeyboardHook(
             onPredatorSensePressed: () => { },
-            onPredatorNumberPressed: null,
-            onPredatorRPressed: null,
             onModeKeyPressed: () => modeCount++,
             onBrightnessDelta: d => brightnessSum += d,
-            onPredatorGPressed: null,
             startHook: false,
             dashboardDeduplicator: coordinator.Dashboard,
             hotkeyCoordinator: coordinator);

@@ -1970,6 +1970,12 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Toggle_Turbo" xml:space="preserve">
     <value>Toggle Turbo</value>
   </data>
+  <data name="Hotkey_Record_Key" xml:space="preserve">
+    <value>Press key…</value>
+  </data>
+  <data name="Hotkey_Add" xml:space="preserve">
+    <value>+ Add shortcut</value>
+  </data>
   <data name="Hotkey_Record" xml:space="preserve">
     <value>Press Shortcut…</value>
   </data>

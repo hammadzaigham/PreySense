@@ -11,6 +11,7 @@ public partial class HotkeysWindow : Window
 {
     private readonly ShortcutRow[] _rows;
     private ShortcutRow? _recording;
+    private bool _recordingPredator;
     private int _captureGeneration;
     private bool _syncing = true;
     private MainWindow? Main => Application.Current?.MainWindow as MainWindow;
@@ -21,13 +22,13 @@ public partial class HotkeysWindow : Window
         _rows = new[]
         {
             new ShortcutRow(HotkeyAction.Dashboard, "Hotkey_Dashboard", "Predator"),
-            new ShortcutRow(HotkeyAction.Games, "Games", "Predator + G"),
-            new ShortcutRow(HotkeyAction.Overlay, "Overlay", "Predator + R"),
-            new ShortcutRow(HotkeyAction.Eco, "Eco", "Predator + 1"),
-            new ShortcutRow(HotkeyAction.Quiet, "Quiet", "Predator + 2"),
-            new ShortcutRow(HotkeyAction.Balanced, "Balanced", "Predator + 3"),
-            new ShortcutRow(HotkeyAction.Performance, "Performance", "Predator + 4"),
-            new ShortcutRow(HotkeyAction.Turbo, "Turbo", "Predator + 5"),
+            new ShortcutRow(HotkeyAction.Games, "Games"),
+            new ShortcutRow(HotkeyAction.Overlay, "Overlay"),
+            new ShortcutRow(HotkeyAction.Eco, "Eco"),
+            new ShortcutRow(HotkeyAction.Quiet, "Quiet"),
+            new ShortcutRow(HotkeyAction.Balanced, "Balanced"),
+            new ShortcutRow(HotkeyAction.Performance, "Performance"),
+            new ShortcutRow(HotkeyAction.Turbo, "Turbo"),
             new ShortcutRow(HotkeyAction.ModeKey, "Mode_Key", LocalizationService.Get("Chassis_Key"))
         };
         ShortcutRows.ItemsSource = _rows;
@@ -58,10 +59,13 @@ public partial class HotkeysWindow : Window
                 var shortcut = general.Hotkeys.Get(row.Action);
                 row.CanEdit = HotkeyConfig.PowerMode(row.Action) is not byte mode ||
                     DataContext is not MainViewModel vm || vm.IsModeSupported(mode);
-                row.PredatorIndex = general.Hotkeys.PredatorNumber(row.Action) - 1;
+                string? predatorKey = KeyboardShortcut.KeyName(general.Hotkeys.PredatorKeys.Get(row.Action));
+                row.PredatorTooltip = predatorKey is null ? string.Empty : $"Predator + {predatorKey}";
+                row.PredatorDisplay = row == _recording && _recordingPredator
+                    ? LocalizationService.Get("Hotkey_Record_Key") : predatorKey ?? string.Empty;
                 row.HasShortcut = shortcut is not null;
-                row.Display = row == _recording ? LocalizationService.Get("Hotkey_Record") :
-                    shortcut ?? "+ Add shortcut";
+                row.Display = row == _recording && !_recordingPredator ? LocalizationService.Get("Hotkey_Record") :
+                    shortcut ?? LocalizationService.Get("Hotkey_Add");
                 row.Tooltip = shortcut is not null && Main is { } main && !main.IsHotkeyRegistered(row.Action)
                     ? LocalizationService.Get("Hotkey_Unavailable") : LocalizationService.Get("Hotkey_Record");
             }
@@ -84,16 +88,21 @@ public partial class HotkeysWindow : Window
         RefreshRows();
     }
 
-    private void Record_Click(object sender, RoutedEventArgs e)
+    private void Record_Click(object sender, RoutedEventArgs e) => BeginCapture(sender, predator: false);
+
+    private void RecordPredator_Click(object sender, RoutedEventArgs e) => BeginCapture(sender, predator: true);
+
+    private void BeginCapture(object sender, bool predator)
     {
         if (sender is not Button { DataContext: ShortcutRow row } || !row.CanEdit) return;
-        bool cancel = ReferenceEquals(row, _recording);
+        bool cancel = ReferenceEquals(row, _recording) && predator == _recordingPredator;
         CancelCapture();
         ShowStatus();
         if (cancel) return;
         _recording = row;
+        _recordingPredator = predator;
         int generation = ++_captureGeneration;
-        if (Main?.BeginHotkeyCapture(shortcut => CompleteCapture(row, generation, shortcut)) != true)
+        if (Main?.BeginHotkeyCapture(predator, shortcut => CompleteCapture(row, generation, shortcut)) != true)
         {
             CancelCapture();
             ShowStatus("Hotkey_Unavailable");
@@ -105,7 +114,13 @@ public partial class HotkeysWindow : Window
     private void CompleteCapture(ShortcutRow row, int generation, KeyboardShortcut shortcut)
     {
         if (generation != _captureGeneration || !ReferenceEquals(row, _recording)) return;
+        bool predator = _recordingPredator;
         CancelCapture();
+        if (predator)
+        {
+            SetPredatorShortcut(row, shortcut.VirtualKey);
+            return;
+        }
         if (shortcut.Modifiers == 0 && shortcut.VirtualKey == 0x1B) return;
         if (!shortcut.IsValid)
         {
@@ -144,17 +159,17 @@ public partial class HotkeysWindow : Window
         }
     }
 
-    private void Predator_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void SetPredatorShortcut(ShortcutRow row, uint key)
     {
-        if (_syncing || sender is not ComboBox { DataContext: ShortcutRow row } combo ||
-            !row.IsPredatorMode || !row.CanEdit || combo.SelectedIndex is < 0 or > 4 ||
-            combo.SelectedIndex == row.PredatorIndex) return;
-        int number = combo.SelectedIndex + 1;
-        CancelCapture();
+        if (!row.CanEdit || !row.HasPredatorChord) return;
         try
         {
             ConfigurationService.Instance.Update(cfg =>
-                cfg.General.Hotkeys = cfg.General.Hotkeys.ReassignPredatorNumber(row.Action, number));
+            {
+                var hotkeys = cfg.General.Hotkeys;
+                cfg.General.Hotkeys = hotkeys with { PredatorKeys = hotkeys.PredatorKeys.Reassign(row.Action, key) };
+            });
+            Main?.RefreshPredatorHotkeys();
             ShowStatus();
         }
         catch (Exception ex)
@@ -196,17 +211,15 @@ public partial class HotkeysWindow : Window
         }
     }
 
-    internal sealed class ShortcutRow(HotkeyAction action, string labelKey, string defaultShortcut) : ObservableObject
+    internal sealed class ShortcutRow(HotkeyAction action, string labelKey, string fixedShortcut = "") : ObservableObject
     {
         public HotkeyAction Action { get; } = action;
         public string Label { get; } = LocalizationService.Get(labelKey);
-        public string DefaultShortcut { get; } = defaultShortcut;
-        public bool IsPredatorMode => HotkeyConfig.PowerMode(Action).HasValue;
-        private static readonly IReadOnlyList<string> Choices =
-            Array.AsReadOnly(new[] { "1", "2", "3", "4", "5" });
-        public IReadOnlyList<string> PredatorOptions => Choices;
-        private int _predatorIndex = -1;
-        public int PredatorIndex { get => _predatorIndex; set => SetProperty(ref _predatorIndex, value); }
+        public string FixedShortcut { get; } = fixedShortcut;
+        public bool HasPredatorChord => Action is not (HotkeyAction.Dashboard or HotkeyAction.ModeKey);
+        private string _predatorDisplay = string.Empty, _predatorTooltip = string.Empty;
+        public string PredatorDisplay { get => _predatorDisplay; set => SetProperty(ref _predatorDisplay, value); }
+        public string PredatorTooltip { get => _predatorTooltip; set => SetProperty(ref _predatorTooltip, value); }
         private string _display = string.Empty, _tooltip = string.Empty;
         private bool _canEdit = true, _hasShortcut;
         public string Display { get => _display; set => SetProperty(ref _display, value); }

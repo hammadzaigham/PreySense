@@ -38,6 +38,8 @@ Generated from offline capsule extraction, SHA-256 EC deduplication, 8051 XRAM r
 | **Nitro ANV15-42, ANV15-A31, ANV16S-41, ANV16S-61, ANV16-72** | Quanta Nitro | *No capsule* | Unverified | Unverified | Static (`0xFE70856D` ACTP) | ACTP Static / WMI Fans | No offline EC capsule; live ACTP pending |
 | **Nitro ANV16-61, ANV16-42** | Compal ProjectHook | *No capsule* | Unverified | **Incompatible** (Compal 8051) | Static (`0xFC7E0804` / candidate) | ACTP Static / Candidate | No offline EC capsule; `ANV16-42` read timeout |
 
+The PH315-55 and PHN16-72 share a [legacy lightbar state interface](equivalence-evidence.md#legacy-wmi-lightbar-state-ph315-55-and-phn16-72). Lightbar writes are gated on both. The PH315-55 driver start failure remains unresolved.
+
 ## Standard Capability Qualification Criteria (Quanta, Compal, ENE)
 
 Before promoting any future fan-control actuator or firmware family to production support, all five criteria must be established by firmware evidence and/or physical validation:

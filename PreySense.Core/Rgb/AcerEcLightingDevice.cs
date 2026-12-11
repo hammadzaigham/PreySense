@@ -86,7 +86,7 @@ public sealed class AcerEcLightingDevice : IDisposable
             string path = instance.Path.Path;
             if (capabilities.Keyboard) devices.Add(new(path, capabilities, 0, capabilities.KeyboardZoneCount));
 
-            bool withholdLightbarWrites = AcerEcLightingProtocol.HasKnownRejectedLightbarWrites(
+            bool withholdLightbarWrites = AcerEcLightingProtocol.UsesLegacyLightbarState(
                 PreySense.Core.Hardware.AcerModel.ProductName);
             var detectedLightbars = new List<string>();
             if (capabilities.Lightbars && AcerEcLightingProtocol.GetLedCommandLength(capabilities.Major, capabilities.Minor) >= 12 &&
@@ -117,9 +117,9 @@ public sealed class AcerEcLightingDevice : IDisposable
             if (withholdLightbarWrites && capabilities.Lightbars)
             {
                 string detected = detectedLightbars.Count > 0
-                    ? $" Read-only WMI detected {string.Join(", ", detectedLightbars)}."
+                    ? $" The current per-side decoder reported {string.Join(", ", detectedLightbars)} from GetGamingLED."
                     : string.Empty;
-                diagnostic += $" {PreySense.Core.Hardware.AcerModel.ProductName} lightbar controls are withheld because this firmware rejects the current SetGamingLED write format. {detected} A model-specific write protocol must be verified before enabling them.";
+                diagnostic += $" {PreySense.Core.Hardware.AcerModel.ProductName} uses a legacy SetGamingLED lightbar state. Lightbar writes are unqualified.{detected}";
             }
         }
         catch (Exception ex)

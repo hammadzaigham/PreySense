@@ -44,7 +44,7 @@ Current serialized names are `CpuTurboTimeLimitSeconds`, `GpuNominalPowerWatts`,
 
 | Section | Purpose |
 | --- | --- |
-| `General` | Language (`en-US`, `zh-CN`, `hi-IN`, `es-ES`, `fr-FR`, `tr-TR`), built-in or Custom theme, optional `CustomTheme` RGB palette (Background, Surface, Control, Text, Secondary, Border, Accent), Glass `CustomAccentColor`, optional `Hotkeys` alternative bindings (e.g. `"Overlay": "Ctrl+Alt+O"`) plus `PredatorEco`–`PredatorTurbo` mode assignments (a permutation of 1–5), `ModeKeyBehavior` (0 cycle, 1 toggle Turbo, 2 toggle Performance), tuning enable flag, and `SkippedUpdateVersion`. |
+| `General` | Language (`en-US`, `zh-CN`, `hi-IN`, `es-ES`, `fr-FR`, `tr-TR`), built-in or Custom theme, optional `CustomTheme` RGB palette (Background, Surface, Control, Text, Secondary, Border, Accent), Glass `CustomAccentColor`, `Hotkeys` alternative bindings (e.g. `"Overlay": "Ctrl+Alt+O"`) and `Hotkeys.PredatorKeys` with Windows virtual-key numbers for Games, Overlay, and the five performance modes, `ModeKeyBehavior` (0 cycle, 1 toggle Turbo, 2 toggle Performance), tuning enable flag, and `SkippedUpdateVersion`. |
 | `Display` | Automatic refresh-rate preference, cached LCD overdrive support, and last verified overdrive state. Set `LcdOverdriveSupported` to `null` to detect support again on startup. |
 | `Battery` | Charge-limit and USB power-off charging preferences. |
 | `Session` | Desired power modes for the session, AC and battery, plus GPU-mode preference. Mode codes: 0 Quiet, 1 Balanced, 4 Performance, 5 Turbo, 6 Eco. |

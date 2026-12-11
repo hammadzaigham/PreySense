@@ -1974,6 +1974,12 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Toggle_Turbo" xml:space="preserve">
     <value>Basculer en Turbo</value>
   </data>
+  <data name="Hotkey_Record_Key" xml:space="preserve">
+    <value>Appuyez…</value>
+  </data>
+  <data name="Hotkey_Add" xml:space="preserve">
+    <value>+ Ajouter un raccourci</value>
+  </data>
   <data name="Hotkey_Record" xml:space="preserve">
     <value>Appuyez sur le raccourci…</value>
   </data>

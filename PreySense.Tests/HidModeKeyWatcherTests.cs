@@ -1,3 +1,4 @@
+using PreySense.Core.Configuration;
 using PreySense;
 using PreySense.Frontend.Services;
 
@@ -124,11 +125,11 @@ public class HidModeKeyWatcherTests
         int quickGaming = 0;
         var dedup = new HidModeKeyWatcher.DashboardActivationDeduplicator();
         using var watcher = new HidModeKeyWatcher(() => { }, null, () => dashboard++, dedup, startWatchers: false);
-        using var hook = new KeyboardHook(() => dashboard++, null, null, null, null, () => quickGaming++,
+        using var hook = new KeyboardHook(() => dashboard++, action => { if (action == HotkeyAction.Games) quickGaming++; },
             startHook: false, dashboardDeduplicator: dedup);
         bool Hid(long time) => watcher.ProcessReport([0x04, 0x81, 0xFF], 3,
             HidModeKeyWatcher.HidReportSource.NitroSpecialKey, time);
-        void Predator(bool down, long time) => hook.ProcessKeyEvent(0xFF, ScPredator, down, !down, time);
+        void Predator(bool down, long time) => hook.ProcessKeyEvent(0xFF, ScPredator, down, !down, time, flags: 1);
 
         Predator(true, 1000);
         Assert.IsFalse(Hid(1005));
@@ -174,11 +175,9 @@ public class HidModeKeyWatcherTests
 
         using var hook = new KeyboardHook(
             onPredatorSensePressed: () => dashboardCount++,
-            onPredatorNumberPressed: null,
-            onPredatorRPressed: null,
             onModeKeyPressed: null,
             onBrightnessDelta: null,
-            onPredatorGPressed: () => predatorGCount++,
+            onPredatorChord: action => { if (action == HotkeyAction.Games) predatorGCount++; },
             startHook: false,
             dashboardDeduplicator: dedup);
 
@@ -186,23 +185,23 @@ public class HidModeKeyWatcherTests
         Assert.IsTrue(watcher.ProcessReport(
             new byte[] { 0x04, 0x81, 0xFF }, 3,
             HidModeKeyWatcher.HidReportSource.NitroSpecialKey, nowMs: 1000));
-        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: true, isKeyUp: false, now: 1005));
-        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: false, isKeyUp: true, now: 1080));
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: true, isKeyUp: false, now: 1005, flags: 1));
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: false, isKeyUp: true, now: 1080, flags: 1));
         Assert.AreEqual(1, dashboardCount);
 
         // 2. KeyboardHook 0x75 release fires at t=2000; late HID report at t=2050 -> deduplicated to +1 (total 2)
-        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: true, isKeyUp: false, now: 1950));
-        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: false, isKeyUp: true, now: 2000));
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: true, isKeyUp: false, now: 1950, flags: 1));
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: false, isKeyUp: true, now: 2000, flags: 1));
         Assert.IsFalse(watcher.ProcessReport(
             new byte[] { 0x04, 0x81, 0xFF }, 3,
             HidModeKeyWatcher.HidReportSource.NitroSpecialKey, nowMs: 2050));
         Assert.AreEqual(2, dashboardCount);
 
         // 3. Predator + G chord remains unaffected
-        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: true, isKeyUp: false, now: 3000));
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: true, isKeyUp: false, now: 3000, flags: 1));
         Assert.IsTrue(hook.ProcessKeyEvent(VkG, ScG, isKeyDown: true, isKeyUp: false, now: 3010));
         Assert.IsTrue(hook.ProcessKeyEvent(VkG, ScG, isKeyDown: false, isKeyUp: true, now: 3040));
-        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: false, isKeyUp: true, now: 3060));
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: false, isKeyUp: true, now: 3060, flags: 1));
         Assert.AreEqual(1, predatorGCount);
         Assert.AreEqual(2, dashboardCount);
     }
@@ -255,6 +254,7 @@ public class HidModeKeyWatcherTests
         int dashboardCount = 0;
         int modeCount = 0;
         var numbers = new List<int>();
+        var hookDefaults = new PredatorShortcutKeys();
         int overlayCount = 0;
         int quickGamingCount = 0;
         var dedup = new HidModeKeyWatcher.DashboardActivationDeduplicator();
@@ -268,11 +268,14 @@ public class HidModeKeyWatcherTests
 
         using var hook = new KeyboardHook(
             onPredatorSensePressed: () => dashboardCount++,
-            onPredatorNumberPressed: n => numbers.Add(n),
-            onPredatorRPressed: () => overlayCount++,
+            onPredatorChord: action =>
+            {
+                if (action == HotkeyAction.Overlay) overlayCount++;
+                else if (action == HotkeyAction.Games) quickGamingCount++;
+                else numbers.Add((int)(hookDefaults.Get(action) - '0'));
+            },
             onModeKeyPressed: null,
             onBrightnessDelta: null,
-            onPredatorGPressed: () => quickGamingCount++,
             startHook: false,
             dashboardDeduplicator: dedup);
 
@@ -280,6 +283,7 @@ public class HidModeKeyWatcherTests
         Assert.IsFalse(hook.ProcessKeyEvent(0x31, 0x02, isKeyDown: true, isKeyUp: false, now: 500));
         Assert.IsFalse(hook.ProcessKeyEvent(0x31, 0x02, isKeyDown: false, isKeyUp: true, now: 520));
         Assert.IsFalse(hook.ProcessKeyEvent(0x52, 0x13, isKeyDown: true, isKeyUp: false, now: 540));
+        Assert.IsFalse(hook.ProcessKeyEvent(0x52, 0x13, isKeyDown: false, isKeyUp: true, now: 550));
         Assert.IsFalse(hook.ProcessKeyEvent(VkG, ScG, isKeyDown: true, isKeyUp: false, now: 560));
         Assert.IsFalse(hook.ProcessKeyEvent(VkG, ScG, isKeyDown: false, isKeyUp: true, now: 580));
 
@@ -318,6 +322,7 @@ public class HidModeKeyWatcherTests
         // Hold timeout (> 5000ms) releases number-key interception and prevents stale tap on late release
         Assert.IsTrue(watcher.ProcessReport(new byte[] { 0x04, 0x81, 0xFF }, 3, HidModeKeyWatcher.HidReportSource.ChiconyModeKey, nowMs: 4000));
         Assert.IsFalse(hook.ProcessKeyEvent(0x31, 0x02, isKeyDown: true, isKeyUp: false, now: 9500));
+        Assert.IsFalse(hook.ProcessKeyEvent(0x31, 0x02, isKeyDown: false, isKeyUp: true, now: 9550));
         Assert.IsFalse(watcher.ProcessReport(new byte[] { 0x04, 0x00, 0x00 }, 3, HidModeKeyWatcher.HidReportSource.ChiconyModeKey, nowMs: 9600));
         Assert.AreEqual(0, dashboardCount);
 
@@ -342,25 +347,22 @@ public class HidModeKeyWatcherTests
 
         using var hook = new KeyboardHook(
             onPredatorSensePressed: () => dashboardCount++,
-            onPredatorNumberPressed: null,
-            onPredatorRPressed: null,
             onModeKeyPressed: null,
             onBrightnessDelta: null,
-            onPredatorGPressed: null,
             startHook: false,
             dashboardDeduplicator: dedup);
 
         // Ordering A: KeyboardHook down -> HID down -> KeyboardHook up -> HID up => 1 activation
-        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: true, isKeyUp: false, now: 1000));
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: true, isKeyUp: false, now: 1000, flags: 1));
         Assert.IsTrue(watcher.ProcessReport(new byte[] { 0x04, 0x81, 0xFF }, 3, HidModeKeyWatcher.HidReportSource.ChiconyModeKey, nowMs: 1005));
-        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: false, isKeyUp: true, now: 1050));
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: false, isKeyUp: true, now: 1050, flags: 1));
         Assert.IsFalse(watcher.ProcessReport(new byte[] { 0x04, 0x00, 0x00 }, 3, HidModeKeyWatcher.HidReportSource.ChiconyModeKey, nowMs: 1055));
         Assert.AreEqual(1, dashboardCount);
 
         // Ordering B: HID down -> KeyboardHook down -> KeyboardHook up -> HID up => 1 more activation (total 2)
         Assert.IsTrue(watcher.ProcessReport(new byte[] { 0x04, 0x81, 0xFF }, 3, HidModeKeyWatcher.HidReportSource.ChiconyModeKey, nowMs: 2000));
-        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: true, isKeyUp: false, now: 2005));
-        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: false, isKeyUp: true, now: 2050));
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: true, isKeyUp: false, now: 2005, flags: 1));
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: false, isKeyUp: true, now: 2050, flags: 1));
         Assert.IsFalse(watcher.ProcessReport(new byte[] { 0x04, 0x00, 0x00 }, 3, HidModeKeyWatcher.HidReportSource.ChiconyModeKey, nowMs: 2055));
         Assert.AreEqual(2, dashboardCount);
     }

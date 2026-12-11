@@ -175,7 +175,7 @@ See the [Hardware Probe user guide](tools/hardware-research/USER-GUIDE.md) for o
 | Esc | Close the focused PreySense window |
 | Ctrl + F | Focus Game Launcher search |
 
-Shortcut availability depends on the keyboard controller. Nitro key support remains subject to physical validation.
+These are the default shortcuts. In **Settings → Hotkeys**, select a box beside **Predator +** and press the key to assign. If that key already has a Predator action, the two assignments swap. The standalone Predator key is fixed. You can also set alternative global shortcuts. Shortcut availability depends on the keyboard controller. Nitro key support remains subject to physical validation.
 
 ### Games and tuning
 
@@ -217,7 +217,7 @@ Pull requests are welcome. Follow [AGENTS.md](AGENTS.md) and [DESIGN.md](DESIGN.
 
 | Topic | Reference |
 | --- | --- |
-| Architecture and engineering references | [Documentation index](docs/README.md) · [Engineering references](docs/engineering-references.md) |
+| Architecture and engineering references | [App map](App%20map.md) · [Documentation index](docs/README.md) · [Engineering references](docs/engineering-references.md) |
 | Fan control | [Fan control](docs/fan_control.md) |
 | Hardware compatibility and firmware | [WMI and services](docs/hardware_wmi_and_services.md) · [Hardware research tools](tools/hardware-research/) |
 | Power tuning and GPU switching | [Driver tuning](docs/driver_tuning.md) · [GPU switching](docs/gpu_switching_and_dds.md) |

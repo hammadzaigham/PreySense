@@ -3,6 +3,7 @@ using System.Runtime.Versioning;
 using System.Threading;
 using PreySense.Core.Hardware;
 using PreySense.Core.Configuration;
+using HotkeyAction = PreySense.Core.Configuration.HotkeyAction;
 
 namespace PreySense.Frontend.Services
 {
@@ -14,68 +15,62 @@ namespace PreySense.Frontend.Services
         private const int WM_SYSKEYDOWN = 0x0104;
         private const int WM_KEYUP = 0x0101;
         private const int WM_SYSKEYUP = 0x0105;
-        private const uint SC_PREDATOR = 0x75;
-        private const uint SC_MODE_KEY = 0x85;
-        private const uint VK_G = 0x47;
+        private const uint ExtendedKey = 0x01;
+        private const uint InjectedKey = 0x10;
 
         private readonly Action _onPredatorSensePressed;
-        private readonly Action<int>? _onPredatorNumberPressed;
-        private readonly Action? _onPredatorRPressed;
+        private readonly Action<HotkeyAction>? _onPredatorChord;
         private readonly Action? _onModeKeyPressed;
         private readonly Action<int>? _onBrightnessDelta;
-        private readonly Action? _onPredatorGPressed;
         private readonly HidModeKeyWatcher.DashboardActivationDeduplicator? _dashboardDeduplicator;
         private readonly HotkeyCoordinator? _hotkeyCoordinator;
-        private bool _gDown;
         private readonly LowLevelKeyboardProc _proc;
         private IntPtr _hookId = IntPtr.Zero;
         private Thread? _hookThread;
         private uint _hookThreadId;
         private readonly ManualResetEventSlim _hookReady = new(false);
         private bool _isDisposed;
-        private Action<KeyboardShortcut>? _captureShortcut;
-        private uint _capturedKeyDown;
 
+        private volatile PredatorShortcutKeys _predatorKeys;
+        private sealed record ShortcutCapture(bool Predator, Action<KeyboardShortcut> Callback);
+        private ShortcutCapture? _captureShortcut;
+
+        private enum KeyState : byte { Up, PassedThrough, Consumed, Chord }
+        private readonly KeyState[] _keyStates = new KeyState[0xFF];
+        private int _heldChordKeys;
         private bool _isPredatorKeyPressed;
+        private bool _predatorUsedInCombo;
         private bool _modeKeyDown;
         private bool _brightnessKeyDown;
         private long _predatorDownTick, _modeDownTick, _brightnessDownTick;
-        private bool _predatorUsedInCombo;
-        private bool _predatorRComboDown;
-        private bool _predatorGComboDown;
-        private bool _predatorGUsed;
-        private bool _suppressPredatorReleaseAction;
-        private int? _activePredatorNumber;
 
         public KeyboardHook(
             Action onPredatorSensePressed,
-            Action<int>? onPredatorNumberPressed = null,
-            Action? onPredatorRPressed = null,
+            Action<HotkeyAction>? onPredatorChord,
+            PredatorShortcutKeys predatorKeys,
             Action? onModeKeyPressed = null,
-            Action<int>? onBrightnessDelta = null,
-            Action? onPredatorGPressed = null,
-            HidModeKeyWatcher.DashboardActivationDeduplicator? dashboardDeduplicator = null)
-            : this(onPredatorSensePressed, onPredatorNumberPressed, onPredatorRPressed, onModeKeyPressed, onBrightnessDelta, onPredatorGPressed, startHook: true, dashboardDeduplicator ?? HidModeKeyWatcher.DashboardActivationDeduplicator.Shared, HotkeyCoordinator.Shared)
+            Action<int>? onBrightnessDelta = null)
+            : this(onPredatorSensePressed, onPredatorChord, predatorKeys, onModeKeyPressed,
+                onBrightnessDelta, startHook: true, HidModeKeyWatcher.DashboardActivationDeduplicator.Shared,
+                HotkeyCoordinator.Shared)
         {
         }
 
         internal KeyboardHook(
             Action onPredatorSensePressed,
-            Action<int>? onPredatorNumberPressed,
-            Action? onPredatorRPressed,
-            Action? onModeKeyPressed,
-            Action<int>? onBrightnessDelta,
-            Action? onPredatorGPressed,
-            bool startHook,
+            Action<HotkeyAction>? onPredatorChord = null,
+            PredatorShortcutKeys? predatorKeys = null,
+            Action? onModeKeyPressed = null,
+            Action<int>? onBrightnessDelta = null,
+            bool startHook = false,
             HidModeKeyWatcher.DashboardActivationDeduplicator? dashboardDeduplicator = null,
             HotkeyCoordinator? hotkeyCoordinator = null)
         {
             _onPredatorSensePressed = onPredatorSensePressed ?? throw new ArgumentNullException(nameof(onPredatorSensePressed));
-            _onPredatorNumberPressed = onPredatorNumberPressed;
-            _onPredatorRPressed = onPredatorRPressed;
+            _onPredatorChord = onPredatorChord;
+            _predatorKeys = predatorKeys ?? new();
             _onModeKeyPressed = onModeKeyPressed;
             _onBrightnessDelta = onBrightnessDelta;
-            _onPredatorGPressed = onPredatorGPressed;
             _dashboardDeduplicator = dashboardDeduplicator;
             _hotkeyCoordinator = hotkeyCoordinator;
             _proc = HookCallback;
@@ -152,7 +147,7 @@ namespace PreySense.Frontend.Services
         {
             if (IsBrightnessKey(vkCode, scanCode))
                 return false;
-            return HotkeyCodeTable.IsChassisModeScanCode(scanCode);
+            return (vkCode is 0xFF or 0x00 or 0x08) && HotkeyCodeTable.IsChassisModeScanCode(scanCode);
         }
 
         public static bool TryGetBrightnessDelta(uint vkCode, uint scanCode, out int delta)
@@ -166,38 +161,37 @@ namespace PreySense.Frontend.Services
             return HotkeyCodeTable.TryGetBrightnessDelta(scanCode, out delta);
         }
 
-        private static bool IsChassisModeKey(KBDLLHOOKSTRUCT hookStruct) =>
-            IsChassisModeKey(hookStruct.vkCode, hookStruct.scanCode);
-
         private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
 
-        internal bool BeginShortcutCapture(Action<KeyboardShortcut> capture)
+        internal PredatorShortcutKeys PredatorKeys => _predatorKeys;
+        internal void UpdatePredatorKeys(PredatorShortcutKeys keys) => _predatorKeys = keys;
+
+        internal bool BeginShortcutCapture(bool predator, Action<KeyboardShortcut> capture)
         {
             if (_isDisposed || _hookId == IntPtr.Zero) return false;
-            Interlocked.Exchange(ref _captureShortcut, capture);
+            SetShortcutCapture(predator, capture);
             return true;
         }
+
+        internal void SetShortcutCapture(bool predator, Action<KeyboardShortcut> capture) =>
+            Interlocked.Exchange(ref _captureShortcut, new ShortcutCapture(predator, capture));
 
         internal void EndShortcutCapture() => Interlocked.Exchange(ref _captureShortcut, null);
 
         private static bool ModifierDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
 
-        private bool CaptureShortcut(uint vk, uint scanCode, bool down, bool up)
+        private bool CaptureShortcut(uint vk)
         {
-            if (_capturedKeyDown != 0 && _capturedKeyDown == vk)
-            {
-                if (up) _capturedKeyDown = 0;
-                return true;
-            }
-            if (!down || Volatile.Read(ref _captureShortcut) is null || vk is 0 or 0xFF or 0x10 or 0x11 or 0x12 or 0x5B or 0x5C or >= 0xA0 and <= 0xA5 ||
-                scanCode == SC_PREDATOR || IsChassisModeKey(vk, scanCode))
+            var capture = Volatile.Read(ref _captureShortcut);
+            if (capture is null || !KeyboardShortcut.IsSupportedKey(vk) ||
+                !ReferenceEquals(Interlocked.CompareExchange(ref _captureShortcut, null, capture), capture))
                 return false;
-            var callback = Interlocked.Exchange(ref _captureShortcut, null);
-            if (callback is null) return false;
-            uint modifiers = (ModifierDown(0x12) ? 1u : 0u) | (ModifierDown(0x11) ? 2u : 0u) |
+
+            uint modifiers = capture.Predator ? 0 :
+                (ModifierDown(0x12) ? 1u : 0u) | (ModifierDown(0x11) ? 2u : 0u) |
                 (ModifierDown(0x10) ? 4u : 0u) | (ModifierDown(0x5B) || ModifierDown(0x5C) ? 8u : 0u);
-            _capturedKeyDown = vk;
-            SafeInvoke(() => callback(new KeyboardShortcut(modifiers, vk)));
+            _keyStates[vk] = KeyState.Consumed;
+            SafeInvoke(() => capture.Callback(new KeyboardShortcut(modifiers, vk)));
             return true;
         }
 
@@ -213,55 +207,46 @@ namespace PreySense.Frontend.Services
                 if (isKeyDown || isKeyUp)
                 {
                     var hookStruct = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
-                    if (CaptureShortcut(hookStruct.vkCode, hookStruct.scanCode, isKeyDown, isKeyUp))
-                        return (IntPtr)1;
-                    if (ProcessKeyEvent(hookStruct.vkCode, hookStruct.scanCode, isKeyDown, isKeyUp, Environment.TickCount64))
+                    if (ProcessKeyEvent(hookStruct.vkCode, hookStruct.scanCode,
+                        isKeyDown, isKeyUp, Environment.TickCount64, hookStruct.flags))
                         return (IntPtr)1;
                 }
             }
             return CallNextHookEx(_hookId, nCode, wParam, lParam);
         }
 
-        internal bool ProcessKeyEvent(uint vkCode, uint scanCode, bool isKeyDown, bool isKeyUp, long now)
+        internal bool ProcessKeyEvent(uint vkCode, uint scanCode, bool isKeyDown, bool isKeyUp,
+            long now, uint flags = 0)
         {
-            if (_isPredatorKeyPressed && !_predatorGComboDown &&
+            // Injected events and unidentified virtual keys cannot initiate a physical chord.
+            if ((flags & InjectedKey) != 0 || isKeyDown == isKeyUp)
+                return false;
+
+            if (_isPredatorKeyPressed && _heldChordKeys == 0 &&
                 now - _predatorDownTick > HidModeKeyWatcher.DashboardActivationDeduplicator.KeyboardHoldTimeoutMs)
             {
                 _dashboardDeduplicator?.CancelKeyboardPress();
                 _isPredatorKeyPressed = false;
-                _predatorUsedInCombo = false;
-                _predatorRComboDown = false;
-                _predatorGUsed = false;
-                _suppressPredatorReleaseAction = false;
-                _activePredatorNumber = null;
             }
             if (_modeKeyDown && now - _modeDownTick > 5000)
                 _modeKeyDown = false;
             if (_brightnessKeyDown && now - _brightnessDownTick > 5000)
                 _brightnessKeyDown = false;
 
-            if (IsBrightnessKey(vkCode, scanCode))
+            if (TryGetBrightnessDelta(vkCode, scanCode, out int brightnessDelta) && _onBrightnessDelta != null)
             {
-                if (TryGetBrightnessDelta(vkCode, scanCode, out int brightnessDelta) &&
-                    _onBrightnessDelta != null)
+                if (isKeyDown && !_brightnessKeyDown)
                 {
-                    if (isKeyDown && !_brightnessKeyDown)
-                    {
-                        _brightnessKeyDown = true;
-                        _brightnessDownTick = now;
-                        if (_hotkeyCoordinator?.TryAcceptBrightness(HotkeyTransportSource.KeyboardHook, brightnessDelta, now) ?? true)
-                        {
-                            PreySense.AppLogger.Debug(() => $"KeyboardHook: Fn brightness (vk=0x{vkCode:X2}, scan=0x{scanCode:X2}, delta={brightnessDelta}).");
-                            SafeInvoke(() => _onBrightnessDelta(brightnessDelta));
-                        }
-                    }
-                    else if (isKeyUp)
-                    {
-                        _brightnessKeyDown = false;
-                    }
-                    return true;
+                    _brightnessKeyDown = true;
+                    _brightnessDownTick = now;
+                    if (_hotkeyCoordinator?.TryAcceptBrightness(HotkeyTransportSource.KeyboardHook, brightnessDelta, now) ?? true)
+                        SafeInvoke(() => _onBrightnessDelta(brightnessDelta));
                 }
-                return false;
+                else if (isKeyUp)
+                {
+                    _brightnessKeyDown = false;
+                }
+                return true;
             }
 
             if (IsChassisModeKey(vkCode, scanCode) && _onModeKeyPressed != null)
@@ -283,127 +268,60 @@ namespace PreySense.Frontend.Services
                 return true;
             }
 
-            bool isPredatorKey = scanCode == SC_PREDATOR;
-            if (isPredatorKey)
+            // Windows reports E0 75 as make code 75 with LLKHF_EXTENDED. A bare
+            // 75 or an ordinary mapped virtual key with that make code is ambiguous.
+            if (scanCode == HotkeyCodeTable.PredatorScanCode &&
+                (flags & ExtendedKey) != 0 && (vkCode is 0xFF or 0x00))
             {
-                if (isKeyDown)
+                if (isKeyDown && !_isPredatorKeyPressed)
                 {
-                    if (!_isPredatorKeyPressed)
-                    {
-                        _isPredatorKeyPressed = true;
-                        _predatorDownTick = now;
-                        _predatorUsedInCombo = false;
-                        _predatorGUsed = false;
-                        _dashboardDeduplicator?.KeyboardPressed(now);
-                    }
-                }
-                else if (isKeyUp)
-                {
-                    if (_isPredatorKeyPressed)
-                    {
-                        bool tap = !_predatorUsedInCombo && !_suppressPredatorReleaseAction && !_predatorGUsed;
-                        if (_dashboardDeduplicator?.KeyboardReleased(now, tap) ?? tap)
-                        {
-                            PreySense.AppLogger.Debug(() => $"KeyboardHook: Predator/Nitro key tap (vk=0x{vkCode:X2}, scan=0x{scanCode:X2}) -> Dashboard.");
-                            SafeInvoke(_onPredatorSensePressed);
-                        }
-                        else if (tap)
-                        {
-                            PreySense.AppLogger.Debug(() => $"KeyboardHook: Predator/Nitro key tap (vk=0x{vkCode:X2}, scan=0x{scanCode:X2}) deduplicated against HID.");
-                        }
-                    }
-                    _isPredatorKeyPressed = false;
+                    _isPredatorKeyPressed = true;
+                    _predatorDownTick = now;
                     _predatorUsedInCombo = false;
-                    _predatorRComboDown = false;
-                    _predatorGUsed = false;
-                    _suppressPredatorReleaseAction = false;
-                    _activePredatorNumber = null;
+                    _dashboardDeduplicator?.KeyboardPressed(now);
+                }
+                else if (isKeyUp && _isPredatorKeyPressed)
+                {
+                    _isPredatorKeyPressed = false;
+                    bool tap = !_predatorUsedInCombo;
+                    if (_dashboardDeduplicator?.KeyboardReleased(now, tap) ?? tap)
+                        SafeInvoke(_onPredatorSensePressed);
                 }
                 return true;
             }
 
-            bool predatorHeld = _isPredatorKeyPressed || (_dashboardDeduplicator?.IsHidPressed(now) ?? false);
+            if (vkCode == 0 || vkCode >= _keyStates.Length)
+                return false;
 
-            // Predator key + number row (1-5) selects a performance mode directly
-            if (_onPredatorNumberPressed != null &&
-                ((vkCode >= 0x31 && vkCode <= 0x35) ||   // top-row 1-5
-                 (vkCode >= 0x61 && vkCode <= 0x65)))    // numpad 1-5
+            var state = _keyStates[vkCode];
+            if (isKeyUp)
             {
-                int number = vkCode >= 0x61
-                    ? (int)(vkCode - 0x60)
-                    : (int)(vkCode - 0x30);
-
-                if (predatorHeld)
-                {
-                    if (isKeyDown)
-                    {
-                        if (_activePredatorNumber != number)
-                        {
-                            _predatorUsedInCombo = true;
-                            _suppressPredatorReleaseAction = true;
-                            _activePredatorNumber = number;
-                            _dashboardDeduplicator?.MarkHidUsedInCombo(now);
-                            PreySense.AppLogger.Debug(() => $"KeyboardHook: Predator + {number} mode shortcut.");
-                            SafeInvoke(() => _onPredatorNumberPressed(number));
-                        }
-                    }
-                    else if (isKeyUp && _activePredatorNumber == number)
-                    {
-                        _activePredatorNumber = null;
-                    }
-                    return true;
-                }
-
-                if (isKeyUp && _activePredatorNumber == number)
-                {
-                    _activePredatorNumber = null;
-                    return true;
-                }
+                _keyStates[vkCode] = KeyState.Up;
+                if (state == KeyState.Chord)
+                    _heldChordKeys--;
+                return state is KeyState.Consumed or KeyState.Chord;
             }
 
-            if (!predatorHeld)
-                _activePredatorNumber = null;
+            // A held key that started outside the chord stays with its original input target.
+            if (state != KeyState.Up)
+                return state is KeyState.Consumed or KeyState.Chord;
 
-            // Predator key + R: triggers refresh rate cycle or overlay
-            if ((predatorHeld || (_predatorRComboDown && isKeyUp)) && vkCode == 0x52)
+            if (CaptureShortcut(vkCode))
+                return true;
+
+            if (_onPredatorChord is { } invoke &&
+                (_isPredatorKeyPressed || (_dashboardDeduplicator?.IsHidPressed(now) ?? false)) &&
+                _predatorKeys.FindAction(vkCode) is { } action)
             {
-                if (isKeyDown && _onPredatorRPressed != null && !_predatorRComboDown)
-                {
-                    _predatorRComboDown = true;
-                    _predatorUsedInCombo = true;
-                    _suppressPredatorReleaseAction = true;
-                    _dashboardDeduplicator?.MarkHidUsedInCombo(now);
-                    PreySense.AppLogger.Debug("KeyboardHook: Predator + R overlay shortcut.");
-                    SafeInvoke(_onPredatorRPressed);
-                }
-                else if (isKeyUp)
-                {
-                    _predatorRComboDown = false;
-                }
+                _keyStates[vkCode] = KeyState.Chord;
+                _heldChordKeys++;
+                _predatorUsedInCombo = true;
+                _dashboardDeduplicator?.MarkHidUsedInCombo(now);
+                SafeInvoke(() => invoke(action));
                 return true;
             }
 
-            // Predator key + G: toggles Quick Gaming (Quick Launch / Quick Tuning)
-            if (vkCode == VK_G)
-            {
-                bool wasDown = _gDown;
-                _gDown = isKeyDown;
-                if (isKeyDown && !wasDown && predatorHeld && _onPredatorGPressed != null)
-                {
-                    _predatorGComboDown = true;
-                    _predatorGUsed = true;
-                    _predatorUsedInCombo = true;
-                    _suppressPredatorReleaseAction = true;
-                    _dashboardDeduplicator?.MarkHidUsedInCombo(now);
-                    PreySense.AppLogger.Debug("KeyboardHook: Predator + G Quick Gaming shortcut.");
-                    SafeInvoke(_onPredatorGPressed);
-                }
-                bool consumed = _predatorGComboDown;
-                if (isKeyUp)
-                    _predatorGComboDown = false;
-                return consumed;
-            }
-
+            _keyStates[vkCode] = KeyState.PassedThrough;
             return false;
         }
 

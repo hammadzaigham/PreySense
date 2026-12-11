@@ -11,13 +11,13 @@ namespace PreySense.Tests;
 public class AcerEcLightingProtocolTests
 {
     [TestMethod]
-    public void LightbarWriteQualificationBlocksTheKnownRejectedPh31555Model()
+    public void LegacyLightbarStateIdentifiesBothFirmwareFamilies()
     {
-        Assert.IsTrue(AcerEcLightingProtocol.HasKnownRejectedLightbarWrites("Predator PH315-55"));
-        Assert.IsTrue(AcerEcLightingProtocol.HasKnownRejectedLightbarWrites("PH315-55"));
-        Assert.IsFalse(AcerEcLightingProtocol.HasKnownRejectedLightbarWrites("Predator PH315-54"));
-        Assert.IsFalse(AcerEcLightingProtocol.HasKnownRejectedLightbarWrites("Predator PH16-71"));
-        Assert.IsFalse(AcerEcLightingProtocol.HasKnownRejectedLightbarWrites(null));
+        Assert.IsTrue(AcerEcLightingProtocol.UsesLegacyLightbarState("Predator PH315-55"));
+        Assert.IsTrue(AcerEcLightingProtocol.UsesLegacyLightbarState("phn16-72"));
+        Assert.IsFalse(AcerEcLightingProtocol.UsesLegacyLightbarState("Predator PH315-54"));
+        Assert.IsFalse(AcerEcLightingProtocol.UsesLegacyLightbarState("Predator PHN16-71"));
+        Assert.IsFalse(AcerEcLightingProtocol.UsesLegacyLightbarState(null));
     }
 
     [TestMethod]

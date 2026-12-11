@@ -361,11 +361,13 @@ public static class Strings
     public static string Hindi => Get(nameof(Hindi));
     public static string Horizontal => Get(nameof(Horizontal));
     public static string Horizontal_Position => Get(nameof(Horizontal_Position));
+    public static string Hotkey_Add => Get(nameof(Hotkey_Add));
     public static string Hotkey_Conflict => Get(nameof(Hotkey_Conflict));
     public static string Hotkey_Dashboard => Get(nameof(Hotkey_Dashboard));
     public static string Hotkey_Invalid => Get(nameof(Hotkey_Invalid));
     public static string Hotkey_Reassign_0 => Get(nameof(Hotkey_Reassign_0));
     public static string Hotkey_Record => Get(nameof(Hotkey_Record));
+    public static string Hotkey_Record_Key => Get(nameof(Hotkey_Record_Key));
     public static string Hotkey_Unavailable => Get(nameof(Hotkey_Unavailable));
     public static string Hotkeys => Get(nameof(Hotkeys));
     public static string Ice => Get(nameof(Ice));

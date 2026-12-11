@@ -10,13 +10,12 @@ public static class AcerEcLightingProtocol
     public const uint LightbarCapabilityQuery = 0x10;
 
     /// <summary>
-    /// PH315-55 advertises lightbar targets through read-only WMI, but its firmware rejects
-    /// the currently qualified SetGamingLED write format. Keep those targets read-only until
-    /// a model-specific write payload is verified on hardware.
+    /// These firmware families share the legacy LBST state contract, which rejects per-side masks.
+    /// SMBIOS revisions describe packet width and cannot distinguish the two write protocols.
     /// </summary>
-    public static bool HasKnownRejectedLightbarWrites(string? productName) =>
-        !string.IsNullOrWhiteSpace(productName) &&
-        productName.Contains("PH315-55", StringComparison.OrdinalIgnoreCase);
+    public static bool UsesLegacyLightbarState(string? productName) =>
+        productName?.Contains("PH315-55", StringComparison.OrdinalIgnoreCase) == true ||
+        productName?.Contains("PHN16-72", StringComparison.OrdinalIgnoreCase) == true;
 
     public static byte[] CreateKeyboardMode(byte mode, byte speed, byte brightness, byte direction, byte red, byte green, byte blue)
         => CreateMode(mode, speed, brightness, direction, red, green, blue, 1);

@@ -1,3 +1,4 @@
+using PreySense.Core.Configuration;
 using PreySense;
 using PreySense.Frontend.Services;
 
@@ -10,9 +11,9 @@ public class HotkeyModeFilterTests
     public void PredatorGConsumesBothEdgesAndRepeatsUntilGIsReleased()
     {
         int dashboard = 0, gaming = 0;
-        using var hook = new KeyboardHook(() => dashboard++, null, null, null, null, () => gaming++, startHook: false);
+        using var hook = new KeyboardHook(() => dashboard++, action => { if (action == HotkeyAction.Games) gaming++; });
         long tick = 0;
-        bool Predator(bool down) => hook.ProcessKeyEvent(0xFF, 0x75, down, !down, ++tick);
+        bool Predator(bool down) => hook.ProcessKeyEvent(0xFF, 0x75, down, !down, ++tick, flags: 1);
         bool G(bool down) => hook.ProcessKeyEvent(0x47, 0x22, down, !down, ++tick);
 
         Assert.IsFalse(G(true));
@@ -48,12 +49,10 @@ public class HotkeyModeFilterTests
     [TestMethod]
     public void PredatorOneComboConsumesKeysAndInvokesOnceWithoutOpeningApp()
     {
-        var hook = (KeyboardHook)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(KeyboardHook));
-        int selected = 0, opened = 0, calls = 0;
+        HotkeyAction? selected = null;
+        int opened = 0, calls = 0;
+        using var hook = new KeyboardHook(() => opened++, action => { selected = action; calls++; });
         const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
-        typeof(KeyboardHook).GetField("_onPredatorNumberPressed", flags)!.SetValue(hook,
-            (Action<int>)(number => { selected = number; calls++; }));
-        typeof(KeyboardHook).GetField("_onPredatorSensePressed", flags)!.SetValue(hook, (Action)(() => opened++));
         var callback = typeof(KeyboardHook).GetMethod("HookCallback", flags)!;
         IntPtr buffer = System.Runtime.InteropServices.Marshal.AllocHGlobal(24);
         try
@@ -63,6 +62,7 @@ public class HotkeyModeFilterTests
             {
                 System.Runtime.InteropServices.Marshal.WriteInt32(buffer, 0, (int)vk);
                 System.Runtime.InteropServices.Marshal.WriteInt32(buffer, 4, (int)scan);
+                System.Runtime.InteropServices.Marshal.WriteInt32(buffer, 8, scan == 0x75 ? 1 : 0);
                 Assert.AreEqual((IntPtr)1, callback.Invoke(hook, new object[] { 0, (IntPtr)(down ? 0x100 : 0x101), buffer }));
             }
             Key(0xFF, 0x75, true);
@@ -70,7 +70,7 @@ public class HotkeyModeFilterTests
             Key(0x31, 0x02, true); // auto-repeat is suppressed
             Key(0x31, 0x02, false);
             Key(0xFF, 0x75, false);
-            Assert.AreEqual(1, selected);
+            Assert.AreEqual<HotkeyAction?>(HotkeyAction.Eco, selected);
             Assert.AreEqual(1, calls);
             Assert.AreEqual(0, opened);
         }

@@ -835,6 +835,7 @@ namespace PreySense.Helpers
         {
             lock (_lock)
             {
+                bool isClassPresent = false;
                 try
                 {
                     var obj = GetBatteryObject();
@@ -847,6 +848,7 @@ namespace PreySense.Helpers
                             IsWmiClassPresent: false,
                             Detail: "BatteryControl WMI class is not present.");
                     }
+                    isClassPresent = true;
 
                     using var inParams = obj.GetMethodParameters(AcerWmi.BatteryMethods.GetHealthControlStatus);
                     if (inParams is null)
@@ -893,7 +895,7 @@ namespace PreySense.Helpers
                         BatteryHealthControlState.Unsupported,
                         RawStatusByte: null,
                         ReturnCode: null,
-                        IsWmiClassPresent: false,
+                        IsWmiClassPresent: isClassPresent,
                         Detail: $"BatteryControl WMI query unsupported ({ex.ErrorCode}).");
                 }
                 catch (Exception ex) when (ex is ManagementException or System.Runtime.InteropServices.COMException or UnauthorizedAccessException)

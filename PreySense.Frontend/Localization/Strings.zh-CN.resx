@@ -1974,6 +1974,12 @@
   <data name="Toggle_Turbo" xml:space="preserve">
     <value>切换 Turbo</value>
   </data>
+  <data name="Hotkey_Record_Key" xml:space="preserve">
+    <value>按键…</value>
+  </data>
+  <data name="Hotkey_Add" xml:space="preserve">
+    <value>+ 添加快捷键</value>
+  </data>
   <data name="Hotkey_Record" xml:space="preserve">
     <value>按下快捷键…</value>
   </data>

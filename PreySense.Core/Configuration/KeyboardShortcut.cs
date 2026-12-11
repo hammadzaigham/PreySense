@@ -13,15 +13,25 @@ public readonly record struct KeyboardShortcut(uint Modifiers, uint VirtualKey)
         ["NumDecimal"] = 0x6E, ["NumDivide"] = 0x6F,
         ["Semicolon"] = 0xBA, ["Equals"] = 0xBB, ["Comma"] = 0xBC, ["Minus"] = 0xBD,
         ["Period"] = 0xBE, ["Slash"] = 0xBF, ["Grave"] = 0xC0,
-        ["LeftBracket"] = 0xDB, ["Backslash"] = 0xDC, ["RightBracket"] = 0xDD, ["Quote"] = 0xDE
+        ["LeftBracket"] = 0xDB, ["Backslash"] = 0xDC, ["RightBracket"] = 0xDD, ["Quote"] = 0xDE,
+        ["CapsLock"] = 0x14, ["PrintScreen"] = 0x2C, ["Menu"] = 0x5D,
+        ["NumLock"] = 0x90, ["ScrollLock"] = 0x91, ["Oem102"] = 0xE2,
+        ["BrowserBack"] = 0xA6, ["BrowserForward"] = 0xA7, ["BrowserRefresh"] = 0xA8,
+        ["BrowserStop"] = 0xA9, ["BrowserSearch"] = 0xAA, ["BrowserFavorites"] = 0xAB,
+        ["BrowserHome"] = 0xAC, ["Mute"] = 0xAD, ["VolumeDown"] = 0xAE, ["VolumeUp"] = 0xAF,
+        ["MediaNext"] = 0xB0, ["MediaPrevious"] = 0xB1, ["MediaStop"] = 0xB2, ["MediaPlayPause"] = 0xB3,
+        ["LaunchMail"] = 0xB4, ["LaunchMedia"] = 0xB5, ["LaunchApp1"] = 0xB6, ["LaunchApp2"] = 0xB7
     };
+
+    private static readonly IReadOnlyDictionary<uint, string> NamesByKey =
+        NamedKeys.ToDictionary(pair => pair.Value, pair => pair.Key);
 
     // Shift alone may be used with function/navigation keys, but not ordinary typing.
     private bool IsTextKey => VirtualKey is >= 0x30 and <= 0x39 or >= 0x41 and <= 0x5A
-        or >= 0x60 and <= 0x6F or >= 0xBA and <= 0xC0 or >= 0xDB and <= 0xDE or 0x20 or 0x08 or 0x09 or 0x0D;
+        or >= 0x60 and <= 0x6F or >= 0xBA and <= 0xC0 or >= 0xDB and <= 0xDE or 0xE2 or 0x20 or 0x08 or 0x09 or 0x0D;
 
     public bool IsValid => Modifiers is > 0 and <= 15 &&
-        (!IsTextKey || (Modifiers & 11) != 0) && KeyName(VirtualKey) is not null &&
+        (!IsTextKey || (Modifiers & 11) != 0) && IsSupportedKey(VirtualKey) &&
         VirtualKey != 0x7B && // Windows reserves F12 for debuggers.
         !(Modifiers == 8 && VirtualKey == 0x47); // Preserve Xbox Game Bar.
 
@@ -53,14 +63,16 @@ public readonly record struct KeyboardShortcut(uint Modifiers, uint VirtualKey)
         return true;
     }
 
-    private static string? KeyName(uint vk)
+    public static bool IsSupportedKey(uint vk) =>
+        vk is >= 0x30 and <= 0x39 or >= 0x41 and <= 0x5A or >= 0x60 and <= 0x69 or >= 0x70 and <= 0x87 ||
+        NamesByKey.ContainsKey(vk);
+
+    public static string? KeyName(uint vk)
     {
         if (vk is >= 0x30 and <= 0x39 or >= 0x41 and <= 0x5A) return ((char)vk).ToString();
         if (vk is >= 0x60 and <= 0x69) return $"Num{vk - 0x60}";
         if (vk is >= 0x70 and <= 0x87) return $"F{vk - 0x6F}";
-        foreach (var pair in NamedKeys)
-            if (pair.Value == vk) return pair.Key;
-        return null;
+        return NamesByKey.GetValueOrDefault(vk);
     }
 
     public override string ToString()

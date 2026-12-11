@@ -1974,6 +1974,12 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Toggle_Turbo" xml:space="preserve">
     <value>Turbo Aç/Kapat</value>
   </data>
+  <data name="Hotkey_Record_Key" xml:space="preserve">
+    <value>Tuşa basın…</value>
+  </data>
+  <data name="Hotkey_Add" xml:space="preserve">
+    <value>+ Kısayol ekle</value>
+  </data>
   <data name="Hotkey_Record" xml:space="preserve">
     <value>Kısayola basın…</value>
   </data>

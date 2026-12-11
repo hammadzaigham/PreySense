@@ -1974,6 +1974,12 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Toggle_Turbo" xml:space="preserve">
     <value>Alternar Turbo</value>
   </data>
+  <data name="Hotkey_Record_Key" xml:space="preserve">
+    <value>Pulsa una tecla…</value>
+  </data>
+  <data name="Hotkey_Add" xml:space="preserve">
+    <value>+ Añadir atajo</value>
+  </data>
   <data name="Hotkey_Record" xml:space="preserve">
     <value>Pulsa el atajo…</value>
   </data>

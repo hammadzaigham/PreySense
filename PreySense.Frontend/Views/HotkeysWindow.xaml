@@ -23,18 +23,20 @@
                                         <Grid Margin="{DynamicResource StandardRowMargin}">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="130"/>
+                                                <ColumnDefinition Width="146"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Text="{Binding Label}" TextWrapping="Wrap" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                            <TextBlock x:Name="FixedShortcut" Grid.Column="1" Text="{Binding DefaultShortcut}" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
-                                            <StackPanel x:Name="PredatorKeyHost" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
-                                                <TextBlock Text="Predator +" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                                <ComboBox x:Name="PredatorSelector" Width="50" MinWidth="0" Height="30" VerticalAlignment="Center"
-                                                          IsEnabled="{Binding CanEdit}" ItemsSource="{Binding PredatorOptions}"
-                                                          SelectedIndex="{Binding PredatorIndex, Mode=OneWay}" SelectionChanged="Predator_SelectionChanged"
-                                                          AutomationProperties.Name="{Binding Label}"/>
-                                            </StackPanel>
+                                            <TextBlock x:Name="FixedShortcut" Grid.Column="1" Text="{Binding FixedShortcut}" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                                            <DockPanel x:Name="PredatorKeyHost" Grid.Column="1" Margin="0,0,8,0" VerticalAlignment="Center" Visibility="Collapsed">
+                                                <TextBlock DockPanel.Dock="Left" Text="Predator +" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                <Button Style="{StaticResource OriginalRButtonActionStyle}" Height="30" Padding="6,0"
+                                                        IsEnabled="{Binding CanEdit}" ToolTip="{Binding PredatorTooltip}"
+                                                        AutomationProperties.Name="{Binding Label}" AutomationProperties.HelpText="{Binding PredatorTooltip}"
+                                                        Click="RecordPredator_Click">
+                                                    <TextBlock Text="{Binding PredatorDisplay}" TextTrimming="CharacterEllipsis"/>
+                                                </Button>
+                                            </DockPanel>
                                             <Grid Grid.Column="2" x:Name="ShortcutHost" Width="168" Height="30" HorizontalAlignment="Right">
                                                 <Button Style="{StaticResource OriginalRButtonActionStyle}" Height="30" Padding="10,0"
                                                         Content="{Binding Display}" IsEnabled="{Binding CanEdit}" ToolTip="{Binding Tooltip}"
@@ -47,7 +49,7 @@
                                             </Grid>
                                         </Grid>
                                         <DataTemplate.Triggers>
-                                            <DataTrigger Binding="{Binding IsPredatorMode}" Value="True">
+                                            <DataTrigger Binding="{Binding HasPredatorChord}" Value="True">
                                                 <Setter TargetName="FixedShortcut" Property="Visibility" Value="Collapsed"/>
                                                 <Setter TargetName="PredatorKeyHost" Property="Visibility" Value="Visible"/>
                                             </DataTrigger>

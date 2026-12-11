@@ -205,6 +205,24 @@ public sealed class BatteryCalibrationTests
     [TestMethod]
     [DataRow(BatteryHealthControlState.Unknown)]
     [DataRow(BatteryHealthControlState.TemporarilyInaccessible)]
+    [DataRow(BatteryHealthControlState.Unsupported)]
+    public void TryStopCalibration_DoesNotClearProtectionWithoutIdleReadback(BatteryHealthControlState state)
+    {
+        var readings = new Queue<BatteryHealthControlReading>([
+            new(BatteryHealthControlState.Calibration, 2, 0, true, "Calibration", 3),
+            new(state, null, null, true, "Status unavailable", 3)
+        ]);
+        bool stopped = false;
+        var result = BatteryCalibrationService.TryStopCalibration(readings.Dequeue, () => true,
+            onStopped: () => stopped = true);
+        Assert.IsFalse(result.Started);
+        Assert.IsFalse(stopped);
+        Assert.AreEqual(state, result.Reading?.State);
+    }
+
+    [TestMethod]
+    [DataRow(BatteryHealthControlState.Unknown)]
+    [DataRow(BatteryHealthControlState.TemporarilyInaccessible)]
     public void ReconcileFirmwareState_UncertainReadPreservesActiveCalibration(
         BatteryHealthControlState state)
     {

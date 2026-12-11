@@ -141,8 +141,9 @@ namespace PreySense.Tests
             Assert.Contains("HideDashboard", cs);
             Assert.Contains("ShowDashboard", cs);
             Assert.Contains("ToggleQuickGaming", cs);
-            Assert.Contains("onPredatorGPressed", main);
-            Assert.Contains("_onPredatorGPressed", hook);
+            Assert.Contains("onPredatorChord: action => RunOnUi(() => InvokeHotkey(action))", main);
+            Assert.Contains("case HotkeyAction.Games: ToggleQuickGaming();", main);
+            Assert.Contains("_predatorKeys.FindAction(vkCode)", hook);
 
             // Soft dashboard activation stays attach-free; hotkey→QuickGaming may attach briefly.
             int softRequest = visibility.IndexOf("private static void RequestForeground(Window window)", StringComparison.Ordinal);

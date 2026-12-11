@@ -728,8 +728,8 @@ public static class BatteryCalibrationService
                 return new(false, capability, initial, "Firmware rejected the battery calibration stop request.");
 
             var confirmed = readStatus();
-            if (confirmed.State == BatteryHealthControlState.Calibration)
-                return new(false, capability, confirmed, "Firmware reported calibration still active after stop request.");
+            if (!HasExitedCalibration(initial.State, confirmed.State))
+                return new(false, capability, confirmed, "Firmware did not confirm exit from calibration mode.");
 
             onStopped?.Invoke();
             return new(true, capability, confirmed, "Battery calibration cancelled.");

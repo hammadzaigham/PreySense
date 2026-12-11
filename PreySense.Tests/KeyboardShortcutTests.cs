@@ -92,16 +92,38 @@ public sealed class KeyboardShortcutTests
     public void PredatorMappingSwapsPersistsAndNormalizes()
     {
         var defaults = new HotkeyConfig();
-        var changed = defaults.ReassignPredatorNumber(HotkeyAction.Quiet, 1)
-            .ReassignPredatorNumber(HotkeyAction.Balanced, 2)
-            .ReassignPredatorNumber(HotkeyAction.Performance, 3)
-            .ReassignPredatorNumber(HotkeyAction.Turbo, 4);
-        Assert.AreEqual<HotkeyAction?>(HotkeyAction.Quiet, changed.PredatorAction(1));
-        Assert.AreEqual<HotkeyAction?>(HotkeyAction.Eco, changed.PredatorAction(5));
+        var keys = defaults.PredatorKeys.Reassign(HotkeyAction.Games, 0x7B)
+            .Reassign(HotkeyAction.Quiet, 0x7B)
+            .Reassign(HotkeyAction.Performance, 'R')
+            .Reassign(HotkeyAction.Overlay, 0x61);
+        var changed = defaults with { PredatorKeys = keys };
+        Assert.AreEqual<HotkeyAction?>(HotkeyAction.Quiet, keys.FindAction(0x7B));
+        Assert.AreEqual<HotkeyAction?>(HotkeyAction.Games, keys.FindAction('2'));
+        Assert.AreEqual<HotkeyAction?>(HotkeyAction.Performance, keys.FindAction('R'));
+        Assert.AreEqual<HotkeyAction?>(HotkeyAction.Eco, keys.FindAction('1'));
+        Assert.AreEqual<HotkeyAction?>(HotkeyAction.Overlay, keys.FindAction(0x61));
         Assert.AreEqual(changed, changed.Normalize());
         Assert.AreEqual(changed, JsonSerializer.Deserialize<HotkeyConfig>(JsonSerializer.Serialize(changed)));
-        Assert.AreEqual(defaults, (defaults with { PredatorEco = 2 }).Normalize());
         Assert.AreEqual(defaults, JsonSerializer.Deserialize<HotkeyConfig>("{}"));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => keys.Reassign(HotkeyAction.Dashboard, 'Q'));
+    }
+
+    [TestMethod]
+    public void PublishedHotkeyConfigurationMigratesItsNumberSwapAndKeepsGlobalShortcuts()
+    {
+        var old = JsonSerializer.Deserialize<HotkeyConfig>("""
+            { "PredatorEco": 2, "PredatorQuiet": 1, "PredatorBalanced": 3,
+              "PredatorPerformance": 4, "PredatorTurbo": 5, "Overlay": "ctrl+alt+o" }
+            """)!;
+        var migrated = old.Normalize();
+        Assert.AreEqual<HotkeyAction?>(HotkeyAction.Quiet, migrated.PredatorKeys.FindAction('1'));
+        Assert.AreEqual<HotkeyAction?>(HotkeyAction.Quiet, migrated.PredatorKeys.FindAction(0x61));
+        Assert.AreEqual<HotkeyAction?>(HotkeyAction.Eco, migrated.PredatorKeys.FindAction('2'));
+        Assert.AreEqual<HotkeyAction?>(HotkeyAction.Games, migrated.PredatorKeys.FindAction('G'));
+        Assert.AreEqual("Ctrl+Alt+O", migrated.Overlay);
+        Assert.DoesNotContain("PredatorEco", JsonSerializer.Serialize(migrated));
+        Assert.AreEqual(migrated, migrated.Normalize());
+        Assert.AreEqual(new HotkeyConfig(), (new HotkeyConfig { PredatorEco = 2 }).Normalize());
     }
 
     [TestMethod]

@@ -1974,6 +1974,12 @@
   <data name="Toggle_Turbo" xml:space="preserve">
     <value>टर्बो टॉगल करें</value>
   </data>
+  <data name="Hotkey_Record_Key" xml:space="preserve">
+    <value>कुंजी दबाएँ…</value>
+  </data>
+  <data name="Hotkey_Add" xml:space="preserve">
+    <value>+ शॉर्टकट जोड़ें</value>
+  </data>
   <data name="Hotkey_Record" xml:space="preserve">
     <value>शॉर्टकट दबाएँ…</value>
   </data>
