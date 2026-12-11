@@ -1995,4 +1995,19 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Hotkey_Reassign_0" xml:space="preserve">
     <value>Ce raccourci est attribué à {0}. Le transférer à cette action ?</value>
   </data>
+  <data name="CPU_Thermal_Limit" xml:space="preserve">
+    <value>Limite thermique du CPU</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Target" xml:space="preserve">
+    <value>Température cible</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Effective_0" xml:space="preserve">
+    <value>Limite effective : {0} °C</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Read_Only" xml:space="preserve">
+    <value>La limite thermique du CPU est en lecture seule sur ce micrologiciel.</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Reset" xml:space="preserve">
+    <value>Rétablir la limite thermique d'usine</value>
+  </data>
 </root>

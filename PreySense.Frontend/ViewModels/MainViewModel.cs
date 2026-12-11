@@ -110,7 +110,8 @@ namespace PreySense.Frontend.ViewModels
 
         private void OnBatteryCalibrationEventReceived(object? sender, PreySense.Battery.BatteryCalibrationEventOutcome outcome)
         {
-            PreySense.Battery.BatteryCalibrationService.HandleCalibrationEvent(outcome, DateTimeOffset.UtcNow);
+            PreySense.Battery.BatteryCalibrationService.HandleCalibrationEvent(outcome, DateTimeOffset.UtcNow,
+                readStatus: _hw.ReadBatteryHealthControlStatus);
             if (_disposed) return;
             _dispatcher.BeginInvoke(() =>
             {
@@ -121,61 +122,31 @@ namespace PreySense.Frontend.ViewModels
 
         private async Task<bool> ReconcileBatteryCalibrationBeforeRestoreAsync(bool refreshSleepGuard)
         {
-            bool persistedInProgress = true;
-            try
-            {
-                persistedInProgress = PreySense.Core.Configuration.ConfigurationService.Instance
-                    .GetCurrent().Battery.CalibrationInProgress;
-            }
-            catch (Exception ex)
-            {
-                AppLogger.Log($"Could not read persisted battery calibration state: {ex.Message}");
-            }
-
-            PreySense.Battery.BatteryHealthControlReading reading = new(
-                PreySense.Battery.BatteryHealthControlState.TemporarilyInaccessible,
-                null,
-                null,
-                true,
-                "BatteryControl status has not been read.");
+            (PreySense.Battery.BatteryHealthControlReading reading, bool canApplyChargeLimit) result;
 
             // Resume can briefly leave WMI unavailable while the embedded controller wakes.
-            // Retry only uncertain reads before deciding whether it is safe to restore the charge limit.
-            for (int attempt = 0; attempt < 3; attempt++)
+            // Release the operation gate between read attempts so calibration controls remain usable.
+            int attempt = 0;
+            do
             {
-                try
-                {
-                    reading = await Task.Run(() => _hw.ReadBatteryHealthControlStatus());
-                }
-                catch (Exception ex)
-                {
-                    reading = new(
-                        PreySense.Battery.BatteryHealthControlState.TemporarilyInaccessible,
-                        null,
-                        null,
-                        true,
-                        $"BatteryControl status read failed: {ex.Message}");
-                }
+                if (_disposed)
+                    return false;
 
-                if (reading.State is not PreySense.Battery.BatteryHealthControlState.Unknown
+                bool refresh = refreshSleepGuard && attempt == 0;
+                result = await Task.Run(() => PreySense.Battery.BatteryCalibrationService.ReconcileLiveFirmwareState(
+                    _hw.ReadBatteryHealthControlStatus, refresh));
+                if (result.reading.State is not PreySense.Battery.BatteryHealthControlState.Unknown
                     and not PreySense.Battery.BatteryHealthControlState.TemporarilyInaccessible)
                     break;
 
                 if (attempt < 2)
                     await Task.Delay(250);
-            }
+            } while (++attempt < 3);
 
             if (_disposed)
                 return false;
 
-            PreySense.Battery.BatteryCalibrationService.ReconcileFirmwareState(
-                reading, persistedInProgress);
-
-            if (refreshSleepGuard && PreySense.Battery.BatteryCalibrationService.IsSleepGuardActive)
-                PreySense.Battery.BatteryCalibrationService.RefreshSleepGuard();
-
-            bool canApplyChargeLimit =
-                PreySense.Battery.BatteryCalibrationService.CanApplyChargeLimit(reading, persistedInProgress);
+            var (reading, canApplyChargeLimit) = result;
             if (!canApplyChargeLimit)
             {
                 AppLogger.Log(
@@ -423,7 +394,7 @@ namespace PreySense.Frontend.ViewModels
             }
             NotifyConfirmedPowerMode(mode);
             await ApplyWindowsPowerPolicyAsync(mode);
-            InvalidateSoftwareCpuThermalLimitCache();
+            await Task.Run(_hw.ReconcileCpuThermalLimit);
             if (CpuBoostWriter is not null)
                 await ApplyCpuBoostForModeAsync(mode);
             await ApplyCpuProcessorPolicyForModeAsync(mode);

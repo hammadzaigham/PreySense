@@ -1995,4 +1995,19 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Hotkey_Reassign_0" xml:space="preserve">
     <value>Este atajo está asignado a {0}. ¿Moverlo a esta acción?</value>
   </data>
+  <data name="CPU_Thermal_Limit" xml:space="preserve">
+    <value>Límite térmico de CPU</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Target" xml:space="preserve">
+    <value>Temperatura objetivo</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Effective_0" xml:space="preserve">
+    <value>Efectivo: {0} °C</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Read_Only" xml:space="preserve">
+    <value>El límite térmico de CPU es de solo lectura en este firmware.</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Reset" xml:space="preserve">
+    <value>Restaurar límite térmico de fábrica</value>
+  </data>
 </root>

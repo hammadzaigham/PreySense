@@ -389,6 +389,7 @@ namespace PreySense.Frontend.Services
             {
                 if (_wmi.TryGetPowerProfileWmi(out byte confirmed) && confirmed == mode)
                 {
+                    ReconcileCpuThermalLimit();
                     PowerModeChanged?.Invoke(this, confirmed);
                     return true;
                 }
@@ -396,6 +397,27 @@ namespace PreySense.Frontend.Services
             }
             while (Environment.TickCount64 < deadline);
             return false;
+        }
+
+        public CpuThermalLimitStatus ReadCpuThermalLimit() => CpuDriverRuntime.ThermalLimit?.ReadStatus() ?? default;
+
+        public CpuThermalLimitResult ApplyCpuThermalLimit(bool enabled, int? targetCelsius, bool persist) =>
+            CpuDriverRuntime.ThermalLimit?.Apply(enabled, targetCelsius, persist) ??
+            new(false, "CPU thermal limit control is unavailable.");
+
+        public int? GetEffectiveCpuThermalLimitCelsius(int? sampledLimit) =>
+            CpuDriverRuntime.InitializedTelemetry?.TryGetCachedEffectiveThermalLimitCelsius();
+
+        public void ReconcileCpuThermalLimit()
+        {
+            try
+            {
+                var telemetry = CpuDriverRuntime.Telemetry;
+                telemetry?.InvalidateTemperatureTargetCache();
+                CpuDriverRuntime.ThermalLimit?.Reconcile();
+                telemetry?.RefreshTemperatureTargetCacheIfInvalidated();
+            }
+            catch (Exception ex) { AppLogger.Log($"CPU thermal limit reconciliation failed: {ex.Message}"); }
         }
 
         public bool SetFanMode(byte cpuMode, byte gpuMode)

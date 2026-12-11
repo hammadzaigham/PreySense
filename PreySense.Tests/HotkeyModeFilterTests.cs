@@ -26,7 +26,9 @@ public class HotkeyModeFilterTests
 
         Predator(true);
         Assert.IsTrue(G(true));
-        tick += 6000;
+        tick += 4500;
+        Assert.IsTrue(G(true));
+        tick += 1500;
         Assert.IsTrue(G(true));
         Predator(false);
         Assert.IsTrue(G(true));

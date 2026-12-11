@@ -38,13 +38,21 @@ public class SoftwareCpuTempFilterTests
         Assert.AreEqual(95, IntelCpuTemperature.ResolveImmediateRawTempC(105),
             "Higher limits must not raise the Software immediate ceiling above 95°C.");
         Assert.AreEqual(95, IntelCpuTemperature.ResolveImmediateRawTempC(null));
-        Assert.AreEqual(95, IntelCpuTemperature.ResolveImmediateRawTempC(51),
-            "Misdecoded low activation (&lt; 70 °C) must not lower the immediate ceiling.");
 
         var filter = new SoftwareCpuTempFilter();
         filter.Update(70, packagePowerWatts: 18f, nowMs: 1000);
         Assert.AreEqual(92, filter.Update(
             92, 18f, 1200, new SoftwareCpuThermalHints(EffectiveThermalLimitC: 97)));
+    }
+
+    [TestMethod]
+    public void ConfirmedLowLimit_TracksRawDemandFiveDegreesBelowActivation()
+    {
+        var filter = new SoftwareCpuTempFilter();
+        var hints = new SoftwareCpuThermalHints(EffectiveThermalLimitC: 65);
+        filter.Update(50, 18f, 1000, hints);
+        Assert.IsLessThan(59, filter.Update(59, 18f, 1200, hints));
+        Assert.AreEqual(60, filter.Update(60, 18f, 1400, hints));
     }
 
     [TestMethod]

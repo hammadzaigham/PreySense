@@ -113,13 +113,8 @@ namespace PreySense.Helpers
             lock (_lock)
             {
                 if (_cachedBatteryObj != null) return _cachedBatteryObj;
-                try
-                {
-                    using var searcher = new ManagementObjectSearcher(AcerWmi.Namespace, $"SELECT * FROM {AcerWmi.Classes.BatteryControl}");
-                    _cachedBatteryObj = FirstOrDefaultAndDisposeRest(searcher);
-                }
-                catch { _cachedBatteryObj = null; }
-                return _cachedBatteryObj;
+                using var searcher = new ManagementObjectSearcher(AcerWmi.Namespace, $"SELECT * FROM {AcerWmi.Classes.BatteryControl}");
+                return _cachedBatteryObj = FirstOrDefaultAndDisposeRest(searcher);
             }
         }
 
@@ -831,14 +826,17 @@ namespace PreySense.Helpers
             AppLogger.Log($"USB power-off charging cutoff: {percent}%");
         }
 
-        public BatteryHealthControlReading ReadBatteryHealthControlStatus()
+        public BatteryHealthControlReading ReadBatteryHealthControlStatus() =>
+            ReadBatteryHealthControlStatus(GetBatteryObject);
+
+        internal BatteryHealthControlReading ReadBatteryHealthControlStatus(Func<ManagementObject?> discoverBattery)
         {
             lock (_lock)
             {
                 bool isClassPresent = false;
                 try
                 {
-                    var obj = GetBatteryObject();
+                    var obj = discoverBattery();
                     if (obj == null)
                     {
                         return new(
@@ -886,10 +884,8 @@ namespace PreySense.Helpers
                         isWmiClassPresent: true,
                         uFunctionList: ReadOutput("uFunctionList"));
                 }
-                catch (ManagementException ex) when (ex.ErrorCode is ManagementStatus.InvalidClass
-                    or ManagementStatus.NotFound
-                    or ManagementStatus.InvalidMethod
-                    or ManagementStatus.MethodNotImplemented)
+                catch (ManagementException ex) when ((!isClassPresent && ex.ErrorCode == ManagementStatus.InvalidClass) ||
+                    (isClassPresent && ex.ErrorCode is ManagementStatus.NotFound or ManagementStatus.InvalidMethod or ManagementStatus.MethodNotImplemented))
                 {
                     return new(
                         BatteryHealthControlState.Unsupported,

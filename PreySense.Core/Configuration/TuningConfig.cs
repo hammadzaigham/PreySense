@@ -48,6 +48,9 @@ namespace PreySense.Core.Configuration
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public IntelEpoOverrideState? IntelEpoOverride { get; set; }
 
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public CpuThermalLimitSettings? CpuThermalLimit { get; set; }
+
         /// <summary>
         /// True when all five modes have valid CPU factory limits. GPU ERM4 fields may be
         /// </summary>
@@ -96,6 +99,7 @@ namespace PreySense.Core.Configuration
             AdapterPowerPresetVersion = AdapterPowerPresetVersion,
             ProcessorPolicySnapshot = ProcessorPolicySnapshot?.Clone(),
             IntelEpoOverride = IntelEpoOverride?.Clone(),
+            CpuThermalLimit = CpuThermalLimit,
             Quiet = Quiet?.Clone()!,
             Eco = Eco?.Clone()!,
             Balanced = Balanced?.Clone()!,

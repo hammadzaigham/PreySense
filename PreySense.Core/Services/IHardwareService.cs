@@ -116,6 +116,12 @@ namespace PreySense.Core.Services
         bool SetBatteryChargeLimit(int limitMode);
         PreySense.Battery.BatteryHealthControlReading ReadBatteryHealthControlStatus() =>
             new(PreySense.Battery.BatteryHealthControlState.Unsupported, null, null, false, "BatteryControl WMI unavailable.");
+
+        PreySense.Core.Hardware.CpuThermalLimitStatus ReadCpuThermalLimit() => default;
+        PreySense.Core.Hardware.CpuThermalLimitResult ApplyCpuThermalLimit(bool enabled, int? targetCelsius, bool persist) =>
+            new(false, "CPU thermal limit control is unavailable.");
+        void ReconcileCpuThermalLimit() { }
+        int? GetEffectiveCpuThermalLimitCelsius(int? sampledLimit) => sampledLimit;
         PreySense.Battery.BatteryCalibrationCapability GetBatteryCalibrationCapability()
         {
             var reading = ReadBatteryHealthControlStatus();

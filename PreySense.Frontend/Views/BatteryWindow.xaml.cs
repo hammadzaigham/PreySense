@@ -123,13 +123,16 @@ public partial class BatteryWindow : Window
                 if (token.IsCancellationRequested)
                     return;
                 if (_lastHealthControlState is { } prev &&
-                    BatteryCalibrationService.HasExitedCalibration(prev, healthReading.State))
+                    BatteryCalibrationService.HasExitedCalibration(prev, healthReading.State) && hardwareService is not null)
                 {
-                    BatteryCalibrationService.ReconcileFirmwareState(
-                        healthReading,
-                        persistedCalibrationInProgress: true);
+                    var latest = await Task.Run(() => BatteryCalibrationService.ReconcileLiveFirmwareState(
+                        hardwareService.ReadBatteryHealthControlStatus), token);
+                    healthReading = latest.Reading;
+                    calibrationCap = BatteryCalibrationService.EvaluateCapability(healthReading, healthReading.IsCalibrationSupported);
                     _details = await Task.Run(BatteryDetails.Read, token);
                 }
+                if (token.IsCancellationRequested)
+                    return;
                 Render(TelemetryCoordinator.CurrentSnapshot.BatteryPower, ec, healthReading, calibrationCap);
             } while (await timer.WaitForNextTickAsync(token));
         }

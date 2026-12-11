@@ -83,6 +83,39 @@ public class KeyboardHookTests
     }
 
     [TestMethod]
+    public void MissingBothReleaseEventsDoesNotLeavePredatorArmed()
+    {
+        var actions = new List<HotkeyAction>();
+        using var hook = new KeyboardHook(() => Assert.Fail("Unexpected Dashboard activation."), actions.Add);
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, true, false, 1000, flags: 1));
+        Assert.IsTrue(hook.ProcessKeyEvent(VkG, ScG, true, false, 1010));
+
+        // Both releases occur on another desktop. The next ordinary key presses must pass through.
+        Assert.IsFalse(hook.ProcessKeyEvent(0x52, 0x13, true, false, 7000));
+        Assert.IsFalse(hook.ProcessKeyEvent(0x52, 0x13, false, true, 7010));
+        Assert.IsFalse(hook.ProcessKeyEvent(VkG, ScG, true, false, 7020));
+        Assert.IsFalse(hook.ProcessKeyEvent(VkG, ScG, false, true, 7030));
+        CollectionAssert.AreEqual(new[] { HotkeyAction.Games }, actions);
+    }
+
+    [TestMethod]
+    public void MainAndNumpadEnterTrackPressesIndependently()
+    {
+        var actions = new List<HotkeyAction>();
+        var keys = new PredatorShortcutKeys().Reassign(HotkeyAction.Games, 0x0D);
+        using var hook = new KeyboardHook(() => { }, actions.Add, keys, startHook: false);
+
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, true, false, 1000, flags: 1));
+        Assert.IsTrue(hook.ProcessKeyEvent(0x0D, 0x1C, true, false, 1010));
+        Assert.IsTrue(hook.ProcessKeyEvent(0x0D, 0x1C, true, false, 1020, flags: 1));
+        Assert.IsTrue(hook.ProcessKeyEvent(0x0D, 0x1C, false, true, 1030));
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, false, true, 1040, flags: 1));
+        Assert.IsTrue(hook.ProcessKeyEvent(0x0D, 0x1C, true, false, 1050, flags: 1));
+        Assert.IsTrue(hook.ProcessKeyEvent(0x0D, 0x1C, false, true, 1060, flags: 1));
+        CollectionAssert.AreEqual(new[] { HotkeyAction.Games, HotkeyAction.Games }, actions);
+    }
+
+    [TestMethod]
     public void PredatorKeyAlone_TriggersDashboardOnRelease()
     {
         int predatorCount = 0;

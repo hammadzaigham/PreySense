@@ -1,3 +1,10 @@
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Win32;
+using PreySense.Core.Configuration;
+using PreySense.Core.Services;
+using PreySense.Mode;
+
 namespace PreySense.Core.Hardware;
 
 /// <summary>Owns the application's single bundled-driver connection.</summary>
@@ -7,11 +14,14 @@ public static class CpuDriverRuntime
     private static PreySenseDriverBackend? _backend;
     private static CpuTelemetryReader? _telemetry;
     private static CpuPowerLimitController? _powerLimits;
+    private static CpuThermalLimitController? _thermalLimit;
     private static bool _attempted;
     public static string Status { get; private set; } = "CPU driver has not been initialized.";
 
     public static CpuTelemetryReader? Telemetry { get { Initialize(); return _telemetry; } }
+    public static CpuTelemetryReader? InitializedTelemetry => Volatile.Read(ref _telemetry);
     public static CpuPowerLimitController? PowerLimits { get { Initialize(); return _powerLimits; } }
+    public static CpuThermalLimitController? ThermalLimit { get { Initialize(); return _thermalLimit; } }
     public static PreySenseDriverBackend? Backend { get { Initialize(); return _backend; } }
     public static PreySenseDriverBackend? InitializedBackend => Volatile.Read(ref _backend);
 
@@ -32,6 +42,17 @@ public static class CpuDriverRuntime
                 }
                 _telemetry = new CpuTelemetryReader(backend);
                 _powerLimits = new CpuPowerLimitController(backend);
+                if (IntelTccTempMasks.TryGetIntelFamilyModel(out int family, out int model))
+                {
+                    var identity = new Lazy<string?>(() => ReadThermalHardwareKey(family, model));
+                    _thermalLimit = new CpuThermalLimitController(backend, ConfigurationService.Instance,
+                        IntelTccTempMasks.Resolve(family, model), IntelTccTempMasks.ResolveWritable(family, model),
+                        () => identity.Value, raw =>
+                        {
+                            _telemetry?.UpdateTemperatureTargetCache(raw);
+                            TelemetryCoordinator.InvalidateCurrentSnapshot(allowImmediatePoll: true);
+                        });
+                }
                 _backend = backend;
                 Status = "CPU driver is ready.";
             }
@@ -43,6 +64,22 @@ public static class CpuDriverRuntime
         }
     }
 
+    private static string? ReadThermalHardwareKey(int family, int model)
+    {
+        try
+        {
+            if (!CpuEfficiencyTopology.HasSingleProcessorPackage()) return null;
+            var machine = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Cryptography", "MachineGuid", null) as string;
+            var bios = Registry.GetValue(@"HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\BIOS", "BIOSVersion", null) as string;
+            if (string.IsNullOrWhiteSpace(machine) || string.IsNullOrWhiteSpace(bios)) return null;
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{machine}|{bios}|{family}|{model}")));
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        {
+            return null;
+        }
+    }
+
     public static void Dispose()
     {
         lock (Gate)
@@ -51,6 +88,7 @@ public static class CpuDriverRuntime
             _backend?.Dispose();
             _telemetry = null;
             _powerLimits = null;
+            _thermalLimit = null;
             _backend = null;
             _attempted = true;
             Status = "CPU driver is closed.";

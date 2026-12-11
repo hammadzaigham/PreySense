@@ -35,9 +35,10 @@ namespace PreySense.Frontend.Services
         private sealed record ShortcutCapture(bool Predator, Action<KeyboardShortcut> Callback);
         private ShortcutCapture? _captureShortcut;
 
-        private enum KeyState : byte { Up, PassedThrough, Consumed, Chord }
-        private readonly KeyState[] _keyStates = new KeyState[0xFF];
-        private int _heldChordKeys;
+        private enum KeyState : byte { Up, PassedThrough, Consumed }
+        private readonly record struct KeyPress(KeyState State, long LastDown);
+        // Use separate slots for normal scan codes, E0 scan codes, and events with only a virtual key.
+        private readonly KeyPress[] _keyPresses = new KeyPress[0x300];
         private bool _isPredatorKeyPressed;
         private bool _predatorUsedInCombo;
         private bool _modeKeyDown;
@@ -190,7 +191,6 @@ namespace PreySense.Frontend.Services
             uint modifiers = capture.Predator ? 0 :
                 (ModifierDown(0x12) ? 1u : 0u) | (ModifierDown(0x11) ? 2u : 0u) |
                 (ModifierDown(0x10) ? 4u : 0u) | (ModifierDown(0x5B) || ModifierDown(0x5C) ? 8u : 0u);
-            _keyStates[vk] = KeyState.Consumed;
             SafeInvoke(() => capture.Callback(new KeyboardShortcut(modifiers, vk)));
             return true;
         }
@@ -222,7 +222,7 @@ namespace PreySense.Frontend.Services
             if ((flags & InjectedKey) != 0 || isKeyDown == isKeyUp)
                 return false;
 
-            if (_isPredatorKeyPressed && _heldChordKeys == 0 &&
+            if (_isPredatorKeyPressed &&
                 now - _predatorDownTick > HidModeKeyWatcher.DashboardActivationDeduplicator.KeyboardHoldTimeoutMs)
             {
                 _dashboardDeduplicator?.CancelKeyboardPress();
@@ -290,38 +290,47 @@ namespace PreySense.Frontend.Services
                 return true;
             }
 
-            if (vkCode == 0 || vkCode >= _keyStates.Length)
+            if (vkCode is 0 or >= 0xFF)
                 return false;
 
-            var state = _keyStates[vkCode];
+            uint keySlot = scanCode is > 0 and <= 0xFF
+                ? scanCode + ((flags & ExtendedKey) != 0 ? 0x100u : 0u)
+                : 0x200u + vkCode;
+            ref var press = ref _keyPresses[keySlot];
             if (isKeyUp)
             {
-                _keyStates[vkCode] = KeyState.Up;
-                if (state == KeyState.Chord)
-                    _heldChordKeys--;
-                return state is KeyState.Consumed or KeyState.Chord;
+                bool consumed = press.State == KeyState.Consumed;
+                press = default;
+                return consumed;
             }
 
             // A held key that started outside the chord stays with its original input target.
-            if (state != KeyState.Up)
-                return state is KeyState.Consumed or KeyState.Chord;
+            // A fresh press after inactivity also recovers when Windows dropped the release.
+            if (press.State != KeyState.Up &&
+                now - press.LastDown <= HidModeKeyWatcher.DashboardActivationDeduplicator.KeyboardHoldTimeoutMs)
+            {
+                press = press with { LastDown = now };
+                return press.State == KeyState.Consumed;
+            }
 
             if (CaptureShortcut(vkCode))
+            {
+                press = new(KeyState.Consumed, now);
                 return true;
+            }
 
             if (_onPredatorChord is { } invoke &&
                 (_isPredatorKeyPressed || (_dashboardDeduplicator?.IsHidPressed(now) ?? false)) &&
                 _predatorKeys.FindAction(vkCode) is { } action)
             {
-                _keyStates[vkCode] = KeyState.Chord;
-                _heldChordKeys++;
+                press = new(KeyState.Consumed, now);
                 _predatorUsedInCombo = true;
                 _dashboardDeduplicator?.MarkHidUsedInCombo(now);
                 SafeInvoke(() => invoke(action));
                 return true;
             }
 
-            _keyStates[vkCode] = KeyState.PassedThrough;
+            press = new(KeyState.PassedThrough, now);
             return false;
         }
 

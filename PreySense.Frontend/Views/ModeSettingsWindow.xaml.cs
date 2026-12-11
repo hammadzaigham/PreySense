@@ -76,6 +76,7 @@ namespace PreySense.Frontend.Views
                 {
                     vm.PropertyChanged -= OnTuningVmPropertyChanged;
                     vm.PropertyChanged += OnTuningVmPropertyChanged;
+                    await RefreshCpuThermalLimitAsync(vm, syncDraft: true);
                     await RefreshBaselineAsync(vm);
                     await vm.RefreshGpuPowerCapAsync(allowWake: true);
                     await vm.RefreshAdapterPowerLimitAsync();
@@ -101,6 +102,11 @@ namespace PreySense.Frontend.Views
 
         private void OnTuningVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
+            if (e.PropertyName == nameof(MainViewModel.CpuEffectiveThermalLimitCelsius) && IsVisible &&
+                sender is MainViewModel { CpuEffectiveThermalLimitCelsius: int effective })
+            {
+                CpuThermalLimitEffective.Text = Services.LocalizationService.Format("CPU_Thermal_Limit_Effective_0", effective);
+            }
             if (e.PropertyName == nameof(MainViewModel.ActivePowerMode) && IsLoaded && sender is MainViewModel activeVm)
             {
                 if (ModeByteToIndex(activeVm.ActivePowerMode) != _selectedModeIndex)

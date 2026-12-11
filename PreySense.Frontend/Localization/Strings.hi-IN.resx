@@ -1995,4 +1995,19 @@
   <data name="Hotkey_Reassign_0" xml:space="preserve">
     <value>यह शॉर्टकट {0} को असाइन है। इसे इस क्रिया को असाइन करें?</value>
   </data>
+  <data name="CPU_Thermal_Limit" xml:space="preserve">
+    <value>CPU तापमान सीमा</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Target" xml:space="preserve">
+    <value>लक्ष्य तापमान</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Effective_0" xml:space="preserve">
+    <value>प्रभावी: {0} °C</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Read_Only" xml:space="preserve">
+    <value>इस फ़र्मवेयर पर CPU तापमान सीमा केवल पढ़ी जा सकती है।</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Reset" xml:space="preserve">
+    <value>फ़ैक्टरी तापमान सीमा बहाल करें</value>
+  </data>
 </root>

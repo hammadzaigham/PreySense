@@ -1134,15 +1134,15 @@ public partial class MainViewModel
             telemetry.GpuTemp, nvidiaDisplayInD0, telemetry.GpuSensorSupply);
     }
 
-    private static SoftwareCpuThermalHints BuildSoftwareCpuThermalHints(HardwareTelemetry telemetry) =>
+    private SoftwareCpuThermalHints BuildSoftwareCpuThermalHints(HardwareTelemetry telemetry) =>
         new(
             ActiveThermalStatus: CpuTelemetryReader.HasActiveThermalStatus(telemetry.CpuThrottleReasons),
-            EffectiveThermalLimitC: telemetry.CpuEffectiveThermalLimitC);
+            EffectiveThermalLimitC: _hw.GetEffectiveCpuThermalLimitCelsius(telemetry.CpuEffectiveThermalLimitC));
 
     /// <summary>Invalidates cached MSR 0x1A2 PROCHOT/TjMax so the next telemetry cycle refreshes the limit.</summary>
     internal void InvalidateSoftwareCpuThermalLimitCache()
     {
-        PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.InvalidateTemperatureTargetCache();
+        CpuDriverRuntime.InitializedTelemetry?.InvalidateTemperatureTargetCache();
     }
 
     /// <summary>

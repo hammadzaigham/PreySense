@@ -17,6 +17,7 @@ public sealed record CpuTopologyInfo(
 public static class CpuEfficiencyTopology
 {
     private const uint RelationProcessorCore = 0;
+    private const uint RelationProcessorPackage = 3;
     private const int ErrorInsufficientBuffer = 122;
     private const ushort AllProcessorGroups = 0xffff;
     private const int RecordHeaderSize = 8;
@@ -40,6 +41,25 @@ public static class CpuEfficiencyTopology
         var counts = new Dictionary<byte, int> { [0] = logicalProcessors };
         return new CpuTopologyInfo(logicalProcessors, logicalProcessors, Array.AsReadOnly<byte>([0]),
             new ReadOnlyDictionary<byte, int>(counts));
+    }
+
+    internal static bool HasSingleProcessorPackage()
+    {
+        uint size = 0;
+        if (GetLogicalProcessorInformationEx(RelationProcessorPackage, 0, ref size) ||
+            Marshal.GetLastPInvokeError() != ErrorInsufficientBuffer || size < RecordHeaderSize || size > int.MaxValue)
+            return false;
+
+        nint buffer = Marshal.AllocHGlobal((int)size);
+        try
+        {
+            uint returnedSize = size;
+            return GetLogicalProcessorInformationEx(RelationProcessorPackage, buffer, ref returnedSize) &&
+                returnedSize >= RecordHeaderSize && returnedSize <= size &&
+                Marshal.ReadInt32(buffer) == RelationProcessorPackage &&
+                Marshal.ReadInt32(buffer, sizeof(int)) == returnedSize;
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
     }
 
     private static CpuTopologyInfo? DetectWindowsTopology()

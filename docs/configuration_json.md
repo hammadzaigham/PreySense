@@ -48,7 +48,7 @@ Current serialized names are `CpuTurboTimeLimitSeconds`, `GpuNominalPowerWatts`,
 | `Display` | Automatic refresh-rate preference, cached LCD overdrive support, and last verified overdrive state. Set `LcdOverdriveSupported` to `null` to detect support again on startup. |
 | `Battery` | Charge-limit and USB power-off charging preferences. |
 | `Session` | Desired power modes for the session, AC and battery, plus GPU-mode preference. Mode codes: 0 Quiet, 1 Balanced, 4 Performance, 5 Turbo, 6 Eco. |
-| `Tuning` | Optional global controls, per-mode user profiles and separately captured factory defaults. |
+| `Tuning` | Optional `CpuThermalLimit` global enable and target in °C, plus the local firmware baseline and restoration state maintained by PreySense. Per-mode power profiles and their factory defaults are separate. |
 | `Fans` | Per-mode Auto/Max/Custom fan control and stage values, and fan maximum RPM. |
 | `Lighting` | Shared Mode lighting palette/brightness plus Keyboard, Cover, and per-device lighting configuration. |
 | `Overlay` | Visibility, FPS, scale, opacity, position and selected metric slots. |

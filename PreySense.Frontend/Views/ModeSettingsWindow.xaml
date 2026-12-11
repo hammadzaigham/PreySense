@@ -26,7 +26,7 @@
             <!-- ============================================== -->
             <controls:WindowTitleBar Grid.Row="0" Title="{loc:Translate Tuning}"/>
 
-            <Grid Grid.Row="1" IsEnabled="{Binding IsHardwareTuningEnabled}">
+            <Grid Grid.Row="1">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/> <!-- Performance Profile Selector -->
                     <RowDefinition Height="*"/> <!-- Scrollable Content Area -->
@@ -35,7 +35,8 @@
                 </Grid.RowDefinitions>
 
                 <!-- PERFORMANCE PROFILE SELECTOR -->
-                <Border Grid.Row="0" Style="{StaticResource OriginalSectionPanelStyle}" Margin="14,8,14,10">
+                <Border Grid.Row="0" Style="{StaticResource OriginalSectionPanelStyle}" Margin="14,8,14,10"
+                        IsEnabled="{Binding IsHardwareTuningEnabled}">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -58,6 +59,41 @@
                 <ScrollViewer x:Name="TuningScroll" Grid.Row="1" VerticalAlignment="Stretch" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="14,0,14,4">
 
+                        <Border x:Name="CpuThermalLimitCard" Style="{StaticResource OriginalSectionPanelStyle}"
+                                Margin="{StaticResource StandardSectionMargin}" Visibility="Collapsed">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,4">
+                                    <controls:RectangularSwitch x:Name="CpuThermalLimitToggle" DockPanel.Dock="Right"
+                                        Width="56" Height="26" VerticalAlignment="Center"
+                                        AutomationProperties.AutomationId="Tuning.CpuThermalLimitToggle"
+                                        AutomationProperties.Name="{loc:Translate CPU_Thermal_Limit}"
+                                        Checked="CpuThermalLimitDraftChanged" Unchecked="CpuThermalLimitDraftChanged"/>
+                                    <Button x:Name="ResetCpuThermalLimit" DockPanel.Dock="Right" Content="{StaticResource Lucide.RotateCcw}"
+                                            Style="{StaticResource InlineResetButtonStyle}" Margin="0,0,6,0" VerticalAlignment="Center"
+                                            AutomationProperties.AutomationId="Tuning.ResetCpuThermalLimit"
+                                            AutomationProperties.Name="{loc:Translate CPU_Thermal_Limit_Reset}" ToolTip="{loc:Translate CPU_Thermal_Limit_Reset}"
+                                            Click="ResetCpuThermalLimit_Click"/>
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+                                        <TextBlock Text="{loc:Translate CPU_Thermal_Limit}" Style="{StaticResource OriginalSectionTitleStyle}"/>
+                                        <TextBlock x:Name="CpuThermalLimitEffective" Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   AutomationProperties.AutomationId="Tuning.CpuThermalLimitEffective"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <controls:SettingSliderRow x:Name="CpuThermalLimitTarget" Title="{loc:Translate CPU_Thermal_Limit_Target}"
+                                    Minimum="50" Maximum="125" SmallChange="1" LargeChange="5" TickFrequency="1"
+                                    IsSnapToTickEnabled="True" Unit="°C" InputAutomationId="Tuning.CpuThermalLimitTarget"
+                                    DraftValueChanged="CpuThermalLimitTargetChanged" ValueChanged="CpuThermalLimitTargetChanged"
+                                    Visibility="{Binding IsChecked, ElementName=CpuThermalLimitToggle, Converter={StaticResource BoolToVis}}"/>
+                                <UniformGrid Columns="2" Rows="1" HorizontalAlignment="Right">
+                                    <Button x:Name="ApplyCpuThermalLimit" Content="{loc:Translate Apply}" Style="{StaticResource WindowFooterButtonStyle}"
+                                            AutomationProperties.AutomationId="Tuning.ApplyCpuThermalLimit" Click="ApplyCpuThermalLimit_Click"/>
+                                    <Button x:Name="SaveCpuThermalLimit" Content="{loc:Translate Save}" Style="{StaticResource WindowFooterButtonStyle}"
+                                            AutomationProperties.AutomationId="Tuning.SaveCpuThermalLimit" Click="SaveCpuThermalLimit_Click"/>
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
+
+                        <StackPanel IsEnabled="{Binding IsHardwareTuningEnabled}">
                         <!-- WINDOWS POWER MODE -->
                         <Border x:Name="BorderWindowsPowerMode" Style="{StaticResource OriginalSectionPanelStyle}" Margin="{StaticResource StandardSectionMargin}">
                             <StackPanel>
@@ -330,12 +366,13 @@
                             </Expander>
                         </Border>
 
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
 
                 <!-- PINNED FOOTER ACTION BUTTONS -->
                 <TextBlock Grid.Row="2" x:Name="TuningVerificationText" TextAlignment="Center" TextWrapping="Wrap" Margin="14,0,14,0" FontSize="{DynamicResource FontSizeBody}" Foreground="{DynamicResource TextSecondaryBrush}" Visibility="Collapsed"/>
-                <Border Grid.Row="3" Style="{StaticResource WindowFooterSurfaceStyle}">
+                <Border Grid.Row="3" Style="{StaticResource WindowFooterSurfaceStyle}" IsEnabled="{Binding IsHardwareTuningEnabled}">
                     <UniformGrid Columns="3" Rows="1" Style="{StaticResource WindowFooterPanelStyle}">
                         <Button x:Name="BtnReset" Content="{loc:Translate Reset}" Style="{StaticResource WindowFooterButtonStyle}" Click="ResetButton_Click" AutomationProperties.AutomationId="Tuning.BtnReset"/>
                         <Button x:Name="BtnApply" Content="{loc:Translate Apply}" Style="{StaticResource WindowFooterButtonStyle}" Click="ApplyButton_Click" AutomationProperties.AutomationId="Tuning.BtnApply"/>

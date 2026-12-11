@@ -1995,4 +1995,19 @@
   <data name="Hotkey_Reassign_0" xml:space="preserve">
     <value>此快捷键已分配给 {0}。是否将其重新分配给此操作？</value>
   </data>
+  <data name="CPU_Thermal_Limit" xml:space="preserve">
+    <value>CPU 温度限制</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Target" xml:space="preserve">
+    <value>目标温度</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Effective_0" xml:space="preserve">
+    <value>当前：{0} °C</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Read_Only" xml:space="preserve">
+    <value>此固件的 CPU 温度限制为只读。</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Reset" xml:space="preserve">
+    <value>恢复出厂温度限制</value>
+  </data>
 </root>

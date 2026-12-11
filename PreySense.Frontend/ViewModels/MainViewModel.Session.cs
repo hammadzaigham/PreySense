@@ -250,6 +250,7 @@ namespace PreySense.Frontend.ViewModels
                 if (!await TryEnterModeSwitchGateAsync()) return false;
                 try
                 {
+                    await Task.Run(_hw.ReconcileCpuThermalLimit);
                     var current = GetQuickTuningState(_exclusiveGameSession.Generation);
                     if (current is null)
                         return false;
@@ -296,6 +297,7 @@ namespace PreySense.Frontend.ViewModels
                     {
                         restoreWarning = "Power source: —. Source-specific settings were not applied.";
                         if (_hw.TryGetPowerMode(out byte currentMode)) mode = currentMode;
+                        _hw.ReconcileCpuThermalLimit();
                         return;
                     }
                     mode = source == PowerSourceKind.Battery
@@ -378,6 +380,8 @@ namespace PreySense.Frontend.ViewModels
             byte mode = modeOverride ?? ActivePowerMode;
             var failures = new System.Collections.Generic.List<string>();
             var restored = RestoreSavedPowerMode(mode);
+            if (!restored.Success)
+                _hw.ReconcileCpuThermalLimit();
             if (!restored.Success) failures.Add("Power profile: " + restored.Status);
             if (_hw.TryGetPowerMode(out byte confirmedMode)) mode = confirmedMode;
             int tau = TauForMode(mode);
@@ -414,17 +418,8 @@ namespace PreySense.Frontend.ViewModels
 
             try
             {
-                bool persistedInProgress = false;
-                try
-                {
-                    persistedInProgress = PreySense.Core.Configuration.ConfigurationService.Instance
-                        .GetCurrent().Battery.CalibrationInProgress;
-                }
-                catch { }
-
-                var reading = _hw.ReadBatteryHealthControlStatus();
-                PreySense.Battery.BatteryCalibrationService.ReconcileFirmwareState(
-                    reading, persistedInProgress);
+                var (reading, _) = PreySense.Battery.BatteryCalibrationService.ReconcileLiveFirmwareState(
+                    _hw.ReadBatteryHealthControlStatus);
 
                 if (reading.State != PreySense.Battery.BatteryHealthControlState.Calibration)
                     return;
@@ -444,9 +439,6 @@ namespace PreySense.Frontend.ViewModels
                     return;
                 }
 
-                var confirmed = result.Reading ?? reading;
-                PreySense.Battery.BatteryCalibrationService.ReconcileFirmwareState(
-                    confirmed, persistedCalibrationInProgress: true);
                 AppLogger.Log($"Battery calibration could not be stopped before system suspend: {result.Message}");
             }
             catch (Exception ex)

@@ -36,21 +36,20 @@ per-SKU thermal-limit tables and no PL1 normalization.
 follow model-specific masks from Linux `intel_tcc.c` / Intel SDM (TCC offset and
 package digital-readout masks are **not** assumed to be universal bits 29:24 /
 22:16). Raptor Lake uses the Tiger Lake `0x3F` offset group; Meteor/Arrow/Lunar/
-Panther Lake fall through to Linux’s default `0x7F` / `0xFF` masks. PROCHOT
-tuning writes are not offered; BIOS lock (`0x1A2` bit 31) and MSR `0xCE`
-programmability do **not** gate reads — a locked BIOS offset is still subtracted.
-Activation outside 50–125 °C is rejected so a misdecoded unknown model cannot
-drive a bogus immediate threshold.
+Panther Lake use the `0x7F` / `0xFF` masks. The global Tuning control applies a
+verified offset only on known programmable, unlocked CPUs. BIOS lock and MSR
+`0xCE` programmability affect writes. A locked firmware offset is still subtracted in telemetry.
+Activation outside 50–125 °C is rejected. Readback below 70 °C also requires a
+known offset width before it can affect fan demand.
 
 On PHN16S-71 with TjMax 105°C and TCC activation 97°C, the immediate threshold
 is `min(95, 97 − 5) = 92°C`.
 
 When the model mask reports no TCC offset field, activation equals TjMax and the
-immediate ceiling remains `min(95, TjMax − 5)`. Each successful package-thermal
-cycle re-reads `0x1A2` once (no `0xCE`). A last-good cache is used only when that
-read misses; `InvalidateTemperatureTargetCache` clears it on tuning apply, OEM
-power-mode changes, AC/DC transitions, and resume so a stale activation is not
-reused across those events.
+immediate ceiling remains `min(95, TjMax − 5)`. Demand-driven package telemetry
+refreshes the offset at most every two seconds to pick up external changes.
+Verified application writes update the shared cache immediately. Mode changes and
+resume refresh the cached target. [Thermal-limit tuning](driver_tuning.md#global-cpu-thermal-limit)
 
 ### Smoothing-bypass status mask
 

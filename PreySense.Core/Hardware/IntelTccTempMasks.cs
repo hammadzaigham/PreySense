@@ -24,6 +24,15 @@ public readonly record struct IntelTccTempMasks(uint TccOffset, uint DigitalRead
     /// <summary>True when MSR_TEMPERATURE_TARGET exposes a TCC offset field.</summary>
     public bool SupportsTccOffset => TccOffset != 0;
 
+    /// <summary>Rejects unknown CPUs whose read-only masks are only inferred from the Linux default.</summary>
+    public static IntelTccTempMasks? ResolveWritable(int family, int model)
+    {
+        if (family != 6) return null;
+        var masks = Resolve(family, model);
+        bool knownDefaultWidth = model is 0x5C or 0x5F or 0x7A or 0xAA or 0xAC or 0xBD or 0xC5 or 0xC6 or 0xCC;
+        return masks.SupportsTccOffset && (masks != Default || knownDefaultWidth) ? masks : null;
+    }
+
     /// <summary>Resolves masks from CPUID leaf 1 family/model (Intel only).</summary>
     public static IntelTccTempMasks ResolveForCurrentCpu()
     {

@@ -1991,4 +1991,19 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Hotkey_Reassign_0" xml:space="preserve">
     <value>This shortcut is assigned to {0}. Move it to this action?</value>
   </data>
+  <data name="CPU_Thermal_Limit" xml:space="preserve">
+    <value>CPU Thermal Limit</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Target" xml:space="preserve">
+    <value>Target Temperature</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Effective_0" xml:space="preserve">
+    <value>Effective: {0} °C</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Read_Only" xml:space="preserve">
+    <value>The CPU thermal limit is read-only on this firmware.</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Reset" xml:space="preserve">
+    <value>Restore Factory Thermal Limit</value>
+  </data>
 </root>

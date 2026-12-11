@@ -46,7 +46,10 @@ public sealed class CpuTelemetryReader : IDisposable
     // Reference clock discovery
     private double? _referenceClockMhz;
     private ulong? _cachedTemperatureTargetRaw;
-    private IntelTccTempMasks? _tccTempMasks;
+    private readonly IntelTccTempMasks _tccTempMasks;
+    private readonly bool _hasKnownTccOffsetWidth;
+    private long _temperatureTargetReadAt;
+    private const int TemperatureTargetRefreshMs = 2000;
 
     // Per-processor state for APERF/MPERF/TSC tracking
     private sealed class ProcessorFrequencyState
@@ -95,6 +98,13 @@ public sealed class CpuTelemetryReader : IDisposable
     public CpuTelemetryReader(ICpuDriverBackend backend, double? explicitReferenceClockMhz = null, bool[]? customECoreMap = null)
     {
         _backend = backend ?? throw new ArgumentNullException(nameof(backend));
+        _tccTempMasks = IntelTccTempMasks.Default;
+        if (IntelTccTempMasks.TryGetIntelFamilyModel(out int family, out int model))
+        {
+            _tccTempMasks = IntelTccTempMasks.Resolve(family, model);
+            _hasKnownTccOffsetWidth = _tccTempMasks != IntelTccTempMasks.Default ||
+                IntelTccTempMasks.ResolveWritable(family, model).HasValue;
+        }
 
         _isECore = customECoreMap ?? PreySense.Core.Services.CpuUsageMonitor.BuildECoreMap(Environment.ProcessorCount);
         _perProcessorState = new ProcessorFrequencyState?[Math.Max(1, _isECore.Length)];
@@ -236,27 +246,25 @@ public sealed class CpuTelemetryReader : IDisposable
         {
             if (!_backend.IsInitialized) return (null, null, null, null);
 
-            if (!_backend.ReadMsr(MSR_PACKAGE_THERM_STAT, out ulong thermalRaw))
-                return (null, null, TryGetCachedTjMaxCelsiusUnlocked(), TryGetCachedEffectiveThermalLimitUnlocked());
+            ulong? thermalRaw = _backend.ReadMsr(MSR_PACKAGE_THERM_STAT, out ulong raw) ? raw : null;
+            ulong? throttleReasons = thermalRaw is ulong status ? DecodePackageThrottleReasons(status) : null;
 
-            ulong throttleReasons = DecodePackageThrottleReasons(thermalRaw);
-
-            // Reuse cached 0x1A2 until InvalidateTemperatureTargetCache() (mode/AC/resume/tuning).
-            // Fresh 0x1B1 still supplies live temperature delta and throttle bits each cycle.
-            if (!_cachedTemperatureTargetRaw.HasValue)
+            // Recheck during existing telemetry demand so external TCC changes reach Software Custom.
+            if (!_cachedTemperatureTargetRaw.HasValue || Environment.TickCount64 - _temperatureTargetReadAt >= TemperatureTargetRefreshMs)
             {
                 if (!_backend.ReadMsr(MSR_TEMPERATURE_TARGET, out ulong readTargetRaw))
+                {
+                    _cachedTemperatureTargetRaw = null;
                     return (null, throttleReasons, null, null);
+                }
                 _cachedTemperatureTargetRaw = readTargetRaw;
+                _temperatureTargetReadAt = Environment.TickCount64;
             }
 
             ulong targetRaw = _cachedTemperatureTargetRaw.Value;
-            var masks = _tccTempMasks ??= IntelTccTempMasks.ResolveForCurrentCpu();
-
             int? tjMax = IntelCpuTemperature.DecodeTjMaxCelsius(targetRaw);
-            // Read-only activation (TjMax − TCC offset). BIOS lock / 0xCE programmability do not gate reads.
-            int? effectiveLimit = CpuProchotReadback.TryDecode(targetRaw, masks)?.ActivationTemperatureCelsius;
-            int? pkgTemp = IntelCpuTemperature.DecodePackageTemperature(targetRaw, thermalRaw, masks);
+            int? effectiveLimit = TryGetCachedEffectiveThermalLimitUnlocked();
+            int? pkgTemp = thermalRaw is ulong thermal ? IntelCpuTemperature.DecodePackageTemperature(targetRaw, thermal, _tccTempMasks) : null;
             return (pkgTemp, throttleReasons, tjMax, effectiveLimit);
         }
     }
@@ -282,13 +290,31 @@ public sealed class CpuTelemetryReader : IDisposable
             return TryGetCachedEffectiveThermalLimitUnlocked();
     }
 
-    /// <summary>Forces the next package thermal read to refresh 0x1A2 / TCC mask resolution.</summary>
+    /// <summary>Forces the next package thermal read to refresh 0x1A2.</summary>
     public void InvalidateTemperatureTargetCache()
     {
         lock (_syncLock)
         {
             _cachedTemperatureTargetRaw = null;
-            _tccTempMasks = null;
+        }
+    }
+
+    public void UpdateTemperatureTargetCache(ulong? raw)
+    {
+        lock (_syncLock)
+        {
+            _cachedTemperatureTargetRaw = raw;
+            _temperatureTargetReadAt = Environment.TickCount64;
+        }
+    }
+
+    public void RefreshTemperatureTargetCacheIfInvalidated()
+    {
+        lock (_syncLock)
+        {
+            if (!_cachedTemperatureTargetRaw.HasValue && _backend.IsInitialized &&
+                _backend.ReadMsr(MSR_TEMPERATURE_TARGET, out ulong raw))
+                UpdateTemperatureTargetCache(raw);
         }
     }
 
@@ -301,8 +327,9 @@ public sealed class CpuTelemetryReader : IDisposable
     {
         if (_cachedTemperatureTargetRaw is not ulong raw)
             return null;
-        var masks = _tccTempMasks ?? IntelTccTempMasks.ResolveForCurrentCpu();
-        return CpuProchotReadback.TryDecode(raw, masks)?.ActivationTemperatureCelsius;
+        int? activation = CpuProchotReadback.TryDecode(raw, _tccTempMasks)?.ActivationTemperatureCelsius;
+        // An unqualified default width can mistake a reserved bit for a large offset.
+        return !_hasKnownTccOffsetWidth && activation is < 70 ? null : activation;
     }
 
     /// <summary>Extracts live (non-sticky) package throttle status bits from IA32_PACKAGE_THERM_STATUS (0x1B1).</summary>
@@ -325,14 +352,14 @@ public sealed class CpuTelemetryReader : IDisposable
 
             if (temperature && !_cachedTemperatureTargetRaw.HasValue &&
                 _backend.ReadMsr(MSR_TEMPERATURE_TARGET, out ulong target))
-                _cachedTemperatureTargetRaw = target;
+                UpdateTemperatureTargetCache(target);
 
             if ((!throttleReasons && !_cachedTemperatureTargetRaw.HasValue) ||
                 !_backend.ReadMsr(MSR_PACKAGE_THERM_STAT, out ulong raw))
                 return default;
 
             return (temperature && _cachedTemperatureTargetRaw is ulong targetRaw
-                    ? IntelCpuTemperature.DecodePackageTemperature(targetRaw, raw) : null,
+                    ? IntelCpuTemperature.DecodePackageTemperature(targetRaw, raw, _tccTempMasks) : null,
                 throttleReasons ? DecodePackageThrottleReasons(raw) : null);
         }
     }
@@ -590,7 +617,6 @@ public sealed class CpuTelemetryReader : IDisposable
         {
             _raplInitialized = false;
             _cachedTemperatureTargetRaw = null;
-            _tccTempMasks = null;
             _lastEnergyTimestamp = 0;
             Array.Clear(_perProcessorState, 0, _perProcessorState.Length);
             _currentProcessorState.LastTimestamp = 0;

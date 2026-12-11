@@ -1995,4 +1995,19 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Hotkey_Reassign_0" xml:space="preserve">
     <value>Bu kısayol {0} eylemine atanmış. Bu eyleme taşınsın mı?</value>
   </data>
+  <data name="CPU_Thermal_Limit" xml:space="preserve">
+    <value>CPU Sıcaklık Sınırı</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Target" xml:space="preserve">
+    <value>Hedef Sıcaklık</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Effective_0" xml:space="preserve">
+    <value>Etkin: {0} °C</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Read_Only" xml:space="preserve">
+    <value>Bu bellenimde CPU sıcaklık sınırı salt okunurdur.</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Reset" xml:space="preserve">
+    <value>Fabrika sıcaklık sınırını geri yükle</value>
+  </data>
 </root>

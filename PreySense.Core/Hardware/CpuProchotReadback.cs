@@ -3,7 +3,7 @@ namespace PreySense.Core.Hardware;
 /// <summary>
 /// Read-only Intel TCC activation temperature from MSR 0x1A2.
 /// Uses model-specific field masks from <see cref="IntelTccTempMasks"/> (Linux intel_tcc.c /
-/// Intel SDM — not a universal bits 29:24 assumption). PROCHOT tuning writes are not offered.
+/// Intel SDM — not a universal bits 29:24 assumption).
 /// BIOS-locked registers remain readable (lock only blocks writes).
 /// </summary>
 public static class CpuProchotReadback

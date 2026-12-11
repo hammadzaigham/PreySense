@@ -221,6 +221,60 @@ public sealed class BatteryCalibrationTests
     }
 
     [TestMethod]
+    public void BatteryDiscoveryFailureIsUncertainAndBlocksChargeLimitWrites()
+    {
+        var wmi = new WmiController();
+        var reading = wmi.ReadBatteryHealthControlStatus(() => throw new UnauthorizedAccessException());
+        Assert.AreEqual(BatteryHealthControlState.TemporarilyInaccessible, reading.State);
+        Assert.IsFalse(BatteryCalibrationService.CanApplyChargeLimit(reading, persistedCalibrationInProgress: true));
+    }
+
+    [TestMethod]
+    public async Task ResumeReconciliationCannotClearCalibrationStartedWhileReadingFirmware()
+    {
+        var store = ConfigurationService.Instance;
+        bool original = store.GetCurrent().Battery.CalibrationInProgress;
+        using var readingStarted = new ManualResetEventSlim();
+        using var letReadFinish = new ManualResetEventSlim();
+        using var startAttempted = new ManualResetEventSlim();
+        var idle = new BatteryHealthControlReading(BatteryHealthControlState.Optimized, 1, 0, true, "Idle", 3);
+        var active = new BatteryHealthControlReading(BatteryHealthControlState.Calibration, 2, 0, true, "Active", 3);
+        store.Update(config => config.Battery.CalibrationInProgress = false);
+        Task? reconcile = null;
+        Task? start = null;
+        try
+        {
+            reconcile = Task.Run(() => BatteryCalibrationService.ReconcileLiveFirmwareState(() =>
+            {
+                readingStarted.Set();
+                if (!letReadFinish.Wait(TimeSpan.FromSeconds(3))) throw new TimeoutException();
+                return idle;
+            }));
+            Assert.IsTrue(readingStarted.Wait(TimeSpan.FromSeconds(3)));
+            bool started = false;
+            start = Task.Run(() =>
+            {
+                startAttempted.Set();
+                var result = BatteryCalibrationService.TryStartCalibration(() => started ? active : idle,
+                    MakeAcBatteryReading(), () => started = true, isCalibrationWriteQualified: true,
+                    onStarted: () => store.Update(config => config.Battery.CalibrationInProgress = true));
+                Assert.IsTrue(result.Started);
+            });
+            Assert.IsTrue(startAttempted.Wait(TimeSpan.FromSeconds(3)));
+            Assert.IsFalse(start.Wait(TimeSpan.FromMilliseconds(75)), "Calibration start must wait for reconciliation.");
+            letReadFinish.Set();
+            await Task.WhenAll(reconcile, start);
+            Assert.IsTrue(store.GetCurrent().Battery.CalibrationInProgress);
+        }
+        finally
+        {
+            letReadFinish.Set();
+            try { await Task.WhenAll(reconcile ?? Task.CompletedTask, start ?? Task.CompletedTask); }
+            finally { store.Update(config => config.Battery.CalibrationInProgress = original); }
+        }
+    }
+
+    [TestMethod]
     [DataRow(BatteryHealthControlState.Unknown)]
     [DataRow(BatteryHealthControlState.TemporarilyInaccessible)]
     public void ReconcileFirmwareState_UncertainReadPreservesActiveCalibration(

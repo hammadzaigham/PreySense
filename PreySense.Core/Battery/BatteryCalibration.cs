@@ -317,13 +317,17 @@ public static class BatteryCalibrationService
         BatteryCalibrationEventOutcome outcome,
         DateTimeOffset timestampUtc,
         Action<Action<PreySenseConfig>>? updateConfig = null,
-        Action? releaseSleepGuard = null)
+        Action? releaseSleepGuard = null,
+        Func<BatteryHealthControlReading>? readStatus = null)
     {
         updateConfig ??= cfg => ConfigurationService.Instance.Update(cfg);
         releaseSleepGuard ??= ReleaseSleepGuard;
 
         return ExecuteSerialized(() =>
         {
+            if (readStatus is not null && !HasExitedCalibration(BatteryHealthControlState.Calibration, readStatus().State))
+                return false;
+
             bool correlated = false;
             updateConfig(cfg =>
             {
@@ -338,6 +342,41 @@ public static class BatteryCalibrationService
             if (correlated)
                 releaseSleepGuard();
             return correlated;
+        });
+    }
+
+    /// <summary>Reads and reconciles firmware state atomically with respect to calibration and charge-limit writes.</summary>
+    public static (BatteryHealthControlReading Reading, bool CanRestoreChargeLimit) ReconcileLiveFirmwareState(
+        Func<BatteryHealthControlReading> readStatus, bool refreshSleepGuard = false)
+    {
+        ArgumentNullException.ThrowIfNull(readStatus);
+        return ExecuteSerialized(() =>
+        {
+            bool persistedInProgress = true;
+            try
+            {
+                persistedInProgress = ConfigurationService.Instance.GetCurrent().Battery.CalibrationInProgress;
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Log($"Could not read persisted battery calibration state: {ex.Message}");
+            }
+
+            BatteryHealthControlReading reading;
+            try
+            {
+                reading = readStatus();
+            }
+            catch (Exception ex)
+            {
+                reading = new(BatteryHealthControlState.TemporarilyInaccessible, null, null, true,
+                    $"BatteryControl status read failed: {ex.Message}");
+            }
+
+            ReconcileFirmwareState(reading, persistedInProgress);
+            if (refreshSleepGuard && IsSleepGuardActive)
+                RefreshSleepGuard();
+            return (reading, CanApplyChargeLimit(reading, persistedInProgress));
         });
     }
 
