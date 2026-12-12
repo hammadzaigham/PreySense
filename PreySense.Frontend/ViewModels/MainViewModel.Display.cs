@@ -246,7 +246,7 @@ namespace PreySense.Frontend.ViewModels
                     {
                         // Recheck after acquiring the gate: game exit may have started while queued.
                         deferred = _hw is PreySense.Frontend.Services.ProductionHardwareService &&
-                            ShouldDeferGpuPowerCapDuringGameExit();
+                            ShouldDeferBackgroundNvidiaAccessDuringGameExit();
                         if (!deferred)
                             (biosDiscrete, dds, nvidiaDisabled) = ReadGpuDisplayState(passive: true);
                     }

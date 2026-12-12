@@ -111,8 +111,9 @@ public partial class MainViewModel
         return await ApplyCpuProcessorPolicyForModeAsync(mode);
     }
 
-    private Task<bool> SwitchGameModeAsync(byte mode, bool restoring = false) =>
-        GameModeSwitcher?.Invoke(mode) ?? ApplyModeSwitchCoreAsync(mode, applyCpuBoost: !restoring);
+    private Task<bool> SwitchGameModeAsync(byte mode, bool restoring = false, bool applyProcessorPolicy = true) =>
+        GameModeSwitcher?.Invoke(mode) ?? ApplyModeSwitchCoreAsync(mode, applyCpuBoost: !restoring,
+            applyProcessorPolicy: applyProcessorPolicy);
 
     internal DriverTuningResult ExecuteGameTuningPlan(GameTuningPlan plan) =>
         ExecuteRequestedTuning(plan.Apply);
@@ -140,7 +141,7 @@ public partial class MainViewModel
             _activeGameTuning = plan;
             _gameRollbackMode = originalMode;
             changedMode = true;
-            if (!await SwitchGameModeAsync(game.PowerMode))
+            if (!await SwitchGameModeAsync(game.PowerMode, applyProcessorPolicy: false))
                 throw new InvalidOperationException(string.IsNullOrEmpty(DiagnosticMessage) ? LocalizationService.Get("Could_not_switch_Acer_mode") : DiagnosticMessage);
             var result = await Task.Run(() => ExecuteGameTuningPlan(plan));
             if (!result.Success) throw new InvalidOperationException(result.Status);
@@ -158,7 +159,7 @@ public partial class MainViewModel
             bool cleaned = await RestoreActiveGameTuningAsync(originalMode);
             if (changedMode && !hadTuning)
             {
-                cleaned &= await SwitchGameModeAsync(originalMode, restoring: true);
+                cleaned &= await SwitchGameModeAsync(originalMode, restoring: true, applyProcessorPolicy: false);
                 if (cleaned)
                     cleaned &= await ApplyCpuProcessorPolicyForModeAsync(originalMode);
             }
@@ -189,7 +190,7 @@ public partial class MainViewModel
             plan = plan with { Restore = plan.Restore with { ApplyCpuLimits = false, GpuPowerCapWatts = null } };
         var cleanup = await Task.Run(() => RestoreGameTuningPlan(plan));
         bool modeRestored;
-        try { modeRestored = await SwitchGameModeAsync(finalMode, restoring: true); }
+        try { modeRestored = await SwitchGameModeAsync(finalMode, restoring: true, applyProcessorPolicy: false); }
         catch (Exception ex) { GameModeStatus = ex.Message; return false; }
         bool processorPolicyRestored = modeRestored && await ApplyCpuProcessorPolicyForModeAsync(finalMode);
         if (cleanup.Success && modeRestored && processorPolicyRestored)

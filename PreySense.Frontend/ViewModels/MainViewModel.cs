@@ -181,7 +181,7 @@ namespace PreySense.Frontend.ViewModels
         {
             _hw = hw;
             if (hw is ProductionHardwareService production)
-                production.DeferNvidiaTelemetry = ShouldDeferGpuPowerCapDuringGameExit;
+                production.DeferNvidiaTelemetry = ShouldDeferBackgroundNvidiaAccessDuringGameExit;
             _lightingWorker = new(ApplyLightingRequest,
                 MergeLightingRequests);
             _selectedThemeIndex = Controls.ThemeChoices.IndexOfApplicationTheme(ThemeManager.CurrentTheme);

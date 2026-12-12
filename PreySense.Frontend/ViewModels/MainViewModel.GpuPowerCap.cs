@@ -129,7 +129,7 @@ public partial class MainViewModel
     internal bool CanApplyGpuPowerLimitForPowerSource(PowerSourceKind source, byte mode) =>
         source != PowerSourceKind.Battery && mode != 0x06;
 
-    private bool ShouldDeferGpuPowerCapDuringGameExit() =>
+    private bool ShouldDeferBackgroundNvidiaAccessDuringGameExit() =>
         Volatile.Read(ref _gameExitRestoreInProgress) != 0 ||
         (ActiveGpuMuxMode == 1 && Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) != 0 &&
          ShouldDeferDdsProbeDuringGameExit(IsBiosDiscreteGpuActive, NvidiaDisplayDisabled));
@@ -160,7 +160,7 @@ public partial class MainViewModel
                     return null;
                 try
                 {
-                    if (ShouldDeferGpuPowerCapDuringGameExit())
+                    if (ShouldDeferBackgroundNvidiaAccessDuringGameExit())
                     {
                         deferred = true;
                         return null;
@@ -286,7 +286,7 @@ public partial class MainViewModel
             allowWake = false;
         }
 
-        if (ShouldDeferGpuPowerCapDuringGameExit())
+        if (ShouldDeferBackgroundNvidiaAccessDuringGameExit())
         {
             QueueDeferredGpuPowerCap(watts, mode);
             return;
@@ -496,7 +496,7 @@ public partial class MainViewModel
             return true;
         }
 
-        if (ShouldDeferGpuPowerCapDuringGameExit() || _hw.GetNvidiaDisplayPowerState() != 1)
+        if (ShouldDeferBackgroundNvidiaAccessDuringGameExit() || _hw.GetNvidiaDisplayPowerState() != 1)
             return false;
 
         var controller = GetGpuPowerCapController();
@@ -571,7 +571,7 @@ public partial class MainViewModel
                 if (_disposed || _modeSwitchStopping || IsGpuIgpuOnlyActive ||
                     (watts.HasValue && !CanApplyGpuPowerLimitForPowerSource(_currentPowerSource, mode)))
                     return;
-                if (ShouldDeferGpuPowerCapDuringGameExit()) continue;
+                if (ShouldDeferBackgroundNvidiaAccessDuringGameExit()) continue;
                 int? powerState = _hw.GetNvidiaDisplayPowerState();
                 if (powerState != 1 && powerState is not (>= 2 and <= 4)) continue;
                 if (!await TryEnterModeSwitchGateAsync()) return;
@@ -589,7 +589,7 @@ public partial class MainViewModel
                     }
                     else if (!HasActiveGpuPowerCap) return;
 
-                    if (ShouldDeferGpuPowerCapDuringGameExit()) continue;
+                    if (ShouldDeferBackgroundNvidiaAccessDuringGameExit()) continue;
                     powerState = _hw.GetNvidiaDisplayPowerState();
                     if (powerState != 1)
                     {

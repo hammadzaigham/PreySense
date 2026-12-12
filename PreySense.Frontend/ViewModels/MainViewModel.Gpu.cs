@@ -251,7 +251,7 @@ namespace PreySense.Frontend.ViewModels
                     {
                         using var gate = await GpuDisplayPolicyGate.EnterAsync().ConfigureAwait(false);
                         if (_disposed || revision != Volatile.Read(ref _gpuDisplayRevision) ||
-                            (_hw is ProductionHardwareService && ShouldDeferGpuPowerCapDuringGameExit()))
+                            (_hw is ProductionHardwareService && ShouldDeferBackgroundNvidiaAccessDuringGameExit()))
                             return ((bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled)?)null;
 
                         var state = ReadGpuDisplayState(passive);

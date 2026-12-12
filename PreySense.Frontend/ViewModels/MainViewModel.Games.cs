@@ -381,7 +381,7 @@ public partial class MainViewModel
                     if (restoreMode is byte target)
                     {
                         if (PeekPendingOrActiveMode() != target &&
-                            !await SwitchGameModeAsync(target, restoring: true))
+                            !await SwitchGameModeAsync(target, restoring: true, applyProcessorPolicy: false))
                             throw new InvalidOperationException("Could not restore the previous power mode.");
                         if (!await ApplyCpuProcessorPolicyForModeAsync(target))
                             throw new InvalidOperationException(string.IsNullOrEmpty(DiagnosticMessage)
@@ -454,7 +454,7 @@ public partial class MainViewModel
                 restore ?? ProfileManager.ResolveFallbackMode(GameRestoreMode(current), SupportedPowerModes, _currentPowerSource));
             if (!hadTuning && restore is byte mode)
             {
-                cleaned &= await SwitchGameModeAsync(mode, restoring: true);
+                cleaned &= await SwitchGameModeAsync(mode, restoring: true, applyProcessorPolicy: false);
                 if (cleaned)
                     cleaned &= await ApplyCpuProcessorPolicyForModeAsync(mode);
             }
