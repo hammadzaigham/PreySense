@@ -94,10 +94,10 @@ public sealed class GpuPowerCap
         return ToState(result.Observation, managedCap: true);
     }
 
-    public void Release(GpuPowerCapState? owned = null, bool allowWake = false, bool explicitReset = false)
+    public GpuPowerCapState? Release(GpuPowerCapState? owned = null, bool allowWake = false, bool explicitReset = false)
     {
         if (owned is null && !explicitReset)
-            return;
+            return null;
         using var transport = _transportFactory(allowWake);
         using var timeout = new CancellationTokenSource(OperationTimeout);
         var client = CreateClient(transport);
@@ -106,13 +106,15 @@ public sealed class GpuPowerCap
         var state = ToState(observation, managedCap: false);
         if (!state.CapMilliwatts.HasValue || (owned is not null &&
             (state.AdapterId != owned.AdapterId || state.CapMilliwatts != owned.CapMilliwatts)))
-            return;
+            return state;
 
         var result = client.ClearAuthorizedAsync(state.AdapterId, timeout.Token).GetAwaiter().GetResult();
         if (!result.Success)
             throw new InvalidOperationException(result.Details);
-        if (result.Observation is not null)
-            UpdateQualificationFromObservation(result.Observation, clearedToOriginal: true);
+        if (result.Observation is null)
+            throw new InvalidOperationException("GPU power-cap clear did not return verified readback.");
+        UpdateQualificationFromObservation(result.Observation, clearedToOriginal: true);
+        return ToState(result.Observation, managedCap: false);
     }
 
     public GpuPowerCapState? TryApplySleepSafe(int watts, out bool adapterAwake, out bool contextStale)

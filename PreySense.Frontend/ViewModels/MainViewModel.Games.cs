@@ -160,9 +160,13 @@ public partial class MainViewModel
         int pl2 = Pl2Watts > 0 ? Pl2Watts : (modeConfig.CpuPl2Watts ?? factory?.CpuPl2Watts ?? 80);
         int tau = TauSeconds >= 0 ? TauSeconds : (modeConfig.TauSeconds ?? factory?.TauSeconds ?? 56);
         int boost = CpuBoostMode is >= 0 and <= 6 ? CpuBoostMode : CpuBoostModeForMode(mode);
-        int? gpuCap = GpuPowerCapState?.CapMilliwatts is int capMw and > 0
-            ? (int)Math.Round(capMw / 1000.0)
-            : modeConfig.GpuPowerCapWatts;
+        // If a game starts again before the previous desktop cap has been
+        // restored, capture the pending desktop intent, not the old game's readback.
+        int? gpuCap = TryGetDeferredGpuPowerCapTarget(mode, out int? deferredCap)
+            ? deferredCap
+            : GpuPowerCapState?.CapMilliwatts is int capMw and > 0
+                ? (int)Math.Round(capMw / 1000.0)
+                : modeConfig.GpuPowerCapWatts;
 
         FanCurveProfile fanProfile;
         lock (_fanControlGate)
@@ -303,12 +307,31 @@ public partial class MainViewModel
 
     private async Task<bool> RestoreGlobalTuningSnapshotAsync(bool endSession, CancellationToken cancellationToken)
     {
-        bool restored = await _exclusiveGameSession.RestoreAsync(
-            () => ApplyGlobalTuningSnapshotAsync(cancellationToken), endSession);
+        // On normal game exit in Auto, avoid opening NVIDIA power-cap read
+        // sessions while Advanced Optimus is trying to return the panel to iGPU.
+        // Shutdown must retain its existing synchronous restoration semantics.
+        bool protectDisplayReturn = endSession && _gameModeReady &&
+            _exclusiveGameSession.IsActive && ActiveGpuMuxMode == 1 && !IsGpuIgpuOnlyActive;
+        if (protectDisplayReturn)
+            Volatile.Write(ref _gameExitRestoreInProgress, 1);
+        bool restored;
+        try
+        {
+            restored = await _exclusiveGameSession.RestoreAsync(
+                () => ApplyGlobalTuningSnapshotAsync(cancellationToken), endSession);
+            if (protectDisplayReturn && restored && !_exclusiveGameSession.IsActive)
+                MarkGameSessionExitedForDisplayTransition();
+        }
+        finally
+        {
+            if (protectDisplayReturn)
+                Volatile.Write(ref _gameExitRestoreInProgress, 0);
+        }
         if (restored && !_exclusiveGameSession.IsActive)
         {
             _quickTuningEdits = new();
-            MarkGameSessionExitedForDisplayTransition();
+            if (!protectDisplayReturn)
+                MarkGameSessionExitedForDisplayTransition();
             if (_hw is ProductionHardwareService)
             {
                 try
