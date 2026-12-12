@@ -203,7 +203,7 @@ namespace PreySense.Tests
             // Switch to NVIDIA GPU Only (2)
             await vm.SetGpuMuxModeAsync(2);
             Assert.AreEqual(2, vm.ActiveGpuMuxMode);
-            Assert.AreEqual("NVIDIA GPU Only", vm.GpuMuxModeName);
+            Assert.AreEqual("dGPU", vm.GpuMuxModeName);
             Assert.IsTrue(vm.IsGpuNvidiaOnlyActive);
             Assert.IsFalse(vm.IsGpuAutoActive);
             Assert.IsFalse(vm.IsGpuOptimusActive);
