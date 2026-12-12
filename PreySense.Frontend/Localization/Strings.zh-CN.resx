@@ -35,7 +35,7 @@
     <value>添加槽位</value>
   </data>
   <data name="Advanced_Optimus" xml:space="preserve">
-    <value>高级 Optimus</value>
+    <value>dGPU</value>
   </data>
   <data name="Aggressive" xml:space="preserve">
     <value>激进</value>

@@ -256,7 +256,7 @@ public partial class DiagnosticsWindow : Window
             ("Auto", vm.GpuCapabilities.Auto),
             ("iGPU Only", vm.GpuCapabilities.IgpuOnly),
             ("Optimus", vm.GpuCapabilities.Optimus),
-            ("Advanced Optimus", vm.GpuCapabilities.AdvancedOptimus),
+            ("dGPU", vm.GpuCapabilities.AdvancedOptimus),
             ("dGPU Only", vm.GpuCapabilities.DgpuOnly)
         };
         string? availableModes = string.Join(", ", modeStates

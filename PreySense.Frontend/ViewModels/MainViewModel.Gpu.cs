@@ -397,7 +397,7 @@ namespace PreySense.Frontend.ViewModels
 
         private static string GetGpuModeName(int mode) => mode switch
         {
-            2 => "NVIDIA GPU Only",
+            2 => "dGPU",
             1 => "Automatic",
             0 => "Optimus",
             _ => "—"
