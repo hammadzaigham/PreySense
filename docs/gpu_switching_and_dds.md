@@ -8,9 +8,10 @@ The main window uses NVIDIA Dynamic Display Switching for live panel changes. Th
 
 | UI | Code | Who drives the panel | Reboot |
 | :--- | :---: | :--- | :---: |
-| Optimus | 0 | Intel iGPU; dGPU may RTD3 | No |
 | Auto | 1 | Driver switches on 3D load | No |
+| Optimus | 0 | Intel iGPU; dGPU may RTD3 | No |
 | dGPU | 2 | NVIDIA dGPU via DDS | No |
+| iGPU Only | OS | iGPU; NVIDIA adapter disabled | No |
 | dGPU Only | BIOS | Firmware mux; iGPU absent after POST | Yes |
 
 ## NVIDIA DDS (`nvcpl.dll`)
