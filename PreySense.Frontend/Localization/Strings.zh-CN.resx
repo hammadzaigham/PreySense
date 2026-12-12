@@ -2002,7 +2002,7 @@
     <value>PROCHOT</value>
   </data>
   <data name="CPU_Thermal_Limit_Effective_0" xml:space="preserve">
-    <value>PROCHOT：{0}</value>
+    <value>实际：{0}</value>
   </data>
   <data name="CPU_Thermal_Limit_Tj_Max_0" xml:space="preserve">
     <value>Tj-Max：{0}</value>

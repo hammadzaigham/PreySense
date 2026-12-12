@@ -24,16 +24,21 @@ public class TuningLayoutTests
         Assert.AreSame(Named("AdapterPowerLimitSlider"), thermalLimit.ElementsAfterSelf().First());
 
         var readbackRow = Named("CpuThermalLimitReadback").Parent!;
+        var slider = Named("CpuThermalLimitTarget");
+        var sliderRow = slider.Parent!;
+        CollectionAssert.AreEqual(new[] { Named("CpuThermalLimitToggle"), readbackRow, sliderRow }, thermalLimit.Elements().ToArray());
+        Assert.AreSame(readbackRow, Named("CpuThermalLimitSelectedValue").Parent);
+        Assert.AreEqual("Right", (string?)Named("CpuThermalLimitSelectedValue").Attribute("DockPanel.Dock"));
         foreach (string name in new[] { "ResetCpuThermalLimit", "SaveCpuThermalLimit" })
         {
             var button = Named(name);
-            Assert.IsTrue(readbackRow.Descendants().Contains(button));
+            Assert.IsTrue(sliderRow.Descendants().Contains(button));
             Assert.IsNotNull(button.Attribute("ToolTip"));
         }
         Assert.HasCount(2, thermalLimit.Descendants().Where(e => e.Name.LocalName == "Button").ToArray());
-        var slider = Named("CpuThermalLimitTarget");
         Assert.AreEqual("60", (string?)slider.Attribute("Minimum"));
-        Assert.AreEqual("CpuThermalLimitTargetChanged", (string?)slider.Attribute("DraftValueChanged"));
+        Assert.AreEqual("CpuThermalLimitTargetChanged", (string?)slider.Attributes()
+            .Single(a => a.Name.LocalName == "SliderDebounce.DraftValueChanged"));
     }
 
     [TestMethod]

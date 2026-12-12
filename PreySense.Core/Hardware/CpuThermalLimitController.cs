@@ -25,7 +25,7 @@ public sealed class CpuThermalLimitController(
     {
         lock (_gate)
         {
-            var saved = store.GetCurrent().Tuning.CpuThermalLimit;
+            var saved = store.GetCpuThermalLimit();
             var request = _sessionRequest ?? (saved?.Enabled == true, saved?.TargetCelsius);
             bool requiresReset = request.Item1 || saved is { Enabled: true } or { RestorePending: true };
             var reading = Read(out ulong raw, out bool programmable);
@@ -45,7 +45,7 @@ public sealed class CpuThermalLimitController(
     {
         lock (_gate)
         {
-            var saved = store.GetCurrent().Tuning.CpuThermalLimit ?? new();
+            var saved = store.GetCpuThermalLimit() ?? new();
             return ApplyCore(saved, enabled, targetCelsius, persist, explicitRequest: true);
         }
     }
@@ -54,7 +54,7 @@ public sealed class CpuThermalLimitController(
     {
         lock (_gate)
         {
-            var saved = store.GetCurrent().Tuning.CpuThermalLimit;
+            var saved = store.GetCpuThermalLimit();
             if (_sessionRequest is null && saved is not { Enabled: true } && saved is not { RestorePending: true })
                 return;
 

@@ -96,6 +96,12 @@ namespace PreySense.Core.Configuration
             }
         }
 
+        internal CpuThermalLimitSettings? GetCpuThermalLimit()
+        {
+            lock (_gate)
+                return _currentConfig.Tuning.CpuThermalLimit;
+        }
+
         public PreySenseConfig Reload()
         {
             lock (_gate)

@@ -86,6 +86,7 @@ public partial class ModeSettingsWindow
     {
         CpuThermalLimitToggle.IsEnabled = CanSetThermalLimit && !_thermalLimitBusy;
         CpuThermalLimitTarget.IsEnabled = CpuThermalLimitToggle.IsEnabled;
+        CpuThermalLimitSelectedValue.Text = $"{_thermalLimitDraftTarget} °C";
         SaveCpuThermalLimit.IsEnabled = CpuThermalLimitToggle.IsEnabled && HasThermalLimitDraft;
         ResetCpuThermalLimit.IsEnabled = _thermalLimitStatus.CanWrite && !_thermalLimitBusy &&
             (HasThermalLimitDraft || _thermalLimitStatus.RequiresReset);

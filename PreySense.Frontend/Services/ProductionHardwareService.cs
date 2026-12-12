@@ -412,10 +412,7 @@ namespace PreySense.Frontend.Services
         {
             try
             {
-                var telemetry = CpuDriverRuntime.Telemetry;
-                telemetry?.InvalidateTemperatureTargetCache();
-                CpuDriverRuntime.ThermalLimit?.Reconcile();
-                telemetry?.RefreshTemperatureTargetCacheIfInvalidated();
+                CpuDriverRuntime.ReconcileThermalLimit();
             }
             catch (Exception ex) { AppLogger.Log($"CPU thermal limit reconciliation failed: {ex.Message}"); }
         }

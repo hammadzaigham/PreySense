@@ -25,6 +25,17 @@ public static class CpuDriverRuntime
     public static PreySenseDriverBackend? Backend { get { Initialize(); return _backend; } }
     public static PreySenseDriverBackend? InitializedBackend => Volatile.Read(ref _backend);
 
+    public static void ReconcileThermalLimit()
+    {
+        // A mode transition invalidates prior samples. The next requested package sample can refresh them.
+        InitializedTelemetry?.InvalidateTemperatureTargetCache();
+        var controller = Volatile.Read(ref _thermalLimit);
+        if (controller is null &&
+            ConfigurationService.Instance.GetCpuThermalLimit() is { Enabled: true } or { RestorePending: true })
+            controller = ThermalLimit;
+        controller?.Reconcile();
+    }
+
     private static void Initialize()
     {
         lock (Gate)

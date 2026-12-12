@@ -1081,7 +1081,8 @@ public class GameProcessorPolicyTests
             WaitWithDispatcherPump((Task)refresh.Invoke(window, [vm, true])!);
 
             var toggle = (SettingSwitchRow)window.FindName("CpuThermalLimitToggle");
-            var target = (SettingSliderRow)window.FindName("CpuThermalLimitTarget");
+            var target = (Slider)window.FindName("CpuThermalLimitTarget");
+            var selected = (TextBlock)window.FindName("CpuThermalLimitSelectedValue");
             var save = (Button)window.FindName("SaveCpuThermalLimit");
             var readback = (TextBlock)window.FindName("CpuThermalLimitReadback");
             Assert.IsFalse(save.IsEnabled);
@@ -1089,13 +1090,12 @@ public class GameProcessorPolicyTests
             StringAssert.Contains(readback.Text, "105 °C");
             Assert.AreEqual(60d, target.Minimum);
             Assert.AreEqual(105d, target.Maximum);
-            Assert.AreEqual("PROCHOT", target.Title);
-            Assert.IsFalse(target.ShowTitle);
             Assert.AreEqual(97d, target.Value);
 
             toggle.IsChecked = true;
             target.Value = 88;
             target.Value = 105;
+            Assert.AreEqual("105 °C", selected.Text);
             Assert.IsTrue(save.IsEnabled);
             Assert.AreEqual(0, hw.Writes);
             StringAssert.Contains(readback.Text, "97 °C");
@@ -1105,7 +1105,7 @@ public class GameProcessorPolicyTests
             Assert.AreEqual(105, hw.SavedTarget);
             Assert.AreEqual(1, hw.Writes);
             Assert.IsFalse(save.IsEnabled);
-            StringAssert.StartsWith(readback.Text, "PROCHOT: 105 °C");
+            StringAssert.StartsWith(readback.Text, "Effective: 105 °C");
 
             WaitWithDispatcherPump((Task)commit.Invoke(window, [true])!);
             Assert.IsNull(hw.SavedTarget);

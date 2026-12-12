@@ -308,16 +308,6 @@ public sealed class CpuTelemetryReader : IDisposable
         }
     }
 
-    public void RefreshTemperatureTargetCacheIfInvalidated()
-    {
-        lock (_syncLock)
-        {
-            if (!_cachedTemperatureTargetRaw.HasValue && _backend.IsInitialized &&
-                _backend.ReadMsr(MSR_TEMPERATURE_TARGET, out ulong raw))
-                UpdateTemperatureTargetCache(raw);
-        }
-    }
-
     private int? TryGetCachedTjMaxCelsiusUnlocked() =>
         _cachedTemperatureTargetRaw is ulong raw
             ? IntelCpuTemperature.DecodeTjMaxCelsius(raw)

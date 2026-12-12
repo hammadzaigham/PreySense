@@ -10,6 +10,21 @@ public sealed class CpuThermalLimitControllerTests
     private const ulong OffsetMask = 0x7FUL << 24;
 
     [TestMethod]
+    public void ReconcileWithoutActiveLimitSkipsRegisterReads()
+    {
+        using var store = CreateStore();
+        using var cpu = new FakeCpu();
+        var controller = Create(cpu, store);
+
+        controller.Reconcile();
+        Assert.AreEqual(0, cpu.Reads);
+
+        store.Update(cfg => cfg.Tuning.CpuThermalLimit = new(TargetCelsius: 90));
+        controller.Reconcile();
+        Assert.AreEqual(0, cpu.Reads);
+    }
+
+    [TestMethod]
     [DataRow(90, 15)]
     [DataRow(98, 7)]
     [DataRow(105, 0)]
@@ -148,10 +163,12 @@ public sealed class CpuThermalLimitControllerTests
         public ulong Target { get; set; } = FactoryRaw;
         public bool Programmable { get; init; } = true;
         public bool RejectFirstWriteAfterMutation { get; init; }
+        public int Reads { get; private set; }
         public int Writes { get; private set; }
 
         public bool ReadMsr(uint msr, out ulong value)
         {
+            Reads++;
             value = msr == CpuProchotReadback.TemperatureTargetMsr ? Target : Programmable ? 1UL << 30 : 0;
             return msr is CpuProchotReadback.TemperatureTargetMsr or 0xCE;
         }

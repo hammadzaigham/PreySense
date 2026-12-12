@@ -14,8 +14,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0" HorizontalAlignment="Left" Margin="0,0,12,0" VerticalAlignment="Center">
-                <TextBlock Text="{Binding Title, ElementName=RootSliderRow}" Style="{DynamicResource SettingLabelStyle}"
-                           Visibility="{Binding ShowTitle, ElementName=RootSliderRow, Converter={StaticResource BoolToVis}}" />
+                <TextBlock Text="{Binding Title, ElementName=RootSliderRow}" Style="{DynamicResource SettingLabelStyle}" />
                 <TextBlock x:Name="StateTextBlock"
                            Text="{Binding StateText, ElementName=RootSliderRow}"
                            FontSize="{DynamicResource FontSizeCaption}"
