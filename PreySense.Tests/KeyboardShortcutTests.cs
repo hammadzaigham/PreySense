@@ -89,6 +89,24 @@ public sealed class KeyboardShortcutTests
     }
 
     [TestMethod]
+    [DataRow(HotkeyAction.Eco, '1')]
+    [DataRow(HotkeyAction.Quiet, '2')]
+    [DataRow(HotkeyAction.Balanced, '3')]
+    [DataRow(HotkeyAction.Performance, '4')]
+    [DataRow(HotkeyAction.Turbo, '5')]
+    [DataRow(HotkeyAction.Overlay, 'R')]
+    [DataRow(HotkeyAction.Games, 'G')]
+    public void EachDefaultPredatorChordCanBeReassignedAndPersisted(HotkeyAction action, char defaultKey)
+    {
+        var defaults = new HotkeyConfig();
+        Assert.AreEqual<HotkeyAction?>(action, defaults.PredatorKeys.FindAction(defaultKey));
+        var edited = defaults with { PredatorKeys = defaults.PredatorKeys.Reassign(action, 'X') };
+        var saved = JsonSerializer.Deserialize<HotkeyConfig>(JsonSerializer.Serialize(edited));
+        Assert.AreEqual<HotkeyAction?>(action, saved!.PredatorKeys.FindAction('X'));
+        Assert.IsNull(saved.PredatorKeys.FindAction(defaultKey));
+    }
+
+    [TestMethod]
     public void PredatorMappingSwapsPersistsAndNormalizes()
     {
         var defaults = new HotkeyConfig();

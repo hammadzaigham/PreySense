@@ -1,5 +1,7 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using PreySense.Core.Configuration;
+using PreySense.Core.Hardware;
 using PreySense.Core.Services;
 using PreySense.Frontend.ViewModels;
 using PreySense.Mode;
@@ -546,6 +548,38 @@ public class FanModeRuntimeTests
     }
 
     [TestMethod]
+    public void SoftwareFanUsesConfirmedSaveAndResetBeforeTelemetryRefreshes()
+    {
+        using var store = new ConfigurationService(Path.Combine(Path.GetTempPath(), $"preysense-fan-tcc-{Guid.NewGuid():N}.json"));
+        using var cpu = new CpuThermalLimitControllerTests.FakeCpu();
+        var hardware = new RecordingFans();
+        var masks = IntelTccTempMasks.Default;
+        var controller = new CpuThermalLimitController(cpu, store, masks, masks, () => "hardware", raw =>
+            hardware.ConfirmedCpuThermalLimit = raw is ulong confirmed
+                ? CpuProchotReadback.TryDecode(confirmed, masks)?.ActivationTemperatureCelsius : null);
+        var vm = Create(hardware);
+        Select(vm, FanControlMode.Custom);
+        var filter = new SoftwareCpuTempFilter();
+        Set(vm, "_softwareCpuTempFilter", filter);
+        var sample = hardware.GetCurrentTelemetry() with { CpuTemp = 85, GpuTemp = 60, CpuPkgPowerWatts = 18f };
+
+        try
+        {
+            Assert.IsTrue(controller.Apply(true, 90, persist: true).Succeeded);
+            filter.Update(70, 18f, Environment.TickCount64 - 250);
+            Run(vm, "ProcessFanCurves", sample with { CpuEffectiveThermalLimitC = 97 });
+            Assert.AreEqual(85d, filter.SmoothedTempC!.Value);
+
+            Assert.IsTrue(controller.Apply(false, null, persist: true).Succeeded);
+            filter.Reset();
+            filter.Update(70, 18f, Environment.TickCount64 - 250);
+            Run(vm, "ProcessFanCurves", sample with { CpuEffectiveThermalLimitC = 90 });
+            Assert.IsLessThan(85d, filter.SmoothedTempC!.Value);
+        }
+        finally { Run(vm, "DisposeFanTelemetry"); }
+    }
+
+    [TestMethod]
     public void CpuGrace_FreezesFilterDecayOnSoftwarePath()
     {
         var hardware = new RecordingFans();
@@ -881,6 +915,8 @@ public class FanModeRuntimeTests
         public byte TestMode { get; init; } = 1;
         public int? NvidiaDisplayPowerState { get; init; }
         public int? GetNvidiaDisplayPowerState() => NvidiaDisplayPowerState;
+        public int? ConfirmedCpuThermalLimit { get; set; }
+        public int? GetEffectiveCpuThermalLimitCelsius(int? sampledLimit) => ConfirmedCpuThermalLimit ?? sampledLimit;
         public List<string> Calls { get; } = new();
         public List<byte[]> NativeTables { get; } = new();
         public List<byte> RestoredModes { get; } = new();

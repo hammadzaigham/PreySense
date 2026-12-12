@@ -138,7 +138,7 @@ public sealed class CpuThermalLimitControllerTests
 
     private static ConfigurationService CreateStore() => new(Path.Combine(Path.GetTempPath(), $"preysense-tcc-{Guid.NewGuid():N}.json"));
 
-    private sealed class FakeCpu : ICpuDriverBackend
+    internal sealed class FakeCpu : ICpuDriverBackend
     {
         public bool IsInitialized => true;
         public ulong Target { get; set; } = FactoryRaw;

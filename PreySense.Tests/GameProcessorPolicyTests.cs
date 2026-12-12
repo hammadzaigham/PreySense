@@ -959,6 +959,8 @@ public class GameProcessorPolicyTests
             config.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
             config.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 5100;
             config.Tuning.Turbo.CpuECoreMaxFrequencyMhz = 3300;
+            var globalThermalLimit = new CpuThermalLimitSettings(Enabled: true, TargetCelsius: 90);
+            config.Tuning.CpuThermalLimit = globalThermalLimit;
 
             var hw = new PolicyHardwareService { SupportedPowerModes = ProfileManager.AllModes };
             using MainViewModel vm = new MainViewModel(hw)
@@ -1047,6 +1049,7 @@ public class GameProcessorPolicyTests
                 Assert.IsTrue(saved.ApplyCpuProcessorPolicy);
                 Assert.AreEqual(4700, saved.CpuPCoreMaxFrequencyMhz);
                 Assert.IsNull(saved.CpuECoreMaxFrequencyMhz);
+                Assert.AreEqual(globalThermalLimit, config.Tuning.CpuThermalLimit);
             }
             finally
             {
@@ -1056,6 +1059,7 @@ public class GameProcessorPolicyTests
 
             Assert.AreEqual((byte)0x01, vm.ActivePowerMode);
             Assert.AreEqual((4400u, 4400u), schemeStore.Get(BalancedScheme, MaxFreqClass1Guid));
+            Assert.AreEqual(globalThermalLimit, config.Tuning.CpuThermalLimit);
         }
         finally
         {
