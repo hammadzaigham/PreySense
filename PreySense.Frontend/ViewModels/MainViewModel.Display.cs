@@ -105,6 +105,7 @@ namespace PreySense.Frontend.ViewModels
             ApplyRefreshRateOptions(supportedRates, hwRate);
         }
 
+        private int _gameExitRestoreInProgress;
         private int _awaitingDisplayReturnAfterGameExit;
         private long _gameExitTransitionStartTicks;
         private static readonly long PostGameExitSafetyCeilingTicks = System.Diagnostics.Stopwatch.Frequency * 15;
@@ -117,6 +118,8 @@ namespace PreySense.Frontend.ViewModels
 
         private bool ShouldDeferDdsProbeDuringGameExit(bool biosDiscrete, bool? nvidiaDisabled)
         {
+            if (Volatile.Read(ref _gameExitRestoreInProgress) != 0)
+                return true;
             if (Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) == 0)
                 return false;
 
@@ -212,7 +215,8 @@ namespace PreySense.Frontend.ViewModels
             int expectedSnapshotGen = Volatile.Read(ref _expectedDisplaySnapshotGeneration);
             int readGeneration = Interlocked.Increment(ref _displayReadGeneration);
             bool awaitingReturn = _hw is PreySense.Frontend.Services.ProductionHardwareService &&
-                                  Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) != 0;
+                                  (Volatile.Read(ref _gameExitRestoreInProgress) != 0 ||
+                                   Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) != 0);
 
             var result = await Task.Run(async () =>
             {

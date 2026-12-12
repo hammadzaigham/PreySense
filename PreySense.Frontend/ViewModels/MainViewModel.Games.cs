@@ -303,12 +303,31 @@ public partial class MainViewModel
 
     private async Task<bool> RestoreGlobalTuningSnapshotAsync(bool endSession, CancellationToken cancellationToken)
     {
-        bool restored = await _exclusiveGameSession.RestoreAsync(
-            () => ApplyGlobalTuningSnapshotAsync(cancellationToken), endSession);
+        // On normal game exit in Auto, avoid opening NVIDIA power-cap read
+        // sessions while Advanced Optimus is trying to return the panel to iGPU.
+        // Shutdown must retain its existing synchronous restoration semantics.
+        bool protectDisplayReturn = endSession && _gameModeReady &&
+            _exclusiveGameSession.IsActive && ActiveGpuMuxMode == 1 && !IsGpuIgpuOnlyActive;
+        if (protectDisplayReturn)
+            Volatile.Write(ref _gameExitRestoreInProgress, 1);
+        bool restored;
+        try
+        {
+            restored = await _exclusiveGameSession.RestoreAsync(
+                () => ApplyGlobalTuningSnapshotAsync(cancellationToken), endSession);
+            if (protectDisplayReturn && restored && !_exclusiveGameSession.IsActive)
+                MarkGameSessionExitedForDisplayTransition();
+        }
+        finally
+        {
+            if (protectDisplayReturn)
+                Volatile.Write(ref _gameExitRestoreInProgress, 0);
+        }
         if (restored && !_exclusiveGameSession.IsActive)
         {
             _quickTuningEdits = new();
-            MarkGameSessionExitedForDisplayTransition();
+            if (!protectDisplayReturn)
+                MarkGameSessionExitedForDisplayTransition();
             if (_hw is ProductionHardwareService)
             {
                 try
