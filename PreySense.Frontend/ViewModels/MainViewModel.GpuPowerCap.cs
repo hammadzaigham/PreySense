@@ -55,6 +55,7 @@ public partial class MainViewModel
     private CancellationTokenSource? _pendingD0VerificationCts;
     private readonly object _deferredGpuPowerCapGate = new();
     private CancellationTokenSource? _deferredGpuPowerCap;
+    private (int? Watts, byte Mode)? _deferredGpuPowerCapTarget;
 
     internal Func<GpuPowerCap>? GpuPowerCapProvider { get; set; }
     internal PendingSleepSafeVerification? PendingD0Verification => _pendingD0Verification;
@@ -387,8 +388,22 @@ public partial class MainViewModel
         {
             _deferredGpuPowerCap?.Cancel();
             _deferredGpuPowerCap = pending;
+            _deferredGpuPowerCapTarget = (watts, mode);
         }
         _ = Task.Run(() => RetryDeferredGpuPowerCapAsync(watts, mode, pending));
+    }
+
+    private bool TryGetDeferredGpuPowerCapTarget(byte mode, out int? watts)
+    {
+        watts = null;
+        if (_deferredGpuPowerCapGate is null) return false;
+        lock (_deferredGpuPowerCapGate)
+        {
+            if (_deferredGpuPowerCapTarget is not { } target || target.Mode != mode)
+                return false;
+            watts = target.Watts;
+            return true;
+        }
     }
 
     private void CancelDeferredGpuPowerCap()
@@ -400,6 +415,7 @@ public partial class MainViewModel
         {
             _deferredGpuPowerCap?.Cancel();
             _deferredGpuPowerCap = null;
+            _deferredGpuPowerCapTarget = null;
         }
     }
 
@@ -595,7 +611,10 @@ public partial class MainViewModel
             lock (_deferredGpuPowerCapGate)
             {
                 if (ReferenceEquals(_deferredGpuPowerCap, pending))
+                {
                     _deferredGpuPowerCap = null;
+                    _deferredGpuPowerCapTarget = null;
+                }
                 pending.Dispose();
             }
         }

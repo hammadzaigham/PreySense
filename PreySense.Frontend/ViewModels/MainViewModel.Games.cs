@@ -160,9 +160,13 @@ public partial class MainViewModel
         int pl2 = Pl2Watts > 0 ? Pl2Watts : (modeConfig.CpuPl2Watts ?? factory?.CpuPl2Watts ?? 80);
         int tau = TauSeconds >= 0 ? TauSeconds : (modeConfig.TauSeconds ?? factory?.TauSeconds ?? 56);
         int boost = CpuBoostMode is >= 0 and <= 6 ? CpuBoostMode : CpuBoostModeForMode(mode);
-        int? gpuCap = GpuPowerCapState?.CapMilliwatts is int capMw and > 0
-            ? (int)Math.Round(capMw / 1000.0)
-            : modeConfig.GpuPowerCapWatts;
+        // If a game starts again before the previous desktop cap has been
+        // restored, capture the pending desktop intent, not the old game's readback.
+        int? gpuCap = TryGetDeferredGpuPowerCapTarget(mode, out int? deferredCap)
+            ? deferredCap
+            : GpuPowerCapState?.CapMilliwatts is int capMw and > 0
+                ? (int)Math.Round(capMw / 1000.0)
+                : modeConfig.GpuPowerCapWatts;
 
         FanCurveProfile fanProfile;
         lock (_fanControlGate)
