@@ -1088,21 +1088,22 @@ public class GameProcessorPolicyTests
             StringAssert.Contains(readback.Text, "97 °C");
             StringAssert.Contains(readback.Text, "105 °C");
             Assert.AreEqual(60d, target.Minimum);
-            Assert.AreEqual(97d, target.Maximum);
+            Assert.AreEqual(105d, target.Maximum);
+            Assert.AreEqual(97d, target.Value);
 
             toggle.IsChecked = true;
             target.Value = 88;
-            target.Value = 90;
+            target.Value = 105;
             Assert.IsTrue(save.IsEnabled);
             Assert.AreEqual(0, hw.Writes);
             StringAssert.Contains(readback.Text, "97 °C");
 
             var commit = typeof(ModeSettingsWindow).GetMethod("CommitCpuThermalLimitAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
             WaitWithDispatcherPump((Task)commit.Invoke(window, [false])!);
-            Assert.AreEqual(90, hw.SavedTarget);
+            Assert.AreEqual(105, hw.SavedTarget);
             Assert.AreEqual(1, hw.Writes);
             Assert.IsFalse(save.IsEnabled);
-            StringAssert.Contains(readback.Text, "90 °C");
+            StringAssert.StartsWith(readback.Text, "Effective Temperature: 105 °C");
 
             WaitWithDispatcherPump((Task)commit.Invoke(window, [true])!);
             Assert.IsNull(hw.SavedTarget);

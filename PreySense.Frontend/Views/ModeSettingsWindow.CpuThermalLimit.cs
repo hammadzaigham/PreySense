@@ -22,7 +22,7 @@ public partial class ModeSettingsWindow
             _thermalLimitDraftTarget != (_thermalLimitStatus.TargetCelsius ?? _thermalLimitStatus.FactoryCelsius));
 
     private bool CanSetThermalLimit => _thermalLimitStatus.CanWrite &&
-        _thermalLimitStatus.FactoryCelsius >= _thermalLimitStatus.MinimumCelsius;
+        _thermalLimitStatus.TjMaxCelsius >= _thermalLimitStatus.MinimumCelsius;
 
     private async Task RefreshCpuThermalLimitAsync(MainViewModel vm, bool syncDraft)
     {
@@ -36,10 +36,10 @@ public partial class ModeSettingsWindow
             _thermalLimitEffective = status.EffectiveCelsius;
             CpuThermalLimitCard.Visibility = status.TjMaxCelsius.HasValue || status.EffectiveCelsius.HasValue
                 ? Visibility.Visible : Visibility.Collapsed;
-            if (status.FactoryCelsius is int factory && factory >= status.MinimumCelsius)
+            if (status.TjMaxCelsius is int tjMax && tjMax >= status.MinimumCelsius)
             {
                 CpuThermalLimitTarget.Minimum = status.MinimumCelsius;
-                CpuThermalLimitTarget.Maximum = factory;
+                CpuThermalLimitTarget.Maximum = tjMax;
             }
             if (syncDraft)
             {

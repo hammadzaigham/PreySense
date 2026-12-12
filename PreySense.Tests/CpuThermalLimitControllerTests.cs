@@ -10,24 +10,28 @@ public sealed class CpuThermalLimitControllerTests
     private const ulong OffsetMask = 0x7FUL << 24;
 
     [TestMethod]
-    public void GlobalSavedTargetReconcilesOnlyOnDriftAndRestoresExactOffset()
+    [DataRow(90, 15)]
+    [DataRow(98, 7)]
+    [DataRow(105, 0)]
+    public void GlobalSavedTargetReconcilesOnlyOnDriftAndRestoresExactOffset(int target, int offset)
     {
         using var store = CreateStore();
         using var cpu = new FakeCpu();
         var controller = Create(cpu, store);
 
-        Assert.IsTrue(controller.Apply(true, 90, persist: true).Succeeded);
-        Assert.AreEqual((FactoryRaw & ~OffsetMask) | (15UL << 24), cpu.Target);
-        Assert.AreEqual(90, controller.ReadStatus().EffectiveCelsius);
+        Assert.IsTrue(controller.Apply(true, target, persist: true).Succeeded);
+        ulong expected = (FactoryRaw & ~OffsetMask) | ((ulong)offset << 24);
+        Assert.AreEqual(expected, cpu.Target);
+        Assert.AreEqual(target, controller.ReadStatus().EffectiveCelsius);
         Assert.AreEqual(105, controller.ReadStatus().TjMaxCelsius);
         Assert.AreEqual(97, controller.ReadStatus().FactoryCelsius);
-        Assert.IsFalse(controller.Apply(true, 98, persist: true).Succeeded);
+        Assert.IsFalse(controller.Apply(true, 106, persist: true).Succeeded);
         controller.Reconcile();
         Assert.AreEqual(1, cpu.Writes);
 
         cpu.Target = FactoryRaw;
         Create(cpu, store).Reconcile();
-        Assert.AreEqual((FactoryRaw & ~OffsetMask) | (15UL << 24), cpu.Target);
+        Assert.AreEqual(expected, cpu.Target);
         Assert.AreEqual(2, cpu.Writes);
         Assert.IsTrue(controller.Apply(false, null, persist: true).Succeeded);
         Assert.AreEqual(FactoryRaw, cpu.Target);

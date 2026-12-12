@@ -84,10 +84,9 @@ public sealed class CpuThermalLimitController(
         if (baseline is null)
             return new(false, "The verified thermal limit baseline is unavailable for the current firmware.");
 
-        int factory = baseline.TjMaxCelsius - baseline.OffsetCelsius;
         int minimum = GetMinimumCelsius(live);
-        if (enabled && (targetCelsius is not int target || target < minimum || target > factory))
-            return new(false, $"The CPU thermal limit must be between {minimum} and {factory} °C.");
+        if (enabled && (targetCelsius is not int target || target < minimum || target > live.TjMaxCelsius))
+            return new(false, $"The CPU thermal limit must be between {minimum} and {live.TjMaxCelsius} °C.");
         int desiredOffset = enabled ? live.TjMaxCelsius - targetCelsius!.Value : baseline.OffsetCelsius;
 
         // Store the baseline before the first write, including temporary Apply, so startup can recover after an interruption.

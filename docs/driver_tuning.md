@@ -102,7 +102,7 @@ Run one-shot hardware commands from an elevated PowerShell session with the Prey
 
 **Tuning → Tuning Settings → CPU Thermal Limit [PROCHOT]** shows the effective Intel TCC activation temperature, the CPU’s Tj-Max, and the selected target. The switch and slider stage edits locally. The inline **Save** icon applies and verifies the setting before saving it globally. The inline **Reset** icon restores the factory offset and clears the saved target. Saving with the switch off also restores the captured factory offset.
 
-Mode settings and game profiles do not own this setting. Startup, mode transitions and resume reconcile the saved global target if the firmware changed the offset. The allowed target starts at the higher of 60 °C and the CPU’s minimum representable activation temperature. It ends at the verified factory activation temperature.
+Mode settings and game profiles do not own this setting. Startup, mode transitions and resume reconcile the saved global target if the firmware changed the offset. The allowed target starts at the higher of 60 °C and the CPU’s minimum representable activation temperature. It ends at the detected Tj-Max, where the programmed offset is zero.
 
 The controller requires a single CPU package, a known Intel offset mask, `MSR_PLATFORM_INFO[30]` programmability, and an unlocked `MSR_TEMPERATURE_TARGET[31]`. It captures the original offset before the first application write and associates the baseline with the local system and BIOS. The controller changes only the offset field and verifies the register after each write. A failed confirmation attempts to restore a safe prior offset while preserving unrelated bits. BIOS-locked or unsupported systems retain thermal readback where available.
 
