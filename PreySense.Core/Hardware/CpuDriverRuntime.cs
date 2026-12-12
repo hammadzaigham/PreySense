@@ -2,7 +2,6 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32;
 using PreySense.Core.Configuration;
-using PreySense.Core.Services;
 using PreySense.Mode;
 
 namespace PreySense.Core.Hardware;
@@ -15,13 +14,13 @@ public static class CpuDriverRuntime
     private static CpuTelemetryReader? _telemetry;
     private static CpuPowerLimitController? _powerLimits;
     private static CpuThermalLimitController? _thermalLimit;
+    private static bool _thermalLimitProbed;
     private static bool _attempted;
     public static string Status { get; private set; } = "CPU driver has not been initialized.";
 
     public static CpuTelemetryReader? Telemetry { get { Initialize(); return _telemetry; } }
     public static CpuTelemetryReader? InitializedTelemetry => Volatile.Read(ref _telemetry);
     public static CpuPowerLimitController? PowerLimits { get { Initialize(); return _powerLimits; } }
-    public static CpuThermalLimitController? ThermalLimit { get { Initialize(); return _thermalLimit; } }
     public static PreySenseDriverBackend? Backend { get { Initialize(); return _backend; } }
     public static PreySenseDriverBackend? InitializedBackend => Volatile.Read(ref _backend);
 
@@ -32,8 +31,39 @@ public static class CpuDriverRuntime
         var controller = Volatile.Read(ref _thermalLimit);
         if (controller is null &&
             ConfigurationService.Instance.GetCpuThermalLimit() is { Enabled: true } or { RestorePending: true })
-            controller = ThermalLimit;
-        controller?.Reconcile();
+            controller = GetThermalLimit();
+        if (controller is not null && InitializedTelemetry is { } telemetry)
+            telemetry.WithTemperatureTargetLock(controller.Reconcile);
+    }
+
+    public static CpuThermalLimitStatus ReadThermalLimit() => GetThermalLimit()?.ReadStatus() ?? default;
+
+    public static CpuThermalLimitResult ApplyThermalLimit(bool enabled, int? targetCelsius, bool persist)
+    {
+        var controller = GetThermalLimit();
+        return controller is not null && InitializedTelemetry is { } telemetry
+            ? telemetry.WithTemperatureTargetLock(() => controller.Apply(enabled, targetCelsius, persist))
+            : new(false, "CPU thermal limit control is unavailable.");
+    }
+
+    private static CpuThermalLimitController? GetThermalLimit()
+    {
+        Initialize();
+        lock (Gate)
+        {
+            if (_thermalLimitProbed || _backend is not { } backend || _telemetry is not { } telemetry)
+                return _thermalLimit;
+
+            _thermalLimitProbed = true;
+            if (IntelTccTempMasks.TryGetIntelFamilyModel(out int family, out int model))
+            {
+                var identity = new Lazy<string?>(() => ReadThermalHardwareKey(family, model));
+                Volatile.Write(ref _thermalLimit, new CpuThermalLimitController(backend, ConfigurationService.Instance,
+                    IntelTccTempMasks.Resolve(family, model), IntelTccTempMasks.ResolveWritable(family, model),
+                    () => identity.Value, telemetry.UpdateTemperatureTargetCache));
+            }
+            return _thermalLimit;
+        }
     }
 
     private static void Initialize()
@@ -53,17 +83,6 @@ public static class CpuDriverRuntime
                 }
                 _telemetry = new CpuTelemetryReader(backend);
                 _powerLimits = new CpuPowerLimitController(backend);
-                if (IntelTccTempMasks.TryGetIntelFamilyModel(out int family, out int model))
-                {
-                    var identity = new Lazy<string?>(() => ReadThermalHardwareKey(family, model));
-                    _thermalLimit = new CpuThermalLimitController(backend, ConfigurationService.Instance,
-                        IntelTccTempMasks.Resolve(family, model), IntelTccTempMasks.ResolveWritable(family, model),
-                        () => identity.Value, raw =>
-                        {
-                            _telemetry?.UpdateTemperatureTargetCache(raw);
-                            TelemetryCoordinator.InvalidateCurrentSnapshot(allowImmediatePoll: true);
-                        });
-                }
                 _backend = backend;
                 Status = "CPU driver is ready.";
             }

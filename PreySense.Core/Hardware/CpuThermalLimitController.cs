@@ -8,7 +8,7 @@ public readonly record struct CpuThermalLimitStatus(
     int? EffectiveCelsius, int? FactoryCelsius, bool CanWrite, bool Enabled, int? TargetCelsius, bool RequiresReset,
     int MinimumCelsius = CpuThermalLimitController.MinimumTargetCelsius, int? TjMaxCelsius = null);
 
-public readonly record struct CpuThermalLimitResult(bool Succeeded, string Detail);
+public readonly record struct CpuThermalLimitResult(bool Succeeded, string Detail, CpuThermalLimitStatus? Status = null);
 
 /// <summary>Owns the package TCC offset and its durable factory restoration state.</summary>
 public sealed class CpuThermalLimitController(
@@ -50,17 +50,18 @@ public sealed class CpuThermalLimitController(
         }
     }
 
-    public void Reconcile()
+    public CpuThermalLimitResult? Reconcile()
     {
         lock (_gate)
         {
             var saved = store.GetCpuThermalLimit();
             if (_sessionRequest is null && saved is not { Enabled: true } && saved is not { RestorePending: true })
-                return;
+                return null;
 
             var request = _sessionRequest ?? (saved!.Enabled, saved.TargetCelsius);
             var result = ApplyCore(saved ?? new(), request.Item1, request.Item2, persist: false, explicitRequest: false);
             if (!result.Succeeded) AppLogger.Log($"CPU thermal limit reconciliation: {result.Detail}");
+            return result;
         }
     }
 
@@ -79,7 +80,9 @@ public sealed class CpuThermalLimitController(
             if (persist) Save(new(TargetCelsius: targetCelsius));
             _sessionRequest = null;
             publishReadback(raw);
-            return new(true, "The CPU thermal limit is already unmanaged.");
+            return new(true, "The CPU thermal limit is already unmanaged.",
+                new(live.ActivationTemperatureCelsius, live.ActivationTemperatureCelsius, true, false, targetCelsius,
+                    false, GetMinimumCelsius(live), live.TjMaxCelsius));
         }
         if (baseline is null)
             return new(false, "The verified thermal limit baseline is unavailable for the current firmware.");
@@ -118,24 +121,26 @@ public sealed class CpuThermalLimitController(
 
         if (explicitRequest)
             _sessionRequest = persist ? null : (enabled, targetCelsius);
-        return result;
+        publishReadback(EncodeOffset(raw, masks, desiredOffset));
+        return result with
+        {
+            Status = new CpuThermalLimitStatus(live.TjMaxCelsius - desiredOffset,
+                live.TjMaxCelsius - baseline.OffsetCelsius, true, enabled, targetCelsius,
+                enabled || (!persist && saved.Enabled), minimum, live.TjMaxCelsius)
+        };
     }
 
     private CpuThermalLimitResult SetOffset(ulong raw, CpuProchotReadback.Snapshot live, IntelTccTempMasks masks,
         int desiredOffset, int factoryOffset)
     {
         if (live.OffsetCelsius == desiredOffset)
-        {
-            publishReadback(raw);
             return new(true, "CPU thermal limit confirmed.");
-        }
 
         ulong requested = EncodeOffset(raw, masks, desiredOffset);
         bool wrote = backend.WriteMsr(CpuProchotReadback.TemperatureTargetMsr, requested);
         bool verified = backend.ReadMsr(CpuProchotReadback.TemperatureTargetMsr, out ulong confirmed) && confirmed == requested;
         if (wrote && verified)
         {
-            publishReadback(confirmed);
             AppLogger.Log($"CPU thermal limit set to {live.TjMaxCelsius - desiredOffset} °C (verified).");
             return new(true, "CPU thermal limit applied and verified.");
         }

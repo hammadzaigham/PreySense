@@ -17,13 +17,13 @@ public class ModeSwitchShutdownTests
         typeof(MainViewModel).GetField("_modeSwitchLock", flags)!.SetValue(vm, new object());
         Task shutdown = vm.PrepareModeSwitchShutdownAsync();
         Assert.IsFalse(shutdown.IsCompleted, "Shutdown must await the in-flight holder without blocking its caller.");
-        var enter = (Task<bool>)typeof(MainViewModel).GetMethod("TryEnterModeSwitchGateAsync", flags)!.Invoke(vm, null)!;
+        var enter = (Task<bool>)typeof(MainViewModel).GetMethod("TryEnterModeSwitchGateAsync", flags)!.Invoke(vm, [CancellationToken.None])!;
         Assert.IsFalse(await enter);
         gate.Release();
         await shutdown.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.AreEqual(1, gate.CurrentCount);
         Assert.IsTrue((bool)typeof(MainViewModel).GetField("_modeSwitchShutdownPrepared", flags)!.GetValue(vm)!);
-        enter = (Task<bool>)typeof(MainViewModel).GetMethod("TryEnterModeSwitchGateAsync", flags)!.Invoke(vm, null)!;
+        enter = (Task<bool>)typeof(MainViewModel).GetMethod("TryEnterModeSwitchGateAsync", flags)!.Invoke(vm, [CancellationToken.None])!;
         Assert.IsFalse(await enter);
     }
 }

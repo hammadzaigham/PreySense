@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
@@ -11,6 +12,9 @@ namespace PreySense.Frontend.Views;
 public partial class ModeSettingsWindow
 {
     private CpuThermalLimitStatus _thermalLimitStatus;
+    private readonly CancellationTokenSource _thermalLimitLifetime = new();
+    private bool _thermalLimitDiscovered;
+    private bool _thermalLimitDiscoveryPending;
     private bool _thermalLimitLoading;
     private bool _thermalLimitBusy;
     private int _thermalLimitDraftTarget;
@@ -24,11 +28,37 @@ public partial class ModeSettingsWindow
     private bool CanSetThermalLimit => _thermalLimitStatus.CanWrite &&
         _thermalLimitStatus.TjMaxCelsius >= _thermalLimitStatus.MinimumCelsius;
 
-    private async Task RefreshCpuThermalLimitAsync(MainViewModel vm, bool syncDraft)
+    private async void CpuThermalLimitSettings_Expanded(object sender, RoutedEventArgs e)
     {
-        var status = await vm.ReadCpuThermalLimitAsync();
-        if (!IsLoaded || !ReferenceEquals(DataContext, vm)) return;
+        if (ReferenceEquals(e.OriginalSource, sender) && IsLoaded)
+            await DiscoverCpuThermalLimitAsync();
+    }
 
+    private async Task DiscoverCpuThermalLimitAsync()
+    {
+        if (_thermalLimitDiscovered || _thermalLimitDiscoveryPending || DataContext is not MainViewModel vm) return;
+        var cancellationToken = _thermalLimitLifetime.Token;
+        _thermalLimitDiscoveryPending = true;
+        try
+        {
+            var status = await vm.ReadCpuThermalLimitAsync(cancellationToken);
+            if (cancellationToken.IsCancellationRequested || !ReferenceEquals(DataContext, vm)) return;
+            _thermalLimitDiscovered = status.TjMaxCelsius.HasValue || status.EffectiveCelsius.HasValue;
+            SetCpuThermalLimitStatus(status);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            AppLogger.Log($"CPU thermal limit discovery failed: {ex.Message}");
+        }
+        finally
+        {
+            _thermalLimitDiscoveryPending = false;
+        }
+    }
+
+    private void SetCpuThermalLimitStatus(CpuThermalLimitStatus status)
+    {
         _thermalLimitLoading = true;
         try
         {
@@ -41,14 +71,11 @@ public partial class ModeSettingsWindow
                 CpuThermalLimitTarget.Minimum = status.MinimumCelsius;
                 CpuThermalLimitTarget.Maximum = tjMax;
             }
-            if (syncDraft)
-            {
-                CpuThermalLimitToggle.IsChecked = status.Enabled;
-                _thermalLimitDraftTarget = Math.Clamp(
-                    status.TargetCelsius ?? status.FactoryCelsius ?? CpuThermalLimitController.MinimumTargetCelsius,
-                    (int)CpuThermalLimitTarget.Minimum, (int)CpuThermalLimitTarget.Maximum);
-                CpuThermalLimitTarget.Value = _thermalLimitDraftTarget;
-            }
+            CpuThermalLimitToggle.IsChecked = status.Enabled;
+            _thermalLimitDraftTarget = Math.Clamp(
+                status.TargetCelsius ?? status.FactoryCelsius ?? CpuThermalLimitController.MinimumTargetCelsius,
+                (int)CpuThermalLimitTarget.Minimum, (int)CpuThermalLimitTarget.Maximum);
+            CpuThermalLimitTarget.Value = _thermalLimitDraftTarget;
         }
         finally
         {
@@ -62,7 +89,7 @@ public partial class ModeSettingsWindow
     {
         CpuThermalLimitToggle.ToolTip = CanSetThermalLimit
             ? null : LocalizationService.Get("CPU_Thermal_Limit_Read_Only");
-        string effectiveText = LocalizationService.Format("CPU_Thermal_Limit_Effective_0",
+        string effectiveText = LocalizationService.Format("CPU_Thermal_Limit_Prochot_0",
             _thermalLimitEffective is int effective ? $"{effective} °C" : "—");
         string tjMaxText = LocalizationService.Format("CPU_Thermal_Limit_Tj_Max_0",
             _thermalLimitStatus.TjMaxCelsius is int tjMax ? $"{tjMax} °C" : "—");
@@ -76,10 +103,13 @@ public partial class ModeSettingsWindow
         UpdateThermalLimitControls();
     }
 
-    private void CpuThermalLimitToggleChanged(object sender, RoutedEventArgs e)
+    private async void CpuThermalLimitToggleChanged(object sender, RoutedEventArgs e)
     {
-        if (_thermalLimitLoading || !IsLoaded) return;
+        if (_thermalLimitLoading || _thermalLimitBusy || !IsLoaded) return;
         UpdateThermalLimitControls();
+        // Turning off a saved override restores the factory setting through the header toggle.
+        if (CpuThermalLimitToggle.IsChecked != true && _thermalLimitStatus.Enabled && CanSetThermalLimit)
+            await CommitCpuThermalLimitAsync(reset: false);
     }
 
     private void UpdateThermalLimitControls()
@@ -87,7 +117,7 @@ public partial class ModeSettingsWindow
         CpuThermalLimitToggle.IsEnabled = CanSetThermalLimit && !_thermalLimitBusy;
         CpuThermalLimitTarget.IsEnabled = CpuThermalLimitToggle.IsEnabled;
         CpuThermalLimitSelectedValue.Text = $"{_thermalLimitDraftTarget} °C";
-        SaveCpuThermalLimit.IsEnabled = CpuThermalLimitToggle.IsEnabled && HasThermalLimitDraft;
+        SaveCpuThermalLimit.IsEnabled = CpuThermalLimitToggle.IsEnabled && CpuThermalLimitToggle.IsChecked == true && HasThermalLimitDraft;
         ResetCpuThermalLimit.IsEnabled = _thermalLimitStatus.CanWrite && !_thermalLimitBusy &&
             (HasThermalLimitDraft || _thermalLimitStatus.RequiresReset);
     }
@@ -107,32 +137,43 @@ public partial class ModeSettingsWindow
     private async Task CommitCpuThermalLimitAsync(bool reset)
     {
         if (DataContext is not MainViewModel vm || _thermalLimitBusy) return;
+        var cancellationToken = _thermalLimitLifetime.Token;
+        bool enabled = !reset && CpuThermalLimitToggle.IsChecked == true;
+        int? target = reset ? null : enabled ? _thermalLimitDraftTarget : _thermalLimitStatus.TargetCelsius;
         _thermalLimitBusy = true;
+        bool verified = false;
         UpdateThermalLimitControls();
         try
         {
-            var result = await vm.ApplyCpuThermalLimitAsync(!reset && CpuThermalLimitToggle.IsChecked == true,
-                reset ? null : _thermalLimitDraftTarget, persist: true);
+            var result = await vm.ApplyCpuThermalLimitAsync(enabled, target, persist: true, cancellationToken);
             if (!result.Succeeded) AppLogger.Log($"CPU thermal limit: {result.Detail}");
-            await RefreshCpuThermalLimitAsync(vm, syncDraft: result.Succeeded);
-            if (!IsLoaded) return;
-            bool verified = result.Succeeded;
+            if (cancellationToken.IsCancellationRequested || !ReferenceEquals(DataContext, vm)) return;
+            verified = result.Succeeded;
+            if (result.Status is { } status)
+                SetCpuThermalLimitStatus(status);
             SetVerificationText(LocalizationService.Get(verified
                     ? "Applied_and_read_back_successfully" : "CPU_Thermal_Limit_Apply_Failed"),
                 TryFindResource(verified ? "SuccessTextBrush" : "WarningTextBrush") as Brush);
             _verificationTimer.Stop();
-            if (IsLoaded) _verificationTimer.Start();
+            _verificationTimer.Start();
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
         catch (Exception ex)
         {
             AppLogger.Log($"CPU thermal limit apply failed: {ex.Message}");
-            SetVerificationText(LocalizationService.Get("CPU_Thermal_Limit_Apply_Failed"),
-                TryFindResource("WarningTextBrush") as Brush);
+            if (!cancellationToken.IsCancellationRequested && ReferenceEquals(DataContext, vm))
+                SetVerificationText(LocalizationService.Get("CPU_Thermal_Limit_Apply_Failed"),
+                    TryFindResource("WarningTextBrush") as Brush);
         }
         finally
         {
+            bool updateControls = !cancellationToken.IsCancellationRequested && ReferenceEquals(DataContext, vm);
+            // Reveal the staged edit again if the attempt to turn off the override failed.
+            if (updateControls && !verified && !enabled && _thermalLimitStatus.Enabled)
+                CpuThermalLimitToggle.IsChecked = true;
             _thermalLimitBusy = false;
-            UpdateThermalLimitControls();
+            if (updateControls)
+                UpdateThermalLimitControls();
         }
     }
 }

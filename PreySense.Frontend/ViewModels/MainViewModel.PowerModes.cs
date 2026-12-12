@@ -462,12 +462,12 @@ namespace PreySense.Frontend.ViewModels
         /// the semaphore was already disposed. Callers must pair a true result with
         /// <see cref="ExitModeSwitchGate"/>.
         /// </summary>
-        private async Task<bool> TryEnterModeSwitchGateAsync()
+        private async Task<bool> TryEnterModeSwitchGateAsync(CancellationToken cancellationToken = default)
         {
             if (_disposed || _modeSwitchStopping) return false;
             try
             {
-                await _modeSwitchGate.WaitAsync().ConfigureAwait(true);
+                await _modeSwitchGate.WaitAsync(cancellationToken);
             }
             catch (ObjectDisposedException)
             {
@@ -569,7 +569,12 @@ namespace PreySense.Frontend.ViewModels
                     return false;
                 }
             }
-            if (!await Task.Run(() => _hw.TryGetPowerMode(out byte actual) && actual == mode))
+            if (!await Task.Run(() =>
+                {
+                    bool confirmed = _hw.TryGetPowerMode(out byte actual) && actual == mode;
+                    if (confirmed) _hw.ReconcileCpuThermalLimit();
+                    return confirmed;
+                }))
             {
                 DiagnosticMessage = "Acer mode request was not confirmed.";
                 await RefreshModeAfterFailedSwitchAsync();
@@ -590,7 +595,15 @@ namespace PreySense.Frontend.ViewModels
         private async Task RefreshModeAfterFailedSwitchAsync()
         {
             byte? actual = null;
-            try { actual = await Task.Run(() => _hw.TryGetPowerMode(out byte current) ? (byte?)current : null); }
+            try
+            {
+                actual = await Task.Run(() =>
+                {
+                    byte? mode = _hw.TryGetPowerMode(out byte current) ? current : null;
+                    _hw.ReconcileCpuThermalLimit();
+                    return mode;
+                });
+            }
             catch (Exception ex) { AppLogger.Error($"Could not read Acer mode after failed switch: {ex}"); }
             void UpdateUi()
             {

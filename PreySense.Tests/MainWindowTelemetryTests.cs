@@ -122,6 +122,8 @@ public class MainWindowTelemetryTests
         var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
         typeof(MainViewModel).GetField("_dispatcher", BindingFlags.NonPublic | BindingFlags.Instance)!
             .SetValue(vm, Dispatcher.CurrentDispatcher);
+        typeof(MainViewModel).GetField("_hw", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, new MockHardwareService());
         return vm;
     }
 }

@@ -43,18 +43,34 @@ public class GameProcessorPolicyTests
 
     private sealed class ThermalLimitHardware : MockHardwareService, IHardwareService
     {
+        private readonly int _uiThreadId = Environment.CurrentManagedThreadId;
         public int? SavedTarget { get; private set; }
+        public int Reads { get; private set; }
         public int Writes { get; private set; }
+        public bool FailNextWrite { get; set; }
 
-        public CpuThermalLimitStatus ReadCpuThermalLimit() =>
+        private CpuThermalLimitStatus ThermalStatus =>
             new(SavedTarget ?? 97, 97, true, SavedTarget.HasValue, SavedTarget, SavedTarget.HasValue, 60, 105);
+
+        public CpuThermalLimitStatus ReadCpuThermalLimit()
+        {
+            Assert.AreNotEqual(_uiThreadId, Environment.CurrentManagedThreadId);
+            Reads++;
+            return ThermalStatus;
+        }
 
         public CpuThermalLimitResult ApplyCpuThermalLimit(bool enabled, int? targetCelsius, bool persist)
         {
+            Assert.AreNotEqual(_uiThreadId, Environment.CurrentManagedThreadId);
             Assert.IsTrue(persist);
             Writes++;
+            if (FailNextWrite)
+            {
+                FailNextWrite = false;
+                return new(false, "Rollback confirmed.");
+            }
             SavedTarget = enabled ? targetCelsius : null;
-            return new(true, "Verified.");
+            return new(true, "Verified.", ThermalStatus);
         }
     }
 
@@ -1077,14 +1093,29 @@ public class GameProcessorPolicyTests
         try
         {
             window.Show();
-            var refresh = typeof(ModeSettingsWindow).GetMethod("RefreshCpuThermalLimitAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            WaitWithDispatcherPump((Task)refresh.Invoke(window, [vm, true])!);
-
+            var expander = (Expander)window.FindName("TuningSettingsExpander");
+            var details = (StackPanel)window.FindName("CpuThermalLimitDetails");
             var toggle = (SettingSwitchRow)window.FindName("CpuThermalLimitToggle");
             var target = (Slider)window.FindName("CpuThermalLimitTarget");
             var selected = (TextBlock)window.FindName("CpuThermalLimitSelectedValue");
             var save = (Button)window.FindName("SaveCpuThermalLimit");
             var readback = (TextBlock)window.FindName("CpuThermalLimitReadback");
+            var reset = (Button)window.FindName("ResetCpuThermalLimit");
+            void WaitForToggle()
+            {
+                var timeout = System.Diagnostics.Stopwatch.StartNew();
+                while (!toggle.IsEnabled && timeout.Elapsed < TimeSpan.FromSeconds(5)) PumpDispatcher();
+                Assert.IsTrue(toggle.IsEnabled);
+                PumpDispatcher();
+            }
+
+            Assert.AreEqual(0, hw.Reads);
+            expander.IsExpanded = true;
+            WaitForToggle();
+            Assert.AreEqual(1, hw.Reads);
+            window.UpdateLayout();
+            Assert.AreEqual(Visibility.Collapsed, details.Visibility);
+            Assert.AreEqual(0d, details.DesiredSize.Height);
             Assert.IsFalse(save.IsEnabled);
             StringAssert.Contains(readback.Text, "97 °C");
             StringAssert.Contains(readback.Text, "105 °C");
@@ -1093,6 +1124,9 @@ public class GameProcessorPolicyTests
             Assert.AreEqual(97d, target.Value);
 
             toggle.IsChecked = true;
+            PumpDispatcher();
+            Assert.AreEqual(Visibility.Visible, details.Visibility);
+            Assert.IsTrue(target.IsVisible && selected.IsVisible && readback.IsVisible && reset.IsVisible && save.IsVisible);
             target.Value = 88;
             target.Value = 105;
             Assert.AreEqual("105 °C", selected.Text);
@@ -1105,11 +1139,30 @@ public class GameProcessorPolicyTests
             Assert.AreEqual(105, hw.SavedTarget);
             Assert.AreEqual(1, hw.Writes);
             Assert.IsFalse(save.IsEnabled);
-            StringAssert.StartsWith(readback.Text, "Effective: 105 °C");
+            StringAssert.StartsWith(readback.Text, "PROCHOT: 105 °C");
 
+            target.Value = 85;
+            hw.FailNextWrite = true;
+            toggle.IsChecked = false;
+            WaitForToggle();
+            Assert.IsTrue(toggle.IsChecked);
+            Assert.AreEqual(85d, target.Value);
+            Assert.AreEqual(105, hw.SavedTarget);
+            Assert.IsTrue(save.IsEnabled);
+
+            toggle.IsChecked = false;
+            WaitForToggle();
+            Assert.IsNull(hw.SavedTarget);
+            Assert.AreEqual(3, hw.Writes);
+            Assert.AreEqual(Visibility.Collapsed, details.Visibility);
+            StringAssert.StartsWith(readback.Text, "PROCHOT: 97 °C");
+
+            toggle.IsChecked = true;
+            WaitWithDispatcherPump((Task)commit.Invoke(window, [false])!);
             WaitWithDispatcherPump((Task)commit.Invoke(window, [true])!);
             Assert.IsNull(hw.SavedTarget);
-            Assert.AreEqual(2, hw.Writes);
+            Assert.AreEqual(5, hw.Writes);
+            Assert.AreEqual(1, hw.Reads, "Each commit should reuse its verified readback.");
             Assert.IsFalse(save.IsEnabled);
             StringAssert.Contains(readback.Text, "97 °C");
         }

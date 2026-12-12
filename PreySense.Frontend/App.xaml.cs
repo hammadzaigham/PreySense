@@ -324,9 +324,7 @@ namespace PreySense.Frontend
 
             var mainWindow = new MainWindow();
             MainWindow = mainWindow;
-            // Hidden launches must initialize without waiting for WPF Loaded.
             var viewModel = (ViewModels.MainViewModel)mainWindow.DataContext;
-            viewModel.NotifyApplicationReady();
             Services.OverlayBridge.StartIfNeeded();
 
             _startupBackgroundCts = new CancellationTokenSource();
@@ -337,9 +335,16 @@ namespace PreySense.Frontend
                 // Stay tray-only while hidden; ShowInTaskbar=True on MainWindow shows it in taskbar once opened.
                 mainWindow.WindowState = WindowState.Normal;
                 mainWindow.Hide();
+                viewModel.NotifyApplicationReady();
             }
             else
             {
+                void OnFirstRender(object? sender, EventArgs args)
+                {
+                    mainWindow.ContentRendered -= OnFirstRender;
+                    viewModel.NotifyApplicationReady();
+                }
+                mainWindow.ContentRendered += OnFirstRender;
                 mainWindow.ShowDashboard();
             }
             _startupCompleted = true;

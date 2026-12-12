@@ -389,7 +389,6 @@ namespace PreySense.Frontend.Services
             {
                 if (_wmi.TryGetPowerProfileWmi(out byte confirmed) && confirmed == mode)
                 {
-                    ReconcileCpuThermalLimit();
                     PowerModeChanged?.Invoke(this, confirmed);
                     return true;
                 }
@@ -399,11 +398,10 @@ namespace PreySense.Frontend.Services
             return false;
         }
 
-        public CpuThermalLimitStatus ReadCpuThermalLimit() => CpuDriverRuntime.ThermalLimit?.ReadStatus() ?? default;
+        public CpuThermalLimitStatus ReadCpuThermalLimit() => CpuDriverRuntime.ReadThermalLimit();
 
         public CpuThermalLimitResult ApplyCpuThermalLimit(bool enabled, int? targetCelsius, bool persist) =>
-            CpuDriverRuntime.ThermalLimit?.Apply(enabled, targetCelsius, persist) ??
-            new(false, "CPU thermal limit control is unavailable.");
+            CpuDriverRuntime.ApplyThermalLimit(enabled, targetCelsius, persist);
 
         public int? GetEffectiveCpuThermalLimitCelsius(int? sampledLimit) =>
             CpuDriverRuntime.InitializedTelemetry?.TryGetCachedEffectiveThermalLimitCelsius();

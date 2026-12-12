@@ -77,6 +77,27 @@ public class CpuTelemetryReaderTests
     }
 
     [TestMethod]
+    public void InvalidationDuringTemperatureTargetReadRejectsTheSupersededSample()
+    {
+        var backend = new MockCpuDriverBackend();
+        using var reader = new CpuTelemetryReader(backend, 2400);
+        backend.ReadOverride = msr =>
+        {
+            if (msr != CpuTelemetryReader.MSR_TEMPERATURE_TARGET) return (1UL << 31) | (20UL << 16);
+            reader.InvalidateTemperatureTargetCache();
+            return 100UL << 16;
+        };
+
+        Assert.IsNull(reader.ReadPackageThermalStatus().EffectiveThermalLimitC);
+        Assert.IsNull(reader.TryGetCachedEffectiveThermalLimitCelsius());
+        reader.UpdateTemperatureTargetCache((105UL << 16) | (9UL << 24));
+        Assert.AreEqual(96, reader.TryGetCachedEffectiveThermalLimitCelsius());
+        Assert.AreEqual(96, reader.ReadPackageThermalStatus().EffectiveThermalLimitC);
+        reader.UpdateTemperatureTargetCache((105UL << 16) | (8UL << 24));
+        Assert.AreEqual(97, reader.TryGetCachedEffectiveThermalLimitCelsius());
+    }
+
+    [TestMethod]
     public void PackageThermalStatus_CachesTemperatureTargetUntilInvalidated()
     {
         var reads = new List<uint>();

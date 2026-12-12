@@ -387,8 +387,7 @@ namespace PreySense.Frontend.ViewModels
             byte mode = modeOverride ?? ActivePowerMode;
             var failures = new System.Collections.Generic.List<string>();
             var restored = RestoreSavedPowerMode(mode);
-            if (!restored.Success)
-                _hw.ReconcileCpuThermalLimit();
+            _hw.ReconcileCpuThermalLimit();
             if (!restored.Success) failures.Add("Power profile: " + restored.Status);
             if (_hw.TryGetPowerMode(out byte confirmedMode)) mode = confirmedMode;
             int tau = TauForMode(mode);

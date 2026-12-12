@@ -104,7 +104,7 @@ Group persistent action buttons outside scrollable content in a distinct inset f
 
 A disabled optional tuning section collapses its content (`Visibility.Collapsed`), preserving saved values, leaving only its header and switch. No blank trailing space or redundant nested expander. Enable reveals the content using `Motion.Reveal` and automatic content height. Apply consistently in Tuning and Game Configuration, including Tuning's per-mode Windows Power Mode section (enable switch plus three choices: `Best Power Efficiency`, `Balanced`, `Best Performance`). Hardware capability controls visibility; do not add global Show CPU/GPU Tuning preferences. Numeric inputs retain existing ranges, validation and commit semantics.
 
-Tuning Settings places **CPU Thermal Limit [PROCHOT]** between Intel EPO Override and AC Adapter Power Limit. The header and toggle share the first row. The second row shows Effective and Tj-Max on the left and the draft target on the right. The third row holds the slider and compact, localized Reset and Save icons. Save uses the accent only while edits are pending. The inline actions own the global setting independently of the mode footer.
+Tuning Settings places **CPU Thermal Limit [PROCHOT]** between Intel EPO Override and AC Adapter Power Limit. When enabled, the first detail row shows PROCHOT and Tj-Max on the left and the draft target on the right. The next row holds the slider and compact, localized Reset and Save icons. Save uses the accent only while edits are pending. Switching off a saved override restores the verified factory limit and collapses both detail rows. The thermal limit is saved independently of the mode footer.
 
 ## 3. Windows and interaction
 

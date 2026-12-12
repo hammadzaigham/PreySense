@@ -26,7 +26,11 @@ public class TuningLayoutTests
         var readbackRow = Named("CpuThermalLimitReadback").Parent!;
         var slider = Named("CpuThermalLimitTarget");
         var sliderRow = slider.Parent!;
-        CollectionAssert.AreEqual(new[] { Named("CpuThermalLimitToggle"), readbackRow, sliderRow }, thermalLimit.Elements().ToArray());
+        var details = Named("CpuThermalLimitDetails");
+        CollectionAssert.AreEqual(new[] { Named("CpuThermalLimitToggle"), details }, thermalLimit.Elements().ToArray());
+        CollectionAssert.AreEqual(new[] { readbackRow, sliderRow }, details.Elements().ToArray());
+        Assert.AreEqual("{Binding IsChecked, ElementName=CpuThermalLimitToggle, Converter={StaticResource BoolToVis}}",
+            (string?)details.Attribute("Visibility"));
         Assert.AreSame(readbackRow, Named("CpuThermalLimitSelectedValue").Parent);
         Assert.AreEqual("Right", (string?)Named("CpuThermalLimitSelectedValue").Attribute("DockPanel.Dock"));
         foreach (string name in new[] { "ResetCpuThermalLimit", "SaveCpuThermalLimit" })

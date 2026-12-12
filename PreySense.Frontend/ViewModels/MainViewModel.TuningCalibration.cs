@@ -141,6 +141,8 @@ public partial class MainViewModel
         string? captureFailure = null;
         if (_hw is not MockHardwareService)
         {
+            await _applicationReady.Task;
+            if (_disposed) return;
             await CaptureMissingFactoryDefaultsAsync();
             await CaptureGpuBaselineOnceAsync();
             if (!HasCompleteFactoryDefaults(TuningStore.GetCurrent().Tuning))

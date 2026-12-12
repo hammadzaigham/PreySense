@@ -81,7 +81,8 @@ public partial class MainViewModel
         if (!_mainWindowTelemetryVisible || _disposed) return;
         static string Format(int? value, string unit) => value is >= 0 ? $"{value}{unit}" : "—";
         CpuTemperatureC = snapshot.IsValid && snapshot.CpuTemp is >= 0 ? snapshot.CpuTemp : null;
-        CpuEffectiveThermalLimitCelsius = snapshot.IsValid ? snapshot.CpuEffectiveThermalLimitC : null;
+        CpuEffectiveThermalLimitCelsius = _hw.GetEffectiveCpuThermalLimitCelsius(
+            snapshot.IsValid ? snapshot.CpuEffectiveThermalLimitC : null);
         GpuTemperatureC = snapshot.IsValid && snapshot.GpuTemp is >= 0 ? snapshot.GpuTemp : null;
         CpuTemperatureText = TemperatureDisplay.Current.FormatReading(CpuTemperatureC);
         GpuTemperatureText = TemperatureDisplay.Current.FormatReading(GpuTemperatureC);

@@ -264,7 +264,8 @@
 
                         <!-- GLOBAL TUNING SETTINGS -->
                         <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
-                            <Expander Header="{loc:Translate Tuning_Settings}" IsExpanded="False" Focusable="False"
+                            <Expander x:Name="TuningSettingsExpander" Header="{loc:Translate Tuning_Settings}" IsExpanded="False" Focusable="False"
+                                      Expanded="CpuThermalLimitSettings_Expanded"
                                       AutomationProperties.AutomationId="Tuning.ExpanderSettings">
                                 <StackPanel>
                                     <StackPanel Visibility="{Binding HasIntelEpoSupport, Converter={StaticResource BoolToVis}}">
@@ -304,56 +305,57 @@
                                     <StackPanel x:Name="CpuThermalLimitCard" Visibility="Collapsed">
                                         <controls:SettingSwitchRow x:Name="CpuThermalLimitToggle"
                                             Title="{loc:Translate CPU_Thermal_Limit}" InputAutomationId="Tuning.CpuThermalLimitToggle"
-                                            ToolTipService.ShowOnDisabled="True"
+                                            IsEnabled="False" ToolTipService.ShowOnDisabled="True"
                                             ToggleButton.Checked="CpuThermalLimitToggleChanged"
                                             ToggleButton.Unchecked="CpuThermalLimitToggleChanged"/>
-                                        <DockPanel Margin="0,2,0,0">
-                                            <TextBlock x:Name="CpuThermalLimitSelectedValue" DockPanel.Dock="Right" Margin="8,0,0,0"
-                                                       Style="{DynamicResource SettingValueStyle}"
-                                                       Visibility="{Binding IsChecked, ElementName=CpuThermalLimitToggle, Converter={StaticResource BoolToVis}}"/>
-                                            <TextBlock x:Name="CpuThermalLimitReadback" FontSize="{DynamicResource FontSizeCaption}"
-                                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                                       VerticalAlignment="Center" TextWrapping="Wrap"
-                                                       AutomationProperties.AutomationId="Tuning.CpuThermalLimitReadback"/>
-                                        </DockPanel>
-                                        <DockPanel Margin="0,2,0,4">
-                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0"
-                                                        VerticalAlignment="Center">
-                                                <Button x:Name="ResetCpuThermalLimit" Content="{StaticResource Lucide.RotateCcw}"
-                                                        Style="{StaticResource InlineResetButtonStyle}" Margin="0,0,6,0"
-                                                        IsEnabled="False" ToolTipService.ShowOnDisabled="True"
-                                                        ToolTip="{loc:Translate CPU_Thermal_Limit_Reset}"
-                                                        AutomationProperties.Name="{loc:Translate CPU_Thermal_Limit_Reset}"
-                                                        AutomationProperties.AutomationId="Tuning.ResetCpuThermalLimit"
-                                                        Click="ResetCpuThermalLimit_Click"/>
-                                                <Button x:Name="SaveCpuThermalLimit" Content="{StaticResource Lucide.Save}"
-                                                        IsEnabled="False" ToolTipService.ShowOnDisabled="True"
-                                                        ToolTip="{loc:Translate CPU_Thermal_Limit_Save}"
-                                                        AutomationProperties.Name="{loc:Translate CPU_Thermal_Limit_Save}"
-                                                        AutomationProperties.AutomationId="Tuning.SaveCpuThermalLimit"
-                                                        Click="SaveCpuThermalLimit_Click">
-                                                    <Button.Style>
-                                                        <Style TargetType="Button" BasedOn="{StaticResource InlineResetButtonStyle}">
-                                                            <Style.Triggers>
-                                                                <Trigger Property="IsEnabled" Value="True">
-                                                                    <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
-                                                                    <Setter Property="Foreground" Value="{DynamicResource TextOnAccentBrush}"/>
-                                                                </Trigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </Button.Style>
-                                                </Button>
-                                            </StackPanel>
-                                            <Slider x:Name="CpuThermalLimitTarget"
-                                                    AutomationProperties.Name="{loc:Translate CPU_Thermal_Limit_Target}"
-                                                    AutomationProperties.AutomationId="Tuning.CpuThermalLimitTarget"
-                                                    Minimum="60" Maximum="125" SmallChange="1" LargeChange="5" TickFrequency="1"
-                                                    IsSnapToTickEnabled="True" MinHeight="30"
-                                                    services:SliderDebounce.Enabled="True"
-                                                    services:SliderDebounce.DraftValueChanged="CpuThermalLimitTargetChanged"
-                                                    ValueChanged="CpuThermalLimitTargetChanged"
-                                                    Visibility="{Binding IsChecked, ElementName=CpuThermalLimitToggle, Converter={StaticResource BoolToVis}}"/>
-                                        </DockPanel>
+                                        <StackPanel x:Name="CpuThermalLimitDetails" services:Motion.Reveal="True"
+                                                    Visibility="{Binding IsChecked, ElementName=CpuThermalLimitToggle, Converter={StaticResource BoolToVis}}">
+                                            <DockPanel Margin="0,2,0,0">
+                                                <TextBlock x:Name="CpuThermalLimitSelectedValue" DockPanel.Dock="Right" Margin="8,0,0,0"
+                                                           Style="{DynamicResource SettingValueStyle}"/>
+                                                <TextBlock x:Name="CpuThermalLimitReadback" FontSize="{DynamicResource FontSizeCaption}"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           VerticalAlignment="Center" TextWrapping="Wrap"
+                                                           AutomationProperties.AutomationId="Tuning.CpuThermalLimitReadback"/>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,2,0,4">
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0"
+                                                            VerticalAlignment="Center">
+                                                    <Button x:Name="ResetCpuThermalLimit" Content="{StaticResource Lucide.RotateCcw}"
+                                                            Style="{StaticResource InlineResetButtonStyle}" Margin="0,0,6,0"
+                                                            IsEnabled="False" ToolTipService.ShowOnDisabled="True"
+                                                            ToolTip="{loc:Translate CPU_Thermal_Limit_Reset}"
+                                                            AutomationProperties.Name="{loc:Translate CPU_Thermal_Limit_Reset}"
+                                                            AutomationProperties.AutomationId="Tuning.ResetCpuThermalLimit"
+                                                            Click="ResetCpuThermalLimit_Click"/>
+                                                    <Button x:Name="SaveCpuThermalLimit" Content="{StaticResource Lucide.Save}"
+                                                            IsEnabled="False" ToolTipService.ShowOnDisabled="True"
+                                                            ToolTip="{loc:Translate CPU_Thermal_Limit_Save}"
+                                                            AutomationProperties.Name="{loc:Translate CPU_Thermal_Limit_Save}"
+                                                            AutomationProperties.AutomationId="Tuning.SaveCpuThermalLimit"
+                                                            Click="SaveCpuThermalLimit_Click">
+                                                        <Button.Style>
+                                                            <Style TargetType="Button" BasedOn="{StaticResource InlineResetButtonStyle}">
+                                                                <Style.Triggers>
+                                                                    <Trigger Property="IsEnabled" Value="True">
+                                                                        <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+                                                                        <Setter Property="Foreground" Value="{DynamicResource TextOnAccentBrush}"/>
+                                                                    </Trigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Button.Style>
+                                                    </Button>
+                                                </StackPanel>
+                                                <Slider x:Name="CpuThermalLimitTarget"
+                                                        AutomationProperties.Name="{loc:Translate CPU_Thermal_Limit_Target}"
+                                                        AutomationProperties.AutomationId="Tuning.CpuThermalLimitTarget"
+                                                        Minimum="60" Maximum="125" SmallChange="1" LargeChange="5" TickFrequency="1"
+                                                        IsSnapToTickEnabled="True" MinHeight="30"
+                                                        services:SliderDebounce.Enabled="True"
+                                                        services:SliderDebounce.DraftValueChanged="CpuThermalLimitTargetChanged"
+                                                        ValueChanged="CpuThermalLimitTargetChanged"/>
+                                            </DockPanel>
+                                        </StackPanel>
                                     </StackPanel>
                                     <controls:SettingSliderRow x:Name="AdapterPowerLimitSlider"
                                                                Title="{Binding AdapterPowerLimitTitle}"
