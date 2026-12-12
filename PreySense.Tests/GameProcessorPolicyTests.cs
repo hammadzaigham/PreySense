@@ -1089,6 +1089,8 @@ public class GameProcessorPolicyTests
             StringAssert.Contains(readback.Text, "105 °C");
             Assert.AreEqual(60d, target.Minimum);
             Assert.AreEqual(105d, target.Maximum);
+            Assert.AreEqual("PROCHOT", target.Title);
+            Assert.IsFalse(target.ShowTitle);
             Assert.AreEqual(97d, target.Value);
 
             toggle.IsChecked = true;
@@ -1103,7 +1105,7 @@ public class GameProcessorPolicyTests
             Assert.AreEqual(105, hw.SavedTarget);
             Assert.AreEqual(1, hw.Writes);
             Assert.IsFalse(save.IsEnabled);
-            StringAssert.StartsWith(readback.Text, "Effective Temperature: 105 °C");
+            StringAssert.StartsWith(readback.Text, "PROCHOT: 105 °C");
 
             WaitWithDispatcherPump((Task)commit.Invoke(window, [true])!);
             Assert.IsNull(hw.SavedTarget);

@@ -1995,10 +1995,10 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>CPU Thermal Limit [PROCHOT]</value>
   </data>
   <data name="CPU_Thermal_Limit_Target" xml:space="preserve">
-    <value>Target Temperature</value>
+    <value>PROCHOT</value>
   </data>
   <data name="CPU_Thermal_Limit_Effective_0" xml:space="preserve">
-    <value>Effective Temperature: {0}</value>
+    <value>PROCHOT: {0}</value>
   </data>
   <data name="CPU_Thermal_Limit_Tj_Max_0" xml:space="preserve">
     <value>Tj-Max: {0}</value>

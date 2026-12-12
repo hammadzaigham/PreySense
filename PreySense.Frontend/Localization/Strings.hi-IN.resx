@@ -1999,10 +1999,10 @@
     <value>CPU तापमान सीमा [PROCHOT]</value>
   </data>
   <data name="CPU_Thermal_Limit_Target" xml:space="preserve">
-    <value>लक्ष्य तापमान</value>
+    <value>PROCHOT</value>
   </data>
   <data name="CPU_Thermal_Limit_Effective_0" xml:space="preserve">
-    <value>प्रभावी तापमान: {0}</value>
+    <value>PROCHOT: {0}</value>
   </data>
   <data name="CPU_Thermal_Limit_Tj_Max_0" xml:space="preserve">
     <value>Tj-Max: {0}</value>

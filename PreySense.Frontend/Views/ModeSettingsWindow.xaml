@@ -340,7 +340,8 @@
                                                        AutomationProperties.AutomationId="Tuning.CpuThermalLimitReadback"/>
                                         </DockPanel>
                                         <controls:SettingSliderRow x:Name="CpuThermalLimitTarget"
-                                            Title="{loc:Translate CPU_Thermal_Limit_Target}" InputAutomationId="Tuning.CpuThermalLimitTarget"
+                                            Title="{loc:Translate CPU_Thermal_Limit_Target}" ShowTitle="False"
+                                            InputAutomationId="Tuning.CpuThermalLimitTarget"
                                             Minimum="60" Maximum="125" SmallChange="1" LargeChange="5" TickFrequency="1"
                                             IsSnapToTickEnabled="True" Unit="°C"
                                             DraftValueChanged="CpuThermalLimitTargetChanged" ValueChanged="CpuThermalLimitTargetChanged"

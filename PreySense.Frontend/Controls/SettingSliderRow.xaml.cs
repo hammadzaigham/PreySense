@@ -61,6 +61,15 @@ namespace PreySense.Frontend.Controls
             set => SetValue(TitleProperty, value);
         }
 
+        public static readonly DependencyProperty ShowTitleProperty = DependencyProperty.Register(
+            nameof(ShowTitle), typeof(bool), typeof(SettingSliderRow), new PropertyMetadata(true));
+
+        public bool ShowTitle
+        {
+            get => (bool)GetValue(ShowTitleProperty);
+            set => SetValue(ShowTitleProperty, value);
+        }
+
         public static readonly DependencyProperty ValueTextProperty =
             DependencyProperty.Register(
                 nameof(ValueText),
