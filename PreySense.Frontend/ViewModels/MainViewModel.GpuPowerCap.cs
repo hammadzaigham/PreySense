@@ -131,7 +131,7 @@ public partial class MainViewModel
 
     private bool ShouldDeferBackgroundNvidiaAccessDuringGameExit() =>
         Volatile.Read(ref _gameExitRestoreInProgress) != 0 ||
-        (ActiveGpuMuxMode == 1 && Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) != 0 &&
+        (Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) != 0 &&
          ShouldDeferDdsProbeDuringGameExit(IsBiosDiscreteGpuActive, NvidiaDisplayDisabled));
 
     internal Task RefreshGpuPowerCapAsync(bool allowWake = false)

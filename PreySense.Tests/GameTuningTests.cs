@@ -62,6 +62,23 @@ public class GameTuningTests
     }
 
     [TestMethod]
+    [DataRow(1, false, true)]
+    [DataRow(0, false, false)]
+    [DataRow(2, false, false)]
+    [DataRow(1, true, false)]
+    [DataRow(1, false, false, true)]
+    public void AutomaticReturnProtectionUsesKnownPolicyAndTopology(int selection, bool biosDiscrete,
+        bool expected, bool requireNvidiaPanel = false)
+    {
+        var (vm, _, _) = Create();
+        typeof(MainViewModel).GetField("_activeGpuMuxMode", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(vm, selection);
+        typeof(MainViewModel).GetField("_isBiosDiscreteGpuActive", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(vm, biosDiscrete);
+        Assert.AreEqual(expected, vm.MayNeedAutomaticDisplayReturn(requireNvidiaPanel));
+    }
+
+    [TestMethod]
     public void GameSnapshotDoesNotAdoptUnownedGpuPowerCapReadback()
     {
         var (vm, config, _) = Create();

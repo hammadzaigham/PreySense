@@ -233,7 +233,21 @@ namespace PreySense.Frontend.ViewModels
             _ = RefreshGpuCapabilitiesAsync(passive: true);
         }
 
-        public async Task RefreshGpuCapabilitiesAsync(bool passive = false)
+        internal void RefreshGpuPolicyOnDashboardActivation()
+        {
+            if (_disposed || _isGpuDetectionPending || IsBiosDiscreteGpuActive || IsGpuIgpuOnlyActive ||
+                ActiveGpuMuxMode is not (0 or 2) || Volatile.Read(ref _gpuSwitchInProgress) != 0 ||
+                Volatile.Read(ref _gameExitRestoreInProgress) != 0 ||
+                Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) != 0)
+                return;
+
+            // Optimus -> Automatic can change policy without changing the panel route,
+            // so Windows need not emit a display-settings event. Reconcile on user
+            // activation while already awake; do not add polling or wake a sleeping GPU.
+            _ = RefreshGpuCapabilitiesAsync(passive: true, requireAwake: true);
+        }
+
+        public async Task RefreshGpuCapabilitiesAsync(bool passive = false, bool requireAwake = false)
         {
             if (_disposed || _isGpuDetectionPending) return;
             _isGpuDetectionPending = true;
@@ -251,6 +265,7 @@ namespace PreySense.Frontend.ViewModels
                     {
                         using var gate = await GpuDisplayPolicyGate.EnterAsync().ConfigureAwait(false);
                         if (_disposed || revision != Volatile.Read(ref _gpuDisplayRevision) ||
+                            (requireAwake && _hw.GetNvidiaDisplayPowerState() != 1) ||
                             (_hw is ProductionHardwareService && ShouldDeferBackgroundNvidiaAccessDuringGameExit()))
                             return ((bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled)?)null;
 

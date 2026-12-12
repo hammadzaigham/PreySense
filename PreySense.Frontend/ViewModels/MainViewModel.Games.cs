@@ -305,13 +305,26 @@ public partial class MainViewModel
             RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None));
     }
 
+    internal bool MayNeedAutomaticDisplayReturn(bool requireNvidiaPanel)
+    {
+        if (IsBiosDiscreteGpuActive || IsGpuIgpuOnlyActive || ActiveGpuMuxMode == 2)
+            return false;
+        if (!requireNvidiaPanel && ActiveGpuMuxMode == 1)
+            return true;
+        if (_hw is not ProductionHardwareService)
+            return false;
+        return PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName()
+            ?.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) == true;
+    }
+
     private async Task<bool> RestoreGlobalTuningSnapshotAsync(bool endSession, CancellationToken cancellationToken)
     {
         // On normal game exit in Auto, avoid opening NVIDIA power-cap read
         // sessions while Advanced Optimus is trying to return the panel to iGPU.
         // Shutdown must retain its existing synchronous restoration semantics.
         bool protectDisplayReturn = endSession && _gameModeReady &&
-            _exclusiveGameSession.IsActive && ActiveGpuMuxMode == 1 && !IsGpuIgpuOnlyActive;
+            _exclusiveGameSession.IsActive && !IsGpuIgpuOnlyActive &&
+            await Task.Run(() => MayNeedAutomaticDisplayReturn(requireNvidiaPanel: false), cancellationToken);
         if (protectDisplayReturn)
             Volatile.Write(ref _gameExitRestoreInProgress, 1);
         bool restored;
@@ -335,8 +348,6 @@ public partial class MainViewModel
         if (restored && !_exclusiveGameSession.IsActive)
         {
             _quickTuningEdits = new();
-            if (!protectDisplayReturn)
-                MarkGameSessionExitedForDisplayTransition();
             if (!protectDisplayReturn && _hw is ProductionHardwareService)
                 await ReleaseGameExitGpuResourcesAsync();
             await RunOnDispatcherAsync(() => GameModeStatus = "");

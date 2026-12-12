@@ -124,7 +124,12 @@ namespace PreySense.Frontend
                 }
             };
             PreviewKeyDown += OnDashboardPreviewKeyDown;
-            Activated += (_, _) => _visibilitySession.RecordForeground(true);
+            Activated += (_, _) =>
+            {
+                _visibilitySession.RecordForeground(true);
+                if (DataContext is MainViewModel vm)
+                    vm.RefreshGpuPolicyOnDashboardActivation();
+            };
             IsVisibleChanged += (_, _) =>
             {
                 if (DataContext is MainViewModel viewModel)

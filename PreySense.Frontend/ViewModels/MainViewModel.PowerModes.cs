@@ -306,7 +306,29 @@ namespace PreySense.Frontend.ViewModels
             async Task<bool> ApplyAndRememberAsync()
             {
                 var source = _currentPowerSource;
-                bool applied = await ApplyModeSwitchCoreAsync(mode);
+                // A manual mode change can race the same driver-managed return as
+                // game exit. Do not rely on the cached DDS selection alone.
+                bool protectDisplayReturn = _hw is ProductionHardwareService &&
+                    !IsBiosDiscreteGpuActive && !IsGpuIgpuOnlyActive &&
+                    await Task.Run(() => MayNeedAutomaticDisplayReturn(requireNvidiaPanel: true));
+                if (protectDisplayReturn)
+                    Volatile.Write(ref _gameExitRestoreInProgress, 1);
+                bool applied;
+                try
+                {
+                    if (protectDisplayReturn)
+                        await ReleaseGameExitGpuResourcesAsync();
+                    applied = await ApplyModeSwitchCoreAsync(mode);
+                }
+                finally
+                {
+                    if (protectDisplayReturn)
+                    {
+                        MarkGameSessionExitedForDisplayTransition();
+                        Volatile.Write(ref _gameExitRestoreInProgress, 0);
+                        TriggerDisplayStateRefresh();
+                    }
+                }
                 bool confirmed = applied || await Task.Run(() => _hw.TryGetPowerMode(out byte actual) && actual == mode);
                 if (confirmed && source == _currentPowerSource && IsModeAvailable(mode))
                 {
