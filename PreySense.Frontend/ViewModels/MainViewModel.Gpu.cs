@@ -272,13 +272,13 @@ namespace PreySense.Frontend.ViewModels
                         // A dashboard opened immediately after a game is not a safe
                         // occasion for an opportunistic policy probe while NVIDIA still
                         // owns the panel. Let ordinary display-change reconciliation handle it.
-                        if (requireAwake && _hw is ProductionHardwareService &&
-                            PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName() is not string { Length: > 0 } panelGpu)
-                            return ((bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled)?)null;
-                        if (requireAwake && _hw is ProductionHardwareService &&
-                            PreySense.Helpers.DisplayManager.TryGetCachedInternalDisplayGpuName()
-                                ?.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) != false)
-                            return ((bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled)?)null;
+                        if (requireAwake && _hw is ProductionHardwareService)
+                        {
+                            string? panelGpu = PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName();
+                            if (string.IsNullOrWhiteSpace(panelGpu) ||
+                                panelGpu.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase))
+                                return ((bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled)?)null;
+                        }
 
                         var state = ReadGpuDisplayState(passive);
                         if (_isBiosMuxSupported == null)
