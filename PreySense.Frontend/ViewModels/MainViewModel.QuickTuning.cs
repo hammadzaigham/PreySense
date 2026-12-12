@@ -47,7 +47,8 @@ public partial class MainViewModel
 
     internal (bool Active, bool ApplyOverride, FanControlMode FanMode) GetActiveGameFanOverride()
     {
-        if (_exclusiveGameSession is null || !_exclusiveGameSession.IsActive || _gameModeStopping)
+        if (_exclusiveGameSession is null || !_exclusiveGameSession.IsActive || _gameModeStopping ||
+            _exclusiveGameSession.Phase is GameSessionPhase.Restoring or GameSessionPhase.RecoveryRequired)
             return (false, false, FanControlMode.Auto);
 
         var activeProfile = _exclusiveGameSession.ActiveProfile;

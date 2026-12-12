@@ -62,6 +62,39 @@ public class GameTuningTests
     }
 
     [TestMethod]
+    public void GameSnapshotDoesNotAdoptUnownedGpuPowerCapReadback()
+    {
+        var (vm, config, _) = Create();
+        typeof(MainViewModel).GetProperty(nameof(MainViewModel.GpuPowerCapState))!
+            .SetValue(vm, new PreySense.Gpu.GpuPowerCapState("fixture", 140, 95_000, 95_000, false));
+        Assert.IsNull(vm.CaptureGlobalTuningSnapshot().GpuPowerLimitWatts);
+        config.Tuning.Balanced.GpuPowerCapWatts = 100;
+        Assert.AreEqual(100, vm.CaptureGlobalTuningSnapshot().GpuPowerLimitWatts);
+        typeof(MainViewModel).GetField("_ownedGpuPowerCap", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(vm, new PreySense.Gpu.GpuPowerCapState("fixture", 140, 90_000, 90_000, true));
+        Assert.AreEqual(90, vm.CaptureGlobalTuningSnapshot().GpuPowerLimitWatts);
+    }
+
+    [TestMethod]
+    public async Task RestoringGameSessionDoesNotReapplyGameFanOverride()
+    {
+        var (vm, _, _) = Create();
+        var coordinator = (GameSessionCoordinator)typeof(MainViewModel)
+            .GetField("_exclusiveGameSession", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
+        var game = GameWithoutGpuCap();
+        game.ApplyFanOverride = true;
+        game.FanMode = FanControlMode.Max;
+        Assert.IsTrue(coordinator.TryBegin(game, 1234, null, null, new GlobalTuningSnapshot()));
+        coordinator.CompleteActivation();
+        Assert.IsTrue(vm.GetActiveGameFanOverride().ApplyOverride);
+        Assert.IsTrue(await coordinator.RestoreAsync(() =>
+        {
+            Assert.IsFalse(vm.GetActiveGameFanOverride().ApplyOverride);
+            return Task.FromResult(true);
+        }, endSession: true));
+    }
+
+    [TestMethod]
     public async Task QuickTuningOnlyAppliesToTheCurrentSessionAndKeepsItsSnapshot()
     {
         var (vm, config, _) = Create();

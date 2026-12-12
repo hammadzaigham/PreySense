@@ -164,7 +164,7 @@ public partial class MainViewModel
         // restored, capture the pending desktop intent, not the old game's readback.
         int? gpuCap = TryGetDeferredGpuPowerCapTarget(mode, out int? deferredCap)
             ? deferredCap
-            : GpuPowerCapState?.CapMilliwatts is int capMw and > 0
+            : _ownedGpuPowerCap?.CapMilliwatts is int capMw and > 0
                 ? (int)Math.Round(capMw / 1000.0)
                 : modeConfig.GpuPowerCapWatts;
 
@@ -317,10 +317,15 @@ public partial class MainViewModel
         bool restored;
         try
         {
+            if (protectDisplayReturn && _hw is ProductionHardwareService)
+                await ReleaseGameExitGpuResourcesAsync();
             restored = await _exclusiveGameSession.RestoreAsync(
                 () => ApplyGlobalTuningSnapshotAsync(cancellationToken), endSession);
             if (protectDisplayReturn && restored && !_exclusiveGameSession.IsActive)
+            {
                 MarkGameSessionExitedForDisplayTransition();
+                TriggerDisplayStateRefresh();
+            }
         }
         finally
         {
@@ -332,19 +337,22 @@ public partial class MainViewModel
             _quickTuningEdits = new();
             if (!protectDisplayReturn)
                 MarkGameSessionExitedForDisplayTransition();
-            if (_hw is ProductionHardwareService)
-            {
-                try
-                {
-                    using var policyLease = await GpuDisplayPolicyGate.EnterAsync();
-                    using var hardwareLease = await HardwareOperationGate.EnterDisplaySwitchAsync();
-                    await Task.Run(ReleaseNativeGpuResources);
-                }
-                catch (Exception ex) { AppLogger.Error($"Post-game NVIDIA resource release failed: {ex.Message}"); }
-            }
+            if (!protectDisplayReturn && _hw is ProductionHardwareService)
+                await ReleaseGameExitGpuResourcesAsync();
             await RunOnDispatcherAsync(() => GameModeStatus = "");
         }
         return restored;
+    }
+
+    private async Task ReleaseGameExitGpuResourcesAsync()
+    {
+        try
+        {
+            using var policyLease = await GpuDisplayPolicyGate.EnterAsync();
+            using var hardwareLease = await HardwareOperationGate.EnterDisplaySwitchAsync();
+            await Task.Run(ReleaseNativeGpuResources);
+        }
+        catch (Exception ex) { AppLogger.Error($"Game-exit NVIDIA resource release failed: {ex.Message}"); }
     }
 
     private async Task<bool> ApplyGlobalTuningSnapshotAsync(CancellationToken cancellationToken)

@@ -50,6 +50,7 @@ namespace PreySense.Frontend.Services
         }
 
         private NvidiaGpuControl Gpu => NvidiaGpuControl.Shared;
+        internal Func<bool>? DeferNvidiaTelemetry { get; set; }
         public bool TryGetPowerMode(out byte mode) => _wmi.TryGetPowerProfileWmi(out mode);
         public CustomLightingEffectsEngine LightingEngine => _lightingEngine.Value;
         public WmiController Wmi => _wmi;
@@ -250,6 +251,30 @@ namespace PreySense.Frontend.Services
                     SensorSupply: displayPower is >= 2 and <= 4
                         ? GpuSensorSupply.ConfirmedAsleep
                         : GpuSensorSupply.Unknown);
+            }
+
+            // D0 does not establish that Automatic Optimus has finished switching.
+            // Avoid optional native NVIDIA sampling during tracked game exit; retain a
+            // real GPU temperature for Software fan control when EC cannot supply one.
+            if (DeferNvidiaTelemetry?.Invoke() == true)
+            {
+                bool needsGpuTemperature = (metrics & TelemetryMetrics.GpuTemperature) != 0;
+                if (needsGpuTemperature && TryReadFallbackEcGpuTemperature() is int ecTemp and > 0)
+                {
+                    Gpu.ReleaseResources();
+                    return new NvidiaGpuControl.Metrics(
+                        true, ecTemp, null, null, null, null, null, null,
+                        SensorSupply: GpuSensorSupply.EcTemperatureOnly);
+                }
+                if (!needsGpuTemperature || !TelemetryCoordinator.ActiveDemand.HasFlag(TelemetryDemand.FanController))
+                {
+                    Gpu.ReleaseResources();
+                    return new NvidiaGpuControl.Metrics(
+                        false, null, null, null, null, null, null, null,
+                        SensorSupply: GpuSensorSupply.Unknown);
+                }
+                // A missing qualified EC channel must not starve the active fan controller.
+                metrics = TelemetryMetrics.GpuTemperature;
             }
 
             // Confirmed awake (D0): prefer native NVIDIA GPU temperature, then fall back to EC

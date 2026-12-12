@@ -243,7 +243,13 @@ namespace PreySense.Frontend.ViewModels
                     using var policyLease = await PreySense.Core.Services.GpuDisplayPolicyGate.EnterAsync().ConfigureAwait(false);
                     if (!_disposed && revision == Volatile.Read(ref _gpuDisplayRevision) &&
                         readGeneration == Volatile.Read(ref _displayReadGeneration) && !ShouldDeferDisplayRefresh())
-                        (biosDiscrete, dds, nvidiaDisabled) = ReadGpuDisplayState(passive: true);
+                    {
+                        // Recheck after acquiring the gate: game exit may have started while queued.
+                        deferred = _hw is PreySense.Frontend.Services.ProductionHardwareService &&
+                            ShouldDeferGpuPowerCapDuringGameExit();
+                        if (!deferred)
+                            (biosDiscrete, dds, nvidiaDisabled) = ReadGpuDisplayState(passive: true);
+                    }
                 }
 
                 System.Collections.Generic.List<int>? supportedRates = null;

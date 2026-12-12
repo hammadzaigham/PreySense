@@ -180,6 +180,8 @@ namespace PreySense.Frontend.ViewModels
         public MainViewModel(IHardwareService hw)
         {
             _hw = hw;
+            if (hw is ProductionHardwareService production)
+                production.DeferNvidiaTelemetry = ShouldDeferGpuPowerCapDuringGameExit;
             _lightingWorker = new(ApplyLightingRequest,
                 MergeLightingRequests);
             _selectedThemeIndex = Controls.ThemeChoices.IndexOfApplicationTheme(ThemeManager.CurrentTheme);
@@ -444,6 +446,8 @@ namespace PreySense.Frontend.ViewModels
             try { PreySense.Core.Configuration.ConfigurationService.Instance.Flush(); }
             catch (Exception ex) { AppLogger.Error($"Configuration flush on shutdown failed: {ex}"); }
             _disposed = true;
+            if (_hw is ProductionHardwareService production)
+                production.DeferNvidiaTelemetry = null;
             CancelDeferredGpuPowerCap();
             // Stop mode-switch work before tearing down hardware / the gate itself.
             DrainAndDisposeModeSwitchGate();

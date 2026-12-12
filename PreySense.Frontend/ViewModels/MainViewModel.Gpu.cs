@@ -226,6 +226,7 @@ namespace PreySense.Frontend.ViewModels
                 IsBiosDiscreteGpuActive || IsGpuIgpuOnlyActive ||
                 !Volatile.Read(ref _nvidiaAdapterPresent) || IsDdsUnsupported(_lastDdsStatus) ||
                 Volatile.Read(ref _gpuSwitchInProgress) != 0 ||
+                Volatile.Read(ref _gameExitRestoreInProgress) != 0 ||
                 Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) != 0)
                 return;
 
@@ -249,7 +250,8 @@ namespace PreySense.Frontend.ViewModels
                     result = await Task.Run(async () =>
                     {
                         using var gate = await GpuDisplayPolicyGate.EnterAsync().ConfigureAwait(false);
-                        if (_disposed || revision != Volatile.Read(ref _gpuDisplayRevision))
+                        if (_disposed || revision != Volatile.Read(ref _gpuDisplayRevision) ||
+                            (_hw is ProductionHardwareService && ShouldDeferGpuPowerCapDuringGameExit()))
                             return ((bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled)?)null;
 
                         var state = ReadGpuDisplayState(passive);
