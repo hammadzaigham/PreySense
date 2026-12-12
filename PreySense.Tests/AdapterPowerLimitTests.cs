@@ -6,12 +6,37 @@ using System.Text.Json;
 using System.Xml.Linq;
 using PreySense.Core.Configuration;
 using PreySense.Core.Hardware;
+using PreySense.Mode;
 
 namespace PreySense.Tests;
 
 [TestClass]
 public class AdapterPowerLimitTests
 {
+    [TestMethod]
+    public void ZpdAdapterPresetsRequireVerifiedBarrelAndUseTheirOwnStaging()
+    {
+        var identity = new FanReferenceIdentity("Predator PH18-73", "V1.54", "1.09") { BoardProduct = "Vantage_ARX" };
+        var service = new AdapterPowerLimitService(() => null, () => "Predator PH18-73", () => identity);
+        var profile = service.CurrentProfile;
+        Assert.IsNotNull(profile);
+        Assert.AreEqual(400, profile.FactoryDefaultWatts);
+        CollectionAssert.AreEqual(new[] { 180, 230, 400 }, profile.Presets.Select(preset => preset.Watts).ToArray());
+        Assert.AreEqual(4480, AdapterPowerLimitService.GetQualifiedChargerStaging(profile, 0x07));
+        Assert.AreEqual(5632, AdapterPowerLimitService.GetQualifiedChargerStaging(profile, 0x08));
+        Assert.AreEqual(5760, AdapterPowerLimitService.GetQualifiedChargerStaging(profile, 0x0B));
+        Assert.IsNull(AdapterPowerLimitService.GetQualifiedChargerStaging(profile, 0x09));
+        Assert.IsNull(AdapterPowerLimitService.GetQualifiedChargerStaging(profile, 0x0A));
+
+        var barrel = new EcPowerInletTelemetry(true, PowerInletKind.Barrel, 3, 3, true, null, false, false, default);
+        Assert.IsTrue(AdapterPowerLimitService.EvaluateBarrelPresetApplicability(profile, barrel).CanApply);
+        Assert.IsFalse(AdapterPowerLimitService.EvaluateBarrelPresetApplicability(profile, null).CanApply);
+        Assert.IsFalse(AdapterPowerLimitService.EvaluateBarrelPresetApplicability(profile, barrel with { SourceMirrorMatches = false }).CanApply);
+        Assert.IsFalse(AdapterPowerLimitService.EvaluateBarrelPresetApplicability(profile, barrel with { Inlet = PowerInletKind.UsbCPd }).CanApply);
+        Assert.IsNull(new AdapterPowerLimitService(() => null, () => "PH18-73",
+            () => identity with { BiosVersion = "V1.52" }).CurrentProfile);
+    }
+
     [TestInitialize]
     public void ResetEramDiscoveryCache() => AcerEramRegion.Reset();
 

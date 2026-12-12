@@ -102,10 +102,11 @@ namespace PreySense.Frontend.Views
 
         private void OnTuningVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(MainViewModel.CpuEffectiveThermalLimitCelsius) && IsVisible &&
+            if (e.PropertyName == nameof(MainViewModel.CpuEffectiveThermalLimitCelsius) &&
                 sender is MainViewModel { CpuEffectiveThermalLimitCelsius: int effective })
             {
-                CpuThermalLimitEffective.Text = Services.LocalizationService.Format("CPU_Thermal_Limit_Effective_0", effective);
+                _thermalLimitEffective = effective;
+                RefreshCpuThermalLimitText();
             }
             if (e.PropertyName == nameof(MainViewModel.ActivePowerMode) && IsLoaded && sender is MainViewModel activeVm)
             {
@@ -611,7 +612,7 @@ namespace PreySense.Frontend.Views
             var (pl1, pl2, tau) = StoreEditorSettings(vm, updateActiveValues: true);
             byte mode = ModeIndexToByte(_selectedModeIndex);
             BtnApply.IsEnabled = BtnSave.IsEnabled = BtnReset.IsEnabled = false;
-            ComboModeSelect.IsEnabled = TuningScroll.IsEnabled = false;
+            ComboModeSelect.IsEnabled = ModeTuningSections.IsEnabled = false;
             try
             {
                 bool verified = await vm.ApplyTuningProfileAsync(mode, pl1, pl2, tau,
@@ -660,7 +661,7 @@ namespace PreySense.Frontend.Views
             finally
             {
                 UpdateActionButtonsEnabled();
-                ComboModeSelect.IsEnabled = TuningScroll.IsEnabled = true;
+                ComboModeSelect.IsEnabled = ModeTuningSections.IsEnabled = true;
             }
         }
 
@@ -721,7 +722,7 @@ namespace PreySense.Frontend.Views
             var (pl1, pl2, tau) = StoreEditorSettings(vm, updateActiveValues: true);
             byte mode = ModeIndexToByte(_selectedModeIndex);
             BtnApply.IsEnabled = BtnSave.IsEnabled = BtnReset.IsEnabled = false;
-            ComboModeSelect.IsEnabled = TuningScroll.IsEnabled = false;
+            ComboModeSelect.IsEnabled = ModeTuningSections.IsEnabled = false;
             try
             {
                 bool verified;
@@ -800,7 +801,7 @@ namespace PreySense.Frontend.Views
             finally
             {
                 UpdateActionButtonsEnabled();
-                ComboModeSelect.IsEnabled = TuningScroll.IsEnabled = true;
+                ComboModeSelect.IsEnabled = ModeTuningSections.IsEnabled = true;
             }
         }
 
@@ -857,6 +858,7 @@ namespace PreySense.Frontend.Views
 
         private void OnLanguageChanged(object? sender, EventArgs e)
         {
+            RefreshCpuThermalLimitText();
             PopulateWindowsPowerModeChoices();
             if (DataContext is MainViewModel vm)
             {

@@ -1891,7 +1891,7 @@
     <value>Intel Dynamic Tuning EPO 当前正在运行。请在调校设置中应用 Intel EPO 覆盖。</value>
   </data>
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO 或 Windows 覆盖了请求的交流频率限制；直流设置仍然有效。</value>
+    <value>请求的 CPU 处理器策略设置已被覆盖。如果 Intel EPO 正在运行，请在调校设置中应用 Intel EPO 覆盖。</value>
   </data>
   <data name="Intel_EPO_Override_Stale_Warning" xml:space="preserve">
     <value>Intel DTT 驱动程序或 OEM 配置已更新；请重新应用或还原细粒度 EPO 覆盖。</value>
@@ -1996,18 +1996,27 @@
     <value>此快捷键已分配给 {0}。是否将其重新分配给此操作？</value>
   </data>
   <data name="CPU_Thermal_Limit" xml:space="preserve">
-    <value>CPU 温度限制</value>
+    <value>CPU 温度限制 [PROCHOT]</value>
   </data>
   <data name="CPU_Thermal_Limit_Target" xml:space="preserve">
     <value>目标温度</value>
   </data>
   <data name="CPU_Thermal_Limit_Effective_0" xml:space="preserve">
-    <value>当前：{0} °C</value>
+    <value>实际温度限制：{0}</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Tj_Max_0" xml:space="preserve">
+    <value>Tj-Max：{0}</value>
   </data>
   <data name="CPU_Thermal_Limit_Read_Only" xml:space="preserve">
     <value>此固件的 CPU 温度限制为只读。</value>
   </data>
   <data name="CPU_Thermal_Limit_Reset" xml:space="preserve">
-    <value>恢复出厂温度限制</value>
+    <value>恢复出厂 CPU 温度限制</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Save" xml:space="preserve">
+    <value>保存 CPU 温度限制</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Apply_Failed" xml:space="preserve">
+    <value>无法应用或验证 CPU 温度限制。</value>
   </data>
 </root>

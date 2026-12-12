@@ -12,6 +12,7 @@ public sealed class FanHardwareAdaptersTests
         yield return [FanFamilyId.Macan, MacanFanReference.GetFactoryTable(5, 0)!, 132];
         yield return [FanFamilyId.Compass, FactoryFanReference.CreateCompassTable(5), 110];
         yield return [FanFamilyId.Zpc, ZpcFanReference.GetFactoryTable(0, 0)!.ToFactoryFanTable("Turbo", 5, 0, 0), 132];
+        yield return [FanFamilyId.Zpc, ZpdFanReference.GetFactoryTable(0, 0).ToFactoryFanTable("Turbo", 5, 0, 0), 132];
         yield return [FanFamilyId.Discovery, DiscoveryFanReference.GetFactoryTable(5, 0)!, 120];
     }
 
@@ -23,8 +24,7 @@ public sealed class FanHardwareAdaptersTests
             new CompassFanAdapter(() => null, () => null, () => (false, 0xFF)),
         FanFamilyId.Zpc =>
             new ZpcFanAdapter(
-                new ZpcFirmwareFanController(() => null, () => null, (out byte m) => { m = 0xFF; return false; }, () => false),
-                () => null, () => (false, 0xFF)),
+                new ZpcFirmwareFanController(() => null, () => null, (out byte m) => { m = 0xFF; return false; }, () => false)),
         FanFamilyId.Discovery =>
             new DiscoveryFanAdapter(
                 new DiscoveryFirmwareFanController(() => null, () => null, (out byte m) => { m = 0xFF; return false; }, () => false),

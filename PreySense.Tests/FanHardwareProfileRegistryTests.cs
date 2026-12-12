@@ -14,6 +14,23 @@ public sealed class FanHardwareProfileRegistryTests
         yield return [FanFamilyId.Discovery, new FanReferenceIdentity("Predator PH16-71", EcVersion: "1.06") { BoardProduct = "Discovery_RTX" }, NativeFanTableLayout.Discovery, FanHardwareCapabilities.DiscoveryEc106];
         yield return [FanFamilyId.Discovery, new FanReferenceIdentity("Predator PH18-71", BiosVersion: "V1.18", EcVersion: "1.06") { BoardProduct = "EQS_RTX" }, NativeFanTableLayout.Discovery, FanHardwareCapabilities.DiscoveryEc106];
         yield return [FanFamilyId.Zpc, new FanReferenceIdentity("Predator PH16-73", EcVersion: "1.05"), NativeFanTableLayout.Emira, FanHardwareCapabilities.Ph1673Ec105];
+        yield return [FanFamilyId.Zpc, new FanReferenceIdentity("Predator PH18-73", "V1.54", "1.09") { BoardProduct = "Vantage_ARX" }, NativeFanTableLayout.Emira, FanHardwareCapabilities.Ph1873Ec109];
+    }
+
+    [TestMethod]
+    public void VantageNativeSupportRequiresMatchingIdentityAndAnObservedTurboTable()
+    {
+        var identity = new FanReferenceIdentity("Predator PH18-73", "V1.54", "1.09") { BoardProduct = "Vantage_ARX" };
+        Assert.IsNull(FanHardwareProfileRegistry.TryResolve(identity with { BoardProduct = "Emira_ARX" }));
+        Assert.IsNull(FanHardwareProfileRegistry.TryResolve(identity with { EcVersion = "1.05" }));
+        Assert.IsNull(FanHardwareProfileRegistry.TryResolve(identity with { BiosVersion = "V1.53" }));
+        Assert.IsNull(FanReferenceResolver.Resolve(identity).TryGetZpcFactoryTable(0x05));
+
+        var factory = ZpdFanReference.GetFactoryTable(0, 0).ToFactoryFanTable("Turbo", 0x05, 0, 0);
+        var resolution = FanReferenceResolver.Resolve(identity, observedFactoryTable: factory);
+        Assert.AreEqual(5000, resolution.TryGetZpcFactoryTable(0x05)?.MaxCpuRpm);
+        Assert.AreEqual(5000, resolution.TryGetZpcFactoryTable(0x05)?.MaxGpuRpm);
+        Assert.IsNull(resolution.TryGetZpcFactoryTable(0x04));
     }
 
     [TestMethod]

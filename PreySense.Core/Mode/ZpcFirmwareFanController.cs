@@ -2,7 +2,7 @@ using PreySense.Core.Hardware;
 
 namespace PreySense.Mode;
 
-/// <summary>Owns ZPC table changes to a coherent factory table with both fans in OEM Auto.</summary>
+/// <summary>Owns ZPC-layout table changes with a coherent factory baseline and both fans in OEM Auto.</summary>
 public sealed class ZpcFirmwareFanController
 {
     public delegate bool TryGetWmiMode(out byte mode);
@@ -11,6 +11,7 @@ public sealed class ZpcFirmwareFanController
     private readonly Func<ZpcFanProbeTransaction.Snapshot?> _read;
     private readonly Func<ushort, byte, bool> _write;
     private readonly Func<bool> _readBothFansAuto;
+    private readonly Func<bool>? _isAcPowered;
     private readonly Func<ZpcFanProbeTransaction.Snapshot, bool>? _checkSoftwareOwnership;
     private readonly Func<ZpcFanProbeTransaction.RpmTableByteStep, ZpcFanProbeTransaction.Snapshot, bool>? _writeSoftwareTarget;
     private ZpcFanProbeTransaction.RpmTablePlan? _ownedPlan;
@@ -21,14 +22,15 @@ public sealed class ZpcFirmwareFanController
 
     public ZpcFirmwareFanController(
         Func<PreySenseDriverBackend?> getBackend, Func<FanReferenceIdentity?> getIdentity,
-        TryGetWmiMode tryGetMode, Func<bool> readBothFansAuto)
+        TryGetWmiMode tryGetMode, Func<bool> readBothFansAuto, Func<bool>? isAcPowered = null)
         : this(
             () => ReadHardware(getBackend(), getIdentity(), tryGetMode),
             (address, value) => getBackend()?.TryWriteIteEcXramBytes(
                 address, [value], out _, requiredChipId: 0x5570) == true,
             readBothFansAuto,
             expected => CheckSoftwareOwnership(getBackend(), expected),
-            (step, expected) => WriteSoftwareTarget(getBackend(), step, expected))
+            (step, expected) => WriteSoftwareTarget(getBackend(), step, expected),
+            isAcPowered)
     {
     }
 
@@ -36,13 +38,15 @@ public sealed class ZpcFirmwareFanController
         Func<ZpcFanProbeTransaction.Snapshot?> read,
         Func<ushort, byte, bool> write, Func<bool> readBothFansAuto,
         Func<ZpcFanProbeTransaction.Snapshot, bool>? checkSoftwareOwnership = null,
-        Func<ZpcFanProbeTransaction.RpmTableByteStep, ZpcFanProbeTransaction.Snapshot, bool>? writeSoftwareTarget = null)
+        Func<ZpcFanProbeTransaction.RpmTableByteStep, ZpcFanProbeTransaction.Snapshot, bool>? writeSoftwareTarget = null,
+        Func<bool>? isAcPowered = null)
     {
         _read = read;
         _write = write;
         _readBothFansAuto = readBothFansAuto;
         _checkSoftwareOwnership = checkSoftwareOwnership;
         _writeSoftwareTarget = writeSoftwareTarget;
+        _isAcPowered = isAcPowered;
     }
 
     public bool HasOwnedTable
@@ -83,6 +87,18 @@ public sealed class ZpcFirmwareFanController
         }
     }
 
+    internal FactoryFanTable? ReadLiveFactory(byte wmiMode, bool forEditing)
+    {
+        lock (_gate)
+        {
+            var snapshot = _read();
+            if (snapshot?.WmiMode != wmiMode ||
+                (forEditing && snapshot.IsZpd && _isAcPowered?.Invoke() != true))
+                return null;
+            return MatchFactory(snapshot);
+        }
+    }
+
     public bool TryApply(byte wmiMode, byte[] candidate132, out string detail)
     {
         lock (_gate)
@@ -102,6 +118,12 @@ public sealed class ZpcFirmwareFanController
 
             if (candidate132.AsSpan().SequenceEqual(baseline.Snapshot132))
                 return TryRestoreUnsafe(out detail);
+
+            if (baseline.IsZpd && _isAcPowered?.Invoke() != true)
+            {
+                detail = "ZPD fan edits require AC power.";
+                return false;
+            }
 
             if (!ZpcFanProbeTransaction.TryPlanFirmwareTable(baseline, candidate132, out var plan, out string? planDetail) ||
                 plan is null)
@@ -300,7 +322,7 @@ public sealed class ZpcFirmwareFanController
         if (!_readBothFansAuto() || _read() is not { } current)
             return false;
 
-        return current.WmiMode == expected.WmiMode && current.Fanm == expected.Fanm &&
+        return current.IsZpd == expected.IsZpd && current.WmiMode == expected.WmiMode && current.Fanm == expected.Fanm &&
             current.VariantBit == expected.VariantBit &&
             current.Snapshot132.AsSpan().SequenceEqual(expected.Snapshot132);
     }
@@ -314,14 +336,17 @@ public sealed class ZpcFirmwareFanController
         _attemptedSteps = 0;
     }
 
-    private static bool IsFactorySnapshot(ZpcFanProbeTransaction.Snapshot snapshot) =>
+    private static bool IsFactorySnapshot(ZpcFanProbeTransaction.Snapshot snapshot) => MatchFactory(snapshot) is not null;
+
+    private static FactoryFanTable? MatchFactory(ZpcFanProbeTransaction.Snapshot snapshot) =>
         ZpcFanReference.TryMatchFactoryCapture(snapshot.WmiMode, snapshot.Fanm, snapshot.VariantBit,
-            snapshot.Snapshot132, snapshot.Snapshot132, out _);
+            snapshot.Snapshot132, snapshot.Snapshot132, out var factory, zpd: snapshot.IsZpd) ? factory : null;
 
     private static ZpcFanProbeTransaction.Snapshot? ReadHardware(PreySenseDriverBackend? backend,
         FanReferenceIdentity? identity, TryGetWmiMode tryGetMode)
     {
-        if (backend is null || !backend.IsInitialized || !ZpcFanReference.Matches(identity) ||
+        bool zpd = ZpdFanReference.Matches(identity);
+        if (backend is null || !backend.IsInitialized || (!zpd && !ZpcFanReference.Matches(identity)) ||
             !backend.TryReadIteEcChipId(out ushort chipId, out _, out _) || chipId != 0x5570)
             return null;
 
@@ -335,7 +360,7 @@ public sealed class ZpcFirmwareFanController
             !first.AsSpan().SequenceEqual(second))
             return null;
 
-        return new(mode, fanm, variant, 0, first);
+        return new(mode, fanm, variant, 0, first) { IsZpd = zpd };
 
         bool ReadSelectors(out byte wmiMode, out byte selector, out int variantBit)
         {

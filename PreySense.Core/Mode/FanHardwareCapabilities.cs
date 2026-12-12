@@ -85,7 +85,17 @@ public sealed record FanHardwareCapabilities
         AbsoluteRpmSupported = true,
         NativeTableSoftwareSupported = true,
         FirmwareTableSupported = true,
+        DirectEcBoostSupported = true,
         Notes = "Firmware-derived zero targets use the EC stop and restart paths. Cold restart and running minimum remain physically unverified."
+    };
+
+    public static FanHardwareCapabilities Ph1873Ec109 { get; } = Ph1673Ec105 with
+    {
+        Model = "Predator PH18-73",
+        EcVersion = "1.09",
+        MaxCpuRpm = ZpdFanReference.MaximumRpm,
+        MaxGpuRpm = ZpdFanReference.MaximumRpm,
+        Notes = "Vantage_ARX ZPD firmware-qualified OEM Auto tables. Writes require AC power and a coherent mode-specific factory match."
     };
 
     public static FanHardwareCapabilities DiscoveryEc106 { get; } = new()

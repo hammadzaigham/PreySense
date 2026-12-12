@@ -54,6 +54,22 @@ public class FanModeRuntimeTests
     }
 
     [TestMethod]
+    public void ZpdDirectBoostDoesNotSubstituteForUnqualifiedFirmwareOrAbsoluteRpmCurves()
+    {
+        var hw = new RecordingFans { IsDirectEcBoostSupported = true, IsZpcFirmwareFanTableSupported = true, TestMode = 4 };
+        var vm = Create(hw);
+        var identity = new FanReferenceIdentity("Predator PH18-73", "V1.54", "1.09") { BoardProduct = "Vantage_ARX" };
+        Set(vm, "_fanReferenceResolution", FanReferenceResolver.Resolve(identity));
+        var profile = new FanCurveProfile { ControlMode = FanControlMode.Custom, CustomMethod = CustomFanControlMethod.NativeEc };
+        Assert.IsFalse(vm.SupportsCustomFanModeFor(4, profile));
+        profile.CustomMethod = CustomFanControlMethod.Software;
+        profile.SoftwareCoolingPoints = [new() { CpuTempC = 40, GpuTempC = 40, CpuTargetRpm = 2000, GpuTargetRpm = 2000 }];
+        Assert.IsFalse(vm.SupportsCustomFanModeFor(4, profile));
+        profile.SoftwareCoolingPoints = [new() { CpuTempC = 40, GpuTempC = 40, CoolingPercent = 25 }];
+        Assert.IsTrue(vm.SupportsCustomFanModeFor(4, profile));
+    }
+
+    [TestMethod]
     public void ZpcSoftwareUsesNativeAbsoluteTargetsAndRestoresOnAuto()
     {
         var hardware = new RecordingFans

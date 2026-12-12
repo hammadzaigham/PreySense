@@ -6,6 +6,37 @@ namespace PreySense.Tests;
 public class TuningLayoutTests
 {
     [TestMethod]
+    public void ThermalLimitUsesIndependentInlineActionsBetweenEpoAndAdapterPower()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PreySense.slnx"))) root = root.Parent;
+        Assert.IsNotNull(root);
+        var document = XDocument.Load(Path.Combine(root.FullName, "PreySense.Frontend", "Views", "ModeSettingsWindow.xaml"));
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        XElement Named(string name) => document.Descendants().Single(e => (string?)e.Attribute(x + "Name") == name);
+
+        var thermalLimit = Named("CpuThermalLimitCard");
+        var section = thermalLimit.Parent!;
+        Assert.AreEqual("Expander", section.Parent!.Name.LocalName);
+        Assert.AreEqual("{loc:Translate Tuning_Settings}", (string?)section.Parent.Attribute("Header"));
+        Assert.IsTrue(thermalLimit.ElementsBeforeSelf().Single().Descendants()
+            .Any(e => (string?)e.Attribute("InputAutomationId") == "Tuning.IntelEpoOwnership"));
+        Assert.AreSame(Named("AdapterPowerLimitSlider"), thermalLimit.ElementsAfterSelf().First());
+
+        var readbackRow = Named("CpuThermalLimitReadback").Parent!;
+        foreach (string name in new[] { "ResetCpuThermalLimit", "SaveCpuThermalLimit" })
+        {
+            var button = Named(name);
+            Assert.IsTrue(readbackRow.Descendants().Contains(button));
+            Assert.IsNotNull(button.Attribute("ToolTip"));
+        }
+        Assert.HasCount(2, thermalLimit.Descendants().Where(e => e.Name.LocalName == "Button").ToArray());
+        var slider = Named("CpuThermalLimitTarget");
+        Assert.AreEqual("60", (string?)slider.Attribute("Minimum"));
+        Assert.AreEqual("CpuThermalLimitTargetChanged", (string?)slider.Attribute("DraftValueChanged"));
+    }
+
+    [TestMethod]
     public void TuningSettingsWindowOmitsRemovedVisibilityTogglesAndKeepsAdapterSlider()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);

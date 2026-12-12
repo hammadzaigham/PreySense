@@ -219,23 +219,12 @@ public sealed class CompassFanAdapter : IFanHardwareAdapter
 }
 
 /// <summary>
-/// Thin adapter for ZPC / Emira (PH16-73 ZPC EC 1.05) 11x11 fan tables, preserving Turbo-only & restoration gates.
+/// Thin adapter for ZPC and ZPD 11×11 fan tables.
 /// </summary>
 public sealed class ZpcFanAdapter : IFanHardwareAdapter
 {
     private readonly ZpcFirmwareFanController _controller;
-    private readonly Func<PreySenseDriverBackend?> _getBackend;
-    private readonly Func<(bool ok, byte mode)> _tryGetPowerMode;
-
-    public ZpcFanAdapter(
-        ZpcFirmwareFanController controller,
-        Func<PreySenseDriverBackend?> getBackend,
-        Func<(bool ok, byte mode)> tryGetPowerMode)
-    {
-        _controller = controller;
-        _getBackend = getBackend;
-        _tryGetPowerMode = tryGetPowerMode;
-    }
+    public ZpcFanAdapter(ZpcFirmwareFanController controller) => _controller = controller;
 
     public FanFamilyId Family => FanFamilyId.Zpc;
     public bool HasOwnedTable => _controller.HasOwnedTable;
@@ -247,58 +236,25 @@ public sealed class ZpcFanAdapter : IFanHardwareAdapter
     public bool TryRestoreFactoryTable(byte wmiMode, int variantBit, out string detail) =>
         _controller.TryRestore(out detail);
 
-    public bool TryVerifyFactoryTable(byte wmiMode, int variantBit, out string detail) =>
-        NativeEcFanTableController.TryRestoreFactoryTableForActiveMode(
-            _getBackend(), null, variantBit, out detail, allowWrite: false);
+    public bool TryVerifyFactoryTable(byte wmiMode, int variantBit, out string detail)
+    {
+        bool verified = _controller.ReadLiveFactory(wmiMode, forEditing: false) is not null;
+        detail = verified ? "Exact selected factory fan table verified." : "The selected factory fan table was not verified.";
+        return verified;
+    }
 
     public bool TryReadLiveFactoryTable(byte wmiMode, int variantBit, out FactoryFanTable? table, out string? sourceDetail)
     {
-        table = null;
-        sourceDetail = null;
-        var backend = _getBackend();
-        if (backend is null || !backend.IsInitialized)
-            return false;
-
-        if (!backend.TryReadIteEcChipId(out ushort chipId, out _, out _) || chipId != 0x5570)
-        {
-            sourceDetail = "ZPC factory preview requires ITE 0x5570.";
-            return false;
-        }
-
-        byte[] first = new byte[ZpcFanReference.SnapshotSizeBytes];
-        byte[] second = new byte[ZpcFanReference.SnapshotSizeBytes];
-        if (!ReadSelectors(out byte fanm, out int variant) ||
-            !backend.TryReadIteEcXramBytes(ZpcFanProbeTransaction.TableBaseAddress, first, out _) ||
-            !backend.TryReadIteEcXramBytes(ZpcFanProbeTransaction.TableBaseAddress, second, out _) ||
-            !ReadSelectors(out byte fanmAfter, out int variantAfter) ||
-            fanm != fanmAfter || variant != variantAfter ||
-            !ZpcFanReference.TryMatchFactoryCapture(wmiMode, fanm, variant, first, second, out table))
-        {
-            sourceDetail = $"ZPC EC snapshot did not match a stable factory table for WMI mode 0x{wmiMode:X2}.";
-            return false;
-        }
-
-        sourceDetail = $"Direct EC XRAM 0x0800..0x0883 (ZPC FANM {fanm}, variant {variant}).";
-        return true;
-
-        bool ReadSelectors(out byte selector, out int variantBitOut)
-        {
-            selector = 0;
-            variantBitOut = 0;
-            var (ok, observedMode) = _tryGetPowerMode();
-            if (!ok || observedMode != wmiMode ||
-                !backend.TryReadIteEcXramByte(ZpcFanProbeTransaction.FanmAddress, out selector, out _) ||
-                !backend.TryReadIteEcXramByte(ZpcFanReference.VariantSelectorAddress, out byte raw, out _))
-                return false;
-
-            variantBitOut = raw & 1;
-            return true;
-        }
+        table = _controller.ReadLiveFactory(wmiMode, forEditing: true);
+        sourceDetail = table is null
+            ? $"A stable factory fan table for WMI mode 0x{wmiMode:X2} was not verified."
+            : $"Direct EC XRAM 0x0800..0x0883 (FANM {table.EcModeCode}, variant {table.VariantBit}).";
+        return table is not null;
     }
 
     public bool TryEncodeFirmwareProfile(FanCurveProfile profile, FactoryFanTable factory, out byte[] bytes, out string? error)
     {
-        var reference = ZpcFanReference.GetFactoryTable((byte)factory.EcModeCode, factory.VariantBit);
+        var reference = new ZpcFanTable(factory.Stages);
         var baseline = new ZpcFanProbeTransaction.Snapshot(factory.WmiMode, (byte)factory.EcModeCode,
             factory.VariantBit, 0, ZpcFanTableCompiler.EncodeTable(reference, padToSnapshot132: true));
         var stages = profile.NativeStages ?? FanCurveProfile.CreateDefaultNativeStages(factory);
@@ -312,7 +268,7 @@ public sealed class ZpcFanAdapter : IFanHardwareAdapter
         return ZpcFanTableCompiler.TryCompileStages(
             stages.Take(ZpcFanTableCompiler.WritableStageCount).ToArray(), reference,
             out bytes, out error, padToSnapshot132: true) &&
-            ZpcFanProbeTransaction.TryPlanFirmwareTable(baseline, bytes, out _, out error);
+            ZpcFanProbeTransaction.TryPlanFirmwareTransition(baseline, baseline.Snapshot132, bytes, reference, out _, out error);
     }
 
     public bool VerifyOwnedTableAfterResume(byte wmiMode, int variantBit, ReadOnlySpan<byte> expectedOwnedTable132) => false;

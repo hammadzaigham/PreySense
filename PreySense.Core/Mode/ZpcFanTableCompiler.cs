@@ -7,9 +7,7 @@ using System.Linq;
 namespace PreySense.Mode;
 
 /// <summary>
-/// Offline-only 11×11 fan-table compiler and validator for Predator PH16-73 (ZPC EC 1.05).
-/// Produces 121-byte packed tables (or 132-byte zero-padded snapshots) while preserving Stage 10's
-/// verified Custom boost ceiling (6000/6100 RPM) verbatim. Live EC writes remain strictly gated.
+/// Offline 11×11 fan-table compiler for ZPC and ZPD. Preserves the selected factory Stage 10 verbatim.
 /// </summary>
 public static class ZpcFanTableCompiler
 {
@@ -75,9 +73,14 @@ public static class ZpcFanTableCompiler
             normal.Where(stage => stage.GpuTargetRpm > 0).Min(stage => stage.GpuTargetRpm));
     }
 
-    public static byte[] BuildSoftwareTargets(byte fanm, int variant, int cpuRpm, int gpuRpm)
+    public static byte[] BuildSoftwareTargets(byte fanm, int variant, int cpuRpm, int gpuRpm) =>
+        BuildSoftwareTargets(ZpcFanReference.GetFactoryTable(fanm, variant), cpuRpm, gpuRpm);
+
+    public static byte[] BuildSoftwareTargets(FactoryFanTable factory, int cpuRpm, int gpuRpm) =>
+        BuildSoftwareTargets(new ZpcFanTable(factory.Stages), cpuRpm, gpuRpm);
+
+    private static byte[] BuildSoftwareTargets(ZpcFanTable reference, int cpuRpm, int gpuRpm)
     {
-        var reference = ZpcFanReference.GetFactoryTable(fanm, variant);
         byte[] table = EncodeTable(reference, padToSnapshot132: true);
 
         // Stage 0 can bypass feedback. Enter stage 1 on a valid positive temperature

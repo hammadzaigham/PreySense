@@ -13,6 +13,7 @@ using System.Xml.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PreySense.Core.Configuration;
 using PreySense.Core.Games;
+using PreySense.Core.Hardware;
 using PreySense.Core.Services;
 using PreySense.Frontend.Controls;
 using PreySense.Frontend.Services;
@@ -38,6 +39,23 @@ public class GameProcessorPolicyTests
     private sealed class PolicyHardwareService : MockHardwareService, IHardwareService
     {
         public bool IsDirectEcBoostSupported => true;
+    }
+
+    private sealed class ThermalLimitHardware : MockHardwareService, IHardwareService
+    {
+        public int? SavedTarget { get; private set; }
+        public int Writes { get; private set; }
+
+        public CpuThermalLimitStatus ReadCpuThermalLimit() =>
+            new(SavedTarget ?? 97, 97, true, SavedTarget.HasValue, SavedTarget, SavedTarget.HasValue, 60, 105);
+
+        public CpuThermalLimitResult ApplyCpuThermalLimit(bool enabled, int? targetCelsius, bool persist)
+        {
+            Assert.IsTrue(persist);
+            Writes++;
+            SavedTarget = enabled ? targetCelsius : null;
+            return new(true, "Verified.");
+        }
     }
 
     private sealed class FakePowerSchemeStore : IPowerSchemeStore
@@ -940,6 +958,7 @@ public class GameProcessorPolicyTests
 
             config.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
             config.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 5100;
+            config.Tuning.Turbo.CpuECoreMaxFrequencyMhz = 3300;
 
             var hw = new PolicyHardwareService { SupportedPowerModes = ProfileManager.AllModes };
             using MainViewModel vm = new MainViewModel(hw)
@@ -1014,6 +1033,14 @@ public class GameProcessorPolicyTests
                 Assert.AreEqual((4700u, 4700u), schemeStore.Get(BalancedScheme, MaxFreqClass1Guid));
                 Assert.IsTrue(saveButton.IsEnabled);
 
+                schemeStore.Seed(BalancedScheme, MaxFreqClass1Guid, 0, 0);
+                schemeStore.Seed(BalancedScheme, MaxFreqClass0Guid, 0, 0);
+                WaitWithDispatcherPump(vm.RestoreSessionSettingsAsync("resume"));
+                Assert.AreEqual((4700u, 4700u), schemeStore.Get(BalancedScheme, MaxFreqClass1Guid),
+                    "Resume should restore the unsaved Quick Gaming edit.");
+                Assert.AreEqual((3300u, 3300u), schemeStore.Get(BalancedScheme, MaxFreqClass0Guid),
+                    "Resume should also restore the CPU class that inherits the mode target.");
+
                 WaitWithDispatcherPump((Task)applyMethod.Invoke(quickWindow, [new MainViewModel.QuickTuningChange(), true, null])!);
 
                 var saved = vm.GameProfiles.Single(p => p.Id == game.Id);
@@ -1033,6 +1060,55 @@ public class GameProcessorPolicyTests
         finally
         {
             ConfigurationService.Instance.Save(originalConfig);
+        }
+    });
+
+    [TestMethod]
+    [TestCategory("UI")]
+    public void ThermalLimitStagesSliderChangesAndOnlyItsOwnActionsWrite() => RunWithFrontendResources(() =>
+    {
+        var hw = new ThermalLimitHardware { SupportedPowerModes = ProfileManager.AllModes };
+        using var vm = new MainViewModel(hw);
+        var window = new ModeSettingsWindow { DataContext = vm, ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            window.Show();
+            var refresh = typeof(ModeSettingsWindow).GetMethod("RefreshCpuThermalLimitAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            WaitWithDispatcherPump((Task)refresh.Invoke(window, [vm, true])!);
+
+            var toggle = (SettingSwitchRow)window.FindName("CpuThermalLimitToggle");
+            var target = (SettingSliderRow)window.FindName("CpuThermalLimitTarget");
+            var save = (Button)window.FindName("SaveCpuThermalLimit");
+            var readback = (TextBlock)window.FindName("CpuThermalLimitReadback");
+            Assert.IsFalse(save.IsEnabled);
+            StringAssert.Contains(readback.Text, "97 °C");
+            StringAssert.Contains(readback.Text, "105 °C");
+            Assert.AreEqual(60d, target.Minimum);
+            Assert.AreEqual(97d, target.Maximum);
+
+            toggle.IsChecked = true;
+            target.Value = 88;
+            target.Value = 90;
+            Assert.IsTrue(save.IsEnabled);
+            Assert.AreEqual(0, hw.Writes);
+            StringAssert.Contains(readback.Text, "97 °C");
+
+            var commit = typeof(ModeSettingsWindow).GetMethod("CommitCpuThermalLimitAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            WaitWithDispatcherPump((Task)commit.Invoke(window, [false])!);
+            Assert.AreEqual(90, hw.SavedTarget);
+            Assert.AreEqual(1, hw.Writes);
+            Assert.IsFalse(save.IsEnabled);
+            StringAssert.Contains(readback.Text, "90 °C");
+
+            WaitWithDispatcherPump((Task)commit.Invoke(window, [true])!);
+            Assert.IsNull(hw.SavedTarget);
+            Assert.AreEqual(2, hw.Writes);
+            Assert.IsFalse(save.IsEnabled);
+            StringAssert.Contains(readback.Text, "97 °C");
+        }
+        finally
+        {
+            window.Close();
         }
     });
 

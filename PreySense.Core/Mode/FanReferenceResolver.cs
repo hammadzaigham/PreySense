@@ -63,7 +63,8 @@ public sealed class FanReferenceResolution
         bool hasReadOnlyPreview = false,
         bool supportsDirectEcVariantSelector = false,
         NativeFanTableLayout? layout = null,
-        Func<byte, FactoryFanPreviewCurve?>? previewProvider = null)
+        Func<byte, FactoryFanPreviewCurve?>? previewProvider = null,
+        bool requiresAcForNativeFanEdits = false)
     {
         HasVerifiedReference = hasVerifiedReference;
         ReferenceSource = referenceSource;
@@ -74,6 +75,7 @@ public sealed class FanReferenceResolution
         HasReadOnlyPreview = hasReadOnlyPreview;
         SupportsDirectEcVariantSelector = supportsDirectEcVariantSelector;
         Layout = layout;
+        RequiresAcForNativeFanEdits = requiresAcForNativeFanEdits;
         _previewProvider = previewProvider;
     }
 
@@ -84,6 +86,7 @@ public sealed class FanReferenceResolution
     /// on PHN16S-71 EC 1.08 or PH16-73 ZPC EC 1.05), independent of production write eligibility.
     /// </summary>
     public bool SupportsDirectEcVariantSelector { get; }
+    public bool RequiresAcForNativeFanEdits { get; }
     public NativeFanTableLayout? Layout { get; }
     public bool OemMaxUsesLiveTerminalCeiling =>
         Layout == NativeFanTableLayout.Neo16S || Layout == NativeFanTableLayout.Macan;
@@ -362,12 +365,16 @@ public static class FanReferenceResolver
             ZpcTable: null);
     }
 
-    internal static FanReferenceResolution ResolvePh1673Preview(
+    internal static FanReferenceResolution ResolveZpcLayoutPreview(
         FanReferenceIdentity identity,
         int? directEcVariantBit,
         string? directEcDetail,
         FactoryFanTable? observedFactoryTable)
     {
+        bool zpd = ZpdFanReference.Matches(identity);
+        string reference = zpd ? "Predator PH18-73 ZPD EC 1.09" : "Predator PH16-73 ZPC EC 1.05";
+        int cpuCeiling = zpd ? ZpdFanReference.MaximumRpm : ZpcFanReference.VerifiedTerminalCpuRpm;
+        int gpuCeiling = zpd ? ZpdFanReference.MaximumRpm : ZpcFanReference.VerifiedTerminalGpuRpm;
         if (observedFactoryTable?.Layout != NativeFanTableLayout.Emira)
             observedFactoryTable = null;
         directEcVariantBit = observedFactoryTable?.VariantBit ?? directEcVariantBit;
@@ -378,11 +385,11 @@ public static class FanReferenceResolver
             : FanVariantSource.AssumedDefaultVariant0;
         string variantDetail = hasDirectVariant
             ? (directEcDetail ?? $"EC XRAM[0x{ZpcFanReference.VariantSelectorAddress:X4}].0 = {variantBit}")
-            : $"Assumed variant 0 (both ZPC cooling variants share {ZpcFanReference.VerifiedTerminalCpuRpm}/{ZpcFanReference.VerifiedTerminalGpuRpm} RPM terminal ceilings; XRAM[0x{ZpcFanReference.VariantSelectorAddress:X4}].0 selects variant on FANM 1).";
+            : $"Assumed variant 0 (both cooling variants share {cpuCeiling}/{gpuCeiling} RPM terminal ceilings; XRAM[0x{ZpcFanReference.VariantSelectorAddress:X4}].0 selects the variant).";
 
         return new FanReferenceResolution(
             hasVerifiedReference: false,
-            referenceSource: "Predator PH16-73 (ZPC EC 1.05 — mode-specific factory reference)",
+            referenceSource: $"{reference} (mode-specific factory reference)",
             variantBit: variantBit,
             variantSource: variantSource,
             identity: identity,
@@ -390,18 +397,24 @@ public static class FanReferenceResolver
             hasReadOnlyPreview: true,
             supportsDirectEcVariantSelector: true,
             layout: NativeFanTableLayout.Emira,
-            previewProvider: mode => BuildPh1673PreviewCurve(mode, variantBit, observedFactoryTable));
+            previewProvider: mode => BuildZpcLayoutPreviewCurve(
+                mode, variantBit, observedFactoryTable, zpd, reference, cpuCeiling, gpuCeiling),
+            requiresAcForNativeFanEdits: zpd);
     }
 
-    private static FactoryFanPreviewCurve BuildPh1673PreviewCurve(
-        byte wmiMode, int variantBit, FactoryFanTable? observedFactoryTable)
+    private static FactoryFanPreviewCurve BuildZpcLayoutPreviewCurve(
+        byte wmiMode, int variantBit, FactoryFanTable? observedFactoryTable, bool zpd,
+        string reference, int cpuCeiling, int gpuCeiling)
     {
         string modeName = FormatWmiModeName(wmiMode);
-        ZpcFanReference.TryGetVerifiedFactoryTable(wmiMode, variantBit, out var zpcTable, out byte fanm);
+        ZpcFanTable? zpcTable = null;
+        byte fanm = 0;
+        if (!zpd)
+            ZpcFanReference.TryGetVerifiedFactoryTable(wmiMode, variantBit, out zpcTable, out fanm);
         if (observedFactoryTable?.WmiMode == wmiMode)
         {
             fanm = (byte)observedFactoryTable.EcModeCode;
-            zpcTable = ZpcFanReference.GetFactoryTable(fanm, variantBit);
+            zpcTable = new ZpcFanTable(observedFactoryTable.Stages);
         }
         if (zpcTable is not null)
         {
@@ -411,7 +424,7 @@ public static class FanReferenceResolver
                 WmiMode: wmiMode,
                 ModeName: modeName,
                 IsModeMappingVerified: true,
-                StatusLabel: $"Verified {modeName} factory preview (PH16-73 ZPC EC 1.05, FANM {fanm}, variant {variantBit}).",
+                StatusLabel: $"Verified {modeName} factory preview ({reference}, FANM {fanm}, variant {variantBit}).",
                 VariantBit: variantBit,
                 CpuLeadInRpm: cpu.LeadIn,
                 GpuLeadInRpm: gpu.LeadIn,
@@ -429,7 +442,7 @@ public static class FanReferenceResolver
             WmiMode: wmiMode,
             ModeName: modeName,
             IsModeMappingVerified: false,
-            StatusLabel: $"Unverified mode mapping on PH16-73 (ZPC EC 1.05): WMI mode '{modeName}' (0x{wmiMode:X2}) is not yet mapped to a verified ROM slot.",
+            StatusLabel: $"Unverified mode mapping on {reference}: a verified factory reference is unavailable for {modeName} (0x{wmiMode:X2}).",
             VariantBit: variantBit,
             CpuLeadInRpm: 0,
             GpuLeadInRpm: 0,
@@ -437,8 +450,8 @@ public static class FanReferenceResolver
             CpuTargets: Array.Empty<int>(),
             GpuTemperatures: Array.Empty<int>(),
             GpuTargets: Array.Empty<int>(),
-            TerminalCpuRpm: ZpcFanReference.VerifiedTerminalCpuRpm,
-            TerminalGpuRpm: ZpcFanReference.VerifiedTerminalGpuRpm,
+            TerminalCpuRpm: cpuCeiling,
+            TerminalGpuRpm: gpuCeiling,
             ZpcTable: null);
     }
 

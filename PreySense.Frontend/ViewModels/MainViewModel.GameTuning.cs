@@ -77,21 +77,23 @@ public partial class MainViewModel
     }
 
     internal static ProcessorPolicyRequest BuildProcessorPolicyRequest(
-        GameProfile game, ModeTuningConfig? modeProfile = null, bool includeBoost = true)
+        GameProfile game, ModeTuningConfig? modeProfile = null, bool includeBoost = true) =>
+        ResolveGameProcessorPolicy(game.ApplyCpuProcessorPolicy, game.CpuPCoreMaxFrequencyMhz,
+            game.CpuECoreMaxFrequencyMhz, game.ApplyCpuBoost ? game.CpuBoostMode : null, modeProfile, includeBoost);
+
+    private static ProcessorPolicyRequest ResolveGameProcessorPolicy(bool applyFrequency, int? pCore, int? eCore,
+        int? boostOverride, ModeTuningConfig? modeProfile, bool includeBoost)
     {
         bool inheritMode = modeProfile is { ApplyCpuProcessorPolicy: true };
         int? modeBoost = includeBoost && modeProfile is { ApplyCpuBoost: true }
             ? modeProfile.EffectiveCpuBoostMode
             : null;
-        int? gameBoost = includeBoost && game.ApplyCpuBoost
-            ? game.CpuBoostMode
-            : null;
-        int? boost = gameBoost ?? modeBoost;
+        int? boost = includeBoost ? boostOverride ?? modeBoost : null;
         return new(
-            ApplyEnabled: game.ApplyCpuProcessorPolicy || inheritMode || boost.HasValue,
-            PCoreMaxFrequencyMhz: (game.ApplyCpuProcessorPolicy ? game.CpuPCoreMaxFrequencyMhz : null)
+            ApplyEnabled: applyFrequency || inheritMode || boost.HasValue,
+            PCoreMaxFrequencyMhz: (applyFrequency ? pCore : null)
                 ?? (inheritMode ? modeProfile!.CpuPCoreMaxFrequencyMhz : null),
-            ECoreMaxFrequencyMhz: (game.ApplyCpuProcessorPolicy ? game.CpuECoreMaxFrequencyMhz : null)
+            ECoreMaxFrequencyMhz: (applyFrequency ? eCore : null)
                 ?? (inheritMode ? modeProfile!.CpuECoreMaxFrequencyMhz : null),
             BoostMode: boost);
     }

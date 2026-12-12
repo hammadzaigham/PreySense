@@ -1894,7 +1894,7 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
     <value>Intel Dynamic Tuning EPO şu anda çalışıyor. İnce Ayar Ayarları bölümünde Intel EPO Geçersiz Kılmayı uygulayın.</value>
   </data>
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO veya Windows istenen AC frekans sınırının üzerine yazdı; DC ayarları etkin kalır.</value>
+    <value>İstenen bir CPU işlemci ilkesi ayarının üzerine yazıldı. Intel EPO etkinse ayarlardan Intel EPO geçersiz kılmayı uygulayın.</value>
   </data>
   <data name="Intel_EPO_Override_Stale_Warning" xml:space="preserve">
     <value>Intel DTT sürücüsü veya OEM yapılandırması güncellendi; ayrıntılı EPO geçersiz kılmasını yeniden uygulayın veya geri yükleyin.</value>
@@ -1996,18 +1996,27 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
     <value>Bu kısayol {0} eylemine atanmış. Bu eyleme taşınsın mı?</value>
   </data>
   <data name="CPU_Thermal_Limit" xml:space="preserve">
-    <value>CPU Sıcaklık Sınırı</value>
+    <value>CPU Sıcaklık Sınırı [PROCHOT]</value>
   </data>
   <data name="CPU_Thermal_Limit_Target" xml:space="preserve">
     <value>Hedef Sıcaklık</value>
   </data>
   <data name="CPU_Thermal_Limit_Effective_0" xml:space="preserve">
-    <value>Etkin: {0} °C</value>
+    <value>Etkin Sıcaklık: {0}</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Tj_Max_0" xml:space="preserve">
+    <value>Tj-Max: {0}</value>
   </data>
   <data name="CPU_Thermal_Limit_Read_Only" xml:space="preserve">
     <value>Bu bellenimde CPU sıcaklık sınırı salt okunurdur.</value>
   </data>
   <data name="CPU_Thermal_Limit_Reset" xml:space="preserve">
-    <value>Fabrika sıcaklık sınırını geri yükle</value>
+    <value>Fabrika CPU Sıcaklık Sınırını Geri Yükle</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Save" xml:space="preserve">
+    <value>CPU Sıcaklık Sınırını Kaydet</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Apply_Failed" xml:space="preserve">
+    <value>CPU sıcaklık sınırı uygulanamadı veya doğrulanamadı.</value>
   </data>
 </root>

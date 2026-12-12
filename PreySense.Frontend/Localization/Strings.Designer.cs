@@ -142,10 +142,13 @@ public static class Strings
     public static string CPU_Model => Get(nameof(CPU_Model));
     public static string CPU_Power_Limits => Get(nameof(CPU_Power_Limits));
     public static string CPU_Thermal_Limit => Get(nameof(CPU_Thermal_Limit));
+    public static string CPU_Thermal_Limit_Apply_Failed => Get(nameof(CPU_Thermal_Limit_Apply_Failed));
     public static string CPU_Thermal_Limit_Effective_0 => Get(nameof(CPU_Thermal_Limit_Effective_0));
     public static string CPU_Thermal_Limit_Read_Only => Get(nameof(CPU_Thermal_Limit_Read_Only));
     public static string CPU_Thermal_Limit_Reset => Get(nameof(CPU_Thermal_Limit_Reset));
+    public static string CPU_Thermal_Limit_Save => Get(nameof(CPU_Thermal_Limit_Save));
     public static string CPU_Thermal_Limit_Target => Get(nameof(CPU_Thermal_Limit_Target));
+    public static string CPU_Thermal_Limit_Tj_Max_0 => Get(nameof(CPU_Thermal_Limit_Tj_Max_0));
     public static string CPU_limits_are_out_of_range => Get(nameof(CPU_limits_are_out_of_range));
     public static string Calibrate => Get(nameof(Calibrate));
     public static string Cancel => Get(nameof(Cancel));

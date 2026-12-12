@@ -59,7 +59,8 @@ namespace PreySense.Frontend.Services
             _wmi = new WmiController();
             _zpcFirmwareFans = new ZpcFirmwareFanController(
                 () => PreySense.Core.Hardware.CpuDriverRuntime.Backend,
-                _wmi.GetSystemIdentity, _wmi.TryGetPowerProfileWmi, _wmi.BothFansReadBackAuto);
+                _wmi.GetSystemIdentity, _wmi.TryGetPowerProfileWmi, _wmi.BothFansReadBackAuto,
+                () => GetPowerSource() == PowerSourceKind.Ac);
             _discoveryFirmwareFans = new DiscoveryFirmwareFanController(
                 () => CpuDriverRuntime.Backend, _wmi.GetSystemIdentity,
                 _wmi.TryGetPowerProfileWmi, _wmi.BothFansReadBackAuto);
@@ -71,8 +72,7 @@ namespace PreySense.Frontend.Services
                 FanFamilyId.Macan, () => CpuDriverRuntime.Backend, _wmi.GetSystemIdentity, tryGetPowerModeTuple);
             _compassAdapter = new CompassFanAdapter(
                 () => CpuDriverRuntime.Backend, _wmi.GetSystemIdentity, tryGetPowerModeTuple);
-            _zpcAdapter = new ZpcFanAdapter(
-                _zpcFirmwareFans, () => CpuDriverRuntime.Backend, tryGetPowerModeTuple);
+            _zpcAdapter = new ZpcFanAdapter(_zpcFirmwareFans);
             _discoveryAdapter = new DiscoveryFanAdapter(
                 _discoveryFirmwareFans, tryGetPowerModeTuple, () => _discoveryQualifiedBackend = CpuDriverRuntime.Backend);
             _directEcFanBoost = new DirectEcFanBoostController(

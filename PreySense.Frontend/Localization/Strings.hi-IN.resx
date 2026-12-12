@@ -1894,7 +1894,7 @@
     <value>Intel Dynamic Tuning EPO वर्तमान में चल रहा है। ट्यूनिंग सेटिंग्स में Intel EPO ओवरराइड लागू करें।</value>
   </data>
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO या Windows ने अनुरोधित AC फ़्रीक्वेंसी सीमा को ओवरराइड कर दिया; DC सेटिंग्स सक्रिय रहेंगी।</value>
+    <value>CPU नीति की एक अनुरोधित सेटिंग बदल दी गई। यदि Intel EPO सक्रिय है, तो ट्यूनिंग सेटिंग्स में Intel EPO ओवरराइड लागू करें।</value>
   </data>
   <data name="Intel_EPO_Override_Stale_Warning" xml:space="preserve">
     <value>Intel DTT ड्राइवर या OEM कॉन्फ़िगरेशन अपडेट हो गया है; ग्रैन्युलर EPO ओवरराइड को पुनः लागू या पुनर्स्थापित करें।</value>
@@ -1996,18 +1996,27 @@
     <value>यह शॉर्टकट {0} को असाइन है। इसे इस क्रिया को असाइन करें?</value>
   </data>
   <data name="CPU_Thermal_Limit" xml:space="preserve">
-    <value>CPU तापमान सीमा</value>
+    <value>CPU तापमान सीमा [PROCHOT]</value>
   </data>
   <data name="CPU_Thermal_Limit_Target" xml:space="preserve">
     <value>लक्ष्य तापमान</value>
   </data>
   <data name="CPU_Thermal_Limit_Effective_0" xml:space="preserve">
-    <value>प्रभावी: {0} °C</value>
+    <value>प्रभावी तापमान: {0}</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Tj_Max_0" xml:space="preserve">
+    <value>Tj-Max: {0}</value>
   </data>
   <data name="CPU_Thermal_Limit_Read_Only" xml:space="preserve">
     <value>इस फ़र्मवेयर पर CPU तापमान सीमा केवल पढ़ी जा सकती है।</value>
   </data>
   <data name="CPU_Thermal_Limit_Reset" xml:space="preserve">
-    <value>फ़ैक्टरी तापमान सीमा बहाल करें</value>
+    <value>CPU की फ़ैक्टरी तापमान सीमा बहाल करें</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Save" xml:space="preserve">
+    <value>CPU तापमान सीमा सहेजें</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Apply_Failed" xml:space="preserve">
+    <value>CPU तापमान सीमा लागू या सत्यापित नहीं हो सकी।</value>
   </data>
 </root>

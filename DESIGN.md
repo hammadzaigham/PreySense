@@ -104,6 +104,8 @@ Group persistent action buttons outside scrollable content in a distinct inset f
 
 A disabled optional tuning section collapses its content (`Visibility.Collapsed`), preserving saved values, leaving only its header and switch. No blank trailing space or redundant nested expander. Enable reveals the content using `Motion.Reveal` and automatic content height. Apply consistently in Tuning and Game Configuration, including Tuning's per-mode Windows Power Mode section (enable switch plus three choices: `Best Power Efficiency`, `Balanced`, `Best Performance`). Hardware capability controls visibility; do not add global Show CPU/GPU Tuning preferences. Numeric inputs retain existing ranges, validation and commit semantics.
 
+Tuning Settings places **CPU Thermal Limit [PROCHOT]** between Intel EPO Override and AC Adapter Power Limit. Effective temperature and Tj-Max share one row with compact, localized Reset and Save icons. Save uses the accent only while edits are pending. The slider shows the draft target immediately. The inline actions own the global setting independently of the mode footer.
+
 ## 3. Windows and interaction
 
 Application windows are non-resizable unless explicitly designed otherwise. Use native DWM corners and shadows (`WindowSystemShadow`, `NativeWindowBackdrop`, `ResizeMode="NoResize"`, `WindowShellBorderThickness = 0`). Size content-driven windows with native `SizeToContent="Height"`, and size `CustomModalDialog` with content-driven `SizeToContent="WidthAndHeight"` (`MinWidth="380"`, `MaxWidth="560"`) and internal scrolling. `WindowSystemShadow` clamps window bounds to monitor work area and DPI while keeping title bar and footer outside scrolling. Never switch to manual height just to handle overflow.

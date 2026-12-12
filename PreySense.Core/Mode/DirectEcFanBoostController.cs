@@ -29,7 +29,7 @@ public sealed class DirectEcFanBoostController
     public const byte CustomOwnershipMask = 0x30;
 
     // Quanta BIOS SMM / ERAM cached WMI Custom registers in the 0xFE800000 window (+0x5F0..+0x5F2 from ERAM 0xFE800500),
-    // physically verified on both PHN16S-71 (ZBJ-KQ EC 1.08) and PHN16-73 (Macan_ARX EC 1.08):
+    // physically verified on ZBJ-KQ and Macan, with matching handlers on Emira V1.53 and Vantage V1.54:
     // 0x05 = Auto, 0x0F = Custom, 0x0A = Max (0x0564 remains 0x71 in Max).
     public const ulong FanModeMirrorEramOffset = 0x5F0UL;
     public const ulong CachedCpuBoostEramOffset = 0x5F1UL;
@@ -89,8 +89,14 @@ public sealed class DirectEcFanBoostController
                     return _cachedDirectEcSupport.Value;
 
                 var identity = _wmi.GetSystemIdentity();
-                bool supported = FanHardwareCapabilities.TryGetVerified(identity)?.DirectEcBoostSupported == true &&
-                    NativeEcFanTableController.IsSupportedHardware(backend, identity, out _);
+                var profile = FanHardwareProfileRegistry.TryResolve(identity);
+                bool zpcLayout = profile?.Family == FanFamilyId.Zpc;
+                bool supported = profile?.Capabilities.DirectEcBoostSupported == true &&
+                    (zpcLayout
+                        // The native table backend and cached request interface qualify independently.
+                        ? (profile == FanHardwareProfileRegistry.Zpd || ZpcFanReference.MatchesCachedBoost(identity)) &&
+                          backend.TryReadIteEcChipId(out ushort chipId, out _, out _) && chipId == 0x5570
+                        : NativeEcFanTableController.IsSupportedHardware(backend, identity, out _));
                 ulong? verifiedEramBase = null;
                 if (supported &&
                     AcerEramRegion.TryResolveVerified(backend, identity.Model, out ulong eramBase, out _) &&
@@ -244,7 +250,7 @@ public sealed class DirectEcFanBoostController
             return false;
         }
 
-        // On Macan BIOS V1.28, SetGamingFanBehavior loads cached 0x0AF1/0x0AF2 when entering Custom from Auto (0x0AF0 == 0x05).
+        // SetGamingFanBehavior loads cached 0x0AF1/0x0AF2 when entering Custom from Auto (0x0AF0 == 0x05).
         bool stagedFromAuto = modeMirror == FanModeMirrorAuto &&
             backend.WritePhysicalByte(eramBase + CachedCpuBoostEramOffset, cpu) &&
             backend.WritePhysicalByte(eramBase + CachedGpuBoostEramOffset, gpu);

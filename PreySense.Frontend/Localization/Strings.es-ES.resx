@@ -1891,7 +1891,7 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
     <value>Intel Dynamic Tuning EPO se está ejecutando actualmente. Aplique la anulación de Intel EPO en Ajustes de ajuste.</value>
   </data>
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO o Windows sobrescribió el límite de frecuencia de CA solicitado; la configuración de CC sigue activa.</value>
+    <value>Se sobrescribió un ajuste solicitado de la directiva del procesador. Si Intel EPO está activo, aplique la anulación de Intel EPO en los ajustes.</value>
   </data>
   <data name="Intel_EPO_Override_Stale_Warning" xml:space="preserve">
     <value>Se actualizó el controlador Intel DTT o la configuración OEM; vuelva a aplicar o restaurar la anulación granular de EPO.</value>
@@ -1996,18 +1996,27 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
     <value>Este atajo está asignado a {0}. ¿Moverlo a esta acción?</value>
   </data>
   <data name="CPU_Thermal_Limit" xml:space="preserve">
-    <value>Límite térmico de CPU</value>
+    <value>Límite térmico de CPU [PROCHOT]</value>
   </data>
   <data name="CPU_Thermal_Limit_Target" xml:space="preserve">
     <value>Temperatura objetivo</value>
   </data>
   <data name="CPU_Thermal_Limit_Effective_0" xml:space="preserve">
-    <value>Efectivo: {0} °C</value>
+    <value>Temperatura efectiva: {0}</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Tj_Max_0" xml:space="preserve">
+    <value>Tj-Max: {0}</value>
   </data>
   <data name="CPU_Thermal_Limit_Read_Only" xml:space="preserve">
     <value>El límite térmico de CPU es de solo lectura en este firmware.</value>
   </data>
   <data name="CPU_Thermal_Limit_Reset" xml:space="preserve">
-    <value>Restaurar límite térmico de fábrica</value>
+    <value>Restaurar el límite térmico de fábrica de la CPU</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Save" xml:space="preserve">
+    <value>Guardar el límite térmico de la CPU</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Apply_Failed" xml:space="preserve">
+    <value>No se pudo aplicar o verificar el límite térmico de la CPU.</value>
   </data>
 </root>

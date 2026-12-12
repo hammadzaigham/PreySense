@@ -17,6 +17,7 @@
     "PreySense.Core/Mode/DirectEcFanBoostController.cs",
     "PreySense.Core/Mode/CompassFanReference.cs",
     "PreySense.Core/Mode/ZpcFanReference.cs",
+    "PreySense.Core/Mode/ZpdFanReference.cs",
     "PreySense.Core/Mode/MacanFanReference.cs",
     "PreySense.Core/Mode/NativeEcFanTableController.cs",
     "PreySense.Core/Mode/NativeEcFanTableController.Macan.cs",
@@ -85,7 +86,7 @@
       "erm4_base": "0xFE800400",
       "fan_table_layout": "11x11 independent CPU/GPU (10 tables @ 0x10148; XRAM 0x0800..0x0878 + 11 zero pad; Stage 10 ceiling 6000/6100)",
       "cooling_groups_and_selectors": "2 groups via 0x054E bit 0 (ESID); FANM 0x0554; loaded slot 0x016F",
-      "direct_ec_boost": "statically_equivalent_gated (0x0549/0x054A 3 hits each, 0x0564 28 hits, 0x0563 40 hits; BIOS SMM 0xFE800AF0..0xFE800AF2 unverified live)",
+      "direct_ec_boost": "firmware_qualified (V1.53 ODM SMM and EC handler parity with physically verified Macan, verified Predator ERAM and applied EFN readback at runtime)",
       "software_fan_control": "Native-table Software Custom curve and factory restoration via Auto physically confirmed in the Turbo/AC report series",
       "firmware_fan_control": "Turbo/AC (WMI 0x05 -> FANM 0) physically verified: independent CPU response, both fans stopped at 0 RPM, restarted and restored via Auto; non-Turbo slots unverified",
       "telemetry_registers": "CTMP 0x0558 (14 hits), GTMP 0x0559 (18 hits), CPUF 0x055C (9 hits), GPUF 0x056A (9 hits)",
@@ -93,9 +94,30 @@
       "charging_gpu_display_lighting": "EUBC 0x0B4D present; ENEK5130 collections 1-4 (FF59/FF5A:0001) + 1025174B",
       "qualification_status": "physical_turbo_ac_fans_and_barrel_actp_230_330",
       "blockers": [
-        "Physical Custom/override entry & release validation needed before enabling DirectEcBoostSupported",
         "Physical non-Turbo FANM and loaded-slot mapping",
         "Sunrex 667B OFF/WAVE/NEON confirmation with OEM report capture; ENEK5130 lid/side target mapping"
+      ]
+    },
+    {
+      "model": "Predator PH18-73",
+      "family": "Predator",
+      "board_id": "Vantage_ARX / ZPD",
+      "bios_version": "V1.54",
+      "ec_version": "1.09",
+      "ec_architecture": "Quanta-ITE-IT5570 (0x5570)",
+      "ec_sha256": "05606e13e7da8f1b23ce3fedbc6c59910a962304cb4edb3338b67c54644e9bbc",
+      "eram_base": "0xFE800500",
+      "erm4_base": "0xFE800400",
+      "fan_table_layout": "11x11 independent (10 tables @ 0x10148; XRAM 0x0800..0x0878 + 11 zero bytes; Stage 10 5000/5000 RPM)",
+      "cooling_groups_and_selectors": "2 variants via 0x054E bit 0, FANM 0x0554; physical Turbo maps WMI 0x05 to FANM 0",
+      "direct_ec_boost": "firmware_qualified cached EFN, parity with Macan and Emira, runtime ERAM and applied-value checks",
+      "software_fan_control": "Firmware-qualified OEM Auto native-table Software Custom on AC",
+      "firmware_fan_control": "Firmware-qualified on AC with runtime mode-specific factory match, protected terminal and rollback",
+      "actp_status": "Firmware-qualified barrel 0x07 (180 W / 4480), 0x08 (230 W / 5632), 0x0B (400 W / 5760), verified stock tuple. 0x09 sends 8064 to the charger's InputCurrent register and is gated.",
+      "qualification_status": "firmware_qualified_with_physical_baseline",
+      "blockers": [
+        "330 W actual input-current calibration and nonbarrel transition semantics",
+        "Physical write transitions and electrical verification remain unmeasured"
       ]
     },
     {

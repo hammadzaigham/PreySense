@@ -29,11 +29,17 @@ public static class ZpcFanReference
         return true;
     }
 
+    public static bool IsModel(string? model) =>
+        string.Equals(model?.Trim(), "Predator PH16-73", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(model?.Trim(), "PH16-73", StringComparison.OrdinalIgnoreCase);
+
     public static bool Matches(FanReferenceIdentity? identity) =>
-        identity?.Model?.Trim() is { } model &&
-        (model.Equals("Predator PH16-73", StringComparison.OrdinalIgnoreCase) ||
-         model.Equals("PH16-73", StringComparison.OrdinalIgnoreCase)) &&
-        identity.EcVersion?.Trim() is "1.05" or "1.5";
+        IsModel(identity?.Model) && identity?.EcVersion?.Trim() is "1.05" or "1.5";
+
+    internal static bool MatchesCachedBoost(FanReferenceIdentity identity) =>
+        Matches(identity) &&
+        string.Equals(identity.BoardProduct?.Trim(), "Emira_ARX", StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(identity.BiosVersion?.Trim().TrimStart('V', 'v'), "1.53", StringComparison.Ordinal);
 
     /// <summary>
     /// Maps a WMI performance mode to its live-verified ZPC <c>FANM</c> slot index.
@@ -64,16 +70,17 @@ public static class ZpcFanReference
 
     /// <summary>Identifies the observed mode by matching both complete reads against the selected ROM table.</summary>
     public static bool TryMatchFactoryCapture(byte wmiMode, byte fanm, int variantBit,
-        ReadOnlySpan<byte> first, ReadOnlySpan<byte> second, out FactoryFanTable? table)
+        ReadOnlySpan<byte> first, ReadOnlySpan<byte> second, out FactoryFanTable? table, bool zpd = false)
     {
         table = null;
         if (wmiMode is not (0x00 or 0x01 or 0x04 or 0x05 or 0x06) ||
             fanm > 4 || variantBit is < 0 or > 1 ||
-            (TryGetVerifiedFanmForWmiMode(wmiMode, out byte knownFanm) && fanm != knownFanm) ||
+            (zpd ? fanm != ZpdFanReference.GetExpectedFanm(wmiMode)
+                 : TryGetVerifiedFanmForWmiMode(wmiMode, out byte knownFanm) && fanm != knownFanm) ||
             first.Length != SnapshotSizeBytes || !first.SequenceEqual(second))
             return false;
 
-        var expected = GetFactoryTable(fanm, variantBit);
+        var expected = zpd ? ZpdFanReference.GetFactoryTable(fanm, variantBit) : GetFactoryTable(fanm, variantBit);
         if (!first.SequenceEqual(ZpcFanTableCompiler.EncodeTable(expected, padToSnapshot132: true)))
             return false;
 

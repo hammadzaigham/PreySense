@@ -38,7 +38,10 @@ public static class ZpcFanProbeTransaction
     public const int ResponseProbeMeasurableRpmThreshold = 150;
 
     /// <summary>Coherent EC snapshot for a ZPC 132-byte fan table window (121-byte 11×11 table + 11 padding bytes) and selector state.</summary>
-    public sealed record Snapshot(byte WmiMode, byte Fanm, int VariantBit, int ActiveStage, byte[] Snapshot132);
+    public sealed record Snapshot(byte WmiMode, byte Fanm, int VariantBit, int ActiveStage, byte[] Snapshot132)
+    {
+        internal bool IsZpd { get; init; }
+    }
 
     /// <summary>
     /// One deterministic single-byte XRAM write step in a bounded probe transaction, with its exact expected
@@ -869,7 +872,7 @@ public static class ZpcFanProbeTransaction
 
         public int MatchState(Snapshot? current)
         {
-            if (current is null || current.WmiMode != _baseline.WmiMode ||
+            if (current is null || current.IsZpd != _baseline.IsZpd || current.WmiMode != _baseline.WmiMode ||
                 current.Fanm != _baseline.Fanm || current.VariantBit != _baseline.VariantBit)
                 return -1;
 
@@ -976,16 +979,27 @@ public static class ZpcFanProbeTransaction
     internal static bool TryPlanFirmwareTransition(Snapshot baseline, byte[] start, byte[] candidate,
         out RpmTablePlan? plan, out string? detail)
     {
-        plan = null;
-        if (candidate.Length != SnapshotSizeBytes || start.Length != SnapshotSizeBytes ||
-            !ZpcFanReference.TryMatchFactoryCapture(baseline.WmiMode, baseline.Fanm, baseline.VariantBit,
-                baseline.Snapshot132, baseline.Snapshot132, out _))
+        if (!ZpcFanReference.TryMatchFactoryCapture(baseline.WmiMode, baseline.Fanm, baseline.VariantBit,
+                baseline.Snapshot132, baseline.Snapshot132, out var factory, zpd: baseline.IsZpd) || factory is null)
         {
-            detail = "Requires complete snapshots and an exact selected factory baseline.";
+            plan = null;
+            detail = "Requires an exact selected factory baseline.";
             return false;
         }
 
-        var reference = ZpcFanReference.GetFactoryTable(baseline.Fanm, baseline.VariantBit);
+        return TryPlanFirmwareTransition(baseline, start, candidate, new ZpcFanTable(factory.Stages), out plan, out detail);
+    }
+
+    internal static bool TryPlanFirmwareTransition(Snapshot baseline, byte[] start, byte[] candidate,
+        ZpcFanTable reference, out RpmTablePlan? plan, out string? detail)
+    {
+        plan = null;
+        if (candidate.Length != SnapshotSizeBytes || start.Length != SnapshotSizeBytes)
+        {
+            detail = "Requires complete fan table snapshots.";
+            return false;
+        }
+
         byte[] running = start.ToArray();
         if (!candidate.AsSpan(TerminalStageIndex * RecordSize).SequenceEqual(running.AsSpan(TerminalStageIndex * RecordSize)) ||
             !candidate.AsSpan(6, 4).SequenceEqual(running.AsSpan(6, 4)))

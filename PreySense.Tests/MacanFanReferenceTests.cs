@@ -115,7 +115,11 @@ public sealed class MacanFanReferenceTests
     }
 
     [TestMethod]
-    public void MacanDirectEcBoost_StagesCachedRequestsOnAutoEntry_WritesCachedFirst_DetectsMaxTakeover_AndRecoversOnReadbackMismatch()
+    [DataRow("Predator PHN16-73", "V1.28", "1.08", "Macan_ARX")]
+    [DataRow("Predator PH16-73", "V1.53", "1.05", "Emira_ARX")]
+    [DataRow("Predator PH18-73", "V1.54", "1.09", "Vantage_ARX")]
+    public void CachedDirectEcBoostStagesRequestsDetectsMaxTakeoverAndRecoversOnMismatch(
+        string model, string biosVersion, string ecVersion, string boardProduct)
     {
         AcerEramRegion.Reset();
         AcerErm4Table.Reset();
@@ -127,9 +131,10 @@ public sealed class MacanFanReferenceTests
         ops.PhysicalBytes[eram + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorAuto;
 
         using var backend = CreateInitializedBackend(ops);
-        var wmi = new MockBoostWmi(Identity, () =>
+        var identity = new FanReferenceIdentity(model, biosVersion, ecVersion) { BoardProduct = boardProduct };
+        var wmi = new MockBoostWmi(identity, () =>
         {
-            // Simulate Macan BIOS V1.28 SetGamingFanBehavior loading 0x0AF1/0x0AF2 into EFN1/EFN2.
+            // SetGamingFanBehavior loads 0x0AF1/0x0AF2 into EFN1/EFN2.
             ops.PhysicalBytes[eram + DirectEcFanBoostController.CustomFlagsEramOffset] = 0x71;
             ops.PhysicalBytes[eram + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorCustom;
             ops.PhysicalBytes[eram + DirectEcFanBoostController.CpuBoostEramOffset] =

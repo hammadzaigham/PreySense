@@ -68,8 +68,10 @@ public partial class MainViewModel
 
     internal bool SupportsFirmwareFanCurve(byte mode)
     {
-        var layout = GetFanReferenceResolution().Layout;
-        if (layout?.WriteCapability == NativeWriteCapability.FactoryQualifiedRpmTargets)
+        var reference = GetFanReferenceResolution();
+        if (reference.RequiresAcForNativeFanEdits && !IsAcConnected)
+            return false;
+        if (reference.Layout?.WriteCapability == NativeWriteCapability.FactoryQualifiedRpmTargets)
             return (_hw.IsNativeFanTableSupported || _hw.IsZpcFirmwareFanTableSupported) && TryGetFactoryFanTable(mode) is not null;
         return _hw.IsNativeFanTableSupported;
     }
@@ -109,7 +111,7 @@ public partial class MainViewModel
                 directDetail = ecDetail;
             }
             FactoryFanTable? observedFactoryTable = null;
-            if (ZpcFanReference.Matches(identity) &&
+            if (_hw.IsZpcFirmwareFanTableSupported &&
                 _hw.TryGetPowerMode(out byte previewMode) &&
                 _hw.TryReadLiveEcFanTable(previewMode, directVariant ?? 0, out var previewTable, out string? previewDetail))
             {
@@ -479,9 +481,15 @@ public partial class MainViewModel
         profile?.CustomMethod != CustomFanControlMethod.NativeEc && SupportsFirmwareFanCurve(mode);
 
     internal bool SupportsFanCurvesFor(byte mode, FanCurveProfile? profile) =>
-        IsDirectEcBoostSupported ||
+        SupportsDirectSoftwareCurve(profile) ||
         (UseNativeCurve(profile) && SupportsFirmwareFanCurve(mode)) ||
         SupportsZpcNativeSoftwareCurve(mode, profile) || SupportsDiscoveryNativeSoftwareCurve(mode, profile);
+
+    private bool SupportsDirectSoftwareCurve(FanCurveProfile? profile) =>
+        IsDirectEcBoostSupported &&
+        (_fanReferenceResolution?.Layout != NativeFanTableLayout.Emira ||
+            (profile?.CustomMethod != CustomFanControlMethod.NativeEc &&
+             profile?.SoftwareCoolingPoints is not [{ CpuTargetRpm: not null }, ..]));
 
     private bool UseNativeCurve(FanCurveProfile? profile) =>
         _fanReferenceResolution?.Layout != NativeFanTableLayout.Emira ||
@@ -557,7 +565,7 @@ public partial class MainViewModel
                 _runningFanProfileMode = mode;
                 _hw.InvalidateFanTargets();
             }
-            bool directEcSupported = _hw.IsDirectEcBoostSupported;
+            bool directEcSupported = SupportsDirectSoftwareCurve(_runningFanProfile);
             bool nativeTableSupported = SupportsFirmwareFanCurve(mode);
             bool zpcSoftware = SupportsZpcNativeSoftwareCurve(mode, _runningFanProfile) || SupportsDiscoveryNativeSoftwareCurve(mode, _runningFanProfile);
             bool supportsCurves = (nativeTableSupported && UseNativeCurve(_runningFanProfile)) ||
@@ -843,7 +851,7 @@ public partial class MainViewModel
         }
 
         byte[] table = discovery ? DiscoveryFanReference.BuildSoftwareTargets(factory, cpu, gpu)
-            : ZpcFanTableCompiler.BuildSoftwareTargets((byte)factory.EcModeCode, factory.VariantBit, cpu, gpu);
+            : ZpcFanTableCompiler.BuildSoftwareTargets(factory, cpu, gpu);
         _nativeEcTableMode = mode;
         if (!_hw.TryApplyNativeEcFanTable(mode, table, out string detail))
         {
@@ -869,7 +877,7 @@ public partial class MainViewModel
         IFanHardwareAdapter adapter = factory.Layout == NativeFanTableLayout.Discovery
             ? new DiscoveryFanAdapter(new DiscoveryFirmwareFanController(() => null, () => null, (out byte m) => { m = 0xFF; return false; }, () => false), () => (false, 0xFF))
             : factory.Layout == NativeFanTableLayout.Emira
-                ? new ZpcFanAdapter(new ZpcFirmwareFanController(() => null, () => null, (out byte m) => { m = 0xFF; return false; }, () => false), () => null, () => (false, 0xFF))
+                ? new ZpcFanAdapter(new ZpcFirmwareFanController(() => null, () => null, (out byte m) => { m = 0xFF; return false; }, () => false))
                 : factory.Layout == NativeFanTableLayout.Compass
                     ? new CompassFanAdapter(() => null, () => null, () => (false, 0xFF))
                     : new Neo16SMacanFanAdapter(FanFamilyId.Neo16S, () => null, () => null, () => (false, 0xFF));

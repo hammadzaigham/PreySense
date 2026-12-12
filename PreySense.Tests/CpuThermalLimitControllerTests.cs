@@ -19,6 +19,7 @@ public sealed class CpuThermalLimitControllerTests
         Assert.IsTrue(controller.Apply(true, 90, persist: true).Succeeded);
         Assert.AreEqual((FactoryRaw & ~OffsetMask) | (15UL << 24), cpu.Target);
         Assert.AreEqual(90, controller.ReadStatus().EffectiveCelsius);
+        Assert.AreEqual(105, controller.ReadStatus().TjMaxCelsius);
         Assert.AreEqual(97, controller.ReadStatus().FactoryCelsius);
         Assert.IsFalse(controller.Apply(true, 98, persist: true).Succeeded);
         controller.Reconcile();
@@ -71,10 +72,30 @@ public sealed class CpuThermalLimitControllerTests
         using var cpu = new FakeCpu { Target = initial };
         var controller = Create(cpu, store);
         Assert.AreEqual(61, controller.ReadStatus().FactoryCelsius);
-        Assert.IsTrue(controller.Apply(true, 58, persist: true).Succeeded);
-        Assert.AreEqual((initial & ~OffsetMask) | (67UL << 24), cpu.Target);
+        Assert.AreEqual(60, controller.ReadStatus().MinimumCelsius);
+        Assert.IsFalse(controller.Apply(true, 59, persist: true).Succeeded);
+        Assert.IsTrue(controller.Apply(true, 60, persist: true).Succeeded);
+        Assert.AreEqual((initial & ~OffsetMask) | (65UL << 24), cpu.Target);
         Assert.IsTrue(controller.Apply(false, null, persist: true).Succeeded);
         Assert.AreEqual(initial, cpu.Target);
+    }
+
+    [TestMethod]
+    public void NarrowOffsetFieldRaisesMinimumTargetAndPublishesOnlyVerifiedReadback()
+    {
+        using var store = CreateStore();
+        using var cpu = new FakeCpu();
+        var samples = new List<ulong?>();
+        var controller = new CpuThermalLimitController(cpu, store, IntelTccTempMasks.HaswellX,
+            IntelTccTempMasks.HaswellX, () => "hardware", samples.Add);
+        Assert.AreEqual(90, controller.ReadStatus().MinimumCelsius);
+        Assert.IsFalse(controller.Apply(true, 89, persist: true).Succeeded);
+        Assert.IsEmpty(samples);
+
+        Assert.IsTrue(controller.Apply(true, 90, persist: true).Succeeded);
+        Assert.AreEqual(90, CpuProchotReadback.TryDecode(samples.Single()!.Value, IntelTccTempMasks.HaswellX)?.ActivationTemperatureCelsius);
+        Assert.IsTrue(controller.Apply(false, null, persist: true).Succeeded);
+        Assert.AreEqual(FactoryRaw, samples.Last());
     }
 
     [TestMethod]

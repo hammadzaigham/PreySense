@@ -153,5 +153,5 @@ SteamGridDB rejected the old fixed-dimension grid query for the local Modern War
    - Live telemetry (instantaneous core frequency) is kept strictly separate from hardware capability bounds and Windows policy caps.
 
 ### Granular Intel EPO Override
-- `IntelEpoOverrideService` strips only `FrequencyCap*` and `EnergyPerfPreference*` entries for the detected CPU ID from `DriverData\Intel\DTT\configuration\epo.config`, leaving all other Intel Dynamic Tuning thermal, power, and acoustic policies untouched.
+- `IntelEpoOverrideService` strips `FrequencyCapAtom` and `FrequencyCapCore` entries from AC and battery `ProcPower` policy packages in `DriverData\Intel\DTT\configuration\epo.config`. It preserves energy-performance preferences, core parking, and the remaining Intel Dynamic Tuning policies.
 - Reloads `Dptf.dll` / `DptfPolicyEnergyPerformanceOptimizer.dll` by restarting only the `DTTEXTCOMPONENT` UMDF device via native `cfgmgr32.dll` (`CM_Locate_DevNodeW`, `CM_Disable_DevNode`, `CM_Enable_DevNode`).

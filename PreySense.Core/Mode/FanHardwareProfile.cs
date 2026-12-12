@@ -96,7 +96,17 @@ public static class FanHardwareProfileRegistry
         capabilities: FanHardwareCapabilities.Ph1673Ec105,
         supportsDirectEcVariantSelector: true,
         resolveReference: (identity, _, _, directEcVariantBit, directEcDetail, observedFactoryTable) =>
-            FanReferenceResolver.ResolvePh1673Preview(identity, directEcVariantBit, directEcDetail, observedFactoryTable));
+            FanReferenceResolver.ResolveZpcLayoutPreview(identity, directEcVariantBit, directEcDetail, observedFactoryTable));
+
+    public static FanHardwareProfile Zpd { get; } = new(
+        family: FanFamilyId.Zpc,
+        profileId: "Zpd",
+        matches: ZpdFanReference.Matches,
+        layout: NativeFanTableLayout.Emira,
+        capabilities: FanHardwareCapabilities.Ph1873Ec109,
+        supportsDirectEcVariantSelector: true,
+        resolveReference: (identity, _, _, directEcVariantBit, directEcDetail, observedFactoryTable) =>
+            FanReferenceResolver.ResolveZpcLayoutPreview(identity, directEcVariantBit, directEcDetail, observedFactoryTable));
 
     public static IReadOnlyList<FanHardwareProfile> AllProfiles { get; } =
     [
@@ -104,7 +114,8 @@ public static class FanHardwareProfileRegistry
         Macan,
         Compass,
         Discovery,
-        Zpc
+        Zpc,
+        Zpd
     ];
 
     public static FanHardwareProfile? TryResolve(FanReferenceIdentity? identity)

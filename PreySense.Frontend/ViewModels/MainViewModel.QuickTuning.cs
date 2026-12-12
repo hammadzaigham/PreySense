@@ -92,6 +92,17 @@ public partial class MainViewModel
         return target is > 0 ? target : null;
     }
 
+    private Task<bool> ApplyQuickTuningProcessorPolicyAsync(QuickTuningState state,
+        Core.Configuration.ModeTuningConfig saved)
+    {
+        if (ProcessorSchemeStore is null && _hw is not ProductionHardwareService)
+            return Task.FromResult(true);
+
+        return ApplyProcessorPolicyRequestAsync(ResolveGameProcessorPolicy(state.ApplyCpuProcessorPolicy,
+            state.CpuPCoreMaxFrequencyMhz, state.CpuECoreMaxFrequencyMhz,
+            state.ApplyCpuBoost ? state.CpuBoostMode : null, saved, includeBoost: CpuBoostWriter is null));
+    }
+
     internal QuickTuningState? GetQuickTuningState(long generation)
     {
         if (!IsQuickTuningSessionCurrent(generation) || _activeGameTuning is not { } plan)
@@ -417,36 +428,18 @@ public partial class MainViewModel
 
                     bool effectiveApplyFreq = applyingProcessorPolicy || (!disablingProcessorPolicy && current.ApplyCpuProcessorPolicy);
                     bool effectiveApplyBoost = applyingCpuBoost || (!disablingCpuBoost && current.ApplyCpuBoost);
-                    int? effectivePCore = effectiveApplyFreq ? targetPCoreMaxFreq : null;
-                    int? effectiveECore = effectiveApplyFreq ? targetECoreMaxFreq : null;
-                    int? effectiveBoost = effectiveApplyBoost ? targetCpuBoostMode : null;
-
-                    if (effectiveApplyFreq || effectiveApplyBoost)
+                    if (!await ApplyQuickTuningProcessorPolicyAsync(current with
                     {
-                        bool inheritMode = saved.ApplyCpuProcessorPolicy;
-                        int? modeBoost = CpuBoostWriter is null && saved.ApplyCpuBoost ? saved.EffectiveCpuBoostMode : null;
-                        int? resolvedBoost = CpuBoostWriter is null ? (effectiveBoost ?? modeBoost) : null;
-                        var policyRequest = new ProcessorPolicyRequest(
-                            ApplyEnabled: effectiveApplyFreq || inheritMode || resolvedBoost.HasValue,
-                            PCoreMaxFrequencyMhz: effectiveApplyFreq ? (effectivePCore ?? (inheritMode ? saved.CpuPCoreMaxFrequencyMhz : null)) : (inheritMode ? saved.CpuPCoreMaxFrequencyMhz : null),
-                            ECoreMaxFrequencyMhz: effectiveApplyFreq ? (effectiveECore ?? (inheritMode ? saved.CpuECoreMaxFrequencyMhz : null)) : (inheritMode ? saved.CpuECoreMaxFrequencyMhz : null),
-                            BoostMode: resolvedBoost);
-                        if ((ProcessorSchemeStore is not null || _hw is ProductionHardwareService) &&
-                            !await ApplyProcessorPolicyRequestAsync(policyRequest))
-                        {
-                            return string.IsNullOrEmpty(DiagnosticMessage)
-                                ? LocalizationService.Get("Could_not_apply")
-                                : DiagnosticMessage;
-                        }
-                    }
-                    else
+                        ApplyCpuProcessorPolicy = effectiveApplyFreq,
+                        CpuPCoreMaxFrequencyMhz = targetPCoreMaxFreq,
+                        CpuECoreMaxFrequencyMhz = targetECoreMaxFreq,
+                        ApplyCpuBoost = effectiveApplyBoost,
+                        CpuBoostMode = targetCpuBoostMode
+                    }, saved))
                     {
-                        if (!await ApplyCpuProcessorPolicyForModeAsync(current.PowerMode))
-                        {
-                            return string.IsNullOrEmpty(DiagnosticMessage)
-                                ? LocalizationService.Get("Could_not_apply")
-                                : DiagnosticMessage;
-                        }
+                        return string.IsNullOrEmpty(DiagnosticMessage)
+                            ? LocalizationService.Get("Could_not_apply")
+                            : DiagnosticMessage;
                     }
 
                     if (applyingProcessorPolicy)

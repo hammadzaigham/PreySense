@@ -1,11 +1,12 @@
 using PreySense.Core.Configuration;
 using PreySense.Core.Services;
+using PreySense.Mode;
 
 namespace PreySense.Core.Hardware;
 
 public readonly record struct CpuThermalLimitStatus(
     int? EffectiveCelsius, int? FactoryCelsius, bool CanWrite, bool Enabled, int? TargetCelsius, bool RequiresReset,
-    int MinimumCelsius = CpuProchotReadback.MinThermalCelsius);
+    int MinimumCelsius = CpuThermalLimitController.MinimumTargetCelsius, int? TjMaxCelsius = null);
 
 public readonly record struct CpuThermalLimitResult(bool Succeeded, string Detail);
 
@@ -14,6 +15,7 @@ public sealed class CpuThermalLimitController(
     ICpuDriverBackend backend, ConfigurationService store, IntelTccTempMasks readMasks,
     IntelTccTempMasks? writeMasks, Func<string?> hardwareKey, Action<ulong?> publishReadback)
 {
+    public const int MinimumTargetCelsius = 60;
     private const uint PlatformInfoMsr = 0xCE;
     private const ulong ProgrammableOffsetBit = 1UL << 30;
     private readonly object _gate = new();
@@ -26,15 +28,16 @@ public sealed class CpuThermalLimitController(
             var saved = store.GetCurrent().Tuning.CpuThermalLimit;
             var request = _sessionRequest ?? (saved?.Enabled == true, saved?.TargetCelsius);
             bool requiresReset = request.Item1 || saved is { Enabled: true } or { RestorePending: true };
-            var reading = Read(out _, out bool programmable);
+            var reading = Read(out ulong raw, out bool programmable);
             if (reading is not { } live)
-                return new(null, null, false, request.Item1, request.Item2, requiresReset);
+                return new(null, null, false, request.Item1, request.Item2, requiresReset,
+                    TjMaxCelsius: IntelCpuTemperature.DecodeTjMaxCelsius(raw));
 
             string? key = programmable ? hardwareKey() : null;
             var baseline = MatchBaseline(saved?.Baseline, key, live);
             int factory = baseline is null ? live.ActivationTemperatureCelsius : live.TjMaxCelsius - baseline.OffsetCelsius;
             return new(live.ActivationTemperatureCelsius, factory, key is not null,
-                request.Item1, request.Item2, requiresReset, GetMinimumCelsius(live));
+                request.Item1, request.Item2, requiresReset, GetMinimumCelsius(live), live.TjMaxCelsius);
         }
     }
 
@@ -75,6 +78,7 @@ public sealed class CpuThermalLimitController(
         {
             if (persist) Save(new(TargetCelsius: targetCelsius));
             _sessionRequest = null;
+            publishReadback(raw);
             return new(true, "The CPU thermal limit is already unmanaged.");
         }
         if (baseline is null)
@@ -171,7 +175,10 @@ public sealed class CpuThermalLimitController(
         raw = 0;
         programmable = false;
         if (!backend.IsInitialized || !backend.ReadMsr(CpuProchotReadback.TemperatureTargetMsr, out raw))
+        {
+            raw = 0;
             return null;
+        }
         var reading = CpuProchotReadback.TryDecode(raw, readMasks);
         programmable = writeMasks is { } masks && masks == readMasks && reading is { Locked: false } &&
             backend.ReadMsr(PlatformInfoMsr, out ulong info) && (info & ProgrammableOffsetBit) != 0;
@@ -188,7 +195,7 @@ public sealed class CpuThermalLimitController(
         (raw & ~((ulong)masks.TccOffset << 24)) | ((ulong)offset << 24);
 
     private static int GetMinimumCelsius(CpuProchotReadback.Snapshot live) =>
-        Math.Max(CpuProchotReadback.MinThermalCelsius, live.TjMaxCelsius - (int)live.TccOffsetMask);
+        Math.Max(MinimumTargetCelsius, live.TjMaxCelsius - (int)live.TccOffsetMask);
 
     private void Save(CpuThermalLimitSettings settings) => store.Update(cfg => cfg.Tuning.CpuThermalLimit = settings);
 }

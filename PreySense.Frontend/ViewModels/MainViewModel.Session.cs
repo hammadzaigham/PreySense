@@ -263,8 +263,15 @@ namespace PreySense.Frontend.ViewModels
                         GameModeStatus = result.Status;
                         return false;
                     }
+                    var tuning = (TuningConfigurationReader?.Invoke() ??
+                        (ResolveProcessorPolicyConfigStore() ?? TuningStore).GetCurrent()).Tuning;
+                    bool policyVerified = await ApplyQuickTuningProcessorPolicyAsync(current,
+                        ProfileForMode(tuning, current.PowerMode));
+                    if (!policyVerified)
+                        GameModeStatus = string.IsNullOrEmpty(DiagnosticMessage)
+                            ? LocalizationService.Get("Could_not_apply") : DiagnosticMessage;
                     await ApplyTemporaryFanModeAsync(current.PowerMode, current.FanMode, CancellationToken.None);
-                    return true;
+                    return policyVerified;
                 }
                 finally { ExitModeSwitchGate(); }
             }

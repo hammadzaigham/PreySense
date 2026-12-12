@@ -92,6 +92,11 @@ public sealed class AdapterPowerLimitService
     private static readonly AdapterPowerLimitProfile ZpcProfile = new(
         "PH16-73", "Predator ZPC ACTP", "ACTP (0x6D)", ActpPhysicalAddress, Preset330WWatts, "330 W", false,
         [new(Preset180WCode, Preset180WWatts), new(Preset230WCode, FactoryDefaultWatts), new(Preset330WCode, Preset330WWatts)]);
+    private const byte ZpdFactoryActpCode = 0x0B;
+    // ZPD 0x09 raises the charger InputCurrent word above the 0x0B factory value.
+    private static readonly AdapterPowerLimitProfile ZpdProfile = new(
+        "PH18-73", "Predator ZPD ACTP", "ACTP (0x6D)", ActpPhysicalAddress, 400, "400 W", false,
+        [new(Preset180WCode, Preset180WWatts), new(Preset230WCode, FactoryDefaultWatts), new(ZpdFactoryActpCode, 400)]);
     private static readonly AdapterPowerLimitProfile ZgrjProfile = new(
         "PHN16-71", "Predator ZGRJ ACTP", "ACTP (0x6D)", QuantaNitroActpPhysicalAddress, FactoryDefaultWatts, "230 W", false,
         [new(Preset230WCode, FactoryDefaultWatts), new(Preset330WCode, Preset330WWatts, IsExperimental: true)]);
@@ -225,6 +230,21 @@ public sealed class AdapterPowerLimitService
                 new(Preset330WCode, Preset330WWatts, IsExperimental: true)
             ]
         },
+        new(
+            ModelId: "PH18-73",
+            PlatformName: "Predator ZPD EC (Vantage_ARX)",
+            RegisterName: "ACTP (0x6D)",
+            EramBaseAddress: AcerEramRegion.Phn16s71Base,
+            ActpPhysicalAddress: ActpPhysicalAddress,
+            BootPolicyWattageXramAddress: 0x012E,
+            ChargerInputCurrentXramAddress: 0x05DE,
+            Notes: "ZPD EC 1.09 boots with code 0x0B. The nominal labels and charger input-current requests are distinct.")
+        {
+            NominalPresets =
+            [
+                new(0x07, 180), new(0x08, 230), new(0x09, 330), new(0x0A, 140), new(0x0B, 400)
+            ]
+        },
         // Both captured Compass DSDTs define ACTP in this ERAM window.
         new(
             ModelId: "PHN16-71",
@@ -295,6 +315,8 @@ public sealed class AdapterPowerLimitService
                 return MacanProfile;
             if (MatchesModelToken(model, ZpcProfile.ModelId) && ZpcFanReference.Matches(identity))
                 return ZpcProfile;
+            if (MatchesModelToken(model, ZpdProfile.ModelId) && ZpdFanReference.Matches(identity))
+                return ZpdProfile;
             if (MatchesModelToken(model, ZgrjProfile.ModelId) && CompassFanReference.Matches(identity))
                 return ZgrjProfile;
             if (DiscoveryFanReference.Matches(identity))
@@ -326,6 +348,7 @@ public sealed class AdapterPowerLimitService
                 return true;
             return MatchesModelToken(model, MacanProfile.ModelId) ||
                    MatchesModelToken(model, ZpcProfile.ModelId) ||
+                   MatchesModelToken(model, ZpdProfile.ModelId) ||
                    MatchesModelToken(model, ZgrjProfile.ModelId) ||
                    MatchesModelToken(model, DiscoveryProfile.ModelId) ||
                    MatchesModelToken(model, EqsProfile.ModelId);
@@ -485,7 +508,9 @@ public sealed class AdapterPowerLimitService
             return false;
         }
 
-        string readiness = profile.IsLiveTested
+        string readiness = ReferenceEquals(profile, ZpdProfile)
+            ? "Ready (firmware-qualified barrel presets with charger staging verification)."
+            : profile.IsLiveTested
             ? "Ready (EC preset register control; electrical draw / PSYS enforcement not verified)."
             : $"Ready ({profile.ModelId} {profile.PlatformName} — statically matched; live hardware validation pending). EC preset register only.";
 
@@ -650,6 +675,14 @@ public sealed class AdapterPowerLimitService
         if (profile is null)
             return new(false, inletKind, "No verified writable ACTP / ProjectHook profile for this model.");
 
+        if (ReferenceEquals(profile, ZpdProfile))
+        {
+            bool verifiedBarrel = inletKind == PowerInletKind.Barrel && telemetry?.SourceMirrorMatches == true;
+            return new(verifiedBarrel, inletKind, verifiedBarrel
+                ? "Verify the current ZPD barrel ACTP code and charger staging."
+                : "This adapter preset requires a verified barrel power connection.");
+        }
+
         if (IsPredatorActp(profile))
         {
             if (telemetry?.SourceMirrorMatches != true)
@@ -740,7 +773,7 @@ public sealed class AdapterPowerLimitService
                 $"Safety abort: {profile.RegisterName} at 0x{address:X8} returned unexpected value 0x{beforeCode:X2}. Writable address alone is not treated as compatible.");
         }
 
-        if (beforeCode == requestedCode)
+        if (beforeCode == requestedCode && !ReferenceEquals(profile, ZpdProfile))
             return new(true, watts, requestedCode, beforeWatts, beforeCode,
                 $"EC already reports the configured {watts} W preset.");
 
@@ -780,7 +813,7 @@ public sealed class AdapterPowerLimitService
     }
 
     private static bool UsesChargerStaging(AdapterPowerLimitProfile profile) =>
-        ReferenceEquals(profile, MacanProfile) || ReferenceEquals(profile, ZpcProfile) ||
+        ReferenceEquals(profile, MacanProfile) || ReferenceEquals(profile, ZpcProfile) || ReferenceEquals(profile, ZpdProfile) ||
         ReferenceEquals(profile, ZgrjProfile) || IsDiscoveryActp(profile);
 
     private static bool IsDiscoveryActp(AdapterPowerLimitProfile profile) =>
@@ -796,9 +829,14 @@ public sealed class AdapterPowerLimitService
             return new(false, watts, requested, null, baseline, "ACTP requires the qualified ITE controller.");
 
         var inlet = GetBarrelPresetApplicability();
+        bool zpd = ReferenceEquals(profile, ZpdProfile);
         if (!inlet.CanApply || !TryUseBarrelStaging(out bool verifyStaging) ||
-            !backend.ReadPhysicalByte(address, out byte before) || before != baseline)
+            !backend.ReadPhysicalByte(address, out byte before) || before != baseline ||
+            (zpd && !MatchesLivePolicy(baseline)))
             return new(false, watts, requested, null, baseline, "ACTP baseline or active charger policy could not be verified.");
+
+        if (baseline == requested)
+            return new(true, watts, requested, watts, requested, "The ZPD barrel ACTP code and charger staging already match.");
 
         bool written = backend.WritePhysicalByte(address, requested);
         if (written && WaitForPolicy(requested))
@@ -829,9 +867,11 @@ public sealed class AdapterPowerLimitService
 
         bool WaitForPolicy(byte code)
         {
+            int consecutiveMatches = 0;
             for (int attempt = 0; attempt < 8; attempt++)
             {
-                if (MatchesLivePolicy(code))
+                consecutiveMatches = MatchesLivePolicy(code) ? consecutiveMatches + 1 : 0;
+                if (consecutiveMatches >= (zpd ? 2 : 1))
                     return true;
                 if (!HasSameInlet())
                     return false;
@@ -849,18 +889,22 @@ public sealed class AdapterPowerLimitService
             if (!verifyStaging)
                 return true;
 
-            int expected = code switch
-            {
-                Preset230WCode when ReferenceEquals(profile, ZgrjProfile) => 5760,
-                0x09 or 0x0A when profile.ModelId == "PHN16S-71" => 8064,
-                _ => GetZpcChargerStaging(code) ?? -1
-            };
+            int? expected = GetQualifiedChargerStaging(profile, code);
             byte[] staging = new byte[2];
-            return expected >= 0 && backend.TryReadIteEcXramBytes(0x05DE, staging, out _) &&
+            return expected.HasValue && backend.TryReadIteEcXramBytes(0x05DE, staging, out _) &&
                 BinaryPrimitives.ReadUInt16LittleEndian(staging) == expected &&
-                backend.ReadPhysicalByte(address, out live) && live == code;
+                backend.ReadPhysicalByte(address, out live) && live == code && (!zpd || HasSameInlet());
         }
     }
+
+    internal static int? GetQualifiedChargerStaging(AdapterPowerLimitProfile profile, byte code) => code switch
+    {
+        ZpdFactoryActpCode when ReferenceEquals(profile, ZpdProfile) => 5760,
+        not (Preset180WCode or Preset230WCode) when ReferenceEquals(profile, ZpdProfile) => null,
+        Preset230WCode when ReferenceEquals(profile, ZgrjProfile) => 5760,
+        0x09 or 0x0A when profile.ModelId == "PHN16S-71" => 8064,
+        _ => GetZpcChargerStaging(code)
+    };
 
     internal sealed record ZpcActpJournal(byte BaselineCode, byte RequestedCode);
 

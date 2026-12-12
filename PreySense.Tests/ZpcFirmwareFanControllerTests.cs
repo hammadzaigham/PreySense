@@ -6,6 +6,56 @@ namespace PreySense.Tests;
 public sealed class ZpcFirmwareFanControllerTests
 {
     [TestMethod]
+    public void ZpdRequiresItsOwnFactoryTableAndCanReleaseOwnershipAfterModeReload()
+    {
+        var factory = ZpdFanReference.GetFactoryTable(0, 0).ToFactoryFanTable("Turbo", 0x05, 0, 0);
+        byte[] baseline = ZpcFanTableCompiler.EncodeTable(new ZpcFanTable(factory.Stages), padToSnapshot132: true);
+        byte[] live = baseline.ToArray();
+        bool ac = false;
+        byte mode = 0x05;
+        byte fanm = 0;
+        int writes = 0;
+        var controller = new ZpcFirmwareFanController(
+            () => new ZpcFanProbeTransaction.Snapshot(mode, fanm, 0, 0, live.ToArray()) { IsZpd = true },
+            (address, value) =>
+            {
+                writes++;
+                live[address - ZpcFanProbeTransaction.TableBaseAddress] = value;
+                return true;
+            },
+            () => true, isAcPowered: () => ac);
+        var candidate = ZpcFanTableCompiler.BuildSoftwareTargets(factory, 5050, 2950);
+        Assert.AreEqual(5000, ZpcFanReference.DecodeTable(candidate).Stages[1].CpuTargetRpm);
+        Assert.IsFalse(controller.TryApply(mode, candidate, out _));
+        Assert.AreEqual(0, writes);
+
+        ac = true;
+        live = ZpcFanTableCompiler.EncodeTable(ZpcFanReference.GetFactoryTable(0, 0), padToSnapshot132: true);
+        Assert.IsFalse(controller.TryApply(mode, candidate, out _));
+        Assert.AreEqual(0, writes);
+
+        live = baseline.ToArray();
+        Assert.IsTrue(controller.TryApply(mode, candidate, out var detail), detail);
+        CollectionAssert.AreEqual(candidate, live);
+        CollectionAssert.AreEqual(baseline[110..], live[110..], "The terminal record and trailing bytes are protected.");
+        Assert.IsTrue(controller.TryRestore(out detail), detail);
+        CollectionAssert.AreEqual(baseline, live);
+
+        Assert.IsTrue(controller.TryApply(mode, candidate, out detail), detail);
+        mode = 0x04;
+        fanm = 1;
+        live = ZpcFanTableCompiler.EncodeTable(ZpdFanReference.GetFactoryTable(1, 0), padToSnapshot132: true);
+        int beforeRestore = writes;
+        Assert.IsTrue(controller.TryRestore(out detail), detail);
+        Assert.IsFalse(controller.HasOwnedTable);
+        Assert.AreEqual(beforeRestore, writes, "The exact factory reload releases ownership without rewriting the new mode.");
+        Assert.IsNotNull(controller.ReadLiveFactory(mode, forEditing: true));
+        fanm = 2;
+        live = ZpcFanTableCompiler.EncodeTable(ZpdFanReference.GetFactoryTable(fanm, 0), padToSnapshot132: true);
+        Assert.IsNull(controller.ReadLiveFactory(mode, forEditing: true), "A stable table for the wrong mode is insufficient.");
+    }
+
+    [TestMethod]
     public void ApplyAndRestore_UsesObservedModeAndLeavesExactFactoryBytes()
     {
         var fixture = new Fixture();
