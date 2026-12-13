@@ -156,7 +156,7 @@ public class RefreshRateReadbackTests
             if (args.PropertyName == nameof(vm.SelectedRefreshRateOption)) notifications++;
         };
         typeof(MainViewModel).GetMethod("ApplyRefreshRateOptions", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(vm, [new List<int> { 60, 240 }, 240, false]);
+            .Invoke(vm, [new List<int> { 60, 240 }, 240]);
         CollectionAssert.AreEqual(new[] { "240 Hz", "60 Hz" }, vm.AvailableRefreshRates.ToArray());
         Assert.AreEqual("240 Hz", vm.SelectedRefreshRateOption);
         Assert.AreEqual(1, notifications);
@@ -170,7 +170,7 @@ public class RefreshRateReadbackTests
         var apply = typeof(MainViewModel).GetMethod("ApplyRefreshRateOptions", BindingFlags.NonPublic | BindingFlags.Instance)!;
 
         vm.SetRefreshRateUiActive(false);
-        apply.Invoke(vm, [new List<int> { 240, 120, 100 }, 240, false]);
+        apply.Invoke(vm, [new List<int> { 240, 120, 100 }, 240]);
 
         // Authoritative backend rate tracking updates; ComboBox-bound collection stays put while hidden.
         Assert.AreEqual(240, vm.CurrentRefreshRate);
@@ -183,19 +183,19 @@ public class RefreshRateReadbackTests
     }
 
     [TestMethod]
-    public void VisibleDashboardPreservesRefreshSelectionDuringDisplayReturn()
+    public void VisibleDashboardPublishesBothDisplayRouteSnapshots()
     {
         var vm = Create(new DisplayHardware());
         vm.SelectedRefreshRateOption = "240 Hz";
         var apply = typeof(MainViewModel).GetMethod("ApplyRefreshRateOptions", BindingFlags.NonPublic | BindingFlags.Instance)!;
 
-        apply.Invoke(vm, [new List<int> { 240, 120, 100 }, 120, true]);
+        apply.Invoke(vm, [new List<int> { 240, 120, 100 }, 120]);
 
         Assert.AreEqual(120, vm.CurrentRefreshRate);
-        CollectionAssert.AreEqual(new[] { "240 Hz", "120 Hz", "60 Hz" }, vm.AvailableRefreshRates.ToArray());
-        Assert.AreEqual("240 Hz", vm.SelectedRefreshRateOption);
+        CollectionAssert.AreEqual(new[] { "240 Hz", "120 Hz", "100 Hz" }, vm.AvailableRefreshRates.ToArray());
+        Assert.AreEqual("120 Hz", vm.SelectedRefreshRateOption);
 
-        apply.Invoke(vm, [new List<int> { 240, 144, 120, 60 }, 144, false]);
+        apply.Invoke(vm, [new List<int> { 240, 144, 120, 60 }, 144]);
 
         CollectionAssert.AreEqual(new[] { "240 Hz", "144 Hz", "120 Hz", "60 Hz" }, vm.AvailableRefreshRates.ToArray());
         Assert.AreEqual("144 Hz", vm.SelectedRefreshRateOption);
@@ -215,7 +215,7 @@ public class RefreshRateReadbackTests
 
         vm.SetRefreshRateUiActive(false);
         targets.SetValue(vm, new[] { external, panel });
-        apply.Invoke(vm, [new List<int> { 60, 240 }, 60, false]);
+        apply.Invoke(vm, [new List<int> { 60, 240 }, 60]);
         Assert.HasCount(0, vm.DashboardDisplays);
         vm.SetRefreshRateUiActive(true);
         Assert.AreSame(panel, vm.DashboardDisplay);
@@ -245,7 +245,7 @@ public class RefreshRateReadbackTests
 
         // UI still shows the pre-transition Intel list while authoritative rates collapse to NVIDIA's three.
         vm.SetRefreshRateUiActive(false);
-        apply.Invoke(vm, [new List<int> { 240, 120, 100 }, 100, false]);
+        apply.Invoke(vm, [new List<int> { 240, 120, 100 }, 100]);
         CollectionAssert.AreEqual(new[] { "240 Hz", "120 Hz", "60 Hz" }, vm.AvailableRefreshRates.ToArray());
 
         typeof(MainViewModel).GetField("_isAutoRefreshRateEnabled", BindingFlags.NonPublic | BindingFlags.Instance)!

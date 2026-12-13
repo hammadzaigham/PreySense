@@ -354,7 +354,7 @@ namespace PreySense.Frontend.ViewModels
             _authoritativePanelGpu = result.panelGpu;
             Volatile.Write(ref _committedDisplaySnapshotGeneration, expectedSnapshotGen);
 
-            ApplyRefreshRateOptions(result.supportedRates, result.currentRate, deferPresentation: result.deferred);
+            ApplyRefreshRateOptions(result.supportedRates, result.currentRate);
         }
 
         private void UpdateLiveRefreshRate(int hz)
@@ -385,8 +385,7 @@ namespace PreySense.Frontend.ViewModels
             SyncRefreshRateUiFromAuthoritative();
         }
 
-        private void ApplyRefreshRateOptions(System.Collections.Generic.List<int>? supportedRates, int hwRate,
-            bool deferPresentation = false)
+        private void ApplyRefreshRateOptions(System.Collections.Generic.List<int>? supportedRates, int hwRate)
         {
             if (supportedRates == null || supportedRates.Count == 0)
                 supportedRates = new System.Collections.Generic.List<int>();
@@ -406,7 +405,7 @@ namespace PreySense.Frontend.ViewModels
 
             // Authoritative backend snapshot stays live while hidden; ComboBox presentation
             // is deferred until the Dashboard is visible again (Issue #95).
-            if (!_refreshRateUiActive || deferPresentation)
+            if (!_refreshRateUiActive)
             {
                 _refreshRateUiDeferred = true;
                 NotifyRefreshRateChanged();

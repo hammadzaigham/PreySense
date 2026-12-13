@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -23,6 +24,7 @@ namespace PreySense.Frontend
         private bool _diagnosticOnly;
         private Core.Configuration.ConfigurationService? _configuration;
         private bool _sessionEnding;
+        private nint _direct3D11Module;
         private const string SingleInstanceMutexName = "PreySenseApp_Unique_System_Mutex_999";
 
         internal static bool IsCaptureSession { get; } =
@@ -31,7 +33,7 @@ namespace PreySense.Frontend
         public App()
         {
             // SoftwareOnly avoids the ~109–202 ms/frame Intel D3D9Ex (igd9trinity32.dll) presentation
-            // stall observed under RenderMode.Default while preserving zero D3D9 GPU surface footprint.
+            // stall observed under RenderMode.Default. WPF still uses D3D9 for display discovery.
             System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
             // Install before InitializeComponent/OnStartup can load resources or configuration.
             DispatcherUnhandledException += (_, args) =>
@@ -322,6 +324,12 @@ namespace PreySense.Frontend
                 arg.Equals("/hidden", StringComparison.OrdinalIgnoreCase) ||
                 arg.Equals("--tray", StringComparison.OrdinalIgnoreCase));
 
+            // WPF's D3D9 display discovery can leave NVIDIA treating the process as a
+            // legacy Direct3D application during an Advanced Optimus return (#154).
+            // Retain the system D3D11 runtime while these windows exist. This creates no graphics device.
+            if (!NativeLibrary.TryLoad(Path.Combine(Environment.SystemDirectory, "d3d11.dll"), out _direct3D11Module))
+                AppLogger.Debug("Could not retain the Direct3D 11 runtime for Advanced Optimus compatibility.");
+
             var mainWindow = new MainWindow();
             MainWindow = mainWindow;
             var viewModel = (ViewModels.MainViewModel)mainWindow.DataContext;
@@ -424,7 +432,15 @@ namespace PreySense.Frontend
                 _singleInstanceMutex?.Dispose();
             }
 
-            base.OnExit(e);
+            try { base.OnExit(e); }
+            finally
+            {
+                if (_direct3D11Module != 0)
+                {
+                    NativeLibrary.Free(_direct3D11Module);
+                    _direct3D11Module = 0;
+                }
+            }
         }
 
         private static void ScheduleStartupUpdateCheck(CancellationToken cancellationToken)
