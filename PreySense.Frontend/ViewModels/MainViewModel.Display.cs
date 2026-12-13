@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using PreySense.Helpers;
 using CommunityToolkit.Mvvm.Input;
 using PreySense.Gpu;
+using PreySense.Frontend.Services;
 
 namespace PreySense.Frontend.ViewModels
 {
@@ -106,48 +107,53 @@ namespace PreySense.Frontend.ViewModels
         }
 
         private int _gameExitRestoreInProgress;
-        private int _awaitingDisplayReturnAfterGameExit;
         private long _gameExitTransitionStartTicks;
         private static readonly long PostGameExitSafetyCeilingTicks = System.Diagnostics.Stopwatch.Frequency * 15;
 
-        internal void MarkGameSessionExitedForDisplayTransition()
+        internal Func<string?>? InternalPanelGpuReader { get; set; }
+
+        private string? ReadInternalPanelGpu() => InternalPanelGpuReader is { } read ? read() :
+            _hw is ProductionHardwareService ? PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName() : null;
+
+        private void CompletePowerModeDisplayTransition()
         {
             Volatile.Write(ref _gameExitTransitionStartTicks, System.Diagnostics.Stopwatch.GetTimestamp());
-            Volatile.Write(ref _awaitingDisplayReturnAfterGameExit, 1);
+            Interlocked.Decrement(ref _gameExitRestoreInProgress);
+            TriggerDisplayStateRefresh();
         }
 
-        private bool ShouldDeferDdsProbeDuringGameExit(bool biosDiscrete, bool? nvidiaDisabled)
+        private bool ShouldDeferBackgroundNvidiaAccessDuringGameExit(int? knownPowerState = null)
         {
             if (Volatile.Read(ref _gameExitRestoreInProgress) != 0)
                 return true;
-            if (Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) == 0)
-                return false;
-
-            if (biosDiscrete || nvidiaDisabled == true || _exclusiveGameSession.IsActive)
-            {
-                Volatile.Write(ref _awaitingDisplayReturnAfterGameExit, 0);
-                return false;
-            }
-
-            int? powerState = _hw.GetNvidiaDisplayPowerState();
-            string? panelGpu = PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName();
-            bool panelIsNvidia = panelGpu?.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) == true;
-
-            // Display has returned to iGPU (dGPU sleeping in D2-D3 or primary display switched off NVIDIA).
-            if (powerState is >= 2 and <= 4 || (!string.IsNullOrEmpty(panelGpu) && !panelIsNvidia))
-            {
-                Volatile.Write(ref _awaitingDisplayReturnAfterGameExit, 0);
-                return false;
-            }
-
             long startTicks = Volatile.Read(ref _gameExitTransitionStartTicks);
-            if (startTicks == 0 || System.Diagnostics.Stopwatch.GetTimestamp() - startTicks >= PostGameExitSafetyCeilingTicks)
-            {
-                Volatile.Write(ref _awaitingDisplayReturnAfterGameExit, 0);
+            if (startTicks == 0)
                 return false;
+
+            if (IsBiosDiscreteGpuActive || NvidiaDisplayDisabled == true ||
+                _exclusiveGameSession.Phase is PreySense.Core.Games.GameSessionPhase.Activating or PreySense.Core.Games.GameSessionPhase.Active ||
+                System.Diagnostics.Stopwatch.GetTimestamp() - startTicks >= PostGameExitSafetyCeilingTicks)
+            {
+                return FinishReturnCheck();
+            }
+
+            int? powerState = knownPowerState ?? _hw.GetNvidiaDisplayPowerState();
+            string? panelGpu = powerState is >= 2 and <= 4 ? null : ReadInternalPanelGpu();
+
+            if (powerState is >= 2 and <= 4 || (!string.IsNullOrWhiteSpace(panelGpu) &&
+                !panelGpu.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)))
+            {
+                return FinishReturnCheck();
             }
 
             return true;
+
+            bool FinishReturnCheck()
+            {
+                Interlocked.CompareExchange(ref _gameExitTransitionStartTicks, 0, startTicks);
+                return Volatile.Read(ref _gameExitTransitionStartTicks) != 0 ||
+                    Volatile.Read(ref _gameExitRestoreInProgress) != 0;
+            }
         }
 
         private void OnDisplaySettingsChanged(object? sender, EventArgs e)
@@ -214,28 +220,12 @@ namespace PreySense.Frontend.ViewModels
             if (ShouldDeferDisplayRefresh()) return;
             int expectedSnapshotGen = Volatile.Read(ref _expectedDisplaySnapshotGeneration);
             int readGeneration = Interlocked.Increment(ref _displayReadGeneration);
-            bool awaitingReturn = _hw is PreySense.Frontend.Services.ProductionHardwareService &&
-                                  (Volatile.Read(ref _gameExitRestoreInProgress) != 0 ||
-                                   Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) != 0);
-
             var result = await Task.Run(async () =>
             {
-                bool biosDiscrete = false;
+                bool biosDiscrete = IsBiosDiscreteGpuActive;
                 DdsStatus? dds = _lastDdsStatus;
                 bool? nvidiaDisabled = NvidiaDisplayDisabled;
-                bool deferred = false;
-
-                if (awaitingReturn)
-                {
-                    try
-                    {
-                        biosDiscrete = _hw.IsBiosDiscreteGpuActive;
-                        nvidiaDisabled = _hw.ReadNvidiaDisplayDisabled();
-                    }
-                    catch { }
-
-                    deferred = ShouldDeferDdsProbeDuringGameExit(biosDiscrete, nvidiaDisabled);
-                }
+                bool deferred = ShouldDeferBackgroundNvidiaAccessDuringGameExit();
 
                 if (!deferred)
                 {
@@ -245,10 +235,10 @@ namespace PreySense.Frontend.ViewModels
                         readGeneration == Volatile.Read(ref _displayReadGeneration) && !ShouldDeferDisplayRefresh())
                     {
                         // Recheck after acquiring the gate: game exit may have started while queued.
-                        deferred = _hw is PreySense.Frontend.Services.ProductionHardwareService &&
-                            ShouldDeferBackgroundNvidiaAccessDuringGameExit();
+                        deferred = ShouldDeferBackgroundNvidiaAccessDuringGameExit();
                         if (!deferred)
-                            (biosDiscrete, dds, nvidiaDisabled) = ReadGpuDisplayState(passive: true);
+                            (biosDiscrete, dds, nvidiaDisabled) = ReadGpuDisplayState(passive: true,
+                                allowKnownPolicyProbe: CanReadDdsAfterDisplayChange());
                     }
                 }
 
@@ -276,10 +266,8 @@ namespace PreySense.Frontend.ViewModels
                 readGeneration != Volatile.Read(ref _displayReadGeneration))
                 return;
 
-            if (result.deferred)
-                TriggerDisplayStateRefresh(delayMs: 1000);
-
-            var displayResult = (result.biosDiscrete, result.dds, result.nvidiaDisabled, result.supportedRates, result.currentRate, result.targets, result.panelGpu);
+            var displayResult = (result.biosDiscrete, result.dds, result.nvidiaDisabled, result.supportedRates,
+                result.currentRate, result.deferred, result.targets, result.panelGpu);
             if (_dispatcher == null || _dispatcher.CheckAccess())
             {
                 ApplyDisplayAndDdsState(displayResult, revision, readGeneration, expectedSnapshotGen);
@@ -288,6 +276,18 @@ namespace PreySense.Frontend.ViewModels
             {
                 await _dispatcher.InvokeAsync(() => ApplyDisplayAndDdsState(displayResult, revision, readGeneration, expectedSnapshotGen));
             }
+        }
+
+        private bool CanReadDdsAfterDisplayChange()
+        {
+            // A physical route change in Auto may leave a game on the NVIDIA panel.
+            // Keep the confirmed policy and update the Windows display state separately.
+            if (_hw is not ProductionHardwareService || !HasKnownDdsSelection(_lastDdsStatus))
+                return true;
+            string? panelGpu = ReadInternalPanelGpu();
+            return !string.IsNullOrWhiteSpace(panelGpu) &&
+                !panelGpu.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) &&
+                _hw.GetNvidiaDisplayPowerState() == 1;
         }
 
         private async Task RefreshWindowsDisplayStateAsync()
@@ -340,7 +340,7 @@ namespace PreySense.Frontend.ViewModels
 
         private void ApplyDisplayAndDdsState(
             (bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled, System.Collections.Generic.List<int>? supportedRates,
-                int currentRate, System.Collections.Generic.IReadOnlyList<DisplayTarget>? targets, string? panelGpu) result,
+                int currentRate, bool deferred, System.Collections.Generic.IReadOnlyList<DisplayTarget>? targets, string? panelGpu) result,
             int revision, int readGeneration, int expectedSnapshotGen)
         {
             if (_disposed || ShouldDeferDisplayRefresh() ||
@@ -348,12 +348,13 @@ namespace PreySense.Frontend.ViewModels
                 readGeneration != Volatile.Read(ref _displayReadGeneration))
                 return;
 
-            ApplyGpuDisplayState(result.biosDiscrete, result.dds, result.nvidiaDisabled);
+            if (!result.deferred)
+                ApplyGpuDisplayState(result.biosDiscrete, result.dds, result.nvidiaDisabled);
             _displayTargets = result.targets;
             _authoritativePanelGpu = result.panelGpu;
             Volatile.Write(ref _committedDisplaySnapshotGeneration, expectedSnapshotGen);
 
-            ApplyRefreshRateOptions(result.supportedRates, result.currentRate);
+            ApplyRefreshRateOptions(result.supportedRates, result.currentRate, deferPresentation: result.deferred);
         }
 
         private void UpdateLiveRefreshRate(int hz)
@@ -384,7 +385,8 @@ namespace PreySense.Frontend.ViewModels
             SyncRefreshRateUiFromAuthoritative();
         }
 
-        private void ApplyRefreshRateOptions(System.Collections.Generic.List<int>? supportedRates, int hwRate)
+        private void ApplyRefreshRateOptions(System.Collections.Generic.List<int>? supportedRates, int hwRate,
+            bool deferPresentation = false)
         {
             if (supportedRates == null || supportedRates.Count == 0)
                 supportedRates = new System.Collections.Generic.List<int>();
@@ -404,7 +406,7 @@ namespace PreySense.Frontend.ViewModels
 
             // Authoritative backend snapshot stays live while hidden; ComboBox presentation
             // is deferred until the Dashboard is visible again (Issue #95).
-            if (!_refreshRateUiActive)
+            if (!_refreshRateUiActive || deferPresentation)
             {
                 _refreshRateUiDeferred = true;
                 NotifyRefreshRateChanged();

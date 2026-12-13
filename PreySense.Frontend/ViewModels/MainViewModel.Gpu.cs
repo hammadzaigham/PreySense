@@ -152,7 +152,8 @@ namespace PreySense.Frontend.ViewModels
                 GpuMuxModeName = "dGPU Only";
         }
 
-        private (bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled) ReadGpuDisplayState(bool passive)
+        private (bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled) ReadGpuDisplayState(bool passive,
+            bool allowKnownPolicyProbe = true)
         {
             try
             {
@@ -166,6 +167,8 @@ namespace PreySense.Frontend.ViewModels
 
             bool? disabled = ReadWindowsNvidiaDisplayState();
             if (disabled == true) return (false, null, true);
+            if (!allowKnownPolicyProbe && HasKnownDdsSelection(_lastDdsStatus))
+                return (false, _lastDdsStatus, disabled);
             // DDS reads the display policy, not GPU sensor telemetry. Retain the last
             // confirmed selection on a transient background read failure.
 
@@ -225,9 +228,7 @@ namespace PreySense.Frontend.ViewModels
             if (_disposed || _isGpuDetectionPending || ActiveGpuMuxMode >= 0 ||
                 IsBiosDiscreteGpuActive || IsGpuIgpuOnlyActive ||
                 !Volatile.Read(ref _nvidiaAdapterPresent) || IsDdsUnsupported(_lastDdsStatus) ||
-                Volatile.Read(ref _gpuSwitchInProgress) != 0 ||
-                Volatile.Read(ref _gameExitRestoreInProgress) != 0 ||
-                Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) != 0)
+                Volatile.Read(ref _gpuSwitchInProgress) != 0)
                 return;
 
             _ = RefreshGpuCapabilitiesAsync(passive: true);
@@ -236,9 +237,8 @@ namespace PreySense.Frontend.ViewModels
         internal void RefreshGpuPolicyOnDashboardActivation()
         {
             if (_disposed || _isGpuDetectionPending || IsBiosDiscreteGpuActive || IsGpuIgpuOnlyActive ||
-                ActiveGpuMuxMode is not (0 or 2) || Volatile.Read(ref _gpuSwitchInProgress) != 0 ||
-                Volatile.Read(ref _gameExitRestoreInProgress) != 0 ||
-                Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) != 0)
+                ActiveGpuMuxMode < 0 || IsDdsUnsupported(_lastDdsStatus) ||
+                Volatile.Read(ref _gpuSwitchInProgress) != 0)
                 return;
 
             // Optimus -> Automatic can change policy without changing the panel route,
@@ -274,7 +274,7 @@ namespace PreySense.Frontend.ViewModels
                         // owns the panel. Let ordinary display-change reconciliation handle it.
                         if (requireAwake && _hw is ProductionHardwareService)
                         {
-                            string? panelGpu = PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName();
+                            string? panelGpu = ReadInternalPanelGpu();
                             if (string.IsNullOrWhiteSpace(panelGpu) ||
                                 panelGpu.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase))
                                 return ((bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled)?)null;
@@ -306,8 +306,10 @@ namespace PreySense.Frontend.ViewModels
 
                 if (result is { } state && revision == Volatile.Read(ref _gpuDisplayRevision))
                 {
-                    // Older passive display snapshots may still be queued on the dispatcher.
-                    Interlocked.Increment(ref _gpuDisplayRevision);
+                    // Invalidate older presentation reads independently of power-cap qualification.
+                    if (state.biosDiscrete != IsBiosDiscreteGpuActive || state.nvidiaDisabled != NvidiaDisplayDisabled ||
+                        state.dds != _lastDdsStatus)
+                        Interlocked.Increment(ref _displayReadGeneration);
                     ApplyGpuDisplayState(state.biosDiscrete, state.dds, state.nvidiaDisabled);
                     NotifyGpuPowerCapAvailabilityChanged();
                 }

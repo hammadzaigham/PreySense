@@ -244,6 +244,8 @@ namespace PreySense.Frontend.ViewModels
             {
                 if (_disposed || !_exclusiveGameSession.IsActive)
                     return true;
+                if (_exclusiveGameSession.Phase == PreySense.Core.Games.GameSessionPhase.RecoveryRequired)
+                    return await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None);
                 if (!IsModeAvailable(ActivePowerMode) || !await Task.Run(() =>
                     _hw.TryGetPowerMode(out byte live) && live == ActivePowerMode))
                     return await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None);

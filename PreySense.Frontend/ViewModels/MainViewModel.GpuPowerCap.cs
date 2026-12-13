@@ -45,7 +45,8 @@ public partial class MainViewModel
         string AdapterId,
         byte Mode,
         PowerSourceKind PowerSource,
-        int DisplayRevision);
+        int DisplayRevision,
+        GpuPowerCapState? PreviousOwner = null);
 
     private GpuPowerCapState? _ownedGpuPowerCap;
     private Task? _gpuPowerCapRefreshTask;
@@ -55,7 +56,7 @@ public partial class MainViewModel
     private CancellationTokenSource? _pendingD0VerificationCts;
     private readonly object _deferredGpuPowerCapGate = new();
     private CancellationTokenSource? _deferredGpuPowerCap;
-    private (int? Watts, byte Mode)? _deferredGpuPowerCapTarget;
+    private (int? Watts, byte Mode, bool VerifyOwnership)? _deferredGpuPowerCapTarget;
 
     internal Func<GpuPowerCap>? GpuPowerCapProvider { get; set; }
     internal PendingSleepSafeVerification? PendingD0Verification => _pendingD0Verification;
@@ -128,11 +129,6 @@ public partial class MainViewModel
 
     internal bool CanApplyGpuPowerLimitForPowerSource(PowerSourceKind source, byte mode) =>
         source != PowerSourceKind.Battery && mode != 0x06;
-
-    private bool ShouldDeferBackgroundNvidiaAccessDuringGameExit() =>
-        Volatile.Read(ref _gameExitRestoreInProgress) != 0 ||
-        (Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) != 0 &&
-         ShouldDeferDdsProbeDuringGameExit(IsBiosDiscreteGpuActive, NvidiaDisplayDisabled));
 
     internal Task RefreshGpuPowerCapAsync(bool allowWake = false)
     {
@@ -288,7 +284,7 @@ public partial class MainViewModel
 
         if (ShouldDeferBackgroundNvidiaAccessDuringGameExit())
         {
-            QueueDeferredGpuPowerCap(watts, mode);
+            QueueDeferredGpuPowerCap(watts, mode, verifyOwnership: true);
             return;
         }
 
@@ -351,7 +347,7 @@ public partial class MainViewModel
                     PublishGpuPowerCapRange(current with { CapMilliwatts = null, ManagedCap = false });
                 AppLogger.Log("[GPU Power Cap] Cleared Bank 5 override in D3 (D0 verification pending).");
                 StartPendingD0Verification(new PendingSleepSafeVerification(
-                    null, IsClear: true, owned.AdapterId, mode, _currentPowerSource, revision));
+                    null, IsClear: true, owned.AdapterId, mode, _currentPowerSource, revision, owned));
                 return true;
             }
         }
@@ -363,34 +359,49 @@ public partial class MainViewModel
         return false;
     }
 
-    private void ApplyOrReleaseGpuPowerCap(int? watts, bool allowWake)
+    private void ApplyOrReleaseGpuPowerCap(int? watts, bool allowWake, bool verifyOwnership = false,
+        CancellationToken cancellationToken = default)
     {
         var controller = GetGpuPowerCapController();
         if (watts is int target)
         {
-            _ownedGpuPowerCap = controller.Apply(target, PublishGpuPowerCapRange, _ownedGpuPowerCap, allowWake);
-            PublishGpuPowerCapRange(_ownedGpuPowerCap);
+            var applied = controller.Apply(target, PublishGpuPowerCapRange, _ownedGpuPowerCap, allowWake,
+                preserveExternalCap: verifyOwnership, cancellationToken: cancellationToken);
+            _ownedGpuPowerCap = applied.ManagedCap ? applied : null;
+            PublishGpuPowerCapRange(applied);
+            AppLogger.Debug(() => applied.ManagedCap
+                ? $"[GPU Power Cap] Verified {target} W driver cap."
+                : "[GPU Power Cap] Kept the external driver cap during restoration.");
         }
         else if (_ownedGpuPowerCap is { } owned)
         {
-            var released = controller.Release(owned, allowWake);
+            var released = controller.Release(owned, allowWake, cancellationToken: cancellationToken);
             _ownedGpuPowerCap = null;
             if (released is not null)
+            {
                 PublishGpuPowerCapRange(released);
+                AppLogger.Debug(() => released.CapMilliwatts is > 0
+                    ? "[GPU Power Cap] Kept the external driver cap during restoration."
+                    : "[GPU Power Cap] Verified clear of the owned driver cap.");
+            }
         }
     }
 
-    private void QueueDeferredGpuPowerCap(int? watts, byte mode)
+    private void QueueDeferredGpuPowerCap(int? watts, byte mode, bool verifyOwnership = false)
     {
-        if (_hw is not ProductionHardwareService || _disposed || _modeSwitchStopping) return;
-        var pending = new CancellationTokenSource();
+        if (_deferredGpuPowerCapGate is null || _disposed || _modeSwitchStopping) return;
+        var pending = _hw is ProductionHardwareService ? new CancellationTokenSource() : null;
         lock (_deferredGpuPowerCapGate)
         {
             _deferredGpuPowerCap?.Cancel();
             _deferredGpuPowerCap = pending;
-            _deferredGpuPowerCapTarget = (watts, mode);
+            _deferredGpuPowerCapTarget = (watts, mode, verifyOwnership);
         }
-        _ = Task.Run(() => RetryDeferredGpuPowerCapAsync(watts, mode, pending));
+        if (pending is not null)
+        {
+            AppLogger.Debug("[GPU Power Cap] Deferred request until the adapter can be accessed.");
+            _ = Task.Run(() => RetryDeferredGpuPowerCapAsync(watts, mode, verifyOwnership, pending));
+        }
     }
 
     private bool TryGetDeferredGpuPowerCapTarget(byte mode, out int? watts)
@@ -410,7 +421,7 @@ public partial class MainViewModel
     {
         CancelPendingD0Verification();
         // Uninitialized view models in focused tests cannot own deferred work.
-        if (_deferredGpuPowerCap is null || _deferredGpuPowerCapGate is null) return;
+        if (_deferredGpuPowerCapGate is null) return;
         lock (_deferredGpuPowerCapGate)
         {
             _deferredGpuPowerCap?.Cancel();
@@ -528,8 +539,9 @@ public partial class MainViewModel
                 return true;
             }
 
-            AppLogger.Log($"[GPU Power Cap] Natural D0 readback after D3 CLEAR showed {observed.CapMilliwatts} mW; re-clearing in D0.");
-            var released = controller.Release(explicitReset: true, allowWake: false);
+            var released = pending.PreviousOwner is { } owner && observed.CapMilliwatts == owner.CapMilliwatts
+                ? controller.Release(owner, allowWake: false)
+                : observed;
             _ownedGpuPowerCap = null;
             _pendingD0Verification = null;
             if (released is not null)
@@ -554,15 +566,16 @@ public partial class MainViewModel
         if (CanApplyGpuPowerLimitForPowerSource(_currentPowerSource, pending.Mode) &&
             _hw.TryGetPowerMode(out byte confirmed) && confirmed == pending.Mode)
         {
-            _ownedGpuPowerCap = controller.Apply(expectedMw / 1000, PublishGpuPowerCapRange, _ownedGpuPowerCap, allowWake: false);
-            PublishGpuPowerCapRange(_ownedGpuPowerCap);
+            ApplyOrReleaseGpuPowerCap(expectedMw / 1000, allowWake: false, verifyOwnership: true);
         }
         _pendingD0Verification = null;
         return true;
     }
 
-    private async Task RetryDeferredGpuPowerCapAsync(int? watts, byte mode, CancellationTokenSource pending)
+    private async Task RetryDeferredGpuPowerCapAsync(int? watts, byte mode, bool verifyOwnership,
+        CancellationTokenSource pending)
     {
+        bool resolved = false;
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
         try
         {
@@ -573,7 +586,7 @@ public partial class MainViewModel
                     return;
                 if (ShouldDeferBackgroundNvidiaAccessDuringGameExit()) continue;
                 int? powerState = _hw.GetNvidiaDisplayPowerState();
-                if (powerState != 1 && powerState is not (>= 2 and <= 4)) continue;
+                if (powerState != 1 && (verifyOwnership || powerState is not (>= 2 and <= 4))) continue;
                 if (!await TryEnterModeSwitchGateAsync()) return;
                 try
                 {
@@ -587,18 +600,24 @@ public partial class MainViewModel
                             !_hw.TryGetPowerMode(out byte confirmed) || confirmed != mode)
                             return;
                     }
-                    else if (!HasActiveGpuPowerCap) return;
+                    else if (!HasActiveGpuPowerCap) { resolved = true; return; }
 
                     if (ShouldDeferBackgroundNvidiaAccessDuringGameExit()) continue;
                     powerState = _hw.GetNvidiaDisplayPowerState();
                     if (powerState != 1)
                     {
+                        if (verifyOwnership)
+                            continue;
                         if (TryApplyOrReleaseSleepSafe(watts, mode, powerState, out bool adapterAwake))
+                        {
+                            resolved = true;
                             return;
+                        }
                         if (!adapterAwake) continue;
                     }
-                    try { ApplyOrReleaseGpuPowerCap(watts, allowWake: false); }
+                    try { ApplyOrReleaseGpuPowerCap(watts, allowWake: false, verifyOwnership, pending.Token); }
                     catch (Exception) when (_hw.GetNvidiaDisplayPowerState() != 1) { continue; }
+                    resolved = true;
                     return;
                 }
                 finally { ExitModeSwitchGate(); }
@@ -613,11 +632,47 @@ public partial class MainViewModel
                 if (ReferenceEquals(_deferredGpuPowerCap, pending))
                 {
                     _deferredGpuPowerCap = null;
-                    _deferredGpuPowerCapTarget = null;
+                    if (resolved)
+                        _deferredGpuPowerCapTarget = null;
                 }
                 pending.Dispose();
             }
         }
+    }
+
+    internal async Task<bool> RestoreDeferredGpuPowerCapOnShutdownAsync(CancellationToken cancellationToken)
+    {
+        if (_deferredGpuPowerCapGate is null)
+            return true;
+        if (!await TryEnterModeSwitchGateAsync(cancellationToken))
+            return false;
+        try
+        {
+            (int? Watts, byte Mode, bool VerifyOwnership)? target;
+            lock (_deferredGpuPowerCapGate)
+            {
+                target = _deferredGpuPowerCapTarget;
+                if (target is null)
+                    return true;
+                _deferredGpuPowerCap?.Cancel();
+            }
+
+            using var lease = await HardwareOperationGate.EnterDisplaySwitchAsync();
+            return await Task.Run(() =>
+            {
+                if (IsGpuIgpuOnlyActive || _hw.GetNvidiaDisplayPowerState() != 1)
+                    return false;
+                var (watts, mode, _) = target.Value;
+                if (!CanApplyGpuPowerLimitForPowerSource(_hw.GetPowerSource(), mode))
+                    watts = null;
+                if (watts.HasValue && (!_hw.TryGetPowerMode(out byte actual) || actual != mode))
+                    return false;
+                ApplyOrReleaseGpuPowerCap(watts, allowWake: false, verifyOwnership: true, cancellationToken);
+                CancelDeferredGpuPowerCap();
+                return true;
+            }, cancellationToken);
+        }
+        finally { ExitModeSwitchGate(); }
     }
 
     private void PublishGpuPowerCapRange(GpuPowerCapState state)

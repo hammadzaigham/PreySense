@@ -307,13 +307,11 @@ public partial class MainViewModel
 
     internal bool MayNeedAutomaticDisplayReturn(bool requireNvidiaPanel)
     {
-        if (IsBiosDiscreteGpuActive || IsGpuIgpuOnlyActive || ActiveGpuMuxMode == 2)
+        if (IsBiosDiscreteGpuActive || IsGpuIgpuOnlyActive || IsDdsUnsupported(_lastDdsStatus))
             return false;
         if (!requireNvidiaPanel && ActiveGpuMuxMode == 1)
             return true;
-        if (_hw is not ProductionHardwareService)
-            return false;
-        return PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName()
+        return ReadInternalPanelGpu()
             ?.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) == true;
     }
 
@@ -321,49 +319,44 @@ public partial class MainViewModel
     {
         // On normal game exit in Auto, avoid opening NVIDIA power-cap read
         // sessions while Advanced Optimus is trying to return the panel to iGPU.
-        // Shutdown must retain its existing synchronous restoration semantics.
         bool protectDisplayReturn = endSession && _gameModeReady &&
             _exclusiveGameSession.IsActive && !IsGpuIgpuOnlyActive &&
             await Task.Run(() => MayNeedAutomaticDisplayReturn(requireNvidiaPanel: false), cancellationToken);
         if (protectDisplayReturn)
-            Volatile.Write(ref _gameExitRestoreInProgress, 1);
+            Interlocked.Increment(ref _gameExitRestoreInProgress);
         bool restored;
         try
         {
             if (protectDisplayReturn && _hw is ProductionHardwareService)
-                await ReleaseGameExitGpuResourcesAsync();
+                await ReleaseNvidiaResourcesAsync();
             restored = await _exclusiveGameSession.RestoreAsync(
                 () => ApplyGlobalTuningSnapshotAsync(cancellationToken), endSession);
-            if (protectDisplayReturn && restored && !_exclusiveGameSession.IsActive)
-            {
-                MarkGameSessionExitedForDisplayTransition();
-                TriggerDisplayStateRefresh();
-            }
         }
         finally
         {
             if (protectDisplayReturn)
-                Volatile.Write(ref _gameExitRestoreInProgress, 0);
+                CompletePowerModeDisplayTransition();
         }
         if (restored && !_exclusiveGameSession.IsActive)
         {
             _quickTuningEdits = new();
             if (!protectDisplayReturn && _hw is ProductionHardwareService)
-                await ReleaseGameExitGpuResourcesAsync();
+                await ReleaseNvidiaResourcesAsync();
             await RunOnDispatcherAsync(() => GameModeStatus = "");
         }
         return restored;
     }
 
-    private async Task ReleaseGameExitGpuResourcesAsync()
+    private async Task ReleaseNvidiaResourcesAsync()
     {
         try
         {
             using var policyLease = await GpuDisplayPolicyGate.EnterAsync();
             using var hardwareLease = await HardwareOperationGate.EnterDisplaySwitchAsync();
             await Task.Run(ReleaseNativeGpuResources);
+            AppLogger.Debug("Released scoped NVIDIA telemetry and DDS resources.");
         }
-        catch (Exception ex) { AppLogger.Error($"Game-exit NVIDIA resource release failed: {ex.Message}"); }
+        catch (Exception ex) { AppLogger.Error($"Performance-mode NVIDIA resource release failed: {ex.Message}"); }
     }
 
     private async Task<bool> ApplyGlobalTuningSnapshotAsync(CancellationToken cancellationToken)
@@ -371,7 +364,7 @@ public partial class MainViewModel
         var snapshot = _exclusiveGameSession.CapturedGlobalConfig;
         if (!_exclusiveGameSession.IsActive)
             return true;
-        if (_disposed || _gameModeStopping)
+        if (_disposed || _gameModeStopping || !await TryEnterModeSwitchGateAsync(cancellationToken))
             return false;
 
         try
@@ -380,41 +373,41 @@ public partial class MainViewModel
                 ProfileManager.ResolveFallbackMode(snapshot.PowerMode, SupportedPowerModes, _currentPowerSource);
             if (_activeGameTuning.HasValue)
             {
-                if (!await RestoreModeAfterGameAsync(ignoreManualModeChange: true))
+                if (!await RestoreModeAfterGameCoreAsync(ignoreManualModeChange: true, snapshot))
                     return false;
             }
-            else if (snapshot != null)
+            else if (restoreMode is byte targetMode)
             {
-                if (!await TryEnterModeSwitchGateAsync())
-                    return false;
-                try
-                {
-                    if (restoreMode is byte target)
-                    {
-                        if (PeekPendingOrActiveMode() != target &&
-                            !await SwitchGameModeAsync(target, restoring: true, applyProcessorPolicy: false))
-                            throw new InvalidOperationException("Could not restore the previous power mode.");
-                        if (!await ApplyCpuProcessorPolicyForModeAsync(target))
-                            throw new InvalidOperationException(string.IsNullOrEmpty(DiagnosticMessage)
-                                ? "Could not restore the previous CPU processor policy."
-                                : DiagnosticMessage);
-                    }
-                }
-                finally { ExitModeSwitchGate(); }
+                if (PeekPendingOrActiveMode() != targetMode &&
+                    !await SwitchGameModeAsync(targetMode, restoring: true, restoreFanProfile: false,
+                        manageGpuPowerCap: false))
+                    throw new InvalidOperationException("Could not restore the previous power mode.");
+                if (!await ApplyCpuProcessorPolicyForModeAsync(targetMode))
+                    throw new InvalidOperationException(string.IsNullOrEmpty(DiagnosticMessage)
+                        ? "Could not restore the previous CPU processor policy."
+                        : DiagnosticMessage);
             }
 
             if (snapshot != null)
             {
-                if (IsHardwareTuningEnabled && restoreMode == snapshot.PowerMode)
+                if (restoreMode is byte target && (IsHardwareTuningEnabled || HasActiveGpuPowerCap))
                 {
+                    var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
+                    var saved = ProfileForMode(tuning, target);
+                    bool restoreOriginal = target == snapshot.PowerMode && IsHardwareTuningEnabled;
+                    bool restoreCpu = restoreOriginal && saved.ApplyCpuLimits &&
+                        (saved.CpuPl1Watts != snapshot.CpuPl1Watts || saved.CpuPl2Watts != snapshot.CpuPl2Watts ||
+                         saved.TauSeconds != snapshot.CpuTauSeconds);
+                    int? restoreCap = restoreOriginal ? snapshot.GpuPowerLimitWatts :
+                        IsHardwareTuningEnabled ? saved.GpuPowerCapWatts : null;
                     var request = new DriverTuningRequest(
-                        snapshot.PowerMode,
+                        target,
                         snapshot.CpuPl1Watts,
                         snapshot.CpuPl2Watts,
                         snapshot.CpuTauSeconds,
-                        ApplyCpuLimits: true,
-                        GpuPowerCapWatts: snapshot.GpuPowerLimitWatts,
-                        ManageGpuPowerCap: snapshot.GpuPowerLimitWatts.HasValue || _ownedGpuPowerCap is not null);
+                        ApplyCpuLimits: restoreCpu,
+                        GpuPowerCapWatts: restoreCap,
+                        ManageGpuPowerCap: restoreCap.HasValue || HasActiveGpuPowerCap);
                     var result = await Task.Run(() => ExecuteRequestedTuning(request), cancellationToken);
                     if (!result.Success)
                         throw new InvalidOperationException(result.Status);
@@ -443,36 +436,36 @@ public partial class MainViewModel
             await RunOnDispatcherAsync(() => GameModeStatus = ex.Message);
             return false;
         }
+        finally { ExitModeSwitchGate(); }
     }
 
-    internal Task<bool> RestoreModeAfterGameAsync() => RestoreModeAfterGameAsync(ignoreManualModeChange: false);
-
-    private async Task<bool> RestoreModeAfterGameAsync(bool ignoreManualModeChange)
+    internal async Task<bool> RestoreModeAfterGameAsync()
     {
         if (_disposed || _gameModeStopping || !await TryEnterModeSwitchGateAsync()) return false;
-        try
-        {
-            byte current = PeekPendingOrActiveMode();
-            byte? restore = ignoreManualModeChange
-                ? (_exclusiveGameSession.CapturedGlobalConfig?.PowerMode ?? GameRestoreMode(current))
-                : GameModeSession.RestoreMode(current);
-            if (restore is byte requested)
-                restore = ProfileManager.ResolveFallbackMode(requested, SupportedPowerModes, _currentPowerSource);
-            bool hadTuning = _activeGameTuning.HasValue;
-            // A manual/AC mode takes precedence, but an inactive game GPU table still
-            // needs its original bytes restored before leaving that mode behind.
-            bool cleaned = await RestoreActiveGameTuningAsync(
-                restore ?? ProfileManager.ResolveFallbackMode(GameRestoreMode(current), SupportedPowerModes, _currentPowerSource));
-            if (!hadTuning && restore is byte mode)
-            {
-                cleaned &= await SwitchGameModeAsync(mode, restoring: true, applyProcessorPolicy: false);
-                if (cleaned)
-                    cleaned &= await ApplyCpuProcessorPolicyForModeAsync(mode);
-            }
-            if (cleaned) { GameModeSession.End(current); GameModeStatus = ""; }
-            return cleaned;
-        }
+        try { return await RestoreModeAfterGameCoreAsync(ignoreManualModeChange: false, snapshot: null); }
         finally { ExitModeSwitchGate(); }
+    }
+
+    private async Task<bool> RestoreModeAfterGameCoreAsync(bool ignoreManualModeChange, GlobalTuningSnapshot? snapshot)
+    {
+        byte current = PeekPendingOrActiveMode();
+        byte? restore = ignoreManualModeChange
+            ? (snapshot?.PowerMode ?? GameRestoreMode(current))
+            : GameModeSession.RestoreMode(current);
+        if (restore is byte requested)
+            restore = ProfileManager.ResolveFallbackMode(requested, SupportedPowerModes, _currentPowerSource);
+        bool hadTuning = _activeGameTuning.HasValue;
+        bool cleaned = await RestoreActiveGameTuningAsync(
+            restore ?? ProfileManager.ResolveFallbackMode(GameRestoreMode(current), SupportedPowerModes, _currentPowerSource),
+            snapshot);
+        if (!hadTuning && restore is byte mode)
+        {
+            cleaned &= await SwitchGameModeAsync(mode, restoring: true);
+            if (cleaned)
+                cleaned &= await ApplyCpuProcessorPolicyForModeAsync(mode);
+        }
+        if (cleaned) { GameModeSession.End(current); GameModeStatus = ""; }
+        return cleaned;
     }
 
     private void StopGameMode()
@@ -506,6 +499,8 @@ public partial class MainViewModel
             }, cancellationToken);
             if (!restored)
                 AppLogger.Error($"Game tuning shutdown restoration incomplete: {GameModeStatus}");
+            if (!await RestoreDeferredGpuPowerCapOnShutdownAsync(cancellationToken))
+                AppLogger.Warn("Deferred GPU power-cap restoration could not be verified on shutdown.");
         }
         catch (Exception ex) { AppLogger.Error($"Game tuning shutdown restoration failed: {ex}"); }
     }

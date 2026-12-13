@@ -62,15 +62,17 @@ public class GameTuningTests
     }
 
     [TestMethod]
-    [DataRow(1, false, true, false)]
-    [DataRow(0, false, false, false)]
-    [DataRow(2, false, false, false)]
-    [DataRow(1, true, false, false)]
-    [DataRow(1, false, false, true)]
+    [DataRow(1, false, true, false, null)]
+    [DataRow(0, false, false, false, "Intel Graphics")]
+    [DataRow(2, false, true, false, "NVIDIA GPU")]
+    [DataRow(2, false, true, true, "NVIDIA GPU")]
+    [DataRow(1, true, false, false, "NVIDIA GPU")]
+    [DataRow(1, false, false, true, "Intel Graphics")]
     public void AutomaticReturnProtectionUsesKnownPolicyAndTopology(int selection, bool biosDiscrete,
-        bool expected, bool requireNvidiaPanel)
+        bool expected, bool requireNvidiaPanel, string? panelGpu)
     {
         var (vm, _, _) = Create();
+        vm.InternalPanelGpuReader = () => panelGpu;
         typeof(MainViewModel).GetField("_activeGpuMuxMode", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(vm, selection);
         typeof(MainViewModel).GetField("_isBiosDiscreteGpuActive", BindingFlags.Instance | BindingFlags.NonPublic)!

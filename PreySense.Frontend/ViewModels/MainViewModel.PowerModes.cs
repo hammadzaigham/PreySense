@@ -312,22 +312,18 @@ namespace PreySense.Frontend.ViewModels
                     !IsBiosDiscreteGpuActive && !IsGpuIgpuOnlyActive &&
                     await Task.Run(() => MayNeedAutomaticDisplayReturn(requireNvidiaPanel: true));
                 if (protectDisplayReturn)
-                    Volatile.Write(ref _gameExitRestoreInProgress, 1);
+                    Interlocked.Increment(ref _gameExitRestoreInProgress);
                 bool applied;
                 try
                 {
                     if (protectDisplayReturn)
-                        await ReleaseGameExitGpuResourcesAsync();
+                        await ReleaseNvidiaResourcesAsync();
                     applied = await ApplyModeSwitchCoreAsync(mode);
                 }
                 finally
                 {
                     if (protectDisplayReturn)
-                    {
-                        MarkGameSessionExitedForDisplayTransition();
-                        Volatile.Write(ref _gameExitRestoreInProgress, 0);
-                        TriggerDisplayStateRefresh();
-                    }
+                        CompletePowerModeDisplayTransition();
                 }
                 bool confirmed = applied || await Task.Run(() => _hw.TryGetPowerMode(out byte actual) && actual == mode);
                 if (confirmed && source == _currentPowerSource && IsModeAvailable(mode))
@@ -546,7 +542,8 @@ namespace PreySense.Frontend.ViewModels
 
         /// <returns>False when the Acer mode was not applied (caller must not mark it as last-applied).</returns>
         private async Task<bool> ApplyModeSwitchCoreAsync(byte mode, bool applyCustomLimits = true,
-            bool applyCpuBoost = true, bool applyProcessorPolicy = true)
+            bool applyCpuBoost = true, bool applyProcessorPolicy = true, bool restoreFanProfile = true,
+            bool manageGpuPowerCap = true, bool applySavedCpuLimits = true)
         {
             if (!IsModeAvailable(mode)) return false;
             if (applyCustomLimits && IsHardwareTuningEnabled)
@@ -554,7 +551,7 @@ namespace PreySense.Frontend.ViewModels
                 IsBusy = true;
                 try
                 {
-                    var result = await Task.Run(() => ApplySavedDriverTuning(mode));
+                    var result = await Task.Run(() => ApplySavedDriverTuning(mode, manageGpuPowerCap, applySavedCpuLimits));
                     if (!result.Success) throw new InvalidOperationException(result.Status);
                     DiagnosticMessage = result.Status;
                 }
@@ -613,7 +610,8 @@ namespace PreySense.Frontend.ViewModels
             if (applyProcessorPolicy)
                 await ApplyCpuProcessorPolicyForModeAsync(mode);
             // OnPowerModeChanged skips RestoreFanMode while the mode-switch gate is held — load here.
-            await Task.Run(RestoreFanMode).ConfigureAwait(true);
+            if (restoreFanProfile)
+                await Task.Run(RestoreFanMode);
             QueuePersistSessionSettings();
             return true;
         }

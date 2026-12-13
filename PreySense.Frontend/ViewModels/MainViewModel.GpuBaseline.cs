@@ -45,6 +45,7 @@ public partial class MainViewModel
             using var lease = await HardwareOperationGate.EnterGpuBaselineCaptureAsync();
             if (_disposed) return;
             int? baseline = await Task.Run(() =>
+                !ShouldDeferBackgroundNvidiaAccessDuringGameExit() &&
                 PreySense.Helpers.DeviceHelper.GetDisplayDevicePowerState("VEN_10DE") == 1
                     ? ReadGpuBaseline()
                     : null);

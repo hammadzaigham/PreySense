@@ -739,7 +739,9 @@ public class GpuDisplayStateTests
     }
 
     [TestMethod]
-    public void ReadGpuDisplayState_PassiveReadsPolicyWithoutGpuWakeCheck()
+    [DataRow(true, 1)]
+    [DataRow(false, 0)]
+    public void ReadGpuDisplayState_CanKeepCachedPolicyDuringPassiveTopologyCheck(bool allowKnownPolicyProbe, int expectedReads)
     {
         var hardware = new SleepingPassiveDds();
         var vm = CreateDdsViewModel(hardware);
@@ -748,13 +750,13 @@ public class GpuDisplayStateTests
             .SetValue(vm, cachedDds);
 
         var readMethod = typeof(MainViewModel).GetMethod("ReadGpuDisplayState", BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var result = ((bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled))readMethod.Invoke(vm, [true])!;
+        var result = ((bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled))readMethod.Invoke(vm, [true, allowKnownPolicyProbe])!;
 
         Assert.AreEqual(0, hardware.WakeChecks);
-        Assert.AreEqual(1, hardware.SupportChecks);
-        Assert.AreEqual(1, hardware.StatusReads);
+        Assert.AreEqual(expectedReads, hardware.SupportChecks);
+        Assert.AreEqual(expectedReads, hardware.StatusReads);
         Assert.IsFalse(result.biosDiscrete);
-        Assert.AreEqual(new DdsStatus(true, false, DdsActiveMux.Optimus, 0, 0), result.dds);
+        Assert.AreEqual(cachedDds with { IsAutomatic = !allowKnownPolicyProbe }, result.dds);
         Assert.IsFalse(result.nvidiaDisabled);
     }
 

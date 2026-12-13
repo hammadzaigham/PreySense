@@ -94,3 +94,9 @@ Stored factory records on a Predator-signature-qualified ERM4 path are read and 
 - Battery Details uses the same Windows battery and demand-driven sampling across families. Pack temperature, current and cell voltages reuse the existing read-only ERAM battery block only where the Predator resolver qualifies it. Unsupported layouts continue to use the Windows battery data alone. No firmware tables or write permissions are extended.
 - Live Metrics uses the existing CPU and GPU providers. GPU power and limiting reasons are obtained only on the active NVIDIA telemetry path, and idle GPU telemetry remains passive.
 
+## Advanced Optimus during performance-mode changes
+
+- The guard uses Windows internal-panel routing and NVIDIA DDS capability across firmware families. BIOS dGPU Only, a disabled NVIDIA adapter, and confirmed DDS-unsupported systems retain their own mode handling. PHN16S-I51 reported the failure with GPU tuning disabled, in both automatic Quiet restoration and manual Quiet selection. Its hardware report was generated after manual DDS recovery. [Issue #154](https://github.com/hammadzaigham/PreySense/issues/154)
+- PHN16S-71 ZBJ-KQ and PHN16-73 Macan retain their qualified EC GPU temperature during display handoff. ZPC, ZPD, ZGRJ, FPACE_PTB and other systems without a qualified temperature sample use the existing Software Custom sensor-failure grace and firmware Auto recovery until telemetry returns. Firmware Custom and OEM Auto use their existing backends. The Windows guard adds no EC writer qualification.
+- On PHN16S-71, an operation-scoped DDS status read took 2.59 seconds and moved the adapter from Windows D3 to D0. Dashboard activation therefore requires an already-awake adapter and a confirmed integrated-panel route. If a driver changes policy without a display event while the adapter sleeps, the Dashboard retains its last confirmed selection until an eligible refresh.
+
