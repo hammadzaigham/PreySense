@@ -35,7 +35,7 @@
     <value>Añadir ranura</value>
   </data>
   <data name="Advanced_Optimus" xml:space="preserve">
-    <value>Optimus avanzado</value>
+    <value>dGPU</value>
   </data>
   <data name="Aggressive" xml:space="preserve">
     <value>Agresivo</value>
