@@ -186,6 +186,7 @@ public class RefreshRateReadbackTests
     public void VisibleDashboardPreservesRefreshSelectionDuringDisplayReturn()
     {
         var vm = Create(new DisplayHardware());
+        vm.SelectedRefreshRateOption = "240 Hz";
         var apply = typeof(MainViewModel).GetMethod("ApplyRefreshRateOptions", BindingFlags.NonPublic | BindingFlags.Instance)!;
 
         apply.Invoke(vm, [new List<int> { 240, 120, 100 }, 120, true]);
