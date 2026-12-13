@@ -413,6 +413,7 @@ namespace PreySense.Frontend.ViewModels
                 return;
             }
 
+            _refreshRateUiDeferred = false;
             SyncRefreshRateUiFromAuthoritative();
         }
 
