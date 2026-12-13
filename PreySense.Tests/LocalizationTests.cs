@@ -270,7 +270,7 @@ public class LocalizationTests
         {
             LocalizationService.SetLanguage("zh-TW", persist: false);
             foreach (var (key, value) in ReadResx(Path.Combine(LocalizationDir, "Strings.zh-TW.resx")))
-                Assert.AreEqual(value, LocalizationService.Get(key), key);
+                Assert.AreEqual(value.Replace("\r\n", "\n"), LocalizationService.Get(key).Replace("\r\n", "\n"), key);
         }
         finally
         {
