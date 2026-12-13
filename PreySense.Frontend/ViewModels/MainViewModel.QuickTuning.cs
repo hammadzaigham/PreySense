@@ -225,6 +225,7 @@ public partial class MainViewModel
 
                 var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
 
+                bool switchedMode = false;
                 if (change.PowerMode is byte mode && mode != current.PowerMode)
                 {
                     if (!ProfileManager.IsSupportedMode(mode))
@@ -243,12 +244,9 @@ public partial class MainViewModel
                     bool hadApplyCpuBoost = current.ApplyCpuBoost;
                     int? overrideCpuBoostMode = hadApplyCpuBoost ? current.CpuBoostMode : null;
 
-                    bool switched = await SwitchGameModeAsync(mode);
-                    if (!switched)
+                    if (!await SwitchGameModeAsync(mode))
                         return LocalizationService.Get("Could_not_switch_Acer_mode");
-
-                    if (GameModeSwitcher is not null && !hadApplyCpuProcessorPolicy && !hadApplyCpuBoost)
-                        await ApplyCpuProcessorPolicyForModeAsync(mode);
+                    switchedMode = true;
 
                     // An EC mode switch reloads the mode's saved limits, boost, and fans.
                     // Non-overridden settings inherit the new mode's saved profile; active overrides stay active.
@@ -484,6 +482,12 @@ public partial class MainViewModel
                             ClearCpuBoostMode = false
                         };
                     }
+                }
+                else if (switchedMode && !await ApplyCpuProcessorPolicyForModeAsync(current.PowerMode))
+                {
+                    return string.IsNullOrEmpty(DiagnosticMessage)
+                        ? LocalizationService.Get("Could_not_apply")
+                        : DiagnosticMessage;
                 }
 
                 if (change.ApplyFanOverride == false)

@@ -110,8 +110,8 @@ public sealed class HardwareDiagnosticsService
 
         string motherboard = SanitizeOrFallback(_probe.ReadMotherboard(), "Unknown");
         string ecFwVersion = SanitizeOrFallback(_probe.ReadEcFirmwareVersion(), "Unknown");
-        bool isMacan = context?.IsMockHardware != true && MacanFanReference.Matches(
-            new FanReferenceIdentity(model, biosVersion, ecFwVersion) { BoardProduct = motherboard });
+        var identity = new FanReferenceIdentity(model, biosVersion, ecFwVersion) { BoardProduct = motherboard };
+        bool isMacan = context?.IsMockHardware != true && MacanFanReference.Matches(identity);
         var ecSnap = context?.IsMockHardware == true
             ? new EcDiagnosticsSnapshot(BatteryCellVoltagesMv: Array.Empty<int>())
             : _probe.ReadEcDiagnostics(model);
@@ -123,7 +123,7 @@ public sealed class HardwareDiagnosticsService
         var gpuDisplayDetails = _probe.ReadGpuDisplayDetails(dgpuActive);
         var ecHidKbd = context?.IsMockHardware == true ? null : _probe.ReadEcHidKeyboardBacklightStatus();
         string telemetryBackend = BuildTelemetryBackendSummary(ecSnap, hasGamingWmi, hasNvidia, driverInfo.IsInitialized);
-        string ecProfile = ResolveEcCompatibilityProfile(model, motherboard, biosVersion, ecFwVersion, context);
+        string ecProfile = ResolveEcCompatibilityProfile(identity, context);
 
         var capabilities = new List<DiagnosticCapabilityItem>
         {
@@ -477,16 +477,17 @@ public sealed class HardwareDiagnosticsService
     }
 
     private static string ResolveEcCompatibilityProfile(
-        string model,
-        string motherboard,
-        string biosVersion,
-        string ecFwVersion,
+        FanReferenceIdentity identity,
         DiagnosticHardwareContext? context)
     {
         if (!string.IsNullOrWhiteSpace(context?.EcCompatibilityProfile))
             return context.EcCompatibilityProfile;
-        var resolution = PreySense.Mode.FanReferenceResolver.Resolve(
-            new PreySense.Mode.FanReferenceIdentity(model, biosVersion, ecFwVersion) { BoardProduct = motherboard });
+
+        if (identity.Model is string model && identity.BoardProduct is string board &&
+            AcerModel.RecognizePlatform(model, board) is string platform)
+            return $"{platform} (recognized platform)";
+
+        var resolution = FanReferenceResolver.Resolve(identity);
         return resolution.HasVerifiedReference || resolution.HasReadOnlyPreview
             ? resolution.ReferenceSource : "Unverified / Generic";
     }

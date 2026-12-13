@@ -269,6 +269,10 @@ public partial class MainViewModel
 
     private void ApplyModeGpuPowerCap(int? watts, byte mode, bool allowWake)
     {
+        // A staged target does not supersede the last D0-verified owner.
+        var previousOwner = _pendingD0Verification is { } verification
+            ? verification.PreviousOwner
+            : _ownedGpuPowerCap;
         CancelDeferredGpuPowerCap();
         if (IsGpuIgpuOnlyActive || (watts is null && !HasActiveGpuPowerCap)) return;
         if (!CanApplyGpuPowerLimitForPowerSource(_currentPowerSource, mode) ||
@@ -291,7 +295,7 @@ public partial class MainViewModel
         int? powerState = _hw.GetNvidiaDisplayPowerState();
         if (!allowWake && powerState != 1)
         {
-            if (TryApplyOrReleaseSleepSafe(watts, mode, powerState, out bool adapterAwake))
+            if (TryApplyOrReleaseSleepSafe(watts, mode, powerState, previousOwner, out bool adapterAwake))
                 return;
             if (!adapterAwake)
             {
@@ -307,7 +311,8 @@ public partial class MainViewModel
         }
     }
 
-    private bool TryApplyOrReleaseSleepSafe(int? watts, byte mode, int? powerState, out bool adapterAwake)
+    private bool TryApplyOrReleaseSleepSafe(int? watts, byte mode, int? powerState,
+        GpuPowerCapState? previousOwner, out bool adapterAwake)
     {
         adapterAwake = false;
         if (powerState is not (>= 2 and <= 4) || IsGpuIgpuOnlyActive)
@@ -333,7 +338,7 @@ public partial class MainViewModel
                 PublishGpuPowerCapRange(applied);
                 AppLogger.Log($"[GPU Power Cap] Applied {target} W in D3 (Bank 5 sleep-safe; D0 verification pending).");
                 StartPendingD0Verification(new PendingSleepSafeVerification(
-                    target * 1000, IsClear: false, applied.AdapterId, mode, _currentPowerSource, revision));
+                    target * 1000, IsClear: false, applied.AdapterId, mode, _currentPowerSource, revision, previousOwner));
                 return true;
             }
 
@@ -360,12 +365,12 @@ public partial class MainViewModel
     }
 
     private void ApplyOrReleaseGpuPowerCap(int? watts, bool allowWake, bool verifyOwnership = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, GpuPowerCapState? previousOwner = null)
     {
         var controller = GetGpuPowerCapController();
         if (watts is int target)
         {
-            var applied = controller.Apply(target, PublishGpuPowerCapRange, _ownedGpuPowerCap, allowWake,
+            var applied = controller.Apply(target, PublishGpuPowerCapRange, previousOwner ?? _ownedGpuPowerCap, allowWake,
                 preserveExternalCap: verifyOwnership, cancellationToken: cancellationToken);
             _ownedGpuPowerCap = applied.ManagedCap ? applied : null;
             PublishGpuPowerCapRange(applied);
@@ -562,11 +567,12 @@ public partial class MainViewModel
             return true;
         }
 
-        AppLogger.Log($"[GPU Power Cap] Natural D0 readback after D3 SET expected {expectedMw} mW but read {observed.CapMilliwatts?.ToString() ?? "null"} mW; re-applying in D0.");
+        AppLogger.Log($"[GPU Power Cap] Natural D0 readback after D3 SET expected {expectedMw} mW but read {observed.CapMilliwatts?.ToString() ?? "null"} mW; checking ownership before reconciliation.");
         if (CanApplyGpuPowerLimitForPowerSource(_currentPowerSource, pending.Mode) &&
             _hw.TryGetPowerMode(out byte confirmed) && confirmed == pending.Mode)
         {
-            ApplyOrReleaseGpuPowerCap(expectedMw / 1000, allowWake: false, verifyOwnership: true);
+            ApplyOrReleaseGpuPowerCap(expectedMw / 1000, allowWake: false, verifyOwnership: true,
+                previousOwner: pending.PreviousOwner);
         }
         _pendingD0Verification = null;
         return true;
@@ -608,7 +614,7 @@ public partial class MainViewModel
                     {
                         if (verifyOwnership)
                             continue;
-                        if (TryApplyOrReleaseSleepSafe(watts, mode, powerState, out bool adapterAwake))
+                        if (TryApplyOrReleaseSleepSafe(watts, mode, powerState, _ownedGpuPowerCap, out bool adapterAwake))
                         {
                             resolved = true;
                             return;

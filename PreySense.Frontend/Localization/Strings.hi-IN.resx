@@ -373,6 +373,9 @@
   <data name="Language_Turkish" xml:space="preserve">
     <value>तुर्की</value>
   </data>
+  <data name="Language_Traditional_Chinese_Taiwan" xml:space="preserve">
+    <value>繁體中文（台灣）</value>
+  </data>
   <data name="Later" xml:space="preserve">
     <value>बाद में</value>
   </data>
@@ -1465,6 +1468,12 @@
   <data name="Diag_Label_ConfiguredAdapterLimit" xml:space="preserve">
     <value>कॉन्फ़िगर अडैप्टर सीमा</value>
   </data>
+  <data name="Diag_Label_ActpClass" xml:space="preserve">
+    <value>EC ACTP श्रेणी</value>
+  </data>
+  <data name="Diag_Label_ChargerInputCurrent" xml:space="preserve">
+    <value>चार्जर की इनपुट धारा (0x05DE)</value>
+  </data>
   <data name="Diag_Section_FansThermal" xml:space="preserve">
     <value>पंखे और थर्मल</value>
   </data>
@@ -1579,6 +1588,12 @@
   <data name="Diag_EcRequested" xml:space="preserve">
     <value>EC का अनुरोध</value>
   </data>
+  <data name="Diag_OutOfRange" xml:space="preserve">
+    <value>सीमा से बाहर</value>
+  </data>
+  <data name="Diag_OutOfRange_Raw_0" xml:space="preserve">
+    <value>सीमा से बाहर ({0})</value>
+  </data>
   <data name="Generate_Report" xml:space="preserve">
     <value>रिपोर्ट जनरेट करें</value>
   </data>
@@ -1599,6 +1614,9 @@
   </data>
   <data name="Diag_GpuAwake" xml:space="preserve">
     <value>सक्रिय</value>
+  </data>
+  <data name="Diag_Label_DgpuPowerState" xml:space="preserve">
+    <value>dGPU की पावर स्थिति</value>
   </data>
   <data name="Diag_Firmware" xml:space="preserve">
     <value>फ़र्मवेयर</value>

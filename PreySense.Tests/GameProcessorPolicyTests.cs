@@ -310,6 +310,49 @@ public class GameProcessorPolicyTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task QuickTuningModeSwitchAppliesEffectivePolicyThroughTheNormalModeSwitch(bool hasGameOverride)
+    {
+        var (vm, config, store, _) = CreateSessionVm();
+        vm.GameModeSwitcher = null;
+        vm.ModeToastPresenter = (_, _) => { };
+        typeof(MainViewModel).GetField("_isRestoringSession", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(vm, true);
+        config.Tuning.Balanced.ApplyCpuProcessorPolicy = true;
+        config.Tuning.Balanced.CpuPCoreMaxFrequencyMhz = 2200;
+        config.Tuning.Balanced.CpuECoreMaxFrequencyMhz = 1600;
+        config.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
+        config.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 5000;
+        config.Tuning.Turbo.CpuECoreMaxFrequencyMhz = 3800;
+
+        var game = new GameProfile
+        {
+            PowerMode = 0x01,
+            ApplyCpuProcessorPolicy = hasGameOverride,
+            CpuPCoreMaxFrequencyMhz = 4400
+        };
+        Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(game, new GameLaunchContext(1234, null, null)));
+        try
+        {
+            uint initialPCoreMhz = hasGameOverride ? 4400u : 2200u;
+            Assert.AreEqual((initialPCoreMhz, initialPCoreMhz), store.Get(BalancedScheme, MaxFreqClass1Guid));
+            Assert.IsTrue(vm.TryGetQuickTuningSession(out long generation, out _));
+            store.Writes.Clear();
+            Assert.IsNull(await vm.ApplyQuickTuningAsync(generation, new(PowerMode: 0x05)));
+            uint expectedPCoreMhz = hasGameOverride ? 4400u : 5000u;
+            Assert.AreEqual((expectedPCoreMhz, expectedPCoreMhz), store.Get(BalancedScheme, MaxFreqClass1Guid));
+            Assert.AreEqual((3800u, 3800u), store.Get(BalancedScheme, MaxFreqClass0Guid));
+            if (hasGameOverride)
+                Assert.IsFalse(store.Writes.Any(write => write.Setting == MaxFreqClass1Guid && write.Ac == 5000u));
+        }
+        finally
+        {
+            Assert.IsTrue(await vm.EndExclusiveGameSessionAsync(), vm.GameModeStatus);
+        }
+    }
+
+    [TestMethod]
     public async Task GameWithoutProcessorPolicyOverrideUsesTargetModePolicyAndSupportsPartialUnmodifiedFields()
     {
         var (vm, config, store, _) = CreateSessionVm();

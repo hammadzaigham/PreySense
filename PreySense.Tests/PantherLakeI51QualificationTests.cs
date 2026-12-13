@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PreySense.Core.Driver;
 using PreySense.Core.Hardware;
+using PreySense.Mode;
 
 namespace PreySense.Tests;
 
@@ -372,7 +373,9 @@ public class PantherLakeI51QualificationTests
         ops.PhysicalDwords[mchbar + CpuPowerLimitController.MMIO_PL2_OFFSET] =
             (80U * 8U) | CpuPowerLimitController.MMIO_ENABLE_BIT;
 
-        var snapshot = EcDiagnosticsReader.ReadSnapshot(backend, "Predator PHN16S-I51");
+        const string model = "Predator PHN16S-I51";
+        var identity = new FanReferenceIdentity(model, "V1.04", "1.02") { BoardProduct = "FPACE_PTB" };
+        var snapshot = EcDiagnosticsReader.ReadSnapshot(backend, model);
         Assert.IsNull(snapshot.EcChipId);
         Assert.AreEqual("ERAM MMIO (0xFE800500)", snapshot.AccessMechanism);
         Assert.AreEqual((byte?)0x08, snapshot.RawActpCode);
@@ -385,6 +388,12 @@ public class PantherLakeI51QualificationTests
         Assert.IsNull(snapshot.EcRequestedPl2Watts);
         Assert.AreEqual(0x7807, snapshot.HybridPeciLimit05A4Raw);
         Assert.AreEqual(PowerInletKind.Barrel, snapshot.PowerInlet?.Inlet);
+
+        Assert.IsNull(FanHardwareProfileRegistry.TryResolve(identity));
+        var actp = new AdapterPowerLimitService(() => backend, () => model, () => identity);
+        Assert.IsNull(actp.CurrentProfile);
+        Assert.IsFalse(actp.ApplyPreset(330, ratedAdapterConfirmed: true).Success);
+        Assert.DoesNotContain(PreySenseDriverBackend.IOCTL_PHYS_WRITE, ops.RecordedIoctls);
 
         var controller = new CpuPowerLimitController(backend);
         var quietApply = controller.ExecuteCombinedTransaction(

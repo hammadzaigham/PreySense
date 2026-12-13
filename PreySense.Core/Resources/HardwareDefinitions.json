@@ -10,6 +10,12 @@
     },
     "pantherLakeHostBridgeId": 45058
   },
+  "platforms": {
+    "phn16sI51": {
+      "modelId": "PHN16S-I51",
+      "boardProduct": "FPACE_PTB"
+    }
+  },
   "ecFamilies": {
     "ZBJ-KQ": {
       "model": "Predator PHN16S-71",

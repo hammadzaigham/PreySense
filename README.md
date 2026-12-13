@@ -56,7 +56,7 @@ The built-in updater preserves your configuration when replacing the executable.
 
 - Keyboard, light bar, cover logo and mode-key lighting where supported, with performance-mode palette synchronization.
 - Nine application themes, with Graphite as the default for new installations.
-- Six languages: English, Simplified Chinese, Hindi, Spanish, French and Turkish.
+- Available in English, Simplified Chinese, Traditional Chinese (Taiwan), Hindi, Spanish, French and Turkish.
 
 ### Gaming and monitoring
 

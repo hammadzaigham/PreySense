@@ -230,7 +230,7 @@ namespace PreySense.Tests
                     (string?)tile.Attribute("Command")).ToArray());
             Assert.IsTrue(tiles.Elements().ElementAt(2).Descendants().Any(element =>
                 (string?)element.Attribute("Text") == "{loc:Translate Advanced_Optimus}"));
-            foreach (var suffix in new[] { "", ".es-ES", ".fr-FR", ".hi-IN", ".tr-TR", ".zh-CN" })
+            foreach (var suffix in new[] { "", ".es-ES", ".fr-FR", ".hi-IN", ".tr-TR", ".zh-CN", ".zh-TW" })
             {
                 var resources = XDocument.Load(Path.Combine(frontend, "Localization", $"Strings{suffix}.resx"));
                 Assert.AreEqual("dGPU", resources.Root!.Elements("data")

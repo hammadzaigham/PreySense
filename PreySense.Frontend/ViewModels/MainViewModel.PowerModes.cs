@@ -8,6 +8,7 @@ using PreySense.Core.Hardware;
 using PreySense.Core.Services;
 using PreySense.Frontend.Services;
 using PreySense.Frontend.Views;
+using PreySense.Gpu;
 using PreySense.Mode;
 
 namespace PreySense.Frontend.ViewModels
@@ -306,11 +307,8 @@ namespace PreySense.Frontend.ViewModels
             async Task<bool> ApplyAndRememberAsync()
             {
                 var source = _currentPowerSource;
-                // A manual mode change can race the same driver-managed return as
-                // game exit. Do not rely on the cached DDS selection alone.
                 bool protectDisplayReturn = _hw is ProductionHardwareService &&
-                    !IsBiosDiscreteGpuActive && !IsGpuIgpuOnlyActive &&
-                    await Task.Run(() => MayNeedAutomaticDisplayReturn(requireNvidiaPanel: true));
+                    await NeedsManualDisplayReturnProtectionAsync();
                 if (protectDisplayReturn)
                     Interlocked.Increment(ref _gameExitRestoreInProgress);
                 bool applied;
@@ -334,6 +332,20 @@ namespace PreySense.Frontend.ViewModels
                 return applied;
             }
         }
+
+        internal Task<bool> NeedsManualDisplayReturnProtectionAsync() => Task.Run(async () =>
+        {
+            if (!MayNeedAutomaticDisplayReturn(requireNvidiaPanel: true))
+                return false;
+
+            // NVIDIA Control Panel can switch from forced dGPU to Auto with no panel route change.
+            if (!IsGpuNvidiaOnlyActive || _hw.GetNvidiaDisplayPowerState() != 1)
+                return true;
+
+            using var policyLease = await GpuDisplayPolicyGate.EnterAsync();
+            return _hw.GetNvidiaDisplayPowerState() != 1 ||
+                ReadLiveDdsStatus()?.Matches(DdsDisplayMode.NvidiaGpuOnly) != true;
+        });
 
         /// <summary>
         /// First click applies immediately. Further clicks only update the pending mode;

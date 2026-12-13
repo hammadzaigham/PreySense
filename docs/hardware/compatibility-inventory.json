@@ -495,11 +495,11 @@
       "board_id": "FPACE_PTB",
       "bios_version": "V1.04 (Panther Lake Core Ultra 7 356H, 8086:B002 rev 0F)",
       "ec_version": "1.02",
-      "ec_architecture": "Unverified (ERAM MMIO 0xFE800500 / ECIO 0x62/0x66/0x68/0x6A/0x6C/0x6E; non-ITE SIO 0x2E/0x2F=0x1367)",
+      "ec_architecture": "Unverified (ERAM MMIO 0xFE800500 / ECIO 0x62/0x66/0x68/0x6A/0x6C/0x6E; unsupported ITE EC2I probe 0x2E/0x2F=0x1367, 0x4E/0x4F=0xFFFF)",
       "ec_sha256": null,
       "eram_base": "0xFE800500",
       "erm4_base": "0xFE800400",
-      "fan_table_layout": "Unavailable (WMI GetGamingFanTable(0x1) status=1; no EC2I chip; no EC payload extracted from BIOS_V1.04.fd)",
+      "fan_table_layout": "Unavailable (WMI GetGamingFanTable(0x1) status=1; no supported ITE EC2I transport; no EC payload extracted from BIOS_V1.04.fd)",
       "cooling_groups_and_selectors": "Unverified",
       "direct_ec_boost": "unverified (ERAM +0x49 is ERCT; native fan writes gated)",
       "software_fan_control": "WMI Boost (Auto / Max / Custom via AcerGamingFunction)",
@@ -510,7 +510,7 @@
       "qualification_status": "b002_mmio_and_erm4_verified_wmi_fans",
       "blockers": [
         "No uncompressed EC payload extracted from BIOS_V1.04.fd",
-        "No ITE EC2I chip (0x2E/0x2F=0x1367, 0x4E/0x4F=0xFFFF) and WMI GetGamingFanTable returns status 1",
+        "No supported ITE EC2I transport (0x2E/0x2F=0x1367, 0x4E/0x4F=0xFFFF) and WMI GetGamingFanTable returns status 1",
         "ERAM +0x14..+0x17 (30-02-80-02) invariant across Quiet/Balanced/Turbo with 0 AML references; does not track active mode"
       ]
     },

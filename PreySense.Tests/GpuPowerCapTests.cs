@@ -693,7 +693,12 @@ public class GpuPowerCapTests
     }
 
     [TestMethod]
-    public void MainViewModel_SleepSafeMismatchOnNaturalD0ReAppliesInD0()
+    [DataRow(0u, true, false)]
+    [DataRow(80_000u, true, false)]
+    [DataRow(80_000u, true, true)]
+    [DataRow(85_000u, false, false)]
+    public void MainViewModel_SleepSafeMismatchOnNaturalD0ReappliesOnlyOverEmptyOrPreviouslyOwnedCap(
+        uint observedMilliwatts, bool shouldApply, bool replaceStagedTarget)
     {
         var obs = new RuntimeObservation("gpu0", "RTX Laptop", "621.47", "95.00",
             180m, null, null, null, 115m, null, null, new RuntimeQualification(true, "qualified"),
@@ -703,20 +708,25 @@ public class GpuPowerCapTests
         var hw = new FakeSleepSafeHardwareService { PowerState = 1, PowerMode = 0x01 };
         var vm = CreateSleepSafeViewModel(hw, controller);
 
-        UpdateGpuPowerState(vm, controller.Read(allowWake: true));
+        InvokeApplyModeGpuPowerCap(vm, 80, mode: 0x01, allowWake: false);
+        Assert.AreEqual(1, transport.D0SetCalls);
         hw.PowerState = 4;
+        transport.ThrowOnRead = true;
+        if (replaceStagedTarget)
+            InvokeApplyModeGpuPowerCap(vm, 90, mode: 0x01, allowWake: false);
         InvokeApplyModeGpuPowerCap(vm, 100, mode: 0x01, allowWake: false);
-        Assert.AreEqual(1, transport.SleepSafeSetCalls);
+        Assert.AreEqual(replaceStagedTarget ? 2 : 1, transport.SleepSafeSetCalls);
 
-        // Natural D0 sees 0 mW (driver reset across D3cold) -> must re-apply in D0
+        // Natural D0 may see a reset bank, the previous owned cap, or another writer.
         hw.PowerState = 1;
-        transport.CurrentObservation = obs with { PcfRuntimeMw = 0u, EnforcedWatts = 115m };
-        transport.AfterWrite = obs with { PcfRuntimeMw = 100_000u, EnforcedWatts = 100m };
+        transport.ThrowOnRead = false;
+        transport.CurrentObservation = obs with { PcfRuntimeMw = observedMilliwatts };
 
         Assert.IsTrue(vm.VerifyPendingD0Once());
-        Assert.AreEqual(1, transport.D0SetCalls);
+        Assert.AreEqual(shouldApply ? 2 : 1, transport.D0SetCalls);
         Assert.IsNull(vm.PendingD0Verification);
-        Assert.AreEqual(100_000, vm.GpuPowerCapState?.CapMilliwatts);
+        Assert.AreEqual(shouldApply ? 100_000 : (int)observedMilliwatts, vm.GpuPowerCapState?.CapMilliwatts);
+        Assert.AreEqual(shouldApply, vm.HasActiveGpuPowerCap);
     }
 
     [TestMethod]

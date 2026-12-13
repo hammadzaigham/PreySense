@@ -6,6 +6,7 @@ using PreySense.Core.Configuration;
 using PreySense.Core.Games;
 using PreySense.Core.Services;
 using PreySense.Frontend.ViewModels;
+using PreySense.Gpu;
 using PreySense.Mode;
 
 namespace PreySense.Tests;
@@ -16,9 +17,18 @@ public class GameTuningTests
     private sealed class CurveHardware : MockHardwareService, IHardwareService
     {
         public bool IsDirectEcBoostSupported => true;
+        public int? NvidiaPowerState { get; init; }
+        public DdsStatus? LiveDdsStatus { get; init; }
+        public int DdsReadCount { get; private set; }
+        int? IHardwareService.GetNvidiaDisplayPowerState() => NvidiaPowerState;
+        DdsStatus? IHardwareService.GetDdsStatus()
+        {
+            DdsReadCount++;
+            return LiveDdsStatus;
+        }
     }
 
-    private static (MainViewModel Vm, PreySenseConfig Config, Action<byte> Select) Create()
+    private static (MainViewModel Vm, PreySenseConfig Config, Action<byte> Select) Create(CurveHardware? hardware = null)
     {
         var config = new PreySenseConfig();
         config.Tuning.GpuBasePowerWatts = 85;
@@ -29,7 +39,7 @@ public class GameTuningTests
                 GpuWatts = 140
             };
         var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
-        var hardware = new CurveHardware();
+        hardware ??= new CurveHardware();
         void Set(string name, object value) => typeof(MainViewModel).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(vm, value);
         Set("_hw", hardware);
         Set("_modeSwitchGate", new SemaphoreSlim(1, 1));
@@ -78,6 +88,29 @@ public class GameTuningTests
         typeof(MainViewModel).GetField("_isBiosDiscreteGpuActive", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(vm, biosDiscrete);
         Assert.AreEqual(expected, vm.MayNeedAutomaticDisplayReturn(requireNvidiaPanel));
+    }
+
+    [TestMethod]
+    [DataRow(2, 1, false, true, false, 1)]
+    [DataRow(2, 1, true, true, true, 1)]
+    [DataRow(2, 1, false, false, true, 1)]
+    [DataRow(2, 4, false, true, true, 0)]
+    [DataRow(1, 1, true, true, true, 0)]
+    public async Task ManualSwitchSkipsTheReturnGuardOnlyWithConfirmedLiveForcedDgpu(
+        int cachedMode, int powerState, bool automatic, bool hasLiveStatus, bool protect, int reads)
+    {
+        var hardware = new CurveHardware
+        {
+            NvidiaPowerState = powerState,
+            LiveDdsStatus = hasLiveStatus ? new(true, automatic, DdsActiveMux.dGPU, 0, 0) : null
+        };
+        var (vm, _, _) = Create(hardware);
+        vm.InternalPanelGpuReader = () => "NVIDIA GPU";
+        typeof(MainViewModel).GetField("_activeGpuMuxMode", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(vm, cachedMode);
+
+        Assert.AreEqual(protect, await vm.NeedsManualDisplayReturnProtectionAsync());
+        Assert.AreEqual(reads, hardware.DdsReadCount);
     }
 
     [TestMethod]

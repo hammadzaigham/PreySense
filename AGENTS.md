@@ -92,7 +92,7 @@
 ## Localization
 
 - Use RESX and LocalizationService exclusively.
-- Maintain all six supported languages.
+- Maintain all supported languages.
 - Use stable semantic keys and preserve technical abbreviations.
 - Keep diagnostics in English.
 - See PreySense.Frontend/Localization/README.md.

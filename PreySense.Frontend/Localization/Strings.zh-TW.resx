@@ -1,0 +1,2112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <!-- zh-TW -->
+  <data name="AC_Adapter_Power_Limit" xml:space="preserve">
+    <value>AC 變壓器功率上限</value>
+  </data>
+  <data name="Active" xml:space="preserve">
+    <value>使用中</value>
+  </data>
+  <data name="Add" xml:space="preserve">
+    <value>新增</value>
+  </data>
+  <data name="Add_Folder" xml:space="preserve">
+    <value>新增資料夾</value>
+  </data>
+  <data name="Add_Game" xml:space="preserve">
+    <value>新增遊戲</value>
+  </data>
+  <data name="Add_Selected" xml:space="preserve">
+    <value>新增選取項目</value>
+  </data>
+  <data name="Add_Slot" xml:space="preserve">
+    <value>新增欄位</value>
+  </data>
+  <data name="Advanced_Optimus" xml:space="preserve">
+    <value>dGPU</value>
+  </data>
+  <data name="Aggressive" xml:space="preserve">
+    <value>積極</value>
+  </data>
+  <data name="Aggressive_At_Guaranteed" xml:space="preserve">
+    <value>保證頻率下積極加速</value>
+  </data>
+  <data name="Already_Added" xml:space="preserve">
+    <value>已新增</value>
+  </data>
+  <data name="Animation_Speed" xml:space="preserve">
+    <value>動畫速度</value>
+  </data>
+  <data name="Another_power_limit_0_W_is_currently_overriding_PreySense_s_GPU_power_limit" xml:space="preserve">
+    <value>目前有另一個功率限制（{0} W）覆蓋了 PreySense 的 GPU 功率上限。</value>
+  </data>
+  <data name="Applied" xml:space="preserve">
+    <value>已套用。</value>
+  </data>
+  <data name="Applied_and_read_back_successfully" xml:space="preserve">
+    <value>已套用並讀回確認。</value>
+  </data>
+  <data name="Apply" xml:space="preserve">
+    <value>套用</value>
+  </data>
+  <data name="Arctic_White" xml:space="preserve">
+    <value>極地白</value>
+  </data>
+  <data name="Artwork_Unavailable" xml:space="preserve">
+    <value>無法取得封面。</value>
+  </data>
+  <data name="Aurora" xml:space="preserve">
+    <value>極光</value>
+  </data>
+  <data name="Aurora_Drift" xml:space="preserve">
+    <value>流動極光</value>
+  </data>
+  <data name="Auto" xml:space="preserve">
+    <value>自動</value>
+  </data>
+  <data name="Background" xml:space="preserve">
+    <value>背景</value>
+  </data>
+  <data name="Background_Opacity" xml:space="preserve">
+    <value>背景不透明度</value>
+  </data>
+  <data name="Backlight_Timeout" xml:space="preserve">
+    <value>背光關閉時間</value>
+  </data>
+  <data name="Balanced" xml:space="preserve">
+    <value>平衡</value>
+  </data>
+  <data name="Battery_Charge_Limit" xml:space="preserve">
+    <value>電池充電上限</value>
+  </data>
+  <data name="Bio_Hazard" xml:space="preserve">
+    <value>生化危機</value>
+  </data>
+  <data name="Bottom" xml:space="preserve">
+    <value>底部</value>
+  </data>
+  <data name="Breathing" xml:space="preserve">
+    <value>呼吸</value>
+  </data>
+  <data name="Brightness" xml:space="preserve">
+    <value>亮度</value>
+  </data>
+  <data name="Browse" xml:space="preserve">
+    <value>瀏覽</value>
+  </data>
+  <data name="Burst_Peak_Power_PL2" xml:space="preserve">
+    <value>峰值功率（PL2）</value>
+  </data>
+  <data name="CPU_Boost" xml:space="preserve">
+    <value>CPU 加速</value>
+  </data>
+  <data name="CPU_Boost_Tuning" xml:space="preserve">
+    <value>CPU 加速調校</value>
+  </data>
+  <data name="CPU_Fan" xml:space="preserve">
+    <value>CPU 風扇</value>
+  </data>
+  <data name="CPU_Fan_Boost" xml:space="preserve">
+    <value>CPU 風扇增速</value>
+  </data>
+  <data name="CPU_Power_Limits" xml:space="preserve">
+    <value>CPU 功率上限</value>
+  </data>
+  <data name="Calibrate" xml:space="preserve">
+    <value>校正</value>
+  </data>
+  <data name="Cancel" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="Center" xml:space="preserve">
+    <value>置中</value>
+  </data>
+  <data name="Clear_Cache" xml:space="preserve">
+    <value>清除快取</value>
+  </data>
+  <data name="Close" xml:space="preserve">
+    <value>關閉</value>
+  </data>
+  <data name="Color" xml:space="preserve">
+    <value>色彩：</value>
+  </data>
+  <data name="Color_Wave" xml:space="preserve">
+    <value>彩色波浪</value>
+  </data>
+  <data name="Columns" xml:space="preserve">
+    <value>欄數</value>
+  </data>
+  <data name="Configure" xml:space="preserve">
+    <value>設定…</value>
+  </data>
+  <data name="Could_not_apply" xml:space="preserve">
+    <value>無法套用。</value>
+  </data>
+  <data name="Curve" xml:space="preserve">
+    <value>曲線</value>
+  </data>
+  <data name="Custom" xml:space="preserve">
+    <value>自訂</value>
+  </data>
+  <data name="Custom_Artwork" xml:space="preserve">
+    <value>自訂封面</value>
+  </data>
+  <data name="Custom_Fan_Control" xml:space="preserve">
+    <value>自訂風扇控制</value>
+  </data>
+  <data name="Cyber_Neon" xml:space="preserve">
+    <value>電馭霓虹</value>
+  </data>
+  <data name="Cylon_Scanner" xml:space="preserve">
+    <value>賽隆掃描</value>
+  </data>
+  <data name="Dark" xml:space="preserve">
+    <value>深色</value>
+  </data>
+  <data name="Deep_Violet" xml:space="preserve">
+    <value>深紫</value>
+  </data>
+  <data name="Delta" xml:space="preserve">
+    <value>差值</value>
+  </data>
+  <data name="Deselect_All" xml:space="preserve">
+    <value>取消全選</value>
+  </data>
+  <data name="Detection" xml:space="preserve">
+    <value>偵測</value>
+  </data>
+  <data name="Direction" xml:space="preserve">
+    <value>方向</value>
+  </data>
+  <data name="Disabled" xml:space="preserve">
+    <value>已停用</value>
+  </data>
+  <data name="Disco" xml:space="preserve">
+    <value>迪斯可</value>
+  </data>
+  <data name="Discover_Games" xml:space="preserve">
+    <value>搜尋遊戲</value>
+  </data>
+  <data name="Display" xml:space="preserve">
+    <value>顯示器</value>
+  </data>
+  <data name="Display_Name" xml:space="preserve">
+    <value>顯示名稱</value>
+  </data>
+  <data name="Down" xml:space="preserve">
+    <value>向下</value>
+  </data>
+  <data name="Download" xml:space="preserve">
+    <value>下載</value>
+  </data>
+  <data name="Duty" xml:space="preserve">
+    <value>工作週期</value>
+  </data>
+  <data name="Dynamic" xml:space="preserve">
+    <value>動態</value>
+  </data>
+  <data name="Dynamic_Bar" xml:space="preserve">
+    <value>動態燈條</value>
+  </data>
+  <data name="Dynamic_Bar_Front" xml:space="preserve">
+    <value>動態燈條（前側）</value>
+  </data>
+  <data name="Eco" xml:space="preserve">
+    <value>節能</value>
+  </data>
+  <data name="Effect" xml:space="preserve">
+    <value>效果</value>
+  </data>
+  <data name="Efficient_Aggressive" xml:space="preserve">
+    <value>高效率積極加速</value>
+  </data>
+  <data name="Efficient_Aggressive_At_Guaranteed" xml:space="preserve">
+    <value>保證頻率下高效率積極加速</value>
+  </data>
+  <data name="Efficient_Enabled" xml:space="preserve">
+    <value>高效率模式</value>
+  </data>
+  <data name="Enable_Game_Profile" xml:space="preserve">
+    <value>啟用遊戲設定檔</value>
+  </data>
+  <data name="Enable_Game_Profiles" xml:space="preserve">
+    <value>啟用遊戲設定檔</value>
+  </data>
+  <data name="Enable_Metrics_Overlay" xml:space="preserve">
+    <value>啟用效能資訊疊加顯示</value>
+  </data>
+  <data name="Enable_Tuning" xml:space="preserve">
+    <value>啟用調校</value>
+  </data>
+  <data name="Enabled" xml:space="preserve">
+    <value>已啟用</value>
+  </data>
+  <data name="English" xml:space="preserve">
+    <value>英文</value>
+  </data>
+  <data name="Fall" xml:space="preserve">
+    <value>降溫</value>
+  </data>
+  <data name="Fan_Settings" xml:space="preserve">
+    <value>風扇設定</value>
+  </data>
+  <data name="Fan_Speed" xml:space="preserve">
+    <value>風扇轉速</value>
+  </data>
+  <data name="Fans" xml:space="preserve">
+    <value>風扇</value>
+  </data>
+  <data name="Fire_Ember" xml:space="preserve">
+    <value>餘燼</value>
+  </data>
+  <data name="Fire_Ice" xml:space="preserve">
+    <value>冰與火</value>
+  </data>
+  <data name="French" xml:space="preserve">
+    <value>法文</value>
+  </data>
+  <data name="GPU_Fan" xml:space="preserve">
+    <value>GPU 風扇</value>
+  </data>
+  <data name="GPU_Mode" xml:space="preserve">
+    <value>GPU 模式</value>
+  </data>
+  <data name="GPU_Power_Limit" xml:space="preserve">
+    <value>GPU 功率上限</value>
+  </data>
+  <data name="GPU_power_limit_control_is_unavailable" xml:space="preserve">
+    <value>無法使用 GPU 功率上限控制。</value>
+  </data>
+  <data name="Game_Configuration" xml:space="preserve">
+    <value>遊戲設定</value>
+  </data>
+  <data name="Game_Folder_Unavailable" xml:space="preserve">
+    <value>無法存取遊戲資料夾。</value>
+  </data>
+  <data name="Game_Library" xml:space="preserve">
+    <value>遊戲庫</value>
+  </data>
+  <data name="Games" xml:space="preserve">
+    <value>遊戲</value>
+  </data>
+  <data name="Gap" xml:space="preserve">
+    <value>間距</value>
+  </data>
+  <data name="General" xml:space="preserve">
+    <value>一般</value>
+  </data>
+  <data name="Glass" xml:space="preserve">
+    <value>玻璃</value>
+  </data>
+  <data name="Glitch_Storm" xml:space="preserve">
+    <value>故障風暴</value>
+  </data>
+  <data name="Grey" xml:space="preserve">
+    <value>灰色</value>
+  </data>
+  <data name="Gruvbox" xml:space="preserve">
+    <value>Gruvbox</value>
+  </data>
+  <data name="HUD_Scale" xml:space="preserve">
+    <value>HUD 縮放比例</value>
+  </data>
+  <data name="Hardware_Display_MUX" xml:space="preserve">
+    <value>硬體顯示切換（MUX）</value>
+  </data>
+  <data name="Heartbeat" xml:space="preserve">
+    <value>心跳</value>
+  </data>
+  <data name="Hellfire_Red" xml:space="preserve">
+    <value>地獄火紅</value>
+  </data>
+  <data name="Hindi" xml:space="preserve">
+    <value>印地文</value>
+  </data>
+  <data name="Horizontal" xml:space="preserve">
+    <value>水平</value>
+  </data>
+  <data name="Horizontal_Position" xml:space="preserve">
+    <value>水平位置</value>
+  </data>
+  <data name="Ice_Blue" xml:space="preserve">
+    <value>冰藍</value>
+  </data>
+  <data name="Install_Directory" xml:space="preserve">
+    <value>安裝目錄</value>
+  </data>
+  <data name="Keyboard" xml:space="preserve">
+    <value>鍵盤</value>
+  </data>
+  <data name="LCD_Overdrive" xml:space="preserve">
+    <value>LCD 反應加速</value>
+  </data>
+  <data name="Language" xml:space="preserve">
+    <value>語言</value>
+  </data>
+  <data name="Language_English" xml:space="preserve">
+    <value>英文</value>
+  </data>
+  <data name="Language_French" xml:space="preserve">
+    <value>法文</value>
+  </data>
+  <data name="Language_Hindi" xml:space="preserve">
+    <value>印地文</value>
+  </data>
+  <data name="Language_Simplified_Chinese" xml:space="preserve">
+    <value>簡體中文</value>
+  </data>
+  <data name="Language_Spanish" xml:space="preserve">
+    <value>西班牙文</value>
+  </data>
+  <data name="Language_Turkish" xml:space="preserve">
+    <value>土耳其文</value>
+  </data>
+  <data name="Language_Traditional_Chinese_Taiwan" xml:space="preserve">
+    <value>繁體中文（台灣）</value>
+  </data>
+  <data name="Later" xml:space="preserve">
+    <value>稍後</value>
+  </data>
+  <data name="Launch" xml:space="preserve">
+    <value>啟動</value>
+  </data>
+  <data name="Launch_Arguments" xml:space="preserve">
+    <value>啟動引數</value>
+  </data>
+  <data name="Launch_Target" xml:space="preserve">
+    <value>啟動目標</value>
+  </data>
+  <data name="Launching" xml:space="preserve">
+    <value>啟動與偵測</value>
+  </data>
+  <data name="Lava_Orange" xml:space="preserve">
+    <value>熔岩橘</value>
+  </data>
+  <data name="Left" xml:space="preserve">
+    <value>左側</value>
+  </data>
+  <data name="Light" xml:space="preserve">
+    <value>淺色</value>
+  </data>
+  <data name="Lighting" xml:space="preserve">
+    <value>燈效</value>
+  </data>
+  <data name="Lighting_Mode" xml:space="preserve">
+    <value>燈效模式</value>
+  </data>
+  <data name="Lighting_Settings" xml:space="preserve">
+    <value>燈效設定</value>
+  </data>
+  <data name="Lightning_Storm" xml:space="preserve">
+    <value>雷暴</value>
+  </data>
+  <data name="Logo" xml:space="preserve">
+    <value>標誌</value>
+  </data>
+  <data name="Manual" xml:space="preserve">
+    <value>手動</value>
+  </data>
+  <data name="Matrix_Cascade" xml:space="preserve">
+    <value>矩陣雨</value>
+  </data>
+  <data name="Matrix_Green" xml:space="preserve">
+    <value>矩陣綠</value>
+  </data>
+  <data name="Max" xml:space="preserve">
+    <value>全速</value>
+  </data>
+  <data name="Measure" xml:space="preserve">
+    <value>量測</value>
+  </data>
+  <data name="Metrics" xml:space="preserve">
+    <value>指標</value>
+  </data>
+  <data name="Midnight_Indigo" xml:space="preserve">
+    <value>午夜靛</value>
+  </data>
+  <data name="Mode" xml:space="preserve">
+    <value>模式</value>
+  </data>
+  <data name="Name" xml:space="preserve">
+    <value>名稱</value>
+  </data>
+  <data name="Neon" xml:space="preserve">
+    <value>霓虹</value>
+  </data>
+  <data name="Neon_Pulse" xml:space="preserve">
+    <value>霓虹脈衝</value>
+  </data>
+  <data name="Neon_Wave" xml:space="preserve">
+    <value>霓虹波浪</value>
+  </data>
+  <data name="No_games_found" xml:space="preserve">
+    <value>找不到遊戲</value>
+  </data>
+  <data name="No_games_in_your_library" xml:space="preserve">
+    <value>遊戲庫目前沒有遊戲</value>
+  </data>
+  <data name="None" xml:space="preserve">
+    <value>無</value>
+  </data>
+  <data name="Nord" xml:space="preserve">
+    <value>Nord</value>
+  </data>
+  <data name="OK" xml:space="preserve">
+    <value>確定</value>
+  </data>
+  <data name="Ocean_Blue" xml:space="preserve">
+    <value>海洋藍</value>
+  </data>
+  <data name="Off" xml:space="preserve">
+    <value>關閉</value>
+  </data>
+  <data name="On_AC" xml:space="preserve">
+    <value>使用外接電源</value>
+  </data>
+  <data name="On_Battery" xml:space="preserve">
+    <value>使用電池</value>
+  </data>
+  <data name="Open" xml:space="preserve">
+    <value>開啟</value>
+  </data>
+  <data name="Open_Game_Folder" xml:space="preserve">
+    <value>開啟遊戲資料夾</value>
+  </data>
+  <data name="Optimus" xml:space="preserve">
+    <value>Optimus</value>
+  </data>
+  <data name="Orientation" xml:space="preserve">
+    <value>排列方向</value>
+  </data>
+  <data name="Overlay" xml:space="preserve">
+    <value>疊加顯示</value>
+  </data>
+  <data name="Overlay_Metric_Slots" xml:space="preserve">
+    <value>疊加顯示指標欄位</value>
+  </data>
+  <data name="Overlay_Settings" xml:space="preserve">
+    <value>疊加顯示設定</value>
+  </data>
+  <data name="Paint_on_Drag" xml:space="preserve">
+    <value>拖曳上色</value>
+  </data>
+  <data name="Per_Key_Keyboard" xml:space="preserve">
+    <value>單鍵獨立燈效鍵盤</value>
+  </data>
+  <data name="Performance" xml:space="preserve">
+    <value>效能</value>
+  </data>
+  <data name="Performance_Mode" xml:space="preserve">
+    <value>效能模式</value>
+  </data>
+  <data name="Plasma_Orb" xml:space="preserve">
+    <value>電漿球</value>
+  </data>
+  <data name="Police_Strobe" xml:space="preserve">
+    <value>警示爆閃</value>
+  </data>
+  <data name="Power_Limit" xml:space="preserve">
+    <value>功率上限</value>
+  </data>
+  <data name="Predator" xml:space="preserve">
+    <value>Predator</value>
+  </data>
+  <data name="Preset_Themes" xml:space="preserve">
+    <value>預設主題</value>
+  </data>
+  <data name="Profile" xml:space="preserve">
+    <value>設定檔</value>
+  </data>
+  <data name="Profile_Mode" xml:space="preserve">
+    <value>設定檔模式</value>
+  </data>
+  <data name="Quiet" xml:space="preserve">
+    <value>靜音</value>
+  </data>
+  <data name="Quit" xml:space="preserve">
+    <value>結束</value>
+  </data>
+  <data name="RPM" xml:space="preserve">
+    <value>RPM</value>
+  </data>
+  <data name="Rainbow_Cycle" xml:space="preserve">
+    <value>彩虹循環</value>
+  </data>
+  <data name="Random_colors" xml:space="preserve">
+    <value>隨機色彩</value>
+  </data>
+  <data name="Reading_0" xml:space="preserve">
+    <value>正在讀取 {0}…</value>
+  </data>
+  <data name="Ready" xml:space="preserve">
+    <value>就緒。</value>
+  </data>
+  <data name="Refresh" xml:space="preserve">
+    <value>重新整理</value>
+  </data>
+  <data name="Remove" xml:space="preserve">
+    <value>移除</value>
+  </data>
+  <data name="Remove_Game" xml:space="preserve">
+    <value>移除遊戲</value>
+  </data>
+  <data name="Request" xml:space="preserve">
+    <value>請求值</value>
+  </data>
+  <data name="Reset" xml:space="preserve">
+    <value>重設</value>
+  </data>
+  <data name="Reset_0_to_factory_power_settings_and_apply_them_now" xml:space="preserve">
+    <value>要將「{0}」重設為原廠電源設定並立即套用嗎？</value>
+  </data>
+  <data name="Reset_Apply" xml:space="preserve">
+    <value>重設並套用</value>
+  </data>
+  <data name="Reset_Mode" xml:space="preserve">
+    <value>重設模式</value>
+  </data>
+  <data name="Right" xml:space="preserve">
+    <value>右側</value>
+  </data>
+  <data name="Ripple" xml:space="preserve">
+    <value>漣漪</value>
+  </data>
+  <data name="Rise" xml:space="preserve">
+    <value>升溫</value>
+  </data>
+  <data name="Run_as_Administrator" xml:space="preserve">
+    <value>以系統管理員身分執行</value>
+  </data>
+  <data name="Run_on_Startup" xml:space="preserve">
+    <value>開機時執行</value>
+  </data>
+  <data name="Sakura" xml:space="preserve">
+    <value>櫻花</value>
+  </data>
+  <data name="Sakura_Pink" xml:space="preserve">
+    <value>櫻花粉</value>
+  </data>
+  <data name="Save" xml:space="preserve">
+    <value>儲存</value>
+  </data>
+  <data name="Saved_Disabled_tuning_sections_were_skipped" xml:space="preserve">
+    <value>已儲存。已略過停用的調校項目。</value>
+  </data>
+  <data name="Scan_Directories" xml:space="preserve">
+    <value>掃描目錄</value>
+  </data>
+  <data name="Scan_Folder" xml:space="preserve">
+    <value>掃描資料夾</value>
+  </data>
+  <data name="Scan_Now" xml:space="preserve">
+    <value>立即掃描</value>
+  </data>
+  <data name="Search_games" xml:space="preserve">
+    <value>搜尋遊戲…</value>
+  </data>
+  <data name="Select_New" xml:space="preserve">
+    <value>選取新遊戲</value>
+  </data>
+  <data name="Select_a_game_executable" xml:space="preserve">
+    <value>選取遊戲執行檔</value>
+  </data>
+  <data name="Set_CPU_limits_and_time_limit_before_applying" xml:space="preserve">
+    <value>請先設定 CPU 功率上限和持續時間，再套用。</value>
+  </data>
+  <data name="Settings" xml:space="preserve">
+    <value>設定</value>
+  </data>
+  <data name="Show_CPU_Metrics" xml:space="preserve">
+    <value>顯示 CPU 指標</value>
+  </data>
+  <data name="Show_FPS" xml:space="preserve">
+    <value>顯示 FPS</value>
+  </data>
+  <data name="Show_GPU_Metrics" xml:space="preserve">
+    <value>顯示 GPU 指標</value>
+  </data>
+  <data name="Show_Headers" xml:space="preserve">
+    <value>顯示標題</value>
+  </data>
+  <data name="Show_Labels" xml:space="preserve">
+    <value>顯示標籤</value>
+  </data>
+  <data name="Show_graph" xml:space="preserve">
+    <value>顯示圖表</value>
+  </data>
+  <data name="Slider" xml:space="preserve">
+    <value>滑桿</value>
+  </data>
+  <data name="Slot_0_2" xml:space="preserve">
+    <value>欄位 {0}</value>
+  </data>
+  <data name="Snake" xml:space="preserve">
+    <value>貪食蛇</value>
+  </data>
+  <data name="Software" xml:space="preserve">
+    <value>軟體</value>
+  </data>
+  <data name="Solar_Flare" xml:space="preserve">
+    <value>太陽閃焰</value>
+  </data>
+  <data name="Sort" xml:space="preserve">
+    <value>排序：</value>
+  </data>
+  <data name="Spanish" xml:space="preserve">
+    <value>西班牙文</value>
+  </data>
+  <data name="Speed" xml:space="preserve">
+    <value>速度</value>
+  </data>
+  <data name="Split" xml:space="preserve">
+    <value>分開</value>
+  </data>
+  <data name="Starlight" xml:space="preserve">
+    <value>星光</value>
+  </data>
+  <data name="Static" xml:space="preserve">
+    <value>恆亮</value>
+  </data>
+  <data name="Stealth" xml:space="preserve">
+    <value>低調</value>
+  </data>
+  <data name="Steam" xml:space="preserve">
+    <value>Steam</value>
+  </data>
+  <data name="SteamGridDB_API_Key" xml:space="preserve">
+    <value>SteamGridDB API 金鑰</value>
+  </data>
+  <data name="Style" xml:space="preserve">
+    <value>樣式</value>
+  </data>
+  <data name="Sunset_Orange" xml:space="preserve">
+    <value>夕陽橘</value>
+  </data>
+  <data name="Sustained_Long_Power_PL1" xml:space="preserve">
+    <value>持續功率（PL1）</value>
+  </data>
+  <data name="Sync_All_LEDs" xml:space="preserve">
+    <value>同步所有 LED</value>
+  </data>
+  <data name="Sync_All_Zones" xml:space="preserve">
+    <value>同步所有區域</value>
+  </data>
+  <data name="Sync_With_Keyboard" xml:space="preserve">
+    <value>與鍵盤同步</value>
+  </data>
+  <data name="Synthwave" xml:space="preserve">
+    <value>合成器浪潮</value>
+  </data>
+  <data name="Tactical_Amber" xml:space="preserve">
+    <value>戰術琥珀</value>
+  </data>
+  <data name="Temp" xml:space="preserve">
+    <value>溫度</value>
+  </data>
+  <data name="Text_Opacity" xml:space="preserve">
+    <value>文字不透明度</value>
+  </data>
+  <data name="Accent_Color" xml:space="preserve">
+    <value>強調色</value>
+  </data>
+  <data name="Accent_Theme_Default" xml:space="preserve">
+    <value>主題預設</value>
+  </data>
+  <data name="Accent_Follow_Windows" xml:space="preserve">
+    <value>跟隨 Windows</value>
+  </data>
+  <data name="Accent_Invalid_Hex" xml:space="preserve">
+    <value>請輸入 #RRGGBB 格式的色碼。</value>
+  </data>
+  <data name="Theme" xml:space="preserve">
+    <value>主題</value>
+  </data>
+  <data name="Theme_Format" xml:space="preserve">
+    <value>主題：{0}</value>
+  </data>
+  <data name="Top" xml:space="preserve">
+    <value>頂部</value>
+  </data>
+  <data name="Toxic_Lime" xml:space="preserve">
+    <value>毒液綠</value>
+  </data>
+  <data name="Tuning" xml:space="preserve">
+    <value>調校</value>
+  </data>
+  <data name="Tuning_Settings" xml:space="preserve">
+    <value>調校設定</value>
+  </data>
+  <data name="Tuning_is_busy_Try_again_in_a_moment" xml:space="preserve">
+    <value>正在調校，請稍後再試。</value>
+  </data>
+  <data name="Turbo" xml:space="preserve">
+    <value>Turbo</value>
+  </data>
+  <data name="Turbo_Time_Limit_Tau" xml:space="preserve">
+    <value>加速持續時間（Tau）</value>
+  </data>
+  <data name="Turkish" xml:space="preserve">
+    <value>土耳其文</value>
+  </data>
+  <data name="USB_Power_Off_Charging" xml:space="preserve">
+    <value>USB 關機充電</value>
+  </data>
+  <data name="Up" xml:space="preserve">
+    <value>向上</value>
+  </data>
+  <data name="Update_Available" xml:space="preserve">
+    <value>有可用更新</value>
+  </data>
+  <data name="Vaporwave_Pink" xml:space="preserve">
+    <value>蒸氣波粉</value>
+  </data>
+  <data name="Vertical" xml:space="preserve">
+    <value>垂直</value>
+  </data>
+  <data name="Vertical_Position" xml:space="preserve">
+    <value>垂直位置</value>
+  </data>
+  <data name="White" xml:space="preserve">
+    <value>白色</value>
+  </data>
+  <data name="WindowSubtitle_Format" xml:space="preserve">
+    <value> • {0}</value>
+  </data>
+  <data name="WindowTitle_Format" xml:space="preserve">
+    <value>PreySense • {0}</value>
+  </data>
+  <data name="Working_Directory" xml:space="preserve">
+    <value>工作目錄</value>
+  </data>
+  <data name="Zone_Keyboard" xml:space="preserve">
+    <value>分區燈效鍵盤</value>
+  </data>
+  <data name="Zoom" xml:space="preserve">
+    <value>縮放</value>
+  </data>
+  <data name="dGPU_Only" xml:space="preserve">
+    <value>僅使用獨立顯示卡</value>
+  </data>
+  <data name="iGPU_Only" xml:space="preserve">
+    <value>僅使用內顯</value>
+  </data>
+  <data name="Remove_Slot" xml:space="preserve">
+    <value>移除欄位</value>
+  </data>
+  <data name="Turn_on_CPU_limits_GPU_limits_or_CPU_boost_first" xml:space="preserve">
+    <value>請先啟用 CPU 功率上限、GPU 功率上限或 CPU 加速。</value>
+  </data>
+  <data name="Tuning_is_unavailable_until_factory_defaults_are_ready" xml:space="preserve">
+    <value>原廠預設值準備完成後，即可使用調校功能。</value>
+  </data>
+  <data name="Turbo_Key" xml:space="preserve">
+    <value>Turbo 鍵</value>
+  </data>
+  <data name="AppTitle_Settings" xml:space="preserve">
+    <value>PreySense • 設定</value>
+  </data>
+  <data name="AppTitle_Lighting" xml:space="preserve">
+    <value>PreySense • 燈效</value>
+  </data>
+  <data name="AppTitle_Overlay" xml:space="preserve">
+    <value>PreySense • 疊加顯示</value>
+  </data>
+  <data name="AppTitle_Overlay_Settings" xml:space="preserve">
+    <value>PreySense • 疊加顯示設定</value>
+  </data>
+  <data name="AppTitle_Games" xml:space="preserve">
+    <value>PreySense • 遊戲</value>
+  </data>
+  <data name="AppTitle_Discover_Games" xml:space="preserve">
+    <value>PreySense • 搜尋遊戲</value>
+  </data>
+  <data name="AppTitle_Fans" xml:space="preserve">
+    <value>PreySense • 風扇</value>
+  </data>
+  <data name="AppTitle_Fan_Settings" xml:space="preserve">
+    <value>PreySense • 風扇設定</value>
+  </data>
+  <data name="AppTitle_Tuning" xml:space="preserve">
+    <value>PreySense • 調校</value>
+  </data>
+  <data name="AppTitle_Tuning_Settings" xml:space="preserve">
+    <value>PreySense • 調校設定</value>
+  </data>
+  <data name="AppTitle_Lighting_Settings" xml:space="preserve">
+    <value>PreySense • 燈效設定</value>
+  </data>
+  <data name="AppTitle_Game_Configuration" xml:space="preserve">
+    <value>PreySense • 遊戲設定</value>
+  </data>
+  <data name="Tooltip_SteamGridDb_Api_Key" xml:space="preserve">
+    <value>用於搜尋 SteamGridDB 遊戲封面的選用 API 金鑰</value>
+  </data>
+  <data name="Tooltip_Clear_Artwork_Cache" xml:space="preserve">
+    <value>清除快取中的遊戲封面</value>
+  </data>
+  <data name="Tooltip_Clear_Search" xml:space="preserve">
+    <value>清除搜尋</value>
+  </data>
+  <data name="Added_0" xml:space="preserve">
+    <value>已新增「{0}」。</value>
+  </data>
+  <data name="Artwork_cache_cleared" xml:space="preserve">
+    <value>已清除封面快取。</value>
+  </data>
+  <data name="Launched_0" xml:space="preserve">
+    <value>已啟動「{0}」。</value>
+  </data>
+  <data name="Could_not_launch_0" xml:space="preserve">
+    <value>無法啟動「{0}」。</value>
+  </data>
+  <data name="Remove_0_from_library" xml:space="preserve">
+    <value>要從 PreySense 遊戲庫移除「{0}」嗎？</value>
+  </data>
+  <data name="Executable_filter" xml:space="preserve">
+    <value>執行檔 (*.exe)|*.exe</value>
+  </data>
+  <data name="Could_not_read_the_current_CPU_boost_policy" xml:space="preserve">
+    <value>無法讀取目前的 CPU 加速原則。</value>
+  </data>
+  <data name="Could_not_restore_the_previous_power_mode" xml:space="preserve">
+    <value>無法還原先前的電源模式。</value>
+  </data>
+  <data name="Previous_game_settings_could_not_be_fully_restored" xml:space="preserve">
+    <value>無法完整還原先前的遊戲設定。</value>
+  </data>
+  <data name="Could_not_apply_CPU_boost" xml:space="preserve">
+    <value>無法套用 CPU 加速。</value>
+  </data>
+  <data name="Could_not_switch_Acer_mode" xml:space="preserve">
+    <value>無法切換 Acer 效能模式。</value>
+  </data>
+  <data name="Usage" xml:space="preserve">
+    <value>使用率</value>
+  </data>
+  <data name="Temperature" xml:space="preserve">
+    <value>溫度</value>
+  </data>
+  <data name="Clock" xml:space="preserve">
+    <value>時脈</value>
+  </data>
+  <data name="Voltage" xml:space="preserve">
+    <value>電壓</value>
+  </data>
+  <data name="Power" xml:space="preserve">
+    <value>功率</value>
+  </data>
+  <data name="Memory" xml:space="preserve">
+    <value>記憶體</value>
+  </data>
+  <data name="Memory_Speed" xml:space="preserve">
+    <value>記憶體速度</value>
+  </data>
+  <data name="PerfCap" xml:space="preserve">
+    <value>PerfCap</value>
+  </data>
+  <data name="Charcoal" xml:space="preserve">
+    <value>炭灰</value>
+  </data>
+  <data name="Graphite" xml:space="preserve">
+    <value>石墨</value>
+  </data>
+  <data name="Midnight" xml:space="preserve">
+    <value>午夜</value>
+  </data>
+  <data name="Mocha" xml:space="preserve">
+    <value>摩卡</value>
+  </data>
+  <data name="Cyberpunk" xml:space="preserve">
+    <value>電馭龐克</value>
+  </data>
+  <data name="Terminal" xml:space="preserve">
+    <value>終端機</value>
+  </data>
+  <data name="Amber" xml:space="preserve">
+    <value>琥珀</value>
+  </data>
+  <data name="Ice" xml:space="preserve">
+    <value>冰藍</value>
+  </data>
+  <data name="Minimal" xml:space="preserve">
+    <value>極簡</value>
+  </data>
+  <data name="Match_Application" xml:space="preserve">
+    <value>跟隨應用程式</value>
+  </data>
+  <data name="Import" xml:space="preserve">
+    <value>匯入</value>
+  </data>
+  <data name="Import_All_Stores" xml:space="preserve">
+    <value>從所有平台匯入</value>
+  </data>
+  <data name="Games_Empty_Library_Description" xml:space="preserve">
+    <value>新增遊戲、掃描資料夾，或從 Steam、Epic Games、GOG 或 Xbox 匯入。</value>
+  </data>
+  <data name="Game_Configuration_Open_Failed" xml:space="preserve">
+    <value>無法開啟遊戲設定。</value>
+  </data>
+  <data name="Check_for_Updates" xml:space="preserve">
+    <value>檢查更新</value>
+  </data>
+  <data name="Quit_PreySense" xml:space="preserve">
+    <value>結束 PreySense</value>
+  </data>
+  <data name="Update" xml:space="preserve">
+    <value>更新</value>
+  </data>
+  <data name="Update_Whats_New" xml:space="preserve">
+    <value>更新內容</value>
+  </data>
+  <data name="Update_View_Full_Notes" xml:space="preserve">
+    <value>檢視完整版本資訊</value>
+  </data>
+  <data name="Update_Checking" xml:space="preserve">
+    <value>正在檢查更新…</value>
+  </data>
+  <data name="Update_Checking_Short" xml:space="preserve">
+    <value>正在檢查…</value>
+  </data>
+  <data name="Update_Checking_Subtitle" xml:space="preserve">
+    <value>正在向 GitHub Releases 查詢最新穩定版本。</value>
+  </data>
+  <data name="Update_Up_To_Date" xml:space="preserve">
+    <value>PreySense 已是最新版本</value>
+  </data>
+  <data name="Update_Version_Is_Latest_0" xml:space="preserve">
+    <value>{0} 是最新的穩定版本。</value>
+  </data>
+  <data name="Update_Check_Again" xml:space="preserve">
+    <value>再次檢查</value>
+  </data>
+  <data name="Update_Available_Subtitle" xml:space="preserve">
+    <value>有較新的 PreySense 穩定版本可供下載。</value>
+  </data>
+  <data name="Update_Now" xml:space="preserve">
+    <value>立即更新</value>
+  </data>
+  <data name="Update_Downloading" xml:space="preserve">
+    <value>正在下載更新…</value>
+  </data>
+  <data name="Update_Verifying" xml:space="preserve">
+    <value>正在驗證更新套件…</value>
+  </data>
+  <data name="Update_Verifying_Short" xml:space="preserve">
+    <value>正在驗證…</value>
+  </data>
+  <data name="Update_Verifying_Subtitle" xml:space="preserve">
+    <value>正在檢查執行檔的完整性，確認後即可安裝。</value>
+  </data>
+  <data name="Update_Ready" xml:space="preserve">
+    <value>準備安裝</value>
+  </data>
+  <data name="Update_Ready_Subtitle" xml:space="preserve">
+    <value>PreySense 將正常關閉並保留設定，更新完成後會重新啟動。</value>
+  </data>
+  <data name="Update_Restart_Install" xml:space="preserve">
+    <value>重新啟動並安裝</value>
+  </data>
+  <data name="Update_Cancelled" xml:space="preserve">
+    <value>已取消更新</value>
+  </data>
+  <data name="Update_Cancelled_Subtitle" xml:space="preserve">
+    <value>目前安裝的 PreySense 保持原狀。</value>
+  </data>
+  <data name="Update_Failed" xml:space="preserve">
+    <value>更新失敗</value>
+  </data>
+  <data name="Retry" xml:space="preserve">
+    <value>重試</value>
+  </data>
+  <data name="Update_Error_RateLimit" xml:space="preserve">
+    <value>已達 GitHub 請求次數上限，請稍後再試。</value>
+  </data>
+  <data name="Update_Error_Server_0" xml:space="preserve">
+    <value>無法連線至 GitHub（{0}）。</value>
+  </data>
+  <data name="Update_Error_Offline" xml:space="preserve">
+    <value>無法連線至 GitHub。請檢查網路連線後再試一次。</value>
+  </data>
+  <data name="Update_Error_Generic" xml:space="preserve">
+    <value>目前無法檢查更新。</value>
+  </data>
+  <data name="Update_Error_NoAsset" xml:space="preserve">
+    <value>找不到相容的版本套件。</value>
+  </data>
+  <data name="Update_Error_UntrustedUrl" xml:space="preserve">
+    <value>下載網址並非來自受信任的 GitHub HTTPS 主機。</value>
+  </data>
+  <data name="Update_Error_DiskSpace" xml:space="preserve">
+    <value>可用磁碟空間不足，無法下載更新。</value>
+  </data>
+  <data name="Update_Error_DownloadFailed_0" xml:space="preserve">
+    <value>下載失敗（{0}）。</value>
+  </data>
+  <data name="Update_Error_Interrupted" xml:space="preserve">
+    <value>更新下載已中斷，請再試一次。</value>
+  </data>
+  <data name="Update_Error_DownloadGeneric" xml:space="preserve">
+    <value>無法下載更新套件。</value>
+  </data>
+  <data name="Update_Error_NotReady" xml:space="preserve">
+    <value>找不到已驗證的更新套件。</value>
+  </data>
+  <data name="Update_Error_GameActive" xml:space="preserve">
+    <value>目前有遊戲執行中，請先關閉遊戲再安裝更新。</value>
+  </data>
+  <data name="Update_Error_TargetExe" xml:space="preserve">
+    <value>無法判斷目前 PreySense 執行檔的路徑。</value>
+  </data>
+  <data name="Update_Error_ConfigFlush" xml:space="preserve">
+    <value>更新前無法儲存設定，已取消安裝。</value>
+  </data>
+  <data name="Update_Error_InstallLaunch" xml:space="preserve">
+    <value>無法啟動更新安裝程式。</value>
+  </data>
+  <data name="Update_Error_Shutdown" xml:space="preserve">
+    <value>PreySense 無法準備關閉。</value>
+  </data>
+  <data name="Update_Error_ElevationCancelled" xml:space="preserve">
+    <value>已取消系統管理員授權，目前安裝的版本保持原狀。</value>
+  </data>
+  <data name="Update_Error_Malformed" xml:space="preserve">
+    <value>GitHub 傳回的版本資訊無效。</value>
+  </data>
+  <data name="Update_Error_VerifyFailed" xml:space="preserve">
+    <value>下載的套件未通過驗證。</value>
+  </data>
+  <data name="No_matching_games" xml:space="preserve">
+    <value>找不到符合條件的遊戲</value>
+  </data>
+  <data name="Try_a_different_search_term_or_clear_your_search_filter" xml:space="preserve">
+    <value>請換個關鍵字，或清除搜尋條件。</value>
+  </data>
+  <data name="Import_Selected" xml:space="preserve">
+    <value>匯入選取的遊戲</value>
+  </data>
+  <data name="Import_Selected_0" xml:space="preserve">
+    <value>匯入選取的遊戲（{0}）</value>
+  </data>
+  <data name="Add_Selected_0" xml:space="preserve">
+    <value>新增選取項目（{0}）</value>
+  </data>
+  <data name="Add_one_or_more_folders_to_scan_for_games" xml:space="preserve">
+    <value>請新增至少一個資料夾以掃描遊戲。</value>
+  </data>
+  <data name="Click_Scan_Now_to_search_your_configured_folders" xml:space="preserve">
+    <value>按一下「立即掃描」以搜尋已設定的資料夾。</value>
+  </data>
+  <data name="Select_a_game_library_folder" xml:space="preserve">
+    <value>選取遊戲庫資料夾</value>
+  </data>
+  <data name="Add_at_least_one_folder_before_scanning" xml:space="preserve">
+    <value>請先新增至少一個資料夾再掃描。</value>
+  </data>
+  <data name="Scanning_0_folders" xml:space="preserve">
+    <value>正在掃描 {0} 個資料夾…</value>
+  </data>
+  <data name="Scan_cancelled" xml:space="preserve">
+    <value>已取消掃描。</value>
+  </data>
+  <data name="Scan_failed_0" xml:space="preserve">
+    <value>掃描失敗：{0}</value>
+  </data>
+  <data name="Discovering_store_libraries" xml:space="preserve">
+    <value>正在搜尋 Steam、Epic Games、GOG 和 Xbox 的遊戲庫…</value>
+  </data>
+  <data name="Store_import_cancelled" xml:space="preserve">
+    <value>已取消從平台匯入。</value>
+  </data>
+  <data name="Store_import_failed_0" xml:space="preserve">
+    <value>無法從平台匯入：{0}</value>
+  </data>
+  <data name="Select_custom_artwork" xml:space="preserve">
+    <value>選取自訂封面</value>
+  </data>
+  <data name="Image_files_filter" xml:space="preserve">
+    <value>圖片檔 (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.ico)|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.ico</value>
+  </data>
+  <data name="Select_install_directory" xml:space="preserve">
+    <value>選取安裝目錄</value>
+  </data>
+  <data name="Select_primary_game_executable" xml:space="preserve">
+    <value>選取遊戲的主要執行檔</value>
+  </data>
+  <data name="Select_runtime_executable" xml:space="preserve">
+    <value>選取遊戲執行時使用的執行檔</value>
+  </data>
+  <data name="Select_launch_target" xml:space="preserve">
+    <value>選取啟動目標</value>
+  </data>
+  <data name="Launch_targets_filter" xml:space="preserve">
+    <value>啟動目標 (*.exe;*.lnk;*.url;*.bat;*.cmd)|*.exe;*.lnk;*.url;*.bat;*.cmd|所有檔案 (*.*)|*.*</value>
+  </data>
+  <data name="Select_working_directory" xml:space="preserve">
+    <value>選取工作目錄</value>
+  </data>
+  <data name="Display_Name_cannot_be_empty" xml:space="preserve">
+    <value>顯示名稱不得空白。</value>
+  </data>
+  <data name="Invalid_power_mode" xml:space="preserve">
+    <value>電源模式無效。</value>
+  </data>
+  <data name="CPU_limits_are_out_of_range" xml:space="preserve">
+    <value>CPU 功率上限超出範圍。</value>
+  </data>
+  <data name="Choose_a_CPU_boost_option" xml:space="preserve">
+    <value>請選擇 CPU 加速選項。</value>
+  </data>
+  <data name="GPU_power_limit_is_out_of_range" xml:space="preserve">
+    <value>GPU 功率上限超出範圍。</value>
+  </data>
+  <data name="The_saved_CPU_profile_cannot_be_restored" xml:space="preserve">
+    <value>無法還原已儲存的 CPU 設定檔。</value>
+  </data>
+  <data name="Could_not_restore_the_previous_CPU_boost_policy" xml:space="preserve">
+    <value>無法還原先前的 CPU 加速原則。</value>
+  </data>
+  <data name="Game_Launcher" xml:space="preserve">
+    <value>遊戲啟動器</value>
+  </data>
+  <data name="Game_Tuning" xml:space="preserve">
+    <value>遊戲調校</value>
+  </data>
+  <data name="Save_To_Game_Profile" xml:space="preserve">
+    <value>儲存至遊戲設定檔</value>
+  </data>
+  <data name="Game_Profile_Saved" xml:space="preserve">
+    <value>已儲存遊戲設定檔。</value>
+  </data>
+  <data name="Game_Launch_Cancelled" xml:space="preserve">
+    <value>已取消啟動「{0}」。</value>
+  </data>
+  <data name="Additional_Executables" xml:space="preserve">
+    <value>其他執行檔</value>
+  </data>
+  <data name="Add_Executable" xml:space="preserve">
+    <value>新增執行檔</value>
+  </data>
+  <data name="Optional" xml:space="preserve">
+    <value>選填</value>
+  </data>
+  <data name="Temporary_session_tuning" xml:space="preserve">
+    <value>未儲存的變更僅適用於本次遊戲期間</value>
+  </data>
+  <data name="Store" xml:space="preserve">
+    <value>遊戲平台</value>
+  </data>
+  <data name="Store_Standalone" xml:space="preserve">
+    <value>獨立安裝</value>
+  </data>
+  <data name="Add_to_Favorites" xml:space="preserve">
+    <value>加入最愛</value>
+  </data>
+  <data name="Remove_from_Favorites" xml:space="preserve">
+    <value>從最愛移除</value>
+  </data>
+  <data name="Discovery_No_Installed_Games" xml:space="preserve">
+    <value>找不到已安裝的遊戲。</value>
+  </data>
+  <data name="Discovery_Found_One" xml:space="preserve">
+    <value>找到 {0} 款遊戲（{1} 款尚未加入）。</value>
+  </data>
+  <data name="Discovery_Found_Many" xml:space="preserve">
+    <value>找到 {0} 款遊戲（{1} 款尚未加入）。</value>
+  </data>
+  <data name="Store_Import_Partial_Failure" xml:space="preserve">
+    <value>無法檢查以下平台：{0}。</value>
+  </data>
+  <data name="Store_Steam" xml:space="preserve">
+    <value>Steam</value>
+  </data>
+  <data name="Store_Epic" xml:space="preserve">
+    <value>Epic Games</value>
+  </data>
+  <data name="Store_Gog" xml:space="preserve">
+    <value>GOG</value>
+  </data>
+  <data name="Store_Xbox" xml:space="preserve">
+    <value>Xbox</value>
+  </data>
+  <data name="Could_not_save_game_favorite" xml:space="preserve">
+    <value>無法儲存最愛狀態。</value>
+  </data>
+  <data name="Imported_Game_One" xml:space="preserve">
+    <value>已匯入 {0} 款遊戲。</value>
+  </data>
+  <data name="Imported_Games_Many" xml:space="preserve">
+    <value>已匯入 {0} 款遊戲。</value>
+  </data>
+  <data name="Favorites" xml:space="preserve">
+    <value>最愛</value>
+  </data>
+  <data name="Name_A_Z" xml:space="preserve">
+    <value>名稱（A–Z）</value>
+  </data>
+  <data name="Name_Z_A" xml:space="preserve">
+    <value>名稱（Z–A）</value>
+  </data>
+  <data name="Recently_Added" xml:space="preserve">
+    <value>最近新增</value>
+  </data>
+  <data name="Last_Played" xml:space="preserve">
+    <value>最近遊玩</value>
+  </data>
+  <data name="Artwork" xml:space="preserve">
+    <value>封面</value>
+  </data>
+  <data name="Automatic_Artwork" xml:space="preserve">
+    <value>自動選擇封面</value>
+  </data>
+  <data name="Executable_Icon" xml:space="preserve">
+    <value>執行檔圖示</value>
+  </data>
+  <data name="SteamGridDB" xml:space="preserve">
+    <value>SteamGridDB</value>
+  </data>
+  <data name="Update_Frequency_On_Startup" xml:space="preserve">
+    <value>啟動時</value>
+  </data>
+  <data name="Update_Frequency_Daily" xml:space="preserve">
+    <value>每天</value>
+  </data>
+  <data name="Update_Frequency_Weekly" xml:space="preserve">
+    <value>每週</value>
+  </data>
+  <data name="Update_Frequency_Never" xml:space="preserve">
+    <value>永不</value>
+  </data>
+  <data name="Battery" xml:space="preserve">
+    <value>電池</value>
+  </data>
+  <data name="Battery_Power" xml:space="preserve">
+    <value>電池功率</value>
+  </data>
+  <data name="Battery_Charging" xml:space="preserve">
+    <value>充電中</value>
+  </data>
+  <data name="Battery_Discharging" xml:space="preserve">
+    <value>放電中</value>
+  </data>
+  <data name="Battery_Discharging_On_AC" xml:space="preserve">
+    <value>接上外接電源，電池仍在放電</value>
+  </data>
+  <data name="Battery_Idle" xml:space="preserve">
+    <value>未充放電</value>
+  </data>
+  <data name="Battery_Unavailable" xml:space="preserve">
+    <value>無法取得</value>
+  </data>
+  <data name="Battery_AC" xml:space="preserve">
+    <value>AC</value>
+  </data>
+  <data name="Hardware_Diagnostics" xml:space="preserve">
+    <value>硬體診斷</value>
+  </data>
+  <data name="AppTitle_Diagnostics" xml:space="preserve">
+    <value>PreySense • 硬體診斷</value>
+  </data>
+  <data name="System_Information" xml:space="preserve">
+    <value>系統資訊</value>
+  </data>
+  <data name="Initialization_Failures" xml:space="preserve">
+    <value>初始化失敗項目</value>
+  </data>
+  <data name="Manufacturer_and_Model" xml:space="preserve">
+    <value>製造商與型號</value>
+  </data>
+  <data name="BIOS_Version" xml:space="preserve">
+    <value>BIOS 版本</value>
+  </data>
+  <data name="Windows_Version" xml:space="preserve">
+    <value>Windows 版本</value>
+  </data>
+  <data name="PreySense_Version" xml:space="preserve">
+    <value>PreySense 版本</value>
+  </data>
+  <data name="CPU_Model" xml:space="preserve">
+    <value>CPU</value>
+  </data>
+  <data name="GPU_Models" xml:space="preserve">
+    <value>GPU</value>
+  </data>
+  <data name="Driver_Status" xml:space="preserve">
+    <value>硬體存取驅動程式</value>
+  </data>
+  <data name="Supported_Performance_Modes" xml:space="preserve">
+    <value>支援的效能模式</value>
+  </data>
+  <data name="Collecting_Diagnostics" xml:space="preserve">
+    <value>正在收集硬體診斷資訊…</value>
+  </data>
+  <data name="No_Failures_Reported" xml:space="preserve">
+    <value>沒有失敗紀錄。</value>
+  </data>
+  <data name="Fan_Control" xml:space="preserve">
+    <value>風扇控制</value>
+  </data>
+  <data name="Logging" xml:space="preserve">
+    <value>記錄</value>
+  </data>
+  <data name="Debug_Logging" xml:space="preserve">
+    <value>偵錯記錄</value>
+  </data>
+  <data name="Open_Logs" xml:space="preserve">
+    <value>開啟記錄</value>
+  </data>
+  <data name="Clear_Logs" xml:space="preserve">
+    <value>清除記錄</value>
+  </data>
+  <data name="Clear_all_log_files_question" xml:space="preserve">
+    <value>要清除所有記錄檔嗎？</value>
+  </data>
+  <data name="Clear" xml:space="preserve">
+    <value>清除</value>
+  </data>
+  <data name="Factory" xml:space="preserve">
+    <value>原廠</value>
+  </data>
+  <data name="CoolBoost" xml:space="preserve">
+    <value>CoolBoost</value>
+  </data>
+  <data name="Temperature_Hysteresis" xml:space="preserve">
+    <value>溫度遲滯</value>
+  </data>
+  <data name="Fan_Speed_Decrease_Delay" xml:space="preserve">
+    <value>風扇降速延遲</value>
+  </data>
+  <data name="GpuMode_IgpuOnly_ConfirmTitle" xml:space="preserve">
+    <value>要切換為僅使用內顯嗎？</value>
+  </data>
+  <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
+    <value>切換後會停用 NVIDIA GPU，以降低耗電。
+
+隨時可選擇「自動」重新啟用，無須重新啟動。</value>
+  </data>
+  <data name="GpuMode_ActiveAppsWarningTitle" xml:space="preserve">
+    <value>正在使用 NVIDIA GPU 的應用程式</value>
+  </data>
+  <data name="GpuMode_ActiveAppsWarningNotice" xml:space="preserve">
+    <value>下列應用程式可能會中斷：</value>
+  </data>
+  <data name="Switch" xml:space="preserve">
+    <value>切換</value>
+  </data>
+  <data name="Diag_Label_DdsMux" xml:space="preserve">
+    <value>DDS / BIOS MUX</value>
+  </data>
+  <data name="Diag_Section_CpuPower" xml:space="preserve">
+    <value>CPU 與功率上限</value>
+  </data>
+  <data name="Diag_Label_AvailableGpuModes" xml:space="preserve">
+    <value>可用模式</value>
+  </data>
+  <data name="Diag_Label_CoolBoost" xml:space="preserve">
+    <value>CoolBoost</value>
+  </data>
+  <data name="Diag_Label_DisplayPanel" xml:space="preserve">
+    <value>面板 ID</value>
+  </data>
+  <data name="Diag_Label_CoolingVariant" xml:space="preserve">
+    <value>散熱配置</value>
+  </data>
+  <data name="Diag_Label_BatteryVoltageCurrent" xml:space="preserve">
+    <value>電壓／電流</value>
+  </data>
+  <data name="Diag_Section_BatteryAc" xml:space="preserve">
+    <value>電池與 AC 變壓器</value>
+  </data>
+  <data name="Diag_Section_GpuDisplay" xml:space="preserve">
+    <value>GPU 與顯示器</value>
+  </data>
+  <data name="Diag_Label_BatteryHealth" xml:space="preserve">
+    <value>電池健康度</value>
+  </data>
+  <data name="Diag_Label_VerifiedTemps" xml:space="preserve">
+    <value>溫度</value>
+  </data>
+  <data name="Diag_Label_CycleCount" xml:space="preserve">
+    <value>循環次數</value>
+  </data>
+  <data name="Diag_Label_Vbios" xml:space="preserve">
+    <value>vBIOS 版本</value>
+  </data>
+  <data name="Diag_Label_BacklightTimeout" xml:space="preserve">
+    <value>背光關閉時間</value>
+  </data>
+  <data name="Diag_Label_LightingDevices" xml:space="preserve">
+    <value>燈效裝置</value>
+  </data>
+  <data name="Diag_Label_CurrentGpuMode" xml:space="preserve">
+    <value>目前 GPU 模式</value>
+  </data>
+  <data name="Diag_Label_CellVoltages" xml:space="preserve">
+    <value>電芯電壓</value>
+  </data>
+  <data name="Diag_Section_LightingEc" xml:space="preserve">
+    <value>燈效與嵌入式控制器</value>
+  </data>
+  <data name="Diag_Label_BatteryTemp" xml:space="preserve">
+    <value>電池溫度</value>
+  </data>
+  <data name="Diag_Label_EcFirmware" xml:space="preserve">
+    <value>EC 韌體</value>
+  </data>
+  <data name="Diag_Label_GpuPowerRange" xml:space="preserve">
+    <value>GPU 功率範圍</value>
+  </data>
+  <data name="Diag_Label_Motherboard" xml:space="preserve">
+    <value>主機板</value>
+  </data>
+  <data name="Diag_Label_FactoryMaxRpm" xml:space="preserve">
+    <value>最高風扇轉速</value>
+  </data>
+  <data name="Diag_Label_CpuBoostPolicy" xml:space="preserve">
+    <value>CPU 加速原則</value>
+  </data>
+  <data name="Diag_Label_EcChip" xml:space="preserve">
+    <value>EC 晶片 ID</value>
+  </data>
+  <data name="Diag_Label_BatteryCapacity" xml:space="preserve">
+    <value>設計容量／充飽時容量</value>
+  </data>
+  <data name="Diag_Label_FanBackend" xml:space="preserve">
+    <value>風扇控制後端</value>
+  </data>
+  <data name="Diag_Label_ConfiguredAdapterLimit" xml:space="preserve">
+    <value>已設定的變壓器功率上限</value>
+  </data>
+  <data name="Diag_Label_ActpClass" xml:space="preserve">
+    <value>EC ACTP 功率等級</value>
+  </data>
+  <data name="Diag_Label_ChargerInputCurrent" xml:space="preserve">
+    <value>充電控制器輸入電流（0x05DE）</value>
+  </data>
+  <data name="Diag_Section_FansThermal" xml:space="preserve">
+    <value>風扇與散熱</value>
+  </data>
+  <data name="Diag_Unavailable" xml:space="preserve">
+    <value>無法取得</value>
+  </data>
+  <data name="Diag_Unknown" xml:space="preserve">
+    <value>未知</value>
+  </data>
+  <data name="Diag_Unsupported" xml:space="preserve">
+    <value>不支援</value>
+  </data>
+  <data name="Diag_Supported" xml:space="preserve">
+    <value>支援</value>
+  </data>
+  <data name="Diag_Source" xml:space="preserve">
+    <value>來源</value>
+  </data>
+  <data name="Diag_Configured" xml:space="preserve">
+    <value>設定值</value>
+  </data>
+  <data name="Diag_ConfiguredTau" xml:space="preserve">
+    <value>Tau 設定值</value>
+  </data>
+  <data name="Diag_MsrMmioLocks" xml:space="preserve">
+    <value>MSR／MMIO 狀態</value>
+  </data>
+  <data name="Diag_Locked" xml:space="preserve">
+    <value>已鎖定</value>
+  </data>
+  <data name="Diag_Unlocked" xml:space="preserve">
+    <value>未鎖定</value>
+  </data>
+  <data name="Diag_FactoryModeLimits" xml:space="preserve">
+    <value>各模式的原廠功率上限</value>
+  </data>
+  <data name="Diag_FactoryNotCaptured" xml:space="preserve">
+    <value>尚未擷取原廠功率上限。</value>
+  </data>
+  <data name="Diag_LastCollected" xml:space="preserve">
+    <value>上次收集時間：{0:T}</value>
+  </data>
+  <data name="Diag_FailureCount" xml:space="preserve">
+    <value>初始化失敗項目（{0}）</value>
+  </data>
+  <data name="Diag_GpuConfigured" xml:space="preserve">
+    <value>GPU 功率上限設定值</value>
+  </data>
+  <data name="Diag_GpuVbiosDefault" xml:space="preserve">
+    <value>vBIOS 預設 GPU 功率上限</value>
+  </data>
+  <data name="Diag_GpuAsleep" xml:space="preserve">
+    <value>獨立顯示卡休眠中</value>
+  </data>
+  <data name="Diag_LiveEc" xml:space="preserve">
+    <value>EC XRAM 即時值</value>
+  </data>
+  <data name="Diag_VariantDetected" xml:space="preserve">
+    <value>配置 {0}（由 EC 偵測）</value>
+  </data>
+  <data name="Diag_VariantInferred" xml:space="preserve">
+    <value>配置 {0}（推斷）</value>
+  </data>
+  <data name="Diag_VariantAssumed" xml:space="preserve">
+    <value>配置 {0}（假定）</value>
+  </data>
+  <data name="Diag_NativeFanControl" xml:space="preserve">
+    <value>韌體風扇控制</value>
+  </data>
+  <data name="Diag_CurrentRpm" xml:space="preserve">
+    <value>目前風扇轉速</value>
+  </data>
+  <data name="Diag_PercentageBoost" xml:space="preserve">
+    <value>增速百分比</value>
+  </data>
+  <data name="Diag_FactoryHeadroom" xml:space="preserve">
+    <value>原廠目標值加上增速</value>
+  </data>
+  <data name="Diag_AlwaysOn" xml:space="preserve">
+    <value>一律開啟</value>
+  </data>
+  <data name="Diag_SeparateRgb" xml:space="preserve">
+    <value>獨立 RGB 傳輸介面</value>
+  </data>
+  <data name="Diag_Synchronized" xml:space="preserve">
+    <value>已同步</value>
+  </data>
+  <data name="Diag_CurrentRefresh" xml:space="preserve">
+    <value>目前更新率</value>
+  </data>
+  <data name="Diag_DisplayRefresh" xml:space="preserve">
+    <value>支援的更新率</value>
+  </data>
+  <data name="Diag_FactoryAdapter" xml:space="preserve">
+    <value>原廠變壓器</value>
+  </data>
+  <data name="Diag_CellVoltageDelta" xml:space="preserve">
+    <value>電芯電壓差</value>
+  </data>
+  <data name="Diag_ActiveBacklight" xml:space="preserve">
+    <value>背光狀態</value>
+  </data>
+  <data name="Diag_On" xml:space="preserve">
+    <value>開啟</value>
+  </data>
+  <data name="Diag_ModeAndPower" xml:space="preserve">
+    <value>使用中的模式／電源</value>
+  </data>
+  <data name="Diag_Mismatch" xml:space="preserve">
+    <value>不一致</value>
+  </data>
+  <data name="Diag_EcRequested" xml:space="preserve">
+    <value>EC 請求值</value>
+  </data>
+  <data name="Diag_OutOfRange" xml:space="preserve">
+    <value>超出範圍</value>
+  </data>
+  <data name="Diag_OutOfRange_Raw_0" xml:space="preserve">
+    <value>超出範圍（{0}）</value>
+  </data>
+  <data name="Generate_Report" xml:space="preserve">
+    <value>產生報告</value>
+  </data>
+  <data name="Generating_Report" xml:space="preserve">
+    <value>正在產生報告…</value>
+  </data>
+  <data name="Report_Generated_Title" xml:space="preserve">
+    <value>已儲存硬體報告</value>
+  </data>
+  <data name="Report_Generated_Message" xml:space="preserve">
+    <value>已將移除敏感資訊的硬體報告儲存至 {0}。</value>
+  </data>
+  <data name="Open_Report" xml:space="preserve">
+    <value>開啟報告</value>
+  </data>
+  <data name="Diag_Label_TelemetryBackend" xml:space="preserve">
+    <value>遙測後端</value>
+  </data>
+  <data name="Diag_GpuAwake" xml:space="preserve">
+    <value>運作中</value>
+  </data>
+  <data name="Diag_Label_DgpuPowerState" xml:space="preserve">
+    <value>dGPU 電源狀態</value>
+  </data>
+  <data name="Diag_Firmware" xml:space="preserve">
+    <value>韌體</value>
+  </data>
+  <data name="Diag_Software" xml:space="preserve">
+    <value>軟體</value>
+  </data>
+  <data name="Fan_Method_Software" xml:space="preserve">
+    <value>軟體</value>
+  </data>
+  <data name="Fan_Method_NativeEc" xml:space="preserve">
+    <value>韌體</value>
+  </data>
+  <data name="Native_Transition_Delay" xml:space="preserve">
+    <value>切換延遲</value>
+  </data>
+  <data name="Native_Cpu_Rise" xml:space="preserve">
+    <value>CPU ↑</value>
+  </data>
+  <data name="Native_Cpu_Fall" xml:space="preserve">
+    <value>CPU ↓</value>
+  </data>
+  <data name="Native_Gpu_Rise" xml:space="preserve">
+    <value>GPU ↑</value>
+  </data>
+  <data name="Native_Gpu_Fall" xml:space="preserve">
+    <value>GPU ↓</value>
+  </data>
+  <data name="Native_Cpu_Rpm" xml:space="preserve">
+    <value>CPU RPM</value>
+  </data>
+  <data name="Native_Gpu_Rpm" xml:space="preserve">
+    <value>GPU RPM</value>
+  </data>
+  <data name="Artwork_NoReplacement" xml:space="preserve">
+    <value>找不到可替換的封面，已保留原封面。</value>
+  </data>
+  <data name="Native_Stage_Row_Format" xml:space="preserve">
+    <value>階段 {0}</value>
+  </data>
+  <data name="Advanced_Stage_Editor" xml:space="preserve">
+    <value>進階階段編輯器</value>
+  </data>
+  <data name="Native_Stage_Header" xml:space="preserve">
+    <value>階段</value>
+  </data>
+  <data name="Artwork_Refreshing" xml:space="preserve">
+    <value>正在更新封面…</value>
+  </data>
+  <data name="Mode_Requires_Ac_Power" xml:space="preserve">
+    <value>需接上外接電源。</value>
+  </data>
+  <data name="Native_Transition_Counter" xml:space="preserve">
+    <value>切換延遲</value>
+  </data>
+  <data name="Native_Transition_Delay_Tooltip" xml:space="preserve">
+    <value>溫度必須持續符合門檻達到這段時間，風扇才會切換階段。</value>
+  </data>
+  <data name="UsbC_Contract_Details" xml:space="preserve">
+    <value>{0} V · {1} A · 已協商</value>
+  </data>
+  <data name="Diag_Label_UsbCNegotiatedContract" xml:space="preserve">
+    <value>USB-C 協商供電規格</value>
+  </data>
+  <data name="Power_Source_UsbC" xml:space="preserve">
+    <value>USB-C</value>
+  </data>
+  <data name="UsbC_Power_Delivery" xml:space="preserve">
+    <value>USB-C 電力傳輸</value>
+  </data>
+  <data name="Power_Source_AcAdapter" xml:space="preserve">
+    <value>AC 變壓器</value>
+  </data>
+  <data name="Power_Source_UsbC_Watts" xml:space="preserve">
+    <value>USB-C（{0} W）</value>
+  </data>
+  <data name="Diag_Label_ActivePowerSource" xml:space="preserve">
+    <value>目前電源</value>
+  </data>
+  <data name="UsbC_Contract_Unavailable" xml:space="preserve">
+    <value>無法取得協商供電規格</value>
+  </data>
+  <data name="Reset_to_Defaults" xml:space="preserve">
+    <value>重設為預設值</value>
+  </data>
+  <data name="Diag_Pl1Sustained" xml:space="preserve">
+    <value>持續功率</value>
+  </data>
+  <data name="Diag_Pl2Peak" xml:space="preserve">
+    <value>峰值功率</value>
+  </data>
+  <data name="Fan_Factory_Curve_Unavailable" xml:space="preserve">
+    <value>此機型無法取得原廠風扇曲線。</value>
+  </data>
+  <data name="Game_Executable" xml:space="preserve">
+    <value>遊戲執行檔</value>
+  </data>
+  <data name="Launch_and_Detection_Settings" xml:space="preserve">
+    <value>啟動與偵測設定</value>
+  </data>
+  <data name="Use_Game_Executable" xml:space="preserve">
+    <value>使用遊戲執行檔</value>
+  </data>
+  <data name="Automatic" xml:space="preserve">
+    <value>自動</value>
+  </data>
+  <data name="Fan_Compass_Reference" xml:space="preserve">
+    <value>原廠風扇曲線（唯讀）</value>
+  </data>
+  <data name="Fan_Compass_Projection" xml:space="preserve">
+    <value>顯示所選感測器升溫、另一個感測器維持低溫時的目標轉速。實際風扇轉速取決於兩個感測器的溫度與目前階段。</value>
+  </data>
+  <data name="Native_Rising_Temperature" xml:space="preserve">
+    <value>升溫</value>
+  </data>
+  <data name="Native_Falling_Temperature" xml:space="preserve">
+    <value>降溫</value>
+  </data>
+  <data name="GPU_Fan_Boost" xml:space="preserve">
+    <value>GPU 風扇增速</value>
+  </data>
+  <data name="Fan_LeadIn_Label" xml:space="preserve">
+    <value>初始</value>
+  </data>
+  <data name="Native_Stage_Terminal_Note" xml:space="preserve">
+    <value>韌體的最後一筆資料（自訂增速上限）。此資料受到保護，以保留硬體轉速上限及緊急散熱行為。</value>
+  </data>
+  <data name="Native_Stage_Editable_Terminal_Note" xml:space="preserve">
+    <value>僅適用於韌體的自訂模式。一般階段的目標轉速不得超過這些上限。全速模式和軟體控制均使用原廠上限。</value>
+  </data>
+  <data name="AdapterPreset_ConfirmRatedAdapter" xml:space="preserve">
+    <value>套用此功率預設值前，請確認已連接的 AC 變壓器額定功率至少為 {0} W。</value>
+  </data>
+  <data name="Windows_Power_Mode" xml:space="preserve">
+    <value>Windows 電源模式</value>
+  </data>
+  <data name="Windows_Power_Efficiency" xml:space="preserve">
+    <value>最佳電源效率</value>
+  </data>
+  <data name="Windows_Power_Performance" xml:space="preserve">
+    <value>最佳效能</value>
+  </data>
+  <data name="Battery_Live_Information" xml:space="preserve">
+    <value>即時電池資訊</value>
+  </data>
+  <data name="Battery_Information" xml:space="preserve">
+    <value>電池資訊</value>
+  </data>
+  <data name="Battery_Wear" xml:space="preserve">
+    <value>電池耗損</value>
+  </data>
+  <data name="Battery_Design_Capacity" xml:space="preserve">
+    <value>設計容量</value>
+  </data>
+  <data name="Battery_Full_Charge_Capacity" xml:space="preserve">
+    <value>充飽時容量</value>
+  </data>
+  <data name="Battery_Charge" xml:space="preserve">
+    <value>電量</value>
+  </data>
+  <data name="Battery_Remaining_Energy" xml:space="preserve">
+    <value>剩餘電能</value>
+  </data>
+  <data name="Battery_State" xml:space="preserve">
+    <value>狀態</value>
+  </data>
+  <data name="Battery_Voltage" xml:space="preserve">
+    <value>電壓</value>
+  </data>
+  <data name="Battery_Current" xml:space="preserve">
+    <value>電流</value>
+  </data>
+  <data name="Battery_Runtime" xml:space="preserve">
+    <value>預估剩餘時間</value>
+  </data>
+  <data name="Battery_Manufacturer" xml:space="preserve">
+    <value>製造商</value>
+  </data>
+  <data name="Battery_Model" xml:space="preserve">
+    <value>型號</value>
+  </data>
+  <data name="Battery_Chemistry" xml:space="preserve">
+    <value>電池種類</value>
+  </data>
+  <data name="Metrics_Live_Power" xml:space="preserve">
+    <value>即時功率</value>
+  </data>
+  <data name="Metrics_Throttled_By" xml:space="preserve">
+    <value>效能受限原因</value>
+  </data>
+  <data name="Metrics_Gpu_Idle" xml:space="preserve">
+    <value>GPU 閒置</value>
+  </data>
+  <data name="Metrics_Critical_Temperature" xml:space="preserve">
+    <value>臨界溫度</value>
+  </data>
+  <data name="Metrics_Power_Brake" xml:space="preserve">
+    <value>硬體功率限制（Power Brake）</value>
+  </data>
+  <data name="Metrics_Hardware_Slowdown" xml:space="preserve">
+    <value>硬體降速</value>
+  </data>
+  <data name="Metrics_Clock_Limit" xml:space="preserve">
+    <value>時脈上限</value>
+  </data>
+  <data name="Display_RefreshRateConfirmation" xml:space="preserve">
+    <value>要保留此更新率嗎？15 秒後將還原先前的更新率。</value>
+  </data>
+  <data name="Display_RevertRefreshRate" xml:space="preserve">
+    <value>還原</value>
+  </data>
+  <data name="Display_KeepRefreshRate" xml:space="preserve">
+    <value>保留</value>
+  </data>
+  <data name="Display_SharedSource" xml:space="preserve">
+    <value>共用顯示來源時無法變更更新率。</value>
+  </data>
+  <data name="Display_IdentityUnavailable" xml:space="preserve">
+    <value>無法可靠地辨識這台螢幕。</value>
+  </data>
+  <data name="Display_RatesUnavailable" xml:space="preserve">
+    <value>無法取得目前使用中顯示器的更新率。</value>
+  </data>
+  <data name="Display_ChangeUnconfirmed" xml:space="preserve">
+    <value>無法確認更新率是否已變更。</value>
+  </data>
+  <data name="Display_RestoreSkipped" xml:space="preserve">
+    <value>無法還原先前的更新率。</value>
+  </data>
+  <data name="Display_BuiltInDisplay" xml:space="preserve">
+    <value>內建螢幕</value>
+  </data>
+  <data name="Display_ExternalMonitor" xml:space="preserve">
+    <value>外接螢幕</value>
+  </data>
+  <data name="Battery_Calibration_State_Full" xml:space="preserve">
+    <value>充飽（100%）</value>
+  </data>
+  <data name="Battery_Calibration_Completed" xml:space="preserve">
+    <value>韌體已結束校正模式，並已更新電池資訊。</value>
+  </data>
+  <data name="Battery_Calibration_State_Active" xml:space="preserve">
+    <value>校正模式</value>
+  </data>
+  <data name="Battery_Calibration_Description" xml:space="preserve">
+    <value>校正韌體估算的電池電量。校正無法修復耗損的電芯或恢復已流失的容量。</value>
+  </data>
+  <data name="Battery_Calibration" xml:space="preserve">
+    <value>電池校正</value>
+  </data>
+  <data name="Battery_Calibration_State" xml:space="preserve">
+    <value>韌體狀態</value>
+  </data>
+  <data name="Battery_Calibration_State_Unsupported" xml:space="preserve">
+    <value>不支援</value>
+  </data>
+  <data name="Battery_Calibration_WriteUnverified" xml:space="preserve">
+    <value>目前僅能查看狀態。韌體的寫入參數通過驗證後，才能啟動校正。</value>
+  </data>
+  <data name="Battery_Calibration_State_Optimized" xml:space="preserve">
+    <value>最佳化（80%）</value>
+  </data>
+  <data name="Battery_Calibration_State_Unknown" xml:space="preserve">
+    <value>未知</value>
+  </data>
+  <data name="Battery_Maintenance" xml:space="preserve">
+    <value>電池維護</value>
+  </data>
+  <data name="Battery_Calibration_Start" xml:space="preserve">
+    <value>開始校正</value>
+  </data>
+  <data name="Battery_Calibration_State_Inaccessible" xml:space="preserve">
+    <value>暫時無法存取</value>
+  </data>
+  <data name="Battery_Calibration_Confirm" xml:space="preserve">
+    <value>校正可能需要數小時。請在整個過程中保持 AC 變壓器連接。</value>
+  </data>
+  <data name="Forest" xml:space="preserve">
+    <value>森林</value>
+  </data>
+  <data name="Obsidian" xml:space="preserve">
+    <value>黑曜石</value>
+  </data>
+  <data name="Paper" xml:space="preserve">
+    <value>紙張</value>
+  </data>
+  <data name="OledBlack" xml:space="preserve">
+    <value>OLED 純黑</value>
+  </data>
+  <data name="Ember" xml:space="preserve">
+    <value>餘燼</value>
+  </data>
+  <data name="Battery_Calibration_Stop" xml:space="preserve">
+    <value>取消校正</value>
+  </data>
+  <data name="Battery_Calibration_ConfirmStop" xml:space="preserve">
+    <value>取消後會中斷目前的校正程序，並恢復為原先設定的充電模式。</value>
+  </data>
+  <data name="Battery_Calibration_Stopped" xml:space="preserve">
+    <value>已取消電池校正。</value>
+  </data>
+  <data name="Battery_Calibration_ShortDescription" xml:space="preserve">
+    <value>重新校正電池的電量估計值。</value>
+  </data>
+  <data name="Battery_Calibration_InProgressDescription" xml:space="preserve">
+    <value>韌體正在校正電池電量。</value>
+  </data>
+  <data name="Battery_Calibration_StatusLabel" xml:space="preserve">
+    <value>校正狀態</value>
+  </data>
+  <data name="Battery_Calibration_Badge_Optimized" xml:space="preserve">
+    <value>最佳化 · 80%</value>
+  </data>
+  <data name="Battery_Calibration_Badge_Full" xml:space="preserve">
+    <value>充飽 · 100%</value>
+  </data>
+  <data name="Battery_Calibration_Badge_InProgress" xml:space="preserve">
+    <value>校正中</value>
+  </data>
+  <data name="Battery_Calibration_LastCalibrated" xml:space="preserve">
+    <value>上次校正時間</value>
+  </data>
+  <data name="Battery_Calibration_Never" xml:space="preserve">
+    <value>從未校正</value>
+  </data>
+  <data name="CPU_Frequency_And_Scheduling" xml:space="preserve">
+    <value>CPU 頻率</value>
+  </data>
+  <data name="PCore_Max_Frequency" xml:space="preserve">
+    <value>P-Core 最高頻率</value>
+  </data>
+  <data name="ECore_Max_Frequency" xml:space="preserve">
+    <value>E-Core 最高頻率</value>
+  </data>
+  <data name="Max_Frequency" xml:space="preserve">
+    <value>最高頻率</value>
+  </data>
+  <data name="Temperature_Unit" xml:space="preserve">
+    <value>溫度單位</value>
+  </data>
+  <data name="Frequency_Unlimited" xml:space="preserve">
+    <value>無上限</value>
+  </data>
+  <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
+    <value>Intel Dynamic Tuning EPO 正在執行。請在「調校設定」套用「覆寫 Intel EPO」。</value>
+  </data>
+  <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
+    <value>要求的 CPU 處理器原則設定已被覆寫。若 Intel EPO 正在運作，請在「調校設定」套用「覆寫 Intel EPO」。</value>
+  </data>
+  <data name="Intel_EPO_Override_Stale_Warning" xml:space="preserve">
+    <value>Intel DTT 驅動程式或原廠設定已更新。請重新套用個別 EPO 覆寫設定，或還原該設定。</value>
+  </data>
+  <data name="Intel_EPO_Apply_Override" xml:space="preserve">
+    <value>套用 EPO 覆寫</value>
+  </data>
+  <data name="Intel_EPO_Override_Active" xml:space="preserve">
+    <value>已啟用 Intel EPO 處理器原則覆寫。</value>
+  </data>
+  <data name="Reset_To_Default" xml:space="preserve">
+    <value>重設為預設值</value>
+  </data>
+  <data name="Intel_EPO_Ownership" xml:space="preserve">
+    <value>覆寫 Intel EPO</value>
+  </data>
+  <data name="Intel_EPO_Ownership_Tooltip" xml:space="preserve">
+    <value>由 PreySense 管理 CPU 頻率上限，其餘 Dynamic Tuning 原則仍由 Intel 管理。</value>
+  </data>
+  <data name="Intel_EPO_Updating" xml:space="preserve">
+    <value>正在更新 Intel EPO…</value>
+  </data>
+  <data name="Personalization" xml:space="preserve">
+    <value>個人化</value>
+  </data>
+  <data name="Hotkeys" xml:space="preserve">
+    <value>快速鍵</value>
+  </data>
+  <data name="Custom_Theme" xml:space="preserve">
+    <value>自訂主題</value>
+  </data>
+  <data name="Theme_Background" xml:space="preserve">
+    <value>視窗背景</value>
+  </data>
+  <data name="Theme_Surface" xml:space="preserve">
+    <value>卡片背景</value>
+  </data>
+  <data name="Theme_Control" xml:space="preserve">
+    <value>控制項背景</value>
+  </data>
+  <data name="Theme_Text" xml:space="preserve">
+    <value>主要文字</value>
+  </data>
+  <data name="Theme_Secondary_Text" xml:space="preserve">
+    <value>次要文字</value>
+  </data>
+  <data name="Theme_Border" xml:space="preserve">
+    <value>邊框</value>
+  </data>
+  <data name="Custom_Theme_Invalid" xml:space="preserve">
+    <value>請輸入 #RRGGBB 格式的色碼，並確保文字對比至少為 4.5:1。</value>
+  </data>
+  <data name="Settings_Save_Failed" xml:space="preserve">
+    <value>無法儲存設定。</value>
+  </data>
+  <data name="Hotkey_Dashboard" xml:space="preserve">
+    <value>儀表板</value>
+  </data>
+  <data name="Hotkey_Invalid" xml:space="preserve">
+    <value>請選擇包含輔助鍵的有效組合。Windows 保留的快速鍵無法使用。</value>
+  </data>
+  <data name="Hotkey_Unavailable" xml:space="preserve">
+    <value>無法註冊此快速鍵，可能已被使用。</value>
+  </data>
+  <data name="Mode_Key" xml:space="preserve">
+    <value>模式鍵</value>
+  </data>
+  <data name="Mode_Key_Behavior" xml:space="preserve">
+    <value>模式鍵功能</value>
+  </data>
+  <data name="Chassis_Key" xml:space="preserve">
+    <value>機身按鍵</value>
+  </data>
+  <data name="Cycle_Modes" xml:space="preserve">
+    <value>循環切換模式</value>
+  </data>
+  <data name="Toggle_Turbo" xml:space="preserve">
+    <value>切換 Turbo 模式</value>
+  </data>
+  <data name="Hotkey_Record_Key" xml:space="preserve">
+    <value>請按下按鍵…</value>
+  </data>
+  <data name="Hotkey_Add" xml:space="preserve">
+    <value>+ 新增快速鍵</value>
+  </data>
+  <data name="Hotkey_Record" xml:space="preserve">
+    <value>請按下快速鍵…</value>
+  </data>
+  <data name="Hotkey_Conflict" xml:space="preserve">
+    <value>此快速鍵已指派。</value>
+  </data>
+  <data name="Reset_Alternatives" xml:space="preserve">
+    <value>重設備用快速鍵</value>
+  </data>
+  <data name="Toggle_Performance" xml:space="preserve">
+    <value>切換效能模式</value>
+  </data>
+  <data name="Hotkey_Reassign_0" xml:space="preserve">
+    <value>此快速鍵已指派給「{0}」。要改指派給目前的動作嗎？</value>
+  </data>
+  <data name="CPU_Thermal_Limit" xml:space="preserve">
+    <value>CPU 溫度上限 [PROCHOT]</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Target" xml:space="preserve">
+    <value>PROCHOT</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Prochot_0" xml:space="preserve">
+    <value>PROCHOT：{0}</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Tj_Max_0" xml:space="preserve">
+    <value>Tj-Max：{0}</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Read_Only" xml:space="preserve">
+    <value>此韌體的 CPU 溫度上限為唯讀。</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Reset" xml:space="preserve">
+    <value>還原原廠 CPU 溫度上限</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Save" xml:space="preserve">
+    <value>儲存 CPU 溫度上限</value>
+  </data>
+  <data name="CPU_Thermal_Limit_Apply_Failed" xml:space="preserve">
+    <value>無法套用或確認 CPU 溫度上限。</value>
+  </data>
+</root>

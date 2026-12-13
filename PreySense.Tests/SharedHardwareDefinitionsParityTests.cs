@@ -52,6 +52,10 @@ public sealed class SharedHardwareDefinitionsParityTests
         Assert.IsTrue(IntelMchbarLayouts.TryGetLayout((ushort)pci.GetProperty("pantherLakeHostBridgeId").GetInt32(), out var ptlLayout));
         Assert.AreEqual(IntelMchbarAddressLayout.Bits42To17, ptlLayout);
 
+        var i51 = rootEl.GetProperty("platforms").GetProperty("phn16sI51");
+        Assert.AreEqual(HardwareDefinitions.Platforms.Phn16sI51ModelId, i51.GetProperty("modelId").GetString());
+        Assert.AreEqual(HardwareDefinitions.Platforms.Phn16sI51BoardProduct, i51.GetProperty("boardProduct").GetString());
+
         // ERAM & XRAM
         var eram = rootEl.GetProperty("registers").GetProperty("eram");
         Assert.AreEqual(AcerEramRegion.Phn16s71Base, ParseHex(eram.GetProperty("phn16s71Base").GetString()!));

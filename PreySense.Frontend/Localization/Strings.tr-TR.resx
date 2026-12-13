@@ -373,6 +373,9 @@
   <data name="Language_Turkish" xml:space="preserve">
     <value>Türkçe</value>
   </data>
+  <data name="Language_Traditional_Chinese_Taiwan" xml:space="preserve">
+    <value>繁體中文（台灣）</value>
+  </data>
   <data name="Later" xml:space="preserve">
     <value>Daha Sonra</value>
   </data>
@@ -1465,6 +1468,12 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Diag_Label_ConfiguredAdapterLimit" xml:space="preserve">
     <value>Yapılandırılmış Adaptör Sınırı</value>
   </data>
+  <data name="Diag_Label_ActpClass" xml:space="preserve">
+    <value>EC ACTP Sınıfı</value>
+  </data>
+  <data name="Diag_Label_ChargerInputCurrent" xml:space="preserve">
+    <value>Şarj Cihazı Giriş Akımı (0x05DE)</value>
+  </data>
   <data name="Diag_Section_FansThermal" xml:space="preserve">
     <value>Fanlar ve Termal</value>
   </data>
@@ -1579,6 +1588,12 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Diag_EcRequested" xml:space="preserve">
     <value>EC istegi</value>
   </data>
+  <data name="Diag_OutOfRange" xml:space="preserve">
+    <value>Aralık dışında</value>
+  </data>
+  <data name="Diag_OutOfRange_Raw_0" xml:space="preserve">
+    <value>Aralık dışında ({0})</value>
+  </data>
   <data name="Generate_Report" xml:space="preserve">
     <value>Rapor Oluştur</value>
   </data>
@@ -1599,6 +1614,9 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   </data>
   <data name="Diag_GpuAwake" xml:space="preserve">
     <value>Aktif</value>
+  </data>
+  <data name="Diag_Label_DgpuPowerState" xml:space="preserve">
+    <value>dGPU Güç Durumu</value>
   </data>
   <data name="Diag_Firmware" xml:space="preserve">
     <value>Donanım Yazılımı</value>

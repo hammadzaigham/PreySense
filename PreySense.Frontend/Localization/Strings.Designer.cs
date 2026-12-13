@@ -214,6 +214,7 @@ public static class Strings
     public static string Diag_GpuConfigured => Get(nameof(Diag_GpuConfigured));
     public static string Diag_GpuVbiosDefault => Get(nameof(Diag_GpuVbiosDefault));
     public static string Diag_Label_ActivePowerSource => Get(nameof(Diag_Label_ActivePowerSource));
+    public static string Diag_Label_ActpClass => Get(nameof(Diag_Label_ActpClass));
     public static string Diag_Label_AvailableGpuModes => Get(nameof(Diag_Label_AvailableGpuModes));
     public static string Diag_Label_BacklightTimeout => Get(nameof(Diag_Label_BacklightTimeout));
     public static string Diag_Label_BatteryCapacity => Get(nameof(Diag_Label_BatteryCapacity));
@@ -221,6 +222,7 @@ public static class Strings
     public static string Diag_Label_BatteryTemp => Get(nameof(Diag_Label_BatteryTemp));
     public static string Diag_Label_BatteryVoltageCurrent => Get(nameof(Diag_Label_BatteryVoltageCurrent));
     public static string Diag_Label_CellVoltages => Get(nameof(Diag_Label_CellVoltages));
+    public static string Diag_Label_ChargerInputCurrent => Get(nameof(Diag_Label_ChargerInputCurrent));
     public static string Diag_Label_ConfiguredAdapterLimit => Get(nameof(Diag_Label_ConfiguredAdapterLimit));
     public static string Diag_Label_CoolBoost => Get(nameof(Diag_Label_CoolBoost));
     public static string Diag_Label_CoolingVariant => Get(nameof(Diag_Label_CoolingVariant));
@@ -228,6 +230,7 @@ public static class Strings
     public static string Diag_Label_CurrentGpuMode => Get(nameof(Diag_Label_CurrentGpuMode));
     public static string Diag_Label_CycleCount => Get(nameof(Diag_Label_CycleCount));
     public static string Diag_Label_DdsMux => Get(nameof(Diag_Label_DdsMux));
+    public static string Diag_Label_DgpuPowerState => Get(nameof(Diag_Label_DgpuPowerState));
     public static string Diag_Label_DisplayPanel => Get(nameof(Diag_Label_DisplayPanel));
     public static string Diag_Label_EcChip => Get(nameof(Diag_Label_EcChip));
     public static string Diag_Label_EcFirmware => Get(nameof(Diag_Label_EcFirmware));
@@ -248,6 +251,8 @@ public static class Strings
     public static string Diag_MsrMmioLocks => Get(nameof(Diag_MsrMmioLocks));
     public static string Diag_NativeFanControl => Get(nameof(Diag_NativeFanControl));
     public static string Diag_On => Get(nameof(Diag_On));
+    public static string Diag_OutOfRange => Get(nameof(Diag_OutOfRange));
+    public static string Diag_OutOfRange_Raw_0 => Get(nameof(Diag_OutOfRange_Raw_0));
     public static string Diag_PercentageBoost => Get(nameof(Diag_PercentageBoost));
     public static string Diag_Pl1Sustained => Get(nameof(Diag_Pl1Sustained));
     public static string Diag_Pl2Peak => Get(nameof(Diag_Pl2Peak));
@@ -406,6 +411,7 @@ public static class Strings
     public static string Language_Hindi => Get(nameof(Language_Hindi));
     public static string Language_Simplified_Chinese => Get(nameof(Language_Simplified_Chinese));
     public static string Language_Spanish => Get(nameof(Language_Spanish));
+    public static string Language_Traditional_Chinese_Taiwan => Get(nameof(Language_Traditional_Chinese_Taiwan));
     public static string Language_Turkish => Get(nameof(Language_Turkish));
     public static string Last_Played => Get(nameof(Last_Played));
     public static string Later => Get(nameof(Later));

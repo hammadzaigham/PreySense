@@ -373,6 +373,9 @@
   <data name="Language_Turkish" xml:space="preserve">
     <value>Turco</value>
   </data>
+  <data name="Language_Traditional_Chinese_Taiwan" xml:space="preserve">
+    <value>繁體中文（台灣）</value>
+  </data>
   <data name="Later" xml:space="preserve">
     <value>Más tarde</value>
   </data>
@@ -1465,6 +1468,12 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Diag_Label_ConfiguredAdapterLimit" xml:space="preserve">
     <value>Límite del adaptador configurado</value>
   </data>
+  <data name="Diag_Label_ActpClass" xml:space="preserve">
+    <value>Clase EC ACTP</value>
+  </data>
+  <data name="Diag_Label_ChargerInputCurrent" xml:space="preserve">
+    <value>Corriente de entrada del cargador (0x05DE)</value>
+  </data>
   <data name="Diag_Section_FansThermal" xml:space="preserve">
     <value>Ventiladores y térmica</value>
   </data>
@@ -1579,6 +1588,12 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Diag_EcRequested" xml:space="preserve">
     <value>Solicitado por el EC</value>
   </data>
+  <data name="Diag_OutOfRange" xml:space="preserve">
+    <value>Fuera de rango</value>
+  </data>
+  <data name="Diag_OutOfRange_Raw_0" xml:space="preserve">
+    <value>Fuera de rango ({0})</value>
+  </data>
   <data name="Generate_Report" xml:space="preserve">
     <value>Generar informe</value>
   </data>
@@ -1599,6 +1614,9 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   </data>
   <data name="Diag_GpuAwake" xml:space="preserve">
     <value>Activa</value>
+  </data>
+  <data name="Diag_Label_DgpuPowerState" xml:space="preserve">
+    <value>Estado de alimentación de la dGPU</value>
   </data>
   <data name="Diag_Firmware" xml:space="preserve">
     <value>Firmware</value>

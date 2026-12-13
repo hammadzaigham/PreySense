@@ -12,6 +12,20 @@ public static class AcerModel
     public static string ProductName => Product.Value;
     public static string BoardProduct => Board.Value;
 
+    /// <summary>Recognizes a platform from SMBIOS identity independently of hardware capability checks.</summary>
+    internal static string? RecognizePlatform(string model, string boardProduct)
+    {
+        const string predatorPrefix = "Predator ";
+        string modelId = model.Trim();
+        if (modelId.StartsWith(predatorPrefix, StringComparison.OrdinalIgnoreCase))
+            modelId = modelId[predatorPrefix.Length..].TrimStart();
+
+        return string.Equals(modelId, HardwareDefinitions.Platforms.Phn16sI51ModelId, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(boardProduct.Trim(), HardwareDefinitions.Platforms.Phn16sI51BoardProduct, StringComparison.OrdinalIgnoreCase)
+                ? HardwareDefinitions.Platforms.Phn16sI51BoardProduct
+                : null;
+    }
+
     private static string ReadBiosString(string name)
     {
         try

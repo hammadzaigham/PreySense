@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using PreySense.Core.Configuration;
 using PreySense.Core.Diagnostics;
+using PreySense.Frontend.Controls;
 using PreySense.Frontend.Services;
 using PreySense.Frontend.Views;
 
@@ -62,24 +63,27 @@ public sealed class HardwareDiagnosticsLayoutTests
                         window.ShowActivated = false;
                         window.Show();
                     }
-                    window.ApplyReport(new HardwareDiagnosticsReport("Acer", "Fixture", "1.0", "Windows", "3.2.1", "fixture",
+                    var report = new HardwareDiagnosticsReport("Acer", "Fixture", "1.0", "Windows", "3.2.1", "fixture",
                         "CPU", ["NVIDIA"], "Ready", ["Balanced"], [], [], DateTimeOffset.Now,
                         ActivePerformanceMode: "Balanced",
+                        PowerSource: "Battery",
                         CpuPower: new CpuPowerDiagnosticsSection(ConfiguredPl1Watts: 65, ConfiguredPl2Watts: 140, ConfiguredTauSeconds: 0,
                             EcRequestedPl1Watts: 90, EcRequestedPl2Watts: 160, MsrPl1Watts: 45, MsrPl2Watts: 80,
                             MsrLocked: false, MmioPl1Watts: 65, MmioPl2Watts: 140, MmioLocked: false,
                             FactoryModeLimits: [new("Eco", 25, 25), new("Quiet", 40, 50), new("Balanced", 55, 55),
                                 new("Performance", 70, 90), new("Turbo", 90, 160)],
                             FactoryModeLimitSource: "ERM4"),
-                        GpuDisplay: new GpuDisplayDiagnosticsSection(FactoryGpuPowerLimitWatts: 70, EnforcedGpuPowerLimitWatts: 59,
+                        GpuDisplay: new GpuDisplayDiagnosticsSection(CurrentGpuMode: "iGPU Only", FactoryGpuPowerLimitWatts: 70, EnforcedGpuPowerLimitWatts: 59,
                             GpuPowerRangeStatus: "dGPU asleep", VbiosDefaultPowerLimitWatts: 115,
+                            EcVgafDgpuActive: false,
                             DisplayPanel: "SDC41AB", CurrentRefreshRate: "240 Hz", SupportedRefreshRates: "60 Hz, 240 Hz"),
                         FansThermal: new FansThermalDiagnosticsSection(LiveTableSourceStatus: "Live EC XRAM",
                             NativeFanControlStatus: "Disabled", CoolingVariantBit: 0,
                             CoolingVariantSource: PreySense.Mode.FanVariantSource.DirectEcXramSelector),
                         BatteryAc: new BatteryAcDiagnosticsSection(),
                         LightingEc: new LightingEcDiagnosticsSection(BacklightTimeoutSeconds: 45, EcTimeoutSeconds: 60,
-                            ConfiguredRgbBrightness: 50, EcPwmBrightness: 75)));
+                            ConfiguredRgbBrightness: 50, EcPwmBrightness: 75));
+                    window.ApplyReport(report);
                     ((Expander)window.FindName("ExpSystem")).IsExpanded = false;
                     ((Expander)window.FindName("ExpCpuPower")).IsExpanded = true;
                     var root = (FrameworkElement)window.Content;
@@ -180,6 +184,8 @@ public sealed class HardwareDiagnosticsLayoutTests
                         using var output = File.Create(path);
                         encoder.Save(output);
                     }
+
+                    VerifyTraditionalChineseLayout(window, report);
                 }
                 finally { window.Close(); }
             }
@@ -190,6 +196,72 @@ public sealed class HardwareDiagnosticsLayoutTests
         thread.Join();
         if (failure is not null)
             ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    private static void VerifyTraditionalChineseLayout(DiagnosticsWindow diagnostics, HardwareDiagnosticsReport report)
+    {
+        var configuration = ConfigurationService.Instance;
+        string previousPreference = configuration.GetCurrent().General.Language;
+        string previousLanguage = LocalizationService.CurrentLanguage;
+        var personalization = new PersonalizationWindow();
+        try
+        {
+            var selector = (SettingDropdownRow)personalization.FindName("LanguageSelector");
+            var combo = selector.ComboBox;
+            var languages = combo.Items.Cast<ComboBoxItem>().ToArray();
+            CollectionAssert.AreEqual(LocalizationService.Languages, languages.Select(language => (string)language.Tag).ToArray());
+            var option = languages.Single(language => (string)language.Tag == "zh-TW");
+            const string nativeName = "繁體中文（台灣）";
+            Assert.AreEqual(nativeName, option.Content);
+
+            var failures = (Expander)diagnostics.FindName("ExpFailures");
+            diagnostics.ApplyReport(report with { Failures = ["Engineering fixture message."] });
+            failures.IsExpanded = false;
+            combo.SelectedItem = option;
+
+            var personalizationRoot = (FrameworkElement)personalization.Content;
+            var personalizationSize = new Size(460, 260);
+            personalizationRoot.Measure(personalizationSize);
+            personalizationRoot.Arrange(new Rect(personalizationSize));
+            personalizationRoot.UpdateLayout();
+            Assert.AreEqual("zh-TW", LocalizationService.CurrentLanguage);
+            Assert.AreEqual("個人化", personalization.Title);
+            Assert.AreEqual("語言", selector.Title);
+            Assert.AreEqual(nativeName, combo.SelectionBoxItem);
+            var label = Descendants<TextBlock>(combo).Single(text => text.Text == nativeName);
+            var unboundedLabel = new TextBlock { Text = nativeName, FontFamily = label.FontFamily, FontSize = label.FontSize };
+            unboundedLabel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Assert.IsGreaterThanOrEqualTo(unboundedLabel.DesiredSize.Width, label.ActualWidth, "The selected language label must fit.");
+            option.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Assert.IsLessThanOrEqualTo(combo.ActualWidth, option.DesiredSize.Width, "The language item must fit the dropdown.");
+
+            Assert.IsFalse(failures.IsExpanded);
+            Assert.AreEqual("初始化失敗項目（1）", ((TextBlock)diagnostics.FindName("TextFailureCount")).Text);
+            Assert.StartsWith("上次收集時間：", ((TextBlock)diagnostics.FindName("TextLastCollected")).Text);
+
+            var root = (FrameworkElement)diagnostics.Content;
+            var narrowSize = new Size(360, 735);
+            root.Measure(narrowSize);
+            root.Arrange(new Rect(narrowSize));
+            root.UpdateLayout();
+
+            var status = (TextBlock)diagnostics.FindName("TextLastCollected");
+            var refresh = (Button)diagnostics.FindName("BtnRefresh");
+            Assert.IsLessThanOrEqualTo(refresh.TranslatePoint(new Point(), root).X,
+                status.TranslatePoint(new Point(status.ActualWidth, 0), root).X);
+            var gpuRows = (ItemsControl)diagnostics.FindName("GpuDisplayRowsList");
+            Assert.IsTrue(Descendants<TextBlock>(gpuRows).Any(value => value.Text == "dGPU 電源狀態"));
+            Assert.IsTrue(Descendants<TextBox>(gpuRows).Any(value => value.Text == "僅使用內顯"));
+
+            string markdown = HardwareDiagnosticsService.FormatMarkdownReport(report);
+            Assert.Contains("| Active Mode / Power Source | Balanced / Battery |", markdown);
+        }
+        finally
+        {
+            personalization.Close();
+            LocalizationService.SetLanguage(previousLanguage, persist: false);
+            configuration.Update(config => config.General.Language = previousPreference);
+        }
     }
 
     private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject

@@ -19,6 +19,7 @@
                                                          SelectionChanged="LanguageSelector_SelectionChanged" InputAutomationId="Settings.Language">
                                 <ComboBoxItem Content="{loc:Translate Language_English}" Tag="en-US"/>
                                 <ComboBoxItem Content="{loc:Translate Language_Simplified_Chinese}" Tag="zh-CN"/>
+                                <ComboBoxItem Content="{loc:Translate Language_Traditional_Chinese_Taiwan}" Tag="zh-TW"/>
                                 <ComboBoxItem Content="{loc:Translate Language_Hindi}" Tag="hi-IN"/>
                                 <ComboBoxItem Content="{loc:Translate Language_Spanish}" Tag="es-ES"/>
                                 <ComboBoxItem Content="{loc:Translate Language_French}" Tag="fr-FR"/>

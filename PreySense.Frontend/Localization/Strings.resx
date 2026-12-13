@@ -373,6 +373,9 @@
   <data name="Language_Turkish" xml:space="preserve">
     <value>Turkish</value>
   </data>
+  <data name="Language_Traditional_Chinese_Taiwan" xml:space="preserve">
+    <value>繁體中文（台灣）</value>
+  </data>
   <data name="Later" xml:space="preserve">
     <value>Later</value>
   </data>
@@ -1477,6 +1480,12 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Diag_Label_ConfiguredAdapterLimit" xml:space="preserve">
     <value>Configured Adapter Limit</value>
   </data>
+  <data name="Diag_Label_ActpClass" xml:space="preserve">
+    <value>EC ACTP Class</value>
+  </data>
+  <data name="Diag_Label_ChargerInputCurrent" xml:space="preserve">
+    <value>Charger InputCurrent (0x05DE)</value>
+  </data>
   <data name="Diag_Section_FansThermal" xml:space="preserve">
     <value>Fans &amp; Thermal</value>
   </data>
@@ -1591,6 +1600,12 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Diag_EcRequested" xml:space="preserve">
     <value>EC requested</value>
   </data>
+  <data name="Diag_OutOfRange" xml:space="preserve">
+    <value>Out of range</value>
+  </data>
+  <data name="Diag_OutOfRange_Raw_0" xml:space="preserve">
+    <value>Out of range ({0})</value>
+  </data>
   <data name="Generate_Report" xml:space="preserve">
     <value>Generate Report</value>
   </data>
@@ -1611,6 +1626,9 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Diag_GpuAwake" xml:space="preserve">
     <value>Awake</value>
+  </data>
+  <data name="Diag_Label_DgpuPowerState" xml:space="preserve">
+    <value>dGPU Power State</value>
   </data>
   <data name="Diag_Firmware" xml:space="preserve">
     <value>Firmware</value>
