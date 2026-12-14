@@ -136,6 +136,13 @@ public partial class PortraitGameCard : UserControl
         }
     }
 
+    protected override void OnPreviewMouseUp(MouseButtonEventArgs e)
+    {
+        base.OnPreviewMouseUp(e);
+        if (!IsPreview && !e.Handled && e.ChangedButton == MouseButton.Right)
+            ConfigureClicked(this, e);
+    }
+
     private void LaunchClicked(object sender, RoutedEventArgs e) => LaunchRequested?.Invoke(this, e);
     private void ConfigureClicked(object sender, RoutedEventArgs e)
     {
