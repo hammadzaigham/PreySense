@@ -325,4 +325,139 @@ public class GameFanInheritanceTests
         var doc = XDocument.Load(Path.Combine(dir.FullName, "PreySense.Frontend", "MainWindow.xaml"));
         Assert.AreEqual("True", doc.Root?.Attribute("ShowInTaskbar")?.Value);
     }
+
+    [TestMethod]
+    [DataRow(CustomFanControlMethod.Software)]
+    [DataRow(CustomFanControlMethod.NativeEc)]
+    public async Task CustomDesktopToGameAndExit_PreservesCustomFanCurveAndMethod(CustomFanControlMethod method)
+    {
+        var factoryHardware = new FactoryRestoringFanHardware();
+        var (vm, _, original) = CreateTestHarness(initialMode: 1, hardwareOverride: factoryHardware);
+        try
+        {
+            var config = ConfigurationService.Instance.GetCurrent().Clone();
+            config.Fans.CustomMethod = (int)method;
+            config.Fans.Balanced.ControlMode = (int)FanControlMode.Custom;
+            config.Fans.Balanced.SoftwareCoolingPoints =
+            [
+                new SoftwareCoolingPoint { CpuTempC = 50, GpuTempC = 48, CoolingPercent = 20 },
+                new SoftwareCoolingPoint { CpuTempC = 85, GpuTempC = 80, CoolingPercent = 90 }
+            ];
+            config.Fans.Turbo.ControlMode = (int)FanControlMode.Custom;
+            ConfigurationService.Instance.Save(config);
+
+            typeof(MainViewModel).GetMethod("RestoreFanMode", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(vm, null);
+            Assert.AreEqual(FanControlMode.Custom, GetRunningFanProfile(vm)?.ControlMode);
+            Assert.AreEqual(method, GetRunningFanProfile(vm)?.CustomMethod);
+
+            var game = new GameProfile
+            {
+                ExecutablePath = @"C:\Games\Test\game.exe",
+                DisplayName = "Test Game",
+                PowerMode = 5,
+                ApplyFanOverride = true,
+                FanMode = FanControlMode.Custom
+            };
+
+            Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(game, new GameLaunchContext(1234, DateTime.UtcNow, game.ExecutablePath)));
+            Assert.AreEqual((byte)5, vm.ActivePowerMode);
+            Assert.AreEqual(FanControlMode.Custom, GetRunningFanProfile(vm)?.ControlMode);
+            Assert.AreEqual(method, GetRunningFanProfile(vm)?.CustomMethod);
+
+            Assert.IsTrue(await vm.EndExclusiveGameSessionAsync(), vm.GameModeStatus);
+            Assert.AreEqual((byte)1, vm.ActivePowerMode);
+            var restored = GetRunningFanProfile(vm);
+            Assert.IsNotNull(restored);
+            Assert.AreEqual(FanControlMode.Custom, restored.ControlMode);
+            Assert.AreEqual(method, restored.CustomMethod);
+        }
+        finally { Cleanup(vm, original); }
+    }
+
+    [TestMethod]
+    public async Task ApplyTemporaryFanMode_BlocksWhenResumeOwnershipProofOrRecoveryPending()
+    {
+        var (vm, _, original) = CreateTestHarness(initialMode: 1);
+        try
+        {
+            var proofField = typeof(MainViewModel).GetField("_resumeRequiresFanOwnershipProof", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var recoveryField = typeof(MainViewModel).GetField("_resumeFanRecoveryPending", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var applyTemp = typeof(MainViewModel).GetMethod("ApplyTemporaryFanModeAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+            proofField.SetValue(vm, true);
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () =>
+                await (Task)applyTemp.Invoke(vm, [(byte)5, FanControlMode.Custom, CancellationToken.None, null])!);
+
+            proofField.SetValue(vm, false);
+            recoveryField.SetValue(vm, true);
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () =>
+                await (Task)applyTemp.Invoke(vm, [(byte)5, FanControlMode.Auto, CancellationToken.None, null])!);
+        }
+        finally { Cleanup(vm, original); }
+    }
+
+    [TestMethod]
+    public void ReadGpuTelemetry_DuringDisplayReturnDeferral_PreservesFanTemperatureOnlyWhenFanControllerActive()
+    {
+        using var hw = new ProductionHardwareService();
+        hw.DeferNvidiaTelemetry = _ => true;
+        TelemetryMetrics? nativeRequested = null;
+        int released = 0;
+
+        // With FanController active and no EC GPU temperature, narrow to GpuTemperature rather than starving fans.
+        var fanMetrics = hw.ReadGpuTelemetry(
+            TelemetryMetrics.GpuTemperature | TelemetryMetrics.GpuUsage | TelemetryMetrics.GpuPower,
+            TelemetryDemand.FanController | TelemetryDemand.MainWindow,
+            () => 1,
+            requested =>
+            {
+                nativeRequested = requested;
+                return new PreySense.Gpu.NvidiaGpuControl.Metrics(true, 74, null, null, null, null, null, null,
+                    SensorSupply: PreySense.Gpu.GpuSensorSupply.Measured);
+            },
+            () => null,
+            () => released++);
+
+        Assert.AreEqual(TelemetryMetrics.GpuTemperature, nativeRequested);
+        Assert.IsTrue(fanMetrics.InUse);
+        Assert.AreEqual(74, fanMetrics.Temperature);
+        Assert.AreEqual(PreySense.Gpu.GpuSensorSupply.Measured, fanMetrics.SensorSupply);
+        Assert.AreEqual(0, released);
+
+        // Without FanController demand, deferral suppresses awake NVAPI/NVML sampling completely.
+        nativeRequested = null;
+        var deferredMetrics = hw.ReadGpuTelemetry(
+            TelemetryMetrics.GpuTemperature | TelemetryMetrics.GpuUsage,
+            TelemetryDemand.MainWindow,
+            () => 1,
+            requested =>
+            {
+                nativeRequested = requested;
+                return default;
+            },
+            () => null,
+            () => released++);
+
+        Assert.IsNull(nativeRequested);
+        Assert.IsFalse(deferredMetrics.InUse);
+        Assert.AreEqual(PreySense.Gpu.GpuSensorSupply.Unknown, deferredMetrics.SensorSupply);
+
+        // When EC temperature is available during deferral, prefer it without touching NVAPI/NVML.
+        var ecFallback = hw.ReadGpuTelemetry(
+            TelemetryMetrics.GpuTemperature | TelemetryMetrics.GpuUsage,
+            TelemetryDemand.FanController,
+            () => 1,
+            requested =>
+            {
+                nativeRequested = requested;
+                return default;
+            },
+            () => 68,
+            () => released++);
+
+        Assert.IsNull(nativeRequested);
+        Assert.IsTrue(ecFallback.InUse);
+        Assert.AreEqual(68, ecFallback.Temperature);
+        Assert.AreEqual(PreySense.Gpu.GpuSensorSupply.EcTemperatureOnly, ecFallback.SensorSupply);
+    }
 }

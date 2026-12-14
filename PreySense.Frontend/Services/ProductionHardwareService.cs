@@ -230,16 +230,31 @@ namespace PreySense.Frontend.Services
             return null;
         }
 
-        NvidiaGpuControl.Metrics ITelemetrySources.ReadGpu(TelemetryMetrics metrics)
+        NvidiaGpuControl.Metrics ITelemetrySources.ReadGpu(TelemetryMetrics metrics) =>
+            ReadGpuTelemetry(
+                metrics,
+                TelemetryCoordinator.ActiveDemand,
+                () => DeviceHelper.GetDisplayDevicePowerState("VEN_10DE"),
+                requested => Gpu.ReadMetrics(requested),
+                TryReadFallbackEcGpuTemperature,
+                () => Gpu.ReleaseResources());
+
+        internal NvidiaGpuControl.Metrics ReadGpuTelemetry(
+            TelemetryMetrics metrics,
+            TelemetryDemand activeDemand,
+            Func<int?> readDisplayPowerState,
+            Func<TelemetryMetrics, NvidiaGpuControl.Metrics> readNativeMetrics,
+            Func<int?> readFallbackEcTemperature,
+            Action releaseGpuResources)
         {
             // Passive CM_POWER_DATA before NVAPI/NVML: keep ConfirmedAsleep semantics and avoid
             // waking a sleeping (D1–D3) or unknown-state dGPU.
-            int? displayPower = DeviceHelper.GetDisplayDevicePowerState("VEN_10DE");
+            int? displayPower = readDisplayPowerState();
             if (displayPower != 1)
             {
-                Gpu.ReleaseResources();
+                releaseGpuResources();
                 if ((metrics & TelemetryMetrics.GpuTemperature) != 0 &&
-                    TryReadFallbackEcGpuTemperature() is int ecGtmp and > 0)
+                    readFallbackEcTemperature() is int ecGtmp and > 0)
                 {
                     return new NvidiaGpuControl.Metrics(
                         true, ecGtmp, null, null, null, null, null, null,
@@ -258,13 +273,13 @@ namespace PreySense.Frontend.Services
             if (DeferNvidiaTelemetry?.Invoke(displayPower) == true)
             {
                 bool needsGpuTemperature = (metrics & TelemetryMetrics.GpuTemperature) != 0;
-                if (needsGpuTemperature && TryReadFallbackEcGpuTemperature() is int ecTemp and > 0)
+                if (needsGpuTemperature && readFallbackEcTemperature() is int ecTemp and > 0)
                 {
                     return new NvidiaGpuControl.Metrics(
                         true, ecTemp, null, null, null, null, null, null,
                         SensorSupply: GpuSensorSupply.EcTemperatureOnly);
                 }
-                if (!needsGpuTemperature || !TelemetryCoordinator.ActiveDemand.HasFlag(TelemetryDemand.FanController))
+                if (!needsGpuTemperature || !activeDemand.HasFlag(TelemetryDemand.FanController))
                     return new NvidiaGpuControl.Metrics(false, null, null, null, null, null, null, null,
                         SensorSupply: GpuSensorSupply.Unknown);
 
@@ -275,11 +290,11 @@ namespace PreySense.Frontend.Services
 
             // Confirmed awake (D0): prefer native NVIDIA GPU temperature, then fall back to EC
             // only if native temperature is unavailable and the GPU is not intentionally idle-suppressed.
-            var native = Gpu.ReadMetrics(metrics);
+            var native = readNativeMetrics(metrics);
             if ((metrics & TelemetryMetrics.GpuTemperature) != 0 &&
                 native.Temperature is not (> 0 and <= 125) &&
                 native.SensorSupply != GpuSensorSupply.IdleSuppressed &&
-                TryReadFallbackEcGpuTemperature() is int fallbackGtmp and > 0)
+                readFallbackEcTemperature() is int fallbackGtmp and > 0)
             {
                 return native with
                 {
