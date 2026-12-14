@@ -202,6 +202,10 @@ namespace PreySense.Frontend.ViewModels
                 return;
 
             bool isResume = string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase);
+            if (_hw is ProductionHardwareService production)
+                await production.ReconcileAdvancedCpuTuningAsync();
+            if (_disposed)
+                return;
             bool applyBatteryChargeLimit;
             if (_startupBatteryCalibrationReconciliation is { } startupReconciliation)
             {

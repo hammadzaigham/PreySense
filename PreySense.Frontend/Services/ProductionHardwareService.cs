@@ -422,6 +422,12 @@ namespace PreySense.Frontend.Services
         public int? GetEffectiveCpuThermalLimitCelsius(int? sampledLimit) =>
             CpuDriverRuntime.InitializedTelemetry?.TryGetCachedEffectiveThermalLimitCelsius();
 
+        internal async Task ReconcileAdvancedCpuTuningAsync()
+        {
+            try { await CpuDriverRuntime.ReconcileAdvancedCpuTuningAsync().ConfigureAwait(false); }
+            catch (Exception ex) { AppLogger.Error($"Advanced CPU tuning failed: {ex}"); }
+        }
+
         public void ReconcileCpuThermalLimit()
         {
             try
