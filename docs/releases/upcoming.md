@@ -2,7 +2,9 @@
 
 ## Published
 
-- [v3.4.2.2 — GPU Tuning, PHN16S-I51 Diagnostics, and Traditional Chinese](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.2.2) is the current release baseline.
+- [v3.4.3 — Custom Fan Control Fix and PT314-51s Support](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.3) is the current release baseline.
+- [v3.4.2.3 — Game Card Right-Click Configuration and Per-P-Core Ratio Overrides](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.2.3) remains published.
+- [v3.4.2.2 — GPU Tuning, PHN16S-I51 Diagnostics, and Traditional Chinese](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.2.2) remains published.
 - [v3.4.2.1 — Advanced Optimus and Game Profile Restoration](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.2.1) remains published.
 - [v3.4.2 — PH18-73 Fan Control, PROCHOT and Game Resume](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.2) remains published.
 - [v3.4.1 — CPU Thermal Limit Tuning, Predator Shortcuts and Battery Recovery](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.1) remains published (`9c103510f0ba92e7e2d31d7aca3c63f5edae0a32`, SHA-256 `d9a4155992785c90c8e6062e0a11bd560af340796a15fee7207da6f02854a6e6`).
