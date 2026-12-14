@@ -938,15 +938,7 @@ public partial class MainViewModel
                 UpdateFanDemand();
                 return;
             }
-            _zgrjSoftwareController?.OnModeChanged(mode);
-            if (_fanReferenceResolution?.IsDiscovery == true &&
-                _hw.TryReadEcFanTableVariant(out int discoveryGroup, out string? discoveryDetail))
-                _fanReferenceResolution = FanReferenceResolver.Resolve(_fanReferenceResolution.Identity,
-                    directEcVariantBit: discoveryGroup, directEcDetail: discoveryDetail);
-            if (_hw.IsZpcFirmwareFanTableSupported &&
-                _hw.TryReadLiveEcFanTable(mode, 0, out var zpcFactory, out _) &&
-                zpcFactory?.Layout == NativeFanTableLayout.Emira)
-                _zpcObservedFactoryTables[mode] = zpcFactory;
+            PrepareFanProfileForMode(mode);
 
             var profile = LoadFanProfile(mode);
             var (gameActive, applyOverride, overrideMode) = GetActiveGameFanOverride();
@@ -954,6 +946,20 @@ public partial class MainViewModel
                 profile.ControlMode = overrideMode;
             ApplyRunningFanProfile(mode, profile);
         }
+    }
+
+    // Called under _fanControlGate by both normal and temporary mode restoration.
+    private void PrepareFanProfileForMode(byte mode)
+    {
+        _zgrjSoftwareController?.OnModeChanged(mode);
+        if (_fanReferenceResolution?.IsDiscovery == true &&
+            _hw.TryReadEcFanTableVariant(out int discoveryGroup, out string? discoveryDetail))
+            _fanReferenceResolution = FanReferenceResolver.Resolve(_fanReferenceResolution.Identity,
+                directEcVariantBit: discoveryGroup, directEcDetail: discoveryDetail);
+        if (_hw.IsZpcFirmwareFanTableSupported &&
+            _hw.TryReadLiveEcFanTable(mode, 0, out var zpcFactory, out _) &&
+            zpcFactory?.Layout == NativeFanTableLayout.Emira)
+            _zpcObservedFactoryTables[mode] = zpcFactory;
     }
 
     private void ApplyRunningFanProfile(byte mode, FanCurveProfile profile)
