@@ -412,6 +412,7 @@ public partial class MainViewModel
             OnPropertyChanged(nameof(IsKeyboardLightingDetecting));
             OnPropertyChanged(nameof(ShowLegacyLightingControls));
             OnPropertyChanged(nameof(LightingDeviceTabColumns));
+            RefreshKeyboardZoneChoices();
             NotifyKeyboardLightingDirection();
             NotifyLightingEditorVisibility();
             LightingDeviceStatus = devices.Count == 0

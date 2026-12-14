@@ -824,7 +824,10 @@ namespace PreySense.Frontend.ViewModels
                 _suppressPowerProfile = true;
                 BatteryPowerModeIndex = oldValue;
                 _suppressPowerProfile = false;
-                _ = SetModeAsync(ProfileManager.BatterySourceProfileModeOrDefault(newValue));
+                _ = SetModeAsync(ProfileManager.ResolveFallbackMode(
+                    ProfileManager.BatterySourceProfileModeOrDefault(newValue),
+                    SupportedPowerModes,
+                    PowerSourceKind.Battery));
                 return;
             }
 

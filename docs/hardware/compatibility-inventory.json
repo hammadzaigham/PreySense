@@ -3,8 +3,8 @@
   "generated_utc": "2026-12-04T19:35:00Z",
   "scope": "Batch hardware qualification inventory across 22 Acer Predator and Nitro models (2023-2026 primary + 2019-2021 legacy Predator baselines)",
   "summary_counts": {
-    "retail_models_investigated": 23,
-    "unique_ec_images_acquired": 11,
+    "retail_models_investigated": 24,
+    "unique_ec_images_acquired": 12,
     "protected_sfx_packages_blocked": 4,
     "decoded_ec_architectures": 3,
     "decoded_quanta_fan_table_layouts": 3,
@@ -19,6 +19,10 @@
     "PreySense.Core/Mode/ZpcFanReference.cs",
     "PreySense.Core/Mode/ZpdFanReference.cs",
     "PreySense.Core/Mode/MacanFanReference.cs",
+    "PreySense.Core/Mode/Phn1672FanReference.cs",
+    "PreySense.Core/Mode/ClubmanFanReference.cs",
+    "PreySense.Core/Rgb/AcerEcLightingDevice.cs",
+    "PreySense.Core/Rgb/AcerEcLightingProtocol.cs",
     "PreySense.Core/Mode/NativeEcFanTableController.cs",
     "PreySense.Core/Mode/NativeEcFanTableController.Macan.cs",
     "PreySense.Core/Hardware/AdapterPowerLimitService.cs",
@@ -581,6 +585,31 @@
       "qualification_status": "unverified_candidate",
       "blockers": [
         "No offline EC capsule acquired; early ProjectHook read timed out"
+      ]
+    },
+    {
+      "model": "Predator PT314-51s",
+      "family": "Predator",
+      "board_id": "Clubman_TLM / GH47H (Compal EC)",
+      "bios_version": "V1.10 (Acer SFX) / V1.11 (MUC ESRT {47d9d47f-4747-a7b7-4774-4736d77e147f}; bit-identical EC)",
+      "ec_version": "1.08",
+      "ec_architecture": "Compal-8051 ($_IFLASH_EC_IMG_ 131072 B)",
+      "ec_sha256": "f52ee0d4805046df1c9cb2499f00b3f2280460d9569fe16214074341c400e09c",
+      "eram_base": "ACPI PECM/ECMM/ECCD SystemMemory 0xFE0B0800 (len 0x1000) -> EC XRAM 0xF400..0xFFFF (PSEE +0x03.4, C1FR +0x13, G1FR +0x15, OPMS +0x2C, CPUF +0x37, GPUF +0x3A, FTBL +0x5C, ECCD +0x582)",
+      "erm4_base": "Absent (non-Quanta; Super I/O 0x2E/0x2F and 0x4E/0x4F return 0xFFFF)",
+      "fan_table_layout": "Immutable EC ROM-only thermal curves (0x5D5C 20x8B descriptors -> 0x583A..0x5D20 for OPMS 0x00/0x02/0x10/0x12/0x14); FTBL (0xF45C) has 0 DPTR references (GetGamingFanTable returns 0x0)",
+      "cooling_groups_and_selectors": "OPMS (0xF42C) curve selection gated on PSEE (0xF403.4); WMI mode mask 0x33 (Quiet 0x00, Balanced 0x01, Performance 0x04, Turbo 0x05); CoolBoost unsupported (0xE1)",
+      "direct_ec_boost": "incompatible (Compal-8051; no Quanta 0x0549/0x054A/0x0AF0)",
+      "software_fan_control": "WMI Auto / Max physically measured (5900/5660 RPM); EC 0xF421/0xF422 CPUF/GPUF is only a PSEE-gated percentage headroom boost and remains gated",
+      "firmware_fan_control": "Unsupported / gated (ROM-only thermal curves; unwired FTBL 0xF45C; no writable XRAM RPM table)",
+      "telemetry_registers": "WMI GetGamingSysInfo (CPU temp CTML 0xF4B0, C1FR 0xF413 BE, G1FR 0xF415 BE, SKTB 0xF4B2, SKTC 0xF4B3; GGSI GPU temp empty); CTMP 0xF4A9, EST3 0xF4B1",
+      "actp_status": "unverified (no Quanta/ProjectHook ACTP)",
+      "charging_gpu_display_lighting": "3-zone EC RGB qualified via legacy WMI (SetGamingLED UInt64->UInt32 + SetGamingRgbKb UInt32->UInt64 + SetGamingKBBacklight + PSEE 0xFE0B0803.4, no lightbar/HID); Turbo/PredatorSense _Q58 (0x07/0x04); i7-11370H TGL MCHBAR 0x9A14 + TCC 0x8C + 4-mode calibration; RTX 3060 NVPCF; MUX raw 255 unknown; BatteryControl & display refresh supported",
+      "qualification_status": "firmware_qualified_rgb_platform_wmi_auto_max_fans",
+      "blockers": [
+        "Thermal fan curves reside in immutable EC ROM with unwired FTBL (0xF45C); WMI Custom is percentage-boost headroom only and remains gated",
+        "GPU MUX raw response 255 is unknown (not a confirmed MUX capability)",
+        "Live RGB LED rendering, _Q58 hotkey event, and live driver tuning writes remain pending owner validation on physical PT314-51s hardware"
       ]
     }
   ]

@@ -320,10 +320,23 @@ public sealed class OemLightingController : IDisposable
         Discover();
         lock (_gate)
         {
-            var keyboard = _ecDevices.FirstOrDefault(d => d.IsKeyboard && d.LedCount == colors.Length);
+            var keyboard = _ecDevices.FirstOrDefault(d => d.IsKeyboard && d.LedCount > 0 && d.LedCount <= colors.Length);
             if (keyboard == null) return false;
-            keyboard.ApplyColors(colors.Select(Pack).ToArray(), brightness);
+            var packed = new uint[keyboard.LedCount];
+            for (int i = 0; i < packed.Length; i++)
+                packed[i] = Pack(colors[i]);
+            keyboard.ApplyColors(packed, brightness);
             return true;
+        }
+    }
+
+    /// <summary>Clears cached sleep-volatile EC lighting platform state so the next write re-verifies it.</summary>
+    public void ReassertPlatformEnablement()
+    {
+        lock (_gate)
+        {
+            foreach (var ec in _ecDevices)
+                ec.ResetPlatformEnablementVerification();
         }
     }
 

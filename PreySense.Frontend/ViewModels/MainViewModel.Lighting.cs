@@ -19,12 +19,31 @@ namespace PreySense.Frontend.ViewModels
         private readonly string[] _zoneHexColors = { "#00AEC7", "#00AEC7", "#00E5FF", "#00E5FF" };
         private bool _isSyncingZoneColor;
         private LightingLedEditor[]? _zoneColorChoices;
+        public int KeyboardZoneCount =>
+            LightingDevices?.FirstOrDefault(d => string.Equals(d.Kind, "Keyboard", StringComparison.OrdinalIgnoreCase))?.Leds?.Count is int count
+            && count is >= 1 and <= 4
+                ? count
+                : 4;
         public IReadOnlyList<LightingLedEditor> ZoneColorChoices => _zoneColorChoices ??=
-            Enumerable.Range(0, 4).Select(i => new LightingLedEditor(new LightingLedInfo(i, $"Zone {i + 1}"), _zoneHexColors[i])).ToArray();
+            Enumerable.Range(0, KeyboardZoneCount).Select(i => new LightingLedEditor(new LightingLedInfo(i, $"Zone {i + 1}"), _zoneHexColors[i])).ToArray();
         public int SelectedZoneColorIndex
         {
             get => SelectedRgbZone - 1;
-            set { if (value is >= 0 and < 4) SelectedRgbZone = value + 1; }
+            set { if (value >= 0 && value < KeyboardZoneCount) SelectedRgbZone = value + 1; }
+        }
+
+        internal void RefreshKeyboardZoneChoices()
+        {
+            int count = KeyboardZoneCount;
+            if (_zoneColorChoices?.Length == count)
+                return;
+
+            _zoneColorChoices = null;
+            if (SelectedRgbZone > count)
+                SelectedRgbZone = count;
+            OnPropertyChanged(nameof(KeyboardZoneCount));
+            OnPropertyChanged(nameof(ZoneColorChoices));
+            OnPropertyChanged(nameof(SelectedZoneColorIndex));
         }
         public string Zone1HexColor => _zoneHexColors[0];
         public string Zone2HexColor => _zoneHexColors[1];
