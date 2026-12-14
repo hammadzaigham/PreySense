@@ -246,6 +246,11 @@ public static class FanReferenceResolver
             return Phn1672FanReference.ResolveGated(identity);
         }
 
+        if (ClubmanFanReference.MatchesModel(identity))
+        {
+            return ClubmanFanReference.ResolveGated(identity);
+        }
+
         if (identity.Model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase) &&
             !IsPhn16s71VerifiedEc(identity.EcVersion))
         {
