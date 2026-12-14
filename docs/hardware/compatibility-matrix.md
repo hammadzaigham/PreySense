@@ -6,7 +6,7 @@ Generated from offline capsule extraction, SHA-256 EC deduplication, 8051 XRAM r
 
 | Metric | Count |
 | --- | ---: |
-| Retail models investigated | 23 |
+| Retail models investigated | 24 |
 | Unique EC images acquired (SHA-256 deduplicated) | 11 |
 | Protected SFX packages blocked from offline EC extraction | 4 |
 | Decoded EC architectures (`Quanta-ITE-IT5570`, `Compal-8051`, `ENE-Haru-8051`) | 3 |
@@ -30,6 +30,7 @@ Generated from offline capsule extraction, SHA-256 EC deduplication, 8051 XRAM r
 | **Predator PH16-71** | `Discovery_RTX` / `ZGRB-E` 1.06, BIOS V1.16 | `44307d9d...` | `12x10` coupled stages (`0x0555`) + indep. RPMs (`4` groups `0x054E & 0x03`); ROM reload & XRAM restore verified | **Incompatible** (`0x0549/4A`; Max uses `0x0563.4`) | **Firmware Qualified** (`0xFE70856D`, 180/230/330 W via `0x8168`, `0x05DE` staging; `IsLiveTested = false`) | **Firmware Qualified (Native Fans & ACTP)** | Direct boost & indep. CPU/GPU stage thresholds (hardware/firmware) |
 | **Predator PH18-71** | `EQS_RTX` / `ZGRB-E` 1.06, BIOS V1.18 | `44307d9d...` (identical to PH16-71) | Same `12x10` coupled stages, independent RPMs; live Performance group 2 slot 12 exact match | Incompatible (shared Discovery firmware) | Firmware qualified (`0xFE70856D`, 180/230/330 W, observed `0x09`, staging 8064); physical apply/restore pending | **Firmware qualified / live readback matched** | Physical fan & ACTP write/restoration not yet validated (#134) |
 | **Predator PT14-52T** | `ZPS` V1.31 | *Blocked* | Unverified | Unverified | Unverified | Blocked (Protected SFX) | Encrypted `ZPS_V1_31.exe` wrapper |
+| **Predator PT314-51s** | `Clubman_TLM` BIOS V1.11 / EC 1.08 | *Not extracted* | Unverified (driver stopped; no live XRAM capture) | Unverified | CPU/GPU tuning unverified | **WMI Auto / Max physically measured** | Native fan transport and firmware layout unknown; legacy RGB signature mismatch (#167) |
 | **Predator PH315-54** | `GH5XG` (Compal 8051) | `ff919130...` (+2) | Compal `0x72F5` | **Incompatible** (Compal 8051) | Unverified | WMI Fallback Only | Legacy 2021 Compal 8051 EC |
 | **Predator PH315-53** | `FH53M/GH53M` (ENE Haru) | `708f866e...` (+1) | Legacy ENE Haru | **Incompatible** (ENE 8051) | Unverified | WMI Fallback Only | Legacy 2020 ENE Haru EC |
 | **Predator PH315-52** | `Covini` (Quanta ITE) | `9bdfbf83...` | Legacy `0x0800` | **Incompatible** (no `0x0549/4A`) | Unverified | WMI Fallback Only | Legacy 2019 CFLH firmware |
@@ -40,6 +41,15 @@ Generated from offline capsule extraction, SHA-256 EC deduplication, 8051 XRAM r
 | **Nitro ANV16-61, ANV16-42** | Compal ProjectHook | *No capsule* | Unverified | **Incompatible** (Compal 8051) | Static (`0xFC7E0804` / candidate) | ACTP Static / Candidate | No offline EC capsule; `ANV16-42` read timeout |
 
 The PH315-55 and PHN16-72 share a [legacy lightbar state interface](equivalence-evidence.md#legacy-wmi-lightbar-state-ph315-55-and-phn16-72). Lightbar writes are gated on both. The PH315-55 driver start failure remains unresolved.
+
+
+### PT314-51s evidence (issue #167)
+
+The [community report](https://github.com/hammadzaigham/PreySense/issues/167) identifies the PT314-51s-70AY with i7-11370H and RTX 3060. The supplied report's `fans.json` records stabilized CPU/GPU Max fan speeds of **5900/5660 RPM** after 11.5 seconds and successful Auto/operating-mode restoration. The WMI mode mask is 0x33 (Quiet, Balanced, Performance, Turbo); CoolBoost is unsupported. These readings are observations, not native curve ceilings or permission to use a different family's writer. The stopped-but-installed driver prevented live XRAM inspection; the zero WMI fan-table response establishes neither a writable table nor transport compatibility. No firmware image was supplied. The DSDT includes EC/WMI identifiers but does not establish register/layout equivalence with the Quanta, Compal or ENE families already qualified.
+
+The SMBIOS declaration identifies three RGB zones and no lightbar. No HID lighting interface was detected. The legacy WMI `SetGamingRgbKb` signature is UInt32 input / UInt64 output, unlike the existing adapter; `SetGamingLED` and `GetGamingLED` signatures differ too. [Linux facer documentation](https://github.com/JafarAkhondali/acer-predator-turbo-and-rgb-keyboard-linux-module#known-problems) reports PT314-51s RGB support with a firmware enable flag; this is a lead, not qualification for a Windows writer. MUX raw 255 is unknown, not a confirmed mode; GPU power-limit readback is not write validation. Battery limiting and refresh switching were reported working.
+
+Next evidence: obtain the exact official BIOS/EC package (offline extraction only), identify the native EC transport and fan-table ownership/readback/restoration semantics, inspect the legacy RGB WMI/ACPI protocol and any required initialization, and capture the driver's runtime diagnostic after it starts. Keep native fan/power/lighting writes gated until operation-specific evidence establishes them. Do not reuse the newer EC 1.08 layout on the basis of its version number.
 
 ## Standard Capability Qualification Criteria (Quanta, Compal, ENE)
 
