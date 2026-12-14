@@ -85,7 +85,7 @@ public sealed record LightingDeviceInfo(string Id, string Name, string Kind,
         get => _editorKind ?? (IsModeKey ? LightingEditorKind.ModeKey
             : IsCoverLogo ? LightingEditorKind.CoverLogo
             : HasNamedKeys ? LightingEditorKind.PerKeyKeyboard
-            : Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase) && Leds.Count == 4 ? LightingEditorKind.FourZoneKeyboard
+            : Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase) && Leds.Count is 3 or 4 ? LightingEditorKind.FourZoneKeyboard
             : IsLightBar ? LightingEditorKind.LightBar
             : LightingEditorKind.Generic);
         init => _editorKind = value;

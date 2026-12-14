@@ -63,9 +63,10 @@ namespace PreySense.Frontend.ViewModels
                     if (source != PowerSourceKind.Unknown)
                     {
                         UpdatePowerSourceState(source);
-                        ActivePowerMode = source == PowerSourceKind.Battery
+                        byte requested = source == PowerSourceKind.Battery
                             ? ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex)
                             : ProfileManager.SourceProfileMode(AcPowerModeIndex);
+                        ActivePowerMode = ProfileManager.ResolveFallbackMode(requested, SupportedPowerModes, source);
                         UpdateModeName(ActivePowerMode);
                     }
                 }
@@ -313,9 +314,10 @@ namespace PreySense.Frontend.ViewModels
                         _hw.ReconcileCpuThermalLimit();
                         return;
                     }
-                    mode = source == PowerSourceKind.Battery
+                    byte requestedMode = source == PowerSourceKind.Battery
                         ? ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex)
                         : ProfileManager.SourceProfileMode(AcPowerModeIndex);
+                    mode = ProfileManager.ResolveFallbackMode(requestedMode, SupportedPowerModes, source);
 
                     bool isStartup = string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase);
                     restoreWarning = ApplyPersistedHardwareSettings(mode, applyKbdTimeout: isStartup,
@@ -337,6 +339,8 @@ namespace PreySense.Frontend.ViewModels
                     {
                         if (!_disposed) ActivePowerMode = mode;
                     });
+                    if (_hw is ProductionHardwareService prodLighting)
+                        prodLighting.Wmi.OemLighting.ReassertPlatformEnablement();
                     await ApplySavedLightingAsync();
                     if (source != PowerSourceKind.Unknown)
                         await Task.Run(() => _hw.SetKbdBacklightTimeoutSeconds(KbdTimeoutSeconds));

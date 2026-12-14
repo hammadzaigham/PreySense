@@ -4,8 +4,26 @@ using System.Linq;
 using System.Management;
 using System.Runtime.Versioning;
 using System.Threading;
+using PreySense.Core.Hardware;
+using PreySense.Helpers;
 
 namespace PreySense.Rgb;
+
+internal sealed record EcWmiSchema(
+    bool LedMaskAsUInt64 = false,
+    bool ZoneColorAsUInt32 = false,
+    bool GetBacklightTakesInput = true,
+    bool SupportsGetGamingSysInfo = false);
+
+internal readonly record struct EcWmiMethodSignature(
+    CimType? InputType,
+    bool InputIsArray,
+    CimType? OutputType,
+    bool OutputIsArray,
+    bool HasReturnStatus = false)
+{
+    public bool HasInput => InputType is not null;
+}
 
 /// <summary>Direct WMI EC lighting, gated by SMBIOS declarations and firmware capability replies.</summary>
 [SupportedOSPlatform("windows")]
@@ -19,26 +37,44 @@ public sealed class AcerEcLightingDevice : IDisposable
     private readonly Action<string, object> _invoke;
     private readonly Func<uint, (bool Success, byte[] Output)>? _getBacklight;
     private readonly Action<int> _sleep;
+    private readonly EcWmiSchema _schema;
+    private readonly Func<IPhysicalMemoryByteAccess?>? _physicalMemoryProvider;
+    private readonly Action<uint>? _invokeSysInfo;
+    private readonly bool _requiresPseeEnable;
     private readonly Action? _disposeAction;
     private bool _disposed;
+    private bool _keyboardInitialized;
+    private bool _pseeAttempted;
+    private bool _pseeVerifiedApplied;
+    private bool? _initialPseeWasSet;
+    private bool _pseeOwnedByUs;
+    private bool _loggedPseeUnavailable;
     public string Id { get; }
     public string Name { get; }
     public bool IsKeyboard => SideSelector == 0;
     public int SideSelector { get; }
     public int LedCount { get; }
 
-    private AcerEcLightingDevice(string path, AcerEcLightingCapabilities capabilities, int sideSelector, int count)
-        : this(capabilities, sideSelector, count, null, null, null)
+    private AcerEcLightingDevice(string path, AcerEcLightingCapabilities capabilities, int sideSelector, int count,
+        EcWmiSchema schema, Func<IPhysicalMemoryByteAccess?>? physicalMemoryProvider, bool requiresPseeEnable)
+        : this(capabilities, sideSelector, count, null, null, null, schema, physicalMemoryProvider, null, requiresPseeEnable)
     {
         var instance = new ManagementObject(path);
         _invoke = (method, value) => InvokeWmi(instance, method, value);
-        _getBacklight = slot => TryInvokeGetBacklight(instance, slot);
+        _getBacklight = slot => TryInvokeGetBacklight(instance, slot, schema.GetBacklightTakesInput);
+        _invokeSysInfo = schema.SupportsGetGamingSysInfo
+            ? query => TryInvokeSysInfo(instance, query)
+            : null;
         _disposeAction = instance.Dispose;
     }
 
     internal AcerEcLightingDevice(AcerEcLightingCapabilities capabilities, int sideSelector, int count,
         Action<string, object>? invoke, Action<int>? sleep = null,
-        Func<uint, (bool Success, byte[] Output)>? getBacklight = null)
+        Func<uint, (bool Success, byte[] Output)>? getBacklight = null,
+        EcWmiSchema? schema = null,
+        Func<IPhysicalMemoryByteAccess?>? physicalMemoryProvider = null,
+        Action<uint>? invokeSysInfo = null,
+        bool? requiresPseeEnable = null)
     {
         _capabilities = capabilities;
         SideSelector = sideSelector;
@@ -46,6 +82,10 @@ public sealed class AcerEcLightingDevice : IDisposable
         _invoke = invoke ?? ((_, _) => { });
         _getBacklight = getBacklight;
         _sleep = sleep ?? Thread.Sleep;
+        _schema = schema ?? new EcWmiSchema();
+        _physicalMemoryProvider = physicalMemoryProvider;
+        _invokeSysInfo = invokeSysInfo;
+        _requiresPseeEnable = requiresPseeEnable ?? false;
         string target = sideSelector switch { 0 => "Keyboard", 1 => "Front", 2 => "Left", 4 => "Right", 8 => "Rear", _ => throw new ArgumentOutOfRangeException(nameof(sideSelector)) };
         Id = "acer-ec-" + target.ToLowerInvariant();
         Name = sideSelector == 0 ? $"Keyboard ({count} zones)" : target + " lightbar";
@@ -72,9 +112,8 @@ public sealed class AcerEcLightingDevice : IDisposable
             if (capabilities is null || (!capabilities.Keyboard && !capabilities.Lightbars)) return devices;
             using var metadata = new ManagementClass(@"root\wmi:AcerGamingFunction");
             metadata.Get();
-            if (!Matches(metadata, "SetGamingKBBacklight", CimType.UInt8, true, CimType.UInt32, false) ||
-                !Matches(metadata, "SetGamingRgbKb", CimType.UInt64, false, CimType.UInt32, false) ||
-                !Matches(metadata, "SetGamingLED", CimType.UInt8, true, CimType.UInt32, false))
+            var signatures = ReadWmiSignatures(metadata);
+            if (!TryResolveWmiSchema(signatures, capabilities, out var schema))
             {
                 diagnostic = "Acer EC lighting method schema is unsupported.";
                 return devices;
@@ -84,12 +123,19 @@ public sealed class AcerEcLightingDevice : IDisposable
             using var instance = instances.Cast<ManagementObject>().FirstOrDefault();
             if (instance is null) { diagnostic = "Acer gaming WMI instance is unavailable."; return devices; }
             string path = instance.Path.Path;
-            if (capabilities.Keyboard) devices.Add(new(path, capabilities, 0, capabilities.KeyboardZoneCount));
+            bool requiresPsee = AcerEcLightingProtocol.RequiresPseeEcEnable(AcerModel.ProductName, AcerModel.BoardProduct);
+            Func<IPhysicalMemoryByteAccess?>? physicalMemory = requiresPsee
+                ? () => CpuDriverRuntime.InitializedBackend is { IsInitialized: true } active ? active
+                    : CpuDriverRuntime.Backend is { IsInitialized: true } initialized ? initialized : null
+                : null;
+            if (capabilities.Keyboard)
+                devices.Add(new(path, capabilities, 0, capabilities.KeyboardZoneCount, schema, physicalMemory, requiresPsee));
 
             bool withholdLightbarWrites = AcerEcLightingProtocol.UsesLegacyLightbarState(
                 PreySense.Core.Hardware.AcerModel.ProductName);
             var detectedLightbars = new List<string>();
-            if (capabilities.Lightbars && AcerEcLightingProtocol.GetLedCommandLength(capabilities.Major, capabilities.Minor) >= 12 &&
+            if (capabilities.Lightbars && !schema.LedMaskAsUInt64 && !schema.ZoneColorAsUInt32 &&
+                AcerEcLightingProtocol.GetLedCommandLength(capabilities.Major, capabilities.Minor) >= 12 &&
                 Matches(metadata, "GetGamingLED", CimType.UInt32, false, CimType.UInt8, true, true))
             {
                 using var input = instance.GetMethodParameters("GetGamingLED");
@@ -106,7 +152,7 @@ public sealed class AcerEcLightingDevice : IDisposable
                         if (withholdLightbarWrites)
                             detectedLightbars.Add($"{target} ({count} LEDs)");
                         else
-                            devices.Add(new(path, capabilities, side, count));
+                            devices.Add(new(path, capabilities, side, count, schema, null, requiresPseeEnable: false));
                     }
                 }
             }
@@ -130,6 +176,73 @@ public sealed class AcerEcLightingDevice : IDisposable
         return devices;
     }
 
+    internal static bool TryResolveWmiSchema(
+        IReadOnlyDictionary<string, EcWmiMethodSignature> signatures,
+        AcerEcLightingCapabilities capabilities,
+        out EcWmiSchema schema)
+    {
+        schema = new EcWmiSchema();
+        if (!signatures.TryGetValue("SetGamingKBBacklight", out var kbBacklight) ||
+            kbBacklight.InputType != CimType.UInt8 || !kbBacklight.InputIsArray ||
+            kbBacklight.OutputType != CimType.UInt32 || kbBacklight.OutputIsArray)
+            return false;
+
+        if (!signatures.TryGetValue("SetGamingRgbKb", out var rgbKb) || rgbKb.OutputIsArray)
+            return false;
+
+        bool zoneColorAsUInt32;
+        if (rgbKb.InputType == CimType.UInt64 && !rgbKb.InputIsArray && rgbKb.OutputType == CimType.UInt32)
+            zoneColorAsUInt32 = false;
+        else if (rgbKb.InputType == CimType.UInt32 && !rgbKb.InputIsArray &&
+                 rgbKb.OutputType is CimType.UInt64 or CimType.UInt32)
+            zoneColorAsUInt32 = true;
+        else
+            return false;
+
+        if (!signatures.TryGetValue("SetGamingLED", out var led) ||
+            led.OutputType != CimType.UInt32 || led.OutputIsArray)
+            return false;
+
+        bool ledMaskAsUInt64;
+        if (led.InputType == CimType.UInt8 && led.InputIsArray)
+            ledMaskAsUInt64 = false;
+        else if (led.InputType == CimType.UInt64 && !led.InputIsArray)
+            ledMaskAsUInt64 = true;
+        else
+            return false;
+
+        if ((zoneColorAsUInt32 || ledMaskAsUInt64) && !capabilities.Keyboard)
+            return false;
+
+        bool getBacklightTakesInput = !signatures.TryGetValue("GetGamingKBBacklight", out var getBacklight) ||
+            getBacklight.HasInput;
+        bool supportsSysInfo = signatures.TryGetValue("GetGamingSysInfo", out var sysInfo) &&
+            sysInfo.InputType == CimType.UInt32 && !sysInfo.InputIsArray &&
+            sysInfo.OutputType == CimType.UInt64 && !sysInfo.OutputIsArray;
+
+        schema = new EcWmiSchema(ledMaskAsUInt64, zoneColorAsUInt32, getBacklightTakesInput, supportsSysInfo);
+        return true;
+    }
+
+    private static Dictionary<string, EcWmiMethodSignature> ReadWmiSignatures(ManagementClass metadata)
+    {
+        var result = new Dictionary<string, EcWmiMethodSignature>(StringComparer.OrdinalIgnoreCase);
+        foreach (MethodData method in metadata.Methods)
+        {
+            PropertyData? input = method.InParameters?.Properties.Cast<PropertyData>()
+                .FirstOrDefault(p => p.Name.Equals("gmInput", StringComparison.OrdinalIgnoreCase));
+            PropertyData? output = method.OutParameters?.Properties.Cast<PropertyData>()
+                .FirstOrDefault(p => p.Name.Equals("gmOutput", StringComparison.OrdinalIgnoreCase));
+            bool hasReturn = method.OutParameters?.Properties.Cast<PropertyData>()
+                .Any(p => p.Name.Equals("gmReturn", StringComparison.OrdinalIgnoreCase) && p.Type == CimType.UInt8 && !p.IsArray) == true;
+            result[method.Name] = new EcWmiMethodSignature(
+                input?.Type, input?.IsArray == true,
+                output?.Type, output?.IsArray == true,
+                hasReturn);
+        }
+        return result;
+    }
+
     private static bool Matches(ManagementClass metadata, string name, CimType inputType, bool inputArray, CimType outputType, bool outputArray, bool hasStatus = false)
     {
         var method = metadata.Methods.Cast<MethodData>().FirstOrDefault(m => m.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
@@ -151,7 +264,9 @@ public sealed class AcerEcLightingDevice : IDisposable
         {
             if (IsKeyboard)
             {
-                var mask = AcerEcLightingProtocol.CreateKeyboardLedMask(_capabilities.Major, _capabilities.Minor, colorValues);
+                EnsureKeyboardReadyUnsafe();
+                var mask = AcerEcLightingProtocol.EncodeKeyboardLedMaskPayload(
+                    _capabilities.Major, _capabilities.Minor, colorValues, _schema.LedMaskAsUInt64);
                 _invoke("SetGamingLED", mask);
                 _invoke("SetGamingKBBacklight", AcerEcLightingProtocol.CreateKeyboardBrightness(brightness));
                 for (int i = 0; i < colorValues.Length; i++)
@@ -160,7 +275,8 @@ public sealed class AcerEcLightingDevice : IDisposable
                     byte red = (byte)color, green = (byte)(color >> 8), blue = (byte)(color >> 16);
                     // WMI Invoke is synchronous; no artificial sleep — pacing held the shared HID/EC
                     // lock and made software-effect frames stall on the fallback path.
-                    _invoke("SetGamingRgbKb", AcerEcLightingProtocol.CreateKeyboardZoneColor(i, red, green, blue));
+                    _invoke("SetGamingRgbKb", AcerEcLightingProtocol.EncodeKeyboardZoneColorPayload(
+                        i, red, green, blue, _schema.ZoneColorAsUInt32));
                 }
                 return;
             }
@@ -188,6 +304,12 @@ public sealed class AcerEcLightingDevice : IDisposable
         {
             if (IsKeyboard)
             {
+                EnsureKeyboardReadyUnsafe();
+                if (_schema.LedMaskAsUInt64 && LedCount > 0)
+                {
+                    _invoke("SetGamingLED", AcerEcLightingProtocol.CreateAllZonesEnabledLedMaskPayload(
+                        _capabilities.Major, _capabilities.Minor, LedCount, asUInt64: true));
+                }
                 _invoke("SetGamingKBBacklight", AcerEcLightingProtocol.CreateKeyboardMode(mode, speed, brightness, direction, red, green, blue));
                 return;
             }
@@ -211,7 +333,7 @@ public sealed class AcerEcLightingDevice : IDisposable
         lock (TransportLock)
         {
             if (_disposed) return false;
-            uint[] slots = IsKeyboard ? [1u] : [1u, 2u, 3u];
+            uint[] slots = !_schema.GetBacklightTakesInput ? [0u] : IsKeyboard ? [1u] : [1u, 2u, 3u];
             foreach (uint slot in slots)
             {
                 try
@@ -229,15 +351,142 @@ public sealed class AcerEcLightingDevice : IDisposable
         }
     }
 
-    private static (bool Success, byte[] Output) TryInvokeGetBacklight(ManagementObject instance, uint slot)
+    internal void ResetPlatformEnablementVerification()
+    {
+        lock (TransportLock)
+        {
+            if (_disposed) return;
+            _keyboardInitialized = false;
+            _pseeAttempted = false;
+            _pseeVerifiedApplied = false;
+        }
+    }
+
+    private void EnsureKeyboardReadyUnsafe()
+    {
+        if (!IsKeyboard || _disposed) return;
+        if (_schema.LedMaskAsUInt64 && !_keyboardInitialized)
+        {
+            _keyboardInitialized = true;
+            try { _invokeSysInfo?.Invoke(0u); }
+            catch (Exception ex) { AppLogger.Log($"Acer EC GetGamingSysInfo warmup skipped: {ex.Message}"); }
+        }
+
+        if (_requiresPseeEnable && !_pseeVerifiedApplied && !_pseeAttempted)
+            EnsurePseeEnabledUnsafe();
+    }
+
+    private void EnsurePseeEnabledUnsafe()
+    {
+        var memory = _physicalMemoryProvider?.Invoke();
+        if (memory is null)
+        {
+            if (!_loggedPseeUnavailable)
+            {
+                _loggedPseeUnavailable = true;
+                AppLogger.Log("Acer EC lighting: PSEE register (0xFE0B0803 bit 4) could not be verified because physical memory access is unavailable.");
+            }
+            return;
+        }
+
+        _pseeAttempted = true;
+        if (!memory.ReadPhysicalByte(AcerEcLightingProtocol.ClubmanPseePhysicalAddress, out byte current))
+        {
+            if (!_loggedPseeUnavailable)
+            {
+                _loggedPseeUnavailable = true;
+                AppLogger.Log("Acer EC lighting: failed to read PSEE register (0xFE0B0803).");
+            }
+            return;
+        }
+
+        _initialPseeWasSet ??= (current & AcerEcLightingProtocol.ClubmanPseeBitMask) != 0;
+        if ((current & AcerEcLightingProtocol.ClubmanPseeBitMask) != 0)
+        {
+            _pseeVerifiedApplied = true;
+            return;
+        }
+
+        byte target = (byte)(current | AcerEcLightingProtocol.ClubmanPseeBitMask);
+        if (!memory.WritePhysicalByte(AcerEcLightingProtocol.ClubmanPseePhysicalAddress, target) ||
+            !memory.ReadPhysicalByte(AcerEcLightingProtocol.ClubmanPseePhysicalAddress, out byte verify) ||
+            (verify & AcerEcLightingProtocol.ClubmanPseeBitMask) == 0)
+        {
+            if (!_loggedPseeUnavailable)
+            {
+                _loggedPseeUnavailable = true;
+                AppLogger.Log("Acer EC lighting: PSEE register (0xFE0B0803 bit 4) write/readback failed; keyboard RGB colors may remain unrendered.");
+            }
+            return;
+        }
+
+        _pseeOwnedByUs = _initialPseeWasSet == false;
+        _pseeVerifiedApplied = true;
+        _loggedPseeUnavailable = false;
+        AppLogger.Log("Acer EC lighting: enabled PSEE flag (0xFE0B0803 bit 4) for 3-zone RGB output.");
+    }
+
+    private void RestorePseeUnsafe()
+    {
+        if (!_pseeOwnedByUs || _initialPseeWasSet != false)
+            return;
+        var memory = _physicalMemoryProvider?.Invoke();
+        if (memory is null)
+            return;
+        if (!memory.ReadPhysicalByte(AcerEcLightingProtocol.ClubmanPseePhysicalAddress, out byte current))
+            return;
+        if ((current & AcerEcLightingProtocol.ClubmanPseeBitMask) != 0)
+        {
+            byte restored = (byte)(current & ~AcerEcLightingProtocol.ClubmanPseeBitMask);
+            if (!memory.WritePhysicalByte(AcerEcLightingProtocol.ClubmanPseePhysicalAddress, restored) ||
+                !memory.ReadPhysicalByte(AcerEcLightingProtocol.ClubmanPseePhysicalAddress, out byte verify) ||
+                (verify & AcerEcLightingProtocol.ClubmanPseeBitMask) != 0)
+            {
+                AppLogger.Log("Acer EC lighting: PSEE register restoration readback did not confirm cleared bit 4.");
+            }
+        }
+        _pseeOwnedByUs = false;
+    }
+
+    private static void TryInvokeSysInfo(ManagementObject instance, uint query)
     {
         try
         {
-            using var input = instance.GetMethodParameters("GetGamingKBBacklight");
-            input["gmInput"] = slot;
-            using var output = instance.InvokeMethod("GetGamingKBBacklight", input, null);
-            if (output is not null && output["gmReturn"] is byte status && status == 0 && output["gmOutput"] is byte[] bytes)
-                return (true, bytes);
+            using var input = instance.GetMethodParameters("GetGamingSysInfo");
+            input["gmInput"] = query;
+            using var _ = instance.InvokeMethod("GetGamingSysInfo", input, null);
+        }
+        catch { }
+    }
+
+    private static (bool Success, byte[] Output) TryInvokeGetBacklight(ManagementObject instance, uint slot, bool takesInput)
+    {
+        try
+        {
+            ManagementBaseObject? input = null;
+            try
+            {
+                if (takesInput)
+                {
+                    input = instance.GetMethodParameters("GetGamingKBBacklight");
+                    if (input?.Properties.Cast<PropertyData>().Any(p => p.Name.Equals("gmInput", StringComparison.OrdinalIgnoreCase)) == true)
+                    {
+                        input["gmInput"] = slot;
+                    }
+                    else
+                    {
+                        input?.Dispose();
+                        input = null;
+                    }
+                }
+                using var output = instance.InvokeMethod("GetGamingKBBacklight", input, null);
+                if (output is not null && output["gmReturn"] is byte status && status == 0 && output["gmOutput"] is byte[] bytes)
+                    return (true, bytes);
+            }
+            finally
+            {
+                input?.Dispose();
+            }
         }
         catch { }
         return (false, Array.Empty<byte>());
@@ -294,6 +543,7 @@ public sealed class AcerEcLightingDevice : IDisposable
         lock (TransportLock)
         {
             if (_disposed) return;
+            RestorePseeUnsafe();
             _disposed = true;
             _disposeAction?.Invoke();
         }

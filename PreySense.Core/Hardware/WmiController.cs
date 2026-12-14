@@ -363,9 +363,9 @@ namespace PreySense.Helpers
 
         public void SetZoneColors(Color[] colors, byte brightness)
         {
-            if (colors != null && colors.Length >= 4)
+            if (colors != null && colors.Length > 0)
             {
-                _zoneColors = colors;
+                Array.Copy(colors, _zoneColors, Math.Min(colors.Length, _zoneColors.Length));
                 _lastR = colors[0].R;
                 _lastG = colors[0].G;
                 _lastB = colors[0].B;

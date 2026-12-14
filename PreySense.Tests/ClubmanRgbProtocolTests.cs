@@ -1,0 +1,285 @@
+using System.Drawing;
+using System.Management;
+using System.Runtime.Versioning;
+using PreySense.Core.Hardware;
+using PreySense.Rgb;
+
+namespace PreySense.Tests;
+
+[TestClass]
+[SupportedOSPlatform("windows")]
+public class ClubmanRgbProtocolTests
+{
+    [TestMethod]
+    public void FromSmbios_DecodesClubmanThreeZoneKeyboardWithoutLightbars()
+    {
+        // SMBIOS Type 172 (version 2.81) captured from Predator PT314-51s (Clubman_TLM):
+        // Tag 8 = 3 (3-zone EC keyboard), Tag 10 = 2 (RGB supported), Tag 23 = 0 (no lightbars).
+        byte[] table = [172, 15, 0, 0, 2, 81, 8, 3, 0, 10, 2, 0, 23, 0, 0, 0, 0];
+
+        var caps = AcerEcLightingCapabilities.FromSmbios(table);
+
+        Assert.AreEqual(new AcerEcLightingCapabilities(2, 81, Keyboard: true, Lightbars: false, KeyboardZoneCount: 3), caps);
+    }
+
+    [TestMethod]
+    public void TryResolveWmiSchema_AcceptsClubmanLegacyAndModernSchemas()
+    {
+        var caps = new AcerEcLightingCapabilities(2, 81, Keyboard: true, Lightbars: false, KeyboardZoneCount: 3);
+        var clubmanMethods = new Dictionary<string, EcWmiMethodSignature>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["SetGamingKBBacklight"] = new(CimType.UInt8, true, CimType.UInt32, false),
+            ["SetGamingRgbKb"] = new(CimType.UInt32, false, CimType.UInt64, false),
+            ["SetGamingLED"] = new(CimType.UInt64, false, CimType.UInt32, false),
+            ["GetGamingKBBacklight"] = new(null, false, CimType.UInt8, true, HasReturnStatus: true),
+            ["GetGamingSysInfo"] = new(CimType.UInt32, false, CimType.UInt64, false)
+        };
+
+        Assert.IsTrue(AcerEcLightingDevice.TryResolveWmiSchema(clubmanMethods, caps, out var clubmanSchema));
+        Assert.IsTrue(clubmanSchema.LedMaskAsUInt64);
+        Assert.IsTrue(clubmanSchema.ZoneColorAsUInt32);
+        Assert.IsFalse(clubmanSchema.GetBacklightTakesInput);
+        Assert.IsTrue(clubmanSchema.SupportsGetGamingSysInfo);
+
+        var modernMethods = new Dictionary<string, EcWmiMethodSignature>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["SetGamingKBBacklight"] = new(CimType.UInt8, true, CimType.UInt32, false),
+            ["SetGamingRgbKb"] = new(CimType.UInt64, false, CimType.UInt32, false),
+            ["SetGamingLED"] = new(CimType.UInt8, true, CimType.UInt32, false),
+            ["GetGamingKBBacklight"] = new(CimType.UInt32, false, CimType.UInt8, true, HasReturnStatus: true)
+        };
+
+        Assert.IsTrue(AcerEcLightingDevice.TryResolveWmiSchema(modernMethods, caps, out var modernSchema));
+        Assert.IsFalse(modernSchema.LedMaskAsUInt64);
+        Assert.IsFalse(modernSchema.ZoneColorAsUInt32);
+        Assert.IsTrue(modernSchema.GetBacklightTakesInput);
+        Assert.IsFalse(modernSchema.SupportsGetGamingSysInfo);
+
+        var legacyLightbarCaps = new AcerEcLightingCapabilities(2, 81, Keyboard: false, Lightbars: true, KeyboardZoneCount: 0);
+        Assert.IsFalse(AcerEcLightingDevice.TryResolveWmiSchema(clubmanMethods, legacyLightbarCaps, out _));
+    }
+
+    [TestMethod]
+    public void ThreeZoneApplyColors_EncodesUInt64LedMaskAndUInt32ZonePayloads()
+    {
+        var caps = new AcerEcLightingCapabilities(2, 81, Keyboard: true, Lightbars: false, KeyboardZoneCount: 3);
+        var schema = new EcWmiSchema(LedMaskAsUInt64: true, ZoneColorAsUInt32: true, GetBacklightTakesInput: false, SupportsGetGamingSysInfo: true);
+        var calls = new List<(string Method, object Value)>();
+        var sysInfoQueries = new List<uint>();
+        var memory = new FakePhysicalMemory { ByteValue = 0x24 };
+
+        using var device = new AcerEcLightingDevice(
+            caps,
+            sideSelector: 0,
+            count: 3,
+            (method, value) => calls.Add((method, value)),
+            getBacklight: null,
+            schema: schema,
+            physicalMemoryProvider: () => memory,
+            invokeSysInfo: sysInfoQueries.Add,
+            requiresPseeEnable: true);
+
+        device.ApplyColors([0x000000FFu, 0x0000FF00u, 0x00FF0000u], brightness: 85);
+
+        CollectionAssert.AreEqual(new[] { 0u }, sysInfoQueries);
+        Assert.AreEqual((byte)0x34, memory.ByteValue, "PSEE bit 4 must be set while preserving unrelated EC 0x03 bits.");
+        Assert.HasCount(5, calls); // SetGamingLED + SetGamingKBBacklight + 3 zone colors
+        Assert.AreEqual("SetGamingLED", calls[0].Method);
+        Assert.IsInstanceOfType<ulong>(calls[0].Value);
+        Assert.AreEqual(0x0000070000000008UL, (ulong)calls[0].Value);
+        Assert.AreEqual("SetGamingKBBacklight", calls[1].Method);
+        CollectionAssert.AreEqual(AcerEcLightingProtocol.CreateKeyboardBrightness(85), (byte[])calls[1].Value);
+
+        for (int zone = 0; zone < 3; zone++)
+        {
+            Assert.AreEqual("SetGamingRgbKb", calls[2 + zone].Method);
+            Assert.IsInstanceOfType<uint>(calls[2 + zone].Value);
+        }
+        Assert.AreEqual(0x0000FF01u, (uint)calls[2].Value);
+        Assert.AreEqual(0x00FF0002u, (uint)calls[3].Value);
+        Assert.AreEqual(0xFF000004u, (uint)calls[4].Value);
+
+        // Partial mask: zone 2 disabled -> mask 0x05 (zones 0 and 2)
+        calls.Clear();
+        device.ApplyColors([0x00112233u, 0u, 0x00445566u], brightness: 60);
+        Assert.AreEqual(0x0000050000000008UL, (ulong)calls[0].Value);
+        Assert.HasCount(1, sysInfoQueries, "GetGamingSysInfo(0) warmup runs once per session.");
+    }
+
+    [TestMethod]
+    public void LegacyApplyMode_EnablesZonesViaSetGamingLedAndSetsMode()
+    {
+        var caps = new AcerEcLightingCapabilities(2, 81, Keyboard: true, Lightbars: false, KeyboardZoneCount: 3);
+        var schema = new EcWmiSchema(LedMaskAsUInt64: true, ZoneColorAsUInt32: true, GetBacklightTakesInput: false);
+        var calls = new List<(string Method, object Value)>();
+
+        using var device = new AcerEcLightingDevice(
+            caps, sideSelector: 0, count: 3, (m, v) => calls.Add((m, v)), schema: schema);
+
+        device.ApplyMode(3, 5, 90, 1, 0x10, 0x20, 0x30);
+
+        Assert.HasCount(2, calls);
+        Assert.AreEqual("SetGamingLED", calls[0].Method);
+        Assert.AreEqual(0x0000070000000008UL, (ulong)calls[0].Value);
+        Assert.AreEqual("SetGamingKBBacklight", calls[1].Method);
+        CollectionAssert.AreEqual(
+            AcerEcLightingProtocol.CreateKeyboardMode(3, 5, 90, 1, 0x10, 0x20, 0x30),
+            (byte[])calls[1].Value);
+    }
+
+    [TestMethod]
+    [DataRow("Predator PT314-51s", "Clubman_TLM", true)]
+    [DataRow("PT314-51s", "Clubman_TLM", true)]
+    [DataRow("Predator PT314-51s", "", true)]
+    [DataRow("", "Clubman_TLM", true)]
+    [DataRow("Predator PT314-52s", "Sith_TGL", false)]
+    [DataRow("Predator PHN16-71", "Riptide_RLS", false)]
+    [DataRow("Predator PH16-73", "Emira_ARX", false)]
+    [DataRow(null, null, false)]
+    public void RequiresPseeEcEnable_MatchesOnlyClubmanPlatform(string? model, string? board, bool expected)
+    {
+        Assert.AreEqual(expected, AcerEcLightingProtocol.RequiresPseeEcEnable(model, board));
+    }
+
+    [TestMethod]
+    public void PseeLifecycle_EnablesWithReadback_ReassertsAfterReset_AndRestoresOwnershipOnly()
+    {
+        var caps = new AcerEcLightingCapabilities(2, 81, Keyboard: true, Lightbars: false, KeyboardZoneCount: 3);
+        var schema = new EcWmiSchema(LedMaskAsUInt64: true, ZoneColorAsUInt32: true, GetBacklightTakesInput: false);
+        var memory = new FakePhysicalMemory { ByteValue = 0x65 };
+
+        using (var device = new AcerEcLightingDevice(
+            caps, 0, 3, (_, _) => { }, schema: schema, physicalMemoryProvider: () => memory, requiresPseeEnable: true))
+        {
+            device.ApplyColors([1u, 2u, 3u], 100);
+            Assert.AreEqual((byte)0x75, memory.ByteValue);
+            Assert.AreEqual(1, memory.WriteCount);
+
+            // Second frame skips redundant physical writes once PSEE is verified.
+            device.ApplyColors([4u, 5u, 6u], 100);
+            Assert.AreEqual(1, memory.WriteCount);
+
+            // Simulate EC dropping PSEE bit during sleep followed by resume reassertion.
+            memory.ByteValue = 0x65;
+            device.ResetPlatformEnablementVerification();
+            device.ApplyColors([4u, 5u, 6u], 100);
+            Assert.AreEqual((byte)0x75, memory.ByteValue);
+            Assert.AreEqual(2, memory.WriteCount);
+        }
+
+        Assert.AreEqual((byte)0x65, memory.ByteValue, "Dispose must clear only PSEE bit 4 when PreySense turned it on.");
+
+        // If BIOS/SMM already set PSEE before PreySense started, Dispose must preserve it.
+        var preEnabledMemory = new FakePhysicalMemory { ByteValue = 0x11 };
+        using (var device = new AcerEcLightingDevice(
+            caps, 0, 3, (_, _) => { }, schema: schema, physicalMemoryProvider: () => preEnabledMemory, requiresPseeEnable: true))
+        {
+            device.ApplyColors([1u, 2u, 3u], 100);
+            Assert.AreEqual(0, preEnabledMemory.WriteCount);
+        }
+
+        Assert.AreEqual((byte)0x11, preEnabledMemory.ByteValue);
+    }
+
+    [TestMethod]
+    public void PseeFailureOrUnavailableDriver_DoesNotBlockWmiLightingWrites()
+    {
+        var caps = new AcerEcLightingCapabilities(2, 81, Keyboard: true, Lightbars: false, KeyboardZoneCount: 3);
+        var schema = new EcWmiSchema(LedMaskAsUInt64: true, ZoneColorAsUInt32: true, GetBacklightTakesInput: false);
+        var failingMemory = new FakePhysicalMemory { ByteValue = 0x00, FailWrites = true };
+        var calls = new List<string>();
+
+        using var device = new AcerEcLightingDevice(
+            caps, 0, 3, (m, _) => calls.Add(m), schema: schema, physicalMemoryProvider: () => failingMemory, requiresPseeEnable: true);
+
+        device.ApplyColors([1u, 2u, 3u], 80);
+        Assert.HasCount(5, calls);
+
+        calls.Clear();
+        using var noDriver = new AcerEcLightingDevice(
+            caps, 0, 3, (m, _) => calls.Add(m), schema: schema, physicalMemoryProvider: () => null, requiresPseeEnable: true);
+
+        noDriver.ApplyMode(1, 3, 80, 1, 0xFF, 0x00, 0x00);
+        Assert.HasCount(2, calls);
+    }
+
+    [TestMethod]
+    public void ParameterlessGetGamingKBBacklight_ReadsBrightness()
+    {
+        var caps = new AcerEcLightingCapabilities(2, 81, Keyboard: true, Lightbars: false, KeyboardZoneCount: 3);
+        var schema = new EcWmiSchema(LedMaskAsUInt64: true, ZoneColorAsUInt32: true, GetBacklightTakesInput: false);
+        uint? observedSlot = null;
+
+        using var device = new AcerEcLightingDevice(
+            caps,
+            sideSelector: 0,
+            count: 3,
+            invoke: null,
+            getBacklight: slot =>
+            {
+                observedSlot = slot;
+                // [KBLE, KBLS, KBBP, 0xFF, KBED, KBCR, KBCG, KBCB, KLES, ...]
+                return (true, [0x01, 0x03, 75, 0xFF, 0x01, 0x00, 0xAE, 0xC7, 0x03]);
+            },
+            schema: schema);
+
+        Assert.IsTrue(device.TryReadBrightness(out int brightness));
+        Assert.AreEqual(75, brightness);
+        Assert.AreEqual(0u, observedSlot);
+    }
+
+    [TestMethod]
+    public void ThreeZoneKeyboardDescriptor_UsesZoneEditor_AndOemFallbackAppliesThreeZones()
+    {
+        var threeZone = new LightingDeviceInfo(
+            "acer-ec-keyboard",
+            "Keyboard (3 zones)",
+            "Keyboard",
+            [new(0, "Zone 1"), new(1, "Zone 2"), new(2, "Zone 3")],
+            OemLightingController.BuildEcModes(isKeyboard: true, ledCount: 3),
+            "Keyboard with 3 independent color zones");
+
+        Assert.AreEqual(LightingEditorKind.FourZoneKeyboard, threeZone.EditorKind);
+        Assert.AreEqual("Zone_Keyboard", threeZone.DisplayName);
+
+        Color[] fourColors =
+        [
+            Color.FromArgb(0x11, 0x22, 0x33),
+            Color.FromArgb(0x44, 0x55, 0x66),
+            Color.FromArgb(0x77, 0x88, 0x99),
+            Color.FromArgb(0xAA, 0xBB, 0xCC)
+        ];
+        uint[] sliced = fourColors.Take(threeZone.Leds.Count).Select(c => (uint)(c.R | (c.G << 8) | (c.B << 16))).ToArray();
+        Assert.HasCount(3, sliced);
+        Assert.AreEqual(0x00998877u, sliced[2]);
+    }
+
+    private sealed class FakePhysicalMemory : IPhysicalMemoryByteAccess
+    {
+        public byte ByteValue { get; set; }
+        public bool FailWrites { get; set; }
+        public int WriteCount { get; private set; }
+
+        public bool ReadPhysicalByte(ulong physicalAddress, out byte value)
+        {
+            if (physicalAddress != AcerEcLightingProtocol.ClubmanPseePhysicalAddress)
+            {
+                value = 0;
+                return false;
+            }
+            value = ByteValue;
+            return true;
+        }
+
+        public bool WritePhysicalByte(ulong physicalAddress, byte value)
+        {
+            if (FailWrites || physicalAddress != AcerEcLightingProtocol.ClubmanPseePhysicalAddress)
+                return false;
+            ByteValue = value;
+            WriteCount++;
+            return true;
+        }
+
+        public void Dispose() { }
+    }
+}

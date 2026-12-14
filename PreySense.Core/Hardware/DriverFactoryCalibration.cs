@@ -48,18 +48,22 @@ public sealed class DriverFactoryCalibration(ICpuDriverBackend backend, IPhysica
             if (modes is null)
                 throw new InvalidOperationException(
                     "Could not read factory power limits. Acer mode switching is unavailable.");
-            if (ModeList.Any(entry => !modes.SupportsAcerPowerMode(entry.Mode)))
+            var liveModes = ResolveLiveCaptureModes(modes);
+            if (liveModes.Any(entry => !modes.SupportsAcerPowerMode(entry.Mode)))
                 throw new InvalidOperationException("Firmware did not confirm all required factory performance modes.");
-            if (ModeList.Any(entry => !modes.CanSelectAcerPowerMode(entry.Mode)))
+            if (liveModes.Any(entry => !modes.CanSelectAcerPowerMode(entry.Mode)))
                 throw new InvalidOperationException("Connect AC power before capturing live factory performance modes.");
             CapturedGpuProfiles = false;
-            captured = CaptureFromLiveModes(modes, cpuBoost);
+            captured = CaptureFromLiveModes(modes, cpuBoost, liveModes);
         }
 
         if (!new TuningConfig { FactoryDefaults = captured }.HasFactoryDefaults)
             throw new InvalidOperationException("Factory defaults are incomplete.");
         return captured;
     }
+
+    private static (string Name, byte Mode)[] ResolveLiveCaptureModes(IAcerPowerModeController modes) =>
+        ModeList.Where(entry => entry.Mode != 0x06 || modes.SupportsAcerPowerMode(0x06)).ToArray();
 
     private void CaptureStaticCpu()
     {
@@ -100,12 +104,12 @@ public sealed class DriverFactoryCalibration(ICpuDriverBackend backend, IPhysica
     }
 
     private Dictionary<string, ModeTuningConfig> CaptureFromLiveModes(
-        IAcerPowerModeController modes, bool? cpuBoost)
+        IAcerPowerModeController modes, bool? cpuBoost, (string Name, byte Mode)[] captureModes)
     {
         if (!backend.TryReadMchbar(out ulong mchbar) || mchbar == 0)
             throw new InvalidOperationException("Could not find CPU power registers.");
 
-        if (!modes.TryGetAcerPowerMode(out byte originalMode) || !ModeList.Any(item => item.Mode == originalMode))
+        if (!modes.TryGetAcerPowerMode(out byte originalMode) || !captureModes.Any(item => item.Mode == originalMode))
             throw new InvalidOperationException("Could not read the current Acer mode.");
 
         var cpu = new CpuPowerLimitController(backend);
@@ -116,7 +120,7 @@ public sealed class DriverFactoryCalibration(ICpuDriverBackend backend, IPhysica
         Exception? captureFailure = null;
         try
         {
-            foreach (var (name, mode) in ModeList)
+            foreach (var (name, mode) in captureModes)
             {
                 if (!modes.SetAcerPowerMode(mode))
                     throw new InvalidOperationException($"Could not switch to {name} for capture.");
