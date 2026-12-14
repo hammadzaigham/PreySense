@@ -44,11 +44,13 @@ public partial class MainViewModel
 
         await Task.Run(() =>
         {
-            var profile = LoadFanProfile(mode);
-            profile.ControlMode = fanMode;
-
             lock (_fanControlGate)
             {
+                if (_resumeRequiresFanOwnershipProof || _resumeFanRecoveryPending)
+                    throw new InvalidOperationException("Fan ownership recovery is pending.");
+                PrepareFanProfileForMode(mode);
+                var profile = LoadFanProfile(mode);
+                profile.ControlMode = fanMode;
                 ApplyRunningFanProfile(mode, profile);
                 if (_fanWriteFailed)
                     throw new InvalidOperationException($"Could not apply {fanMode} fan mode.");

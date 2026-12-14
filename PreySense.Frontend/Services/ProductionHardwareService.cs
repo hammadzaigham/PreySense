@@ -254,7 +254,7 @@ namespace PreySense.Frontend.Services
             }
 
             // D0 can persist during automatic display return. Use qualified EC
-            // temperature or let Software fan control use its sensor failure fallback.
+            // temperature first; preserve essential Software fan telemetry if EC temperature is unavailable.
             if (DeferNvidiaTelemetry?.Invoke(displayPower) == true)
             {
                 bool needsGpuTemperature = (metrics & TelemetryMetrics.GpuTemperature) != 0;
@@ -264,8 +264,13 @@ namespace PreySense.Frontend.Services
                         true, ecTemp, null, null, null, null, null, null,
                         SensorSupply: GpuSensorSupply.EcTemperatureOnly);
                 }
-                return new NvidiaGpuControl.Metrics(false, null, null, null, null, null, null, null,
-                    SensorSupply: GpuSensorSupply.Unknown);
+                if (!needsGpuTemperature || !TelemetryCoordinator.ActiveDemand.HasFlag(TelemetryDemand.FanController))
+                    return new NvidiaGpuControl.Metrics(false, null, null, null, null, null, null, null,
+                        SensorSupply: GpuSensorSupply.Unknown);
+
+                // The GPU is already awake. Do not starve the fan controller of its
+                // required sensor or sample unrelated NVIDIA metrics during the transition.
+                metrics = TelemetryMetrics.GpuTemperature;
             }
 
             // Confirmed awake (D0): prefer native NVIDIA GPU temperature, then fall back to EC
