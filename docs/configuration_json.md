@@ -53,6 +53,7 @@ Current serialized names are `CpuTurboTimeLimitSeconds`, `GpuNominalPowerWatts`,
 | `Lighting` | Shared Mode lighting palette/brightness plus Keyboard, Cover, and per-device lighting configuration. |
 | `Overlay` | Visibility, FPS, scale, opacity, position and selected metric slots. |
 | `Games` | Game detection and per-executable mode/tuning `Profiles` (API key is not stored in plaintext here). |
+| `AdvancedCpuTuning` | Optional JSON-only `PCores` map (`"0"`–`"7"`) setting `MaxRatio` per physical P-core on startup and resume for qualified systems (unspecified cores stay untouched). |
 
 A preference is a desired setting, not confirmation of a live hardware reading. The application verifies hardware operations separately.
 

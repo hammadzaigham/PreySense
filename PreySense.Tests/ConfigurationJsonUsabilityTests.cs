@@ -223,6 +223,8 @@ public class ConfigurationJsonUsabilityTests
         var tuningProps = schema.RootElement.GetProperty("properties").GetProperty("Tuning").GetProperty("properties");
         Assert.IsTrue(tuningProps.TryGetProperty("ProcessorPolicySnapshot", out _));
         Assert.IsTrue(tuningProps.TryGetProperty("IntelEpoOverride", out _));
+        var advancedCpuProps = schema.RootElement.GetProperty("properties").GetProperty("AdvancedCpuTuning").GetProperty("properties");
+        Assert.IsTrue(advancedCpuProps.TryGetProperty("PCores", out _));
     }
 
     [TestMethod]
