@@ -20,7 +20,7 @@ namespace PreySense.Frontend.ViewModels
         private bool _isSyncingZoneColor;
         private LightingLedEditor[]? _zoneColorChoices;
         public int KeyboardZoneCount =>
-            LightingDevices.FirstOrDefault(d => d.Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase))?.Leds.Count is int count
+            LightingDevices?.FirstOrDefault(d => string.Equals(d.Kind, "Keyboard", StringComparison.OrdinalIgnoreCase))?.Leds?.Count is int count
             && count is >= 1 and <= 4
                 ? count
                 : 4;
