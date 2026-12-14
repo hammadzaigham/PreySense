@@ -3,7 +3,7 @@
   "generated_utc": "2026-12-04T19:35:00Z",
   "scope": "Batch hardware qualification inventory across 22 Acer Predator and Nitro models (2023-2026 primary + 2019-2021 legacy Predator baselines)",
   "summary_counts": {
-    "retail_models_investigated": 23,
+    "retail_models_investigated": 24,
     "unique_ec_images_acquired": 11,
     "protected_sfx_packages_blocked": 4,
     "decoded_ec_architectures": 3,
@@ -581,6 +581,31 @@
       "qualification_status": "unverified_candidate",
       "blockers": [
         "No offline EC capsule acquired; early ProjectHook read timed out"
+      ]
+    },
+    {
+      "model": "Predator PT314-51s",
+      "family": "Predator",
+      "board_id": "Clubman_TLM",
+      "bios_version": "V1.11",
+      "ec_version": "1.08",
+      "ec_architecture": "Unverified",
+      "ec_sha256": null,
+      "eram_base": "Unverified",
+      "erm4_base": "Unverified",
+      "fan_table_layout": "Unverified; live XRAM unavailable (driver stopped)",
+      "cooling_groups_and_selectors": "Unverified; WMI modes 0x33",
+      "direct_ec_boost": "unverified",
+      "software_fan_control": "Auto / Max via WMI physically measured (5900/5660 RPM); custom unverified",
+      "firmware_fan_control": "Unverified; no qualified native transport/table",
+      "telemetry_registers": "WMI GetGamingSysInfo; native register mapping unverified",
+      "actp_status": "unverified",
+      "charging_gpu_display_lighting": "Battery charge limit and display refresh reported working; MUX raw 255 unknown; GPU power writes unverified; 3-zone RGB declared, legacy WMI signatures differ, no HID detected",
+      "qualification_status": "wmi_auto_max_physically_measured_native_unverified",
+      "blockers": [
+        "No extracted BIOS/EC image; driver installed but stopped during report, so no live EC transport/table capture",
+        "Native fan-table layout, ownership, applied readback and safe restoration unknown",
+        "Legacy lighting signatures and firmware initialization require qualification; no confirmed lighting writes"
       ]
     }
   ]
