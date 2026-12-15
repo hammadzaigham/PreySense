@@ -286,7 +286,7 @@ public sealed class MusicAuroraEffect : MusicEffect
             double x = KeyGeometry.X(cell), y = KeyGeometry.Y(cell);
             double mix = EffectMath.Noise(x * 0.22 + phase * 0.35, y * 0.3 - phase * 0.15);
             double glow = (0.2 + 0.8 * EffectMath.Noise(x * 0.4 - phase * 0.5, y * 0.5 + 17)) * (0.3 + 0.7 * Level);
-            var color = ctx.Settings.AutoColor ? Rgb.FromHsv(120 + mix * 200) : Rgb.Lerp(ctx.Settings.Color, ctx.Settings.Color2, mix);
+            var color = ctx.Settings.AutoColor ? Rgb.FromHsv(120 + mix * 200) : ctx.Palette(mix);
             frame[cell] = color.Scale(Math.Min(1, glow * 1.3));
         }
     }
