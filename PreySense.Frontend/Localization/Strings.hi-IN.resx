@@ -2370,4 +2370,13 @@
   <data name="Lighting_Zone_Brightness_0" xml:space="preserve">
     <value>ज़ोन {0} चमक</value>
   </data>
+  <data name="Lighting_Edit_As_Animation" xml:space="preserve">
+    <value>ऐनिमेशन के रूप में संपादित करें</value>
+  </data>
+  <data name="Lighting_Anim_Generation_Failed" xml:space="preserve">
+    <value>ऐनिमेशन नहीं बनाया जा सका।</value>
+  </data>
+  <data name="Lighting_Four_Colors" xml:space="preserve">
+    <value>चार रंग</value>
+  </data>
 </root>
