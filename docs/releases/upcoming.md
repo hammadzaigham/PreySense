@@ -36,4 +36,11 @@ Goal: model-specific hardware differences only—not model-specific product poli
    - Align ACTP, ERAM discovery, Lighting, and Hotkeys on the capability-first pattern (NBFC-Linux / Linuwu-Sense / CapFrameX as research references; check licenses before any source reuse).
    - Continue physical validation for `#94` (`PH16-73`), `#104` (`PHN16S-I51`), `#106` (`PH16-71`), `#108`, and `#111`.
 
+## Active review branches
+
+Merged and superseded release/swarm/worktree branches were pruned after `v3.4.5` and PR #155; only these unmerged remote review branches remain on `origin`:
+
+- `origin/review/ph16-73-oem-lighting-94` (`6378fa0d`) — Issue `#94`: PH16-73 ENEK5130 OEM lighting tracer and capture fixes (awaiting physical validation).
+- `origin/review/windows-temperature-units-113` (`524120de`) — Issue `#113`: Windows temperature unit display support while keeping raw Celsius diagnostics.
+
 For existing research, use [engineering references](../engineering-references.md), [fan maximum evidence](../hardware/fan-maximum-evidence.md), [telemetry provider benchmarks](../developer/telemetry-provider-benchmarks-elevated.md) and [diagnostic distribution](../diagnostic-distribution.md). Historical investigations are evidence, not an active task queue.
