@@ -457,6 +457,10 @@ public sealed record LightingEffectDescriptor(
     bool SupportsPerKeyMode = true,
     bool SupportsAutoColor = false)
 {
+    public bool CanEditAsAnimation =>
+        !IsHardwareEffect && !UsesAudio && !UsesKeys
+        && Id is not ("mode" or "static" or "custom" or "animation");
+
     public override string ToString() => DefaultName;
 }
 
@@ -514,6 +518,8 @@ public interface ILightingEditorHost
     LightingAnimationData ImportAnimation(string filePath);
     void ExportAnimation(LightingAnimationData animation, string filePath);
     LightingAnimationData? CreateStarterAnimation(string starterKey, LightingRgb brushColor);
+    LightingAnimationData? CreateEffectAnimation(string effectId, LightingKeyboardTopology topology,
+        LightingStudioSettings settings, double durationSeconds) => null;
     void ActivateAnimation(LightingAnimationData? animation, int pinnedFrame = -1, bool fromStart = false);
     int ActiveAnimationFrameIndex => -1;
     IReadOnlyList<string> StarterNames { get; }
