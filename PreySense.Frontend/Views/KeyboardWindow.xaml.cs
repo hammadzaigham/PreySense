@@ -235,6 +235,8 @@ public partial class KeyboardWindow : Window
         GalleryPanel.EffectChosen += fx =>
         {
             if (DataContext is not MainViewModel currentVm) return;
+            if (_animInitialized && !string.Equals(fx.Id, "animation", StringComparison.OrdinalIgnoreCase))
+                AnimEditorPanel.PausePlayback();
             currentVm.LightingStudio.SelectEffectFromStudio(fx);
             UpdateLightingEffectTag(currentVm);
             UpdateActiveTimers();
@@ -244,12 +246,12 @@ public partial class KeyboardWindow : Window
         AnimEditorPanel.AnimationActivated += anim =>
         {
             if (DataContext is not MainViewModel currentVm) return;
-            currentVm.LightingAnimationName = anim.Name;
             var animFx = currentVm.LightingStudio.Host.GetEffects(currentVm.LightingStudio.Topology)
                 .FirstOrDefault(e => e.Id == "animation");
             if (animFx != null)
             {
                 currentVm.LightingStudio.SelectEffectFromStudio(animFx);
+                currentVm.ActivateAnimationPlayback(anim.Name);
                 UpdateLightingEffectTag(currentVm);
                 UpdateActiveTimers();
             }
@@ -722,6 +724,8 @@ public partial class KeyboardWindow : Window
                 settings.Color2 = LightingRgb.ParseOrDefault(vm.SecondaryHexColor, LightingRgb.SecondaryPink);
                 settings.AutoColor = hardware ? vm.HasDeviceLightingRandomColors && vm.DeviceLightingRandomColors : vm.IsLightingAutoColor;
                 StudioColorEditor.SetColors(settings.Color, settings.Color2, settings.AutoColor);
+                if (_animInitialized && !string.Equals(vm.LightingEffectTag, "RS:animation", StringComparison.OrdinalIgnoreCase))
+                    AnimEditorPanel.PausePlayback();
             }
             UpdatePreviewSnapshot(vm);
             UpdateActiveTimers();

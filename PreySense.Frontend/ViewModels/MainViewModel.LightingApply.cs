@@ -144,13 +144,10 @@ public partial class MainViewModel
 
                     if (softwareEffect == Effects.Animation
                         && !string.IsNullOrWhiteSpace(keyboard.AnimationName)
-                        && Effects.Animation.Animation is null)
+                        && Effects.Animation.Animation is null
+                        && Controls.Lighting.LocalLightingEditorHost.TryLoadEngineAnimation(keyboard.AnimationName) is { } loadedAnim)
                     {
-                        string animFolder = Path.Combine(
-                            Path.GetDirectoryName(ConfigurationService.Instance.ConfigPath) ?? AppContext.BaseDirectory,
-                            "lighting", "animations");
-                        if (AnimationStore.Load(keyboard.AnimationName, animFolder) is { } loadedAnim)
-                            Effects.Animation.Show(loadedAnim.Compile(), fromStart: true);
+                        Effects.Animation.Show(loadedAnim.Compile(), fromStart: true);
                     }
 
                     engine.UpdateSettings(s =>

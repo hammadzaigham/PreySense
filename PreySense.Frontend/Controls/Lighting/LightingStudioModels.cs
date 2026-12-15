@@ -526,6 +526,7 @@ public interface ILightingEditorHost
     LightingAnimationData? CreateEffectAnimation(string effectId, LightingKeyboardTopology topology,
         LightingStudioSettings settings, double durationSeconds) => null;
     void ActivateAnimation(LightingAnimationData? animation, int pinnedFrame = -1, bool fromStart = false);
+    bool IsLiveAnimationEngineActive => false;
     int ActiveAnimationFrameIndex => -1;
     IReadOnlyList<string> StarterNames { get; }
 }

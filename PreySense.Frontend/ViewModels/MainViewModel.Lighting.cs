@@ -677,6 +677,15 @@ namespace PreySense.Frontend.ViewModels
 
         internal void ScheduleKeyboardPaintedCommit() => ScheduleKeyboardLightingCommit();
 
+        internal void ActivateAnimationPlayback(string animationName)
+        {
+            LightingAnimationName = animationName;
+            PreySense.Helpers.KeyboardActivity.NoteActivity();
+            if (_hw is ProductionHardwareService prod)
+                prod.LightingEngine.WakeFromInput();
+            ScheduleKeyboardLightingCommit();
+        }
+
         private void ScheduleKeyboardLightingCommit() => ScheduleLightingCommit(LightingWork.Keyboard);
 
         private void ScheduleCoverLightingCommit() => ScheduleLightingCommit(LightingWork.Cover);

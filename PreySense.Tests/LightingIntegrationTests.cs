@@ -111,12 +111,22 @@ public class LightingIntegrationTests
             host.RenderEffectPreview("kb-disco", 0.4, 0.016, host.Settings, demoAudio: false, Array.Empty<int>(), cells, discoState);
             Assert.IsTrue(cells.Any(c => c != UiLightingRgb.Black), "Hardware Disco preview must light zones.");
 
-            // Reserved Windows device name hardening check on AnimationStore.
+            // Reserved Windows device name hardening and single lighting.json persistence check.
             var starter = host.CreateStarterAnimation("Pulse", UiLightingRgb.PredatorTeal)!;
             host.SaveAnimation(starter with { Name = "CON" });
-            var loaded = host.LoadAnimation("CON");
+            host.SetFavorite("rainbow", true);
+            host.SaveCustomSwatches(new[] { UiLightingRgb.PredatorTeal, new UiLightingRgb(255, 10, 20) });
+
+            Assert.IsTrue(File.Exists(Path.Combine(tempRoot, "lighting.json")), "Favorites, swatches, and animations must live in one lighting.json file.");
+            Assert.IsFalse(Directory.Exists(Path.Combine(tempRoot, "animations")), "No animations subfolder should be created.");
+            Assert.IsFalse(File.Exists(Path.Combine(tempRoot, "favorites.json")), "No separate favorites.json should be created.");
+
+            var reloadedHost = new LocalLightingEditorHost(tempRoot);
+            var loaded = reloadedHost.LoadAnimation("CON");
             Assert.IsNotNull(loaded);
             Assert.AreEqual("CON", loaded.Name);
+            Assert.Contains("rainbow", reloadedHost.GetFavorites());
+            Assert.HasCount(2, reloadedHost.LoadCustomSwatches());
         }
         finally
         {

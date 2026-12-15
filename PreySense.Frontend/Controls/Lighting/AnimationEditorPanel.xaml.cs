@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -14,6 +15,9 @@ using Microsoft.Win32;
 using PreySense.Frontend.Services;
 using PreySense.Frontend.ViewModels;
 using PreySense.Frontend.Views;
+using AnimationEffect = PreySense.Lighting.AnimationEffect;
+using CompiledAnimation = PreySense.Lighting.CompiledAnimation;
+using EngineFrame = PreySense.Lighting.Frame;
 
 namespace PreySense.Frontend.Controls.Lighting;
 
@@ -97,6 +101,9 @@ public partial class AnimationEditorPanel : UserControl
     private LightingMusicReaction _music = LightingMusicReaction.None;
     private int _selectedIndex;
     private int _playingHighlightIndex = -1;
+    private CompiledAnimation? _previewCompiled;
+    private readonly EngineFrame _previewFrame = new();
+    private readonly Stopwatch _playWatch = new();
     private bool _loading;
     private bool _strokeOpen;
     private bool _updatingTools;
@@ -120,7 +127,7 @@ public partial class AnimationEditorPanel : UserControl
         _saveTimer.Tick += (_, _) => SaveCurrent();
 
         _playTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
-        _playTimer.Tick += (_, _) => TickPlayPreview();
+        _playTimer.Tick += (_, _) => TickPlayPreview(advanceFallback: true);
 
         AnimKeyboard.StrokeStarted += () =>
         {
@@ -158,6 +165,18 @@ public partial class AnimationEditorPanel : UserControl
         SyncCanvasToolMode();
 
         Unloaded += (_, _) => FlushAndPause();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible)
+            {
+                if (BtnPlayAnim.IsChecked == true && !_playTimer.IsEnabled)
+                    _playTimer.Start();
+            }
+            else
+            {
+                _playTimer.Stop();
+            }
+        };
     }
 
     public void Initialize(ILightingEditorHost host, LightingKeyboardTopology topology)
@@ -942,14 +961,33 @@ public partial class AnimationEditorPanel : UserControl
         SetPlaying(BtnPlayAnim.IsChecked == true);
     }
 
-    internal void TickPlayPreview()
+    internal void PausePlayback() => StopPlaying();
+
+    internal void TickPlayPreview() => TickPlayPreview(advanceFallback: false);
+
+    private void TickPlayPreview(bool advanceFallback)
     {
         if (_host is null) return;
-        _host.CopyLatestFrame(_liveBuffer);
+        int activeFrame;
+        if (_host.IsLiveAnimationEngineActive || !advanceFallback || _previewCompiled is null)
+        {
+            _host.CopyLatestFrame(_liveBuffer);
+            activeFrame = _host.ActiveAnimationFrameIndex;
+        }
+        else
+        {
+            double rate = Math.Clamp(_host.Settings.Speed, AnimationEffect.SlowestRate, AnimationEffect.FastestRate);
+            double elapsed = _playWatch.Elapsed.TotalSeconds * rate;
+            _previewCompiled.Render(_previewFrame, elapsed);
+            var cells = _previewFrame.Cells;
+            for (int i = 0; i < LightingCellGeometry.CellCount; i++)
+                _liveBuffer[i] = LightingRgb.FromEngineRgb(cells[i]);
+            activeFrame = _previewCompiled.IndexAt(elapsed);
+        }
+
         AnimKeyboard.UpdateLiveFrame(_liveBuffer);
         if (BtnPlayAnim.IsChecked != true) return;
 
-        int activeFrame = _host.ActiveAnimationFrameIndex;
         if (activeFrame >= 0 && activeFrame < _thumbs.Count && activeFrame != _playingHighlightIndex)
         {
             _playingHighlightIndex = activeFrame;
@@ -962,16 +1000,23 @@ public partial class AnimationEditorPanel : UserControl
         if (_host is null || _currentName is null) return;
         if (on)
         {
+            if (_frames.Count > 0 && (BoxHoldSeconds.IsKeyboardFocusWithin || BoxFadeSeconds.IsKeyboardFocusWithin))
+                CommitTimings();
             var data = ToData();
+            _previewCompiled = LocalLightingEditorHost.CompileAnimation(data);
+            _playWatch.Restart();
             _host.ActivateAnimation(data, pinnedFrame: -1, fromStart: true);
             AnimationActivated?.Invoke(data);
             _playingHighlightIndex = _thumbs.Count > 0 ? 0 : -1;
             ApplyStripSelectionVisuals(_playingHighlightIndex);
             _playTimer.Start();
+            TickPlayPreview(advanceFallback: true);
         }
         else
         {
             _playTimer.Stop();
+            _playWatch.Stop();
+            _previewCompiled = null;
             _playingHighlightIndex = -1;
             SelectFrame(_selectedIndex);
         }
@@ -984,6 +1029,8 @@ public partial class AnimationEditorPanel : UserControl
         BtnPlayAnim.IsChecked = false;
         _loading = false;
         _playTimer.Stop();
+        _playWatch.Stop();
+        _previewCompiled = null;
         _playingHighlightIndex = -1;
         ApplyStripSelectionVisuals(_selectedIndex);
         ShowSelectedFrame();

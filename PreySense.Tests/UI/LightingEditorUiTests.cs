@@ -617,6 +617,11 @@ public class LightingEditorUiTests
             panel.TickPlayPreview();
             Assert.AreSame(subtle, ((Border)strip.Children[0]).BorderBrush);
             Assert.AreSame(accent, ((Border)strip.Children[1]).BorderBrush);
+
+            panel.PausePlayback();
+            Assert.AreNotEqual(true, btnPlay.IsChecked, "PausePlayback must reset the Play toggle cleanly.");
+            btnPlay.IsChecked = true;
+            Assert.IsTrue(btnPlay.IsChecked.GetValueOrDefault(), "Play toggle must re-arm after PausePlayback.");
         }
         finally
         {
