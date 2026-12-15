@@ -77,7 +77,7 @@ public sealed class TwoToneSweepEffect : ZoneEffect
         int count = zones.Length;
         double edge = (Math.Sin(ctx.Time * 0.9) + 1) / 2 * (count + 1) - 0.5;   // -0.5 .. count+0.5: all one colour at each end
         for (int z = 0; z < count; z++)
-            zones[z] = ctx.Settings.UseFourColors && !ctx.Settings.AutoColor
+            zones[z] = !ctx.Settings.AutoColor
                 ? ctx.Palette(1 - Smooth(edge - z))
                 : Rgb.Lerp(ctx.Settings.Color2, ctx.Primary(U(z, count)), Smooth(edge - z));
     }
@@ -117,8 +117,7 @@ public sealed class FillEffect : ZoneEffect
         double step = ctx.Time * 1.6;
         int cycle = (int)Math.Floor(step / (2 * count));
         double phase = step - cycle * 2 * count;   // 0..2*count: filling for the first half, emptying for the second
-        var color = ctx.Settings.UseFourColors ? ctx.Palette((cycle % 4) / 3.0)
-            : cycle % 2 == 0 ? ctx.Settings.Color : ctx.Settings.Color2;
+        var color = ctx.Palette((cycle % 4) / 3.0);
         for (int z = 0; z < count; z++)
         {
             double level = phase < count ? Smooth(phase - z) : 1 - Smooth(phase - count - z);
@@ -177,7 +176,7 @@ public sealed class LavaLampEffect : ZoneEffect
         {
             double mix = Smooth((EffectMath.Noise(z * 0.6 + 4, ctx.Time * 0.22) - 0.2) / 0.6);
             double glow = 0.55 + 0.45 * EffectMath.Noise(z * 0.8 + 30, ctx.Time * 0.3);
-            zones[z] = (ctx.Settings.UseFourColors && !ctx.Settings.AutoColor
+            zones[z] = (!ctx.Settings.AutoColor
                 ? ctx.Palette(mix) : Rgb.Lerp(ctx.Primary(U(z, count)), ctx.Settings.Color2, mix)).Scale(glow);
         }
     }
@@ -312,7 +311,7 @@ public sealed class MusicZonesEffect : ZoneEffect
         {
             double level = Math.Clamp(bands[z], 0, 1);
             shown[z] = level >= shown[z] ? level : shown[z] + (level - shown[z]) * fall;
-            zones[z] = (ctx.Settings.UseFourColors && !ctx.Settings.AutoColor
+            zones[z] = (!ctx.Settings.AutoColor
                 ? ctx.Palette(shown[z]) : Rgb.Lerp(ctx.Primary(U(z, count)), ctx.Settings.Color2, shown[z])).Scale(0.08 + 0.92 * shown[z]);
         }
     }
