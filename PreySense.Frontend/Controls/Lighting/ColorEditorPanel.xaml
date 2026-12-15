@@ -11,7 +11,7 @@
         </Grid.RowDefinitions>
 
         <!-- Color Wheel (left) + Hex/Preview/Eyedropper & Swatches (right) -->
-        <Grid Grid.Row="0" Margin="0" VerticalAlignment="Center">
+        <Grid x:Name="GridColorInputs" Grid.Row="0" Margin="0" VerticalAlignment="Center">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
@@ -23,6 +23,24 @@
                                         ColorChanged="Wheel_ColorChanged"/>
 
             <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center">
+                <UniformGrid x:Name="ColorSlotSelector" Columns="2" Margin="0,0,0,8" Visibility="Collapsed">
+                    <RadioButton x:Name="PrimaryColorSlot" Style="{StaticResource SegmentedTabRadioStyle}"
+                                 Margin="0,0,3,0" Padding="4,2" Checked="ColorSlot_Checked"
+                                 AutomationProperties.AutomationId="Lighting.Color1">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border x:Name="PrimarySlotSwatch" Width="12" Height="12" CornerRadius="3" Margin="0,0,5,0"/>
+                            <TextBlock><Run Text="{loc:Translate Color}"/><Run Text=" 1"/></TextBlock>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="SecondaryColorSlot" Style="{StaticResource SegmentedTabRadioStyle}"
+                                 Margin="3,0,0,0" Padding="4,2" Checked="ColorSlot_Checked"
+                                 AutomationProperties.AutomationId="Lighting.Color2">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border x:Name="SecondarySlotSwatch" Width="12" Height="12" CornerRadius="3" Margin="0,0,5,0"/>
+                            <TextBlock><Run Text="{loc:Translate Color}"/><Run Text=" 2"/></TextBlock>
+                        </StackPanel>
+                    </RadioButton>
+                </UniformGrid>
                 <Grid Margin="0,0,0,10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
@@ -109,7 +127,8 @@
                     </Style.Triggers>
                 </Style>
             </StackPanel.Style>
-            <Border Height="1" Background="{DynamicResource SeparatorBrush}" Margin="0,0,0,8"/>
+            <Border Height="1" Background="{DynamicResource SeparatorBrush}" Margin="0,0,0,8"
+                    Visibility="{Binding Visibility, ElementName=GridColorInputs}"/>
             <controls:SettingSwitchRow x:Name="SwitchAutoColor"
                                        Title="{loc:Translate Lighting_Auto_Color}"
                                        Margin="0"
