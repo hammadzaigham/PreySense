@@ -144,6 +144,12 @@ public partial class KeyboardWindow : Window
         StudioColorEditor.ColorChanged += (slot, rgb) =>
         {
             if (!_isLoaded || DataContext is not MainViewModel currentVm) return;
+            if (slot >= 2)
+            {
+                currentVm.LightingStudio.UpdateExtendedColor(slot, rgb);
+                UpdatePreviewSnapshot(currentVm);
+                return;
+            }
             var s = currentVm.LightingStudio.Host.Settings;
             currentVm.LightingStudio.UpdateColors(
                 slot == 0 ? rgb : s.Color,
@@ -170,6 +176,13 @@ public partial class KeyboardWindow : Window
                     currentVm.SelectedZoneColorIndex = primaryIndex;
             }
 
+            UpdatePreviewSnapshot(currentVm);
+        };
+        StudioColorEditor.FourColorsChanged += enabled =>
+        {
+            if (!_isLoaded || DataContext is not MainViewModel currentVm) return;
+            currentVm.UseFourLightingColors = enabled;
+            currentVm.LightingStudio.SyncExtendedColors();
             UpdatePreviewSnapshot(currentVm);
         };
         StudioColorEditor.AutoColorChanged += auto =>
@@ -288,6 +301,7 @@ public partial class KeyboardWindow : Window
 
             var s = vm.LightingStudio.Host.Settings;
             StudioColorEditor.SetColors(s.Color, s.Color2, s.AutoColor);
+            StudioColorEditor.SetExtendedColors(s.Color3, s.Color4, s.UseFourColors);
 
             var secRgb = LightingRgb.ParseOrDefault(vm.SecondaryColorHex, LightingRgb.PredatorTeal);
             SecondaryColorEditor.SetColors(secRgb, LightingRgb.SecondaryPink, autoColor: false);
@@ -630,6 +644,12 @@ public partial class KeyboardWindow : Window
                 StudioColorEditor.SetColors(settings.Color, settings.Color2, settings.AutoColor);
             }
         }
+        else if (e.PropertyName is nameof(MainViewModel.ThirdHexColor) or nameof(MainViewModel.FourthHexColor) or nameof(MainViewModel.UseFourLightingColors))
+        {
+            vm.LightingStudio.SyncExtendedColors();
+            var settings = vm.LightingStudio.Host.Settings;
+            StudioColorEditor.SetExtendedColors(settings.Color3, settings.Color4, settings.UseFourColors);
+        }
         else if (e.PropertyName is nameof(MainViewModel.SecondaryHexColor) or nameof(MainViewModel.IsLightingAutoColor))
         {
             var settings = vm.LightingStudio.Host.Settings;
@@ -750,6 +770,9 @@ public partial class KeyboardWindow : Window
         {
             Color = LightingRgb.ParseOrDefault(vm.SelectedHexColor, LightingRgb.PredatorTeal),
             Color2 = LightingRgb.ParseOrDefault(vm.SecondaryHexColor, LightingRgb.SecondaryPink),
+            Color3 = LightingRgb.ParseOrDefault(vm.ThirdHexColor, new(140, 0, 255)),
+            Color4 = LightingRgb.ParseOrDefault(vm.FourthHexColor, new(0, 255, 60)),
+            UseFourColors = vm.UseFourLightingColors,
             AutoColor = vm.IsLightingAutoColor,
             Speed = Math.Clamp(0.2 + (vm.RgbSpeed / 100.0) * 2.8, 0.1, 4.0)
         };
