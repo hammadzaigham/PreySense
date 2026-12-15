@@ -47,44 +47,37 @@ public class BugFixAndOptimizationRegressionTests
     }
 
     [TestMethod]
+    [TestCategory("UI")]
     public void SettingSwitchRow_And_SettingSliderRow_PreserveOuterOneWayBindings()
     {
-        Exception? failure = null;
-        var thread = new Thread(() =>
+        WpfTestApplication.Invoke(() =>
         {
-            try
-            {
-                var source = new OneWaySource();
+            WpfTestApplication.EnsureFrontendResources();
+            var source = new OneWaySource();
 
-                var switchRow = new SettingSwitchRow { DataContext = source };
-                BindingOperations.SetBinding(switchRow, SettingSwitchRow.IsCheckedProperty,
-                    new Binding(nameof(OneWaySource.Enabled)) { Mode = BindingMode.OneWay });
-                Assert.IsTrue(switchRow.IsChecked.GetValueOrDefault());
+            var switchRow = new SettingSwitchRow { DataContext = source };
+            BindingOperations.SetBinding(switchRow, SettingSwitchRow.IsCheckedProperty,
+                new Binding(nameof(OneWaySource.Enabled)) { Mode = BindingMode.OneWay });
+            Assert.IsTrue(switchRow.IsChecked.GetValueOrDefault());
 
-                var innerSwitch = (RectangularSwitch)switchRow.FindName("InnerSwitch")!;
-                innerSwitch.SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, false);
-                Assert.IsNotNull(BindingOperations.GetBindingExpression(switchRow, SettingSwitchRow.IsCheckedProperty),
-                    "Toggling InnerSwitch must not overwrite an outer OneWay binding.");
+            var innerSwitch = (RectangularSwitch)switchRow.FindName("InnerSwitch")!;
+            innerSwitch.SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, false);
+            Assert.IsNotNull(BindingOperations.GetBindingExpression(switchRow, SettingSwitchRow.IsCheckedProperty),
+                "Toggling InnerSwitch must not overwrite an outer OneWay binding.");
 
-                source.Enabled = true;
-                BindingOperations.GetBindingExpression(switchRow, SettingSwitchRow.IsCheckedProperty)!.UpdateTarget();
-                Assert.IsTrue(switchRow.IsChecked.GetValueOrDefault());
+            source.Enabled = true;
+            BindingOperations.GetBindingExpression(switchRow, SettingSwitchRow.IsCheckedProperty)!.UpdateTarget();
+            Assert.IsTrue(switchRow.IsChecked.GetValueOrDefault());
 
-                var sliderRow = new SettingSliderRow { DataContext = source, Minimum = 0, Maximum = 30 };
-                BindingOperations.SetBinding(sliderRow, SettingSliderRow.ValueProperty,
-                    new Binding(nameof(OneWaySource.Cutoff)) { Mode = BindingMode.OneWay });
-                var innerSlider = (Slider)sliderRow.FindName("InnerSlider")!;
-                innerSlider.SetCurrentValue(System.Windows.Controls.Primitives.RangeBase.ValueProperty, 20d);
-                Assert.AreEqual(20d, sliderRow.Value, 0.001);
-                Assert.IsNotNull(BindingOperations.GetBindingExpression(sliderRow, SettingSliderRow.ValueProperty),
-                    "Moving InnerSlider must not overwrite an outer OneWay binding.");
-            }
-            catch (Exception ex) { failure = ex; }
+            var sliderRow = new SettingSliderRow { DataContext = source, Minimum = 0, Maximum = 30 };
+            BindingOperations.SetBinding(sliderRow, SettingSliderRow.ValueProperty,
+                new Binding(nameof(OneWaySource.Cutoff)) { Mode = BindingMode.OneWay });
+            var innerSlider = (Slider)sliderRow.FindName("InnerSlider")!;
+            innerSlider.SetCurrentValue(System.Windows.Controls.Primitives.RangeBase.ValueProperty, 20d);
+            Assert.AreEqual(20d, sliderRow.Value, 0.001);
+            Assert.IsNotNull(BindingOperations.GetBindingExpression(sliderRow, SettingSliderRow.ValueProperty),
+                "Moving InnerSlider must not overwrite an outer OneWay binding.");
         });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(10)));
-        if (failure is not null) throw new AssertFailedException($"OneWay binding preservation failed: {failure}", failure);
     }
 
     [TestMethod]
@@ -306,7 +299,7 @@ public class MainViewModelPersistenceRegressionTests
     [TestCategory("UI")]
     public void MainWindow_BatteryTelemetryCard_OpensDetailsWithoutFirmwareWattageTooltip()
     {
-        string xamlPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "PreySense.Frontend", "MainWindow.xaml"));
+        string xamlPath = Path.Combine(TestRepoPaths.FindRepoRoot(), "PreySense.Frontend", "MainWindow.xaml");
         string xaml = File.ReadAllText(xamlPath);
         StringAssert.Contains(xaml, "Click=\"BatteryDetails_Click\"");
         StringAssert.Contains(xaml, "Height=\"Auto\" Click=\"BatteryDetails_Click\"");

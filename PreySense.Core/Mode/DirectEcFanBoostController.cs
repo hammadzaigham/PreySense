@@ -193,20 +193,7 @@ public sealed class DirectEcFanBoostController
 
         bool writeCpu = !wasAlreadyCustom || lastCpu != cpu;
         bool writeGpu = !wasAlreadyCustom || lastGpu != gpu;
-        bool cpuOk = !writeCpu || backend.WritePhysicalByte(eramBase + CpuBoostEramOffset, cpu);
-        bool gpuOk = !writeGpu || backend.WritePhysicalByte(eramBase + GpuBoostEramOffset, gpu);
-        if (!cpuOk || !gpuOk)
-            return false;
-
-        // Verify applied EFN bytes before recording success. A failed read or mismatch
-        // takes the existing invalidation/WMI fallback path, not the direct-success path.
-        if (writeCpu && (!backend.ReadPhysicalByte(eramBase + CpuBoostEramOffset, out byte rbCpu) || rbCpu != cpu))
-            return false;
-        if (writeGpu && (!backend.ReadPhysicalByte(eramBase + GpuBoostEramOffset, out byte rbGpu) || rbGpu != gpu))
-            return false;
-
-        _wmi.NoteDirectFanSpeeds(cpu, gpu);
-        return true;
+        return TryWriteAndVerifyBoostBytes(backend, eramBase, cpu, gpu, writeCpu, writeGpu);
     }
 
     private bool TrySetMacanDirectFanSpeeds(PreySenseDriverBackend backend, ulong eramBase, byte cpu, byte gpu)
@@ -288,6 +275,17 @@ public sealed class DirectEcFanBoostController
         if (writeGpu && !backend.WritePhysicalByte(eramBase + CachedGpuBoostEramOffset, gpu))
             return false;
 
+        return TryWriteAndVerifyBoostBytes(backend, eramBase, cpu, gpu, writeCpu, writeGpu);
+    }
+
+    private bool TryWriteAndVerifyBoostBytes(
+        PreySenseDriverBackend backend,
+        ulong eramBase,
+        byte cpu,
+        byte gpu,
+        bool writeCpu,
+        bool writeGpu)
+    {
         if (writeCpu && !backend.WritePhysicalByte(eramBase + CpuBoostEramOffset, cpu))
             return false;
         if (writeGpu && !backend.WritePhysicalByte(eramBase + GpuBoostEramOffset, gpu))

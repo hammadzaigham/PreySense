@@ -5,10 +5,10 @@ namespace PreySense.Mode;
 /// <summary>Read-only factory tables from the Macan V1.28 capsule, ZBJ-ACD EC 1.08.</summary>
 public static class MacanFanReference
 {
-    public const ushort TableAddress = 0x0800;
-    public const ushort VariantSelectorAddress = 0x054E;
-    public const ushort FanModeAddress = 0x0554;
-    public const ushort LoadedSlotAddress = 0x016F;
+    public const ushort TableAddress = QuantaEcFanRegisters.TableBaseAddress;
+    public const ushort VariantSelectorAddress = QuantaEcFanRegisters.VariantSelectorAddress;
+    public const ushort FanModeAddress = QuantaEcFanRegisters.FanmAddress;
+    public const ushort LoadedSlotAddress = QuantaEcFanRegisters.LoadedSlotAddress;
     private const int SlotCountPerGroup = 5;
     private const int GroupCount = 4;
 
@@ -55,13 +55,11 @@ public static class MacanFanReference
         var table = GetFactoryTable(wmiMode, group);
         if (table is null) return null;
 
-        int[] cpuTemperatures = table.GetEditableControlTemperatures().ToArray();
-        int[] gpuTemperatures = table.GetEditableControlTemperatures(gpu: true).ToArray();
-        int[] cpuTargets = cpuTemperatures.Select(t => table.FactoryTargetRpm(table.FindRisingStage(t))).ToArray();
-        int[] gpuTargets = gpuTemperatures.Select(t => table.FactoryTargetRpm(table.FindRisingStage(t, gpu: true), gpu: true)).ToArray();
+        var cpu = NativeFanTableBinaryCodec.BuildRisingCurve(table.Stages, gpu: false);
+        var gpu = NativeFanTableBinaryCodec.BuildRisingCurve(table.Stages, gpu: true);
         return new(wmiMode, table.ModeName, true, string.Empty, group,
-            table.FactoryTargetRpm(0), table.FactoryTargetRpm(0, gpu: true),
-            cpuTemperatures, cpuTargets, gpuTemperatures, gpuTargets, table.MaxCpuRpm, table.MaxGpuRpm);
+            cpu.LeadIn, gpu.LeadIn,
+            cpu.Temperatures, cpu.Targets, gpu.Temperatures, gpu.Targets, table.MaxCpuRpm, table.MaxGpuRpm);
     }
 
     internal static FactoryFanTable? GetFactoryTable(byte wmiMode, int group)
@@ -76,15 +74,8 @@ public static class MacanFanReference
             : null;
     }
 
-    internal static int GetRelativeSlot(byte wmiMode) => wmiMode switch
-    {
-        0x05 => 0,
-        0x04 => 1,
-        0x01 => 2,
-        0x00 => 3,
-        0x06 => 4,
-        _ => -1
-    };
+    internal static int GetRelativeSlot(byte wmiMode) =>
+        QuantaFanSlotMapping.Standard.TryGetSlot(wmiMode, out int slot) ? slot : -1;
 
     internal static bool MatchesFactoryRecords(int loadedSlot, ReadOnlySpan<byte> records) =>
         (uint)loadedSlot < FactoryRecords.Length &&
@@ -94,18 +85,20 @@ public static class MacanFanReference
     {
         if (backend is null || !backend.IsInitialized)
             return "PreySenseDriver is unavailable.";
-        if (!backend.TryReadIteEcChipId(out ushort chip, out _, out _) || chip != 0x5570)
+        if (!backend.TryReadIteEcChipId(out ushort chip, out _, out _) || chip != QuantaEcFanRegisters.ExpectedChipId)
             return "Macan fan diagnostics require ITE IT5570.";
 
-        byte[] first = new byte[NativeFanTableLayout.StandardSnapshotLength];
-        byte[] second = new byte[first.Length];
-        if (!ReadSelectors(out var before) ||
-            !backend.TryReadIteEcXramBytes(TableAddress, first, out _) ||
-            !backend.TryReadIteEcXramBytes(TableAddress, second, out _) ||
-            !ReadSelectors(out var after))
-            return "Could not read the Macan fan table or selectors.";
-        if (before != after || !first.AsSpan().SequenceEqual(second))
-            return "The Macan fan table changed during capture. Refresh after the mode settles.";
+        if (!QuantaEcSnapshotReader.TryReadCoherentSnapshot(
+                backend,
+                TableAddress,
+                NativeFanTableLayout.StandardSnapshotLength,
+                ReadSelectors,
+                out (byte Sku, byte Mode, byte Slot) before,
+                out byte[] first,
+                out _))
+        {
+            return "Could not capture a coherent Macan fan table (read failed or changed during capture).";
+        }
 
         int group = DecodeCoolingGroup(before.Sku);
         string description = $"FANM {before.Mode}, selector 0x{before.Sku:X2}, cooling group {group}, loaded slot {before.Slot}";
@@ -114,12 +107,14 @@ public static class MacanFanReference
             ? $"Factory bytes match ({description})."
             : $"Factory bytes differ ({description}). XRAM 0x0800–0x0883 {Convert.ToHexString(first)}";
 
-        bool ReadSelectors(out (byte Sku, byte Mode, byte Slot) selectors)
+        bool ReadSelectors(out (byte Sku, byte Mode, byte Slot) selectors, out string detail)
         {
             selectors = default;
-            return backend.TryReadIteEcXramByte(VariantSelectorAddress, out selectors.Sku, out _) &&
-                backend.TryReadIteEcXramByte(FanModeAddress, out selectors.Mode, out _) &&
-                backend.TryReadIteEcXramByte(LoadedSlotAddress, out selectors.Slot, out _);
+            if (!backend.TryReadIteEcXramByte(VariantSelectorAddress, out selectors.Sku, out detail) ||
+                !backend.TryReadIteEcXramByte(FanModeAddress, out selectors.Mode, out detail) ||
+                !backend.TryReadIteEcXramByte(LoadedSlotAddress, out selectors.Slot, out detail))
+                return false;
+            return true;
         }
     }
 

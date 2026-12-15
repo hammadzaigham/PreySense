@@ -22,7 +22,7 @@ The Nitro report describes battery discharge during sustained CPU and GPU load w
 | `ANV16S-71` | Upstream reports dynamic selection by adapter ID with a 135 W fallback. This is a Nitro model. |
 | `ANV16-71` | Upstream describes a different fixed threshold. Neither linked script applies. |
 
-The Compal method targets EC offset `0x04`. The Quanta method targets the `ACTP` field at EC offset `0x6D`. A PreySense feature would need a verified model and BIOS mapping. Existing CPU and GPU power limits control component demand, while an adapter preset changes the EC's input-power policy. PreySense tracks AC status and battery percentage, but its shared telemetry conversion currently fills battery discharge rate with zero. [PreySense telemetry mapping](../PreySense.Core/Services/TelemetryCoordinator.cs)
+The Compal method targets EC offset `0x04`. The Quanta method targets the `ACTP` field at EC offset `0x6D`. A PreySense feature would need a verified model and BIOS mapping. Existing CPU and GPU power limits control component demand, while an adapter preset changes the EC's input-power policy. PreySense tracks AC status and battery percentage, but its shared telemetry conversion currently fills battery discharge rate with zero. [PreySense telemetry mapping](../../PreySense.Core/Services/TelemetryCoordinator.cs)
 
 ## Tested Predator and Acer documentation
 
@@ -56,7 +56,7 @@ Acer's signed BIOS 1.28 package was unpacked offline. No updater was executed. I
 | `0x08` | 230 W | Read three times in the initial elevated probe and verified after both rollback tests. |
 | `0x0A` | 330 W | Found in the firmware table. Never written to the live controller. |
 
-The installed running driver and the bundled driver matched by SHA-256. Static inspection found an `MmMapIoSpace` import and the repository already exposes physical byte access. The unelevated probe failed at device open with Win32 error 5. The elevated read and write probes then succeeded using the existing driver. PawnIO was unnecessary for the tested MMIO route. [Bundled driver](../PreySense.Core/Resources/PreySenseDriver.sys) · [Driver backend](../PreySense.Core/Hardware/PreySenseDriverBackend.cs)
+The installed running driver and the bundled driver matched by SHA-256. Static inspection found an `MmMapIoSpace` import and the repository already exposes physical byte access. The unelevated probe failed at device open with Win32 error 5. The elevated read and write probes then succeeded using the existing driver. PawnIO was unnecessary for the tested MMIO route. [Bundled driver](../../PreySense.Core/Resources/PreySenseDriver.sys) · [Driver backend](../../PreySense.Core/Hardware/PreySenseDriverBackend.cs)
 
 | Artifact | SHA-256 |
 | --- | --- |
@@ -76,4 +76,4 @@ These tests establish a working write and rollback path and a downstream firmwar
 
 The linked PredatorSense post shows a launcher icon in the Win+A panel and reports that renaming `%LOCALAPPDATA%\Microsoft\Windows\Shell\QuickSettingsEntrypointConfiguration.json` removed it. Microsoft's public guidance provides no third-party Quick Settings extension API. The inspected Windows 11 26H2 profile, build `26300.10075`, contained neither the configuration nor a backup copy. [PredatorSense launcher report](https://www.reddit.com/r/AcerPredatorHelios/s/sEpRw4ciqq) · [Microsoft Quick Settings API answer](https://learn.microsoft.com/en-gb/answers/questions/1124942/api-for-adding-an-item-in-the-windows-11-taskbar-p)
 
-An OEM launcher configuration from a matching Windows build would help establish the format and whether the shell accepts a normal desktop app, requires a packaged app identity, or enforces an OEM restriction. PreySense already has an **Open PreySense** tray action. The tray is a supported entry point for direct profile controls if those are added later. No Win+A configuration was written or tested. [PreySense tray implementation](../PreySense.Frontend/Services/TrayIconManager.cs) · [Microsoft taskbar customization guidance](https://support.microsoft.com/en-us/windows/experience/personalization/customize-the-taskbar-in-windows)
+An OEM launcher configuration from a matching Windows build would help establish the format and whether the shell accepts a normal desktop app, requires a packaged app identity, or enforces an OEM restriction. PreySense already has an **Open PreySense** tray action. The tray is a supported entry point for direct profile controls if those are added later. No Win+A configuration was written or tested. [PreySense tray implementation](../../PreySense.Frontend/Services/TrayIconManager.cs) · [Microsoft taskbar customization guidance](https://support.microsoft.com/en-us/windows/experience/personalization/customize-the-taskbar-in-windows)

@@ -1,6 +1,6 @@
 # Telemetry source evaluation
 
-Scope is the experimental application at caecb15. This inventory separates recurring Dashboard, fan and overlay metrics from on-demand hardware diagnostics. Call counts are successful steady-path API or read operations inferred from code, excluding initialization, lookup, retries, and driver-internal transactions unless stated. No undocumented rate or latency is assumed. The shared clock schedules at most one cycle per second and only for active demand. A query inside a shared path is counted once, even when several consumers use its value. [Sampling contract](telemetry.md) · [Historical measurements](performance-history.md) · [Production sources](../PreySense.Frontend/Services/ProductionHardwareService.cs)
+Scope is the experimental application at caecb15. This inventory separates recurring Dashboard, fan and overlay metrics from on-demand hardware diagnostics. Call counts are successful steady-path API or read operations inferred from code, excluding initialization, lookup, retries, and driver-internal transactions unless stated. No undocumented rate or latency is assumed. The shared clock schedules at most one cycle per second and only for active demand. A query inside a shared path is counted once, even when several consumers use its value. [Sampling contract](telemetry.md) · [Historical measurements](performance-history.md) · [Production sources](../../PreySense.Frontend/Services/ProductionHardwareService.cs)
 
 **Classification** uses *Already optimal* for an established low-work design with no demonstrated preferable source, *Potential* for improvements requiring measurement, *Verified improvement available* for a measured alternative on qualified hardware, and *Hardware limitation* for unsupported, stale, or semantically different observations that cannot safely substitute.
 
@@ -19,7 +19,7 @@ Scope is the experimental application at caecb15. This inventory separates recur
 | RAM usage and used memory | One shared cached Windows GlobalMemoryStatusEx request; percent and used MB derived together. No hardware query. | OS physical memory totals/availability, not app private bytes. **Already optimal**. |
 | RAM data rate | One lazy WMI Win32_PhysicalMemory ConfiguredClockSpeed enumeration, then cached for the service lifetime. No periodic WMI query. | Configured module rate in MT/s despite legacy MHz field names. It is not an instantaneous memory-controller frequency or per-DIMM diagnostic. **Already optimal** for configured data rate. |
 
-The EC thermal snapshot also reads flags +0x4E and stage +0x55. With both temperatures valid and GPU marked active, the payload is four single-byte reads plus two two-byte RPM words; asleep skips GTMP. Base/signature qualification is additional work. Some consumers therefore obtain more bytes than they use. These counts describe byte-read operations in source, not wire transactions. Cursor owns ERAM mapping, batching and EC2I/transport work. [EC reader](../PreySense.Core/Hardware/EcDiagnosticsReader.cs) · [CPU reader](../PreySense.Core/Hardware/CpuTelemetryReader.cs) · [EC timing and semantics](ec-native-igpu-and-power-research.md)
+The EC thermal snapshot also reads flags +0x4E and stage +0x55. With both temperatures valid and GPU marked active, the payload is four single-byte reads plus two two-byte RPM words; asleep skips GTMP. Base/signature qualification is additional work. Some consumers therefore obtain more bytes than they use. These counts describe byte-read operations in source, not wire transactions. Cursor owns ERAM mapping, batching and EC2I/transport work. [EC reader](../../PreySense.Core/Hardware/EcDiagnosticsReader.cs) · [CPU reader](../../PreySense.Core/Hardware/CpuTelemetryReader.cs) · [EC timing and semantics](../hardware/ec-native-igpu-and-power-research.md)
 
 ## GPU and display
 
@@ -42,7 +42,7 @@ Recurring NVIDIA metrics share a gate and physical adapter context. Windows CM_P
 | GPU PerfCap | One NVML GetCurrentClocksThrottleReasons. | Vendor bitmask. Generic reliability flags cannot distinguish electrical sub-reasons. **Hardware limitation** for unsupported masks or finer attribution. |
 | Active display adapter, MUX, and display rate | Windows EnumDisplayDevices until the primary desktop adapter is found. Monitor rate is event/read-on-demand via EnumDisplaySettings. Acer WMI reads staged MUX, with DDS/NvCpl read for live routing only under the applicable awake/discovery policy. | Display owner, staged route, current refresh, and dGPU power are separate observations. **Potential** for display-owner event invalidation. The repeated Windows enumeration has no measured cost problem. |
 
-[GPU source and gating](../PreySense.Core/Gpu/NvidiaGpuControl.cs) · [NVML wrappers](../PreySense.Core/Gpu/NvmlHelper.cs) · [PCF and constraint diagnostics](gpu-power-capability-test.md) · [Display source](../PreySense.Core/Display/DisplayManager.cs)
+[GPU source and gating](../../PreySense.Core/Gpu/NvidiaGpuControl.cs) · [NVML wrappers](../../PreySense.Core/Gpu/NvmlHelper.cs) · [PCF and constraint diagnostics](../hardware/gpu-power-capability-test.md) · [Display source](../../PreySense.Core/Display/DisplayManager.cs)
 
 ## Battery, adapter, and frame metrics
 
@@ -53,7 +53,7 @@ Recurring NVIDIA metrics share a gate and physical adapter context. Windows CM_P
 | Adapter preset and USB-C negotiated power | Model-qualified ACTP byte at ERAM +0x6D with verified SKU mapping where available; PHN16-71/PH16-73 diagnostics retain raw or read-only evidence. Qualified USB-C telemetry reads the EUBC block at ERAM +0x600 with port/source and consistency checks. Windows AC is fallback for presence only. | Configured preset and negotiated voltage × current are distinct from live input draw. Read count depends on candidate ports and verification path. No generic wall-watt substitute was validated. **Hardware limitation**. |
 | FPS and average frametime | ETW DXGI PresentStart with DxgKrnl present-event fallback, filtered to the target PID. One flush/sample per requested shared interval, with no sensor calls for FPS-only. Uses timestamps and keeps the most recent completed batch for up to two intervals. | Measures present-event cadence. This is not display scan-out latency or a live-game 1% low benchmark. Foreground changes retarget the capture; old values expire. No periodic NVIDIA query is required. **Already optimal** for the existing event-based design. |
 
-[Battery reader](../PreySense.Core/Battery/BatteryPowerTelemetry.cs) · [Adapter and EC research](ec-native-igpu-and-power-research.md) · [ETW implementation](../PreySense.Overlay/EtwFpsMonitor.cs)
+[Battery reader](../../PreySense.Core/Battery/BatteryPowerTelemetry.cs) · [Adapter and EC research](../hardware/ec-native-igpu-and-power-research.md) · [ETW implementation](../../PreySense.Overlay/EtwFpsMonitor.cs)
 
 ## Targeted follow-up
 

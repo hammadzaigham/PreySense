@@ -22,11 +22,7 @@ public static class FactoryFanReference
     public static FactoryFanTable GetTable(byte wmiMode, int variantBit = 0)
     {
         if (variantBit is < 0 or > 1) throw new ArgumentOutOfRangeException(nameof(variantBit));
-        int table = wmiMode switch
-        {
-            5 => 0, 4 => 1, 1 => 2, 0 => 3, 6 => 4,
-            _ => throw new ArgumentOutOfRangeException(nameof(wmiMode))
-        };
+        int table = QuantaFanSlotMapping.Standard.GetSlotOrThrow(wmiMode);
         return Tables[variantBit * 5 + table];
     }
 
@@ -53,15 +49,7 @@ public static class FactoryFanReference
         for (int table = 0; table < rawTables.Length; table++)
         {
             byte[] bytes = Convert.FromHexString(rawTables[table]);
-            var stages = new FactoryFanStage[12];
-            for (int i = 0; i < stages.Length; i++)
-            {
-                int p = i * 11;
-                stages[i] = new(bytes[p], bytes[p + 1], bytes[p + 2], bytes[p + 3],
-                    bytes[p + 4], bytes[p + 5], bytes[p + 6] * 256 + bytes[p + 7],
-                    bytes[p + 8] * 256 + bytes[p + 9], bytes[p + 10],
-                    Convert.ToHexString(bytes.AsSpan(p, 11)).ToLowerInvariant());
-            }
+            var stages = NativeFanTableBinaryCodec.DecodeStages(bytes, 12, 11, hasFilterFlag: true);
             int mode = table % 5;
             tables[table] = new FactoryFanTable(names[mode], modes[mode], table / 5,
                 mode, 0x10190 + table * 132, Array.AsReadOnly(stages), NativeFanTableLayout.Neo16S);
@@ -160,16 +148,8 @@ public static class FactoryFanReference
             return false;
         }
 
-        string modeName = wmiMode switch
-        {
-            5 => "Turbo",
-            4 => "Performance",
-            1 => "Balanced",
-            0 => "Quiet",
-            6 => "Eco",
-            _ => $"Mode 0x{wmiMode:X2}"
-        };
-        table = new FactoryFanTable(modeName, wmiMode, variantBit, 0, 0x0800, Array.AsReadOnly(stages), NativeFanTableLayout.Neo16S);
+        table = new FactoryFanTable(WmiFanModeMapping.FormatName(wmiMode), wmiMode, variantBit, 0,
+            QuantaEcFanRegisters.TableBaseAddress, Array.AsReadOnly(stages), NativeFanTableLayout.Neo16S);
         return true;
     }
 
@@ -188,16 +168,8 @@ public static class FactoryFanReference
             s.GpuTargetRpm,
             FilterFlagRaw: 0,
             RawHex: string.Empty)).ToArray();
-        string modeName = wmiMode switch
-        {
-            5 => "Turbo",
-            4 => "Performance",
-            1 => "Balanced",
-            0 => "Quiet",
-            6 => "Eco",
-            _ => "Balanced"
-        };
-        return new FactoryFanTable(modeName, wmiMode, 0, slot, 0x0800, Array.AsReadOnly(stages), NativeFanTableLayout.Compass);
+        return new FactoryFanTable(WmiFanModeMapping.FormatName(wmiMode), wmiMode, 0, slot,
+            QuantaEcFanRegisters.TableBaseAddress, Array.AsReadOnly(stages), NativeFanTableLayout.Compass);
     }
 }
 

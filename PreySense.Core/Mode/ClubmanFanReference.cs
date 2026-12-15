@@ -63,19 +63,10 @@ public static class ClubmanFanReference
     public const int RomDescriptorBytes = 8;
 
     public static bool IsModel(string? value) =>
-        value?.Trim() is { } model &&
-        (model.Equals(Model, StringComparison.OrdinalIgnoreCase) ||
-         model.Equals(ShortModel, StringComparison.OrdinalIgnoreCase));
+        Compal8051ReferenceHelper.IsModel(value, Model, ShortModel);
 
-    public static bool MatchesBoard(string? boardProduct)
-    {
-        if (string.IsNullOrWhiteSpace(boardProduct))
-            return true;
-
-        string trimmed = boardProduct.Trim();
-        return trimmed.Equals(BoardProduct, StringComparison.OrdinalIgnoreCase) ||
-               trimmed.Equals(EcProjectCode, StringComparison.OrdinalIgnoreCase);
-    }
+    public static bool MatchesBoard(string? boardProduct) =>
+        Compal8051ReferenceHelper.MatchesBoard(boardProduct, BoardProduct, EcProjectCode);
 
     public static bool IsVerifiedEc(string? ecVersion) =>
         ecVersion?.Trim() is VerifiedEcVersion;
@@ -95,20 +86,15 @@ public static class ClubmanFanReference
     public static ulong XramToMmioAddress(ushort mmioOffset) =>
         Phn1672FanReference.XramToMmioAddress(mmioOffset);
 
-    public static string BuildDiagnosticReason(FanReferenceIdentity? identity)
-    {
-        if (Matches(identity))
-        {
-            return $"{Model} ({BoardProduct} / {EcProjectCode} Compal-8051 EC {VerifiedEcVersion}): " +
-                   "thermal fan tables are immutable ROM-only tables (0x5D5C -> 0x583A..0x5D20) with unwired FTBL (0xF45C); " +
-                   "Auto/Max WMI only (percentage-boost Custom gated)";
-        }
-
-        string ecLabel = string.IsNullOrWhiteSpace(identity?.EcVersion)
-            ? "unknown"
-            : identity.EcVersion.Trim();
-        return $"{Model} (unverified EC version '{ecLabel}'; native EC fan tables unavailable — Auto/Max WMI only)";
-    }
+    public static string BuildDiagnosticReason(FanReferenceIdentity? identity) =>
+        Compal8051ReferenceHelper.BuildGatedDiagnosticReason(
+            identity,
+            Matches(identity),
+            Model,
+            $"{Model} ({BoardProduct} / {EcProjectCode} Compal-8051 EC {VerifiedEcVersion}): " +
+            "thermal fan tables are immutable ROM-only tables (0x5D5C -> 0x583A..0x5D20) with unwired FTBL (0xF45C); " +
+            "Auto/Max WMI only (percentage-boost Custom gated)",
+            "native EC fan tables unavailable — Auto/Max WMI only");
 
     /// <summary>
     /// Resolves PT314-51s strictly as unsupported/gated for native EC fan tables while attaching

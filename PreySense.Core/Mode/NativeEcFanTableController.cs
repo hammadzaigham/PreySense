@@ -11,12 +11,12 @@ namespace PreySense.Mode;
 /// </summary>
 public static partial class NativeEcFanTableController
 {
-    public const ushort TableBaseAddress = 0x0800;
-    public const ushort FanmAddress = 0x0554;
-    public const ushort FanStageAddress = 0x0555;
-    public const ushort VariantSelectorAddress = MacanFanReference.VariantSelectorAddress; // 0x054E
-    public const ushort LoadedSlotAddress = MacanFanReference.LoadedSlotAddress; // 0x016F
-    public const ushort ExpectedChipId = 0x5570;
+    public const ushort TableBaseAddress = QuantaEcFanRegisters.TableBaseAddress;
+    public const ushort FanmAddress = QuantaEcFanRegisters.FanmAddress;
+    public const ushort FanStageAddress = QuantaEcFanRegisters.StageAddress;
+    public const ushort VariantSelectorAddress = QuantaEcFanRegisters.VariantSelectorAddress;
+    public const ushort LoadedSlotAddress = QuantaEcFanRegisters.LoadedSlotAddress;
+    public const ushort ExpectedChipId = QuantaEcFanRegisters.ExpectedChipId;
     public const int StageCount = 12;
     public const int RecordSize = 11;
     public const int TableSizeBytes = StageCount * RecordSize; // 132 bytes
@@ -84,25 +84,9 @@ public static partial class NativeEcFanTableController
 
     public static byte[] EncodeFactoryTable(FactoryFanTable factory)
     {
-        if (factory is null) throw new ArgumentNullException(nameof(factory));
-        byte[] bytes = new byte[TableSizeBytes];
-        for (int i = 0; i < StageCount && i < factory.Stages.Count; i++)
-        {
-            var s = factory.Stages[i];
-            int p = i * RecordSize;
-            bytes[p] = (byte)i;
-            bytes[p + 1] = (byte)s.TransitionCounterRaw;
-            bytes[p + 2] = (byte)Math.Clamp(s.CpuRiseC, 0, FactoryFanReference.DisabledTransitionCelsius);
-            bytes[p + 3] = (byte)Math.Clamp(s.CpuFallC, 0, FactoryFanReference.DisabledTransitionCelsius);
-            bytes[p + 4] = (byte)Math.Clamp(s.GpuRiseC, 0, FactoryFanReference.DisabledTransitionCelsius);
-            bytes[p + 5] = (byte)Math.Clamp(s.GpuFallC, 0, FactoryFanReference.DisabledTransitionCelsius);
-            bytes[p + 6] = (byte)(s.CpuTargetRpm >> 8);
-            bytes[p + 7] = (byte)(s.CpuTargetRpm & 0xFF);
-            bytes[p + 8] = (byte)(s.GpuTargetRpm >> 8);
-            bytes[p + 9] = (byte)(s.GpuTargetRpm & 0xFF);
-            bytes[p + 10] = (byte)s.FilterFlagRaw;
-        }
-        return bytes;
+        ArgumentNullException.ThrowIfNull(factory);
+        return NativeFanTableBinaryCodec.EncodeStages(
+            factory.Stages, StageCount, RecordSize, TableSizeBytes, writeFilterFlag: true);
     }
 
     /// <summary>
@@ -638,33 +622,11 @@ public static partial class NativeEcFanTableController
         live[WritableStageBytes..TerminalRpmCeilingOffset].SequenceEqual(reference[WritableStageBytes..TerminalRpmCeilingOffset]) &&
         live[^1] == reference[^1];
 
-    private static bool TryMapFanmToWmiMode(byte fanm, out byte wmiMode)
-    {
-        wmiMode = fanm switch
-        {
-            0 => 5, // Turbo
-            1 => 4, // Performance
-            2 => 1, // Balanced
-            3 => 0, // Quiet
-            4 => 6, // Eco
-            _ => byte.MaxValue
-        };
-        return wmiMode != byte.MaxValue;
-    }
+    private static bool TryMapFanmToWmiMode(byte fanm, out byte wmiMode) =>
+        QuantaFanSlotMapping.Standard.TryGetWmiMode(fanm, out wmiMode);
 
-    private static bool TryMapWmiModeToFanm(byte wmiMode, out byte fanm)
-    {
-        fanm = wmiMode switch
-        {
-            5 => 0,
-            4 => 1,
-            1 => 2,
-            0 => 3,
-            6 => 4,
-            _ => byte.MaxValue
-        };
-        return fanm != byte.MaxValue;
-    }
+    private static bool TryMapWmiModeToFanm(byte wmiMode, out byte fanm) =>
+        QuantaFanSlotMapping.Standard.TryGetSlot(wmiMode, out fanm);
 
     private static bool TryDecodeCoolingGroup(FanReferenceIdentity? identity, byte selector, out int group)
     {

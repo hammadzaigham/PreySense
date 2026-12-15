@@ -474,7 +474,7 @@ public class GpuPowerCapTests
     [TestMethod]
     public void ModeGpuPowerControlExposesFiveWattSlider()
     {
-        string root = SolutionRoot();
+        string root = TestRepoPaths.FindRepoRoot();
         string xaml = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "ModeSettingsWindow.xaml"));
         Assert.Contains("GPU_Power_Limit", xaml);
         Assert.Contains("SwitchApplyGpuLimits", xaml);
@@ -532,7 +532,7 @@ public class GpuPowerCapTests
     [TestMethod]
     public void ModeSettingsWindow_SubscribesToGpuPowerCapStateChanges()
     {
-        string cs = File.ReadAllText(Path.Combine(SolutionRoot(), "PreySense.Frontend", "Views", "ModeSettingsWindow.xaml.cs"));
+        string cs = File.ReadAllText(Path.Combine(TestRepoPaths.FindRepoRoot(), "PreySense.Frontend", "Views", "ModeSettingsWindow.xaml.cs"));
         Assert.Contains("nameof(MainViewModel.GpuPowerCapState)", cs);
     }
 
@@ -895,14 +895,6 @@ public class GpuPowerCapTests
         typeof(MainViewModel).GetMethod("ApplyModeGpuPowerCap", BindingFlags.NonPublic | BindingFlags.Instance,
                 null, [typeof(int?), typeof(byte), typeof(bool)], null)!
             .Invoke(vm, [watts, mode, allowWake]);
-
-    private static string SolutionRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "PreySense.slnx")))
-            dir = dir.Parent;
-        return dir?.FullName ?? throw new InvalidOperationException("Solution root not found");
-    }
 
     private sealed class FakeRuntimeTransport(RuntimeObservation observation) : IRuntimeTransport
     {

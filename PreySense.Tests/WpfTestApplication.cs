@@ -44,4 +44,18 @@ internal static class WpfTestApplication
         else
             app.Dispatcher.Invoke(action);
     }
+
+    public static void EnsureFrontendResources()
+    {
+        var app = Application.Current;
+        if (app is null || app.TryFindResource("WindowContentMargin") is not null)
+            return;
+        foreach (string name in new[] { "Colors", "Typography", "Spacing", "LucideIcons", "Controls" })
+        {
+            app.Resources.MergedDictionaries.Add(new ResourceDictionary
+            {
+                Source = new Uri($"pack://application:,,,/PreySense;component/Styles/{name}.xaml", UriKind.Absolute)
+            });
+        }
+    }
 }

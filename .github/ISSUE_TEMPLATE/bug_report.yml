@@ -14,7 +14,7 @@ body:
     attributes:
       label: PreySense Version
       description: Version shown in Settings or the release tag you downloaded.
-      placeholder: "e.g. v3.1.3"
+      placeholder: "e.g. v3.4.3"
     validations:
       required: true
 
@@ -47,7 +47,7 @@ body:
         - Lighting (Keyboard / Logo / Light Bar / Mode Key)
         - GPU Mode / Refresh Rate
         - Telemetry Overlay
-        - Game Streaming Control
+        - Games & Game Launcher
         - UI / Tray / Startup / Settings
         - Release Download / Windows Security
         - Other
@@ -84,7 +84,7 @@ body:
       label: Diagnostics, Logs & Configuration
       description: |
         In PreySense, open **Settings → Hardware Diagnostics → Copy Report** and paste the sanitized Markdown report here.
-        You may also attach or paste relevant lines from `preysense.json` next to `PreySense.exe` (or your published output folder) and `debug.log` beside the executable (or `%LOCALAPPDATA%\PreySense\debug.log` if the install directory is not writable). Please redact personal paths and never paste SteamGridDB API keys.
+        You may also attach or paste relevant lines from `preysense.json` next to `PreySense.exe` (or your published output folder) and `preysense.log` beside the executable (or `%LOCALAPPDATA%\PreySense\preysense.log` if the install directory is not writable). Please redact personal paths and never paste SteamGridDB API keys.
         For antivirus reports, include the exact detection name, affected filename, release URL, and whether Windows Security blocked or quarantined it.
         For startup failures, include whether PreySense still opens manually and the Last Run Result for the PreySense task in Task Scheduler.
       render: markdown

@@ -8,12 +8,12 @@ public static class ZpcFanReference
     public const int RecordSize = 11;
     public const int StageCount = 11;
     public const int TableSizeBytes = RecordSize * StageCount;
-    public const int SnapshotSizeBytes = 132;
+    public const int SnapshotSizeBytes = QuantaEcFanRegisters.SnapshotSizeBytes;
     public const int VerifiedTerminalCpuRpm = 6000;
     public const int VerifiedTerminalGpuRpm = 6100;
-    public const ushort VariantSelectorAddress = 0x054E;
-    public const ushort CpuStageAddress = 0x0555;
-    public const ushort GpuStageAddress = 0x054F;
+    public const ushort VariantSelectorAddress = QuantaEcFanRegisters.VariantSelectorAddress;
+    public const ushort CpuStageAddress = QuantaEcFanRegisters.StageAddress;
+    public const ushort GpuStageAddress = QuantaEcFanRegisters.GpuStageAddress;
     public const string CapsuleSha256 = "7a563b8a69821cd8bf239fc31a4fd69e7ffbd09723158929d256827b626c56cd";
 
     public readonly record struct FanStages(int Cpu, int Gpu);
@@ -110,17 +110,13 @@ public static class ZpcFanReference
             (source.Length != SnapshotSizeBytes || source[TableSizeBytes..].IndexOfAnyExcept((byte)0) >= 0))
             throw new ArgumentException("Expected 121 ZPC record bytes, optionally followed by 11 zero bytes.", nameof(source));
 
-        var stages = new FactoryFanStage[StageCount];
+        var stages = NativeFanTableBinaryCodec.DecodeStages(source, StageCount, RecordSize, hasFilterFlag: true);
         for (int index = 0; index < StageCount; index++)
         {
             var record = source.Slice(index * RecordSize, RecordSize);
             if (record[0] != index || record[2..6].IndexOfAnyInRange((byte)128, byte.MaxValue) >= 0 ||
                 record[10] > 1)
                 throw new ArgumentException($"Invalid ZPC stage {index}.", nameof(source));
-
-            stages[index] = new FactoryFanStage(index, record[1], record[2], record[3], record[4], record[5],
-                BinaryPrimitives.ReadUInt16BigEndian(record[6..8]), BinaryPrimitives.ReadUInt16BigEndian(record[8..10]),
-                record[10], Convert.ToHexStringLower(record));
         }
         return new ZpcFanTable(Array.AsReadOnly(stages));
     }
@@ -147,21 +143,8 @@ public sealed class ZpcFanTable
     public int GpuCustomCeilingRpm => Stages[^1].GpuTargetRpm;
 
     /// <summary>Rising factory projection for one sensor, with the other sensor held below its threshold.</summary>
-    public (int[] Temperatures, int[] Targets, int LeadIn) GetRisingCurve(bool gpu)
-    {
-        var temperatures = new List<int>();
-        var targets = new List<int>();
-        for (int index = 0; index < Stages.Count - 1; index++)
-        {
-            var stage = Stages[index];
-            int threshold = gpu ? stage.GpuRiseC : stage.CpuRiseC;
-            if (threshold >= FactoryFanReference.DisabledTransitionCelsius)
-                break;
-            temperatures.Add(threshold);
-            targets.Add(gpu ? Stages[index + 1].GpuTargetRpm : Stages[index + 1].CpuTargetRpm);
-        }
-        return (temperatures.ToArray(), targets.ToArray(), gpu ? Stages[0].GpuTargetRpm : Stages[0].CpuTargetRpm);
-    }
+    public (int[] Temperatures, int[] Targets, int LeadIn) GetRisingCurve(bool gpu) =>
+        NativeFanTableBinaryCodec.BuildRisingCurve(Stages, gpu);
 
     public FactoryFanTable ToFactoryFanTable(string modeName, byte wmiMode, int variantBit, byte fanm)
     {
