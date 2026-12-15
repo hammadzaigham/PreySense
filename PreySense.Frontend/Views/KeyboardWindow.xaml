@@ -584,7 +584,9 @@
                                         <TextBlock Grid.Row="0" Text="{loc:Translate Lighting_Colors_Header}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,10"/>
                                         <lighting:ColorEditorPanel x:Name="StudioColorEditor"
                                                                    Grid.Row="1"
-                                                                   ShowAutoColor="{Binding LightingStudio.ShowAutoColor}"
+                                                                   ShowPrimaryColor="{Binding LightingStudio.ShowPrimaryColor}"
+                                                                    ShowSecondaryColor="{Binding LightingStudio.ShowSecondaryColor}"
+                                                                    ShowAutoColor="{Binding LightingStudio.ShowAutoColor}"
                                                                    ShowEyedropper="True"
                                                                    ShowPaintActions="{Binding LightingStudio.ShowPaintActions}"/>
                                     </Grid>
