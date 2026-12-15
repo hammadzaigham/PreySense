@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using PreySense.Lighting;
+using LightingRgb = PreySense.Lighting.Rgb;
 
 namespace PreySense.Tests.LightingEngine;
 
@@ -26,8 +27,8 @@ public sealed class LedCurveTests
     [TestMethod]
     public void DarkBackgroundsGoFullyOff()
     {
-        Assert.AreEqual(Rgb.Black, LedCurve.Apply(new Rgb(10, 0, 5)));
-        Assert.AreEqual(Rgb.Black, LedCurve.Apply(new Rgb(255, 255, 255).Scale(0.08)));
+        Assert.AreEqual(LightingRgb.Black, LedCurve.Apply(new LightingRgb(10, 0, 5)));
+        Assert.AreEqual(LightingRgb.Black, LedCurve.Apply(new LightingRgb(255, 255, 255).Scale(0.08)));
     }
 
     [TestMethod]

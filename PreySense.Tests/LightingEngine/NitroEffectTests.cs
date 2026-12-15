@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using PreySense.Lighting;
+using LightingRgb = PreySense.Lighting.Rgb;
 using PreySense.Lighting.Audio;
 using PreySense.Lighting.Layout;
 
@@ -41,7 +42,7 @@ public sealed class NitroEffectTests
 
     static int Cell(string label) => KeyMap.Find(label)!.Cell;
 
-    static Rgb[] Zones(Frame frame, int zoneCount = 4) => ZoneLayout.Average(frame.Cells, zoneCount);
+    static LightingRgb[] Zones(Frame frame, int zoneCount = 4) => ZoneLayout.Average(frame.Cells, zoneCount);
 
     static EffectContext At(double t, IAudioSpectrum? audio = null, IReadOnlyList<int>? presses = null, EffectSettings? settings = null) =>
         new(t, t, 0.1, settings ?? new EffectSettings(), audio, presses ?? []);
@@ -110,7 +111,7 @@ public sealed class NitroEffectTests
                     var first = KeyMap.Keys.First(k => ZoneLayout.ZoneOf(k, zoneCount) == zone);
                     Assert.AreEqual(frame[first.Cell], frame[key.Cell]);
                 }
-                lit |= Zones(frame, zoneCount).Any(z => z != Rgb.Black);
+                lit |= Zones(frame, zoneCount).Any(z => z != LightingRgb.Black);
             }
             Assert.IsTrue(lit, $"{id} ({zoneCount}-zone) never lit a zone");
         }
@@ -128,11 +129,11 @@ public sealed class NitroEffectTests
             var frame = new Frame();
             effect.Render(frame, At(i * 0.1, settings: settings));
             foreach (var z in Zones(frame, zoneCount))
-                Assert.AreEqual(Rgb.Black, z);
+                Assert.AreEqual(LightingRgb.Black, z);
         }
         var pressed = new Frame();
         effect.Render(pressed, At(2.1, presses: [Cell("Q")], settings: settings));
-        Assert.AreNotEqual(Rgb.Black, Zones(pressed, zoneCount)[0]);
+        Assert.AreNotEqual(LightingRgb.Black, Zones(pressed, zoneCount)[0]);
     }
 
     [TestMethod]
@@ -206,12 +207,12 @@ public sealed class NitroEffectTests
         var frame = new Frame();
         effect.Render(frame, At(1, presses: [Cell("Enter")]));
         var zones = Zones(frame);
-        Assert.AreNotEqual(Rgb.Black, zones[2]);
-        Assert.AreEqual(Rgb.Black, zones[0]);
-        Assert.AreEqual(Rgb.Black, zones[3]);
+        Assert.AreNotEqual(LightingRgb.Black, zones[2]);
+        Assert.AreEqual(LightingRgb.Black, zones[0]);
+        Assert.AreEqual(LightingRgb.Black, zones[3]);
 
         for (int i = 1; i <= 10; i++) { frame = new Frame(); effect.Render(frame, At(1 + i * 0.1)); }
-        foreach (var z in Zones(frame)) Assert.AreEqual(Rgb.Black, z);
+        foreach (var z in Zones(frame)) Assert.AreEqual(LightingRgb.Black, z);
     }
 
     [TestMethod]
@@ -251,8 +252,8 @@ public sealed class NitroEffectTests
         var frame = new Frame();
         for (int i = 0; i < 10; i++) { frame = new Frame(); effect.Render(frame, At(i * 0.1, presses: [Cell("Num5")])); }
         var zones = Zones(frame);
-        Assert.AreNotEqual(Rgb.Black, zones[3]);
-        Assert.AreEqual(Rgb.Black, zones[0]);
+        Assert.AreNotEqual(LightingRgb.Black, zones[3]);
+        Assert.AreEqual(LightingRgb.Black, zones[0]);
     }
 
     [TestMethod]
@@ -260,7 +261,7 @@ public sealed class NitroEffectTests
     {
         var effect = new MusicZonesEffect();
         var frame = new Frame();
-        effect.Render(frame, At(1, new FakeAudio(1f, 0f, 0f, 0f), settings: new EffectSettings { Color = Rgb.White, Color2 = Rgb.White }));
+        effect.Render(frame, At(1, new FakeAudio(1f, 0f, 0f, 0f), settings: new EffectSettings { Color = LightingRgb.White, Color2 = LightingRgb.White }));
         var zones = Zones(frame);
         Assert.IsGreaterThan(200, zones[0].R);
         Assert.IsLessThan(40, zones[3].R);
@@ -273,7 +274,7 @@ public sealed class NitroEffectTests
         {
             var frame = new Frame();
             effect.Render(frame, At(1));
-            foreach (var z in Zones(frame)) Assert.AreEqual(Rgb.Black, z);
+            foreach (var z in Zones(frame)) Assert.AreEqual(LightingRgb.Black, z);
         }
     }
 

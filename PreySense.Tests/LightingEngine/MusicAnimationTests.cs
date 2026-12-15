@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using PreySense.Lighting;
+using LightingRgb = PreySense.Lighting.Rgb;
 using PreySense.Lighting.Audio;
 using PreySense.Lighting.Layout;
 using PreySense.Lighting.Profiles;
@@ -14,7 +15,7 @@ public sealed class MusicAnimationTests
 {
     const int SampleRate = 48000, Fps = 60;
 
-    static readonly Rgb Red = new(255, 0, 0), Green = new(0, 255, 0), Blue = new(0, 0, 255);
+    static readonly LightingRgb Red = new(255, 0, 0), Green = new(0, 255, 0), Blue = new(0, 0, 255);
 
     static int W => KeyMap.Find("W")!.Cell;
 
@@ -38,9 +39,9 @@ public sealed class MusicAnimationTests
 
     static CompiledAnimation Three(MusicReaction music, double hold = 1, double fade = 0)
     {
-        Rgb[] Cells(Rgb color)
+        LightingRgb[] Cells(LightingRgb color)
         {
-            var cells = new Rgb[Frame.CellCount];
+            var cells = new LightingRgb[Frame.CellCount];
             cells[W] = color;
             return cells;
         }
@@ -52,13 +53,13 @@ public sealed class MusicAnimationTests
         readonly EffectSettings settings = new();
         double time = 10;
 
-        public Rgb Step(int frames = 1)
+        public LightingRgb Step(int frames = 1)
         {
             var frame = new Frame();
             for (int i = 0; i < frames; i++)
             {
                 time += 1.0 / Fps;
-                frame.Fill(Rgb.Black);
+                frame.Fill(LightingRgb.Black);
                 effect.Render(frame, new EffectContext(time, time, 1.0 / Fps, settings, audio, []));
             }
             return frame[W];
@@ -205,7 +206,7 @@ public sealed class MusicAnimationTests
         Assert.AreEqual(Red, player.Step());
         Assert.AreEqual(Red, player.Step(Fps * 3));
 
-        Rgb Hit()
+        LightingRgb Hit()
         {
             audio.Bass = 1;
             var color = player.Step();
@@ -313,7 +314,7 @@ public sealed class MusicAnimationTests
         effect.Show(Three(MusicReaction.Beat), fromStart: true);
         for (int i = 0; i < 2; i++) { audio.Bass = 1; player.Step(); audio.Bass = 0; player.Step(Fps / 2); }
 
-        var cells = new Rgb[Frame.CellCount];
+        var cells = new LightingRgb[Frame.CellCount];
         cells[W] = Red;
         effect.Show(new CompiledAnimation("a", [(cells, 1, 0)], MusicReaction.Beat));
         Assert.AreEqual(Red, player.Step(5));

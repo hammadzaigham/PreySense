@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\PreySense.Core\PreySense.Core.csproj" />
+    <ProjectReference Include="..\PreySense.Lighting\PreySense.Lighting.csproj" />
     <ProjectReference Include="..\PreySense.Overlay\PreySense.Overlay.csproj" />
   </ItemGroup>
 

@@ -45,7 +45,7 @@
                     Visibility="{Binding WarningVisibility, ElementName=RootSwitchRow}"
                     ToolTip="{Binding WarningToolTip, ElementName=RootSwitchRow}"
                     AutomationProperties.Name="{Binding WarningToolTip, ElementName=RootSwitchRow}">
-                <controls:ThemedIcon Data="{StaticResource Lucide.TriangleAlert}"
+                <controls:ThemedIcon Data="{DynamicResource Lucide.TriangleAlert}"
                                      Foreground="{DynamicResource WarningTextBrush}"
                                      Width="14" Height="14"/>
             </Border>

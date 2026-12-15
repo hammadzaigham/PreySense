@@ -4,6 +4,7 @@
 
 using System.Diagnostics;
 using PreySense.Lighting;
+using LightingRgb = PreySense.Lighting.Rgb;
 using PreySense.Lighting.Audio;
 using PreySense.Lighting.Layout;
 
@@ -60,7 +61,7 @@ public sealed class CollectionTests
         var audio = new DemoAudio();
         var frame = new Frame();
         bool lit = false;
-        Run(effect, audio, 1.0, 600, frame, _ => lit |= KeyGeometry.Cells.Any(c => frame[c] != Rgb.Black));
+        Run(effect, audio, 1.0, 600, frame, _ => lit |= KeyGeometry.Cells.Any(c => frame[c] != LightingRgb.Black));
         Assert.IsTrue(lit, $"{id} never lit a key");
     }
 
@@ -188,13 +189,13 @@ public sealed class CollectionTests
             time += delta * speed;
             audio.Time = i * delta;
             IReadOnlyList<int> presses = i % 10 == 0 ? [KeyGeometry.Cells[(i * 7) % KeyGeometry.Cells.Count]] : [];
-            frame.Fill(Rgb.Black);
+            frame.Fill(LightingRgb.Black);
             effect.Render(frame, new EffectContext(time, i * delta, delta, settings, audio, presses));
             after(i);
         }
     }
 
-    internal static double Luminance(Rgb c)
+    internal static double Luminance(LightingRgb c)
     {
         static double Linear(byte v)
         {

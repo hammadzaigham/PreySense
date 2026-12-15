@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using PreySense.Lighting;
+using LightingRgb = PreySense.Lighting.Rgb;
 using PreySense.Lighting.Engine;
 using PreySense.Lighting.Layout;
 using PreySense.Lighting.Profiles;
@@ -13,14 +14,14 @@ namespace PreySense.Tests.LightingEngine;
 [DoNotParallelize]
 public sealed class AnimationTests
 {
-    static readonly Rgb Red = new(255, 0, 0), Blue = new(0, 0, 255);
+    static readonly LightingRgb Red = new(255, 0, 0), Blue = new(0, 0, 255);
 
     static int Cell(string label) => KeyMap.Find(label)!.Cell;
 
-    static AnimationFrame Paint(string label, Rgb color, double hold = 1, double fade = 0) =>
+    static AnimationFrame Paint(string label, LightingRgb color, double hold = 1, double fade = 0) =>
         new() { Hold = hold, Fade = fade, Keys = new() { [label] = color.ToString() } };
 
-    static Rgb At(CompiledAnimation animation, double time, string label)
+    static LightingRgb At(CompiledAnimation animation, double time, string label)
     {
         var frame = new Frame();
         animation.Render(frame, time);
@@ -36,7 +37,7 @@ public sealed class AnimationTests
         Assert.AreEqual(Red, At(animation, 0.5, "W"));
         Assert.AreEqual(Blue, At(animation, 1.5, "W"));
         Assert.AreEqual(Red, At(animation, 2.5, "W"));
-        Assert.AreEqual(Rgb.Black, At(animation, 0.5, "A"));
+        Assert.AreEqual(LightingRgb.Black, At(animation, 0.5, "A"));
     }
 
     [TestMethod]
@@ -86,7 +87,7 @@ public sealed class AnimationTests
         var effect = new AnimationEffect();
         var target = new Frame();
         effect.Render(target, new EffectContext(1, 1, 1 / 60.0, new EffectSettings(), null, []));
-        foreach (int c in KeyGeometry.Cells) Assert.AreEqual(Rgb.Black, target[c]);
+        foreach (int c in KeyGeometry.Cells) Assert.AreEqual(LightingRgb.Black, target[c]);
     }
 
     [TestMethod]
@@ -95,14 +96,14 @@ public sealed class AnimationTests
         var frame = new AnimationFrame { Keys = new() { ["W"] = "FF0000", ["NoSuchKey"] = "00FF00", ["A"] = "not a colour" } };
         var cells = frame.ToCells();
         Assert.AreEqual(Red, cells[Cell("W")]);
-        Assert.AreEqual(Rgb.Black, cells[Cell("A")]);
+        Assert.AreEqual(LightingRgb.Black, cells[Cell("A")]);
         Assert.HasCount(Frame.CellCount, cells);
     }
 
     [TestMethod]
     public void FramesStoreOnlyLitKeysAndRoundTrip()
     {
-        var cells = new Rgb[Frame.CellCount];
+        var cells = new LightingRgb[Frame.CellCount];
         cells[Cell("Space")] = Blue;
         cells[Cell("Esc")] = Red;
         var frame = AnimationFrame.FromCells(cells, hold: 0.25, fade: 0.1);
@@ -176,9 +177,9 @@ public sealed class AnimationTests
     public void KeysAtTheEdgeFallOff(string from, KeyShift.Direction direction)
     {
         Assert.AreEqual(-1, KeyShift.Target(Cell(from), direction));
-        var cells = new Rgb[Frame.CellCount];
+        var cells = new LightingRgb[Frame.CellCount];
         cells[Cell(from)] = Red;
-        foreach (var c in KeyShift.Shift(cells, direction)) Assert.AreEqual(Rgb.Black, c);
+        foreach (var c in KeyShift.Shift(cells, direction)) Assert.AreEqual(LightingRgb.Black, c);
     }
 
     [TestMethod]
@@ -201,8 +202,8 @@ public sealed class AnimationTests
             .SelectMany(d => KeyMap.Keys.GroupBy(k => KeyShift.Target(k.Cell, d)).Where(g => g.Key >= 0 && g.Count() > 1).Select(g => (d, g.ToList())))
             .First();
         int target = KeyShift.Target(pair[0].Cell, direction);
-        var cells = new Rgb[Frame.CellCount];
-        cells[pair[0].Cell] = new Rgb(40, 0, 0);
+        var cells = new LightingRgb[Frame.CellCount];
+        cells[pair[0].Cell] = new LightingRgb(40, 0, 0);
         cells[pair[1].Cell] = Red;
         Assert.AreEqual(Red, KeyShift.Shift(cells, direction)[target]);
     }
@@ -213,7 +214,7 @@ public sealed class AnimationTests
         var animation = new KeyAnimation { Name = "a", Frames = [Paint("W", Red), Paint("W", Blue)] }.Compile();
         var effect = new AnimationEffect();
         var settings = new EffectSettings();
-        Rgb Draw(double time)
+        LightingRgb Draw(double time)
         {
             var frame = new Frame();
             effect.Render(frame, new EffectContext(time, time, 1 / 60.0, settings, null, []));

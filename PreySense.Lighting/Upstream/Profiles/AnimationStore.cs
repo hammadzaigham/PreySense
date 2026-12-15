@@ -110,12 +110,8 @@ public static class AnimationStore
         return clean.Length > MaxNameLength ? clean[..MaxNameLength].Trim() : clean;
     }
 
-    static string PathFor(string name, string? folder)
-    {
-        var invalid = Path.GetInvalidFileNameChars();
-        var safe = new string(name.Trim().Select(ch => invalid.Contains(ch) ? '_' : ch).ToArray());
-        return Path.Combine(folder ?? DefaultFolder, safe + ".json");
-    }
+    static string PathFor(string name, string? folder) =>
+        ProfileStore.SafeJsonPath(name, folder ?? DefaultFolder);
 
     static KeyAnimation? Read(string path)
     {

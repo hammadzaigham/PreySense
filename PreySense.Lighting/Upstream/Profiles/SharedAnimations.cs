@@ -114,7 +114,7 @@ public static partial class SharedAnimations
         response.EnsureSuccessStatusCode();
         if (response.Content.Headers.ContentLength > maxBytes) throw new InvalidDataException("That file is too big to be a lighting animation.");
         await using var stream = await response.Content.ReadAsStreamAsync(cancel);
-        var buffer = new MemoryStream();
+        using var buffer = new MemoryStream();
         var chunk = new byte[81920];
         int read;
         while ((read = await stream.ReadAsync(chunk, cancel)) > 0)

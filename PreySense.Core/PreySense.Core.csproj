@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\PreySense.GpuPower\PreySense.GpuPower.csproj" />
+    <ProjectReference Include="..\PreySense.Lighting\PreySense.Lighting.csproj" />
     <InternalsVisibleTo Include="PreySense.Tests" />
   </ItemGroup>
 

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using PreySense.Lighting;
+using LightingRgb = PreySense.Lighting.Rgb;
 using PreySense.Lighting.Audio;
 using PreySense.Lighting.Engine;
 using PreySense.Lighting.Input;
@@ -28,14 +29,14 @@ public sealed class UnifiedLightingEngineTests
         public int StaticCalls { get; private set; }
         public int HardwareCalls { get; private set; }
         public int LastBrightness { get; private set; } = -1;
-        public Rgb[]? LastFrame { get; private set; }
-        public IReadOnlyList<Rgb>? LastStaticColors { get; private set; }
-        public (int ModeId, Rgb Color, int Speed, int Brightness, int Direction, bool RandomColors)? LastHardware { get; private set; }
+        public LightingRgb[]? LastFrame { get; private set; }
+        public IReadOnlyList<LightingRgb>? LastStaticColors { get; private set; }
+        public (int ModeId, LightingRgb Color, int Speed, int Brightness, int Direction, bool RandomColors)? LastHardware { get; private set; }
         public int SimulatedDelayMs { get; set; }
         public ManualResetEventSlim? BlockGate { get; set; }
         public ManualResetEventSlim? EnteredWrite { get; set; }
 
-        public bool ApplyFrame(ReadOnlySpan<Rgb> frameCells, int brightnessPercent)
+        public bool ApplyFrame(ReadOnlySpan<LightingRgb> frameCells, int brightnessPercent)
         {
             EnteredWrite?.Set();
             BlockGate?.Wait(2000);
@@ -49,7 +50,7 @@ public sealed class UnifiedLightingEngineTests
             return true;
         }
 
-        public bool ApplyStatic(IReadOnlyList<Rgb> ledColors, int brightnessPercent)
+        public bool ApplyStatic(IReadOnlyList<LightingRgb> ledColors, int brightnessPercent)
         {
             lock (_lock)
             {
@@ -60,7 +61,7 @@ public sealed class UnifiedLightingEngineTests
             return true;
         }
 
-        public bool ApplyHardwareEffect(int modeId, Rgb color, int speedPercent, int brightnessPercent, int direction, bool randomColors)
+        public bool ApplyHardwareEffect(int modeId, LightingRgb color, int speedPercent, int brightnessPercent, int direction, bool randomColors)
         {
             lock (_lock)
             {
@@ -188,8 +189,8 @@ public sealed class UnifiedLightingEngineTests
         engine.AddSink(slowSink);
 
         var painted = Effects.Painted;
-        painted.Fill(Rgb.Black);
-        painted[KeyMap.Find("W")!.Cell] = new Rgb(10, 0, 0);
+        painted.Fill(LightingRgb.Black);
+        painted[KeyMap.Find("W")!.Cell] = new LightingRgb(10, 0, 0);
         engine.Effect = painted;
 
         // First frame enters slowSink and blocks on gate.
@@ -202,7 +203,7 @@ public sealed class UnifiedLightingEngineTests
         // while slowSink coalesces them down to just the final frame!
         for (int i = 1; i <= 3; i++)
         {
-            painted[KeyMap.Find("W")!.Cell] = new Rgb((byte)(i * 60), 0, 0);
+            painted[KeyMap.Find("W")!.Cell] = new LightingRgb((byte)(i * 60), 0, 0);
             now = 1.0 + i * 0.05;
             engine.StepOnce(0.05);
             int expectedFastCalls = i + 1;
@@ -214,7 +215,7 @@ public sealed class UnifiedLightingEngineTests
         gate.Set();
         Assert.IsTrue(engine.FlushSinks(2000));
         Assert.AreEqual(2, slowSink.FrameCalls);
-        Assert.AreEqual(new Rgb(180, 0, 0), slowSink.LastFrame![KeyMap.Find("W")!.Cell]);
+        Assert.AreEqual(new LightingRgb(180, 0, 0), slowSink.LastFrame![KeyMap.Find("W")!.Cell]);
     }
 
     [TestMethod]
@@ -296,7 +297,7 @@ public sealed class UnifiedLightingEngineTests
         engine.StepOnce(0.016);
         var preview = new Frame();
         engine.CopyLatestFrame(preview);
-        Assert.AreNotEqual(Rgb.Black, preview[KeyMap.Find("G")!.Cell]);
+        Assert.AreNotEqual(LightingRgb.Black, preview[KeyMap.Find("G")!.Cell]);
 
         // Idle dim -> unbinds & disposes key source.
         engine.IsIdleDimmed = true;
@@ -322,10 +323,10 @@ public sealed class UnifiedLightingEngineTests
 
         engine.AddSink(usb);
         engine.AddSink(bar, new LightingSinkConfig { SyncMode = LightingSinkSyncMode.SyncWithKeyboard, BrightnessPercent = 75 });
-        engine.AddSink(logo, new LightingSinkConfig { SyncMode = LightingSinkSyncMode.IndependentStatic, StaticColor = new Rgb(255, 100, 0), BrightnessPercent = 40 });
+        engine.AddSink(logo, new LightingSinkConfig { SyncMode = LightingSinkSyncMode.IndependentStatic, StaticColor = new LightingRgb(255, 100, 0), BrightnessPercent = 40 });
         engine.AddSink(modeKey, new LightingSinkConfig { SyncMode = LightingSinkSyncMode.Off });
 
-        engine.UpdateSettings(s => s.Color = new Rgb(0, 200, 255));
+        engine.UpdateSettings(s => s.Color = new LightingRgb(0, 200, 255));
         engine.BrightnessPercent = 90;
         engine.Effect = Effects.Static;
 
@@ -337,18 +338,18 @@ public sealed class UnifiedLightingEngineTests
         Assert.AreEqual(75, bar.LastBrightness);
         Assert.AreEqual(1, logo.StaticCalls);
         Assert.AreEqual(40, logo.LastBrightness);
-        Assert.AreEqual(new Rgb(255, 100, 0), logo.LastStaticColors![0]);
+        Assert.AreEqual(new LightingRgb(255, 100, 0), logo.LastStaticColors![0]);
         Assert.AreEqual(1, modeKey.StaticCalls);
         Assert.AreEqual(0, modeKey.LastBrightness);
 
         // Verify FrameProjection onto 3-LED lightbar and 1-LED logo.
-        var barLeds = new Rgb[3];
+        var barLeds = new LightingRgb[3];
         FrameProjection.ProjectToLeds(usb.LastFrame!, LightingSinkKind.LightBar, barLeds);
-        foreach (var led in barLeds) Assert.AreEqual(new Rgb(0, 200, 255), led);
+        foreach (var led in barLeds) Assert.AreEqual(new LightingRgb(0, 200, 255), led);
 
-        var logoLed = new Rgb[1];
+        var logoLed = new LightingRgb[1];
         FrameProjection.ProjectToLeds(usb.LastFrame!, LightingSinkKind.CoverLogo, logoLed);
-        Assert.AreEqual(new Rgb(0, 200, 255), logoLed[0]);
+        Assert.AreEqual(new LightingRgb(0, 200, 255), logoLed[0]);
     }
 
     [TestMethod]
@@ -357,7 +358,7 @@ public sealed class UnifiedLightingEngineTests
         using var engine = new UnifiedLightingEngine { DispatchSynchronously = true, OutputEnabled = false };
         var usb = new FakeSink("usb", LightingSinkKind.PerKeyKeyboard, 128, 60);
         engine.AddSink(usb);
-        engine.UpdateSettings(s => s.Color = new Rgb(12, 34, 56));
+        engine.UpdateSettings(s => s.Color = new LightingRgb(12, 34, 56));
         engine.Effect = Effects.Static;
 
         int renderedCount = 0;
@@ -368,7 +369,7 @@ public sealed class UnifiedLightingEngineTests
         Assert.AreEqual(0, usb.FrameCalls);
         var frame = new Frame();
         engine.CopyLatestFrame(frame);
-        Assert.AreEqual(new Rgb(12, 34, 56), frame[KeyMap.Find("W")!.Cell]);
+        Assert.AreEqual(new LightingRgb(12, 34, 56), frame[KeyMap.Find("W")!.Cell]);
     }
 
     [TestMethod]
@@ -379,9 +380,9 @@ public sealed class UnifiedLightingEngineTests
         {
             var profilesDir = Path.Combine(tempRoot, "profiles");
             using var engine = new UnifiedLightingEngine { DispatchSynchronously = true };
-            Effects.Painted.Fill(Rgb.Black);
-            Effects.Painted[KeyMap.Find("Esc")!.Cell] = new Rgb(255, 10, 20);
-            engine.UpdateSettings(s => { s.Color = new Rgb(10, 20, 30); s.Color2 = new Rgb(40, 50, 60); s.Speed = 1.5; s.AutoColor = true; });
+            Effects.Painted.Fill(LightingRgb.Black);
+            Effects.Painted[KeyMap.Find("Esc")!.Cell] = new LightingRgb(255, 10, 20);
+            engine.UpdateSettings(s => { s.Color = new LightingRgb(10, 20, 30); s.Color2 = new LightingRgb(40, 50, 60); s.Speed = 1.5; s.AutoColor = true; });
             engine.BrightnessPercent = 65;
             engine.Effect = Effects.Find("rainbow")!;
             engine.Overlay = Effects.Find("ripple")!;
@@ -404,7 +405,7 @@ public sealed class UnifiedLightingEngineTests
             Assert.AreEqual("ripple", restored.Overlay?.Id);
             Assert.AreEqual(65, restored.BrightnessPercent);
             Assert.IsTrue(restored.Settings.AutoColor);
-            Assert.AreEqual(new Rgb(255, 10, 20), Effects.Painted[KeyMap.Find("Esc")!.Cell]);
+            Assert.AreEqual(new LightingRgb(255, 10, 20), Effects.Painted[KeyMap.Find("Esc")!.Cell]);
             Assert.IsFalse(ProfileStore.DefaultRoot.Contains("RaptorSense", StringComparison.OrdinalIgnoreCase));
         }
         finally

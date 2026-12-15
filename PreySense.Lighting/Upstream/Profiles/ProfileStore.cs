@@ -71,11 +71,30 @@ public static class ProfileStore
 
     public static void SaveLast(Profile profile, string? rootFolder = null) => Write(LastPath(rootFolder), profile);
 
-    static string PathFor(string name, string? folder)
+    static string PathFor(string name, string? folder) =>
+        SafeJsonPath(name, folder ?? DefaultFolder);
+
+    internal static string SafeJsonPath(string name, string folder)
     {
         var invalid = Path.GetInvalidFileNameChars();
-        var safe = new string(name.Trim().Select(ch => invalid.Contains(ch) ? '_' : ch).ToArray());
-        return Path.Combine(folder ?? DefaultFolder, safe + ".json");
+        var safe = new string(name.Trim().Select(ch => Array.IndexOf(invalid, ch) >= 0 ? '_' : ch).ToArray());
+        if (safe.Length == 0 || safe is "." or ".." || IsReservedWindowsDeviceName(safe))
+            safe = "_" + safe;
+        return Path.Combine(folder, safe + ".json");
+    }
+
+    static bool IsReservedWindowsDeviceName(string name)
+    {
+        int dot = name.IndexOf('.');
+        ReadOnlySpan<char> stem = dot >= 0 ? name.AsSpan(0, dot) : name.AsSpan();
+        return stem.Equals("CON", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("PRN", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("AUX", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("NUL", StringComparison.OrdinalIgnoreCase)
+            || (stem.Length == 4
+                && (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase)
+                    || stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase))
+                && stem[3] is >= '1' and <= '9');
     }
 
     static Profile? Read(string path)

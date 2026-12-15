@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using PreySense.Lighting;
+using LightingRgb = PreySense.Lighting.Rgb;
 using PreySense.Lighting.Layout;
 
 namespace PreySense.Tests.LightingEngine;
@@ -23,7 +24,8 @@ public sealed class EffectTests
     [DynamicData(nameof(AllEffects))]
     public void EveryEffectRendersTenSecondsAtAnySpeedAndColourMode(string id)
     {
-        var effect = Effects.Find(id)!;
+        var shared = Effects.Find(id)!;
+        var effect = Effects.CreateCopy(shared) ?? shared;
         foreach (var (speed, auto) in new[] { (0.1, false), (1.0, false), (4.0, true) })
         {
             var settings = new EffectSettings { Speed = speed, AutoColor = auto };
@@ -35,9 +37,9 @@ public sealed class EffectTests
                 double delta = 1.0 / 60;
                 time += delta * speed;
                 IReadOnlyList<int> presses = i % 30 == 0 ? [KeyGeometry.Cells[i % KeyGeometry.Cells.Count]] : [];
-                frame.Fill(Rgb.Black);
+                frame.Fill(LightingRgb.Black);
                 effect.Render(frame, new EffectContext(time, i * delta, delta, settings, null, presses));
-                foreach (int cell in KeyGeometry.Cells) lit |= frame[cell] != Rgb.Black;
+                foreach (int cell in KeyGeometry.Cells) lit |= frame[cell] != LightingRgb.Black;
             }
             if (!DarkWithoutInput.Contains(id) && !effect.UsesAudio)
                 Assert.IsTrue(lit, $"{id} never lit a key (speed {speed}, auto {auto})");
@@ -56,22 +58,22 @@ public sealed class EffectTests
             var settings = new EffectSettings();
             for (int i = 1; i <= 60; i++)
             {
-                frame.Fill(Rgb.Black);
+                frame.Fill(LightingRgb.Black);
                 effect.Render(frame, new EffectContext(i / 60.0, i / 60.0, 1 / 60.0, settings, null, []));
                 foreach (int cell in KeyGeometry.Cells)
-                    Assert.AreEqual(Rgb.Black, frame[cell]);
+                    Assert.AreEqual(LightingRgb.Black, frame[cell]);
             }
 
             int pressed = KeyMap.Find("G")!.Cell;
-            frame.Fill(Rgb.Black);
+            frame.Fill(LightingRgb.Black);
             effect.Render(frame, new EffectContext(1.05, 1.05, 1 / 60.0, settings, null, [pressed]));
             // A press must show within 0.1 s (6 frames): any later and typing feels laggy.
-            for (int i = 0; i < 6 && KeyGeometry.Cells.All(c => frame[c] == Rgb.Black); i++)
+            for (int i = 0; i < 6 && KeyGeometry.Cells.All(c => frame[c] == LightingRgb.Black); i++)
             {
-                frame.Fill(Rgb.Black);
+                frame.Fill(LightingRgb.Black);
                 effect.Render(frame, new EffectContext(1.07 + i / 60.0, 1.07 + i / 60.0, 1 / 60.0, settings, null, []));
             }
-            Assert.IsTrue(KeyGeometry.Cells.Any(cell => frame[cell] != Rgb.Black), $"{shared.Id} did not react to keypress");
+            Assert.IsTrue(KeyGeometry.Cells.Any(cell => frame[cell] != LightingRgb.Black), $"{shared.Id} did not react to keypress");
         }
     }
 
@@ -83,9 +85,9 @@ public sealed class EffectTests
     [DataRow("7F3A12")]
     public void ColoursSurviveARoundTripThroughHsv(string hex)
     {
-        var color = Rgb.Parse(hex);
+        var color = LightingRgb.Parse(hex);
         var (h, s, v) = color.ToHsv();
-        var back = Rgb.FromHsv(h, s, v);
+        var back = LightingRgb.FromHsv(h, s, v);
         Assert.IsLessThanOrEqualTo(1, Math.Abs(back.R - color.R));
         Assert.IsLessThanOrEqualTo(1, Math.Abs(back.G - color.G));
         Assert.IsLessThanOrEqualTo(1, Math.Abs(back.B - color.B));
@@ -111,10 +113,10 @@ public sealed class EffectTests
         var frame = new Frame();
         foreach (var effect in Effects.All.OfType<KeyboardEffect>())
         {
-            frame.Fill(Rgb.Black);
+            frame.Fill(LightingRgb.Black);
             for (int i = 0; i < 120; i++)
                 effect.Render(frame, new EffectContext(i / 60.0, i / 60.0, 1 / 60.0, new EffectSettings(), null, []));
-            Assert.IsTrue(KeyGeometry.Cells.Any(cell => frame[cell] != Rgb.Black), $"{effect.Id} preview never lit");
+            Assert.IsTrue(KeyGeometry.Cells.Any(cell => frame[cell] != LightingRgb.Black), $"{effect.Id} preview never lit");
         }
     }
 }

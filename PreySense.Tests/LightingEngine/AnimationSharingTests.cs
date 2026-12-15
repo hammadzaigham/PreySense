@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using PreySense.Lighting;
+using LightingRgb = PreySense.Lighting.Rgb;
 using PreySense.Lighting.Profiles;
 
 namespace PreySense.Tests.LightingEngine;
@@ -10,7 +11,7 @@ namespace PreySense.Tests.LightingEngine;
 [TestClass]
 public sealed class AnimationSharingTests
 {
-    static readonly Rgb Red = new(255, 0, 0);
+    static readonly LightingRgb Red = new(255, 0, 0);
 
     string folder = null!;
     string store = null!;
@@ -66,7 +67,7 @@ public sealed class AnimationSharingTests
         for (double t = 0; t < compiled.Length; t += 1 / 60.0)
         {
             compiled.Render(frame, t);
-            foreach (int cell in KeyGeometry.Cells) lit |= frame[cell] != Rgb.Black;
+            foreach (int cell in KeyGeometry.Cells) lit |= frame[cell] != LightingRgb.Black;
         }
         Assert.IsTrue(lit);
     }

@@ -139,9 +139,17 @@ public static class Effects
     /// <summary>The effect a list starts on when a profile names one it doesn't have.</summary>
     public static IEffect DefaultFor(LaptopLayout layout) => layout.HasZones() ? Nitro[3] : All[0];
 
+    static readonly Lazy<Dictionary<string, IEffect>> ById = new(() =>
+    {
+        var map = new Dictionary<string, IEffect>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in All) map.TryAdd(e.Id, e);
+        foreach (var e in Nitro) map.TryAdd(e.Id, e);
+        return map;
+    });
+
     /// <summary>Finds an effect in either list, so profiles made on one laptop still load on the other.</summary>
     public static IEffect? Find(string id) =>
-        All.Concat(Nitro).FirstOrDefault(e => e.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+        string.IsNullOrEmpty(id) ? null : ById.Value.GetValueOrDefault(id);
 }
 
 /// <summary>
@@ -150,6 +158,7 @@ public static class Effects
 /// </summary>
 public sealed class KeyboardEffect(BuiltInEffect effect, string previewId) : IEffect
 {
+    private IEffect? _previewCopy;
     public BuiltInEffect Effect => effect;
 
     /// <summary>The software effect the preview shows.</summary>
@@ -161,7 +170,16 @@ public sealed class KeyboardEffect(BuiltInEffect effect, string previewId) : IEf
     /// <summary>Wave and neon pick their own colours.</summary>
     public bool UsesColor => effect is not (BuiltInEffect.Wave or BuiltInEffect.Neon);
 
-    public void Render(Frame frame, in EffectContext ctx) => Effects.Find(previewId)?.Render(frame, ctx);
+    public void Render(Frame frame, in EffectContext ctx)
+    {
+        var preview = _previewCopy;
+        if (preview is null && Effects.Find(previewId) is { } source)
+        {
+            preview = Effects.CreateCopy(source) ?? source;
+            _previewCopy = preview;
+        }
+        preview?.Render(frame, ctx);
+    }
 }
 
 public sealed class StaticEffect : IEffect

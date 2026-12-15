@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using PreySense.Lighting;
+using LightingRgb = PreySense.Lighting.Rgb;
 using PreySense.Lighting.Layout;
 
 namespace PreySense.Tests.LightingEngine;
@@ -105,15 +106,15 @@ public sealed class LaptopLayoutTests
     public void AZoneShowsTheAverageOfItsKeys()
     {
         var frame = new Frame();
-        foreach (var key in KeyMap.Keys.Where(k => FourZoneLayout.ZoneOf(k) == 0)) frame[key.Cell] = new Rgb(200, 0, 0);
-        foreach (var key in KeyMap.Keys.Where(k => FourZoneLayout.ZoneOf(k) == 2)) frame[key.Cell] = key.Label == "Bksp" ? Rgb.White : Rgb.Black;
-        frame[7] = Rgb.White;   // no key here: ignored
+        foreach (var key in KeyMap.Keys.Where(k => FourZoneLayout.ZoneOf(k) == 0)) frame[key.Cell] = new LightingRgb(200, 0, 0);
+        foreach (var key in KeyMap.Keys.Where(k => FourZoneLayout.ZoneOf(k) == 2)) frame[key.Cell] = key.Label == "Bksp" ? LightingRgb.White : LightingRgb.Black;
+        frame[7] = LightingRgb.White;   // no key here: ignored
 
         var zones = FourZoneLayout.Average(frame.Cells);
-        Assert.AreEqual(new Rgb(200, 0, 0), zones[0]);
-        Assert.AreEqual(Rgb.Black, zones[1]);
+        Assert.AreEqual(new LightingRgb(200, 0, 0), zones[0]);
+        Assert.AreEqual(LightingRgb.Black, zones[1]);
         Assert.IsInRange(1, 63, zones[2].R);
-        Assert.AreEqual(Rgb.Black, zones[3]);
+        Assert.AreEqual(LightingRgb.Black, zones[3]);
     }
 
     [TestMethod]
@@ -123,16 +124,16 @@ public sealed class LaptopLayoutTests
     public void SpreadPaintsEachKeyWithItsZoneAndAveragesBack(int zoneCount)
     {
         var zones = Enumerable.Range(0, zoneCount)
-            .Select(i => Rgb.FromHsv(i * (360.0 / zoneCount)))
+            .Select(i => LightingRgb.FromHsv(i * (360.0 / zoneCount)))
             .ToArray();
-        var cells = new Rgb[Frame.CellCount];
+        var cells = new LightingRgb[Frame.CellCount];
         ZoneLayout.Spread(zones, cells, zoneCount);
 
-        Assert.AreEqual(Rgb.Black, cells[7]);
+        Assert.AreEqual(LightingRgb.Black, cells[7]);
         var averaged = ZoneLayout.Average(cells, zoneCount);
         CollectionAssert.AreEqual(zones, averaged);
 
-        Span<Rgb> spanBuffer = stackalloc Rgb[zoneCount];
+        Span<LightingRgb> spanBuffer = stackalloc LightingRgb[zoneCount];
         ZoneLayout.Average(cells, zoneCount, spanBuffer);
         for (int i = 0; i < zoneCount; i++)
             Assert.AreEqual(zones[i], spanBuffer[i]);
@@ -166,17 +167,17 @@ public sealed class LaptopLayoutTests
         Assert.AreEqual(KeyMap.Find("Play")!.Cell, map[107]);
 
         var frame = new Frame();
-        frame[KeyMap.Find("W")!.Cell] = new Rgb(10, 200, 30);
-        frame[KeyMap.Find("Z")!.Cell] = new Rgb(220, 40, 50);
+        frame[KeyMap.Find("W")!.Cell] = new LightingRgb(10, 200, 30);
+        frame[KeyMap.Find("Z")!.Cell] = new LightingRgb(220, 40, 50);
 
-        Span<Rgb> oemBuffer = new Rgb[128];
+        Span<LightingRgb> oemBuffer = new LightingRgb[128];
         OemKeyBridge.MapFrameToOemBuffer(frame.Cells, map, oemBuffer);
-        Assert.AreEqual(new Rgb(10, 200, 30), oemBuffer[15]);
-        Assert.AreEqual(new Rgb(220, 40, 50), oemBuffer[13]);
+        Assert.AreEqual(new LightingRgb(10, 200, 30), oemBuffer[15]);
+        Assert.AreEqual(new LightingRgb(220, 40, 50), oemBuffer[13]);
 
-        Span<Rgb> roundTrip = new Rgb[Frame.CellCount];
+        Span<LightingRgb> roundTrip = new LightingRgb[Frame.CellCount];
         OemKeyBridge.MapOemColorsToFrame(oemBuffer.ToArray(), map, roundTrip);
-        Assert.AreEqual(new Rgb(10, 200, 30), roundTrip[KeyMap.Find("W")!.Cell]);
-        Assert.AreEqual(new Rgb(220, 40, 50), roundTrip[KeyMap.Find("Z")!.Cell]);
+        Assert.AreEqual(new LightingRgb(10, 200, 30), roundTrip[KeyMap.Find("W")!.Cell]);
+        Assert.AreEqual(new LightingRgb(220, 40, 50), roundTrip[KeyMap.Find("Z")!.Cell]);
     }
 }
