@@ -214,7 +214,8 @@ namespace PreySense.Frontend.Services
                         PreySense.Helpers.KeyboardActivity.NotePhysicalScanKey(
                             hookStruct.scanCode,
                             (hookStruct.flags & ExtendedKey) != 0,
-                            isKeyDown);
+                            isKeyDown,
+                            hookStruct.vkCode);
                     }
                     if (ProcessKeyEvent(hookStruct.vkCode, hookStruct.scanCode,
                         isKeyDown, isKeyUp, Environment.TickCount64, hookStruct.flags))

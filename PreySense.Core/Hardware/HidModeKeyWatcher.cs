@@ -668,6 +668,7 @@ namespace PreySense
                 {
                     if (!_dashboardDeduplicator.HidPressed(nowMs))
                         return false;
+                    Helpers.KeyboardActivity.NotePhysicalScanKey(Core.Hardware.HotkeyCodeTable.PredatorScanCode, extended: true, isKeyDown: true);
                     AppLogger.Debug(() => $"TurboKey: Chicony Predator HID press report {ToHex(buffer, length)} ({ShortCollection(path)}).");
                     return true;
                 }
@@ -679,6 +680,8 @@ namespace PreySense
                     AppLogger.Debug(() => $"TurboKey: NitroSense HID Dashboard report {ToHex(buffer, length)} deduplicated against KeyboardHook.");
                     return false;
                 }
+                Helpers.KeyboardActivity.NotePhysicalScanKey(Core.Hardware.HotkeyCodeTable.PredatorScanCode, extended: true, isKeyDown: true);
+                Helpers.KeyboardActivity.NotePhysicalScanKey(Core.Hardware.HotkeyCodeTable.PredatorScanCode, extended: true, isKeyDown: false);
                 AppLogger.Debug(() => $"TurboKey: NitroSense HID Dashboard report {ToHex(buffer, length)} ({ShortCollection(path)}).");
                 DispatchDashboardActivation();
                 return true;
@@ -686,6 +689,7 @@ namespace PreySense
 
             if (kind == HotkeyKind.DashboardRelease)
             {
+                Helpers.KeyboardActivity.NotePhysicalScanKey(Core.Hardware.HotkeyCodeTable.PredatorScanCode, extended: true, isKeyDown: false);
                 if (!_dashboardDeduplicator.HidReleased(nowMs))
                     return false;
                 if (!TryAcceptDashboardDebounce(nowMs))

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using PreySense.Core.Configuration;
+using PreySense.Core.Hardware;
 using PreySense.Frontend.Controls.Lighting;
 using PreySense.Frontend.ViewModels;
 using PreySense.Helpers;
@@ -136,5 +137,53 @@ public class LightingIntegrationTests
         Assert.IsTrue(MainViewModel.IsSoftwareEffectTag("RS:rainbow"));
         Assert.IsFalse(MainViewModel.IsSoftwareEffectTag("HW:0"));
         Assert.IsFalse(MainViewModel.IsSoftwareEffectTag("MODE"));
+    }
+
+    [TestMethod]
+    public void ScanCodesAndKeyPressSource_CoverIsoMediaRShiftAndPredatorKeys()
+    {
+        Assert.AreEqual(KeyMap.Find("Z")!.Cell, ScanCodes.CellFor(0x56, extended: false));
+        Assert.AreEqual(KeyMap.Find("RShift")!.Cell, ScanCodes.CellFor(0x36, extended: true));
+        Assert.AreEqual(KeyMap.Find("Next")!.Cell, ScanCodes.CellFor(0x20, extended: true));
+        Assert.AreEqual(KeyMap.Find("Prev")!.Cell, ScanCodes.CellFor(0x2E, extended: true));
+        Assert.AreEqual(KeyMap.Find("Play")!.Cell, ScanCodes.CellFor(0x30, extended: true));
+        Assert.AreEqual(KeyMap.Find("Predator")!.Cell, ScanCodes.CellFor(0x75, extended: true));
+
+        // Virtual-key fallback for HID/consumer keys that report scanCode=0.
+        Assert.AreEqual(KeyMap.Find("Next")!.Cell, ScanCodes.CellFor(0, extended: false, vkCode: 0xAD));
+        Assert.AreEqual(KeyMap.Find("Prev")!.Cell, ScanCodes.CellFor(0, extended: false, vkCode: 0xAE));
+        Assert.AreEqual(KeyMap.Find("Play")!.Cell, ScanCodes.CellFor(0, extended: false, vkCode: 0xAF));
+        Assert.AreEqual(KeyMap.Find("Z")!.Cell, ScanCodes.CellFor(0, extended: false, vkCode: 0xE2));
+
+        var received = new List<int>();
+        KeyboardActivity.RegisterScanHook();
+        using var source = new PreySenseKeyPressSource();
+        source.CellPressed += cell => received.Add(cell);
+        try
+        {
+            KeyboardActivity.NotePhysicalScanKey(0x56u, extended: false, isKeyDown: true, vkCode: 0xE2u);
+            KeyboardActivity.NotePhysicalScanKey(0x36u, extended: true, isKeyDown: true, vkCode: 0xA1u);
+            KeyboardActivity.NotePhysicalScanKey(0x00u, extended: true, isKeyDown: true, vkCode: 0xAFu);
+            KeyboardActivity.NotePhysicalScanKey(0x00u, extended: true, isKeyDown: true, vkCode: 0xAFu); // repeat suppressed
+            KeyboardActivity.NotePhysicalScanKey(HotkeyCodeTable.PredatorScanCode, extended: true, isKeyDown: true);
+
+            CollectionAssert.AreEqual(
+                new[]
+                {
+                    KeyMap.Find("Z")!.Cell,
+                    KeyMap.Find("RShift")!.Cell,
+                    KeyMap.Find("Play")!.Cell,
+                    KeyMap.Find("Predator")!.Cell,
+                },
+                received);
+        }
+        finally
+        {
+            KeyboardActivity.NotePhysicalScanKey(0x56u, extended: false, isKeyDown: false, vkCode: 0xE2u);
+            KeyboardActivity.NotePhysicalScanKey(0x36u, extended: true, isKeyDown: false, vkCode: 0xA1u);
+            KeyboardActivity.NotePhysicalScanKey(0x00u, extended: true, isKeyDown: false, vkCode: 0xAFu);
+            KeyboardActivity.NotePhysicalScanKey(HotkeyCodeTable.PredatorScanCode, extended: true, isKeyDown: false);
+            KeyboardActivity.UnregisterScanHook();
+        }
     }
 }
