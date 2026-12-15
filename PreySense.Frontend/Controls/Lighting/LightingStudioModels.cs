@@ -455,7 +455,8 @@ public sealed record LightingEffectDescriptor(
     bool SupportsSpeed = true,
     bool SupportsZoneMode = true,
     bool SupportsPerKeyMode = true,
-    bool SupportsAutoColor = false)
+    bool SupportsAutoColor = false,
+    bool SupportsFourColors = false)
 {
     public bool CanEditAsAnimation =>
         !IsHardwareEffect && !UsesAudio && !UsesKeys
@@ -469,6 +470,9 @@ public sealed class LightingStudioSettings
 {
     public LightingRgb Color { get; set; } = LightingRgb.PredatorTeal;
     public LightingRgb Color2 { get; set; } = LightingRgb.SecondaryPink;
+    public LightingRgb Color3 { get; set; } = new(140, 0, 255);
+    public LightingRgb Color4 { get; set; } = new(0, 255, 60);
+    public bool UseFourColors { get; set; }
     public double Speed { get; set; } = 1.0;
     public bool AutoColor { get; set; }
     public int Brightness { get; set; } = 100;
