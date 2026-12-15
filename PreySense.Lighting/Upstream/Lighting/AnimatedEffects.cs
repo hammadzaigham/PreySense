@@ -21,7 +21,7 @@ public sealed class GradientEffect : IEffect
         foreach (int cell in KeyGeometry.Cells)
         {
             double u = KeyGeometry.U(cell);
-            frame[cell] = ctx.Settings.AutoColor ? Rgb.FromHsv(u * 300) : Rgb.Lerp(ctx.Settings.Color, ctx.Settings.Color2, u);
+            frame[cell] = ctx.Settings.AutoColor ? Rgb.FromHsv(u * 300) : ctx.Palette(u);
         }
     }
 }
@@ -41,7 +41,7 @@ public sealed class ColorWaveEffect : IEffect
             double t = 0.5 + 0.5 * Math.Sin((u * 2 - ctx.Time * 0.6) * 2 * Math.PI);
             frame[cell] = ctx.Settings.AutoColor
                 ? Rgb.FromHsv(u * 360 - ctx.Time * 90)
-                : Rgb.Lerp(ctx.Settings.Color, ctx.Settings.Color2, t);
+                : ctx.Palette(t);
         }
     }
 }
@@ -166,7 +166,7 @@ public sealed class AuroraEffect : IEffect
             double glow = 0.25 + 0.75 * EffectMath.Noise(x * 0.4 - ctx.Time * 0.5, y * 0.5 + 17);
             var color = ctx.Settings.AutoColor
                 ? Rgb.FromHsv(120 + mix * 200)
-                : Rgb.Lerp(ctx.Settings.Color, ctx.Settings.Color2, mix);
+                : ctx.Palette(mix);
             frame[cell] = color.Scale(glow);
         }
     }
