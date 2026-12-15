@@ -202,7 +202,9 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
         var engineSettings = new EffectSettings
         {
             Color = settings.Color.ToEngineRgb(),
-            Color2 = settings.Color2.ToEngineRgb(),
+            Color2 = string.Equals(effect.Id, "ripple", StringComparison.OrdinalIgnoreCase)
+                ? settings.Color.ToEngineRgb()
+                : settings.Color2.ToEngineRgb(),
             Speed = speed,
             AutoColor = settings.AutoColor,
             ZoneCount = _topology == LightingKeyboardTopology.ThreeZone ? 3 : 4,
@@ -240,26 +242,35 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
             return hwMode switch
             {
                 0 => Effects.Find("kb-static") ?? Effects.Static,
-                1 => Effects.Find("kb-breathing"),
+                1 => BreathingPreviewEffect,
                 2 => Effects.Find("kb-neon"),
                 3 => Effects.Find("kb-wave"),
-                4 => Effects.Find("kb-ripple"),
+                4 => RipplePreviewEffect,
                 5 => ZoomPreviewEffect,
-                6 => Effects.Find("kb-snake"),
+                6 => SnakePreviewEffect,
                 7 => DiscoPreviewEffect,
                 _ => Effects.Find("kb-static") ?? Effects.Static,
             };
         }
 
+        if (effectId.Equals("kb-breathing", StringComparison.OrdinalIgnoreCase))
+            return BreathingPreviewEffect;
+        if (effectId.Equals("kb-ripple", StringComparison.OrdinalIgnoreCase))
+            return RipplePreviewEffect;
         if (effectId.Equals("kb-zoom", StringComparison.OrdinalIgnoreCase))
             return ZoomPreviewEffect;
+        if (effectId.Equals("kb-snake", StringComparison.OrdinalIgnoreCase))
+            return SnakePreviewEffect;
         if (effectId.Equals("kb-disco", StringComparison.OrdinalIgnoreCase))
             return DiscoPreviewEffect;
 
         return Effects.Find(effectId);
     }
 
+    private static readonly IEffect BreathingPreviewEffect = new HardwareBreathingPreviewEffect();
+    private static readonly IEffect RipplePreviewEffect = new HardwareRipplePreviewEffect();
     private static readonly IEffect ZoomPreviewEffect = new HardwareZoomPreviewEffect();
+    private static readonly IEffect SnakePreviewEffect = new HardwareSnakePreviewEffect();
     private static readonly IEffect DiscoPreviewEffect = new HardwareDiscoPreviewEffect();
 
     // ---- Favorites ----
@@ -370,6 +381,8 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
         return created is null ? null : FromEngineAnimation(created);
     }
 
+    public int ActiveAnimationFrameIndex => Effects.Animation.ActiveFrameIndex;
+
     public void ActivateAnimation(LightingAnimationData? animation, int pinnedFrame = -1, bool fromStart = false)
     {
         var compiled = animation is null ? null : ToEngineAnimation(animation).Compile();
@@ -436,7 +449,7 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     private static string DisplayNameFor(IEffect effect) => effect.Id switch
     {
         "static" => "Static Color",
-        "animation" => "Your Animation",
+        "animation" => "Custom Animation",
         _ => TitleCaseEffectName(effect.Name)
     };
 
@@ -446,7 +459,10 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
         string? hwTag = hwTagOverride ?? (effect is KeyboardEffect kb ? $"HW:{(int)kb.Effect}" : null);
         bool usesColor1 = effect is KeyboardEffect kbFx ? kbFx.UsesColor : !NoColor1Ids.Contains(effect.Id);
         bool usesColor2 = !isHw && usesColor1 && !SingleColorOnlyIds.Contains(effect.Id);
-        bool supportsSpeed = !NoSpeedIds.Contains(effect.Id);
+        bool supportsSpeed = !NoSpeedIds.Contains(effect.Id)
+            && !effect.UsesAudio
+            && !effect.UsesKeys
+            && effect.Category is not (EffectCategory.Music or EffectCategory.Typing);
         bool supportsDir = effect is KeyboardEffect { Effect: BuiltInEffect.Wave or BuiltInEffect.Ripple };
         return new LightingEffectDescriptor(
             Id: effect.Id,

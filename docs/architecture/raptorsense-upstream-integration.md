@@ -1,14 +1,14 @@
 # RaptorSense Upstream Evaluation, GPL-3.0-or-later Licensing Audit & Integration Architecture
 
 - **Upstream Baseline:** [`aaronparayil/RaptorSense`](https://github.com/aaronparayil/RaptorSense) commit `5fa59de` (v1.9.1+)
-- **PreySense Target Release:** v3.4.3 (`GPL-3.0-or-later`; prior public releases through v3.3.6.7 remain MIT)
+- **PreySense Target Release:** v3.4.5 (`GPL-3.0-or-later`; prior public releases through v3.4.3 remain MIT)
 - **Scope:** Technical audit of `RaptorSense.Core` (`Lighting`, `Audio`, `Input`, `Layout`, `Profiles`, `Localization`, `Hardware`) and `RaptorSense.Tests`; dependency-boundary and shared-library feasibility analysis across Avalonia RaptorSense and WPF PreySense; full NuGet and binary license compatibility audit for `GPL-3.0-or-later`; and actionable upstream contribution proposals (`docs/upstream-prs/`).
 
 ---
 
 ## 1. Executive Summary
 
-Incorporating RaptorSense's software lighting engine, WASAPI loopback spectrum analyzer, cell-only reactive typing hook, physical layout geometry, and JSON animation/profile ecosystem gives PreySense 120+ effects, custom timeline animations, music reactivity, and community animation sharing without duplicating effect math. Because RaptorSense is licensed under `GPL-3.0-or-later`, PreySense transitions from `MIT` to `GPL-3.0-or-later` starting with v3.4.3 while keeping prior v3.3.6.7 and earlier releases under MIT.
+Incorporating RaptorSense's software lighting engine, WASAPI loopback spectrum analyzer, cell-only reactive typing hook, physical layout geometry, and JSON animation/profile ecosystem gives PreySense 120+ effects, custom timeline animations, music reactivity, and community animation sharing without duplicating effect math. Because RaptorSense is licensed under `GPL-3.0-or-later`, PreySense transitions from `MIT` to `GPL-3.0-or-later` starting with v3.4.5 while keeping prior v3.4.3 and earlier releases under MIT.
 
 Key findings from auditing both codebases:
 
@@ -159,7 +159,7 @@ Audited across every project in `PreySense.slnx` (`PreySense.Core`, `PreySense.F
 
 | Component / Artifact | Origin & Details | License | GPL-3.0-or-later Verdict & Notes |
 | --- | --- | --- | --- |
-| **RaptorSense Lighting/Audio/Input/Layout/Profiles** | `aaronparayil/RaptorSense` (`5fa59de`, v1.9.1+) | **GPL-3.0-or-later** | Primary reason for PreySense's v3.4.3 license transition; retain original copyright/GPL headers. |
+| **RaptorSense Lighting/Audio/Input/Layout/Profiles** | `aaronparayil/RaptorSense` (`5fa59de`, v1.9.1+) | **GPL-3.0-or-later** | Primary reason for PreySense's v3.4.5 license transition; retain original copyright/GPL headers. |
 | **`KeyMap.cs`** | `Order52/truesense` (via RaptorSense) | **MIT** | Compatible; retain TrueSense MIT notice in file header and `THIRD_PARTY_NOTICES.md`. |
 | **Lucide Icons** | `PreySense.Frontend/Styles/LucideIcons.xaml`, `tools/lucide-svg/` | **ISC** + **MIT** (Feather subset) | Compatible; retain existing notice in `THIRD_PARTY_NOTICES.md`. |
 | **`OemUsbKeyboardLayouts.json(.gz)`** | `PreySense.Core/Resources/Rgb/` — USB HID slot tables for Acer/Darfon/Sunrex keyboards | PreySense project work | Compatible. |

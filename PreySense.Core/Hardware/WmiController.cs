@@ -215,7 +215,7 @@ namespace PreySense.Helpers
         private readonly Lazy<EnekRgbClient> _enekRgbClient = new(() => new EnekRgbClient(), true);
         private readonly Lazy<PreySense.Core.Hardware.AcerEcHidBacklight> _ecHidBacklight = new(() => new(), true);
         private int? _ledTimeoutSeconds;
-        private bool _hardwareTimeoutSuppressed;
+        private volatile bool _hardwareTimeoutSuppressed;
         private volatile int _appliedKeyboardBrightness = -1;
         internal Func<PreySense.Core.Hardware.AcerEcHidBacklight.Status?>? EcHidStatusReader { get; set; }
         internal Func<int, int, bool>? EcHidBacklightWriter { get; set; }
@@ -242,8 +242,15 @@ namespace PreySense.Helpers
 
         private void OnEngineHardwareTimeoutSuppressionChanged(bool suppress)
         {
-            if (suppress) SuppressHardwareTimeout();
-            else RestoreHardwareTimeout();
+            try
+            {
+                if (suppress) SuppressHardwareTimeout();
+                else RestoreHardwareTimeout();
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Log($"Hardware timeout suppression update failed: {ex.Message}");
+            }
         }
 
         public bool IsEnekRgbAvailable => EnekRgbClient.IsAvailable;
@@ -719,12 +726,22 @@ namespace PreySense.Helpers
             ApplyHardwareTimeoutSeconds(seconds);
         }
 
+        public void ResetHardwareTimeoutSuppression() => _hardwareTimeoutSuppressed = false;
+
         internal void SuppressHardwareTimeout()
         {
             if (_hardwareTimeoutSuppressed)
                 return;
             _hardwareTimeoutSuppressed = true;
-            ApplyHardwareTimeoutSeconds(0);
+            try
+            {
+                ApplyHardwareTimeoutSeconds(0);
+            }
+            catch
+            {
+                _hardwareTimeoutSuppressed = false;
+                throw;
+            }
         }
 
         internal void RestoreHardwareTimeout()

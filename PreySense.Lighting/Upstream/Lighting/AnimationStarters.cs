@@ -10,7 +10,7 @@ namespace PreySense.Lighting;
 /// </summary>
 public static class AnimationStarters
 {
-    public static IReadOnlyList<string> Names { get; } = ["Sweep", "Pulse", "Ripple", "Waterfall", "Rainbow drift"];
+    public static IReadOnlyList<string> Names { get; } = ["Sweep", "Pulse", "Ripple", "Rainbow Drift"];
 
     /// <summary>Builds the starter called <paramref name="name"/> in <paramref name="color"/>, or null if there is none.</summary>
     public static KeyAnimation? Create(string name, Rgb color)
@@ -20,8 +20,7 @@ public static class AnimationStarters
             "Sweep" => Sweep(color),
             "Pulse" => Pulse(color),
             "Ripple" => Ripple(color),
-            "Waterfall" => Waterfall(color),
-            "Rainbow drift" => RainbowDrift(),
+            "Rainbow Drift" or "Rainbow drift" => RainbowDrift(),
             _ => null,
         };
         return frames is null ? null : new KeyAnimation { Name = name, Frames = frames };
@@ -56,15 +55,6 @@ public static class AnimationStarters
             frames.Add(Paint(cell => color.Scale(strength * Glow(KeyGeometry.Distance(cell, centreX, centreY) - r, 1.3)), hold: 0.03, fade: 0.06));
         }
         frames.Add(Paint(_ => Rgb.Black, hold: 0.5, fade: 0));
-        return frames;
-    }
-
-    /// <summary>A band of light falling from the F row to the space row.</summary>
-    static List<AnimationFrame> Waterfall(Rgb color)
-    {
-        var frames = new List<AnimationFrame>();
-        for (double at = -0.5; at <= KeyGeometry.Height + 0.5; at += 0.5)
-            frames.Add(Paint(cell => color.Scale(Glow(KeyGeometry.Y(cell) - at, 1.1)), hold: 0.04, fade: 0.06));
         return frames;
     }
 

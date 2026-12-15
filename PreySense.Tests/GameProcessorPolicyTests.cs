@@ -1160,8 +1160,7 @@ public class GameProcessorPolicyTests
             Assert.AreEqual(Visibility.Collapsed, details.Visibility);
             Assert.AreEqual(0d, details.DesiredSize.Height);
             Assert.IsFalse(save.IsEnabled);
-            StringAssert.Contains(readback.Text, "97 °C");
-            StringAssert.Contains(readback.Text, "105 °C");
+            Assert.AreEqual("Tj-Max: 105 °C", readback.Text);
             Assert.AreEqual(60d, target.Minimum);
             Assert.AreEqual(105d, target.Maximum);
             Assert.AreEqual(97d, target.Value);
@@ -1175,14 +1174,14 @@ public class GameProcessorPolicyTests
             Assert.AreEqual("105 °C", selected.Text);
             Assert.IsTrue(save.IsEnabled);
             Assert.AreEqual(0, hw.Writes);
-            StringAssert.Contains(readback.Text, "97 °C");
+            Assert.AreEqual("Tj-Max: 105 °C", readback.Text);
 
             var commit = typeof(ModeSettingsWindow).GetMethod("CommitCpuThermalLimitAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
             WaitWithDispatcherPump((Task)commit.Invoke(window, [false])!);
             Assert.AreEqual(105, hw.SavedTarget);
             Assert.AreEqual(1, hw.Writes);
             Assert.IsFalse(save.IsEnabled);
-            StringAssert.StartsWith(readback.Text, "PROCHOT: 105 °C");
+            Assert.AreEqual("Tj-Max: 105 °C", readback.Text);
 
             target.Value = 85;
             hw.FailNextWrite = true;
@@ -1198,7 +1197,7 @@ public class GameProcessorPolicyTests
             Assert.IsNull(hw.SavedTarget);
             Assert.AreEqual(3, hw.Writes);
             Assert.AreEqual(Visibility.Collapsed, details.Visibility);
-            StringAssert.StartsWith(readback.Text, "PROCHOT: 97 °C");
+            Assert.AreEqual("Tj-Max: 105 °C", readback.Text);
 
             toggle.IsChecked = true;
             WaitWithDispatcherPump((Task)commit.Invoke(window, [false])!);
@@ -1207,7 +1206,8 @@ public class GameProcessorPolicyTests
             Assert.AreEqual(5, hw.Writes);
             Assert.AreEqual(1, hw.Reads, "Each commit should reuse its verified readback.");
             Assert.IsFalse(save.IsEnabled);
-            StringAssert.Contains(readback.Text, "97 °C");
+            Assert.AreEqual("Tj-Max: 105 °C", readback.Text);
+            Assert.AreEqual("97 °C", selected.Text);
         }
         finally
         {

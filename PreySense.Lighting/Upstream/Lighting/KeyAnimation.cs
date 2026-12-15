@@ -153,15 +153,24 @@ public sealed class CompiledAnimation
     /// <summary>Seconds for one pass through every frame.</summary>
     public double Length { get; }
 
+    /// <summary>Returns the active frame index at <paramref name="time"/> seconds.</summary>
+    public int IndexAt(double time)
+    {
+        if (Count == 0) return -1;
+        double t = time % Length;
+        if (t < 0) t += Length;
+        int i = Array.BinarySearch(starts, t);
+        if (i < 0) i = ~i - 1;
+        return Math.Clamp(i, 0, Count - 1);
+    }
+
     /// <summary>Draws the animation as it looks <paramref name="time"/> seconds after it started (it loops).</summary>
     public void Render(Frame target, double time)
     {
         if (Count == 0) return;
         double t = time % Length;
         if (t < 0) t += Length;
-        int i = Array.BinarySearch(starts, t);
-        if (i < 0) i = ~i - 1;
-        i = Math.Clamp(i, 0, Count - 1);
+        int i = IndexAt(t);
 
         double into = t - starts[i];
         var from = frames[i];
@@ -222,6 +231,7 @@ public sealed class AnimationEffect : IEffect
     // Written by the UI thread, read by the engine thread.
     volatile CompiledAnimation? animation;
     volatile int pinned = -1;
+    volatile int currentFrame = -1;
     volatile bool restart = true;
 
     // Engine thread only.
@@ -243,6 +253,9 @@ public sealed class AnimationEffect : IEffect
     /// <summary>The frame shown still while it is being edited, or -1 to play.</summary>
     public int PinnedFrame => pinned;
 
+    /// <summary>Zero-based frame index most recently rendered, or -1 if no animation is loaded.</summary>
+    public int ActiveFrameIndex => currentFrame;
+
     /// <summary>
     /// Shows <paramref name="next"/>. With <paramref name="pinnedFrame"/> it shows that frame still; otherwise it
     /// plays, from the first frame when <paramref name="fromStart"/> (a different animation, or Play pressed).
@@ -251,13 +264,14 @@ public sealed class AnimationEffect : IEffect
     {
         animation = next;
         pinned = pinnedFrame;
+        currentFrame = next is { Count: > 0 } ? (pinnedFrame >= 0 ? Math.Clamp(pinnedFrame, 0, next.Count - 1) : 0) : -1;
         if (fromStart) restart = true;
     }
 
     public void Render(Frame frame, in EffectContext ctx)
     {
         var current = animation;
-        if (current is null) return;
+        if (current is null) { currentFrame = -1; return; }
         if (restart)
         {
             restart = false;
@@ -271,8 +285,8 @@ public sealed class AnimationEffect : IEffect
         lastTime = ctx.Time;
 
         int still = pinned;
-        if (still >= 0) { current.RenderFrame(frame, still); return; }
-        if (current.Count == 0) return;
+        if (still >= 0) { currentFrame = Math.Clamp(still, 0, Math.Max(0, current.Count - 1)); current.RenderFrame(frame, still); return; }
+        if (current.Count == 0) { currentFrame = -1; return; }
 
         // Without audio capture (another system, or it could not start) it simply plays at its own times.
         var audio = ctx.Audio;
@@ -290,6 +304,7 @@ public sealed class AnimationEffect : IEffect
                     sinceStep = 0;
                 }
                 else sinceStep += elapsed;
+                currentFrame = step;
                 current.RenderBlend(frame, from, step, stepFade <= 0 ? 1 : sinceStep / stepFade);
                 for (int cell = 0; cell < Frame.CellCount; cell++) shown[cell] = frame[cell];
                 break;
@@ -298,12 +313,14 @@ public sealed class AnimationEffect : IEffect
                 audio!.CopyBands(bandScratch);
                 level += (audio.Level - level) * (1 - Math.Exp(-ctx.DeltaTime / LevelSeconds));
                 position += elapsed * (SlowestRate + (FastestRate - SlowestRate) * Math.Clamp(level, 0, 1));
+                currentFrame = current.IndexAt(position);
                 current.Render(frame, position);
                 break;
 
             case MusicReaction.Pulse:
                 audio!.CopyBands(bandScratch);
                 position += elapsed;
+                currentFrame = current.IndexAt(position);
                 current.Render(frame, position);
                 double brightness = DimmestPulse + (1 - DimmestPulse) * Math.Clamp(audio.Bass, 0, 1);
                 for (int cell = 0; cell < Frame.CellCount; cell++)
@@ -312,6 +329,7 @@ public sealed class AnimationEffect : IEffect
 
             default:
                 position += elapsed;
+                currentFrame = current.IndexAt(position);
                 current.Render(frame, position);
                 break;
         }

@@ -70,7 +70,9 @@ public static class KeyboardLayoutGeometry
 
         static string CapLabel(string key) => key switch
         {
-            "`" => "~\n`", "-" => "_\n-", "=" => "+\n=", "[" => "{\n[", "]" => "}\n]", "\\" => "|\n\\",
+            "`" => "~\n`", "1" => "!\n1", "2" => "@\n2", "3" => "#\n3", "4" => "$\n4", "5" => "%\n5",
+            "6" => "^\n6", "7" => "&\n7", "8" => "*\n8", "9" => "(\n9", "0" => ")\n0",
+            "-" => "_\n-", "=" => "+\n=", "[" => "{\n[", "]" => "}\n]", "\\" => "|\n\\",
             ";" => ":\n;", "'" => "\"\n'", "," => "<\n,", "." => ">\n.", "/" => "?\n/",
             _ => key
         };
@@ -105,7 +107,7 @@ public static class KeyboardLayoutGeometry
 
         (string Key, string Label)[][] numpad =
         [
-            [("PREDATORSENSE", "P"), ("NUMLOCK", "Num"), ("NUM/", "/"), ("NUM*", "*")],
+            [("PREDATORSENSE", "P"), ("NUMLOCK", "NumLk"), ("NUM/", "/"), ("NUM*", "*")],
             [("NUM7", "7"), ("NUM8", "8"), ("NUM9", "9"), ("NUM-", "-")],
             [("NUM4", "4"), ("NUM5", "5"), ("NUM6", "6"), ("NUM+", "+")],
             [("NUM1", "1"), ("NUM2", "2"), ("NUM3", "3")],
@@ -204,7 +206,7 @@ public static class KeyboardLayoutGeometry
                 string label = position.Label switch
                 {
                     "INSERT" => "Ins", "HOME" => "Home", "PAGEUP" => "PgUp", "DELETE" => "Del", "END" => "End", "PAGEDOWN" => "PgDn",
-                    "NUMLOCK" => "Num", "MUTE" => "Mute", "VOLUMEDOWN" => "Vol−", "VOLUMEUP" => "Vol+", "POWER" => "Power",
+                    "NUMLOCK" => "NumLk", "MUTE" => "Mute", "VOLUMEDOWN" => "Vol−", "VOLUMEUP" => "Vol+", "POWER" => "Power",
                     _ => position.Label.StartsWith("NUM", StringComparison.Ordinal) ? position.Label[3..] : position.Label
                 };
                 result.Add(new(key.Index, key.Name, label, new Rect(position.X * 40, position.Y * 40, position.W * 40 - 4, position.H * 40 - 4)));
@@ -267,6 +269,8 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         new FrameworkPropertyMetadata(null));
     public static readonly DependencyProperty IsEyedropperActiveProperty = DependencyProperty.Register(nameof(IsEyedropperActive), typeof(bool), typeof(RgbKeyboardLayout),
         new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault, (d, _) => ((RgbKeyboardLayout)d).UpdateCursor()));
+    public static readonly DependencyProperty IsInteractiveProperty = DependencyProperty.Register(nameof(IsInteractive), typeof(bool), typeof(RgbKeyboardLayout),
+        new FrameworkPropertyMetadata(true, (d, e) => ((RgbKeyboardLayout)d).OnIsInteractiveChanged((bool)e.NewValue)));
     public static readonly DependencyProperty ZoneCountProperty = DependencyProperty.Register(nameof(ZoneCount), typeof(int), typeof(RgbKeyboardLayout),
         new FrameworkPropertyMetadata(0, (d, _) => ((RgbKeyboardLayout)d).Rebuild()));
     public static readonly DependencyProperty UseCellPreviewLayoutProperty = DependencyProperty.Register(nameof(UseCellPreviewLayout), typeof(bool), typeof(RgbKeyboardLayout),
@@ -281,6 +285,8 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     public bool IsEraseMode { get => (bool)GetValue(IsEraseModeProperty); set => SetValue(IsEraseModeProperty, value); }
     public string? PaintColorHex { get => (string?)GetValue(PaintColorHexProperty); set => SetValue(PaintColorHexProperty, value); }
     public bool IsEyedropperActive { get => (bool)GetValue(IsEyedropperActiveProperty); set => SetValue(IsEyedropperActiveProperty, value); }
+    /// <summary>When false, clicking/hovering/selecting keys is disabled (e.g. non-editable animations).</summary>
+    public bool IsInteractive { get => (bool)GetValue(IsInteractiveProperty); set => SetValue(IsInteractiveProperty, value); }
     /// <summary>0 = per-key layout from KeysSource; 3 or 4 = physical keyboard rendered with 3 or 4 lighting zones.</summary>
     public int ZoneCount { get => (int)GetValue(ZoneCountProperty); set => SetValue(ZoneCountProperty, value); }
     /// <summary>When true, builds the 128-cell PH16-71 physical layout even without KeysSource (used by Animation/Live Preview).</summary>
@@ -339,6 +345,7 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     private static readonly SolidColorBrush SelectionOverlayBrush = CreateFrozenBrush(Color.FromArgb(32, 128, 128, 128));
     private readonly Dictionary<Color, SolidColorBrush> _brushCache = new();
     private readonly Dictionary<Color, Pen> _penCache = new();
+    private readonly Dictionary<(Brush Brush, int ThicknessMilli), Pen> _glyphPenCache = new();
     private Pen? _cachedAccentPen2;
     private Pen? _cachedAccentPen1;
     private Brush? _lastAccentBrush;
@@ -364,9 +371,9 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         "M 5.5,5 H 18.5 V 19 H 5.5 Z M 8.5,9 H 15.5 M 8.5,12 H 15.5 M 8.5,15 H 15.5");
     private static readonly Geometry CopilotKeyGeometry = CreateFrozenGeometry(
         "F1 m711.19 265.2c-27.333 0-46.933 3.07-58.8 9.33 27.067-80.267 47.6-210.13 168-210.13 114.93 0 108.4 138.27 157.87 200.8zm107.33 112.93c-35.467 125.2-70 251.2-110.13 375.33-12.133 36.4-45.733 61.6-84 61.6h-136.27c9.3333-14 16.8-28.933 21.467-45.733 35.467-125.07 70-251.07 110.13-375.33 12.133-36.4 45.733-61.6 84-61.6h136.27c-9.3333 14-16.8 28.934-21.467 45.734m-316.13 704.8c-114.93 0-108.4-138.13-157.87-200.67h267.07c27.467 0 47.067-3.07 58.8-9.33-27.067 80.266-47.6 210-168 210m777.47-758.93h0.93c-32.667-38.266-82.267-57.866-146.67-57.866h-36.4c-34.533-2.8-65.333-26.134-76.533-58.8l-36.4-103.6c-21.463-61.737-80.263-103.74-145.73-103.74h-475.07c-175.6 0-251.2 225.07-292.27 361.33-38.267 127.07-126 341.73-24.267 462.13 46.667 55.067 116.67 57.867 183.07 57.867 34.533 2.8 65.333 26.133 76.533 58.8l36.4 103.6c21.467 61.733 80.267 103.73 145.6 103.73h475.2c175.47 0 251.07-225.07 292.27-361.33 30.8-100.8 68.133-224.93 66.267-324.8 0-50.534-11.2-100-42.933-137.33");
-    private static readonly Pen UnlitKeyRimPen = CreateFrozenPen(Color.FromRgb(49, 53, 62), 0.9);
+    private static readonly Pen UnlitKeyRimPen = CreateFrozenPen(Color.FromRgb(49, 53, 62), 1.0);
     private static readonly Pen TopBevelPen = CreateFrozenPen(Color.FromArgb(26, 255, 255, 255), 0.8);
-    private static readonly Pen HoverKeyRimPen = CreateFrozenPen(Color.FromArgb(165, 255, 255, 255), 1.25);
+    private static readonly Pen HoverKeyRimPen = CreateFrozenPen(Color.FromArgb(165, 255, 255, 255), 1.0);
     private static readonly Pen HoverZoneRimPen = CreateFrozenPen(Color.FromArgb(135, 255, 255, 255), 1.2);
 
     // "Predator" and the Predator emblem are trademarks of Acer Incorporated, used descriptively
@@ -440,7 +447,22 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         return pen;
     }
 
-    private void UpdateCursor() => Cursor = IsEyedropperActive ? Cursors.Cross : Cursors.Hand;
+    private void UpdateCursor() => Cursor = IsEyedropperActive ? Cursors.Cross : IsInteractive ? Cursors.Hand : Cursors.Arrow;
+
+    private void OnIsInteractiveChanged(bool interactive)
+    {
+        UpdateCursor();
+        if (!interactive)
+        {
+            _hoveredPlacementIndex = -1;
+            _hoveredZone = -1;
+            _dragStart = null;
+            _dragging = false;
+            _selectionRectangle = null;
+            if (IsMouseCaptured) ReleaseMouseCapture();
+            InvalidateVisual();
+        }
+    }
 
     /// <summary>Updates the live 128-cell frame rendered on the keyboard preview without allocating per-key objects.</summary>
     public void UpdateLiveFrame(ReadOnlySpan<LightingRgb> cells)
@@ -766,15 +788,20 @@ public sealed class RgbKeyboardLayout : FrameworkElement
                     (byte)Math.Min(255, keyFill.B + 14));
             }
 
-            Pen? borderPen = selected
-                ? _cachedAccentPen2
-                : isHovered
-                    ? HoverKeyRimPen
-                    : isLit
-                        ? GetRimPen(Color.FromArgb(145, rgb.R, rgb.G, rgb.B))
-                        : UnlitKeyRimPen;
+            Pen? borderPen = isHovered
+                ? HoverKeyRimPen
+                : isLit
+                    ? GetRimPen(Color.FromArgb(145, rgb.R, rgb.G, rgb.B))
+                    : UnlitKeyRimPen;
 
             dc.DrawRoundedRectangle(GetBrush(keyFill), borderPen, placement.Bounds, 4.5, 4.5);
+
+            if (selected)
+            {
+                var selRect = placement.Bounds;
+                selRect.Inflate(-0.5, -0.5);
+                dc.DrawRoundedRectangle(null, _cachedAccentPen2, selRect, 4.0, 4.0);
+            }
 
             if (placement.Bounds.Width > 10 && placement.Bounds.Height > 10)
             {
@@ -784,60 +811,64 @@ public sealed class RgbKeyboardLayout : FrameworkElement
                     new Point(placement.Bounds.Right - 4, placement.Bounds.Y + 1));
             }
 
-            if (isLit)
-            {
-                var glow = new Rect(placement.Bounds.X + 3, placement.Bounds.Bottom - 6, Math.Max(1, placement.Bounds.Width - 6), 3.5);
-                dc.DrawRoundedRectangle(GetBrush(Color.FromArgb(72, rgb.R, rgb.G, rgb.B)), null, glow, 1.5, 1.5);
-                var strip = new Rect(placement.Bounds.X + 4, placement.Bounds.Bottom - 4.5, Math.Max(1, placement.Bounds.Width - 8), 2.2);
-                dc.DrawRoundedRectangle(GetBrush(rgb), null, strip, 1.1, 1.1);
-            }
-
-            if (TryDrawSpecialKeyGlyph(dc, placement, foreground, isLit))
+            if (TryDrawSpecialKeyGlyph(dc, placement, foreground))
                 continue;
 
             if (!_cachedKeyTexts.TryGetValue(placement.Index, out var text))
             {
-                double fontSize = placement.Bounds.Height < 26 || placement.Label.Contains('\n') || placement.Label.Length > 5 ? 9 : 11;
+                double fontSize = placement.Bounds.Height < 26 || placement.Label.Contains('\n') || placement.Label.Length >= 5 ? 9 : 11;
+                double maxTextWidth = Math.Max(1, placement.Bounds.Width - 4);
                 text = new FormattedText(placement.Label, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, CachedTypeface,
                     fontSize, foreground, dpi)
-                    { MaxTextWidth = Math.Max(1, placement.Bounds.Width - 6), Trimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center };
+                    { TextAlignment = TextAlignment.Center };
+                if (text.Width > maxTextWidth && fontSize > 8)
+                {
+                    text = new FormattedText(placement.Label, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, CachedTypeface,
+                        8.0, foreground, dpi)
+                        { MaxTextWidth = maxTextWidth, Trimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center };
+                }
+                else
+                {
+                    text.MaxTextWidth = maxTextWidth;
+                    text.Trimming = TextTrimming.CharacterEllipsis;
+                }
                 _cachedKeyTexts[placement.Index] = text;
             }
-            dc.DrawText(text, new Point(placement.Bounds.X + 3, placement.Bounds.Y + (placement.Bounds.Height - text.Height) / 2 - 1));
+            dc.DrawText(text, new Point(placement.Bounds.X + 2, placement.Bounds.Y + (placement.Bounds.Height - text.Height) / 2 - 1));
         }
 
         if (_selectionRectangle is Rect rectangle)
             dc.DrawRectangle(SelectionOverlayBrush, _cachedAccentPen1, rectangle);
     }
 
-    private bool TryDrawSpecialKeyGlyph(DrawingContext dc, KeyboardKeyPlacement placement, Brush foreground, bool isLit)
+    private bool TryDrawSpecialKeyGlyph(DrawingContext dc, KeyboardKeyPlacement placement, Brush foreground)
     {
         string key = KeyboardLayoutGeometry.NormalizeKeyName(placement.Name);
         switch (key)
         {
             case "PREDATORSENSE":
-                DrawCenteredVectorGlyph(dc, placement.Bounds, PredatorKeyGeometry, foreground, strokeOnly: false, sizeFraction: 0.48, isLit);
+                DrawCenteredVectorGlyph(dc, placement.Bounds, PredatorKeyGeometry, foreground, strokeOnly: false, sizeFraction: 0.48);
                 return true;
             case "VOLUMEDOWN":
-                DrawCenteredVectorGlyph(dc, placement.Bounds, MediaPrevGeometry, foreground, strokeOnly: false, sizeFraction: 0.44, isLit);
+                DrawCenteredVectorGlyph(dc, placement.Bounds, MediaPrevGeometry, foreground, strokeOnly: false, sizeFraction: 0.44);
                 return true;
             case "VOLUMEUP":
-                DrawCenteredVectorGlyph(dc, placement.Bounds, MediaPlayPauseGeometry, foreground, strokeOnly: false, sizeFraction: 0.44, isLit);
+                DrawCenteredVectorGlyph(dc, placement.Bounds, MediaPlayPauseGeometry, foreground, strokeOnly: false, sizeFraction: 0.44);
                 return true;
             case "MUTE":
-                DrawCenteredVectorGlyph(dc, placement.Bounds, MediaNextGeometry, foreground, strokeOnly: false, sizeFraction: 0.44, isLit);
+                DrawCenteredVectorGlyph(dc, placement.Bounds, MediaNextGeometry, foreground, strokeOnly: false, sizeFraction: 0.44);
                 return true;
             case "POWER":
-                DrawCenteredVectorGlyph(dc, placement.Bounds, PowerKeyGeometry, foreground, strokeOnly: true, sizeFraction: 0.42, isLit);
+                DrawCenteredVectorGlyph(dc, placement.Bounds, PowerKeyGeometry, foreground, strokeOnly: true, sizeFraction: 0.42);
                 return true;
             case "LEFTWINDOWS":
-                DrawCenteredVectorGlyph(dc, placement.Bounds, WindowsKeyGeometry, foreground, strokeOnly: false, sizeFraction: 0.34, isLit);
+                DrawCenteredVectorGlyph(dc, placement.Bounds, WindowsKeyGeometry, foreground, strokeOnly: false, sizeFraction: 0.34);
                 return true;
             case "OPTION":
-                DrawCenteredVectorGlyph(dc, placement.Bounds, MenuKeyGeometry, foreground, strokeOnly: true, sizeFraction: 0.34, isLit);
+                DrawCenteredVectorGlyph(dc, placement.Bounds, MenuKeyGeometry, foreground, strokeOnly: true, sizeFraction: 0.34);
                 return true;
             case "RIGHTCONTROL":
-                DrawCenteredVectorGlyph(dc, placement.Bounds, CopilotKeyGeometry, foreground, strokeOnly: false, sizeFraction: 0.38, isLit);
+                DrawCenteredVectorGlyph(dc, placement.Bounds, CopilotKeyGeometry, foreground, strokeOnly: false, sizeFraction: 0.38);
                 return true;
             case "SPACE":
             {
@@ -858,8 +889,7 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         Geometry geometry,
         Brush foreground,
         bool strokeOnly,
-        double sizeFraction,
-        bool isLit)
+        double sizeFraction)
     {
         var bounds = geometry.Bounds;
         double targetSize = Math.Max(7, Math.Min(keyBounds.Width, keyBounds.Height) * sizeFraction);
@@ -867,21 +897,26 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         double renderedW = bounds.Width * scaleFactor;
         double renderedH = bounds.Height * scaleFactor;
         double offsetX = keyBounds.X + (keyBounds.Width - renderedW) * 0.5 - bounds.Left * scaleFactor;
-        double offsetY = keyBounds.Y + (keyBounds.Height - renderedH) * 0.5 - bounds.Top * scaleFactor - (isLit ? 1.0 : 0.0);
+        double offsetY = keyBounds.Y + (keyBounds.Height - renderedH) * 0.5 - bounds.Top * scaleFactor;
 
-        var transform = new TransformGroup();
-        transform.Children.Add(new ScaleTransform(scaleFactor, scaleFactor));
-        transform.Children.Add(new TranslateTransform(offsetX, offsetY));
-        dc.PushTransform(transform);
+        dc.PushTransform(new MatrixTransform(scaleFactor, 0, 0, scaleFactor, offsetX, offsetY));
 
         if (strokeOnly)
         {
-            var pen = new Pen(foreground, 1.8 / Math.Max(0.25, scaleFactor))
+            double thickness = 1.8 / Math.Max(0.25, scaleFactor);
+            int keyMilli = (int)Math.Round(thickness * 1000);
+            if (!_glyphPenCache.TryGetValue((foreground, keyMilli), out var pen))
             {
-                StartLineCap = PenLineCap.Round,
-                EndLineCap = PenLineCap.Round,
-                LineJoin = PenLineJoin.Round
-            };
+                if (_glyphPenCache.Count > 32) _glyphPenCache.Clear();
+                pen = new Pen(foreground, thickness)
+                {
+                    StartLineCap = PenLineCap.Round,
+                    EndLineCap = PenLineCap.Round,
+                    LineJoin = PenLineJoin.Round
+                };
+                if (pen.CanFreeze) pen.Freeze();
+                _glyphPenCache[(foreground, keyMilli)] = pen;
+            }
             dc.DrawGeometry(null, pen, geometry);
         }
         else
@@ -909,6 +944,12 @@ public sealed class RgbKeyboardLayout : FrameworkElement
                 e.Handled = true;
                 return;
             }
+        }
+
+        if (!IsInteractive)
+        {
+            e.Handled = true;
+            return;
         }
 
         if (IsPaintMode || IsEraseMode)
@@ -1021,7 +1062,16 @@ public sealed class RgbKeyboardLayout : FrameworkElement
             return null;
         }
         var editor = _keys.FirstOrDefault(k => k.Index == editorIndex);
-        if (editor == null) return null;
+        if (editor == null)
+        {
+            if (UseCellPreviewLayout && _keys.Count == 0)
+            {
+                KeyPainted?.Invoke(hit.Index, hit.Name, erase);
+                AutomationProperties.SetName(this, "Keyboard: " + hit.Name);
+                InvalidateVisual();
+            }
+            return null;
+        }
 
         string targetColor = erase ? "#000000" : ResolvePaintColorHex();
         if (!UseIndividualColors)
@@ -1063,6 +1113,17 @@ public sealed class RgbKeyboardLayout : FrameworkElement
 
     internal void UpdateHover(Point point)
     {
+        if (!IsInteractive && !IsEyedropperActive)
+        {
+            if (_hoveredPlacementIndex != -1 || _hoveredZone != -1)
+            {
+                _hoveredPlacementIndex = -1;
+                _hoveredZone = -1;
+                InvalidateVisual();
+            }
+            return;
+        }
+
         var hovered = _placements.FirstOrDefault(p => p.Bounds.Contains(point));
         int newHover = hovered?.Index ?? -1;
         int newHoverZone = _isZoneLayout ? ResolveZoneAtPoint(point) : -1;
@@ -1153,7 +1214,7 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Key is not (Key.Left or Key.Right or Key.Up or Key.Down) || _placements.Count == 0 || _isZoneLayout) return;
+        if (!IsInteractive || e.Key is not (Key.Left or Key.Right or Key.Up or Key.Down) || _placements.Count == 0 || _isZoneLayout) return;
         var ordered = _placements.OrderBy(p => p.Bounds.Y).ThenBy(p => p.Bounds.X).ToArray();
         var current = ordered.FirstOrDefault(p => p.Index == SelectedKey?.Index);
         if (current == null) { Select(ordered[0]); e.Handled = true; return; }

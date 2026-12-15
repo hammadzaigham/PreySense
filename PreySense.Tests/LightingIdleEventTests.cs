@@ -76,4 +76,65 @@ public class LightingIdleEventTests
         CollectionAssert.AreEqual(new[] { true, false }, transitions);
         Assert.AreEqual(80, sink.BrightnessHistory[^1]);
     }
+
+    [TestMethod]
+    public void SoftwareEffectTimeoutSuppressionUpdatesAndReassertsAfterReset()
+    {
+        var writes = new List<(int Brightness, int Timeout)>();
+        using var wmi = new PreySense.Helpers.WmiController
+        {
+            EcHidBacklightWriter = (bri, sec) => { writes.Add((bri, sec)); return true; }
+        };
+        wmi.NoteBrightness(75);
+
+        using var engine = new UnifiedLightingEngine
+        {
+            Effect = Effects.Find("rainbow")!,
+            IdleTimeoutSeconds = 30
+        };
+        wmi.AttachLightingEngine(engine);
+
+        engine.Start();
+        try
+        {
+            // Software effect with non-zero timeout suppresses EC hardware timeout (sends 0s at full brightness).
+            Assert.IsTrue(writes.Any(w => w.Timeout == 0 && w.Brightness == 75));
+            writes.Clear();
+
+            // Changing timeout while continuous software effect is running updates engine.IdleTimeoutSeconds
+            // without arming a hardware EC countdown.
+            wmi.SetLedTimeoutSeconds(60);
+            Assert.AreEqual(60, engine.IdleTimeoutSeconds);
+            Assert.IsEmpty(writes);
+
+            // Resetting suppression (as on S3/Modern Standby resume) allows re-suppressing EC timeout to 0.
+            wmi.ResetHardwareTimeoutSuppression();
+            wmi.SetLedTimeoutSeconds(45);
+            Assert.AreEqual(45, engine.IdleTimeoutSeconds);
+            Assert.IsTrue(writes.Any(w => w.Timeout == 0 && w.Brightness == 75));
+        }
+        finally
+        {
+            engine.Stop();
+        }
+    }
+
+    [TestMethod]
+    public void KeyboardActivityNoteActivity_ResetsIdleDurationWithoutKeyDownEvent()
+    {
+        bool firedKeyDown = false;
+        void OnKey() => firedKeyDown = true;
+        PreySense.Helpers.KeyboardActivity.KeyDown += OnKey;
+        try
+        {
+            PreySense.Helpers.KeyboardActivity.NoteActivity();
+            uint elapsed = unchecked((uint)Environment.TickCount - PreySense.Helpers.KeyboardActivity.LastKeyTick);
+            Assert.IsFalse(firedKeyDown);
+            Assert.IsLessThan(5000u, elapsed);
+        }
+        finally
+        {
+            PreySense.Helpers.KeyboardActivity.KeyDown -= OnKey;
+        }
+    }
 }

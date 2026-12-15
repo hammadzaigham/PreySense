@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -12,6 +13,9 @@ namespace PreySense.Frontend.Controls
     /// </summary>
     public class ColorWheelControl : FrameworkElement
     {
+        private const int MaxCachedBitmaps = 8;
+        private static readonly object BitmapCacheLock = new();
+        private static readonly Dictionary<(int Width, int Height, int DpiXBits, int DpiYBits, int RadiusMilli), WriteableBitmap> BitmapCache = new();
         private const double ThumbRadius = 7;
         private const double ThumbOuterStroke = 2.5;
         private const double WheelInset = ThumbRadius + ThumbOuterStroke / 2 + 1;
@@ -126,6 +130,20 @@ namespace PreySense.Frontend.Controls
                 return;
             }
 
+            var cacheKey = (width, height, (int)Math.Round(dpi.PixelsPerInchX * 100), (int)Math.Round(dpi.PixelsPerInchY * 100), (int)Math.Round(_radius * 1000));
+            lock (BitmapCacheLock)
+            {
+                if (BitmapCache.TryGetValue(cacheKey, out var cached))
+                {
+                    _bitmap = cached;
+                    _renderedWidth = width;
+                    _renderedHeight = height;
+                    _renderedDpiX = dpi.PixelsPerInchX;
+                    _renderedDpiY = dpi.PixelsPerInchY;
+                    return;
+                }
+            }
+
             var bitmap = new WriteableBitmap(width, height, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Bgra32, null);
             int stride = width * 4;
             byte[] pixels = new byte[height * stride];
@@ -175,6 +193,12 @@ namespace PreySense.Frontend.Controls
 
             bitmap.WritePixels(new Int32Rect(0, 0, width, height), pixels, stride, 0);
             if (bitmap.CanFreeze) bitmap.Freeze();
+            lock (BitmapCacheLock)
+            {
+                if (BitmapCache.Count >= MaxCachedBitmaps)
+                    BitmapCache.Clear();
+                BitmapCache[cacheKey] = bitmap;
+            }
             _bitmap = bitmap;
             _renderedWidth = width;
             _renderedHeight = height;

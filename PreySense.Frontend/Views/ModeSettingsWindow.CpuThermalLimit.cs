@@ -18,7 +18,6 @@ public partial class ModeSettingsWindow
     private bool _thermalLimitLoading;
     private bool _thermalLimitBusy;
     private int _thermalLimitDraftTarget;
-    private int? _thermalLimitEffective;
 
     private bool HasThermalLimitDraft =>
         (CpuThermalLimitToggle.IsChecked == true) != _thermalLimitStatus.Enabled ||
@@ -63,7 +62,6 @@ public partial class ModeSettingsWindow
         try
         {
             _thermalLimitStatus = status;
-            _thermalLimitEffective = status.EffectiveCelsius;
             CpuThermalLimitCard.Visibility = status.TjMaxCelsius.HasValue || status.EffectiveCelsius.HasValue
                 ? Visibility.Visible : Visibility.Collapsed;
             if (status.TjMaxCelsius is int tjMax && tjMax >= status.MinimumCelsius)
@@ -89,11 +87,8 @@ public partial class ModeSettingsWindow
     {
         CpuThermalLimitToggle.ToolTip = CanSetThermalLimit
             ? null : LocalizationService.Get("CPU_Thermal_Limit_Read_Only");
-        string effectiveText = LocalizationService.Format("CPU_Thermal_Limit_Prochot_0",
-            _thermalLimitEffective is int effective ? $"{effective} °C" : "—");
-        string tjMaxText = LocalizationService.Format("CPU_Thermal_Limit_Tj_Max_0",
+        CpuThermalLimitReadback.Text = LocalizationService.Format("CPU_Thermal_Limit_Tj_Max_0",
             _thermalLimitStatus.TjMaxCelsius is int tjMax ? $"{tjMax} °C" : "—");
-        CpuThermalLimitReadback.Text = $"{effectiveText} · {tjMaxText}";
     }
 
     private void CpuThermalLimitTargetChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

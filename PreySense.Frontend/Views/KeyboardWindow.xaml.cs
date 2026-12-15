@@ -31,6 +31,8 @@ public partial class KeyboardWindow : Window
 
     private bool _isLoaded;
     private bool _studioInitialized;
+    private bool _galleryInitialized;
+    private bool _animInitialized;
     private MainViewModel? _boundVm;
     private LightingEditorViewModel? _boundStudio;
 
@@ -57,8 +59,8 @@ public partial class KeyboardWindow : Window
     {
         if (!IsVisible)
         {
-            GalleryPanel.SetActive(false);
-            AnimEditorPanel.FlushAndPause();
+            if (_galleryInitialized) GalleryPanel.SetActive(false);
+            if (_animInitialized) AnimEditorPanel.FlushAndPause();
             UpdateActiveTimers();
             return;
         }
@@ -92,10 +94,24 @@ public partial class KeyboardWindow : Window
             UpdateLightingWindowWidth(vm);
             _isLoaded = true;
             PreySense.Core.Hardware.HidArrivalHub.Arrived += OnLightingDevicesChanged;
-            await vm.DetectLightingDevicesAsync();
-            SyncFromViewModel(vm);
-            UpdateLightingWindowWidth(vm);
             UpdateActiveTimers();
+
+            if (!vm.HasLightingDevices)
+            {
+                string prevIds = string.Join("|", vm.LightingDevices.Select(d => d.Id));
+                bool prevCover = vm.HasCoverLighting;
+                var prevTopology = vm.LightingStudio.Topology;
+                await vm.DetectLightingDevicesAsync();
+                string nextIds = string.Join("|", vm.LightingDevices.Select(d => d.Id));
+                if (!string.Equals(prevIds, nextIds, StringComparison.Ordinal)
+                    || prevCover != vm.HasCoverLighting
+                    || prevTopology != vm.LightingStudio.Topology)
+                {
+                    SyncFromViewModel(vm);
+                    UpdateLightingWindowWidth(vm);
+                    UpdateActiveTimers();
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -193,7 +209,6 @@ public partial class KeyboardWindow : Window
             UpdatePreviewSnapshot(currentVm);
         };
 
-        GalleryPanel.Initialize(host, studio.Topology);
         GalleryPanel.EffectChosen += fx =>
         {
             if (DataContext is not MainViewModel currentVm) return;
@@ -211,7 +226,6 @@ public partial class KeyboardWindow : Window
             }
         };
 
-        AnimEditorPanel.Initialize(host, studio.Topology);
         AnimEditorPanel.AnimationActivated += anim =>
         {
             if (DataContext is not MainViewModel currentVm) return;
@@ -225,6 +239,29 @@ public partial class KeyboardWindow : Window
                 UpdateActiveTimers();
             }
         };
+        AnimEditorPanel.OverlayEffectChanged += ovId =>
+        {
+            if (DataContext is not MainViewModel currentVm) return;
+            var match = currentVm.LightingStudio.OverlayEffects
+                .FirstOrDefault(o => string.Equals(o.Id, ovId ?? "__NONE__", StringComparison.OrdinalIgnoreCase))
+                ?? currentVm.LightingStudio.OverlayEffects.FirstOrDefault();
+            currentVm.LightingStudio.SelectedOverlay = match;
+            UpdateLightingEffectTag(currentVm);
+        };
+    }
+
+    private void EnsureGalleryInitialized(MainViewModel vm)
+    {
+        if (_galleryInitialized) return;
+        _galleryInitialized = true;
+        GalleryPanel.Initialize(vm.LightingStudio.Host, vm.LightingStudio.Topology);
+    }
+
+    private void EnsureAnimationsInitialized(MainViewModel vm)
+    {
+        if (_animInitialized) return;
+        _animInitialized = true;
+        AnimEditorPanel.Initialize(vm.LightingStudio.Host, vm.LightingStudio.Topology);
     }
 
     private void SyncFromViewModel(MainViewModel vm)
@@ -234,8 +271,13 @@ public partial class KeyboardWindow : Window
         try
         {
             vm.LightingStudio.SyncFromMainViewModel();
-            GalleryPanel.UpdateTopology(vm.LightingStudio.Topology);
-            AnimEditorPanel.UpdateTopology(vm.LightingStudio.Topology);
+            if (_galleryInitialized)
+                GalleryPanel.UpdateTopology(vm.LightingStudio.Topology);
+            if (_animInitialized)
+            {
+                AnimEditorPanel.UpdateTopology(vm.LightingStudio.Topology);
+                AnimEditorPanel.SyncOverlayFromHost();
+            }
 
             if (TabLightingTarget != null)
                 TabLightingTarget.SelectedIndex = vm.IsCoverTabSelected ? 1 : 0;
@@ -344,8 +386,19 @@ public partial class KeyboardWindow : Window
         PanelTabGallery.Visibility = isGallery ? Visibility.Visible : Visibility.Collapsed;
         PanelTabAnimations.Visibility = isAnimations ? Visibility.Visible : Visibility.Collapsed;
 
-        if (!isAnimations)
+        if (isGallery && DataContext is MainViewModel galleryVm)
+            EnsureGalleryInitialized(galleryVm);
+
+        if (isAnimations)
+        {
+            if (DataContext is MainViewModel animVm)
+                EnsureAnimationsInitialized(animVm);
+            AnimEditorPanel.SyncOverlayFromHost();
+        }
+        else if (_animInitialized)
+        {
             AnimEditorPanel.FlushAndPause();
+        }
 
         UpdateActiveTimers();
     }
@@ -354,7 +407,10 @@ public partial class KeyboardWindow : Window
     {
         bool windowVisible = IsVisible && WindowState != WindowState.Minimized;
         bool galleryTab = windowVisible && TabBtnGallery.IsChecked == true && DataContext is MainViewModel { IsUnifiedKeyboardEditorVisible: true };
-        GalleryPanel.SetActive(galleryTab);
+        if (galleryTab && DataContext is MainViewModel galleryVm)
+            EnsureGalleryInitialized(galleryVm);
+        if (_galleryInitialized)
+            GalleryPanel.SetActive(galleryTab);
 
         bool shouldRunLivePreview = windowVisible
             && TabBtnLighting.IsChecked == true
@@ -529,8 +585,8 @@ public partial class KeyboardWindow : Window
     private void KeyboardWindow_Closed(object? sender, EventArgs e)
     {
         _livePreviewTimer.Stop();
-        GalleryPanel.Shutdown();
-        AnimEditorPanel.FlushAndPause();
+        if (_galleryInitialized) GalleryPanel.Shutdown();
+        if (_animInitialized) AnimEditorPanel.FlushAndPause();
         PreySense.Core.Hardware.HidArrivalHub.Arrived -= OnLightingDevicesChanged;
         if (_boundStudio != null)
         {
@@ -546,7 +602,14 @@ public partial class KeyboardWindow : Window
     private void OnLightingStudioPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(LightingEditorViewModel.ShowColorControls) or nameof(LightingEditorViewModel.SelectedEffect))
+        {
+            if (_boundVm is { } vm && !vm.LightingStudio.ShowPaintTools)
+            {
+                vm.SelectedLightingKeys.Clear();
+                vm.SelectedLightingKey = null;
+            }
             UpdateResponsiveEditorLayout();
+        }
     }
 
     private void OnLightingVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -557,6 +620,19 @@ public partial class KeyboardWindow : Window
         {
             var rgb = LightingRgb.ParseOrDefault(vm.SelectedHexColor, LightingRgb.PredatorTeal);
             StudioColorEditor.SetColors(rgb, vm.LightingStudio.Host.Settings.Color2, vm.LightingStudio.Host.Settings.AutoColor);
+        }
+        else if (e.PropertyName is nameof(MainViewModel.DeviceLightingColorHex) or nameof(MainViewModel.DeviceLightingSpeed) or nameof(MainViewModel.DeviceLightingRandomColors))
+        {
+            if (vm.LightingStudio.IsPerKeyHardwareMode)
+            {
+                var rgb = LightingRgb.ParseOrDefault(vm.DeviceLightingColorHex, LightingRgb.PredatorTeal);
+                var settings = vm.LightingStudio.Host.Settings;
+                settings.Color = rgb;
+                settings.Speed = Math.Clamp(0.2 + (vm.DeviceLightingSpeed / 100.0) * 2.8, 0.1, 4.0);
+                if (vm.HasDeviceLightingRandomColors)
+                    settings.AutoColor = vm.DeviceLightingRandomColors;
+                StudioColorEditor.SetColors(rgb, settings.Color2, settings.AutoColor);
+            }
         }
         else if (e.PropertyName is nameof(MainViewModel.IsWideLightingWindow) or nameof(MainViewModel.ShowKeyboardLayout) or nameof(MainViewModel.IsUnifiedKeyboardEditorVisible) or nameof(MainViewModel.IsSecondaryDeviceEditorVisible) or nameof(MainViewModel.ShowSecondaryColorEditor))
         {
@@ -605,6 +681,7 @@ public partial class KeyboardWindow : Window
         {
             UpdatePreviewSnapshot(vm);
             UpdateActiveTimers();
+            UpdateResponsiveEditorLayout();
         }
     }
 
@@ -646,13 +723,13 @@ public partial class KeyboardWindow : Window
     private void BrightnessSlider_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (sender is SettingSliderRow row)
-            row.ValueText = $"{Math.Round(e.NewValue):0}%";
+            row.PreviewValueText($"{Math.Round(e.NewValue):0}%");
     }
 
     private void ZoneBrightness_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (sender is SettingSliderRow row)
-            row.ValueText = $"{Math.Round(e.NewValue):0}%";
+            row.PreviewValueText($"{Math.Round(e.NewValue):0}%");
         if (DataContext is MainViewModel vm)
             vm.PreviewSelectedZoneBrightness((int)Math.Round(e.NewValue));
     }
@@ -660,14 +737,14 @@ public partial class KeyboardWindow : Window
     private void SecondaryBrightness_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (sender is SettingSliderRow row)
-            row.ValueText = $"{Math.Round(e.NewValue):0}%";
+            row.PreviewValueText($"{Math.Round(e.NewValue):0}%");
         SecondaryPreview?.SetCurrentValue(SecondaryDevicePreview.BrightnessProperty, (int)Math.Round(e.NewValue));
     }
 
     private void NumericSlider_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (sender is SettingSliderRow row)
-            row.ValueText = $"{Math.Round(e.NewValue):0}";
+            row.PreviewValueText($"{Math.Round(e.NewValue):0}");
     }
 
     private double GetMonitorWorkAreaWidthDip()

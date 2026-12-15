@@ -205,13 +205,15 @@ public sealed class NitroEffectTests
     {
         var effect = new ZoneFlashEffect();
         var frame = new Frame();
-        effect.Render(frame, At(1, presses: [Cell("Enter")]));
+        var settings = new EffectSettings { Color = new LightingRgb(200, 40, 10), Color2 = new LightingRgb(10, 20, 200) };
+        effect.Render(frame, At(1, presses: [Cell("Enter")], settings: settings));
         var zones = Zones(frame);
         Assert.AreNotEqual(LightingRgb.Black, zones[2]);
+        Assert.IsGreaterThan(zones[2].B, zones[2].R, "ZoneFlash should use primary Color when AutoColor is off.");
         Assert.AreEqual(LightingRgb.Black, zones[0]);
         Assert.AreEqual(LightingRgb.Black, zones[3]);
 
-        for (int i = 1; i <= 10; i++) { frame = new Frame(); effect.Render(frame, At(1 + i * 0.1)); }
+        for (int i = 1; i <= 10; i++) { frame = new Frame(); effect.Render(frame, At(1 + i * 0.1, settings: settings)); }
         foreach (var z in Zones(frame)) Assert.AreEqual(LightingRgb.Black, z);
     }
 
@@ -220,12 +222,14 @@ public sealed class NitroEffectTests
     {
         var effect = new TypingRippleEffect();
         var frame = new Frame();
-        effect.Render(frame, new EffectContext(1, 1, 0.1, new EffectSettings(), null, [Cell("Q")]));
+        var settings = new EffectSettings { Color = new LightingRgb(20, 220, 40), Color2 = new LightingRgb(220, 20, 40) };
+        effect.Render(frame, new EffectContext(1, 1, 0.1, settings, null, [Cell("Q")]));
         var start = Zones(frame);
         Assert.IsGreaterThan(start[3].R + start[3].G + start[3].B, start[0].R + start[0].G + start[0].B);
+        Assert.IsGreaterThan(start[0].R, start[0].G, "TypingRipple should use primary Color when AutoColor is off.");
 
         frame = new Frame();
-        effect.Render(frame, new EffectContext(1.36, 1.36, 0.1, new EffectSettings(), null, []));
+        effect.Render(frame, new EffectContext(1.36, 1.36, 0.1, settings, null, []));
         var later = Zones(frame);
         Assert.IsGreaterThan(later[0].R + later[0].G + later[0].B, later[3].R + later[3].G + later[3].B);
     }

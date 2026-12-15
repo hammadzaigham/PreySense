@@ -92,9 +92,6 @@ public partial class MainViewModel
     public bool IsNeoCoverLogo =>
         AcerModel.IsNeoModel(_cachedFanIdentity?.Model ?? _hw?.GetFanReferenceIdentity().Model ?? AcerModel.ProductName);
 
-    public string SecondaryActiveModeLabel =>
-        SelectedSecondaryLightingMode?.Name ?? LocalizationService.Get("Mode");
-
     public bool ShowSecondaryBrightness =>
         SelectedSecondaryLightingMode?.Kind is SecondaryLightingModeKind.FollowMode or SecondaryLightingModeKind.DeviceMode;
 
@@ -171,7 +168,9 @@ public partial class MainViewModel
 
     public bool ShowSecondaryColorEditor =>
         SelectedSecondaryLightingMode is { Kind: SecondaryLightingModeKind.DeviceMode, SupportsColorFields: true }
-        && SecondaryPreviewEffect == SecondaryPreviewEffectKind.Static;
+        && (SecondaryPreviewEffect == SecondaryPreviewEffectKind.Static
+            || (SecondaryPreviewEffect == SecondaryPreviewEffectKind.Breathing
+                && SecondaryPreviewKind != SecondaryDevicePreviewKind.CoverLogo));
 
     public string SecondaryColorHex
     {
@@ -285,6 +284,9 @@ public partial class MainViewModel
                 || rawName.Contains("Rainbow", StringComparison.OrdinalIgnoreCase)
                 || rawName.Contains("Color Cycle", StringComparison.OrdinalIgnoreCase))
                 return SecondaryPreviewEffectKind.Neon;
+            if (rawName.Contains("Static", StringComparison.OrdinalIgnoreCase)
+                || rawName.Contains("Custom", StringComparison.OrdinalIgnoreCase))
+                return SecondaryPreviewEffectKind.Static;
             if (mode.SupportsSpeed)
                 return SecondaryPreviewEffectKind.Animated;
             return SecondaryPreviewEffectKind.Static;
@@ -314,7 +316,7 @@ public partial class MainViewModel
                 SecondaryLightingModes.Add(new(SecondaryLightingModeKind.FollowMode, 4, LocalizationService.Get("Mode")));
                 SecondaryLightingModes.Add(new(SecondaryLightingModeKind.SyncWithKeyboard, SyncWithKeyboardOptionValue, LocalizationService.Get("Sync_With_Keyboard")));
                 SecondaryLightingModes.Add(new(SecondaryLightingModeKind.DeviceMode, 1, LocalizationService.Get("Static"), SupportsSpeed: false, SupportsColorFields: true));
-                SecondaryLightingModes.Add(new(SecondaryLightingModeKind.DeviceMode, 2, LocalizationService.Get("Breathing"), SupportsSpeed: true, SupportsColorFields: true, SpeedMin: 1, SpeedMax: 5));
+                SecondaryLightingModes.Add(new(SecondaryLightingModeKind.DeviceMode, 2, LocalizationService.Get("Breathing"), SupportsSpeed: true, SupportsColorFields: false, SpeedMin: 1, SpeedMax: 5));
                 SecondaryLightingModes.Add(new(SecondaryLightingModeKind.DeviceMode, 3, LocalizationService.Get("Neon"), SupportsSpeed: true, SupportsColorFields: false, SpeedMin: 1, SpeedMax: 5));
                 SecondaryLightingModes.Add(new(SecondaryLightingModeKind.Off, 0, LocalizationService.Get("Off")));
 
@@ -453,7 +455,6 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(SecondaryPreviewKind));
         OnPropertyChanged(nameof(IsNeoCoverLogo));
         OnPropertyChanged(nameof(SecondaryDeviceTitle));
-        OnPropertyChanged(nameof(SecondaryActiveModeLabel));
         OnPropertyChanged(nameof(ShowSecondaryBrightness));
         OnPropertyChanged(nameof(SecondaryBrightness));
         OnPropertyChanged(nameof(ShowSecondarySpeed));

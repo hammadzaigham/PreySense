@@ -407,7 +407,7 @@
     <value>लाइटिंग मोड</value>
   </data>
   <data name="Lighting_Settings" xml:space="preserve">
-    <value>मोड लाइटिंग सेटिंग्स</value>
+    <value>लाइटिंग सेटिंग्स</value>
   </data>
   <data name="Lightning_Storm" xml:space="preserve">
     <value>आँधी</value>
@@ -837,7 +837,7 @@
     <value>PreySense • ट्यूनिंग सेटिंग्स</value>
   </data>
   <data name="AppTitle_Lighting_Settings" xml:space="preserve">
-    <value>PreySense • मोड लाइटिंग सेटिंग्स</value>
+    <value>PreySense • लाइटिंग सेटिंग्स</value>
   </data>
   <data name="AppTitle_Game_Configuration" xml:space="preserve">
     <value>PreySense • गेम कॉन्फ़िगरेशन</value>
@@ -2170,7 +2170,7 @@
     <value>टाइपिंग</value>
   </data>
   <data name="Lighting_Cat_Keyboard" xml:space="preserve">
-    <value>बिल्ट-इन</value>
+    <value>हार्डवेयर</value>
   </data>
   <data name="Lighting_CatDesc_Basic" xml:space="preserve">
     <value>सादे रंग, की पेंटिंग और कस्टम एनीमेशन।</value>

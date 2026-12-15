@@ -337,10 +337,13 @@
                                     <Setter Property="Template">
                                         <Setter.Value>
                                             <ControlTemplate TargetType="ToggleButton">
-                                                <Border x:Name="Bg" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                                                <Border x:Name="Bg" Background="{TemplateBinding Background}" CornerRadius="6" RenderTransformOrigin="0.5,0.5">
+                                                    <Border.RenderTransform>
+                                                        <ScaleTransform x:Name="PressScale" ScaleX="1" ScaleY="1"/>
+                                                    </Border.RenderTransform>
                                                     <Grid>
                                                         <Border x:Name="StateOverlay" Background="Transparent" CornerRadius="6" IsHitTestVisible="False"/>
-                                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
                                                     </Grid>
                                                 </Border>
                                                 <ControlTemplate.Triggers>
@@ -350,8 +353,31 @@
                                                     <Trigger Property="IsPressed" Value="True">
                                                         <Setter TargetName="StateOverlay" Property="Background" Value="#24000000"/>
                                                     </Trigger>
+                                                    <MultiDataTrigger>
+                                                        <MultiDataTrigger.Conditions>
+                                                            <Condition Binding="{Binding IsPressed, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                                            <Condition Binding="{Binding Source={x:Static SystemParameters.ClientAreaAnimation}}" Value="True"/>
+                                                        </MultiDataTrigger.Conditions>
+                                                        <MultiDataTrigger.EnterActions>
+                                                            <BeginStoryboard>
+                                                                <Storyboard>
+                                                                    <DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleX" To="0.97" Duration="{x:Static services:Motion.Press}" EasingFunction="{x:Static services:Motion.EaseOut}"/>
+                                                                    <DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleY" To="0.97" Duration="{x:Static services:Motion.Press}" EasingFunction="{x:Static services:Motion.EaseOut}"/>
+                                                                </Storyboard>
+                                                            </BeginStoryboard>
+                                                        </MultiDataTrigger.EnterActions>
+                                                        <MultiDataTrigger.ExitActions>
+                                                            <BeginStoryboard>
+                                                                <Storyboard>
+                                                                    <DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleX" To="1" Duration="{x:Static services:Motion.Hover}" EasingFunction="{x:Static services:Motion.EaseOut}"/>
+                                                                    <DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleY" To="1" Duration="{x:Static services:Motion.Hover}" EasingFunction="{x:Static services:Motion.EaseOut}"/>
+                                                                </Storyboard>
+                                                            </BeginStoryboard>
+                                                        </MultiDataTrigger.ExitActions>
+                                                    </MultiDataTrigger>
                                                     <Trigger Property="IsEnabled" Value="False">
                                                         <Setter TargetName="Bg" Property="Background" Value="{DynamicResource DisabledControlBrush}"/>
+                                                        <Setter TargetName="StateOverlay" Property="Background" Value="Transparent"/>
                                                         <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
                                                         <Setter Property="Cursor" Value="Arrow"/>
                                                     </Trigger>
@@ -455,10 +481,6 @@
                                                      Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
                                 <Button.ContextMenu>
                                     <ContextMenu x:Name="FrameContextMenu">
-                                        <MenuItem x:Name="MenuMoveEarlier" Header="{loc:Translate Lighting_Anim_Move_Earlier}" Click="BtnMoveEarlier_Click"/>
-                                        <MenuItem x:Name="MenuMoveLater" Header="{loc:Translate Lighting_Anim_Move_Later}" Click="BtnMoveLater_Click"/>
-                                        <Separator/>
-                                        <MenuItem x:Name="MenuApplyTimesAll" Header="{loc:Translate Lighting_Anim_Apply_Times_All}" Click="BtnApplyTimesAll_Click"/>
                                         <MenuItem x:Name="MenuShiftCopy" Header="{loc:Translate Lighting_Anim_Shift_Copy}"
                                                   Style="{StaticResource SubmenuParentMenuItemStyle}">
                                             <MenuItem Header="{loc:Translate Left}" Click="BtnShiftLeft_Click"/>
@@ -472,8 +494,13 @@
                         </StackPanel>
                     </Grid>
 
-                    <ScrollViewer x:Name="StripScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Padding="0,0,0,2">
-                        <StackPanel x:Name="PanelStrip" Orientation="Horizontal"/>
+                    <ScrollViewer x:Name="StripScroll" Background="Transparent" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Padding="0,0,0,2" PreviewMouseWheel="StripScroll_PreviewMouseWheel">
+                        <Grid>
+                            <StackPanel x:Name="PanelStrip" Orientation="Horizontal"/>
+                            <Canvas IsHitTestVisible="False">
+                                <Border x:Name="FrameDropIndicator" Width="3" CornerRadius="1.5" Background="{DynamicResource AccentBrush}" Visibility="Collapsed"/>
+                            </Canvas>
+                        </Grid>
                     </ScrollViewer>
                 </StackPanel>
             </Border>
@@ -488,50 +515,101 @@
 
                 <!-- Left: Selected Frame -->
                 <Border Grid.Column="0" Style="{StaticResource OriginalSectionPanelStyle}" Padding="12" Margin="0">
-                    <StackPanel x:Name="PanelFrameControls">
-                        <TextBlock Text="{loc:Translate Lighting_Anim_Selected_Frame}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,10"/>
+                    <Grid x:Name="PanelFrameControls">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
 
-                        <Grid Margin="0,0,0,8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="{loc:Translate Lighting_Anim_Hold_Seconds}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                            <TextBox x:Name="BoxHoldSeconds" Grid.Column="1" Width="84" Height="30" Text="0.50"
-                                     HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
-                                     LostFocus="BoxHoldSeconds_LostFocus" KeyDown="TimingBox_KeyDown"
-                                     AutomationProperties.AutomationId="Lighting.AnimHoldBox"/>
-                        </Grid>
+                        <StackPanel Grid.Row="0">
+                            <TextBlock Text="{loc:Translate Lighting_Anim_Selected_Frame}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,10"/>
 
-                        <Grid Margin="0,0,0,10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="{loc:Translate Lighting_Anim_Fade_Seconds}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                            <TextBox x:Name="BoxFadeSeconds" Grid.Column="1" Width="84" Height="30" Text="0.00"
-                                     HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
-                                     LostFocus="BoxFadeSeconds_LostFocus" KeyDown="TimingBox_KeyDown"
-                                     AutomationProperties.AutomationId="Lighting.AnimFadeBox"/>
-                        </Grid>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{loc:Translate Lighting_Anim_Hold_Seconds}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <TextBox x:Name="BoxHoldSeconds" Grid.Column="1" Width="84" Height="30" Text="0.50"
+                                         HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
+                                         LostFocus="BoxHoldSeconds_LostFocus" KeyDown="TimingBox_KeyDown"
+                                         AutomationProperties.AutomationId="Lighting.AnimHoldBox"/>
+                            </Grid>
 
-                        <Border Height="1" Background="{DynamicResource SeparatorBrush}" Margin="0,0,0,10"/>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{loc:Translate Lighting_Anim_Fade_Seconds}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <TextBox x:Name="BoxFadeSeconds" Grid.Column="1" Width="84" Height="30" Text="0.00"
+                                         HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
+                                         LostFocus="BoxFadeSeconds_LostFocus" KeyDown="TimingBox_KeyDown"
+                                         AutomationProperties.AutomationId="Lighting.AnimFadeBox"/>
+                            </Grid>
 
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="{loc:Translate Lighting_Anim_Music_Sync}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                            <ComboBox x:Name="ComboMusicSync" Grid.Column="1" MinWidth="165" Height="32" SelectedIndex="0"
-                                      SelectionChanged="ComboMusicSync_SelectionChanged" AutomationProperties.AutomationId="Lighting.AnimMusicSync">
-                                <ComboBoxItem Content="{loc:Translate Off}" Tag="None"/>
-                                <ComboBoxItem Content="{loc:Translate Lighting_Music_Beat}" Tag="Beat"/>
-                                <ComboBoxItem Content="{loc:Translate Lighting_Music_Speed}" Tag="Speed"/>
-                                <ComboBoxItem Content="{loc:Translate Lighting_Music_Pulse}" Tag="Pulse"/>
-                            </ComboBox>
-                        </Grid>
-                    </StackPanel>
+                            <Border Height="1" Background="{DynamicResource SeparatorBrush}" Margin="0,0,0,10"/>
+
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{loc:Translate Lighting_Anim_Music_Sync}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <ComboBox x:Name="ComboMusicSync" Grid.Column="1" MinWidth="165" Height="32" SelectedIndex="0"
+                                          SelectionChanged="ComboMusicSync_SelectionChanged" AutomationProperties.AutomationId="Lighting.AnimMusicSync">
+                                    <ComboBoxItem Content="{loc:Translate Off}" Tag="None"/>
+                                    <ComboBoxItem Content="{loc:Translate Lighting_Music_Beat}" Tag="Beat"/>
+                                    <ComboBoxItem Content="{loc:Translate Lighting_Music_Speed}" Tag="Speed"/>
+                                    <ComboBoxItem Content="{loc:Translate Lighting_Music_Pulse}" Tag="Pulse"/>
+                                </ComboBox>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{loc:Translate Lighting_Typing_Overlay}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <ComboBox x:Name="ComboAnimTypingOverlay" Grid.Column="1" MinWidth="165" Height="32" MaxDropDownHeight="300"
+                                          DisplayMemberPath="DefaultName"
+                                          SelectionChanged="ComboAnimTypingOverlay_SelectionChanged"
+                                          AutomationProperties.Name="{loc:Translate Lighting_Typing_Overlay}"
+                                          AutomationProperties.AutomationId="Lighting.AnimTypingOverlay"/>
+                            </Grid>
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="1" VerticalAlignment="Center">
+                            <Border Height="1" Background="{DynamicResource SeparatorBrush}" Margin="0,0,0,10"/>
+                            <UniformGrid Columns="2">
+                                <Button x:Name="BtnMoveFrameEarlier" Style="{StaticResource OriginalRButtonActionStyle}" Height="32" Margin="0,0,4,0"
+                                        Click="BtnMoveEarlier_Click" AutomationProperties.AutomationId="Lighting.AnimMoveEarlier">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <controls:ThemedIcon Data="{StaticResource Lucide.ChevronLeft}" Width="13" Height="13" Margin="0,0,5,0"
+                                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                        <TextBlock Text="{loc:Translate Lighting_Anim_Move_Earlier}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="BtnMoveFrameLater" Style="{StaticResource OriginalRButtonActionStyle}" Height="32" Margin="4,0,0,0"
+                                        Click="BtnMoveLater_Click" AutomationProperties.AutomationId="Lighting.AnimMoveLater">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{loc:Translate Lighting_Anim_Move_Later}" VerticalAlignment="Center"/>
+                                        <controls:ThemedIcon Data="{StaticResource Lucide.ChevronRight}" Width="13" Height="13" Margin="5,0,0,0"
+                                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                    </StackPanel>
+                                </Button>
+                            </UniformGrid>
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="2" Margin="0,10,0,0">
+                            <Border Height="1" Background="{DynamicResource SeparatorBrush}" Margin="0,0,0,10"/>
+                            <Button x:Name="BtnApplyTimesAll" Style="{StaticResource OriginalRButtonActionStyle}" Height="32"
+                                    Click="BtnApplyTimesAll_Click" AutomationProperties.AutomationId="Lighting.AnimApplyTimesAll">
+                                <TextBlock Text="{loc:Translate Lighting_Anim_Apply_Times_All}" VerticalAlignment="Center"/>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
                 </Border>
 
                 <!-- Right: Brush -->

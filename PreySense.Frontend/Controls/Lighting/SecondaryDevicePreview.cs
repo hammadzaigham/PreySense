@@ -282,17 +282,22 @@ public sealed class SecondaryDevicePreview : FrameworkElement
         }
     }
 
-    private (Color Color, double Level) ResolveDisplayColorAndLevel()
+    private (Color Color, double Level) ResolveDisplayColorAndLevel() =>
+        ResolveDisplayColorAndLevelAt(_clock.Elapsed.TotalSeconds);
+
+    internal (Color Color, double Level) ResolveDisplayColorAndLevelAt(double elapsedSeconds)
     {
         double bri = Math.Clamp(Brightness, 0, 100) / 100.0;
         if (EffectMode == SecondaryPreviewEffectKind.Off || bri <= 0.0)
             return (Colors.Black, 0.0);
 
         var parsed = LightingRgb.ParseOrDefault(ColorHex, LightingRgb.PredatorTeal);
-        double t = _clock.Elapsed.TotalSeconds * Math.Clamp(Speed, 0.25, 3.0);
+        double t = Math.Max(0.0, elapsedSeconds) * Math.Clamp(Speed, 0.25, 3.0);
 
         return EffectMode switch
         {
+            SecondaryPreviewEffectKind.Breathing when DeviceKind == SecondaryDevicePreviewKind.CoverLogo =>
+                ResolveCyclingBreath(t, bri),
             SecondaryPreviewEffectKind.Breathing => (
                 parsed.ToMediaColor(),
                 bri * (0.14 + 0.86 * (0.5 - 0.5 * Math.Cos(t * 2.2)))),
@@ -301,6 +306,16 @@ public sealed class SecondaryDevicePreview : FrameworkElement
                 bri),
             _ => (parsed.ToMediaColor(), bri)
         };
+    }
+
+    private static (Color Color, double Level) ResolveCyclingBreath(double t, double bri)
+    {
+        const double period = 3.0;
+        int cycle = (int)Math.Floor(t / period);
+        double phase = (t / period) - cycle;
+        double wave = 0.5 - 0.5 * Math.Cos(phase * 2.0 * Math.PI);
+        var color = LightingRgb.FromHsv((185.0 + cycle * 137.508) % 360.0).ToMediaColor();
+        return (color, bri * wave);
     }
 
     private void RenderTurboKey(DrawingContext dc, double w, double h, Color color, double level)
@@ -333,24 +348,11 @@ public sealed class SecondaryDevicePreview : FrameworkElement
         dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(9, 11, 15)),
             new Pen(new SolidColorBrush(Color.FromRgb(36, 41, 51)), 1.1), wellRect, 5, 5);
 
-        // Ambient glow around the keycap when lit
-        if (level > 0.01)
-        {
-            byte glowAlpha = (byte)Math.Clamp(Math.Round(level * 90), 0, 105);
-            var radial = new RadialGradientBrush(
-                Color.FromArgb(glowAlpha, color.R, color.G, color.B),
-                Color.FromArgb(0, color.R, color.G, color.B));
-            dc.DrawEllipse(radial, null, new Point(cx, cy), 92, 34);
-        }
-
         // Low-profile wide rectangular button matching the chassis Mode/Turbo key
         var keyRect = new Rect(cx - 67, cy - 14.5, 134, 29);
         var keyBrush = new LinearGradientBrush(
             Color.FromRgb(37, 42, 51), Color.FromRgb(23, 27, 34), new Point(0, 0), new Point(0, 1));
-        Color rimColor = level > 0.01
-            ? Blend(Color.FromRgb(56, 63, 76), color, level * 0.42)
-            : Color.FromRgb(50, 56, 68);
-        dc.DrawRoundedRectangle(keyBrush, new Pen(new SolidColorBrush(rimColor), 1.2), keyRect, 3.5, 3.5);
+        dc.DrawRoundedRectangle(keyBrush, new Pen(new SolidColorBrush(Color.FromRgb(50, 56, 68)), 1.2), keyRect, 3.5, 3.5);
 
         // Subtle inner top bevel
         dc.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(26, 255, 255, 255)), 0.9),
@@ -361,11 +363,6 @@ public sealed class SecondaryDevicePreview : FrameworkElement
         var ledRect = new Rect(cx - 32, cy - 2.2, 64, 4.4);
         if (level > 0.01)
         {
-            var barGlow = new RadialGradientBrush(
-                Color.FromArgb((byte)Math.Clamp(Math.Round(level * 175), 0, 205), color.R, color.G, color.B),
-                Color.FromArgb(0, color.R, color.G, color.B));
-            dc.DrawEllipse(barGlow, null, new Point(cx, cy), 52, 16);
-
             Color ledFill = Blend(Color.FromRgb(28, 32, 40), Brighten(color, level), Math.Clamp(0.28 + level * 0.72, 0, 1));
             dc.DrawRoundedRectangle(new SolidColorBrush(ledFill), null, ledRect, 2.2, 2.2);
 
@@ -403,22 +400,9 @@ public sealed class SecondaryDevicePreview : FrameworkElement
         dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(13, 15, 20)),
             new Pen(new SolidColorBrush(Color.FromRgb(40, 45, 56)), 0.8), hingeRect, 2, 2);
 
-        // Soft glow behind the Predator emblem when lit
+        // All Helios / Predator cover logos use the 6-bar Predator lid emblem centered on the lid
         Point emblemCenter = new(cx, cy - 4);
-        if (level > 0.01)
-        {
-            byte outerAlpha = (byte)Math.Clamp(Math.Round(level * 80), 0, 95);
-            byte innerAlpha = (byte)Math.Clamp(Math.Round(level * 130), 0, 150);
-            dc.DrawEllipse(new RadialGradientBrush(
-                Color.FromArgb(outerAlpha, color.R, color.G, color.B),
-                Color.FromArgb(0, color.R, color.G, color.B)), null, emblemCenter, 62, 52);
-            dc.DrawEllipse(new RadialGradientBrush(
-                Color.FromArgb(innerAlpha, color.R, color.G, color.B),
-                Color.FromArgb(0, color.R, color.G, color.B)), null, emblemCenter, 32, 30);
-        }
-
-        // Reuse the model-appropriate Predator cover logo emblem centered on the laptop lid
-        var geom = IsNeoLogo ? RgbKeyboardLayout.PredatorNeoEmblemGeometry : RgbKeyboardLayout.PredatorEmblemGeometry;
+        var geom = RgbKeyboardLayout.PredatorNeoEmblemGeometry;
         Rect bounds = geom.Bounds;
         double targetSize = 62.0;
         double scale = targetSize / Math.Max(bounds.Width, bounds.Height);
@@ -442,35 +426,19 @@ public sealed class SecondaryDevicePreview : FrameworkElement
     private void RenderLightBar(DrawingContext dc, double w, double h, Color color, double level)
     {
         double cx = w * 0.5;
-        double cy = h * 0.5;
-        double housingW = Math.Min(560, w - 48);
+        double cy = h * 0.5 + 10;
+        double housingW = Math.Min(560, w - 44);
         double housingH = 54;
         var housingRect = new Rect(cx - housingW * 0.5, cy - housingH * 0.5, housingW, housingH);
 
-        dc.DrawRoundedRectangle(
-            new LinearGradientBrush(Color.FromRgb(23, 27, 34), Color.FromRgb(16, 19, 25), new Point(0, 0), new Point(0, 1)),
-            new Pen(new SolidColorBrush(Color.FromRgb(40, 45, 56)), 1.0),
-            housingRect, 10, 10);
-
         var list = LedColors as IList<LightingLedEditor> ?? LedColors?.ToList();
         int count = list is { Count: > 0 } ? list.Count : 8;
-
-        double barPadX = 16;
-        double innerW = housingW - barPadX * 2;
-        double gap = count > 1 ? Math.Min(6, innerW * 0.012) : 0;
-        double segW = Math.Max(8, (innerW - gap * (count - 1)) / count);
-        double segH = 22;
-        double startX = housingRect.Left + barPadX;
-        double segY = cy - segH * 0.5;
         double t = _clock.Elapsed.TotalSeconds * Math.Clamp(Speed, 0.25, 3.0);
 
+        var segColors = new Color[count];
         for (int i = 0; i < count; i++)
         {
-            var segRect = new Rect(startX + i * (segW + gap), segY, segW, segH);
-            _segmentHitRects.Add(segRect);
-
             Color segColor = color;
-            double segLevel = level;
             if (level > 0.01)
             {
                 if (EffectMode == SecondaryPreviewEffectKind.Animated)
@@ -479,39 +447,252 @@ public sealed class SecondaryDevicePreview : FrameworkElement
                 }
                 else if (EffectMode == SecondaryPreviewEffectKind.Static && list is { Count: > 0 } && !SyncAllLeds)
                 {
-                    var itemColor = LightingRgb.ParseOrDefault(list[i].ColorHex, LightingRgb.PredatorTeal);
-                    segColor = itemColor.ToMediaColor();
+                    segColor = LightingRgb.ParseOrDefault(list[i].ColorHex, LightingRgb.PredatorTeal).ToMediaColor();
+                }
+            }
+            segColors[i] = segColor;
+        }
+
+        Color SampleAt(double u)
+        {
+            if (count <= 1) return segColors[0];
+            double scaled = Math.Clamp(u, 0, 1) * (count - 1);
+            int idx0 = (int)Math.Floor(scaled);
+            int idx1 = Math.Min(count - 1, idx0 + 1);
+            return Blend(segColors[idx0], segColors[idx1], scaled - idx0);
+        }
+
+        // Subtle dark lid edge and hinges above the rear exhaust lightbar + upward light spill
+        var lidBackdrop = new Rect(housingRect.Left + 18, housingRect.Top - 32, housingW - 36, 34);
+        dc.DrawRoundedRectangle(
+            new LinearGradientBrush(Color.FromArgb(0, 14, 17, 22), Color.FromRgb(17, 20, 26), new Point(0, 0), new Point(0, 1)),
+            null, lidBackdrop, 4, 4);
+
+        var hingeBrush = new SolidColorBrush(Color.FromRgb(26, 30, 38));
+        var hingePen = new Pen(new SolidColorBrush(Color.FromRgb(44, 50, 62)), 0.8);
+        dc.DrawRoundedRectangle(hingeBrush, hingePen, new Rect(housingRect.Left + 52, housingRect.Top - 7, 36, 7), 2, 2);
+        dc.DrawRoundedRectangle(hingeBrush, hingePen, new Rect(housingRect.Right - 88, housingRect.Top - 7, 36, 7), 2, 2);
+
+        if (level > 0.01)
+        {
+            double spillStep = (housingW - 40) / count;
+            for (int i = 0; i < count; i++)
+            {
+                Color sc = segColors[i];
+                byte spillAlpha = (byte)Math.Clamp(Math.Round(level * 62), 0, 75);
+                var spillCenter = new Point(housingRect.Left + 20 + (i + 0.5) * spillStep, housingRect.Top - 2);
+                dc.DrawEllipse(
+                    new RadialGradientBrush(Color.FromArgb(spillAlpha, sc.R, sc.G, sc.B), Color.FromArgb(0, sc.R, sc.G, sc.B)),
+                    null, spillCenter, spillStep * 0.95, 24);
+            }
+        }
+
+        // Outer metallic rear exhaust housing
+        dc.DrawRoundedRectangle(
+            new LinearGradientBrush(Color.FromRgb(28, 32, 40), Color.FromRgb(14, 17, 22), new Point(0, 0), new Point(0, 1)),
+            new Pen(new SolidColorBrush(Color.FromRgb(50, 56, 68)), 1.1),
+            housingRect, 7, 7);
+
+        // Inner recessed translucent acrylic bar window
+        var glassRect = new Rect(housingRect.Left + 6, housingRect.Top + 6, housingW - 12, housingH - 12);
+        dc.DrawRoundedRectangle(
+            new LinearGradientBrush(Color.FromRgb(16, 19, 25), Color.FromRgb(11, 13, 18), new Point(0, 0), new Point(0, 1)),
+            new Pen(new SolidColorBrush(Color.FromRgb(38, 44, 55)), 0.9),
+            glassRect, 4, 4);
+
+        dc.PushClip(new RectangleGeometry(glassRect, 4, 4));
+
+        // Continuous multi-zone LED underglow inside the translucent bar
+        double segW = glassRect.Width / count;
+        for (int i = 0; i < count; i++)
+        {
+            var segRect = new Rect(glassRect.Left + i * segW, glassRect.Top, segW, glassRect.Height);
+            _segmentHitRects.Add(segRect);
+
+            if (level > 0.01)
+            {
+                Color sc = segColors[i];
+                byte underAlpha = (byte)Math.Clamp(Math.Round(level * (IsNeoLogo ? 75 : 95)), 0, 110);
+                var glowBrush = new RadialGradientBrush(
+                    Color.FromArgb(underAlpha, sc.R, sc.G, sc.B),
+                    Color.FromArgb(0, sc.R, sc.G, sc.B));
+                dc.DrawEllipse(glowBrush, null,
+                    new Point(segRect.Left + segRect.Width * 0.5, segRect.Top + segRect.Height * 0.5),
+                    segW * 0.9, glassRect.Height * 0.78);
+            }
+        }
+
+        double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        var typeface = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Expanded);
+        ReadOnlySpan<char> wordmark = "HELIOS".AsSpan();
+
+        if (IsNeoLogo)
+        {
+            // Helios Neo rear lightbar: split horizontal tapered wing blades flanking centered HELIOS
+            void DrawNeoWing(bool rightSide)
+            {
+                double X(double u) => rightSide ? glassRect.Right - u * glassRect.Width : glassRect.Left + u * glassRect.Width;
+                double uMid = rightSide ? 0.80 : 0.20;
+                Color c = SampleAt(uMid);
+                Color core = level > 0.01 ? Blend(Brighten(c, level), Colors.White, 0.45 * level) : Color.FromRgb(44, 50, 62);
+                byte haloAlpha = (byte)Math.Clamp(Math.Round(level * 120), 0, 140);
+                var coreBrush = new SolidColorBrush(core);
+                var haloBrush = level > 0.01 ? new SolidColorBrush(Color.FromArgb(haloAlpha, c.R, c.G, c.B)) : null;
+
+                // Tapered upper blade: full outer rail tapering inward toward center notch
+                var blade = new StreamGeometry();
+                using (var ctx = blade.Open())
+                {
+                    ctx.BeginFigure(new Point(X(0.016), glassRect.Top + 6), true, true);
+                    ctx.LineTo(new Point(X(0.325), glassRect.Top + 6), true, false);
+                    ctx.LineTo(new Point(X(0.392), glassRect.Top + 17), true, false);
+                    ctx.LineTo(new Point(X(0.285), glassRect.Top + 14), true, false);
+                    ctx.LineTo(new Point(X(0.016), glassRect.Top + 13), true, false);
+                }
+                blade.Freeze();
+                if (haloBrush != null)
+                    dc.DrawGeometry(haloBrush, new Pen(haloBrush, 4.5) { LineJoin = PenLineJoin.Round }, blade);
+                dc.DrawGeometry(coreBrush, null, blade);
+
+                // Outer vertical edge cap connecting upper and lower rails
+                var capRect = new Rect(
+                    Math.Min(X(0.016), X(0.025)), glassRect.Top + 6,
+                    Math.Abs(X(0.025) - X(0.016)), glassRect.Height - 13);
+                dc.DrawRoundedRectangle(coreBrush, null, capRect, 1.2, 1.2);
+
+                // Lower horizontal accent slit on outer wing
+                double lx0 = X(0.022), lx1 = X(0.265);
+                var lowerRect = new Rect(Math.Min(lx0, lx1), glassRect.Bottom - 10, Math.Abs(lx1 - lx0), 3.2);
+                if (haloBrush != null)
+                    dc.DrawRoundedRectangle(haloBrush, null, new Rect(lowerRect.Left - 1.5, lowerRect.Top - 1.5, lowerRect.Width + 3, lowerRect.Height + 3), 2, 2);
+                dc.DrawRoundedRectangle(coreBrush, null, lowerRect, 1.6, 1.6);
+            }
+
+            DrawNeoWing(rightSide: false);
+            DrawNeoWing(rightSide: true);
+
+            for (int li = 0; li < wordmark.Length; li++)
+            {
+                double letterU = 0.415 + (li / (double)(wordmark.Length - 1)) * 0.17;
+                Color c = SampleAt(letterU);
+                Color fg = level > 0.01
+                    ? Blend(Brighten(c, level), Colors.White, 0.52 * level)
+                    : Color.FromRgb(56, 62, 74);
+                var ft = new FormattedText(
+                    wordmark[li].ToString(),
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    FlowDirection.LeftToRight,
+                    typeface,
+                    8.5,
+                    new SolidColorBrush(fg),
+                    dpi);
+                double lx = glassRect.Left + letterU * glassRect.Width - ft.Width * 0.5;
+                double ly = cy - ft.Height * 0.5 + 3.0;
+                dc.DrawText(ft, new Point(lx, ly));
+            }
+        }
+        else
+        {
+            // Classic Helios rear lightbar: crystalline mesh, vertical wing slits, angled ticks, and centered HELIOS
+            var meshPen = new Pen(new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)), 0.7);
+            for (double mx = glassRect.Left + 4; mx < glassRect.Right; mx += 7)
+                dc.DrawLine(meshPen, new Point(mx, glassRect.Top + 2), new Point(mx - 3, glassRect.Bottom - 2));
+
+            var badgeRect = new Rect(cx - housingW * 0.145, glassRect.Top + 4, housingW * 0.29, glassRect.Height - 8);
+            dc.DrawRoundedRectangle(
+                new SolidColorBrush(Color.FromArgb(145, 13, 15, 20)),
+                new Pen(new SolidColorBrush(Color.FromArgb(70, 90, 100, 118)), 0.8),
+                badgeRect, 3, 3);
+
+            void DrawBarSlit(double u, double widthDip, double heightRatio)
+            {
+                double x = glassRect.Left + u * glassRect.Width;
+                double bh = glassRect.Height * heightRatio;
+                var r = new Rect(x - widthDip * 0.5, cy - bh * 0.5, widthDip, bh);
+                Color c = SampleAt(u);
+                if (level > 0.01)
+                {
+                    Color core = Blend(Brighten(c, level), Colors.White, 0.42 * level);
+                    byte haloAlpha = (byte)Math.Clamp(Math.Round(level * 125), 0, 145);
+                    dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(haloAlpha, c.R, c.G, c.B)), null,
+                        new Rect(r.Left - 2.5, r.Top - 1.5, r.Width + 5, r.Height + 3), 2.5, 2.5);
+                    dc.DrawRoundedRectangle(new SolidColorBrush(core), null, r, 1.2, 1.2);
+                }
+                else
+                {
+                    dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(42, 47, 58)), null, r, 1.2, 1.2);
                 }
             }
 
-            if (segLevel > 0.01)
+            void DrawSlashGroup(double startU, double stepU, int slashCount)
             {
-                byte glowAlpha = (byte)Math.Clamp(Math.Round(segLevel * 120), 0, 145);
-                dc.DrawEllipse(new RadialGradientBrush(
-                    Color.FromArgb(glowAlpha, segColor.R, segColor.G, segColor.B),
-                    Color.FromArgb(0, segColor.R, segColor.G, segColor.B)),
-                    null,
-                    new Point(segRect.Left + segRect.Width * 0.5, segRect.Top + segRect.Height * 0.5),
-                    segW * 0.85, segH * 1.15);
-
-                Color fill = Blend(Color.FromRgb(28, 32, 40), Brighten(segColor, segLevel), Math.Clamp(0.25 + segLevel * 0.75, 0, 1));
-                dc.DrawRoundedRectangle(new SolidColorBrush(fill), null, segRect, 4, 4);
-            }
-            else
-            {
-                dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(34, 38, 47)), null, segRect, 4, 4);
+                for (int k = 0; k < slashCount; k++)
+                {
+                    double u = startU + k * stepU;
+                    double x = glassRect.Left + u * glassRect.Width;
+                    double halfH = glassRect.Height * 0.16;
+                    Color c = SampleAt(u);
+                    Color stroke = level > 0.01
+                        ? Blend(Brighten(c, level), Colors.White, 0.48 * level)
+                        : Color.FromRgb(46, 52, 64);
+                    dc.DrawLine(new Pen(new SolidColorBrush(stroke), 1.6) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round },
+                        new Point(x - 1.8, cy + halfH), new Point(x + 1.8, cy - halfH));
+                }
             }
 
-            if (ShowInteractiveLeds && list is { Count: > 0 } && i < list.Count)
+            DrawBarSlit(0.035, 4.4, 0.72);
+            DrawBarSlit(0.085, 1.5, 0.62);
+            DrawBarSlit(0.145, 4.4, 0.72);
+            DrawBarSlit(0.210, 1.5, 0.62);
+            DrawBarSlit(0.265, 4.2, 0.68);
+
+            DrawSlashGroup(0.320, 0.013, 4);
+
+            for (int li = 0; li < wordmark.Length; li++)
             {
+                double letterU = 0.405 + (li / (double)(wordmark.Length - 1)) * 0.19;
+                Color c = SampleAt(letterU);
+                Color fg = level > 0.01
+                    ? Blend(Brighten(c, level), Colors.White, 0.52 * level)
+                    : Color.FromRgb(56, 62, 74);
+                var ft = new FormattedText(
+                    wordmark[li].ToString(),
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    FlowDirection.LeftToRight,
+                    typeface,
+                    10.5,
+                    new SolidColorBrush(fg),
+                    dpi);
+                double lx = glassRect.Left + letterU * glassRect.Width - ft.Width * 0.5;
+                double ly = cy - ft.Height * 0.5;
+                dc.DrawText(ft, new Point(lx, ly));
+            }
+
+            DrawSlashGroup(0.640, 0.013, 4);
+
+            DrawBarSlit(0.735, 4.2, 0.68);
+            DrawBarSlit(0.790, 1.5, 0.62);
+            DrawBarSlit(0.855, 4.4, 0.72);
+            DrawBarSlit(0.915, 1.5, 0.62);
+            DrawBarSlit(0.965, 4.4, 0.72);
+        }
+
+        // Interactive segment selection/hover indicators
+        if (ShowInteractiveLeds && list is { Count: > 0 })
+        {
+            for (int i = 0; i < count && i < list.Count; i++)
+            {
+                var segRect = _segmentHitRects[i];
                 bool isSelected = ReferenceEquals(list[i], SelectedLed);
                 bool isHovered = i == _hoveredSegment;
                 if (isSelected)
-                    dc.DrawRoundedRectangle(null, new Pen(Brushes.White, 1.8), segRect, 4, 4);
+                    dc.DrawRoundedRectangle(null, new Pen(Brushes.White, 1.8), new Rect(segRect.Left + 1, segRect.Top + 1, segRect.Width - 2, segRect.Height - 2), 3, 3);
                 else if (isHovered)
-                    dc.DrawRoundedRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(180, 255, 255, 255)), 1.2), segRect, 4, 4);
+                    dc.DrawRoundedRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(180, 255, 255, 255)), 1.2), new Rect(segRect.Left + 1, segRect.Top + 1, segRect.Width - 2, segRect.Height - 2), 3, 3);
             }
         }
+
+        dc.Pop();
     }
 
     private static Color Brighten(Color c, double level)

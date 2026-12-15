@@ -12,6 +12,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using PreySense.Frontend.Services;
+using PreySense.Frontend.ViewModels;
 using PreySense.Frontend.Views;
 
 namespace PreySense.Frontend.Controls.Lighting;
@@ -90,16 +91,25 @@ public partial class AnimationEditorPanel : UserControl
 
     private ILightingEditorHost? _host;
     private LightingKeyboardTopology _topology = LightingKeyboardTopology.PerKey;
+    private LightingLedEditor[]? _zoneSelectors;
+    private int _selectedZone = -1;
     private string? _currentName;
     private LightingMusicReaction _music = LightingMusicReaction.None;
     private int _selectedIndex;
+    private int _playingHighlightIndex = -1;
     private bool _loading;
     private bool _strokeOpen;
     private bool _updatingTools;
     private string? _lastMergeKey;
     private DateTime _lastMergeUtc;
+    private Border? _dragCard;
+    private int _dragSourceIndex = -1;
+    private int _dragTargetIndex = -1;
+    private Point _dragStartPoint;
+    private bool _isDraggingFrame;
 
     public event Action<LightingAnimationData>? AnimationActivated;
+    public event Action<string?>? OverlayEffectChanged;
 
     public AnimationEditorPanel()
     {
@@ -109,12 +119,7 @@ public partial class AnimationEditorPanel : UserControl
         _saveTimer.Tick += (_, _) => SaveCurrent();
 
         _playTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
-        _playTimer.Tick += (_, _) =>
-        {
-            if (_host is null) return;
-            _host.CopyLatestFrame(_liveBuffer);
-            AnimKeyboard.UpdateLiveFrame(_liveBuffer);
-        };
+        _playTimer.Tick += (_, _) => TickPlayPreview();
 
         AnimKeyboard.StrokeStarted += () =>
         {
@@ -123,12 +128,21 @@ public partial class AnimationEditorPanel : UserControl
         };
         AnimKeyboard.KeyPainted += OnCanvasKeyPainted;
 
-        BrushEditor.ColorChanged += (_, rgb) => AnimKeyboard.PaintColorHex = rgb.ToHex();
+        BrushEditor.ColorChanged += (_, rgb) =>
+        {
+            AnimKeyboard.PaintColorHex = rgb.ToHex();
+            if (_currentName is not null && _frames.Count > 0 && _topology != LightingKeyboardTopology.PerKey
+                && _selectedZone >= 0 && BtnEraseTool.IsChecked != true)
+            {
+                ApplyZoneColorToCurrentFrame(_selectedZone, rgb);
+            }
+        };
         BrushEditor.FillAllRequested += rgb =>
         {
             if (_currentName is null || _frames.Count == 0) return;
             Remember();
             Array.Fill(_frames[_selectedIndex].Cells, rgb);
+            ClearSelectedZone();
             OnFrameEdited();
         };
         BrushEditor.ClearAllRequested += () =>
@@ -136,6 +150,7 @@ public partial class AnimationEditorPanel : UserControl
             if (_currentName is null || _frames.Count == 0) return;
             Remember();
             Array.Clear(_frames[_selectedIndex].Cells);
+            ClearSelectedZone();
             OnFrameEdited();
         };
         AnimKeyboard.PaintColorHex = BrushEditor.ActiveColor.ToHex();
@@ -147,13 +162,7 @@ public partial class AnimationEditorPanel : UserControl
     public void Initialize(ILightingEditorHost host, LightingKeyboardTopology topology)
     {
         _host = host;
-        _topology = topology;
-        AnimKeyboard.ZoneCount = topology switch
-        {
-            LightingKeyboardTopology.ThreeZone => 3,
-            LightingKeyboardTopology.FourZone => 4,
-            _ => 0
-        };
+        SyncTopologySelectors(topology);
         BrushEditor.AttachHost(host);
         PopulateStarterMenus();
 
@@ -175,6 +184,11 @@ public partial class AnimationEditorPanel : UserControl
 
     public void UpdateTopology(LightingKeyboardTopology topology)
     {
+        SyncTopologySelectors(topology);
+    }
+
+    private void SyncTopologySelectors(LightingKeyboardTopology topology)
+    {
         _topology = topology;
         AnimKeyboard.ZoneCount = topology switch
         {
@@ -182,6 +196,78 @@ public partial class AnimationEditorPanel : UserControl
             LightingKeyboardTopology.FourZone => 4,
             _ => 0
         };
+
+        if (topology == LightingKeyboardTopology.PerKey)
+        {
+            _zoneSelectors = null;
+            AnimKeyboard.KeysSource = null;
+        }
+        else
+        {
+            int count = topology == LightingKeyboardTopology.ThreeZone ? 3 : 4;
+            if (_zoneSelectors?.Length != count)
+            {
+                _zoneSelectors = Enumerable.Range(0, count)
+                    .Select(i => new LightingLedEditor(new(i, $"Zone {i + 1}"), "#000000"))
+                    .ToArray();
+            }
+            AnimKeyboard.KeysSource = _zoneSelectors;
+        }
+        ClearSelectedZone();
+        PopulateOverlayOptions(topology);
+    }
+
+    public void SyncOverlayFromHost() => SyncOverlayDropdown();
+
+    private void PopulateOverlayOptions(LightingKeyboardTopology topology)
+    {
+        if (_host is null || ComboAnimTypingOverlay is null) return;
+        var items = new List<LightingEffectDescriptor>
+        {
+            new("__NONE__", LocalizationService.Get("None"), LightingCategoryIds.Basic)
+        };
+        items.AddRange(_host.GetOverlayEffects(topology));
+
+        bool was = _loading;
+        _loading = true;
+        try
+        {
+            ComboAnimTypingOverlay.ItemsSource = items;
+        }
+        finally
+        {
+            _loading = was;
+        }
+        SyncOverlayDropdown();
+    }
+
+    private void SyncOverlayDropdown()
+    {
+        if (ComboAnimTypingOverlay?.ItemsSource is not IEnumerable<LightingEffectDescriptor> items)
+            return;
+
+        string? ovId = _host?.Settings.OverlayEffectId;
+        var match = string.IsNullOrWhiteSpace(ovId)
+            ? items.FirstOrDefault()
+            : items.FirstOrDefault(o => string.Equals(o.Id, ovId, StringComparison.OrdinalIgnoreCase))
+              ?? items.FirstOrDefault();
+
+        bool was = _loading;
+        _loading = true;
+        try
+        {
+            ComboAnimTypingOverlay.SelectedItem = match;
+        }
+        finally
+        {
+            _loading = was;
+        }
+    }
+
+    private void ClearSelectedZone()
+    {
+        _selectedZone = -1;
+        AnimKeyboard.SelectedKey = null;
     }
 
     public void FlushAndPause()
@@ -240,7 +326,16 @@ public partial class AnimationEditorPanel : UserControl
         PanelPopulatedEditor.Visibility = hasAnim ? Visibility.Visible : Visibility.Collapsed;
         PanelFrameControls.IsEnabled = hasAnim;
         BtnPlayAnim.IsEnabled = hasAnim;
+        UpdateFrameActionButtons();
         UpdateHistoryButtons();
+    }
+
+    private void UpdateFrameActionButtons()
+    {
+        bool hasAnim = _currentName != null && _frames.Count > 0;
+        if (BtnMoveFrameEarlier is not null) BtnMoveFrameEarlier.IsEnabled = hasAnim && _selectedIndex > 0;
+        if (BtnMoveFrameLater is not null) BtnMoveFrameLater.IsEnabled = hasAnim && _selectedIndex >= 0 && _selectedIndex < _frames.Count - 1;
+        if (BtnApplyTimesAll is not null) BtnApplyTimesAll.IsEnabled = hasAnim && _frames.Count > 1;
     }
 
     private void OpenAnimation(string name)
@@ -257,6 +352,7 @@ public partial class AnimationEditorPanel : UserControl
         LoadFrames(anim);
         _currentName = anim.Name;
         _selectedIndex = 0;
+        ClearSelectedZone();
         ClearNotice();
         RefreshList();
         RebuildStrip();
@@ -295,6 +391,7 @@ public partial class AnimationEditorPanel : UserControl
             int count = _topology == LightingKeyboardTopology.ThreeZone ? 3 : 4;
             int zone = LightingCellGeometry.ZoneOf(cell, count);
             if (zone < 0) return;
+            _selectedZone = zone;
             if (_strokeOpen) Remember();
             _strokeOpen = false;
             foreach (var k in LightingCellGeometry.Keys)
@@ -309,6 +406,29 @@ public partial class AnimationEditorPanel : UserControl
         if (_strokeOpen) Remember();
         _strokeOpen = false;
         cells[cell] = color;
+        OnFrameEdited();
+    }
+
+    private void ApplyZoneColorToCurrentFrame(int zone, LightingRgb rgb)
+    {
+        int count = _topology == LightingKeyboardTopology.ThreeZone ? 3 : 4;
+        if (zone < 0 || zone >= count) return;
+        var cells = _frames[_selectedIndex].Cells;
+        bool anyChanged = false;
+        foreach (var k in LightingCellGeometry.Keys)
+        {
+            if (LightingCellGeometry.ZoneOf(k.Cell, count) == zone && cells[k.Cell] != rgb)
+            {
+                anyChanged = true;
+                break;
+            }
+        }
+        if (!anyChanged) return;
+
+        Remember($"zone:{_selectedIndex}:{zone}");
+        foreach (var k in LightingCellGeometry.Keys)
+            if (LightingCellGeometry.ZoneOf(k.Cell, count) == zone)
+                cells[k.Cell] = rgb;
         OnFrameEdited();
     }
 
@@ -362,6 +482,7 @@ public partial class AnimationEditorPanel : UserControl
 
     private void RebuildStrip()
     {
+        CancelFrameDrag();
         PanelStrip.Children.Clear();
         _thumbs.Clear();
         for (int i = 0; i < _frames.Count; i++)
@@ -406,12 +527,16 @@ public partial class AnimationEditorPanel : UserControl
             card.SetResourceReference(Border.BackgroundProperty, "ElevatedCardBgBrush");
             AutomationProperties.SetName(card, LocalizationService.Format("Lighting_Anim_Frame_0_of_1", idx + 1, _frames.Count));
 
-            card.MouseLeftButtonDown += (_, _) => SelectFrame(idx);
+            card.MouseLeftButtonDown += (_, e) => OnFrameCardMouseDown(card, idx, e);
+            card.MouseMove += (_, e) => OnFrameCardMouseMove(card, e);
+            card.MouseLeftButtonUp += (_, e) => OnFrameCardMouseUp(card, e);
+            card.LostMouseCapture += (_, _) => CancelFrameDrag();
             PanelStrip.Children.Add(card);
             _thumbs.Add((card, thumb, indexLabel, durationLabel));
             UpdateThumb(i);
         }
-        ApplyStripSelectionVisuals(BtnPlayAnim.IsChecked == true ? -1 : _selectedIndex);
+        ApplyStripSelectionVisuals(BtnPlayAnim.IsChecked == true ? _playingHighlightIndex : _selectedIndex);
+        UpdateFrameActionButtons();
     }
 
     private void UpdateThumb(int index)
@@ -441,9 +566,11 @@ public partial class AnimationEditorPanel : UserControl
     private void SelectFrame(int index)
     {
         _selectedIndex = Math.Clamp(index, 0, Math.Max(0, _frames.Count - 1));
+        ClearSelectedZone();
         StopPlaying();
         ApplyStripSelectionVisuals(_selectedIndex);
         ShowSelectedFrame();
+        UpdateFrameActionButtons();
         if (_currentName != null)
             _host?.ActivateAnimation(ToData(), pinnedFrame: _selectedIndex);
     }
@@ -475,6 +602,7 @@ public partial class AnimationEditorPanel : UserControl
     {
         _currentName = name;
         _selectedIndex = 0;
+        ClearSelectedZone();
         if (!SaveCurrent()) return;
         ClearNotice();
         RefreshList();
@@ -816,6 +944,21 @@ public partial class AnimationEditorPanel : UserControl
         SetPlaying(BtnPlayAnim.IsChecked == true);
     }
 
+    internal void TickPlayPreview()
+    {
+        if (_host is null) return;
+        _host.CopyLatestFrame(_liveBuffer);
+        AnimKeyboard.UpdateLiveFrame(_liveBuffer);
+        if (BtnPlayAnim.IsChecked != true) return;
+
+        int activeFrame = _host.ActiveAnimationFrameIndex;
+        if (activeFrame >= 0 && activeFrame < _thumbs.Count && activeFrame != _playingHighlightIndex)
+        {
+            _playingHighlightIndex = activeFrame;
+            ApplyStripSelectionVisuals(activeFrame);
+        }
+    }
+
     private void SetPlaying(bool on)
     {
         if (_host is null || _currentName is null) return;
@@ -824,12 +967,14 @@ public partial class AnimationEditorPanel : UserControl
             var data = ToData();
             _host.ActivateAnimation(data, pinnedFrame: -1, fromStart: true);
             AnimationActivated?.Invoke(data);
-            ApplyStripSelectionVisuals(-1);
+            _playingHighlightIndex = _thumbs.Count > 0 ? 0 : -1;
+            ApplyStripSelectionVisuals(_playingHighlightIndex);
             _playTimer.Start();
         }
         else
         {
             _playTimer.Stop();
+            _playingHighlightIndex = -1;
             SelectFrame(_selectedIndex);
         }
     }
@@ -841,6 +986,7 @@ public partial class AnimationEditorPanel : UserControl
         BtnPlayAnim.IsChecked = false;
         _loading = false;
         _playTimer.Stop();
+        _playingHighlightIndex = -1;
         ApplyStripSelectionVisuals(_selectedIndex);
         ShowSelectedFrame();
     }
@@ -848,9 +994,6 @@ public partial class AnimationEditorPanel : UserControl
     private void BtnFrameMenu_Click(object sender, RoutedEventArgs e)
     {
         if (FrameContextMenu is null) return;
-        MenuMoveEarlier.IsEnabled = _selectedIndex > 0;
-        MenuMoveLater.IsEnabled = _selectedIndex >= 0 && _selectedIndex < _frames.Count - 1;
-        MenuApplyTimesAll.IsEnabled = _frames.Count > 1;
         MenuShiftCopy.IsEnabled = _frames.Count > 0 && _frames.Count < LightingAnimationData.MaxFrames;
         FrameContextMenu.PlacementTarget = BtnFrameMenu;
         FrameContextMenu.Placement = PlacementMode.Bottom;
@@ -957,16 +1100,157 @@ public partial class AnimationEditorPanel : UserControl
     private void BtnMoveEarlier_Click(object sender, RoutedEventArgs e) => MoveSelectedFrame(-1);
     private void BtnMoveLater_Click(object sender, RoutedEventArgs e) => MoveSelectedFrame(1);
 
-    private void MoveSelectedFrame(int delta)
+    private void MoveSelectedFrame(int delta) => MoveFrame(_selectedIndex, _selectedIndex + delta);
+
+    internal void MoveFrame(int fromIndex, int toIndex)
     {
-        int target = _selectedIndex + delta;
-        if (target < 0 || target >= _frames.Count) return;
+        if (fromIndex < 0 || fromIndex >= _frames.Count || toIndex < 0 || toIndex >= _frames.Count || fromIndex == toIndex)
+            return;
+
         Remember();
-        (_frames[_selectedIndex], _frames[target]) = (_frames[target], _frames[_selectedIndex]);
-        _selectedIndex = target;
+        var moved = _frames[fromIndex];
+        _frames.RemoveAt(fromIndex);
+        _frames.Insert(toIndex, moved);
+        _selectedIndex = toIndex;
         RebuildStrip();
         OnFrameEdited();
         if (_selectedIndex < _thumbs.Count) _thumbs[_selectedIndex].Card.BringIntoView();
+    }
+
+    private void OnFrameCardMouseDown(Border card, int index, MouseButtonEventArgs e)
+    {
+        SelectFrame(index);
+        if (_frames.Count <= 1 || index < 0 || index >= _frames.Count)
+            return;
+
+        _dragCard = card;
+        _dragSourceIndex = index;
+        _dragTargetIndex = index;
+        _dragStartPoint = e.GetPosition(PanelStrip);
+        _isDraggingFrame = false;
+        card.CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void OnFrameCardMouseMove(Border card, MouseEventArgs e)
+    {
+        if (!ReferenceEquals(_dragCard, card) || _dragSourceIndex < 0)
+            return;
+
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            CancelFrameDrag();
+            return;
+        }
+
+        Point stripPos = e.GetPosition(PanelStrip);
+        if (!_isDraggingFrame)
+        {
+            double dx = Math.Abs(stripPos.X - _dragStartPoint.X);
+            if (dx < Math.Max(4.0, SystemParameters.MinimumHorizontalDragDistance))
+                return;
+
+            _isDraggingFrame = true;
+            card.Opacity = 0.55;
+            card.Cursor = Cursors.SizeWE;
+        }
+
+        // Auto-scroll horizontally when dragging near the left/right edges of the frame strip viewport.
+        if (StripScroll.ScrollableWidth > 0)
+        {
+            Point viewPos = e.GetPosition(StripScroll);
+            const double EdgeZone = 28.0;
+            const double ScrollStep = 18.0;
+            if (viewPos.X < EdgeZone && StripScroll.HorizontalOffset > 0)
+                StripScroll.ScrollToHorizontalOffset(Math.Max(0.0, StripScroll.HorizontalOffset - ScrollStep));
+            else if (viewPos.X > StripScroll.ViewportWidth - EdgeZone && StripScroll.HorizontalOffset < StripScroll.ScrollableWidth)
+                StripScroll.ScrollToHorizontalOffset(Math.Min(StripScroll.ScrollableWidth, StripScroll.HorizontalOffset + ScrollStep));
+        }
+
+        int dropSlot = ComputeDropSlot(stripPos.X);
+        _dragTargetIndex = dropSlot > _dragSourceIndex ? dropSlot - 1 : dropSlot;
+        UpdateDropIndicator(dropSlot, _dragTargetIndex != _dragSourceIndex);
+    }
+
+    private void OnFrameCardMouseUp(Border card, MouseButtonEventArgs e)
+    {
+        if (!ReferenceEquals(_dragCard, card))
+            return;
+
+        int from = _dragSourceIndex;
+        int to = _dragTargetIndex;
+        bool commit = _isDraggingFrame && from >= 0 && to >= 0 && from != to;
+
+        CancelFrameDrag();
+        if (commit)
+        {
+            MoveFrame(from, to);
+            e.Handled = true;
+        }
+    }
+
+    private void CancelFrameDrag()
+    {
+        var card = _dragCard;
+        _dragCard = null;
+        _dragSourceIndex = -1;
+        _dragTargetIndex = -1;
+        _isDraggingFrame = false;
+
+        if (card is not null)
+        {
+            card.Opacity = 1.0;
+            card.Cursor = Cursors.Hand;
+            if (card.IsMouseCaptured)
+                card.ReleaseMouseCapture();
+        }
+
+        if (FrameDropIndicator is not null)
+            FrameDropIndicator.Visibility = Visibility.Collapsed;
+    }
+
+    private int ComputeDropSlot(double pointerX)
+    {
+        for (int i = 0; i < _thumbs.Count; i++)
+        {
+            var card = _thumbs[i].Card;
+            double left = card.TranslatePoint(new Point(0, 0), PanelStrip).X;
+            double mid = left + (card.ActualWidth * 0.5);
+            if (pointerX < mid)
+                return i;
+        }
+        return _thumbs.Count;
+    }
+
+    private void UpdateDropIndicator(int dropSlot, bool visible)
+    {
+        if (FrameDropIndicator is null) return;
+        if (!visible || _thumbs.Count == 0)
+        {
+            FrameDropIndicator.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        double x;
+        if (dropSlot <= 0)
+        {
+            x = 0.0;
+        }
+        else if (dropSlot >= _thumbs.Count)
+        {
+            var last = _thumbs[^1].Card;
+            x = last.TranslatePoint(new Point(last.ActualWidth, 0), PanelStrip).X + 1.5;
+        }
+        else
+        {
+            var next = _thumbs[dropSlot].Card;
+            x = next.TranslatePoint(new Point(0, 0), PanelStrip).X - 4.5;
+        }
+
+        FrameDropIndicator.Height = Math.Max(0.0, PanelStrip.ActualHeight);
+        Canvas.SetLeft(FrameDropIndicator, Math.Max(0.0, x));
+        Canvas.SetTop(FrameDropIndicator, 0.0);
+        FrameDropIndicator.Visibility = Visibility.Visible;
     }
 
     private void BtnShiftLeft_Click(object sender, RoutedEventArgs e) => ShiftCopy(-1, 0);
@@ -1003,6 +1287,16 @@ public partial class AnimationEditorPanel : UserControl
             _saveTimer.Stop();
             _saveTimer.Start();
         }
+    }
+
+    private void ComboAnimTypingOverlay_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        string? overlayId = ComboAnimTypingOverlay.SelectedItem is LightingEffectDescriptor { Id: not "__NONE__" } desc
+            ? desc.Id
+            : null;
+        _host?.SetOverlayEffect(overlayId);
+        OverlayEffectChanged?.Invoke(overlayId);
     }
 
     // ---- Undo / Redo ----
@@ -1079,6 +1373,19 @@ public partial class AnimationEditorPanel : UserControl
         TextStatus.SetResourceReference(TextBlock.ForegroundProperty, isError ? "WarningTextBrush" : "AccentBrush");
         TextStatus.Visibility = Visibility.Visible;
         TextEmptyStatus.Visibility = Visibility.Collapsed;
+    }
+
+    private void StripScroll_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (StripScroll.ScrollableWidth <= 0 || e.Delta == 0)
+            return;
+
+        double targetOffset = Math.Clamp(
+            StripScroll.HorizontalOffset - (e.Delta * 0.75),
+            0.0,
+            StripScroll.ScrollableWidth);
+        StripScroll.ScrollToHorizontalOffset(targetOffset);
+        e.Handled = true;
     }
 
     private void ClearNotice()

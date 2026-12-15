@@ -407,7 +407,7 @@
     <value>Aydınlatma Modu</value>
   </data>
   <data name="Lighting_Settings" xml:space="preserve">
-    <value>Mod Aydınlatma Ayarları</value>
+    <value>Aydınlatma Ayarları</value>
   </data>
   <data name="Lightning_Storm" xml:space="preserve">
     <value>Yıldırım Fırtınası</value>
@@ -837,7 +837,7 @@
     <value>PreySense • Ayar Seçenekleri</value>
   </data>
   <data name="AppTitle_Lighting_Settings" xml:space="preserve">
-    <value>PreySense • Mod Aydınlatma Ayarları</value>
+    <value>PreySense • Aydınlatma Ayarları</value>
   </data>
   <data name="AppTitle_Game_Configuration" xml:space="preserve">
     <value>PreySense • Oyun Yapılandırması</value>
@@ -2170,7 +2170,7 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
     <value>Yazma</value>
   </data>
   <data name="Lighting_Cat_Keyboard" xml:space="preserve">
-    <value>Yerleşik</value>
+    <value>Donanım</value>
   </data>
   <data name="Lighting_CatDesc_Basic" xml:space="preserve">
     <value>Düz renkler, tuş boyama ve özel animasyonlar.</value>

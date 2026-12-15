@@ -58,14 +58,10 @@
                             </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <MultiTrigger>
-                                <MultiTrigger.Conditions>
-                                    <Condition Property="IsMouseOver" Value="True"/>
-                                    <Condition Property="IsChecked" Value="False"/>
-                                </MultiTrigger.Conditions>
+                            <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Bd" Property="services:Motion.Background" Value="{DynamicResource ButtonHoverBrush}"/>
                                 <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-                            </MultiTrigger>
+                            </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
                                 <Setter Property="FontWeight" Value="SemiBold"/>
@@ -257,7 +253,7 @@
                             <!-- Card 1: Live Keyboard Preview Card -->
                             <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,10">
                                 <StackPanel>
-                                    <Grid Margin="0,0,0,8">
+                                    <Grid x:Name="PreviewHeaderRow" Margin="0,0,0,8" MinHeight="28">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
@@ -271,11 +267,11 @@
                                                 <TextBlock Text="{Binding LightingStudio.TopologyBadgeText}" FontSize="{DynamicResource FontSizeCaption}"
                                                            Foreground="{DynamicResource TextSecondaryBrush}"/>
                                             </Border>
-                                            <Border Background="{DynamicResource ElevatedCardBgBrush}" BorderBrush="{DynamicResource AccentBrush}"
+                                            <Border Background="{DynamicResource ElevatedCardBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}"
                                                     BorderThickness="1" CornerRadius="4" Padding="6,2" VerticalAlignment="Center"
                                                     Visibility="{Binding LightingStudio.IsAudioReactive, Converter={StaticResource BoolToVis}}">
                                                 <TextBlock Text="{loc:Translate Lighting_Badge_Audio}" FontSize="{DynamicResource FontSizeCaption}"
-                                                           Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold"/>
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
                                             </Border>
                                         </StackPanel>
 
@@ -327,6 +323,7 @@
                                                                         ZoneCount="{Binding PreviewKeyboardZoneCount}"
                                                                         CommonColorHex="{Binding SelectedHexColor}"
                                                                         UseIndividualColors="True"
+                                                                        IsInteractive="{Binding LightingStudio.ShowPaintTools}"
                                                                         IsPaintMode="{Binding LightingStudio.IsPaintMode}"
                                                                         IsEraseMode="{Binding LightingStudio.IsEraseMode}"
                                                                         IsEyedropperActive="{Binding LightingStudio.IsEyedropperActive, Mode=TwoWay}"
@@ -382,7 +379,7 @@
                                                                        InputAutomationId="Lighting.SliderKeyboardModeBrightness"/>
                                         </StackPanel>
 
-                                        <!-- Brightness Slider (hidden in Mode) -->
+                                        <!-- Brightness Slider (hidden in Mode and Per-Key hardware modes) -->
                                         <controls:SettingSliderRow x:Name="SliderRgbBrightness"
                                                                    Title="{loc:Translate Brightness}"
                                                                    Minimum="0" Maximum="100"
@@ -399,10 +396,25 @@
                                                         <DataTrigger Binding="{Binding LightingStudio.IsModeSelected}" Value="True">
                                                             <Setter Property="Visibility" Value="Collapsed"/>
                                                         </DataTrigger>
+                                                        <DataTrigger Binding="{Binding LightingStudio.ShowPerKeyHardwareBrightnessControl}" Value="True">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                        </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
                                             </controls:SettingSliderRow.Style>
                                         </controls:SettingSliderRow>
+
+                                        <!-- Per-Key Hardware Brightness Slider -->
+                                        <controls:SettingSliderRow x:Name="SliderPerKeyBrightness"
+                                                                   Title="{loc:Translate Brightness}"
+                                                                   Minimum="0" Maximum="100"
+                                                                   SmallChange="5" LargeChange="5" TickFrequency="5"
+                                                                   IsSnapToTickEnabled="True" SliderSnapStep="5" Unit="%"
+                                                                   Value="{Binding DeviceLightingBrightness, Mode=TwoWay}"
+                                                                   ValueText="{Binding DeviceLightingBrightness, StringFormat='{}{0:0}%'}"
+                                                                   DraftValueChanged="BrightnessSlider_DraftValueChanged"
+                                                                   Visibility="{Binding LightingStudio.ShowPerKeyHardwareBrightnessControl, Converter={StaticResource BoolToVis}}"
+                                                                   InputAutomationId="Lighting.SliderPerKeyBrightness"/>
 
                                         <!-- Static Zone Options -->
                                         <StackPanel Visibility="{Binding LightingStudio.ShowStaticZoneOptions, Converter={StaticResource BoolToVis}}">
@@ -473,6 +485,25 @@
                                             </ComboBox>
                                         </Grid>
 
+                                        <!-- Per-Key Hardware Direction -->
+                                        <Grid Margin="{StaticResource StandardRowMargin}"
+                                              Visibility="{Binding LightingStudio.ShowPerKeyHardwareDirectionSelector, Converter={StaticResource BoolToVis}}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{loc:Translate Direction}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
+                                            <ComboBox x:Name="ComboPerKeyDirection" Grid.Column="1" MinWidth="175" ItemsSource="{Binding DeviceLightingDirections}"
+                                                      SelectedValuePath="Value" SelectedValue="{Binding DeviceLightingDirection}"
+                                                      AutomationProperties.AutomationId="Lighting.ComboPerKeyDirection">
+                                                <ComboBox.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding Name, Converter={StaticResource TranslateConverter}}"/>
+                                                    </DataTemplate>
+                                                </ComboBox.ItemTemplate>
+                                            </ComboBox>
+                                        </Grid>
+
                                         <!-- Hardware Speed -->
                                         <controls:SettingSliderRow x:Name="SliderKbdAnimSpeed"
                                                                    Title="{loc:Translate Animation_Speed}"
@@ -483,6 +514,19 @@
                                                                    DraftValueChanged="NumericSlider_DraftValueChanged"
                                                                    Visibility="{Binding LightingStudio.ShowHardwareSpeedControl, Converter={StaticResource BoolToVis}}"
                                                                    InputAutomationId="Lighting.SliderKbdAnimSpeed"/>
+
+                                        <!-- Per-Key Hardware Speed -->
+                                        <controls:SettingSliderRow x:Name="SliderPerKeyAnimSpeed"
+                                                                   Title="{loc:Translate Animation_Speed}"
+                                                                   Minimum="{Binding DeviceLightingSpeedMinimum}"
+                                                                   Maximum="{Binding DeviceLightingSpeedMaximum}"
+                                                                   SmallChange="1" LargeChange="1"
+                                                                   TickFrequency="1" IsSnapToTickEnabled="True" SliderSnapStep="1"
+                                                                   Value="{Binding DeviceLightingSpeedLevel, Mode=TwoWay}"
+                                                                   ValueText="{Binding DeviceLightingSpeedLevel, StringFormat='{}{0:0}'}"
+                                                                   DraftValueChanged="NumericSlider_DraftValueChanged"
+                                                                   Visibility="{Binding LightingStudio.ShowPerKeyHardwareSpeedControl, Converter={StaticResource BoolToVis}}"
+                                                                   InputAutomationId="Lighting.SliderPerKeyAnimSpeed"/>
 
                                         <!-- Software Speed -->
                                         <controls:SettingSliderRow x:Name="SliderRgbSpeed"
@@ -532,13 +576,18 @@
                                 <Border x:Name="CardColorEditor" Grid.Column="2" Grid.Row="0"
                                         Style="{StaticResource OriginalSectionPanelStyle}" Margin="0"
                                         Visibility="{Binding LightingStudio.ShowColorControls, Converter={StaticResource BoolToVis}}">
-                                    <StackPanel>
-                                        <TextBlock Text="{loc:Translate Lighting_Colors_Header}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,10"/>
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="*"/>
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Grid.Row="0" Text="{loc:Translate Lighting_Colors_Header}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,10"/>
                                         <lighting:ColorEditorPanel x:Name="StudioColorEditor"
+                                                                   Grid.Row="1"
                                                                    ShowAutoColor="{Binding LightingStudio.ShowAutoColor}"
                                                                    ShowEyedropper="True"
                                                                    ShowPaintActions="{Binding LightingStudio.ShowPaintActions}"/>
-                                    </StackPanel>
+                                    </Grid>
                                 </Border>
                             </Grid>
                         </StackPanel>
@@ -564,7 +613,7 @@
                         <!-- Card 1: Physical Device Visual Preview -->
                         <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,10">
                             <StackPanel>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,8">
+                                <StackPanel x:Name="SecondaryPreviewHeader" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,8">
                                     <Path Fill="{DynamicResource TextPrimaryBrush}"
                                           Stretch="Uniform"
                                           Width="15" Height="15"
@@ -572,14 +621,11 @@
                                           VerticalAlignment="Center">
                                         <Path.Style>
                                             <Style TargetType="Path">
-                                                <Setter Property="Data" Value="{StaticResource Brand.PredatorLogo}"/>
+                                                <Setter Property="Data" Value="{StaticResource Brand.PredatorNeoLogo}"/>
                                                 <Setter Property="Visibility" Value="Collapsed"/>
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding SecondaryPreviewKind}" Value="CoverLogo">
                                                         <Setter Property="Visibility" Value="Visible"/>
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding IsNeoCoverLogo}" Value="True">
-                                                        <Setter Property="Data" Value="{StaticResource Brand.PredatorNeoLogo}"/>
                                                     </DataTrigger>
                                                 </Style.Triggers>
                                             </Style>
@@ -603,12 +649,7 @@
                                             </Style>
                                         </controls:ThemedIcon.Style>
                                     </controls:ThemedIcon>
-                                    <TextBlock Text="{Binding SecondaryDeviceTitle}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,8,0"/>
-                                    <Border Background="{DynamicResource ElevatedCardBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}"
-                                            BorderThickness="1" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding SecondaryActiveModeLabel}" FontSize="{DynamicResource FontSizeCaption}"
-                                                   Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                    </Border>
+                                    <TextBlock Text="{Binding SecondaryDeviceTitle}" Style="{StaticResource OriginalSectionTitleStyle}"/>
                                 </StackPanel>
 
                                 <Border Background="#111317" BorderBrush="#282C34"
@@ -720,13 +761,18 @@
                             <Border x:Name="CardSecondaryColorEditor" Grid.Column="2" Grid.Row="0"
                                     Style="{StaticResource OriginalSectionPanelStyle}" Margin="0"
                                     Visibility="{Binding ShowSecondaryColorEditor, Converter={StaticResource BoolToVis}}">
-                                <StackPanel>
-                                    <TextBlock Text="{loc:Translate Lighting_Colors_Header}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,10"/>
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Grid.Row="0" Text="{loc:Translate Lighting_Colors_Header}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,10"/>
                                     <lighting:ColorEditorPanel x:Name="SecondaryColorEditor"
+                                                               Grid.Row="1"
                                                                ShowAutoColor="False"
                                                                ShowEyedropper="False"
                                                                ShowPaintActions="False"/>
-                                </StackPanel>
+                                </Grid>
                             </Border>
                         </Grid>
                     </StackPanel>

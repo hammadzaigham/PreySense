@@ -27,6 +27,8 @@ public partial class MainViewModel
         _deviceLightingDebouncer.Debounce(() => { _deviceLightingEditPending = false; _ = ApplySelectedLightingDeviceAsync(); });
     }
 
+    internal void RequestDeviceLightingApply() => ScheduleDeviceLighting();
+
     private void OnLightingLedColorEdited(object? sender, PropertyChangedEventArgs e)
     {
         if (_loadingDeviceEditor || _propagatingKeyColor || e.PropertyName != nameof(LightingLedEditor.ColorHex)) return;
@@ -281,7 +283,11 @@ public partial class MainViewModel
             if (!SetProperty(ref _selectedLightingKey, value)) return;
             OnPropertyChanged(nameof(HasSelectedLightingKey));
             if (value is null) return;
-            if (!DeviceLightingIndividualColors)
+            if (ShowIndividualLightingEditors
+                && !IsLegacyKeyboardEditorVisible
+                && !IsSoftwareEffectTag(_lightingEffectTag)
+                && (!IsPerKeyKeyboard || IsDirectLightingDeviceMode)
+                && !DeviceLightingIndividualColors)
             {
                 foreach (var key in LightingLedEditors) key.ColorHex = DeviceLightingColorHex;
                 DeviceLightingIndividualColors = true;

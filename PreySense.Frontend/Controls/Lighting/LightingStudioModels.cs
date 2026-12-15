@@ -514,5 +514,6 @@ public interface ILightingEditorHost
     void ExportAnimation(LightingAnimationData animation, string filePath);
     LightingAnimationData? CreateStarterAnimation(string starterKey, LightingRgb brushColor);
     void ActivateAnimation(LightingAnimationData? animation, int pinnedFrame = -1, bool fromStart = false);
+    int ActiveAnimationFrameIndex => -1;
     IReadOnlyList<string> StarterNames { get; }
 }

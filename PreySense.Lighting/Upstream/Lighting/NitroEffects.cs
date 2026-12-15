@@ -372,7 +372,7 @@ public sealed class ZoneFlashEffect : ZoneEffect
         for (int z = 0; z < count; z++)
         {
             level[z] = Math.Max(0, level[z] - fade);
-            zones[z] = ctx.Accent(hues[z]).Scale(level[z]);
+            zones[z] = (ctx.Settings.AutoColor ? Rgb.FromHsv(hues[z]) : ctx.Settings.Color).Scale(level[z]);
         }
     }
 }
@@ -410,7 +410,7 @@ public sealed class TypingRippleEffect : ZoneEffect
         foreach (var (origin, start, hue) in active)
         {
             double age = ctx.RealTime - start;
-            var color = ctx.Accent(hue);
+            var color = ctx.Settings.AutoColor ? Rgb.FromHsv(hue) : ctx.Settings.Color;
             for (int z = 0; z < count; z++)
             {
                 double arrival = Math.Abs(z - origin) * ZoneDelay;

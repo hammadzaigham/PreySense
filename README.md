@@ -56,11 +56,11 @@ No installer is required. Settings live in `preysense.json` beside `PreySense.ex
 
 | Lighting Studio | Effect Gallery | Custom Animations |
 | :---: | :---: | :---: |
-| <img src="pics/v3.4.4/Lighting.png" alt="Unified Lighting Studio with live preview" width="260"> | <img src="pics/v3.4.4/Lighting-Gallery.png" alt="Searchable Lighting Effect Gallery" width="260"> | <img src="pics/v3.4.4/Lighting-Animations.png" alt="Custom Animation Timeline Editor" width="260"> |
+| <img src="pics/v3.4.5/Lighting.png" alt="Unified Lighting Studio with live preview" width="260"> | <img src="pics/v3.4.5/Lighting-Gallery.png" alt="Searchable Lighting Effect Gallery" width="260"> | <img src="pics/v3.4.5/Lighting-Animations.png" alt="Custom Animation Timeline Editor" width="260"> |
 
 | Static & Zone Control | Turbo Key | Cover Logo |
 | :---: | :---: | :---: |
-| <img src="pics/v3.4.4/Lighting-Static.png" alt="Static color and zone painting" width="260"> | <img src="pics/v3.4.4/Lighting-Turbo-Key.png" alt="Unified Turbo Key editor and live preview" width="260"> | <img src="pics/v3.4.4/Lighting-Cover-Logo.png" alt="Unified Cover Logo editor and Predator emblem preview" width="260"> |
+| <img src="pics/v3.4.5/Lighting-Static.png" alt="Static color and zone painting" width="260"> | <img src="pics/v3.4.5/Lighting-Turbo-Key.png" alt="Unified Turbo Key editor and live preview" width="260"> | <img src="pics/v3.4.5/Lighting-Cover-Logo.png" alt="Unified Cover Logo editor and Predator emblem preview" width="260"> |
 
 | Hardware tuning | Hardware Diagnostics | Graphite / Light / Glass / Predator |
 | :---: | :---: | :---: |
@@ -121,6 +121,6 @@ Contributors: read the [Developer Documentation](docs/developer/README.md), [Arc
 
 ## License
 
-Beginning with **v3.4.3**, PreySense is free and open-source software licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Prior public releases (v3.3.6.7 and earlier) remain licensed under the MIT License as originally published.
+Beginning with **v3.4.5**, PreySense is free and open-source software licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Prior public releases (v3.4.3 and earlier) remain licensed under the MIT License as originally published.
 
 PreySense is an independent project and is not affiliated with Acer.

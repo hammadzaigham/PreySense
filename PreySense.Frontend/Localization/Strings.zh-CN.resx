@@ -407,7 +407,7 @@
     <value>灯光模式</value>
   </data>
   <data name="Lighting_Settings" xml:space="preserve">
-    <value>模式灯光设置</value>
+    <value>灯光设置</value>
   </data>
   <data name="Lightning_Storm" xml:space="preserve">
     <value>雷暴</value>
@@ -837,7 +837,7 @@
     <value>PreySense • 调校设置</value>
   </data>
   <data name="AppTitle_Lighting_Settings" xml:space="preserve">
-    <value>PreySense • 模式灯光设置</value>
+    <value>PreySense • 灯光设置</value>
   </data>
   <data name="AppTitle_Game_Configuration" xml:space="preserve">
     <value>PreySense • 游戏配置</value>
@@ -2170,7 +2170,7 @@
     <value>打字</value>
   </data>
   <data name="Lighting_Cat_Keyboard" xml:space="preserve">
-    <value>内置灯效</value>
+    <value>硬件内置</value>
   </data>
   <data name="Lighting_CatDesc_Basic" xml:space="preserve">
     <value>纯色、按键涂色与自定义动画。</value>

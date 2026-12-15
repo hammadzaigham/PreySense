@@ -407,7 +407,7 @@
     <value>Modo de iluminación</value>
   </data>
   <data name="Lighting_Settings" xml:space="preserve">
-    <value>Ajustes del modo de iluminación</value>
+    <value>Ajustes de iluminación</value>
   </data>
   <data name="Lightning_Storm" xml:space="preserve">
     <value>Tormenta</value>
@@ -837,7 +837,7 @@
     <value>PreySense • Ajustes de hardware</value>
   </data>
   <data name="AppTitle_Lighting_Settings" xml:space="preserve">
-    <value>PreySense • Ajustes del modo de iluminación</value>
+    <value>PreySense • Ajustes de iluminación</value>
   </data>
   <data name="AppTitle_Game_Configuration" xml:space="preserve">
     <value>PreySense • Configuración del juego</value>
@@ -2170,7 +2170,7 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
     <value>Escritura</value>
   </data>
   <data name="Lighting_Cat_Keyboard" xml:space="preserve">
-    <value>Integrados</value>
+    <value>Hardware</value>
   </data>
   <data name="Lighting_CatDesc_Basic" xml:space="preserve">
     <value>Colores lisos, pintura por tecla y animaciones.</value>

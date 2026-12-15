@@ -103,21 +103,6 @@ public sealed class LightingEditorViewModel : ObservableObject
         set
         {
             if (!SetProperty(ref _selectedEffect, value)) return;
-            OnPropertyChanged(nameof(IsAudioReactive));
-            OnPropertyChanged(nameof(IsModeSelected));
-            OnPropertyChanged(nameof(ShowOverlaySelector));
-            OnPropertyChanged(nameof(ShowColorControls));
-            OnPropertyChanged(nameof(ShowAutoColor));
-            OnPropertyChanged(nameof(ShowSpeedControl));
-            OnPropertyChanged(nameof(ShowHardwareSpeedControl));
-            OnPropertyChanged(nameof(ShowSoftwareSpeedControl));
-            OnPropertyChanged(nameof(ShowDirectionSelector));
-            OnPropertyChanged(nameof(ShowStaticZoneOptions));
-            OnPropertyChanged(nameof(ShowZoneBrightness));
-            OnPropertyChanged(nameof(ShowPaintTools));
-            OnPropertyChanged(nameof(ShowPaintActions));
-            OnPropertyChanged(nameof(ShowAnimationQuickAction));
-            OnPropertyChanged(nameof(ActiveEffectTitle));
             if (!_isSyncing && value != null)
             {
                 _isSyncing = true;
@@ -130,6 +115,7 @@ public sealed class LightingEditorViewModel : ObservableObject
                     _isSyncing = false;
                 }
             }
+            NotifyVisibilityProperties();
         }
     }
 
@@ -211,18 +197,33 @@ public sealed class LightingEditorViewModel : ObservableObject
         && !IsFollowModeTag(_main.LightingEffectTag)
         && !string.Equals(_main.LightingEffectTag, "HW:0", StringComparison.OrdinalIgnoreCase);
 
-    public bool ShowColorControls =>
-        !IsModeSelected && SelectedEffect?.Id == "static";
+    public bool IsPerKeyHardwareMode =>
+        _main.IsPerKeyKeyboard && !IsModeSelected && !MainViewModel.IsSoftwareEffectTag(_main.LightingEffectTag);
 
-    public bool ShowAutoColor => false;
+    public bool ShowPerKeyHardwareBrightnessControl => IsPerKeyHardwareMode;
+
+    public bool ShowColorControls =>
+        !IsModeSelected
+        && (SelectedEffect?.Id is "static" or "kb-static" or "nitro-type-ripple" or "nitro-type-flash" or "reactive" or "ripple"
+            || (IsPerKeyHardwareMode && _main.SelectedLightingDeviceMode?.SupportsColorFields == true));
+
+    public bool ShowAutoColor =>
+        !IsModeSelected
+        && ShowColorControls
+        && (SelectedEffect?.Id is "nitro-type-ripple" or "nitro-type-flash" or "reactive" or "ripple"
+            || (IsPerKeyHardwareMode && _main.HasDeviceLightingRandomColors));
 
     public bool ShowSpeedControl =>
         !IsModeSelected
-        && (SelectedEffect?.SupportsSpeed ?? false)
+        && SelectedEffect is { SupportsSpeed: true, UsesAudio: false, UsesKeys: false }
+        && SelectedEffect.Category is not (LightingCategoryIds.Music or LightingCategoryIds.Typing)
         && !string.Equals(_main.LightingEffectTag, "HW:0", StringComparison.OrdinalIgnoreCase);
 
     public bool ShowHardwareSpeedControl =>
         ShowSpeedControl && SelectedEffect?.IsHardwareEffect == true && !_main.IsPerKeyKeyboard;
+
+    public bool ShowPerKeyHardwareSpeedControl =>
+        ShowSpeedControl && SelectedEffect?.IsHardwareEffect == true && _main.IsPerKeyKeyboard && _main.HasDeviceLightingSpeed;
 
     public bool ShowSoftwareSpeedControl =>
         ShowSpeedControl && SelectedEffect?.IsHardwareEffect == false;
@@ -232,6 +233,9 @@ public sealed class LightingEditorViewModel : ObservableObject
         && SelectedEffect?.IsHardwareEffect == true
         && SelectedEffect.SupportsDirection
         && _main.HasKeyboardLightingDirection;
+
+    public bool ShowPerKeyHardwareDirectionSelector =>
+        IsPerKeyHardwareMode && SelectedEffect?.IsHardwareEffect == true && _main.HasDeviceLightingDirection;
 
     public bool ShowStaticZoneOptions =>
         IsZoneKeyboard
@@ -348,8 +352,12 @@ public sealed class LightingEditorViewModel : ObservableObject
             var c2 = LightingRgb.ParseOrDefault(_main.SecondaryHexColor, LightingRgb.SecondaryPink);
             _host.Settings.Color = c1;
             _host.Settings.Color2 = c2;
-            _host.Settings.AutoColor = _main.IsLightingAutoColor;
-            _host.Settings.Brightness = _main.IsPerKeyKeyboard ? _main.DeviceLightingBrightness : _main.RgbBrightness;
+            _host.Settings.AutoColor = IsPerKeyHardwareMode && _main.HasDeviceLightingRandomColors
+                ? _main.DeviceLightingRandomColors
+                : _main.IsLightingAutoColor;
+            _host.Settings.Brightness = _main.IsPerKeyKeyboard && !MainViewModel.IsSoftwareEffectTag(_main.LightingEffectTag)
+                ? _main.DeviceLightingBrightness
+                : _main.RgbBrightness;
             int spd = _main.IsPerKeyKeyboard && !MainViewModel.IsSoftwareEffectTag(_main.LightingEffectTag)
                 ? _main.DeviceLightingSpeed
                 : _main.RgbSpeed;
@@ -408,13 +416,17 @@ public sealed class LightingEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(TopologyBadgeText));
         OnPropertyChanged(nameof(IsAudioReactive));
         OnPropertyChanged(nameof(IsModeSelected));
+        OnPropertyChanged(nameof(IsPerKeyHardwareMode));
+        OnPropertyChanged(nameof(ShowPerKeyHardwareBrightnessControl));
         OnPropertyChanged(nameof(ShowOverlaySelector));
         OnPropertyChanged(nameof(ShowColorControls));
         OnPropertyChanged(nameof(ShowAutoColor));
         OnPropertyChanged(nameof(ShowSpeedControl));
         OnPropertyChanged(nameof(ShowHardwareSpeedControl));
+        OnPropertyChanged(nameof(ShowPerKeyHardwareSpeedControl));
         OnPropertyChanged(nameof(ShowSoftwareSpeedControl));
         OnPropertyChanged(nameof(ShowDirectionSelector));
+        OnPropertyChanged(nameof(ShowPerKeyHardwareDirectionSelector));
         OnPropertyChanged(nameof(ShowStaticZoneOptions));
         OnPropertyChanged(nameof(ShowZoneBrightness));
         OnPropertyChanged(nameof(ShowPaintTools));
@@ -435,16 +447,26 @@ public sealed class LightingEditorViewModel : ObservableObject
         _host.Settings.AutoColor = autoColor;
 
         _main.SecondaryHexColor = color2.ToHex();
-        _main.IsLightingAutoColor = autoColor;
+        if (IsPerKeyHardwareMode && _main.HasDeviceLightingRandomColors)
+            _main.DeviceLightingRandomColors = autoColor;
+        else
+            _main.IsLightingAutoColor = autoColor;
 
         if (_main.IsPerKeyKeyboard && !MainViewModel.IsSoftwareEffectTag(_main.LightingEffectTag))
         {
             string hex = color1.ToHex();
             _main.DeviceLightingColorHex = hex;
-            if (_main.IsDirectLightingDeviceMode && !_main.DeviceLightingIndividualColors)
+            if (_main.IsDirectLightingDeviceMode)
             {
-                foreach (var led in _main.LightingLedEditors)
-                    led.ColorHex = hex;
+                if (!IsPaintMode && !IsEraseMode && (_main.SelectedLightingKey != null || _main.SelectedLightingKeys.Count > 0))
+                {
+                    _main.SetSelectedLightingKeysColor(hex);
+                }
+                else if (!_main.DeviceLightingIndividualColors)
+                {
+                    foreach (var led in _main.LightingLedEditors)
+                        led.ColorHex = hex;
+                }
             }
         }
         else
@@ -505,11 +527,21 @@ public sealed class LightingEditorViewModel : ObservableObject
 
     private void ApplySelectedEffectToMain(LightingEffectDescriptor effect)
     {
+        bool wasSoftware = MainViewModel.IsSoftwareEffectTag(_main.LightingEffectTag);
         _host.SelectEffect(effect.Id);
         if (effect.Id == "mode")
         {
-            if (_main.IsPerKeyKeyboard && _main.LightingDeviceModes.FirstOrDefault(m => m.Value == PreySense.Rgb.ModeKeyLighting.FollowOperatingMode) is { } modeFollow)
-                _main.SelectedLightingDeviceMode = modeFollow;
+            if (_main.IsPerKeyKeyboard)
+            {
+                var modeFollow = _main.LightingDeviceModes.FirstOrDefault(m => m.Value == PreySense.Rgb.ModeKeyLighting.FollowOperatingMode);
+                bool modeChanged = modeFollow != null && !ReferenceEquals(_main.SelectedLightingDeviceMode, modeFollow);
+                if (modeFollow != null)
+                    _main.SelectedLightingDeviceMode = modeFollow;
+                _main.SetLightingEffect("MODE");
+                if (wasSoftware || !modeChanged)
+                    _main.RequestDeviceLightingApply();
+                return;
+            }
             _main.SetLightingEffect("MODE");
             return;
         }
@@ -519,17 +551,23 @@ public sealed class LightingEditorViewModel : ObservableObject
                 && int.TryParse(effect.HardwareTag.AsSpan(3), out int hwModeId))
             {
                 var mode = _main.LightingDeviceModes.FirstOrDefault(m => m.Value == hwModeId);
+                bool modeChanged = mode != null && !ReferenceEquals(_main.SelectedLightingDeviceMode, mode);
                 if (mode != null)
                     _main.SelectedLightingDeviceMode = mode;
                 _main.SetLightingEffect(effect.HardwareTag);
+                if (wasSoftware || !modeChanged)
+                    _main.RequestDeviceLightingApply();
                 return;
             }
             if (effect.Id is "static" or "custom")
             {
                 var direct = _main.LightingDeviceModes.FirstOrDefault(m => m.Value == -1);
+                bool modeChanged = direct != null && !ReferenceEquals(_main.SelectedLightingDeviceMode, direct);
                 if (direct != null)
                     _main.SelectedLightingDeviceMode = direct;
                 _main.SetLightingEffect("HW:0");
+                if (wasSoftware || !modeChanged)
+                    _main.RequestDeviceLightingApply();
                 return;
             }
 

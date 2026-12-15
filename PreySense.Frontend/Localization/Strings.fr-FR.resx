@@ -407,7 +407,7 @@
     <value>Mode d’éclairage</value>
   </data>
   <data name="Lighting_Settings" xml:space="preserve">
-    <value>Paramètres du mode d’éclairage</value>
+    <value>Paramètres d’éclairage</value>
   </data>
   <data name="Lightning_Storm" xml:space="preserve">
     <value>Orage</value>
@@ -837,7 +837,7 @@
     <value>PreySense • Paramètres de réglage</value>
   </data>
   <data name="AppTitle_Lighting_Settings" xml:space="preserve">
-    <value>PreySense • Paramètres du mode d’éclairage</value>
+    <value>PreySense • Paramètres d’éclairage</value>
   </data>
   <data name="AppTitle_Game_Configuration" xml:space="preserve">
     <value>PreySense • Configuration du jeu</value>
@@ -2170,7 +2170,7 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
     <value>Frappe</value>
   </data>
   <data name="Lighting_Cat_Keyboard" xml:space="preserve">
-    <value>Intégrés</value>
+    <value>Matériel</value>
   </data>
   <data name="Lighting_CatDesc_Basic" xml:space="preserve">
     <value>Couleurs unies, peinture et animations.</value>

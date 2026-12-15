@@ -67,7 +67,7 @@
     <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
     <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}" />
     <Setter Property="MinHeight" Value="30" />
-    <Setter Property="Padding" Value="10,0" />
+    <Setter Property="Padding" Value="8,0" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="FocusVisualStyle" Value="{x:Null}" />
     <Setter Property="SnapsToDevicePixels" Value="True" />
@@ -80,7 +80,7 @@
                   BorderThickness="{TemplateBinding BorderThickness}"
                   CornerRadius="6"
                   SnapsToDevicePixels="True">
-            <Grid Margin="{TemplateBinding Padding}">
+            <Grid>
               <ScrollViewer x:Name="PART_ContentHost"
                             Margin="0"
                             Padding="0"
@@ -90,8 +90,8 @@
                             VerticalScrollBarVisibility="Hidden" />
               <TextBlock x:Name="PlaceholderText"
                          Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
-                         Margin="2,0,0,0"
-                         Padding="0"
+                         Margin="{TemplateBinding Padding}"
+                         Padding="2,0,0,0"
                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                          HorizontalAlignment="Left"
                          FontFamily="{TemplateBinding FontFamily}"
@@ -155,7 +155,7 @@
     <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CaretBrush" Value="{DynamicResource AccentBrush}" />
-    <Setter Property="Padding" Value="10,0" />
+    <Setter Property="Padding" Value="8,0" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="FocusVisualStyle" Value="{x:Null}" />
     <Setter Property="SnapsToDevicePixels" Value="True" />
@@ -169,7 +169,8 @@
                   CornerRadius="6"
                   SnapsToDevicePixels="True">
             <ScrollViewer x:Name="PART_ContentHost"
-                          Margin="{TemplateBinding Padding}"
+                          Margin="0"
+                          Padding="0"
                           VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                           Focusable="False"
                           HorizontalScrollBarVisibility="Hidden"
@@ -403,14 +404,10 @@
             </Grid>
           </Border>
           <ControlTemplate.Triggers>
-            <MultiTrigger>
-              <MultiTrigger.Conditions>
-                <Condition Property="IsMouseOver" Value="True"/>
-                <Condition Property="IsChecked" Value="False"/>
-              </MultiTrigger.Conditions>
+            <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="border" Property="services:Motion.Background" Value="{DynamicResource ButtonHoverBrush}" />
               <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-            </MultiTrigger>
+            </Trigger>
             <MultiTrigger>
               <MultiTrigger.Conditions>
                 <Condition Property="IsPressed" Value="True"/>

@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Beginning with **v3.4.3**, PreySense is licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** (see [`LICENSE`](LICENSE)). Prior public releases (v3.3.6.7 and earlier) remain licensed under the MIT License as originally published.
+Beginning with **v3.4.5**, PreySense is licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** (see [`LICENSE`](LICENSE)). Prior public releases (v3.4.3 and earlier) remain licensed under the MIT License as originally published.
 
 PreySense incorporates, derives from, or bundles the following third-party open-source components and dependencies. Research-only references that did not contribute source code are documented in [`docs/engineering-references.md`](docs/engineering-references.md) and [`README.md`](README.md).
 

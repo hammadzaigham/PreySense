@@ -342,7 +342,10 @@ namespace PreySense.Frontend.ViewModels
                     if (_hw is ProductionHardwareService prodLighting)
                     {
                         prodLighting.Wmi.OemLighting.ReassertPlatformEnablement();
+                        if (string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase))
+                            prodLighting.Wmi.ResetHardwareTimeoutSuppression();
                         prodLighting.LightingEngine.InvalidateAllSinks();
+                        PreySense.Helpers.KeyboardActivity.NoteActivity();
                         prodLighting.LightingEngine.WakeFromInput();
                     }
                     await ApplySavedLightingAsync();

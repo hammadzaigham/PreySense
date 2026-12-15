@@ -284,6 +284,8 @@ public sealed class ReactiveKeysEffect : IEffect
     const double FadeSeconds = 0.8;
 
     readonly double[] heat = new double[Frame.CellCount];
+    readonly double[] hues = new double[Frame.CellCount];
+    readonly Random random = new();
 
     public string Id => "reactive";
     public string Name => "Reactive keys";
@@ -292,12 +294,18 @@ public sealed class ReactiveKeysEffect : IEffect
 
     public void Render(Frame frame, in EffectContext ctx)
     {
-        foreach (int cell in ctx.Presses) heat[cell] = 1;
+        foreach (int cell in ctx.Presses)
+        {
+            heat[cell] = 1;
+            hues[cell] = random.NextDouble() * 360;
+        }
         double cooling = ctx.DeltaTime * ctx.Settings.Speed / FadeSeconds;
         for (int cell = 0; cell < Frame.CellCount; cell++)
         {
             heat[cell] = Math.Max(0, heat[cell] - cooling);
-            frame[cell] = Rgb.Lerp(ctx.Settings.Color, ctx.Settings.Color2, heat[cell]);
+            var flash = ctx.Settings.AutoColor ? Rgb.FromHsv(hues[cell]) : ctx.Settings.Color2;
+            var resting = ctx.Settings.AutoColor ? Rgb.Black : ctx.Settings.Color;
+            frame[cell] = Rgb.Lerp(resting, flash, heat[cell]);
         }
     }
 }
@@ -309,7 +317,8 @@ public sealed class RippleEffect : IEffect
     const double KeysPerSecond = 12, LifetimeSeconds = 1.2, RingWidth = 1.0;
     const int MaxRipples = 32;
 
-    readonly List<(double X, double Y, double Start)> ripples = [];
+    readonly List<(double X, double Y, double Start, double Hue)> ripples = [];
+    readonly Random random = new();
 
     public string Id => "ripple";
     public string Name => "Typing ripple";
@@ -322,7 +331,7 @@ public sealed class RippleEffect : IEffect
         foreach (int cell in ctx.Presses)
         {
             if (PhysicalLayout.ForCell(cell) is { } origin)
-                ripples.Add((origin.CenterX / PhysicalLayout.Pitch, origin.CenterY / PhysicalLayout.Pitch, ctx.Time));
+                ripples.Add((origin.CenterX / PhysicalLayout.Pitch, origin.CenterY / PhysicalLayout.Pitch, ctx.Time, random.NextDouble() * 360));
         }
         double now = ctx.Time;
         ripples.RemoveAll(r => now - r.Start > LifetimeSeconds);
@@ -332,15 +341,20 @@ public sealed class RippleEffect : IEffect
         {
             if (PhysicalLayout.ForCell(cell) is not { } rect) continue;   // no key there
             double x = rect.CenterX / PhysicalLayout.Pitch, y = rect.CenterY / PhysicalLayout.Pitch;
-            double intensity = 0;
+            var best = Rgb.Black;
             foreach (var r in ripples)
             {
                 double age = now - r.Start;
                 double distance = Math.Sqrt((x - r.X) * (x - r.X) + (y - r.Y) * (y - r.Y));
                 double ring = 1 - Math.Abs(distance - age * KeysPerSecond) / RingWidth;
-                if (ring > 0) intensity = Math.Max(intensity, ring * (1 - age / LifetimeSeconds));
+                if (ring > 0)
+                {
+                    double intensity = ring * (1 - age / LifetimeSeconds);
+                    var color = ctx.Settings.AutoColor ? Rgb.FromHsv(r.Hue) : ctx.Settings.Color2;
+                    best = EffectMath.Max(best, color.Scale(intensity));
+                }
             }
-            frame[cell] = ctx.Settings.Color2.Scale(intensity);
+            frame[cell] = best;
         }
     }
 }

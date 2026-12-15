@@ -135,6 +135,7 @@ public partial class MainViewModel
                 if (_hw is ProductionHardwareService prod)
                 {
                     var engine = prod.LightingEngine;
+                    _hw.NoteKeyboardBrightness(brightness);
                     engine.IdleTimeoutSeconds = keyboard.BacklightTimeoutSeconds;
                     double speedMultiplier = Math.Clamp(0.2 + (Math.Clamp(keyboard.Speed, 0, 100) / 100.0) * 2.8, 0.1, 4.0);
                     int zoneCount = KeyboardZoneCount;
@@ -153,7 +154,7 @@ public partial class MainViewModel
                     engine.UpdateSettings(s =>
                     {
                         s.Color = ToEngineRgb(color);
-                        s.Color2 = ToEngineRgb(color2);
+                        s.Color2 = softwareEffect is RippleEffect ? ToEngineRgb(color) : ToEngineRgb(color2);
                         s.Speed = speedMultiplier;
                         s.AutoColor = keyboard.AutoColor;
                         s.ZoneCount = zoneCount;
@@ -165,6 +166,8 @@ public partial class MainViewModel
                             : null;
                     engine.Effect = softwareEffect;
                     prod.SyncAuxiliarySinkConfigs(sharedLighting);
+                    PreySense.Helpers.KeyboardActivity.NoteActivity();
+                    engine.WakeFromInput();
                     engine.Start();
                     engineDrivesContinuous = engine.IsContinuousEffectSelected;
                 }
@@ -196,6 +199,11 @@ public partial class MainViewModel
             {
                 prod.LightingEngine.BrightnessPercent = brightness;
                 engineDrivesContinuous = prod.LightingEngine.IsContinuousEffectSelected;
+                if (brightness > 0 && engineDrivesContinuous)
+                {
+                    PreySense.Helpers.KeyboardActivity.NoteActivity();
+                    prod.LightingEngine.WakeFromInput();
+                }
             }
         }
 
@@ -234,9 +242,9 @@ public partial class MainViewModel
             && AnyModeKeySyncWithKeyboard()
             && ApplySyncedModeKeyDevices(keyboard);
 
-        if ((fullKeyboard || request.Work.HasFlag(LightingWork.Timeout)
-            || (explicitCoverWrite && wroteCover) || (brightnessOnly && (wroteCover || wroteModeKey)))
-            && !engineDrivesContinuous)
+        if (request.Work.HasFlag(LightingWork.Timeout)
+            || ((fullKeyboard || (explicitCoverWrite && wroteCover) || (brightnessOnly && (wroteCover || wroteModeKey)))
+                && !engineDrivesContinuous))
         {
             TryApplyLightingTimeout(keyboard.BacklightTimeoutSeconds);
         }

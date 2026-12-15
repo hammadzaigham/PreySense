@@ -512,6 +512,7 @@ public class SharedUiRegressionTests
         StringAssert.Contains(gamesXaml, "x:Name=\"SteamGridDbApiKeyBox\"");
         StringAssert.Contains(gamesXaml, "Style=\"{StaticResource RoundedPasswordBoxStyle}\"");
         StringAssert.Contains(gamesXaml, "Clear_Cache");
+        Assert.IsFalse(gamesXaml.Contains("FontSize=\"{DynamicResource FontSizeSection}\"", StringComparison.Ordinal));
         Assert.IsFalse(gamesXaml.Contains("SaveSteamGridDbKey_Click", StringComparison.Ordinal));
         Assert.IsFalse(gamesXaml.Contains("ClearSteamGridDbKey_Click", StringComparison.Ordinal));
         Assert.IsFalse(gamesXaml.Contains("{loc:Translate Clear}", StringComparison.Ordinal));

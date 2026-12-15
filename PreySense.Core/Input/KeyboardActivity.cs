@@ -19,9 +19,11 @@ namespace PreySense.Helpers
         public static void RegisterScanHook() => Interlocked.Increment(ref _activeScanHooks);
         public static void UnregisterScanHook() => Interlocked.Decrement(ref _activeScanHooks);
 
+        public static void NoteActivity() => Volatile.Write(ref _lastKeyTick, Environment.TickCount);
+
         public static void NoteKeyDown()
         {
-            Volatile.Write(ref _lastKeyTick, Environment.TickCount);
+            NoteActivity();
             var handlers = KeyDown;
             if (handlers == null) return;
             foreach (Action subscriber in handlers.GetInvocationList())
