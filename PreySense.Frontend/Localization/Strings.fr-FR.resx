@@ -2376,7 +2376,4 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Lighting_Anim_Generation_Failed" xml:space="preserve">
     <value>Impossible de créer l’animation.</value>
   </data>
-  <data name="Lighting_Four_Colors" xml:space="preserve">
-    <value>Quatre couleurs</value>
-  </data>
 </root>
