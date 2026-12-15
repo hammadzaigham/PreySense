@@ -140,7 +140,6 @@
                 <controls:WindowTitleBar.Actions>
                     <Button Style="{StaticResource TitleBarButtonStyle}"
                             Click="BtnLightingSettings_Click"
-                            ToolTip="{loc:Translate Lighting_Settings}"
                             AutomationProperties.Name="{loc:Translate Lighting_Settings}"
                             AutomationProperties.AutomationId="Lighting.BtnSettings">
                         <controls:ThemedIcon Data="{StaticResource Lucide.Settings}"

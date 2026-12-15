@@ -24,17 +24,6 @@
                 <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="{StaticResource WindowContentMargin}">
                     <StackPanel>
                         <!-- Shared Power Mode Lighting Palette -->
-                        <controls:SettingSliderRow x:Name="SliderModeBrightness"
-                                                   Title="{loc:Translate Brightness}"
-                                                   Minimum="0" Maximum="100"
-                                                   SmallChange="5" LargeChange="5" TickFrequency="5"
-                                                   IsSnapToTickEnabled="True" SliderSnapStep="5" Unit="%"
-                                                   Value="{Binding ModeLightingBrightness, Mode=TwoWay}"
-                                                   ValueText="{Binding ModeLightingBrightness, StringFormat='{}{0:0}%'}"
-                                                   DraftValueChanged="BrightnessSlider_DraftValueChanged"
-                                                   InputAutomationId="Lighting.SliderModeBrightness"
-                                                   Margin="0,0,0,8"/>
-
                         <controls:ColorSwatchPicker ItemsSource="{Binding KeyboardModeColorEditors}"
                                                     SelectedItem="{Binding SelectedKeyboardModeColor, Mode=TwoWay}"
                                                     Margin="0,0,0,10"/>

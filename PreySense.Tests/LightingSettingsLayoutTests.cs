@@ -142,10 +142,9 @@ public class LightingSettingsLayoutTests
                 root.Arrange(new Rect(size));
                 root.UpdateLayout();
 
-                var brightness = (FrameworkElement)settingsWindow.FindName("SliderModeBrightness");
+                Assert.IsNull(settingsWindow.FindName("SliderModeBrightness"));
                 var reset = (Button)settingsWindow.FindName("BtnResetModeColors");
                 var hex = (TextBox)settingsWindow.FindName("TextModeHexColor");
-                Assert.AreEqual(Visibility.Visible, brightness.Visibility);
                 Assert.AreEqual(Visibility.Visible, reset.Visibility);
                 Assert.IsFalse(string.IsNullOrWhiteSpace(hex.Text));
                 Assert.IsGreaterThan(20, reset.ActualHeight);

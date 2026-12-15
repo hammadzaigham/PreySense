@@ -29,12 +29,6 @@ public partial class LightingSettingsWindow : Window
         TextModeHexColor.Text = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
     }
 
-    private void BrightnessSlider_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (sender is SettingSliderRow row)
-            row.ValueText = $"{Math.Round(e.NewValue):0}%";
-    }
-
     private void TimeoutSlider_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (sender is SettingSliderRow row)

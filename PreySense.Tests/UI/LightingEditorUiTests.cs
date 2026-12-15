@@ -159,7 +159,8 @@ public class LightingEditorUiTests
             };
             settingsWindow.Show();
             settingsWindow.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            var modeSlider = (SettingSliderRow)settingsWindow.FindName("SliderModeBrightness");
+            Assert.IsNull(settingsWindow.FindName("SliderModeBrightness"));
+            var modeSlider = (SettingSliderRow)window.FindName("SliderKeyboardModeBrightness");
             Assert.IsNotNull(modeSlider);
             Assert.AreEqual(5.0, modeSlider.SmallChange, 0.001);
             Assert.AreEqual(5.0, modeSlider.SliderSnapStep, 0.001);
