@@ -2349,7 +2349,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Frames</value>
   </data>
   <data name="Lighting_Anim_Frames_Summary_0_1" xml:space="preserve">
-    <value>{0} Frames · {1:0.#} s</value>
+    <value>{0} Frames · {1:0.#}s</value>
   </data>
   <data name="Lighting_Anim_Empty_Title" xml:space="preserve">
     <value>No animations yet</value>

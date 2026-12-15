@@ -2353,7 +2353,7 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
     <value>Images</value>
   </data>
   <data name="Lighting_Anim_Frames_Summary_0_1" xml:space="preserve">
-    <value>{0} images · {1:0.#} s</value>
+    <value>{0} images · {1:0.#}s</value>
   </data>
   <data name="Lighting_Anim_Empty_Title" xml:space="preserve">
     <value>Aucune animation</value>
