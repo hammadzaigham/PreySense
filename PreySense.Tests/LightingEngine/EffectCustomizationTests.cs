@@ -3,7 +3,6 @@ using System.IO;
 using System.Linq;
 using PreySense.Frontend.Controls.Lighting;
 using PreySense.Lighting;
-using EngineRgb = PreySense.Lighting.Rgb;
 
 namespace PreySense.Tests.LightingEngine;
 
@@ -62,6 +61,21 @@ public sealed class EffectCustomizationTests
                     Assert.AreEqual(1, group.Select(key => cells[key.Cell]).Distinct().Count());
             }
         }
+    }
+
+    [TestMethod]
+    [DataRow(LightingKeyboardTopology.PerKey, "rainbow", 0)]
+    [DataRow(LightingKeyboardTopology.PerKey, "static", 1)]
+    [DataRow(LightingKeyboardTopology.PerKey, "reactive", 2)]
+    [DataRow(LightingKeyboardTopology.PerKey, "pat-dissolve", 4)]
+    [DataRow(LightingKeyboardTopology.FourZone, "nitro-forest", 0)]
+    [DataRow(LightingKeyboardTopology.FourZone, "nitro-scanner", 1)]
+    [DataRow(LightingKeyboardTopology.ThreeZone, "nitro-comet", 2)]
+    [DataRow(LightingKeyboardTopology.FourZone, "nitro-chase", 4)]
+    public void CatalogReportsActualManualColorCount(LightingKeyboardTopology topology, string id, int expected)
+    {
+        var host = new LocalLightingEditorHost(rootFolderOverride: Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        Assert.AreEqual(expected, host.GetEffects(topology).Single(e => e.Id == id).ColorCount);
     }
 
     [TestMethod]
