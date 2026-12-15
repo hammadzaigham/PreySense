@@ -540,6 +540,7 @@ public static class Strings
     public static string Lighting_Tag_Typing => Get(nameof(Lighting_Tag_Typing));
     public static string Lighting_Three_Zone_Badge => Get(nameof(Lighting_Three_Zone_Badge));
     public static string Lighting_Typing_Overlay => Get(nameof(Lighting_Typing_Overlay));
+    public static string Lighting_Zone_Brightness_0 => Get(nameof(Lighting_Zone_Brightness_0));
     public static string Lightning_Storm => Get(nameof(Lightning_Storm));
     public static string Logging => Get(nameof(Logging));
     public static string Logo => Get(nameof(Logo));

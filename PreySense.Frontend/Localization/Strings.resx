@@ -407,7 +407,7 @@
     <value>Lighting Mode</value>
   </data>
   <data name="Lighting_Settings" xml:space="preserve">
-    <value>Lighting Settings</value>
+    <value>Mode Lighting Settings</value>
   </data>
   <data name="Lightning_Storm" xml:space="preserve">
     <value>Lightning Storm</value>
@@ -837,7 +837,7 @@
     <value>PreySense • Tuning Settings</value>
   </data>
   <data name="AppTitle_Lighting_Settings" xml:space="preserve">
-    <value>PreySense • Lighting Settings</value>
+    <value>PreySense • Mode Lighting Settings</value>
   </data>
   <data name="AppTitle_Game_Configuration" xml:space="preserve">
     <value>PreySense • Game Configuration</value>
@@ -2368,5 +2368,8 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Lighting_Edit_In_Animations" xml:space="preserve">
     <value>Edit in Animations</value>
+  </data>
+  <data name="Lighting_Zone_Brightness_0" xml:space="preserve">
+    <value>Zone {0} Brightness</value>
   </data>
 </root>

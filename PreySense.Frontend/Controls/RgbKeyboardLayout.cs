@@ -97,8 +97,8 @@ public static class KeyboardLayoutGeometry
             "LEFTCONTROL" => "Ctrl", "LEFTFN" => "Fn", "LEFTWINDOWS" => "Win", "LEFTALT" => "Alt", _ => k
         });
         Add("SPACE", 257, row5, 312, rowH, "Space");
-        Run(["RIGHTALT", "OPTION"], 580, row5, k => k == "RIGHTALT" ? "Alt" : "Menu");
-        Add("RIGHTCONTROL", 709, row5, 110, rowH, "Ctrl");
+        Run(["RIGHTALT", "OPTION"], 580, row5, k => k == "RIGHTALT" ? "Alt Gr" : "Menu");
+        Add("RIGHTCONTROL", 709, row5, 110, rowH, "Copilot");
         Add("LEFTARROW", 832, row5, 50, rowH, "◀");
         Add("DOWNARROW", 897, row5, 50, rowH, "▼");
         Add("RIGHTARROW", 961, row5, 50, rowH, "▶");
@@ -169,7 +169,7 @@ public static class KeyboardLayoutGeometry
             Add("SPACE", 6.75, 5.3, 2, label: "Space");
             Add("RIGHTSPACE", 8.75, 5.3, 2, label: "Space R");
         }
-        Add("RIGHTALT", 10.75, 5.3, 1.25, label: "Alt");
+        Add("RIGHTALT", 10.75, 5.3, 1.25, label: "Alt Gr");
         Add("OPTION", 12, 5.3, 1.5, label: "Menu");
         Add("RIGHTCONTROL", 13.5, 5.3, 1.5, label: "Ctrl");
         Add("PRINTSCREEN", 15.5, 0, label: "PrtSc");
@@ -228,6 +228,8 @@ public static class KeyboardLayoutGeometry
 
     internal static bool IsPredatorKey(string name) =>
         string.Equals(Normalize(name), "PREDATORSENSE", StringComparison.Ordinal);
+
+    internal static string NormalizeKeyName(string name) => Normalize(name);
 
     private static string Normalize(string name)
     {
@@ -348,11 +350,24 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     internal static Geometry PredatorNeoEmblemGeometry => PredatorNeoLogoGeometry;
     private static readonly Geometry PredatorKeyGeometry = CreatePredatorKeyGeometry();
     private static readonly Geometry PredatorNeoLogoGeometry = CreatePredatorNeoLogoGeometry();
+    private static readonly Geometry MediaPrevGeometry = CreateFrozenGeometry(
+        "F1 M 4,6.5 H 6.2 V 17.5 H 4 Z M 13,6.5 L 7,12 L 13,17.5 Z M 19.5,6.5 L 13.5,12 L 19.5,17.5 Z");
+    private static readonly Geometry MediaPlayPauseGeometry = CreateFrozenGeometry(
+        "F1 M 4.5,6.5 L 12.2,12 L 4.5,17.5 Z M 14.5,6.5 H 16.5 V 17.5 H 14.5 Z M 18.2,6.5 H 20.2 V 17.5 H 18.2 Z");
+    private static readonly Geometry MediaNextGeometry = CreateFrozenGeometry(
+        "F1 M 4.5,6.5 L 10.5,12 L 4.5,17.5 Z M 11,6.5 L 17,12 L 11,17.5 Z M 17.8,6.5 H 20 V 17.5 H 17.8 Z");
+    private static readonly Geometry PowerKeyGeometry = CreateFrozenGeometry(
+        "M 8.2,6.4 A 6.6,6.6 0 1 0 15.8,6.4 M 12,4.5 V 11.5");
+    private static readonly Geometry WindowsKeyGeometry = CreateFrozenGeometry(
+        "F1 M 4.5,4.5 H 11.2 V 11.2 H 4.5 Z M 12.8,4.5 H 19.5 V 11.2 H 12.8 Z M 4.5,12.8 H 11.2 V 19.5 H 4.5 Z M 12.8,12.8 H 19.5 V 19.5 H 12.8 Z");
+    private static readonly Geometry MenuKeyGeometry = CreateFrozenGeometry(
+        "M 5.5,5 H 18.5 V 19 H 5.5 Z M 8.5,9 H 15.5 M 8.5,12 H 15.5 M 8.5,15 H 15.5");
+    private static readonly Geometry CopilotKeyGeometry = CreateFrozenGeometry(
+        "F1 m711.19 265.2c-27.333 0-46.933 3.07-58.8 9.33 27.067-80.267 47.6-210.13 168-210.13 114.93 0 108.4 138.27 157.87 200.8zm107.33 112.93c-35.467 125.2-70 251.2-110.13 375.33-12.133 36.4-45.733 61.6-84 61.6h-136.27c9.3333-14 16.8-28.933 21.467-45.733 35.467-125.07 70-251.07 110.13-375.33 12.133-36.4 45.733-61.6 84-61.6h136.27c-9.3333 14-16.8 28.934-21.467 45.734m-316.13 704.8c-114.93 0-108.4-138.13-157.87-200.67h267.07c27.467 0 47.067-3.07 58.8-9.33-27.067 80.266-47.6 210-168 210m777.47-758.93h0.93c-32.667-38.266-82.267-57.866-146.67-57.866h-36.4c-34.533-2.8-65.333-26.134-76.533-58.8l-36.4-103.6c-21.463-61.737-80.263-103.74-145.73-103.74h-475.07c-175.6 0-251.2 225.07-292.27 361.33-38.267 127.07-126 341.73-24.267 462.13 46.667 55.067 116.67 57.867 183.07 57.867 34.533 2.8 65.333 26.133 76.533 58.8l36.4 103.6c21.467 61.733 80.267 103.73 145.6 103.73h475.2c175.47 0 251.07-225.07 292.27-361.33 30.8-100.8 68.133-224.93 66.267-324.8 0-50.534-11.2-100-42.933-137.33");
     private static readonly Pen UnlitKeyRimPen = CreateFrozenPen(Color.FromRgb(49, 53, 62), 0.9);
     private static readonly Pen TopBevelPen = CreateFrozenPen(Color.FromArgb(26, 255, 255, 255), 0.8);
     private static readonly Pen HoverKeyRimPen = CreateFrozenPen(Color.FromArgb(165, 255, 255, 255), 1.25);
     private static readonly Pen HoverZoneRimPen = CreateFrozenPen(Color.FromArgb(135, 255, 255, 255), 1.2);
-    private static readonly Pen ZoneDividerPen = CreateZoneDividerPen();
 
     // "Predator" and the Predator emblem are trademarks of Acer Incorporated, used descriptively
     // to represent the physical PREDATORSENSE key legend on Acer Predator laptops.
@@ -371,24 +386,21 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     {
         var g = Geometry.Parse(
             "F1 " +
-            "M 0,2 L 8.5,7.5 L 8.5,72 L 0,66.5 Z " +
-            "M 26,39 L 34.5,44.5 L 34.5,106.5 L 26,112 Z " +
-            "M 40,16.5 L 48,11 L 48,79 L 40,84.5 Z " +
-            "M 52,11 L 60,16.5 L 60,84.5 L 52,79 Z " +
-            "M 65.5,44.5 L 74,39 L 74,112 L 65.5,106.5 Z " +
-            "M 91.5,7.5 L 100,2 L 100,66.5 L 91.5,72 Z");
+            "M 0,0 L 16,16 V 195 L 0,179 Z " +
+            "M 58,95 L 74,111 V 307 L 58,291 Z " +
+            "M 98,39 L 114,23 V 215 L 98,231 Z " +
+            "M 128,23 L 144,39 V 231 L 128,215 Z " +
+            "M 168,111 L 184,95 V 291 L 168,307 Z " +
+            "M 226,16 L 242,0 V 179 L 226,195 Z");
         g.Freeze();
         return g;
     }
 
-    private static Pen CreateZoneDividerPen()
+    private static Geometry CreateFrozenGeometry(string pathData)
     {
-        var pen = new Pen(CreateFrozenBrush(Color.FromArgb(72, 255, 255, 255)), 1.0)
-        {
-            DashStyle = new DashStyle(new[] { 3.0, 3.0 }, 0)
-        };
-        pen.Freeze();
-        return pen;
+        var g = Geometry.Parse(pathData);
+        g.Freeze();
+        return g;
     }
 
     private static Pen CreateFrozenPen(Color color, double thickness)
@@ -679,12 +691,6 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         if (_hasLiveFrame && _isZoneLayout)
             LightingCellGeometry.AverageIntoZones(_liveFrame, zoneAverages);
 
-        if (_isZoneLayout && _zoneDividerXs.Length > 0)
-        {
-            foreach (double dx in _zoneDividerXs)
-                dc.DrawLine(ZoneDividerPen, new Point(dx, 0), new Point(dx, _maxLayoutBottom));
-        }
-
         foreach (var placement in _placements)
         {
             LightingLedEditor? key = null;
@@ -786,23 +792,8 @@ public sealed class RgbKeyboardLayout : FrameworkElement
                 dc.DrawRoundedRectangle(GetBrush(rgb), null, strip, 1.1, 1.1);
             }
 
-            if (KeyboardLayoutGeometry.IsPredatorKey(placement.Name))
-            {
-                var bounds = PredatorKeyGeometry.Bounds;
-                double targetSize = Math.Max(8, Math.Min(placement.Bounds.Width, placement.Bounds.Height) * 0.58);
-                double scaleFactor = targetSize / Math.Max(1.0, Math.Max(bounds.Width, bounds.Height));
-                double renderedW = bounds.Width * scaleFactor;
-                double renderedH = bounds.Height * scaleFactor;
-                double offsetX = placement.Bounds.X + (placement.Bounds.Width - renderedW) / 2.0 - bounds.Left * scaleFactor;
-                double offsetY = placement.Bounds.Y + (placement.Bounds.Height - renderedH) / 2.0 - bounds.Top * scaleFactor - (isLit ? 1.0 : 0.0);
-                var transform = new TransformGroup();
-                transform.Children.Add(new ScaleTransform(scaleFactor, scaleFactor));
-                transform.Children.Add(new TranslateTransform(offsetX, offsetY));
-                dc.PushTransform(transform);
-                dc.DrawGeometry(foreground, null, PredatorKeyGeometry);
-                dc.Pop();
+            if (TryDrawSpecialKeyGlyph(dc, placement, foreground, isLit))
                 continue;
-            }
 
             if (!_cachedKeyTexts.TryGetValue(placement.Index, out var text))
             {
@@ -817,6 +808,88 @@ public sealed class RgbKeyboardLayout : FrameworkElement
 
         if (_selectionRectangle is Rect rectangle)
             dc.DrawRectangle(SelectionOverlayBrush, _cachedAccentPen1, rectangle);
+    }
+
+    private bool TryDrawSpecialKeyGlyph(DrawingContext dc, KeyboardKeyPlacement placement, Brush foreground, bool isLit)
+    {
+        string key = KeyboardLayoutGeometry.NormalizeKeyName(placement.Name);
+        switch (key)
+        {
+            case "PREDATORSENSE":
+                DrawCenteredVectorGlyph(dc, placement.Bounds, PredatorKeyGeometry, foreground, strokeOnly: false, sizeFraction: 0.48, isLit);
+                return true;
+            case "VOLUMEDOWN":
+                DrawCenteredVectorGlyph(dc, placement.Bounds, MediaPrevGeometry, foreground, strokeOnly: false, sizeFraction: 0.44, isLit);
+                return true;
+            case "VOLUMEUP":
+                DrawCenteredVectorGlyph(dc, placement.Bounds, MediaPlayPauseGeometry, foreground, strokeOnly: false, sizeFraction: 0.44, isLit);
+                return true;
+            case "MUTE":
+                DrawCenteredVectorGlyph(dc, placement.Bounds, MediaNextGeometry, foreground, strokeOnly: false, sizeFraction: 0.44, isLit);
+                return true;
+            case "POWER":
+                DrawCenteredVectorGlyph(dc, placement.Bounds, PowerKeyGeometry, foreground, strokeOnly: true, sizeFraction: 0.42, isLit);
+                return true;
+            case "LEFTWINDOWS":
+                DrawCenteredVectorGlyph(dc, placement.Bounds, WindowsKeyGeometry, foreground, strokeOnly: false, sizeFraction: 0.34, isLit);
+                return true;
+            case "OPTION":
+                DrawCenteredVectorGlyph(dc, placement.Bounds, MenuKeyGeometry, foreground, strokeOnly: true, sizeFraction: 0.34, isLit);
+                return true;
+            case "RIGHTCONTROL":
+                DrawCenteredVectorGlyph(dc, placement.Bounds, CopilotKeyGeometry, foreground, strokeOnly: false, sizeFraction: 0.38, isLit);
+                return true;
+            case "SPACE":
+            {
+                double lineW = Math.Clamp(placement.Bounds.Width * 0.36, 22, 84);
+                double lineX = placement.Bounds.X + (placement.Bounds.Width - lineW) * 0.5;
+                double lineY = placement.Bounds.Y + placement.Bounds.Height * 0.54;
+                dc.DrawRoundedRectangle(foreground, null, new Rect(lineX, lineY, lineW, 1.5), 0.75, 0.75);
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+
+    private void DrawCenteredVectorGlyph(
+        DrawingContext dc,
+        Rect keyBounds,
+        Geometry geometry,
+        Brush foreground,
+        bool strokeOnly,
+        double sizeFraction,
+        bool isLit)
+    {
+        var bounds = geometry.Bounds;
+        double targetSize = Math.Max(7, Math.Min(keyBounds.Width, keyBounds.Height) * sizeFraction);
+        double scaleFactor = targetSize / Math.Max(1.0, Math.Max(bounds.Width, bounds.Height));
+        double renderedW = bounds.Width * scaleFactor;
+        double renderedH = bounds.Height * scaleFactor;
+        double offsetX = keyBounds.X + (keyBounds.Width - renderedW) * 0.5 - bounds.Left * scaleFactor;
+        double offsetY = keyBounds.Y + (keyBounds.Height - renderedH) * 0.5 - bounds.Top * scaleFactor - (isLit ? 1.0 : 0.0);
+
+        var transform = new TransformGroup();
+        transform.Children.Add(new ScaleTransform(scaleFactor, scaleFactor));
+        transform.Children.Add(new TranslateTransform(offsetX, offsetY));
+        dc.PushTransform(transform);
+
+        if (strokeOnly)
+        {
+            var pen = new Pen(foreground, 1.8 / Math.Max(0.25, scaleFactor))
+            {
+                StartLineCap = PenLineCap.Round,
+                EndLineCap = PenLineCap.Round,
+                LineJoin = PenLineJoin.Round
+            };
+            dc.DrawGeometry(null, pen, geometry);
+        }
+        else
+        {
+            dc.DrawGeometry(foreground, null, geometry);
+        }
+
+        dc.Pop();
     }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -893,6 +966,24 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         var hit = _placements.FirstOrDefault(p => p.Bounds.Contains(point));
         if (hit != null)
             return LightingCellGeometry.ZoneOf(hit.Index, effectiveZones);
+
+        KeyboardKeyPlacement? nearest = null;
+        double bestDistSq = double.MaxValue;
+        foreach (var p in _placements)
+        {
+            double cx = Math.Clamp(point.X, p.Bounds.Left, p.Bounds.Right);
+            double cy = Math.Clamp(point.Y, p.Bounds.Top, p.Bounds.Bottom);
+            double dx = point.X - cx;
+            double dy = point.Y - cy;
+            double dSq = dx * dx + dy * dy;
+            if (dSq < bestDistSq)
+            {
+                bestDistSq = dSq;
+                nearest = p;
+            }
+        }
+        if (nearest != null && bestDistSq <= 400)
+            return LightingCellGeometry.ZoneOf(nearest.Index, effectiveZones);
 
         for (int z = 0; z < _zoneBounds.Length; z++)
         {

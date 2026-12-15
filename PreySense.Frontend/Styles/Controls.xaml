@@ -9,7 +9,7 @@
   <Thickness x:Key="StandardSectionMargin">0,0,0,10</Thickness>
   <BooleanToVisibilityConverter x:Key="BoolToVis" />
   <Geometry x:Key="Brand.PredatorLogo">F1 M 0,0 L 17,41 L 45.5,71 L 63,21 L 63,124.5 L 48,139.5 L 34,172 L 34,92 L 19.5,69 L 19.5,93 L 29.5,103 L 29.5,127 L 0.5,99 Z M 133,0 L 116,41 L 87.5,71 L 70,21 L 70,124.5 L 85,139.5 L 99,172 L 99,92 L 113.5,69 L 113.5,93 L 103.5,103 L 103.5,127 L 132.5,99 Z</Geometry>
-  <Geometry x:Key="Brand.PredatorNeoLogo">F1 M 0,2 L 8.5,7.5 L 8.5,72 L 0,66.5 Z M 26,39 L 34.5,44.5 L 34.5,106.5 L 26,112 Z M 40,16.5 L 48,11 L 48,79 L 40,84.5 Z M 52,11 L 60,16.5 L 60,84.5 L 52,79 Z M 65.5,44.5 L 74,39 L 74,112 L 65.5,106.5 Z M 91.5,7.5 L 100,2 L 100,66.5 L 91.5,72 Z</Geometry>
+  <Geometry x:Key="Brand.PredatorNeoLogo">F1 M 0,0 L 16,16 V 195 L 0,179 Z M 58,95 L 74,111 V 307 L 58,291 Z M 98,39 L 114,23 V 215 L 98,231 Z M 128,23 L 144,39 V 231 L 128,215 Z M 168,111 L 184,95 V 291 L 168,307 Z M 226,16 L 242,0 V 179 L 226,195 Z</Geometry>
 
   <Style x:Key="ReadOnlySliderMeterStyle" TargetType="ProgressBar">
     <Setter Property="Height" Value="5"/>

@@ -587,7 +587,7 @@ public partial class KeyboardWindow : Window
                     vm.SelectedZoneColorIndex = zoneKey.Index;
 
                 if (_isLoaded && vm.IsRgbSyncZonesEnabled
-                    && vm.LightingStudio.SelectedEffect?.Id is "static" or "custom")
+                    && vm.LightingStudio.SelectedEffect?.Id == "static")
                 {
                     vm.IsRgbSyncZonesEnabled = false;
                 }
@@ -647,6 +647,14 @@ public partial class KeyboardWindow : Window
     {
         if (sender is SettingSliderRow row)
             row.ValueText = $"{Math.Round(e.NewValue):0}%";
+    }
+
+    private void ZoneBrightness_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (sender is SettingSliderRow row)
+            row.ValueText = $"{Math.Round(e.NewValue):0}%";
+        if (DataContext is MainViewModel vm)
+            vm.PreviewSelectedZoneBrightness((int)Math.Round(e.NewValue));
     }
 
     private void SecondaryBrightness_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

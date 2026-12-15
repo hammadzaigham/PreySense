@@ -63,6 +63,8 @@ public partial class MainViewModel
                 Brightness = brightness, Speed = RgbSpeed, BacklightTimeoutSeconds = KbdTimeoutSeconds,
                 SelectedColorHex = selected, SelectedZone = SelectedRgbZone, SyncZones = IsRgbSyncZonesEnabled,
                 Zone1ColorHex = z1, Zone2ColorHex = z2, Zone3ColorHex = z3, Zone4ColorHex = z4,
+                ZoneBrightness = _zoneBrightnessLevels is not null ? (int[])_zoneBrightnessLevels.Clone() : null,
+                ZoneBaseColors = _zoneBaseHexColors is not null ? (string[])_zoneBaseHexColors.Clone() : null,
                 EffectTag = _lightingEffectTag, PresetTheme = _selectedZonePreset,
                 Direction = HasKeyboardLightingDirection ? KeyboardLightingDirection : _keyboardLightingDirection,
                 SecondaryColorHex = SecondaryHexColor,

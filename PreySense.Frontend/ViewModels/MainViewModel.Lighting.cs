@@ -17,6 +17,8 @@ namespace PreySense.Frontend.ViewModels
         [ObservableProperty] private int _selectedRgbZone = 1;
         [ObservableProperty] private string _selectedHexColor = "#00AEC7";
         private readonly string[] _zoneHexColors = { "#00AEC7", "#00AEC7", "#00E5FF", "#00E5FF" };
+        private readonly string[] _zoneBaseHexColors = { "#00AEC7", "#00AEC7", "#00E5FF", "#00E5FF" };
+        private readonly int[] _zoneBrightnessLevels = { 100, 100, 100, 100 };
         private bool _isSyncingZoneColor;
         private LightingLedEditor[]? _zoneColorChoices;
         public int KeyboardZoneCount =>
@@ -30,6 +32,62 @@ namespace PreySense.Frontend.ViewModels
         {
             get => SelectedRgbZone - 1;
             set { if (value >= 0 && value < KeyboardZoneCount) SelectedRgbZone = value + 1; }
+        }
+
+        public int SelectedZoneBrightness
+        {
+            get
+            {
+                int idx = Math.Clamp(SelectedRgbZone - 1, 0, 3);
+                return _zoneBrightnessLevels is { Length: > 0 } ? _zoneBrightnessLevels[idx] : 100;
+            }
+            set
+            {
+                if (_zoneBrightnessLevels is null || _zoneBaseHexColors is null || _zoneHexColors is null)
+                    return;
+
+                int idx = Math.Clamp(SelectedRgbZone - 1, 0, 3);
+                int snapped = SnapBrightness(value);
+                if (_zoneBrightnessLevels[idx] == snapped)
+                    return;
+
+                _zoneBrightnessLevels[idx] = snapped;
+                string scaled = ScaleZoneHex(_zoneBaseHexColors[idx], snapped);
+                _zoneHexColors[idx] = scaled;
+                NotifyZoneColorProperties(idx);
+                _isSyncingZoneColor = true;
+                SelectedHexColor = scaled;
+                _isSyncingZoneColor = false;
+                OnPropertyChanged(nameof(SelectedZoneBrightness));
+                ScheduleKeyboardLightingCommit();
+                NotifySecondaryLightingState();
+            }
+        }
+
+        public string SelectedZoneBrightnessLabel =>
+            LocalizationService.Format("Lighting_Zone_Brightness_0", SelectedRgbZone);
+
+        public void PreviewSelectedZoneBrightness(int brightnessPercent)
+        {
+            if (_zoneBaseHexColors is null)
+                return;
+            int idx = Math.Clamp(SelectedRgbZone - 1, 0, 3);
+            int snapped = SnapBrightness(brightnessPercent);
+            string scaled = ScaleZoneHex(_zoneBaseHexColors[idx], snapped);
+            if (_zoneColorChoices is { } choices && idx < choices.Length)
+                choices[idx].ColorHex = scaled;
+        }
+
+        private string ScaleZoneHex(string baseHex, int brightnessPercent)
+        {
+            int pct = SnapBrightness(brightnessPercent);
+            if (pct <= 0)
+                return "#000000";
+            string normalized = NormalizeHex(baseHex);
+            if (pct >= 100)
+                return normalized;
+            Color c = ParseColorOrDefault(normalized);
+            return $"#{(int)Math.Round(c.R * pct / 100.0):X2}{(int)Math.Round(c.G * pct / 100.0):X2}{(int)Math.Round(c.B * pct / 100.0):X2}";
         }
 
         private LightingEditorViewModel? _lightingStudio;
@@ -289,6 +347,7 @@ namespace PreySense.Frontend.ViewModels
                 RememberZoneColor(SelectedHexColor, allZones: true);
                 SetZoneColor(SelectedHexColor);
             }
+            _lightingStudio?.NotifyZoneSyncChanged();
             ScheduleKeyboardLightingCommit();
         }
 
@@ -331,6 +390,8 @@ namespace PreySense.Frontend.ViewModels
         partial void OnSelectedRgbZoneChanged(int value)
         {
             OnPropertyChanged(nameof(SelectedZoneColorIndex));
+            OnPropertyChanged(nameof(SelectedZoneBrightness));
+            OnPropertyChanged(nameof(SelectedZoneBrightnessLabel));
             if (_isSyncingZoneColor || _isLoadingLighting)
                 return;
 
@@ -545,14 +606,18 @@ namespace PreySense.Frontend.ViewModels
             _pendingZonePreset = colors;
             SelectedZonePreset = presetName;
             IsRgbSyncZonesEnabled = false;
-            _zoneHexColors[0] = ToRgbHex(colors[0]);
-            _zoneHexColors[1] = ToRgbHex(colors[1]);
-            _zoneHexColors[2] = ToRgbHex(colors[2]);
-            _zoneHexColors[3] = ToRgbHex(colors[3]);
+            for (int i = 0; i < 4; i++)
+            {
+                string hex = ToRgbHex(colors[i]);
+                _zoneHexColors[i] = hex;
+                _zoneBaseHexColors[i] = hex;
+                _zoneBrightnessLevels[i] = string.Equals(hex, "#000000", StringComparison.OrdinalIgnoreCase) ? 0 : 100;
+            }
             NotifyZoneColorProperties();
             _isSyncingZoneColor = true;
             SelectedHexColor = _zoneHexColors[Math.Clamp(SelectedRgbZone - 1, 0, 3)];
             _isSyncingZoneColor = false;
+            OnPropertyChanged(nameof(SelectedZoneBrightness));
             ActiveEffectName = displayName;
             ScheduleKeyboardLightingCommit();
         }
@@ -718,7 +783,17 @@ namespace PreySense.Frontend.ViewModels
                 _zoneHexColors[1] = NormalizeHex(kbd.Zone2ColorHex);
                 _zoneHexColors[2] = NormalizeHex(kbd.Zone3ColorHex);
                 _zoneHexColors[3] = NormalizeHex(kbd.Zone4ColorHex);
+                for (int i = 0; i < 4; i++)
+                {
+                    bool hasBase = kbd.ZoneBaseColors is { Length: >= 4 } && !string.IsNullOrWhiteSpace(kbd.ZoneBaseColors[i]);
+                    _zoneBaseHexColors[i] = hasBase ? NormalizeHex(kbd.ZoneBaseColors![i]) : _zoneHexColors[i];
+                    _zoneBrightnessLevels[i] = kbd.ZoneBrightness is { Length: >= 4 }
+                        ? SnapBrightness(kbd.ZoneBrightness[i])
+                        : (string.Equals(_zoneHexColors[i], "#000000", StringComparison.OrdinalIgnoreCase) ? 0 : 100);
+                }
                 NotifyZoneColorProperties();
+                OnPropertyChanged(nameof(SelectedZoneBrightness));
+                OnPropertyChanged(nameof(SelectedZoneBrightnessLabel));
                 SelectedHexColor = _zoneHexColors[Math.Clamp(SelectedRgbZone - 1, 0, 3)];
                 SecondaryHexColor = NormalizeHex(kbd.SecondaryColorHex);
                 IsLightingAutoColor = kbd.AutoColor;
@@ -765,17 +840,28 @@ namespace PreySense.Frontend.ViewModels
         private void RememberZoneColor(string hex, bool allZones)
         {
             string normalized = NormalizeHex(hex);
+            bool isBlack = string.Equals(normalized, "#000000", StringComparison.OrdinalIgnoreCase);
             if (allZones)
             {
                 for (int i = 0; i < 4; i++)
+                {
                     _zoneHexColors[i] = normalized;
+                    if (!isBlack || string.Equals(_zoneBaseHexColors[i], "#000000", StringComparison.OrdinalIgnoreCase))
+                        _zoneBaseHexColors[i] = normalized;
+                    _zoneBrightnessLevels[i] = isBlack ? 0 : 100;
+                }
                 NotifyZoneColorProperties();
+                OnPropertyChanged(nameof(SelectedZoneBrightness));
                 return;
             }
 
             int idx = Math.Clamp(SelectedRgbZone - 1, 0, 3);
             _zoneHexColors[idx] = normalized;
+            if (!isBlack || string.Equals(_zoneBaseHexColors[idx], "#000000", StringComparison.OrdinalIgnoreCase))
+                _zoneBaseHexColors[idx] = normalized;
+            _zoneBrightnessLevels[idx] = isBlack ? 0 : 100;
             NotifyZoneColorProperties(idx);
+            OnPropertyChanged(nameof(SelectedZoneBrightness));
         }
 
         private void NotifyZoneColorProperties(int? zoneIndex = null)

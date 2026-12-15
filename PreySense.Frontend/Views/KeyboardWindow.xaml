@@ -443,6 +443,18 @@
                                             </Grid>
                                         </StackPanel>
 
+                                        <!-- Individual Zone Brightness -->
+                                        <controls:SettingSliderRow x:Name="SliderZoneBrightness"
+                                                                   Title="{Binding SelectedZoneBrightnessLabel}"
+                                                                   Minimum="0" Maximum="100"
+                                                                   SmallChange="5" LargeChange="5" TickFrequency="5"
+                                                                   IsSnapToTickEnabled="True" SliderSnapStep="5" Unit="%"
+                                                                   Value="{Binding SelectedZoneBrightness, Mode=TwoWay}"
+                                                                   ValueText="{Binding SelectedZoneBrightness, StringFormat='{}{0:0}%'}"
+                                                                   DraftValueChanged="ZoneBrightness_DraftValueChanged"
+                                                                   Visibility="{Binding LightingStudio.ShowZoneBrightness, Converter={StaticResource BoolToVis}}"
+                                                                   InputAutomationId="Lighting.SliderZoneBrightness"/>
+
                                         <!-- Direction -->
                                         <Grid Margin="{StaticResource StandardRowMargin}"
                                               Visibility="{Binding LightingStudio.ShowDirectionSelector, Converter={StaticResource BoolToVis}}">

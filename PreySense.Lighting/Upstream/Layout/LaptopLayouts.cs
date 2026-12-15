@@ -97,10 +97,8 @@ public static class FourZoneLayout
 {
     public const int Zones = 4;
 
-    /// <summary>Left edge of zones 2, 3 and 4, in layout units. The main block is about 945 wide.</summary>
-    public static readonly double[] ZoneStarts = [315, 630, 950];
-
-    static readonly HashSet<string> ArrowKeys = new(["Up", "Down", "Left", "Right"], StringComparer.OrdinalIgnoreCase);
+    /// <summary>Left edge of zones 2, 3 and 4, in layout units matching physical 4-zone LED diffusers.</summary>
+    public static readonly double[] ZoneStarts = [295, 600, 950];
 
     static readonly int[] ZoneByCell = Build();
 
@@ -172,7 +170,7 @@ public static class FourZoneLayout
         foreach (var key in KeyMap.Keys)
         {
             if (PhysicalLayout.For(key.Label) is not { } rect) continue;
-            zones[key.Cell] = ArrowKeys.Contains(key.Label) ? Zones - 1 : ZoneAt(rect.CenterX);
+            zones[key.Cell] = ZoneAt(rect.CenterX);
         }
         return zones;
     }

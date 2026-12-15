@@ -431,6 +431,8 @@ public class LightingEditorUiTests
             Assert.AreEqual("Two-Tone Sweep", effects.Single(e => e.Id == "nitro-sweep").DefaultName);
             Assert.AreEqual("Fill And Empty", effects.Single(e => e.Id == "nitro-fill").DefaultName);
             Assert.AreEqual("Static Color", effects.Single(e => e.Id == "static").ToString());
+            Assert.IsFalse(effects.Any(e => e.Id == "custom"), "Custom (Paint Keys) should not be exposed in Zone effect catalog.");
+            Assert.IsFalse(host.GetEffects(LightingKeyboardTopology.PerKey).Any(e => e.Id == "custom"), "Custom (Paint Keys) should not be exposed in Per-Key effect catalog.");
 
             WpfTestApplication.Invoke(() =>
             {
@@ -442,7 +444,7 @@ public class LightingEditorUiTests
                 vm.LightingStudio.SelectedEffect = staticFx;
 
                 Assert.AreEqual("static", vm.LightingStudio.SelectedEffect?.Id);
-                Assert.IsTrue(vm.IsRgbSyncZonesEnabled);
+                Assert.IsFalse(vm.IsRgbSyncZonesEnabled, "Static Color should preserve Sync All Zones disabled by default.");
             });
         }
         finally
@@ -709,6 +711,81 @@ public class LightingEditorUiTests
                 Directory.Delete(tempRoot, recursive: true);
         }
     }
+
+    [TestMethod]
+    public void ZoneKeyboard_IndividualZoneBrightness_ScalesRgbPreservesBaseHueAndPersists() => RunWithResources(() =>
+    {
+        var store = ConfigurationService.Instance;
+        var original = store.GetCurrent();
+        MainViewModel? vm = null;
+        try
+        {
+            var cfg = original.Clone();
+            cfg.Lighting.Keyboard.EffectTag = "HW:0";
+            cfg.Lighting.Keyboard.SyncZones = false;
+            cfg.Lighting.Keyboard.SelectedZone = 2;
+            cfg.Lighting.Keyboard.Zone1ColorHex = "#00AEC7";
+            cfg.Lighting.Keyboard.Zone2ColorHex = "#FF0000";
+            cfg.Lighting.Keyboard.Zone3ColorHex = "#00FF00";
+            cfg.Lighting.Keyboard.Zone4ColorHex = "#0000FF";
+            cfg.Lighting.Keyboard.ZoneBrightness = null;
+            cfg.Lighting.Keyboard.ZoneBaseColors = null;
+            store.Save(cfg);
+
+            var hw = new MockLightingHardware();
+            vm = new MainViewModel(hw);
+            vm.LoadRgbSettings(cfg);
+            vm.LightingStudio.SyncFromMainViewModel();
+
+            // Static Color + Sync All Zones OFF exposes Zone Brightness slider for the active zone
+            Assert.IsTrue(vm.LightingStudio.ShowZoneBrightness);
+            Assert.AreEqual("Zone 2 Brightness", vm.SelectedZoneBrightnessLabel);
+            Assert.AreEqual(100, vm.SelectedZoneBrightness);
+
+            // Turning Sync All Zones ON collapses per-zone brightness
+            vm.IsRgbSyncZonesEnabled = true;
+            Assert.IsFalse(vm.LightingStudio.ShowZoneBrightness);
+
+            vm.IsRgbSyncZonesEnabled = false;
+            Assert.IsTrue(vm.LightingStudio.ShowZoneBrightness);
+
+            // Set distinct colors for Zone 1 (#00AEC7) and Zone 2 (#FF0000), then adjust Zone 2 brightness independently
+            vm.SelectedRgbZone = 1;
+            vm.SetZoneColor("#00AEC7");
+            vm.SelectedRgbZone = 2;
+            vm.SetZoneColor("#FF0000");
+            vm.SelectedZoneBrightness = 50;
+            Assert.AreEqual("#800000", vm.Zone2HexColor);
+            Assert.AreEqual("#00AEC7", vm.ZoneColorChoices[0].ColorHex);
+
+            vm.SelectedZoneBrightness = 0;
+            Assert.AreEqual("#000000", vm.Zone2HexColor);
+
+            vm.SelectedZoneBrightness = 80;
+            Assert.AreEqual("#CC0000", vm.Zone2HexColor);
+            Assert.AreEqual("#CC0000", vm.SelectedHexColor);
+
+            // Round-trip save & reload preserves Zone 2's 80% brightness and #FF0000 base hue
+            var reloaded = store.GetCurrent();
+            reloaded.Lighting.Keyboard.Zone1ColorHex = vm.Zone1HexColor;
+            reloaded.Lighting.Keyboard.Zone2ColorHex = vm.Zone2HexColor;
+            reloaded.Lighting.Keyboard.ZoneBrightness = [100, vm.SelectedZoneBrightness, 100, 100];
+            reloaded.Lighting.Keyboard.ZoneBaseColors = ["#00AEC7", "#FF0000", "#00FF00", "#0000FF"];
+            vm.LoadRgbSettings(reloaded);
+            vm.SelectedRgbZone = 2;
+            Assert.AreEqual(80, vm.SelectedZoneBrightness);
+            Assert.AreEqual("#CC0000", vm.SelectedHexColor);
+
+            // Physical layout uses "Alt Gr" on Right Alt while preserving wireframe geometry
+            var layout = KeyboardLayoutGeometry.BuildCellPreviewLayout();
+            Assert.AreEqual("Alt Gr", layout.Single(k => k.Name == "RIGHT ALT").Label);
+        }
+        finally
+        {
+            vm?.Dispose();
+            store.Save(original);
+        }
+    });
 
     private sealed class MockLightingHardware : MockHardwareService, IHardwareService, IExtendedLightingHardware
     {

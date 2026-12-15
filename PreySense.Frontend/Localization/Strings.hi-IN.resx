@@ -407,7 +407,7 @@
     <value>लाइटिंग मोड</value>
   </data>
   <data name="Lighting_Settings" xml:space="preserve">
-    <value>लाइटिंग मोड सेटिंग्स</value>
+    <value>मोड लाइटिंग सेटिंग्स</value>
   </data>
   <data name="Lightning_Storm" xml:space="preserve">
     <value>आँधी</value>
@@ -837,7 +837,7 @@
     <value>PreySense • ट्यूनिंग सेटिंग्स</value>
   </data>
   <data name="AppTitle_Lighting_Settings" xml:space="preserve">
-    <value>PreySense • लाइटिंग सेटिंग्स</value>
+    <value>PreySense • मोड लाइटिंग सेटिंग्स</value>
   </data>
   <data name="AppTitle_Game_Configuration" xml:space="preserve">
     <value>PreySense • गेम कॉन्फ़िगरेशन</value>
@@ -2372,5 +2372,8 @@
   </data>
   <data name="Lighting_Edit_In_Animations" xml:space="preserve">
     <value>एनिमेशन में संपादित करें</value>
+  </data>
+  <data name="Lighting_Zone_Brightness_0" xml:space="preserve">
+    <value>ज़ोन {0} चमक</value>
   </data>
 </root>

@@ -837,7 +837,7 @@
     <value>PreySense • Ajustes de hardware</value>
   </data>
   <data name="AppTitle_Lighting_Settings" xml:space="preserve">
-    <value>PreySense • Ajustes de iluminación</value>
+    <value>PreySense • Ajustes del modo de iluminación</value>
   </data>
   <data name="AppTitle_Game_Configuration" xml:space="preserve">
     <value>PreySense • Configuración del juego</value>
@@ -2372,5 +2372,8 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   </data>
   <data name="Lighting_Edit_In_Animations" xml:space="preserve">
     <value>Editar en Animaciones</value>
+  </data>
+  <data name="Lighting_Zone_Brightness_0" xml:space="preserve">
+    <value>Brillo de la zona {0}</value>
   </data>
 </root>

@@ -64,6 +64,8 @@ namespace PreySense.Core.Configuration
         public string Zone2ColorHex { get; set; } = "#00AEC7";
         public string Zone3ColorHex { get; set; } = "#00E5FF";
         public string Zone4ColorHex { get; set; } = "#00E5FF";
+        public int[]? ZoneBrightness { get; set; }
+        public string[]? ZoneBaseColors { get; set; }
         public string EffectTag { get; set; } = "MODE";
         public string PresetTheme { get; set; } = "Mode";
         public string SecondaryColorHex { get; set; } = "#FF0080";
@@ -75,6 +77,8 @@ namespace PreySense.Core.Configuration
         public KeyboardLightingConfig Clone()
         {
             var copy = (KeyboardLightingConfig)MemberwiseClone();
+            copy.ZoneBrightness = ZoneBrightness is not null ? (int[])ZoneBrightness.Clone() : null;
+            copy.ZoneBaseColors = ZoneBaseColors is not null ? (string[])ZoneBaseColors.Clone() : null;
             copy.PaintedKeys = PaintedKeys is not null
                 ? new Dictionary<string, string>(PaintedKeys, StringComparer.OrdinalIgnoreCase)
                 : null;

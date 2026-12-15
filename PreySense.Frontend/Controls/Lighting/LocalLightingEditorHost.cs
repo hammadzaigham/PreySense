@@ -436,7 +436,6 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     private static string DisplayNameFor(IEffect effect) => effect.Id switch
     {
         "static" => "Static Color",
-        "custom" => "Custom (Paint Keys)",
         "animation" => "Your Animation",
         _ => TitleCaseEffectName(effect.Name)
     };
@@ -465,11 +464,11 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     }
 
     private static readonly Lazy<IReadOnlyList<LightingEffectDescriptor>> PerKeyCatalog = new(() =>
-        Effects.All.Select(e => ToDescriptor(e)).ToList());
+        Effects.All.Where(e => e.Id != "custom").Select(e => ToDescriptor(e)).ToList());
 
     private static readonly Lazy<IReadOnlyList<LightingEffectDescriptor>> ZoneCatalog = new(() =>
     {
-        var list = Effects.ZoneEffects.Select(e => ToDescriptor(e)).ToList();
+        var list = Effects.ZoneEffects.Where(e => e.Id != "custom").Select(e => ToDescriptor(e)).ToList();
         list.Add(new("kb-breathing", "Breathing (Hardware)", LightingCategoryIds.Keyboard, UsesColor: true, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:1"));
         list.Add(new("kb-neon", "Neon Wave (Hardware)", LightingCategoryIds.Keyboard, UsesColor: false, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:2"));
         list.Add(new("kb-wave", "Color Wave (Hardware)", LightingCategoryIds.Keyboard, UsesColor: false, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:3", SupportsDirection: true));

@@ -407,7 +407,7 @@
     <value>灯光模式</value>
   </data>
   <data name="Lighting_Settings" xml:space="preserve">
-    <value>灯光模式设置</value>
+    <value>模式灯光设置</value>
   </data>
   <data name="Lightning_Storm" xml:space="preserve">
     <value>雷暴</value>
@@ -837,7 +837,7 @@
     <value>PreySense • 调校设置</value>
   </data>
   <data name="AppTitle_Lighting_Settings" xml:space="preserve">
-    <value>PreySense • 灯光设置</value>
+    <value>PreySense • 模式灯光设置</value>
   </data>
   <data name="AppTitle_Game_Configuration" xml:space="preserve">
     <value>PreySense • 游戏配置</value>
@@ -2372,5 +2372,8 @@
   </data>
   <data name="Lighting_Edit_In_Animations" xml:space="preserve">
     <value>在动画中编辑</value>
+  </data>
+  <data name="Lighting_Zone_Brightness_0" xml:space="preserve">
+    <value>区域 {0} 亮度</value>
   </data>
 </root>

@@ -114,6 +114,7 @@ public sealed class LightingEditorViewModel : ObservableObject
             OnPropertyChanged(nameof(ShowSoftwareSpeedControl));
             OnPropertyChanged(nameof(ShowDirectionSelector));
             OnPropertyChanged(nameof(ShowStaticZoneOptions));
+            OnPropertyChanged(nameof(ShowZoneBrightness));
             OnPropertyChanged(nameof(ShowPaintTools));
             OnPropertyChanged(nameof(ShowPaintActions));
             OnPropertyChanged(nameof(ShowAnimationQuickAction));
@@ -259,6 +260,15 @@ public sealed class LightingEditorViewModel : ObservableObject
         IsZoneKeyboard
         && !IsModeSelected
         && SelectedEffect?.Id is "static" or "kb-static";
+
+    public bool ShowZoneBrightness =>
+        IsZoneKeyboard
+        && !IsModeSelected
+        && SelectedEffect?.Id is "static" or "custom" or "kb-static"
+        && !_main.IsRgbSyncZonesEnabled;
+
+    public void NotifyZoneSyncChanged() =>
+        OnPropertyChanged(nameof(ShowZoneBrightness));
 
     public bool ShowPaintTools =>
         !IsModeSelected
@@ -430,6 +440,7 @@ public sealed class LightingEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowSoftwareSpeedControl));
         OnPropertyChanged(nameof(ShowDirectionSelector));
         OnPropertyChanged(nameof(ShowStaticZoneOptions));
+        OnPropertyChanged(nameof(ShowZoneBrightness));
         OnPropertyChanged(nameof(ShowPaintTools));
         OnPropertyChanged(nameof(ShowPaintActions));
         OnPropertyChanged(nameof(ShowAnimationQuickAction));
@@ -537,20 +548,12 @@ public sealed class LightingEditorViewModel : ObservableObject
                 _main.SetLightingEffect(effect.HardwareTag);
                 return;
             }
-            if (effect.Id == "static")
+            if (effect.Id is "static" or "custom")
             {
                 var direct = _main.LightingDeviceModes.FirstOrDefault(m => m.Value == -1);
                 if (direct != null)
                     _main.SelectedLightingDeviceMode = direct;
                 _main.SetLightingEffect("HW:0");
-                return;
-            }
-            if (effect.Id == "custom")
-            {
-                var direct = _main.LightingDeviceModes.FirstOrDefault(m => m.Value == -1);
-                if (direct != null)
-                    _main.SelectedLightingDeviceMode = direct;
-                _main.SetLightingEffect("RS:custom");
                 return;
             }
 
@@ -566,7 +569,6 @@ public sealed class LightingEditorViewModel : ObservableObject
 
         if (effect.Id is "static" or "custom")
         {
-            _main.IsRgbSyncZonesEnabled = effect.Id == "static";
             _main.SetLightingEffect("HW:0");
             return;
         }
@@ -578,7 +580,10 @@ public sealed class LightingEditorViewModel : ObservableObject
     {
         string tag = _main.LightingEffectTag ?? "MODE";
         if (tag.StartsWith("RS:", StringComparison.OrdinalIgnoreCase))
-            return tag[3..];
+        {
+            string id = tag[3..];
+            return string.Equals(id, "custom", StringComparison.OrdinalIgnoreCase) ? "static" : id;
+        }
         if (tag.StartsWith("DYN:", StringComparison.OrdinalIgnoreCase))
             return LegacyDynToEffectId(tag[4..], IsZoneKeyboard);
 
@@ -586,7 +591,7 @@ public sealed class LightingEditorViewModel : ObservableObject
         {
             if (_main.IsModeKeyFollowMode) return "mode";
             if (_main.IsDirectLightingDeviceMode)
-                return _main.DeviceLightingIndividualColors ? "custom" : "static";
+                return "static";
             int modeVal = _main.SelectedLightingDeviceMode?.Value ?? 0;
             return modeVal switch
             {
@@ -612,7 +617,7 @@ public sealed class LightingEditorViewModel : ObservableObject
         {
             return tag.ToUpperInvariant() switch
             {
-                "HW:0" => _main.IsRgbSyncZonesEnabled ? "static" : "custom",
+                "HW:0" => "static",
                 "HW:1" => "kb-breathing",
                 "HW:2" => "kb-neon",
                 "HW:3" => "kb-wave",
