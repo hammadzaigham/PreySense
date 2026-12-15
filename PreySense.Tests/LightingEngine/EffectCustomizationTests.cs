@@ -11,7 +11,7 @@ namespace PreySense.Tests.LightingEngine;
 public sealed class EffectCustomizationTests
 {
     [TestMethod]
-    public void OptionalPalettePreservesTwoColorAndRainbowBehavior()
+    public void FourStopPaletteAndRainbowUseAllSupportedInputs()
     {
         var settings = new EffectSettings
         {
@@ -19,15 +19,14 @@ public sealed class EffectCustomizationTests
             Color3 = new(0, 0, 255), Color4 = new(255, 255, 0)
         };
         var context = new EffectContext(0, 0, 0.016, settings, null, []);
-        Assert.AreEqual(EngineRgb.Lerp(settings.Color, settings.Color2, 0.5), context.Blend(0.5, 0.2));
-        settings.UseFourColors = true;
         Assert.AreEqual(settings.Color, context.Blend(0, 0.2));
         Assert.AreEqual(settings.Color2, context.Blend(1.0 / 3, 0.2));
         Assert.AreEqual(settings.Color3, context.Blend(2.0 / 3, 0.2));
         Assert.AreEqual(settings.Color4, context.Blend(1, 0.2));
         settings.AutoColor = true;
         var rainbow = context.Blend(0.42, 0.2);
-        settings.UseFourColors = false;
+        settings.Color3 = new(99, 55, 12);
+        settings.Color4 = new(12, 55, 99);
         Assert.AreEqual(rainbow, context.Blend(0.42, 0.2));
     }
 
@@ -38,26 +37,21 @@ public sealed class EffectCustomizationTests
     public void CaptureUsesAllColorsAndLeavesLiveStateUntouched(LightingKeyboardTopology topology, string id)
     {
         var host = new LocalLightingEditorHost(rootFolderOverride: Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
-        Assert.IsTrue(host.GetEffects(topology).Single(e => e.Id == id).SupportsFourColors);
+        Assert.IsTrue(host.GetEffects(topology).Single(e => e.Id == id).ColorCount == 4);
         host.SelectEffect("mode");
         var settings = new LightingStudioSettings
         {
             Color = new(255, 0, 0), Color2 = new(0, 255, 0),
             Color3 = new(0, 0, 255), Color4 = new(255, 255, 0), Speed = 1.6
         };
-        var two = host.CreateEffectAnimation(id, topology, settings, 5.0)!;
-        settings.UseFourColors = true;
         var four = host.CreateEffectAnimation(id, topology, settings, 5.0)!;
-        Assert.IsNotNull(two);
         Assert.IsNotNull(four);
         Assert.IsTrue(four.Frames.Count > 1);
         Assert.IsTrue(four.Frames.Count <= 50);
         Assert.AreEqual(5.0, four.Frames.Sum(frame => frame.Hold + frame.Fade) / settings.Speed, 0.001);
         Assert.IsTrue(four.Frames.Any(f => f.ToCells().Any(c => c.B > 0)),
             "The third palette stop must contribute blue to the captured frames.");
-        Assert.IsFalse(two.Frames.Any(f => f.ToCells().Any(c => c.B > 0)));
         Assert.AreEqual("mode", host.Settings.ActiveEffectId);
-        Assert.IsFalse(host.Settings.UseFourColors);
         if (topology != LightingKeyboardTopology.PerKey)
         {
             int zones = topology == LightingKeyboardTopology.ThreeZone ? 3 : 4;
