@@ -2376,7 +2376,4 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Lighting_Anim_Generation_Failed" xml:space="preserve">
     <value>No se pudo crear la animación.</value>
   </data>
-  <data name="Lighting_Four_Colors" xml:space="preserve">
-    <value>Cuatro colores</value>
-  </data>
 </root>
