@@ -15,8 +15,6 @@
         ResizeMode="NoResize">
 
     <Window.Resources>
-        <views:ZoneStripSelectionConverter x:Key="ZoneStripSelectionConverter"/>
-
         <Style x:Key="LightingDeviceTabStyle" TargetType="{x:Type RadioButton}" BasedOn="{StaticResource SegmentedTabRadioStyle}">
             <Setter Property="Height" Value="36"/>
             <Setter Property="Margin" Value="3,0"/>
@@ -339,61 +337,6 @@
                                                                         ToolTip="{loc:Translate Lighting_Keyboard_Preview_Hint}"/>
                                         </Viewbox>
                                     </Border>
-
-                                    <!-- Selectable Zone Strip (3-Zone / 4-Zone Keyboards) -->
-                                    <ItemsControl x:Name="ItemsZoneStrip"
-                                                  ItemsSource="{Binding ZoneColorChoices}"
-                                                  Visibility="{Binding LightingStudio.IsZoneKeyboard, Converter={StaticResource BoolToVis}}"
-                                                  Margin="0,10,0,0"
-                                                  HorizontalAlignment="Center">
-                                        <ItemsControl.ItemsPanel>
-                                            <ItemsPanelTemplate>
-                                                <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center"/>
-                                            </ItemsPanelTemplate>
-                                        </ItemsControl.ItemsPanel>
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Button Click="ZonePill_Click" Tag="{Binding}"
-                                                        Cursor="Hand" Height="28" Padding="10,0" Margin="3,2"
-                                                        AutomationProperties.Name="{Binding Name}">
-                                                    <Button.Style>
-                                                        <Style TargetType="Button" BasedOn="{StaticResource OriginalRButtonActionStyle}">
-                                                            <Setter Property="Background" Value="{DynamicResource ElevatedCardBgBrush}"/>
-                                                            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}"/>
-                                                            <Setter Property="BorderThickness" Value="1"/>
-                                                            <Style.Triggers>
-                                                                <DataTrigger Value="True">
-                                                                    <DataTrigger.Binding>
-                                                                        <MultiBinding Converter="{StaticResource ZoneStripSelectionConverter}">
-                                                                            <Binding/>
-                                                                            <Binding Path="DataContext.SelectedZoneColorIndex" RelativeSource="{RelativeSource AncestorType=Window}"/>
-                                                                            <Binding Path="DataContext.SelectedLightingKeys" RelativeSource="{RelativeSource AncestorType=Window}"/>
-                                                                            <Binding Path="DataContext.SelectedLightingKeys.Count" RelativeSource="{RelativeSource AncestorType=Window}"/>
-                                                                        </MultiBinding>
-                                                                    </DataTrigger.Binding>
-                                                                    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
-                                                                    <Setter Property="BorderThickness" Value="1.5"/>
-                                                                    <Setter Property="Background" Value="{DynamicResource ControlSelectedBrush}"/>
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </Button.Style>
-                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                        <Ellipse Width="10" Height="10" Margin="0,0,6,0"
-                                                                 Fill="{Binding ColorHex}"
-                                                                 Stroke="{DynamicResource BorderMainBrush}"
-                                                                 StrokeThickness="1"
-                                                                 VerticalAlignment="Center"/>
-                                                        <TextBlock Text="{Binding Name}"
-                                                                   FontSize="{DynamicResource FontSizeControl}"
-                                                                   FontWeight="Medium"
-                                                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                                                   VerticalAlignment="Center"/>
-                                                    </StackPanel>
-                                                </Button>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
                                 </StackPanel>
                             </Border>
 

@@ -595,35 +595,30 @@ public partial class KeyboardWindow : Window
             if (vm.LightingStudio.IsZoneKeyboard
                 && vm.SelectedLightingKey is { } zoneKey
                 && zoneKey.Index >= 0
-                && zoneKey.Index < vm.KeyboardZoneCount
-                && vm.SelectedZoneColorIndex != zoneKey.Index)
+                && zoneKey.Index < vm.KeyboardZoneCount)
             {
-                vm.SelectedZoneColorIndex = zoneKey.Index;
+                if (vm.SelectedZoneColorIndex != zoneKey.Index)
+                    vm.SelectedZoneColorIndex = zoneKey.Index;
+
+                if (_isLoaded && vm.IsRgbSyncZonesEnabled
+                    && vm.LightingStudio.SelectedEffect?.Id is "static" or "custom")
+                {
+                    vm.IsRgbSyncZonesEnabled = false;
+                }
+            }
+        }
+        else if (e.PropertyName == nameof(MainViewModel.IsRgbSyncZonesEnabled))
+        {
+            if (vm.LightingStudio.IsZoneKeyboard && vm.IsRgbSyncZonesEnabled)
+            {
+                vm.SelectedLightingKeys.Clear();
+                vm.SelectedLightingKey = null;
             }
         }
         else if (e.PropertyName is nameof(MainViewModel.ActivePowerMode) or nameof(MainViewModel.LightingEffectTag))
         {
             UpdatePreviewSnapshot(vm);
             UpdateActiveTimers();
-        }
-    }
-
-    private void ZonePill_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { Tag: LightingLedEditor zone } || DataContext is not MainViewModel vm)
-            return;
-
-        bool control = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
-        if (control)
-        {
-            PreviewKeyboard.SelectKeyByIndex(zone.Index, control: true);
-            if (vm.SelectedLightingKeys.Contains(zone) && zone.Index >= 0 && zone.Index < vm.KeyboardZoneCount)
-                vm.SelectedZoneColorIndex = zone.Index;
-        }
-        else
-        {
-            vm.SelectedZoneColorIndex = zone.Index;
-            PreviewKeyboard.SelectKeyByIndex(zone.Index, control: false);
         }
     }
 
@@ -892,22 +887,4 @@ public partial class KeyboardWindow : Window
 
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Auto)] private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MonitorInfo lpmi);
-}
-
-public sealed class ZoneStripSelectionConverter : IMultiValueConverter
-{
-    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
-    {
-        if (values.Length >= 3 && values[0] is LightingLedEditor item)
-        {
-            if (values[2] is IList multi && multi.Count > 0)
-                return multi.Contains(item);
-            if (values[1] is int selectedIndex)
-                return item.Index == selectedIndex;
-        }
-        return false;
-    }
-
-    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) =>
-        throw new NotSupportedException();
 }

@@ -204,6 +204,12 @@ public class LightingEditorUiTests
         layout.ClearLiveFrame();
         var zone0Color = layout.GetDisplayedColor(LightingCellGeometry.Keys[0].Cell);
         Assert.AreEqual(Color.FromRgb(255, 0, 0), zone0Color);
+
+        // Hovering anywhere inside Zone 2 resolves HoveredZone = 1 cleanly
+        layout.UpdateHover(new Point(layout.DesiredSize.Width * 0.5, layout.DesiredSize.Height * 0.5));
+        Assert.AreEqual(1, layout.HoveredZone);
+        layout.SelectKeyByIndex(1);
+        Assert.AreEqual(zoneEditors[1], layout.SelectedKey);
     });
 
     [TestMethod]

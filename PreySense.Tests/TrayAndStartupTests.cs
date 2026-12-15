@@ -209,15 +209,16 @@ namespace PreySense.Tests
             string root = System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
             string xaml = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "Views", "KeyboardWindow.xaml"));
 
-            // Unified effect selector + gallery + zone strip + contextual panels exist
+            // Unified effect selector + gallery + preview keyboard + contextual panels exist
             Assert.Contains("x:Name=\"ComboSoftwareSelect\"", xaml);
             Assert.Contains("ItemsSource=\"{Binding LightingStudio.AllKeyboardEffects}\"", xaml);
             Assert.Contains("x:Name=\"BtnBrowseGallery\"", xaml);
-            Assert.Contains("x:Name=\"ItemsZoneStrip\"", xaml);
+            Assert.Contains("x:Name=\"PreviewKeyboard\"", xaml);
             Assert.Contains("x:Name=\"PanelModeFollowBanner\"", xaml);
             Assert.Contains("AutomationProperties.AutomationId=\"Lighting.BtnSettings\"", xaml);
 
-            // Redundant legacy selectors and repeated footer settings expander are gone
+            // Redundant legacy selectors, zone pill strip, and footer settings expander are gone
+            Assert.DoesNotContain("x:Name=\"ItemsZoneStrip\"", xaml);
             Assert.DoesNotContain("x:Name=\"ComboLightingMode\"", xaml);
             Assert.DoesNotContain("x:Name=\"ListQuickEffects\"", xaml);
             Assert.DoesNotContain("x:Name=\"ExpanderLightingSettings\"", xaml);

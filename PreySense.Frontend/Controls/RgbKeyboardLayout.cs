@@ -305,6 +305,7 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     private double _lastTextDpi = double.NaN;
     private IReadOnlyList<KeyboardKeyPlacement> _placements = Array.Empty<KeyboardKeyPlacement>();
     private double[] _zoneDividerXs = Array.Empty<double>();
+    private Rect[] _zoneBounds = Array.Empty<Rect>();
     private double _maxLayoutBottom = 250;
     private bool _listening;
     private bool _isZoneLayout;
@@ -340,11 +341,14 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     private Pen? _cachedAccentPen1;
     private Brush? _lastAccentBrush;
     private int _hoveredPlacementIndex = -1;
+    private int _hoveredZone = -1;
+    internal int HoveredZone => _hoveredZone;
 
     private static readonly Geometry PredatorKeyGeometry = CreatePredatorKeyGeometry();
     private static readonly Pen UnlitKeyRimPen = CreateFrozenPen(Color.FromRgb(49, 53, 62), 0.9);
     private static readonly Pen TopBevelPen = CreateFrozenPen(Color.FromArgb(26, 255, 255, 255), 0.8);
-    private static readonly Pen HoverKeyRimPen = CreateFrozenPen(Color.FromArgb(145, 255, 255, 255), 1.2);
+    private static readonly Pen HoverKeyRimPen = CreateFrozenPen(Color.FromArgb(165, 255, 255, 255), 1.25);
+    private static readonly Pen HoverZoneRimPen = CreateFrozenPen(Color.FromArgb(135, 255, 255, 255), 1.2);
     private static readonly Pen ZoneDividerPen = CreateZoneDividerPen();
 
     // "Predator" and the Predator emblem are trademarks of Acer Incorporated, used descriptively
@@ -523,21 +527,55 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         {
             int effectiveZones = ZoneCount is 3 or 4 ? ZoneCount : (_keys.Count == 3 ? 3 : 4);
             var dividers = new List<double>(Math.Max(0, effectiveZones - 1));
+            var zoneBounds = new Rect[effectiveZones];
+            double[] rawMinX = new double[effectiveZones];
+            double[] rawMaxX = new double[effectiveZones];
+            double[] rawMinY = new double[effectiveZones];
+            double[] rawMaxY = new double[effectiveZones];
+            Array.Fill(rawMinX, double.MaxValue);
+            Array.Fill(rawMinY, double.MaxValue);
+
+            foreach (var p in _placements)
+            {
+                int z = LightingCellGeometry.ZoneOf(p.Index, effectiveZones);
+                if ((uint)z >= (uint)effectiveZones) continue;
+                rawMinX[z] = Math.Min(rawMinX[z], p.Bounds.Left);
+                rawMinY[z] = Math.Min(rawMinY[z], p.Bounds.Top);
+                rawMaxX[z] = Math.Max(rawMaxX[z], p.Bounds.Right);
+                rawMaxY[z] = Math.Max(rawMaxY[z], p.Bounds.Bottom);
+            }
+
             for (int z = 0; z < effectiveZones - 1; z++)
             {
-                double maxRight = _placements.Where(p => LightingCellGeometry.ZoneOf(p.Index, effectiveZones) == z)
-                    .Select(p => p.Bounds.Right).DefaultIfEmpty(0).Max();
-                double minLeft = _placements.Where(p => LightingCellGeometry.ZoneOf(p.Index, effectiveZones) == z + 1)
-                    .Select(p => p.Bounds.Left).DefaultIfEmpty(maxRight).Min();
-                if (maxRight > 0 && minLeft >= maxRight)
-                    dividers.Add((maxRight + minLeft) * 0.5);
+                if (rawMaxX[z] > 0 && rawMinX[z + 1] >= rawMaxX[z])
+                    dividers.Add((rawMaxX[z] + rawMinX[z + 1]) * 0.5);
             }
             _zoneDividerXs = dividers.ToArray();
             _maxLayoutBottom = _placements.Max(p => p.Bounds.Bottom);
+
+            for (int z = 0; z < effectiveZones; z++)
+            {
+                if (rawMinX[z] == double.MaxValue)
+                {
+                    zoneBounds[z] = Rect.Empty;
+                    continue;
+                }
+                double left = z > 0 && z - 1 < _zoneDividerXs.Length
+                    ? _zoneDividerXs[z - 1] + 2
+                    : Math.Max(0, rawMinX[z] - 4);
+                double right = z < _zoneDividerXs.Length
+                    ? _zoneDividerXs[z] - 2
+                    : rawMaxX[z] + 4;
+                double top = Math.Max(0, rawMinY[z] - 4);
+                double bottom = _maxLayoutBottom + 4;
+                zoneBounds[z] = new Rect(left, top, Math.Max(1, right - left), Math.Max(1, bottom - top));
+            }
+            _zoneBounds = zoneBounds;
         }
         else
         {
             _zoneDividerXs = Array.Empty<double>();
+            _zoneBounds = Array.Empty<Rect>();
         }
 
         InvalidateMeasure();
@@ -620,8 +658,8 @@ public sealed class RgbKeyboardLayout : FrameworkElement
             commonColor = background;
 
         int effectiveZones = ZoneCount is 3 or 4 ? ZoneCount : (_keys.Count == 3 ? 3 : 4);
-        int hoveredZone = _isZoneLayout && _hoveredPlacementIndex >= 0
-            ? LightingCellGeometry.ZoneOf(_hoveredPlacementIndex, effectiveZones)
+        int hoveredZone = _isZoneLayout
+            ? (_hoveredZone >= 0 ? _hoveredZone : (_hoveredPlacementIndex >= 0 ? LightingCellGeometry.ZoneOf(_hoveredPlacementIndex, effectiveZones) : -1))
             : -1;
         Span<LightingRgb> zoneAverages = stackalloc LightingRgb[effectiveZones];
         if (_hasLiveFrame && _isZoneLayout)
@@ -631,6 +669,29 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         {
             foreach (double dx in _zoneDividerXs)
                 dc.DrawLine(ZoneDividerPen, new Point(dx, 0), new Point(dx, _maxLayoutBottom));
+        }
+
+        if (_isZoneLayout)
+        {
+            var hoveredZoneFill = GetBrush(Color.FromArgb(24, 255, 255, 255));
+            var selectedZoneFill = accentColor.HasValue
+                ? GetBrush(Color.FromArgb(20, accentColor.Value.R, accentColor.Value.G, accentColor.Value.B))
+                : SelectionOverlayBrush;
+
+            for (int z = 0; z < _zoneBounds.Length; z++)
+            {
+                Rect zb = _zoneBounds[z];
+                if (zb.IsEmpty) continue;
+
+                bool isZoneSelected = _keysByIndex.TryGetValue(z, out var zoneKey)
+                    && (selectionCount > 0 ? selection.Contains(zoneKey) : ReferenceEquals(zoneKey, selectedKey));
+                bool isZoneHovered = z == hoveredZone;
+
+                if (isZoneSelected)
+                    dc.DrawRoundedRectangle(selectedZoneFill, isZoneHovered ? _cachedAccentPen2 : _cachedAccentPen1, zb, 6, 6);
+                else if (isZoneHovered)
+                    dc.DrawRoundedRectangle(hoveredZoneFill, HoverZoneRimPen, zb, 6, 6);
+            }
         }
 
         foreach (var placement in _placements)
@@ -699,6 +760,14 @@ public sealed class RgbKeyboardLayout : FrameworkElement
             bool isHovered = _isZoneLayout
                 ? hoveredZone >= 0 && LightingCellGeometry.ZoneOf(placement.Index, effectiveZones) == hoveredZone
                 : placement.Index == _hoveredPlacementIndex;
+
+            if (isHovered)
+            {
+                keyFill = Color.FromRgb(
+                    (byte)Math.Min(255, keyFill.R + 14),
+                    (byte)Math.Min(255, keyFill.G + 14),
+                    (byte)Math.Min(255, keyFill.B + 14));
+            }
 
             Pen? borderPen = selected
                 ? _cachedAccentPen2
@@ -798,6 +867,10 @@ public sealed class RgbKeyboardLayout : FrameworkElement
             int targetIndex = ResolveEditorIndexForPlacement(hit.Index);
             SelectKeyByIndex(targetIndex, control, shift);
         }
+        else if (_isZoneLayout && ResolveZoneAtPoint(point) is >= 0 and int hitZone)
+        {
+            SelectKeyByIndex(hitZone, control, shift);
+        }
         else if (!_additiveDrag)
         {
             Selection.Clear();
@@ -819,6 +892,22 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         e.Handled = true;
     }
 
+    private int ResolveZoneAtPoint(Point point)
+    {
+        if (!_isZoneLayout) return -1;
+        int effectiveZones = ZoneCount is 3 or 4 ? ZoneCount : (_keys.Count == 3 ? 3 : 4);
+        var hit = _placements.FirstOrDefault(p => p.Bounds.Contains(point));
+        if (hit != null)
+            return LightingCellGeometry.ZoneOf(hit.Index, effectiveZones);
+
+        for (int z = 0; z < _zoneBounds.Length; z++)
+        {
+            if (!_zoneBounds[z].IsEmpty && _zoneBounds[z].Contains(point))
+                return z;
+        }
+        return -1;
+    }
+
     private int ResolveEditorIndexForPlacement(int placementIndex)
     {
         if (!_isZoneLayout) return placementIndex;
@@ -830,9 +919,22 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     internal LightingLedEditor? PaintKeyAt(Point point, bool erase)
     {
         var hit = _placements.FirstOrDefault(p => p.Bounds.Contains(point));
-        if (hit == null) return null;
-
-        int editorIndex = ResolveEditorIndexForPlacement(hit.Index);
+        int editorIndex;
+        if (hit != null)
+        {
+            editorIndex = ResolveEditorIndexForPlacement(hit.Index);
+        }
+        else if (_isZoneLayout && ResolveZoneAtPoint(point) is >= 0 and int hitZone)
+        {
+            int effectiveZones = ZoneCount is 3 or 4 ? ZoneCount : (_keys.Count == 3 ? 3 : 4);
+            hit = _placements.FirstOrDefault(p => LightingCellGeometry.ZoneOf(p.Index, effectiveZones) == hitZone);
+            if (hit == null) return null;
+            editorIndex = hitZone;
+        }
+        else
+        {
+            return null;
+        }
         var editor = _keys.FirstOrDefault(k => k.Index == editorIndex);
         if (editor == null) return null;
 
@@ -872,6 +974,19 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         if (!string.IsNullOrWhiteSpace(PaintColorHex)) return PaintColorHex;
         if (!string.IsNullOrWhiteSpace(SelectedKey?.ColorHex)) return SelectedKey.ColorHex;
         return string.IsNullOrWhiteSpace(CommonColorHex) ? "#00E5FF" : CommonColorHex;
+    }
+
+    internal void UpdateHover(Point point)
+    {
+        var hovered = _placements.FirstOrDefault(p => p.Bounds.Contains(point));
+        int newHover = hovered?.Index ?? -1;
+        int newHoverZone = _isZoneLayout ? ResolveZoneAtPoint(point) : -1;
+        if (newHover != _hoveredPlacementIndex || newHoverZone != _hoveredZone)
+        {
+            _hoveredPlacementIndex = newHover;
+            _hoveredZone = newHoverZone;
+            InvalidateVisual();
+        }
     }
 
     internal void SelectKeyByIndex(int index, bool control = false, bool shift = false)
@@ -976,13 +1091,7 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     {
         base.OnMouseMove(e);
         var point = e.GetPosition(this);
-        var hovered = _placements.FirstOrDefault(p => p.Bounds.Contains(point));
-        int newHover = hovered?.Index ?? -1;
-        if (newHover != _hoveredPlacementIndex)
-        {
-            _hoveredPlacementIndex = newHover;
-            InvalidateVisual();
-        }
+        UpdateHover(point);
         if ((IsPaintMode || IsEraseMode || _paintErase == true) && _paintErase is bool erase)
         {
             bool pressed = erase
@@ -1062,9 +1171,10 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     protected override void OnMouseLeave(MouseEventArgs e)
     {
         base.OnMouseLeave(e);
-        if (_hoveredPlacementIndex != -1)
+        if (_hoveredPlacementIndex != -1 || _hoveredZone != -1)
         {
             _hoveredPlacementIndex = -1;
+            _hoveredZone = -1;
             InvalidateVisual();
         }
     }
