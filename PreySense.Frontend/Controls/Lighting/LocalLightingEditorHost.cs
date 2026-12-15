@@ -24,23 +24,52 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
-    private static readonly HashSet<string> NoColor1Ids = new(StringComparer.OrdinalIgnoreCase)
+    // Capabilities reflect the parameters actually read by the integrated effect renderers.
+    // Fixed-palette effects must not expose a color picker that cannot affect their output.
+    private static readonly HashSet<string> TwoColorIds = new(StringComparer.Ordinal)
     {
-        "animation", "rainbow", "neon", "amb-candle", "amb-sunset", "pat-plasma", "pat-kaleidoscope",
-        "matrix", "snow", "fire", "fireball", "nat-sunrise", "nat-lava", "nat-leaves", "spc-solar",
-        "ret-blocks", "ret-sort", "ret-8bit", "cel-fireworks", "cel-festive", "cel-diyas",
-        "cel-holi", "cel-candycane", "hnd-nightlight", "mus-fire", "mus-disco", "mus-mood",
-        "confetti", "typ-rainbow", "kb-neon", "kb-wave", "kb-zoom", "kb-disco",
-        "nitro-drift", "nitro-party", "nitro-siren", "nitro-pastel", "nitro-ocean", "nitro-embers",
-        "nitro-day", "nitro-aurora", "nitro-forest", "nitro-stars", "nitro-candle",
-        "nitro-music-zones", "nitro-beat", "nitro-music-flow", "nitro-type-rainbow",
+        "gradient", "wave", "radar", "spotlight", "aurora", "stars", "lightning",
+        "spectrum", "pulse", "reactive",
+        "amb-tide", "amb-clouds", "amb-breath-wave", "amb-moonlight", "amb-lava",
+        "pat-plasma", "pat-kaleido", "pat-spiral", "pat-tunnel", "pat-checker",
+        "pat-stripes", "pat-moire", "pat-cells", "pat-chevrons", "pat-diamonds",
+        "pat-interference", "pat-dissolve", "pat-turning-gradient", "pat-ribbons",
+        "nat-bubbles", "ret-life", "ret-blocks", "ret-bounce", "ret-rally",
+        "ret-snake-hunt", "ret-sort", "ret-loading",
+        "sci-circuit", "sci-scan-beam", "sci-data-stream", "sci-hud", "sci-glitch",
+        "sci-dna", "sci-charging", "hnd-clock", "hnd-gaming", "hnd-shortcuts",
+        "mus-mirror", "mus-beat-rings", "mus-bass-wave", "mus-treble-sparkle",
+        "mus-disco", "mus-aurora", "mus-row-eq", "mus-circle", "typ-paint", "typ-shadow",
+        "nitro-sweep", "nitro-fill", "nitro-lava", "nitro-music-zones", "nitro-beat",
+        "nitro-type-speed", "nitro-chase", "nitro-comet", "nitro-music-flow",
     };
 
-    private static readonly HashSet<string> SingleColorOnlyIds = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> PrimaryColorIds = new(StringComparer.Ordinal)
     {
-        "static", "custom", "breathing", "kb-static", "kb-breathing", "kb-ripple", "kb-spot",
-        "kb-snake", "kb-raindrop", "kb-lightning", "kb-star", "kb-fireball", "kb-snow", "kb-heartbeat",
-        "nitro-scanner",
+        "static", "custom", "breathing", "snake", "heartbeat", "ripples", "raindrop", "snow",
+        "ripple", // PreySense maps this effect's single accent to the primary color.
+        "amb-zen", "spc-warp", "spc-shooting-stars", "spc-pulsar", "spc-constellations",
+        "sci-hologram", "sci-reactor", "hnd-focus",
+        "nitro-scanner", "nitro-type-flash", "nitro-type-ripple", "nitro-breathe-wave",
+    };
+
+    private static readonly HashSet<string> SecondaryColorIds = new(StringComparer.Ordinal)
+    {
+        "typing-lightning", "typing-comet", "typing-burst", "typing-splash", "typing-cross",
+        "typing-sparkle", "typ-trail", "typ-column", "typ-row-sweep", "typ-fireworks",
+        "typ-bloom", "typ-arc", "typ-gravity", "typ-chain",
+    };
+
+    private static readonly HashSet<string> AutoOnlyIds = new(StringComparer.Ordinal)
+    {
+        "matrix", "fire", "fireball", "sci-terminal", "cel-colour-festival",
+        "mus-vu", "mus-spectrogram", "mus-fire", "typing-fireball", "typing-heatmap",
+        "typ-frost", "nitro-type-heat",
+    };
+
+    private static readonly HashSet<string> NoAutoColorIds = new(StringComparer.Ordinal)
+    {
+        "static", "custom", "spectrum", "pulse",
     };
 
     private static readonly HashSet<string> NoSpeedIds = new(StringComparer.OrdinalIgnoreCase)
@@ -457,8 +486,11 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     {
         bool isHw = effect is KeyboardEffect;
         string? hwTag = hwTagOverride ?? (effect is KeyboardEffect kb ? $"HW:{(int)kb.Effect}" : null);
-        bool usesColor1 = effect is KeyboardEffect kbFx ? kbFx.UsesColor : !NoColor1Ids.Contains(effect.Id);
-        bool usesColor2 = !isHw && usesColor1 && !SingleColorOnlyIds.Contains(effect.Id);
+        bool usesColor1 = effect is KeyboardEffect kbFx ? kbFx.UsesColor
+            : TwoColorIds.Contains(effect.Id) || PrimaryColorIds.Contains(effect.Id);
+        bool usesColor2 = !isHw && (TwoColorIds.Contains(effect.Id) || SecondaryColorIds.Contains(effect.Id));
+        bool supportsAutoColor = !isHw && (AutoOnlyIds.Contains(effect.Id)
+            || ((usesColor1 || usesColor2) && !NoAutoColorIds.Contains(effect.Id)));
         bool supportsSpeed = !NoSpeedIds.Contains(effect.Id)
             && !effect.UsesAudio
             && !effect.UsesKeys
@@ -476,7 +508,8 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
             IsHardwareEffect: isHw,
             HardwareTag: hwTag,
             SupportsDirection: supportsDir,
-            SupportsSpeed: supportsSpeed);
+            SupportsSpeed: supportsSpeed,
+            SupportsAutoColor: supportsAutoColor);
     }
 
     private static readonly Lazy<IReadOnlyList<LightingEffectDescriptor>> PerKeyCatalog = new(() =>
