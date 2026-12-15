@@ -205,20 +205,43 @@ public sealed class LightingEditorViewModel : ObservableObject
     private LightingEffectDescriptor? ActiveColorOverlay =>
         ShowOverlaySelector && SelectedOverlay is { Id: not "__NONE__" } overlay ? overlay : null;
 
-    public bool ShowPrimaryColor =>
-        !IsModeSelected && (SelectedEffect?.Id is "static" or "kb-static"
+    private bool IsAutoColorActive =>
+        ShowAutoColor && (IsPerKeyHardwareMode && _main.HasDeviceLightingRandomColors
+            ? _main.DeviceLightingRandomColors
+            : _main.IsLightingAutoColor);
+
+    private bool BaseUsesPrimaryColor =>
+        !IsModeSelected
+        && !(IsAutoColorActive && (SelectedEffect is { IsHardwareEffect: false, SupportsAutoColor: true } || IsPerKeyHardwareMode))
+        && (SelectedEffect?.Id is "static" or "kb-static"
             || (IsPerKeyHardwareMode && _main.SelectedLightingDeviceMode?.SupportsColorFields == true)
             || (IsZoneKeyboard && SelectedEffect is { IsHardwareEffect: true, UsesColor: true })
-            || (SelectedEffect is { IsHardwareEffect: false, UsesColor: true })
-            || ActiveColorOverlay?.UsesColor == true);
+            || (SelectedEffect is { IsHardwareEffect: false, UsesColor: true }));
 
-    public bool ShowSecondaryColor =>
-        !IsModeSelected && (SelectedEffect is { IsHardwareEffect: false, UsesColor2: true }
-            || ActiveColorOverlay?.UsesColor2 == true);
+    private bool BaseUsesSecondaryColor =>
+        !IsModeSelected
+        && !(IsAutoColorActive && SelectedEffect is { IsHardwareEffect: false, SupportsAutoColor: true })
+        && (SelectedEffect is { IsHardwareEffect: false, UsesColor2: true });
+
+    private bool OverlayUsesPrimaryColor =>
+        !IsModeSelected
+        && !(IsAutoColorActive && ActiveColorOverlay is { SupportsAutoColor: true })
+        && ActiveColorOverlay?.UsesColor == true;
+
+    private bool OverlayUsesSecondaryColor =>
+        !IsModeSelected
+        && !(IsAutoColorActive && ActiveColorOverlay is { SupportsAutoColor: true })
+        && ActiveColorOverlay?.UsesColor2 == true;
+
+    public bool ShowPrimaryColor => BaseUsesPrimaryColor || OverlayUsesPrimaryColor;
+
+    public bool ShowSecondaryColor => BaseUsesSecondaryColor || OverlayUsesSecondaryColor;
 
     public int ColorSlotCount => IsModeSelected ? 0 : Math.Max(
         (ShowPrimaryColor ? 1 : 0) + (ShowSecondaryColor ? 1 : 0),
-        Math.Max(SelectedEffect?.PaletteColorCount ?? 0, ActiveColorOverlay?.PaletteColorCount ?? 0));
+        Math.Max(
+            BaseUsesPrimaryColor || BaseUsesSecondaryColor ? (SelectedEffect?.PaletteColorCount ?? 0) : 0,
+            OverlayUsesPrimaryColor || OverlayUsesSecondaryColor ? (ActiveColorOverlay?.PaletteColorCount ?? 0) : 0));
 
     public bool ShowColorControls => ShowPrimaryColor || ShowSecondaryColor;
 
@@ -267,6 +290,15 @@ public sealed class LightingEditorViewModel : ObservableObject
 
     public void NotifyZoneSyncChanged() =>
         OnPropertyChanged(nameof(ShowZoneBrightness));
+
+    public void NotifyAutoColorChanged()
+    {
+        OnPropertyChanged(nameof(ShowPrimaryColor));
+        OnPropertyChanged(nameof(ShowSecondaryColor));
+        OnPropertyChanged(nameof(ColorSlotCount));
+        OnPropertyChanged(nameof(ShowColorControls));
+        OnPropertyChanged(nameof(ShowPaintActions));
+    }
 
     public bool ShowPaintTools =>
         !IsModeSelected
@@ -488,6 +520,7 @@ public sealed class LightingEditorViewModel : ObservableObject
             _main.DeviceLightingRandomColors = autoColor;
         else
             _main.IsLightingAutoColor = autoColor;
+        NotifyAutoColorChanged();
 
         if (_main.IsPerKeyKeyboard && !MainViewModel.IsSoftwareEffectTag(_main.LightingEffectTag))
         {

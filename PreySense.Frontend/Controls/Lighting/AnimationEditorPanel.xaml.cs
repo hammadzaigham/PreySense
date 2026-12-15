@@ -132,7 +132,6 @@ public partial class AnimationEditorPanel : UserControl
         AnimKeyboard.StrokeStarted += () =>
         {
             _strokeOpen = true;
-            Focus();
         };
         AnimKeyboard.KeyPainted += OnCanvasKeyPainted;
 

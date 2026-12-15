@@ -859,6 +859,13 @@ public class LightingEditorUiTests
             window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             Assert.AreEqual(Visibility.Visible, cardColor.Visibility);
             Assert.AreEqual(Visibility.Visible, switchAuto.Visibility);
+            vm.IsLightingAutoColor = true;
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.IsFalse(vm.LightingStudio.ShowColorControls, "Auto Color ON must hide Colors panel for Auto Color overlay.");
+            Assert.AreEqual(Visibility.Collapsed, cardColor.Visibility);
+            vm.IsLightingAutoColor = false;
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.AreEqual(Visibility.Visible, cardColor.Visibility);
             vm.LightingStudio.SelectedOverlay = vm.LightingStudio.OverlayEffects.First(o => o.Id == "__NONE__");
 
             combo.SelectedItem = staticFx;
@@ -1599,6 +1606,26 @@ public class LightingEditorUiTests
                     Assert.AreEqual(Visibility.Visible, sliderPerKeyBrightness.Visibility);
                     Assert.AreEqual(Visibility.Visible, sliderPerKeySpeed.Visibility);
                     Assert.AreEqual(Visibility.Collapsed, sliderRgbSpeed.Visibility);
+
+                    // Auto Color ON hides the Colors card on both software effects and Per-Key hardware Random Colors
+                    var cardColorPerKey = (Border)window.FindName("CardColorEditor");
+                    vm.DeviceLightingRandomColors = true;
+                    window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    Assert.IsFalse(vm.LightingStudio.ShowColorControls, "Random Colors ON must hide Colors card in Per-Key Breathing.");
+                    Assert.AreEqual(Visibility.Collapsed, cardColorPerKey.Visibility);
+                    vm.DeviceLightingRandomColors = false;
+                    window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    Assert.IsTrue(vm.LightingStudio.ShowColorControls);
+                    Assert.AreEqual(Visibility.Visible, cardColorPerKey.Visibility);
+
+                    vm.LightingStudio.SelectedEffect = vm.LightingStudio.AllKeyboardEffects.First(e => e.Id == "pat-dissolve");
+                    vm.IsLightingAutoColor = true;
+                    window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    Assert.IsFalse(vm.LightingStudio.ShowColorControls, "Auto Color ON must hide Colors card for Dissolve.");
+                    Assert.AreEqual(Visibility.Collapsed, cardColorPerKey.Visibility);
+                    vm.IsLightingAutoColor = false;
+                    window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    Assert.AreEqual(Visibility.Visible, cardColorPerKey.Visibility);
 
                     // 3. Per-Key hardware Wave hides Color, exposes Per-Key Speed & Direction
                     vm.LightingStudio.SelectedEffect = vm.LightingStudio.AllKeyboardEffects.First(e => e.Id == "kb-wave");

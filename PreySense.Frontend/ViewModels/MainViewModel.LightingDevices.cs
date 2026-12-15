@@ -193,7 +193,19 @@ public partial class MainViewModel
         }
     }
     private bool _deviceLightingRandomColors;
-    public bool DeviceLightingRandomColors { get => _deviceLightingRandomColors; set { if (SetProperty(ref _deviceLightingRandomColors, value)) { NotifySecondaryLightingState(); ScheduleDeviceLighting(); } } }
+    public bool DeviceLightingRandomColors
+    {
+        get => _deviceLightingRandomColors;
+        set
+        {
+            if (SetProperty(ref _deviceLightingRandomColors, value))
+            {
+                _lightingStudio?.NotifyAutoColorChanged();
+                NotifySecondaryLightingState();
+                ScheduleDeviceLighting();
+            }
+        }
+    }
     private bool _deviceLightingEnabled = true;
     public bool DeviceLightingEnabled
     {

@@ -368,7 +368,11 @@ namespace PreySense.Frontend.ViewModels
             ScheduleKeyboardLightingCommit();
         }
 
-        partial void OnIsLightingAutoColorChanged(bool value) => ScheduleKeyboardLightingCommit();
+        partial void OnIsLightingAutoColorChanged(bool value)
+        {
+            _lightingStudio?.NotifyAutoColorChanged();
+            ScheduleKeyboardLightingCommit();
+        }
         partial void OnLightingOverlayEffectIdChanged(string? value) => ScheduleKeyboardLightingCommit();
         partial void OnLightingAnimationNameChanged(string? value) => ScheduleKeyboardLightingCommit();
 
