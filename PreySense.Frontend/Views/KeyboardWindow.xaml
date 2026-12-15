@@ -560,6 +560,15 @@
                                                       DisplayMemberPath="DefaultName"
                                                       AutomationProperties.AutomationId="Lighting.ComboTypingOverlay"/>
                                         </Grid>
+
+                                        <!-- Auto Color (Rainbow) -->
+                                        <controls:SettingSwitchRow x:Name="SwitchKeyboardAutoColor"
+                                                                   Title="{loc:Translate Lighting_Auto_Color}"
+                                                                   Margin="0"
+                                                                   Visibility="{Binding LightingStudio.ShowAutoColor, Converter={StaticResource BoolToVis}}"
+                                                                   ToggleButton.Checked="SwitchKeyboardAutoColor_Changed"
+                                                                   ToggleButton.Unchecked="SwitchKeyboardAutoColor_Changed"
+                                                                   InputAutomationId="Lighting.SwitchAutoColor"/>
                                         </StackPanel>
 
                                         <StackPanel Grid.Row="1" VerticalAlignment="Bottom">
@@ -597,7 +606,7 @@
                                                                    ShowPrimaryColor="{Binding LightingStudio.ShowPrimaryColor}"
                                                                     ShowSecondaryColor="{Binding LightingStudio.ShowSecondaryColor}"
                                                                     ColorSlotCount="{Binding LightingStudio.ColorSlotCount}"
-                                                                    ShowAutoColor="{Binding LightingStudio.ShowAutoColor}"
+                                                                    ShowAutoColor="False"
                                                                    ShowEyedropper="True"
                                                                    ShowPaintActions="{Binding LightingStudio.ShowPaintActions}"/>
                                     </Grid>

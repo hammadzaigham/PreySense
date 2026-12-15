@@ -34,6 +34,7 @@ public partial class KeyboardWindow : Window
     private bool _galleryInitialized;
     private bool _animInitialized;
     private bool _isGeneratingAnimation;
+    private bool _updatingAutoColorSwitch;
     private MainViewModel? _boundVm;
     private LightingEditorViewModel? _boundStudio;
 
@@ -197,6 +198,7 @@ public partial class KeyboardWindow : Window
             if (!_isLoaded || DataContext is not MainViewModel currentVm) return;
             var s = currentVm.LightingStudio.Host.Settings;
             currentVm.LightingStudio.UpdateColors(s.Color, s.Color2, auto);
+            SyncKeyboardAutoColor(auto);
         };
         StudioColorEditor.EyedropperToggled += active =>
         {
@@ -301,6 +303,7 @@ public partial class KeyboardWindow : Window
 
             var s = vm.LightingStudio.Host.Settings;
             StudioColorEditor.SetColors(s.Color, s.Color2, s.AutoColor);
+            SyncKeyboardAutoColor(s.AutoColor);
             StudioColorEditor.SetExtendedColors(s.Color3, s.Color4);
 
             var secRgb = LightingRgb.ParseOrDefault(vm.SecondaryColorHex, LightingRgb.PredatorTeal);
@@ -641,7 +644,7 @@ public partial class KeyboardWindow : Window
             if (!vm.LightingStudio.IsPerKeyHardwareMode)
             {
                 settings.Color = rgb;
-                StudioColorEditor.SetColors(settings.Color, settings.Color2, settings.AutoColor);
+                SyncColorEditors(settings.Color, settings.Color2, settings.AutoColor);
             }
         }
         else if (e.PropertyName is nameof(MainViewModel.ThirdHexColor) or nameof(MainViewModel.FourthHexColor))
@@ -656,7 +659,7 @@ public partial class KeyboardWindow : Window
             settings.Color2 = LightingRgb.ParseOrDefault(vm.SecondaryHexColor, LightingRgb.SecondaryPink);
             if (!vm.LightingStudio.IsPerKeyHardwareMode)
                 settings.AutoColor = vm.IsLightingAutoColor;
-            StudioColorEditor.SetColors(settings.Color, settings.Color2, settings.AutoColor);
+            SyncColorEditors(settings.Color, settings.Color2, settings.AutoColor);
         }
         else if (e.PropertyName is nameof(MainViewModel.DeviceLightingColorHex) or nameof(MainViewModel.DeviceLightingSpeed) or nameof(MainViewModel.DeviceLightingRandomColors))
         {
@@ -668,7 +671,7 @@ public partial class KeyboardWindow : Window
                 settings.Speed = Math.Clamp(0.2 + (vm.DeviceLightingSpeed / 100.0) * 2.8, 0.1, 4.0);
                 if (vm.HasDeviceLightingRandomColors)
                     settings.AutoColor = vm.DeviceLightingRandomColors;
-                StudioColorEditor.SetColors(rgb, settings.Color2, settings.AutoColor);
+                SyncColorEditors(rgb, settings.Color2, settings.AutoColor);
             }
         }
         else if (e.PropertyName is nameof(MainViewModel.IsWideLightingWindow) or nameof(MainViewModel.ShowKeyboardLayout) or nameof(MainViewModel.IsUnifiedKeyboardEditorVisible) or nameof(MainViewModel.IsSecondaryDeviceEditorVisible) or nameof(MainViewModel.ShowSecondaryColorEditor))
@@ -723,7 +726,7 @@ public partial class KeyboardWindow : Window
                 settings.Color = LightingRgb.ParseOrDefault(hardware ? vm.DeviceLightingColorHex : vm.SelectedHexColor, LightingRgb.PredatorTeal);
                 settings.Color2 = LightingRgb.ParseOrDefault(vm.SecondaryHexColor, LightingRgb.SecondaryPink);
                 settings.AutoColor = hardware ? vm.HasDeviceLightingRandomColors && vm.DeviceLightingRandomColors : vm.IsLightingAutoColor;
-                StudioColorEditor.SetColors(settings.Color, settings.Color2, settings.AutoColor);
+                SyncColorEditors(settings.Color, settings.Color2, settings.AutoColor);
                 if (_animInitialized && !string.Equals(vm.LightingEffectTag, "RS:animation", StringComparison.OrdinalIgnoreCase))
                     AnimEditorPanel.PausePlayback();
             }
@@ -747,8 +750,36 @@ public partial class KeyboardWindow : Window
             }
             vm.ApplyZonePresetCommand.Execute(preset);
             var rgb = LightingRgb.ParseOrDefault(vm.SelectedHexColor, LightingRgb.PredatorTeal);
-            StudioColorEditor.SetColors(rgb, vm.LightingStudio.Host.Settings.Color2, vm.LightingStudio.Host.Settings.AutoColor);
+            SyncColorEditors(rgb, vm.LightingStudio.Host.Settings.Color2, vm.LightingStudio.Host.Settings.AutoColor);
         }
+    }
+
+    private void SyncColorEditors(LightingRgb color1, LightingRgb color2, bool autoColor)
+    {
+        StudioColorEditor.SetColors(color1, color2, autoColor);
+        SyncKeyboardAutoColor(autoColor);
+    }
+
+    private void SyncKeyboardAutoColor(bool autoColor)
+    {
+        _updatingAutoColorSwitch = true;
+        try
+        {
+            if (SwitchKeyboardAutoColor != null)
+                SwitchKeyboardAutoColor.IsChecked = autoColor;
+        }
+        finally
+        {
+            _updatingAutoColorSwitch = false;
+        }
+    }
+
+    private void SwitchKeyboardAutoColor_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_updatingAutoColorSwitch || !_isLoaded || DataContext is not MainViewModel currentVm)
+            return;
+        var s = currentVm.LightingStudio.Host.Settings;
+        currentVm.LightingStudio.UpdateColors(s.Color, s.Color2, SwitchKeyboardAutoColor.IsChecked == true);
     }
 
     private async void GenerateEffectAnimation(LightingEffectDescriptor effect, double durationSeconds)

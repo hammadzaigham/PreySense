@@ -220,11 +220,13 @@ public sealed class LightingEditorViewModel : ObservableObject
         (ShowPrimaryColor ? 1 : 0) + (ShowSecondaryColor ? 1 : 0),
         Math.Max(SelectedEffect?.PaletteColorCount ?? 0, ActiveColorOverlay?.PaletteColorCount ?? 0));
 
-    public bool ShowColorControls => ShowPrimaryColor || ShowSecondaryColor || ShowAutoColor;
+    public bool ShowColorControls => ShowPrimaryColor || ShowSecondaryColor;
 
     public bool ShowAutoColor =>
-        !IsModeSelected && ((SelectedEffect is { IsHardwareEffect: false, SupportsAutoColor: true })
-            || ActiveColorOverlay?.SupportsAutoColor == true
+        !IsModeSelected && ((SelectedEffect is { IsHardwareEffect: false, SupportsAutoColor: true }
+                && SelectedEffect.Id is not "nitro-type-heat")
+            || (ActiveColorOverlay is { SupportsAutoColor: true }
+                && (ActiveColorOverlay.UsesColor || ActiveColorOverlay.UsesColor2))
             || (IsPerKeyHardwareMode && _main.HasDeviceLightingRandomColors
                 && _main.SelectedLightingDeviceMode?.SupportsColorFields == true));
 

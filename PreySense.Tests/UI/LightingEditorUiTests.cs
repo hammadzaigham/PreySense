@@ -717,12 +717,13 @@ public class LightingEditorUiTests
                     vm.LightingStudio.SelectedEffect = fx;
                     Assert.IsTrue(vm.LightingStudio.ShowColorControls, $"'{colorEditableId}' should expose the Colors wheel and swatches.");
                     Assert.IsFalse(vm.LightingStudio.ShowPaintActions, $"'{colorEditableId}' should not show Fill All / Clear actions.");
-                    Assert.IsTrue(vm.LightingStudio.ShowAutoColor, $"'{colorEditableId}' should expose Auto Color inside the Colors card.");
+                    Assert.IsTrue(vm.LightingStudio.ShowAutoColor, $"'{colorEditableId}' should expose Auto Color below Typing Effect Overlay.");
                 }
 
                 var heatFx = vm.LightingStudio.AllKeyboardEffects.First(e => e.Id == "nitro-type-heat");
                 vm.LightingStudio.SelectedEffect = heatFx;
-                Assert.IsTrue(vm.LightingStudio.ShowAutoColor, "Zone Heat supports automatic color but not custom RGB inputs.");
+                Assert.IsFalse(vm.LightingStudio.ShowAutoColor, "Zone Heat must not expose Auto Color.");
+                Assert.IsFalse(vm.LightingStudio.ShowColorControls, "Zone Heat must not show an empty Colors card.");
                 Assert.IsFalse(vm.LightingStudio.ShowPrimaryColor);
                 Assert.IsFalse(vm.LightingStudio.ShowSecondaryColor);
 
@@ -735,6 +736,19 @@ public class LightingEditorUiTests
 
                 vm.LightingStudio.SelectedEffect = vm.LightingStudio.AllKeyboardEffects.First(e => e.Id == "nitro-forest");
                 Assert.IsFalse(vm.LightingStudio.ShowColorControls, "Fixed-palette Forest Light must not offer ineffective color controls.");
+
+                // Typing Effect Overlays: only Zone Flash and Ripple Across expose Auto Color / Colors; Zone Heat hides both.
+                vm.LightingStudio.SelectedOverlay = vm.LightingStudio.OverlayEffects.First(o => o.Id == "nitro-type-heat");
+                Assert.IsFalse(vm.LightingStudio.ShowColorControls, "Zone Heat typing overlay must not open the Colors card.");
+                Assert.IsFalse(vm.LightingStudio.ShowAutoColor, "Zone Heat typing overlay must not expose Auto Color.");
+
+                foreach (string colorOverlayId in new[] { "nitro-type-flash", "nitro-type-ripple" })
+                {
+                    vm.LightingStudio.SelectedOverlay = vm.LightingStudio.OverlayEffects.First(o => o.Id == colorOverlayId);
+                    Assert.IsTrue(vm.LightingStudio.ShowColorControls, $"'{colorOverlayId}' overlay should expose Color 1.");
+                    Assert.IsTrue(vm.LightingStudio.ShowAutoColor, $"'{colorOverlayId}' overlay should expose Auto Color.");
+                }
+                vm.LightingStudio.SelectedOverlay = vm.LightingStudio.OverlayEffects.First(o => o.Id == "__NONE__");
 
                 foreach (var typingOrMusicFx in vm.LightingStudio.AllKeyboardEffects.Where(e =>
                              e.UsesKeys || e.UsesAudio || e.Category is LightingCategoryIds.Typing or LightingCategoryIds.Music))
@@ -832,6 +846,20 @@ public class LightingEditorUiTests
             combo.SelectedItem = modeFx;
             window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             Assert.AreEqual(Visibility.Collapsed, cardColor.Visibility);
+
+            Assert.IsFalse(studioColor.ShowAutoColor, "Auto Color belongs below Typing Effect Overlay in the Effect card, not in the Colors card.");
+            var switchAuto = (SettingSwitchRow)window.FindName("SwitchKeyboardAutoColor");
+            vm.LightingStudio.SelectedEffect = vm.LightingStudio.AllKeyboardEffects.First(e => e.Id == "nitro-forest");
+            vm.LightingStudio.SelectedOverlay = vm.LightingStudio.OverlayEffects.First(o => o.Id == "nitro-type-heat");
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.AreEqual(Visibility.Collapsed, cardColor.Visibility);
+            Assert.AreEqual(Visibility.Collapsed, switchAuto.Visibility);
+
+            vm.LightingStudio.SelectedOverlay = vm.LightingStudio.OverlayEffects.First(o => o.Id == "nitro-type-flash");
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.AreEqual(Visibility.Visible, cardColor.Visibility);
+            Assert.AreEqual(Visibility.Visible, switchAuto.Visibility);
+            vm.LightingStudio.SelectedOverlay = vm.LightingStudio.OverlayEffects.First(o => o.Id == "__NONE__");
 
             combo.SelectedItem = staticFx;
             window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
