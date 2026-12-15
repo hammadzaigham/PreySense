@@ -315,7 +315,7 @@
                                         </StackPanel>
                                     </Grid>
 
-                                    <Border Background="#111317" BorderBrush="#282C34"
+                                    <Border x:Name="PreviewDeckBorder" Background="#111317" BorderBrush="#282C34"
                                             BorderThickness="1" CornerRadius="8" Padding="10">
                                         <Viewbox Stretch="Uniform" HorizontalAlignment="Stretch">
                                             <controls:RgbKeyboardLayout x:Name="PreviewKeyboard"

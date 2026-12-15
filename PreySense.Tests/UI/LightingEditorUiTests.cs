@@ -215,6 +215,12 @@ public class LightingEditorUiTests
         Assert.AreEqual(1, layout.HoveredZone);
         layout.SelectKeyByIndex(1);
         Assert.AreEqual(zoneEditors[1], layout.SelectedKey);
+
+        // Lasso starting from outside the layout bounds (deck edge padding) still selects zones cleanly
+        var selected = new ObservableCollection<LightingLedEditor>();
+        layout.SelectedKeys = selected;
+        layout.SelectKeysInRectangle(new Rect(-10, -10, layout.DesiredSize.Width * 0.6, layout.DesiredSize.Height + 20), Array.Empty<LightingLedEditor>());
+        Assert.IsGreaterThanOrEqualTo(2, selected.Count, "Lasso started from the outer deck edges must select intersected zones.");
     });
 
     [TestMethod]
@@ -743,6 +749,18 @@ public class LightingEditorUiTests
 
             // Switching to Forest Light disables interactive keyboard selection and prevents click from breaking the animation
             var preview = (RgbKeyboardLayout)window.FindName("PreviewKeyboard");
+            var previewDeckBorder = (Border)window.FindName("PreviewDeckBorder");
+            Assert.IsNotNull(previewDeckBorder);
+            previewDeckBorder.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
+            {
+                RoutedEvent = UIElement.MouseLeftButtonDownEvent,
+                Source = previewDeckBorder
+            });
+            preview.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
+            {
+                RoutedEvent = UIElement.MouseLeftButtonUpEvent,
+                Source = preview
+            });
             var forestFx = vm.LightingStudio.AllKeyboardEffects.First(e => e.Id == "nitro-forest");
             combo.SelectedItem = forestFx;
             window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);

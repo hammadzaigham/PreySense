@@ -838,7 +838,12 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         }
 
         if (_selectionRectangle is Rect rectangle)
-            dc.DrawRectangle(SelectionOverlayBrush, _cachedAccentPen1, rectangle);
+        {
+            var bounds = new Rect(0.5, 0.5, Math.Max(0, RenderSize.Width - 1), Math.Max(0, RenderSize.Height - 1));
+            var visibleRect = Rect.Intersect(rectangle, bounds);
+            if (!visibleRect.IsEmpty)
+                dc.DrawRectangle(SelectionOverlayBrush, _cachedAccentPen1, visibleRect);
+        }
     }
 
     private bool TryDrawSpecialKeyGlyph(DrawingContext dc, KeyboardKeyPlacement placement, Brush foreground)
@@ -925,6 +930,25 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         }
 
         dc.Pop();
+    }
+
+    /// <summary>
+    /// Forwards pointer presses on the enclosing deck container padding to this layout
+    /// so lasso selection and drag-painting work seamlessly when started from the edges.
+    /// </summary>
+    public void AttachDeckSurface(UIElement deckSurface)
+    {
+        ArgumentNullException.ThrowIfNull(deckSurface);
+        deckSurface.MouseLeftButtonDown += (_, e) =>
+        {
+            if (!e.Handled)
+                OnMouseLeftButtonDown(e);
+        };
+        deckSurface.MouseRightButtonDown += (_, e) =>
+        {
+            if (!e.Handled)
+                OnMouseRightButtonDown(e);
+        };
     }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)

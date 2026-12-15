@@ -114,6 +114,7 @@ public partial class AnimationEditorPanel : UserControl
     public AnimationEditorPanel()
     {
         InitializeComponent();
+        AnimKeyboard.AttachDeckSurface(AnimDeckBorder);
 
         _saveTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(600) };
         _saveTimer.Tick += (_, _) => SaveCurrent();

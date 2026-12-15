@@ -198,6 +198,7 @@ public partial class KeyboardWindow : Window
             }
         };
 
+        PreviewKeyboard.AttachDeckSurface(PreviewDeckBorder);
         PreviewKeyboard.KeyColorPicked += (_, mediaColor) =>
         {
             StudioColorEditor.ApplyPickedColor(mediaColor);
