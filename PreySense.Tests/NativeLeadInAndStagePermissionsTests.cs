@@ -23,7 +23,7 @@ public class NativeLeadInAndStagePermissionsTests
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var graph = new NativeFanStageGraph { Width = 480, Height = 260 };
             graph.Measure(new Size(480, 260));
             graph.Arrange(new Rect(0, 0, 480, 260));
@@ -119,7 +119,7 @@ public class NativeLeadInAndStagePermissionsTests
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var store = ConfigurationService.Instance;
             var originalConfig = store.GetCurrent();
             var hw = DispatchProxy.Create<IHardwareService, NoOpHardwareProxy>();
@@ -181,7 +181,7 @@ public class NativeLeadInAndStagePermissionsTests
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var factory = FactoryFanReference.GetTable(1);
             var stages = FanCurveProfile.CreateDefaultNativeStages(factory);
             // Add Stage 11 terminal ceiling row to verify terminal protection as well.
@@ -301,7 +301,7 @@ public class NativeLeadInAndStagePermissionsTests
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var window = new FanCurveWindow();
             try
             {
@@ -392,7 +392,7 @@ public class NativeLeadInAndStagePermissionsTests
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var factory = FactoryFanReference.GetTable(1, variantBit: 0);
 
             // 1) Initialized from saved 11-stage list (Stages 0..10) + Stage 11 custom ceilings
@@ -488,7 +488,7 @@ public class NativeLeadInAndStagePermissionsTests
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var store = ConfigurationService.Instance;
             var originalConfig = store.GetCurrent();
             try
@@ -661,7 +661,7 @@ public class NativeLeadInAndStagePermissionsTests
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
 
             // Compass (PHN16-71 ZGRJ): 11 stages (0..10), not hardcoded 12.
             var compassStages = Enumerable.Range(0, NativeFanTableLayout.Compass.RecordCount)
@@ -725,27 +725,13 @@ public class NativeLeadInAndStagePermissionsTests
         return null;
     }
 
-    private static void EnsureFrontendResources()
-    {
-        var app = Application.Current;
-        if (app is null || app.TryFindResource("WindowContentMargin") is not null)
-            return;
-        foreach (string name in new[] { "Colors", "Typography", "Spacing", "LucideIcons", "Controls" })
-        {
-            app.Resources.MergedDictionaries.Add(new ResourceDictionary
-            {
-                Source = new Uri($"pack://application:,,,/PreySense;component/Styles/{name}.xaml", UriKind.Absolute)
-            });
-        }
-    }
-
     [TestMethod]
     [TestCategory("UI")]
     public void NativeEcStageEditorWindow_ChangingStage11Ceiling_ImmediatelyUpdatesNormalStageRange_AndGraphExcludesStage11()
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var factory = FactoryFanReference.GetTable(1, variantBit: 0);
             var stages = FanCurveProfile.CreateDefaultNativeStages(factory);
 

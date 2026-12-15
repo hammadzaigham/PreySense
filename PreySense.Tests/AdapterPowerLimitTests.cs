@@ -689,68 +689,37 @@ public class AdapterPowerLimitTests
     }
 
     [TestMethod]
-    public void PredatorActp_DriverPath_AppliesOnActiveBarrelWithStagingVerification()
+    [DataRow((byte)3, (byte)3, false, PowerInletKind.Barrel, "verified barrel charger staging")]
+    [DataRow((byte)0, (byte)0, false, PowerInletKind.Battery, "Barrel charger staging was inactive")]
+    [DataRow((byte)0, (byte)0, true, PowerInletKind.UsbCPd, "Barrel charger staging was inactive")]
+    [DataRow((byte)3, (byte)2, false, PowerInletKind.Unknown, "Barrel charger staging was inactive")]
+    public void PredatorActp_DriverPath_AppliesAcrossPowerInlets(
+        byte source,
+        byte mirror,
+        bool isUsbC,
+        PowerInletKind expectedInlet,
+        string expectedStatusSubstring)
     {
         var (backend, ops) = CreatePredatorActpBackend();
         using (backend)
         {
-            ops.SeedEubc(source: 3, mirror: 3);
-            var service = new AdapterPowerLimitService(backend, "Predator PHN16S-71");
-            var result = service.ApplyPreset(180);
-            Assert.IsTrue(result.Success, result.Status);
-            StringAssert.Contains(result.Status, "verified barrel charger staging");
-            Assert.AreEqual((byte)0x07, ops.GetActp());
-            Assert.IsGreaterThan(0, ops.PhysWriteCount);
-        }
-    }
+            if (isUsbC)
+                ops.SeedUsbCPort1();
+            else
+                ops.SeedEubc(source: source, mirror: mirror);
 
-    [TestMethod]
-    public void PredatorActp_DriverPath_AppliesOnBatteryWithoutBarrelStaging()
-    {
-        var (backend, ops) = CreatePredatorActpBackend();
-        using (backend)
-        {
-            ops.SeedEubc(source: 0, mirror: 0);
-            var service = new AdapterPowerLimitService(backend, "Predator PHN16S-71");
-            var result = service.ApplyPreset(180);
-            Assert.IsTrue(result.Success, result.Status);
-            StringAssert.Contains(result.Status, "Barrel charger staging was inactive");
-            Assert.AreEqual((byte)0x07, ops.GetActp());
-        }
-    }
-
-    [TestMethod]
-    public void PredatorActp_DriverPath_AppliesOnUsbCWithoutBarrelStaging()
-    {
-        var (backend, ops) = CreatePredatorActpBackend();
-        using (backend)
-        {
-            ops.SeedUsbCPort1();
-            var service = new AdapterPowerLimitService(backend, "Predator PHN16S-71");
-            Assert.IsTrue(service.GetBarrelPresetApplicability().CanApply);
-            var result = service.ApplyPreset(180);
-            Assert.IsTrue(result.Success, result.Status);
-            StringAssert.Contains(result.Status, "Barrel charger staging was inactive");
-            Assert.AreEqual((byte)0x07, ops.GetActp());
-        }
-    }
-
-    [TestMethod]
-    public void PredatorActp_DriverPath_UnknownInletStillAllowsRegisterVerification()
-    {
-        var (backend, ops) = CreatePredatorActpBackend();
-        using (backend)
-        {
-            // Mismatched source/mirror → unverified inlet, still writable for Predator ACTP.
-            ops.SeedEubc(source: 3, mirror: 2);
             var service = new AdapterPowerLimitService(backend, "Predator PHN16S-71");
             var applicability = service.GetBarrelPresetApplicability();
             Assert.IsTrue(applicability.CanApply);
-            Assert.AreEqual(PowerInletKind.Unknown, applicability.Inlet);
-            StringAssert.Contains(applicability.Reason, "Verified inlet unavailable");
+            Assert.AreEqual(expectedInlet, applicability.Inlet);
+            if (expectedInlet == PowerInletKind.Unknown)
+                StringAssert.Contains(applicability.Reason, "Verified inlet unavailable");
+
             var result = service.ApplyPreset(180);
             Assert.IsTrue(result.Success, result.Status);
+            StringAssert.Contains(result.Status, expectedStatusSubstring);
             Assert.AreEqual((byte)0x07, ops.GetActp());
+            Assert.IsGreaterThan(0, ops.PhysWriteCount);
         }
     }
 

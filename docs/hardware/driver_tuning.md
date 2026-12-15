@@ -106,7 +106,7 @@ Mode settings and game profiles do not own this setting. Startup, mode transitio
 
 The controller requires a single CPU package, a known Intel offset mask, `MSR_PLATFORM_INFO[30]` programmability, and an unlocked `MSR_TEMPERATURE_TARGET[31]`. It captures the original offset before the first application write and associates the baseline with the local system and BIOS. The controller changes only the offset field and verifies the register after each write. A failed confirmation attempts to restore a safe prior offset while preserving unrelated bits. BIOS-locked or unsupported systems retain thermal readback where available.
 
-Software Custom uses the verified effective activation temperature in its existing near-limit response. User-defined temperature and RPM points, smoothing below the immediate zone, and hysteresis remain in effect. Firmware Custom and Auto continue to run the EC's own fan control. Changing the TCC limit does not publish or rewrite a fan table. [Software thermal demand](software-cpu-thermal-demand.md) · [Hardware evidence](hardware/equivalence-evidence.md#global-cpu-thermal-limit)
+Software Custom uses the verified effective activation temperature in its existing near-limit response. User-defined temperature and RPM points, smoothing below the immediate zone, and hysteresis remain in effect. Firmware Custom and Auto continue to run the EC's own fan control. Changing the TCC limit does not publish or rewrite a fan table. [Software thermal demand](software-cpu-thermal-demand.md) · [Hardware evidence](equivalence-evidence.md#global-cpu-thermal-limit)
 
 ## Intel EPO and CPU frequency limits
 

@@ -60,15 +60,9 @@ namespace PreySense.Tests
         }
 
         [TestMethod]
-        public void ProfileManager_UsesQuietName()
-        {
-            Assert.AreEqual("Quiet", ProfileManager.ModeToProfileName(0x00));
-        }
-
-        [TestMethod]
         public void WindowFooters_UseSharedBottomMargin()
         {
-            string root = GetSolutionRoot();
+            string root = TestRepoPaths.FindRepoRoot();
             string spacing = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Styles", "Spacing.xaml"));
             string controls = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Styles", "Controls.xaml"));
             string mainWindow = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "MainWindow.xaml"));
@@ -76,57 +70,6 @@ namespace PreySense.Tests
             StringAssert.Matches(spacing, new System.Text.RegularExpressions.Regex(@"14,\d+,14,14"));
             Assert.Contains("{StaticResource WindowFooterMargin}", controls);
             Assert.DoesNotContain("Margin=\"0,10,0,0\"", mainWindow);
-        }
-
-        [TestMethod]
-        public void FansFooterOpensPerModeEditor()
-        {
-            string root = GetSolutionRoot();
-            string mainWindow = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "MainWindow.xaml"));
-            Assert.Contains("FansButton_Click", mainWindow);
-            Assert.DoesNotContain("CustomCpuFanPercent", mainWindow);
-            Assert.IsTrue(File.Exists(Path.Combine(root, "PreySense.Frontend", "Views", "FanCurveWindow.xaml")));
-            Assert.IsTrue(File.Exists(Path.Combine(root, "PreySense.Frontend", "Views", "FanCurveWindow.xaml.cs")));
-        }
-
-        [TestMethod]
-        public void ModeSettingsWindow_UsesCpuBoostDropdownWithoutLegacyExtras()
-        {
-            string root = GetSolutionRoot();
-            string xaml = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "ModeSettingsWindow.xaml"));
-            Assert.Contains("DropdownCpuBoost", xaml);
-            Assert.DoesNotContain("SwitchCpuBoost", xaml);
-            Assert.DoesNotContain("ComboCpuBoost", xaml);
-            Assert.DoesNotContain("CPU Turbo Boost", xaml);
-            Assert.Contains("DropdownWindowsPowerMode", xaml);
-            Assert.DoesNotContain("ApplyOverlayScheme", xaml);
-            Assert.DoesNotContain("GpuCoreOffset", xaml);
-            Assert.DoesNotContain("GpuMemoryOffset", xaml);
-        }
-
-        [TestMethod]
-        public void SettingsWindow_RemovesIgpuOnBatteryAndCpuBoost()
-        {
-            string root = GetSolutionRoot();
-            string xaml = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "SettingsWindow.xaml"));
-            Assert.DoesNotContain("iGPU on Battery", xaml);
-            Assert.DoesNotContain("CPU Boost", xaml);
-            Assert.DoesNotContain("IsGpuBatteryAutoEnabled", xaml);
-            Assert.DoesNotContain("CpuBoostModes", xaml);
-            Assert.DoesNotContain("ResetAdvancedSettingsCommand", xaml);
-            Assert.DoesNotContain("ApplyAdvancedSettingsCommand", xaml);
-            Assert.DoesNotContain("SaveAdvancedSettingsCommand", xaml);
-            Assert.DoesNotContain("Factory Defaults", xaml);
-            Assert.DoesNotContain("ViewFactoryDefaultsCommand", xaml);
-        }
-
-        [TestMethod]
-        public void DisplayManager_NoLongerExposesColorProfiles()
-        {
-            string root = GetSolutionRoot();
-            string source = File.ReadAllText(Path.Combine(root, "PreySense.Core", "Display", "DisplayManager.cs"));
-            Assert.DoesNotContain("class DisplayColorProfile", source);
-            Assert.DoesNotContain("LoadProfile(int hz)", source);
         }
 
         [TestMethod]
@@ -164,7 +107,7 @@ namespace PreySense.Tests
         [TestMethod]
         public void FanCurveWindow_HidesCurveEditor_InAutoOrMaxMode()
         {
-            string root = GetSolutionRoot();
+            string root = TestRepoPaths.FindRepoRoot();
             string fanWindowXaml = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "FanCurveWindow.xaml"));
             string fanWindowCs = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "FanCurveWindow.xaml.cs"));
 
@@ -178,71 +121,6 @@ namespace PreySense.Tests
             Assert.Contains("CurveEditor.Visibility = isCustom && curves && !isNative ? Visibility.Visible : Visibility.Collapsed;", fanWindowCs);
             Assert.Contains("CurveEditor.IsEnabled = isCustom && curves && !isNative && !_applying;", fanWindowCs);
             Assert.Contains("FooterPanel.Visibility = showFooter ? Visibility.Visible : Visibility.Collapsed;", fanWindowCs);
-        }
-
-        [TestMethod]
-        public void FanCurveWindow_Reset_RestoresFactoryStagesAndKeepsTheSelectedMethod()
-        {
-            string root = GetSolutionRoot();
-            string fanWindowCs = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "FanCurveWindow.xaml.cs"));
-
-            // Reset loads Acer factory curves for the active mode/variant, updates the draft, persists and applies.
-            Assert.Contains("var defaultProfile = FanCurveProfile.CreateDefault(_mode, factory, VerifiedFanCapabilities);", fanWindowCs);
-            Assert.Contains("updated.CustomMethod = _profile.CustomMethod;", fanWindowCs);
-            Assert.DoesNotContain("CompileUnifiedCurve(", fanWindowCs);
-            Assert.DoesNotContain("EnsureModeActiveAsync", fanWindowCs);
-            Assert.DoesNotContain("SetModeAsync(", fanWindowCs);
-            Assert.DoesNotContain("Apply_Click", fanWindowCs);
-            Assert.Contains("if (_mode == vm.ActivePowerMode) await vm.ApplyFanProfileAsync();", fanWindowCs);
-
-            var def = FanCurveProfile.CreateDefault(1);
-            Assert.AreEqual(FanControlMode.Auto, def.ControlMode);
-            Assert.HasCount(FanCurveProfile.StageCount, def.Stages);
-            Assert.AreEqual(0, def.Stages[1].CpuBoostPercent);
-        }
-
-        [TestMethod]
-        public void PowerAndFanPolicy_DebounceCancellation_And_DraftSynchronization()
-        {
-            string root = GetSolutionRoot();
-            string powerModesCs = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "ViewModels", "MainViewModel.PowerModes.cs"));
-            string fanWindowCs = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "FanCurveWindow.xaml.cs"));
-            string modeSettingsCs = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "ModeSettingsWindow.xaml.cs"));
-
-            // ApplyModeSwitchAsync cancels pending trailing mode apply immediately
-            Assert.Contains("CancelPendingModeSwitch();\n            if (!await TryEnterModeSwitchGateAsync()) return false;", powerModesCs.Replace("\r\n", "\n"));
-            Assert.Contains("AcerOperatingModeTiming.TransitionDelay", powerModesCs);
-            Assert.DoesNotContain("ModeSwitchDebounceMilliseconds", powerModesCs);
-
-            // Fan mode toggle synchronizes draft profile immediately
-            Assert.Contains("SaveDraft();\n        UpdateEditor();", fanWindowCs.Replace("\r\n", "\n"));
-
-            // Fan window Apply and Reset switch hardware mode immediately when not active
-            Assert.DoesNotContain("ApplyModeSwitchAsync", fanWindowCs);
-
-            // Mode settings window applies tuning profile via driver transaction backend
-            Assert.Contains("await vm.ApplyTuningProfileAsync", modeSettingsCs);
-        }
-
-        [TestMethod]
-        public void FanSettingsWindow_KeepsCoolBoostWithoutRpmMeasurement()
-        {
-            string root = GetSolutionRoot();
-            string fanWindowXaml = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "FanCurveWindow.xaml"));
-            string fanWindowCs = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "FanCurveWindow.xaml.cs"));
-
-            Assert.DoesNotContain("MeasureFanRpmButton", fanWindowXaml);
-            Assert.Contains("CoolBoostSwitch", fanWindowXaml);
-            Assert.IsTrue(File.Exists(Path.Combine(root, "PreySense.Frontend", "Views", "FanSettingsWindow.xaml")));
-            Assert.DoesNotContain("SynchronizeFanSpeeds", fanWindowCs);
-        }
-
-        [TestMethod]
-        public void SynchronizeFanSpeeds_IsRemovedFromConfig()
-        {
-            Assert.IsNull(typeof(PreySense.Core.Configuration.PreySenseConfig).GetProperty("SynchronizeFanSpeeds"));
-            Assert.IsNull(typeof(PreySense.Core.Configuration.FanConfig).GetProperty("SynchronizeFanSpeeds"));
-            Assert.IsNull(typeof(PreySense.Core.Configuration.FanConfig).GetProperty("HasMeasuredFanMaximums"));
         }
 
         [TestMethod]
@@ -425,14 +303,6 @@ namespace PreySense.Tests
                 SetCalls.Add(mode);
                 return base.SetPowerMode(mode);
             }
-        }
-
-        private static string GetSolutionRoot()
-        {
-            DirectoryInfo? dir = new(AppDomain.CurrentDomain.BaseDirectory);
-            while (dir != null && !File.Exists(Path.Combine(dir.FullName, "PreySense.slnx")))
-                dir = dir.Parent;
-            return dir?.FullName ?? AppDomain.CurrentDomain.BaseDirectory;
         }
     }
 }

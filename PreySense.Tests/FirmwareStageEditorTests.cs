@@ -21,7 +21,7 @@ public class FirmwareStageEditorTests
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var window = new FanCurveWindow();
             try
             {
@@ -86,7 +86,7 @@ public class FirmwareStageEditorTests
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var window = new FanCurveWindow();
             try
             {
@@ -190,7 +190,7 @@ public class FirmwareStageEditorTests
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var window = new FanCurveWindow();
             try
             {
@@ -235,7 +235,7 @@ public class FirmwareStageEditorTests
 
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var factory = FactoryFanReference.GetTable(1);
             var stages = FanCurveProfile.CreateDefaultNativeStages(factory);
             stages[0].TransitionCounter = 255;
@@ -345,7 +345,7 @@ public class FirmwareStageEditorTests
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var graph = new NativeFanStageGraph { Width = 480, Height = 260 };
             graph.Measure(new Size(480, 260));
             graph.Arrange(new Rect(0, 0, 480, 260));
@@ -412,7 +412,7 @@ public class FirmwareStageEditorTests
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var graph = new NativeFanStageGraph { Width = 480, Height = 260 };
             graph.Measure(new Size(480, 260));
             graph.Arrange(new Rect(0, 0, 480, 260));
@@ -454,7 +454,7 @@ public class FirmwareStageEditorTests
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var store = ConfigurationService.Instance;
             var originalConfig = store.GetCurrent();
             var hw = DispatchProxy.Create<IHardwareService, NoOpHardwareProxy>();
@@ -549,7 +549,7 @@ public class FirmwareStageEditorTests
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var store = ConfigurationService.Instance;
             var originalConfig = store.GetCurrent();
             var hw = DispatchProxy.Create<IHardwareService, NoOpHardwareProxy>();
@@ -622,7 +622,7 @@ public class FirmwareStageEditorTests
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var store = ConfigurationService.Instance;
             var originalConfig = store.GetCurrent();
             var hw = new CapturingDiscoveryHardwareService();
@@ -713,7 +713,7 @@ public class FirmwareStageEditorTests
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var factory = FactoryFanReference.GetTable(1);
             var stages = FanCurveProfile.CreateDefaultNativeStages(factory);
             int? liveStage = 1;
@@ -852,20 +852,6 @@ public class FirmwareStageEditorTests
         public int GetDisplayRefreshRate() => 240;
         public bool SetDisplayRefreshRate(int hz) => true;
         public List<int> GetSupportedRefreshRates() => [60, 240];
-    }
-
-    private static void EnsureFrontendResources()
-    {
-        var app = Application.Current;
-        if (app is null || app.TryFindResource("WindowContentMargin") is not null)
-            return;
-        foreach (string name in new[] { "Colors", "Typography", "Spacing", "LucideIcons", "Controls" })
-        {
-            app.Resources.MergedDictionaries.Add(new ResourceDictionary
-            {
-                Source = new Uri($"pack://application:,,,/PreySense;component/Styles/{name}.xaml", UriKind.Absolute)
-            });
-        }
     }
 
     private static void SetField(object target, string name, object? value) =>

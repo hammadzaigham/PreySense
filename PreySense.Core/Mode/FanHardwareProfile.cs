@@ -26,7 +26,8 @@ public sealed class FanHardwareProfile
         NativeFanTableLayout layout,
         FanHardwareCapabilities capabilities,
         bool supportsDirectEcVariantSelector,
-        Func<FanReferenceIdentity, int?, int?, int?, string?, FactoryFanTable?, FanReferenceResolution> resolveReference)
+        Func<FanReferenceIdentity, int?, int?, int?, string?, FactoryFanTable?, FanReferenceResolution> resolveReference,
+        Func<byte, int, FactoryFanTable?>? getFactoryTable = null)
     {
         Family = family;
         ProfileId = profileId;
@@ -35,6 +36,7 @@ public sealed class FanHardwareProfile
         Capabilities = capabilities;
         SupportsDirectEcVariantSelector = supportsDirectEcVariantSelector;
         ResolveReference = resolveReference;
+        GetFactoryTable = getFactoryTable;
     }
 
     public FanFamilyId Family { get; }
@@ -44,7 +46,16 @@ public sealed class FanHardwareProfile
     public FanHardwareCapabilities Capabilities { get; }
     public bool SupportsDirectEcVariantSelector { get; }
     internal Func<FanReferenceIdentity, int?, int?, int?, string?, FactoryFanTable?, FanReferenceResolution> ResolveReference { get; }
+    internal Func<byte, int, FactoryFanTable?>? GetFactoryTable { get; }
 }
+
+/// <summary>
+/// Declarative descriptor for read-only/gated platforms whose fan tables reside in immutable ROM.
+/// </summary>
+internal sealed record GatedFanProfile(
+    string ProfileId,
+    Func<FanReferenceIdentity?, bool> MatchesModel,
+    Func<FanReferenceIdentity, FanReferenceResolution> ResolveGated);
 
 /// <summary>
 /// Single authoritative registry for verified/qualified native EC fan hardware profiles.
@@ -59,7 +70,8 @@ public static class FanHardwareProfileRegistry
         layout: NativeFanTableLayout.Neo16S,
         capabilities: FanHardwareCapabilities.Phn16s71Ec108,
         supportsDirectEcVariantSelector: true,
-        resolveReference: FanReferenceResolver.ResolveNeo16S);
+        resolveReference: FanReferenceResolver.ResolveNeo16S,
+        getFactoryTable: (mode, variantBit) => FactoryFanReference.GetTable(mode, variantBit));
 
     public static FanHardwareProfile Macan { get; } = new(
         family: FanFamilyId.Macan,
@@ -68,7 +80,10 @@ public static class FanHardwareProfileRegistry
         layout: NativeFanTableLayout.Macan,
         capabilities: FanHardwareCapabilities.Phn1673Ec108,
         supportsDirectEcVariantSelector: true,
-        resolveReference: FanReferenceResolver.ResolveMacan);
+        resolveReference: FanReferenceResolver.ResolveMacan,
+        getFactoryTable: (mode, variantBit) =>
+            MacanFanReference.GetFactoryTable(mode, variantBit)
+            ?? MacanFanReference.GetFactoryTable(1, Math.Clamp(variantBit, 0, 3)));
 
     public static FanHardwareProfile Compass { get; } = new(
         family: FanFamilyId.Compass,
@@ -77,7 +92,8 @@ public static class FanHardwareProfileRegistry
         layout: NativeFanTableLayout.Compass,
         capabilities: FanHardwareCapabilities.Phn1671Ec105,
         supportsDirectEcVariantSelector: false,
-        resolveReference: (identity, _, _, _, _, _) => FanReferenceResolver.ResolveCompass(identity));
+        resolveReference: (identity, _, _, _, _, _) => FanReferenceResolver.ResolveCompass(identity),
+        getFactoryTable: (mode, _) => FactoryFanReference.CreateCompassTable(mode));
 
     public static FanHardwareProfile Discovery { get; } = new(
         family: FanFamilyId.Discovery,
@@ -86,7 +102,8 @@ public static class FanHardwareProfileRegistry
         layout: NativeFanTableLayout.Discovery,
         capabilities: FanHardwareCapabilities.DiscoveryEc106,
         supportsDirectEcVariantSelector: true,
-        resolveReference: FanReferenceResolver.ResolveDiscovery);
+        resolveReference: FanReferenceResolver.ResolveDiscovery,
+        getFactoryTable: DiscoveryFanReference.GetFactoryTable);
 
     public static FanHardwareProfile Zpc { get; } = new(
         family: FanFamilyId.Zpc,
@@ -117,6 +134,23 @@ public static class FanHardwareProfileRegistry
         Zpc,
         Zpd
     ];
+
+    internal static IReadOnlyList<GatedFanProfile> GatedProfiles { get; } =
+    [
+        new("PHN16-72", Phn1672FanReference.MatchesModel, Phn1672FanReference.ResolveGated),
+        new("PT314-51s", ClubmanFanReference.MatchesModel, ClubmanFanReference.ResolveGated)
+    ];
+
+    internal static FanReferenceResolution? TryResolveGated(FanReferenceIdentity identity)
+    {
+        for (int i = 0; i < GatedProfiles.Count; i++)
+        {
+            var gated = GatedProfiles[i];
+            if (gated.MatchesModel(identity))
+                return gated.ResolveGated(identity);
+        }
+        return null;
+    }
 
     public static FanHardwareProfile? TryResolve(FanReferenceIdentity? identity)
     {

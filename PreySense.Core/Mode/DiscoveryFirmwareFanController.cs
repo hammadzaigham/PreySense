@@ -153,29 +153,33 @@ public sealed class DiscoveryFirmwareFanController
         if (!DiscoveryFanReference.Matches(identity) || backend is not { IsInitialized: true } ||
             !backend.TryReadIteEcChipId(out ushort chip, out _, out _) || chip != DiscoveryFanReference.ExpectedChipId)
             return null;
-        if (!ReadSelectors(out byte mode, out byte fanm, out byte slot, out byte stage)) return null;
-        var first = new byte[DiscoveryFanReference.SnapshotSizeBytes];
-        var second = new byte[first.Length];
-        if (!backend.TryReadIteEcXramBytes(DiscoveryFanReference.TableBaseAddress, first, out _) ||
-            !backend.TryReadIteEcXramBytes(DiscoveryFanReference.TableBaseAddress, second, out _) ||
-            !first.AsSpan().SequenceEqual(second) ||
-            !ReadSelectors(out byte modeAfter, out byte fanmAfter, out byte slotAfter, out byte stageAfter) ||
-            mode != modeAfter || fanm != fanmAfter || slot != slotAfter || stage != stageAfter)
+        if (!QuantaEcSnapshotReader.TryReadCoherentSnapshot(
+                backend,
+                DiscoveryFanReference.TableBaseAddress,
+                DiscoveryFanReference.SnapshotSizeBytes,
+                ReadSelectors,
+                out (byte Mode, byte Fanm, byte Slot, byte Stage) sel,
+                out byte[] first,
+                out _))
             return null;
-        return new(mode, fanm, slot, stage, first);
+        return new(sel.Mode, sel.Fanm, sel.Slot, sel.Stage, first);
 
-        bool ReadSelectors(out byte modeValue, out byte fanmValue, out byte slotValue, out byte stageValue)
+        bool ReadSelectors(out (byte Mode, byte Fanm, byte Slot, byte Stage) selectors, out string detail)
         {
-            fanmValue = slotValue = stageValue = 0;
-            return getMode(out modeValue) &&
-                backend.TryReadIteEcXramByte(DiscoveryFanReference.VariantSelectorAddress, out byte selectorValue, out _) &&
-                backend.TryReadIteEcXramByte(DiscoveryFanReference.FanmAddress, out fanmValue, out _) &&
-                backend.TryReadIteEcXramByte(DiscoveryFanReference.LoadedSlotAddress, out slotValue, out _) &&
-                backend.TryReadIteEcXramByte(DiscoveryFanReference.StageAddress, out stageValue, out _) &&
-                slotValue < 20 &&
-                DiscoveryFanReference.DecodeCoolingGroup(selectorValue) == slotValue / 5 &&
-                slotValue % 5 == fanmValue &&
-                DiscoveryFanReference.SlotForMode(modeValue) == fanmValue && stageValue < DiscoveryFanReference.StageCount;
+            selectors = default;
+            detail = string.Empty;
+            if (!getMode(out byte modeValue) ||
+                !backend.TryReadIteEcXramByte(DiscoveryFanReference.VariantSelectorAddress, out byte selectorValue, out _) ||
+                !backend.TryReadIteEcXramByte(DiscoveryFanReference.FanmAddress, out byte fanmValue, out _) ||
+                !backend.TryReadIteEcXramByte(DiscoveryFanReference.LoadedSlotAddress, out byte slotValue, out _) ||
+                !backend.TryReadIteEcXramByte(DiscoveryFanReference.StageAddress, out byte stageValue, out _) ||
+                slotValue >= 20 ||
+                DiscoveryFanReference.DecodeCoolingGroup(selectorValue) != slotValue / 5 ||
+                slotValue % 5 != fanmValue ||
+                DiscoveryFanReference.SlotForMode(modeValue) != fanmValue || stageValue >= DiscoveryFanReference.StageCount)
+                return false;
+            selectors = (modeValue, fanmValue, slotValue, stageValue);
+            return true;
         }
     }
 }

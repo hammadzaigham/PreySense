@@ -9,16 +9,16 @@ public static class DiscoveryFanReference
     public const int RecordSize = 10;
     public const int StageCount = 12;
     public const int TableSizeBytes = RecordSize * StageCount;
-    public const int SnapshotSizeBytes = 132;
-    public const ushort TableBaseAddress = 0x0800;
-    public const ushort VariantSelectorAddress = 0x054E;
+    public const int SnapshotSizeBytes = QuantaEcFanRegisters.SnapshotSizeBytes;
+    public const ushort TableBaseAddress = QuantaEcFanRegisters.TableBaseAddress;
+    public const ushort VariantSelectorAddress = QuantaEcFanRegisters.VariantSelectorAddress;
     public const byte VariantSelectorMask = 0x03;
-    public const ushort FanmAddress = 0x0554;
-    public const ushort LoadedSlotAddress = 0x016F;
-    public const ushort StageAddress = 0x0555;
+    public const ushort FanmAddress = QuantaEcFanRegisters.FanmAddress;
+    public const ushort LoadedSlotAddress = QuantaEcFanRegisters.LoadedSlotAddress;
+    public const ushort StageAddress = QuantaEcFanRegisters.StageAddress;
     public const int MaxCpuRpm = 5900;
     public const int MaxGpuRpm = 6100;
-    public const ushort ExpectedChipId = 0x5570;
+    public const ushort ExpectedChipId = QuantaEcFanRegisters.ExpectedChipId;
 
     public static int DecodeCoolingGroup(byte selector) => selector & VariantSelectorMask;
 
@@ -41,10 +41,8 @@ public static class DiscoveryFanReference
 
     // The ROM loader uses FANM plus a five-slot group offset. Mode names are
     // qualified against the actual WMI mode, FANM, loaded slot and full factory bytes.
-    public static int SlotForMode(byte mode) => mode switch
-    {
-        1 => 0, 0 => 1, 4 => 2, 5 => 3, 6 => 4, _ => -1
-    };
+    public static int SlotForMode(byte mode) =>
+        QuantaFanSlotMapping.BalancedFirst.TryGetSlot(mode, out int slot) ? slot : -1;
 
     public static FactoryFanTable? GetFactoryTable(byte mode, int group)
     {
@@ -52,16 +50,8 @@ public static class DiscoveryFanReference
         if (fanm < 0 || group is < 0 or > 3) return null;
         int slot = group * 5 + fanm;
         byte[] raw = GetRawSlot(slot);
-        var stages = new FactoryFanStage[StageCount];
-        for (int i = 0; i < StageCount; i++)
-        {
-            var row = raw.AsSpan(i * RecordSize, RecordSize);
-            stages[i] = new(i, row[1], row[2], row[3], row[4], row[5],
-                BinaryPrimitives.ReadUInt16BigEndian(row[6..8]),
-                BinaryPrimitives.ReadUInt16BigEndian(row[8..10]), 0,
-                Convert.ToHexStringLower(row));
-        }
-        return new(FanReferenceResolver.FormatWmiModeName(mode), mode, group, fanm,
+        var stages = NativeFanTableBinaryCodec.DecodeStages(raw, StageCount, RecordSize, hasFilterFlag: false);
+        return new(WmiFanModeMapping.FormatName(mode), mode, group, fanm,
             0x1017C + slot * TableSizeBytes, Array.AsReadOnly(stages), NativeFanTableLayout.Discovery);
     }
 

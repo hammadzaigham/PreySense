@@ -149,18 +149,13 @@ public sealed class HardwareDiagnosticsService
         var batteryAcSection = BuildBatteryAcSection(model, adapterProfile, batteryLimitPercent, batteryHealth, ecSnap, platformMsr, context);
         if (isMacan && adapterProfile is null)
         {
+            int? macanWatts = ecSnap.RawActpCode is >= 0x07 and <= 0x0B
+                ? AdapterPowerLimitService.DecodePhn16s71ActpWatts(ecSnap.RawActpCode.Value)
+                : null;
             batteryAcSection = batteryAcSection with
             {
                 BarrelAdapterPresetStatus = "Macan ACTP at XRAM 0x056D (read-only)",
-                EcActpPowerClassWatts = ecSnap.RawActpCode switch
-                {
-                    0x07 => 180,
-                    0x08 => 230,
-                    0x09 => 330,
-                    0x0A => 140,
-                    0x0B => 400,
-                    _ => null
-                }
+                EcActpPowerClassWatts = macanWatts
             };
         }
         var lightingEcSection = BuildLightingEcSection(ecFwVersion, ecProfile, ecSnap, ecHidKbd, context);

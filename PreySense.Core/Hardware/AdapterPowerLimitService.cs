@@ -301,6 +301,20 @@ public sealed class AdapterPowerLimitService
         _getIdentity = getIdentity ?? throw new ArgumentNullException(nameof(getIdentity));
     }
 
+    private sealed record IdentityGatedActpProfile(
+        AdapterPowerLimitProfile Profile,
+        Func<FanReferenceIdentity?, bool> MatchesIdentity);
+
+    private static readonly IReadOnlyList<IdentityGatedActpProfile> IdentityGatedProfiles =
+    [
+        new(MacanProfile, MacanFanReference.Matches),
+        new(ZpcProfile, ZpcFanReference.Matches),
+        new(ZpdProfile, ZpdFanReference.Matches),
+        new(ZgrjProfile, CompassFanReference.Matches),
+        new(DiscoveryProfile, id => DiscoveryFanReference.Matches(id) && id?.Model is string m && MatchesModelToken(m, DiscoveryProfile.ModelId)),
+        new(EqsProfile, id => DiscoveryFanReference.Matches(id) && id?.Model is string m && MatchesModelToken(m, EqsProfile.ModelId))
+    ];
+
     public AdapterPowerLimitProfile? CurrentProfile
     {
         get
@@ -311,22 +325,11 @@ public sealed class AdapterPowerLimitService
                     FanReferenceResolver.MatchesPhn16s71(_getIdentity()) ? profile : null;
 
             var identity = _getIdentity?.Invoke();
-            if (MatchesModelToken(model, MacanProfile.ModelId) && MacanFanReference.Matches(identity))
-                return MacanProfile;
-            if (MatchesModelToken(model, ZpcProfile.ModelId) && ZpcFanReference.Matches(identity))
-                return ZpcProfile;
-            if (MatchesModelToken(model, ZpdProfile.ModelId) && ZpdFanReference.Matches(identity))
-                return ZpdProfile;
-            if (MatchesModelToken(model, ZgrjProfile.ModelId) && CompassFanReference.Matches(identity))
-                return ZgrjProfile;
-            if (DiscoveryFanReference.Matches(identity))
+            for (int i = 0; i < IdentityGatedProfiles.Count; i++)
             {
-                if (MatchesModelToken(model, DiscoveryProfile.ModelId) &&
-                    MatchesModelToken(identity!.Model!, DiscoveryProfile.ModelId))
-                    return DiscoveryProfile;
-                if (MatchesModelToken(model, EqsProfile.ModelId) &&
-                    MatchesModelToken(identity!.Model!, EqsProfile.ModelId))
-                    return EqsProfile;
+                var entry = IdentityGatedProfiles[i];
+                if (MatchesModelToken(model, entry.Profile.ModelId) && entry.MatchesIdentity(identity))
+                    return entry.Profile;
             }
             return null;
         }
@@ -346,12 +349,12 @@ public sealed class AdapterPowerLimitService
                 return false;
             if (TryGetProfile(model, out _))
                 return true;
-            return MatchesModelToken(model, MacanProfile.ModelId) ||
-                   MatchesModelToken(model, ZpcProfile.ModelId) ||
-                   MatchesModelToken(model, ZpdProfile.ModelId) ||
-                   MatchesModelToken(model, ZgrjProfile.ModelId) ||
-                   MatchesModelToken(model, DiscoveryProfile.ModelId) ||
-                   MatchesModelToken(model, EqsProfile.ModelId);
+            for (int i = 0; i < IdentityGatedProfiles.Count; i++)
+            {
+                if (MatchesModelToken(model, IdentityGatedProfiles[i].Profile.ModelId))
+                    return true;
+            }
+            return false;
         }
     }
 

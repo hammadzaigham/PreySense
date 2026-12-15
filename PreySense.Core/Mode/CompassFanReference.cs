@@ -16,11 +16,11 @@ public static class CompassFanReference
     internal const int ResponseProbeStage = 9;
     internal const ushort ResponseProbeAddress = 0x0860;
     internal const int ResponseProbeTargetRpm = 4350;
-    public const int SnapshotSizeBytes = 132;
-    public const ushort TableBaseAddress = 0x0800;
-    public const ushort FanmAddress = 0x0554;
-    public const ushort CpuStageAddress = 0x0555;
-    public const ushort ExpectedChipId = 0x5570;
+    public const int SnapshotSizeBytes = QuantaEcFanRegisters.SnapshotSizeBytes;
+    public const ushort TableBaseAddress = QuantaEcFanRegisters.TableBaseAddress;
+    public const ushort FanmAddress = QuantaEcFanRegisters.FanmAddress;
+    public const ushort CpuStageAddress = QuantaEcFanRegisters.StageAddress;
+    public const ushort ExpectedChipId = QuantaEcFanRegisters.ExpectedChipId;
 
     // Broadest defensible bounds from verified ZGRJ factory tables (Turbo 6050/6100) and
     // measured OEM Max peaks (6436 CPU / 6039 GPU).
@@ -34,41 +34,14 @@ public static class CompassFanReference
 
     // Quiet and Eco match both duplicate slots. The selected slot supplies the curve,
     // independent of which selector value the firmware uses at runtime.
-    public static int FactorySlotForMode(byte mode) => mode switch
-    {
-        0x00 => 1,
-        0x01 => 0,
-        0x04 => 2,
-        0x05 => 3,
-        0x06 => 4,
-        _ => throw new ArgumentOutOfRangeException(nameof(mode))
-    };
+    public static int FactorySlotForMode(byte mode) =>
+        QuantaFanSlotMapping.BalancedFirst.GetSlotOrThrow(mode);
 
-    public static bool TryFanmSlotForMode(byte mode, out byte fanmSlot)
-    {
-        switch (mode)
-        {
-            case 0x00: fanmSlot = 1; return true;
-            case 0x01: fanmSlot = 0; return true;
-            case 0x04: fanmSlot = 2; return true;
-            case 0x05: fanmSlot = 3; return true;
-            case 0x06: fanmSlot = 4; return true;
-            default: fanmSlot = 0; return false;
-        }
-    }
+    public static bool TryFanmSlotForMode(byte mode, out byte fanmSlot) =>
+        QuantaFanSlotMapping.BalancedFirst.TryGetSlot(mode, out fanmSlot);
 
-    public static bool TryModeFromFanmSlot(byte fanmSlot, out byte mode)
-    {
-        switch (fanmSlot)
-        {
-            case 0: mode = 0x01; return true;
-            case 1: mode = 0x00; return true;
-            case 2: mode = 0x04; return true;
-            case 3: mode = 0x05; return true;
-            case 4: mode = 0x06; return true;
-            default: mode = 0; return false;
-        }
-    }
+    public static bool TryModeFromFanmSlot(byte fanmSlot, out byte mode) =>
+        QuantaFanSlotMapping.BalancedFirst.TryGetWmiMode(fanmSlot, out mode);
 
     public static (int[] Temperatures, int[] Targets, int LeadIn) GetRisingCurveForMode(byte mode, bool gpu) =>
         GetRisingCurve(FactorySlotForMode(mode), gpu);

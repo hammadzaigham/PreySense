@@ -72,22 +72,35 @@ public sealed class FanHardwareProfileRegistryTests
     }
 
     [TestMethod]
-    public void UnverifiedRestorationGates_ArePreservedInRegistry()
+    [DataRow("Predator PHN16-72", "EQE_RTX", "1.15", "immutable ROM-only")]
+    [DataRow("Predator PT314-51s", "Clubman_TLM", "1.08", "immutable ROM-only")]
+    public void TryResolveGated_ReturnsCompalDiagnosticResolutionWithoutWriteAccess(
+        string model,
+        string board,
+        string ecVersion,
+        string expectedDiagnosticToken)
+    {
+        var identity = new FanReferenceIdentity(model, EcVersion: ecVersion) { BoardProduct = board };
+        Assert.IsNull(FanHardwareProfileRegistry.TryResolve(identity));
+
+        var resolution = FanReferenceResolver.Resolve(identity);
+        Assert.IsFalse(resolution.HasVerifiedReference);
+        Assert.IsNull(resolution.TryGetTable(1));
+        StringAssert.Contains(resolution.ReferenceSource, expectedDiagnosticToken);
+    }
+
+    [TestMethod]
+    [DataRow(FanFamilyId.Discovery, NativeRestorationCapability.VerifiedXramAndModeRestore)]
+    [DataRow(FanFamilyId.Zpc, NativeRestorationCapability.Unverified)]
+    [DataRow(FanFamilyId.Neo16S, NativeRestorationCapability.VerifiedXramAndModeRestore)]
+    [DataRow(FanFamilyId.Macan, NativeRestorationCapability.VerifiedXramAndModeRestore)]
+    [DataRow(FanFamilyId.Compass, NativeRestorationCapability.VerifiedXramAndModeRestore)]
+    public void UnverifiedRestorationGates_ArePreservedInRegistry(
+        FanFamilyId family,
+        NativeRestorationCapability expectedCapability)
     {
         Assert.AreEqual(
-            NativeRestorationCapability.VerifiedXramAndModeRestore,
-            FanHardwareProfileRegistry.GetRequired(FanFamilyId.Discovery).Layout.RestorationCapability);
-        Assert.AreEqual(
-            NativeRestorationCapability.Unverified,
-            FanHardwareProfileRegistry.GetRequired(FanFamilyId.Zpc).Layout.RestorationCapability);
-        Assert.AreEqual(
-            NativeRestorationCapability.VerifiedXramAndModeRestore,
-            FanHardwareProfileRegistry.GetRequired(FanFamilyId.Neo16S).Layout.RestorationCapability);
-        Assert.AreEqual(
-            NativeRestorationCapability.VerifiedXramAndModeRestore,
-            FanHardwareProfileRegistry.GetRequired(FanFamilyId.Macan).Layout.RestorationCapability);
-        Assert.AreEqual(
-            NativeRestorationCapability.VerifiedXramAndModeRestore,
-            FanHardwareProfileRegistry.GetRequired(FanFamilyId.Compass).Layout.RestorationCapability);
+            expectedCapability,
+            FanHardwareProfileRegistry.GetRequired(family).Layout.RestorationCapability);
     }
 }

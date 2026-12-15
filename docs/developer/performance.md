@@ -7,8 +7,8 @@ Historical debugging narratives and raw JSON outputs are archived outside the re
 
 | Script | Purpose |
 | --- | --- |
-| [`test_tools/Measure-PreySensePerf.ps1`](../test_tools/Measure-PreySensePerf.ps1) | Idle/load CPU, per-process GPU, private memory, working set, threads, handles, GDI/USER across UI scenarios |
-| [`test_tools/Measure-PreySenseMemoryStability.ps1`](../test_tools/Measure-PreySenseMemoryStability.ps1) | Multi-batch open/close churn plateau for leak detection |
+| [`test_tools/Measure-PreySensePerf.ps1`](../../test_tools/Measure-PreySensePerf.ps1) | Idle/load CPU, per-process GPU, private memory, working set, threads, handles, GDI/USER across UI scenarios |
+| [`test_tools/Measure-PreySenseMemoryStability.ps1`](../../test_tools/Measure-PreySenseMemoryStability.ps1) | Multi-batch open/close churn plateau for leak detection |
 
 Both scripts stage an isolated copy of the executable under `%TEMP%` with a clean `preysense.json`. They do not modify `dist\preysense.json` or the repository root settings file.
 

@@ -540,6 +540,8 @@ public sealed class FanCurveFollower
     private static bool Cooled(int temperature, int rise, int hysteresisCelsius) =>
         rise >= FanStage.DisabledTripCelsius || (hysteresisCelsius <= 0 ? temperature < rise : temperature <= rise - hysteresisCelsius);
 
+    private readonly record struct ContinuousPoint(int TempC, int Boost, int StageIndex);
+
     private static int EvaluateSingleContinuous(
         int effectiveTemp,
         int actualTemp,
@@ -548,20 +550,25 @@ public sealed class FanCurveFollower
         FactoryFanTable? factoryTable,
         out int nearestStage)
     {
-        var points = new List<(int TempC, int Boost, int StageIndex)>(stages.Length);
-        for (int i = 0; i < stages.Length - 1; i++)
+        int maxPoints = stages.Length - 1;
+        Span<ContinuousPoint> buffer = maxPoints <= 32
+            ? stackalloc ContinuousPoint[maxPoints]
+            : new ContinuousPoint[maxPoints];
+        int pointCount = 0;
+        for (int i = 0; i < maxPoints; i++)
         {
             int rise = stages[i].RiseCelsius(gpu);
             if (rise >= FanStage.DisabledTripCelsius)
                 break;
             int clampedTemp = Math.Clamp(rise, 1, FanStage.DisabledTripCelsius - 1);
-            if (points.Count > 0 && clampedTemp <= points[^1].TempC)
-                clampedTemp = Math.Min(FanStage.DisabledTripCelsius - 1, points[^1].TempC + 1);
-            points.Add((clampedTemp, Math.Clamp(stages[i + 1].BoostPercent(gpu), 0, 100), i + 1));
+            if (pointCount > 0 && clampedTemp <= buffer[pointCount - 1].TempC)
+                clampedTemp = Math.Min(FanStage.DisabledTripCelsius - 1, buffer[pointCount - 1].TempC + 1);
+            buffer[pointCount++] = new(clampedTemp, Math.Clamp(stages[i + 1].BoostPercent(gpu), 0, 100), i + 1);
         }
 
+        ReadOnlySpan<ContinuousPoint> points = buffer[..pointCount];
         int leadInBoost = Math.Clamp(stages[0].BoostPercent(gpu), 0, 100);
-        if (points.Count == 0 || effectiveTemp < points[0].TempC)
+        if (points.Length == 0 || effectiveTemp < points[0].TempC)
         {
             nearestStage = 0;
             if (factoryTable is null || leadInBoost == 0)
@@ -572,7 +579,7 @@ public sealed class FanCurveFollower
         }
 
         nearestStage = 0;
-        for (int i = 0; i < points.Count; i++)
+        for (int i = 0; i < points.Length; i++)
         {
             if (effectiveTemp >= points[i].TempC)
                 nearestStage = points[i].StageIndex;
@@ -590,7 +597,7 @@ public sealed class FanCurveFollower
             return factoryTable.EstimateBoostPercentAtTemperature(actualTemp, Math.Max(tailRpm, floor), gpu);
         }
 
-        for (int i = 1; i < points.Count; i++)
+        for (int i = 1; i < points.Length; i++)
         {
             if (effectiveTemp > points[i].TempC) continue;
             int t0 = points[i - 1].TempC;

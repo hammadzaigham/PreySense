@@ -144,20 +144,10 @@ public static class Phn1672FanReference
     ];
 
     public static bool IsModel(string? value) =>
-        value?.Trim() is { } model &&
-        (model.Equals(Model, StringComparison.OrdinalIgnoreCase) ||
-         model.Equals(ShortModel, StringComparison.OrdinalIgnoreCase));
+        Compal8051ReferenceHelper.IsModel(value, Model, ShortModel);
 
-    public static bool MatchesBoard(string? boardProduct)
-    {
-        if (string.IsNullOrWhiteSpace(boardProduct))
-            return true;
-
-        string trimmed = boardProduct.Trim();
-        return trimmed.Equals(BoardProduct, StringComparison.OrdinalIgnoreCase) ||
-               trimmed.Equals(EcProjectCode, StringComparison.OrdinalIgnoreCase) ||
-               trimmed.Equals(AltEcProjectCode, StringComparison.OrdinalIgnoreCase);
-    }
+    public static bool MatchesBoard(string? boardProduct) =>
+        Compal8051ReferenceHelper.MatchesBoard(boardProduct, BoardProduct, EcProjectCode, AltEcProjectCode);
 
     public static bool IsVerifiedEc(string? ecVersion) =>
         ecVersion?.Trim() is VerifiedEcVersion;
@@ -172,10 +162,10 @@ public static class Phn1672FanReference
         IsVerifiedEc(identity?.EcVersion);
 
     public static ushort MmioToXramAddress(ushort mmioOffset) =>
-        checked((ushort)(XramMappedBase + mmioOffset));
+        Compal8051ReferenceHelper.MmioToXramAddress(XramMappedBase, mmioOffset);
 
     public static ulong XramToMmioAddress(ushort mmioOffset) =>
-        PecmMmioBaseAddress + mmioOffset;
+        Compal8051ReferenceHelper.XramToMmioAddress(PecmMmioBaseAddress, mmioOffset);
 
     public static ReadOnlySpan<byte> GetRomDutyCurve(bool gpu, bool isF750Variant08) =>
         (gpu, isF750Variant08) switch
@@ -203,19 +193,14 @@ public static class Phn1672FanReference
         return s_romThermalLimitTables.AsSpan(groupIndex * RomThermalLimitGroupBytes, RomThermalLimitGroupBytes);
     }
 
-    public static string BuildDiagnosticReason(FanReferenceIdentity? identity)
-    {
-        if (Matches(identity))
-        {
-            return $"{Model} ({BoardProduct} / {EcProjectCode} Compal-ENE EC {VerifiedEcVersion}): " +
-                   "thermal fan tables are immutable ROM-only tables (no writable XRAM RPM table; Auto/Max WMI only)";
-        }
-
-        string ecLabel = string.IsNullOrWhiteSpace(identity?.EcVersion)
-            ? "unknown"
-            : identity.EcVersion.Trim();
-        return $"{Model} (unverified EC version '{ecLabel}'; native EC fan tables unavailable — Auto/Max WMI only)";
-    }
+    public static string BuildDiagnosticReason(FanReferenceIdentity? identity) =>
+        Compal8051ReferenceHelper.BuildGatedDiagnosticReason(
+            identity,
+            Matches(identity),
+            Model,
+            $"{Model} ({BoardProduct} / {EcProjectCode} Compal-ENE EC {VerifiedEcVersion}): " +
+            "thermal fan tables are immutable ROM-only tables (no writable XRAM RPM table; Auto/Max WMI only)",
+            "native EC fan tables unavailable — Auto/Max WMI only");
 
     /// <summary>
     /// Resolves PHN16-72 strictly as unsupported/gated for native EC fan tables while attaching

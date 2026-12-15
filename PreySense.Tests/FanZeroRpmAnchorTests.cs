@@ -90,7 +90,7 @@ public sealed class FanZeroRpmAnchorTests
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var window = new FanCurveWindow();
             try
             {
@@ -158,7 +158,7 @@ public sealed class FanZeroRpmAnchorTests
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var store = ConfigurationService.Instance;
             var originalConfig = store.GetCurrent();
             var hw = DispatchProxy.Create<IHardwareService, NoOpHardwareProxy>();
@@ -530,7 +530,7 @@ public sealed class FanZeroRpmAnchorTests
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var graph = new NativeFanStageGraph();
             graph.Measure(new Size(462, 238));
             graph.Arrange(new Rect(0, 0, 462, 238));
@@ -552,7 +552,7 @@ public sealed class FanZeroRpmAnchorTests
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var graph = new NativeFanStageGraph
             {
                 Width = 462,
@@ -616,27 +616,13 @@ public sealed class FanZeroRpmAnchorTests
         });
     }
 
-    private static void EnsureFrontendResources()
-    {
-        var app = Application.Current;
-        if (app is null || app.TryFindResource("WindowContentMargin") is not null)
-            return;
-        foreach (string name in new[] { "Colors", "Typography", "Spacing", "LucideIcons", "Controls" })
-        {
-            app.Resources.MergedDictionaries.Add(new ResourceDictionary
-            {
-                Source = new Uri($"pack://application:,,,/PreySense;component/Styles/{name}.xaml", UriKind.Absolute)
-            });
-        }
-    }
-
     [TestMethod]
     [TestCategory("UI")]
     public void AbsoluteSoftwareGraphEditsOnlySelectedFanTarget()
     {
         WpfTestApplication.Invoke(() =>
         {
-            EnsureFrontendResources();
+            WpfTestApplication.EnsureFrontendResources();
             var hw = DispatchProxy.Create<IHardwareService, NoOpHardwareProxy>();
             ((NoOpHardwareProxy)(object)hw).AbsoluteSoftware = true;
             using var vm = new MainViewModel(hw);

@@ -12,26 +12,13 @@ namespace PreySense.Tests;
 [TestClass]
 public sealed class SharedHardwareDefinitionsParityTests
 {
-    private static string FindRepoRoot()
-    {
-        string? dir = AppContext.BaseDirectory;
-        while (!string.IsNullOrEmpty(dir))
-        {
-            if (File.Exists(Path.Combine(dir, "PreySense.slnx")) ||
-                File.Exists(Path.Combine(dir, "PreySense.Core", "PreySense.Core.csproj")))
-                return dir;
-            dir = Path.GetDirectoryName(dir);
-        }
-        throw new DirectoryNotFoundException("Could not locate PreySense repository root.");
-    }
-
     private static ulong ParseHex(string hex) =>
         ulong.Parse(hex.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 
     [TestMethod]
     public void CanonicalJson_MatchesProbeJson_AndGeneratedCoreConstants()
     {
-        string root = FindRepoRoot();
+        string root = TestRepoPaths.FindRepoRoot();
         string coreJsonPath = Path.Combine(root, "PreySense.Core", "Resources", "HardwareDefinitions.json");
         string probeJsonPath = Path.Combine(root, "tools", "hardware-research", "probe-definitions.json");
 
