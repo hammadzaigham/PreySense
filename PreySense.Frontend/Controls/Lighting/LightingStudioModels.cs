@@ -454,7 +454,8 @@ public sealed record LightingEffectDescriptor(
     bool SupportsDirection = false,
     bool SupportsSpeed = true,
     bool SupportsZoneMode = true,
-    bool SupportsPerKeyMode = true)
+    bool SupportsPerKeyMode = true,
+    bool SupportsAutoColor = false)
 {
     public override string ToString() => DefaultName;
 }
