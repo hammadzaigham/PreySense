@@ -1,0 +1,47 @@
+<UserControl x:Class="PreySense.Frontend.Controls.Lighting.LightingProfilesPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:PreySense.Frontend.Services"
+             x:Name="RootProfilesPanel">
+    <StackPanel>
+        <Grid Margin="0,0,0,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <ComboBox x:Name="ComboProfiles" Grid.Column="0" Height="32" Margin="0,0,6,0"
+                      SelectionChanged="ComboProfiles_SelectionChanged"
+                      AutomationProperties.AutomationId="Lighting.ProfilesDropdown"/>
+            <Button x:Name="BtnLoadProfile" Grid.Column="1" Style="{StaticResource OriginalRButtonActionStyle}"
+                    Height="32" Padding="12,0" Margin="0,0,6,0" Click="BtnLoadProfile_Click"
+                    AutomationProperties.AutomationId="Lighting.ProfileLoad">
+                <TextBlock Text="{loc:Translate Lighting_Profile_Load}"/>
+            </Button>
+            <Button x:Name="BtnDeleteProfile" Grid.Column="2" Style="{StaticResource SubtleDangerButtonStyle}"
+                    Height="32" Padding="12,0" Click="BtnDeleteProfile_Click"
+                    AutomationProperties.AutomationId="Lighting.ProfileDelete">
+                <TextBlock Text="{loc:Translate Delete}"/>
+            </Button>
+        </Grid>
+
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="BoxProfileName" Grid.Column="0" Height="32" Margin="0,0,6,0"
+                     Tag="{loc:Translate Lighting_Profile_Name_Placeholder}"
+                     KeyDown="BoxProfileName_KeyDown"
+                     AutomationProperties.AutomationId="Lighting.ProfileNameBox"/>
+            <Button x:Name="BtnSaveProfile" Grid.Column="1" Style="{StaticResource PrimaryButtonStyle}"
+                    Height="32" Padding="14,0" Click="BtnSaveProfile_Click"
+                    AutomationProperties.AutomationId="Lighting.ProfileSave">
+                <TextBlock Text="{loc:Translate Save}"/>
+            </Button>
+        </Grid>
+
+        <TextBlock x:Name="TextProfileFeedback" Visibility="Collapsed" FontSize="{DynamicResource FontSizeCaption}"
+                   Foreground="{DynamicResource AccentBrush}" Margin="0,6,0,0" TextWrapping="Wrap"/>
+    </StackPanel>
+</UserControl>

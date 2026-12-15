@@ -2037,4 +2037,358 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="CPU_Thermal_Limit_Apply_Failed" xml:space="preserve">
     <value>CPU sıcaklık sınırı uygulanamadı veya doğrulanamadı.</value>
   </data>
+  <data name="All" xml:space="preserve">
+    <value>Tümü</value>
+  </data>
+  <data name="Delete" xml:space="preserve">
+    <value>Sil</value>
+  </data>
+  <data name="Export" xml:space="preserve">
+    <value>Dışa Aktar</value>
+  </data>
+  <data name="Lighting_Tab_Gallery" xml:space="preserve">
+    <value>Efekt Galerisi</value>
+  </data>
+  <data name="Lighting_Tab_Animations" xml:space="preserve">
+    <value>Animasyonlar</value>
+  </data>
+  <data name="Lighting_Three_Zone_Badge" xml:space="preserve">
+    <value>3 Bölge</value>
+  </data>
+  <data name="Lighting_Four_Zone_Badge" xml:space="preserve">
+    <value>4 Bölge</value>
+  </data>
+  <data name="Lighting_Badge_Audio" xml:space="preserve">
+    <value>♪ Sese Duyarlı</value>
+  </data>
+  <data name="Lighting_Demo_Audio" xml:space="preserve">
+    <value>Demo Ritim</value>
+  </data>
+  <data name="Lighting_Keyboard_Preview_Hint" xml:space="preserve">
+    <value>Boyama modunda tuşlara tıklayın veya sürükleyin; sağ tıklama siler.</value>
+  </data>
+  <data name="Lighting_Follow_Mode_Desc" xml:space="preserve">
+    <value>Renkler ve parlaklık etkin çalışma modunu otomatik olarak izler.</value>
+  </data>
+  <data name="Lighting_Customize_Mode_Colors" xml:space="preserve">
+    <value>Mod Renklerini Özelleştir</value>
+  </data>
+  <data name="Lighting_Search_Effects" xml:space="preserve">
+    <value>Efekt ara</value>
+  </data>
+  <data name="Lighting_Browse_Gallery" xml:space="preserve">
+    <value>Galeriyi Aç</value>
+  </data>
+  <data name="Lighting_Favorites" xml:space="preserve">
+    <value>Favoriler</value>
+  </data>
+  <data name="Lighting_Favorite_Tooltip" xml:space="preserve">
+    <value>Favori: üstte sabitle</value>
+  </data>
+  <data name="Lighting_No_Favorites" xml:space="preserve">
+    <value>Henüz favori yok. Eklemek için galerideki bir efektin yıldızına tıklayın.</value>
+  </data>
+  <data name="Lighting_No_Matching_Effects" xml:space="preserve">
+    <value>Eşleşen efekt bulunamadı.</value>
+  </data>
+  <data name="Lighting_Typing_Overlay" xml:space="preserve">
+    <value>Yazma Efekti Katmanı</value>
+  </data>
+  <data name="Lighting_Colors_Header" xml:space="preserve">
+    <value>Renkler</value>
+  </data>
+  <data name="Lighting_Color_1" xml:space="preserve">
+    <value>Renk 1</value>
+  </data>
+  <data name="Lighting_Color_2" xml:space="preserve">
+    <value>Renk 2</value>
+  </data>
+  <data name="Lighting_Eyedropper" xml:space="preserve">
+    <value>Damlalık</value>
+  </data>
+  <data name="Lighting_Eyedropper_Tooltip" xml:space="preserve">
+    <value>Klavye önizlemesindeki herhangi bir tuştan renk seçin</value>
+  </data>
+  <data name="Lighting_Saved_Swatches" xml:space="preserve">
+    <value>Renk Örnekleri</value>
+  </data>
+  <data name="Lighting_Save_Swatch_Tooltip" xml:space="preserve">
+    <value>Geçerli rengi örnek olarak kaydet</value>
+  </data>
+  <data name="Lighting_Right_Click_Remove" xml:space="preserve">
+    <value>kaldırmak için sağ tıklayın</value>
+  </data>
+  <data name="Lighting_Auto_Color" xml:space="preserve">
+    <value>Otomatik Renk (Gökkuşağı)</value>
+  </data>
+  <data name="Lighting_Fill_All" xml:space="preserve">
+    <value>Tümünü Doldur</value>
+  </data>
+  <data name="Lighting_Clear_All" xml:space="preserve">
+    <value>Temizle</value>
+  </data>
+  <data name="Lighting_Play_All" xml:space="preserve">
+    <value>Hepsini Oynat</value>
+  </data>
+  <data name="Lighting_Play_All_Tooltip" xml:space="preserve">
+    <value>Görünür tüm efektleri sırayla oynatır</value>
+  </data>
+  <data name="Lighting_Showcase_Seconds_0" xml:space="preserve">
+    <value>Her biri {0} sn</value>
+  </data>
+  <data name="Lighting_Showcase_Progress_0_1" xml:space="preserve">
+    <value>Vitrin: {0} / {1}</value>
+  </data>
+  <data name="Lighting_Previous" xml:space="preserve">
+    <value>Önceki</value>
+  </data>
+  <data name="Lighting_Next" xml:space="preserve">
+    <value>Sonraki</value>
+  </data>
+  <data name="Lighting_Keep_Effect" xml:space="preserve">
+    <value>Bunu Koru</value>
+  </data>
+  <data name="Lighting_Stop" xml:space="preserve">
+    <value>Durdur</value>
+  </data>
+  <data name="Lighting_Playing" xml:space="preserve">
+    <value>Oynatılıyor</value>
+  </data>
+  <data name="Lighting_Tag_Music" xml:space="preserve">
+    <value>Müzik</value>
+  </data>
+  <data name="Lighting_Tag_Typing" xml:space="preserve">
+    <value>Yazma</value>
+  </data>
+  <data name="Lighting_Tag_Hardware" xml:space="preserve">
+    <value>Donanım</value>
+  </data>
+  <data name="Lighting_Cat_Basic" xml:space="preserve">
+    <value>Temel</value>
+  </data>
+  <data name="Lighting_Cat_Animated" xml:space="preserve">
+    <value>Hareketli</value>
+  </data>
+  <data name="Lighting_Cat_Ambient" xml:space="preserve">
+    <value>Ortam</value>
+  </data>
+  <data name="Lighting_Cat_Patterns" xml:space="preserve">
+    <value>Desenler</value>
+  </data>
+  <data name="Lighting_Cat_Nature" xml:space="preserve">
+    <value>Doğa</value>
+  </data>
+  <data name="Lighting_Cat_Space" xml:space="preserve">
+    <value>Uzay</value>
+  </data>
+  <data name="Lighting_Cat_Retro" xml:space="preserve">
+    <value>Retro</value>
+  </data>
+  <data name="Lighting_Cat_SciFi" xml:space="preserve">
+    <value>Bilim Kurgu</value>
+  </data>
+  <data name="Lighting_Cat_Celebrations" xml:space="preserve">
+    <value>Kutlamalar</value>
+  </data>
+  <data name="Lighting_Cat_Handy" xml:space="preserve">
+    <value>Kullanışlı</value>
+  </data>
+  <data name="Lighting_Cat_Music" xml:space="preserve">
+    <value>Müzik</value>
+  </data>
+  <data name="Lighting_Cat_Typing" xml:space="preserve">
+    <value>Yazma</value>
+  </data>
+  <data name="Lighting_Cat_Keyboard" xml:space="preserve">
+    <value>Klavye Dahili</value>
+  </data>
+  <data name="Lighting_CatDesc_Basic" xml:space="preserve">
+    <value>Düz renkler, tuş boyama ve özel animasyonlar.</value>
+  </data>
+  <data name="Lighting_CatDesc_Animated" xml:space="preserve">
+    <value>Klasik hareketli aydınlatma efektleri.</value>
+  </data>
+  <data name="Lighting_CatDesc_Ambient" xml:space="preserve">
+    <value>Çalışma veya akşam için sakin efektler.</value>
+  </data>
+  <data name="Lighting_CatDesc_Patterns" xml:space="preserve">
+    <value>Hareketli geometrik şekiller ve desenler.</value>
+  </data>
+  <data name="Lighting_CatDesc_Nature" xml:space="preserve">
+    <value>Su, ateş, hava ve doğa efektleri.</value>
+  </data>
+  <data name="Lighting_CatDesc_Space" xml:space="preserve">
+    <value>Yıldızlar, galaksiler ve uzay efektleri.</value>
+  </data>
+  <data name="Lighting_CatDesc_Retro" xml:space="preserve">
+    <value>Klasik retro oyunlar ve piksel animasyonları.</value>
+  </data>
+  <data name="Lighting_CatDesc_SciFi" xml:space="preserve">
+    <value>Tarayıcılar, devreler ve bilim kurgu efektleri.</value>
+  </data>
+  <data name="Lighting_CatDesc_Celebrations" xml:space="preserve">
+    <value>Kutlamalar ve özel günler için şenlik ışıkları.</value>
+  </data>
+  <data name="Lighting_CatDesc_Handy" xml:space="preserve">
+    <value>Saat, oyun tuşları ve odak sayacı gibi kullanışlı düzenler.</value>
+  </data>
+  <data name="Lighting_CatDesc_Music" xml:space="preserve">
+    <value>Sistem sesine gerçek zamanlı tepki verir.</value>
+  </data>
+  <data name="Lighting_CatDesc_Typing" xml:space="preserve">
+    <value>Bastığınız her tuşa dinamik tepki verir.</value>
+  </data>
+  <data name="Lighting_CatDesc_Keyboard" xml:space="preserve">
+    <value>Doğrudan klavye denetleyicisi tarafından çalıştırılan donanım efektleri.</value>
+  </data>
+  <data name="Lighting_Anim_New" xml:space="preserve">
+    <value>Yeni</value>
+  </data>
+  <data name="Lighting_Anim_From_Starter" xml:space="preserve">
+    <value>Şablondan</value>
+  </data>
+  <data name="Lighting_Anim_Starter_Tooltip" xml:space="preserve">
+    <value>Fırça rengiyle hazır başlangıç animasyonu oluştur</value>
+  </data>
+  <data name="Lighting_Anim_Duplicate" xml:space="preserve">
+    <value>Çoğalt</value>
+  </data>
+  <data name="Lighting_Anim_Name_Placeholder" xml:space="preserve">
+    <value>Animasyon adı</value>
+  </data>
+  <data name="Lighting_Anim_Rename" xml:space="preserve">
+    <value>Yeniden Adlandır</value>
+  </data>
+  <data name="Lighting_Anim_Paint_Hint" xml:space="preserve">
+    <value>Seçili kareyi boyamak için tuşlara tıklayın/sürükleyin · sağ tık siler.</value>
+  </data>
+  <data name="Lighting_Anim_Play" xml:space="preserve">
+    <value>Oynat</value>
+  </data>
+  <data name="Lighting_Anim_Selected_Frame" xml:space="preserve">
+    <value>Seçili Kare</value>
+  </data>
+  <data name="Lighting_Anim_Hold_Seconds" xml:space="preserve">
+    <value>Bekleme (sn)</value>
+  </data>
+  <data name="Lighting_Anim_Fade_Seconds" xml:space="preserve">
+    <value>Geçiş (sn)</value>
+  </data>
+  <data name="Lighting_Anim_Apply_Times_All" xml:space="preserve">
+    <value>Süreleri Tüm Karelere Uygula</value>
+  </data>
+  <data name="Lighting_Anim_New_Frame" xml:space="preserve">
+    <value>Yeni Kare</value>
+  </data>
+  <data name="Lighting_Anim_Copy_Frame" xml:space="preserve">
+    <value>Kopyala</value>
+  </data>
+  <data name="Lighting_Anim_Delete_Frame" xml:space="preserve">
+    <value>Kare Sil</value>
+  </data>
+  <data name="Lighting_Anim_Move_Earlier" xml:space="preserve">
+    <value>Öne Taşı</value>
+  </data>
+  <data name="Lighting_Anim_Move_Later" xml:space="preserve">
+    <value>Sonraya Taşı</value>
+  </data>
+  <data name="Lighting_Anim_Undo" xml:space="preserve">
+    <value>Geri Al</value>
+  </data>
+  <data name="Lighting_Anim_Redo" xml:space="preserve">
+    <value>Yinele</value>
+  </data>
+  <data name="Lighting_Anim_Shift_Copy" xml:space="preserve">
+    <value>Kareyi Bir Tuş Kaydırarak Kopyala</value>
+  </data>
+  <data name="Lighting_Anim_Music_Sync" xml:space="preserve">
+    <value>Müzik Senkronizasyonu</value>
+  </data>
+  <data name="Lighting_Music_Beat" xml:space="preserve">
+    <value>Ritimle İlerle</value>
+  </data>
+  <data name="Lighting_Music_Speed" xml:space="preserve">
+    <value>Ses Arttıkça Hızlan</value>
+  </data>
+  <data name="Lighting_Music_Pulse" xml:space="preserve">
+    <value>Bas İle Nabız</value>
+  </data>
+  <data name="Lighting_Anim_Brush" xml:space="preserve">
+    <value>Fırça</value>
+  </data>
+  <data name="Lighting_Anim_Capture_Current" xml:space="preserve">
+    <value>Mevcut Klavyeyi Yakala</value>
+  </data>
+  <data name="Lighting_Anim_Default_Stem" xml:space="preserve">
+    <value>Animasyon</value>
+  </data>
+  <data name="Lighting_Anim_Empty" xml:space="preserve">
+    <value>Henüz animasyon yok. Oluşturmak için Yeni'ye tıklayın.</value>
+  </data>
+  <data name="Lighting_Anim_Frame_0_of_1" xml:space="preserve">
+    <value>Kare {0} / {1}</value>
+  </data>
+  <data name="Lighting_Anim_One_Per_Beat" xml:space="preserve">
+    <value>her vuruşta bir kare</value>
+  </data>
+  <data name="Lighting_Anim_Loop_Seconds_0" xml:space="preserve">
+    <value>{0:0.##} sn döngü</value>
+  </data>
+  <data name="Lighting_Anim_Load_Failed_0" xml:space="preserve">
+    <value>'{0}' animasyonu okunamadı.</value>
+  </data>
+  <data name="Lighting_Anim_Exists_0" xml:space="preserve">
+    <value>'{0}' adlı bir animasyon zaten var.</value>
+  </data>
+  <data name="Lighting_Anim_Import_Title" xml:space="preserve">
+    <value>Aydınlatma Animasyonunu İçe Aktar</value>
+  </data>
+  <data name="Lighting_Anim_Export_Title" xml:space="preserve">
+    <value>Aydınlatma Animasyonunu Dışa Aktar</value>
+  </data>
+  <data name="Lighting_Anim_Exported" xml:space="preserve">
+    <value>Animasyon dışa aktarıldı.</value>
+  </data>
+  <data name="Lighting_Confirm_Delete" xml:space="preserve">
+    <value>Silmeyi Onayla</value>
+  </data>
+  <data name="Lighting_Error_FileNotFound" xml:space="preserve">
+    <value>Animasyon dosyası bulunamadı.</value>
+  </data>
+  <data name="Lighting_Error_FileTooLarge" xml:space="preserve">
+    <value>Animasyon dosyası 5 MB sınırını aşıyor.</value>
+  </data>
+  <data name="Lighting_Error_InvalidAnimation" xml:space="preserve">
+    <value>Geçersiz aydınlatma animasyonu JSON dosyası.</value>
+  </data>
+  <data name="Lighting_Profiles_Header" xml:space="preserve">
+    <value>Aydınlatma Profilleri</value>
+  </data>
+  <data name="Lighting_Profile_Load" xml:space="preserve">
+    <value>Yükle</value>
+  </data>
+  <data name="Lighting_Profile_Name_Placeholder" xml:space="preserve">
+    <value>Profil adı</value>
+  </data>
+  <data name="Lighting_Profile_Name_Required" xml:space="preserve">
+    <value>Önce bir profil adı girin.</value>
+  </data>
+  <data name="Lighting_Profile_Load_Failed_0" xml:space="preserve">
+    <value>'{0}' profili okunamadı.</value>
+  </data>
+  <data name="Lighting_Profile_Loaded_0" xml:space="preserve">
+    <value>'{0}' profili yüklendi.</value>
+  </data>
+  <data name="Lighting_Profile_Deleted_0" xml:space="preserve">
+    <value>'{0}' profili silindi.</value>
+  </data>
+  <data name="Lighting_Profile_Saved_0" xml:space="preserve">
+    <value>'{0}' profili kaydedildi.</value>
+  </data>
+  <data name="Lighting_Anim_Undo_Tooltip" xml:space="preserve">
+    <value>Geri Al (Ctrl+Z)</value>
+  </data>
+  <data name="Lighting_Anim_Redo_Tooltip" xml:space="preserve">
+    <value>Yinele (Ctrl+Y)</value>
+  </data>
 </root>

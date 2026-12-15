@@ -27,13 +27,19 @@ public class LightingSettingsLayoutTests
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         foreach (var binding in new[] { "RgbBrightness", "CoverBrightness", "DeviceLightingBrightness" })
         {
-            var slider = lighting.Descendants().Single(e => e.Name.LocalName == "Slider"
+            var slider = lighting.Descendants().Single(e =>
+                (e.Name.LocalName == "SettingSliderRow" || e.Name.LocalName == "Slider")
                 && ((string?)e.Attribute("Value"))?.StartsWith("{Binding " + binding) == true);
             var border = slider.Ancestors().First(e => e.Name.LocalName == "Border");
             Assert.IsFalse(border.Descendants().Any(e => e.Name.LocalName == "DataTrigger"
                 && ((string?)e.Attribute("Binding") is "{Binding LightingEffectTag}" or "{Binding CoverLightingMode}" or "{Binding IsModeKeyFollowMode}")
                 && e.Descendants().Any(setter => (string?)setter.Attribute("Property") == "Visibility" && (string?)setter.Attribute("Value") == "Collapsed")));
         }
+
+        // Unified editor: NO Simple/Advanced mode toggle anywhere in KeyboardWindow.xaml
+        Assert.IsFalse(lighting.Descendants().Any(e =>
+            ((string?)e.Attribute(x + "Name"))?.Contains("SimpleMode", StringComparison.OrdinalIgnoreCase) == true
+            || ((string?)e.Attribute(x + "Name"))?.Contains("AdvancedMode", StringComparison.OrdinalIgnoreCase) == true));
 
         var expander = lighting.Descendants().Single(e => (string?)e.Attribute(x + "Name") == "ExpanderLightingSettings");
         Assert.AreEqual("{loc:Translate Lighting_Settings}", (string?)expander.Attribute("Header"));
@@ -60,7 +66,7 @@ public class LightingSettingsLayoutTests
         foreach (string sectionName in new[] { "SectionKeyboard", "SectionCover" })
         {
             var section = document.Descendants().Single(e => (string?)e.Attribute(x + "Name") == sectionName);
-            var labels = section.Descendants().Select(e => (string?)e.Attribute("Text"))
+            var labels = section.Descendants().Select(e => (string?)(e.Attribute("Text") ?? e.Attribute("Title")))
                 .Where(t => t is "{loc:Translate Lighting_Mode}" or "{loc:Translate Brightness}").ToArray();
             Assert.AreEqual("{loc:Translate Lighting_Mode}", labels[0]);
             Assert.AreEqual("{loc:Translate Brightness}", labels[1]);
