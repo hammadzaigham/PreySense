@@ -528,35 +528,37 @@
                         </Grid.RowDefinitions>
 
                         <StackPanel Grid.Row="0">
-                            <TextBlock Text="{loc:Translate Lighting_Anim_Selected_Frame}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,10"/>
-
-                            <Grid Margin="0,0,0,8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="{loc:Translate Lighting_Anim_Hold_Seconds}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                <TextBox x:Name="BoxHoldSeconds" Grid.Column="1" Width="84" Height="30" Text="0.50"
-                                         HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
-                                         LostFocus="BoxHoldSeconds_LostFocus" KeyDown="TimingBox_KeyDown"
-                                         AutomationProperties.AutomationId="Lighting.AnimHoldBox"/>
-                            </Grid>
+                            <TextBlock Text="{loc:Translate Lighting_Anim_Selected_Frame}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,12"/>
 
                             <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
+                                <TextBlock Text="{loc:Translate Lighting_Anim_Hold_Seconds}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <TextBox x:Name="BoxHoldSeconds" Grid.Column="1" Width="84" Height="32" Text="0.50"
+                                         HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
+                                         LostFocus="BoxHoldSeconds_LostFocus" KeyDown="TimingBox_KeyDown"
+                                         AutomationProperties.AutomationId="Lighting.AnimHoldBox"/>
+                            </Grid>
+
+                            <Grid Margin="0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
                                 <TextBlock Text="{loc:Translate Lighting_Anim_Fade_Seconds}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                <TextBox x:Name="BoxFadeSeconds" Grid.Column="1" Width="84" Height="30" Text="0.00"
+                                <TextBox x:Name="BoxFadeSeconds" Grid.Column="1" Width="84" Height="32" Text="0.00"
                                          HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
                                          LostFocus="BoxFadeSeconds_LostFocus" KeyDown="TimingBox_KeyDown"
                                          AutomationProperties.AutomationId="Lighting.AnimFadeBox"/>
                             </Grid>
+                        </StackPanel>
 
-                            <Border Height="1" Background="{DynamicResource SeparatorBrush}" Margin="0,0,0,10"/>
+                        <StackPanel Grid.Row="1" VerticalAlignment="Center" Margin="0,10">
+                            <Border Height="1" Background="{DynamicResource SeparatorBrush}" Margin="0,0,0,12"/>
 
-                            <Grid Margin="0,0,0,8">
+                            <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
@@ -585,7 +587,7 @@
                             </Grid>
                         </StackPanel>
 
-                        <StackPanel Grid.Row="2" Margin="0,10,0,0">
+                        <StackPanel Grid.Row="2" Margin="0">
                             <Border Height="1" Background="{DynamicResource SeparatorBrush}" Margin="0,0,0,10"/>
                             <Button x:Name="BtnCaptureCurrent" Style="{StaticResource OriginalRButtonActionStyle}" Height="32"
                                     Click="BtnCaptureCurrent_Click" AutomationProperties.AutomationId="Lighting.AnimCaptureCurrent">
