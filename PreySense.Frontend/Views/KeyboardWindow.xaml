@@ -554,6 +554,19 @@
                                                       AutomationProperties.AutomationId="Lighting.ComboTypingOverlay"/>
                                         </Grid>
 
+                                        <Button x:Name="BtnBakeEffect"
+                                                Style="{StaticResource OriginalRButtonActionStyle}" Height="32"
+                                                Margin="0,6,0,0" HorizontalAlignment="Stretch"
+                                                Click="BtnBakeEffect_Click"
+                                                Visibility="{Binding LightingStudio.ShowEditEffectAsAnimation, Converter={StaticResource BoolToVis}}"
+                                                AutomationProperties.AutomationId="Lighting.BtnBakeEffect">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <controls:ThemedIcon Data="{StaticResource Lucide.Play}" Width="13" Height="13" Margin="0,0,6,0"
+                                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                                <TextBlock Text="{loc:Translate Lighting_Edit_As_Animation}" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+
                                         <!-- Custom Animation Quick Action -->
                                         <Button x:Name="BtnEditAnimations"
                                                 Style="{StaticResource OriginalRButtonActionStyle}"
