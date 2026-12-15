@@ -269,7 +269,7 @@ public sealed class TurningGradientEffect : KeyShader
     protected override Rgb Shade(int cell, double x, double y, in EffectContext ctx)
     {
         double along = ((x - Centre.X) * cos + (y - Centre.Y) * 2.5 * sin) / KeyGeometry.Width + 0.5;
-        return ctx.Settings.AutoColor ? Rgb.FromHsv(along * 300) : Rgb.Lerp(ctx.Settings.Color, ctx.Settings.Color2, along);
+        return ctx.Settings.AutoColor ? Rgb.FromHsv(along * 300) : ctx.Palette(along);
     }
 }
 
