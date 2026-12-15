@@ -182,12 +182,15 @@ public partial class KeyboardWindow : Window
         {
             if (!_isLoaded || DataContext is not MainViewModel currentVm) return;
             currentVm.UseFourLightingColors = enabled;
+            if (enabled) currentVm.IsLightingAutoColor = false;
             currentVm.LightingStudio.SyncExtendedColors();
             UpdatePreviewSnapshot(currentVm);
         };
         StudioColorEditor.AutoColorChanged += auto =>
         {
             if (!_isLoaded || DataContext is not MainViewModel currentVm) return;
+            if (auto && !currentVm.LightingStudio.IsPerKeyHardwareMode)
+                currentVm.UseFourLightingColors = false;
             var s = currentVm.LightingStudio.Host.Settings;
             currentVm.LightingStudio.UpdateColors(s.Color, s.Color2, auto);
         };
@@ -783,7 +786,8 @@ public partial class KeyboardWindow : Window
         {
             var animation = await System.Threading.Tasks.Task.Run(() =>
                 host.CreateEffectAnimation(effect.Id, topology, snapshot, durationSeconds));
-            if (!IsVisible || !ReferenceEquals(DataContext, vm) || studio.Topology != topology || !ReferenceEquals(studio.Host, host))
+            if (!IsVisible || !vm.IsUnifiedKeyboardEditorVisible || !ReferenceEquals(DataContext, vm)
+                || studio.Topology != topology || !ReferenceEquals(studio.Host, host))
                 return;
             if (animation is null)
                 throw new InvalidOperationException("Effect could not be rendered independently.");
