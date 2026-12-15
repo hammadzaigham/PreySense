@@ -215,6 +215,9 @@ public sealed class LightingEditorViewModel : ObservableObject
         !IsModeSelected && (SelectedEffect is { IsHardwareEffect: false, UsesColor2: true }
             || ActiveColorOverlay?.UsesColor2 == true);
 
+    public bool ShowFourColorOption =>
+        !IsModeSelected && SelectedEffect is { IsHardwareEffect: false, SupportsFourColors: true };
+
     public bool ShowColorControls => ShowPrimaryColor || ShowSecondaryColor || ShowAutoColor;
 
     public bool ShowAutoColor =>
@@ -364,6 +367,7 @@ public sealed class LightingEditorViewModel : ObservableObject
             var c2 = LightingRgb.ParseOrDefault(_main.SecondaryHexColor, LightingRgb.SecondaryPink);
             _host.Settings.Color = c1;
             _host.Settings.Color2 = c2;
+            SyncExtendedColors();
             _host.Settings.AutoColor = IsPerKeyHardwareMode && _main.HasDeviceLightingRandomColors
                 ? _main.DeviceLightingRandomColors
                 : _main.IsLightingAutoColor;
@@ -433,6 +437,7 @@ public sealed class LightingEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowOverlaySelector));
         OnPropertyChanged(nameof(ShowPrimaryColor));
         OnPropertyChanged(nameof(ShowSecondaryColor));
+        OnPropertyChanged(nameof(ShowFourColorOption));
         OnPropertyChanged(nameof(ShowColorControls));
         OnPropertyChanged(nameof(ShowAutoColor));
         OnPropertyChanged(nameof(ShowSpeedControl));
@@ -453,6 +458,20 @@ public sealed class LightingEditorViewModel : ObservableObject
     public void SelectEffectFromStudio(LightingEffectDescriptor effect)
     {
         SelectedEffect = effect;
+    }
+
+    public void SyncExtendedColors()
+    {
+        _host.Settings.Color3 = LightingRgb.ParseOrDefault(_main.ThirdHexColor, new(140, 0, 255));
+        _host.Settings.Color4 = LightingRgb.ParseOrDefault(_main.FourthHexColor, new(0, 255, 60));
+        _host.Settings.UseFourColors = _main.UseFourLightingColors;
+    }
+
+    public void UpdateExtendedColor(int slot, LightingRgb color)
+    {
+        if (slot == 2) _main.ThirdHexColor = color.ToHex();
+        else if (slot == 3) _main.FourthHexColor = color.ToHex();
+        SyncExtendedColors();
     }
 
     public void UpdateColors(LightingRgb color1, LightingRgb color2, bool autoColor)
