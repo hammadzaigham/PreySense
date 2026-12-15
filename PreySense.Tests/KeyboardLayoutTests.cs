@@ -170,4 +170,38 @@ public class KeyboardLayoutTests
         Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(5)));
         if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
     }
+
+    [TestMethod]
+    public void UnifiedPerKeyAndTenkeylessNumpadDetection_MatchesHardwareModels()
+    {
+        var sunrex667b = OemUsbLightingProtocol.GetKeys(OemUsbKeyboardFamily.Sunrex, 0x667b)
+            .Select(k => new LightingLedInfo(k.Index, k.Name)).ToArray();
+        var sunrex767a = OemUsbLightingProtocol.GetKeys(OemUsbKeyboardFamily.Sunrex, 0x767a)
+            .Select(k => new LightingLedInfo(k.Index, k.Name)).ToArray();
+
+        Assert.IsTrue(KeyboardLayoutGeometry.HasNumpad(sunrex667b));
+        Assert.IsFalse(KeyboardLayoutGeometry.HasNumpad(sunrex767a));
+
+        var fullInfo = new LightingDeviceInfo("usb:667b", "Sunrex 667b", "Keyboard", sunrex667b, [], "Mock");
+        var tklInfo = new LightingDeviceInfo("usb:767a", "Sunrex 767a", "Keyboard", sunrex767a, [], "Mock");
+        Assert.IsTrue(fullInfo.HasNumpad);
+        Assert.IsFalse(tklInfo.HasNumpad);
+
+        // Model prefix fallback for 3-zone / 4-zone keyboards lacking USB key enumerations.
+        Assert.IsTrue(LightingDeviceInfo.IsTenkeylessModel("Predator PT314-51s"));
+        Assert.IsTrue(LightingDeviceInfo.IsTenkeylessModel("Predator PT14-52T"));
+        Assert.IsFalse(LightingDeviceInfo.IsTenkeylessModel("Predator PHN16S-71"));
+
+        // Sunrex 667b uses Media Previous / Media Play/Pause / Menu / 042 and must still map to unified Predator geometry.
+        var layout667b = KeyboardLayoutGeometry.Build(sunrex667b);
+        Assert.IsGreaterThan(0, layout667b.Single(k => k.Name == "Media Previous").Cell);
+        Assert.IsLessThan(260, layout667b.Single(k => k.Name == "Media Previous").Bounds.Top);
+
+        // Cell preview layout with includeNumpad=false removes numpad keys and narrows max width cleanly.
+        var fullPreview = KeyboardLayoutGeometry.BuildCellPreviewLayout(includeNumpad: true);
+        var tklPreview = KeyboardLayoutGeometry.BuildCellPreviewLayout(includeNumpad: false);
+        Assert.IsTrue(fullPreview.Any(k => LightingDeviceInfo.IsNumpadKeyName(k.Name)));
+        Assert.IsFalse(tklPreview.Any(k => LightingDeviceInfo.IsNumpadKeyName(k.Name)));
+        Assert.IsLessThan(fullPreview.Max(k => k.Bounds.Right), tklPreview.Max(k => k.Bounds.Right));
+    }
 }

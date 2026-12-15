@@ -421,7 +421,7 @@
                     <Border x:Name="AnimDeckBorder" Background="#111317" BorderBrush="#282C34"
                             BorderThickness="1" CornerRadius="8" Padding="10" Margin="0">
                         <Viewbox Stretch="Uniform" HorizontalAlignment="Stretch">
-                            <controls:RgbKeyboardLayout x:Name="AnimKeyboard" UseCellPreviewLayout="True" IsPaintMode="True"/>
+                            <controls:RgbKeyboardLayout x:Name="AnimKeyboard" UseCellPreviewLayout="True" IncludeNumpad="{Binding HasKeyboardNumpad, FallbackValue=True}" IsPaintMode="True"/>
                         </Viewbox>
                     </Border>
                 </StackPanel>

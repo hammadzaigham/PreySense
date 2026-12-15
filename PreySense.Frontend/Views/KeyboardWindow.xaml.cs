@@ -141,6 +141,20 @@ public partial class KeyboardWindow : Window
             currentVm.SecondaryColorHex = rgb.ToHex();
             SecondaryPreview?.InvalidateProperty(SecondaryDevicePreview.ColorHexProperty);
         };
+        StudioColorEditor.DraftColorChanged += (slot, rgb) =>
+        {
+            if (!_isLoaded || DataContext is not MainViewModel currentVm) return;
+            var s = currentVm.LightingStudio.Host.Settings;
+            switch (slot)
+            {
+                case 0: s.Color = rgb; break;
+                case 1: s.Color2 = rgb; break;
+                case 2: s.Color3 = rgb; break;
+                case 3: s.Color4 = rgb; break;
+            }
+            if (!IsAnimatedEffectActive(currentVm) && currentVm.LightingStudio.SelectedEffect?.Id is "static" or "custom")
+                PreviewKeyboard.PaintColorHex = rgb.ToHex();
+        };
         StudioColorEditor.ColorChanged += (slot, rgb) =>
         {
             if (!_isLoaded || DataContext is not MainViewModel currentVm) return;

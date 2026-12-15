@@ -740,6 +740,8 @@ public sealed class UnifiedLightingEngine : IDisposable
         while (_pendingPresses.TryDequeue(out int cell)) _pressesScratch.Add(cell);
 
         IAudioSpectrum? activeAudio = GetActiveAudio();
+        if (activeAudio is DemoAudio demoAudio)
+            demoAudio.Time += delta;
         var ctx = new EffectContext(_phaseSeconds, now, delta, settingsSnapshot, activeAudio, _pressesScratch);
 
         if (idleDimmed)

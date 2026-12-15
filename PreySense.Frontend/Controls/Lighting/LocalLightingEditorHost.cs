@@ -48,9 +48,9 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     private static readonly HashSet<string> FourColorIds = new(StringComparer.Ordinal)
     {
         "gradient", "wave", "aurora", "spectrum", "pulse",
-        "amb-breath-wave", "pat-plasma", "pat-kaleido", "pat-spiral", "pat-tunnel",
-        "pat-checker", "pat-stripes", "pat-moire", "pat-cells", "pat-chevrons",
-        "pat-diamonds", "pat-dissolve", "pat-turning-gradient", "pat-ribbons",
+        "amb-breath-wave", "pat-plasma", "pat-kaleido", "pat-checker",
+        "pat-stripes", "pat-moire", "pat-cells", "pat-chevrons",
+        "pat-dissolve", "pat-turning-gradient", "pat-ribbons",
         "ret-blocks", "ret-sort", "ret-loading", "sci-glitch", "sci-charging",
         "mus-mirror", "mus-bass-wave", "mus-aurora", "mus-row-eq", "mus-circle",
         "typ-paint", "nitro-sweep", "nitro-fill", "nitro-lava", "nitro-music-zones",
@@ -87,7 +87,7 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
 
     private static readonly HashSet<string> NoSpeedIds = new(StringComparer.OrdinalIgnoreCase)
     {
-        "static", "custom", "gradient", "hnd-nightlight", "kb-static",
+        "static", "custom", "gradient", "hnd-clock", "hnd-typing-guide", "hnd-focus", "hnd-shortcuts", "hnd-night-light", "kb-static",
     };
 
     private readonly string _rootFolder;
@@ -257,10 +257,9 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
         IAudioSpectrum? audio = null;
         if (demoAudio && effect.UsesAudio)
         {
-            if (pState is not null)
-                audio = pState.Audio ??= new DemoAudio();
-            else
-                audio = new DemoAudio();
+            var demo = pState is not null ? (pState.Audio ??= new DemoAudio()) : new DemoAudio();
+            demo.Time = timeSeconds;
+            audio = demo;
         }
 
         var frame = pState?.Frame ?? new EngineFrame();

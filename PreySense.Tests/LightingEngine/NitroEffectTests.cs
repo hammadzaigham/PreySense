@@ -265,7 +265,10 @@ public sealed class NitroEffectTests
     {
         var effect = new MusicZonesEffect();
         var frame = new Frame();
-        effect.Render(frame, At(1, new FakeAudio(1f, 0f, 0f, 0f), settings: new EffectSettings { Color = LightingRgb.White, Color2 = LightingRgb.White }));
+        effect.Render(frame, At(1, new FakeAudio(1f, 0f, 0f, 0f), settings: new EffectSettings
+        {
+            Color = LightingRgb.White, Color2 = LightingRgb.White, Color3 = LightingRgb.White, Color4 = LightingRgb.White
+        }));
         var zones = Zones(frame);
         Assert.IsGreaterThan(200, zones[0].R);
         Assert.IsLessThan(40, zones[3].R);

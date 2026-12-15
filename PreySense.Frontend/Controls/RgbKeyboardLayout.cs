@@ -9,32 +9,34 @@ using System.Windows.Input;
 using System.Windows.Media;
 using PreySense.Frontend.Controls.Lighting;
 using PreySense.Frontend.ViewModels;
+using OemKeyBridge = PreySense.Lighting.Layout.OemKeyBridge;
 using PreySense.Rgb;
 
 namespace PreySense.Frontend.Controls;
 
-public sealed record KeyboardKeyPlacement(int Index, string Name, string Label, Rect Bounds);
+public sealed record KeyboardKeyPlacement(int Index, string Name, string Label, Rect Bounds, int Cell = -1);
 
 /// <summary>Readable PC key geometry. Wire indices always come from the detected OEM layout.</summary>
 public static class KeyboardLayoutGeometry
 {
+    public static bool HasNumpad(IEnumerable<LightingLedInfo> keys) =>
+        keys.Any(k => LightingDeviceInfo.IsNumpadKeyName(k.Name));
+
     public static IReadOnlyList<KeyboardKeyPlacement> Build(IEnumerable<LightingLedInfo> keys)
     {
         var source = keys.ToArray();
-        return IsPh1671Layout(source) ? BuildPh1671(source) : BuildGeneric(source);
+        return IsPh1671Layout(source) ? BuildPh1671(source, HasNumpad(source)) : BuildGeneric(source);
     }
 
     private static bool IsPh1671Layout(LightingLedInfo[] source)
     {
-        if (source.Length < 90) return false;
+        if (source.Length < 4) return false;
         var names = new HashSet<string>(source.Select(k => Normalize(k.Name)), StringComparer.OrdinalIgnoreCase);
-        return names.Contains("PREDATORSENSE")
-            && names.Contains("NUMLOCK")
-            && names.Contains("VOLUMEDOWN")
-            && names.Contains("RIGHTARROW");
+        return (names.Contains("A") && names.Contains("Q"))
+            || (names.Contains("SPACE") && (names.Contains("E") || names.Contains("W") || names.Contains("ENTER")));
     }
 
-    private static IReadOnlyList<KeyboardKeyPlacement> BuildPh1671(LightingLedInfo[] source)
+    private static IReadOnlyList<KeyboardKeyPlacement> BuildPh1671(LightingLedInfo[] source, bool includeNumpad = true)
     {
         // Measured PH16-71 coordinates from RaptorSense PhysicalLayout, scaled so a standard 52x52 keycap is 36x36.
         const double scale = 36.0 / 52.0;
@@ -64,9 +66,21 @@ public static class KeyboardLayoutGeometry
         for (int i = 0; i < fRowKeys.Length; i++)
             Add(fRowKeys[i].Key, fX[i], fRow, i == 0 ? 47 : fW, fRowH, fRowKeys[i].Label);
 
-        (string Key, string Label)[] mediaKeys = [("VOLUMEDOWN", "⏮"), ("VOLUMEUP", "⏯"), ("MUTE", "⏭"), ("POWER", "⏻")];
-        for (int i = 0; i < mediaKeys.Length; i++)
-            Add(mediaKeys[i].Key, numpadX[i], fRow, fW, fRowH, mediaKeys[i].Label);
+        if (includeNumpad)
+        {
+            (string Key, string Label)[] mediaKeys = [("VOLUMEDOWN", "⏮"), ("VOLUMEUP", "⏯"), ("MUTE", "⏭"), ("POWER", "⏻")];
+            for (int i = 0; i < mediaKeys.Length; i++)
+                Add(mediaKeys[i].Key, numpadX[i], fRow, fW, fRowH, mediaKeys[i].Label);
+        }
+        else
+        {
+            // Tenkeyless (e.g., 14" Predator Triton / Sunrex 767x): stack Power, Predator, and media column cleanly without empty numpad columns.
+            Add("POWER", numpadX[0], fRow, fW, fRowH, "⏻");
+            Add("PREDATORSENSE", numpadX[0], row1, smallW, rowH, "P");
+            Add("VOLUMEUP", numpadX[0], row2, smallW, rowH, "⏯");
+            Add("VOLUMEDOWN", numpadX[0], row3, smallW, rowH, "⏮");
+            Add("MUTE", numpadX[0], row4, smallW, rowH, "⏭");
+        }
 
         static string CapLabel(string key) => key switch
         {
@@ -105,20 +119,23 @@ public static class KeyboardLayoutGeometry
         Add("DOWNARROW", 897, row5, 50, rowH, "▼");
         Add("RIGHTARROW", 961, row5, 50, rowH, "▶");
 
-        (string Key, string Label)[][] numpad =
-        [
-            [("PREDATORSENSE", "P"), ("NUMLOCK", "NumLk"), ("NUM/", "/"), ("NUM*", "*")],
-            [("NUM7", "7"), ("NUM8", "8"), ("NUM9", "9"), ("NUM-", "-")],
-            [("NUM4", "4"), ("NUM5", "5"), ("NUM6", "6"), ("NUM+", "+")],
-            [("NUM1", "1"), ("NUM2", "2"), ("NUM3", "3")],
-        ];
-        double[] numpadY = [row1, row2, row3, row4];
-        for (int row = 0; row < numpad.Length; row++)
-            for (int col = 0; col < numpad[row].Length; col++)
-                Add(numpad[row][col].Key, numpadX[col], numpadY[row], smallW, rowH, numpad[row][col].Label);
-        Add("NUMENTER", numpadX[3], row4, smallW, row5 + rowH - row4, "Enter");
-        Add("NUM0", numpadX[1], row5, smallW, rowH, "0");
-        Add("NUM.", numpadX[2], row5, smallW, rowH, ".");
+        if (includeNumpad)
+        {
+            (string Key, string Label)[][] numpad =
+            [
+                [("PREDATORSENSE", "P"), ("NUMLOCK", "NumLk"), ("NUM/", "/"), ("NUM*", "*")],
+                [("NUM7", "7"), ("NUM8", "8"), ("NUM9", "9"), ("NUM-", "-")],
+                [("NUM4", "4"), ("NUM5", "5"), ("NUM6", "6"), ("NUM+", "+")],
+                [("NUM1", "1"), ("NUM2", "2"), ("NUM3", "3")],
+            ];
+            double[] numpadY = [row1, row2, row3, row4];
+            for (int row = 0; row < numpad.Length; row++)
+                for (int col = 0; col < numpad[row].Length; col++)
+                    Add(numpad[row][col].Key, numpadX[col], numpadY[row], smallW, rowH, numpad[row][col].Label);
+            Add("NUMENTER", numpadX[3], row4, smallW, row5 + rowH - row4, "Enter");
+            Add("NUM0", numpadX[1], row5, smallW, rowH, "0");
+            Add("NUM.", numpadX[2], row5, smallW, rowH, ".");
+        }
 
         var result = new List<KeyboardKeyPlacement>(source.Length);
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -126,13 +143,14 @@ public static class KeyboardLayoutGeometry
         foreach (var key in source)
         {
             string name = Normalize(key.Name);
+            int cell = OemKeyBridge.CellForOemKeyName(key.Name, key.Index);
             if (positions.TryGetValue(name, out var position) && used.Add(name))
             {
-                result.Add(new(key.Index, key.Name, position.Label, new Rect(position.X, position.Y, position.W, position.H)));
+                result.Add(new(key.Index, key.Name, position.Label, new Rect(position.X, position.Y, position.W, position.H), cell));
             }
             else
             {
-                result.Add(new(key.Index, key.Name, key.Name, new Rect(extraX * 40, extraY * 40, 56, 36)));
+                result.Add(new(key.Index, key.Name, key.Name, new Rect(extraX * 40, extraY * 40, 56, 36), cell));
                 extraX += 1.5;
                 if (extraX > 21) { extraX = 0; extraY += 1.1; }
             }
@@ -222,10 +240,16 @@ public static class KeyboardLayoutGeometry
     }
 
     /// <summary>Builds physical PH16-71 placements mapped to 128-cell indices for studio previews, 3-zone, and 4-zone keyboards.</summary>
-    public static IReadOnlyList<KeyboardKeyPlacement> BuildCellPreviewLayout()
+    public static IReadOnlyList<KeyboardKeyPlacement> BuildCellPreviewLayout(bool includeNumpad = true)
     {
-        var infos = LightingCellGeometry.Keys.Select(k => new LightingLedInfo(k.Cell, k.OemName)).ToArray();
-        return BuildPh1671(infos);
+        var infos = (includeNumpad
+                ? LightingCellGeometry.Keys
+                : LightingCellGeometry.Keys.Where(k =>
+                    !LightingDeviceInfo.IsNumpadKeyName(k.OemName)
+                    && !LightingDeviceInfo.IsNumpadKeyName(k.Label)))
+            .Select(k => new LightingLedInfo(k.Cell, k.OemName))
+            .ToArray();
+        return BuildPh1671(infos, includeNumpad);
     }
 
     internal static bool IsPredatorKey(string name) =>
@@ -237,9 +261,39 @@ public static class KeyboardLayoutGeometry
     {
         string key = name.Replace(" (ANSI)", "", StringComparison.OrdinalIgnoreCase).Replace(" ", "").ToUpperInvariant();
         if (key.StartsWith("NUMBERPAD", StringComparison.Ordinal)) key = "NUM" + key[9..];
-        if (key is "LEFTENTER" or "RETURN") return "ENTER";
         if (key.Length > 0 && key.All(c => c == '\\')) return "\\";
-        return key;
+        return key switch
+        {
+            "LEFTENTER" or "RETURN" => "ENTER",
+            "MENU" => "OPTION",
+            "MEDIAPREVIOUS" or "PREV" => "VOLUMEDOWN",
+            "MEDIAPLAY/PAUSE" or "PLAY" => "VOLUMEUP",
+            "NEXT" => "MUTE",
+            "PREDATOR" => "PREDATORSENSE",
+            "CTRL" => "LEFTCONTROL",
+            "RCTRL" => "RIGHTCONTROL",
+            "SHIFT" => "LEFTSHIFT",
+            "RSHIFT" => "RIGHTSHIFT",
+            "CAPS" => "CAPSLOCK",
+            "FN" => "LEFTFN",
+            "WIN" => "LEFTWINDOWS",
+            "ALT" => "LEFTALT",
+            "ALTGR" => "RIGHTALT",
+            "BKSP" or "014" => "BACKSPACE",
+            "PRTSC" => "PRINTSCREEN",
+            "INS" => "INSERT",
+            "DEL" => "DELETE",
+            "LEFT" => "LEFTARROW",
+            "RIGHT" => "RIGHTARROW",
+            "UP" => "UPARROW",
+            "DOWN" => "DOWNARROW",
+            "NUMLK" => "NUMLOCK",
+            "NUMENT" => "NUMENTER",
+            "042" or "045" => "\\",
+            "056" => "/",
+            "131" => "SPACE",
+            _ => key
+        };
     }
 }
 
@@ -275,6 +329,8 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         new FrameworkPropertyMetadata(0, (d, _) => ((RgbKeyboardLayout)d).Rebuild()));
     public static readonly DependencyProperty UseCellPreviewLayoutProperty = DependencyProperty.Register(nameof(UseCellPreviewLayout), typeof(bool), typeof(RgbKeyboardLayout),
         new FrameworkPropertyMetadata(false, (d, _) => ((RgbKeyboardLayout)d).Rebuild()));
+    public static readonly DependencyProperty IncludeNumpadProperty = DependencyProperty.Register(nameof(IncludeNumpad), typeof(bool), typeof(RgbKeyboardLayout),
+        new FrameworkPropertyMetadata(true, (d, _) => ((RgbKeyboardLayout)d).Rebuild()));
 
     public IEnumerable<LightingLedEditor>? KeysSource { get => (IEnumerable<LightingLedEditor>?)GetValue(KeysSourceProperty); set => SetValue(KeysSourceProperty, value); }
     public LightingLedEditor? SelectedKey { get => (LightingLedEditor?)GetValue(SelectedKeyProperty); set => SetValue(SelectedKeyProperty, value); }
@@ -291,6 +347,8 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     public int ZoneCount { get => (int)GetValue(ZoneCountProperty); set => SetValue(ZoneCountProperty, value); }
     /// <summary>When true, builds the 128-cell PH16-71 physical layout even without KeysSource (used by Animation/Live Preview).</summary>
     public bool UseCellPreviewLayout { get => (bool)GetValue(UseCellPreviewLayoutProperty); set => SetValue(UseCellPreviewLayoutProperty, value); }
+    /// <summary>When false, omits the numpad columns to match tenkeyless keyboards.</summary>
+    public bool IncludeNumpad { get => (bool)GetValue(IncludeNumpadProperty); set => SetValue(IncludeNumpadProperty, value); }
 
     public event Action? StrokeStarted;
     public event Action<int, string, bool>? KeyPainted;
@@ -306,6 +364,7 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     private int? _anchor;
     private readonly List<LightingLedEditor> _keys = new();
     private readonly Dictionary<int, LightingLedEditor> _keysByIndex = new();
+    private readonly Dictionary<int, LightingLedEditor> _editorsByCell = new();
     private readonly Dictionary<int, FormattedText> _cachedKeyTexts = new();
     private Brush? _lastTextForeground;
     private Color? _lastTextForegroundColor;
@@ -503,6 +562,9 @@ public sealed class RgbKeyboardLayout : FrameworkElement
                 return zCol;
         }
 
+        if (!_isZoneLayout && _editorsByCell.TryGetValue(indexOrCell, out var byCell) && UseIndividualColors && TryParseHexColor(byCell.ColorHex, out var cellCol))
+            return cellCol;
+
         if (_keysByIndex.TryGetValue(indexOrCell, out var editor) && UseIndividualColors && TryParseHexColor(editor.ColorHex, out var col))
             return col;
 
@@ -549,6 +611,7 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         foreach (var key in _keys) key.PropertyChanged -= OnKeyChanged;
         _keys.Clear();
         _keysByIndex.Clear();
+        _editorsByCell.Clear();
         _cachedKeyTexts.Clear();
         if (KeysSource != null) _keys.AddRange(KeysSource);
         foreach (var key in _keys)
@@ -556,6 +619,8 @@ public sealed class RgbKeyboardLayout : FrameworkElement
             key.PropertyChanged -= OnKeyChanged;
             key.PropertyChanged += OnKeyChanged;
             _keysByIndex[key.Index] = key;
+            int cell = OemKeyBridge.CellForOemKeyName(key.Name, key.Index);
+            if (cell >= 0) _editorsByCell.TryAdd(cell, key);
         }
 
         bool looksLikeZones = ZoneCount is 3 or 4
@@ -564,7 +629,7 @@ public sealed class RgbKeyboardLayout : FrameworkElement
 
         if (_isZoneLayout || UseCellPreviewLayout)
         {
-            _placements = KeyboardLayoutGeometry.BuildCellPreviewLayout();
+            _placements = KeyboardLayoutGeometry.BuildCellPreviewLayout(IncludeNumpad);
         }
         else
         {
@@ -732,10 +797,12 @@ public sealed class RgbKeyboardLayout : FrameworkElement
                 }
                 else
                 {
-                    rgb = placement.Index is >= 0 and < LightingCellGeometry.CellCount
-                        ? _liveFrame[placement.Index].ToMediaColor()
+                    int liveCell = placement.Cell >= 0 ? placement.Cell : placement.Index;
+                    rgb = liveCell is >= 0 and < LightingCellGeometry.CellCount
+                        ? _liveFrame[liveCell].ToMediaColor()
                         : Colors.Black;
-                    if (_keysByIndex.TryGetValue(placement.Index, out key))
+                    key = ResolveEditor(placement);
+                    if (key != null)
                         selected = selectionCount > 0 ? selection.Contains(key) : ReferenceEquals(key, selectedKey);
                 }
             }
@@ -754,18 +821,25 @@ public sealed class RgbKeyboardLayout : FrameworkElement
                     selected = selectionCount > 0 ? selection.Contains(key) : ReferenceEquals(key, selectedKey);
                 }
             }
-            else if (UseCellPreviewLayout)
+            else if (UseCellPreviewLayout && _keys.Count == 0)
             {
                 rgb = commonColor;
             }
             else
             {
-                if (!_keysByIndex.TryGetValue(placement.Index, out key))
-                    continue;
-                rgb = useIndividual
-                    ? (TryParseHexColor(key.ColorHex, out var parsed) ? parsed : background)
-                    : commonColor;
-                selected = selectionCount > 0 ? selection.Contains(key) : ReferenceEquals(key, selectedKey);
+                key = ResolveEditor(placement);
+                if (key == null)
+                {
+                    if (!UseCellPreviewLayout) continue;
+                    rgb = background;
+                }
+                else
+                {
+                    rgb = useIndividual
+                        ? (TryParseHexColor(key.ColorHex, out var parsed) ? parsed : background)
+                        : commonColor;
+                    selected = selectionCount > 0 ? selection.Contains(key) : ReferenceEquals(key, selectedKey);
+                }
             }
 
             bool isLit = rgb.R > 6 || rgb.G > 6 || rgb.B > 6;
@@ -996,7 +1070,7 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         CaptureMouse();
         if (hit != null)
         {
-            int targetIndex = ResolveEditorIndexForPlacement(hit.Index);
+            int targetIndex = ResolveEditorIndexForPlacement(hit);
             SelectKeyByIndex(targetIndex, control, shift);
         }
         else if (_isZoneLayout && ResolveZoneAtPoint(point) is >= 0 and int hitZone)
@@ -1058,6 +1132,22 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         return -1;
     }
 
+    private LightingLedEditor? ResolveEditor(KeyboardKeyPlacement placement)
+    {
+        if (_keysByIndex.TryGetValue(placement.Index, out var direct))
+            return direct;
+        int cell = placement.Cell >= 0 ? placement.Cell : placement.Index;
+        return _editorsByCell.TryGetValue(cell, out var mapped) ? mapped : null;
+    }
+
+    private int ResolveEditorIndexForPlacement(KeyboardKeyPlacement placement)
+    {
+        if (!_isZoneLayout) return ResolveEditor(placement)?.Index ?? placement.Index;
+        int effectiveZones = ZoneCount is 3 or 4 ? ZoneCount : (_keys.Count == 3 ? 3 : 4);
+        int zone = LightingCellGeometry.ZoneOf(placement.Index, effectiveZones);
+        return zone >= 0 ? zone : 0;
+    }
+
     private int ResolveEditorIndexForPlacement(int placementIndex)
     {
         if (!_isZoneLayout) return placementIndex;
@@ -1072,7 +1162,7 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         int editorIndex;
         if (hit != null)
         {
-            editorIndex = ResolveEditorIndexForPlacement(hit.Index);
+            editorIndex = ResolveEditorIndexForPlacement(hit);
         }
         else if (_isZoneLayout && ResolveZoneAtPoint(point) is >= 0 and int hitZone)
         {
@@ -1183,7 +1273,7 @@ public sealed class RgbKeyboardLayout : FrameworkElement
             return;
         }
 
-        var hit = _placements.FirstOrDefault(p => p.Index == index);
+        var hit = _placements.FirstOrDefault(p => p.Index == index || ResolveEditor(p)?.Index == index);
         if (hit == null) return;
 
         if (shift && _anchor.HasValue)
@@ -1218,7 +1308,8 @@ public sealed class RgbKeyboardLayout : FrameworkElement
 
     private void AddSelection(KeyboardKeyPlacement key)
     {
-        if (_keysByIndex.TryGetValue(key.Index, out var editor) && !Selection.Contains(editor))
+        var editor = ResolveEditor(key);
+        if (editor != null && !Selection.Contains(editor))
             Selection.Add(editor);
     }
 
@@ -1229,7 +1320,7 @@ public sealed class RgbKeyboardLayout : FrameworkElement
             foreach (var editor in _keys) editor.ColorHex = CommonColorHex;
             SetCurrentValue(UseIndividualColorsProperty, true);
         }
-        if (_keysByIndex.TryGetValue(key.Index, out var found))
+        if (ResolveEditor(key) is { } found)
             SetCurrentValue(SelectedKeyProperty, found);
         AutomationProperties.SetName(this, "Keyboard: " + key.Name);
         InvalidateVisual();

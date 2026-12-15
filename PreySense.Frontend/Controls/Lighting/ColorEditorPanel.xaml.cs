@@ -91,15 +91,18 @@ public partial class ColorEditorPanel : UserControl
     private void UpdateColorSlotVisibility()
     {
         if (GridColorInputs is null || ColorSlotSelector is null || PanelColorActions is null) return;
-        bool hasColor = ShowPrimaryColor || ShowSecondaryColor;
+        bool hasColor = ShowPrimaryColor || ShowSecondaryColor || ColorSlotCount >= 2;
+        int count = hasColor ? Math.Max(ColorSlotCount, (ShowPrimaryColor ? 1 : 0) + (ShowSecondaryColor ? 1 : 0)) : 0;
         GridColorInputs.Visibility = hasColor ? Visibility.Visible : Visibility.Collapsed;
-        ColorSlotSelector.Visibility = ShowPrimaryColor && ShowSecondaryColor ? Visibility.Visible : Visibility.Collapsed;
+        ColorSlotSelector.Visibility = count >= 2 ? Visibility.Visible : Visibility.Collapsed;
         PanelColorActions.Margin = hasColor ? new Thickness(0, 12, 0, 0) : new Thickness(0);
-        int count = Math.Max(ColorSlotCount, (ShowPrimaryColor ? 1 : 0) + (ShowSecondaryColor ? 1 : 0));
+        PrimaryColorSlot.Visibility = count >= 2 ? Visibility.Visible : Visibility.Collapsed;
+        SecondaryColorSlot.Visibility = count >= 2 ? Visibility.Visible : Visibility.Collapsed;
         ThirdColorSlot.Visibility = count >= 3 ? Visibility.Visible : Visibility.Collapsed;
         FourthColorSlot.Visibility = count >= 4 ? Visibility.Visible : Visibility.Collapsed;
-        if (!ShowSecondaryColor) _activeSlot = 0;
-        else if (!ShowPrimaryColor) _activeSlot = 1;
+        if (!hasColor) _activeSlot = 0;
+        else if (count == 1 && ShowSecondaryColor && !ShowPrimaryColor) _activeSlot = 1;
+        else if (count == 1) _activeSlot = 0;
         else if (_activeSlot >= count) _activeSlot = 0;
         SyncUiFromActiveColor();
     }
@@ -243,7 +246,16 @@ public partial class ColorEditorPanel : UserControl
     {
         if (_updatingUi) return;
         _updatingUi = true;
-        PreviewSwatch.Background = CreateFrozenBrush(color);
+        var brush = CreateFrozenBrush(color);
+        PreviewSwatch.Background = brush;
+        var slotSwatch = _activeSlot switch
+        {
+            1 => SecondarySlotSwatch,
+            2 => ThirdSlotSwatch,
+            3 => FourthSlotSwatch,
+            _ => PrimarySlotSwatch
+        };
+        slotSwatch.Background = brush;
         BoxHex.Text = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
         _updatingUi = false;
         DraftColorChanged?.Invoke(_activeSlot, LightingRgb.FromMediaColor(color));

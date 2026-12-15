@@ -126,6 +126,21 @@ namespace PreySense.Frontend.ViewModels
         public IReadOnlyList<LightingLedEditor> PreviewKeyboardLeds =>
             IsPerKeyKeyboard ? LightingLedEditors : ZoneColorChoices;
 
+        public bool HasKeyboardNumpad
+        {
+            get
+            {
+                if (SelectedLightingDevice is { Kind: var kind } selected
+                    && string.Equals(kind, "Keyboard", StringComparison.OrdinalIgnoreCase)
+                    && selected.HasNamedKeys)
+                    return selected.HasNumpad;
+                if (LightingDevices.FirstOrDefault(d =>
+                        string.Equals(d.Kind, "Keyboard", StringComparison.OrdinalIgnoreCase) && d.HasNamedKeys) is { } kbd)
+                    return kbd.HasNumpad;
+                return !LightingDeviceInfo.IsTenkeylessModel(_hw.GetFanReferenceIdentity()?.Model);
+            }
+        }
+
         internal void RefreshKeyboardZoneChoices()
         {
             int count = KeyboardZoneCount;
@@ -140,6 +155,7 @@ namespace PreySense.Frontend.ViewModels
             OnPropertyChanged(nameof(SelectedZoneColorIndex));
             OnPropertyChanged(nameof(PreviewKeyboardZoneCount));
             OnPropertyChanged(nameof(PreviewKeyboardLeds));
+            OnPropertyChanged(nameof(HasKeyboardNumpad));
             _lightingStudio?.RefreshCatalog();
         }
         public string Zone1HexColor => _zoneHexColors[0];

@@ -122,12 +122,44 @@ public sealed record LightingDeviceInfo(string Id, string Name, string Kind,
     }
     public bool HasNamedKeys => Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase)
         && Leds.Count(led => led.Name.Length == 1 && char.IsLetter(led.Name[0])) >= 20;
+
+    /// <summary>True when the physical keyboard includes a dedicated numpad block.</summary>
+    public bool HasNumpad => !HasNamedKeys || Leds.Any(static led => IsNumpadKeyName(led.Name));
+
+    private static readonly string[] TenkeylessModelPrefixes =
+        ["PT314", "PT14", "PH14", "PHN14", "ANV14", "SFX14", "CN314"];
+
+    public static bool IsNumpadKeyName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        string compact = name.Replace(" ", "", StringComparison.Ordinal).ToUpperInvariant();
+        return compact is "NUMLOCK" or "NUMLK" or "NUMENT" or "NUMENTER"
+            || compact.StartsWith("NUM/", StringComparison.Ordinal)
+            || compact.StartsWith("NUM*", StringComparison.Ordinal)
+            || compact.StartsWith("NUM-", StringComparison.Ordinal)
+            || compact.StartsWith("NUM+", StringComparison.Ordinal)
+            || compact.StartsWith("NUM.", StringComparison.Ordinal)
+            || compact.StartsWith("NUMBERPAD", StringComparison.Ordinal)
+            || (compact.StartsWith("NUM", StringComparison.Ordinal) && compact.Length == 4 && char.IsDigit(compact[3]));
+    }
+
+    public static bool IsTenkeylessModel(string? model)
+    {
+        if (string.IsNullOrWhiteSpace(model)) return false;
+        foreach (string prefix in TenkeylessModelPrefixes)
+        {
+            int idx = model.IndexOf(prefix, StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0 && (idx + prefix.Length == model.Length || !char.IsAsciiLetterOrDigit(model[idx + prefix.Length])))
+                return true;
+        }
+        return false;
+    }
     public bool IsLightBar => ContainsIgnoreCaseAndSeparators(Kind, "lightbar")
         || ContainsIgnoreCaseAndSeparators(Name, "lightbar")
         || ContainsIgnoreCaseAndSeparators(Name, "dynamicbar");
     /// <summary>Stable localization resource key for UI (not a hardware identifier).</summary>
     public string DisplayName => Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase)
-        ? HasNamedKeys ? "Per_Key_Keyboard" : "Zone_Keyboard"
+        ? "Keyboard"
         : IsLightBar ? DynamicBarName()
         : Kind.Equals("Hotkey", StringComparison.OrdinalIgnoreCase)
             && (Name.Contains("Mode Key", StringComparison.OrdinalIgnoreCase) || Name.Contains("Turbo Key", StringComparison.OrdinalIgnoreCase))

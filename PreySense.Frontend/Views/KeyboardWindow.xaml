@@ -321,6 +321,8 @@
                                             <controls:RgbKeyboardLayout x:Name="PreviewKeyboard"
                                                                         KeysSource="{Binding PreviewKeyboardLeds}"
                                                                         ZoneCount="{Binding PreviewKeyboardZoneCount}"
+                                                                        UseCellPreviewLayout="True"
+                                                                        IncludeNumpad="{Binding HasKeyboardNumpad}"
                                                                         CommonColorHex="{Binding SelectedHexColor}"
                                                                         UseIndividualColors="True"
                                                                         IsInteractive="{Binding LightingStudio.ShowPaintTools}"

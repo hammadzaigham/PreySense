@@ -444,6 +444,7 @@ public static class Strings
     public static string Lighting_Anim_Frame_0_of_1 => Get(nameof(Lighting_Anim_Frame_0_of_1));
     public static string Lighting_Anim_Frames_Summary_0_1 => Get(nameof(Lighting_Anim_Frames_Summary_0_1));
     public static string Lighting_Anim_From_Starter => Get(nameof(Lighting_Anim_From_Starter));
+    public static string Lighting_Anim_Generation_Failed => Get(nameof(Lighting_Anim_Generation_Failed));
     public static string Lighting_Anim_Hold_Seconds => Get(nameof(Lighting_Anim_Hold_Seconds));
     public static string Lighting_Anim_Import_Title => Get(nameof(Lighting_Anim_Import_Title));
     public static string Lighting_Anim_Load_Failed_0 => Get(nameof(Lighting_Anim_Load_Failed_0));
@@ -497,6 +498,7 @@ public static class Strings
     public static string Lighting_Colors_Header => Get(nameof(Lighting_Colors_Header));
     public static string Lighting_Customize => Get(nameof(Lighting_Customize));
     public static string Lighting_Demo_Audio => Get(nameof(Lighting_Demo_Audio));
+    public static string Lighting_Edit_As_Animation => Get(nameof(Lighting_Edit_As_Animation));
     public static string Lighting_Edit_In_Animations => Get(nameof(Lighting_Edit_In_Animations));
     public static string Lighting_Erase => Get(nameof(Lighting_Erase));
     public static string Lighting_Erase_Tooltip => Get(nameof(Lighting_Erase_Tooltip));

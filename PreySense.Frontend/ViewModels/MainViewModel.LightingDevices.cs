@@ -111,6 +111,7 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(IsWideLightingWindow));
         OnPropertyChanged(nameof(PreviewKeyboardZoneCount));
         OnPropertyChanged(nameof(PreviewKeyboardLeds));
+        OnPropertyChanged(nameof(HasKeyboardNumpad));
         OnPropertyChanged(nameof(ShowBacklightTimeout));
         OnPropertyChanged(nameof(DeviceLightingBrightnessStep));
         OnPropertyChanged(nameof(LightingDeviceTabColumns));
