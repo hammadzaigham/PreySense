@@ -240,7 +240,6 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <!-- Row 0: Top Toolbar -->
@@ -258,23 +257,34 @@
                            Style="{StaticResource OriginalSectionTitleStyle}"/>
             </StackPanel>
 
-            <Button x:Name="BtnPlayAll" Grid.Column="1"
-                    Tag="Idle"
-                    Style="{StaticResource GalleryPlayAllButtonStyle}"
-                    Click="BtnPlayAll_Click"
-                    ToolTip="{loc:Translate Lighting_Play_All_Tooltip}"
-                    AutomationProperties.AutomationId="Lighting.GalleryPlayAll">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <controls:ThemedIcon x:Name="IconPlayAll"
-                                         Data="{StaticResource Lucide.Play}"
-                                         Width="13" Height="13" Margin="0,0,6,0"
-                                         VerticalAlignment="Center"
-                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                    <TextBlock x:Name="TextPlayAll"
-                               Text="{loc:Translate Lighting_Play_All}"
-                               VerticalAlignment="Center"/>
-                </StackPanel>
-            </Button>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="BtnPlayAll"
+                        Tag="Idle"
+                        Margin="0,0,8,0"
+                        Style="{StaticResource GalleryPlayAllButtonStyle}"
+                        Click="BtnPlayAll_Click"
+                        ToolTip="{loc:Translate Lighting_Play_All_Tooltip}"
+                        AutomationProperties.AutomationId="Lighting.GalleryPlayAll">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <controls:ThemedIcon x:Name="IconPlayAll"
+                                             Data="{StaticResource Lucide.Play}"
+                                             Width="13" Height="13" Margin="0,0,6,0"
+                                             VerticalAlignment="Center"
+                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                        <TextBlock x:Name="TextPlayAll"
+                                   Text="{loc:Translate Lighting_Play_All}"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
+                <Button x:Name="BtnCustomize"
+                        Style="{StaticResource PrimaryButtonStyle}"
+                        MinWidth="104" Height="32" Padding="14,0" Margin="0"
+                        Click="BtnCustomize_Click"
+                        AutomationProperties.AutomationId="Lighting.GalleryCustomize">
+                    <TextBlock Text="{loc:Translate Lighting_Customize}"/>
+                </Button>
+            </StackPanel>
         </Grid>
 
         <!-- Row 1: Full-width Search Bar -->
@@ -308,52 +318,5 @@
                            TextAlignment="Center"/>
             </Grid>
         </ScrollViewer>
-
-        <!-- Row 4: Bottom Selection Action Bar -->
-        <StackPanel Grid.Row="4">
-            <Border Height="1" Background="{DynamicResource SeparatorBrush}" Margin="0,10,0,10"/>
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-
-                <Grid Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-
-                    <controls:ThemedIcon x:Name="IconSelectedStatus" Grid.Column="0"
-                                         Data="{StaticResource Lucide.CircleCheck}"
-                                         Width="15" Height="15" Margin="0,0,8,0"
-                                         VerticalAlignment="Center"
-                                         Foreground="{DynamicResource AccentBrush}"/>
-
-                    <DockPanel Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center">
-                        <TextBlock x:Name="TextFilterCount" DockPanel.Dock="Right"
-                                   FontSize="{DynamicResource FontSizeCaption}"
-                                   Foreground="{DynamicResource TextMutedBrush}"
-                                   Margin="8,0,0,0"
-                                   VerticalAlignment="Center"
-                                   Visibility="Collapsed"/>
-                        <TextBlock x:Name="TextSelectedEffect"
-                                   FontSize="{DynamicResource FontSizeBody}"
-                                   FontWeight="Medium"
-                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                   TextTrimming="CharacterEllipsis"
-                                   VerticalAlignment="Center"/>
-                    </DockPanel>
-                </Grid>
-
-                <Button x:Name="BtnCustomize" Grid.Column="1"
-                        Style="{StaticResource PrimaryButtonStyle}"
-                        MinWidth="112" Height="34" Padding="16,0" Margin="0"
-                        Click="BtnCustomize_Click"
-                        AutomationProperties.AutomationId="Lighting.GalleryCustomize">
-                    <TextBlock Text="{loc:Translate Lighting_Customize}"/>
-                </Button>
-            </Grid>
-        </StackPanel>
     </Grid>
 </UserControl>

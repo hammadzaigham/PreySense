@@ -54,7 +54,6 @@ public partial class EffectGalleryPanel : UserControl
     private double _lastTick;
     private double _nextPress;
     private int _ticks;
-    private int _lastVisibleCount;
 
     private List<LightingEffectDescriptor> _playlist = [];
     private int _playlistIndex;
@@ -133,39 +132,15 @@ public partial class EffectGalleryPanel : UserControl
             return;
 
         _highlightedId = effectId;
-        CardItem? matched = null;
         foreach (var card in _cards)
         {
             bool playing = string.Equals(card.Effect.Id, effectId, StringComparison.OrdinalIgnoreCase);
             if (playing)
-            {
-                matched = card;
                 card.Outline.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
-            }
             else
-            {
                 card.Outline.BorderBrush = Brushes.Transparent;
-            }
             card.PlayingBadge.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
         }
-
-        string? displayName = matched?.Effect.DefaultName
-            ?? (string.Equals(effectId, "mode", StringComparison.OrdinalIgnoreCase)
-                ? LocalizationService.Get("Mode")
-                : null);
-
-        if (!string.IsNullOrWhiteSpace(displayName))
-        {
-            IconSelectedStatus.Visibility = Visibility.Visible;
-            TextSelectedEffect.Text = LocalizationService.Format("Lighting_Selected_0", displayName);
-        }
-        else
-        {
-            IconSelectedStatus.Visibility = Visibility.Collapsed;
-            TextSelectedEffect.Text = string.Empty;
-        }
-
-        UpdateFilterCountDisplay();
     }
 
     public void StopShowcase(bool keep)
@@ -545,31 +520,12 @@ public partial class EffectGalleryPanel : UserControl
                 card.Thumbnail.Release();
         }
 
-        _lastVisibleCount = visibleCount;
         UpdateCardLayout();
-        UpdateFilterCountDisplay();
 
         TextEmpty.Text = _activeFilter == FavoritesFilter && query.Length == 0
             ? LocalizationService.Get("Lighting_No_Favorites")
             : LocalizationService.Get("Lighting_No_Matching_Effects");
         TextEmpty.Visibility = visibleCount > 0 ? Visibility.Collapsed : Visibility.Visible;
-    }
-
-    private void UpdateFilterCountDisplay()
-    {
-        string query = SearchBox.Text?.Trim() ?? string.Empty;
-        bool isFiltered = query.Length > 0 || _activeFilter != AllFilter;
-        if (!isFiltered)
-        {
-            TextFilterCount.Visibility = Visibility.Collapsed;
-            TextFilterCount.Text = string.Empty;
-            return;
-        }
-
-        TextFilterCount.Visibility = Visibility.Visible;
-        TextFilterCount.Text = string.IsNullOrEmpty(TextSelectedEffect.Text)
-            ? _lastVisibleCount.ToString()
-            : $"· {_lastVisibleCount}";
     }
 
     private void GalleryScroll_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateCardLayout();

@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -2372,9 +2372,6 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   </data>
   <data name="Lighting_Customize" xml:space="preserve">
     <value>Personalizar</value>
-  </data>
-  <data name="Lighting_Selected_0" xml:space="preserve">
-    <value>{0} seleccionado</value>
   </data>
   <data name="Lighting_Save_As" xml:space="preserve">
     <value>Guardar como...</value>

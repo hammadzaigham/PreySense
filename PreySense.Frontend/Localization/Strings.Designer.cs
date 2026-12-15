@@ -501,6 +501,7 @@ public static class Strings
     public static string Lighting_Customize => Get(nameof(Lighting_Customize));
     public static string Lighting_Customize_Mode_Colors => Get(nameof(Lighting_Customize_Mode_Colors));
     public static string Lighting_Demo_Audio => Get(nameof(Lighting_Demo_Audio));
+    public static string Lighting_Edit_In_Animations => Get(nameof(Lighting_Edit_In_Animations));
     public static string Lighting_Erase => Get(nameof(Lighting_Erase));
     public static string Lighting_Erase_Tooltip => Get(nameof(Lighting_Erase_Tooltip));
     public static string Lighting_Error_FileNotFound => Get(nameof(Lighting_Error_FileNotFound));
@@ -535,7 +536,6 @@ public static class Strings
     public static string Lighting_Save_Swatch_Tooltip => Get(nameof(Lighting_Save_Swatch_Tooltip));
     public static string Lighting_Saved_Swatches => Get(nameof(Lighting_Saved_Swatches));
     public static string Lighting_Search_Effects => Get(nameof(Lighting_Search_Effects));
-    public static string Lighting_Selected_0 => Get(nameof(Lighting_Selected_0));
     public static string Lighting_Settings => Get(nameof(Lighting_Settings));
     public static string Lighting_Showcase_Progress_0_1 => Get(nameof(Lighting_Showcase_Progress_0_1));
     public static string Lighting_Showcase_Seconds_0 => Get(nameof(Lighting_Showcase_Seconds_0));
@@ -838,5 +838,4 @@ public static class Strings
     public static string Zoom => Get(nameof(Zoom));
     public static string dGPU_Only => Get(nameof(dGPU_Only));
     public static string iGPU_Only => Get(nameof(iGPU_Only));
-    public static string Lighting_Edit_In_Animations => Get(nameof(Lighting_Edit_In_Animations));
 }
