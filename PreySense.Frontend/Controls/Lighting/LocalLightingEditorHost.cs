@@ -30,7 +30,7 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
         "matrix", "snow", "fire", "fireball", "nat-sunrise", "nat-lava", "nat-leaves", "spc-solar",
         "ret-blocks", "ret-sort", "ret-8bit", "cel-fireworks", "cel-festive", "cel-diyas",
         "cel-holi", "cel-candycane", "hnd-nightlight", "mus-fire", "mus-disco", "mus-mood",
-        "confetti", "typ-rainbow", "kb-neon", "kb-wave", "kb-disco",
+        "confetti", "typ-rainbow", "kb-neon", "kb-wave", "kb-zoom", "kb-disco",
         "nitro-drift", "nitro-party", "nitro-siren", "nitro-pastel", "nitro-ocean", "nitro-embers",
         "nitro-day", "nitro-aurora", "nitro-forest", "nitro-stars", "nitro-candle",
         "nitro-music-zones", "nitro-beat", "nitro-music-flow", "nitro-type-rainbow",
@@ -40,7 +40,7 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     {
         "static", "custom", "breathing", "kb-static", "kb-breathing", "kb-ripple", "kb-spot",
         "kb-snake", "kb-raindrop", "kb-lightning", "kb-star", "kb-fireball", "kb-snow", "kb-heartbeat",
-        "kb-zoom", "nitro-scanner",
+        "nitro-scanner",
     };
 
     private static readonly HashSet<string> NoSpeedIds = new(StringComparer.OrdinalIgnoreCase)
@@ -55,13 +55,11 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     private LightingKeyboardTopology _topology = LightingKeyboardTopology.PerKey;
 
     public event EventHandler? FavoritesChanged;
-    public event EventHandler? ProfilesChanged;
     public event EventHandler? AnimationsChanged;
 
     public LightingStudioSettings Settings { get; } = new();
     public IReadOnlyList<string> StarterNames => AnimationStarters.Names;
 
-    private string ProfilesFolder => Path.Combine(_rootFolder, "profiles");
     private string AnimationsFolder => Path.Combine(_rootFolder, "animations");
     private string FavoritesPath => Path.Combine(_rootFolder, "favorites.json");
 
@@ -246,15 +244,23 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
                 2 => Effects.Find("kb-neon"),
                 3 => Effects.Find("kb-wave"),
                 4 => Effects.Find("kb-ripple"),
-                5 => Effects.Find("spotlight"),
+                5 => ZoomPreviewEffect,
                 6 => Effects.Find("kb-snake"),
-                7 => Effects.Find("kb-star"),
+                7 => DiscoPreviewEffect,
                 _ => Effects.Find("kb-static") ?? Effects.Static,
             };
         }
 
+        if (effectId.Equals("kb-zoom", StringComparison.OrdinalIgnoreCase))
+            return ZoomPreviewEffect;
+        if (effectId.Equals("kb-disco", StringComparison.OrdinalIgnoreCase))
+            return DiscoPreviewEffect;
+
         return Effects.Find(effectId);
     }
+
+    private static readonly IEffect ZoomPreviewEffect = new HardwareZoomPreviewEffect();
+    private static readonly IEffect DiscoPreviewEffect = new HardwareDiscoPreviewEffect();
 
     // ---- Favorites ----
 
@@ -315,57 +321,6 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
 
     public void SaveCustomSwatches(IEnumerable<LightingRgb> swatches) =>
         ProfileStore.SaveSwatches(swatches.Select(c => c.ToBareHex()), _rootFolder);
-
-    // ---- Profiles (delegated to PreySense.Lighting.Profiles.ProfileStore) ----
-
-    public IReadOnlyList<string> ListProfiles() => ProfileStore.List(ProfilesFolder);
-
-    public LightingProfileData? LoadProfile(string name)
-    {
-        if (string.IsNullOrWhiteSpace(name)) return null;
-        var p = ProfileStore.Load(name, ProfilesFolder);
-        return p is null ? null : new LightingProfileData
-        {
-            Name = p.Name,
-            Effect = p.Effect,
-            Color = p.Color,
-            Color2 = p.Color2,
-            Speed = p.Speed,
-            AutoColor = p.AutoColor,
-            Overlay = p.Overlay,
-            Brightness = p.Brightness,
-            Keys = new Dictionary<string, string>(p.Keys, StringComparer.OrdinalIgnoreCase),
-            Animation = p.Animation,
-        };
-    }
-
-    public void SaveProfile(LightingProfileData profile)
-    {
-        if (string.IsNullOrWhiteSpace(profile.Name))
-            throw new ArgumentException("Profile name cannot be empty.", nameof(profile));
-
-        ProfileStore.Save(new Profile
-        {
-            Name = profile.Name,
-            Effect = profile.Effect,
-            Color = profile.Color,
-            Color2 = profile.Color2,
-            Speed = profile.Speed,
-            AutoColor = profile.AutoColor,
-            Overlay = profile.Overlay,
-            Brightness = profile.Brightness,
-            Keys = new Dictionary<string, string>(profile.Keys, StringComparer.OrdinalIgnoreCase),
-            Animation = profile.Animation,
-        }, ProfilesFolder);
-        ProfilesChanged?.Invoke(this, EventArgs.Empty);
-    }
-
-    public void DeleteProfile(string name)
-    {
-        if (string.IsNullOrWhiteSpace(name)) return;
-        ProfileStore.Delete(name, ProfilesFolder);
-        ProfilesChanged?.Invoke(this, EventArgs.Empty);
-    }
 
     // ---- Animations (delegated to PreySense.Lighting.Profiles.AnimationStore & AnimationStarters) ----
 
@@ -519,7 +474,7 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
         list.Add(new("kb-neon", "Neon Wave (Hardware)", LightingCategoryIds.Keyboard, UsesColor: false, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:2"));
         list.Add(new("kb-wave", "Color Wave (Hardware)", LightingCategoryIds.Keyboard, UsesColor: false, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:3", SupportsDirection: true));
         list.Add(new("kb-ripple", "Ripple (Hardware)", LightingCategoryIds.Keyboard, UsesColor: true, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:4", SupportsDirection: true));
-        list.Add(new("kb-zoom", "Zoom (Hardware)", LightingCategoryIds.Keyboard, UsesColor: true, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:5"));
+        list.Add(new("kb-zoom", "Zoom (Hardware)", LightingCategoryIds.Keyboard, UsesColor: false, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:5"));
         list.Add(new("kb-snake", "Snake (Hardware)", LightingCategoryIds.Keyboard, UsesColor: true, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:6"));
         list.Add(new("kb-disco", "Disco (Hardware)", LightingCategoryIds.Keyboard, UsesColor: false, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:7"));
         return list;

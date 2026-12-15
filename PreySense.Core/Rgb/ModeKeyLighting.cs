@@ -90,6 +90,21 @@ public static class ModeKeyLighting
     public static DeviceLightingConfig ResolveForApply(DeviceLightingConfig settings, byte powerMode,
         IReadOnlyDictionary<string, string>? sharedColors, int? sharedBrightness = null)
     {
+        if (!settings.Enabled)
+        {
+            return new DeviceLightingConfig
+            {
+                Enabled = false,
+                Mode = settings.Mode,
+                Brightness = 0,
+                Speed = 0,
+                ColorHex = "#000000",
+                IndividualColors = false,
+                RandomColors = false,
+                SyncWithKeyboard = false,
+                LedColors = new(),
+            };
+        }
         if (!IsFollowMode(settings.Mode)) return settings;
         string color = SharedColorFor(sharedColors, powerMode);
         return new DeviceLightingConfig

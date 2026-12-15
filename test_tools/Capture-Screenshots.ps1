@@ -58,7 +58,7 @@ foreach ($entry in $Scenario) {
                 }
             }
             '^LightingStudio$' {
-                foreach ($s in @('Lighting', 'LightingStatic', 'LightingGallery', 'LightingAnimations', 'LightingAnimationsEmpty')) {
+                foreach ($s in @('Lighting', 'LightingStatic', 'LightingGallery', 'LightingAnimations', 'LightingAnimationsEmpty', 'LightingTurboKey', 'LightingCoverLogo')) {
                     if (-not $requested.Contains($s)) { $requested.Add($s) }
                 }
             }
@@ -271,6 +271,8 @@ $scenarioFileMap = @{
     LightingGallery         = 'Lighting-Gallery.png'
     LightingAnimations      = 'Lighting-Animations.png'
     LightingAnimationsEmpty = 'Lighting-Animations-Empty.png'
+    LightingTurboKey        = 'Lighting-Turbo-Key.png'
+    LightingCoverLogo       = 'Lighting-Cover-Logo.png'
     Games                   = 'Games.png'
     GameLauncher        = 'Game-Launcher.png'
     GameConfig          = 'Game-Configuration.png'
@@ -581,6 +583,35 @@ try {
                     } else {
                         Start-Sleep -Milliseconds 350
                     }
+                    $capArgs = @{ Hwnd = [long]$litWin.Hwnd; ProcessId = $activePid; OutputPath = $outPath; Retries = 3 }
+                    if ($AllowForegroundFallback) { $capArgs.AllowForegroundFallback = $true }
+                    $capInfo = (& "$PSScriptRoot\Capture-Window.ps1" @capArgs) | Select-Object -First 1
+                    $null = Invoke-UiaTool @('-CloseWindow', 'Lighting') $activePid
+                }
+                { $_ -in 'LightingTurboKey', 'LightingCoverLogo' } {
+                    Start-IsolatedSession 'CustomSoftware'
+                    $litWin = Invoke-UiaTool @('-OpenWindow', 'Lighting') $activePid | ConvertFrom-Json
+                    $litHwnd = [IntPtr]$litWin.Hwnd
+                    $targetName = if ($sc -eq 'LightingTurboKey') { 'Turbo Key' } else { 'Cover Logo' }
+                    $rootEl = [System.Windows.Automation.AutomationElement]::FromHandle($litHwnd)
+                    $all = $rootEl.FindAll([System.Windows.Automation.TreeScope]::Subtree, [System.Windows.Automation.Condition]::TrueCondition)
+                    $devBtn = $null
+                    foreach ($el in $all) {
+                        $aid = $el.Current.AutomationId
+                        $nm = $el.Current.Name
+                        if ($aid -and $aid.StartsWith('Lighting.Device.', [StringComparison]::Ordinal) -and $nm -and $nm.IndexOf($targetName, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                            $devBtn = $el
+                            break
+                        }
+                    }
+                    if (-not $devBtn) {
+                        $null = Invoke-UiaTool @('-CloseWindow', 'Lighting') $activePid
+                        throw "BLOCKED: Secondary lighting device tab '$targetName' was not found on this machine."
+                    }
+                    Invoke-Element $devBtn
+                    $null = Wait-ControlReady $litHwnd 'Lighting.ComboSecondaryMode' 2500
+                    $null = Invoke-UiaTool @('-Select', 'Lighting.ComboSecondaryMode', '-Option', 'Static', '-Window', 'Lighting') $activePid
+                    Start-Sleep -Milliseconds 450
                     $capArgs = @{ Hwnd = [long]$litWin.Hwnd; ProcessId = $activePid; OutputPath = $outPath; Retries = 3 }
                     if ($AllowForegroundFallback) { $capArgs.AllowForegroundFallback = $true }
                     $capInfo = (& "$PSScriptRoot\Capture-Window.ps1" @capArgs) | Select-Object -First 1

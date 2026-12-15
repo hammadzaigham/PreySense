@@ -438,20 +438,6 @@ public sealed record LightingAnimationData
     };
 }
 
-public sealed record LightingProfileData
-{
-    public string Name { get; init; } = "";
-    public string Effect { get; init; } = "static";
-    public string Color { get; init; } = LightingRgb.PredatorTeal.ToBareHex();
-    public string Color2 { get; init; } = LightingRgb.SecondaryPink.ToBareHex();
-    public double Speed { get; init; } = 1.0;
-    public bool AutoColor { get; init; }
-    public string? Overlay { get; init; }
-    public int Brightness { get; init; } = 100;
-    public Dictionary<string, string> Keys { get; init; } = new(StringComparer.OrdinalIgnoreCase);
-    public string? Animation { get; init; }
-}
-
 /// <summary>Metadata describing any lighting effect (hardware built-in, software, painted, animation, or mode).</summary>
 public sealed record LightingEffectDescriptor(
     string Id,
@@ -493,7 +479,6 @@ public sealed class LightingStudioSettings
 public interface ILightingEditorHost
 {
     event EventHandler? FavoritesChanged;
-    event EventHandler? ProfilesChanged;
     event EventHandler? AnimationsChanged;
 
     LightingStudioSettings Settings { get; }
@@ -518,11 +503,6 @@ public interface ILightingEditorHost
 
     IReadOnlyList<LightingRgb> LoadCustomSwatches();
     void SaveCustomSwatches(IEnumerable<LightingRgb> swatches);
-
-    IReadOnlyList<string> ListProfiles();
-    LightingProfileData? LoadProfile(string name);
-    void SaveProfile(LightingProfileData profile);
-    void DeleteProfile(string name);
 
     IReadOnlyList<string> ListAnimations();
     LightingAnimationData? LoadAnimation(string name);

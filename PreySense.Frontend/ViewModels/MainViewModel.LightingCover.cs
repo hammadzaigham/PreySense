@@ -71,15 +71,14 @@ public partial class MainViewModel
         return AverageZoneHexColor(_zoneHexColors[0], _zoneHexColors[1], _zoneHexColors[2], _zoneHexColors[3]);
     }
 
-    private void MirrorCoverFromKeyboard()
-    {
-        if (!IsCoverSyncWithKeyboard)
-            return;
-        CoverHexColor = UsesAveragedCoverColor() ? AverageZoneHexColor() : SelectedHexColor;
-        CoverBrightness = RgbBrightness;
-        CoverSpeed = RgbSpeed;
-        CoverLightingMode = CoverModeFromKeyboardEffect();
-    }
+    private (int Mode, string ColorHex, int Brightness, int Speed) GetSyncedCoverPreviewState() =>
+        (CoverModeFromKeyboardEffect(),
+            UsesAveragedCoverColor() ? AverageZoneHexColor() : SelectedHexColor,
+            string.Equals(_lightingEffectTag, "MODE", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(_lightingEffectTag, "HW:Mode", StringComparison.OrdinalIgnoreCase)
+                ? ModeLightingBrightness
+                : RgbBrightness,
+            RgbSpeed);
 
     [RelayCommand]
     public void SetCoverColor(string hexColor)
@@ -92,7 +91,7 @@ public partial class MainViewModel
     {
         if (int.TryParse(modeStr, out int m))
         {
-            int clamped = Math.Clamp(m, 1, 4);
+            int clamped = Math.Clamp(m, 0, 4);
             CoverLightingMode = clamped;
         }
     }
@@ -130,15 +129,16 @@ public partial class MainViewModel
         try
         {
             var cover = (initialConfig ?? ConfigurationService.Instance.GetCurrent()).Lighting.Cover;
-            CoverLightingMode = cover.Mode;
+            bool isOff = !cover.SyncWithKeyboard && (cover.Mode == 0 || (!cover.Enabled && cover.Mode != 4));
+            CoverLightingMode = isOff ? 0 : Math.Clamp(cover.Mode, 0, 4);
             CoverHexColor = NormalizeHex(cover.ColorHex);
-            // Brightness 0 replaces the old on/off switch.
-            CoverBrightness = cover.Enabled ? SnapBrightness(cover.Brightness) : 0;
-            IsCoverLightingEnabled = CoverBrightness > 0;
+            CoverBrightness = SnapBrightness(cover.Brightness);
+            IsCoverLightingEnabled = !isOff && (CoverLightingMode == 4 || CoverBrightness > 0);
             CoverSpeed = SnapBrightness(cover.Speed);
             IsCoverSyncWithKeyboard = cover.SyncWithKeyboard;
             CoverModeName = CoverLightingMode switch
             {
+                0 => "Off",
                 4 => "Mode",
                 2 => "Breathing",
                 3 => "Neon Wave",

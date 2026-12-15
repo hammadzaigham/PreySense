@@ -58,6 +58,10 @@ No installer is required. Settings live in `preysense.json` beside `PreySense.ex
 | :---: | :---: | :---: |
 | <img src="pics/v3.4.4/Lighting.png" alt="Unified Lighting Studio with live preview" width="260"> | <img src="pics/v3.4.4/Lighting-Gallery.png" alt="Searchable Lighting Effect Gallery" width="260"> | <img src="pics/v3.4.4/Lighting-Animations.png" alt="Custom Animation Timeline Editor" width="260"> |
 
+| Static & Zone Control | Turbo Key | Cover Logo |
+| :---: | :---: | :---: |
+| <img src="pics/v3.4.4/Lighting-Static.png" alt="Static color and zone painting" width="260"> | <img src="pics/v3.4.4/Lighting-Turbo-Key.png" alt="Unified Turbo Key editor and live preview" width="260"> | <img src="pics/v3.4.4/Lighting-Cover-Logo.png" alt="Unified Cover Logo editor and Predator emblem preview" width="260"> |
+
 | Hardware tuning | Hardware Diagnostics | Graphite / Light / Glass / Predator |
 | :---: | :---: | :---: |
 | <img src="pics/v3.3.1/Tuning-UsbC.png" alt="Tuning with USB-C power reporting" width="260"> | <img src="pics/v3.3.1/Hardware-Diagnostics.png" alt="Hardware Diagnostics" width="260"> | <img src="pics/Theme-Predator.png" alt="Predator theme" width="260"> |

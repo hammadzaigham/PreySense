@@ -34,6 +34,7 @@ public partial class ColorEditorPanel : UserControl
     private bool _updatingUi;
 
     public event Action<int, LightingRgb>? ColorChanged;
+    public event Action<int, LightingRgb>? DraftColorChanged;
     public event Action<bool>? AutoColorChanged;
     public event Action<bool>? EyedropperToggled;
     public event Action<LightingRgb>? FillAllRequested;
@@ -188,6 +189,7 @@ public partial class ColorEditorPanel : UserControl
         PreviewSwatch.Background = CreateFrozenBrush(color);
         BoxHex.Text = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
         _updatingUi = false;
+        DraftColorChanged?.Invoke(_activeSlot, LightingRgb.FromMediaColor(color));
     }
 
     private void Wheel_ColorChanged(object? sender, Color color)

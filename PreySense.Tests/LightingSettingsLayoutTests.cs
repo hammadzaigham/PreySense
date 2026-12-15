@@ -26,7 +26,7 @@ public class LightingSettingsLayoutTests
         var lighting = XDocument.Load(Path.Combine(views, "KeyboardWindow.xaml"));
         var settings = XDocument.Load(Path.Combine(views, "LightingSettingsWindow.xaml"));
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
-        foreach (var binding in new[] { "RgbBrightness", "CoverBrightness", "DeviceLightingBrightness" })
+        foreach (var binding in new[] { "RgbBrightness", "ModeLightingBrightness", "SecondaryBrightness" })
         {
             var slider = lighting.Descendants().Single(e =>
                 (e.Name.LocalName == "SettingSliderRow" || e.Name.LocalName == "Slider")
@@ -37,11 +37,11 @@ public class LightingSettingsLayoutTests
                 && e.Descendants().Any(setter => (string?)setter.Attribute("Property") == "Visibility" && (string?)setter.Attribute("Value") == "Collapsed")));
         }
 
-        // Unified editor: NO Simple/Advanced mode toggle and NO repeated bottom Lighting Settings expander
+        // Unified editor: NO Simple/Advanced split, NO repeated bottom Lighting Settings expander, NO Profiles card, NO legacy SectionCover/SectionGenericDevice split
         Assert.IsFalse(lighting.Descendants().Any(e =>
             ((string?)e.Attribute(x + "Name"))?.Contains("SimpleMode", StringComparison.OrdinalIgnoreCase) == true
             || ((string?)e.Attribute(x + "Name"))?.Contains("AdvancedMode", StringComparison.OrdinalIgnoreCase) == true
-            || (string?)e.Attribute(x + "Name") == "ExpanderLightingSettings"));
+            || (string?)e.Attribute(x + "Name") is "ExpanderLightingSettings" or "ProfilesPanel" or "SectionCover" or "SectionGenericDevice"));
 
         // Shared Lighting Settings lives behind header gear button -> LightingSettingsWindow (including Backlight Timeout)
         Assert.IsTrue(lighting.Descendants().Any(e =>
@@ -63,11 +63,9 @@ public class LightingSettingsLayoutTests
         var effectCard = unifiedEffectCombo.Ancestors().First(e => (string?)e.Attribute(x + "Name") == "CardEffectEditor");
         Assert.IsTrue(effectCard.Descendants().Any(e => (string?)e.Attribute("Text") == "{loc:Translate Effect}"));
 
-        var coverCombo = document.Descendants().Single(e => (string?)e.Attribute(x + "Name") == "ComboCoverMode");
-        Assert.IsTrue(coverCombo.Parent!.Elements().Any(e => (string?)e.Attribute("Text") == "{loc:Translate Lighting_Mode}"));
-
-        var deviceModesCombo = document.Descendants().Single(e => (string?)e.Attribute("ItemsSource") == "{Binding LightingDeviceModes}");
-        Assert.IsTrue(deviceModesCombo.Parent!.Elements().Any(e => (string?)e.Attribute("Text") == "{loc:Translate Lighting_Mode}"));
+        var secondaryCombo = document.Descendants().Single(e => (string?)e.Attribute(x + "Name") == "ComboSecondaryMode");
+        var secondaryCard = secondaryCombo.Ancestors().First(e => (string?)e.Attribute(x + "Name") == "CardSecondaryModeEditor");
+        Assert.IsTrue(secondaryCard.Descendants().Any(e => (string?)e.Attribute("Text") == "{loc:Translate Lighting_Mode}"));
 
         var sectionKeyboard = document.Descendants().Single(e => (string?)e.Attribute(x + "Name") == "SectionKeyboard");
         var kbdLabels = sectionKeyboard.Descendants().Select(e => (string?)(e.Attribute("Text") ?? e.Attribute("Title")))
@@ -75,11 +73,11 @@ public class LightingSettingsLayoutTests
         Assert.AreEqual("{loc:Translate Effect}", kbdLabels[0]);
         Assert.AreEqual("{loc:Translate Brightness}", kbdLabels[1]);
 
-        var sectionCover = document.Descendants().Single(e => (string?)e.Attribute(x + "Name") == "SectionCover");
-        var coverLabels = sectionCover.Descendants().Select(e => (string?)(e.Attribute("Text") ?? e.Attribute("Title")))
+        var sectionSecondary = document.Descendants().Single(e => (string?)e.Attribute(x + "Name") == "SectionSecondaryDevice");
+        var secondaryLabels = sectionSecondary.Descendants().Select(e => (string?)(e.Attribute("Text") ?? e.Attribute("Title")))
             .Where(t => t is "{loc:Translate Lighting_Mode}" or "{loc:Translate Brightness}").ToArray();
-        Assert.AreEqual("{loc:Translate Lighting_Mode}", coverLabels[0]);
-        Assert.AreEqual("{loc:Translate Brightness}", coverLabels[1]);
+        Assert.AreEqual("{loc:Translate Lighting_Mode}", secondaryLabels[0]);
+        Assert.AreEqual("{loc:Translate Brightness}", secondaryLabels[1]);
     }
 
     [TestMethod]

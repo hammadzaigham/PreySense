@@ -11,7 +11,7 @@ namespace PreySense.Rgb;
 /// <summary>Owns detected OEM lighting transports. Discovery reads capabilities, never colors.</summary>
 public sealed class OemLightingController : IDisposable
 {
-    private sealed record Device(LightingDeviceInfo Info, Action<DeviceLightingConfig> Apply, Func<int?>? ReadBrightness = null);
+    private sealed record Device(LightingDeviceInfo Info, Action<DeviceLightingConfig> Apply, Func<int?>? ReadBrightness = null, Action? ApplyOff = null);
     private readonly object _gate = new();
     private readonly Dictionary<string, Device> _devices = new(StringComparer.Ordinal);
     private readonly List<IDisposable> _transports = new();
@@ -132,7 +132,13 @@ public sealed class OemLightingController : IDisposable
                     foreach (var led in leds) colors[led.Index] = ColorFor(settings, led.Index);
                     if (!usb.ApplyColors(colors, checked((byte)settings.Brightness)))
                         throw new IOException(usb.LastError ?? "USB lighting update failed.");
-                }, () => usb.TryReadBrightness(out int b) ? b : null));
+                }, () => usb.TryReadBrightness(out int b) ? b : null,
+                () =>
+                {
+                    var offColors = Enumerable.Repeat(Color.Black, leds.Max(l => l.Index) + 1).ToArray();
+                    if (!usb.ApplyColors(offColors, 0))
+                        throw new IOException(usb.LastError ?? "USB lighting off update failed.");
+                }));
             }
         }
         catch (Exception ex) { AppLogger.Log($"USB lighting discovery: {ex.Message}"); }
@@ -181,7 +187,7 @@ public sealed class OemLightingController : IDisposable
                                 ? AcerHidLightingProtocol.NativeDirection(directional.ResolveDirection(settings.Direction)) : (byte)0,
                             color.R, color.G, color.B);
                     }
-                }));
+                }, ApplyOff: () => hid.ApplyMode(2, 0, 0, 0, 0, 0, 0)));
             }
         }
         catch (Exception ex) { AppLogger.Log($"Acer HID lighting discovery: {ex.Message}"); }
@@ -222,7 +228,8 @@ public sealed class OemLightingController : IDisposable
                                 : (byte)1,
                             color.R, color.G, color.B);
                     }
-                }, () => ec.TryReadBrightness(out int b) ? b : null));
+                }, () => ec.TryReadBrightness(out int b) ? b : null,
+                () => ec.ApplyColors(new uint[ec.LedCount], 0)));
             }
         }
         catch (Exception ex) { AppLogger.Log($"EC lighting discovery: {ex.Message}"); }
@@ -278,6 +285,15 @@ public sealed class OemLightingController : IDisposable
                         speed, brightness, info.Modes.Single(m => m.Value == settings.Mode).ResolveDirection(settings.Direction), cts.Token).GetAwaiter().GetResult();
                     if (settings.Mode == -1 || (followMode && direct != null))
                         pipe.SetDeviceLedsAsync(device.Index, leds.Select(l => Pack(ColorFor(settings, l.Index))).ToArray(), cts.Token).GetAwaiter().GetResult();
+                }, ApplyOff: () =>
+                {
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    var live = pipe.GetDeviceInfoAsync(device.Index, cts.Token).GetAwaiter().GetResult();
+                    int offMode = direct?.Value
+                        ?? live.Modes.FirstOrDefault(m => m.Name.Equals("Static", StringComparison.OrdinalIgnoreCase))?.Value
+                        ?? live.Modes.First().Value;
+                    pipe.SetDeviceModeAsync(device.Index, offMode, 0, 0, 0, 0, cts.Token).GetAwaiter().GetResult();
+                    pipe.SetDeviceLedsAsync(device.Index, new uint[leds.Length], cts.Token).GetAwaiter().GetResult();
                 }));
             }
         }
@@ -293,6 +309,20 @@ public sealed class OemLightingController : IDisposable
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (!_devices.TryGetValue(id, out var device)) throw new InvalidOperationException("Lighting device is no longer available.");
+            if (!settings.Enabled)
+            {
+                if (device.ApplyOff is not null)
+                    device.ApplyOff();
+                else
+                {
+                    var off = settings.Clone();
+                    off.Brightness = 0;
+                    off.ColorHex = "#000000";
+                    off.IndividualColors = false;
+                    device.Apply(off);
+                }
+                return device.Info.Kind == "Keyboard" && !id.StartsWith("usb:", StringComparison.Ordinal);
+            }
             if (!device.Info.Modes.Any(m => m.Value == settings.Mode)) throw new InvalidOperationException("Lighting effect is not supported by this device.");
             if (settings.RandomColors && !device.Info.Modes.Any(m => m.Value == settings.Mode && m.SupportsRandomColors))
                 throw new InvalidOperationException("Random colors are not supported by this effect.");

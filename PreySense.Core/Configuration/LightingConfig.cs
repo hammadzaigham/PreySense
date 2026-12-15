@@ -27,6 +27,7 @@ namespace PreySense.Core.Configuration
     /// <summary>Explicit settings for a detected device; discovery never creates profiles.</summary>
     public sealed class DeviceLightingConfig
     {
+        public bool Enabled { get; set; } = true;
         public int Mode { get; set; } = PreySense.Rgb.ModeKeyLighting.FollowOperatingMode;
         public int Brightness { get; set; } = 100;
         public int Speed { get; set; } = 50;

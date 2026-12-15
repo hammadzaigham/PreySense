@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -2067,9 +2067,6 @@
   <data name="Lighting_Keyboard_Preview_Hint" xml:space="preserve">
     <value>पेंट मोड में कुंजियों पर क्लिक या ड्रैग करके रंग भरें; राइट-क्लिक से मिटाएं।</value>
   </data>
-  <data name="Lighting_Follow_Mode_Desc" xml:space="preserve">
-    <value>रंग और चमक सक्रिय ऑपरेटिंग मोड का स्वतः अनुसरण करते हैं।</value>
-  </data>
   <data name="Lighting_Customize_Mode_Colors" xml:space="preserve">
     <value>मोड रंग बदलें</value>
   </data>
@@ -2322,9 +2319,6 @@
   <data name="Lighting_Anim_Default_Stem" xml:space="preserve">
     <value>एनीमेशन</value>
   </data>
-  <data name="Lighting_Anim_Empty" xml:space="preserve">
-    <value>अभी कोई एनीमेशन नहीं। शुरू करने के लिए नया दबाएं।</value>
-  </data>
   <data name="Lighting_Anim_Frame_0_of_1" xml:space="preserve">
     <value>फ़्रेम {0} / {1}</value>
   </data>
@@ -2349,9 +2343,6 @@
   <data name="Lighting_Anim_Exported" xml:space="preserve">
     <value>एनीमेशन निर्यात किया गया।</value>
   </data>
-  <data name="Lighting_Confirm_Delete" xml:space="preserve">
-    <value>हटाने की पुष्टि करें</value>
-  </data>
   <data name="Lighting_Error_FileNotFound" xml:space="preserve">
     <value>एनीमेशन फ़ाइल नहीं मिली।</value>
   </data>
@@ -2360,30 +2351,6 @@
   </data>
   <data name="Lighting_Error_InvalidAnimation" xml:space="preserve">
     <value>अमान्य लाइटिंग एनीमेशन JSON फ़ाइल।</value>
-  </data>
-  <data name="Lighting_Profiles_Header" xml:space="preserve">
-    <value>लाइटिंग प्रोफ़ाइल</value>
-  </data>
-  <data name="Lighting_Profile_Load" xml:space="preserve">
-    <value>लोड करें</value>
-  </data>
-  <data name="Lighting_Profile_Name_Placeholder" xml:space="preserve">
-    <value>प्रोफ़ाइल नाम</value>
-  </data>
-  <data name="Lighting_Profile_Name_Required" xml:space="preserve">
-    <value>पहले प्रोफ़ाइल का नाम दर्ज करें।</value>
-  </data>
-  <data name="Lighting_Profile_Load_Failed_0" xml:space="preserve">
-    <value>प्रोफ़ाइल '{0}' नहीं पढ़ा जा सका।</value>
-  </data>
-  <data name="Lighting_Profile_Loaded_0" xml:space="preserve">
-    <value>प्रोफ़ाइल '{0}' लोड हो गया।</value>
-  </data>
-  <data name="Lighting_Profile_Deleted_0" xml:space="preserve">
-    <value>प्रोफ़ाइल '{0}' हटाया गया।</value>
-  </data>
-  <data name="Lighting_Profile_Saved_0" xml:space="preserve">
-    <value>प्रोफ़ाइल '{0}' सहेजा गया।</value>
   </data>
   <data name="Lighting_Anim_Undo_Tooltip" xml:space="preserve">
     <value>पूर्ववत (Ctrl+Z)</value>

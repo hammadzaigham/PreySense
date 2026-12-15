@@ -12,6 +12,7 @@ public partial class MainViewModel
             if (!SetProperty(ref _syncAllBarLeds, value) || _loadingDeviceEditor) return;
             if (value && ShowSyncAllBarLeds)
                 SynchronizeBarLeds(SelectedLightingKey?.ColorHex ?? DeviceLightingColorHex);
+            NotifySecondaryLightingState();
             ScheduleDeviceLighting();
         }
     }

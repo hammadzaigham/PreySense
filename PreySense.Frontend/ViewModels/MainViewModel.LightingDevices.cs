@@ -38,6 +38,7 @@ public partial class MainViewModel
             try { foreach (var key in SelectedLightingKeys) key.ColorHex = SelectedLightingKey!.ColorHex; }
             finally { _propagatingKeyColor = false; }
         }
+        NotifySecondaryLightingState();
         ScheduleDeviceLighting();
     }
 
@@ -64,7 +65,11 @@ public partial class MainViewModel
             }
         }
         finally { _propagatingKeyColor = false; }
-        if (changed) ScheduleDeviceLighting();
+        if (changed)
+        {
+            NotifySecondaryLightingState();
+            ScheduleDeviceLighting();
+        }
     }
     private LightingDeviceInfo? _selectedLightingDevice;
     public LightingDeviceInfo? SelectedLightingDevice
@@ -100,6 +105,7 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(IsDeviceLightingEditorVisible));
         OnPropertyChanged(nameof(IsUnifiedKeyboardEditorVisible));
         OnPropertyChanged(nameof(IsAuxiliaryDeviceEditorVisible));
+        OnPropertyChanged(nameof(IsSecondaryDeviceEditorVisible));
         OnPropertyChanged(nameof(IsWideLightingWindow));
         OnPropertyChanged(nameof(PreviewKeyboardZoneCount));
         OnPropertyChanged(nameof(PreviewKeyboardLeds));
@@ -113,6 +119,7 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(IsModeKeyLightingDevice));
         OnPropertyChanged(nameof(ShowModeKeyIndependentControls));
         OnPropertyChanged(nameof(ShowSyncAllBarLeds));
+        RebuildSecondaryLightingModes();
     }
 
     private LightingModeInfo? _selectedLightingDeviceMode;
@@ -152,13 +159,13 @@ public partial class MainViewModel
             OnPropertyChanged(nameof(HasDeviceLightingDirection));
             _deviceLightingDirection = value?.ResolveDirection(null) ?? 0;
             OnPropertyChanged(nameof(DeviceLightingDirection));
-            // Mirrored Breathing/Neon (4/5) must not clear sync — only a real user pick does.
-            if (!_loadingDeviceEditor && IsModeKeySyncWithKeyboard
-                && value?.Value != SyncedModeKeyModeFromKeyboardEffect(_lightingEffectTag))
+            // Preserve independent mode selection while synced.
+            if (!_loadingDeviceEditor && IsModeKeySyncWithKeyboard)
             {
                 IsModeKeySyncWithKeyboard = false;
                 return;
             }
+            NotifySecondaryLightingState();
             ScheduleDeviceLighting();
         }
     }
@@ -175,11 +182,26 @@ public partial class MainViewModel
         set
         {
             int selected = SelectedLightingDeviceMode?.ResolveDirection(value) ?? 0;
-            if (SetProperty(ref _deviceLightingDirection, selected)) ScheduleDeviceLighting();
+            if (SetProperty(ref _deviceLightingDirection, selected))
+            {
+                NotifySecondaryLightingState();
+                ScheduleDeviceLighting();
+            }
         }
     }
     private bool _deviceLightingRandomColors;
-    public bool DeviceLightingRandomColors { get => _deviceLightingRandomColors; set { if (SetProperty(ref _deviceLightingRandomColors, value)) ScheduleDeviceLighting(); } }
+    public bool DeviceLightingRandomColors { get => _deviceLightingRandomColors; set { if (SetProperty(ref _deviceLightingRandomColors, value)) { NotifySecondaryLightingState(); ScheduleDeviceLighting(); } } }
+    private bool _deviceLightingEnabled = true;
+    public bool DeviceLightingEnabled
+    {
+        get => _deviceLightingEnabled;
+        set
+        {
+            if (!SetProperty(ref _deviceLightingEnabled, value)) return;
+            NotifySecondaryLightingState();
+            ScheduleDeviceLighting();
+        }
+    }
     public bool IsDirectLightingDeviceMode => SelectedLightingDeviceMode?.Value == -1;
     // Direct/custom modes edit LEDs directly; hardware Static already covers a single shared color.
     public bool ShowIndividualLightingEditors => IsDirectLightingDeviceMode;
@@ -213,6 +235,7 @@ public partial class MainViewModel
     // Static and Breathing take a base color. Neon is a hardware color cycle — no color UI.
     // Mode uses the five performance-mode color slots instead.
     public bool IsModeKeyLightingDevice => SelectedLightingDevice?.IsModeKey == true;
+    public bool CanDeviceSyncWithKeyboard => SelectedLightingDevice is { IsModeKey: true } or { IsCoverLogo: true };
     private bool _isModeKeySyncWithKeyboard;
     public bool IsModeKeySyncWithKeyboard
     {
@@ -227,9 +250,8 @@ public partial class MainViewModel
             OnPropertyChanged(nameof(HasDeviceLightingSpeed));
             OnPropertyChanged(nameof(HasDeviceLightingRandomColors));
             OnPropertyChanged(nameof(HasDeviceLightingDirection));
+            NotifySecondaryLightingState();
             if (_loadingDeviceEditor) return;
-            if (value)
-                MirrorModeKeyEditorFromKeyboard();
             ScheduleDeviceLighting();
             if (_hw is ProductionHardwareService prod)
                 prod.SyncAuxiliarySinkConfigs(ConfigurationService.Instance.GetCurrent().Lighting);
@@ -264,10 +286,11 @@ public partial class MainViewModel
                 foreach (var key in LightingLedEditors) key.ColorHex = DeviceLightingColorHex;
                 DeviceLightingIndividualColors = true;
             }
+            NotifySecondaryLightingState();
         }
     }
     private string _deviceLightingColorHex = "#00E5FF";
-    public string DeviceLightingColorHex { get => _deviceLightingColorHex; set { if (SetProperty(ref _deviceLightingColorHex, value)) ScheduleDeviceLighting(); } }
+    public string DeviceLightingColorHex { get => _deviceLightingColorHex; set { if (SetProperty(ref _deviceLightingColorHex, value)) { NotifySecondaryLightingState(); ScheduleDeviceLighting(); } } }
     private int _deviceLightingBrightness = 100, _deviceLightingSpeed = 50;
     public int DeviceLightingBrightness
     {
@@ -277,7 +300,11 @@ public partial class MainViewModel
             int next = _loadingDeviceEditor
                 ? Math.Clamp(value, 0, 100)
                 : Math.Clamp((int)Math.Round(value / (double)DeviceLightingBrightnessStep) * DeviceLightingBrightnessStep, 0, 100);
-            if (SetProperty(ref _deviceLightingBrightness, next)) ScheduleDeviceLighting();
+            if (SetProperty(ref _deviceLightingBrightness, next))
+            {
+                NotifySecondaryLightingState();
+                ScheduleDeviceLighting();
+            }
         }
     }
     private int? _deviceLightingNativeSpeed;
@@ -296,6 +323,7 @@ public partial class MainViewModel
             _deviceLightingNativeSpeed = level;
             SetProperty(ref _deviceLightingSpeed, SelectedLightingDeviceMode?.SpeedPercent(level) ?? 0, nameof(DeviceLightingSpeed));
             OnPropertyChanged();
+            NotifySecondaryLightingState();
             ScheduleDeviceLighting();
         }
     }
@@ -307,6 +335,7 @@ public partial class MainViewModel
             if (!SetProperty(ref _deviceLightingSpeed, Math.Clamp(value, 0, 100))) return;
             _deviceLightingNativeSpeed = null;
             OnPropertyChanged(nameof(DeviceLightingSpeedLevel));
+            NotifySecondaryLightingState();
             ScheduleDeviceLighting();
         }
     }
@@ -464,6 +493,7 @@ public partial class MainViewModel
             LoadDeviceLightingSettings(settings, lighting);
             LightingDeviceStatus = device.Details;
             NotifyLightingEditorVisibility();
+            RebuildSecondaryLightingModes();
             _lightingStudio?.SyncFromMainViewModel();
         }
         finally { _loadingDeviceEditor = wasLoading; }
@@ -479,13 +509,13 @@ public partial class MainViewModel
             if (device == null) return;
             var lighting = lightingConfig ?? ConfigurationService.Instance.GetCurrent().Lighting;
             ClearLightingLedEditors();
+            DeviceLightingEnabled = settings.Enabled;
             SelectedLightingDeviceMode = LightingDeviceModes.FirstOrDefault(mode => mode.Value == settings.Mode)
                 ?? (device.Modes.Any(m => ModeKeyLighting.IsFollowMode(m.Value))
                     ? LightingDeviceModes.FirstOrDefault(m => ModeKeyLighting.IsFollowMode(m.Value)) : null)
                 ?? LightingDeviceModes.FirstOrDefault();
-            int brightness = ModeKeyLighting.IsFollowMode(settings.Mode)
-                ? lighting.ModeBrightness : settings.Brightness;
-            if (!ModeKeyLighting.IsFollowMode(settings.Mode) && !settings.SyncWithKeyboard
+            int brightness = settings.Brightness;
+            if (settings.Enabled && !ModeKeyLighting.IsFollowMode(settings.Mode) && !settings.SyncWithKeyboard
                 && _hw.TryGetLightingDeviceBrightness(device.Id) is int liveBrightness)
             {
                 brightness = liveBrightness;
@@ -495,13 +525,11 @@ public partial class MainViewModel
             DeviceLightingDirection = SelectedLightingDeviceMode?.ResolveDirection(settings.Direction) ?? 0;
             _deviceLightingNativeSpeed = settings.AnimationSpeedLevel;
             OnPropertyChanged(nameof(DeviceLightingSpeedLevel));
-            DeviceLightingColorHex = ModeKeyLighting.IsFollowMode(settings.Mode)
-                ? ModeKeyLighting.SharedColorFor(lighting.PowerModeColors, ActivePowerMode)
-                : settings.ColorHex;
+            DeviceLightingColorHex = settings.ColorHex;
             DeviceLightingIndividualColors = SelectedLightingDeviceMode?.Value == -1 || settings.IndividualColors;
             DeviceLightingRandomColors = settings.RandomColors;
             SyncAllBarLeds = device.IsLightBar && settings.SyncLeds;
-            IsModeKeySyncWithKeyboard = device.IsModeKey && settings.SyncWithKeyboard;
+            IsModeKeySyncWithKeyboard = (device.IsModeKey || device.IsCoverLogo) && settings.SyncWithKeyboard;
             foreach (var led in device.Leds)
             {
                 var editor = new LightingLedEditor(led, settings.LedColors.TryGetValue(led.Index, out var color) ? color : settings.ColorHex);
@@ -510,8 +538,7 @@ public partial class MainViewModel
             }
             if (IsDirectLightingDeviceMode && !IsPerKeyKeyboard)
                 SelectedLightingKey = LightingLedEditors.FirstOrDefault();
-            if (settings.SyncWithKeyboard)
-                MirrorModeKeyEditorFromKeyboard();
+            RebuildSecondaryLightingModes();
         }
         finally { _loadingDeviceEditor = wasLoading; }
     }
@@ -551,45 +578,24 @@ public partial class MainViewModel
 
     private DeviceLightingConfig CaptureDeviceLightingSettings()
     {
-        bool sync = IsModeKeyLightingDevice && IsModeKeySyncWithKeyboard;
-        if (sync)
-            MirrorModeKeyEditorFromKeyboard();
+        bool sync = CanDeviceSyncWithKeyboard && IsModeKeySyncWithKeyboard && DeviceLightingEnabled;
         var settings = new DeviceLightingConfig
         {
-            Mode = sync
-                ? SyncedModeKeyModeFromKeyboardEffect(_lightingEffectTag)
-                : SelectedLightingDeviceMode?.Value ?? -1,
+            Enabled = DeviceLightingEnabled,
+            Mode = SelectedLightingDeviceMode?.Value ?? -1,
             Brightness = DeviceLightingBrightness,
             Speed = DeviceLightingSpeed,
-            AnimationSpeedLevel = !sync && HasDeviceLightingSpeed ? DeviceLightingSpeedLevel : null,
-            Direction = !sync && HasDeviceLightingDirection ? DeviceLightingDirection : null,
+            AnimationSpeedLevel = HasDeviceLightingSpeed ? DeviceLightingSpeedLevel : null,
+            Direction = HasDeviceLightingDirection ? DeviceLightingDirection : null,
             ColorHex = DeviceLightingColorHex,
-            IndividualColors = !sync && IsDirectLightingDeviceMode,
-            RandomColors = !sync && HasDeviceLightingRandomColors && DeviceLightingRandomColors,
+            IndividualColors = IsDirectLightingDeviceMode,
+            RandomColors = HasDeviceLightingRandomColors && DeviceLightingRandomColors,
             SyncLeds = SelectedLightingDevice?.IsLightBar == true && SyncAllBarLeds,
             SyncWithKeyboard = sync,
-            LedColors = !sync && IsDirectLightingDeviceMode
+            LedColors = IsDirectLightingDeviceMode
                 ? LightingLedEditors.ToDictionary(led => led.Index, led => led.ColorHex) : new()
         };
-        if (!sync && ModeKeyLighting.IsFollowMode(settings.Mode))
-            settings.ColorHex = ModeKeyLighting.SharedColorFor(ConfigurationService.Instance.GetCurrent().Lighting.PowerModeColors, ActivePowerMode);
         return settings;
-    }
-
-    private void MirrorModeKeyEditorFromKeyboard()
-    {
-        _loadingDeviceEditor = true;
-        try
-        {
-            DeviceLightingColorHex = UsesAveragedCoverColor() ? AverageZoneHexColor() : SelectedHexColor;
-            DeviceLightingBrightness = RgbBrightness;
-            DeviceLightingSpeed = RgbSpeed;
-            int modeValue = SyncedModeKeyModeFromKeyboardEffect(_lightingEffectTag);
-            var mode = LightingDeviceModes.FirstOrDefault(m => m.Value == modeValue);
-            if (mode != null && !ReferenceEquals(SelectedLightingDeviceMode, mode))
-                SelectedLightingDeviceMode = mode;
-        }
-        finally { _loadingDeviceEditor = false; }
     }
 
     /// <summary>Acer HID: Static=2, Breathing=4, Neon=5. Other dynamic effects sync as Neon.</summary>
@@ -606,7 +612,7 @@ public partial class MainViewModel
     {
         // Match Cover: average only for Static and software; Breathing/Neon/other HW use selected color.
         bool average = keyboard.EffectTag.Equals("HW:0", StringComparison.Ordinal)
-            || keyboard.EffectTag.StartsWith("DYN:", StringComparison.Ordinal);
+            || IsSoftwareEffectTag(keyboard.EffectTag);
         if (average)
             return AverageZoneHexColor(
                 keyboard.Zone1ColorHex, keyboard.Zone2ColorHex, keyboard.Zone3ColorHex, keyboard.Zone4ColorHex);
@@ -618,6 +624,7 @@ public partial class MainViewModel
         int mode = SyncedModeKeyModeFromKeyboardEffect(keyboard.EffectTag);
         return new DeviceLightingConfig
         {
+            Enabled = true,
             Mode = mode,
             Brightness = keyboard.Brightness,
             Speed = mode is 4 or 5 ? keyboard.Speed : 0,
@@ -633,12 +640,15 @@ public partial class MainViewModel
         {
             var lighting = ConfigurationService.Instance.GetCurrent().Lighting;
             var profiles = lighting.Devices;
+            bool useLegacyEditors = !hardware.DiscoverLightingDevices().Any(device => device.HasNamedKeys);
             bool wroteSharedHid = false;
             // Discover() is a cached snapshot after the one-time startup probe (no HID re-scan).
             foreach (var device in hardware.DiscoverLightingDevices())
             {
-                if (!device.IsModeKey) continue;
+                if (!device.IsModeKey && !device.IsCoverLogo) continue;
+                if (device.IsCoverLogo && _hw.IsCoverLightingAvailable && useLegacyEditors) continue;
                 profiles.TryGetValue(device.Id, out var saved);
+                if (saved?.Enabled == false) continue;
                 bool sync = saved?.SyncWithKeyboard == true
                     || (SelectedLightingDevice?.Id == device.Id && IsModeKeySyncWithKeyboard);
                 if (!sync) continue;
@@ -666,8 +676,8 @@ public partial class MainViewModel
         var profiles = ConfigurationService.Instance.GetCurrent().Lighting.Devices;
         foreach (var device in hardware.DiscoverLightingDevices())
         {
-            if (!device.IsModeKey) continue;
-            if (profiles.TryGetValue(device.Id, out var saved) && saved.SyncWithKeyboard)
+            if (!device.IsModeKey && !device.IsCoverLogo) continue;
+            if (profiles.TryGetValue(device.Id, out var saved) && saved.Enabled && saved.SyncWithKeyboard)
                 return true;
         }
         return false;

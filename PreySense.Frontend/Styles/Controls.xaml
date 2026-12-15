@@ -8,6 +8,7 @@
   <Thickness x:Key="StandardRowMargin">0,5,0,5</Thickness>
   <Thickness x:Key="StandardSectionMargin">0,0,0,10</Thickness>
   <BooleanToVisibilityConverter x:Key="BoolToVis" />
+  <Geometry x:Key="Brand.PredatorLogo">F1 M 0,0 L 17,41 L 45.5,71 L 63,21 L 63,124.5 L 48,139.5 L 34,172 L 34,92 L 19.5,69 L 19.5,93 L 29.5,103 L 29.5,127 L 0.5,99 Z M 133,0 L 116,41 L 87.5,71 L 70,21 L 70,124.5 L 85,139.5 L 99,172 L 99,92 L 113.5,69 L 113.5,93 L 103.5,103 L 103.5,127 L 132.5,99 Z</Geometry>
 
   <Style x:Key="ReadOnlySliderMeterStyle" TargetType="ProgressBar">
     <Setter Property="Height" Value="5"/>

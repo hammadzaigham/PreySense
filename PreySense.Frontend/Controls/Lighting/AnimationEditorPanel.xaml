@@ -214,8 +214,7 @@
                             <MenuItem x:Name="MenuDeleteAnim" Header="{loc:Translate Delete}"
                                       Click="BtnDeleteAnim_Click" AutomationProperties.AutomationId="Lighting.AnimDelete">
                                 <MenuItem.Icon>
-                                    <controls:ThemedIcon Data="{StaticResource Lucide.Trash2}" Width="14" Height="14"
-                                                         Foreground="{DynamicResource DangerBrush}"/>
+                                    <controls:ThemedIcon Data="{StaticResource Lucide.Trash2}" Width="14" Height="14"/>
                                 </MenuItem.Icon>
                             </MenuItem>
                         </ContextMenu>
@@ -237,11 +236,7 @@
                 <TextBlock Text="{loc:Translate Lighting_Anim_Empty_Title}"
                            FontSize="15" FontWeight="SemiBold"
                            Foreground="{DynamicResource TextPrimaryBrush}"
-                           HorizontalAlignment="Center" TextAlignment="Center" Margin="0,0,0,6"/>
-                <TextBlock Text="{loc:Translate Lighting_Anim_Empty}"
-                           FontSize="{DynamicResource FontSizeBody}"
-                           Foreground="{DynamicResource TextSecondaryBrush}"
-                           HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,18"/>
+                           HorizontalAlignment="Center" TextAlignment="Center" Margin="0,0,0,16"/>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                     <Button x:Name="BtnEmptyNew" Style="{StaticResource PrimaryButtonStyle}" Height="32" Padding="14,0" Margin="0,0,8,0"
                             Click="BtnNewAnim_Click" AutomationProperties.AutomationId="Lighting.AnimEmptyNew">
@@ -398,8 +393,8 @@
 
                     <!-- Sleek Dark Keyboard Deck -->
                     <Border Background="#111317" BorderBrush="#282C34"
-                            BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0">
-                        <Viewbox Stretch="Uniform" HorizontalAlignment="Stretch" MaxHeight="240">
+                            BorderThickness="1" CornerRadius="8" Padding="10" Margin="0">
+                        <Viewbox Stretch="Uniform" HorizontalAlignment="Stretch">
                             <controls:RgbKeyboardLayout x:Name="AnimKeyboard" UseCellPreviewLayout="True" IsPaintMode="True"/>
                         </Viewbox>
                     </Border>

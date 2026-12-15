@@ -58,7 +58,10 @@ namespace PreySense.Frontend.ViewModels
         public bool IsAuxiliaryDeviceEditorVisible =>
             IsDeviceLightingEditorVisible && !IsPerKeyKeyboard;
 
-        public bool IsWideLightingWindow => IsUnifiedKeyboardEditorVisible;
+        public bool IsSecondaryDeviceEditorVisible =>
+            IsLegacyCoverEditorVisible || IsAuxiliaryDeviceEditorVisible;
+
+        public bool IsWideLightingWindow => true;
 
         public int PreviewKeyboardZoneCount => IsPerKeyKeyboard ? 0 : KeyboardZoneCount;
 
@@ -200,12 +203,15 @@ namespace PreySense.Frontend.ViewModels
         {
             CoverModeName = value switch
             {
+                0 => "Off",
                 4 => "Mode",
                 2 => "Breathing",
                 3 => "Neon Wave",
                 _ => "Static"
             };
+            IsCoverLightingEnabled = value != 0 && (value == 4 || CoverBrightness > 0);
             ScheduleCoverLightingCommit();
+            NotifySecondaryLightingState();
         }
 
         partial void OnCoverBrightnessChanged(int value)
@@ -217,8 +223,9 @@ namespace PreySense.Frontend.ViewModels
                 return;
             }
 
-            IsCoverLightingEnabled = snapped > 0;
+            IsCoverLightingEnabled = CoverLightingMode != 0 && (CoverLightingMode == 4 || snapped > 0);
             ScheduleCoverLightingCommit();
+            NotifySecondaryLightingState();
         }
 
         partial void OnCoverSpeedChanged(int value)
@@ -232,6 +239,7 @@ namespace PreySense.Frontend.ViewModels
 
             OnPropertyChanged(nameof(LogoAnimationSpeedLevel));
             ScheduleCoverLightingCommit();
+            NotifySecondaryLightingState();
         }
 
         partial void OnCoverHexColorChanged(string value)
@@ -244,14 +252,11 @@ namespace PreySense.Frontend.ViewModels
             }
 
             ScheduleCoverLightingCommit();
+            NotifySecondaryLightingState();
         }
 
         partial void OnIsCoverSyncWithKeyboardChanged(bool value)
         {
-            if (value)
-            {
-                MirrorCoverFromKeyboard();
-            }
             if (_hw is ProductionHardwareService prod)
             {
                 var lighting = ConfigurationService.Instance.GetCurrent().Lighting;
@@ -259,6 +264,7 @@ namespace PreySense.Frontend.ViewModels
                 prod.SyncAuxiliarySinkConfigs(lighting);
             }
             ScheduleCoverLightingCommit();
+            NotifySecondaryLightingState();
         }
 
         partial void OnSecondaryHexColorChanged(string value)
@@ -302,6 +308,7 @@ namespace PreySense.Frontend.ViewModels
 
             OnPropertyChanged(nameof(KeyboardAnimationSpeedLevel));
             ScheduleKeyboardLightingCommit();
+            NotifySecondaryLightingState();
         }
 
         partial void OnSelectedHexColorChanged(string value)
@@ -318,6 +325,7 @@ namespace PreySense.Frontend.ViewModels
 
             RememberZoneColor(normalized, allZones: IsRgbSyncZonesEnabled);
             ScheduleKeyboardLightingCommit();
+            NotifySecondaryLightingState();
         }
 
         partial void OnSelectedRgbZoneChanged(int value)
@@ -345,6 +353,7 @@ namespace PreySense.Frontend.ViewModels
             }
 
             ScheduleKeyboardLightingCommit();
+            NotifySecondaryLightingState();
         }
 
         [RelayCommand]
@@ -354,11 +363,8 @@ namespace PreySense.Frontend.ViewModels
             SelectedZonePreset = "Custom";
             ActiveEffectName = GetEffectDisplayName(_lightingEffectTag, "Custom");
             SelectedHexColor = hexColor;
-            if (IsCoverSyncWithKeyboard)
-            {
-                CoverHexColor = hexColor;
-            }
             ScheduleKeyboardLightingCommit();
+            NotifySecondaryLightingState();
         }
 
         public void DiscardPendingZonePreset()
@@ -567,11 +573,12 @@ namespace PreySense.Frontend.ViewModels
             UpdateKeyboardForMode(ActivePowerMode);
             OnPropertyChanged(nameof(LightingEffectTag));
             ActiveEffectName = GetEffectDisplayName(_lightingEffectTag, _selectedZonePreset);
-            if (IsModeKeySyncWithKeyboard)
-                MirrorModeKeyEditorFromKeyboard();
             _lightingStudio?.SyncFromMainViewModel();
             ScheduleKeyboardLightingCommit();
+            NotifySecondaryLightingState();
         }
+
+        internal void ScheduleKeyboardPaintedCommit() => ScheduleKeyboardLightingCommit();
 
         private void ScheduleKeyboardLightingCommit() => ScheduleLightingCommit(LightingWork.Keyboard);
 
@@ -869,15 +876,12 @@ namespace PreySense.Frontend.ViewModels
                 _isSyncingZoneColor = false;
                 ActiveEffectName = "Mode";
                 if (IsCoverSyncWithKeyboard || CoverLightingMode == 4)
-                {
-                    CoverHexColor = IsCoverSyncWithKeyboard ? z1
-                        : ModeKeyLighting.SharedColorFor(PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Lighting.PowerModeColors, mode);
-                }
+                    NotifySecondaryLightingState();
                 ScheduleKeyboardLightingCommit();
             }
             else if (CoverLightingMode == 4)
             {
-                CoverHexColor = ModeKeyLighting.SharedColorFor(PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Lighting.PowerModeColors, mode);
+                NotifySecondaryLightingState();
                 ScheduleCoverLightingCommit();
             }
         }

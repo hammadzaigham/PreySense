@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -2067,9 +2067,6 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Lighting_Keyboard_Preview_Hint" xml:space="preserve">
     <value>Cliquez ou glissez sur les touches pour peindre ; clic droit pour effacer.</value>
   </data>
-  <data name="Lighting_Follow_Mode_Desc" xml:space="preserve">
-    <value>Les couleurs et la luminosité suivent automatiquement le mode actif.</value>
-  </data>
   <data name="Lighting_Customize_Mode_Colors" xml:space="preserve">
     <value>Couleurs du mode</value>
   </data>
@@ -2322,9 +2319,6 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Lighting_Anim_Default_Stem" xml:space="preserve">
     <value>Animation</value>
   </data>
-  <data name="Lighting_Anim_Empty" xml:space="preserve">
-    <value>Aucune animation. Cliquez sur Nouveau.</value>
-  </data>
   <data name="Lighting_Anim_Frame_0_of_1" xml:space="preserve">
     <value>Image {0} sur {1}</value>
   </data>
@@ -2349,9 +2343,6 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Lighting_Anim_Exported" xml:space="preserve">
     <value>Animation exportée.</value>
   </data>
-  <data name="Lighting_Confirm_Delete" xml:space="preserve">
-    <value>Confirmer</value>
-  </data>
   <data name="Lighting_Error_FileNotFound" xml:space="preserve">
     <value>Fichier d'animation introuvable.</value>
   </data>
@@ -2360,30 +2351,6 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   </data>
   <data name="Lighting_Error_InvalidAnimation" xml:space="preserve">
     <value>Fichier JSON d'animation invalide.</value>
-  </data>
-  <data name="Lighting_Profiles_Header" xml:space="preserve">
-    <value>Profils d'éclairage</value>
-  </data>
-  <data name="Lighting_Profile_Load" xml:space="preserve">
-    <value>Charger</value>
-  </data>
-  <data name="Lighting_Profile_Name_Placeholder" xml:space="preserve">
-    <value>Nom du profil</value>
-  </data>
-  <data name="Lighting_Profile_Name_Required" xml:space="preserve">
-    <value>Saisissez d'abord un nom de profil.</value>
-  </data>
-  <data name="Lighting_Profile_Load_Failed_0" xml:space="preserve">
-    <value>Impossible de lire le profil « {0} ».</value>
-  </data>
-  <data name="Lighting_Profile_Loaded_0" xml:space="preserve">
-    <value>Profil « {0} » chargé.</value>
-  </data>
-  <data name="Lighting_Profile_Deleted_0" xml:space="preserve">
-    <value>Profil « {0} » supprimé.</value>
-  </data>
-  <data name="Lighting_Profile_Saved_0" xml:space="preserve">
-    <value>Profil « {0} » enregistré.</value>
   </data>
   <data name="Lighting_Anim_Undo_Tooltip" xml:space="preserve">
     <value>Annuler (Ctrl+Z)</value>

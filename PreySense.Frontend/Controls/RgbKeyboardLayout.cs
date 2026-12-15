@@ -344,6 +344,7 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     private int _hoveredZone = -1;
     internal int HoveredZone => _hoveredZone;
 
+    internal static Geometry PredatorEmblemGeometry => PredatorKeyGeometry;
     private static readonly Geometry PredatorKeyGeometry = CreatePredatorKeyGeometry();
     private static readonly Pen UnlitKeyRimPen = CreateFrozenPen(Color.FromRgb(49, 53, 62), 0.9);
     private static readonly Pen TopBevelPen = CreateFrozenPen(Color.FromArgb(26, 255, 255, 255), 0.8);
@@ -356,13 +357,9 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     private static Geometry CreatePredatorKeyGeometry()
     {
         var g = Geometry.Parse(
-            "F0 " +
-            "M 2.0,4.2 L 10.2,8.4 L 9.0,12.2 L 4.0,9.2 Z " +
-            "M 22.0,4.2 L 13.8,8.4 L 15.0,12.2 L 20.0,9.2 Z " +
-            "M 5.4,11.8 L 10.6,14.8 L 11.4,21.8 L 6.6,15.6 Z " +
-            "M 18.6,11.8 L 13.4,14.8 L 12.6,21.8 L 17.4,15.6 Z " +
-            "M 12.0,2.2 L 13.6,6.8 L 12.0,9.8 L 10.4,6.8 Z " +
-            "M 12.0,10.6 L 13.3,13.4 L 12.0,16.8 L 10.7,13.4 Z");
+            "F1 " +
+            "M 0,0 L 17,41 L 45.5,71 L 63,21 L 63,124.5 L 48,139.5 L 34,172 L 34,92 L 19.5,69 L 19.5,93 L 29.5,103 L 29.5,127 L 0.5,99 Z " +
+            "M 133,0 L 116,41 L 87.5,71 L 70,21 L 70,124.5 L 85,139.5 L 99,172 L 99,92 L 113.5,69 L 113.5,93 L 103.5,103 L 103.5,127 L 132.5,99 Z");
         g.Freeze();
         return g;
     }
@@ -583,8 +580,8 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     }
 
     protected override Size MeasureOverride(Size availableSize) => new(
-        _placements.Count == 0 ? 740 : _placements.Max(p => p.Bounds.Right) + 4,
-        _placements.Count == 0 ? 256 : _placements.Max(p => p.Bounds.Bottom) + 4);
+        _placements.Count == 0 ? 740 : _placements.Max(p => p.Bounds.Right) + 1,
+        _placements.Count == 0 ? 256 : _placements.Max(p => p.Bounds.Bottom) + 1);
 
     private static bool TryParseHexColor(string? hex, out Color color)
     {
@@ -774,10 +771,13 @@ public sealed class RgbKeyboardLayout : FrameworkElement
 
             if (KeyboardLayoutGeometry.IsPredatorKey(placement.Name))
             {
-                double iconSize = Math.Max(8, Math.Min(placement.Bounds.Width, placement.Bounds.Height) * 0.56);
-                double scaleFactor = iconSize / 24.0;
-                double offsetX = placement.Bounds.X + (placement.Bounds.Width - iconSize) / 2.0;
-                double offsetY = placement.Bounds.Y + (placement.Bounds.Height - iconSize) / 2.0 - (isLit ? 1.0 : 0.0);
+                var bounds = PredatorKeyGeometry.Bounds;
+                double targetSize = Math.Max(8, Math.Min(placement.Bounds.Width, placement.Bounds.Height) * 0.58);
+                double scaleFactor = targetSize / Math.Max(1.0, Math.Max(bounds.Width, bounds.Height));
+                double renderedW = bounds.Width * scaleFactor;
+                double renderedH = bounds.Height * scaleFactor;
+                double offsetX = placement.Bounds.X + (placement.Bounds.Width - renderedW) / 2.0 - bounds.Left * scaleFactor;
+                double offsetY = placement.Bounds.Y + (placement.Bounds.Height - renderedH) / 2.0 - bounds.Top * scaleFactor - (isLit ? 1.0 : 0.0);
                 var transform = new TransformGroup();
                 transform.Children.Add(new ScaleTransform(scaleFactor, scaleFactor));
                 transform.Children.Add(new TranslateTransform(offsetX, offsetY));

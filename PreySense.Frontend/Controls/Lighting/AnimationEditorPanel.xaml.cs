@@ -702,18 +702,6 @@ public partial class AnimationEditorPanel : UserControl
     private void BtnDeleteAnim_Click(object sender, RoutedEventArgs e)
     {
         if (_host is null || _currentName is null) return;
-        var confirm = new CustomModalDialog
-        {
-            Owner = Window.GetWindow(this),
-            HeaderSubtitle = LocalizationService.Get("Lighting_Confirm_Delete"),
-            Message = _currentName,
-            ConfirmText = LocalizationService.Get("Delete"),
-            CancelText = LocalizationService.Get("Cancel"),
-            IsDestructiveConfirm = true,
-            ShowCancelButton = true
-        };
-        if (confirm.ShowDialog() != true)
-            return;
 
         _saveTimer.Stop();
         StopPlaying();

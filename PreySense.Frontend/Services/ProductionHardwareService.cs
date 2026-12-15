@@ -726,7 +726,10 @@ namespace PreySense.Frontend.Services
         {
             if (!_lightingEngine.IsValueCreated) return;
             var engine = LightingEngine;
-            bool coverSync = lighting.Cover.SyncWithKeyboard;
+            bool coverEnabled = lighting.Cover.Mode == 4
+                ? lighting.ModeBrightness > 0
+                : (lighting.Cover.Mode != 0 && lighting.Cover.Enabled);
+            bool coverSync = coverEnabled && lighting.Cover.SyncWithKeyboard;
             foreach (var sink in engine.Sinks)
             {
                 if (sink.Kind is LightingSinkKind.PerKeyKeyboard or LightingSinkKind.ZoneKeyboard)
@@ -738,9 +741,9 @@ namespace PreySense.Frontend.Services
                 bool sync = sink.Kind switch
                 {
                     LightingSinkKind.CoverLogo => coverSync
-                        || (lighting.Devices.TryGetValue(sink.DeviceId, out var cDev) && cDev.SyncWithKeyboard),
-                    LightingSinkKind.ModeKey => lighting.Devices.TryGetValue(sink.DeviceId, out var mDev) && mDev.SyncWithKeyboard,
-                    LightingSinkKind.LightBar => lighting.Devices.TryGetValue(sink.DeviceId, out var lDev) && lDev.SyncWithKeyboard,
+                        || (lighting.Devices.TryGetValue(sink.DeviceId, out var cDev) && cDev.Enabled && cDev.SyncWithKeyboard),
+                    LightingSinkKind.ModeKey => lighting.Devices.TryGetValue(sink.DeviceId, out var mDev) && mDev.Enabled && mDev.SyncWithKeyboard,
+                    LightingSinkKind.LightBar => lighting.Devices.TryGetValue(sink.DeviceId, out var lDev) && lDev.Enabled && lDev.SyncWithKeyboard,
                     _ => false,
                 };
                 engine.SetSinkConfig(sink.DeviceId, new LightingSinkConfig

@@ -96,30 +96,26 @@ public class LightingIntegrationTests
             Assert.IsGreaterThan(100, perKeyEffects.Count, "Per-key catalog must expose all RaptorSense effects");
             Assert.IsTrue(threeZoneEffects.Any(e => e.Id == "nitro-drift"), "Zone catalog must expose real RaptorSense zone IDs");
 
-            // Preview renders real RaptorSense effect output including demo audio.
+            // Preview renders real RaptorSense effect output including demo audio and Zoom/Disco hardware previews.
             var cells = new UiLightingRgb[LightingCellGeometry.CellCount];
             var state = host.CreatePreviewState("spectrum");
             host.RenderEffectPreview("spectrum", 0.5, 0.016, host.Settings, demoAudio: true, Array.Empty<int>(), cells, state);
             Assert.IsTrue(cells.Any(c => c != UiLightingRgb.Black), "Music spectrum with DemoAudio must light cells");
 
-            // Profile round-trip persists cleanly inside the isolated temp root.
-            var profile = new LightingProfileData
-            {
-                Name = "CON", // Reserved Windows device name hardening check
-                Effect = "rainbow",
-                Color = "00AEC7",
-                Color2 = "FF0080",
-                Speed = 1.5,
-                AutoColor = true,
-                Overlay = "ripple",
-                Brightness = 85,
-            };
-            host.SaveProfile(profile);
-            var loaded = host.LoadProfile("CON");
+            var zoomState = host.CreatePreviewState("kb-zoom");
+            host.RenderEffectPreview("kb-zoom", 0.5, 0.016, host.Settings, demoAudio: false, Array.Empty<int>(), cells, zoomState);
+            Assert.IsTrue(cells.Any(c => c != UiLightingRgb.Black), "Hardware Zoom preview must illuminate center zones.");
+
+            var discoState = host.CreatePreviewState("kb-disco");
+            host.RenderEffectPreview("kb-disco", 0.4, 0.016, host.Settings, demoAudio: false, Array.Empty<int>(), cells, discoState);
+            Assert.IsTrue(cells.Any(c => c != UiLightingRgb.Black), "Hardware Disco preview must light zones.");
+
+            // Reserved Windows device name hardening check on AnimationStore.
+            var starter = host.CreateStarterAnimation("Pulse", UiLightingRgb.PredatorTeal)!;
+            host.SaveAnimation(starter with { Name = "CON" });
+            var loaded = host.LoadAnimation("CON");
             Assert.IsNotNull(loaded);
-            Assert.AreEqual("rainbow", loaded.Effect);
-            Assert.AreEqual("ripple", loaded.Overlay);
-            Assert.IsTrue(loaded.AutoColor);
+            Assert.AreEqual("CON", loaded.Name);
         }
         finally
         {

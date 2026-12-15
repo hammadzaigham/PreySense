@@ -137,7 +137,7 @@ public class LightingEditorUiTests
             window.Show();
             window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
-            foreach (string name in new[] { "SliderRgbBrightness", "SliderCoverBrightness", "SliderDeviceBrightness" })
+            foreach (string name in new[] { "SliderRgbBrightness", "SliderKeyboardModeBrightness", "SliderSecondaryBrightness" })
             {
                 var sliderRow = (SettingSliderRow)window.FindName(name);
                 Assert.IsNotNull(sliderRow, $"Missing SettingSliderRow {name}");
@@ -213,7 +213,7 @@ public class LightingEditorUiTests
     });
 
     [TestMethod]
-    public void LocalLightingHost_ManagesAnimationsStartersProfilesSwatchesAndFavorites()
+    public void LocalLightingHost_ManagesAnimationsStartersSwatchesAndFavorites()
     {
         string tempRoot = Path.Combine(Path.GetTempPath(), "PreySenseLightingTests_" + Guid.NewGuid().ToString("N"));
         try
@@ -244,28 +244,6 @@ public class LightingEditorUiTests
             var imported = host.ImportAnimation(exportPath);
             Assert.AreEqual("Pulse 2", imported.Name);
             Assert.HasCount(2, imported.Frames);
-
-            // Profiles
-            var profile = new LightingProfileData
-            {
-                Name = "Gaming Cyan",
-                Effect = "rainbow",
-                Color = "00AEC7",
-                Color2 = "FF0080",
-                Speed = 1.5,
-                AutoColor = true,
-                Overlay = "ripple",
-                Brightness = 85
-            };
-            host.SaveProfile(profile);
-            var loadedProfile = host.LoadProfile("Gaming Cyan");
-            Assert.IsNotNull(loadedProfile);
-            Assert.AreEqual("rainbow", loadedProfile.Effect);
-            Assert.AreEqual(85, loadedProfile.Brightness);
-            Assert.AreEqual("ripple", loadedProfile.Overlay);
-
-            host.DeleteProfile("Gaming Cyan");
-            Assert.IsNull(host.LoadProfile("Gaming Cyan"));
         }
         finally
         {
@@ -464,6 +442,256 @@ public class LightingEditorUiTests
         finally
         {
             store.Save(original);
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void SecondaryDeviceEditor_UnifiesDevicesPreservesWidthPositionAndIndependentSettings() => RunWithResources(() =>
+    {
+        var store = ConfigurationService.Instance;
+        var original = store.GetCurrent();
+        MainViewModel? vm = null;
+        KeyboardWindow? window = null;
+        try
+        {
+            store.Update(cfg =>
+            {
+                cfg.Lighting.Cover = new CoverLightingConfig
+                {
+                    Enabled = false,
+                    Mode = 1,
+                    ColorHex = "#FF4400",
+                    Brightness = 75,
+                    Speed = 60,
+                    SyncWithKeyboard = false
+                };
+                cfg.Lighting.Devices["hotkey-1"] = new DeviceLightingConfig
+                {
+                    Enabled = true,
+                    Mode = 2,
+                    ColorHex = "#11AAFF",
+                    Brightness = 65,
+                    Speed = 40,
+                    SyncWithKeyboard = false
+                };
+            });
+
+            var hw = new MockLightingHardware
+            {
+                Devices =
+                [
+                    new("kbd-4z", "Zone Keyboard", "Keyboard",
+                        [new(0, "Zone 1"), new(1, "Zone 2"), new(2, "Zone 3"), new(3, "Zone 4")],
+                        [new(0, "Static")], "4-zone"),
+                    new("hotkey-1", "Turbo Key", "Hotkey",
+                        [new(0, "LED 1")],
+                        [new(2, "Static"), new(4, "Breathing", SupportsSpeed: true, SpeedMaximum: 5), new(5, "Neon", SupportsSpeed: true, SupportsColor: false, SpeedMaximum: 5)],
+                        "Turbo Key"),
+                    new("logo-1", "Cover Logo", "Logo",
+                        [new(0, "LED 1")],
+                        [new(2, "Static")],
+                        "Cover Logo"),
+                    new("bar-1", "Front Lightbar", "Lightbar",
+                        [new(0, "LED 1"), new(1, "LED 2"), new(2, "LED 3")],
+                        [new(-1, "Custom colors"), new(4, "Breathing", SupportsSpeed: true, SpeedMaximum: 5)],
+                        "Light Bar")
+                ]
+            };
+
+            vm = new MainViewModel(hw);
+            window = new KeyboardWindow
+            {
+                DataContext = vm,
+                Left = 120,
+                Top = 80,
+                ShowActivated = false,
+                ShowInTaskbar = false
+            };
+            window.Show();
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+            double initialWidth = window.Width;
+            double initialLeft = window.Left;
+            double initialTop = window.Top;
+
+            // Switch to Turbo Key -> window width and position remain stable
+            vm.SelectedLightingDevice = hw.Devices[1];
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.AreEqual(initialWidth, window.Width, 0.5);
+            Assert.AreEqual(initialLeft, window.Left, 0.5);
+            Assert.AreEqual(initialTop, window.Top, 0.5);
+            Assert.AreEqual(SecondaryDevicePreviewKind.TurboKey, vm.SecondaryPreviewKind);
+            Assert.IsTrue(vm.SecondaryLightingModes.Any(m => m.Kind == SecondaryLightingModeKind.SyncWithKeyboard));
+            Assert.IsTrue(vm.SecondaryLightingModes.Any(m => m.Kind == SecondaryLightingModeKind.Off));
+            Assert.IsTrue(vm.ShowSecondaryColorEditor);
+            Assert.AreEqual("#11AAFF", vm.SecondaryColorHex);
+            Assert.AreEqual(65, vm.SecondaryBrightness);
+
+            // Switch to Sync With Keyboard -> independent settings remain preserved; independent controls collapse
+            vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Kind == SecondaryLightingModeKind.SyncWithKeyboard);
+            Assert.IsFalse(vm.ShowSecondaryBrightness);
+            Assert.IsFalse(vm.ShowSecondaryColorEditor);
+            Assert.IsFalse(vm.ShowSecondarySpeed);
+            Assert.AreEqual("#11AAFF", vm.DeviceLightingColorHex);
+            Assert.AreEqual(65, vm.DeviceLightingBrightness);
+
+            // Switch to Mode -> exposes brightness & Customize Mode Colors
+            vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Kind == SecondaryLightingModeKind.FollowMode);
+            Assert.IsTrue(vm.ShowSecondaryBrightness);
+            Assert.IsTrue(vm.ShowSecondaryCustomizeModeColors);
+            Assert.IsFalse(vm.ShowSecondaryColorEditor);
+
+            // Switch to Neon -> hides color editor, shows speed & brightness
+            vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Name == "Neon");
+            Assert.IsTrue(vm.ShowSecondaryBrightness);
+            Assert.IsTrue(vm.ShowSecondarySpeed);
+            Assert.IsFalse(vm.ShowSecondaryColorEditor);
+
+            // Switch to Off -> collapses all parameter controls
+            vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Kind == SecondaryLightingModeKind.Off);
+            Assert.IsFalse(vm.ShowSecondaryBrightness);
+            Assert.IsFalse(vm.ShowSecondarySpeed);
+            Assert.IsFalse(vm.ShowSecondaryColorEditor);
+            Assert.IsFalse(vm.DeviceLightingEnabled);
+
+            // Switch to Cover Logo -> migrated legacy Enabled=false becomes Off while preserving Brightness=75 & Color=#FF4400
+            vm.SelectedLightingDevice = hw.Devices[2];
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.AreEqual(initialWidth, window.Width, 0.5);
+            Assert.AreEqual(SecondaryDevicePreviewKind.CoverLogo, vm.SecondaryPreviewKind);
+            Assert.AreEqual(SecondaryLightingModeKind.Off, vm.SelectedSecondaryLightingMode?.Kind);
+            Assert.AreEqual(75, vm.CoverBrightness);
+            Assert.AreEqual("#FF4400", vm.CoverHexColor);
+
+            vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Value == 1);
+            Assert.IsTrue(vm.ShowSecondaryColorEditor);
+            Assert.IsTrue(vm.ShowSecondaryBrightness);
+            Assert.AreEqual(75, vm.SecondaryBrightness);
+
+            // Switch to Dynamic Bar -> no Sync With Keyboard, shows Sync All LEDs + LED grid in Static
+            vm.SelectedLightingDevice = hw.Devices[3];
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.AreEqual(initialWidth, window.Width, 0.5);
+            Assert.AreEqual(SecondaryDevicePreviewKind.LightBar, vm.SecondaryPreviewKind);
+            Assert.IsFalse(vm.SecondaryLightingModes.Any(m => m.Kind == SecondaryLightingModeKind.SyncWithKeyboard));
+            vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Value == -1);
+            Assert.IsTrue(vm.ShowSecondarySyncAllLeds);
+            Assert.IsTrue(vm.ShowSecondaryIndividualLedGrid);
+            Assert.IsTrue(vm.ShowSecondaryColorEditor);
+        }
+        finally
+        {
+            window?.Close();
+            vm?.Dispose();
+            store.Save(original);
+        }
+    });
+
+    [TestMethod]
+    public void SecondaryDevicePreview_RendersAllDeviceKindsAndOffStateCleanly() => RunWithResources(() =>
+    {
+        var leds = new ObservableCollection<LightingLedEditor>
+        {
+            new(new(0, "LED 1"), "#FF0000"),
+            new(new(1, "LED 2"), "#00FF00"),
+            new(new(2, "LED 3"), "#0000FF")
+        };
+
+        foreach (var kind in new[] { SecondaryDevicePreviewKind.TurboKey, SecondaryDevicePreviewKind.CoverLogo, SecondaryDevicePreviewKind.LightBar })
+        {
+            var preview = new SecondaryDevicePreview
+            {
+                DeviceKind = kind,
+                ColorHex = "#00AEC7",
+                Brightness = 80,
+                EffectMode = SecondaryPreviewEffectKind.Static,
+                LedColors = leds,
+                ShowInteractiveLeds = kind == SecondaryDevicePreviewKind.LightBar
+            };
+            preview.Measure(new Size(640, 200));
+            preview.Arrange(new Rect(0, 0, 640, 168));
+            Assert.AreEqual(168.0, preview.DesiredSize.Height, 0.5);
+
+            preview.EffectMode = SecondaryPreviewEffectKind.Off;
+            preview.Brightness = 0;
+            preview.InvalidateVisual();
+        }
+    });
+
+    [TestMethod]
+    public void AnimationEditorPanel_DeletesInstantlyWithoutModalAndNeutralMenuIcon() => RunWithResources(() =>
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "PreySenseAnimDelTests_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var host = new LocalLightingEditorHost(tempRoot);
+            var starter = host.CreateStarterAnimation("Sweep", LightingRgb.PredatorTeal)!;
+            host.SaveAnimation(starter);
+
+            var panel = new AnimationEditorPanel();
+            panel.Initialize(host, LightingKeyboardTopology.FourZone);
+            Assert.HasCount(1, host.ListAnimations());
+
+            var deleteMenu = (MenuItem)panel.FindName("MenuDeleteAnim");
+            Assert.IsNotNull(deleteMenu);
+            if (deleteMenu.Icon is ThemedIcon icon)
+                Assert.AreEqual(DependencyProperty.UnsetValue, icon.ReadLocalValue(ThemedIcon.ForegroundProperty));
+
+            deleteMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.IsEmpty(host.ListAnimations(), "Delete animation should execute immediately without a confirmation dialog.");
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    });
+
+    [TestMethod]
+    public void HardwarePreviewEffects_ZoomExpandsFromMiddleAndDiscoRandomizesZones()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "PreySenseHwPreviewTests_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var host = new LocalLightingEditorHost(tempRoot);
+            var settings = new LightingStudioSettings();
+            var earlyCells = new LightingRgb[LightingCellGeometry.CellCount];
+            var peakCells = new LightingRgb[LightingCellGeometry.CellCount];
+            var cycle2Cells = new LightingRgb[LightingCellGeometry.CellCount];
+
+            var zoomState = host.CreatePreviewState("kb-zoom");
+            // Early in cycle 0: middle zones (1, 2) illuminate before outer edges (0, 3)
+            host.RenderEffectPreview("kb-zoom", 0.35, 0.016, settings, false, Array.Empty<int>(), earlyCells, zoomState);
+            var earlyZones = new LightingRgb[4];
+            LightingCellGeometry.AverageIntoZones(earlyCells, earlyZones);
+            int earlyMid = earlyZones[1].R + earlyZones[1].G + earlyZones[1].B;
+            int earlyEdge = earlyZones[0].R + earlyZones[0].G + earlyZones[0].B;
+            Assert.IsGreaterThan(earlyEdge, earlyMid, "Zoom should expand from the middle zones outward.");
+
+            // Mid-cycle peak: all zones illuminated
+            host.RenderEffectPreview("kb-zoom", 1.0, 0.016, settings, false, Array.Empty<int>(), peakCells, zoomState);
+            var peakZones = new LightingRgb[4];
+            LightingCellGeometry.AverageIntoZones(peakCells, peakZones);
+            Assert.IsGreaterThan(0, peakZones[0].R + peakZones[0].G + peakZones[0].B);
+
+            // Cycle 1: switches color
+            host.RenderEffectPreview("kb-zoom", 2.95, 0.016, settings, false, Array.Empty<int>(), cycle2Cells, zoomState);
+            var c2Zones = new LightingRgb[4];
+            LightingCellGeometry.AverageIntoZones(cycle2Cells, c2Zones);
+            Assert.AreNotEqual(peakZones[1], c2Zones[1], "Zoom should change color each cycle.");
+
+            // Disco lights multiple zones with distinct colors
+            var discoState = host.CreatePreviewState("kb-disco");
+            var discoCells = new LightingRgb[LightingCellGeometry.CellCount];
+            host.RenderEffectPreview("kb-disco", 0.55, 0.016, settings, false, Array.Empty<int>(), discoCells, discoState);
+            var discoZones = new LightingRgb[4];
+            LightingCellGeometry.AverageIntoZones(discoCells, discoZones);
+            Assert.IsGreaterThan(1, discoZones.Where(z => z != LightingRgb.Black).Distinct().Count());
+        }
+        finally
+        {
             if (Directory.Exists(tempRoot))
                 Directory.Delete(tempRoot, recursive: true);
         }

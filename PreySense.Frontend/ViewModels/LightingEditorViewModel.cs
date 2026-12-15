@@ -497,6 +497,8 @@ public sealed class LightingEditorViewModel : ObservableObject
             var targetLed = _main.LightingLedEditors.FirstOrDefault(l => l.Index == cell || string.Equals(l.Name, keyName, StringComparison.OrdinalIgnoreCase));
             if (targetLed != null)
                 targetLed.ColorHex = color.ToHex();
+            if (string.Equals(_main.LightingEffectTag, "RS:custom", StringComparison.OrdinalIgnoreCase))
+                _main.ScheduleKeyboardPaintedCommit();
         }
         else
         {
@@ -530,84 +532,6 @@ public sealed class LightingEditorViewModel : ObservableObject
             _main.IsRgbSyncZonesEnabled = true;
             _main.SetZoneColor(hex);
         }
-    }
-
-    public LightingProfileData CaptureProfile(string name)
-    {
-        var keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (_main.IsPerKeyKeyboard)
-        {
-            foreach (var led in _main.LightingLedEditors)
-            {
-                if (LightingRgb.TryParse(led.ColorHex, out var rgb) && rgb != LightingRgb.Black)
-                    keys[led.Name] = rgb.ToBareHex();
-            }
-        }
-        else
-        {
-            for (int i = 0; i < _main.ZoneColorChoices.Count; i++)
-                keys[$"Zone {i + 1}"] = _main.ZoneColorChoices[i].ColorHex.TrimStart('#');
-        }
-
-        return new LightingProfileData
-        {
-            Name = name,
-            Effect = SelectedEffect?.Id ?? _host.Settings.ActiveEffectId,
-            Color = _host.Settings.Color.ToBareHex(),
-            Color2 = _host.Settings.Color2.ToBareHex(),
-            Speed = _host.Settings.Speed,
-            AutoColor = _host.Settings.AutoColor,
-            Overlay = _selectedOverlay is { Id: not "__NONE__" } ov ? ov.Id : null,
-            Brightness = _main.IsPerKeyKeyboard ? _main.DeviceLightingBrightness : _main.RgbBrightness,
-            Keys = keys
-        };
-    }
-
-    public void ApplyProfile(LightingProfileData profile)
-    {
-        if (LightingRgb.TryParse(profile.Color, out var c1)) _host.Settings.Color = c1;
-        if (LightingRgb.TryParse(profile.Color2, out var c2)) _host.Settings.Color2 = c2;
-        _host.Settings.Speed = Math.Clamp(profile.Speed, 0.1, 4.0);
-        _host.Settings.AutoColor = profile.AutoColor;
-
-        int speedPct = Math.Clamp((int)Math.Round((_host.Settings.Speed - 0.2) / 2.8 * 100.0), 0, 100);
-        if (_main.IsPerKeyKeyboard)
-        {
-            _main.DeviceLightingColorHex = _host.Settings.Color.ToHex();
-            if (profile.Brightness >= 0) _main.DeviceLightingBrightness = Math.Clamp(profile.Brightness, 0, 100);
-            _main.DeviceLightingSpeed = speedPct;
-        }
-        else
-        {
-            _main.SelectedHexColor = _host.Settings.Color.ToHex();
-            if (profile.Brightness >= 0) _main.RgbBrightness = Math.Clamp(profile.Brightness, 0, 100);
-            _main.RgbSpeed = speedPct;
-        }
-
-        if (profile.Keys.Count > 0)
-        {
-            foreach (var (keyLabel, hex) in profile.Keys)
-            {
-                if (!LightingRgb.TryParse(hex, out var rgb)) continue;
-                if (LightingCellGeometry.FindByLabel(keyLabel) is { } pk)
-                    _host.SetPaintedCell(pk.Cell, rgb);
-                var led = _main.LightingLedEditors.FirstOrDefault(l => string.Equals(l.Name, keyLabel, StringComparison.OrdinalIgnoreCase));
-                if (led != null) led.ColorHex = rgb.ToHex();
-                var zone = _main.ZoneColorChoices.FirstOrDefault(z => string.Equals(z.Name, keyLabel, StringComparison.OrdinalIgnoreCase));
-                if (zone != null) zone.ColorHex = rgb.ToHex();
-            }
-        }
-
-        var effects = _host.GetEffects(Topology);
-        var target = effects.FirstOrDefault(e => string.Equals(e.Id, profile.Effect, StringComparison.OrdinalIgnoreCase))
-                     ?? effects.FirstOrDefault();
-        if (target != null)
-            SelectedEffect = target;
-
-        SelectedOverlay = string.IsNullOrWhiteSpace(profile.Overlay)
-            ? OverlayEffects.FirstOrDefault()
-            : OverlayEffects.FirstOrDefault(o => string.Equals(o.Id, profile.Overlay, StringComparison.OrdinalIgnoreCase))
-              ?? OverlayEffects.FirstOrDefault();
     }
 
     private void ApplySelectedEffectToMain(LightingEffectDescriptor effect)

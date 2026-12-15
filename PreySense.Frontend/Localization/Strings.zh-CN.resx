@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -2067,9 +2067,6 @@
   <data name="Lighting_Keyboard_Preview_Hint" xml:space="preserve">
     <value>开启拖动涂色时点击或拖动按键即可上色；右键可擦除。</value>
   </data>
-  <data name="Lighting_Follow_Mode_Desc" xml:space="preserve">
-    <value>颜色和亮度自动跟随当前性能模式。</value>
-  </data>
   <data name="Lighting_Customize_Mode_Colors" xml:space="preserve">
     <value>自定义模式颜色</value>
   </data>
@@ -2322,9 +2319,6 @@
   <data name="Lighting_Anim_Default_Stem" xml:space="preserve">
     <value>动画</value>
   </data>
-  <data name="Lighting_Anim_Empty" xml:space="preserve">
-    <value>暂无动画。点击新建开始创作。</value>
-  </data>
   <data name="Lighting_Anim_Frame_0_of_1" xml:space="preserve">
     <value>第 {0} / {1} 帧</value>
   </data>
@@ -2349,9 +2343,6 @@
   <data name="Lighting_Anim_Exported" xml:space="preserve">
     <value>动画已导出。</value>
   </data>
-  <data name="Lighting_Confirm_Delete" xml:space="preserve">
-    <value>确认删除</value>
-  </data>
   <data name="Lighting_Error_FileNotFound" xml:space="preserve">
     <value>找不到动画文件。</value>
   </data>
@@ -2360,30 +2351,6 @@
   </data>
   <data name="Lighting_Error_InvalidAnimation" xml:space="preserve">
     <value>无效的灯光动画 JSON 文件。</value>
-  </data>
-  <data name="Lighting_Profiles_Header" xml:space="preserve">
-    <value>灯光配置文件</value>
-  </data>
-  <data name="Lighting_Profile_Load" xml:space="preserve">
-    <value>加载</value>
-  </data>
-  <data name="Lighting_Profile_Name_Placeholder" xml:space="preserve">
-    <value>配置文件名称</value>
-  </data>
-  <data name="Lighting_Profile_Name_Required" xml:space="preserve">
-    <value>请先输入配置文件名称。</value>
-  </data>
-  <data name="Lighting_Profile_Load_Failed_0" xml:space="preserve">
-    <value>无法读取配置文件“{0}”。</value>
-  </data>
-  <data name="Lighting_Profile_Loaded_0" xml:space="preserve">
-    <value>已加载配置文件“{0}”。</value>
-  </data>
-  <data name="Lighting_Profile_Deleted_0" xml:space="preserve">
-    <value>已删除配置文件“{0}”。</value>
-  </data>
-  <data name="Lighting_Profile_Saved_0" xml:space="preserve">
-    <value>已保存配置文件“{0}”。</value>
   </data>
   <data name="Lighting_Anim_Undo_Tooltip" xml:space="preserve">
     <value>撤销 (Ctrl+Z)</value>

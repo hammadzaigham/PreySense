@@ -29,8 +29,6 @@ public partial class KeyboardWindow : Window
     private string? _previewEffectId;
     private double _lastPreviewTime;
 
-    private bool _isUpdatingHexText;
-    private bool _isUpdatingCoverColorWheel;
     private bool _isLoaded;
     private bool _studioInitialized;
     private MainViewModel? _boundVm;
@@ -114,6 +112,18 @@ public partial class KeyboardWindow : Window
         var host = studio.Host;
 
         StudioColorEditor.AttachHost(host);
+        SecondaryColorEditor.AttachHost(host);
+        SecondaryColorEditor.DraftColorChanged += (_, rgb) =>
+        {
+            if (!_isLoaded) return;
+            SecondaryPreview?.SetCurrentValue(SecondaryDevicePreview.ColorHexProperty, rgb.ToHex());
+        };
+        SecondaryColorEditor.ColorChanged += (_, rgb) =>
+        {
+            if (!_isLoaded || DataContext is not MainViewModel currentVm) return;
+            currentVm.SecondaryColorHex = rgb.ToHex();
+            SecondaryPreview?.InvalidateProperty(SecondaryDevicePreview.ColorHexProperty);
+        };
         StudioColorEditor.ColorChanged += (slot, rgb) =>
         {
             if (!_isLoaded || DataContext is not MainViewModel currentVm) return;
@@ -215,16 +225,6 @@ public partial class KeyboardWindow : Window
                 UpdateActiveTimers();
             }
         };
-
-        ProfilesPanel.Initialize(
-            host,
-            name => vm.LightingStudio.CaptureProfile(name),
-            profile =>
-            {
-                vm.LightingStudio.ApplyProfile(profile);
-                SyncFromViewModel(vm);
-                UpdateActiveTimers();
-            });
     }
 
     private void SyncFromViewModel(MainViewModel vm)
@@ -243,31 +243,9 @@ public partial class KeyboardWindow : Window
             var s = vm.LightingStudio.Host.Settings;
             StudioColorEditor.SetColors(s.Color, s.Color2, s.AutoColor);
 
-            switch (vm.CoverLightingMode)
-            {
-                case 4: ComboCoverMode.SelectedIndex = 0; break;
-                case 2: ComboCoverMode.SelectedIndex = 2; break;
-                case 3: ComboCoverMode.SelectedIndex = 3; break;
-                default: ComboCoverMode.SelectedIndex = 1; break;
-            }
-            UpdateCoverModePanels(vm.CoverLightingMode);
+            var secRgb = LightingRgb.ParseOrDefault(vm.SecondaryColorHex, LightingRgb.PredatorTeal);
+            SecondaryColorEditor.SetColors(secRgb, LightingRgb.SecondaryPink, autoColor: false);
 
-            _isUpdatingCoverColorWheel = true;
-            _isUpdatingHexText = true;
-            try
-            {
-                var drawingColor = System.Drawing.ColorTranslator.FromHtml(vm.CoverHexColor);
-                CoverColorWheel.SelectedColor = Color.FromRgb(drawingColor.R, drawingColor.G, drawingColor.B);
-                if (TextCoverHexColorInput != null) TextCoverHexColorInput.Text = vm.CoverHexColor;
-            }
-            catch { }
-            finally
-            {
-                _isUpdatingHexText = false;
-                _isUpdatingCoverColorWheel = false;
-            }
-
-            SyncCoverPresetSelection(vm);
             UpdateLightingEffectTag(vm);
             UpdatePreviewSnapshot(vm);
             UpdateResponsiveEditorLayout();
@@ -301,53 +279,55 @@ public partial class KeyboardWindow : Window
     {
         double workWidth = GetMonitorWorkAreaWidthDip();
         double workHeight = GetMonitorWorkAreaHeightDip();
-        if (vm.IsWideLightingWindow)
-        {
-            Width = Math.Min(1040, Math.Max(540, workWidth - 48));
-            Height = Math.Min(880, Math.Max(540, workHeight - 48));
-            MaxHeight = Math.Max(540, workHeight - 48);
-            SizeToContent = SizeToContent.Manual;
-        }
-        else
-        {
-            Width = Math.Min(540, Math.Max(420, workWidth - 48));
-            MaxHeight = Math.Max(420, workHeight - 48);
-            SizeToContent = SizeToContent.Height;
-        }
+        Width = Math.Min(940, Math.Max(540, workWidth - 48));
+        MaxHeight = Math.Max(460, workHeight - 48);
+        SizeToContent = SizeToContent.Height;
         UpdateResponsiveEditorLayout();
     }
 
     private void UpdateResponsiveEditorLayout()
     {
-        if (CardEffectEditor == null || CardColorEditor == null || ColEditorGap == null || ColEditorRight == null)
-            return;
-
-        bool showColors = DataContext is MainViewModel vm && vm.LightingStudio.ShowColorControls;
         double effectiveWidth = double.IsNaN(ActualWidth) || ActualWidth <= 0 ? Width : ActualWidth;
+        bool narrow = effectiveWidth < 760;
 
-        if (!showColors)
+        if (CardEffectEditor != null && CardColorEditor != null && ColEditorGap != null && ColEditorRight != null)
         {
-            ColEditorGap.Width = new GridLength(0);
-            ColEditorRight.Width = new GridLength(0);
-            Grid.SetColumn(CardColorEditor, 0);
-            Grid.SetRow(CardColorEditor, 1);
-            CardColorEditor.Margin = new Thickness(0);
+            bool showColors = DataContext is MainViewModel vm && vm.LightingStudio.ShowColorControls;
+            ApplyTwoColumnLayout(CardColorEditor, ColEditorGap, ColEditorRight, showColors, narrow);
         }
-        else if (effectiveWidth < 760)
+
+        if (CardSecondaryModeEditor != null && CardSecondaryColorEditor != null && ColSecondaryEditorGap != null && ColSecondaryEditorRight != null)
         {
-            ColEditorGap.Width = new GridLength(0);
-            ColEditorRight.Width = new GridLength(0);
-            Grid.SetColumn(CardColorEditor, 0);
-            Grid.SetRow(CardColorEditor, 1);
-            CardColorEditor.Margin = new Thickness(0, 10, 0, 0);
+            bool showSecondaryColors = DataContext is MainViewModel vm && vm.ShowSecondaryColorEditor;
+            ApplyTwoColumnLayout(CardSecondaryColorEditor, ColSecondaryEditorGap, ColSecondaryEditorRight, showSecondaryColors, narrow);
+        }
+    }
+
+    private static void ApplyTwoColumnLayout(Border rightCard, ColumnDefinition gapCol, ColumnDefinition rightCol, bool showRight, bool narrow)
+    {
+        if (!showRight)
+        {
+            gapCol.Width = new GridLength(0);
+            rightCol.Width = new GridLength(0);
+            Grid.SetColumn(rightCard, 0);
+            Grid.SetRow(rightCard, 1);
+            rightCard.Margin = new Thickness(0);
+        }
+        else if (narrow)
+        {
+            gapCol.Width = new GridLength(0);
+            rightCol.Width = new GridLength(0);
+            Grid.SetColumn(rightCard, 0);
+            Grid.SetRow(rightCard, 1);
+            rightCard.Margin = new Thickness(0, 10, 0, 0);
         }
         else
         {
-            ColEditorGap.Width = new GridLength(10);
-            ColEditorRight.Width = new GridLength(1, GridUnitType.Star);
-            Grid.SetColumn(CardColorEditor, 2);
-            Grid.SetRow(CardColorEditor, 0);
-            CardColorEditor.Margin = new Thickness(0);
+            gapCol.Width = new GridLength(10);
+            rightCol.Width = new GridLength(1, GridUnitType.Star);
+            Grid.SetColumn(rightCard, 2);
+            Grid.SetRow(rightCard, 0);
+            rightCard.Margin = new Thickness(0);
         }
     }
 
@@ -578,13 +558,19 @@ public partial class KeyboardWindow : Window
             var rgb = LightingRgb.ParseOrDefault(vm.SelectedHexColor, LightingRgb.PredatorTeal);
             StudioColorEditor.SetColors(rgb, vm.LightingStudio.Host.Settings.Color2, vm.LightingStudio.Host.Settings.AutoColor);
         }
-        else if (e.PropertyName is nameof(MainViewModel.IsWideLightingWindow) or nameof(MainViewModel.ShowKeyboardLayout) or nameof(MainViewModel.IsUnifiedKeyboardEditorVisible))
+        else if (e.PropertyName is nameof(MainViewModel.IsWideLightingWindow) or nameof(MainViewModel.ShowKeyboardLayout) or nameof(MainViewModel.IsUnifiedKeyboardEditorVisible) or nameof(MainViewModel.IsSecondaryDeviceEditorVisible) or nameof(MainViewModel.ShowSecondaryColorEditor))
         {
             UpdateLightingWindowWidth(vm);
         }
-        else if (e.PropertyName is nameof(MainViewModel.IsCoverSyncWithKeyboard) or nameof(MainViewModel.CoverLightingMode))
+        else if (e.PropertyName is nameof(MainViewModel.SecondaryColorHex) or nameof(MainViewModel.SelectedSecondaryLightingMode))
         {
-            UpdateCoverModePanels(vm.CoverLightingMode);
+            var secRgb = LightingRgb.ParseOrDefault(vm.SecondaryColorHex, LightingRgb.PredatorTeal);
+            SecondaryColorEditor.SetColors(secRgb, LightingRgb.SecondaryPink, autoColor: false);
+            UpdateResponsiveEditorLayout();
+        }
+        else if (e.PropertyName == nameof(MainViewModel.SecondaryBrightness))
+        {
+            SecondaryPreview?.InvalidateProperty(SecondaryDevicePreview.BrightnessProperty);
         }
         else if (e.PropertyName == nameof(MainViewModel.SelectedZonePreset))
         {
@@ -679,162 +665,17 @@ public partial class KeyboardWindow : Window
             row.ValueText = $"{Math.Round(e.NewValue):0}%";
     }
 
+    private void SecondaryBrightness_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (sender is SettingSliderRow row)
+            row.ValueText = $"{Math.Round(e.NewValue):0}%";
+        SecondaryPreview?.SetCurrentValue(SecondaryDevicePreview.BrightnessProperty, (int)Math.Round(e.NewValue));
+    }
+
     private void NumericSlider_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (sender is SettingSliderRow row)
             row.ValueText = $"{Math.Round(e.NewValue):0}";
-    }
-
-    // ---- Auxiliary / Cover / Shared Mode Controls ----
-
-    private void CoverColorWheel_DraftColorChanged(object? sender, Color color)
-    {
-        _isUpdatingHexText = true;
-        TextCoverHexColorInput.Text = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
-        _isUpdatingHexText = false;
-    }
-
-    private void CoverColorWheel_ColorChanged(object? sender, Color color)
-    {
-        if (!_isLoaded || _isUpdatingCoverColorWheel || DataContext is not MainViewModel vm)
-            return;
-
-        string hex = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
-        vm.CoverHexColor = hex;
-        if (ComboCoverPresets != null && ComboCoverPresets.SelectedIndex != 0)
-            ComboCoverPresets.SelectedIndex = 0;
-        if (!_isUpdatingHexText && TextCoverHexColorInput != null)
-        {
-            _isUpdatingHexText = true;
-            TextCoverHexColorInput.Text = hex;
-            _isUpdatingHexText = false;
-        }
-    }
-
-    private void TextCoverHexColorInput_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (!_isLoaded || _isUpdatingHexText || DataContext is not MainViewModel vm) return;
-        string text = TextCoverHexColorInput.Text?.Trim() ?? "";
-        if (!text.StartsWith('#')) text = "#" + text;
-        if (text.Length == 7)
-        {
-            try
-            {
-                var col = (Color)ColorConverter.ConvertFromString(text);
-                if (string.Equals(text, vm.CoverHexColor, StringComparison.OrdinalIgnoreCase)) return;
-                vm.CoverHexColor = text;
-                if (ComboCoverPresets != null && ComboCoverPresets.SelectedIndex != 0)
-                    ComboCoverPresets.SelectedIndex = 0;
-                _isUpdatingHexText = true;
-                _isUpdatingCoverColorWheel = true;
-                CoverColorWheel.SelectedColor = col;
-                _isUpdatingCoverColorWheel = false;
-                _isUpdatingHexText = false;
-            }
-            catch
-            {
-                _isUpdatingCoverColorWheel = false;
-                _isUpdatingHexText = false;
-            }
-        }
-    }
-
-    private void ComboCoverMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_isLoaded) return;
-        if (ComboCoverMode?.SelectedItem is ComboBoxItem { Tag: string tag } && DataContext is MainViewModel vm)
-        {
-            vm.SetCoverModeCommand.Execute(tag);
-            if (int.TryParse(tag, out int mode))
-                UpdateCoverModePanels(mode);
-        }
-    }
-
-    private void SyncCoverPresetSelection(MainViewModel vm)
-    {
-        if (ComboCoverPresets == null) return;
-        int targetIndex = 0;
-        string hex = (vm.CoverHexColor ?? string.Empty).Trim();
-        for (int i = 1; i < ComboCoverPresets.Items.Count; i++)
-        {
-            if (ComboCoverPresets.Items[i] is not ComboBoxItem { Tag: string tag } ||
-                string.Equals(tag, "Custom", StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            string presetHex = tag switch
-            {
-                "Predator" => "#00AEC7", "Fire" => "#FF0033", "Amber" => "#F59E0B", "Neon" => "#FF007F",
-                "Matrix" => "#00FF66", "White" => "#FFFFFF", "Purple" => "#8B00FF", "Sunset" => "#FF6B00",
-                "Ocean" => "#0077B6", "Sakura" => "#FF8FAB", "Toxic" => "#39FF14", "Lava" => "#FF4500",
-                "Midnight" => "#3A0CA3", "Ice" => "#48CAE4", "Vapor" => "#FF71CE", _ => string.Empty
-            };
-            if (!string.IsNullOrEmpty(presetHex) && string.Equals(hex, presetHex, StringComparison.OrdinalIgnoreCase))
-            {
-                targetIndex = i;
-                break;
-            }
-            if (i == 1 && string.IsNullOrEmpty(hex)) targetIndex = 1;
-        }
-
-        if (ComboCoverPresets.SelectedIndex != targetIndex)
-        {
-            bool wasLoaded = _isLoaded;
-            _isLoaded = false;
-            try { ComboCoverPresets.SelectedIndex = targetIndex; }
-            finally { _isLoaded = wasLoaded; }
-        }
-    }
-
-    private void ComboCoverPresets_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_isLoaded) return;
-        if (ComboCoverPresets?.SelectedItem is ComboBoxItem { Tag: string preset } &&
-            !string.Equals(preset, "Custom", StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(preset, "None", StringComparison.OrdinalIgnoreCase) &&
-            DataContext is MainViewModel vm)
-        {
-            _isUpdatingCoverColorWheel = true;
-            _isUpdatingHexText = true;
-            try
-            {
-                vm.ApplyCoverPresetCommand.Execute(preset);
-                var drawingColor = System.Drawing.ColorTranslator.FromHtml(vm.CoverHexColor);
-                CoverColorWheel.SelectedColor = Color.FromRgb(drawingColor.R, drawingColor.G, drawingColor.B);
-                if (TextCoverHexColorInput != null) TextCoverHexColorInput.Text = vm.CoverHexColor;
-            }
-            finally
-            {
-                _isUpdatingHexText = false;
-                _isUpdatingCoverColorWheel = false;
-            }
-        }
-    }
-
-    private void UpdateCoverModePanels(int coverMode)
-    {
-        bool isStatic = coverMode == 1;
-        bool isMode = coverMode == 4;
-        bool sync = DataContext is MainViewModel vm && vm.IsCoverSyncWithKeyboard;
-        if (PanelCoverColorWheel != null)
-            PanelCoverColorWheel.Visibility = (isStatic && !sync && !isMode) ? Visibility.Visible : Visibility.Collapsed;
-        if (PanelCoverSpeed != null)
-            PanelCoverSpeed.Visibility = (!isStatic && !sync && !isMode) ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void DeviceKeyColor_Picked(object? sender, Color color)
-    {
-        if (DataContext is MainViewModel vm)
-            vm.SetSelectedLightingKeysColor($"#{color.R:X2}{color.G:X2}{color.B:X2}");
-    }
-
-    private void DeviceColorWheel_DraftColorChanged(object? sender, Color color)
-    {
-        TextDeviceHexColorInput.Text = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
-    }
-
-    private void IndividualLightingColorWheel_DraftColorChanged(object? sender, Color color)
-    {
-        TextIndividualHexColorInput.Text = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
     }
 
     private double GetMonitorWorkAreaWidthDip()

@@ -32,9 +32,6 @@ public partial class MainViewModel
         _isApplyingLighting = true;
         try
         {
-            if (IsCoverSyncWithKeyboard && (work & (LightingWork.Keyboard | LightingWork.Cover | LightingWork.Brightness)) != 0)
-                MirrorCoverFromKeyboard();
-
             string selected = SelectedHexColor;
             string z1 = _zoneHexColors[0], z2 = _zoneHexColors[1], z3 = _zoneHexColors[2], z4 = _zoneHexColors[3];
             int brightness = RgbBrightness;
@@ -75,7 +72,7 @@ public partial class MainViewModel
                 PaintedKeys = paintedKeys,
             }, new()
             {
-                Enabled = CoverBrightness > 0, Mode = CoverLightingMode, ColorHex = CoverHexColor,
+                Enabled = CoverLightingMode != 0 && (CoverLightingMode == 4 || CoverBrightness > 0), Mode = CoverLightingMode, ColorHex = CoverHexColor,
                 Brightness = CoverBrightness, Speed = CoverSpeed, SyncWithKeyboard = IsCoverSyncWithKeyboard
             }, work, SavedKeyboardBrightness: RgbBrightness);
         }
@@ -212,16 +209,20 @@ public partial class MainViewModel
         if (wroteCover)
         {
             bool syncKeyboardMode = cover.SyncWithKeyboard && keyboardMode;
-            bool modeCover = syncKeyboardMode || cover.Mode == 4;
-            bool coverEnabled = modeCover ? sharedLighting.ModeBrightness > 0 : cover.Enabled;
+            bool modeCover = syncKeyboardMode || (!cover.SyncWithKeyboard && cover.Mode == 4);
+            bool coverEnabled = cover.SyncWithKeyboard
+                ? (syncKeyboardMode ? sharedLighting.ModeBrightness > 0 : brightness > 0)
+                : (modeCover ? sharedLighting.ModeBrightness > 0 : (cover.Mode != 0 && cover.Enabled));
             int mode = !coverEnabled ? 0 : cover.SyncWithKeyboard
                 ? SyncedCoverModeFromKeyboardEffect(keyboard.EffectTag)
                 : cover.Mode == 4 ? 1 : cover.Mode;
-            var coverColor = syncKeyboardMode || cover.Mode == 4
+            var coverColor = modeCover
                 ? ParseColorOrDefault(ModeKeyLighting.SharedColorFor(sharedLighting.PowerModeColors, ActivePowerMode))
-                : ParseColorOrDefault(cover.ColorHex);
+                : cover.SyncWithKeyboard
+                    ? ParseColorOrDefault(ModeKeyColorFromKeyboardConfig(keyboard))
+                    : ParseColorOrDefault(cover.ColorHex);
             _hw.SetCoverLogoLighting(mode, coverColor,
-                (byte)Math.Clamp(syncKeyboardMode || cover.Mode == 4 ? sharedLighting.ModeBrightness
+                (byte)Math.Clamp(modeCover ? sharedLighting.ModeBrightness
                     : cover.SyncWithKeyboard ? brightness : cover.Brightness, 0, 100),
                 ToHidLogoSpeed(cover.SyncWithKeyboard ? keyboard.Speed : cover.Speed), coverEnabled);
         }
