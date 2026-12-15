@@ -117,8 +117,6 @@ public sealed class LightingEditorViewModel : ObservableObject
             OnPropertyChanged(nameof(ShowPaintTools));
             OnPropertyChanged(nameof(ShowPaintActions));
             OnPropertyChanged(nameof(ShowAnimationQuickAction));
-            OnPropertyChanged(nameof(IsSelectedEffectFavorite));
-            OnPropertyChanged(nameof(CanFavoriteSelectedEffect));
             OnPropertyChanged(nameof(ActiveEffectTitle));
             if (!_isSyncing && value != null)
             {
@@ -217,7 +215,7 @@ public sealed class LightingEditorViewModel : ObservableObject
     {
         get
         {
-            if (IsModeSelected)
+            if (IsModeSelected || SelectedEffect?.IsHardwareEffect == true)
                 return false;
             if (_main.IsPerKeyKeyboard && _main.IsModeKeyFollowMode && !MainViewModel.IsSoftwareEffectTag(_main.LightingEffectTag))
                 return false;
@@ -271,20 +269,6 @@ public sealed class LightingEditorViewModel : ObservableObject
 
     public bool ShowAnimationQuickAction =>
         SelectedEffect?.Id == "animation";
-
-    public bool CanFavoriteSelectedEffect =>
-        SelectedEffect != null && SelectedEffect.Id != "mode";
-
-    public bool IsSelectedEffectFavorite =>
-        SelectedEffect != null && _host.GetFavorites().Contains(SelectedEffect.Id);
-
-    public void ToggleSelectedEffectFavorite()
-    {
-        if (SelectedEffect == null || SelectedEffect.Id == "mode") return;
-        bool next = !_host.GetFavorites().Contains(SelectedEffect.Id);
-        _host.SetFavorite(SelectedEffect.Id, next);
-        OnPropertyChanged(nameof(IsSelectedEffectFavorite));
-    }
 
     public string ActiveEffectTitle
     {
@@ -449,8 +433,6 @@ public sealed class LightingEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowPaintTools));
         OnPropertyChanged(nameof(ShowPaintActions));
         OnPropertyChanged(nameof(ShowAnimationQuickAction));
-        OnPropertyChanged(nameof(IsSelectedEffectFavorite));
-        OnPropertyChanged(nameof(CanFavoriteSelectedEffect));
         OnPropertyChanged(nameof(ActiveEffectTitle));
     }
 
@@ -671,7 +653,6 @@ public sealed class LightingEditorViewModel : ObservableObject
     private void OnHostFavoritesChanged(object? sender, EventArgs e)
     {
         RefreshFavorites();
-        OnPropertyChanged(nameof(IsSelectedEffectFavorite));
     }
 
     private void RefreshFavorites()

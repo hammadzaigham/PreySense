@@ -2139,14 +2139,8 @@
   <data name="Lighting_Keyboard_Preview_Hint" xml:space="preserve">
     <value>開啟拖曳上色時點按或拖曳按鍵即可上色；右鍵可清除。</value>
   </data>
-  <data name="Lighting_Customize_Mode_Colors" xml:space="preserve">
-    <value>自訂模式色彩</value>
-  </data>
   <data name="Lighting_Search_Effects" xml:space="preserve">
     <value>搜尋效果</value>
-  </data>
-  <data name="Lighting_Browse_Gallery" xml:space="preserve">
-    <value>瀏覽圖庫</value>
   </data>
   <data name="Lighting_Favorites" xml:space="preserve">
     <value>我的最愛</value>

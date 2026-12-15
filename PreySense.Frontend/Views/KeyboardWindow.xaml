@@ -358,79 +358,15 @@
                                         <TextBlock Text="{loc:Translate Effect}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,10"/>
 
                                         <!-- Unified Effect Selector Row -->
-                                        <Grid Margin="0,0,0,10">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-
-                                            <ComboBox Grid.Column="0" x:Name="ComboSoftwareSelect"
-                                                      MinWidth="0" Height="32" MaxDropDownHeight="360"
-                                                      HorizontalAlignment="Stretch" VerticalAlignment="Center"
-                                                      Margin="0,0,6,0"
-                                                      FontSize="{DynamicResource FontSizeControl}"
-                                                      ItemsSource="{Binding LightingStudio.AllKeyboardEffects}"
-                                                      SelectedItem="{Binding LightingStudio.SelectedEffect, Mode=TwoWay}"
-                                                      DisplayMemberPath="DefaultName"
-                                                      AutomationProperties.AutomationId="Lighting.ComboSoftwareSelect"/>
-
-                                            <Button Grid.Column="1" x:Name="BtnBrowseGallery"
-                                                    Style="{StaticResource OriginalRButtonActionStyle}"
-                                                    Width="32" Height="32" Padding="0" Margin="0,0,4,0"
-                                                    Click="BtnOpenGallery_Click"
-                                                    ToolTip="{loc:Translate Lighting_Browse_Gallery}"
-                                                    AutomationProperties.Name="{loc:Translate Lighting_Browse_Gallery}"
-                                                    AutomationProperties.AutomationId="Lighting.BtnBrowseGallery">
-                                                <controls:ThemedIcon Data="{StaticResource Lucide.LayoutGrid}" Width="15" Height="15"
-                                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                                            </Button>
-
-                                            <ToggleButton Grid.Column="2" x:Name="BtnFavoriteEffect"
-                                                          Width="32" Height="32" Padding="0"
-                                                          Cursor="Hand"
-                                                          FocusVisualStyle="{StaticResource KeyboardFocusVisualStyle}"
-                                                          Visibility="{Binding LightingStudio.CanFavoriteSelectedEffect, Converter={StaticResource BoolToVis}}"
-                                                          IsChecked="{Binding LightingStudio.IsSelectedEffectFavorite, Mode=OneWay}"
-                                                          Click="BtnFavoriteEffect_Click"
-                                                          ToolTip="{loc:Translate Lighting_Favorite_Tooltip}"
-                                                          AutomationProperties.Name="{loc:Translate Lighting_Favorite_Tooltip}"
-                                                          AutomationProperties.AutomationId="Lighting.BtnFavoriteEffect">
-                                                <ToggleButton.Style>
-                                                    <Style TargetType="ToggleButton">
-                                                        <Setter Property="Background" Value="{DynamicResource ButtonRaisedBgBrush}"/>
-                                                        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
-                                                        <Setter Property="Template">
-                                                            <Setter.Value>
-                                                                <ControlTemplate TargetType="ToggleButton">
-                                                                    <Border x:Name="Bg" Background="{TemplateBinding Background}" CornerRadius="6">
-                                                                        <Path x:Name="StarIcon"
-                                                                              Data="{StaticResource Lucide.Star}"
-                                                                              Width="15" Height="15" Stretch="Uniform"
-                                                                              Stroke="{TemplateBinding Foreground}"
-                                                                              StrokeThickness="1.6"
-                                                                              StrokeLineJoin="Round"
-                                                                              Fill="Transparent"
-                                                                              HorizontalAlignment="Center"
-                                                                              VerticalAlignment="Center"/>
-                                                                    </Border>
-                                                                    <ControlTemplate.Triggers>
-                                                                        <Trigger Property="IsMouseOver" Value="True">
-                                                                            <Setter TargetName="Bg" Property="Background" Value="{DynamicResource ButtonHoverBrush}"/>
-                                                                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-                                                                        </Trigger>
-                                                                        <Trigger Property="IsChecked" Value="True">
-                                                                            <Setter TargetName="StarIcon" Property="Fill" Value="{DynamicResource AccentBrush}"/>
-                                                                            <Setter TargetName="StarIcon" Property="Stroke" Value="{DynamicResource AccentBrush}"/>
-                                                                        </Trigger>
-                                                                    </ControlTemplate.Triggers>
-                                                                </ControlTemplate>
-                                                            </Setter.Value>
-                                                        </Setter>
-                                                    </Style>
-                                                </ToggleButton.Style>
-                                            </ToggleButton>
-                                        </Grid>
+                                        <ComboBox x:Name="ComboSoftwareSelect"
+                                                  MinWidth="0" Height="32" MaxDropDownHeight="360"
+                                                  HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                                                  Margin="0,0,0,10"
+                                                  FontSize="{DynamicResource FontSizeControl}"
+                                                  ItemsSource="{Binding LightingStudio.AllKeyboardEffects}"
+                                                  SelectedItem="{Binding LightingStudio.SelectedEffect, Mode=TwoWay}"
+                                                  DisplayMemberPath="DefaultName"
+                                                  AutomationProperties.AutomationId="Lighting.ComboSoftwareSelect"/>
 
                                         <!-- Mode Options -->
                                         <StackPanel x:Name="PanelModeFollowBanner"
@@ -445,13 +381,6 @@
                                                                        ValueText="{Binding ModeLightingBrightness, StringFormat='{}{0:0}%'}"
                                                                        DraftValueChanged="BrightnessSlider_DraftValueChanged"
                                                                        InputAutomationId="Lighting.SliderKeyboardModeBrightness"/>
-                                            <Button Style="{StaticResource OriginalRButtonActionStyle}"
-                                                    Height="32" Padding="12,0" Margin="0,4,0,0"
-                                                    HorizontalAlignment="Stretch"
-                                                    Click="BtnCustomizeModeColors_Click"
-                                                    AutomationProperties.AutomationId="Lighting.BtnCustomizeModeColors">
-                                                <TextBlock Text="{loc:Translate Lighting_Customize_Mode_Colors}" FontSize="{DynamicResource FontSizeControl}"/>
-                                            </Button>
                                         </StackPanel>
 
                                         <!-- Brightness Slider (hidden in Mode) -->
@@ -723,16 +652,6 @@
                                                                DraftValueChanged="SecondaryBrightness_DraftValueChanged"
                                                                Visibility="{Binding ShowSecondaryBrightness, Converter={StaticResource BoolToVis}}"
                                                                InputAutomationId="Lighting.SliderSecondaryBrightness"/>
-
-                                    <Button x:Name="BtnSecondaryCustomizeModeColors"
-                                            Style="{StaticResource OriginalRButtonActionStyle}"
-                                            Height="32" Padding="12,0" Margin="0,4,0,0"
-                                            HorizontalAlignment="Stretch"
-                                            Click="BtnCustomizeModeColors_Click"
-                                            Visibility="{Binding ShowSecondaryCustomizeModeColors, Converter={StaticResource BoolToVis}}"
-                                            AutomationProperties.AutomationId="Lighting.BtnSecondaryCustomizeModeColors">
-                                        <TextBlock Text="{loc:Translate Lighting_Customize_Mode_Colors}" FontSize="{DynamicResource FontSizeControl}"/>
-                                    </Button>
 
                                     <controls:SettingSliderRow x:Name="SliderSecondarySpeed"
                                                                Title="{loc:Translate Animation_Speed}"

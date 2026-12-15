@@ -2067,14 +2067,8 @@
   <data name="Lighting_Keyboard_Preview_Hint" xml:space="preserve">
     <value>पेंट मोड में कुंजियों पर क्लिक या ड्रैग करके रंग भरें; राइट-क्लिक से मिटाएं।</value>
   </data>
-  <data name="Lighting_Customize_Mode_Colors" xml:space="preserve">
-    <value>मोड रंग बदलें</value>
-  </data>
   <data name="Lighting_Search_Effects" xml:space="preserve">
     <value>इफ़ेक्ट खोजें</value>
-  </data>
-  <data name="Lighting_Browse_Gallery" xml:space="preserve">
-    <value>गैलरी देखें</value>
   </data>
   <data name="Lighting_Favorites" xml:space="preserve">
     <value>पसंदीदा</value>

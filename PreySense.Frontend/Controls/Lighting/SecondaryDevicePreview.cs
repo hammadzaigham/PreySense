@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Globalization;
 using System.Linq;
 using System.Windows;
 using System.Windows.Input;
@@ -299,76 +298,75 @@ public sealed class SecondaryDevicePreview : FrameworkElement
         double cx = w * 0.5;
         double cy = h * 0.5;
 
-        // Subtle brushed deck silhouette around the physical Turbo / Mode key
-        var deckRect = new Rect(cx - 126, cy - 54, 252, 108);
+        // Brushed perforated top deck surrounding the physical Mode / Turbo bar button
+        var deckRect = new Rect(cx - 170, cy - 48, 340, 96);
         var deckBrush = new LinearGradientBrush(
-            Color.FromRgb(23, 27, 34), Color.FromRgb(16, 19, 25), new Point(0, 0), new Point(0, 1));
-        dc.DrawRoundedRectangle(deckBrush, new Pen(new SolidColorBrush(Color.FromRgb(38, 43, 54)), 1.0), deckRect, 12, 12);
+            Color.FromRgb(26, 30, 38), Color.FromRgb(18, 21, 27), new Point(0, 0), new Point(0, 1));
+        dc.DrawRoundedRectangle(deckBrush, new Pen(new SolidColorBrush(Color.FromRgb(40, 45, 56)), 1.0), deckRect, 10, 10);
 
-        // Recessed key well
-        var wellRect = new Rect(cx - 66, cy - 34, 132, 68);
-        dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(10, 12, 16)),
-            new Pen(new SolidColorBrush(Color.FromRgb(34, 39, 48)), 1.0), wellRect, 10, 10);
+        // Micro-perforated grill vents flanking left and right of the button
+        var ventBrush = new SolidColorBrush(Color.FromRgb(11, 13, 17));
+        for (int row = 0; row < 4; row++)
+        {
+            double dy = cy - 16.5 + row * 11.0;
+            for (int col = 0; col < 7; col++)
+            {
+                double dxLeft = cx - 150 + col * 10.0;
+                double dxRight = cx + 90 + col * 10.0;
+                dc.DrawEllipse(ventBrush, null, new Point(dxLeft, dy), 1.25, 1.25);
+                dc.DrawEllipse(ventBrush, null, new Point(dxRight, dy), 1.25, 1.25);
+            }
+        }
 
-        // Ambient glow behind keycap when lit
+        // Recessed rectangular key well
+        var wellRect = new Rect(cx - 72, cy - 19, 144, 38);
+        dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(9, 11, 15)),
+            new Pen(new SolidColorBrush(Color.FromRgb(36, 41, 51)), 1.1), wellRect, 5, 5);
+
+        // Ambient glow around the keycap when lit
         if (level > 0.01)
         {
-            byte glowAlpha = (byte)Math.Clamp(Math.Round(level * 95), 0, 110);
+            byte glowAlpha = (byte)Math.Clamp(Math.Round(level * 90), 0, 105);
             var radial = new RadialGradientBrush(
                 Color.FromArgb(glowAlpha, color.R, color.G, color.B),
                 Color.FromArgb(0, color.R, color.G, color.B));
-            dc.DrawEllipse(radial, null, new Point(cx, cy - 6), 88, 50);
+            dc.DrawEllipse(radial, null, new Point(cx, cy), 92, 34);
         }
 
-        // Physical sculpted keycap
-        var keyRect = new Rect(cx - 58, cy - 27, 116, 54);
+        // Low-profile wide rectangular button matching the chassis Mode/Turbo key
+        var keyRect = new Rect(cx - 67, cy - 14.5, 134, 29);
         var keyBrush = new LinearGradientBrush(
-            Color.FromRgb(35, 40, 49), Color.FromRgb(22, 26, 33), new Point(0, 0), new Point(0, 1));
+            Color.FromRgb(37, 42, 51), Color.FromRgb(23, 27, 34), new Point(0, 0), new Point(0, 1));
         Color rimColor = level > 0.01
-            ? Blend(Color.FromRgb(56, 63, 76), color, level * 0.45)
-            : Color.FromRgb(52, 58, 70);
-        dc.DrawRoundedRectangle(keyBrush, new Pen(new SolidColorBrush(rimColor), 1.2), keyRect, 7, 7);
+            ? Blend(Color.FromRgb(56, 63, 76), color, level * 0.42)
+            : Color.FromRgb(50, 56, 68);
+        dc.DrawRoundedRectangle(keyBrush, new Pen(new SolidColorBrush(rimColor), 1.2), keyRect, 3.5, 3.5);
 
-        // Inner top bevel highlight
-        dc.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)), 1.0),
-            new Point(keyRect.Left + 8, keyRect.Top + 1.5),
-            new Point(keyRect.Right - 8, keyRect.Top + 1.5));
+        // Subtle inner top bevel
+        dc.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(26, 255, 255, 255)), 0.9),
+            new Point(keyRect.Left + 5, keyRect.Top + 1.4),
+            new Point(keyRect.Right - 5, keyRect.Top + 1.4));
 
-        // Illuminated LED bar along upper key face
-        var ledRect = new Rect(cx - 22, keyRect.Top + 11, 44, 5.5);
+        // Centered horizontal LED slit inside the keycap
+        var ledRect = new Rect(cx - 32, cy - 2.2, 64, 4.4);
         if (level > 0.01)
         {
             var barGlow = new RadialGradientBrush(
-                Color.FromArgb((byte)Math.Clamp(Math.Round(level * 170), 0, 200), color.R, color.G, color.B),
+                Color.FromArgb((byte)Math.Clamp(Math.Round(level * 175), 0, 205), color.R, color.G, color.B),
                 Color.FromArgb(0, color.R, color.G, color.B));
-            dc.DrawEllipse(barGlow, null, new Point(cx, ledRect.Top + ledRect.Height * 0.5), 40, 14);
+            dc.DrawEllipse(barGlow, null, new Point(cx, cy), 52, 16);
 
-            Color ledFill = Blend(Color.FromRgb(28, 32, 40), Brighten(color, level), Math.Clamp(0.25 + level * 0.75, 0, 1));
-            dc.DrawRoundedRectangle(new SolidColorBrush(ledFill), null, ledRect, 2.75, 2.75);
+            Color ledFill = Blend(Color.FromRgb(28, 32, 40), Brighten(color, level), Math.Clamp(0.28 + level * 0.72, 0, 1));
+            dc.DrawRoundedRectangle(new SolidColorBrush(ledFill), null, ledRect, 2.2, 2.2);
 
-            // Bright hot core inside LED strip
-            var coreRect = new Rect(ledRect.Left + 4, ledRect.Top + 1.4, ledRect.Width - 8, 2.5);
+            var coreRect = new Rect(ledRect.Left + 5, cy - 1.0, ledRect.Width - 10, 2.0);
             Color coreColor = Blend(ledFill, Colors.White, 0.35 * level);
-            dc.DrawRoundedRectangle(new SolidColorBrush(coreColor), null, coreRect, 1.25, 1.25);
+            dc.DrawRoundedRectangle(new SolidColorBrush(coreColor), null, coreRect, 1.0, 1.0);
         }
         else
         {
-            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(42, 47, 57)), null, ledRect, 2.75, 2.75);
+            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(42, 47, 57)), null, ledRect, 2.2, 2.2);
         }
-
-        // Backlit mode / turbo chevron mark + etched label on lower half of keycap
-        Color legendColor = level > 0.01
-            ? Blend(Color.FromRgb(120, 130, 146), Brighten(color, level), Math.Clamp(0.35 + level * 0.65, 0, 1))
-            : Color.FromRgb(78, 86, 100);
-        var text = new FormattedText(
-            "TURBO",
-            CultureInfo.CurrentUICulture,
-            FlowDirection.LeftToRight,
-            new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal),
-            10.5,
-            new SolidColorBrush(legendColor),
-            VisualTreeHelper.GetDpi(this).PixelsPerDip);
-        dc.DrawText(text, new Point(cx - text.Width * 0.5, keyRect.Top + 26));
     }
 
     private void RenderCoverLogo(DrawingContext dc, double w, double h, Color color, double level)

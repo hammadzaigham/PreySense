@@ -626,28 +626,12 @@ public partial class KeyboardWindow : Window
         }
     }
 
-    private void BtnOpenGallery_Click(object sender, RoutedEventArgs e)
-    {
-        TabBtnGallery.IsChecked = true;
-    }
-
-    private void BtnFavoriteEffect_Click(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is MainViewModel vm)
-            vm.LightingStudio.ToggleSelectedEffectFavorite();
-    }
-
     private void BtnEditAnimations_Click(object sender, RoutedEventArgs e)
     {
         TabBtnAnimations.IsChecked = true;
     }
 
     private void BtnLightingSettings_Click(object sender, RoutedEventArgs e)
-    {
-        OpenLightingSettingsDialog();
-    }
-
-    private void BtnCustomizeModeColors_Click(object sender, RoutedEventArgs e)
     {
         OpenLightingSettingsDialog();
     }

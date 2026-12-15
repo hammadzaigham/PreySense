@@ -2063,14 +2063,8 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Lighting_Keyboard_Preview_Hint" xml:space="preserve">
     <value>Click or drag on keys in Paint on Drag mode to paint; right-click erases.</value>
   </data>
-  <data name="Lighting_Customize_Mode_Colors" xml:space="preserve">
-    <value>Customize Mode Colors</value>
-  </data>
   <data name="Lighting_Search_Effects" xml:space="preserve">
     <value>Search effects</value>
-  </data>
-  <data name="Lighting_Browse_Gallery" xml:space="preserve">
-    <value>Browse Gallery</value>
   </data>
   <data name="Lighting_Favorites" xml:space="preserve">
     <value>Favorites</value>

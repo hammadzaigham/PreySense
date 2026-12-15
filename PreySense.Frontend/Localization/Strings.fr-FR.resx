@@ -2067,14 +2067,8 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Lighting_Keyboard_Preview_Hint" xml:space="preserve">
     <value>Cliquez ou glissez sur les touches pour peindre ; clic droit pour effacer.</value>
   </data>
-  <data name="Lighting_Customize_Mode_Colors" xml:space="preserve">
-    <value>Couleurs du mode</value>
-  </data>
   <data name="Lighting_Search_Effects" xml:space="preserve">
     <value>Rechercher des effets</value>
-  </data>
-  <data name="Lighting_Browse_Gallery" xml:space="preserve">
-    <value>Parcourir la galerie</value>
   </data>
   <data name="Lighting_Favorites" xml:space="preserve">
     <value>Favoris</value>

@@ -2067,14 +2067,8 @@
   <data name="Lighting_Keyboard_Preview_Hint" xml:space="preserve">
     <value>开启拖动涂色时点击或拖动按键即可上色；右键可擦除。</value>
   </data>
-  <data name="Lighting_Customize_Mode_Colors" xml:space="preserve">
-    <value>自定义模式颜色</value>
-  </data>
   <data name="Lighting_Search_Effects" xml:space="preserve">
     <value>搜索效果</value>
-  </data>
-  <data name="Lighting_Browse_Gallery" xml:space="preserve">
-    <value>浏览效果库</value>
   </data>
   <data name="Lighting_Favorites" xml:space="preserve">
     <value>收藏</value>

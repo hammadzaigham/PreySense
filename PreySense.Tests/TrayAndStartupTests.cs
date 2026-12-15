@@ -209,10 +209,11 @@ namespace PreySense.Tests
             string root = System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
             string xaml = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "Views", "KeyboardWindow.xaml"));
 
-            // Unified effect selector + gallery + preview keyboard + contextual panels exist
+            // Unified effect selector + preview keyboard + contextual panels exist (no inline browse/favorite clutter)
             Assert.Contains("x:Name=\"ComboSoftwareSelect\"", xaml);
             Assert.Contains("ItemsSource=\"{Binding LightingStudio.AllKeyboardEffects}\"", xaml);
-            Assert.Contains("x:Name=\"BtnBrowseGallery\"", xaml);
+            Assert.DoesNotContain("x:Name=\"BtnBrowseGallery\"", xaml);
+            Assert.DoesNotContain("x:Name=\"BtnFavoriteEffect\"", xaml);
             Assert.Contains("x:Name=\"PreviewKeyboard\"", xaml);
             Assert.Contains("x:Name=\"PanelModeFollowBanner\"", xaml);
             Assert.Contains("AutomationProperties.AutomationId=\"Lighting.BtnSettings\"", xaml);

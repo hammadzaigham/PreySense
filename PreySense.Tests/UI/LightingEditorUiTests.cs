@@ -362,6 +362,16 @@ public class LightingEditorUiTests
                 Assert.AreEqual(3, vm.LightingStudio.ZoneCountForPreview);
                 Assert.IsTrue(vm.LightingStudio.IsZoneKeyboard);
                 Assert.IsTrue(vm.IsUnifiedKeyboardEditorVisible);
+
+                var staticFx = vm.LightingStudio.AllKeyboardEffects.First(e => e.Id == "static");
+                vm.LightingStudio.SelectedEffect = staticFx;
+                Assert.IsTrue(vm.LightingStudio.ShowColorControls, "Static Color should expose the Colors wheel and swatches.");
+
+                foreach (var hwFx in vm.LightingStudio.AllKeyboardEffects.Where(e => e.IsHardwareEffect))
+                {
+                    vm.LightingStudio.SelectedEffect = hwFx;
+                    Assert.IsFalse(vm.LightingStudio.ShowColorControls, $"Hardware effect '{hwFx.Id}' should not show the Colors wheel/swatches card.");
+                }
             });
         }
         finally
@@ -532,10 +542,9 @@ public class LightingEditorUiTests
             Assert.AreEqual("#11AAFF", vm.DeviceLightingColorHex);
             Assert.AreEqual(65, vm.DeviceLightingBrightness);
 
-            // Switch to Mode -> exposes brightness & Customize Mode Colors
+            // Switch to Mode -> exposes brightness (Mode colors live in Lighting Settings only)
             vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Kind == SecondaryLightingModeKind.FollowMode);
             Assert.IsTrue(vm.ShowSecondaryBrightness);
-            Assert.IsTrue(vm.ShowSecondaryCustomizeModeColors);
             Assert.IsFalse(vm.ShowSecondaryColorEditor);
 
             // Switch to Neon -> hides color editor, shows speed & brightness

@@ -91,9 +91,6 @@ public partial class MainViewModel
     public string SecondaryActiveModeLabel =>
         SelectedSecondaryLightingMode?.Name ?? LocalizationService.Get("Mode");
 
-    public bool ShowSecondaryCustomizeModeColors =>
-        SelectedSecondaryLightingMode?.Kind == SecondaryLightingModeKind.FollowMode;
-
     public bool ShowSecondaryBrightness =>
         SelectedSecondaryLightingMode?.Kind is SecondaryLightingModeKind.FollowMode or SecondaryLightingModeKind.DeviceMode;
 
@@ -451,7 +448,6 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(SecondaryPreviewKind));
         OnPropertyChanged(nameof(SecondaryDeviceTitle));
         OnPropertyChanged(nameof(SecondaryActiveModeLabel));
-        OnPropertyChanged(nameof(ShowSecondaryCustomizeModeColors));
         OnPropertyChanged(nameof(ShowSecondaryBrightness));
         OnPropertyChanged(nameof(SecondaryBrightness));
         OnPropertyChanged(nameof(ShowSecondarySpeed));

@@ -2067,14 +2067,8 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Lighting_Keyboard_Preview_Hint" xml:space="preserve">
     <value>Haz clic o arrastra sobre las teclas en modo pintar; clic derecho borra.</value>
   </data>
-  <data name="Lighting_Customize_Mode_Colors" xml:space="preserve">
-    <value>Personalizar colores</value>
-  </data>
   <data name="Lighting_Search_Effects" xml:space="preserve">
     <value>Buscar efectos</value>
-  </data>
-  <data name="Lighting_Browse_Gallery" xml:space="preserve">
-    <value>Ver galería</value>
   </data>
   <data name="Lighting_Favorites" xml:space="preserve">
     <value>Favoritos</value>

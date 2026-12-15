@@ -2067,14 +2067,8 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Lighting_Keyboard_Preview_Hint" xml:space="preserve">
     <value>Boyama modunda tuşlara tıklayın veya sürükleyin; sağ tıklama siler.</value>
   </data>
-  <data name="Lighting_Customize_Mode_Colors" xml:space="preserve">
-    <value>Mod Renklerini Özelleştir</value>
-  </data>
   <data name="Lighting_Search_Effects" xml:space="preserve">
     <value>Efekt ara</value>
-  </data>
-  <data name="Lighting_Browse_Gallery" xml:space="preserve">
-    <value>Galeriyi Aç</value>
   </data>
   <data name="Lighting_Favorites" xml:space="preserve">
     <value>Favoriler</value>
