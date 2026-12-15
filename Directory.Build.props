@@ -3,5 +3,11 @@
     <Version>3.4.3</Version>
     <AssemblyVersion>3.4.3.0</AssemblyVersion>
     <FileVersion>3.4.3.0</FileVersion>
+    <Product>PreySense</Product>
+    <Authors>Hammad Ahmed, aaronparayil, and contributors</Authors>
+    <Copyright>Copyright (C) 2026 Hammad Ahmed and PreySense contributors. Lighting engine derived from RaptorSense (C) 2026 aaronparayil and contributors. Licensed under GPL-3.0-or-later.</Copyright>
+    <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/hammadzaigham/PreySense</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/hammadzaigham/PreySense</RepositoryUrl>
   </PropertyGroup>
 </Project>
