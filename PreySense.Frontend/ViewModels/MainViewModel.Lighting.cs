@@ -155,6 +155,9 @@ namespace PreySense.Frontend.ViewModels
         [ObservableProperty] private string _activeEffectName = "Mode";
         [ObservableProperty] private bool _isRgbSyncZonesEnabled = false;
         [ObservableProperty] private string _secondaryHexColor = "#FF0080";
+        [ObservableProperty] private string _thirdHexColor = "#8C00FF";
+        [ObservableProperty] private string _fourthHexColor = "#00FF3C";
+        [ObservableProperty] private bool _useFourLightingColors;
         [ObservableProperty] private bool _isLightingAutoColor = false;
         [ObservableProperty] private string? _lightingOverlayEffectId;
         [ObservableProperty] private string? _lightingAnimationName;
@@ -335,6 +338,22 @@ namespace PreySense.Frontend.ViewModels
             }
             ScheduleKeyboardLightingCommit();
         }
+
+        partial void OnThirdHexColorChanged(string value)
+        {
+            string normalized = NormalizeHex(value);
+            if (value != normalized) { ThirdHexColor = normalized; return; }
+            ScheduleKeyboardLightingCommit();
+        }
+
+        partial void OnFourthHexColorChanged(string value)
+        {
+            string normalized = NormalizeHex(value);
+            if (value != normalized) { FourthHexColor = normalized; return; }
+            ScheduleKeyboardLightingCommit();
+        }
+
+        partial void OnUseFourLightingColorsChanged(bool value) => ScheduleKeyboardLightingCommit();
 
         partial void OnIsLightingAutoColorChanged(bool value) => ScheduleKeyboardLightingCommit();
         partial void OnLightingOverlayEffectIdChanged(string? value) => ScheduleKeyboardLightingCommit();
@@ -796,6 +815,9 @@ namespace PreySense.Frontend.ViewModels
                 OnPropertyChanged(nameof(SelectedZoneBrightnessLabel));
                 SelectedHexColor = _zoneHexColors[Math.Clamp(SelectedRgbZone - 1, 0, 3)];
                 SecondaryHexColor = NormalizeHex(kbd.SecondaryColorHex);
+                ThirdHexColor = NormalizeHex(kbd.ThirdColorHex);
+                FourthHexColor = NormalizeHex(kbd.FourthColorHex);
+                UseFourLightingColors = kbd.UseFourColors;
                 IsLightingAutoColor = kbd.AutoColor;
                 LightingOverlayEffectId = kbd.OverlayEffectId;
                 LightingAnimationName = kbd.AnimationName;
