@@ -38,11 +38,11 @@ public sealed class HardwareZoomPreviewEffect : ZoneEffect
 
 /// <summary>
 /// Faithful software preview for built-in zone Disco (<c>kb-disco</c> / HW:7):
-/// independent zones lighting up randomly with different vibrant colors.
+/// two random zones lit up at once in contrasting random vibrant colors.
 /// </summary>
 public sealed class HardwareDiscoPreviewEffect : ZoneEffect
 {
-    private const double StepSeconds = 0.26;
+    private const double StepSeconds = 0.34;
 
     public override string Id => "kb-disco";
     public override string Name => "Disco (Hardware)";
@@ -50,19 +50,29 @@ public sealed class HardwareDiscoPreviewEffect : ZoneEffect
 
     protected override void RenderZones(Rgb[] zones, in EffectContext ctx)
     {
-        int tick = (int)Math.Floor(Math.Max(0.0, ctx.Time) / StepSeconds);
-        for (int z = 0; z < zones.Length; z++)
+        int count = zones.Length;
+        if (count <= 0)
+            return;
+
+        double stepPos = Math.Max(0.0, ctx.Time) / StepSeconds;
+        int tick = (int)Math.Floor(stepPos);
+        double phase = stepPos - tick;
+        double pulse = 1.0 - 0.16 * phase;
+
+        uint hZ0 = Hash((uint)tick, 11u);
+        uint hZ1 = Hash((uint)tick, 37u);
+        uint hC0 = Hash((uint)tick, 73u);
+        uint hC1 = Hash((uint)tick, 139u);
+
+        int z0 = (int)(hZ0 % (uint)count);
+        double hue0 = (hC0 / (double)uint.MaxValue) * 360.0;
+        zones[z0] = Rgb.FromHsv(hue0).Scale(pulse);
+
+        if (count >= 2)
         {
-            uint h = Hash((uint)(tick + 17), (uint)(z + 31));
-            uint gate = (h >> 16) & 0xFFu;
-            if (gate < 55)
-            {
-                zones[z] = Rgb.Black;
-                continue;
-            }
-            double hue = ((h & 0xFFFFu) / 65535.0) * 360.0;
-            double level = 0.6 + 0.4 * (((h >> 24) & 0xFFu) / 255.0);
-            zones[z] = Rgb.FromHsv(hue).Scale(level);
+            int z1 = (z0 + 1 + (int)(hZ1 % (uint)(count - 1))) % count;
+            double hue1 = (hue0 + 70.0 + (hC1 / (double)uint.MaxValue) * 220.0) % 360.0;
+            zones[z1] = Rgb.FromHsv(hue1).Scale(pulse);
         }
     }
 
@@ -70,9 +80,13 @@ public sealed class HardwareDiscoPreviewEffect : ZoneEffect
     {
         unchecked
         {
-            uint h = a * 374761393u + b * 668265263u + 0x9E3779B9u;
-            h = (h ^ (h >> 13)) * 1274126177u;
-            return h ^ (h >> 16);
+            uint x = a * 0x9E3779B1u + b * 0x85EBCA77u + 0xC2B2AE3Du;
+            x ^= x >> 16;
+            x *= 0x7FEB352Du;
+            x ^= x >> 15;
+            x *= 0x846CA68Bu;
+            x ^= x >> 16;
+            return x;
         }
     }
 }

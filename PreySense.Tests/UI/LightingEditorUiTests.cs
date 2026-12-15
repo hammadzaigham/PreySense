@@ -705,13 +705,27 @@ public class LightingEditorUiTests
             LightingCellGeometry.AverageIntoZones(cycle2Cells, c2Zones);
             Assert.AreNotEqual(peakZones[1], c2Zones[1], "Zoom should change color each cycle.");
 
-            // Disco lights multiple zones with distinct colors
+            // Disco lights exactly two random zones at a time with distinct colors, changing zones and colors over steps
             var discoState = host.CreatePreviewState("kb-disco");
             var discoCells = new LightingRgb[LightingCellGeometry.CellCount];
-            host.RenderEffectPreview("kb-disco", 0.55, 0.016, settings, false, Array.Empty<int>(), discoCells, discoState);
-            var discoZones = new LightingRgb[4];
-            LightingCellGeometry.AverageIntoZones(discoCells, discoZones);
-            Assert.IsGreaterThan(1, discoZones.Where(z => z != LightingRgb.Black).Distinct().Count());
+            var observedMasks = new HashSet<int>();
+            var observedColors = new HashSet<LightingRgb>();
+            for (int step = 0; step < 8; step++)
+            {
+                host.RenderEffectPreview("kb-disco", step * 0.4 + 0.05, 0.016, settings, false, Array.Empty<int>(), discoCells, discoState);
+                var discoZones = new LightingRgb[4];
+                LightingCellGeometry.AverageIntoZones(discoCells, discoZones);
+                var litIndices = Enumerable.Range(0, 4).Where(z => discoZones[z] != LightingRgb.Black).ToArray();
+                Assert.HasCount(2, litIndices, $"Disco step {step} must illuminate strictly two zones at once.");
+                Assert.AreNotEqual(discoZones[litIndices[0]], discoZones[litIndices[1]], $"Disco step {step} must give the two zones distinct colors.");
+
+                int mask = (1 << litIndices[0]) | (1 << litIndices[1]);
+                observedMasks.Add(mask);
+                observedColors.Add(discoZones[litIndices[0]]);
+                observedColors.Add(discoZones[litIndices[1]]);
+            }
+            Assert.IsGreaterThan(1, observedMasks.Count, "Disco must randomize which two zones are lit over time.");
+            Assert.IsGreaterThan(3, observedColors.Count, "Disco must randomize colors over time.");
         }
         finally
         {
