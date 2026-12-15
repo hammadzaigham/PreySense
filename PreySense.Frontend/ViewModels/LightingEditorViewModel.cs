@@ -129,7 +129,7 @@ public sealed class LightingEditorViewModel : ObservableObject
             _host.SetOverlayEffect(id);
             if (!_isSyncing)
                 _main.LightingOverlayEffectId = id;
-            OnPropertyChanged(nameof(ShowColorControls));
+            NotifyVisibilityProperties();
         }
     }
 
@@ -202,16 +202,26 @@ public sealed class LightingEditorViewModel : ObservableObject
 
     public bool ShowPerKeyHardwareBrightnessControl => IsPerKeyHardwareMode;
 
-    public bool ShowColorControls =>
-        !IsModeSelected
-        && (SelectedEffect?.Id is "static" or "kb-static" or "nitro-type-ripple" or "nitro-type-flash" or "reactive" or "ripple"
-            || (IsPerKeyHardwareMode && _main.SelectedLightingDeviceMode?.SupportsColorFields == true));
+    private LightingEffectDescriptor? ActiveColorOverlay =>
+        ShowOverlaySelector && SelectedOverlay is { Id: not "__NONE__" } overlay ? overlay : null;
+
+    public bool ShowPrimaryColor =>
+        !IsModeSelected && (SelectedEffect?.Id is "static" or "kb-static"
+            || (IsPerKeyHardwareMode && _main.SelectedLightingDeviceMode?.SupportsColorFields == true)
+            || (SelectedEffect is { IsHardwareEffect: false, UsesColor: true })
+            || ActiveColorOverlay?.UsesColor == true);
+
+    public bool ShowSecondaryColor =>
+        !IsModeSelected && (SelectedEffect is { IsHardwareEffect: false, UsesColor2: true }
+            || ActiveColorOverlay?.UsesColor2 == true);
+
+    public bool ShowColorControls => ShowPrimaryColor || ShowSecondaryColor || ShowAutoColor;
 
     public bool ShowAutoColor =>
-        !IsModeSelected
-        && ShowColorControls
-        && (SelectedEffect?.Id is "nitro-type-ripple" or "nitro-type-flash" or "reactive" or "ripple"
-            || (IsPerKeyHardwareMode && _main.HasDeviceLightingRandomColors));
+        !IsModeSelected && ((SelectedEffect is { IsHardwareEffect: false, SupportsAutoColor: true })
+            || ActiveColorOverlay?.SupportsAutoColor == true
+            || (IsPerKeyHardwareMode && _main.HasDeviceLightingRandomColors
+                && _main.SelectedLightingDeviceMode?.SupportsColorFields == true));
 
     public bool ShowSpeedControl =>
         !IsModeSelected
@@ -419,6 +429,8 @@ public sealed class LightingEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(IsPerKeyHardwareMode));
         OnPropertyChanged(nameof(ShowPerKeyHardwareBrightnessControl));
         OnPropertyChanged(nameof(ShowOverlaySelector));
+        OnPropertyChanged(nameof(ShowPrimaryColor));
+        OnPropertyChanged(nameof(ShowSecondaryColor));
         OnPropertyChanged(nameof(ShowColorControls));
         OnPropertyChanged(nameof(ShowAutoColor));
         OnPropertyChanged(nameof(ShowSpeedControl));
