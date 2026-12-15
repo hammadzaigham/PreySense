@@ -2376,7 +2376,4 @@
   <data name="Lighting_Anim_Generation_Failed" xml:space="preserve">
     <value>无法创建动画。</value>
   </data>
-  <data name="Lighting_Four_Colors" xml:space="preserve">
-    <value>四种颜色</value>
-  </data>
 </root>
