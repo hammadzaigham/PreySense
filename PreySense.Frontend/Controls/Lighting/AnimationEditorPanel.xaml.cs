@@ -644,6 +644,38 @@ public partial class AnimationEditorPanel : UserControl
         menu.IsOpen = true;
     }
 
+    public bool OpenGeneratedAnimation(LightingAnimationData animation, string nameStem)
+    {
+        if (_host is null || animation.Frames.Count == 0) return false;
+        if (_currentName != null && _frames.Count > 0
+            && (BoxHoldSeconds.IsKeyboardFocusWithin || BoxFadeSeconds.IsKeyboardFocusWithin))
+            CommitTimings();
+        if (_saveTimer.IsEnabled && !SaveCurrent()) return false;
+
+        // Save the new document before replacing the currently edited one.
+        var created = animation with { Name = _host.UniqueAnimationName(nameStem) };
+        try
+        {
+            _host.SaveAnimation(created);
+        }
+        catch (Exception ex)
+        {
+            ShowNotice(ex.Message, isError: true);
+            return false;
+        }
+
+        StopPlaying();
+        LoadFrames(created);
+        _currentName = created.Name;
+        _selectedIndex = 0;
+        ClearSelectedZone();
+        ClearNotice();
+        RefreshList();
+        RebuildStrip();
+        ShowSelectedFrame();
+        return true;
+    }
+
     private void CreateFromStarter(string starter)
     {
         if (_host is null) return;
