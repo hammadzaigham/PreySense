@@ -102,27 +102,29 @@ public sealed record LightingDeviceInfo(string Id, string Name, string Kind,
             .ThenByDescending(device => device.Id.EndsWith("-65", StringComparison.OrdinalIgnoreCase))
             .ThenByDescending(device => device.Modes.Count).ThenBy(device => device.Id, StringComparer.Ordinal).First()).ToArray();
 
+    private static readonly string[] LightBarSides = ["front", "left", "right", "rear"];
+    private static readonly string[] DynamicBarSides = ["Front", "Left", "Right"];
+
     private static string PhysicalTarget(LightingDeviceInfo device)
     {
         if (device.Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase)) return "keyboard";
-        string name = device.Name.Replace(" ", "").Replace("-", "").ToLowerInvariant();
-        if (name.Contains("turbokey") || name.Contains("modekey")) return "turbo-key";
-        if (device.IsLightBar || name.Contains("lightbar") || name.Contains("dynamicbar"))
+        if (ContainsIgnoreCaseAndSeparators(device.Name, "turbokey") || ContainsIgnoreCaseAndSeparators(device.Name, "modekey")) return "turbo-key";
+        if (device.IsLightBar)
         {
-            foreach (string side in new[] { "front", "left", "right", "rear" })
-                if (name.Contains(side)) return "bar-" + side;
+            foreach (string side in LightBarSides)
+                if (device.Name.Contains(side, StringComparison.OrdinalIgnoreCase)) return "bar-" + side;
             return "bar";
         }
-        if (name.Contains("logo"))
-            return name.Contains("base") ? "logo-base" : "logo-cover";
+        if (device.Name.Contains("logo", StringComparison.OrdinalIgnoreCase))
+            return device.Name.Contains("base", StringComparison.OrdinalIgnoreCase) ? "logo-base" : "logo-cover";
         // An unknown device is not proof of a duplicate physical target.
         return device.Id;
     }
     public bool HasNamedKeys => Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase)
         && Leds.Count(led => led.Name.Length == 1 && char.IsLetter(led.Name[0])) >= 20;
-    public bool IsLightBar => Kind.Replace(" ", "").Equals("Lightbar", StringComparison.OrdinalIgnoreCase)
-        || Name.Replace(" ", "").Replace("-", "").Contains("lightbar", StringComparison.OrdinalIgnoreCase)
-        || Name.Replace(" ", "").Replace("-", "").Contains("dynamicbar", StringComparison.OrdinalIgnoreCase);
+    public bool IsLightBar => ContainsIgnoreCaseAndSeparators(Kind, "lightbar")
+        || ContainsIgnoreCaseAndSeparators(Name, "lightbar")
+        || ContainsIgnoreCaseAndSeparators(Name, "dynamicbar");
     /// <summary>Stable localization resource key for UI (not a hardware identifier).</summary>
     public string DisplayName => Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase)
         ? HasNamedKeys ? "Per_Key_Keyboard" : "Zone_Keyboard"
@@ -134,9 +136,28 @@ public sealed record LightingDeviceInfo(string Id, string Name, string Kind,
     private string DynamicBarName()
     {
         // Preserve side labels when a controller exposes several bars.
-        foreach (string side in new[] { "Front", "Left", "Right" })
+        foreach (string side in DynamicBarSides)
             if (Name.StartsWith(side, StringComparison.OrdinalIgnoreCase)) return $"Dynamic_Bar_{side}";
         return "Dynamic_Bar";
+    }
+
+    private static bool ContainsIgnoreCaseAndSeparators(string source, string targetLowerAscii)
+    {
+        if (string.IsNullOrEmpty(source)) return false;
+        for (int start = 0; start < source.Length; start++)
+        {
+            if (source[start] is ' ' or '-') continue;
+            int match = 0;
+            for (int i = start; i < source.Length && match < targetLowerAscii.Length; i++)
+            {
+                char c = source[i];
+                if (c is ' ' or '-') continue;
+                if (char.ToLowerInvariant(c) != targetLowerAscii[match]) break;
+                match++;
+            }
+            if (match == targetLowerAscii.Length) return true;
+        }
+        return false;
     }
 
     public IReadOnlyList<LightingModeInfo> GetEditorModes()

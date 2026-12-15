@@ -13,6 +13,9 @@ public sealed partial class OemUsbLightingDevice : IDisposable
     private const ushort AcerVendorId = 0x04f2;
     private readonly object _gate = new();
     private readonly SafeFileHandle _handle;
+    private readonly byte[] _frameBuffer = new byte[512];
+    private readonly byte[] _outputReportBuffer = new byte[65];
+    private readonly byte[] _featureReportBuffer = new byte[9];
     private bool _initialized;
     private bool _disposed;
     public string Id { get; }
@@ -117,28 +120,49 @@ public sealed partial class OemUsbLightingDevice : IDisposable
         lock (_gate)
         {
             if (_disposed) { LastError = "Device is closed."; return false; }
-            // Shared OEM Direct mode stores brightness at offset 0x44 and copies it into the commit report.
-            var level = OemUsbLightingProtocol.MapBrightnessPercent(brightness);
-            var transfer = OemUsbLightingProtocol.BuildTransfer(Family, ProductId, colors, (byte)level);
-            using var _ = AcquireAcerMutex();
-            if (!_initialized)
-            {
-                if (!WriteOutput(OemUsbLightingProtocol.BuildInitializationReport())) return false;
-                Thread.Sleep(2);
-                _initialized = true;
-            }
-            if (!WriteFeature(transfer.BeginFeatureReport)) return false;
-            if (transfer.BeforeBodyDelayMs > 0) Thread.Sleep(transfer.BeforeBodyDelayMs);
-            foreach (var report in transfer.BodyWriteReports)
-            {
-                if (!WriteOutput(report)) return false;
-                if (transfer.BetweenWritesDelayMs > 0) Thread.Sleep(transfer.BetweenWritesDelayMs);
-            }
-            if (transfer.BeforeCommitDelayMs > 0) Thread.Sleep(transfer.BeforeCommitDelayMs);
-            if (!WriteFeature(transfer.CommitFeatureReport)) return false;
-            LastError = null;
-            return true;
+            int frameLength = OemUsbLightingProtocol.FillStaticFrame(Family, ProductId, colors, _frameBuffer);
+            return WriteFrameLocked(frameLength, brightness);
         }
+    }
+
+    internal bool ApplyPackedRgbColors(ReadOnlySpan<uint> packedRgbColors, byte brightness)
+    {
+        lock (_gate)
+        {
+            if (_disposed) { LastError = "Device is closed."; return false; }
+            int frameLength = OemUsbLightingProtocol.FillStaticFrame(Family, ProductId, packedRgbColors, _frameBuffer);
+            return WriteFrameLocked(frameLength, brightness);
+        }
+    }
+
+    private bool WriteFrameLocked(int frameLength, byte brightness)
+    {
+        // Shared OEM Direct mode stores brightness at offset 0x44 and copies it into the commit report.
+        var level = OemUsbLightingProtocol.MapBrightnessPercent(brightness);
+        var (beforeBodyDelayMs, betweenWritesDelayMs, beforeCommitDelayMs) = OemUsbLightingProtocol.GetTransferTimings(Family);
+        using var _ = AcquireAcerMutex();
+        if (!_initialized)
+        {
+            if (!WriteOutput(OemUsbLightingProtocol.InitializationReportSpan)) return false;
+            Thread.Sleep(2);
+            _initialized = true;
+        }
+        OemUsbLightingProtocol.WriteBeginFeatureReport(_featureReportBuffer);
+        if (!WriteFeature(_featureReportBuffer)) return false;
+        if (beforeBodyDelayMs > 0) Thread.Sleep(beforeBodyDelayMs);
+        for (int offset = 0; offset < frameLength; offset += 64)
+        {
+            int count = Math.Min(64, frameLength - offset);
+            Array.Clear(_outputReportBuffer, 0, _outputReportBuffer.Length);
+            Buffer.BlockCopy(_frameBuffer, offset, _outputReportBuffer, 1, count);
+            if (!WriteOutputPrepared(_outputReportBuffer)) return false;
+            if (betweenWritesDelayMs > 0) Thread.Sleep(betweenWritesDelayMs);
+        }
+        if (beforeCommitDelayMs > 0) Thread.Sleep(beforeCommitDelayMs);
+        OemUsbLightingProtocol.WriteCommitFeatureReport((byte)level, _featureReportBuffer);
+        if (!WriteFeature(_featureReportBuffer)) return false;
+        LastError = null;
+        return true;
     }
 
     private IDisposable? AcquireAcerMutex()
@@ -174,10 +198,15 @@ public sealed partial class OemUsbLightingDevice : IDisposable
         }
     }
 
-    private bool WriteOutput(byte[] report)
+    private bool WriteOutput(ReadOnlySpan<byte> report)
     {
-        var padded = new byte[65]; // hidapi pads short writes to OutputReportByteLength.
-        Array.Copy(report, padded, report.Length);
+        Array.Clear(_outputReportBuffer, 0, _outputReportBuffer.Length); // hidapi pads short writes to OutputReportByteLength.
+        report.CopyTo(_outputReportBuffer);
+        return WriteOutputPrepared(_outputReportBuffer);
+    }
+
+    private bool WriteOutputPrepared(byte[] padded)
+    {
         if (WriteFile(_handle, padded, padded.Length, out var written, IntPtr.Zero) && written == padded.Length) return true;
         LastError = $"USB output report failed (Win32 {Marshal.GetLastWin32Error()}).";
         return false;
