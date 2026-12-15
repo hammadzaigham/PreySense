@@ -38,7 +38,7 @@ public partial class GameConfigWindow : Window
         _draft = _originalProfile.Copy();
 
         InitializeComponent();
-        IntelEpoConflictBanner.DataContext = _viewModel;
+        CpuProcessorPolicySwitch.DataContext = _viewModel;
         Closed += (_, _) =>
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;

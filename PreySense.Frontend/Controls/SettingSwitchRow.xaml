@@ -34,14 +34,30 @@
                        VerticalAlignment="Center" />
         </Grid>
 
-        <controls:RectangularSwitch x:Name="InnerSwitch" AutomationProperties.AutomationId="{Binding InputAutomationId, ElementName=RootSwitchRow}" AutomationProperties.Name="{Binding Title, ElementName=RootSwitchRow}" Grid.Column="1" VerticalAlignment="Center"
-                                    MinWidth="{Binding SwitchWidth, ElementName=RootSwitchRow}"
-                                    IsChecked="{Binding IsChecked, ElementName=RootSwitchRow, Mode=OneWay}"
-                                    OnText="{Binding OnText, ElementName=RootSwitchRow}"
-                                    OffText="{Binding OffText, ElementName=RootSwitchRow}"
-                                    Command="{Binding Command, ElementName=RootSwitchRow}"
-                                    CommandParameter="{Binding CommandParameter, ElementName=RootSwitchRow}"
-                                    Checked="InnerSwitch_Changed"
-                                    Unchecked="InnerSwitch_Changed" />
+        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+            <Border x:Name="WarningIcon"
+                    Background="Transparent"
+                    Padding="2"
+                    Margin="0,0,6,0"
+                    VerticalAlignment="Center"
+                    Focusable="False"
+                    ToolTipService.ShowOnDisabled="True"
+                    Visibility="{Binding WarningVisibility, ElementName=RootSwitchRow}"
+                    ToolTip="{Binding WarningToolTip, ElementName=RootSwitchRow}"
+                    AutomationProperties.Name="{Binding WarningToolTip, ElementName=RootSwitchRow}">
+                <controls:ThemedIcon Data="{StaticResource Lucide.TriangleAlert}"
+                                     Foreground="{DynamicResource WarningTextBrush}"
+                                     Width="14" Height="14"/>
+            </Border>
+            <controls:RectangularSwitch x:Name="InnerSwitch" AutomationProperties.AutomationId="{Binding InputAutomationId, ElementName=RootSwitchRow}" AutomationProperties.Name="{Binding Title, ElementName=RootSwitchRow}" VerticalAlignment="Center"
+                                        MinWidth="{Binding SwitchWidth, ElementName=RootSwitchRow}"
+                                        IsChecked="{Binding IsChecked, ElementName=RootSwitchRow, Mode=OneWay}"
+                                        OnText="{Binding OnText, ElementName=RootSwitchRow}"
+                                        OffText="{Binding OffText, ElementName=RootSwitchRow}"
+                                        Command="{Binding Command, ElementName=RootSwitchRow}"
+                                        CommandParameter="{Binding CommandParameter, ElementName=RootSwitchRow}"
+                                        Checked="InnerSwitch_Changed"
+                                        Unchecked="InnerSwitch_Changed" />
+        </StackPanel>
     </Grid>
 </UserControl>

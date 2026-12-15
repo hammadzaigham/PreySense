@@ -52,7 +52,7 @@ public partial class QuickGamingWindow : Window
         _ = openGames;
         _artworkLoader = new GameCardArtworkLoader(_artworkService);
         InitializeComponent();
-        IntelEpoConflictBanner.DataContext = _viewModel;
+        CpuProcessorPolicySwitch.DataContext = _viewModel;
         _isTuning = viewModel.TryGetQuickTuningSession(out _generation, out var profile) && profile is not null;
 
         if (_isTuning)
