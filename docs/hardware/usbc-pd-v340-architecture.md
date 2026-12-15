@@ -14,7 +14,7 @@
 | Commit `2ea82c44a3a3e7d38c6851a51e1409a30fb08767` | Initial `ACTP` (`0xFE80056D`) adapter power-limit preset slider (`AdapterPowerLimitService.cs`, `TuningSettingsWindow.xaml`) | Targets **barrel DC** `ACTP` preset (`0x07`=180W, `0x08`=230W, `0x09`/`0x0A` later corrected in `6f30830` and `b2a39fe`). Does **not** manage USB-C PD input. |
 | Commit `5e104ecf838b8c001ec4b1391afd1ac37dcf566b` | USB Power-Off Charging via `APGe` WMI function `0x04` (`WmiController.cs`, `MainViewModel.UsbCharging.cs`) | Controls **outbound** Type-A/always-on USB charging cutoff (`0/10/20/30%` battery floor) when the laptop is off. **Completely distinct from USB-C PD input.** |
 | [ec-native-igpu-and-power-research.md](ec-native-igpu-and-power-research.md) | `ZBJ-KQ EC 1.08` `VGAF`/`UMAS`, `ACTP` `B1:8178` -> `0x05DE..0x05DF` -> TI `BQ24780S`/`BQ24800`, and `0x0A0C.4` | Established that `0x0A0C.4` is driven by `0x0B16.0` (not `VGAF`/`UMAS`) and that `0x05DE..0x05DF` tracks `B1:8178[ACTP]` live. |
-| [ec-xram-0x054e-research.md](ec-xram-0x054e-research.md) | `ESID[0]` (`0x054E.0`) & `BQ24780S`/`BQ24800` config | Confirmed `XRAM[0x0256] == 5` selects TI `BQ24780S`/`BQ24800` (SMBus `0x12`), and noted `B1:DD06`/`DDA1`/`DF8B` belong to USB-C/PD routines. |
+| [ec-xram-0x054e-research.md](ec-xram-0x054e-research.md) | `ESID[0]` (`0x054E.0`) & `BQ24780S`/`BQ24800` config | Confirmed `XRAM[0x0256] == 5` selects TI `BQ24780S`/`BQ24800` (SMBus `0x09` (7-bit; write address byte `0x12`)), and noted `B1:DD06`/`DDA1`/`DF8B` belong to USB-C/PD routines. |
 | [acer-adapter-limit-and-quick-settings-investigation.md](acer-adapter-limit-and-quick-settings-investigation.md) | `PHN16S-71` SKU (`230 W`, `19.5 V / 11.8 A`) & battery supplementation | Documented battery drain under sustained 180–220 W CPU+GPU load and `0x05A4` movement with `ACTP`. |
 
 ---
@@ -43,7 +43,7 @@
    - Evaluates Barrel DC present (`0x1603.0`), Barrel wattage (`0x012E..0x012F`, 16-bit BE), PD Port 0 wattage (`0x0B48`), PD Port 1 wattage (`0x0B49`), and minimum PD threshold (`0x01CC..0x01CD`: `45 W` if `ACTP` is `65 W`, `90 W` if `ACTP` is `180/230/330 W`).
    - Writes **`0x0B4D`**: `0` = Battery/None, `1` = USB-C PD Port 0, `2` = USB-C PD Port 1, `3` = Barrel DC. Logs decision trace code `0x01..0x2E` in `0x0B4C`.
 6. **Charger Input-Current Programming (`B1:F5CE..F8C6`):**
-   - On `0x0B4D` change (`B1:F5D1..F600`) or `ACTP` change (`B3:82D1 -> B1:F959`), calls `B1:F867` to compute `0x05DE..0x05DF` (LE) and triggers `LCALL 0x9A01` (`B1:F95C`) to write TI `BQ24780S`/`BQ24800` `InputCurrent()` (`0x12` reg `0x3F`).
+   - On `0x0B4D` change (`B1:F5D1..F600`) or `ACTP` change (`B3:82D1 -> B1:F959`), calls `B1:F867` to compute `0x05DE..0x05DF` (LE) and triggers `LCALL 0x9A01` (`B1:F95C`) to write TI `BQ24780S`/`BQ24800` `InputCurrent()` (`0x09` 7-bit, reg `0x3F`).
 
 ---
 
@@ -77,16 +77,16 @@
 | `0x012E..0x012F` | 16-bit **BE** (Watts) | `B1:F8C7..F958` (boot / `0x0A05=0x98`) | Firmware barrel adapter wattage label (e.g. `230 W` = `0x00E6` for `ACTP=0x08`). |
 | `0x01CC..0x01CD` | 16-bit **BE** (Watts) | `B1:F91B..F951` (from `ACTP`) | Minimum PD wattage threshold (`45 W` if `ACTP` is `65W`, `90 W` if `180/230/330W`). |
 | `0x056D` (`ACTP`) | `uint8` (`0..11`) | `B0:ABBD` (init `0x08`), Host MMIO | Barrel DC adapter preset ID. |
-| `0x05DE..0x05DF` | 16-bit **LE** | `B1:F892..F89D` | Staged value written to TI `BQ24780S`/`BQ24800` SMBus `0x12` reg `0x3F` (`InputCurrent()`). |
+| `0x05DE..0x05DF` | 16-bit **LE** | `B1:F892..F89D` | Staged value written to TI `BQ24780S`/`BQ24800` SMBus `0x09` (7-bit; write address byte `0x12`) reg `0x3F` (`InputCurrent()`). |
 | `0x1603` bit 0 | 1-bit | EC hardware/GPIO | Barrel DC adapter physical presence (`AC_IN`). |
 
 ---
 
 ## 4. PD Controller Identification
 
-- **Charger IC (Verified):** **Texas Instruments `BQ24780S` / `BQ24800`** (`XRAM[0x0256] == 5`, descriptor table `B0:8313` Manufacturer ID `0x0040`, SMBus slave `0x12`, registers `0x12`, `0x37`, `0x39`, `0x3B`, `0x3C`, `0x3D`, `0x3F`).
+- **Charger IC (family inference; exact variant unverified):** **Texas Instruments `BQ24780S` / `BQ24800`** (`XRAM[0x0256] == 5`, descriptor table `B0:8313` Manufacturer ID `0x0040`, SMBus slave `0x09` (7-bit; write address byte `0x12`), registers `0x12`, `0x37`, `0x39`, `0x3B`, `0x3C`, `0x3D`, `0x3F`).
 - **USB-C PD Controller (Protocol Verified, Exact Silicon Unlabeled):**
-  - Dual-port PD controller on ITE `IT5570` I2C/SMBus (`0x1C47..0x1CAA`, `0x1CA1 = 0x5D` when active).
+  - Subsequent offline ZBJ-KQ 1.08 descriptor tracing identifies PD traffic on SMBus E at 7-bit address `0x08`. The `0x5D` value written to `0x1CA1` is an ITE controller command, not an I2C wire address.
   - Uses **16-bit register addressing** with per-port `0x10xx` / `0x20xx` banks (`0x0001`, `0x002C`, `0x1006/0x2006`, `0x1008/0x2008` `TYPEC_STATUS`, `0x100C/0x200C` `PD_STATUS`, `0x1010/0x2010` active PDO/RDO, `0x1800/0x2800` UCSI/command), matching **Infineon/Cypress EZ-PD CCG5 / CCG6 HPIv2** architecture.
   - No ASCII part-number string (`CCG*`, `CYPD*`, `TPS*`, `RTS*`) appears in `ZBJ-KQ EC 1.08`; exact silicon ID requires reading `0x0B32` (populated from `0x0001` at `B1:C094`) or inspecting Windows USB/UCSI device hardware IDs.
 
@@ -108,10 +108,10 @@
 
 ```
 Barrel DC (0x0B4D == 3):
-  ACTP (0x056D) -> B1:8178[2*ACTP] (16-bit BE mA) -> 0x079D..0x079E -> B1:F642 -> 0x05DE..0x05DF (LE) -> BQ24780S 0x12 reg 0x3F
+  ACTP (0x056D) -> B1:8178[2*ACTP] (16-bit BE mA) -> 0x079D..0x079E -> B1:F642 -> 0x05DE..0x05DF (LE) -> TI-compatible charger 0x09 (7-bit) reg 0x3F
 
 USB-C PD (0x0B4D == 1 or 2):
-  0x0B40..0x0B41 / 0x0B42..0x0B43 (10 mA units) -> 0x079D..0x079E -> B1:F642 -> (>> 1 at B1:F87A) -> 0x05DE..0x05DF (LE) -> BQ24780S 0x12 reg 0x3F
+  0x0B40..0x0B41 / 0x0B42..0x0B43 (10 mA units) -> 0x079D..0x079E -> B1:F642 -> (>> 1 at B1:F87A) -> 0x05DE..0x05DF (LE) -> TI-compatible charger 0x09 (7-bit) reg 0x3F
 ```
 
 - When `0x0B4D != 3` (USB-C PD active), `B1:F87A` right-shifts the `B1:F642` output by 1 bit (`÷ 2`) before writing `0x0793..0x0794` and byte-swapped **LE** `0x05DE..0x05DF`.
@@ -143,7 +143,7 @@ USB-C PD (0x0B4D == 1 or 2):
 | `0x0B4D` selects active power source (`0`=Batt, `1`=PD0, `2`=PD1, `3`=Barrel) | **Verified** | `B1:F2AE..F5CE`, `B1:F65D..F884` |
 | `0x0B4D != 3` halves `B1:F642` output (`>> 1`) before writing `0x05DE..0x05DF` | **Verified** | `B1:F87A..F89D` |
 | Windows `UCM-UCSI ACPI Device` (`ACPI\USBC000\0`) is active and backed by `EUBC` `0x0BA0..0x0BCF` | **Verified** | Live `Get-PnpDevice`, `DSDT` `EUBC` (`0x34573`) |
-| Exact PD controller silicon is Cypress/Infineon CCG5/CCG6 | **Hypothesized** | 16-bit HPIv2-style register map (`0x1008`/`0x100C`/`0x1010`), `0x0B32` / I2C `0x5D` (`0x2E`) — needs live `0x0B32` or hardware check |
+| Exact PD controller silicon is Cypress/Infineon CCG5/CCG6 | **Hypothesized** | 16-bit HPIv2-style register map (`0x1008`/`0x100C`/`0x1010`), `0x0B32`; later descriptor trace identifies SMBus E target `0x08` (7-bit), not `0x2E`. Exact silicon still needs independent identification |
 | Electrical watts drawn over USB-C PD match `TCP1`/`TCP2` or `0x05DE` | **Hypothesized** | Requires live USB-C PD charger + inline USB-C power meter validation |
 | Live USB-C-only session: `0x0B4D=2`, Port1 `20 V / 5 A / 100 W`, `TCP2=100`, `0x05DE=1728` | **Live verified** | `2026-12-01-usbc-pd-live-capture-usb-c-pd1-20261202-052050Z.txt` vs barrel capture; see §11 |
 | `ACTP` remains barrel preset while USB-C is active inlet | **Live verified** | `ACTP=0x08` during 100 W PD1 session |
