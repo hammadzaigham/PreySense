@@ -58,6 +58,28 @@ public class LightingEditorUiTests
     });
 
     [TestMethod]
+    public void ColorEditorPanel_SecondarySlotEditsOnlySecondaryColorAndSwitchesBackToPrimary() => RunWithResources(() =>
+    {
+        var editor = new ColorEditorPanel { ShowSecondaryColor = true };
+        var primary = new LightingRgb(0, 199, 100);
+        var secondary = new LightingRgb(255, 64, 32);
+        editor.SetColors(primary, secondary, false);
+        var edits = new List<(int Slot, LightingRgb Color)>();
+        editor.ColorChanged += (slot, color) => edits.Add((slot, color));
+        ((RadioButton)editor.FindName("SecondaryColorSlot")).IsChecked = true;
+        Assert.AreEqual(secondary, editor.ActiveColor);
+        editor.ApplyPickedColor(Color.FromRgb(12, 34, 56));
+        Assert.AreEqual(primary, editor.Color1);
+        Assert.AreEqual(new LightingRgb(12, 34, 56), editor.Color2);
+        Assert.AreEqual((1, new LightingRgb(12, 34, 56)), edits.Single());
+
+        editor.ShowSecondaryColor = false;
+        Assert.AreEqual(primary, editor.ActiveColor);
+        Assert.AreEqual(Visibility.Collapsed, ((FrameworkElement)editor.FindName("ColorSlotSelector")).Visibility);
+        Assert.HasCount(1, edits, "Changing visible slots must not emit a hardware color edit.");
+    });
+
+    [TestMethod]
     public void UnifiedKeyboardWindow_HasNoSimpleAdvancedSplit_AndSwitchesStudioTabsAndPausesGalleryOnHide() => RunWithResources(() =>
     {
         MainViewModel? vm = null;
@@ -637,14 +659,19 @@ public class LightingEditorUiTests
 
                 var heatFx = vm.LightingStudio.AllKeyboardEffects.First(e => e.Id == "nitro-type-heat");
                 vm.LightingStudio.SelectedEffect = heatFx;
-                Assert.IsFalse(vm.LightingStudio.ShowColorControls, "Zone Heat should not show the Colors wheel/swatches card.");
-                Assert.IsFalse(vm.LightingStudio.ShowAutoColor, "Zone Heat should not show Auto Color.");
+                Assert.IsTrue(vm.LightingStudio.ShowAutoColor, "Zone Heat supports automatic color but not custom RGB inputs.");
+                Assert.IsFalse(vm.LightingStudio.ShowPrimaryColor);
+                Assert.IsFalse(vm.LightingStudio.ShowSecondaryColor);
 
-                foreach (var nonColorFx in vm.LightingStudio.AllKeyboardEffects.Where(e => e.Id is not ("static" or "kb-static" or "nitro-type-ripple" or "nitro-type-flash")))
-                {
-                    vm.LightingStudio.SelectedEffect = nonColorFx;
-                    Assert.IsFalse(vm.LightingStudio.ShowColorControls, $"Effect '{nonColorFx.Id}' should not show the Colors wheel/swatches card.");
-                }
+                var sweep = vm.LightingStudio.AllKeyboardEffects.First(e => e.Id == "nitro-sweep");
+                vm.LightingStudio.SelectedEffect = sweep;
+                Assert.IsTrue(vm.LightingStudio.ShowPrimaryColor);
+                Assert.IsTrue(vm.LightingStudio.ShowSecondaryColor);
+                Assert.IsTrue(vm.LightingStudio.ShowAutoColor);
+                Assert.IsFalse(vm.LightingStudio.ShowPaintActions);
+
+                vm.LightingStudio.SelectedEffect = vm.LightingStudio.AllKeyboardEffects.First(e => e.Id == "nitro-forest");
+                Assert.IsFalse(vm.LightingStudio.ShowColorControls, "Fixed-palette Forest Light must not offer ineffective color controls.");
 
                 foreach (var typingOrMusicFx in vm.LightingStudio.AllKeyboardEffects.Where(e =>
                              e.UsesKeys || e.UsesAudio || e.Category is LightingCategoryIds.Typing or LightingCategoryIds.Music))
@@ -1443,6 +1470,23 @@ public class LightingEditorUiTests
                         Assert.AreEqual(Visibility.Visible, sliderRgbBrightness.Visibility);
                         Assert.AreEqual(Visibility.Collapsed, sliderPerKeyBrightness.Visibility);
                     }
+
+                    // Dissolve exposes the engine's actual two-color and rainbow inputs.
+                    vm.LightingStudio.SelectedEffect = vm.LightingStudio.AllKeyboardEffects.First(e => e.Id == "pat-dissolve");
+                    window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    Assert.IsTrue(vm.LightingStudio.ShowPrimaryColor);
+                    Assert.IsTrue(vm.LightingStudio.ShowSecondaryColor);
+                    Assert.IsTrue(vm.LightingStudio.ShowAutoColor);
+                    Assert.IsFalse(vm.LightingStudio.ShowPaintActions);
+                    var colorEditor = (ColorEditorPanel)window.FindName("StudioColorEditor");
+                    Assert.IsTrue(colorEditor.ShowPrimaryColor);
+                    Assert.IsTrue(colorEditor.ShowSecondaryColor);
+                    Assert.AreEqual(Visibility.Visible, ((FrameworkElement)colorEditor.FindName("ColorSlotSelector")).Visibility);
+                    vm.LightingStudio.UpdateColors(new LightingRgb(0, 199, 100), new LightingRgb(255, 64, 32), false);
+                    Assert.AreEqual("#00C764", vm.SelectedHexColor);
+                    Assert.AreEqual("#FF4020", vm.SecondaryHexColor);
+                    Assert.AreEqual(new LightingRgb(255, 64, 32), colorEditor.Color2);
+                    Assert.AreEqual("RS:pat-dissolve", vm.LightingEffectTag);
 
                     // 2. Per-Key hardware Breathing exposes Color, Auto Color (Random Colors), Per-Key Brightness, and Per-Key Speed
                     vm.LightingStudio.SelectedEffect = vm.LightingStudio.AllKeyboardEffects.First(e => e.Id == "kb-breathing");
