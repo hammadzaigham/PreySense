@@ -271,7 +271,7 @@ public sealed class SpectrumEffect : IEffect
                 if (cell >= Frame.CellCount) break;
                 double lit = Math.Clamp(height - row, 0, 1);   // the top segment fades in
                 if (lit <= 0) continue;
-                var color = Rgb.Lerp(ctx.Settings.Color, ctx.Settings.Color2, row / (double)(KeyMap.Rows - 1));
+                var color = ctx.Palette(row / (double)(KeyMap.Rows - 1));
                 frame[cell] = color.Scale(lit);
             }
         }
@@ -374,7 +374,7 @@ public sealed class BassPulseEffect : IEffect
     {
         ctx.Audio?.CopyBands(bands);   // Bass comes from the latest analysis, so ask for one
         double bass = ctx.Audio?.Bass ?? 0;
-        var color = Rgb.Lerp(ctx.Settings.Color, ctx.Settings.Color2, bass);
+        var color = ctx.Palette(bass);
         frame.Fill(color.Scale(0.12 + 0.88 * bass));
     }
 }
