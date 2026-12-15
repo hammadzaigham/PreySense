@@ -103,6 +103,8 @@ namespace PreySense.Frontend.Services
         private bool _cycleEcThermalResolved;
         private (int? TemperatureC, ulong? ThrottleReasons, int? TjMaxC, int? EffectiveThermalLimitC) _cyclePackageThermal;
         private bool _cyclePackageThermalResolved;
+        private int? _cycleWmiCpuTemp;
+        private bool _cycleWmiCpuTempResolved;
         private PreySense.Core.Hardware.EcPowerInletTelemetry? _latestPowerInlet;
 
         internal PreySense.Core.Hardware.EcPowerInletTelemetry? LatestPowerInlet => _latestPowerInlet;
@@ -126,6 +128,8 @@ namespace PreySense.Frontend.Services
             _cycleEcThermalResolved = false;
             _cyclePackageThermal = default;
             _cyclePackageThermalResolved = false;
+            _cycleWmiCpuTemp = null;
+            _cycleWmiCpuTempResolved = false;
             if ((requested & TelemetryMetrics.BatteryPower) != 0)
                 _ = ReadPowerInletTelemetry();
             var snapshot = TelemetryCollector.Read(requested, this, fanOnly);
@@ -180,11 +184,25 @@ namespace PreySense.Frontend.Services
         (int? Temperature, ulong? ThrottleReasons) ITelemetrySources.ReadCpuThermal(bool temperature, bool throttleReasons) =>
             ReadCpuThermal(temperature, throttleReasons);
 
+        private int? GetCycleWmiCpuTemperature()
+        {
+            if (_cycleWmiCpuTempResolved)
+                return _cycleWmiCpuTemp;
+
+            _cycleWmiCpuTempResolved = true;
+            int wmiTemp = _wmi.ReadThermalSensors(includeTemperatures: true, readCpuRpm: false, readGpuRpm: false).CpuTemp;
+            _cycleWmiCpuTemp = wmiTemp > 0 ? wmiTemp : null;
+            return _cycleWmiCpuTemp;
+        }
+
         private (int? Temperature, ulong? ThrottleReasons) ReadCpuThermal(bool temperature, bool throttleReasons)
         {
             var package = GetCyclePackageThermal();
             int? temperatureC = temperature
-                ? package.TemperatureC ?? GetCycleEcThermal()?.CpuTempC
+                ? PreySense.Core.Hardware.EcThermalTelemetrySelection.PreferCpuTemperature(
+                    GetCycleEcThermal(),
+                    package.TemperatureC,
+                    GetCycleWmiCpuTemperature)
                 : null;
             return (temperatureC, throttleReasons ? package.ThrottleReasons : null);
         }
