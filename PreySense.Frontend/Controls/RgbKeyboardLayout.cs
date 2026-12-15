@@ -671,29 +671,6 @@ public sealed class RgbKeyboardLayout : FrameworkElement
                 dc.DrawLine(ZoneDividerPen, new Point(dx, 0), new Point(dx, _maxLayoutBottom));
         }
 
-        if (_isZoneLayout)
-        {
-            var hoveredZoneFill = GetBrush(Color.FromArgb(24, 255, 255, 255));
-            var selectedZoneFill = accentColor.HasValue
-                ? GetBrush(Color.FromArgb(20, accentColor.Value.R, accentColor.Value.G, accentColor.Value.B))
-                : SelectionOverlayBrush;
-
-            for (int z = 0; z < _zoneBounds.Length; z++)
-            {
-                Rect zb = _zoneBounds[z];
-                if (zb.IsEmpty) continue;
-
-                bool isZoneSelected = _keysByIndex.TryGetValue(z, out var zoneKey)
-                    && (selectionCount > 0 ? selection.Contains(zoneKey) : ReferenceEquals(zoneKey, selectedKey));
-                bool isZoneHovered = z == hoveredZone;
-
-                if (isZoneSelected)
-                    dc.DrawRoundedRectangle(selectedZoneFill, isZoneHovered ? _cachedAccentPen2 : _cachedAccentPen1, zb, 6, 6);
-                else if (isZoneHovered)
-                    dc.DrawRoundedRectangle(hoveredZoneFill, HoverZoneRimPen, zb, 6, 6);
-            }
-        }
-
         foreach (var placement in _placements)
         {
             LightingLedEditor? key = null;

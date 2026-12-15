@@ -333,8 +333,7 @@
                                                                         IsEyedropperActive="{Binding LightingStudio.IsEyedropperActive, Mode=TwoWay}"
                                                                         PaintColorHex="{Binding SelectedHexColor}"
                                                                         SelectedKeys="{Binding SelectedLightingKeys}"
-                                                                        SelectedKey="{Binding SelectedLightingKey, Mode=TwoWay}"
-                                                                        ToolTip="{loc:Translate Lighting_Keyboard_Preview_Hint}"/>
+                                                                        SelectedKey="{Binding SelectedLightingKey, Mode=TwoWay}"/>
                                         </Viewbox>
                                     </Border>
                                 </StackPanel>
