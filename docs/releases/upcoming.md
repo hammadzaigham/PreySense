@@ -1,5 +1,9 @@
 # Upcoming
 
+## Unreleased
+
+- Expanded software lighting customization with effect-specific color inputs, optional four-color palettes, and automatic rainbow colors. Convert compatible software effects into editable animation frames using **Edit as Animation**. Live audio/typing effects and native hardware effects retain their existing execution paths. (#169)
+
 ## Published
 
 - [v3.4.5 — Unified Lighting Studio, Custom Animations, and RaptorSense Effects](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.5) is the current release baseline.
