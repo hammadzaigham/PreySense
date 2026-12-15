@@ -174,7 +174,7 @@ public sealed class PaintAsYouTypeEffect : PressEffect<(int Cell, double Hue)>
 
     protected override void Draw(Frame frame, in EffectContext ctx, (int Cell, double Hue) press, double age, Rgb color)
     {
-        var paint = ctx.Settings.AutoColor ? Rgb.FromHsv(press.Hue) : Rgb.Lerp(ctx.Settings.Color, ctx.Settings.Color2, Wave(press.Hue * 0.05));
+        var paint = ctx.Settings.AutoColor ? Rgb.FromHsv(press.Hue) : ctx.Palette(Wave(press.Hue * 0.05));
         Light(frame, press.Cell, paint, Math.Min(1, age * 20) * (1 - age / Lifetime));
     }
 }
