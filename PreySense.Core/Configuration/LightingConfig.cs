@@ -71,7 +71,6 @@ namespace PreySense.Core.Configuration
         public string SecondaryColorHex { get; set; } = "#FF0080";
         public string ThirdColorHex { get; set; } = "#8C00FF";
         public string FourthColorHex { get; set; } = "#00FF3C";
-        public bool UseFourColors { get; set; }
         public bool AutoColor { get; set; }
         public string? OverlayEffectId { get; set; }
         public string? AnimationName { get; set; }
