@@ -404,6 +404,67 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     public void ExportAnimation(LightingAnimationData animation, string filePath) =>
         AnimationStore.Export(ToEngineAnimation(animation), filePath);
 
+    public LightingAnimationData? CreateEffectAnimation(string effectId, LightingKeyboardTopology topology,
+        LightingStudioSettings settings, double durationSeconds)
+    {
+        var catalog = topology == LightingKeyboardTopology.PerKey ? PerKeyCatalog.Value : ZoneCatalog.Value;
+        if (catalog.FirstOrDefault(e => e.Id == effectId) is not { CanEditAsAnimation: true })
+            return null;
+
+        // Never fall back to the shared effect instance: stateful effects must not disturb live lighting.
+        var source = ResolveEngineEffect(effectId);
+        if (source is null || Effects.CreateCopy(source) is not { } effect || effect.UsesAudio || effect.UsesKeys)
+            return null;
+
+        double duration = Math.Clamp(double.IsFinite(durationSeconds) ? durationSeconds : 10.0, 0.5, 30.0);
+        const int simulationRate = 60;
+        const int sampleEvery = 6; // 10 editable frames per second, simulating at 60 Hz.
+        double delta = 1.0 / simulationRate;
+        int sampleCount = Math.Min(LightingAnimationData.MaxFrames, Math.Max(1, (int)Math.Round(duration * simulationRate / sampleEvery)));
+        double sampleSeconds = delta * sampleEvery;
+        double speed = Math.Clamp(double.IsFinite(settings.Speed) ? settings.Speed : 1.0, 0.1, 4.0);
+        int zones = topology == LightingKeyboardTopology.ThreeZone ? 3 : 4;
+        var engineSettings = new EffectSettings
+        {
+            Color = settings.Color.ToEngineRgb(),
+            Color2 = settings.Color2.ToEngineRgb(),
+            AutoColor = settings.AutoColor,
+            Speed = speed,
+            ZoneCount = zones
+        };
+        var frame = new EngineFrame();
+        var cells = new LightingRgb[LightingCellGeometry.CellCount];
+        var zoneColors = new LightingRgb[zones];
+        var frames = new List<LightingAnimationFrameData>(sampleCount);
+        // Store unscaled colors: the animation player applies the existing brightness setting.
+        for (int step = 0; step < sampleCount * sampleEvery; step++)
+        {
+            double time = step * delta;
+            frame.Fill(EngineRgb.Black);
+            effect.Render(frame, new EffectContext(time * speed, time, delta, engineSettings, null, Array.Empty<int>()));
+            if (step % sampleEvery != 0) continue;
+            for (int cell = 0; cell < cells.Length; cell++)
+                cells[cell] = LightingRgb.FromEngineRgb(frame.Cells[cell]);
+
+            if (topology != LightingKeyboardTopology.PerKey)
+            {
+                LightingCellGeometry.AverageIntoZones(cells, zoneColors);
+                foreach (var key in LightingCellGeometry.Keys)
+                {
+                    int zone = LightingCellGeometry.ZoneOf(key.Cell, zones);
+                    if (zone >= 0 && zone < zones)
+                        cells[key.Cell] = zoneColors[zone];
+                }
+            }
+
+            // Interpolate between samples, including the loop boundary. Preserve the sampled period.
+            var next = LightingAnimationFrameData.FromCells(cells, 0, sampleSeconds);
+            frames.Add(next);
+        }
+
+        return new LightingAnimationData { Frames = frames };
+    }
+
     public LightingAnimationData? CreateStarterAnimation(string starterKey, LightingRgb brushColor)
     {
         var created = AnimationStarters.Create(starterKey, brushColor.ToEngineRgb());
