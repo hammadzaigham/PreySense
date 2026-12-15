@@ -27,7 +27,7 @@ public class LightingDevicePresentationTests
         var keys = Enumerable.Range('A', 26).Select((letter, i) => new LightingLedInfo(i, ((char)letter).ToString())).ToArray();
         var device = new LightingDeviceInfo("usb:sample", "Vendor keyboard", "Keyboard", keys,
             [new(-1, "Custom colors"), new(0, "Static"), new(3, "Wave", true)], "Sample");
-        Assert.AreEqual("Per_Key_Keyboard", device.DisplayName);
+        Assert.AreEqual("Keyboard", device.DisplayName);
         var modes = device.GetEditorModes();
         Assert.HasCount(3, modes);
         Assert.IsTrue(ModeKeyLighting.IsFollowMode(modes[2].Value));
@@ -49,7 +49,7 @@ public class LightingDevicePresentationTests
         Assert.HasCount(3, bar.GetEditorModes());
         Assert.IsTrue(ModeKeyLighting.IsFollowMode(bar.GetEditorModes()[2].Value));
         var zones = bar with { Kind = "Keyboard", Name = "Acer keyboard" };
-        Assert.AreEqual("Zone_Keyboard", zones.DisplayName);
+        Assert.AreEqual("Keyboard", zones.DisplayName);
         CollectionAssert.AreEqual(zones.Modes.ToArray(), zones.GetEditorModes().Where(m => !ModeKeyLighting.IsFollowMode(m.Value)).ToArray());
     }
 }

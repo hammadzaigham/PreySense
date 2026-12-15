@@ -153,7 +153,7 @@
                  AutomationProperties.Name="{loc:Translate Lighting_Search_Effects}"
                  AutomationProperties.AutomationId="Lighting.GallerySearchBox"/>
 
-        <!-- Row 1: Category Filter Pills + Top-Right Customize Action -->
+        <!-- Row 1: Category Filter Pills + Top-Right Edit as Animation Action -->
         <Grid Grid.Row="1" Margin="0,0,0,4">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
@@ -162,13 +162,17 @@
 
             <WrapPanel x:Name="PanelChips" Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0"/>
 
-            <Button x:Name="BtnCustomize" Grid.Column="1"
+            <Button x:Name="BtnEditAsAnimation" Grid.Column="1"
                     Style="{StaticResource PrimaryButtonStyle}"
                     MinWidth="104" Height="32" Padding="14,0" Margin="0,0,0,6"
                     VerticalAlignment="Top"
-                    Click="BtnCustomize_Click"
-                    AutomationProperties.AutomationId="Lighting.GalleryCustomize">
-                <TextBlock Text="{loc:Translate Lighting_Customize}"/>
+                    Click="BtnEditAsAnimation_Click"
+                    AutomationProperties.AutomationId="Lighting.GalleryEditAsAnimation">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <controls:ThemedIcon Data="{StaticResource Lucide.Play}" Width="13" Height="13" Margin="0,0,6,0"
+                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                    <TextBlock Text="{loc:Translate Lighting_Edit_As_Animation}" VerticalAlignment="Center"/>
+                </StackPanel>
             </Button>
         </Grid>
 

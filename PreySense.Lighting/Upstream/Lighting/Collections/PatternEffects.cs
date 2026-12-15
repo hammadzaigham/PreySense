@@ -68,7 +68,7 @@ public sealed class SpiralEffect : KeyShader
         double r = Math.Sqrt(dx * dx + dy * dy), angle = Math.Atan2(dy, dx);
         double s = angle / (2 * Math.PI) * 3 + r * 0.28 - ctx.Time * 0.5;
         double arm = Math.Pow(Wave(2 * Math.PI * s), 2);
-        var color = ctx.Settings.AutoColor ? Rgb.FromHsv(s * 120) : ctx.Blend(Fract(s * 0.5) < 0.5 ? 0 : 1, r / 9);
+        var color = ctx.Settings.AutoColor ? Rgb.FromHsv(s * 120) : Fract(s * 0.5) < 0.5 ? ctx.Settings.Color : ctx.Settings.Color2;
         return color.Scale(0.06 + 0.94 * arm);
     }
 }
@@ -88,7 +88,7 @@ public sealed class TunnelEffect : KeyShader
         int ring = (int)Math.Floor(depth);
         double edge = Smooth(0, 0.25, Fract(depth)) * Smooth(1, 0.75, Fract(depth));
         double near = Math.Clamp(r / 7, 0.15, 1);
-        var color = ctx.Settings.AutoColor ? Rgb.FromHsv(ring * 40) : ctx.Blend((ring & 1) == 0 ? 0 : 1, 0.5);
+        var color = ctx.Settings.AutoColor ? Rgb.FromHsv(ring * 40) : (ring & 1) == 0 ? ctx.Settings.Color : ctx.Settings.Color2;
         return color.Scale(near * (0.35 + 0.65 * edge));
     }
 }
@@ -213,7 +213,7 @@ public sealed class DiamondsEffect : KeyShader
     {
         double s = (Math.Abs(x - Centre.X) + Math.Abs(y - Centre.Y) * 1.7) * 0.32 - ctx.Time * 0.6;
         double ring = Math.Pow(Wave(2 * Math.PI * s), 1.5);
-        var color = ctx.Settings.AutoColor ? Rgb.FromHsv(Math.Floor(s) * 50) : ctx.Blend(Fract(s * 0.5) < 0.5 ? 0 : 1, 0.5);
+        var color = ctx.Settings.AutoColor ? Rgb.FromHsv(Math.Floor(s) * 50) : Fract(s * 0.5) < 0.5 ? ctx.Settings.Color : ctx.Settings.Color2;
         return color.Scale(0.08 + 0.92 * ring);
     }
 }
@@ -269,7 +269,7 @@ public sealed class TurningGradientEffect : KeyShader
     protected override Rgb Shade(int cell, double x, double y, in EffectContext ctx)
     {
         double along = ((x - Centre.X) * cos + (y - Centre.Y) * 2.5 * sin) / KeyGeometry.Width + 0.5;
-        return ctx.Settings.AutoColor ? Rgb.FromHsv(along * 300) : Rgb.Lerp(ctx.Settings.Color, ctx.Settings.Color2, along);
+        return ctx.Settings.AutoColor ? Rgb.FromHsv(along * 300) : ctx.Palette(along);
     }
 }
 

@@ -29,6 +29,10 @@ public partial class ColorEditorPanel : UserControl
     private ILightingEditorHost? _host;
     private readonly List<LightingRgb> _customSwatches = [];
     private LightingRgb _color1 = LightingRgb.PredatorTeal;
+    private LightingRgb _color2 = LightingRgb.SecondaryPink;
+    private LightingRgb _color3 = new(140, 0, 255);
+    private LightingRgb _color4 = new(0, 255, 60);
+    private int _activeSlot;
     private bool _updatingUi;
 
     public event Action<int, LightingRgb>? ColorChanged;
@@ -42,12 +46,75 @@ public partial class ColorEditorPanel : UserControl
     {
         InitializeComponent();
         RefreshSwatches();
-        SyncUiFromActiveColor();
+        UpdateColorSlotVisibility();
     }
 
     public LightingRgb Color1 => _color1;
-    public LightingRgb Color2 => _color1;
-    public LightingRgb ActiveColor => _color1;
+    public LightingRgb Color2 => _color2;
+    public LightingRgb Color3 => _color3;
+    public LightingRgb Color4 => _color4;
+    public LightingRgb ActiveColor => _activeSlot switch
+    {
+        1 => _color2, 2 => _color3, 3 => _color4, _ => _color1
+    };
+
+    public static readonly DependencyProperty ColorSlotCountProperty = DependencyProperty.Register(
+        nameof(ColorSlotCount), typeof(int), typeof(ColorEditorPanel),
+        new PropertyMetadata(1, (d, _) => ((ColorEditorPanel)d).UpdateColorSlotVisibility()));
+
+    public int ColorSlotCount
+    {
+        get => (int)GetValue(ColorSlotCountProperty);
+        set => SetValue(ColorSlotCountProperty, value);
+    }
+
+    public static readonly DependencyProperty ShowPrimaryColorProperty = DependencyProperty.Register(
+        nameof(ShowPrimaryColor), typeof(bool), typeof(ColorEditorPanel),
+        new PropertyMetadata(true, (d, _) => ((ColorEditorPanel)d).UpdateColorSlotVisibility()));
+
+    public static readonly DependencyProperty ShowSecondaryColorProperty = DependencyProperty.Register(
+        nameof(ShowSecondaryColor), typeof(bool), typeof(ColorEditorPanel),
+        new PropertyMetadata(false, (d, _) => ((ColorEditorPanel)d).UpdateColorSlotVisibility()));
+
+    public bool ShowPrimaryColor
+    {
+        get => (bool)GetValue(ShowPrimaryColorProperty);
+        set => SetValue(ShowPrimaryColorProperty, value);
+    }
+
+    public bool ShowSecondaryColor
+    {
+        get => (bool)GetValue(ShowSecondaryColorProperty);
+        set => SetValue(ShowSecondaryColorProperty, value);
+    }
+
+    private void UpdateColorSlotVisibility()
+    {
+        if (GridColorInputs is null || ColorSlotSelector is null || PanelColorActions is null) return;
+        bool hasColor = ShowPrimaryColor || ShowSecondaryColor || ColorSlotCount >= 2;
+        int count = hasColor ? Math.Max(ColorSlotCount, (ShowPrimaryColor ? 1 : 0) + (ShowSecondaryColor ? 1 : 0)) : 0;
+        GridColorInputs.Visibility = hasColor ? Visibility.Visible : Visibility.Collapsed;
+        ColorSlotSelector.Visibility = count >= 2 ? Visibility.Visible : Visibility.Collapsed;
+        PanelColorActions.Margin = hasColor ? new Thickness(0, 12, 0, 0) : new Thickness(0);
+        PrimaryColorSlot.Visibility = count >= 2 ? Visibility.Visible : Visibility.Collapsed;
+        SecondaryColorSlot.Visibility = count >= 2 ? Visibility.Visible : Visibility.Collapsed;
+        ThirdColorSlot.Visibility = count >= 3 ? Visibility.Visible : Visibility.Collapsed;
+        FourthColorSlot.Visibility = count >= 4 ? Visibility.Visible : Visibility.Collapsed;
+        if (!hasColor) _activeSlot = 0;
+        else if (count == 1 && ShowSecondaryColor && !ShowPrimaryColor) _activeSlot = 1;
+        else if (count == 1) _activeSlot = 0;
+        else if (_activeSlot >= count) _activeSlot = 0;
+        SyncUiFromActiveColor();
+    }
+
+    private void ColorSlot_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_updatingUi || Wheel is null) return;
+        _activeSlot = ReferenceEquals(sender, SecondaryColorSlot) ? 1
+            : ReferenceEquals(sender, ThirdColorSlot) ? 2
+            : ReferenceEquals(sender, FourthColorSlot) ? 3 : 0;
+        SyncUiFromActiveColor();
+    }
 
     public static readonly DependencyProperty ShowAutoColorProperty = DependencyProperty.Register(
         nameof(ShowAutoColor), typeof(bool), typeof(ColorEditorPanel),
@@ -102,6 +169,7 @@ public partial class ColorEditorPanel : UserControl
     public void SetColors(LightingRgb color1, LightingRgb color2, bool autoColor)
     {
         _color1 = color1;
+        _color2 = color2;
         _updatingUi = true;
         try
         {
@@ -114,6 +182,19 @@ public partial class ColorEditorPanel : UserControl
         }
     }
 
+    public void SetExtendedColors(LightingRgb color3, LightingRgb color4)
+    {
+        bool was = _updatingUi;
+        _updatingUi = true;
+        try
+        {
+            _color3 = color3;
+            _color4 = color4;
+            UpdateColorSlotVisibility();
+        }
+        finally { _updatingUi = was; }
+    }
+
     public void ApplyPickedColor(Color color)
     {
         IsEyedropperActive = false;
@@ -122,11 +203,17 @@ public partial class ColorEditorPanel : UserControl
 
     private void SetActiveColor(LightingRgb rgb, bool notify)
     {
-        _color1 = rgb;
+        switch (_activeSlot)
+        {
+            case 1: _color2 = rgb; break;
+            case 2: _color3 = rgb; break;
+            case 3: _color4 = rgb; break;
+            default: _color1 = rgb; break;
+        }
 
         SyncUiFromActiveColor();
         if (notify)
-            ColorChanged?.Invoke(0, rgb);
+            ColorChanged?.Invoke(_activeSlot, rgb);
     }
 
     private void SyncUiFromActiveColor()
@@ -135,11 +222,26 @@ public partial class ColorEditorPanel : UserControl
         _updatingUi = true;
         try
         {
+            PrimaryColorSlot.IsChecked = _activeSlot == 0;
+            SecondaryColorSlot.IsChecked = _activeSlot == 1;
+            ThirdColorSlot.IsChecked = _activeSlot == 2;
+            FourthColorSlot.IsChecked = _activeSlot == 3;
+            PrimarySlotSwatch.Background = CreateFrozenBrush(_color1.ToMediaColor());
+            SecondarySlotSwatch.Background = CreateFrozenBrush(_color2.ToMediaColor());
+            ThirdSlotSwatch.Background = CreateFrozenBrush(_color3.ToMediaColor());
+            FourthSlotSwatch.Background = CreateFrozenBrush(_color4.ToMediaColor());
             var active = ActiveColor;
             var media = active.ToMediaColor();
             Wheel.SelectedColor = media;
             PreviewSwatch.Background = CreateFrozenBrush(media);
-            BoxHex.Text = active.ToHex();
+            if (!BoxHex.IsKeyboardFocused)
+                BoxHex.Text = active.ToHex();
+            if (!BoxRed.IsKeyboardFocused)
+                BoxRed.Text = active.R.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (!BoxGreen.IsKeyboardFocused)
+                BoxGreen.Text = active.G.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (!BoxBlue.IsKeyboardFocused)
+                BoxBlue.Text = active.B.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
         finally
         {
@@ -151,10 +253,22 @@ public partial class ColorEditorPanel : UserControl
     {
         if (_updatingUi) return;
         _updatingUi = true;
-        PreviewSwatch.Background = CreateFrozenBrush(color);
+        var brush = CreateFrozenBrush(color);
+        PreviewSwatch.Background = brush;
+        var slotSwatch = _activeSlot switch
+        {
+            1 => SecondarySlotSwatch,
+            2 => ThirdSlotSwatch,
+            3 => FourthSlotSwatch,
+            _ => PrimarySlotSwatch
+        };
+        slotSwatch.Background = brush;
         BoxHex.Text = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+        BoxRed.Text = color.R.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        BoxGreen.Text = color.G.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        BoxBlue.Text = color.B.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _updatingUi = false;
-        DraftColorChanged?.Invoke(0, LightingRgb.FromMediaColor(color));
+        DraftColorChanged?.Invoke(_activeSlot, LightingRgb.FromMediaColor(color));
     }
 
     private void Wheel_ColorChanged(object? sender, Color color)
@@ -170,6 +284,95 @@ public partial class ColorEditorPanel : UserControl
         {
             SetActiveColor(rgb, notify: true);
         }
+    }
+
+    private void BoxRgb_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_updatingUi) return;
+        if (TryParseRgbBoxes(clamp: false, out var rgb))
+            SetActiveColor(rgb, notify: true);
+    }
+
+    private void BoxRgb_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_updatingUi) return;
+        if (TryParseRgbBoxes(clamp: true, out var rgb))
+        {
+            SetActiveColor(rgb, notify: true);
+            return;
+        }
+        bool was = _updatingUi;
+        _updatingUi = true;
+        try
+        {
+            var active = ActiveColor;
+            BoxRed.Text = active.R.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            BoxGreen.Text = active.G.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            BoxBlue.Text = active.B.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        finally { _updatingUi = was; }
+    }
+
+    private void BoxRgb_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.Up or Key.Down && sender is FrameworkElement { Tag: string channelText } && int.TryParse(channelText, out int channel))
+        {
+            StepChannel(channel, e.Key == Key.Up ? 1 : -1);
+            e.Handled = true;
+            return;
+        }
+        if (e.Key != Key.Enter) return;
+        if (TryParseRgbBoxes(clamp: true, out var rgb))
+            SetActiveColor(rgb, notify: true);
+        e.Handled = true;
+    }
+
+    private void BtnRgbStep_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string tag }) return;
+        int sep = tag.IndexOf(':');
+        if (sep <= 0
+            || !int.TryParse(tag[..sep], out int channel)
+            || !int.TryParse(tag[(sep + 1)..], out int delta))
+            return;
+        StepChannel(channel, delta);
+    }
+
+    private void StepChannel(int channel, int delta)
+    {
+        var active = ActiveColor;
+        var next = channel switch
+        {
+            0 => active with { R = (byte)Math.Clamp(active.R + delta, 0, 255) },
+            1 => active with { G = (byte)Math.Clamp(active.G + delta, 0, 255) },
+            2 => active with { B = (byte)Math.Clamp(active.B + delta, 0, 255) },
+            _ => active
+        };
+        if (next != active)
+            SetActiveColor(next, notify: true);
+    }
+
+    private bool TryParseRgbBoxes(bool clamp, out LightingRgb rgb)
+    {
+        rgb = default;
+        if (!TryParseChannel(BoxRed.Text, clamp, out byte r)
+            || !TryParseChannel(BoxGreen.Text, clamp, out byte g)
+            || !TryParseChannel(BoxBlue.Text, clamp, out byte b))
+            return false;
+        rgb = new LightingRgb(r, g, b);
+        return true;
+    }
+
+    private static bool TryParseChannel(string? text, bool clamp, out byte value)
+    {
+        value = 0;
+        if (string.IsNullOrWhiteSpace(text)
+            || !int.TryParse(text.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int parsed))
+            return false;
+        if (!clamp && (parsed < 0 || parsed > 255))
+            return false;
+        value = (byte)Math.Clamp(parsed, 0, 255);
+        return true;
     }
 
     private void BtnEyedropper_Changed(object sender, RoutedEventArgs e)

@@ -11,6 +11,8 @@ public sealed class EffectSettings
 {
     public Rgb Color { get; set; } = Rgb.PredatorTeal;
     public Rgb Color2 { get; set; } = new(255, 0, 128);
+    public Rgb Color3 { get; set; } = new(140, 0, 255);
+    public Rgb Color4 { get; set; } = new(0, 255, 60);
 
     /// <summary>Animation speed multiplier, 1 = normal.</summary>
     public double Speed { get; set; } = 1.0;
@@ -37,8 +39,19 @@ public readonly record struct EffectContext(
     /// <summary>Colour 2, or with Auto colour the rainbow hue opposite <see cref="Primary"/>.</summary>
     public Rgb Secondary(double u) => Settings.AutoColor ? Rgb.FromHsv(u * 300 + Time * 60 + 180) : Settings.Color2;
 
-    /// <summary>Colour 1 at <paramref name="t"/> = 0 to colour 2 at 1 (Auto colour: two flowing rainbow hues).</summary>
-    public Rgb Blend(double t, double u) => Rgb.Lerp(Primary(u), Secondary(u), t);
+    /// <summary>Blend the four manual palette stops (Auto colour: two flowing rainbow hues).</summary>
+    public Rgb Blend(double t, double u) => Settings.AutoColor
+        ? Rgb.Lerp(Primary(u), Secondary(u), t)
+        : Palette(t);
+
+    /// <summary>Interpolates between four ordered colors, without allocating a palette per pixel.</summary>
+    public Rgb Palette(double t)
+    {
+        double position = Math.Clamp(t, 0.0, 1.0) * 3;
+        return position < 1 ? Rgb.Lerp(Settings.Color, Settings.Color2, position)
+            : position < 2 ? Rgb.Lerp(Settings.Color2, Settings.Color3, position - 1)
+            : Rgb.Lerp(Settings.Color3, Settings.Color4, position - 2);
+    }
 }
 
 public static class EffectCategory

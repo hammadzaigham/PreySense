@@ -68,6 +68,8 @@ public partial class MainViewModel
                 EffectTag = _lightingEffectTag, PresetTheme = _selectedZonePreset,
                 Direction = HasKeyboardLightingDirection ? KeyboardLightingDirection : _keyboardLightingDirection,
                 SecondaryColorHex = SecondaryHexColor,
+                ThirdColorHex = ThirdHexColor,
+                FourthColorHex = FourthHexColor,
                 AutoColor = IsLightingAutoColor,
                 OverlayEffectId = LightingOverlayEffectId,
                 AnimationName = Effects.Animation.Animation?.Name ?? LightingAnimationName,
@@ -142,19 +144,18 @@ public partial class MainViewModel
 
                     if (softwareEffect == Effects.Animation
                         && !string.IsNullOrWhiteSpace(keyboard.AnimationName)
-                        && Effects.Animation.Animation is null)
+                        && Effects.Animation.Animation is null
+                        && Controls.Lighting.LocalLightingEditorHost.TryLoadEngineAnimation(keyboard.AnimationName) is { } loadedAnim)
                     {
-                        string animFolder = Path.Combine(
-                            Path.GetDirectoryName(ConfigurationService.Instance.ConfigPath) ?? AppContext.BaseDirectory,
-                            "lighting", "animations");
-                        if (AnimationStore.Load(keyboard.AnimationName, animFolder) is { } loadedAnim)
-                            Effects.Animation.Show(loadedAnim.Compile(), fromStart: true);
+                        Effects.Animation.Show(loadedAnim.Compile(), fromStart: true);
                     }
 
                     engine.UpdateSettings(s =>
                     {
                         s.Color = ToEngineRgb(color);
                         s.Color2 = softwareEffect is RippleEffect ? ToEngineRgb(color) : ToEngineRgb(color2);
+                        s.Color3 = ToEngineRgb(ParseColorOrDefault(keyboard.ThirdColorHex));
+                        s.Color4 = ToEngineRgb(ParseColorOrDefault(keyboard.FourthColorHex));
                         s.Speed = speedMultiplier;
                         s.AutoColor = keyboard.AutoColor;
                         s.ZoneCount = zoneCount;

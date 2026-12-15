@@ -61,7 +61,7 @@ public sealed class WindowsKeyHook : IKeyPressSource
         if (code >= 0)
         {
             var key = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(data);
-            if (key.scanCode != AltGrFakeCtrl && ScanCodes.CellFor((int)(key.scanCode & 0xFF), (key.flags & LLKHF_EXTENDED) != 0) is int cell)
+            if (key.scanCode != AltGrFakeCtrl && ScanCodes.CellFor((int)(key.scanCode & 0xFF), (key.flags & LLKHF_EXTENDED) != 0, key.vkCode) is int cell)
             {
                 if ((key.flags & LLKHF_UP) != 0) held.Remove(cell);
                 else if (held.Add(cell)) CellPressed?.Invoke(cell);

@@ -22,34 +22,89 @@ namespace PreySense.Frontend.Controls.Lighting;
 /// </summary>
 public sealed class LocalLightingEditorHost : ILightingEditorHost
 {
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
-
-    private static readonly HashSet<string> NoColor1Ids = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly JsonSerializerOptions JsonOptions = new()
     {
-        "animation", "rainbow", "neon", "amb-candle", "amb-sunset", "pat-plasma", "pat-kaleidoscope",
-        "matrix", "snow", "fire", "fireball", "nat-sunrise", "nat-lava", "nat-leaves", "spc-solar",
-        "ret-blocks", "ret-sort", "ret-8bit", "cel-fireworks", "cel-festive", "cel-diyas",
-        "cel-holi", "cel-candycane", "hnd-nightlight", "mus-fire", "mus-disco", "mus-mood",
-        "confetti", "typ-rainbow", "kb-neon", "kb-wave", "kb-zoom", "kb-disco",
-        "nitro-drift", "nitro-party", "nitro-siren", "nitro-pastel", "nitro-ocean", "nitro-embers",
-        "nitro-day", "nitro-aurora", "nitro-forest", "nitro-stars", "nitro-candle",
-        "nitro-music-zones", "nitro-beat", "nitro-music-flow", "nitro-type-rainbow",
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true
     };
 
-    private static readonly HashSet<string> SingleColorOnlyIds = new(StringComparer.OrdinalIgnoreCase)
+    private sealed class LightingStoreDocument
     {
-        "static", "custom", "breathing", "kb-static", "kb-breathing", "kb-ripple", "kb-spot",
-        "kb-snake", "kb-raindrop", "kb-lightning", "kb-star", "kb-fireball", "kb-snow", "kb-heartbeat",
-        "nitro-scanner",
+        public List<string> Favorites { get; set; } = new();
+        public List<string> Swatches { get; set; } = new();
+        public List<KeyAnimation> Animations { get; set; } = new();
+    }
+
+    // Capabilities reflect the parameters actually read by the integrated effect renderers.
+    // Fixed-palette effects must not expose a color picker that cannot affect their output.
+    private static readonly HashSet<string> TwoColorIds = new(StringComparer.Ordinal)
+    {
+        "gradient", "wave", "radar", "spotlight", "aurora", "stars", "lightning",
+        "spectrum", "pulse", "reactive",
+        "amb-tide", "amb-clouds", "amb-breath-wave", "amb-moonlight", "amb-lava",
+        "pat-plasma", "pat-kaleido", "pat-spiral", "pat-tunnel", "pat-checker",
+        "pat-stripes", "pat-moire", "pat-cells", "pat-chevrons", "pat-diamonds",
+        "pat-interference", "pat-dissolve", "pat-turning-gradient", "pat-ribbons",
+        "nat-bubbles", "ret-life", "ret-blocks", "ret-bounce", "ret-rally",
+        "ret-snake-hunt", "ret-sort", "ret-loading",
+        "sci-circuit", "sci-scan-beam", "sci-data-stream", "sci-hud", "sci-glitch",
+        "sci-dna", "sci-charging", "hnd-clock", "hnd-gaming", "hnd-shortcuts",
+        "mus-mirror", "mus-beat-rings", "mus-bass-wave", "mus-treble-sparkle",
+        "mus-disco", "mus-aurora", "mus-row-eq", "mus-circle", "typ-paint", "typ-shadow",
+        "nitro-sweep", "nitro-fill", "nitro-lava", "nitro-music-zones", "nitro-beat",
+        "nitro-type-speed", "nitro-chase", "nitro-comet", "nitro-music-flow",
+    };
+
+    // Effects that actually interpolate an ordered palette (or cycle its four stops).
+    private static readonly HashSet<string> FourColorIds = new(StringComparer.Ordinal)
+    {
+        "gradient", "wave", "aurora", "spectrum", "pulse",
+        "amb-breath-wave", "pat-plasma", "pat-kaleido", "pat-checker",
+        "pat-stripes", "pat-moire", "pat-cells", "pat-chevrons",
+        "pat-dissolve", "pat-turning-gradient", "pat-ribbons",
+        "ret-blocks", "ret-sort", "ret-loading", "sci-glitch", "sci-charging",
+        "mus-mirror", "mus-bass-wave", "mus-aurora", "mus-row-eq", "mus-circle",
+        "typ-paint", "nitro-sweep", "nitro-fill", "nitro-lava", "nitro-music-zones",
+        "nitro-beat", "nitro-type-speed", "nitro-chase", "nitro-music-flow",
+    };
+
+    private static readonly HashSet<string> PrimaryColorIds = new(StringComparer.Ordinal)
+    {
+        "static", "custom", "breathing", "snake", "heartbeat", "ripples", "raindrop", "snow",
+        "ripple", // PreySense maps this effect's single accent to the primary color.
+        "amb-zen", "spc-warp", "spc-shooting-stars", "spc-pulsar", "spc-constellations",
+        "sci-hologram", "sci-reactor", "hnd-focus",
+        "nitro-scanner", "nitro-type-flash", "nitro-type-ripple", "nitro-breathe-wave",
+    };
+
+    private static readonly HashSet<string> SecondaryColorIds = new(StringComparer.Ordinal)
+    {
+        "typing-lightning", "typing-comet", "typing-burst", "typing-splash", "typing-cross",
+        "typing-sparkle", "typ-trail", "typ-column", "typ-row-sweep", "typ-fireworks",
+        "typ-bloom", "typ-arc", "typ-gravity", "typ-chain",
+    };
+
+    private static readonly HashSet<string> AutoOnlyIds = new(StringComparer.Ordinal)
+    {
+        "matrix", "fire", "fireball", "sci-terminal", "cel-colour-festival",
+        "mus-vu", "mus-spectrogram", "mus-fire", "typing-fireball", "typing-heatmap",
+        "typ-frost", "nitro-type-heat",
+    };
+
+    private static readonly HashSet<string> NoAutoColorIds = new(StringComparer.Ordinal)
+    {
+        "static", "custom", "spectrum", "pulse",
     };
 
     private static readonly HashSet<string> NoSpeedIds = new(StringComparer.OrdinalIgnoreCase)
     {
-        "static", "custom", "gradient", "hnd-nightlight", "kb-static",
+        "static", "custom", "gradient", "hnd-clock", "hnd-typing-guide", "hnd-focus", "hnd-shortcuts", "hnd-night-light", "kb-static",
     };
 
-    private readonly string _rootFolder;
+    private readonly string _lightingJsonPath;
     private readonly HashSet<string> _favorites = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<string> _swatches = new();
+    private readonly List<KeyAnimation> _animations = new();
     private readonly object _gate = new();
     private UnifiedLightingEngine? _engine;
     private LightingKeyboardTopology _topology = LightingKeyboardTopology.PerKey;
@@ -60,9 +115,6 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     public LightingStudioSettings Settings { get; } = new();
     public IReadOnlyList<string> StarterNames => AnimationStarters.Names;
 
-    private string AnimationsFolder => Path.Combine(_rootFolder, "animations");
-    private string FavoritesPath => Path.Combine(_rootFolder, "favorites.json");
-
     public LocalLightingEditorHost(string? rootFolderOverride = null)
         : this(engine: null, rootFolderOverride: rootFolderOverride)
     {
@@ -71,10 +123,8 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     public LocalLightingEditorHost(UnifiedLightingEngine? engine, string? rootFolderOverride = null)
     {
         _engine = engine;
-        _rootFolder = string.IsNullOrWhiteSpace(rootFolderOverride)
-            ? ResolveDefaultLightingFolder()
-            : rootFolderOverride;
-        LoadFavoritesFromDisk();
+        _lightingJsonPath = ResolveLightingJsonPath(rootFolderOverride);
+        LoadDocumentFromDisk();
     }
 
     public void AttachEngine(UnifiedLightingEngine? engine)
@@ -82,19 +132,26 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
         lock (_gate) _engine = engine;
     }
 
-    private static string ResolveDefaultLightingFolder()
+    private static string ResolveLightingJsonPath(string? rootFolderOverride)
     {
+        if (!string.IsNullOrWhiteSpace(rootFolderOverride))
+        {
+            return rootFolderOverride.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                ? rootFolderOverride
+                : Path.Combine(rootFolderOverride, "lighting.json");
+        }
+
         try
         {
             string? configDir = Path.GetDirectoryName(ConfigurationService.Instance.ConfigPath);
             if (!string.IsNullOrWhiteSpace(configDir))
-                return Path.Combine(configDir, "lighting");
+                return Path.Combine(configDir, "lighting.json");
         }
         catch { }
 
         return Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "PreySense", "lighting");
+            "PreySense", "lighting.json");
     }
 
     public IReadOnlyList<LightingEffectDescriptor> GetEffects(LightingKeyboardTopology topology)
@@ -205,6 +262,8 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
             Color2 = string.Equals(effect.Id, "ripple", StringComparison.OrdinalIgnoreCase)
                 ? settings.Color.ToEngineRgb()
                 : settings.Color2.ToEngineRgb(),
+            Color3 = settings.Color3.ToEngineRgb(),
+            Color4 = settings.Color4.ToEngineRgb(),
             Speed = speed,
             AutoColor = settings.AutoColor,
             ZoneCount = _topology == LightingKeyboardTopology.ThreeZone ? 3 : 4,
@@ -213,10 +272,9 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
         IAudioSpectrum? audio = null;
         if (demoAudio && effect.UsesAudio)
         {
-            if (pState is not null)
-                audio = pState.Audio ??= new DemoAudio();
-            else
-                audio = new DemoAudio();
+            var demo = pState is not null ? (pState.Audio ??= new DemoAudio()) : new DemoAudio();
+            demo.Time = timeSeconds;
+            audio = demo;
         }
 
         var frame = pState?.Frame ?? new EngineFrame();
@@ -281,6 +339,12 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
             return new HashSet<string>(_favorites, StringComparer.OrdinalIgnoreCase);
     }
 
+    public bool SetFavoriteAndSave(string effectId, bool favorite)
+    {
+        SetFavorite(effectId, favorite);
+        return true;
+    }
+
     public void SetFavorite(string effectId, bool favorite)
     {
         if (string.IsNullOrWhiteSpace(effectId)) return;
@@ -288,98 +352,294 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
         lock (_gate)
         {
             changed = favorite ? _favorites.Add(effectId) : _favorites.Remove(effectId);
-            if (changed) SaveFavoritesToDisk();
+            if (changed) SaveDocumentLocked();
         }
         if (changed) FavoritesChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private void LoadFavoritesFromDisk()
+    private void LoadDocumentFromDisk()
     {
         try
         {
-            if (!File.Exists(FavoritesPath)) return;
-            var items = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(FavoritesPath));
-            if (items == null) return;
+            if (!File.Exists(_lightingJsonPath)) return;
+            var doc = JsonSerializer.Deserialize<LightingStoreDocument>(File.ReadAllText(_lightingJsonPath), JsonOptions);
+            if (doc is null) return;
             lock (_gate)
             {
                 _favorites.Clear();
-                foreach (var id in items.Where(s => !string.IsNullOrWhiteSpace(s)))
-                    _favorites.Add(id);
+                foreach (string id in doc.Favorites ?? [])
+                    if (!string.IsNullOrWhiteSpace(id)) _favorites.Add(id);
+
+                _swatches.Clear();
+                foreach (string hex in doc.Swatches ?? [])
+                    if (!string.IsNullOrWhiteSpace(hex)) _swatches.Add(hex);
+
+                _animations.Clear();
+                foreach (var anim in doc.Animations ?? [])
+                {
+                    if (anim is not null && !string.IsNullOrWhiteSpace(anim.Name))
+                        _animations.Add(anim.Cleaned());
+                }
             }
         }
         catch { }
     }
 
-    private void SaveFavoritesToDisk()
+    private void SaveDocumentLocked()
     {
         try
         {
-            Directory.CreateDirectory(_rootFolder);
-            string tmp = FavoritesPath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(_favorites.Order(StringComparer.OrdinalIgnoreCase).ToList(), JsonOptions));
-            File.Move(tmp, FavoritesPath, overwrite: true);
+            string? dir = Path.GetDirectoryName(_lightingJsonPath);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+            var doc = new LightingStoreDocument
+            {
+                Favorites = _favorites.Order(StringComparer.OrdinalIgnoreCase).ToList(),
+                Swatches = _swatches.ToList(),
+                Animations = _animations.Select(a => a.Cleaned()).ToList()
+            };
+            string tmp = _lightingJsonPath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(doc, JsonOptions));
+            File.Move(tmp, _lightingJsonPath, overwrite: true);
         }
         catch { }
     }
 
-    // ---- Swatches (delegated to PreySense.Lighting.Profiles.ProfileStore) ----
+    // ---- Swatches (stored in lighting.json) ----
 
-    public IReadOnlyList<LightingRgb> LoadCustomSwatches() =>
-        ProfileStore.LoadSwatches(_rootFolder)
-            .Select(s => LightingRgb.TryParse(s, out var c) ? (LightingRgb?)c : null)
-            .OfType<LightingRgb>()
-            .ToList();
+    public IReadOnlyList<LightingRgb> LoadCustomSwatches()
+    {
+        lock (_gate)
+        {
+            return _swatches
+                .Select(s => LightingRgb.TryParse(s, out var c) ? (LightingRgb?)c : null)
+                .OfType<LightingRgb>()
+                .ToList();
+        }
+    }
 
-    public void SaveCustomSwatches(IEnumerable<LightingRgb> swatches) =>
-        ProfileStore.SaveSwatches(swatches.Select(c => c.ToBareHex()), _rootFolder);
+    public void SaveCustomSwatches(IEnumerable<LightingRgb> swatches)
+    {
+        ArgumentNullException.ThrowIfNull(swatches);
+        lock (_gate)
+        {
+            _swatches.Clear();
+            foreach (var c in swatches)
+                _swatches.Add(c.ToBareHex());
+            SaveDocumentLocked();
+        }
+    }
 
-    // ---- Animations (delegated to PreySense.Lighting.Profiles.AnimationStore & AnimationStarters) ----
+    // ---- Animations (stored in lighting.json) ----
 
-    public IReadOnlyList<string> ListAnimations() => AnimationStore.List(AnimationsFolder);
+    public IReadOnlyList<string> ListAnimations()
+    {
+        lock (_gate)
+            return _animations.Select(a => a.Name).Order(StringComparer.OrdinalIgnoreCase).ToList();
+    }
 
     public LightingAnimationData? LoadAnimation(string name)
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
-        var anim = AnimationStore.Load(name, AnimationsFolder);
-        return anim is null ? null : FromEngineAnimation(anim);
+        string trimmed = name.Trim();
+        lock (_gate)
+        {
+            var found = _animations.FirstOrDefault(a => string.Equals(a.Name, trimmed, StringComparison.OrdinalIgnoreCase));
+            return found is null ? null : FromEngineAnimation(found);
+        }
     }
 
-    public bool AnimationExists(string name) =>
-        !string.IsNullOrWhiteSpace(name) && AnimationStore.Exists(name, AnimationsFolder);
+    public bool AnimationExists(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        string trimmed = name.Trim();
+        lock (_gate)
+            return _animations.Any(a => string.Equals(a.Name, trimmed, StringComparison.OrdinalIgnoreCase));
+    }
 
     public void SaveAnimation(LightingAnimationData animation)
     {
         if (string.IsNullOrWhiteSpace(animation.Name))
             throw new ArgumentException("Animation name cannot be empty.", nameof(animation));
-        AnimationStore.Save(ToEngineAnimation(animation), AnimationsFolder);
+        var cleaned = ToEngineAnimation(animation).Cleaned();
+        lock (_gate)
+        {
+            int idx = _animations.FindIndex(a => string.Equals(a.Name, cleaned.Name, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0) _animations[idx] = cleaned;
+            else _animations.Add(cleaned);
+            SaveDocumentLocked();
+        }
         AnimationsChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public void DeleteAnimation(string name)
     {
         if (string.IsNullOrWhiteSpace(name)) return;
-        AnimationStore.Delete(name, AnimationsFolder);
-        AnimationsChanged?.Invoke(this, EventArgs.Empty);
+        string trimmed = name.Trim();
+        bool removed;
+        lock (_gate)
+        {
+            removed = _animations.RemoveAll(a => string.Equals(a.Name, trimmed, StringComparison.OrdinalIgnoreCase)) > 0;
+            if (removed) SaveDocumentLocked();
+        }
+        if (removed) AnimationsChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    public string UniqueAnimationName(string stem) =>
-        AnimationStore.UniqueName(string.IsNullOrWhiteSpace(stem) ? "Animation" : stem, AnimationsFolder);
+    public string UniqueAnimationName(string stem) => UniqueAnimationNameLocked(string.IsNullOrWhiteSpace(stem) ? "Animation" : stem);
+
+    private string UniqueAnimationNameLocked(string stem)
+    {
+        string baseName = stem.Trim();
+        if (baseName.Length == 0) baseName = "Animation";
+        lock (_gate)
+        {
+            if (!_animations.Any(a => string.Equals(a.Name, baseName, StringComparison.OrdinalIgnoreCase)))
+                return baseName;
+            for (int i = 2; ; i++)
+            {
+                string candidate = $"{baseName} {i}";
+                if (!_animations.Any(a => string.Equals(a.Name, candidate, StringComparison.OrdinalIgnoreCase)))
+                    return candidate;
+            }
+        }
+    }
 
     public LightingAnimationData ImportAnimation(string filePath)
     {
-        var imported = AnimationStore.Import(filePath, AnimationsFolder);
+        var file = new FileInfo(filePath);
+        if (!file.Exists) throw new InvalidDataException("That file isn't there any more.");
+        if (file.Length > AnimationStore.MaxImportBytes) throw new InvalidDataException("That file is too big to be a lighting animation.");
+
+        KeyAnimation? animation;
+        try { animation = JsonSerializer.Deserialize<KeyAnimation>(File.ReadAllText(filePath), JsonOptions); }
+        catch (Exception e) when (e is JsonException or NotSupportedException) { animation = null; }
+        if (animation?.Frames is not { Count: > 0 } || animation.Frames.All(f => f is null))
+            throw new InvalidDataException("That file isn't a valid lighting animation.");
+
+        string cleanName = new string((animation.Name ?? "").Where(ch => !char.IsControl(ch)).ToArray()).Trim();
+        if (cleanName.Length > 60) cleanName = cleanName[..60].Trim();
+        if (cleanName.Length == 0)
+            cleanName = new string(Path.GetFileNameWithoutExtension(filePath).Where(ch => !char.IsControl(ch)).ToArray()).Trim();
+        if (cleanName.Length == 0) cleanName = "Animation";
+
+        KeyAnimation saved;
+        lock (_gate)
+        {
+            saved = animation.Cleaned() with { Name = UniqueAnimationNameLocked(cleanName) };
+            _animations.Add(saved);
+            SaveDocumentLocked();
+        }
         AnimationsChanged?.Invoke(this, EventArgs.Empty);
-        return FromEngineAnimation(imported);
+        return FromEngineAnimation(saved);
     }
 
     public void ExportAnimation(LightingAnimationData animation, string filePath) =>
         AnimationStore.Export(ToEngineAnimation(animation), filePath);
+
+    internal static KeyAnimation? TryLoadEngineAnimation(string name, string? rootOverride = null)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        string path = ResolveLightingJsonPath(rootOverride);
+        try
+        {
+            if (!File.Exists(path)) return null;
+            var doc = JsonSerializer.Deserialize<LightingStoreDocument>(File.ReadAllText(path), JsonOptions);
+            return doc?.Animations?
+                .FirstOrDefault(a => a is not null && string.Equals(a.Name, name.Trim(), StringComparison.OrdinalIgnoreCase))
+                ?.Cleaned();
+        }
+        catch { return null; }
+    }
+
+    public LightingAnimationData? CreateEffectAnimation(string effectId, LightingKeyboardTopology topology,
+        LightingStudioSettings settings, double durationSeconds)
+    {
+        var catalog = topology == LightingKeyboardTopology.PerKey ? PerKeyCatalog.Value : ZoneCatalog.Value;
+        if (catalog.FirstOrDefault(e => e.Id == effectId) is not { CanEditAsAnimation: true })
+            return null;
+
+        // Never fall back to the shared effect instance: stateful effects must not disturb live lighting.
+        var source = ResolveEngineEffect(effectId);
+        if (source is null || Effects.CreateCopy(source) is not { } effect || effect.UsesAudio || effect.UsesKeys)
+            return null;
+
+        double duration = Math.Clamp(double.IsFinite(durationSeconds) ? durationSeconds : 10.0, 0.5, 30.0);
+        const int simulationRate = 60;
+        const int sampleEvery = 6; // 10 editable frames per second, simulating at 60 Hz.
+        double delta = 1.0 / simulationRate;
+        int sampleCount = Math.Min(LightingAnimationData.MaxFrames, Math.Max(1, (int)Math.Round(duration * simulationRate / sampleEvery)));
+        double sampleSeconds = delta * sampleEvery;
+        double speed = Math.Clamp(double.IsFinite(settings.Speed) ? settings.Speed : 1.0, 0.2, 3.0);
+        // Animation playback already scales its timeline by the global effect speed.
+        // Store samples in animation-clock units to avoid applying the speed twice.
+        double frameSeconds = sampleSeconds * speed;
+        int zones = topology == LightingKeyboardTopology.ThreeZone ? 3 : 4;
+        var engineSettings = new EffectSettings
+        {
+            Color = settings.Color.ToEngineRgb(),
+            Color2 = settings.Color2.ToEngineRgb(),
+            Color3 = settings.Color3.ToEngineRgb(),
+            Color4 = settings.Color4.ToEngineRgb(),
+            AutoColor = settings.AutoColor,
+            Speed = speed,
+            ZoneCount = zones
+        };
+        var frame = new EngineFrame();
+        var cells = new LightingRgb[LightingCellGeometry.CellCount];
+        var previousCells = new LightingRgb[LightingCellGeometry.CellCount];
+        var zoneColors = new LightingRgb[zones];
+        var frames = new List<LightingAnimationFrameData>(sampleCount);
+        // Store unscaled colors: the animation player applies the existing brightness setting.
+        for (int step = 0; step < sampleCount * sampleEvery; step++)
+        {
+            double time = step * delta;
+            frame.Fill(EngineRgb.Black);
+            effect.Render(frame, new EffectContext(time * speed, time, delta, engineSettings, null, Array.Empty<int>()));
+            if (step % sampleEvery != 0) continue;
+            for (int cell = 0; cell < cells.Length; cell++)
+                cells[cell] = LightingRgb.FromEngineRgb(frame.Cells[cell]);
+
+            if (topology != LightingKeyboardTopology.PerKey)
+            {
+                LightingCellGeometry.AverageIntoZones(cells, zoneColors);
+                LightingCellGeometry.SpreadZones(zoneColors, cells);
+            }
+
+            // Collapse identical consecutive samples without shortening the captured period.
+            if (frames.Count > 0 && cells.AsSpan().SequenceEqual(previousCells)
+                && frames[^1].Hold + frameSeconds <= LightingAnimationFrameData.MaxHold)
+            {
+                frames[^1] = frames[^1] with { Hold = frames[^1].Hold + frameSeconds };
+            }
+            else
+            {
+                frames.Add(LightingAnimationFrameData.FromCells(cells, 0, frameSeconds));
+                cells.CopyTo(previousCells, 0);
+            }
+        }
+
+        return new LightingAnimationData { Frames = frames };
+    }
 
     public LightingAnimationData? CreateStarterAnimation(string starterKey, LightingRgb brushColor)
     {
         var created = AnimationStarters.Create(starterKey, brushColor.ToEngineRgb());
         return created is null ? null : FromEngineAnimation(created);
     }
+
+    public bool IsLiveAnimationEngineActive
+    {
+        get
+        {
+            UnifiedLightingEngine? engine;
+            lock (_gate) engine = _engine;
+            return engine is { IsRunning: true, IsIdleDimmed: false }
+                && ReferenceEquals(engine.Effect, Effects.Animation);
+        }
+    }
+
+    internal static CompiledAnimation CompileAnimation(LightingAnimationData data) =>
+        ToEngineAnimation(data).Compile();
 
     public int ActiveAnimationFrameIndex => Effects.Animation.ActiveFrameIndex;
 
@@ -457,8 +717,11 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     {
         bool isHw = effect is KeyboardEffect;
         string? hwTag = hwTagOverride ?? (effect is KeyboardEffect kb ? $"HW:{(int)kb.Effect}" : null);
-        bool usesColor1 = effect is KeyboardEffect kbFx ? kbFx.UsesColor : !NoColor1Ids.Contains(effect.Id);
-        bool usesColor2 = !isHw && usesColor1 && !SingleColorOnlyIds.Contains(effect.Id);
+        bool usesColor1 = effect is KeyboardEffect kbFx ? kbFx.UsesColor
+            : TwoColorIds.Contains(effect.Id) || PrimaryColorIds.Contains(effect.Id);
+        bool usesColor2 = !isHw && (TwoColorIds.Contains(effect.Id) || SecondaryColorIds.Contains(effect.Id));
+        bool supportsAutoColor = !isHw && (AutoOnlyIds.Contains(effect.Id)
+            || ((usesColor1 || usesColor2) && !NoAutoColorIds.Contains(effect.Id)));
         bool supportsSpeed = !NoSpeedIds.Contains(effect.Id)
             && !effect.UsesAudio
             && !effect.UsesKeys
@@ -476,7 +739,9 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
             IsHardwareEffect: isHw,
             HardwareTag: hwTag,
             SupportsDirection: supportsDir,
-            SupportsSpeed: supportsSpeed);
+            SupportsSpeed: supportsSpeed,
+            SupportsAutoColor: supportsAutoColor,
+            PaletteColorCount: !isHw && FourColorIds.Contains(effect.Id) ? 4 : 0);
     }
 
     private static readonly Lazy<IReadOnlyList<LightingEffectDescriptor>> PerKeyCatalog = new(() =>

@@ -111,6 +111,7 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(IsWideLightingWindow));
         OnPropertyChanged(nameof(PreviewKeyboardZoneCount));
         OnPropertyChanged(nameof(PreviewKeyboardLeds));
+        OnPropertyChanged(nameof(HasKeyboardNumpad));
         OnPropertyChanged(nameof(ShowBacklightTimeout));
         OnPropertyChanged(nameof(DeviceLightingBrightnessStep));
         OnPropertyChanged(nameof(LightingDeviceTabColumns));
@@ -192,7 +193,19 @@ public partial class MainViewModel
         }
     }
     private bool _deviceLightingRandomColors;
-    public bool DeviceLightingRandomColors { get => _deviceLightingRandomColors; set { if (SetProperty(ref _deviceLightingRandomColors, value)) { NotifySecondaryLightingState(); ScheduleDeviceLighting(); } } }
+    public bool DeviceLightingRandomColors
+    {
+        get => _deviceLightingRandomColors;
+        set
+        {
+            if (SetProperty(ref _deviceLightingRandomColors, value))
+            {
+                _lightingStudio?.NotifyAutoColorChanged();
+                NotifySecondaryLightingState();
+                ScheduleDeviceLighting();
+            }
+        }
+    }
     private bool _deviceLightingEnabled = true;
     public bool DeviceLightingEnabled
     {

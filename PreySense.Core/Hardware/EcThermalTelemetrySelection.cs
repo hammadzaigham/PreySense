@@ -9,9 +9,20 @@ namespace PreySense.Core.Hardware;
 /// </summary>
 public static class EcThermalTelemetrySelection
 {
-    /// <summary>Prefer MSR Intel CPU package temperature; fall back to verified ERAM CTMP when unavailable.</summary>
-    public static int? PreferCpuTemperature(EcThermalTelemetry? ec, int? packageTemperatureC) =>
-        packageTemperatureC ?? ec?.CpuTempC;
+    /// <summary>Prefer MSR Intel CPU package temperature; fall back to verified ERAM CTMP, then WMI telemetry when unavailable.</summary>
+    public static int? PreferCpuTemperature(EcThermalTelemetry? ec, int? packageTemperatureC, Func<int?>? wmiFallback = null)
+    {
+        if (packageTemperatureC is int packageTemp)
+            return packageTemp;
+
+        if (ec?.CpuTempC is int ecTemp)
+            return ecTemp;
+
+        if (wmiFallback is not null && wmiFallback() is int wmiTemp and > 0 and <= 125)
+            return wmiTemp;
+
+        return null;
+    }
 
     /// <summary>
     /// Prefer NVIDIA GPU temperature when present. Fall back to EC GTMP only when the Direct EC

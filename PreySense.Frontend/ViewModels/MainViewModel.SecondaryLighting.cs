@@ -168,6 +168,7 @@ public partial class MainViewModel
 
     public bool ShowSecondaryColorEditor =>
         SelectedSecondaryLightingMode is { Kind: SecondaryLightingModeKind.DeviceMode, SupportsColorFields: true }
+        && !(ShowSecondaryRandomColors && DeviceLightingRandomColors)
         && (SecondaryPreviewEffect == SecondaryPreviewEffectKind.Static
             || (SecondaryPreviewEffect == SecondaryPreviewEffectKind.Breathing
                 && SecondaryPreviewKind != SecondaryDevicePreviewKind.CoverLogo));

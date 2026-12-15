@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -14,6 +15,9 @@ using Microsoft.Win32;
 using PreySense.Frontend.Services;
 using PreySense.Frontend.ViewModels;
 using PreySense.Frontend.Views;
+using AnimationEffect = PreySense.Lighting.AnimationEffect;
+using CompiledAnimation = PreySense.Lighting.CompiledAnimation;
+using EngineFrame = PreySense.Lighting.Frame;
 
 namespace PreySense.Frontend.Controls.Lighting;
 
@@ -97,6 +101,9 @@ public partial class AnimationEditorPanel : UserControl
     private LightingMusicReaction _music = LightingMusicReaction.None;
     private int _selectedIndex;
     private int _playingHighlightIndex = -1;
+    private CompiledAnimation? _previewCompiled;
+    private readonly EngineFrame _previewFrame = new();
+    private readonly Stopwatch _playWatch = new();
     private bool _loading;
     private bool _strokeOpen;
     private bool _updatingTools;
@@ -120,12 +127,11 @@ public partial class AnimationEditorPanel : UserControl
         _saveTimer.Tick += (_, _) => SaveCurrent();
 
         _playTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
-        _playTimer.Tick += (_, _) => TickPlayPreview();
+        _playTimer.Tick += (_, _) => TickPlayPreview(advanceFallback: true);
 
         AnimKeyboard.StrokeStarted += () =>
         {
             _strokeOpen = true;
-            Focus();
         };
         AnimKeyboard.KeyPainted += OnCanvasKeyPainted;
 
@@ -158,6 +164,18 @@ public partial class AnimationEditorPanel : UserControl
         SyncCanvasToolMode();
 
         Unloaded += (_, _) => FlushAndPause();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible)
+            {
+                if (BtnPlayAnim.IsChecked == true && !_playTimer.IsEnabled)
+                    _playTimer.Start();
+            }
+            else
+            {
+                _playTimer.Stop();
+            }
+        };
     }
 
     public void Initialize(ILightingEditorHost host, LightingKeyboardTopology topology)
@@ -165,7 +183,6 @@ public partial class AnimationEditorPanel : UserControl
         _host = host;
         SyncTopologySelectors(topology);
         BrushEditor.AttachHost(host);
-        PopulateStarterMenus();
 
         if (_currentName != null && !_host.AnimationExists(_currentName))
         {
@@ -279,25 +296,6 @@ public partial class AnimationEditorPanel : UserControl
         StopPlaying();
     }
 
-    private void PopulateStarterMenus()
-    {
-        PopulateStarterMenu(MenuFromStarter);
-        if (Resources["StarterContextMenu"] is ContextMenu starterMenu)
-            PopulateStarterMenu(starterMenu);
-    }
-
-    private void PopulateStarterMenu(ItemsControl container)
-    {
-        container.Items.Clear();
-        if (_host is null) return;
-        foreach (string starter in _host.StarterNames)
-        {
-            var item = new MenuItem { Header = starter };
-            item.Click += (_, _) => CreateFromStarter(starter);
-            container.Items.Add(item);
-        }
-    }
-
     private void RefreshList()
     {
         if (_host is null) return;
@@ -320,8 +318,6 @@ public partial class AnimationEditorPanel : UserControl
         MenuRenameAnim.IsEnabled = _currentName != null;
         MenuExportAnim.IsEnabled = _currentName != null;
         MenuDeleteAnim.IsEnabled = _currentName != null;
-        MenuFromStarter.IsEnabled = _host.StarterNames.Count > 0;
-        BtnEmptyStarter.IsEnabled = _host.StarterNames.Count > 0;
 
         PanelEmptyState.Visibility = hasAnim ? Visibility.Collapsed : Visibility.Visible;
         PanelPopulatedEditor.Visibility = hasAnim ? Visibility.Visible : Visibility.Collapsed;
@@ -336,7 +332,7 @@ public partial class AnimationEditorPanel : UserControl
         bool hasAnim = _currentName != null && _frames.Count > 0;
         if (BtnMoveFrameEarlier is not null) BtnMoveFrameEarlier.IsEnabled = hasAnim && _selectedIndex > 0;
         if (BtnMoveFrameLater is not null) BtnMoveFrameLater.IsEnabled = hasAnim && _selectedIndex >= 0 && _selectedIndex < _frames.Count - 1;
-        if (BtnApplyTimesAll is not null) BtnApplyTimesAll.IsEnabled = hasAnim && _frames.Count > 1;
+        if (MenuApplyTimesAll is not null) MenuApplyTimesAll.IsEnabled = hasAnim && _frames.Count > 1;
     }
 
     private void OpenAnimation(string name)
@@ -628,6 +624,14 @@ public partial class AnimationEditorPanel : UserControl
         StartNewAnimation(_host.UniqueAnimationName(LocalizationService.Get("Lighting_Anim_Default_Stem")));
     }
 
+    private void SliderAnimBrightness_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (sender is SettingSliderRow row)
+            row.PreviewValueText($"{Math.Round(e.NewValue):0}%");
+        if (_host != null)
+            _host.Settings.Brightness = (int)Math.Round(e.NewValue);
+    }
+
     private void BtnAnimMenu_Click(object sender, RoutedEventArgs e)
     {
         if (AnimContextMenu is null) return;
@@ -636,25 +640,36 @@ public partial class AnimationEditorPanel : UserControl
         AnimContextMenu.IsOpen = true;
     }
 
-    private void BtnEmptyStarter_Click(object sender, RoutedEventArgs e)
+    public bool OpenGeneratedAnimation(LightingAnimationData animation, string nameStem)
     {
-        if (Resources["StarterContextMenu"] is not ContextMenu menu || menu.Items.Count == 0) return;
-        menu.PlacementTarget = BtnEmptyStarter;
-        menu.Placement = PlacementMode.Bottom;
-        menu.IsOpen = true;
-    }
+        if (_host is null || animation.Frames.Count == 0) return false;
+        if (_currentName != null && _frames.Count > 0
+            && (BoxHoldSeconds.IsKeyboardFocusWithin || BoxFadeSeconds.IsKeyboardFocusWithin))
+            CommitTimings();
+        if (_saveTimer.IsEnabled && !SaveCurrent()) return false;
 
-    private void CreateFromStarter(string starter)
-    {
-        if (_host is null) return;
-        var anim = _host.CreateStarterAnimation(starter, BrushEditor.ActiveColor);
-        if (anim is null) return;
+        // Save the new document before replacing the currently edited one.
+        var created = animation with { Name = _host.UniqueAnimationName(nameStem) };
+        try
+        {
+            _host.SaveAnimation(created);
+        }
+        catch (Exception ex)
+        {
+            ShowNotice(ex.Message, isError: true);
+            return false;
+        }
 
         StopPlaying();
-        if (_saveTimer.IsEnabled) SaveCurrent();
-        LoadFrames(anim);
-        StartNewAnimation(_host.UniqueAnimationName(starter));
-        BtnPlayAnim.IsChecked = true;
+        LoadFrames(created);
+        _currentName = created.Name;
+        _selectedIndex = 0;
+        ClearSelectedZone();
+        ClearNotice();
+        RefreshList();
+        RebuildStrip();
+        ShowSelectedFrame();
+        return true;
     }
 
     private void BtnCopyAnim_Click(object sender, RoutedEventArgs e)
@@ -945,14 +960,33 @@ public partial class AnimationEditorPanel : UserControl
         SetPlaying(BtnPlayAnim.IsChecked == true);
     }
 
-    internal void TickPlayPreview()
+    internal void PausePlayback() => StopPlaying();
+
+    internal void TickPlayPreview() => TickPlayPreview(advanceFallback: false);
+
+    private void TickPlayPreview(bool advanceFallback)
     {
         if (_host is null) return;
-        _host.CopyLatestFrame(_liveBuffer);
+        int activeFrame;
+        if (_host.IsLiveAnimationEngineActive || !advanceFallback || _previewCompiled is null)
+        {
+            _host.CopyLatestFrame(_liveBuffer);
+            activeFrame = _host.ActiveAnimationFrameIndex;
+        }
+        else
+        {
+            double rate = Math.Clamp(_host.Settings.Speed, AnimationEffect.SlowestRate, AnimationEffect.FastestRate);
+            double elapsed = _playWatch.Elapsed.TotalSeconds * rate;
+            _previewCompiled.Render(_previewFrame, elapsed);
+            var cells = _previewFrame.Cells;
+            for (int i = 0; i < LightingCellGeometry.CellCount; i++)
+                _liveBuffer[i] = LightingRgb.FromEngineRgb(cells[i]);
+            activeFrame = _previewCompiled.IndexAt(elapsed);
+        }
+
         AnimKeyboard.UpdateLiveFrame(_liveBuffer);
         if (BtnPlayAnim.IsChecked != true) return;
 
-        int activeFrame = _host.ActiveAnimationFrameIndex;
         if (activeFrame >= 0 && activeFrame < _thumbs.Count && activeFrame != _playingHighlightIndex)
         {
             _playingHighlightIndex = activeFrame;
@@ -965,16 +999,23 @@ public partial class AnimationEditorPanel : UserControl
         if (_host is null || _currentName is null) return;
         if (on)
         {
+            if (_frames.Count > 0 && (BoxHoldSeconds.IsKeyboardFocusWithin || BoxFadeSeconds.IsKeyboardFocusWithin))
+                CommitTimings();
             var data = ToData();
+            _previewCompiled = LocalLightingEditorHost.CompileAnimation(data);
+            _playWatch.Restart();
             _host.ActivateAnimation(data, pinnedFrame: -1, fromStart: true);
             AnimationActivated?.Invoke(data);
             _playingHighlightIndex = _thumbs.Count > 0 ? 0 : -1;
             ApplyStripSelectionVisuals(_playingHighlightIndex);
             _playTimer.Start();
+            TickPlayPreview(advanceFallback: true);
         }
         else
         {
             _playTimer.Stop();
+            _playWatch.Stop();
+            _previewCompiled = null;
             _playingHighlightIndex = -1;
             SelectFrame(_selectedIndex);
         }
@@ -987,6 +1028,8 @@ public partial class AnimationEditorPanel : UserControl
         BtnPlayAnim.IsChecked = false;
         _loading = false;
         _playTimer.Stop();
+        _playWatch.Stop();
+        _previewCompiled = null;
         _playingHighlightIndex = -1;
         ApplyStripSelectionVisuals(_selectedIndex);
         ShowSelectedFrame();

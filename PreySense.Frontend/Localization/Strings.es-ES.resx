@@ -2353,7 +2353,7 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
     <value>Fotogramas</value>
   </data>
   <data name="Lighting_Anim_Frames_Summary_0_1" xml:space="preserve">
-    <value>{0} fotogramas · {1:0.#} s</value>
+    <value>{0} fotogramas · {1:0.#}s</value>
   </data>
   <data name="Lighting_Anim_Empty_Title" xml:space="preserve">
     <value>Aún no hay animaciones</value>
@@ -2369,5 +2369,11 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   </data>
   <data name="Lighting_Zone_Brightness_0" xml:space="preserve">
     <value>Brillo de la zona {0}</value>
+  </data>
+  <data name="Lighting_Edit_As_Animation" xml:space="preserve">
+    <value>Editar como animación</value>
+  </data>
+  <data name="Lighting_Anim_Generation_Failed" xml:space="preserve">
+    <value>No se pudo crear la animación.</value>
   </data>
 </root>

@@ -23,7 +23,7 @@ public sealed class PreySenseKeyPressSource : IKeyPressSource
     {
         if (KeyboardActivity.HasActiveScanHook)
         {
-            KeyboardActivity.PhysicalKeyScanDown += OnPhysicalKeyScanDown;
+            KeyboardActivity.PhysicalKeyEventDown += OnPhysicalKeyEventDown;
         }
         else
         {
@@ -32,10 +32,10 @@ public sealed class PreySenseKeyPressSource : IKeyPressSource
         }
     }
 
-    private void OnPhysicalKeyScanDown(uint scanCode, bool extended)
+    private void OnPhysicalKeyEventDown(uint scanCode, bool extended, uint vkCode)
     {
         if (_disposed) return;
-        if (ScanCodes.CellFor((int)scanCode, extended) is int cell) CellPressed?.Invoke(cell);
+        if (ScanCodes.CellFor((int)scanCode, extended, vkCode) is int cell) CellPressed?.Invoke(cell);
     }
 
     private void OnFallbackCellPressed(int cell)
@@ -47,7 +47,7 @@ public sealed class PreySenseKeyPressSource : IKeyPressSource
     {
         if (_disposed) return;
         _disposed = true;
-        KeyboardActivity.PhysicalKeyScanDown -= OnPhysicalKeyScanDown;
+        KeyboardActivity.PhysicalKeyEventDown -= OnPhysicalKeyEventDown;
         if (_fallbackHook is not null)
         {
             _fallbackHook.CellPressed -= OnFallbackCellPressed;

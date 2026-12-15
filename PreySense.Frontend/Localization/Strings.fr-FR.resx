@@ -2353,7 +2353,7 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
     <value>Images</value>
   </data>
   <data name="Lighting_Anim_Frames_Summary_0_1" xml:space="preserve">
-    <value>{0} images · {1:0.#} s</value>
+    <value>{0} images · {1:0.#}s</value>
   </data>
   <data name="Lighting_Anim_Empty_Title" xml:space="preserve">
     <value>Aucune animation</value>
@@ -2369,5 +2369,11 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   </data>
   <data name="Lighting_Zone_Brightness_0" xml:space="preserve">
     <value>Luminosité de la zone {0}</value>
+  </data>
+  <data name="Lighting_Edit_As_Animation" xml:space="preserve">
+    <value>Modifier en animation</value>
+  </data>
+  <data name="Lighting_Anim_Generation_Failed" xml:space="preserve">
+    <value>Impossible de créer l’animation.</value>
   </data>
 </root>

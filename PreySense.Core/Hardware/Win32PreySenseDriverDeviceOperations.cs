@@ -81,6 +81,7 @@ public sealed class Win32PreySenseDriverDeviceOperations : IPreySenseDriverDevic
     // Standard Win32 error codes
     private const int ERROR_FILE_NOT_FOUND = 2;
     private const int ERROR_ACCESS_DENIED = 5;
+    private const int ERROR_GEN_FAILURE = 31;
     private const int ERROR_SERVICE_DOES_NOT_EXIST = 1060;
     private const int ERROR_SERVICE_ALREADY_RUNNING = 1056;
     private const int ERROR_SERVICE_NOT_ACTIVE = 1062;
@@ -549,6 +550,7 @@ public sealed class Win32PreySenseDriverDeviceOperations : IPreySenseDriverDevic
         {
             ERROR_ACCESS_DENIED => $"{operation} failed with Win32 Error 5 (ERROR_ACCESS_DENIED). Run PreySense as Administrator.",
             ERROR_FILE_NOT_FOUND => $"{operation} failed with Win32 Error 2 (ERROR_FILE_NOT_FOUND). The driver file was not found. PreySense will try to re-extract PreySenseDriver.sys under %ProgramData%\\PreySense\\Drivers and recreate the service; run as Administrator if that fails.",
+            ERROR_GEN_FAILURE => $"{operation} failed with Win32 Error 31 (ERROR_GEN_FAILURE). Windows or an active security/kernel filter rejected driver initialization. PreySense will use EC/WMI telemetry fallbacks where supported.",
             ERROR_SERVICE_DOES_NOT_EXIST => $"{operation} failed with Win32 Error 1060 (ERROR_SERVICE_DOES_NOT_EXIST).",
             ERROR_DRIVER_BLOCKED => $"{operation} failed with Win32 Error 1275 (ERROR_DRIVER_BLOCKED). Windows blocked the driver.",
             ERROR_INVALID_IMAGE_HASH => $"{operation} failed with Win32 Error 577 (ERROR_INVALID_IMAGE_HASH). Windows signature verification failed for this driver.",

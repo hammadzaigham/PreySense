@@ -240,7 +240,7 @@ public class ClubmanRgbProtocolTests
             "Keyboard with 3 independent color zones");
 
         Assert.AreEqual(LightingEditorKind.FourZoneKeyboard, threeZone.EditorKind);
-        Assert.AreEqual("Zone_Keyboard", threeZone.DisplayName);
+        Assert.AreEqual("Keyboard", threeZone.DisplayName);
 
         Color[] fourColors =
         [

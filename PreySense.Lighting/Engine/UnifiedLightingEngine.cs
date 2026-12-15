@@ -699,6 +699,8 @@ public sealed class UnifiedLightingEngine : IDisposable
             {
                 Color = _settings.Color,
                 Color2 = _settings.Color2,
+                Color3 = _settings.Color3,
+                Color4 = _settings.Color4,
                 Speed = _settings.Speed,
                 AutoColor = _settings.AutoColor,
                 ZoneCount = _settings.ZoneCount,
@@ -738,6 +740,8 @@ public sealed class UnifiedLightingEngine : IDisposable
         while (_pendingPresses.TryDequeue(out int cell)) _pressesScratch.Add(cell);
 
         IAudioSpectrum? activeAudio = GetActiveAudio();
+        if (activeAudio is DemoAudio demoAudio)
+            demoAudio.Time += delta;
         var ctx = new EffectContext(_phaseSeconds, now, delta, settingsSnapshot, activeAudio, _pressesScratch);
 
         if (idleDimmed)

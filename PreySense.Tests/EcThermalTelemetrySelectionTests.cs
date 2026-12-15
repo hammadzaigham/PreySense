@@ -130,4 +130,41 @@ public class EcThermalTelemetrySelectionTests
         Assert.IsNotNull(macan);
         Assert.IsFalse(macan.EcGpuTempTelemetryQualified);
     }
+
+    [TestMethod]
+    public void PreferCpuTemperature_UsesWmiFallbackOnlyWhenMsrAndEcUnavailable()
+    {
+        int wmiCalls = 0;
+        var ecValid = new EcThermalTelemetry(62, null, 2100, 2000, 2, false);
+
+        int? fromMsr = EcThermalTelemetrySelection.PreferCpuTemperature(
+            ecValid,
+            packageTemperatureC: 71,
+            () => { wmiCalls++; return 55; });
+        Assert.AreEqual(71, fromMsr);
+        Assert.AreEqual(0, wmiCalls);
+
+        int? fromEc = EcThermalTelemetrySelection.PreferCpuTemperature(
+            ecValid,
+            packageTemperatureC: null,
+            () => { wmiCalls++; return 55; });
+        Assert.AreEqual(62, fromEc);
+        Assert.AreEqual(0, wmiCalls);
+
+        int? fromWmi = EcThermalTelemetrySelection.PreferCpuTemperature(
+            null,
+            packageTemperatureC: null,
+            () => { wmiCalls++; return 58; });
+        Assert.AreEqual(58, fromWmi);
+        Assert.AreEqual(1, wmiCalls);
+    }
+
+    [TestMethod]
+    public void PreferCpuTemperature_RejectsOutOfRangeWmiTemperature()
+    {
+        Assert.IsNull(EcThermalTelemetrySelection.PreferCpuTemperature(null, null, () => 0));
+        Assert.IsNull(EcThermalTelemetrySelection.PreferCpuTemperature(null, null, () => -1));
+        Assert.IsNull(EcThermalTelemetrySelection.PreferCpuTemperature(null, null, () => 126));
+        Assert.AreEqual(95, EcThermalTelemetrySelection.PreferCpuTemperature(null, null, () => 95));
+    }
 }

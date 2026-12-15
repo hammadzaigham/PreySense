@@ -454,8 +454,16 @@ public sealed record LightingEffectDescriptor(
     bool SupportsDirection = false,
     bool SupportsSpeed = true,
     bool SupportsZoneMode = true,
-    bool SupportsPerKeyMode = true)
+    bool SupportsPerKeyMode = true,
+    bool SupportsAutoColor = false,
+    int PaletteColorCount = 0)
 {
+    public int ColorCount => PaletteColorCount > 0 ? PaletteColorCount : (UsesColor ? 1 : 0) + (UsesColor2 ? 1 : 0);
+
+    public bool CanEditAsAnimation =>
+        !IsHardwareEffect && !UsesAudio && !UsesKeys
+        && Id is not ("mode" or "static" or "custom" or "animation");
+
     public override string ToString() => DefaultName;
 }
 
@@ -464,6 +472,8 @@ public sealed class LightingStudioSettings
 {
     public LightingRgb Color { get; set; } = LightingRgb.PredatorTeal;
     public LightingRgb Color2 { get; set; } = LightingRgb.SecondaryPink;
+    public LightingRgb Color3 { get; set; } = new(140, 0, 255);
+    public LightingRgb Color4 { get; set; } = new(0, 255, 60);
     public double Speed { get; set; } = 1.0;
     public bool AutoColor { get; set; }
     public int Brightness { get; set; } = 100;
@@ -513,7 +523,10 @@ public interface ILightingEditorHost
     LightingAnimationData ImportAnimation(string filePath);
     void ExportAnimation(LightingAnimationData animation, string filePath);
     LightingAnimationData? CreateStarterAnimation(string starterKey, LightingRgb brushColor);
+    LightingAnimationData? CreateEffectAnimation(string effectId, LightingKeyboardTopology topology,
+        LightingStudioSettings settings, double durationSeconds) => null;
     void ActivateAnimation(LightingAnimationData? animation, int pinnedFrame = -1, bool fromStart = false);
+    bool IsLiveAnimationEngineActive => false;
     int ActiveAnimationFrameIndex => -1;
     IReadOnlyList<string> StarterNames { get; }
 }

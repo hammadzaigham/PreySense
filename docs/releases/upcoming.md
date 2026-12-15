@@ -1,8 +1,11 @@
 # Upcoming
 
+## Unreleased
+
 ## Published
 
-- [v3.4.5 — Unified Lighting Studio, Custom Animations, and RaptorSense Effects](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.5) is the current release baseline.
+- [v3.4.5.1 — Effect Color Customization, Typing Key Fixes, and Telemetry Fallback](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.5.1) is the current release baseline.
+- [v3.4.5 — Unified Lighting Studio, Custom Animations, and RaptorSense Effects](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.5) remains published.
 - [v3.4.3 — Custom Fan Control Fix and PT314-51s Support](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.3) remains published.
 - [v3.4.2.3 — Game Card Right-Click Configuration and Per-P-Core Ratio Overrides](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.2.3) remains published.
 - [v3.4.2.2 — GPU Tuning, PHN16S-I51 Diagnostics, and Traditional Chinese](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.2.2) remains published.

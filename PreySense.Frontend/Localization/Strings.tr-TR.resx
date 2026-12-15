@@ -2370,4 +2370,10 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Lighting_Zone_Brightness_0" xml:space="preserve">
     <value>Bölge {0} Parlaklığı</value>
   </data>
+  <data name="Lighting_Edit_As_Animation" xml:space="preserve">
+    <value>Animasyon Olarak Düzenle</value>
+  </data>
+  <data name="Lighting_Anim_Generation_Failed" xml:space="preserve">
+    <value>Animasyon oluşturulamadı.</value>
+  </data>
 </root>

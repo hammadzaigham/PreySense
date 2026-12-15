@@ -38,7 +38,7 @@ public sealed class ColourChaseEffect : ZoneEffect
         for (int z = 0; z < count; z++)
         {
             double mix = (1 + Math.Cos((ctx.Time * 0.8 - z) * Math.PI)) / 2;
-            zones[z] = Rgb.Lerp(ctx.Primary(U(z, count)), ctx.Secondary(U(z, count)), Smooth(mix));
+            zones[z] = ctx.Blend(Smooth(mix), U(z, count));
         }
     }
 }
@@ -215,7 +215,7 @@ public sealed class MusicFlowEffect : ZoneEffect
             double h = hue + z * 25;
             var color = ctx.Settings.AutoColor
                 ? Rgb.FromHsv(h)
-                : Rgb.Lerp(ctx.Settings.Color, ctx.Settings.Color2, (1 + Math.Sin(h * Math.PI / 180)) / 2);
+                : ctx.Palette((1 + Math.Sin(h * Math.PI / 180)) / 2);
             zones[z] = color.Scale(0.55 + 0.45 * shown);
         }
     }
