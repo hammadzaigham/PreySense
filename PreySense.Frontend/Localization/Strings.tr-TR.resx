@@ -2088,12 +2088,6 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Lighting_Colors_Header" xml:space="preserve">
     <value>Renkler</value>
   </data>
-  <data name="Lighting_Color_1" xml:space="preserve">
-    <value>Renk 1</value>
-  </data>
-  <data name="Lighting_Color_2" xml:space="preserve">
-    <value>Renk 2</value>
-  </data>
   <data name="Lighting_Eyedropper" xml:space="preserve">
     <value>Damlalık</value>
   </data>

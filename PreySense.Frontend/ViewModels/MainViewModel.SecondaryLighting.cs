@@ -170,7 +170,8 @@ public partial class MainViewModel
         && ShowIndividualLedGrid;
 
     public bool ShowSecondaryColorEditor =>
-        SelectedSecondaryLightingMode is { Kind: SecondaryLightingModeKind.DeviceMode, SupportsColorFields: true };
+        SelectedSecondaryLightingMode is { Kind: SecondaryLightingModeKind.DeviceMode, SupportsColorFields: true }
+        && SecondaryPreviewEffect == SecondaryPreviewEffectKind.Static;
 
     public string SecondaryColorHex
     {

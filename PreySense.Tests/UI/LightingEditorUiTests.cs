@@ -367,11 +367,12 @@ public class LightingEditorUiTests
                 var staticFx = vm.LightingStudio.AllKeyboardEffects.First(e => e.Id == "static");
                 vm.LightingStudio.SelectedEffect = staticFx;
                 Assert.IsTrue(vm.LightingStudio.ShowColorControls, "Static Color should expose the Colors wheel and swatches.");
+                Assert.IsFalse(vm.LightingStudio.ShowAutoColor);
 
-                foreach (var hwFx in vm.LightingStudio.AllKeyboardEffects.Where(e => e.IsHardwareEffect))
+                foreach (var nonStaticFx in vm.LightingStudio.AllKeyboardEffects.Where(e => e.Id != "static"))
                 {
-                    vm.LightingStudio.SelectedEffect = hwFx;
-                    Assert.IsFalse(vm.LightingStudio.ShowColorControls, $"Hardware effect '{hwFx.Id}' should not show the Colors wheel/swatches card.");
+                    vm.LightingStudio.SelectedEffect = nonStaticFx;
+                    Assert.IsFalse(vm.LightingStudio.ShowColorControls, $"Non-static effect '{nonStaticFx.Id}' should not show the Colors wheel/swatches card.");
                 }
             });
         }
@@ -552,6 +553,12 @@ public class LightingEditorUiTests
 
             // Switch to Neon -> hides color editor, shows speed & brightness
             vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Name == "Neon");
+            Assert.IsTrue(vm.ShowSecondaryBrightness);
+            Assert.IsTrue(vm.ShowSecondarySpeed);
+            Assert.IsFalse(vm.ShowSecondaryColorEditor);
+
+            // Switch to Breathing -> hides color editor (Colors wheel/swatches shown in Static only), shows speed & brightness
+            vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Name == "Breathing");
             Assert.IsTrue(vm.ShowSecondaryBrightness);
             Assert.IsTrue(vm.ShowSecondarySpeed);
             Assert.IsFalse(vm.ShowSecondaryColorEditor);

@@ -5,28 +5,6 @@
              xmlns:loc="clr-namespace:PreySense.Frontend.Services"
              x:Name="RootColorEditor">
     <StackPanel>
-        <!-- Color 1 / Color 2 selector chips (collapsed cleanly when ShowColor2 is false) -->
-        <StackPanel x:Name="PanelColorSlots" Orientation="Horizontal" Margin="0,0,0,10">
-            <RadioButton x:Name="RadioColor1" GroupName="LightingStudioColorSlot" IsChecked="True"
-                         Style="{StaticResource SegmentedTabRadioStyle}" Height="30" Padding="10,0" Margin="0,0,6,0"
-                         Checked="ColorSlot_Checked" AutomationProperties.AutomationId="Lighting.ColorSlot1">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border x:Name="SwatchColor1" Width="12" Height="12" CornerRadius="6"
-                            BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1" Margin="0,0,6,0"/>
-                    <TextBlock Text="{loc:Translate Lighting_Color_1}" FontSize="{DynamicResource FontSizeControl}" VerticalAlignment="Center"/>
-                </StackPanel>
-            </RadioButton>
-            <RadioButton x:Name="RadioColor2" GroupName="LightingStudioColorSlot"
-                         Style="{StaticResource SegmentedTabRadioStyle}" Height="30" Padding="10,0" Margin="0"
-                         Checked="ColorSlot_Checked" AutomationProperties.AutomationId="Lighting.ColorSlot2">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border x:Name="SwatchColor2" Width="12" Height="12" CornerRadius="6"
-                            BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1" Margin="0,0,6,0"/>
-                    <TextBlock Text="{loc:Translate Lighting_Color_2}" FontSize="{DynamicResource FontSizeControl}" VerticalAlignment="Center"/>
-                </StackPanel>
-            </RadioButton>
-        </StackPanel>
-
         <!-- Color Wheel (left) + Hex/Preview/Eyedropper & Swatches (right) -->
         <Grid Margin="0">
             <Grid.ColumnDefinitions>

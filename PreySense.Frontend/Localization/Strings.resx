@@ -2084,12 +2084,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Lighting_Colors_Header" xml:space="preserve">
     <value>Colors</value>
   </data>
-  <data name="Lighting_Color_1" xml:space="preserve">
-    <value>Color 1</value>
-  </data>
-  <data name="Lighting_Color_2" xml:space="preserve">
-    <value>Color 2</value>
-  </data>
   <data name="Lighting_Eyedropper" xml:space="preserve">
     <value>Eyedropper</value>
   </data>

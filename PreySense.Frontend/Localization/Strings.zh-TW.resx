@@ -2160,12 +2160,6 @@
   <data name="Lighting_Colors_Header" xml:space="preserve">
     <value>色彩</value>
   </data>
-  <data name="Lighting_Color_1" xml:space="preserve">
-    <value>色彩 1</value>
-  </data>
-  <data name="Lighting_Color_2" xml:space="preserve">
-    <value>色彩 2</value>
-  </data>
   <data name="Lighting_Eyedropper" xml:space="preserve">
     <value>滴管</value>
   </data>

@@ -107,7 +107,6 @@ public sealed class LightingEditorViewModel : ObservableObject
             OnPropertyChanged(nameof(IsModeSelected));
             OnPropertyChanged(nameof(ShowOverlaySelector));
             OnPropertyChanged(nameof(ShowColorControls));
-            OnPropertyChanged(nameof(ShowColor2Slot));
             OnPropertyChanged(nameof(ShowAutoColor));
             OnPropertyChanged(nameof(ShowSpeedControl));
             OnPropertyChanged(nameof(ShowHardwareSpeedControl));
@@ -144,7 +143,7 @@ public sealed class LightingEditorViewModel : ObservableObject
             _host.SetOverlayEffect(id);
             if (!_isSyncing)
                 _main.LightingOverlayEffectId = id;
-            OnPropertyChanged(nameof(ShowColor2Slot));
+            OnPropertyChanged(nameof(ShowColorControls));
         }
     }
 
@@ -212,32 +211,10 @@ public sealed class LightingEditorViewModel : ObservableObject
         && !IsFollowModeTag(_main.LightingEffectTag)
         && !string.Equals(_main.LightingEffectTag, "HW:0", StringComparison.OrdinalIgnoreCase);
 
-    public bool ShowColorControls
-    {
-        get
-        {
-            if (IsModeSelected || SelectedEffect?.IsHardwareEffect == true)
-                return false;
-            if (_main.IsPerKeyKeyboard && _main.IsModeKeyFollowMode && !MainViewModel.IsSoftwareEffectTag(_main.LightingEffectTag))
-                return false;
-            if (_main.IsPerKeyKeyboard && !MainViewModel.IsSoftwareEffectTag(_main.LightingEffectTag) && _main.SelectedLightingDeviceMode is { } mode)
-                return mode.SupportsColorFields || mode.Value == -1;
-            if (SelectedEffect != null)
-                return SelectedEffect.UsesColor || SelectedEffect.UsesColor2;
-            return true;
-        }
-    }
+    public bool ShowColorControls =>
+        !IsModeSelected && SelectedEffect?.Id == "static";
 
-    public bool ShowColor2Slot =>
-        ShowColorControls
-        && ((SelectedEffect?.UsesColor2 == true && !SelectedEffect.IsHardwareEffect)
-            || (ShowOverlaySelector && _selectedOverlay != null && _selectedOverlay.Id != "__NONE__"));
-
-    public bool ShowAutoColor =>
-        SelectedEffect != null
-        && SelectedEffect.Id != "mode"
-        && !SelectedEffect.IsHardwareEffect
-        && SelectedEffect.Id is not ("static" or "custom" or "animation");
+    public bool ShowAutoColor => false;
 
     public bool ShowSpeedControl =>
         !IsModeSelected
@@ -433,7 +410,6 @@ public sealed class LightingEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(IsModeSelected));
         OnPropertyChanged(nameof(ShowOverlaySelector));
         OnPropertyChanged(nameof(ShowColorControls));
-        OnPropertyChanged(nameof(ShowColor2Slot));
         OnPropertyChanged(nameof(ShowAutoColor));
         OnPropertyChanged(nameof(ShowSpeedControl));
         OnPropertyChanged(nameof(ShowHardwareSpeedControl));

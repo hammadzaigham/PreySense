@@ -2088,12 +2088,6 @@
   <data name="Lighting_Colors_Header" xml:space="preserve">
     <value>रंग</value>
   </data>
-  <data name="Lighting_Color_1" xml:space="preserve">
-    <value>रंग 1</value>
-  </data>
-  <data name="Lighting_Color_2" xml:space="preserve">
-    <value>रंग 2</value>
-  </data>
   <data name="Lighting_Eyedropper" xml:space="preserve">
     <value>आईड्रॉपर</value>
   </data>

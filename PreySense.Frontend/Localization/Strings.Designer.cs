@@ -494,8 +494,6 @@ public static class Strings
     public static string Lighting_Cat_Space => Get(nameof(Lighting_Cat_Space));
     public static string Lighting_Cat_Typing => Get(nameof(Lighting_Cat_Typing));
     public static string Lighting_Clear_All => Get(nameof(Lighting_Clear_All));
-    public static string Lighting_Color_1 => Get(nameof(Lighting_Color_1));
-    public static string Lighting_Color_2 => Get(nameof(Lighting_Color_2));
     public static string Lighting_Colors_Header => Get(nameof(Lighting_Colors_Header));
     public static string Lighting_Customize => Get(nameof(Lighting_Customize));
     public static string Lighting_Demo_Audio => Get(nameof(Lighting_Demo_Audio));

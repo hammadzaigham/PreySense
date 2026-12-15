@@ -536,7 +536,6 @@
                                     <StackPanel>
                                         <TextBlock Text="{loc:Translate Lighting_Colors_Header}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,10"/>
                                         <lighting:ColorEditorPanel x:Name="StudioColorEditor"
-                                                                   ShowColor2="{Binding LightingStudio.ShowColor2Slot}"
                                                                    ShowAutoColor="{Binding LightingStudio.ShowAutoColor}"
                                                                    ShowEyedropper="True"
                                                                    ShowPaintActions="{Binding LightingStudio.ShowPaintActions}"/>
@@ -725,7 +724,6 @@
                                 <StackPanel>
                                     <TextBlock Text="{loc:Translate Lighting_Colors_Header}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,10"/>
                                     <lighting:ColorEditorPanel x:Name="SecondaryColorEditor"
-                                                               ShowColor2="False"
                                                                ShowAutoColor="False"
                                                                ShowEyedropper="False"
                                                                ShowPaintActions="False"/>
