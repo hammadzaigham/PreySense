@@ -44,6 +44,19 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
         "nitro-type-speed", "nitro-chase", "nitro-comet", "nitro-music-flow",
     };
 
+    // Effects that actually interpolate an ordered palette (or cycle its four stops).
+    private static readonly HashSet<string> FourColorIds = new(StringComparer.Ordinal)
+    {
+        "gradient", "wave", "aurora", "spectrum", "pulse",
+        "amb-breath-wave", "pat-plasma", "pat-kaleido", "pat-spiral", "pat-tunnel",
+        "pat-checker", "pat-stripes", "pat-moire", "pat-cells", "pat-chevrons",
+        "pat-diamonds", "pat-dissolve", "pat-turning-gradient", "pat-ribbons",
+        "ret-blocks", "ret-sort", "ret-loading", "sci-glitch", "sci-charging",
+        "mus-mirror", "mus-bass-wave", "mus-aurora", "mus-row-eq", "mus-circle",
+        "typ-paint", "nitro-sweep", "nitro-fill", "nitro-lava", "nitro-music-zones",
+        "nitro-beat", "nitro-type-speed", "nitro-chase", "nitro-music-flow",
+    };
+
     private static readonly HashSet<string> PrimaryColorIds = new(StringComparer.Ordinal)
     {
         "static", "custom", "breathing", "snake", "heartbeat", "ripples", "raindrop", "snow",
@@ -234,6 +247,9 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
             Color2 = string.Equals(effect.Id, "ripple", StringComparison.OrdinalIgnoreCase)
                 ? settings.Color.ToEngineRgb()
                 : settings.Color2.ToEngineRgb(),
+            Color3 = settings.Color3.ToEngineRgb(),
+            Color4 = settings.Color4.ToEngineRgb(),
+            UseFourColors = settings.UseFourColors,
             Speed = speed,
             AutoColor = settings.AutoColor,
             ZoneCount = _topology == LightingKeyboardTopology.ThreeZone ? 3 : 4,
@@ -428,6 +444,9 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
         {
             Color = settings.Color.ToEngineRgb(),
             Color2 = settings.Color2.ToEngineRgb(),
+            Color3 = settings.Color3.ToEngineRgb(),
+            Color4 = settings.Color4.ToEngineRgb(),
+            UseFourColors = settings.UseFourColors,
             AutoColor = settings.AutoColor,
             Speed = speed,
             ZoneCount = zones
@@ -570,7 +589,8 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
             HardwareTag: hwTag,
             SupportsDirection: supportsDir,
             SupportsSpeed: supportsSpeed,
-            SupportsAutoColor: supportsAutoColor);
+            SupportsAutoColor: supportsAutoColor,
+            SupportsFourColors: !isHw && FourColorIds.Contains(effect.Id));
     }
 
     private static readonly Lazy<IReadOnlyList<LightingEffectDescriptor>> PerKeyCatalog = new(() =>
