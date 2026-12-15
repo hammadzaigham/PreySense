@@ -137,7 +137,6 @@
                             <MultiDataTrigger.Conditions>
                                 <Condition Binding="{Binding ShowAutoColor, ElementName=RootColorEditor}" Value="False"/>
                                 <Condition Binding="{Binding ShowPaintActions, ElementName=RootColorEditor}" Value="False"/>
-                                <Condition Binding="{Binding ShowFourColorOption, ElementName=RootColorEditor}" Value="False"/>
                             </MultiDataTrigger.Conditions>
                             <Setter Property="Visibility" Value="Collapsed"/>
                         </MultiDataTrigger>
@@ -152,12 +151,6 @@
                                        ToggleButton.Checked="SwitchAutoColor_Changed"
                                        ToggleButton.Unchecked="SwitchAutoColor_Changed"
                                        InputAutomationId="Lighting.SwitchAutoColor"/>
-            <controls:SettingSwitchRow x:Name="SwitchFourColors"
-                                       Title="{loc:Translate Lighting_Four_Colors}"
-                                       Margin="0" Visibility="Collapsed"
-                                       ToggleButton.Checked="SwitchFourColors_Changed"
-                                       ToggleButton.Unchecked="SwitchFourColors_Changed"
-                                       InputAutomationId="Lighting.SwitchFourColors"/>
             <UniformGrid x:Name="GridPaintActions" Columns="2">
                 <UniformGrid.Style>
                     <Style TargetType="UniformGrid">
