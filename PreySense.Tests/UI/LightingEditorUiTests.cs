@@ -110,6 +110,21 @@ public class LightingEditorUiTests
         editor.ColorSlotCount = 4;
         Assert.AreEqual(Visibility.Visible, fourthButton.Visibility);
         Assert.AreEqual(new LightingRgb(22, 33, 44), editor.Color4);
+
+        // R/G/B inputs stay synchronized with active color and hex box.
+        var boxRed = (TextBox)editor.FindName("BoxRed");
+        var boxGreen = (TextBox)editor.FindName("BoxGreen");
+        var boxBlue = (TextBox)editor.FindName("BoxBlue");
+        var boxHex = (TextBox)editor.FindName("BoxHex");
+        Assert.AreEqual(editor.ActiveColor.R.ToString(), boxRed.Text);
+        Assert.AreEqual(editor.ActiveColor.G.ToString(), boxGreen.Text);
+        Assert.AreEqual(editor.ActiveColor.B.ToString(), boxBlue.Text);
+
+        boxRed.Text = "18";
+        boxGreen.Text = "171";
+        boxBlue.Text = "205";
+        Assert.AreEqual("#12ABCD", boxHex.Text);
+        Assert.AreEqual(new LightingRgb(18, 171, 205), editor.ActiveColor);
     });
 
     [TestMethod]
@@ -553,21 +568,22 @@ public class LightingEditorUiTests
             ((Button)panel.FindName("BtnNewAnim")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             var btnMoveEarlier = (Button)panel.FindName("BtnMoveFrameEarlier");
             var btnMoveLater = (Button)panel.FindName("BtnMoveFrameLater");
-            var btnApplyTimesAll = (Button)panel.FindName("BtnApplyTimesAll");
+            var menuApplyTimesAll = (MenuItem)panel.FindName("MenuApplyTimesAll");
             Assert.IsFalse(btnMoveEarlier.IsEnabled);
             Assert.IsFalse(btnMoveLater.IsEnabled);
-            Assert.IsFalse(btnApplyTimesAll.IsEnabled);
+            Assert.IsFalse(menuApplyTimesAll.IsEnabled);
 
             ((Button)panel.FindName("BtnNewFrame")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             ((Button)panel.FindName("BtnNewFrame")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             Assert.IsTrue(btnMoveEarlier.IsEnabled);
             Assert.IsFalse(btnMoveLater.IsEnabled);
-            Assert.IsTrue(btnApplyTimesAll.IsEnabled);
+            Assert.IsTrue(menuApplyTimesAll.IsEnabled);
 
             var btnFrameMenu = (Button)panel.FindName("BtnFrameMenu");
             var frameMenu = btnFrameMenu.ContextMenu!;
-            Assert.HasCount(1, frameMenu.Items);
+            Assert.HasCount(2, frameMenu.Items);
             Assert.AreSame(panel.FindName("MenuShiftCopy"), frameMenu.Items[0]);
+            Assert.AreSame(menuApplyTimesAll, frameMenu.Items[1]);
 
             var comboMusic = (ComboBox)panel.FindName("ComboMusicSync");
             comboMusic.SelectedIndex = 1; // Beat

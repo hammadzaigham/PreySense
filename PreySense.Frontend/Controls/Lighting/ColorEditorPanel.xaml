@@ -57,6 +57,58 @@
                         </StackPanel>
                     </RadioButton>
                 </UniformGrid>
+                <Grid Margin="0,0,0,6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="6"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="6"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid Grid.Column="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="R" FontSize="{DynamicResource FontSizeCaption}" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="BoxRed" Grid.Column="1" Height="28" Style="{StaticResource HexTextBoxStyle}" Padding="4,0"
+                                 MaxLength="3" FontFamily="Consolas, Segoe UI" FontSize="{DynamicResource FontSizeControl}"
+                                 FontWeight="SemiBold" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                 TextChanged="BoxRgb_TextChanged" LostFocus="BoxRgb_LostFocus" KeyDown="BoxRgb_KeyDown"
+                                 AutomationProperties.Name="Red"
+                                 AutomationProperties.AutomationId="Lighting.StudioRedInput"/>
+                    </Grid>
+                    <Grid Grid.Column="2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="G" FontSize="{DynamicResource FontSizeCaption}" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="BoxGreen" Grid.Column="1" Height="28" Style="{StaticResource HexTextBoxStyle}" Padding="4,0"
+                                 MaxLength="3" FontFamily="Consolas, Segoe UI" FontSize="{DynamicResource FontSizeControl}"
+                                 FontWeight="SemiBold" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                 TextChanged="BoxRgb_TextChanged" LostFocus="BoxRgb_LostFocus" KeyDown="BoxRgb_KeyDown"
+                                 AutomationProperties.Name="Green"
+                                 AutomationProperties.AutomationId="Lighting.StudioGreenInput"/>
+                    </Grid>
+                    <Grid Grid.Column="4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="B" FontSize="{DynamicResource FontSizeCaption}" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="BoxBlue" Grid.Column="1" Height="28" Style="{StaticResource HexTextBoxStyle}" Padding="4,0"
+                                 MaxLength="3" FontFamily="Consolas, Segoe UI" FontSize="{DynamicResource FontSizeControl}"
+                                 FontWeight="SemiBold" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                 TextChanged="BoxRgb_TextChanged" LostFocus="BoxRgb_LostFocus" KeyDown="BoxRgb_KeyDown"
+                                 AutomationProperties.Name="Blue"
+                                 AutomationProperties.AutomationId="Lighting.StudioBlueInput"/>
+                    </Grid>
+                </Grid>
+
                 <Grid Margin="0,0,0,10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>

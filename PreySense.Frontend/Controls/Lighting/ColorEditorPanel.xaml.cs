@@ -234,7 +234,14 @@ public partial class ColorEditorPanel : UserControl
             var media = active.ToMediaColor();
             Wheel.SelectedColor = media;
             PreviewSwatch.Background = CreateFrozenBrush(media);
-            BoxHex.Text = active.ToHex();
+            if (!BoxHex.IsKeyboardFocused)
+                BoxHex.Text = active.ToHex();
+            if (!BoxRed.IsKeyboardFocused)
+                BoxRed.Text = active.R.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (!BoxGreen.IsKeyboardFocused)
+                BoxGreen.Text = active.G.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (!BoxBlue.IsKeyboardFocused)
+                BoxBlue.Text = active.B.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
         finally
         {
@@ -257,6 +264,9 @@ public partial class ColorEditorPanel : UserControl
         };
         slotSwatch.Background = brush;
         BoxHex.Text = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+        BoxRed.Text = color.R.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        BoxGreen.Text = color.G.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        BoxBlue.Text = color.B.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _updatingUi = false;
         DraftColorChanged?.Invoke(_activeSlot, LightingRgb.FromMediaColor(color));
     }
@@ -274,6 +284,64 @@ public partial class ColorEditorPanel : UserControl
         {
             SetActiveColor(rgb, notify: true);
         }
+    }
+
+    private void BoxRgb_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_updatingUi) return;
+        if (TryParseRgbBoxes(clamp: false, out var rgb))
+            SetActiveColor(rgb, notify: true);
+    }
+
+    private void BoxRgb_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_updatingUi) return;
+        if (TryParseRgbBoxes(clamp: true, out var rgb))
+        {
+            SetActiveColor(rgb, notify: true);
+            return;
+        }
+        bool was = _updatingUi;
+        _updatingUi = true;
+        try
+        {
+            var active = ActiveColor;
+            BoxRed.Text = active.R.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            BoxGreen.Text = active.G.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            BoxBlue.Text = active.B.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        finally { _updatingUi = was; }
+    }
+
+    private void BoxRgb_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        if (TryParseRgbBoxes(clamp: true, out var rgb))
+            SetActiveColor(rgb, notify: true);
+        e.Handled = true;
+    }
+
+    private bool TryParseRgbBoxes(bool clamp, out LightingRgb rgb)
+    {
+        rgb = default;
+        if (!TryParseChannel(BoxRed.Text, clamp, out byte r)
+            || !TryParseChannel(BoxGreen.Text, clamp, out byte g)
+            || !TryParseChannel(BoxBlue.Text, clamp, out byte b))
+            return false;
+        rgb = new LightingRgb(r, g, b);
+        return true;
+    }
+
+    private static bool TryParseChannel(string? text, bool clamp, out byte value)
+    {
+        value = 0;
+        if (string.IsNullOrWhiteSpace(text)
+            || !int.TryParse(text.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int parsed))
+            return false;
+        if (!clamp && (parsed < 0 || parsed > 255))
+            return false;
+        value = (byte)Math.Clamp(parsed, 0, 255);
+        return true;
     }
 
     private void BtnEyedropper_Changed(object sender, RoutedEventArgs e)

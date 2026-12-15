@@ -314,7 +314,7 @@ public partial class AnimationEditorPanel : UserControl
         bool hasAnim = _currentName != null && _frames.Count > 0;
         if (BtnMoveFrameEarlier is not null) BtnMoveFrameEarlier.IsEnabled = hasAnim && _selectedIndex > 0;
         if (BtnMoveFrameLater is not null) BtnMoveFrameLater.IsEnabled = hasAnim && _selectedIndex >= 0 && _selectedIndex < _frames.Count - 1;
-        if (BtnApplyTimesAll is not null) BtnApplyTimesAll.IsEnabled = hasAnim && _frames.Count > 1;
+        if (MenuApplyTimesAll is not null) MenuApplyTimesAll.IsEnabled = hasAnim && _frames.Count > 1;
     }
 
     private void OpenAnimation(string name)

@@ -456,6 +456,24 @@
                                                      Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
                             </Button>
 
+                            <Button x:Name="BtnMoveFrameEarlier" Style="{StaticResource OriginalRButtonActionStyle}" Width="30" Height="30" Padding="0" Margin="0,0,4,0"
+                                    Click="BtnMoveEarlier_Click"
+                                    ToolTip="{loc:Translate Lighting_Anim_Move_Earlier}"
+                                    AutomationProperties.Name="{loc:Translate Lighting_Anim_Move_Earlier}"
+                                    AutomationProperties.AutomationId="Lighting.AnimMoveEarlier">
+                                <controls:ThemedIcon Data="{StaticResource Lucide.ChevronLeft}" Width="14" Height="14"
+                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                            </Button>
+
+                            <Button x:Name="BtnMoveFrameLater" Style="{StaticResource OriginalRButtonActionStyle}" Width="30" Height="30" Padding="0" Margin="0,0,4,0"
+                                    Click="BtnMoveLater_Click"
+                                    ToolTip="{loc:Translate Lighting_Anim_Move_Later}"
+                                    AutomationProperties.Name="{loc:Translate Lighting_Anim_Move_Later}"
+                                    AutomationProperties.AutomationId="Lighting.AnimMoveLater">
+                                <controls:ThemedIcon Data="{StaticResource Lucide.ChevronRight}" Width="14" Height="14"
+                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                            </Button>
+
                             <Button x:Name="BtnFrameMenu" Style="{StaticResource OriginalRButtonActionStyle}" Width="30" Height="30" Padding="0" Margin="0"
                                     Click="BtnFrameMenu_Click"
                                     ToolTip="{loc:Translate Lighting_More_Actions}"
@@ -472,6 +490,9 @@
                                             <MenuItem Header="{loc:Translate Up}" Click="BtnShiftUp_Click"/>
                                             <MenuItem Header="{loc:Translate Down}" Click="BtnShiftDown_Click"/>
                                         </MenuItem>
+                                        <MenuItem x:Name="MenuApplyTimesAll" Header="{loc:Translate Lighting_Anim_Apply_Times_All}"
+                                                  Click="BtnApplyTimesAll_Click"
+                                                  AutomationProperties.AutomationId="Lighting.AnimApplyTimesAll"/>
                                     </ContextMenu>
                                 </Button.ContextMenu>
                             </Button>
@@ -550,7 +571,7 @@
                                 </ComboBox>
                             </Grid>
 
-                            <Grid Margin="0,0,0,10">
+                            <Grid Margin="0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
@@ -562,36 +583,6 @@
                                           AutomationProperties.Name="{loc:Translate Lighting_Typing_Overlay}"
                                           AutomationProperties.AutomationId="Lighting.AnimTypingOverlay"/>
                             </Grid>
-                        </StackPanel>
-
-                        <StackPanel Grid.Row="1" VerticalAlignment="Center">
-                            <Border Height="1" Background="{DynamicResource SeparatorBrush}" Margin="0,0,0,10"/>
-                            <UniformGrid Columns="2">
-                                <Button x:Name="BtnMoveFrameEarlier" Style="{StaticResource OriginalRButtonActionStyle}" Height="32" Margin="0,0,4,0"
-                                        Click="BtnMoveEarlier_Click" AutomationProperties.AutomationId="Lighting.AnimMoveEarlier">
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <controls:ThemedIcon Data="{StaticResource Lucide.ChevronLeft}" Width="13" Height="13" Margin="0,0,5,0"
-                                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                                        <TextBlock Text="{loc:Translate Lighting_Anim_Move_Earlier}" VerticalAlignment="Center"/>
-                                    </StackPanel>
-                                </Button>
-                                <Button x:Name="BtnMoveFrameLater" Style="{StaticResource OriginalRButtonActionStyle}" Height="32" Margin="4,0,0,0"
-                                        Click="BtnMoveLater_Click" AutomationProperties.AutomationId="Lighting.AnimMoveLater">
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock Text="{loc:Translate Lighting_Anim_Move_Later}" VerticalAlignment="Center"/>
-                                        <controls:ThemedIcon Data="{StaticResource Lucide.ChevronRight}" Width="13" Height="13" Margin="5,0,0,0"
-                                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                                    </StackPanel>
-                                </Button>
-                            </UniformGrid>
-                        </StackPanel>
-
-                        <StackPanel Grid.Row="2" Margin="0,10,0,0">
-                            <Border Height="1" Background="{DynamicResource SeparatorBrush}" Margin="0,0,0,10"/>
-                            <Button x:Name="BtnApplyTimesAll" Style="{StaticResource OriginalRButtonActionStyle}" Height="32"
-                                    Click="BtnApplyTimesAll_Click" AutomationProperties.AutomationId="Lighting.AnimApplyTimesAll">
-                                <TextBlock Text="{loc:Translate Lighting_Anim_Apply_Times_All}" VerticalAlignment="Center"/>
-                            </Button>
                         </StackPanel>
                     </Grid>
                 </Border>
