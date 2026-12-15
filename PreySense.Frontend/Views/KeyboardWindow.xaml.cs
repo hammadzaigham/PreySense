@@ -33,6 +33,7 @@ public partial class KeyboardWindow : Window
     private bool _studioInitialized;
     private bool _galleryInitialized;
     private bool _animInitialized;
+    private bool _isGeneratingAnimation;
     private MainViewModel? _boundVm;
     private LightingEditorViewModel? _boundStudio;
 
@@ -218,6 +219,7 @@ public partial class KeyboardWindow : Window
             UpdateLightingEffectTag(currentVm);
             UpdateActiveTimers();
         };
+        GalleryPanel.AnimationRequested += (fx, seconds) => GenerateEffectAnimation(fx, seconds);
         GalleryPanel.CustomizeRequested += () =>
         {
             TabBtnLighting.IsChecked = true;
@@ -724,6 +726,59 @@ public partial class KeyboardWindow : Window
             vm.ApplyZonePresetCommand.Execute(preset);
             var rgb = LightingRgb.ParseOrDefault(vm.SelectedHexColor, LightingRgb.PredatorTeal);
             StudioColorEditor.SetColors(rgb, vm.LightingStudio.Host.Settings.Color2, vm.LightingStudio.Host.Settings.AutoColor);
+        }
+    }
+
+    private void BtnBakeEffect_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm || vm.LightingStudio.SelectedEffect is not { CanEditAsAnimation: true } effect)
+            return;
+        var menu = new ContextMenu { PlacementTarget = BtnBakeEffect };
+        foreach (var item in EffectGalleryPanel.CreateAnimationDurationItems(seconds => GenerateEffectAnimation(effect, seconds)))
+            menu.Items.Add(item);
+        menu.IsOpen = true;
+    }
+
+    private async void GenerateEffectAnimation(LightingEffectDescriptor effect, double durationSeconds)
+    {
+        if (_isGeneratingAnimation || !IsVisible || DataContext is not MainViewModel vm || !effect.CanEditAsAnimation) return;
+        var studio = vm.LightingStudio;
+        var topology = studio.Topology;
+        var host = studio.Host;
+        // Snapshot the inputs on the UI thread. Rendering never reads or changes live device state.
+        var snapshot = new LightingStudioSettings
+        {
+            Color = LightingRgb.ParseOrDefault(vm.SelectedHexColor, LightingRgb.PredatorTeal),
+            Color2 = LightingRgb.ParseOrDefault(vm.SecondaryHexColor, LightingRgb.SecondaryPink),
+            AutoColor = vm.IsLightingAutoColor,
+            Speed = Math.Clamp(0.2 + (vm.RgbSpeed / 100.0) * 2.8, 0.1, 4.0)
+        };
+
+        _isGeneratingAnimation = true;
+        BtnBakeEffect.IsEnabled = false;
+        try
+        {
+            var animation = await System.Threading.Tasks.Task.Run(() =>
+                host.CreateEffectAnimation(effect.Id, topology, snapshot, durationSeconds));
+            if (!IsVisible || !ReferenceEquals(DataContext, vm) || studio.Topology != topology || !ReferenceEquals(studio.Host, host))
+                return;
+            if (animation is null)
+                throw new InvalidOperationException("Effect could not be rendered independently.");
+            EnsureAnimationsInitialized(vm);
+            AnimEditorPanel.OpenGeneratedAnimation(animation, effect.DefaultName);
+            TabBtnAnimations.IsChecked = true;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"Effect animation generation failed: {ex}");
+            if (IsVisible && ReferenceEquals(DataContext, vm))
+                MessageBox.Show(this, LocalizationService.Get("Lighting_Anim_Generation_Failed"),
+                    LocalizationService.Get("Lighting_Tab_Animations"), MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            _isGeneratingAnimation = false;
+            BtnBakeEffect.IsEnabled = true;
         }
     }
 
