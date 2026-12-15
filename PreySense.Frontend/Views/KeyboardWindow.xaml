@@ -352,7 +352,12 @@
                                 <!-- Effect Card -->
                                 <Border x:Name="CardEffectEditor" Grid.Column="0" Grid.Row="0"
                                         Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
-                                    <StackPanel>
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="*"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <StackPanel Grid.Row="0">
                                         <TextBlock Text="{loc:Translate Effect}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,10"/>
 
                                         <!-- Unified Effect Selector Row -->
@@ -555,36 +560,26 @@
                                                       DisplayMemberPath="DefaultName"
                                                       AutomationProperties.AutomationId="Lighting.ComboTypingOverlay"/>
                                         </Grid>
+                                        </StackPanel>
 
-                                        <Button x:Name="BtnBakeEffect"
-                                                Style="{StaticResource OriginalRButtonActionStyle}" Height="32"
-                                                Margin="0,6,0,0" HorizontalAlignment="Stretch"
-                                                Click="BtnBakeEffect_Click"
-                                                Visibility="{Binding LightingStudio.ShowEditEffectAsAnimation, Converter={StaticResource BoolToVis}}"
-                                                AutomationProperties.AutomationId="Lighting.BtnBakeEffect">
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <controls:ThemedIcon Data="{StaticResource Lucide.Play}" Width="13" Height="13" Margin="0,0,6,0"
-                                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                                                <TextBlock Text="{loc:Translate Lighting_Edit_As_Animation}" VerticalAlignment="Center"/>
-                                            </StackPanel>
-                                        </Button>
-
-                                        <!-- Custom Animation Quick Action -->
-                                        <Button x:Name="BtnEditAnimations"
-                                                Style="{StaticResource OriginalRButtonActionStyle}"
-                                                Height="32"
-                                                Margin="0,6,0,0"
-                                                HorizontalAlignment="Stretch"
-                                                Click="BtnEditAnimations_Click"
-                                                Visibility="{Binding LightingStudio.ShowAnimationQuickAction, Converter={StaticResource BoolToVis}}"
-                                                AutomationProperties.AutomationId="Lighting.BtnEditAnimations">
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <controls:ThemedIcon Data="{StaticResource Lucide.Play}" Width="13" Height="13" Margin="0,0,6,0"
-                                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                                                <TextBlock Text="{loc:Translate Lighting_Edit_In_Animations}" VerticalAlignment="Center"/>
-                                            </StackPanel>
-                                        </Button>
-                                    </StackPanel>
+                                        <StackPanel Grid.Row="1" VerticalAlignment="Bottom">
+                                            <!-- Custom Animation Quick Action -->
+                                            <Button x:Name="BtnEditAnimations"
+                                                    Style="{StaticResource OriginalRButtonActionStyle}"
+                                                    Height="32"
+                                                    Margin="0,6,0,0"
+                                                    HorizontalAlignment="Stretch"
+                                                    Click="BtnEditAnimations_Click"
+                                                    Visibility="{Binding LightingStudio.ShowAnimationQuickAction, Converter={StaticResource BoolToVis}}"
+                                                    AutomationProperties.AutomationId="Lighting.BtnEditAnimations">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <controls:ThemedIcon Data="{StaticResource Lucide.Play}" Width="13" Height="13" Margin="0,0,6,0"
+                                                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                                    <TextBlock Text="{loc:Translate Lighting_Edit_In_Animations}" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
                                 </Border>
 
                                 <!-- Colors Card -->

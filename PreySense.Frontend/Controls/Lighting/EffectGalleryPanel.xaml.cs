@@ -49,12 +49,12 @@ public partial class EffectGalleryPanel : UserControl
     private string? _highlightedId = "__UNSET__";
     private bool _active;
     private bool _languageSubscribed;
+    private bool _isGeneratingAnimation;
     private double _lastTick;
     private double _nextPress;
     private int _ticks;
 
     public event Action<LightingEffectDescriptor>? EffectChosen;
-    public event Action? CustomizeRequested;
     public event Action<LightingEffectDescriptor, double>? AnimationRequested;
 
     public bool IsActive => _active;
@@ -117,19 +117,36 @@ public partial class EffectGalleryPanel : UserControl
 
     public void HighlightActiveEffect(string? effectId)
     {
-        if (string.Equals(_highlightedId, effectId, StringComparison.OrdinalIgnoreCase))
-            return;
-
-        _highlightedId = effectId;
-        foreach (var card in _cards)
+        if (!string.Equals(_highlightedId, effectId, StringComparison.OrdinalIgnoreCase))
         {
-            bool playing = string.Equals(card.Effect.Id, effectId, StringComparison.OrdinalIgnoreCase);
-            if (playing)
-                card.Outline.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
-            else
-                card.Outline.BorderBrush = Brushes.Transparent;
-            card.PlayingBadge.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
+            _highlightedId = effectId;
+            foreach (var card in _cards)
+            {
+                bool playing = string.Equals(card.Effect.Id, effectId, StringComparison.OrdinalIgnoreCase);
+                if (playing)
+                    card.Outline.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+                else
+                    card.Outline.BorderBrush = Brushes.Transparent;
+                card.PlayingBadge.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
+            }
         }
+        UpdateEditAsAnimationAvailability();
+    }
+
+    internal void SetGeneratingAnimation(bool generating)
+    {
+        _isGeneratingAnimation = generating;
+        UpdateEditAsAnimationAvailability();
+    }
+
+    private LightingEffectDescriptor? ResolveSelectedEditableEffect() =>
+        _cards.FirstOrDefault(c => string.Equals(c.Effect.Id, _highlightedId, StringComparison.OrdinalIgnoreCase))?.Effect
+        ?? _cards.FirstOrDefault(c => c.Effect.CanEditAsAnimation)?.Effect;
+
+    private void UpdateEditAsAnimationAvailability()
+    {
+        var fx = ResolveSelectedEditableEffect();
+        BtnEditAsAnimation.IsEnabled = !_isGeneratingAnimation && fx?.CanEditAsAnimation == true;
     }
 
     public void Shutdown()
@@ -607,8 +624,14 @@ public partial class EffectGalleryPanel : UserControl
         }
     }
 
-    private void BtnCustomize_Click(object sender, RoutedEventArgs e)
+    private void BtnEditAsAnimation_Click(object sender, RoutedEventArgs e)
     {
-        CustomizeRequested?.Invoke();
+        if (ResolveSelectedEditableEffect() is not { CanEditAsAnimation: true } effect)
+            return;
+
+        var menu = new ContextMenu { PlacementTarget = BtnEditAsAnimation, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        foreach (var item in CreateAnimationDurationItems(seconds => AnimationRequested?.Invoke(effect, seconds)))
+            menu.Items.Add(item);
+        menu.IsOpen = true;
     }
 }

@@ -626,11 +626,13 @@ public class LightingEditorUiTests
             searchBox.Text = string.Empty;
             Assert.IsNull(gallery.FindName("BtnPlayAll"));
 
-            bool customized = false;
-            gallery.CustomizeRequested += () => customized = true;
-            var btnCustomize = (Button)gallery.FindName("BtnCustomize");
-            btnCustomize.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-            Assert.IsTrue(customized);
+            var btnEditAsAnimation = (Button)gallery.FindName("BtnEditAsAnimation");
+            Assert.IsNotNull(btnEditAsAnimation);
+            Assert.IsNull(gallery.FindName("BtnCustomize"));
+            gallery.HighlightActiveEffect("pat-dissolve");
+            Assert.IsTrue(btnEditAsAnimation.IsEnabled);
+            gallery.HighlightActiveEffect("reactive");
+            Assert.IsFalse(btnEditAsAnimation.IsEnabled);
 
             gallery.Shutdown();
             Assert.IsFalse(gallery.IsActive);

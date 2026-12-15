@@ -9,7 +9,7 @@
              Focusable="True"
              PreviewKeyDown="RootAnimationEditor_PreviewKeyDown">
     <UserControl.Resources>
-        <!-- Extends the shared MenuItem style to support submenu popups (From Starter, Shift Copy). -->
+        <!-- Extends the shared MenuItem style to support submenu popups (Shift Copy). -->
         <Style x:Key="SubmenuParentMenuItemStyle" TargetType="{x:Type MenuItem}" BasedOn="{StaticResource {x:Type MenuItem}}">
             <Setter Property="Template">
                 <Setter.Value>
@@ -139,8 +139,6 @@
                 </Setter.Value>
             </Setter>
         </Style>
-
-        <ContextMenu x:Key="StarterContextMenu"/>
     </UserControl.Resources>
 
     <Grid>
@@ -180,12 +178,6 @@
                                          Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
                     <Button.ContextMenu>
                         <ContextMenu x:Name="AnimContextMenu">
-                            <MenuItem x:Name="MenuFromStarter" Header="{loc:Translate Lighting_Anim_From_Starter}"
-                                      Style="{StaticResource SubmenuParentMenuItemStyle}">
-                                <MenuItem.Icon>
-                                    <controls:ThemedIcon Data="{StaticResource Lucide.Sparkles}" Width="14" Height="14"/>
-                                </MenuItem.Icon>
-                            </MenuItem>
                             <MenuItem x:Name="MenuDuplicateAnim" Header="{loc:Translate Lighting_Anim_Duplicate}"
                                       Click="BtnCopyAnim_Click" AutomationProperties.AutomationId="Lighting.AnimDuplicate">
                                 <MenuItem.Icon>
@@ -244,14 +236,6 @@
                             <controls:ThemedIcon Data="{StaticResource Lucide.Plus}" Width="14" Height="14" Margin="0,0,6,0"
                                                  Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
                             <TextBlock Text="{loc:Translate Lighting_Anim_New}" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="BtnEmptyStarter" Style="{StaticResource OriginalRButtonActionStyle}" Height="32" Padding="12,0" Margin="0,0,8,0"
-                            Click="BtnEmptyStarter_Click" AutomationProperties.AutomationId="Lighting.AnimEmptyStarter">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="{loc:Translate Lighting_Anim_From_Starter}" VerticalAlignment="Center"/>
-                            <controls:ThemedIcon Data="{StaticResource Lucide.ChevronDown}" Width="12" Height="12" Margin="6,1,0,0"
-                                                 Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
                         </StackPanel>
                     </Button>
                     <Button x:Name="BtnEmptyImport" Style="{StaticResource OriginalRButtonActionStyle}" Height="32" Padding="12,0" Margin="0"
@@ -625,11 +609,21 @@
 
                         <lighting:ColorEditorPanel x:Name="BrushEditor" Grid.Row="1"
                                                    ShowAutoColor="False"
-                                                   ShowEyedropper="False" ShowPaintActions="True"
+                                                   ShowEyedropper="False" ShowPaintActions="False"
                                                    VerticalAlignment="Top"/>
 
                         <StackPanel Grid.Row="2" Margin="0,10,0,0">
                             <Border Height="1" Background="{DynamicResource SeparatorBrush}" Margin="0,0,0,10"/>
+                            <controls:SettingSliderRow x:Name="SliderAnimBrightness"
+                                                       Title="{loc:Translate Brightness}"
+                                                       Minimum="0" Maximum="100"
+                                                       SmallChange="5" LargeChange="5" TickFrequency="5"
+                                                       IsSnapToTickEnabled="True" SliderSnapStep="5" Unit="%"
+                                                       Margin="0,0,0,10"
+                                                       Value="{Binding RgbBrightness, Mode=TwoWay, FallbackValue=100}"
+                                                       ValueText="{Binding RgbBrightness, StringFormat='{}{0:0}%', FallbackValue='100%'}"
+                                                       DraftValueChanged="SliderAnimBrightness_DraftValueChanged"
+                                                       InputAutomationId="Lighting.SliderAnimBrightness"/>
                             <Button x:Name="BtnCaptureCurrent" Style="{StaticResource OriginalRButtonActionStyle}" Height="32"
                                     Click="BtnCaptureCurrent_Click" AutomationProperties.AutomationId="Lighting.AnimCaptureCurrent">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">

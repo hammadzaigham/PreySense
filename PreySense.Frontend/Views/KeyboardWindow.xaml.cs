@@ -240,15 +240,6 @@ public partial class KeyboardWindow : Window
             UpdateActiveTimers();
         };
         GalleryPanel.AnimationRequested += (fx, seconds) => GenerateEffectAnimation(fx, seconds);
-        GalleryPanel.CustomizeRequested += () =>
-        {
-            TabBtnLighting.IsChecked = true;
-            if (DataContext is MainViewModel currentVm)
-            {
-                SyncFromViewModel(currentVm);
-                UpdateActiveTimers();
-            }
-        };
 
         AnimEditorPanel.AnimationActivated += anim =>
         {
@@ -756,16 +747,6 @@ public partial class KeyboardWindow : Window
         }
     }
 
-    private void BtnBakeEffect_Click(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is not MainViewModel vm || vm.LightingStudio.SelectedEffect is not { CanEditAsAnimation: true } effect)
-            return;
-        var menu = new ContextMenu { PlacementTarget = BtnBakeEffect };
-        foreach (var item in EffectGalleryPanel.CreateAnimationDurationItems(seconds => GenerateEffectAnimation(effect, seconds)))
-            menu.Items.Add(item);
-        menu.IsOpen = true;
-    }
-
     private async void GenerateEffectAnimation(LightingEffectDescriptor effect, double durationSeconds)
     {
         if (_isGeneratingAnimation || !IsVisible || DataContext is not MainViewModel vm || !effect.CanEditAsAnimation) return;
@@ -784,7 +765,7 @@ public partial class KeyboardWindow : Window
         };
 
         _isGeneratingAnimation = true;
-        BtnBakeEffect.IsEnabled = false;
+        GalleryPanel.SetGeneratingAnimation(true);
         try
         {
             var animation = await System.Threading.Tasks.Task.Run(() =>
@@ -808,7 +789,7 @@ public partial class KeyboardWindow : Window
         finally
         {
             _isGeneratingAnimation = false;
-            BtnBakeEffect.IsEnabled = true;
+            GalleryPanel.SetGeneratingAnimation(false);
         }
     }
 

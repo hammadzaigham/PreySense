@@ -165,7 +165,6 @@ public partial class AnimationEditorPanel : UserControl
         _host = host;
         SyncTopologySelectors(topology);
         BrushEditor.AttachHost(host);
-        PopulateStarterMenus();
 
         if (_currentName != null && !_host.AnimationExists(_currentName))
         {
@@ -279,25 +278,6 @@ public partial class AnimationEditorPanel : UserControl
         StopPlaying();
     }
 
-    private void PopulateStarterMenus()
-    {
-        PopulateStarterMenu(MenuFromStarter);
-        if (Resources["StarterContextMenu"] is ContextMenu starterMenu)
-            PopulateStarterMenu(starterMenu);
-    }
-
-    private void PopulateStarterMenu(ItemsControl container)
-    {
-        container.Items.Clear();
-        if (_host is null) return;
-        foreach (string starter in _host.StarterNames)
-        {
-            var item = new MenuItem { Header = starter };
-            item.Click += (_, _) => CreateFromStarter(starter);
-            container.Items.Add(item);
-        }
-    }
-
     private void RefreshList()
     {
         if (_host is null) return;
@@ -320,8 +300,6 @@ public partial class AnimationEditorPanel : UserControl
         MenuRenameAnim.IsEnabled = _currentName != null;
         MenuExportAnim.IsEnabled = _currentName != null;
         MenuDeleteAnim.IsEnabled = _currentName != null;
-        MenuFromStarter.IsEnabled = _host.StarterNames.Count > 0;
-        BtnEmptyStarter.IsEnabled = _host.StarterNames.Count > 0;
 
         PanelEmptyState.Visibility = hasAnim ? Visibility.Collapsed : Visibility.Visible;
         PanelPopulatedEditor.Visibility = hasAnim ? Visibility.Visible : Visibility.Collapsed;
@@ -628,20 +606,20 @@ public partial class AnimationEditorPanel : UserControl
         StartNewAnimation(_host.UniqueAnimationName(LocalizationService.Get("Lighting_Anim_Default_Stem")));
     }
 
+    private void SliderAnimBrightness_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (sender is SettingSliderRow row)
+            row.PreviewValueText($"{Math.Round(e.NewValue):0}%");
+        if (_host != null)
+            _host.Settings.Brightness = (int)Math.Round(e.NewValue);
+    }
+
     private void BtnAnimMenu_Click(object sender, RoutedEventArgs e)
     {
         if (AnimContextMenu is null) return;
         AnimContextMenu.PlacementTarget = BtnAnimMenu;
         AnimContextMenu.Placement = PlacementMode.Bottom;
         AnimContextMenu.IsOpen = true;
-    }
-
-    private void BtnEmptyStarter_Click(object sender, RoutedEventArgs e)
-    {
-        if (Resources["StarterContextMenu"] is not ContextMenu menu || menu.Items.Count == 0) return;
-        menu.PlacementTarget = BtnEmptyStarter;
-        menu.Placement = PlacementMode.Bottom;
-        menu.IsOpen = true;
     }
 
     public bool OpenGeneratedAnimation(LightingAnimationData animation, string nameStem)
@@ -674,19 +652,6 @@ public partial class AnimationEditorPanel : UserControl
         RebuildStrip();
         ShowSelectedFrame();
         return true;
-    }
-
-    private void CreateFromStarter(string starter)
-    {
-        if (_host is null) return;
-        var anim = _host.CreateStarterAnimation(starter, BrushEditor.ActiveColor);
-        if (anim is null) return;
-
-        StopPlaying();
-        if (_saveTimer.IsEnabled) SaveCurrent();
-        LoadFrames(anim);
-        StartNewAnimation(_host.UniqueAnimationName(starter));
-        BtnPlayAnim.IsChecked = true;
     }
 
     private void BtnCopyAnim_Click(object sender, RoutedEventArgs e)
