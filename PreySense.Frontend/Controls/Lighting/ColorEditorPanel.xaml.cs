@@ -29,6 +29,8 @@ public partial class ColorEditorPanel : UserControl
     private ILightingEditorHost? _host;
     private readonly List<LightingRgb> _customSwatches = [];
     private LightingRgb _color1 = LightingRgb.PredatorTeal;
+    private LightingRgb _color2 = LightingRgb.SecondaryPink;
+    private int _activeSlot;
     private bool _updatingUi;
 
     public event Action<int, LightingRgb>? ColorChanged;
@@ -42,12 +44,51 @@ public partial class ColorEditorPanel : UserControl
     {
         InitializeComponent();
         RefreshSwatches();
-        SyncUiFromActiveColor();
+        UpdateColorSlotVisibility();
     }
 
     public LightingRgb Color1 => _color1;
-    public LightingRgb Color2 => _color1;
-    public LightingRgb ActiveColor => _color1;
+    public LightingRgb Color2 => _color2;
+    public LightingRgb ActiveColor => _activeSlot == 0 ? _color1 : _color2;
+
+    public static readonly DependencyProperty ShowPrimaryColorProperty = DependencyProperty.Register(
+        nameof(ShowPrimaryColor), typeof(bool), typeof(ColorEditorPanel),
+        new PropertyMetadata(true, (d, _) => ((ColorEditorPanel)d).UpdateColorSlotVisibility()));
+
+    public static readonly DependencyProperty ShowSecondaryColorProperty = DependencyProperty.Register(
+        nameof(ShowSecondaryColor), typeof(bool), typeof(ColorEditorPanel),
+        new PropertyMetadata(false, (d, _) => ((ColorEditorPanel)d).UpdateColorSlotVisibility()));
+
+    public bool ShowPrimaryColor
+    {
+        get => (bool)GetValue(ShowPrimaryColorProperty);
+        set => SetValue(ShowPrimaryColorProperty, value);
+    }
+
+    public bool ShowSecondaryColor
+    {
+        get => (bool)GetValue(ShowSecondaryColorProperty);
+        set => SetValue(ShowSecondaryColorProperty, value);
+    }
+
+    private void UpdateColorSlotVisibility()
+    {
+        if (GridColorInputs is null || ColorSlotSelector is null || PanelColorActions is null) return;
+        bool hasColor = ShowPrimaryColor || ShowSecondaryColor;
+        GridColorInputs.Visibility = hasColor ? Visibility.Visible : Visibility.Collapsed;
+        ColorSlotSelector.Visibility = ShowPrimaryColor && ShowSecondaryColor ? Visibility.Visible : Visibility.Collapsed;
+        PanelColorActions.Margin = hasColor ? new Thickness(0, 12, 0, 0) : new Thickness(0);
+        if (!ShowSecondaryColor) _activeSlot = 0;
+        else if (!ShowPrimaryColor) _activeSlot = 1;
+        SyncUiFromActiveColor();
+    }
+
+    private void ColorSlot_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_updatingUi || Wheel is null) return;
+        _activeSlot = ReferenceEquals(sender, SecondaryColorSlot) ? 1 : 0;
+        SyncUiFromActiveColor();
+    }
 
     public static readonly DependencyProperty ShowAutoColorProperty = DependencyProperty.Register(
         nameof(ShowAutoColor), typeof(bool), typeof(ColorEditorPanel),
@@ -102,6 +143,7 @@ public partial class ColorEditorPanel : UserControl
     public void SetColors(LightingRgb color1, LightingRgb color2, bool autoColor)
     {
         _color1 = color1;
+        _color2 = color2;
         _updatingUi = true;
         try
         {
@@ -122,11 +164,12 @@ public partial class ColorEditorPanel : UserControl
 
     private void SetActiveColor(LightingRgb rgb, bool notify)
     {
-        _color1 = rgb;
+        if (_activeSlot == 0) _color1 = rgb;
+        else _color2 = rgb;
 
         SyncUiFromActiveColor();
         if (notify)
-            ColorChanged?.Invoke(0, rgb);
+            ColorChanged?.Invoke(_activeSlot, rgb);
     }
 
     private void SyncUiFromActiveColor()
@@ -135,6 +178,10 @@ public partial class ColorEditorPanel : UserControl
         _updatingUi = true;
         try
         {
+            PrimaryColorSlot.IsChecked = _activeSlot == 0;
+            SecondaryColorSlot.IsChecked = _activeSlot == 1;
+            PrimarySlotSwatch.Background = CreateFrozenBrush(_color1.ToMediaColor());
+            SecondarySlotSwatch.Background = CreateFrozenBrush(_color2.ToMediaColor());
             var active = ActiveColor;
             var media = active.ToMediaColor();
             Wheel.SelectedColor = media;
@@ -154,7 +201,7 @@ public partial class ColorEditorPanel : UserControl
         PreviewSwatch.Background = CreateFrozenBrush(color);
         BoxHex.Text = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
         _updatingUi = false;
-        DraftColorChanged?.Invoke(0, LightingRgb.FromMediaColor(color));
+        DraftColorChanged?.Invoke(_activeSlot, LightingRgb.FromMediaColor(color));
     }
 
     private void Wheel_ColorChanged(object? sender, Color color)
