@@ -151,6 +151,7 @@ public partial class KeyboardWindow : Window
 
             if (slot == 0
                 && currentVm.LightingStudio.IsZoneKeyboard
+                && currentVm.LightingStudio.ShowPaintTools
                 && !currentVm.IsRgbSyncZonesEnabled
                 && currentVm.SelectedLightingKeys.Count > 1)
             {
@@ -620,7 +621,20 @@ public partial class KeyboardWindow : Window
         if (e.PropertyName == nameof(MainViewModel.SelectedHexColor))
         {
             var rgb = LightingRgb.ParseOrDefault(vm.SelectedHexColor, LightingRgb.PredatorTeal);
-            StudioColorEditor.SetColors(rgb, vm.LightingStudio.Host.Settings.Color2, vm.LightingStudio.Host.Settings.AutoColor);
+            var settings = vm.LightingStudio.Host.Settings;
+            if (!vm.LightingStudio.IsPerKeyHardwareMode)
+            {
+                settings.Color = rgb;
+                StudioColorEditor.SetColors(settings.Color, settings.Color2, settings.AutoColor);
+            }
+        }
+        else if (e.PropertyName is nameof(MainViewModel.SecondaryHexColor) or nameof(MainViewModel.IsLightingAutoColor))
+        {
+            var settings = vm.LightingStudio.Host.Settings;
+            settings.Color2 = LightingRgb.ParseOrDefault(vm.SecondaryHexColor, LightingRgb.SecondaryPink);
+            if (!vm.LightingStudio.IsPerKeyHardwareMode)
+                settings.AutoColor = vm.IsLightingAutoColor;
+            StudioColorEditor.SetColors(settings.Color, settings.Color2, settings.AutoColor);
         }
         else if (e.PropertyName is nameof(MainViewModel.DeviceLightingColorHex) or nameof(MainViewModel.DeviceLightingSpeed) or nameof(MainViewModel.DeviceLightingRandomColors))
         {
@@ -680,6 +694,15 @@ public partial class KeyboardWindow : Window
         }
         else if (e.PropertyName is nameof(MainViewModel.ActivePowerMode) or nameof(MainViewModel.LightingEffectTag))
         {
+            if (e.PropertyName == nameof(MainViewModel.LightingEffectTag))
+            {
+                var settings = vm.LightingStudio.Host.Settings;
+                bool hardware = vm.LightingStudio.IsPerKeyHardwareMode;
+                settings.Color = LightingRgb.ParseOrDefault(hardware ? vm.DeviceLightingColorHex : vm.SelectedHexColor, LightingRgb.PredatorTeal);
+                settings.Color2 = LightingRgb.ParseOrDefault(vm.SecondaryHexColor, LightingRgb.SecondaryPink);
+                settings.AutoColor = hardware ? vm.HasDeviceLightingRandomColors && vm.DeviceLightingRandomColors : vm.IsLightingAutoColor;
+                StudioColorEditor.SetColors(settings.Color, settings.Color2, settings.AutoColor);
+            }
             UpdatePreviewSnapshot(vm);
             UpdateActiveTimers();
             UpdateResponsiveEditorLayout();
