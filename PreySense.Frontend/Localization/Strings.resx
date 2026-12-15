@@ -2372,7 +2372,4 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Lighting_Anim_Generation_Failed" xml:space="preserve">
     <value>Could not create the animation.</value>
   </data>
-  <data name="Lighting_Four_Colors" xml:space="preserve">
-    <value>Four Colors</value>
-  </data>
 </root>
