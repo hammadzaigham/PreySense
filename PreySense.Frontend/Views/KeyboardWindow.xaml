@@ -555,18 +555,21 @@
                         <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,10">
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,8">
-                                    <Path Data="{StaticResource Brand.PredatorLogo}"
-                                          Fill="{DynamicResource TextPrimaryBrush}"
+                                    <Path Fill="{DynamicResource TextPrimaryBrush}"
                                           Stretch="Uniform"
                                           Width="15" Height="15"
                                           Margin="0,0,8,0"
                                           VerticalAlignment="Center">
                                         <Path.Style>
                                             <Style TargetType="Path">
+                                                <Setter Property="Data" Value="{StaticResource Brand.PredatorLogo}"/>
                                                 <Setter Property="Visibility" Value="Collapsed"/>
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding SecondaryPreviewKind}" Value="CoverLogo">
                                                         <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsNeoCoverLogo}" Value="True">
+                                                        <Setter Property="Data" Value="{StaticResource Brand.PredatorNeoLogo}"/>
                                                     </DataTrigger>
                                                 </Style.Triggers>
                                             </Style>
@@ -602,6 +605,7 @@
                                         BorderThickness="1" CornerRadius="8" Padding="10">
                                     <lighting:SecondaryDevicePreview x:Name="SecondaryPreview"
                                                                      DeviceKind="{Binding SecondaryPreviewKind}"
+                                                                     IsNeoLogo="{Binding IsNeoCoverLogo}"
                                                                      ColorHex="{Binding SecondaryPreviewColorHex}"
                                                                      Brightness="{Binding SecondaryPreviewBrightness}"
                                                                      EffectMode="{Binding SecondaryPreviewEffect}"

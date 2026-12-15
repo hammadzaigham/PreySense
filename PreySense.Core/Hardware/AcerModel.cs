@@ -12,6 +12,20 @@ public static class AcerModel
     public static string ProductName => Product.Value;
     public static string BoardProduct => Board.Value;
 
+    /// <summary>Returns whether the SMBIOS product name identifies an Acer Predator Helios Neo model.</summary>
+    public static bool IsNeoModel(string? model)
+    {
+        if (string.IsNullOrWhiteSpace(model))
+            return false;
+
+        string trimmed = model.Trim();
+        if (trimmed.StartsWith("Predator ", StringComparison.OrdinalIgnoreCase))
+            trimmed = trimmed["Predator ".Length..].TrimStart();
+
+        return trimmed.StartsWith("PHN", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains("Helios Neo", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Recognizes a platform from SMBIOS identity independently of hardware capability checks.</summary>
     internal static string? RecognizePlatform(string model, string boardProduct)
     {

@@ -61,6 +61,16 @@ public sealed class SecondaryDevicePreview : FrameworkElement
         nameof(ShowInteractiveLeds), typeof(bool), typeof(SecondaryDevicePreview),
         new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender, (d, _) => ((SecondaryDevicePreview)d).UpdateCursor()));
 
+    public static readonly DependencyProperty IsNeoLogoProperty = DependencyProperty.Register(
+        nameof(IsNeoLogo), typeof(bool), typeof(SecondaryDevicePreview),
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public bool IsNeoLogo
+    {
+        get => (bool)GetValue(IsNeoLogoProperty);
+        set => SetValue(IsNeoLogoProperty, value);
+    }
+
     public SecondaryDevicePreviewKind DeviceKind
     {
         get => (SecondaryDevicePreviewKind)GetValue(DeviceKindProperty);
@@ -407,8 +417,8 @@ public sealed class SecondaryDevicePreview : FrameworkElement
                 Color.FromArgb(0, color.R, color.G, color.B)), null, emblemCenter, 32, 30);
         }
 
-        // Reuse the Predator vector crest asset centered on the laptop lid
-        var geom = RgbKeyboardLayout.PredatorEmblemGeometry;
+        // Reuse the model-appropriate Predator cover logo emblem centered on the laptop lid
+        var geom = IsNeoLogo ? RgbKeyboardLayout.PredatorNeoEmblemGeometry : RgbKeyboardLayout.PredatorEmblemGeometry;
         Rect bounds = geom.Bounds;
         double targetSize = 62.0;
         double scale = targetSize / Math.Max(bounds.Width, bounds.Height);

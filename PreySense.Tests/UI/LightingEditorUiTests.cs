@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using PreySense.Core.Configuration;
+using PreySense.Core.Hardware;
 using PreySense.Core.Services;
 using PreySense.Frontend.Controls;
 using PreySense.Frontend.Controls.Lighting;
@@ -583,6 +584,14 @@ public class LightingEditorUiTests
             vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Value == -1);
             Assert.IsTrue(vm.ShowSecondarySyncAllLeds);
             Assert.IsTrue(vm.ShowSecondaryIndividualLedGrid);
+
+            // Cover Logo renders Neo vertical-bar emblem on PHN models and preserves classic Predator crest on non-Neo models
+            Assert.IsTrue(vm.IsNeoCoverLogo);
+            Assert.IsTrue(AcerModel.IsNeoModel("Predator PHN16S-71"));
+            Assert.IsFalse(AcerModel.IsNeoModel("Predator PH16-71"));
+            hw.FanReferenceIdentity = new("Predator PH16-71", "V1.08", "1.05");
+            vm.NotifySecondaryLightingState();
+            Assert.IsFalse(vm.IsNeoCoverLogo);
             Assert.IsTrue(vm.ShowSecondaryColorEditor);
         }
         finally

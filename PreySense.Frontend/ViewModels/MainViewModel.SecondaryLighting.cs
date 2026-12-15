@@ -2,6 +2,7 @@ using System;
 using System.Collections.ObjectModel;
 using System.Linq;
 using PreySense.Core.Configuration;
+using PreySense.Core.Hardware;
 using PreySense.Frontend.Services;
 using PreySense.Rgb;
 
@@ -87,6 +88,9 @@ public partial class MainViewModel
             : SelectedLightingDevice is { } dev
                 ? LocalizationService.Get(dev.DisplayName)
                 : LocalizationService.Get("Lighting");
+
+    public bool IsNeoCoverLogo =>
+        AcerModel.IsNeoModel(_cachedFanIdentity?.Model ?? _hw?.GetFanReferenceIdentity().Model ?? AcerModel.ProductName);
 
     public string SecondaryActiveModeLabel =>
         SelectedSecondaryLightingMode?.Name ?? LocalizationService.Get("Mode");
@@ -446,6 +450,7 @@ public partial class MainViewModel
     internal void NotifySecondaryLightingState()
     {
         OnPropertyChanged(nameof(SecondaryPreviewKind));
+        OnPropertyChanged(nameof(IsNeoCoverLogo));
         OnPropertyChanged(nameof(SecondaryDeviceTitle));
         OnPropertyChanged(nameof(SecondaryActiveModeLabel));
         OnPropertyChanged(nameof(ShowSecondaryBrightness));

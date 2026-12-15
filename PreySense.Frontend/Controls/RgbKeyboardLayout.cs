@@ -345,7 +345,9 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     internal int HoveredZone => _hoveredZone;
 
     internal static Geometry PredatorEmblemGeometry => PredatorKeyGeometry;
+    internal static Geometry PredatorNeoEmblemGeometry => PredatorNeoLogoGeometry;
     private static readonly Geometry PredatorKeyGeometry = CreatePredatorKeyGeometry();
+    private static readonly Geometry PredatorNeoLogoGeometry = CreatePredatorNeoLogoGeometry();
     private static readonly Pen UnlitKeyRimPen = CreateFrozenPen(Color.FromRgb(49, 53, 62), 0.9);
     private static readonly Pen TopBevelPen = CreateFrozenPen(Color.FromArgb(26, 255, 255, 255), 0.8);
     private static readonly Pen HoverKeyRimPen = CreateFrozenPen(Color.FromArgb(165, 255, 255, 255), 1.25);
@@ -360,6 +362,21 @@ public sealed class RgbKeyboardLayout : FrameworkElement
             "F1 " +
             "M 0,0 L 17,41 L 45.5,71 L 63,21 L 63,124.5 L 48,139.5 L 34,172 L 34,92 L 19.5,69 L 19.5,93 L 29.5,103 L 29.5,127 L 0.5,99 Z " +
             "M 133,0 L 116,41 L 87.5,71 L 70,21 L 70,124.5 L 85,139.5 L 99,172 L 99,92 L 113.5,69 L 113.5,93 L 103.5,103 L 103.5,127 L 132.5,99 Z");
+        g.Freeze();
+        return g;
+    }
+
+    // Minimal 6-bar vertical emblem used on Acer Predator Helios Neo laptop lids.
+    private static Geometry CreatePredatorNeoLogoGeometry()
+    {
+        var g = Geometry.Parse(
+            "F1 " +
+            "M 0,2 L 8.5,7.5 L 8.5,72 L 0,66.5 Z " +
+            "M 26,39 L 34.5,44.5 L 34.5,106.5 L 26,112 Z " +
+            "M 40,16.5 L 48,11 L 48,79 L 40,84.5 Z " +
+            "M 52,11 L 60,16.5 L 60,84.5 L 52,79 Z " +
+            "M 65.5,44.5 L 74,39 L 74,112 L 65.5,106.5 Z " +
+            "M 91.5,7.5 L 100,2 L 100,66.5 L 91.5,72 Z");
         g.Freeze();
         return g;
     }
