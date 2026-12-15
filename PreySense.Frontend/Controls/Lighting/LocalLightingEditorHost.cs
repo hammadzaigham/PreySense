@@ -438,7 +438,10 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
         double delta = 1.0 / simulationRate;
         int sampleCount = Math.Min(LightingAnimationData.MaxFrames, Math.Max(1, (int)Math.Round(duration * simulationRate / sampleEvery)));
         double sampleSeconds = delta * sampleEvery;
-        double speed = Math.Clamp(double.IsFinite(settings.Speed) ? settings.Speed : 1.0, 0.1, 4.0);
+        double speed = Math.Clamp(double.IsFinite(settings.Speed) ? settings.Speed : 1.0, 0.2, 3.0);
+        // Animation playback already scales its timeline by the global effect speed.
+        // Store samples in animation-clock units to avoid applying the speed twice.
+        double frameSeconds = sampleSeconds * speed;
         int zones = topology == LightingKeyboardTopology.ThreeZone ? 3 : 4;
         var engineSettings = new EffectSettings
         {
@@ -453,6 +456,7 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
         };
         var frame = new EngineFrame();
         var cells = new LightingRgb[LightingCellGeometry.CellCount];
+        var previousCells = new LightingRgb[LightingCellGeometry.CellCount];
         var zoneColors = new LightingRgb[zones];
         var frames = new List<LightingAnimationFrameData>(sampleCount);
         // Store unscaled colors: the animation player applies the existing brightness setting.
@@ -468,17 +472,20 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
             if (topology != LightingKeyboardTopology.PerKey)
             {
                 LightingCellGeometry.AverageIntoZones(cells, zoneColors);
-                foreach (var key in LightingCellGeometry.Keys)
-                {
-                    int zone = LightingCellGeometry.ZoneOf(key.Cell, zones);
-                    if (zone >= 0 && zone < zones)
-                        cells[key.Cell] = zoneColors[zone];
-                }
+                LightingCellGeometry.SpreadZones(zoneColors, cells);
             }
 
-            // Interpolate between samples, including the loop boundary. Preserve the sampled period.
-            var next = LightingAnimationFrameData.FromCells(cells, 0, sampleSeconds);
-            frames.Add(next);
+            // Collapse identical consecutive samples without shortening the captured period.
+            if (frames.Count > 0 && cells.AsSpan().SequenceEqual(previousCells)
+                && frames[^1].Hold + frameSeconds <= LightingAnimationFrameData.MaxHold)
+            {
+                frames[^1] = frames[^1] with { Hold = frames[^1].Hold + frameSeconds };
+            }
+            else
+            {
+                frames.Add(LightingAnimationFrameData.FromCells(cells, 0, frameSeconds));
+                cells.CopyTo(previousCells, 0);
+            }
         }
 
         return new LightingAnimationData { Frames = frames };
