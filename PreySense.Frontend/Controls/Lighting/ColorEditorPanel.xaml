@@ -4,6 +4,45 @@
              xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
              xmlns:loc="clr-namespace:PreySense.Frontend.Services"
              x:Name="RootColorEditor">
+    <UserControl.Resources>
+        <Style x:Key="RgbSpinButtonStyle" TargetType="{x:Type RepeatButton}">
+            <Setter Property="Width" Value="15"/>
+            <Setter Property="Height" Value="14"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Delay" Value="350"/>
+            <Setter Property="Interval" Value="45"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Background" Value="{DynamicResource ButtonRaisedBgBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type RepeatButton}">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="3"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ButtonHoverBrush}"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource BorderMainBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ButtonSecondBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="*"/>
@@ -60,52 +99,91 @@
                 <Grid Margin="0,0,0,6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="6"/>
+                        <ColumnDefinition Width="4"/>
                         <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="6"/>
+                        <ColumnDefinition Width="4"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
                     <Grid Grid.Column="0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Column="0" Text="R" FontSize="{DynamicResource FontSizeCaption}" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                        <TextBox x:Name="BoxRed" Grid.Column="1" Height="28" Style="{StaticResource HexTextBoxStyle}" Padding="4,0"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                        <TextBox x:Name="BoxRed" Grid.Column="1" Height="28" Style="{StaticResource HexTextBoxStyle}" Padding="2,0"
                                  MaxLength="3" FontFamily="Consolas, Segoe UI" FontSize="{DynamicResource FontSizeControl}"
                                  FontWeight="SemiBold" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                                 TextChanged="BoxRgb_TextChanged" LostFocus="BoxRgb_LostFocus" KeyDown="BoxRgb_KeyDown"
+                                 Tag="0" TextChanged="BoxRgb_TextChanged" LostFocus="BoxRgb_LostFocus" PreviewKeyDown="BoxRgb_KeyDown"
                                  AutomationProperties.Name="Red"
                                  AutomationProperties.AutomationId="Lighting.StudioRedInput"/>
+                        <StackPanel Grid.Column="2" Margin="2,0,0,0" VerticalAlignment="Center">
+                            <RepeatButton x:Name="BtnRedUp" Style="{StaticResource RgbSpinButtonStyle}" Tag="0:1" Click="BtnRgbStep_Click"
+                                          AutomationProperties.Name="Increase Red" AutomationProperties.AutomationId="Lighting.StudioRedUp">
+                                <controls:ThemedIcon Data="{StaticResource Lucide.ChevronUp}" Width="9" Height="9"
+                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RepeatButton}}"/>
+                            </RepeatButton>
+                            <RepeatButton x:Name="BtnRedDown" Style="{StaticResource RgbSpinButtonStyle}" Tag="0:-1" Click="BtnRgbStep_Click"
+                                          AutomationProperties.Name="Decrease Red" AutomationProperties.AutomationId="Lighting.StudioRedDown">
+                                <controls:ThemedIcon Data="{StaticResource Lucide.ChevronDown}" Width="9" Height="9"
+                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RepeatButton}}"/>
+                            </RepeatButton>
+                        </StackPanel>
                     </Grid>
                     <Grid Grid.Column="2">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Column="0" Text="G" FontSize="{DynamicResource FontSizeCaption}" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                        <TextBox x:Name="BoxGreen" Grid.Column="1" Height="28" Style="{StaticResource HexTextBoxStyle}" Padding="4,0"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                        <TextBox x:Name="BoxGreen" Grid.Column="1" Height="28" Style="{StaticResource HexTextBoxStyle}" Padding="2,0"
                                  MaxLength="3" FontFamily="Consolas, Segoe UI" FontSize="{DynamicResource FontSizeControl}"
                                  FontWeight="SemiBold" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                                 TextChanged="BoxRgb_TextChanged" LostFocus="BoxRgb_LostFocus" KeyDown="BoxRgb_KeyDown"
+                                 Tag="1" TextChanged="BoxRgb_TextChanged" LostFocus="BoxRgb_LostFocus" PreviewKeyDown="BoxRgb_KeyDown"
                                  AutomationProperties.Name="Green"
                                  AutomationProperties.AutomationId="Lighting.StudioGreenInput"/>
+                        <StackPanel Grid.Column="2" Margin="2,0,0,0" VerticalAlignment="Center">
+                            <RepeatButton x:Name="BtnGreenUp" Style="{StaticResource RgbSpinButtonStyle}" Tag="1:1" Click="BtnRgbStep_Click"
+                                          AutomationProperties.Name="Increase Green" AutomationProperties.AutomationId="Lighting.StudioGreenUp">
+                                <controls:ThemedIcon Data="{StaticResource Lucide.ChevronUp}" Width="9" Height="9"
+                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RepeatButton}}"/>
+                            </RepeatButton>
+                            <RepeatButton x:Name="BtnGreenDown" Style="{StaticResource RgbSpinButtonStyle}" Tag="1:-1" Click="BtnRgbStep_Click"
+                                          AutomationProperties.Name="Decrease Green" AutomationProperties.AutomationId="Lighting.StudioGreenDown">
+                                <controls:ThemedIcon Data="{StaticResource Lucide.ChevronDown}" Width="9" Height="9"
+                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RepeatButton}}"/>
+                            </RepeatButton>
+                        </StackPanel>
                     </Grid>
                     <Grid Grid.Column="4">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Column="0" Text="B" FontSize="{DynamicResource FontSizeCaption}" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                        <TextBox x:Name="BoxBlue" Grid.Column="1" Height="28" Style="{StaticResource HexTextBoxStyle}" Padding="4,0"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                        <TextBox x:Name="BoxBlue" Grid.Column="1" Height="28" Style="{StaticResource HexTextBoxStyle}" Padding="2,0"
                                  MaxLength="3" FontFamily="Consolas, Segoe UI" FontSize="{DynamicResource FontSizeControl}"
                                  FontWeight="SemiBold" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                                 TextChanged="BoxRgb_TextChanged" LostFocus="BoxRgb_LostFocus" KeyDown="BoxRgb_KeyDown"
+                                 Tag="2" TextChanged="BoxRgb_TextChanged" LostFocus="BoxRgb_LostFocus" PreviewKeyDown="BoxRgb_KeyDown"
                                  AutomationProperties.Name="Blue"
                                  AutomationProperties.AutomationId="Lighting.StudioBlueInput"/>
+                        <StackPanel Grid.Column="2" Margin="2,0,0,0" VerticalAlignment="Center">
+                            <RepeatButton x:Name="BtnBlueUp" Style="{StaticResource RgbSpinButtonStyle}" Tag="2:1" Click="BtnRgbStep_Click"
+                                          AutomationProperties.Name="Increase Blue" AutomationProperties.AutomationId="Lighting.StudioBlueUp">
+                                <controls:ThemedIcon Data="{StaticResource Lucide.ChevronUp}" Width="9" Height="9"
+                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RepeatButton}}"/>
+                            </RepeatButton>
+                            <RepeatButton x:Name="BtnBlueDown" Style="{StaticResource RgbSpinButtonStyle}" Tag="2:-1" Click="BtnRgbStep_Click"
+                                          AutomationProperties.Name="Decrease Blue" AutomationProperties.AutomationId="Lighting.StudioBlueDown">
+                                <controls:ThemedIcon Data="{StaticResource Lucide.ChevronDown}" Width="9" Height="9"
+                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RepeatButton}}"/>
+                            </RepeatButton>
+                        </StackPanel>
                     </Grid>
                 </Grid>
 

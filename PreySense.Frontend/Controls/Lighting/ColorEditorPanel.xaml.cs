@@ -315,10 +315,41 @@ public partial class ColorEditorPanel : UserControl
 
     private void BoxRgb_KeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key is Key.Up or Key.Down && sender is FrameworkElement { Tag: string channelText } && int.TryParse(channelText, out int channel))
+        {
+            StepChannel(channel, e.Key == Key.Up ? 1 : -1);
+            e.Handled = true;
+            return;
+        }
         if (e.Key != Key.Enter) return;
         if (TryParseRgbBoxes(clamp: true, out var rgb))
             SetActiveColor(rgb, notify: true);
         e.Handled = true;
+    }
+
+    private void BtnRgbStep_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string tag }) return;
+        int sep = tag.IndexOf(':');
+        if (sep <= 0
+            || !int.TryParse(tag[..sep], out int channel)
+            || !int.TryParse(tag[(sep + 1)..], out int delta))
+            return;
+        StepChannel(channel, delta);
+    }
+
+    private void StepChannel(int channel, int delta)
+    {
+        var active = ActiveColor;
+        var next = channel switch
+        {
+            0 => active with { R = (byte)Math.Clamp(active.R + delta, 0, 255) },
+            1 => active with { G = (byte)Math.Clamp(active.G + delta, 0, 255) },
+            2 => active with { B = (byte)Math.Clamp(active.B + delta, 0, 255) },
+            _ => active
+        };
+        if (next != active)
+            SetActiveColor(next, notify: true);
     }
 
     private bool TryParseRgbBoxes(bool clamp, out LightingRgb rgb)

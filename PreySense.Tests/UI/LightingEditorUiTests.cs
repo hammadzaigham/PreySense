@@ -125,6 +125,13 @@ public class LightingEditorUiTests
         boxBlue.Text = "205";
         Assert.AreEqual("#12ABCD", boxHex.Text);
         Assert.AreEqual(new LightingRgb(18, 171, 205), editor.ActiveColor);
+
+        ((System.Windows.Controls.Primitives.RepeatButton)editor.FindName("BtnRedUp")).RaiseEvent(
+            new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        ((System.Windows.Controls.Primitives.RepeatButton)editor.FindName("BtnBlueDown")).RaiseEvent(
+            new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Assert.AreEqual(new LightingRgb(19, 171, 204), editor.ActiveColor);
+        Assert.AreEqual("#13ABCC", boxHex.Text);
     });
 
     [TestMethod]
