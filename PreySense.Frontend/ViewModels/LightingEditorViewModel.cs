@@ -268,6 +268,8 @@ public sealed class LightingEditorViewModel : ObservableObject
     public bool ShowPaintActions =>
         ShowColorControls && ShowPaintTools;
 
+    public bool ShowEditEffectAsAnimation => !IsModeSelected && SelectedEffect?.CanEditAsAnimation == true;
+
     public bool ShowAnimationQuickAction =>
         SelectedEffect?.Id == "animation";
 
@@ -444,6 +446,7 @@ public sealed class LightingEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowPaintTools));
         OnPropertyChanged(nameof(ShowPaintActions));
         OnPropertyChanged(nameof(ShowAnimationQuickAction));
+        OnPropertyChanged(nameof(ShowEditEffectAsAnimation));
         OnPropertyChanged(nameof(ActiveEffectTitle));
     }
 
