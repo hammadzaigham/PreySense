@@ -41,7 +41,10 @@ PowerShell helpers that launch PreySense on the interactive desktop (`WinSta0\De
 | `FanSettings` | `Fans-Settings.png` | Fans window with `Fans.ExpanderSettings` expanded |
 | `Dashboard` | `Dashboard.png` | Main Dashboard window |
 | `Tuning` | `Tuning.png` | Mode CPU/GPU power tuning |
-| `Lighting` | `Lighting.png` | Keyboard / cover / device lighting |
+| `Lighting` | `Lighting.png` | Unified Lighting studio (`Lighting` tab with live preview, effects, colors, & profiles) |
+| `LightingGallery` | `Lighting-Gallery.png` | Lighting studio **Effect Gallery** tab with searchable animated effect thumbnails |
+| `LightingAnimations` | `Lighting-Animations.png` | Lighting studio **Animations** tab with custom timeline & frame editor |
+| `LightingStudio` | `Lighting.png`, `Lighting-Gallery.png`, `Lighting-Animations.png` | Captures all three Lighting studio tabs |
 | `Games` | `Games.png` | Per-game library (seeded with `test_tools\fixtures\DevGame.exe`) |
 | `GameConfig` | `Game-Configuration.png` | Per-game configuration for seeded fixture |
 | `GameLauncher` | `Game-Launcher.png` | QuickGaming overlay (reports `BLOCKED` if hotkey is not active) |

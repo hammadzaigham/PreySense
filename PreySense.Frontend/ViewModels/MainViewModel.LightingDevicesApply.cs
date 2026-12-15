@@ -154,6 +154,7 @@ public partial class MainViewModel
 
     private bool ShouldSkipDeviceForLegacyEditor(LightingDeviceInfo device, bool useLegacyEditors, CoverLightingConfig cover) =>
         (useLegacyEditors && device.EditorKind == LightingEditorKind.FourZoneKeyboard && _hw.IsRgbAvailable)
+        || (device.Kind == "Keyboard" && IsSoftwareEffectTag(ConfigurationService.Instance.GetCurrent().Lighting.Keyboard.EffectTag))
         || (device.IsCoverLogo && _hw.IsCoverLightingAvailable
             && (useLegacyEditors || (cover.SyncWithKeyboard && IsAcerHidLightingDevice(device.Id)
                 && device.Id.EndsWith("-83", StringComparison.OrdinalIgnoreCase))));

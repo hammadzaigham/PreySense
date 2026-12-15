@@ -16,6 +16,9 @@ param(
     [ValidateSet('Settings', 'Advanced', 'Tuning', 'Lighting', 'Keyboard', 'Metrics', 'Fans', 'FanCurve', 'Games')]
     [string]$Window,
 
+    [ValidateSet('Lighting', 'Gallery', 'Animations')]
+    [string]$LightingTab,
+
     [switch]$Capture,
     [switch]$Inspect,
     [switch]$CloseAfter
@@ -102,30 +105,6 @@ if ($btn.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern
     return
 }
 
-# Fans is an in-place dashboard state, not an owned secondary window.
-if ($Window -in @('Fans', 'FanCurve')) {
-    Start-Sleep -Milliseconds 500
-    $screenPath = $null
-    if ($Capture) {
-        $cap = @(& "$PSScriptRoot\Capture-Window.ps1" -Hwnd $mainWin.HWnd)
-        if ($cap.Count -gt 0) {
-            $screenPath = $cap[0].FilePath
-        }
-    }
-    return [PSCustomObject]@{
-        HWnd           = $mainWin.HWnd
-        ProcessId      = $mainWin.ProcessId
-        Title          = $mainWin.Title
-        ClassName      = $mainWin.ClassName
-        Left           = $mainWin.Left
-        Top            = $mainWin.Top
-        Width          = $mainWin.Width
-        Height         = $mainWin.Height
-        IsVisible      = $mainWin.IsVisible
-        ScreenshotPath = $screenPath
-    }
-}
-
 # Wait for subwindow to appear
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 $subWin = $null
@@ -145,6 +124,26 @@ while ($sw.Elapsed.TotalSeconds -lt 4) {
 if (-not $subWin) {
     Write-Warning "Subwindow was triggered, but no separate window handle was detected within 4 seconds."
     return
+}
+
+if ($Window -in @('Lighting', 'Keyboard') -and $LightingTab) {
+    $tabAutoId = switch ($LightingTab) {
+        'Lighting'   { 'Lighting.TabLighting' }
+        'Gallery'    { 'Lighting.TabGallery' }
+        'Animations' { 'Lighting.TabAnimations' }
+    }
+    $aeLighting = [System.Windows.Automation.AutomationElement]::FromHandle($subWin.HWnd)
+    $tabProp = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, $tabAutoId)
+    $tabCtrl = $aeLighting.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $tabProp)
+    if ($tabCtrl -and -not $tabCtrl.Current.IsOffscreen) {
+        $selPat = $null
+        if ($tabCtrl.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$selPat)) {
+            ($selPat -as [System.Windows.Automation.SelectionItemPattern]).Select()
+            Start-Sleep -Milliseconds 250
+        }
+    } else {
+        Write-Warning "Lighting studio tab '$tabAutoId' was not visible (device may not be a keyboard target)."
+    }
 }
 
 Write-Host "[OK] Subwindow opened successfully!" -ForegroundColor Green

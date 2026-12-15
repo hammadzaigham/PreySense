@@ -4,253 +4,571 @@
              xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
              xmlns:lighting="clr-namespace:PreySense.Frontend.Controls.Lighting"
              xmlns:loc="clr-namespace:PreySense.Frontend.Services"
+             xmlns:services="clr-namespace:PreySense.Frontend.Services"
              x:Name="RootAnimationEditor"
              Focusable="True"
              PreviewKeyDown="RootAnimationEditor_PreviewKeyDown">
+    <UserControl.Resources>
+        <!-- Extends the shared MenuItem style to support submenu popups (From Starter, Shift Copy). -->
+        <Style x:Key="SubmenuParentMenuItemStyle" TargetType="{x:Type MenuItem}" BasedOn="{StaticResource {x:Type MenuItem}}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type MenuItem}">
+                        <Border x:Name="Bd"
+                                services:Motion.Background="{TemplateBinding Background}"
+                                CornerRadius="4"
+                                Padding="{TemplateBinding Padding}"
+                                SnapsToDevicePixels="True">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <ContentPresenter x:Name="IconHost"
+                                                  Grid.Column="0"
+                                                  ContentSource="Icon"
+                                                  Margin="0,0,8,0"
+                                                  VerticalAlignment="Center"/>
+                                <ContentPresenter Grid.Column="1"
+                                                  ContentSource="Header"
+                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                  RecognizesAccessKey="True"
+                                                  TextElement.Foreground="{TemplateBinding Foreground}"/>
+                                <controls:ThemedIcon Grid.Column="2"
+                                                     Data="{StaticResource Lucide.ChevronRight}"
+                                                     Width="12" Height="12"
+                                                     Margin="14,0,0,0"
+                                                     VerticalAlignment="Center"
+                                                     Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                <Popup x:Name="PART_Popup"
+                                       AllowsTransparency="True"
+                                       Focusable="False"
+                                       Placement="Right"
+                                       HorizontalOffset="-2"
+                                       VerticalOffset="-4"
+                                       PopupAnimation="None"
+                                       IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}">
+                                    <Border Background="Transparent" SnapsToDevicePixels="True">
+                                        <UIElement.Effect>
+                                            <DropShadowEffect Color="{DynamicResource ShadowColor}" BlurRadius="8" ShadowDepth="1" Opacity="0.35" RenderingBias="Performance"/>
+                                        </UIElement.Effect>
+                                        <Border Background="{DynamicResource PopupBgBrush}"
+                                                BorderBrush="{DynamicResource PopupBorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="8"
+                                                Padding="4"
+                                                ClipToBounds="True"
+                                                SnapsToDevicePixels="True">
+                                            <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                                        </Border>
+                                    </Border>
+                                </Popup>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Icon" Value="{x:Null}">
+                                <Setter TargetName="IconHost" Property="Visibility" Value="Collapsed"/>
+                            </Trigger>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Bd" Property="services:Motion.Background" Value="{DynamicResource PopupItemHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsSubmenuOpen" Value="True">
+                                <Setter TargetName="Bd" Property="services:Motion.Background" Value="{DynamicResource PopupItemHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="services:Motion.Background" Value="{DynamicResource PopupItemHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Compact Paint / Erase tool toggle matching shared control surfaces and focus rules. -->
+        <Style x:Key="CanvasToolToggleStyle" TargetType="{x:Type ToggleButton}">
+            <Setter Property="Background" Value="{DynamicResource ButtonRaisedBgBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}"/>
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeControl}"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisualStyle}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ToggleButton}">
+                        <Border x:Name="Bg"
+                                services:Motion.Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                    <Condition Property="IsChecked" Value="False"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Bg" Property="services:Motion.Background" Value="{DynamicResource ButtonHoverBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                            </MultiTrigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bg" Property="services:Motion.Background" Value="{DynamicResource ControlSelectedBrush}"/>
+                                <Setter TargetName="Bg" Property="BorderBrush" Value="{DynamicResource ControlSelectedBorderBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bg" Property="services:Motion.Background" Value="{DynamicResource DisabledControlBrush}"/>
+                                <Setter TargetName="Bg" Property="BorderBrush" Value="Transparent"/>
+                                <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <ContextMenu x:Key="StarterContextMenu"/>
+    </UserControl.Resources>
+
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- Row 0: Animation Management Bar -->
-        <Border Grid.Row="0" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,10">
-            <StackPanel>
-                <Grid Margin="0,0,0,8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <ComboBox x:Name="ComboAnimations" Grid.Column="0" Height="32" Margin="0,0,6,0"
-                              SelectionChanged="ComboAnimations_SelectionChanged"
-                              AutomationProperties.AutomationId="Lighting.AnimPicker"/>
-                    <Button x:Name="BtnNewAnim" Grid.Column="1" Style="{StaticResource OriginalRButtonActionStyle}" Height="32" Padding="10,0" Margin="0,0,6,0"
-                            Click="BtnNewAnim_Click" AutomationProperties.AutomationId="Lighting.AnimNew">
-                        <TextBlock Text="{loc:Translate Lighting_Anim_New}"/>
-                    </Button>
-                    <ComboBox x:Name="ComboStarters" Grid.Column="2" Height="32" MinWidth="135" Margin="0,0,6,0"
-                              SelectionChanged="ComboStarters_SelectionChanged"
-                              ToolTip="{loc:Translate Lighting_Anim_Starter_Tooltip}"
-                              AutomationProperties.AutomationId="Lighting.AnimStarter"/>
-                    <Button x:Name="BtnCopyAnim" Grid.Column="3" Style="{StaticResource OriginalRButtonActionStyle}" Height="32" Padding="10,0" Margin="0,0,6,0"
-                            Click="BtnCopyAnim_Click" AutomationProperties.AutomationId="Lighting.AnimDuplicate">
-                        <TextBlock Text="{loc:Translate Lighting_Anim_Duplicate}"/>
-                    </Button>
-                    <Button x:Name="BtnDeleteAnim" Grid.Column="4" Style="{StaticResource SubtleDangerButtonStyle}" Height="32" Padding="10,0"
-                            Click="BtnDeleteAnim_Click" AutomationProperties.AutomationId="Lighting.AnimDelete">
-                        <TextBlock x:Name="TextDeleteAnim" Text="{loc:Translate Delete}"/>
-                    </Button>
-                </Grid>
+        <!-- (1) Single-row Animation Document Toolbar -->
+        <Border Grid.Row="0" Style="{StaticResource OriginalSectionPanelStyle}" Padding="12" Margin="0,0,0,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
 
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBox x:Name="BoxAnimName" Grid.Column="0" Height="30" Margin="0,0,6,0"
-                             Tag="{loc:Translate Lighting_Anim_Name_Placeholder}"
-                             KeyDown="BoxAnimName_KeyDown"
-                             AutomationProperties.AutomationId="Lighting.AnimNameBox"/>
-                    <Button x:Name="BtnRenameAnim" Grid.Column="1" Style="{StaticResource OriginalRButtonActionStyle}" Height="30" Padding="10,0" Margin="0,0,6,0"
-                            Click="BtnRenameAnim_Click">
-                        <TextBlock Text="{loc:Translate Lighting_Anim_Rename}"/>
-                    </Button>
-                    <Button x:Name="BtnImportAnim" Grid.Column="2" Style="{StaticResource OriginalRButtonActionStyle}" Height="30" Padding="10,0" Margin="0,0,6,0"
-                            Click="BtnImportAnim_Click" AutomationProperties.AutomationId="Lighting.AnimImport">
-                        <TextBlock Text="{loc:Translate Import}"/>
-                    </Button>
-                    <Button x:Name="BtnExportAnim" Grid.Column="3" Style="{StaticResource OriginalRButtonActionStyle}" Height="30" Padding="10,0"
-                            Click="BtnExportAnim_Click" AutomationProperties.AutomationId="Lighting.AnimExport">
-                        <TextBlock Text="{loc:Translate Export}"/>
-                    </Button>
+                <ComboBox x:Name="ComboAnimations" Grid.Column="0" Height="32" HorizontalAlignment="Stretch" Margin="0,0,8,0"
+                          SelectionChanged="ComboAnimations_SelectionChanged"
+                          AutomationProperties.AutomationId="Lighting.AnimPicker"/>
+
+                <Button x:Name="BtnNewAnim" Grid.Column="1" Style="{StaticResource PrimaryButtonStyle}" Height="32" Padding="12,0" Margin="0,0,6,0"
+                        Click="BtnNewAnim_Click" AutomationProperties.AutomationId="Lighting.AnimNew">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <controls:ThemedIcon Data="{StaticResource Lucide.Plus}" Width="14" Height="14" Margin="0,0,6,0"
+                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                        <TextBlock Text="{loc:Translate Lighting_Anim_New}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
+                <Button x:Name="BtnAnimMenu" Grid.Column="2" Style="{StaticResource OriginalRButtonActionStyle}" Height="32" Width="32" Padding="0" Margin="0"
+                        Click="BtnAnimMenu_Click"
+                        ToolTip="{loc:Translate Lighting_More_Actions}"
+                        AutomationProperties.Name="{loc:Translate Lighting_More_Actions}"
+                        AutomationProperties.AutomationId="Lighting.AnimMenu">
+                    <controls:ThemedIcon Data="{StaticResource Lucide.Ellipsis}" Width="15" Height="15"
+                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                    <Button.ContextMenu>
+                        <ContextMenu x:Name="AnimContextMenu">
+                            <MenuItem x:Name="MenuFromStarter" Header="{loc:Translate Lighting_Anim_From_Starter}"
+                                      Style="{StaticResource SubmenuParentMenuItemStyle}">
+                                <MenuItem.Icon>
+                                    <controls:ThemedIcon Data="{StaticResource Lucide.Sparkles}" Width="14" Height="14"/>
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem x:Name="MenuDuplicateAnim" Header="{loc:Translate Lighting_Anim_Duplicate}"
+                                      Click="BtnCopyAnim_Click" AutomationProperties.AutomationId="Lighting.AnimDuplicate">
+                                <MenuItem.Icon>
+                                    <controls:ThemedIcon Data="{StaticResource Lucide.Copy}" Width="14" Height="14"/>
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem x:Name="MenuRenameAnim" Header="{loc:Translate Lighting_Anim_Rename}"
+                                      Click="MenuRenameAnim_Click" AutomationProperties.AutomationId="Lighting.AnimRename">
+                                <MenuItem.Icon>
+                                    <controls:ThemedIcon Data="{StaticResource Lucide.FileText}" Width="14" Height="14"/>
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem x:Name="MenuImportAnim" Header="{loc:Translate Import}"
+                                      Click="BtnImportAnim_Click" AutomationProperties.AutomationId="Lighting.AnimImport">
+                                <MenuItem.Icon>
+                                    <controls:ThemedIcon Data="{StaticResource Lucide.FolderOpen}" Width="14" Height="14"/>
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem x:Name="MenuExportAnim" Header="{loc:Translate Export}"
+                                      Click="BtnExportAnim_Click" AutomationProperties.AutomationId="Lighting.AnimExport">
+                                <MenuItem.Icon>
+                                    <controls:ThemedIcon Data="{StaticResource Lucide.Download}" Width="14" Height="14"/>
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <Separator/>
+                            <MenuItem x:Name="MenuDeleteAnim" Header="{loc:Translate Delete}"
+                                      Click="BtnDeleteAnim_Click" AutomationProperties.AutomationId="Lighting.AnimDelete">
+                                <MenuItem.Icon>
+                                    <controls:ThemedIcon Data="{StaticResource Lucide.Trash2}" Width="14" Height="14"
+                                                         Foreground="{DynamicResource DangerBrush}"/>
+                                </MenuItem.Icon>
+                            </MenuItem>
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
+            </Grid>
+        </Border>
+
+        <!-- (2) Empty State (shown when no animation exists; populated editor collapses cleanly) -->
+        <Border x:Name="PanelEmptyState" Grid.Row="1" Style="{StaticResource OriginalSectionPanelStyle}" Padding="28,34" Margin="0" Visibility="Collapsed">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="400">
+                <Grid Width="52" Height="52" HorizontalAlignment="Center" Margin="0,0,0,12">
+                    <Border CornerRadius="26" Background="{DynamicResource ElevatedCardBgBrush}"
+                            BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"/>
+                    <controls:ThemedIcon Data="{StaticResource Lucide.Sparkles}" Width="24" Height="24"
+                                         Foreground="{DynamicResource TextMutedBrush}"
+                                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Grid>
+                <TextBlock Text="{loc:Translate Lighting_Anim_Empty_Title}"
+                           FontSize="15" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           HorizontalAlignment="Center" TextAlignment="Center" Margin="0,0,0,6"/>
+                <TextBlock Text="{loc:Translate Lighting_Anim_Empty}"
+                           FontSize="{DynamicResource FontSizeBody}"
+                           Foreground="{DynamicResource TextSecondaryBrush}"
+                           HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,18"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                    <Button x:Name="BtnEmptyNew" Style="{StaticResource PrimaryButtonStyle}" Height="32" Padding="14,0" Margin="0,0,8,0"
+                            Click="BtnNewAnim_Click" AutomationProperties.AutomationId="Lighting.AnimEmptyNew">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <controls:ThemedIcon Data="{StaticResource Lucide.Plus}" Width="14" Height="14" Margin="0,0,6,0"
+                                                 Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                            <TextBlock Text="{loc:Translate Lighting_Anim_New}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnEmptyStarter" Style="{StaticResource OriginalRButtonActionStyle}" Height="32" Padding="12,0" Margin="0,0,8,0"
+                            Click="BtnEmptyStarter_Click" AutomationProperties.AutomationId="Lighting.AnimEmptyStarter">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="{loc:Translate Lighting_Anim_From_Starter}" VerticalAlignment="Center"/>
+                            <controls:ThemedIcon Data="{StaticResource Lucide.ChevronDown}" Width="12" Height="12" Margin="6,1,0,0"
+                                                 Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnEmptyImport" Style="{StaticResource OriginalRButtonActionStyle}" Height="32" Padding="12,0" Margin="0"
+                            Click="BtnImportAnim_Click" AutomationProperties.AutomationId="Lighting.AnimEmptyImport">
+                        <TextBlock Text="{loc:Translate Import}" VerticalAlignment="Center"/>
+                    </Button>
+                </StackPanel>
+                <TextBlock x:Name="TextEmptyStatus" FontSize="{DynamicResource FontSizeCaption}"
+                           Foreground="{DynamicResource WarningTextBrush}"
+                           HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
+                           Margin="0,12,0,0" Visibility="Collapsed"/>
             </StackPanel>
         </Border>
 
-        <!-- Row 1: Canvas + Timeline Strip -->
-        <Border Grid.Row="1" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,10">
-            <StackPanel>
-                <Grid Margin="0,0,0,8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Text="{loc:Translate Lighting_Anim_Paint_Hint}" FontSize="{DynamicResource FontSizeCaption}"
-                               Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
-                    <ToggleButton x:Name="BtnPlayAnim" Grid.Column="1" Height="32" Padding="14,0" Cursor="Hand"
-                                  Checked="BtnPlayAnim_Changed" Unchecked="BtnPlayAnim_Changed"
-                                  AutomationProperties.AutomationId="Lighting.AnimPlay">
-                        <ToggleButton.Style>
-                            <Style TargetType="ToggleButton">
-                                <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
-                                <Setter Property="Foreground" Value="{DynamicResource TextOnAccentBrush}"/>
-                                <Setter Property="FontWeight" Value="SemiBold"/>
-                                <Setter Property="Template">
-                                    <Setter.Value>
-                                        <ControlTemplate TargetType="ToggleButton">
-                                            <Border x:Name="Bg" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
-                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                            </Border>
-                                        </ControlTemplate>
-                                    </Setter.Value>
-                                </Setter>
-                            </Style>
-                        </ToggleButton.Style>
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <controls:ThemedIcon Data="{StaticResource Lucide.Play}" Width="13" Height="13" Margin="0,0,6,0"
-                                                 Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
-                            <TextBlock x:Name="TextPlayAnim" Text="{loc:Translate Lighting_Anim_Play}" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </ToggleButton>
-                </Grid>
+        <!-- Populated Editor -->
+        <StackPanel x:Name="PanelPopulatedEditor" Grid.Row="1">
+            <!-- (3) Keyboard Canvas + Compact Canvas Toolbar Card -->
+            <Border Style="{StaticResource OriginalSectionPanelStyle}" Padding="12" Margin="0,0,0,10">
+                <StackPanel>
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
 
-                <!-- Keyboard Canvas -->
-                <Border Background="{DynamicResource ElevatedCardBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}"
-                        BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
-                    <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Center" MaxHeight="220">
-                        <controls:RgbKeyboardLayout x:Name="AnimKeyboard" UseCellPreviewLayout="True" IsPaintMode="True"/>
-                    </Viewbox>
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <ToggleButton x:Name="BtnBrushTool" Style="{StaticResource CanvasToolToggleStyle}" IsChecked="True"
+                                          Checked="BtnPaintTool_Checked" Unchecked="BtnPaintTool_Unchecked"
+                                          ToolTip="{loc:Translate Lighting_Paint_Tooltip}"
+                                          AutomationProperties.Name="{loc:Translate Lighting_Paint}"
+                                          AutomationProperties.AutomationId="Lighting.AnimBrushTool">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <controls:ThemedIcon Data="{StaticResource Lucide.Paintbrush}" Width="14" Height="14" Margin="0,0,6,0"
+                                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
+                                    <TextBlock Text="{loc:Translate Lighting_Paint}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </ToggleButton>
+
+                            <ToggleButton x:Name="BtnEraseTool" Style="{StaticResource CanvasToolToggleStyle}" Margin="4,0,0,0"
+                                          Checked="BtnEraseTool_Checked" Unchecked="BtnEraseTool_Unchecked"
+                                          ToolTip="{loc:Translate Lighting_Erase_Tooltip}"
+                                          AutomationProperties.Name="{loc:Translate Lighting_Erase}"
+                                          AutomationProperties.AutomationId="Lighting.AnimEraseTool">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <controls:ThemedIcon Data="{StaticResource Lucide.Eraser}" Width="14" Height="14" Margin="0,0,6,0"
+                                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
+                                    <TextBlock Text="{loc:Translate Lighting_Erase}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </ToggleButton>
+
+                            <Border Width="1" Height="18" Background="{DynamicResource SeparatorBrush}" Margin="8,0" VerticalAlignment="Center"/>
+
+                            <Button x:Name="BtnUndo" Style="{StaticResource OriginalRButtonActionStyle}" Width="30" Height="30" Padding="0" Margin="0,0,4,0"
+                                    Click="BtnUndo_Click"
+                                    ToolTip="{loc:Translate Lighting_Anim_Undo_Tooltip}"
+                                    AutomationProperties.Name="{loc:Translate Lighting_Anim_Undo}"
+                                    AutomationProperties.AutomationId="Lighting.AnimUndo">
+                                <controls:ThemedIcon Data="{StaticResource Lucide.Undo2}" Width="14" Height="14"
+                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                            </Button>
+
+                            <Button x:Name="BtnRedo" Style="{StaticResource OriginalRButtonActionStyle}" Width="30" Height="30" Padding="0" Margin="0"
+                                    Click="BtnRedo_Click"
+                                    ToolTip="{loc:Translate Lighting_Anim_Redo_Tooltip}"
+                                    AutomationProperties.Name="{loc:Translate Lighting_Anim_Redo}"
+                                    AutomationProperties.AutomationId="Lighting.AnimRedo">
+                                <controls:ThemedIcon Data="{StaticResource Lucide.Redo2}" Width="14" Height="14"
+                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                            </Button>
+                        </StackPanel>
+
+                        <ToggleButton x:Name="BtnPlayAnim" Grid.Column="1" Height="32" MinWidth="96" Padding="14,0" Cursor="Hand"
+                                      FocusVisualStyle="{StaticResource KeyboardFocusVisualStyle}"
+                                      Checked="BtnPlayAnim_Changed" Unchecked="BtnPlayAnim_Changed"
+                                      AutomationProperties.AutomationId="Lighting.AnimPlay">
+                            <ToggleButton.Style>
+                                <Style TargetType="ToggleButton">
+                                    <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource TextOnAccentBrush}"/>
+                                    <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}"/>
+                                    <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}"/>
+                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ToggleButton">
+                                                <Border x:Name="Bg" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                                                    <Grid>
+                                                        <Border x:Name="StateOverlay" Background="Transparent" CornerRadius="6" IsHitTestVisible="False"/>
+                                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Grid>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="StateOverlay" Property="Background" Value="#18FFFFFF"/>
+                                                    </Trigger>
+                                                    <Trigger Property="IsPressed" Value="True">
+                                                        <Setter TargetName="StateOverlay" Property="Background" Value="#24000000"/>
+                                                    </Trigger>
+                                                    <Trigger Property="IsEnabled" Value="False">
+                                                        <Setter TargetName="Bg" Property="Background" Value="{DynamicResource DisabledControlBrush}"/>
+                                                        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+                                                        <Setter Property="Cursor" Value="Arrow"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ToggleButton.Style>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <controls:ThemedIcon x:Name="IconPlayAnim" Width="13" Height="13" Margin="0,0,6,0"
+                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
+                                    <controls:ThemedIcon.Style>
+                                        <Style TargetType="controls:ThemedIcon" BasedOn="{StaticResource {x:Type controls:ThemedIcon}}">
+                                            <Setter Property="Data" Value="{StaticResource Lucide.Play}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsChecked, ElementName=BtnPlayAnim}" Value="True">
+                                                    <Setter Property="Data" Value="{StaticResource Lucide.Pause}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </controls:ThemedIcon.Style>
+                                </controls:ThemedIcon>
+                                <TextBlock x:Name="TextPlayAnim" VerticalAlignment="Center">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Text" Value="{loc:Translate Lighting_Anim_Play}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsChecked, ElementName=BtnPlayAnim}" Value="True">
+                                                    <Setter Property="Text" Value="{loc:Translate Lighting_Pause}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                        </ToggleButton>
+                    </Grid>
+
+                    <!-- Sleek Dark Keyboard Deck -->
+                    <Border Background="#111317" BorderBrush="#282C34"
+                            BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0">
+                        <Viewbox Stretch="Uniform" HorizontalAlignment="Stretch" MaxHeight="240">
+                            <controls:RgbKeyboardLayout x:Name="AnimKeyboard" UseCellPreviewLayout="True" IsPaintMode="True"/>
+                        </Viewbox>
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <!-- (4) Frame Timeline Card -->
+            <Border Style="{StaticResource OriginalSectionPanelStyle}" Padding="12" Margin="0,0,0,10">
+                <StackPanel>
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="{loc:Translate Lighting_Frames_Header}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,10,0"/>
+                            <TextBlock x:Name="TextSummary" FontSize="{DynamicResource FontSizeCaption}"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                            <TextBlock x:Name="TextStatus" FontSize="{DynamicResource FontSizeCaption}"
+                                       Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" Visibility="Collapsed"/>
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="BtnNewFrame" Style="{StaticResource OriginalRButtonActionStyle}" Width="30" Height="30" Padding="0" Margin="0,0,4,0"
+                                    Click="BtnNewFrame_Click"
+                                    ToolTip="{loc:Translate Lighting_Anim_New_Frame}"
+                                    AutomationProperties.Name="{loc:Translate Lighting_Anim_New_Frame}"
+                                    AutomationProperties.AutomationId="Lighting.AnimNewFrame">
+                                <controls:ThemedIcon Data="{StaticResource Lucide.Plus}" Width="14" Height="14"
+                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                            </Button>
+
+                            <Button x:Name="BtnDupFrame" Style="{StaticResource OriginalRButtonActionStyle}" Width="30" Height="30" Padding="0" Margin="0,0,4,0"
+                                    Click="BtnDupFrame_Click"
+                                    ToolTip="{loc:Translate Lighting_Anim_Copy_Frame}"
+                                    AutomationProperties.Name="{loc:Translate Lighting_Anim_Copy_Frame}"
+                                    AutomationProperties.AutomationId="Lighting.AnimDupFrame">
+                                <controls:ThemedIcon Data="{StaticResource Lucide.Copy}" Width="14" Height="14"
+                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                            </Button>
+
+                            <Button x:Name="BtnDelFrame" Style="{StaticResource SubtleDangerButtonStyle}" Width="30" Height="30" Padding="0" Margin="0,0,4,0"
+                                    Click="BtnDelFrame_Click"
+                                    ToolTip="{loc:Translate Lighting_Anim_Delete_Frame}"
+                                    AutomationProperties.Name="{loc:Translate Lighting_Anim_Delete_Frame}"
+                                    AutomationProperties.AutomationId="Lighting.AnimDelFrame">
+                                <controls:ThemedIcon Data="{StaticResource Lucide.Trash2}" Width="14" Height="14"
+                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                            </Button>
+
+                            <Button x:Name="BtnFrameMenu" Style="{StaticResource OriginalRButtonActionStyle}" Width="30" Height="30" Padding="0" Margin="0"
+                                    Click="BtnFrameMenu_Click"
+                                    ToolTip="{loc:Translate Lighting_More_Actions}"
+                                    AutomationProperties.Name="{loc:Translate Lighting_More_Actions}"
+                                    AutomationProperties.AutomationId="Lighting.AnimFrameMenu">
+                                <controls:ThemedIcon Data="{StaticResource Lucide.Ellipsis}" Width="14" Height="14"
+                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                <Button.ContextMenu>
+                                    <ContextMenu x:Name="FrameContextMenu">
+                                        <MenuItem x:Name="MenuMoveEarlier" Header="{loc:Translate Lighting_Anim_Move_Earlier}" Click="BtnMoveEarlier_Click"/>
+                                        <MenuItem x:Name="MenuMoveLater" Header="{loc:Translate Lighting_Anim_Move_Later}" Click="BtnMoveLater_Click"/>
+                                        <Separator/>
+                                        <MenuItem x:Name="MenuApplyTimesAll" Header="{loc:Translate Lighting_Anim_Apply_Times_All}" Click="BtnApplyTimesAll_Click"/>
+                                        <MenuItem x:Name="MenuShiftCopy" Header="{loc:Translate Lighting_Anim_Shift_Copy}"
+                                                  Style="{StaticResource SubmenuParentMenuItemStyle}">
+                                            <MenuItem Header="{loc:Translate Left}" Click="BtnShiftLeft_Click"/>
+                                            <MenuItem Header="{loc:Translate Right}" Click="BtnShiftRight_Click"/>
+                                            <MenuItem Header="{loc:Translate Up}" Click="BtnShiftUp_Click"/>
+                                            <MenuItem Header="{loc:Translate Down}" Click="BtnShiftDown_Click"/>
+                                        </MenuItem>
+                                    </ContextMenu>
+                                </Button.ContextMenu>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+
+                    <ScrollViewer x:Name="StripScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Padding="0,0,0,2">
+                        <StackPanel x:Name="PanelStrip" Orientation="Horizontal"/>
+                    </ScrollViewer>
+                </StackPanel>
+            </Border>
+
+            <!-- (5) Bottom Two Balanced Cards: Selected Frame (Left) | Brush (Right) -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="10"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Left: Selected Frame -->
+                <Border Grid.Column="0" Style="{StaticResource OriginalSectionPanelStyle}" Padding="12" Margin="0">
+                    <StackPanel x:Name="PanelFrameControls">
+                        <TextBlock Text="{loc:Translate Lighting_Anim_Selected_Frame}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,10"/>
+
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{loc:Translate Lighting_Anim_Hold_Seconds}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                            <TextBox x:Name="BoxHoldSeconds" Grid.Column="1" Width="84" Height="30" Text="0.50"
+                                     HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
+                                     LostFocus="BoxHoldSeconds_LostFocus" KeyDown="TimingBox_KeyDown"
+                                     AutomationProperties.AutomationId="Lighting.AnimHoldBox"/>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{loc:Translate Lighting_Anim_Fade_Seconds}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                            <TextBox x:Name="BoxFadeSeconds" Grid.Column="1" Width="84" Height="30" Text="0.00"
+                                     HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
+                                     LostFocus="BoxFadeSeconds_LostFocus" KeyDown="TimingBox_KeyDown"
+                                     AutomationProperties.AutomationId="Lighting.AnimFadeBox"/>
+                        </Grid>
+
+                        <Border Height="1" Background="{DynamicResource SeparatorBrush}" Margin="0,0,0,10"/>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{loc:Translate Lighting_Anim_Music_Sync}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                            <ComboBox x:Name="ComboMusicSync" Grid.Column="1" MinWidth="165" Height="32" SelectedIndex="0"
+                                      SelectionChanged="ComboMusicSync_SelectionChanged" AutomationProperties.AutomationId="Lighting.AnimMusicSync">
+                                <ComboBoxItem Content="{loc:Translate Off}" Tag="None"/>
+                                <ComboBoxItem Content="{loc:Translate Lighting_Music_Beat}" Tag="Beat"/>
+                                <ComboBoxItem Content="{loc:Translate Lighting_Music_Speed}" Tag="Speed"/>
+                                <ComboBoxItem Content="{loc:Translate Lighting_Music_Pulse}" Tag="Pulse"/>
+                            </ComboBox>
+                        </Grid>
+                    </StackPanel>
                 </Border>
 
-                <!-- Timeline Frame Strip -->
-                <Grid Margin="0,0,0,6">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="TextSummary" Grid.Column="0" FontSize="{DynamicResource FontSizeCaption}"
-                               Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="TextStatus" Grid.Column="1" FontSize="{DynamicResource FontSizeCaption}"
-                               Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" Visibility="Collapsed"/>
-                </Grid>
-
-                <ScrollViewer x:Name="StripScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Padding="0,0,0,4">
-                    <StackPanel x:Name="PanelStrip" Orientation="Horizontal"/>
-                </ScrollViewer>
-            </StackPanel>
-        </Border>
-
-        <!-- Row 2: Frame Editing + Brush + Music Sync -->
-        <Grid Grid.Row="2">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="10"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-
-            <!-- Frame & Timing Controls -->
-            <Border Grid.Column="0" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
-                <StackPanel x:Name="PanelFrameControls">
-                    <TextBlock Text="{loc:Translate Lighting_Anim_Selected_Frame}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,8"/>
-
-                    <Grid Margin="0,0,0,6">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="{loc:Translate Lighting_Anim_Hold_Seconds}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
-                        <TextBox x:Name="BoxHoldSeconds" Grid.Column="1" Width="76" Height="28" Text="0.50"
-                                 HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
-                                 LostFocus="BoxHoldSeconds_LostFocus" KeyDown="TimingBox_KeyDown"
-                                 AutomationProperties.AutomationId="Lighting.AnimHoldBox"/>
-                    </Grid>
-
-                    <Grid Margin="0,0,0,8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="{loc:Translate Lighting_Anim_Fade_Seconds}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
-                        <TextBox x:Name="BoxFadeSeconds" Grid.Column="1" Width="76" Height="28" Text="0.00"
-                                 HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
-                                 LostFocus="BoxFadeSeconds_LostFocus" KeyDown="TimingBox_KeyDown"
-                                 AutomationProperties.AutomationId="Lighting.AnimFadeBox"/>
-                    </Grid>
-
-                    <Button x:Name="BtnApplyTimesAll" Style="{StaticResource OriginalRButtonActionStyle}" Height="30"
-                            Margin="0,0,0,8" Click="BtnApplyTimesAll_Click">
-                        <TextBlock Text="{loc:Translate Lighting_Anim_Apply_Times_All}"/>
-                    </Button>
-
-                    <UniformGrid Columns="3" Margin="0,0,0,6">
-                        <Button x:Name="BtnNewFrame" Style="{StaticResource OriginalRButtonActionStyle}" Height="30" Margin="0,0,3,0"
-                                Click="BtnNewFrame_Click" AutomationProperties.AutomationId="Lighting.AnimNewFrame">
-                            <TextBlock Text="{loc:Translate Lighting_Anim_New_Frame}"/>
-                        </Button>
-                        <Button x:Name="BtnDupFrame" Style="{StaticResource OriginalRButtonActionStyle}" Height="30" Margin="3,0,3,0"
-                                Click="BtnDupFrame_Click" AutomationProperties.AutomationId="Lighting.AnimDupFrame">
-                            <TextBlock Text="{loc:Translate Lighting_Anim_Copy_Frame}"/>
-                        </Button>
-                        <Button x:Name="BtnDelFrame" Style="{StaticResource SubtleDangerButtonStyle}" Height="30" Margin="3,0,0,0"
-                                Click="BtnDelFrame_Click" AutomationProperties.AutomationId="Lighting.AnimDelFrame">
-                            <TextBlock Text="{loc:Translate Lighting_Anim_Delete_Frame}"/>
-                        </Button>
-                    </UniformGrid>
-
-                    <UniformGrid Columns="4" Margin="0,0,0,8">
-                        <Button x:Name="BtnMoveEarlier" Style="{StaticResource OriginalRButtonActionStyle}" Height="30" Margin="0,0,3,0"
-                                Click="BtnMoveEarlier_Click" ToolTip="{loc:Translate Lighting_Anim_Move_Earlier}">
-                            <TextBlock Text="◀◀"/>
-                        </Button>
-                        <Button x:Name="BtnMoveLater" Style="{StaticResource OriginalRButtonActionStyle}" Height="30" Margin="3,0,3,0"
-                                Click="BtnMoveLater_Click" ToolTip="{loc:Translate Lighting_Anim_Move_Later}">
-                            <TextBlock Text="▶▶"/>
-                        </Button>
-                        <Button x:Name="BtnUndo" Style="{StaticResource OriginalRButtonActionStyle}" Height="30" Margin="3,0,3,0"
-                                Click="BtnUndo_Click" ToolTip="{loc:Translate Lighting_Anim_Undo_Tooltip}" AutomationProperties.AutomationId="Lighting.AnimUndo">
-                            <TextBlock Text="{loc:Translate Lighting_Anim_Undo}"/>
-                        </Button>
-                        <Button x:Name="BtnRedo" Style="{StaticResource OriginalRButtonActionStyle}" Height="30" Margin="3,0,0,0"
-                                Click="BtnRedo_Click" ToolTip="{loc:Translate Lighting_Anim_Redo_Tooltip}" AutomationProperties.AutomationId="Lighting.AnimRedo">
-                            <TextBlock Text="{loc:Translate Lighting_Anim_Redo}"/>
-                        </Button>
-                    </UniformGrid>
-
-                    <TextBlock Text="{loc:Translate Lighting_Anim_Shift_Copy}" FontSize="{DynamicResource FontSizeCaption}"
-                               Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4"/>
-                    <UniformGrid Columns="4" Margin="0,0,0,8">
-                        <Button Style="{StaticResource OriginalRButtonActionStyle}" Height="28" Margin="0,0,3,0" Click="BtnShiftLeft_Click"><TextBlock Text="◀"/></Button>
-                        <Button Style="{StaticResource OriginalRButtonActionStyle}" Height="28" Margin="3,0,3,0" Click="BtnShiftRight_Click"><TextBlock Text="▶"/></Button>
-                        <Button Style="{StaticResource OriginalRButtonActionStyle}" Height="28" Margin="3,0,3,0" Click="BtnShiftUp_Click"><TextBlock Text="▲"/></Button>
-                        <Button Style="{StaticResource OriginalRButtonActionStyle}" Height="28" Margin="3,0,0,0" Click="BtnShiftDown_Click"><TextBlock Text="▼"/></Button>
-                    </UniformGrid>
-
-                    <!-- Music Sync -->
+                <!-- Right: Brush -->
+                <Border Grid.Column="2" Style="{StaticResource OriginalSectionPanelStyle}" Padding="12" Margin="0">
                     <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="{loc:Translate Lighting_Anim_Music_Sync}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                        <ComboBox x:Name="ComboMusicSync" Grid.Column="1" MinWidth="150" Height="30" SelectedIndex="0"
-                                  SelectionChanged="ComboMusicSync_SelectionChanged" AutomationProperties.AutomationId="Lighting.AnimMusicSync">
-                            <ComboBoxItem Content="{loc:Translate Off}" Tag="None"/>
-                            <ComboBoxItem Content="{loc:Translate Lighting_Music_Beat}" Tag="Beat"/>
-                            <ComboBoxItem Content="{loc:Translate Lighting_Music_Speed}" Tag="Speed"/>
-                            <ComboBoxItem Content="{loc:Translate Lighting_Music_Pulse}" Tag="Pulse"/>
-                        </ComboBox>
-                    </Grid>
-                </StackPanel>
-            </Border>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
 
-            <!-- Brush & Frame Actions -->
-            <Border Grid.Column="2" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
-                <StackPanel>
-                    <TextBlock Text="{loc:Translate Lighting_Anim_Brush}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,8"/>
-                    <lighting:ColorEditorPanel x:Name="BrushEditor" ShowColor2="False" ShowAutoColor="False"
-                                               ShowEyedropper="False" ShowPaintActions="True"/>
-                    <Button x:Name="BtnCaptureCurrent" Style="{StaticResource OriginalRButtonActionStyle}" Height="30"
-                            Margin="0,6,0,0" Click="BtnCaptureCurrent_Click">
-                        <TextBlock Text="{loc:Translate Lighting_Anim_Capture_Current}"/>
-                    </Button>
-                </StackPanel>
-            </Border>
-        </Grid>
+                        <TextBlock Grid.Row="0" Text="{loc:Translate Lighting_Anim_Brush}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,10"/>
+
+                        <lighting:ColorEditorPanel x:Name="BrushEditor" Grid.Row="1"
+                                                   ShowColor2="False" ShowAutoColor="False"
+                                                   ShowEyedropper="False" ShowPaintActions="True"
+                                                   VerticalAlignment="Top"/>
+
+                        <StackPanel Grid.Row="2" Margin="0,10,0,0">
+                            <Border Height="1" Background="{DynamicResource SeparatorBrush}" Margin="0,0,0,10"/>
+                            <Button x:Name="BtnCaptureCurrent" Style="{StaticResource OriginalRButtonActionStyle}" Height="32"
+                                    Click="BtnCaptureCurrent_Click" AutomationProperties.AutomationId="Lighting.AnimCaptureCurrent">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <controls:ThemedIcon Data="{StaticResource Lucide.Camera}" Width="14" Height="14" Margin="0,0,6,0"
+                                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                    <TextBlock Text="{loc:Translate Lighting_Anim_Capture_Current}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+        </StackPanel>
     </Grid>
 </UserControl>

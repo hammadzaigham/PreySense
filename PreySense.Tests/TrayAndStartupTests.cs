@@ -209,24 +209,19 @@ namespace PreySense.Tests
             string root = System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
             string xaml = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "Views", "KeyboardWindow.xaml"));
 
-            // Mode dropdown contains Static, Dynamic, Software
-            Assert.Contains("Content=\"{loc:Translate Static}\"", xaml);
-            Assert.Contains("Content=\"{loc:Translate Dynamic}\"", xaml);
-            Assert.Contains("Content=\"{loc:Translate Software}\"", xaml);
-
-            // Separate dynamic and animation panels exist
-            Assert.Contains("x:Name=\"PanelDynamicControls\"", xaml);
-            Assert.Contains("x:Name=\"PanelSoftwareControls\"", xaml);
-            Assert.Contains("x:Name=\"ComboDynamicSelect\"", xaml);
+            // Unified effect selector + gallery + zone strip + contextual panels exist
             Assert.Contains("x:Name=\"ComboSoftwareSelect\"", xaml);
+            Assert.Contains("ItemsSource=\"{Binding LightingStudio.AllKeyboardEffects}\"", xaml);
+            Assert.Contains("x:Name=\"BtnBrowseGallery\"", xaml);
+            Assert.Contains("x:Name=\"ItemsZoneStrip\"", xaml);
+            Assert.Contains("x:Name=\"PanelModeFollowBanner\"", xaml);
+            Assert.Contains("AutomationProperties.AutomationId=\"Lighting.BtnSettings\"", xaml);
 
-            // Dynamic section only contains hardware effects, not DYN:
-            int dynPanelStart = xaml.IndexOf("x:Name=\"PanelDynamicControls\"", StringComparison.Ordinal);
-            int softPanelStart = xaml.IndexOf("x:Name=\"PanelSoftwareControls\"", StringComparison.Ordinal);
-            string dynBlock = xaml.Substring(dynPanelStart, softPanelStart - dynPanelStart);
-            Assert.Contains("Tag=\"HW:1\"", dynBlock);
-            Assert.Contains("Tag=\"HW:3\"", dynBlock);
-            Assert.DoesNotContain("Tag=\"DYN:", dynBlock);
+            // Redundant legacy selectors and repeated footer settings expander are gone
+            Assert.DoesNotContain("x:Name=\"ComboLightingMode\"", xaml);
+            Assert.DoesNotContain("x:Name=\"ListQuickEffects\"", xaml);
+            Assert.DoesNotContain("x:Name=\"ExpanderLightingSettings\"", xaml);
+            Assert.DoesNotContain("Tag=\"DYN:", xaml);
 
             // Preset Themes combo defaults to Custom (index 0)
             Assert.Contains("x:Name=\"ComboPresetStatic\" SelectedIndex=\"0\"", xaml);

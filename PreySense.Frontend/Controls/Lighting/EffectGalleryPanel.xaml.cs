@@ -17,7 +17,11 @@ public partial class EffectGalleryPanel : UserControl
 {
     private const string AllFilter = "__ALL__";
     private const string FavoritesFilter = "__FAVORITES__";
-    private const double CardWidth = 224;
+    private const double DefaultCardWidth = 226;
+    private const double MinCardWidth = 200;
+    private const double MaxCardWidth = 280;
+    private const double CardGap = 8;
+    private const double ShowcaseIntervalSeconds = 6.0;
 
     private sealed record CardItem(
         LightingEffectDescriptor Effect,
@@ -25,15 +29,7 @@ public partial class EffectGalleryPanel : UserControl
         EffectThumbnailControl Thumbnail,
         Border Outline,
         Border PlayingBadge,
-        ToggleButton StarButton,
-        SectionGroup Section);
-
-    private sealed class SectionGroup(string category, StackPanel panel)
-    {
-        public string Category { get; } = category;
-        public StackPanel Panel { get; } = panel;
-        public List<CardItem> Cards { get; } = [];
-    }
+        ToggleButton StarButton);
 
     private static readonly int[] TypingSampleCells = LightingCellGeometry.Keys
         .Where(k => k.Bounds.Y >= 40 && k.Bounds.X < 850)
@@ -46,17 +42,19 @@ public partial class EffectGalleryPanel : UserControl
     private readonly Random _random = new();
     private readonly List<int> _previewPresses = [];
     private readonly List<CardItem> _cards = [];
-    private readonly List<SectionGroup> _sections = [];
     private readonly Dictionary<string, ToggleButton> _chips = new(StringComparer.Ordinal);
 
     private ILightingEditorHost? _host;
+    private Window? _ownerWindow;
     private LightingKeyboardTopology _topology = LightingKeyboardTopology.PerKey;
     private string _activeFilter = AllFilter;
-    private string? _highlightedId;
+    private string? _highlightedId = "__UNSET__";
     private bool _active;
+    private bool _languageSubscribed;
     private double _lastTick;
     private double _nextPress;
     private int _ticks;
+    private int _lastVisibleCount;
 
     private List<LightingEffectDescriptor> _playlist = [];
     private int _playlistIndex;
@@ -64,6 +62,7 @@ public partial class EffectGalleryPanel : UserControl
     private string? _effectBeforeShowcase;
 
     public event Action<LightingEffectDescriptor>? EffectChosen;
+    public event Action? CustomizeRequested;
 
     public bool IsActive => _active;
     public bool IsShowcasing => _playlist.Count > 0;
@@ -78,8 +77,11 @@ public partial class EffectGalleryPanel : UserControl
         _showcaseTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(100) };
         _showcaseTimer.Tick += (_, _) => TickShowcase();
 
-        PopulateIntervalItems();
         LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
+        _languageSubscribed = true;
+
+        Loaded += OnLoaded;
+        IsVisibleChanged += (_, _) => SyncPreviewTimerState();
         Unloaded += (_, _) => Shutdown();
     }
 
@@ -90,7 +92,13 @@ public partial class EffectGalleryPanel : UserControl
         _host = host;
         _topology = topology;
         _host.FavoritesChanged += OnFavoritesChanged;
+        if (!_languageSubscribed)
+        {
+            LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
+            _languageSubscribed = true;
+        }
         RebuildCatalog();
+        UpdatePlayAllButtonState();
     }
 
     public void UpdateTopology(LightingKeyboardTopology topology)
@@ -109,14 +117,13 @@ public partial class EffectGalleryPanel : UserControl
             _watch.Restart();
             _lastTick = 0;
             _nextPress = 0;
-            _previewTimer.Start();
+            SyncPreviewTimerState();
             HighlightActiveEffect(_host?.Settings.ActiveEffectId);
         }
         else
         {
             _previewTimer.Stop();
-            foreach (var card in _cards)
-                card.Thumbnail.Release();
+            ReleaseAllThumbnails();
         }
     }
 
@@ -124,40 +131,152 @@ public partial class EffectGalleryPanel : UserControl
     {
         if (string.Equals(_highlightedId, effectId, StringComparison.OrdinalIgnoreCase))
             return;
+
         _highlightedId = effectId;
+        CardItem? matched = null;
         foreach (var card in _cards)
         {
             bool playing = string.Equals(card.Effect.Id, effectId, StringComparison.OrdinalIgnoreCase);
             if (playing)
+            {
+                matched = card;
                 card.Outline.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+            }
             else
+            {
                 card.Outline.BorderBrush = Brushes.Transparent;
+            }
             card.PlayingBadge.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        string? displayName = matched?.Effect.DefaultName
+            ?? (string.Equals(effectId, "mode", StringComparison.OrdinalIgnoreCase)
+                ? LocalizationService.Get("Mode")
+                : null);
+
+        if (!string.IsNullOrWhiteSpace(displayName))
+        {
+            IconSelectedStatus.Visibility = Visibility.Visible;
+            TextSelectedEffect.Text = LocalizationService.Format("Lighting_Selected_0", displayName);
+        }
+        else
+        {
+            IconSelectedStatus.Visibility = Visibility.Collapsed;
+            TextSelectedEffect.Text = string.Empty;
+        }
+
+        UpdateFilterCountDisplay();
+    }
+
+    public void StopShowcase(bool keep)
+    {
+        if (_playlist.Count == 0 && !_showcaseTimer.IsEnabled)
+        {
+            UpdatePlayAllButtonState();
+            return;
+        }
+
+        _showcaseTimer.Stop();
+        var prevId = _effectBeforeShowcase;
+        _playlist = [];
+        _effectBeforeShowcase = null;
+        UpdatePlayAllButtonState();
+        _host?.SetDemoAudio(false);
+
+        if (!keep && _host != null && !string.IsNullOrWhiteSpace(prevId))
+        {
+            var prev = _cards.FirstOrDefault(c => string.Equals(c.Effect.Id, prevId, StringComparison.OrdinalIgnoreCase))?.Effect;
+            _host.SelectEffect(prevId);
+            HighlightActiveEffect(prevId);
+            if (prev != null) EffectChosen?.Invoke(prev);
         }
     }
 
     public void Shutdown()
     {
+        AttachOwnerWindow(null);
         StopShowcase(keep: true);
         SetActive(false);
         if (_host != null)
             _host.FavoritesChanged -= OnFavoritesChanged;
-        LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
+        if (_languageSubscribed)
+        {
+            LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
+            _languageSubscribed = false;
+        }
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        AttachOwnerWindow(Window.GetWindow(this));
+        SyncPreviewTimerState();
+    }
+
+    private void AttachOwnerWindow(Window? owner)
+    {
+        if (ReferenceEquals(_ownerWindow, owner))
+            return;
+
+        if (_ownerWindow != null)
+        {
+            _ownerWindow.IsVisibleChanged -= OnOwnerWindowIsVisibleChanged;
+            _ownerWindow.StateChanged -= OnOwnerWindowVisibilityOrStateChanged;
+        }
+
+        _ownerWindow = owner;
+
+        if (_ownerWindow != null)
+        {
+            _ownerWindow.IsVisibleChanged += OnOwnerWindowIsVisibleChanged;
+            _ownerWindow.StateChanged += OnOwnerWindowVisibilityOrStateChanged;
+        }
+    }
+
+    private void OnOwnerWindowIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e) => SyncPreviewTimerState();
+
+    private void OnOwnerWindowVisibilityOrStateChanged(object? sender, EventArgs e) => SyncPreviewTimerState();
+
+    private void SyncPreviewTimerState()
+    {
+        bool canRun = _active
+            && IsVisible
+            && (_ownerWindow is null || (_ownerWindow.IsVisible && _ownerWindow.WindowState != WindowState.Minimized));
+
+        if (canRun)
+        {
+            if (!_previewTimer.IsEnabled)
+            {
+                _watch.Restart();
+                _lastTick = 0;
+                _nextPress = 0;
+                _previewTimer.Start();
+            }
+        }
+        else
+        {
+            _previewTimer.Stop();
+            ReleaseAllThumbnails();
+        }
+    }
+
+    private void ReleaseAllThumbnails()
+    {
+        foreach (var card in _cards)
+        {
+            if (card.Thumbnail.HoldsBitmap)
+                card.Thumbnail.Release();
+        }
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
-        PopulateIntervalItems();
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(() => OnLanguageChanged(sender, e));
+            return;
+        }
         if (_host != null) RebuildCatalog();
-    }
-
-    private void PopulateIntervalItems()
-    {
-        int selected = ComboShowcaseInterval.SelectedIndex >= 0 ? ComboShowcaseInterval.SelectedIndex : 1;
-        ComboShowcaseInterval.ItemsSource = new[] { 5, 8, 15, 30 }
-            .Select(s => LocalizationService.Format("Lighting_Showcase_Seconds_0", s))
-            .ToArray();
-        ComboShowcaseInterval.SelectedIndex = selected;
+        UpdatePlayAllButtonState();
     }
 
     private void RebuildCatalog()
@@ -165,28 +284,27 @@ public partial class EffectGalleryPanel : UserControl
         if (_host is null) return;
 
         bool wasActive = _active;
+        double savedScrollOffset = GalleryScroll.VerticalOffset;
         _previewTimer.Stop();
+        if (IsShowcasing)
+            StopShowcase(keep: true);
 
         _cards.Clear();
-        _sections.Clear();
         _chips.Clear();
         PanelChips.Children.Clear();
-        PanelSections.Children.Clear();
+        PanelCards.Children.Clear();
 
         var effects = _host.GetEffects(_topology);
         var favorites = _host.GetFavorites();
 
-        AddChip(AllFilter, $"{LocalizationService.Get("All")} ({effects.Count})");
-        AddChip(FavoritesFilter, $"★ {LocalizationService.Get("Lighting_Favorites")}");
+        AddChip(AllFilter, LocalizationService.Get("All"));
+        AddChip(FavoritesFilter, LocalizationService.Get("Lighting_Favorites"));
         foreach (string cat in LightingCategoryIds.Order)
         {
-            int count = effects.Count(e => e.Category == cat);
-            if (count > 0)
-            {
-                string catLabel = LocalizationService.Get(LightingCategoryIds.CategoryResourceKey(cat));
-                AddChip(cat, $"{catLabel} ({count})");
-            }
+            if (effects.Any(e => e.Category == cat))
+                AddChip(cat, LocalizationService.Get(LightingCategoryIds.CategoryResourceKey(cat)));
         }
+
         if (_chips.TryGetValue(_activeFilter, out var selectedChip))
             selectedChip.IsChecked = true;
         else
@@ -195,53 +313,33 @@ public partial class EffectGalleryPanel : UserControl
             _chips[AllFilter].IsChecked = true;
         }
 
+        var addedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         foreach (string cat in LightingCategoryIds.Order)
         {
-            var inCategory = effects.Where(e => e.Category == cat).ToList();
-            if (inCategory.Count == 0) continue;
-
-            var headerText = new TextBlock
+            foreach (var fx in effects.Where(e => e.Category == cat))
             {
-                Text = LocalizationService.Get(LightingCategoryIds.CategoryResourceKey(cat)),
-                FontSize = 14,
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 6, 0, 2)
-            };
-            headerText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
-
-            var descText = new TextBlock
-            {
-                Text = LocalizationService.Get(LightingCategoryIds.CategoryDescriptionKey(cat)),
-                FontSize = 11.5,
-                Margin = new Thickness(0, 0, 0, 8),
-                TextWrapping = TextWrapping.Wrap
-            };
-            descText.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
-
-            var wrap = new WrapPanel();
-            var stack = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
-            stack.Children.Add(headerText);
-            stack.Children.Add(descText);
-            stack.Children.Add(wrap);
-
-            var section = new SectionGroup(cat, stack);
-            foreach (var fx in inCategory)
-            {
-                var card = BuildCard(fx, section, favorites.Contains(fx.Id));
-                section.Cards.Add(card);
+                if (!addedIds.Add(fx.Id)) continue;
+                var card = BuildCard(fx, favorites.Contains(fx.Id));
                 _cards.Add(card);
-                wrap.Children.Add(card.CardButton);
+                PanelCards.Children.Add(card.CardButton);
             }
-
-            _sections.Add(section);
-            PanelSections.Children.Add(stack);
         }
 
-        PanelSections.Children.Add(TextEmpty);
+        foreach (var fx in effects)
+        {
+            if (!addedIds.Add(fx.Id)) continue;
+            var card = BuildCard(fx, favorites.Contains(fx.Id));
+            _cards.Add(card);
+            PanelCards.Children.Add(card.CardButton);
+        }
+
+        _highlightedId = "__UNSET__";
         ApplyFilter();
         HighlightActiveEffect(_host.Settings.ActiveEffectId);
+        GalleryScroll.ScrollToVerticalOffset(savedScrollOffset);
 
-        if (wasActive) _previewTimer.Start();
+        if (wasActive) SyncPreviewTimerState();
     }
 
     private void AddChip(string key, string label)
@@ -249,11 +347,11 @@ public partial class EffectGalleryPanel : UserControl
         var chip = new ToggleButton
         {
             Content = label,
-            Margin = new Thickness(0, 0, 6, 6),
-            Padding = new Thickness(10, 5, 10, 5),
-            Cursor = Cursors.Hand,
             IsChecked = key == _activeFilter
         };
+        if (TryFindResource("GalleryChipStyle") is Style chipStyle)
+            chip.Style = chipStyle;
+        AutomationProperties.SetName(chip, label);
         chip.Click += (_, _) =>
         {
             _activeFilter = key;
@@ -265,49 +363,54 @@ public partial class EffectGalleryPanel : UserControl
         PanelChips.Children.Add(chip);
     }
 
-    private CardItem BuildCard(LightingEffectDescriptor effect, SectionGroup section, bool isFavorite)
+    private CardItem BuildCard(LightingEffectDescriptor effect, bool isFavorite)
     {
-        var thumb = new EffectThumbnailControl(_host!, effect, _topology) { Width = CardWidth - 20 };
-
-        var badgeText = new TextBlock
+        var thumb = new EffectThumbnailControl(_host!, effect, _topology)
         {
-            Text = LocalizationService.Get("Lighting_Playing"),
-            FontSize = 10.5,
-            FontWeight = FontWeights.SemiBold
+            Height = 72,
+            HorizontalAlignment = HorizontalAlignment.Stretch
         };
-        badgeText.SetResourceReference(TextBlock.ForegroundProperty, "TextOnAccentBrush");
+
+        var checkIcon = new ThemedIcon
+        {
+            Width = 11,
+            Height = 11,
+            StrokeThickness = 2.2
+        };
+        if (TryFindResource("Lucide.Check") is Geometry checkGeo)
+            checkIcon.Data = checkGeo;
+        checkIcon.SetResourceReference(Control.ForegroundProperty, "TextOnAccentBrush");
 
         var badge = new Border
         {
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(6, 2, 6, 2),
-            Margin = new Thickness(4),
-            HorizontalAlignment = HorizontalAlignment.Left,
+            Width = 20,
+            Height = 20,
+            CornerRadius = new CornerRadius(10),
+            Margin = new Thickness(5),
+            HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
             Visibility = Visibility.Collapsed,
-            Child = badgeText
+            IsHitTestVisible = false,
+            Child = checkIcon
         };
         badge.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
 
         var star = new ToggleButton
         {
-            Content = isFavorite ? "★" : "☆",
-            Width = 26,
-            Height = 26,
-            Padding = new Thickness(0),
-            Cursor = Cursors.Hand,
             IsChecked = isFavorite,
+            VerticalAlignment = VerticalAlignment.Center,
             ToolTip = LocalizationService.Get("Lighting_Favorite_Tooltip")
         };
-        AutomationProperties.SetName(star, effect.DefaultName);
+        if (TryFindResource("GalleryStarButtonStyle") is Style starStyle)
+            star.Style = starStyle;
+        UpdateStarAccessibility(star, effect, isFavorite);
         star.Click += (_, e) =>
         {
             e.Handled = true;
             bool fav = star.IsChecked == true;
-            star.Content = fav ? "★" : "☆";
+            UpdateStarAccessibility(star, effect, fav);
             _host?.SetFavorite(effect.Id, fav);
         };
-        DockPanel.SetDock(star, Dock.Right);
 
         var nameText = new TextBlock
         {
@@ -322,16 +425,26 @@ public partial class EffectGalleryPanel : UserControl
         {
             Text = DescribeEffect(effect),
             FontSize = 11,
+            Margin = new Thickness(0, 1, 0, 0),
             TextTrimming = TextTrimming.CharacterEllipsis
         };
         tagText.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
 
-        var metaPanel = new DockPanel();
-        metaPanel.Children.Add(star);
-        var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+        var labels = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0)
+        };
         labels.Children.Add(nameText);
         labels.Children.Add(tagText);
-        metaPanel.Children.Add(labels);
+
+        var metaGrid = new Grid { Margin = new Thickness(2, 0, 0, 0) };
+        metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(labels, 0);
+        Grid.SetColumn(star, 1);
+        metaGrid.Children.Add(labels);
+        metaGrid.Children.Add(star);
 
         var thumbContainer = new Grid { Margin = new Thickness(0, 0, 0, 8) };
         thumbContainer.Children.Add(thumb);
@@ -339,7 +452,7 @@ public partial class EffectGalleryPanel : UserControl
 
         var cardStack = new StackPanel();
         cardStack.Children.Add(thumbContainer);
-        cardStack.Children.Add(metaPanel);
+        cardStack.Children.Add(metaGrid);
 
         var outline = new Border
         {
@@ -349,29 +462,34 @@ public partial class EffectGalleryPanel : UserControl
             Padding = new Thickness(8),
             Child = cardStack
         };
-        outline.SetResourceReference(Border.BackgroundProperty, "CardBgBrush");
 
         var btn = new Button
         {
             Content = outline,
-            Width = CardWidth,
-            Margin = new Thickness(0, 0, 8, 8),
-            Padding = new Thickness(0),
-            BorderThickness = new Thickness(0),
-            Background = Brushes.Transparent,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Width = DefaultCardWidth,
+            Height = double.NaN,
+            Margin = new Thickness(0, 0, CardGap, CardGap),
             Cursor = Cursors.Hand
         };
+        if (TryFindResource("GalleryCardButtonStyle") is Style cardButtonStyle)
+            btn.Style = cardButtonStyle;
         AutomationProperties.SetName(btn, effect.DefaultName);
         btn.Click += (_, _) =>
         {
-            StopShowcase(keep: true);
+            if (IsShowcasing)
+                StopShowcase(keep: true);
             _host?.SelectEffect(effect.Id);
             HighlightActiveEffect(effect.Id);
             EffectChosen?.Invoke(effect);
         };
 
-        return new CardItem(effect, btn, thumb, outline, badge, star, section);
+        return new CardItem(effect, btn, thumb, outline, badge, star);
+    }
+
+    private static void UpdateStarAccessibility(ToggleButton star, LightingEffectDescriptor effect, bool isFavorite)
+    {
+        string action = LocalizationService.Get(isFavorite ? "Remove_from_Favorites" : "Add_to_Favorites");
+        AutomationProperties.SetName(star, $"{effect.DefaultName} — {action}");
     }
 
     private static string DescribeEffect(LightingEffectDescriptor effect)
@@ -390,7 +508,7 @@ public partial class EffectGalleryPanel : UserControl
         {
             bool fav = favorites.Contains(card.Effect.Id);
             card.StarButton.IsChecked = fav;
-            card.StarButton.Content = fav ? "★" : "☆";
+            UpdateStarAccessibility(card.StarButton, card.Effect, fav);
         }
         if (_activeFilter == FavoritesFilter) ApplyFilter();
     }
@@ -402,44 +520,112 @@ public partial class EffectGalleryPanel : UserControl
         if (_host is null) return;
         string query = SearchBox.Text?.Trim() ?? string.Empty;
         var favorites = _host.GetFavorites();
-        bool any = false;
 
-        foreach (var section in _sections)
+        int visibleCount = 0;
+        foreach (var card in _cards)
         {
-            bool sectionVisible = false;
-            string catName = LocalizationService.Get(LightingCategoryIds.CategoryResourceKey(section.Category));
-            foreach (var card in section.Cards)
+            bool match = _activeFilter switch
             {
-                bool match = _activeFilter switch
-                {
-                    AllFilter => true,
-                    FavoritesFilter => favorites.Contains(card.Effect.Id),
-                    _ => string.Equals(card.Effect.Category, _activeFilter, StringComparison.Ordinal)
-                };
-                if (match && query.Length > 0)
-                {
-                    match = card.Effect.DefaultName.Contains(query, StringComparison.OrdinalIgnoreCase)
-                            || catName.Contains(query, StringComparison.OrdinalIgnoreCase);
-                }
-                card.CardButton.Visibility = match ? Visibility.Visible : Visibility.Collapsed;
-                sectionVisible |= match;
+                AllFilter => true,
+                FavoritesFilter => favorites.Contains(card.Effect.Id),
+                _ => string.Equals(card.Effect.Category, _activeFilter, StringComparison.Ordinal)
+            };
+            if (match && query.Length > 0)
+            {
+                string catName = LocalizationService.Get(LightingCategoryIds.CategoryResourceKey(card.Effect.Category));
+                match = card.Effect.DefaultName.Contains(query, StringComparison.OrdinalIgnoreCase)
+                        || card.Effect.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+                        || catName.Contains(query, StringComparison.OrdinalIgnoreCase);
             }
-            section.Panel.Visibility = sectionVisible ? Visibility.Visible : Visibility.Collapsed;
-            any |= sectionVisible;
+
+            card.CardButton.Visibility = match ? Visibility.Visible : Visibility.Collapsed;
+            if (match)
+                visibleCount++;
+            else if (card.Thumbnail.HoldsBitmap)
+                card.Thumbnail.Release();
         }
+
+        _lastVisibleCount = visibleCount;
+        UpdateCardLayout();
+        UpdateFilterCountDisplay();
 
         TextEmpty.Text = _activeFilter == FavoritesFilter && query.Length == 0
             ? LocalizationService.Get("Lighting_No_Favorites")
             : LocalizationService.Get("Lighting_No_Matching_Effects");
-        TextEmpty.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
+        TextEmpty.Visibility = visibleCount > 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void UpdateFilterCountDisplay()
+    {
+        string query = SearchBox.Text?.Trim() ?? string.Empty;
+        bool isFiltered = query.Length > 0 || _activeFilter != AllFilter;
+        if (!isFiltered)
+        {
+            TextFilterCount.Visibility = Visibility.Collapsed;
+            TextFilterCount.Text = string.Empty;
+            return;
+        }
+
+        TextFilterCount.Visibility = Visibility.Visible;
+        TextFilterCount.Text = string.IsNullOrEmpty(TextSelectedEffect.Text)
+            ? _lastVisibleCount.ToString()
+            : $"· {_lastVisibleCount}";
+    }
+
+    private void GalleryScroll_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateCardLayout();
+
+    private void PanelCards_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateCardLayout();
+
+    private void UpdateCardLayout()
+    {
+        if (_cards.Count == 0)
+            return;
+
+        double available = PanelCards.ActualWidth;
+        if (available <= 0 && GalleryScroll.ViewportWidth > CardGap)
+            available = GalleryScroll.ViewportWidth - CardGap;
+
+        int cols = 4;
+        double cardWidth = DefaultCardWidth;
+        if (available > 0)
+        {
+            cols = Math.Clamp((int)Math.Floor((available + CardGap) / (MinCardWidth + CardGap)), 1, 4);
+            cardWidth = Math.Min(MaxCardWidth, Math.Floor((available - CardGap * (cols - 1)) / cols));
+            if (cardWidth < 120)
+                cardWidth = Math.Max(120, available);
+        }
+
+        int visibleIndex = 0;
+        foreach (var card in _cards)
+        {
+            if (card.CardButton.Visibility != Visibility.Visible)
+                continue;
+
+            bool isLastInRow = ((visibleIndex + 1) % cols) == 0;
+            if (Math.Abs(card.CardButton.Width - cardWidth) > 0.25)
+                card.CardButton.Width = cardWidth;
+
+            var targetMargin = new Thickness(0, 0, isLastInRow ? 0 : CardGap, CardGap);
+            if (card.CardButton.Margin != targetMargin)
+                card.CardButton.Margin = targetMargin;
+
+            visibleIndex++;
+        }
     }
 
     private void TickPreviews()
     {
-        if (!_active || _host is null) return;
-        var owner = Window.GetWindow(this);
-        if (owner is { IsVisible: false } or { WindowState: WindowState.Minimized })
+        if (!_active || _host is null || !IsVisible)
             return;
+
+        var owner = _ownerWindow ?? Window.GetWindow(this);
+        if (owner is { IsVisible: false } or { WindowState: WindowState.Minimized })
+        {
+            _previewTimer.Stop();
+            ReleaseAllThumbnails();
+            return;
+        }
+
         if (owner is { IsActive: false } && _ticks++ % 3 != 0)
             return;
 
@@ -454,11 +640,11 @@ public partial class EffectGalleryPanel : UserControl
             _nextPress = now + 0.12 + _random.NextDouble() * 0.35;
         }
 
-        double viewHeight = GalleryScroll.ViewportHeight > 0 ? GalleryScroll.ViewportHeight : 600;
+        double viewHeight = GalleryScroll.ViewportHeight > 0 ? GalleryScroll.ViewportHeight : 460;
         var settings = _host.Settings;
         foreach (var card in _cards)
         {
-            if (card.CardButton.Visibility != Visibility.Visible || card.Section.Panel.Visibility != Visibility.Visible)
+            if (card.CardButton.Visibility != Visibility.Visible)
                 continue;
 
             bool inView;
@@ -477,34 +663,35 @@ public partial class EffectGalleryPanel : UserControl
                 card.Thumbnail.Advance(now, dt, settings, _previewPresses);
                 card.Thumbnail.LastSeenSeconds = now;
             }
-            else if (card.Thumbnail.HoldsBitmap && now - card.Thumbnail.LastSeenSeconds > 2.0)
+            else if (card.Thumbnail.HoldsBitmap && now - card.Thumbnail.LastSeenSeconds > 1.5)
             {
                 card.Thumbnail.Release();
             }
         }
     }
 
-    // ---- Showcase ----
+    // ---- Showcase & Bottom Actions ----
 
-    private double IntervalSeconds => ComboShowcaseInterval.SelectedIndex switch
+    private void BtnPlayAll_Click(object sender, RoutedEventArgs e)
     {
-        0 => 5.0,
-        2 => 15.0,
-        3 => 30.0,
-        _ => 8.0
-    };
+        if (IsShowcasing)
+            StopShowcase(keep: false);
+        else
+            StartShowcase();
+    }
 
-    private void BtnPlayAll_Click(object sender, RoutedEventArgs e) => StartShowcase();
-    private void BtnShowcasePrev_Click(object sender, RoutedEventArgs e) => ShowShowcaseItem(_playlistIndex - 1);
-    private void BtnShowcaseNext_Click(object sender, RoutedEventArgs e) => ShowShowcaseItem(_playlistIndex + 1);
-    private void BtnShowcaseKeep_Click(object sender, RoutedEventArgs e) => StopShowcase(keep: true);
-    private void BtnShowcaseStop_Click(object sender, RoutedEventArgs e) => StopShowcase(keep: false);
+    private void BtnCustomize_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsShowcasing)
+            StopShowcase(keep: true);
+        CustomizeRequested?.Invoke();
+    }
 
     private void StartShowcase()
     {
         if (_host is null) return;
         _playlist = _cards
-            .Where(c => c.CardButton.Visibility == Visibility.Visible && c.Section.Panel.Visibility == Visibility.Visible)
+            .Where(c => c.CardButton.Visibility == Visibility.Visible)
             .Select(c => c.Effect)
             .Where(e => !e.IsHardwareEffect && e.Id is not ("custom" or "animation" or "hnd-focus"))
             .ToList();
@@ -512,8 +699,7 @@ public partial class EffectGalleryPanel : UserControl
 
         _effectBeforeShowcase ??= _host.Settings.ActiveEffectId;
         _host.SetDemoAudio(true);
-        BannerShowcase.Visibility = Visibility.Visible;
-        BtnPlayAll.IsEnabled = false;
+        UpdatePlayAllButtonState();
         ShowShowcaseItem(0);
         _showcaseTimer.Start();
     }
@@ -526,13 +712,9 @@ public partial class EffectGalleryPanel : UserControl
         _host.SelectEffect(fx.Id);
         HighlightActiveEffect(fx.Id);
         EffectChosen?.Invoke(fx);
-        _showUntilSeconds = Environment.TickCount64 / 1000.0 + IntervalSeconds;
+        _showUntilSeconds = Environment.TickCount64 / 1000.0 + ShowcaseIntervalSeconds;
 
-        TextShowcaseTitle.Text = fx.DefaultName;
-        string catLabel = LocalizationService.Get(LightingCategoryIds.CategoryResourceKey(fx.Category));
-        TextShowcaseNote.Text = $"{LocalizationService.Format("Lighting_Showcase_Progress_0_1", _playlistIndex + 1, _playlist.Count)} · {catLabel}";
-
-        var card = _cards.FirstOrDefault(c => c.Effect.Id == fx.Id);
+        var card = _cards.FirstOrDefault(c => string.Equals(c.Effect.Id, fx.Id, StringComparison.OrdinalIgnoreCase));
         card?.CardButton.BringIntoView();
     }
 
@@ -552,25 +734,15 @@ public partial class EffectGalleryPanel : UserControl
             ShowShowcaseItem(_playlistIndex + 1);
     }
 
-    public void StopShowcase(bool keep)
+    private void UpdatePlayAllButtonState()
     {
-        if (_playlist.Count == 0 && BannerShowcase.Visibility != Visibility.Visible)
-            return;
+        bool active = IsShowcasing;
+        BtnPlayAll.Tag = active ? "Active" : "Idle";
+        if (TryFindResource(active ? "Lucide.Square" : "Lucide.Play") is Geometry geo)
+            IconPlayAll.Data = geo;
 
-        _showcaseTimer.Stop();
-        var prevId = _effectBeforeShowcase;
-        _playlist = [];
-        _effectBeforeShowcase = null;
-        BannerShowcase.Visibility = Visibility.Collapsed;
-        BtnPlayAll.IsEnabled = true;
-        _host?.SetDemoAudio(false);
-
-        if (!keep && _host != null && !string.IsNullOrWhiteSpace(prevId))
-        {
-            var prev = _cards.FirstOrDefault(c => c.Effect.Id == prevId)?.Effect;
-            _host.SelectEffect(prevId);
-            HighlightActiveEffect(prevId);
-            if (prev != null) EffectChosen?.Invoke(prev);
-        }
+        string label = LocalizationService.Get(active ? "Lighting_Stop" : "Lighting_Play_All");
+        TextPlayAll.Text = label;
+        AutomationProperties.SetName(BtnPlayAll, label);
     }
 }

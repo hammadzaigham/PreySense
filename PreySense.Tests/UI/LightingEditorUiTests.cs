@@ -122,6 +122,7 @@ public class LightingEditorUiTests
     {
         MainViewModel? vm = null;
         KeyboardWindow? window = null;
+        LightingSettingsWindow? settingsWindow = null;
         try
         {
             vm = new MainViewModel(new MockHardwareService());
@@ -136,7 +137,7 @@ public class LightingEditorUiTests
             window.Show();
             window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
-            foreach (string name in new[] { "SliderRgbBrightness", "SliderCoverBrightness", "SliderDeviceBrightness", "SliderSharedModeBrightness" })
+            foreach (string name in new[] { "SliderRgbBrightness", "SliderCoverBrightness", "SliderDeviceBrightness" })
             {
                 var sliderRow = (SettingSliderRow)window.FindName(name);
                 Assert.IsNotNull(sliderRow, $"Missing SettingSliderRow {name}");
@@ -146,9 +147,26 @@ public class LightingEditorUiTests
                 Assert.AreEqual(5.0, sliderRow.SliderSnapStep, 0.001, $"{name} SliderSnapStep must be 5");
                 Assert.IsTrue(sliderRow.IsSnapToTickEnabled, $"{name} IsSnapToTickEnabled must be true");
             }
+
+            settingsWindow = new LightingSettingsWindow
+            {
+                DataContext = vm,
+                Left = -20000,
+                Top = -20000,
+                ShowActivated = false,
+                ShowInTaskbar = false
+            };
+            settingsWindow.Show();
+            settingsWindow.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            var modeSlider = (SettingSliderRow)settingsWindow.FindName("SliderModeBrightness");
+            Assert.IsNotNull(modeSlider);
+            Assert.AreEqual(5.0, modeSlider.SmallChange, 0.001);
+            Assert.AreEqual(5.0, modeSlider.SliderSnapStep, 0.001);
+            Assert.IsTrue(modeSlider.IsSnapToTickEnabled);
         }
         finally
         {
+            settingsWindow?.Close();
             window?.Close();
             vm?.Dispose();
         }
@@ -289,13 +307,14 @@ public class LightingEditorUiTests
     });
 
     [TestMethod]
-    public void EffectGalleryPanel_FiltersBySearchCategoryAndShowcase() => RunWithResources(() =>
+    public void EffectGalleryPanel_FiltersBySearchAndCategory() => RunWithResources(() =>
     {
         string tempRoot = Path.Combine(Path.GetTempPath(), "PreySenseGalleryUiTests_" + Guid.NewGuid().ToString("N"));
+        EffectGalleryPanel? gallery = null;
         try
         {
             var host = new LocalLightingEditorHost(tempRoot);
-            var gallery = new EffectGalleryPanel();
+            gallery = new EffectGalleryPanel();
             gallery.Initialize(host, LightingKeyboardTopology.PerKey);
 
             var searchBox = (TextBox)gallery.FindName("SearchBox");
@@ -309,15 +328,24 @@ public class LightingEditorUiTests
 
             searchBox.Text = string.Empty;
             var btnPlayAll = (Button)gallery.FindName("BtnPlayAll");
+            Assert.IsNotNull(btnPlayAll);
             btnPlayAll.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             Assert.IsTrue(gallery.IsShowcasing);
+            btnPlayAll.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.IsFalse(gallery.IsShowcasing);
+
+            bool customized = false;
+            gallery.CustomizeRequested += () => customized = true;
+            var btnCustomize = (Button)gallery.FindName("BtnCustomize");
+            btnCustomize.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.IsTrue(customized);
 
             gallery.Shutdown();
-            Assert.IsFalse(gallery.IsShowcasing);
             Assert.IsFalse(gallery.IsActive);
         }
         finally
         {
+            gallery?.Shutdown();
             if (Directory.Exists(tempRoot))
                 Directory.Delete(tempRoot, recursive: true);
         }
@@ -361,6 +389,77 @@ public class LightingEditorUiTests
         {
             if (vm != null) WpfTestApplication.Invoke(vm.Dispose);
             store.Save(original);
+        }
+    }
+
+    [TestMethod]
+    public void EffectGalleryPanel_ResponsiveGridFillsRowWidthWithoutTrailingGap() => RunWithResources(() =>
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "PreySenseGalleryUiTests_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var host = new LocalLightingEditorHost(tempRoot);
+            var panel = new EffectGalleryPanel();
+            panel.Initialize(host, LightingKeyboardTopology.FourZone);
+            panel.SetActive(true);
+            panel.Measure(new Size(960, 620));
+            panel.Arrange(new Rect(0, 0, 960, 620));
+            panel.UpdateLayout();
+
+            var cardsPanel = (WrapPanel)panel.FindName("PanelCards");
+            Assert.IsNotNull(cardsPanel);
+            var visibleCards = cardsPanel.Children.OfType<Button>().Where(b => b.Visibility == Visibility.Visible).ToList();
+            Assert.IsGreaterThan(8, visibleCards.Count);
+
+            double firstWidth = visibleCards[0].Width;
+            Assert.IsGreaterThan(216.0, firstWidth, "Gallery cards should expand proportionally beyond 216 DIP on wide layouts.");
+            double rowUsed = firstWidth * 4 + 8 * 3;
+            Assert.IsLessThanOrEqualTo(cardsPanel.ActualWidth, rowUsed);
+            Assert.IsLessThan(12.0, cardsPanel.ActualWidth - rowUsed, "Row cards should leave no trailing multi-card right gap.");
+            Assert.AreEqual(0.0, visibleCards[3].Margin.Right);
+            panel.Shutdown();
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    });
+
+    [TestMethod]
+    public void LocalLightingHost_TitleCasesEffectNamesAndKeepsStaticSelection()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "PreySenseNamesUiTests_" + Guid.NewGuid().ToString("N"));
+        var store = ConfigurationService.Instance;
+        var original = store.GetCurrent();
+        try
+        {
+            var host = new LocalLightingEditorHost(tempRoot);
+            var effects = host.GetEffects(LightingKeyboardTopology.FourZone);
+            Assert.AreEqual("Northern Lights", effects.Single(e => e.Id == "nitro-aurora").DefaultName);
+            Assert.AreEqual("Colour Drift", effects.Single(e => e.Id == "nitro-drift").DefaultName);
+            Assert.AreEqual("Two-Tone Sweep", effects.Single(e => e.Id == "nitro-sweep").DefaultName);
+            Assert.AreEqual("Fill And Empty", effects.Single(e => e.Id == "nitro-fill").DefaultName);
+            Assert.AreEqual("Static Color", effects.Single(e => e.Id == "static").ToString());
+
+            WpfTestApplication.Invoke(() =>
+            {
+                using var vm = new MainViewModel(new MockHardwareService());
+                vm.IsRgbSyncZonesEnabled = false;
+                vm.SetLightingEffect("RS:nitro-aurora");
+
+                var staticFx = vm.LightingStudio.AllKeyboardEffects.First(e => e.Id == "static");
+                vm.LightingStudio.SelectedEffect = staticFx;
+
+                Assert.AreEqual("static", vm.LightingStudio.SelectedEffect?.Id);
+                Assert.IsTrue(vm.IsRgbSyncZonesEnabled);
+            });
+        }
+        finally
+        {
+            store.Save(original);
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
         }
     }
 

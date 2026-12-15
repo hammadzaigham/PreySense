@@ -65,8 +65,20 @@ namespace PreySense.Core.Configuration
         public string Zone4ColorHex { get; set; } = "#00E5FF";
         public string EffectTag { get; set; } = "MODE";
         public string PresetTheme { get; set; } = "Mode";
+        public string SecondaryColorHex { get; set; } = "#FF0080";
+        public bool AutoColor { get; set; }
+        public string? OverlayEffectId { get; set; }
+        public string? AnimationName { get; set; }
+        public Dictionary<string, string>? PaintedKeys { get; set; }
 
-        public KeyboardLightingConfig Clone() => (KeyboardLightingConfig)MemberwiseClone();
+        public KeyboardLightingConfig Clone()
+        {
+            var copy = (KeyboardLightingConfig)MemberwiseClone();
+            copy.PaintedKeys = PaintedKeys is not null
+                ? new Dictionary<string, string>(PaintedKeys, StringComparer.OrdinalIgnoreCase)
+                : null;
+            return copy;
+        }
     }
 
     public sealed class CoverLightingConfig

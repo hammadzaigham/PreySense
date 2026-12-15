@@ -24,10 +24,11 @@
 
 Goal: model-specific hardware differences only—not model-specific product policy.
 
-1. **Completed (Phase B + #104 / #108 / Tests & Docs):**
+1. **Completed (Phase B + #104 / #108 / RaptorSense Lighting & Repo Modernization):**
    - Centralized native fan hardware-profile registration (`FanHardwareProfile` / `FanHardwareProfileRegistry`), unified `IFanHardwareAdapter` / `FanControlCoordinator` transaction & restoration machinery, and thin per-family adapters (`Neo16SMacanFanAdapter`, `CompassFanAdapter`, `ZpcFanAdapter`, `DiscoveryFanAdapter`) with all unverified write/restoration gates preserved.
    - Enforced universal 0-RPM and coupled CPU/GPU fan policy; removed redundant 0-RPM capability distinctions, research-only measurements from production capability objects, and WMI fan-percentage fallback.
    - Guarded Panther Lake (`FPACE_PTB`) out-of-range ERAM power readings (`1536.2 / 4096.2 W`, #104), verified `#108` passive dGPU gating with regression tests, and documented production executable footprint (`docs/architecture/production-footprint.md`).
+   - Integrated RaptorSense's lighting engine (`PreySense.Lighting`), replaced `CustomLightingEffectsEngine` with `UnifiedLightingEngine` + `ILightingTransportSink` adapters (USB per-key, ENEK, Acer HID, Acer EC, Cover Logo, Mode Key), unified the Graphite `KeyboardWindow` Studio UI, consolidated hardware/test/doc architecture, and transitioned PreySense to `GPL-3.0-or-later` with full upstream attribution (`THIRD_PARTY_NOTICES.md`, `docs/architecture/raptorsense-upstream-integration.md`, `docs/upstream-prs/`).
 2. **Queued / In Progress:**
    - Collapse runtime capability states to `Available` / `Unavailable` / `TemporarilyInaccessible` while keeping write-qualification in hardware profiles/evidence.
    - Share build-time hardware definitions between PreySense and PreySense Probe without a runtime dependency.

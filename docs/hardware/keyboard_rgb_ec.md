@@ -77,9 +77,9 @@ Mode lighting uses explicit RGB writes with the palette recovered from the PHN16
 
 ## Software animations
 
-`CustomLightingEffectsEngine` (~35 fps) paints four `Color`s and calls `SetZoneColors`. Live effects: Rainbow Cycle, Police Strobe, Fire Ember, Matrix Cascade, Cylon Scanner, Aurora Drift, Heartbeat, Lightning Storm, Starlight, Neon Pulse, Plasma Orb, Glitch Storm, Bio Hazard, Solar Flare. Retired enum slots (CPU Heatmap, Battery Fuel Gauge, Ocean Tide, Ice Crystal) remain for stable indexes but are not offered in the UI.
+`PreySense.Lighting.UnifiedLightingEngine` renders a 128-cell `Frame` and dispatches to registered `ILightingTransportSink` adapters with per-sink rate limits (`60` FPS USB per-key, `15` FPS ENEK/HID keyboard, `10` FPS EC/WMI, `30` FPS HID lightbars/logos), unchanged-frame suppression, outdated-frame coalescing, and zero continuous loop ticks when parked on Static, Painted, or hardware `KeyboardEffect` modes. It replaces the legacy four-zone-only `CustomLightingEffectsEngine` and streams 120+ per-key effects, 27+ N-zone (3-zone and 4-zone) effects, custom keyframe animations, WASAPI loopback music reactivity, and privacy-preserving scan-code reactive typing overlays (reusing PreySense's active `KeyboardHook`).
 
-Idle timeout: if keyboard backlight timeout is > 0, the engine stops HID writes after that many seconds without input so the EC idle timer can actually expire (continuous HID frames would keep the backlight awake).
+Idle timeout: if keyboard backlight timeout is > 0 while a continuous software effect is active, the engine suppresses the EC hardware idle timer (`0`), monitors `KeyboardActivity.LastKeyTick`, sends a single zero-brightness dim frame across synced sinks upon timeout, and wakes immediately on the next keypress.
 
 ---
 
@@ -91,22 +91,15 @@ The lid LED only implements Off, Static, Breathing, Neon. It cannot play Wave or
 
 ## Sync With Keyboard
 
-`IsCoverSyncWithKeyboard`:
+`IsCoverSyncWithKeyboard` and synced `ModeKey` / `LightBar` targets:
 
 | Keyboard effect | Logo / Mode Key |
 | :--- | :--- |
-| Static | Average of the four zone RGB, **static** |
-| Software | Average of the four zone RGB (live frame), **static** |
+| Static | Average of the keyboard zones/keys, **static** |
+| Software | In-engine `ILightingTransportSink` live projection (`AverageActiveColor` / `ZoneLayout.Average`) at the sink's `MaxTargetFps` |
 | Breathing | Selected keyboard color, **breathing** |
 | Neon | Selected keyboard color, **neon** |
 | Other hardware (Wave, Ripple, …) | Selected keyboard color, **static** |
-
-Average source (Static / software only):
-
-- Software engine running → last 4-zone frame
-- Otherwise pending zone preset or stored zone hex colors
-
-Logo HID is throttled to 250 ms during software animations.
 
 Brightness and speed follow the keyboard sliders while sync is on.
 

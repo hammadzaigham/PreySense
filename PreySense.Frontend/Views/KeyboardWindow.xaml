@@ -4,6 +4,7 @@
         xmlns:services="clr-namespace:PreySense.Frontend.Services"
         xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
         xmlns:lighting="clr-namespace:PreySense.Frontend.Controls.Lighting"
+        xmlns:views="clr-namespace:PreySense.Frontend.Views"
         xmlns:loc="clr-namespace:PreySense.Frontend.Services"
         Title="{loc:Translate AppTitle_Lighting}"
         Width="980"
@@ -14,9 +15,117 @@
         ResizeMode="NoResize">
 
     <Window.Resources>
+        <views:ZoneStripSelectionConverter x:Key="ZoneStripSelectionConverter"/>
+
         <Style x:Key="LightingDeviceTabStyle" TargetType="{x:Type RadioButton}" BasedOn="{StaticResource SegmentedTabRadioStyle}">
+            <Setter Property="Height" Value="36"/>
             <Setter Property="Margin" Value="3,0"/>
-            <Setter Property="Padding" Value="8,0"/>
+            <Setter Property="Padding" Value="10,4"/>
+            <Style.Triggers>
+                <Trigger Property="IsChecked" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                    <Setter Property="FontWeight" Value="SemiBold"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="WorkspaceUnderlineTabStyle" TargetType="{x:Type RadioButton}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}"/>
+            <Setter Property="FontSize" Value="{StaticResource FontSizeBody}"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Padding" Value="14,0"/>
+            <Setter Property="Margin" Value="0,0,4,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisualStyle}"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type RadioButton}">
+                        <Border x:Name="Bd"
+                                services:Motion.Background="{TemplateBinding Background}"
+                                CornerRadius="6,6,0,0">
+                            <Grid>
+                                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                  Margin="{TemplateBinding Padding}"
+                                                  RecognizesAccessKey="True"/>
+                                <Border Style="{StaticResource SelectionUnderlineStyle}"
+                                        Margin="0"
+                                        services:Motion.SelectionVisible="{Binding IsChecked, RelativeSource={RelativeSource TemplatedParent}}"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                    <Condition Property="IsChecked" Value="False"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="services:Motion.Background" Value="{DynamicResource ButtonHoverBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                            </MultiTrigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="CompactToolbarToggleStyle" TargetType="{x:Type ToggleButton}">
+            <Setter Property="Background" Value="{DynamicResource ElevatedCardBgBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}"/>
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeControl}"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisualStyle}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ToggleButton}">
+                        <Border x:Name="Bg"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource ButtonHoverBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                                <Setter TargetName="Bg" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource TextOnAccentBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource DisabledControlBrush}"/>
+                                <Setter TargetName="Bg" Property="BorderBrush" Value="Transparent"/>
+                                <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </Window.Resources>
 
@@ -24,100 +133,131 @@
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
-            <!-- Title Bar (single close X) -->
-            <controls:WindowTitleBar Grid.Row="0" Title="{loc:Translate Lighting}"/>
+            <!-- Title Bar (Settings icon + single close X) -->
+            <controls:WindowTitleBar Grid.Row="0" Title="{loc:Translate Lighting}">
+                <controls:WindowTitleBar.Actions>
+                    <Button Style="{StaticResource TitleBarButtonStyle}"
+                            Click="BtnLightingSettings_Click"
+                            ToolTip="{loc:Translate Lighting_Settings}"
+                            AutomationProperties.Name="{loc:Translate Lighting_Settings}"
+                            AutomationProperties.AutomationId="Lighting.BtnSettings">
+                        <controls:ThemedIcon Data="{StaticResource Lucide.Settings}"
+                                             Width="16" Height="16"
+                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                    </Button>
+                </controls:WindowTitleBar.Actions>
+            </controls:WindowTitleBar>
 
-            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Margin="{StaticResource WindowContentMargin}">
+            <!-- Non-Scrollable Two-Level Navigation Header -->
+            <StackPanel Grid.Row="1" Margin="14,4,14,2">
+                <!-- Level 1: Detected Physical Devices -->
+                <Border Style="{StaticResource OriginalSectionPanelStyle}"
+                        Padding="6" Margin="0,0,0,8"
+                        Visibility="{Binding ShowLightingDeviceTabs, Converter={StaticResource BoolToVis}}">
+                    <ListBox ItemsSource="{Binding LightingDevices}" SelectedItem="{Binding SelectedLightingDevice, Mode=TwoWay}"
+                             SelectionMode="Single" Background="Transparent" BorderThickness="0" Padding="0"
+                             HorizontalContentAlignment="Stretch"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                        <ListBox.Template>
+                            <ControlTemplate TargetType="ListBox">
+                                <ItemsPresenter/>
+                            </ControlTemplate>
+                        </ListBox.Template>
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Rows="1" Columns="{Binding DataContext.LightingDeviceTabColumns, RelativeSource={RelativeSource AncestorType=ListBox}}"/>
+                            </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Background" Value="Transparent"/>
+                                <Setter Property="Padding" Value="0"/>
+                                <Setter Property="Margin" Value="0"/>
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                <Setter Property="HorizontalAlignment" Value="Stretch"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <RadioButton Style="{StaticResource LightingDeviceTabStyle}" GroupName="LightingDeviceTabs"
+                                             AutomationProperties.AutomationId="{Binding Id, StringFormat=Lighting.Device.{0}}"
+                                             IsChecked="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}, Mode=TwoWay}"
+                                             HorizontalAlignment="Stretch">
+                                    <TextBlock Text="{Binding DisplayName, Converter={StaticResource TranslateConverter}}" Margin="4,0"
+                                               TextAlignment="Center" TextWrapping="Wrap" HorizontalAlignment="Stretch"/>
+                                </RadioButton>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Border>
 
-                    <!-- Top Device Selector Tabs (Per-Key/Zone Keyboard, Dynamic Bars, Logos, Mode Key) -->
-                    <Border Style="{StaticResource OriginalSectionPanelStyle}"
-                            Visibility="{Binding ShowLightingDeviceTabs, Converter={StaticResource BoolToVis}}">
-                        <ListBox ItemsSource="{Binding LightingDevices}" SelectedItem="{Binding SelectedLightingDevice, Mode=TwoWay}"
-                                 SelectionMode="Single" Background="Transparent" BorderThickness="0" Padding="0"
-                                 HorizontalContentAlignment="Stretch"
-                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                 ScrollViewer.VerticalScrollBarVisibility="Disabled">
-                            <ListBox.Template>
-                                <ControlTemplate TargetType="ListBox">
-                                    <ItemsPresenter/>
-                                </ControlTemplate>
-                            </ListBox.Template>
-                            <ListBox.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <UniformGrid Rows="1" Columns="{Binding DataContext.LightingDeviceTabColumns, RelativeSource={RelativeSource AncestorType=ListBox}}"/>
-                                </ItemsPanelTemplate>
-                            </ListBox.ItemsPanel>
-                            <ListBox.ItemContainerStyle>
-                                <Style TargetType="ListBoxItem">
-                                    <Setter Property="Background" Value="Transparent"/>
-                                    <Setter Property="Padding" Value="0"/>
-                                    <Setter Property="Margin" Value="0"/>
-                                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                                    <Setter Property="HorizontalAlignment" Value="Stretch"/>
-                                    <Setter Property="Template">
-                                        <Setter.Value>
-                                            <ControlTemplate TargetType="ListBoxItem">
-                                                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
-                                            </ControlTemplate>
-                                        </Setter.Value>
-                                    </Setter>
-                                </Style>
-                            </ListBox.ItemContainerStyle>
-                            <ListBox.ItemTemplate>
-                                <DataTemplate>
-                                    <RadioButton Style="{StaticResource LightingDeviceTabStyle}" GroupName="LightingDeviceTabs"
-                                                 AutomationProperties.AutomationId="{Binding Id, StringFormat=Lighting.Device.{0}}"
-                                                 IsChecked="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}, Mode=TwoWay}"
-                                                 HorizontalAlignment="Stretch">
-                                        <TextBlock Text="{Binding DisplayName, Converter={StaticResource TranslateConverter}}" Margin="4,0"
-                                                   TextAlignment="Center" TextWrapping="Wrap" HorizontalAlignment="Stretch"/>
-                                    </RadioButton>
-                                </DataTemplate>
-                            </ListBox.ItemTemplate>
-                        </ListBox>
-                    </Border>
+                <!-- Fallback Keyboard/Logo Tabs when no OEM devices discovered -->
+                <controls:LabeledTabSwitcher x:Name="TabLightingTarget"
+                                             Visibility="{Binding ShowLegacyTargetTabs, Converter={StaticResource BoolToVis}}"
+                                             Margin="0,0,0,8"
+                                             LeftText="{loc:Translate Keyboard}"
+                                             RightText="{loc:Translate Logo}"
+                                             LeftIcon="{StaticResource Lucide.Keyboard}"
+                                             RightIcon="{StaticResource Lucide.Laptop}"
+                                             SelectedIndex="{Binding SelectedLightingTab, Mode=TwoWay}"
+                                             AutomationProperties.AutomationId="Lighting.TabLightingTarget"/>
 
-                    <!-- Fallback Keyboard/Logo Tabs when no OEM devices discovered -->
-                    <controls:LabeledTabSwitcher x:Name="TabLightingTarget"
-                                                 Visibility="{Binding ShowLegacyTargetTabs, Converter={StaticResource BoolToVis}}"
-                                                 Margin="{StaticResource StandardSectionMargin}"
-                                                 LeftText="{loc:Translate Keyboard}"
-                                                 RightText="{loc:Translate Logo}"
-                                                 LeftIcon="{StaticResource Lucide.Keyboard}"
-                                                 RightIcon="{StaticResource Lucide.Laptop}"
-                                                 SelectedIndex="{Binding SelectedLightingTab, Mode=TwoWay}"
-                                                 AutomationProperties.AutomationId="Lighting.TabLightingTarget"/>
+                <!-- Level 2: Workspace Tabs (ONLY shown for Unified Keyboard Editor) -->
+                <Grid Visibility="{Binding IsUnifiedKeyboardEditorVisible, Converter={StaticResource BoolToVis}}">
+                    <Border Height="1"
+                            Background="{DynamicResource SeparatorBrush}"
+                            VerticalAlignment="Bottom"
+                            SnapsToDevicePixels="True"/>
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="TabBtnLighting"
+                                     Content="{loc:Translate Lighting}"
+                                     GroupName="LightingStudioTabs"
+                                     Style="{StaticResource WorkspaceUnderlineTabStyle}"
+                                     IsChecked="True"
+                                     Checked="StudioTab_Checked"
+                                     AutomationProperties.AutomationId="Lighting.TabLighting"/>
+                        <RadioButton x:Name="TabBtnGallery"
+                                     Content="{loc:Translate Lighting_Tab_Gallery}"
+                                     GroupName="LightingStudioTabs"
+                                     Style="{StaticResource WorkspaceUnderlineTabStyle}"
+                                     Checked="StudioTab_Checked"
+                                     AutomationProperties.AutomationId="Lighting.TabGallery"/>
+                        <RadioButton x:Name="TabBtnAnimations"
+                                     Content="{loc:Translate Lighting_Tab_Animations}"
+                                     GroupName="LightingStudioTabs"
+                                     Style="{StaticResource WorkspaceUnderlineTabStyle}"
+                                     Checked="StudioTab_Checked"
+                                     AutomationProperties.AutomationId="Lighting.TabAnimations"/>
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+
+            <!-- Scrollable Workspace Content -->
+            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="14,6,14,12">
 
                     <!-- ===================================================== -->
                     <!-- SECTION 1: UNIFIED KEYBOARD LIGHTING STUDIO           -->
                     <!-- ===================================================== -->
                     <StackPanel x:Name="SectionKeyboard" Visibility="{Binding IsUnifiedKeyboardEditorVisible, Converter={StaticResource BoolToVis}}">
 
-                        <!-- Studio Tabs: Lighting | Effect Gallery | Animations -->
-                        <UniformGrid Columns="3" Margin="0,0,0,10">
-                            <RadioButton x:Name="TabBtnLighting" Content="{loc:Translate Lighting}"
-                                         GroupName="LightingStudioTabs" Style="{StaticResource SegmentedTabRadioStyle}"
-                                         IsChecked="True" Checked="StudioTab_Checked"
-                                         AutomationProperties.AutomationId="Lighting.TabLighting"/>
-                            <RadioButton x:Name="TabBtnGallery" Content="{loc:Translate Lighting_Tab_Gallery}"
-                                         GroupName="LightingStudioTabs" Style="{StaticResource SegmentedTabRadioStyle}"
-                                         Checked="StudioTab_Checked"
-                                         AutomationProperties.AutomationId="Lighting.TabGallery"/>
-                            <RadioButton x:Name="TabBtnAnimations" Content="{loc:Translate Lighting_Tab_Animations}"
-                                         GroupName="LightingStudioTabs" Style="{StaticResource SegmentedTabRadioStyle}"
-                                         Checked="StudioTab_Checked"
-                                         AutomationProperties.AutomationId="Lighting.TabAnimations"/>
-                        </UniformGrid>
-
                         <!-- TAB 1: MAIN LIGHTING VIEW -->
                         <StackPanel x:Name="PanelTabLighting" services:Motion.Reveal="True" Visibility="Visible">
 
-                            <!-- Live Keyboard Preview Card (Per-Key, 4-Zone, or 3-Zone) -->
+                            <!-- Card 1: Live Keyboard Preview Card -->
                             <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,10">
                                 <StackPanel>
                                     <Grid Margin="0,0,0,8">
@@ -143,108 +283,268 @@
                                         </StackPanel>
 
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <CheckBox x:Name="CheckDemoAudio" Content="{loc:Translate Lighting_Demo_Audio}"
-                                                      IsChecked="{Binding LightingStudio.IsDemoAudioEnabled, Mode=TwoWay}"
-                                                      Visibility="{Binding LightingStudio.IsAudioReactive, Converter={StaticResource BoolToVis}}"
-                                                      Margin="0,0,12,0" VerticalAlignment="Center"
-                                                      Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                            <controls:SettingSwitchRow x:Name="SwitchPaintOnDrag" Margin="0"
-                                                                       Title="{loc:Translate Paint_on_Drag}"
-                                                                       IsChecked="{Binding LightingStudio.IsPaintMode, Mode=TwoWay}"
-                                                                       InputAutomationId="Lighting.SwitchPaintOnDrag"/>
+                                            <ToggleButton x:Name="CheckDemoAudio"
+                                                          Style="{StaticResource CompactToolbarToggleStyle}"
+                                                          IsChecked="{Binding LightingStudio.IsDemoAudioEnabled, Mode=TwoWay}"
+                                                          Visibility="{Binding LightingStudio.IsAudioReactive, Converter={StaticResource BoolToVis}}"
+                                                          Margin="0,0,6,0"
+                                                          AutomationProperties.Name="{loc:Translate Lighting_Demo_Audio}">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <controls:ThemedIcon Data="{StaticResource Lucide.Music}" Width="13" Height="13" Margin="0,0,6,0"
+                                                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
+                                                    <TextBlock Text="{loc:Translate Lighting_Demo_Audio}" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </ToggleButton>
+
+                                            <ToggleButton x:Name="BtnPaintMode"
+                                                          Style="{StaticResource CompactToolbarToggleStyle}"
+                                                          Width="30" Padding="0" Margin="0,0,4,0"
+                                                          IsChecked="{Binding LightingStudio.IsPaintMode, Mode=TwoWay}"
+                                                          Visibility="{Binding LightingStudio.ShowPaintTools, Converter={StaticResource BoolToVis}}"
+                                                          ToolTip="{loc:Translate Lighting_Paint_Tooltip}"
+                                                          AutomationProperties.Name="{loc:Translate Lighting_Paint}"
+                                                          AutomationProperties.AutomationId="Lighting.BtnPaint">
+                                                <controls:ThemedIcon Data="{StaticResource Lucide.Paintbrush}" Width="14" Height="14"
+                                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
+                                            </ToggleButton>
+
+                                            <ToggleButton x:Name="BtnEraseMode"
+                                                          Style="{StaticResource CompactToolbarToggleStyle}"
+                                                          Width="30" Padding="0"
+                                                          IsChecked="{Binding LightingStudio.IsEraseMode, Mode=TwoWay}"
+                                                          Visibility="{Binding LightingStudio.ShowPaintTools, Converter={StaticResource BoolToVis}}"
+                                                          ToolTip="{loc:Translate Lighting_Erase_Tooltip}"
+                                                          AutomationProperties.Name="{loc:Translate Lighting_Erase}"
+                                                          AutomationProperties.AutomationId="Lighting.BtnErase">
+                                                <controls:ThemedIcon Data="{StaticResource Lucide.Eraser}" Width="14" Height="14"
+                                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
+                                            </ToggleButton>
                                         </StackPanel>
                                     </Grid>
 
-                                    <Border Background="{DynamicResource ElevatedCardBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}"
-                                            BorderThickness="1" CornerRadius="8" Padding="12">
-                                        <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Center" MaxHeight="225">
+                                    <Border Background="#111317" BorderBrush="#282C34"
+                                            BorderThickness="1" CornerRadius="8" Padding="14,12">
+                                        <Viewbox Stretch="Uniform" HorizontalAlignment="Stretch" MaxHeight="265">
                                             <controls:RgbKeyboardLayout x:Name="PreviewKeyboard"
                                                                         KeysSource="{Binding PreviewKeyboardLeds}"
                                                                         ZoneCount="{Binding PreviewKeyboardZoneCount}"
                                                                         CommonColorHex="{Binding SelectedHexColor}"
                                                                         UseIndividualColors="True"
-                                                                        IsPaintMode="{Binding IsChecked, ElementName=SwitchPaintOnDrag}"
+                                                                        IsPaintMode="{Binding LightingStudio.IsPaintMode}"
+                                                                        IsEraseMode="{Binding LightingStudio.IsEraseMode}"
                                                                         IsEyedropperActive="{Binding LightingStudio.IsEyedropperActive, Mode=TwoWay}"
                                                                         PaintColorHex="{Binding SelectedHexColor}"
                                                                         SelectedKeys="{Binding SelectedLightingKeys}"
-                                                                        SelectedKey="{Binding SelectedLightingKey, Mode=TwoWay}"/>
+                                                                        SelectedKey="{Binding SelectedLightingKey, Mode=TwoWay}"
+                                                                        ToolTip="{loc:Translate Lighting_Keyboard_Preview_Hint}"/>
                                         </Viewbox>
                                     </Border>
 
-                                    <TextBlock Text="{loc:Translate Lighting_Keyboard_Preview_Hint}" FontSize="{DynamicResource FontSizeCaption}"
-                                               Foreground="{DynamicResource TextMutedBrush}" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                                    <!-- Selectable Zone Strip (3-Zone / 4-Zone Keyboards) -->
+                                    <ItemsControl x:Name="ItemsZoneStrip"
+                                                  ItemsSource="{Binding ZoneColorChoices}"
+                                                  Visibility="{Binding LightingStudio.IsZoneKeyboard, Converter={StaticResource BoolToVis}}"
+                                                  Margin="0,10,0,0"
+                                                  HorizontalAlignment="Center">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center"/>
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button Click="ZonePill_Click" Tag="{Binding}"
+                                                        Cursor="Hand" Height="28" Padding="10,0" Margin="3,2"
+                                                        AutomationProperties.Name="{Binding Name}">
+                                                    <Button.Style>
+                                                        <Style TargetType="Button" BasedOn="{StaticResource OriginalRButtonActionStyle}">
+                                                            <Setter Property="Background" Value="{DynamicResource ElevatedCardBgBrush}"/>
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}"/>
+                                                            <Setter Property="BorderThickness" Value="1"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Value="True">
+                                                                    <DataTrigger.Binding>
+                                                                        <MultiBinding Converter="{StaticResource ZoneStripSelectionConverter}">
+                                                                            <Binding/>
+                                                                            <Binding Path="DataContext.SelectedZoneColorIndex" RelativeSource="{RelativeSource AncestorType=Window}"/>
+                                                                            <Binding Path="DataContext.SelectedLightingKeys" RelativeSource="{RelativeSource AncestorType=Window}"/>
+                                                                            <Binding Path="DataContext.SelectedLightingKeys.Count" RelativeSource="{RelativeSource AncestorType=Window}"/>
+                                                                        </MultiBinding>
+                                                                    </DataTrigger.Binding>
+                                                                    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                                                                    <Setter Property="BorderThickness" Value="1.5"/>
+                                                                    <Setter Property="Background" Value="{DynamicResource ControlSelectedBrush}"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Button.Style>
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Ellipse Width="10" Height="10" Margin="0,0,6,0"
+                                                                 Fill="{Binding ColorHex}"
+                                                                 Stroke="{DynamicResource BorderMainBrush}"
+                                                                 StrokeThickness="1"
+                                                                 VerticalAlignment="Center"/>
+                                                        <TextBlock Text="{Binding Name}"
+                                                                   FontSize="{DynamicResource FontSizeControl}"
+                                                                   FontWeight="Medium"
+                                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                                   VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
                                 </StackPanel>
                             </Border>
 
-                            <!-- Two-Column Studio Controls -->
-                            <Grid Margin="0,0,0,10">
+                            <!-- Row 2: Two-Column Editor (Effect Left | Colors Right) -->
+                            <Grid x:Name="GridEditorColumns" Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="10"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition x:Name="ColEditorLeft" Width="*"/>
+                                    <ColumnDefinition x:Name="ColEditorGap" Width="10"/>
+                                    <ColumnDefinition x:Name="ColEditorRight" Width="*"/>
                                 </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
 
-                                <!-- LEFT COLUMN: Mode, Brightness, Static / Dynamic / Software Controls -->
-                                <StackPanel Grid.Column="0">
+                                <!-- Effect Card -->
+                                <Border x:Name="CardEffectEditor" Grid.Column="0" Grid.Row="0"
+                                        Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
+                                    <StackPanel>
+                                        <TextBlock Text="{loc:Translate Effect}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,10"/>
 
-                                    <!-- Mode + Brightness (always accessible) -->
-                                    <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,10">
-                                        <StackPanel>
-                                            <Grid Margin="{StaticResource StandardRowMargin}">
+                                        <!-- Unified Effect Selector Row -->
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <ComboBox Grid.Column="0" x:Name="ComboSoftwareSelect"
+                                                      MinWidth="0" Height="32" MaxDropDownHeight="360"
+                                                      HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                                                      Margin="0,0,6,0"
+                                                      FontSize="{DynamicResource FontSizeControl}"
+                                                      ItemsSource="{Binding LightingStudio.AllKeyboardEffects}"
+                                                      SelectedItem="{Binding LightingStudio.SelectedEffect, Mode=TwoWay}"
+                                                      DisplayMemberPath="DefaultName"
+                                                      AutomationProperties.AutomationId="Lighting.ComboSoftwareSelect"/>
+
+                                            <Button Grid.Column="1" x:Name="BtnBrowseGallery"
+                                                    Style="{StaticResource OriginalRButtonActionStyle}"
+                                                    Width="32" Height="32" Padding="0" Margin="0,0,4,0"
+                                                    Click="BtnOpenGallery_Click"
+                                                    ToolTip="{loc:Translate Lighting_Browse_Gallery}"
+                                                    AutomationProperties.Name="{loc:Translate Lighting_Browse_Gallery}"
+                                                    AutomationProperties.AutomationId="Lighting.BtnBrowseGallery">
+                                                <controls:ThemedIcon Data="{StaticResource Lucide.LayoutGrid}" Width="15" Height="15"
+                                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                            </Button>
+
+                                            <ToggleButton Grid.Column="2" x:Name="BtnFavoriteEffect"
+                                                          Width="32" Height="32" Padding="0"
+                                                          Cursor="Hand"
+                                                          FocusVisualStyle="{StaticResource KeyboardFocusVisualStyle}"
+                                                          Visibility="{Binding LightingStudio.CanFavoriteSelectedEffect, Converter={StaticResource BoolToVis}}"
+                                                          IsChecked="{Binding LightingStudio.IsSelectedEffectFavorite, Mode=OneWay}"
+                                                          Click="BtnFavoriteEffect_Click"
+                                                          ToolTip="{loc:Translate Lighting_Favorite_Tooltip}"
+                                                          AutomationProperties.Name="{loc:Translate Lighting_Favorite_Tooltip}"
+                                                          AutomationProperties.AutomationId="Lighting.BtnFavoriteEffect">
+                                                <ToggleButton.Style>
+                                                    <Style TargetType="ToggleButton">
+                                                        <Setter Property="Background" Value="{DynamicResource ButtonRaisedBgBrush}"/>
+                                                        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+                                                        <Setter Property="Template">
+                                                            <Setter.Value>
+                                                                <ControlTemplate TargetType="ToggleButton">
+                                                                    <Border x:Name="Bg" Background="{TemplateBinding Background}" CornerRadius="6">
+                                                                        <Path x:Name="StarIcon"
+                                                                              Data="{StaticResource Lucide.Star}"
+                                                                              Width="15" Height="15" Stretch="Uniform"
+                                                                              Stroke="{TemplateBinding Foreground}"
+                                                                              StrokeThickness="1.6"
+                                                                              StrokeLineJoin="Round"
+                                                                              Fill="Transparent"
+                                                                              HorizontalAlignment="Center"
+                                                                              VerticalAlignment="Center"/>
+                                                                    </Border>
+                                                                    <ControlTemplate.Triggers>
+                                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                                            <Setter TargetName="Bg" Property="Background" Value="{DynamicResource ButtonHoverBrush}"/>
+                                                                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                                                        </Trigger>
+                                                                        <Trigger Property="IsChecked" Value="True">
+                                                                            <Setter TargetName="StarIcon" Property="Fill" Value="{DynamicResource AccentBrush}"/>
+                                                                            <Setter TargetName="StarIcon" Property="Stroke" Value="{DynamicResource AccentBrush}"/>
+                                                                        </Trigger>
+                                                                    </ControlTemplate.Triggers>
+                                                                </ControlTemplate>
+                                                            </Setter.Value>
+                                                        </Setter>
+                                                    </Style>
+                                                </ToggleButton.Style>
+                                            </ToggleButton>
+                                        </Grid>
+
+                                        <!-- Mode Banner -->
+                                        <Border x:Name="PanelModeFollowBanner"
+                                                Background="{DynamicResource ElevatedCardBgBrush}"
+                                                CornerRadius="6" Padding="10,8" Margin="0,0,0,4"
+                                                Visibility="{Binding LightingStudio.IsModeSelected, Converter={StaticResource BoolToVis}}">
+                                            <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Text="{loc:Translate Lighting_Mode}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
-                                                <ComboBox Grid.Column="1" x:Name="ComboLightingMode" SelectedIndex="0" MinWidth="185"
-                                                          HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
-                                                          SelectionChanged="ComboLightingMode_SelectionChanged" AutomationProperties.AutomationId="Lighting.ComboLightingMode">
-                                                    <ComboBoxItem Content="{loc:Translate Mode}"/>
-                                                    <ComboBoxItem Content="{loc:Translate Static}"/>
-                                                    <ComboBoxItem Content="{loc:Translate Dynamic}"/>
-                                                    <ComboBoxItem Content="{loc:Translate Software}"/>
-                                                </ComboBox>
+                                                <TextBlock Text="{loc:Translate Lighting_Follow_Mode_Desc}"
+                                                           FontSize="{DynamicResource FontSizeCaption}"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           TextWrapping="Wrap"
+                                                           VerticalAlignment="Center"
+                                                           Margin="0,0,8,0"/>
+                                                <Button Grid.Column="1"
+                                                        Style="{StaticResource OriginalRButtonActionStyle}"
+                                                        Height="28" Padding="10,0"
+                                                        Click="BtnCustomizeModeColors_Click"
+                                                        AutomationProperties.AutomationId="Lighting.BtnCustomizeModeColors">
+                                                    <TextBlock Text="{loc:Translate Lighting_Customize_Mode_Colors}" FontSize="{DynamicResource FontSizeControl}"/>
+                                                </Button>
                                             </Grid>
+                                        </Border>
 
-                                            <controls:SettingSliderRow x:Name="SliderRgbBrightness"
-                                                                       Title="{loc:Translate Brightness}"
-                                                                       Minimum="0" Maximum="100"
-                                                                       SmallChange="5" LargeChange="5" TickFrequency="5"
-                                                                       IsSnapToTickEnabled="True" SliderSnapStep="5" Unit="%"
-                                                                       Value="{Binding RgbBrightness, Mode=TwoWay}"
-                                                                       ValueText="{Binding RgbBrightness, StringFormat='{}{0:0}%'}"
-                                                                       DraftValueChanged="BrightnessSlider_DraftValueChanged"
-                                                                       InputAutomationId="Lighting.SliderRgbBrightness"/>
+                                        <!-- Brightness Slider (hidden in Mode) -->
+                                        <controls:SettingSliderRow x:Name="SliderRgbBrightness"
+                                                                   Title="{loc:Translate Brightness}"
+                                                                   Minimum="0" Maximum="100"
+                                                                   SmallChange="5" LargeChange="5" TickFrequency="5"
+                                                                   IsSnapToTickEnabled="True" SliderSnapStep="5" Unit="%"
+                                                                   Value="{Binding RgbBrightness, Mode=TwoWay}"
+                                                                   ValueText="{Binding RgbBrightness, StringFormat='{}{0:0}%'}"
+                                                                   DraftValueChanged="BrightnessSlider_DraftValueChanged"
+                                                                   InputAutomationId="Lighting.SliderRgbBrightness">
+                                            <controls:SettingSliderRow.Style>
+                                                <Style TargetType="{x:Type controls:SettingSliderRow}">
+                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding LightingStudio.IsModeSelected}" Value="True">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </controls:SettingSliderRow.Style>
+                                        </controls:SettingSliderRow>
 
-                                            <!-- Mode Quick Banner -->
-                                            <Border x:Name="PanelModeFollowBanner" Background="{DynamicResource ElevatedCardBgBrush}"
-                                                    CornerRadius="6" Padding="10,8" Margin="0,6,0,0">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*"/>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock Text="{loc:Translate Lighting_Follow_Mode_Desc}" FontSize="{DynamicResource FontSizeCaption}"
-                                                               Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"
-                                                               VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                                    <Button Grid.Column="1" Style="{StaticResource OriginalRButtonActionStyle}" Height="28" Padding="10,0"
-                                                            Click="BtnCustomizeModeColors_Click">
-                                                        <TextBlock Text="{loc:Translate Lighting_Customize_Mode_Colors}" FontSize="{DynamicResource FontSizeControl}"/>
-                                                    </Button>
-                                                </Grid>
-                                            </Border>
-                                        </StackPanel>
-                                    </Border>
-
-                                    <!-- Static Controls -->
-                                    <Border x:Name="PanelStaticControls" services:Motion.Reveal="True" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,10">
-                                        <StackPanel>
+                                        <!-- Static Zone Options -->
+                                        <StackPanel Visibility="{Binding LightingStudio.ShowStaticZoneOptions, Converter={StaticResource BoolToVis}}">
                                             <controls:SettingSwitchRow Title="{loc:Translate Sync_All_Zones}"
                                                                        IsChecked="{Binding IsRgbSyncZonesEnabled, Mode=TwoWay}"
-                                                                       Visibility="{Binding LightingStudio.IsZoneKeyboard, Converter={StaticResource BoolToVis}}"
-                                                                       Margin="0,0,0,6"/>
+                                                                       Margin="0,2,0,4"/>
 
-                                            <Grid Margin="0,2,0,10" Visibility="{Binding LightingStudio.IsZoneKeyboard, Converter={StaticResource BoolToVis}}">
+                                            <Grid Margin="{StaticResource StandardRowMargin}">
                                                 <Grid.Style>
                                                     <Style TargetType="Grid">
                                                         <Setter Property="Visibility" Value="Visible"/>
@@ -260,7 +560,7 @@
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock Text="{loc:Translate Preset_Themes}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
-                                                <ComboBox Grid.Column="1" x:Name="ComboPresetStatic" SelectedIndex="0" MinWidth="185" MaxDropDownHeight="360"
+                                                <ComboBox Grid.Column="1" x:Name="ComboPresetStatic" SelectedIndex="0" MinWidth="175" MaxDropDownHeight="360"
                                                           HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
                                                           SelectionChanged="ComboPresetStatic_SelectionChanged" AutomationProperties.AutomationId="Lighting.ComboPresetStatic">
                                                     <ComboBoxItem Content="{loc:Translate Custom}" Tag="Custom"/>
@@ -274,242 +574,109 @@
                                                     <ComboBoxItem Content="{loc:Translate Aurora}" Tag="Aurora"/>
                                                 </ComboBox>
                                             </Grid>
-
-                                            <StackPanel x:Name="PanelIndividualZones" Visibility="{Binding LightingStudio.IsZoneKeyboard, Converter={StaticResource BoolToVis}}">
-                                                <StackPanel.Style>
-                                                    <Style TargetType="StackPanel">
-                                                        <Setter Property="Visibility" Value="Visible"/>
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsRgbSyncZonesEnabled}" Value="True">
-                                                                <Setter Property="Visibility" Value="Collapsed"/>
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </StackPanel.Style>
-                                                <controls:ColorSwatchPicker ItemsSource="{Binding ZoneColorChoices}"
-                                                                            SelectedIndex="{Binding SelectedZoneColorIndex, Mode=TwoWay}"
-                                                                            Margin="0,0,0,4"/>
-                                            </StackPanel>
                                         </StackPanel>
-                                    </Border>
 
-                                    <!-- Hardware Built-in Dynamic Controls -->
-                                    <Border x:Name="PanelDynamicControls" services:Motion.Reveal="True" Visibility="Collapsed"
-                                            Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,10">
-                                        <StackPanel>
-                                            <Grid Margin="{StaticResource StandardRowMargin}">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Text="{loc:Translate Effect}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
-                                                <ComboBox Grid.Column="1" x:Name="ComboDynamicSelect" MinWidth="185" MaxDropDownHeight="360"
-                                                          HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
-                                                          SelectionChanged="ComboDynamicSelect_SelectionChanged" AutomationProperties.AutomationId="Lighting.ComboDynamicSelect">
-                                                    <ComboBoxItem Content="{loc:Translate Breathing}" Tag="HW:1"/>
-                                                    <ComboBoxItem Content="{loc:Translate Neon_Wave}" Tag="HW:2"/>
-                                                    <ComboBoxItem Content="{loc:Translate Color_Wave}" Tag="HW:3"/>
-                                                    <ComboBoxItem Content="{loc:Translate Ripple}" Tag="HW:4"/>
-                                                    <ComboBoxItem Content="{loc:Translate Zoom}" Tag="HW:5"/>
-                                                    <ComboBoxItem Content="{loc:Translate Snake}" Tag="HW:6"/>
-                                                    <ComboBoxItem Content="{loc:Translate Disco}" Tag="HW:7"/>
-                                                </ComboBox>
-                                            </Grid>
-
-                                            <Grid Margin="{StaticResource StandardRowMargin}"
-                                                  Visibility="{Binding HasKeyboardLightingDirection, Converter={StaticResource BoolToVis}}">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Text="{loc:Translate Direction}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
-                                                <ComboBox Grid.Column="1" MinWidth="185" ItemsSource="{Binding KeyboardLightingDirections}"
-                                                          SelectedValuePath="Value" SelectedValue="{Binding KeyboardLightingDirection}">
-                                                    <ComboBox.ItemTemplate>
-                                                        <DataTemplate>
-                                                            <TextBlock Text="{Binding Name, Converter={StaticResource TranslateConverter}}"/>
-                                                        </DataTemplate>
-                                                    </ComboBox.ItemTemplate>
-                                                </ComboBox>
-                                            </Grid>
-
-                                            <controls:SettingSliderRow x:Name="SliderKbdAnimSpeed"
-                                                                       Title="{loc:Translate Animation_Speed}"
-                                                                       Minimum="1" Maximum="10" SmallChange="1" LargeChange="1"
-                                                                       TickFrequency="1" IsSnapToTickEnabled="True" SliderSnapStep="1"
-                                                                       Value="{Binding KeyboardAnimationSpeedLevel, Mode=TwoWay}"
-                                                                       ValueText="{Binding KeyboardAnimationSpeedLevel, StringFormat='{}{0:0}'}"
-                                                                       DraftValueChanged="NumericSlider_DraftValueChanged"
-                                                                       InputAutomationId="Lighting.SliderKbdAnimSpeed"/>
-                                        </StackPanel>
-                                    </Border>
-
-                                    <!-- Software & Studio Effects Controls -->
-                                    <Border x:Name="PanelSoftwareControls" services:Motion.Reveal="True" Visibility="Collapsed"
-                                            Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,10">
-                                        <StackPanel>
-                                            <Grid Margin="0,0,0,8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Text="{loc:Translate Effect}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
-                                                <ComboBox Grid.Column="1" x:Name="ComboSoftwareSelect" MinWidth="185" MaxDropDownHeight="360"
-                                                          HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
-                                                          SelectionChanged="ComboSoftwareSelect_SelectionChanged" AutomationProperties.AutomationId="Lighting.ComboSoftwareSelect">
-                                                    <ComboBoxItem Content="{loc:Translate Rainbow_Cycle}" Tag="DYN:RainbowCycle"/>
-                                                    <ComboBoxItem Content="{loc:Translate Police_Strobe}" Tag="DYN:PoliceStrobe"/>
-                                                    <ComboBoxItem Content="{loc:Translate Fire_Ember}" Tag="DYN:FireEmber"/>
-                                                    <ComboBoxItem Content="{loc:Translate Matrix_Cascade}" Tag="DYN:MatrixCascade"/>
-                                                    <ComboBoxItem Content="{loc:Translate Cylon_Scanner}" Tag="DYN:CylonScanner"/>
-                                                    <ComboBoxItem Content="{loc:Translate Aurora_Drift}" Tag="DYN:AuroraDrift"/>
-                                                    <ComboBoxItem Content="{loc:Translate Heartbeat}" Tag="DYN:Heartbeat"/>
-                                                    <ComboBoxItem Content="{loc:Translate Lightning_Storm}" Tag="DYN:LightningStorm"/>
-                                                    <ComboBoxItem Content="{loc:Translate Starlight}" Tag="DYN:Starlight"/>
-                                                    <ComboBoxItem Content="{loc:Translate Neon_Pulse}" Tag="DYN:NeonPulse"/>
-                                                    <ComboBoxItem Content="{loc:Translate Plasma_Orb}" Tag="DYN:PlasmaOrb"/>
-                                                    <ComboBoxItem Content="{loc:Translate Glitch_Storm}" Tag="DYN:GlitchStorm"/>
-                                                    <ComboBoxItem Content="{loc:Translate Bio_Hazard}" Tag="DYN:BioHazard"/>
-                                                    <ComboBoxItem Content="{loc:Translate Solar_Flare}" Tag="DYN:SolarFlare"/>
-                                                </ComboBox>
-                                            </Grid>
-
-                                            <!-- Searchable Studio Effect Library Picker + Browse Gallery -->
-                                            <Grid Margin="0,0,0,6">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <TextBox Grid.Column="0" Style="{StaticResource SearchTextBoxStyle}" Height="30"
-                                                         Tag="{loc:Translate Lighting_Search_Effects}" Margin="0,0,6,0"
-                                                         Text="{Binding LightingStudio.QuickSearch, UpdateSourceTrigger=PropertyChanged}"/>
-                                                <Button Grid.Column="1" Style="{StaticResource OriginalRButtonActionStyle}" Height="30" Padding="10,0"
-                                                        Click="BtnOpenGallery_Click" AutomationProperties.AutomationId="Lighting.BtnBrowseGallery">
-                                                    <TextBlock Text="{loc:Translate Lighting_Browse_Gallery}" FontSize="{DynamicResource FontSizeControl}"/>
-                                                </Button>
-                                            </Grid>
-
-                                            <!-- Favorites Quick Strip -->
-                                            <StackPanel Margin="0,2,0,6">
-                                                <StackPanel.Style>
-                                                    <Style TargetType="StackPanel">
-                                                        <Setter Property="Visibility" Value="Visible"/>
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding LightingStudio.FavoriteEffects.Count}" Value="0">
-                                                                <Setter Property="Visibility" Value="Collapsed"/>
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </StackPanel.Style>
-                                                <TextBlock Text="{loc:Translate Lighting_Favorites}" FontSize="{DynamicResource FontSizeCaption}"
-                                                           Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,4"/>
-                                                <ItemsControl ItemsSource="{Binding LightingStudio.FavoriteEffects}">
-                                                    <ItemsControl.ItemsPanel>
-                                                        <ItemsPanelTemplate>
-                                                            <WrapPanel/>
-                                                        </ItemsPanelTemplate>
-                                                    </ItemsControl.ItemsPanel>
-                                                    <ItemsControl.ItemTemplate>
-                                                        <DataTemplate>
-                                                            <Button Style="{StaticResource OriginalRButtonActionStyle}" Height="26" Padding="8,0" Margin="0,0,4,4"
-                                                                    Click="QuickEffectButton_Click" Tag="{Binding}">
-                                                                <TextBlock Text="{Binding DefaultName}" FontSize="{DynamicResource FontSizeCaption}"/>
-                                                            </Button>
-                                                        </DataTemplate>
-                                                    </ItemsControl.ItemTemplate>
-                                                </ItemsControl>
-                                            </StackPanel>
-
-                                            <!-- Quick Effect List -->
-                                            <ListBox x:Name="ListQuickEffects" MaxHeight="138"
-                                                     ItemsSource="{Binding LightingStudio.QuickEffects}"
-                                                     SelectedItem="{Binding LightingStudio.SelectedEffect, Mode=TwoWay}"
-                                                     Background="{DynamicResource ElevatedCardBgBrush}"
-                                                     BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
-                                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                                     Margin="0,0,0,8">
-                                                <ListBox.ItemTemplate>
+                                        <!-- Direction -->
+                                        <Grid Margin="{StaticResource StandardRowMargin}"
+                                              Visibility="{Binding LightingStudio.ShowDirectionSelector, Converter={StaticResource BoolToVis}}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{loc:Translate Direction}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
+                                            <ComboBox Grid.Column="1" MinWidth="175" ItemsSource="{Binding KeyboardLightingDirections}"
+                                                      SelectedValuePath="Value" SelectedValue="{Binding KeyboardLightingDirection}"
+                                                      AutomationProperties.AutomationId="Lighting.ComboDirection">
+                                                <ComboBox.ItemTemplate>
                                                     <DataTemplate>
-                                                        <TextBlock Text="{Binding DefaultName}" FontSize="{DynamicResource FontSizeControl}" Padding="4,2"/>
+                                                        <TextBlock Text="{Binding Name, Converter={StaticResource TranslateConverter}}"/>
                                                     </DataTemplate>
-                                                </ListBox.ItemTemplate>
-                                            </ListBox>
+                                                </ComboBox.ItemTemplate>
+                                            </ComboBox>
+                                        </Grid>
 
-                                            <!-- Software Speed -->
-                                            <controls:SettingSliderRow x:Name="SliderRgbSpeed"
-                                                                       Title="{loc:Translate Animation_Speed}"
-                                                                       Minimum="0" Maximum="100" SmallChange="1" LargeChange="5"
-                                                                       TickFrequency="5" IsSnapToTickEnabled="False"
-                                                                       Value="{Binding RgbSpeed, Mode=TwoWay}"
-                                                                       ValueText="{Binding RgbSpeed, StringFormat='{}{0:0}'}"
-                                                                       DraftValueChanged="NumericSlider_DraftValueChanged"
-                                                                       Visibility="{Binding LightingStudio.ShowSpeedControl, Converter={StaticResource BoolToVis}}"
-                                                                       InputAutomationId="Lighting.SliderRgbSpeed"/>
+                                        <!-- Hardware Speed -->
+                                        <controls:SettingSliderRow x:Name="SliderKbdAnimSpeed"
+                                                                   Title="{loc:Translate Animation_Speed}"
+                                                                   Minimum="1" Maximum="10" SmallChange="1" LargeChange="1"
+                                                                   TickFrequency="1" IsSnapToTickEnabled="True" SliderSnapStep="1"
+                                                                   Value="{Binding KeyboardAnimationSpeedLevel, Mode=TwoWay}"
+                                                                   ValueText="{Binding KeyboardAnimationSpeedLevel, StringFormat='{}{0:0}'}"
+                                                                   DraftValueChanged="NumericSlider_DraftValueChanged"
+                                                                   Visibility="{Binding LightingStudio.ShowHardwareSpeedControl, Converter={StaticResource BoolToVis}}"
+                                                                   InputAutomationId="Lighting.SliderKbdAnimSpeed"/>
 
-                                            <!-- Typing Effect Overlay -->
-                                            <Grid Margin="{StaticResource StandardRowMargin}"
-                                                  Visibility="{Binding LightingStudio.ShowOverlaySelector, Converter={StaticResource BoolToVis}}">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Text="{loc:Translate Lighting_Typing_Overlay}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,10,0"/>
-                                                <ComboBox Grid.Column="1" x:Name="ComboTypingOverlay" MinWidth="175" MaxDropDownHeight="300"
-                                                          ItemsSource="{Binding LightingStudio.OverlayEffects}"
-                                                          SelectedItem="{Binding LightingStudio.SelectedOverlay, Mode=TwoWay}"
-                                                          DisplayMemberPath="DefaultName"
-                                                          AutomationProperties.AutomationId="Lighting.ComboTypingOverlay"/>
-                                            </Grid>
-                                        </StackPanel>
-                                    </Border>
+                                        <!-- Software Speed -->
+                                        <controls:SettingSliderRow x:Name="SliderRgbSpeed"
+                                                                   Title="{loc:Translate Animation_Speed}"
+                                                                   Minimum="0" Maximum="100" SmallChange="1" LargeChange="5"
+                                                                   TickFrequency="5" IsSnapToTickEnabled="False"
+                                                                   Value="{Binding RgbSpeed, Mode=TwoWay}"
+                                                                   ValueText="{Binding RgbSpeed, StringFormat='{}{0:0}'}"
+                                                                   DraftValueChanged="NumericSlider_DraftValueChanged"
+                                                                   Visibility="{Binding LightingStudio.ShowSoftwareSpeedControl, Converter={StaticResource BoolToVis}}"
+                                                                   InputAutomationId="Lighting.SliderRgbSpeed"/>
 
-                                    <!-- Backlight Timeout -->
-                                    <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0"
-                                            Visibility="{Binding ShowBacklightTimeout, Converter={StaticResource BoolToVis}}">
-                                        <controls:SettingSliderRow x:Name="SliderKbdTimeout"
-                                                                   Title="{loc:Translate Backlight_Timeout}"
-                                                                   Minimum="0" Maximum="120" SmallChange="10" LargeChange="30"
-                                                                   TickFrequency="10" IsSnapToTickEnabled="True" SliderSnapStep="10" Unit="s"
-                                                                   ZeroValueText="{loc:Translate Off}"
-                                                                   Value="{Binding KbdTimeoutSeconds, Mode=TwoWay}"
-                                                                   ValueText="{Binding KbdTimeoutDisplay}"
-                                                                   DraftValueChanged="TimeoutSlider_DraftValueChanged"
-                                                                   InputAutomationId="Lighting.SliderKbdTimeout"/>
-                                    </Border>
-                                </StackPanel>
+                                        <!-- Typing Effect Overlay -->
+                                        <Grid Margin="{StaticResource StandardRowMargin}"
+                                              Visibility="{Binding LightingStudio.ShowOverlaySelector, Converter={StaticResource BoolToVis}}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{loc:Translate Lighting_Typing_Overlay}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,10,0"/>
+                                            <ComboBox Grid.Column="1" x:Name="ComboTypingOverlay" MinWidth="175" MaxDropDownHeight="300"
+                                                      ItemsSource="{Binding LightingStudio.OverlayEffects}"
+                                                      SelectedItem="{Binding LightingStudio.SelectedOverlay, Mode=TwoWay}"
+                                                      DisplayMemberPath="DefaultName"
+                                                      AutomationProperties.AutomationId="Lighting.ComboTypingOverlay"/>
+                                        </Grid>
 
-                                <!-- RIGHT COLUMN: Color Editor & Reusable Profiles -->
-                                <StackPanel Grid.Column="2">
-                                    <Border x:Name="PanelStudioColors" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,10"
-                                            Visibility="{Binding LightingStudio.ShowColorControls, Converter={StaticResource BoolToVis}}">
-                                        <StackPanel>
-                                            <TextBlock Text="{loc:Translate Lighting_Colors_Header}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,8"/>
-                                            <lighting:ColorEditorPanel x:Name="StudioColorEditor"
-                                                                       ShowColor2="{Binding LightingStudio.ShowColor2Slot}"
-                                                                       ShowAutoColor="{Binding LightingStudio.ShowAutoColor}"
-                                                                       ShowEyedropper="True"
-                                                                       ShowPaintActions="True"/>
-                                        </StackPanel>
-                                    </Border>
+                                        <!-- Custom Animation Quick Action -->
+                                        <Button x:Name="BtnEditAnimations"
+                                                Style="{StaticResource OriginalRButtonActionStyle}"
+                                                Height="32"
+                                                Margin="0,6,0,0"
+                                                HorizontalAlignment="Stretch"
+                                                Click="BtnEditAnimations_Click"
+                                                Visibility="{Binding LightingStudio.ShowAnimationQuickAction, Converter={StaticResource BoolToVis}}"
+                                                AutomationProperties.AutomationId="Lighting.BtnEditAnimations">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <controls:ThemedIcon Data="{StaticResource Lucide.Play}" Width="13" Height="13" Margin="0,0,6,0"
+                                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                                <TextBlock Text="{loc:Translate Lighting_Edit_In_Animations}" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                </Border>
 
-                                    <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
-                                        <StackPanel>
-                                            <TextBlock Text="{loc:Translate Lighting_Profiles_Header}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,8"/>
-                                            <lighting:LightingProfilesPanel x:Name="ProfilesPanel"/>
-                                        </StackPanel>
-                                    </Border>
-                                </StackPanel>
+                                <!-- Colors Card -->
+                                <Border x:Name="CardColorEditor" Grid.Column="2" Grid.Row="0"
+                                        Style="{StaticResource OriginalSectionPanelStyle}" Margin="0"
+                                        Visibility="{Binding LightingStudio.ShowColorControls, Converter={StaticResource BoolToVis}}">
+                                    <StackPanel>
+                                        <TextBlock Text="{loc:Translate Lighting_Colors_Header}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,10"/>
+                                        <lighting:ColorEditorPanel x:Name="StudioColorEditor"
+                                                                   ShowColor2="{Binding LightingStudio.ShowColor2Slot}"
+                                                                   ShowAutoColor="{Binding LightingStudio.ShowAutoColor}"
+                                                                   ShowEyedropper="True"
+                                                                   ShowPaintActions="{Binding LightingStudio.ShowPaintActions}"/>
+                                    </StackPanel>
+                                </Border>
                             </Grid>
+
+                            <!-- Row 3: Compact Profile Toolbar -->
+                            <lighting:LightingProfilesPanel x:Name="ProfilesPanel"/>
                         </StackPanel>
 
                         <!-- TAB 2: EFFECT GALLERY -->
                         <Border x:Name="PanelTabGallery" Visibility="Collapsed" services:Motion.Reveal="True"
-                                Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,10">
+                                Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
                             <lighting:EffectGalleryPanel x:Name="GalleryPanel"/>
                         </Border>
 
                         <!-- TAB 3: ANIMATIONS -->
-                        <StackPanel x:Name="PanelTabAnimations" Visibility="Collapsed" services:Motion.Reveal="True" Margin="0,0,0,10">
+                        <StackPanel x:Name="PanelTabAnimations" Visibility="Collapsed" services:Motion.Reveal="True" Margin="0">
                             <lighting:AnimationEditorPanel x:Name="AnimEditorPanel"/>
                         </StackPanel>
                     </StackPanel>
@@ -648,7 +815,7 @@
                     <!-- SECTION 3: AUXILIARY OEM DEVICE EDITOR                -->
                     <!-- (Dynamic Bar(s), Cover/Base Logo, Turbo/Mode Key)     -->
                     <!-- ===================================================== -->
-                    <StackPanel Visibility="{Binding IsAuxiliaryDeviceEditorVisible, Converter={StaticResource BoolToVis}}">
+                    <StackPanel x:Name="SectionGenericDevice" Visibility="{Binding IsAuxiliaryDeviceEditorVisible, Converter={StaticResource BoolToVis}}">
                         <Border Style="{StaticResource OriginalSectionPanelStyle}"
                                 Visibility="{Binding IsModeKeyLightingDevice, Converter={StaticResource BoolToVis}}">
                             <controls:SettingSwitchRow Title="{loc:Translate Sync_With_Keyboard}"
@@ -796,52 +963,6 @@
                             </StackPanel>
                         </Border>
                     </StackPanel>
-
-                    <!-- ===================================================== -->
-                    <!-- SHARED COLLAPSIBLE MODE LIGHTING PALETTE              -->
-                    <!-- ===================================================== -->
-                    <Border x:Name="PanelSharedModeLighting" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
-                        <Expander x:Name="ExpanderLightingSettings" Header="{loc:Translate Lighting_Settings}" IsExpanded="False"
-                                  AutomationProperties.AutomationId="Lighting.ExpanderSettings">
-                            <StackPanel Margin="0,8,0,0">
-                                <controls:SettingSliderRow x:Name="SliderSharedModeBrightness"
-                                                           Title="{loc:Translate Brightness}"
-                                                           Minimum="0" Maximum="100" SmallChange="5" LargeChange="5"
-                                                           TickFrequency="5" IsSnapToTickEnabled="True" SliderSnapStep="5" Unit="%"
-                                                           Value="{Binding ModeLightingBrightness, Mode=TwoWay}"
-                                                           ValueText="{Binding ModeLightingBrightness, StringFormat='{}{0:0}%'}"
-                                                           DraftValueChanged="BrightnessSlider_DraftValueChanged"
-                                                           Margin="0,0,0,6"/>
-                                <controls:ColorSwatchPicker ItemsSource="{Binding KeyboardModeColorEditors}"
-                                                            SelectedItem="{Binding SelectedKeyboardModeColor, Mode=TwoWay}" Margin="0,0,0,12"/>
-                                <StackPanel HorizontalAlignment="Center">
-                                    <controls:ColorWheelControl x:Name="ModeColorWheel" Width="140" Height="140" HorizontalAlignment="Center" Margin="0,4,0,10"
-                                                                IsEnabled="{Binding HasSelectedKeyboardModeColor}"
-                                                                DraftColorChanged="ModeColorWheel_DraftColorChanged"
-                                                                SelectedColor="{Binding SelectedKeyboardModeColor.ColorHex, Converter={StaticResource DeviceHexColorConverter}, Mode=TwoWay}"/>
-                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                        <TextBlock Text="{loc:Translate Color}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                        <Border Width="22" Height="22" CornerRadius="4" BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1"
-                                                Background="{Binding DraftHex, ElementName=ModeColorWheel, FallbackValue='#00AEC7'}" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                        <TextBox x:Name="TextModeHexColor" Text="{Binding SelectedKeyboardModeColor.ColorHex, UpdateSourceTrigger=LostFocus}" Width="88" Height="30"
-                                                 Style="{StaticResource HexTextBoxStyle}" MaxLength="7" Padding="6,2"
-                                                 FontFamily="Consolas, Segoe UI" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
-                                                 HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                                                 IsEnabled="{Binding HasSelectedKeyboardModeColor}" AutomationProperties.AutomationId="Lighting.TextModeHexColor"/>
-                                    </StackPanel>
-                                    <Button x:Name="BtnResetModeColors" Style="{StaticResource OriginalRButtonActionStyle}"
-                                            Height="{StaticResource StandardActionHeight}" Padding="14,0" Margin="0,12,0,0"
-                                            HorizontalAlignment="Center" Command="{Binding ResetModeColorsCommand}"
-                                            AutomationProperties.AutomationId="Lighting.BtnResetModeColors">
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <controls:ThemedIcon Data="{StaticResource Lucide.RotateCcw}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                            <TextBlock Text="{loc:Translate Reset_to_Defaults}" VerticalAlignment="Center"/>
-                                        </StackPanel>
-                                    </Button>
-                                </StackPanel>
-                            </StackPanel>
-                        </Expander>
-                    </Border>
 
                 </StackPanel>
             </ScrollViewer>

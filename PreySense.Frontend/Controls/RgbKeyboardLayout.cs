@@ -226,6 +226,9 @@ public static class KeyboardLayoutGeometry
         return BuildPh1671(infos);
     }
 
+    internal static bool IsPredatorKey(string name) =>
+        string.Equals(Normalize(name), "PREDATORSENSE", StringComparison.Ordinal);
+
     private static string Normalize(string name)
     {
         string key = name.Replace(" (ANSI)", "", StringComparison.OrdinalIgnoreCase).Replace(" ", "").ToUpperInvariant();
@@ -256,6 +259,8 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault | FrameworkPropertyMetadataOptions.AffectsRender));
     public static readonly DependencyProperty IsPaintModeProperty = DependencyProperty.Register(nameof(IsPaintMode), typeof(bool), typeof(RgbKeyboardLayout),
         new FrameworkPropertyMetadata(false));
+    public static readonly DependencyProperty IsEraseModeProperty = DependencyProperty.Register(nameof(IsEraseMode), typeof(bool), typeof(RgbKeyboardLayout),
+        new FrameworkPropertyMetadata(false));
     public static readonly DependencyProperty PaintColorHexProperty = DependencyProperty.Register(nameof(PaintColorHex), typeof(string), typeof(RgbKeyboardLayout),
         new FrameworkPropertyMetadata(null));
     public static readonly DependencyProperty IsEyedropperActiveProperty = DependencyProperty.Register(nameof(IsEyedropperActive), typeof(bool), typeof(RgbKeyboardLayout),
@@ -271,6 +276,7 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     public string CommonColorHex { get => (string)GetValue(CommonColorHexProperty); set => SetValue(CommonColorHexProperty, value); }
     public bool UseIndividualColors { get => (bool)GetValue(UseIndividualColorsProperty); set => SetValue(UseIndividualColorsProperty, value); }
     public bool IsPaintMode { get => (bool)GetValue(IsPaintModeProperty); set => SetValue(IsPaintModeProperty, value); }
+    public bool IsEraseMode { get => (bool)GetValue(IsEraseModeProperty); set => SetValue(IsEraseModeProperty, value); }
     public string? PaintColorHex { get => (string?)GetValue(PaintColorHexProperty); set => SetValue(PaintColorHexProperty, value); }
     public bool IsEyedropperActive { get => (bool)GetValue(IsEyedropperActiveProperty); set => SetValue(IsEyedropperActiveProperty, value); }
     /// <summary>0 = per-key layout from KeysSource; 3 or 4 = physical keyboard rendered with 3 or 4 lighting zones.</summary>
@@ -298,6 +304,8 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     private Color? _lastAccentColor;
     private double _lastTextDpi = double.NaN;
     private IReadOnlyList<KeyboardKeyPlacement> _placements = Array.Empty<KeyboardKeyPlacement>();
+    private double[] _zoneDividerXs = Array.Empty<double>();
+    private double _maxLayoutBottom = 250;
     private bool _listening;
     private bool _isZoneLayout;
 
@@ -327,9 +335,50 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     private static readonly Typeface CachedTypeface = new("Segoe UI");
     private static readonly SolidColorBrush SelectionOverlayBrush = CreateFrozenBrush(Color.FromArgb(32, 128, 128, 128));
     private readonly Dictionary<Color, SolidColorBrush> _brushCache = new();
+    private readonly Dictionary<Color, Pen> _penCache = new();
     private Pen? _cachedAccentPen2;
     private Pen? _cachedAccentPen1;
     private Brush? _lastAccentBrush;
+    private int _hoveredPlacementIndex = -1;
+
+    private static readonly Geometry PredatorKeyGeometry = CreatePredatorKeyGeometry();
+    private static readonly Pen UnlitKeyRimPen = CreateFrozenPen(Color.FromRgb(49, 53, 62), 0.9);
+    private static readonly Pen TopBevelPen = CreateFrozenPen(Color.FromArgb(26, 255, 255, 255), 0.8);
+    private static readonly Pen HoverKeyRimPen = CreateFrozenPen(Color.FromArgb(145, 255, 255, 255), 1.2);
+    private static readonly Pen ZoneDividerPen = CreateZoneDividerPen();
+
+    // "Predator" and the Predator emblem are trademarks of Acer Incorporated, used descriptively
+    // to represent the physical PREDATORSENSE key legend on Acer Predator laptops.
+    private static Geometry CreatePredatorKeyGeometry()
+    {
+        var g = Geometry.Parse(
+            "F0 " +
+            "M 2.0,4.2 L 10.2,8.4 L 9.0,12.2 L 4.0,9.2 Z " +
+            "M 22.0,4.2 L 13.8,8.4 L 15.0,12.2 L 20.0,9.2 Z " +
+            "M 5.4,11.8 L 10.6,14.8 L 11.4,21.8 L 6.6,15.6 Z " +
+            "M 18.6,11.8 L 13.4,14.8 L 12.6,21.8 L 17.4,15.6 Z " +
+            "M 12.0,2.2 L 13.6,6.8 L 12.0,9.8 L 10.4,6.8 Z " +
+            "M 12.0,10.6 L 13.3,13.4 L 12.0,16.8 L 10.7,13.4 Z");
+        g.Freeze();
+        return g;
+    }
+
+    private static Pen CreateZoneDividerPen()
+    {
+        var pen = new Pen(CreateFrozenBrush(Color.FromArgb(72, 255, 255, 255)), 1.0)
+        {
+            DashStyle = new DashStyle(new[] { 3.0, 3.0 }, 0)
+        };
+        pen.Freeze();
+        return pen;
+    }
+
+    private static Pen CreateFrozenPen(Color color, double thickness)
+    {
+        var pen = new Pen(CreateFrozenBrush(color), thickness);
+        pen.Freeze();
+        return pen;
+    }
 
     private static SolidColorBrush CreateFrozenBrush(Color color)
     {
@@ -347,6 +396,18 @@ public sealed class RgbKeyboardLayout : FrameworkElement
             _brushCache[color] = brush;
         }
         return brush;
+    }
+
+    private Pen GetRimPen(Color color)
+    {
+        if (!_penCache.TryGetValue(color, out var pen))
+        {
+            if (_penCache.Count > 512) _penCache.Clear();
+            pen = new Pen(GetBrush(color), 1.0);
+            pen.Freeze();
+            _penCache[color] = pen;
+        }
+        return pen;
     }
 
     private void UpdateCursor() => Cursor = IsEyedropperActive ? Cursors.Cross : Cursors.Hand;
@@ -458,6 +519,27 @@ public sealed class RgbKeyboardLayout : FrameworkElement
             _placements = KeyboardLayoutGeometry.Build(_keys.Select(k => new LightingLedInfo(k.Index, k.Name)));
         }
 
+        if (_isZoneLayout && _placements.Count > 0)
+        {
+            int effectiveZones = ZoneCount is 3 or 4 ? ZoneCount : (_keys.Count == 3 ? 3 : 4);
+            var dividers = new List<double>(Math.Max(0, effectiveZones - 1));
+            for (int z = 0; z < effectiveZones - 1; z++)
+            {
+                double maxRight = _placements.Where(p => LightingCellGeometry.ZoneOf(p.Index, effectiveZones) == z)
+                    .Select(p => p.Bounds.Right).DefaultIfEmpty(0).Max();
+                double minLeft = _placements.Where(p => LightingCellGeometry.ZoneOf(p.Index, effectiveZones) == z + 1)
+                    .Select(p => p.Bounds.Left).DefaultIfEmpty(maxRight).Min();
+                if (maxRight > 0 && minLeft >= maxRight)
+                    dividers.Add((maxRight + minLeft) * 0.5);
+            }
+            _zoneDividerXs = dividers.ToArray();
+            _maxLayoutBottom = _placements.Max(p => p.Bounds.Bottom);
+        }
+        else
+        {
+            _zoneDividerXs = Array.Empty<double>();
+        }
+
         InvalidateMeasure();
         InvalidateVisual();
     }
@@ -538,9 +620,18 @@ public sealed class RgbKeyboardLayout : FrameworkElement
             commonColor = background;
 
         int effectiveZones = ZoneCount is 3 or 4 ? ZoneCount : (_keys.Count == 3 ? 3 : 4);
+        int hoveredZone = _isZoneLayout && _hoveredPlacementIndex >= 0
+            ? LightingCellGeometry.ZoneOf(_hoveredPlacementIndex, effectiveZones)
+            : -1;
         Span<LightingRgb> zoneAverages = stackalloc LightingRgb[effectiveZones];
         if (_hasLiveFrame && _isZoneLayout)
             LightingCellGeometry.AverageIntoZones(_liveFrame, zoneAverages);
+
+        if (_isZoneLayout && _zoneDividerXs.Length > 0)
+        {
+            foreach (double dx in _zoneDividerXs)
+                dc.DrawLine(ZoneDividerPen, new Point(dx, 0), new Point(dx, _maxLayoutBottom));
+        }
 
         foreach (var placement in _placements)
         {
@@ -597,10 +688,59 @@ public sealed class RgbKeyboardLayout : FrameworkElement
                 selected = selectionCount > 0 ? selection.Contains(key) : ReferenceEquals(key, selectedKey);
             }
 
-            Color tint = Color.FromRgb((byte)((background.R * 3 + rgb.R) / 4), (byte)((background.G * 3 + rgb.G) / 4), (byte)((background.B * 3 + rgb.B) / 4));
-            dc.DrawRoundedRectangle(GetBrush(tint), selected ? _cachedAccentPen2 : null, placement.Bounds, 4, 4);
-            var strip = new Rect(placement.Bounds.X + 4, placement.Bounds.Bottom - 5, Math.Max(1, placement.Bounds.Width - 8), 2);
-            dc.DrawRoundedRectangle(GetBrush(rgb), null, strip, 1, 1);
+            bool isLit = rgb.R > 6 || rgb.G > 6 || rgb.B > 6;
+            Color keyFill = isLit
+                ? Color.FromRgb(
+                    (byte)Math.Min(255, (background.R * 11 + rgb.R * 9) / 20),
+                    (byte)Math.Min(255, (background.G * 11 + rgb.G * 9) / 20),
+                    (byte)Math.Min(255, (background.B * 11 + rgb.B * 9) / 20))
+                : background;
+
+            bool isHovered = _isZoneLayout
+                ? hoveredZone >= 0 && LightingCellGeometry.ZoneOf(placement.Index, effectiveZones) == hoveredZone
+                : placement.Index == _hoveredPlacementIndex;
+
+            Pen? borderPen = selected
+                ? _cachedAccentPen2
+                : isHovered
+                    ? HoverKeyRimPen
+                    : isLit
+                        ? GetRimPen(Color.FromArgb(145, rgb.R, rgb.G, rgb.B))
+                        : UnlitKeyRimPen;
+
+            dc.DrawRoundedRectangle(GetBrush(keyFill), borderPen, placement.Bounds, 4.5, 4.5);
+
+            if (placement.Bounds.Width > 10 && placement.Bounds.Height > 10)
+            {
+                dc.DrawLine(
+                    TopBevelPen,
+                    new Point(placement.Bounds.X + 4, placement.Bounds.Y + 1),
+                    new Point(placement.Bounds.Right - 4, placement.Bounds.Y + 1));
+            }
+
+            if (isLit)
+            {
+                var glow = new Rect(placement.Bounds.X + 3, placement.Bounds.Bottom - 6, Math.Max(1, placement.Bounds.Width - 6), 3.5);
+                dc.DrawRoundedRectangle(GetBrush(Color.FromArgb(72, rgb.R, rgb.G, rgb.B)), null, glow, 1.5, 1.5);
+                var strip = new Rect(placement.Bounds.X + 4, placement.Bounds.Bottom - 4.5, Math.Max(1, placement.Bounds.Width - 8), 2.2);
+                dc.DrawRoundedRectangle(GetBrush(rgb), null, strip, 1.1, 1.1);
+            }
+
+            if (KeyboardLayoutGeometry.IsPredatorKey(placement.Name))
+            {
+                double iconSize = Math.Max(8, Math.Min(placement.Bounds.Width, placement.Bounds.Height) * 0.56);
+                double scaleFactor = iconSize / 24.0;
+                double offsetX = placement.Bounds.X + (placement.Bounds.Width - iconSize) / 2.0;
+                double offsetY = placement.Bounds.Y + (placement.Bounds.Height - iconSize) / 2.0 - (isLit ? 1.0 : 0.0);
+                var transform = new TransformGroup();
+                transform.Children.Add(new ScaleTransform(scaleFactor, scaleFactor));
+                transform.Children.Add(new TranslateTransform(offsetX, offsetY));
+                dc.PushTransform(transform);
+                dc.DrawGeometry(foreground, null, PredatorKeyGeometry);
+                dc.Pop();
+                continue;
+            }
+
             if (!_cachedKeyTexts.TryGetValue(placement.Index, out var text))
             {
                 double fontSize = placement.Bounds.Height < 26 || placement.Label.Contains('\n') || placement.Label.Length > 5 ? 9 : 11;
@@ -635,12 +775,13 @@ public sealed class RgbKeyboardLayout : FrameworkElement
             }
         }
 
-        if (IsPaintMode)
+        if (IsPaintMode || IsEraseMode)
         {
-            _paintErase = false;
+            bool erase = IsEraseMode;
+            _paintErase = erase;
             CaptureMouse();
             StrokeStarted?.Invoke();
-            PaintKeyAt(point, erase: false);
+            PaintKeyAt(point, erase);
             e.Handled = true;
             return;
         }
@@ -691,8 +832,6 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         var hit = _placements.FirstOrDefault(p => p.Bounds.Contains(point));
         if (hit == null) return null;
 
-        KeyPainted?.Invoke(hit.Index, hit.Name, erase);
-
         int editorIndex = ResolveEditorIndexForPlacement(hit.Index);
         var editor = _keys.FirstOrDefault(k => k.Index == editorIndex);
         if (editor == null) return null;
@@ -703,8 +842,25 @@ public sealed class RgbKeyboardLayout : FrameworkElement
             foreach (var item in _keys) item.ColorHex = CommonColorHex;
             SetCurrentValue(UseIndividualColorsProperty, true);
         }
-        if (!string.Equals(editor.ColorHex, targetColor, StringComparison.OrdinalIgnoreCase))
-            editor.ColorHex = targetColor;
+
+        if (_isZoneLayout && Selection.Count > 1 && Selection.Contains(editor))
+        {
+            int effectiveZones = ZoneCount is 3 or 4 ? ZoneCount : (_keys.Count == 3 ? 3 : 4);
+            foreach (var selZone in Selection.ToArray())
+            {
+                var rep = _placements.FirstOrDefault(p => LightingCellGeometry.ZoneOf(p.Index, effectiveZones) == selZone.Index);
+                KeyPainted?.Invoke(rep?.Index ?? hit.Index, rep?.Name ?? selZone.Name, erase);
+                if (!string.Equals(selZone.ColorHex, targetColor, StringComparison.OrdinalIgnoreCase))
+                    selZone.ColorHex = targetColor;
+            }
+        }
+        else
+        {
+            KeyPainted?.Invoke(hit.Index, hit.Name, erase);
+            if (!string.Equals(editor.ColorHex, targetColor, StringComparison.OrdinalIgnoreCase))
+                editor.ColorHex = targetColor;
+        }
+
         SetCurrentValue(SelectedKeyProperty, editor);
         AutomationProperties.SetName(this, "Keyboard: " + hit.Name);
         InvalidateVisual();
@@ -724,9 +880,18 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         {
             if (_keysByIndex.TryGetValue(index, out var zoneEditor))
             {
-                Selection.Clear();
-                Selection.Add(zoneEditor);
-                SetCurrentValue(SelectedKeyProperty, zoneEditor);
+                if (control || shift)
+                {
+                    if (Selection.Contains(zoneEditor)) Selection.Remove(zoneEditor);
+                    else Selection.Add(zoneEditor);
+                    SetCurrentValue(SelectedKeyProperty, Selection.LastOrDefault());
+                }
+                else
+                {
+                    Selection.Clear();
+                    Selection.Add(zoneEditor);
+                    SetCurrentValue(SelectedKeyProperty, zoneEditor);
+                }
                 AutomationProperties.SetName(this, "Keyboard: " + zoneEditor.Name);
                 InvalidateVisual();
             }
@@ -811,9 +976,18 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     {
         base.OnMouseMove(e);
         var point = e.GetPosition(this);
-        if (IsPaintMode && _paintErase is bool erase)
+        var hovered = _placements.FirstOrDefault(p => p.Bounds.Contains(point));
+        int newHover = hovered?.Index ?? -1;
+        if (newHover != _hoveredPlacementIndex)
         {
-            bool pressed = erase ? e.RightButton == MouseButtonState.Pressed : e.LeftButton == MouseButtonState.Pressed;
+            _hoveredPlacementIndex = newHover;
+            InvalidateVisual();
+        }
+        if ((IsPaintMode || IsEraseMode || _paintErase == true) && _paintErase is bool erase)
+        {
+            bool pressed = erase
+                ? (e.RightButton == MouseButtonState.Pressed || (IsEraseMode && e.LeftButton == MouseButtonState.Pressed))
+                : e.LeftButton == MouseButtonState.Pressed;
             if (pressed)
             {
                 PaintKeyAt(point, erase);
@@ -864,7 +1038,7 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
-        if (_paintErase == false)
+        if (_paintErase == false || (IsEraseMode && _paintErase == true && e.LeftButton == MouseButtonState.Released))
         {
             _paintErase = null;
             ReleaseMouseCapture();
@@ -883,6 +1057,16 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         _paintErase = null;
         ReleaseMouseCapture();
         e.Handled = true;
+    }
+
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_hoveredPlacementIndex != -1)
+        {
+            _hoveredPlacementIndex = -1;
+            InvalidateVisual();
+        }
     }
 
     protected override void OnLostMouseCapture(MouseEventArgs e)

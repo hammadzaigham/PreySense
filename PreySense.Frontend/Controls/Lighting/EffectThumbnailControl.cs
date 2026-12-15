@@ -39,8 +39,10 @@ public sealed class EffectThumbnailControl : FrameworkElement
         _effect = effect;
         _topology = topology;
         _state = host.CreatePreviewState(effect.Id);
-        Height = 64;
+        Height = 72;
         SnapsToDevicePixels = true;
+        UseLayoutRounding = true;
+        RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.Linear);
     }
 
     public bool HoldsBitmap => _bitmap is not null;
@@ -75,11 +77,27 @@ public sealed class EffectThumbnailControl : FrameworkElement
             Array.Copy(_frameBuffer, _displayCells, LightingCellGeometry.CellCount);
         }
 
-        if (_hasRenderedOnce && _displayCells.AsSpan().SequenceEqual(_lastRendered))
-            return;
+        if (_hasRenderedOnce && _bitmap is not null)
+        {
+            var dpi = VisualTreeHelper.GetDpi(this);
+            double scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+            double scaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+            int targetWidth = Math.Max(8, (int)Math.Round(ActualWidth * scaleX));
+            int targetHeight = Math.Max(8, (int)Math.Round(ActualHeight * scaleY));
+            if (_bitmap.PixelWidth == targetWidth && _bitmap.PixelHeight == targetHeight &&
+                _displayCells.AsSpan().SequenceEqual(_lastRendered))
+                return;
+        }
 
         Array.Copy(_displayCells, _lastRendered, LightingCellGeometry.CellCount);
         Paint();
+    }
+
+    protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
+    {
+        base.OnRenderSizeChanged(sizeInfo);
+        if (_bitmap is not null)
+            _hasRenderedOnce = false;
     }
 
     public void Release()
@@ -150,7 +168,7 @@ public sealed class EffectThumbnailControl : FrameworkElement
         double scale = Math.Min((width - 2 * padX) / LightingCellGeometry.LayoutWidth, (height - 2 * padY) / LightingCellGeometry.LayoutHeight);
         double left = (width - LightingCellGeometry.LayoutWidth * scale) / 2.0;
         double top = (height - LightingCellGeometry.LayoutHeight * scale) / 2.0;
-        double plateRadius = Math.Min(width, height) * 0.14;
+        double plateRadius = Math.Clamp(Math.Min(width, height) * (6.0 / 72.0), 4.0, 24.0);
         double keyRadius = 7.0 * scale;
 
         Array.Fill(map, Gap);

@@ -1,7 +1,12 @@
 using System.Drawing;
+using System.IO;
 using PreySense.Core.Configuration;
 using PreySense.Frontend.Services;
+using PreySense.Lighting;
+using PreySense.Lighting.Layout;
+using PreySense.Lighting.Profiles;
 using PreySense.Rgb;
+using EngineRgb = PreySense.Lighting.Rgb;
 
 namespace PreySense.Frontend.ViewModels;
 
@@ -29,18 +34,14 @@ public partial class MainViewModel
         {
             if (IsCoverSyncWithKeyboard && (work & (LightingWork.Keyboard | LightingWork.Cover | LightingWork.Brightness)) != 0)
                 MirrorCoverFromKeyboard();
-            UpdateCoverSyncFrameHook();
 
             string selected = SelectedHexColor;
             string z1 = _zoneHexColors[0], z2 = _zoneHexColors[1], z3 = _zoneHexColors[2], z4 = _zoneHexColors[3];
             int brightness = RgbBrightness;
-            bool dyn = _lightingEffectTag.StartsWith("DYN:", StringComparison.Ordinal);
-            bool idleOff = dyn && _hw is ProductionHardwareService prod && prod.LightingEngine.IsIdleDimmed;
+            bool isSoftware = IsSoftwareEffectTag(_lightingEffectTag);
+            bool idleOff = isSoftware && _hw is ProductionHardwareService prod && prod.LightingEngine.IsIdleDimmed;
 
-            // Software-frame sync: stamp the live averaged frame so Mode Key matches Logo,
-            // and force keyboard brightness 0 while software idle has the backlight off.
-            // Cover Enabled/Brightness stay at the UI values so idle never persists Enabled=false.
-            if (work.HasFlag(LightingWork.Frame) && dyn)
+            if (work.HasFlag(LightingWork.Frame) && isSoftware)
             {
                 string live = AverageZoneHexColor();
                 selected = z1 = z2 = z3 = z4 = live;
@@ -48,13 +49,30 @@ public partial class MainViewModel
             if (idleOff)
                 brightness = 0;
 
+            Dictionary<string, string>? paintedKeys = null;
+            if (string.Equals(_lightingEffectTag, "RS:custom", StringComparison.OrdinalIgnoreCase))
+            {
+                paintedKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var k in KeyMap.Keys)
+                {
+                    var c = Effects.Painted[k.Cell];
+                    if (c != EngineRgb.Black)
+                        paintedKeys[k.Label] = c.ToString();
+                }
+            }
+
             return new(new()
             {
                 Brightness = brightness, Speed = RgbSpeed, BacklightTimeoutSeconds = KbdTimeoutSeconds,
                 SelectedColorHex = selected, SelectedZone = SelectedRgbZone, SyncZones = IsRgbSyncZonesEnabled,
                 Zone1ColorHex = z1, Zone2ColorHex = z2, Zone3ColorHex = z3, Zone4ColorHex = z4,
                 EffectTag = _lightingEffectTag, PresetTheme = _selectedZonePreset,
-                Direction = HasKeyboardLightingDirection ? KeyboardLightingDirection : _keyboardLightingDirection
+                Direction = HasKeyboardLightingDirection ? KeyboardLightingDirection : _keyboardLightingDirection,
+                SecondaryColorHex = SecondaryHexColor,
+                AutoColor = IsLightingAutoColor,
+                OverlayEffectId = LightingOverlayEffectId,
+                AnimationName = Effects.Animation.Animation?.Name ?? LightingAnimationName,
+                PaintedKeys = paintedKeys,
             }, new()
             {
                 Enabled = CoverBrightness > 0, Mode = CoverLightingMode, ColorHex = CoverHexColor,
@@ -72,57 +90,97 @@ public partial class MainViewModel
         return _lightingWorker.Submit(CaptureLighting(work));
     }
 
+    private static IEffect? ResolveSoftwareEffectForTag(string effectTag, bool isZoneKeyboard)
+    {
+        if (string.IsNullOrWhiteSpace(effectTag)) return null;
+        if (effectTag.StartsWith("RS:", StringComparison.Ordinal))
+            return Effects.Find(effectTag[3..]);
+        if (effectTag.StartsWith("DYN:", StringComparison.Ordinal))
+            return Effects.Find(LightingEditorViewModel.LegacyDynToEffectId(effectTag[4..], isZoneKeyboard));
+        return null;
+    }
+
+    private static EngineRgb ToEngineRgb(Color c) => new(c.R, c.G, c.B);
+
     internal void ApplyLightingRequest(LightingRequest request)
     {
         if (_disposed) return;
         var keyboard = request.Keyboard;
         var cover = request.Cover;
         var color = ParseColorOrDefault(keyboard.SelectedColorHex);
+        var color2 = ParseColorOrDefault(keyboard.SecondaryColorHex);
         bool keyboardMode = keyboard.EffectTag.Equals("MODE", StringComparison.OrdinalIgnoreCase)
             || keyboard.EffectTag.Equals("HW:Mode", StringComparison.OrdinalIgnoreCase);
         var sharedLighting = ConfigurationService.Instance.GetCurrent().Lighting;
         byte brightness = (byte)Math.Clamp(keyboardMode ? sharedLighting.ModeBrightness : keyboard.Brightness, 0, 100);
         bool fullKeyboard = request.Work.HasFlag(LightingWork.Keyboard);
         bool brightnessOnly = request.Work.HasFlag(LightingWork.Brightness);
+        bool isZoneKeyboard = !IsPerKeyKeyboard;
+        var softwareEffect = !keyboardMode ? ResolveSoftwareEffectForTag(keyboard.EffectTag, isZoneKeyboard) : null;
+        bool engineDrivesContinuous = false;
+
         if (fullKeyboard)
         {
-            bool isMode = keyboard.EffectTag.Equals("MODE", StringComparison.OrdinalIgnoreCase)
-                || keyboard.EffectTag.Equals("HW:Mode", StringComparison.OrdinalIgnoreCase);
-            bool dynamic = !isMode && keyboard.EffectTag.StartsWith("DYN:", StringComparison.Ordinal);
-            if (_hw is ProductionHardwareService prod)
+            if (keyboardMode)
             {
-                var engine = prod.LightingEngine;
-                if (!dynamic) engine.StopAndWait();
-                else if (Enum.TryParse<CustomEffectMode>(keyboard.EffectTag[4..], out var effect))
-                {
-                    engine.SetIdleTimeoutSeconds(keyboard.BacklightTimeoutSeconds);
-                    engine.ActiveBrushColor = color;
-                    if (engine.IsRunning && engine.CurrentMode == effect)
-                    {
-                        engine.SetBrightness(brightness);
-                        engine.SetSpeed((byte)Math.Clamp(keyboard.Speed, 0, 100));
-                    }
-                    else
-                    {
-                        engine.StopAndWait();
-                        engine.StartEffect(effect, brightness, keyboard.Speed);
-                    }
-                }
-            }
-            if (isMode)
-            {
+                if (_hw is ProductionHardwareService prodMode)
+                    prodMode.LightingEngine.Stop();
                 // Resolve on every apply; stale static colors cannot replace Mode.
                 var (z1, z2, z3, z4) = ModeKeyLighting.GetZoneColors(ActivePowerMode, sharedLighting.PowerModeColors);
                 _hw.SetRgbAllZones(
                     ParseColorOrDefault(z1), ParseColorOrDefault(z2),
                     ParseColorOrDefault(z3), ParseColorOrDefault(z4), brightness);
             }
-            else if (!dynamic)
+            else if (softwareEffect is not null)
             {
+                if (_hw is ProductionHardwareService prod)
+                {
+                    var engine = prod.LightingEngine;
+                    engine.IdleTimeoutSeconds = keyboard.BacklightTimeoutSeconds;
+                    double speedMultiplier = Math.Clamp(0.2 + (Math.Clamp(keyboard.Speed, 0, 100) / 100.0) * 2.8, 0.1, 4.0);
+                    int zoneCount = KeyboardZoneCount;
+
+                    if (softwareEffect == Effects.Animation
+                        && !string.IsNullOrWhiteSpace(keyboard.AnimationName)
+                        && Effects.Animation.Animation is null)
+                    {
+                        string animFolder = Path.Combine(
+                            Path.GetDirectoryName(ConfigurationService.Instance.ConfigPath) ?? AppContext.BaseDirectory,
+                            "lighting", "animations");
+                        if (AnimationStore.Load(keyboard.AnimationName, animFolder) is { } loadedAnim)
+                            Effects.Animation.Show(loadedAnim.Compile(), fromStart: true);
+                    }
+
+                    engine.UpdateSettings(s =>
+                    {
+                        s.Color = ToEngineRgb(color);
+                        s.Color2 = ToEngineRgb(color2);
+                        s.Speed = speedMultiplier;
+                        s.AutoColor = keyboard.AutoColor;
+                        s.ZoneCount = zoneCount;
+                    });
+                    engine.BrightnessPercent = brightness;
+                    engine.Overlay = !string.IsNullOrWhiteSpace(keyboard.OverlayEffectId)
+                        && Effects.Find(keyboard.OverlayEffectId) is { WorksAsOverlay: true } ov
+                            ? ov
+                            : null;
+                    engine.Effect = softwareEffect;
+                    prod.SyncAuxiliarySinkConfigs(sharedLighting);
+                    engine.Start();
+                    engineDrivesContinuous = engine.IsContinuousEffectSelected;
+                }
+            }
+            else
+            {
+                if (_hw is ProductionHardwareService prodHw)
+                    prodHw.LightingEngine.Stop();
+
                 if (keyboard.EffectTag.StartsWith("HW:", StringComparison.Ordinal) &&
                     int.TryParse(keyboard.EffectTag.AsSpan(3), out int mode) && mode != 0)
+                {
                     _hw.SetRgbHardwareEffect(mode, color.R, color.G, color.B, brightness, ToHidKeyboardSpeed(keyboard.Speed),
                         mode is 3 or 4 && keyboard.Direction is int direction ? AcerHidLightingProtocol.NativeDirection(direction) : (byte)1);
+                }
                 else
                 {
                     _hw.SetRgbAllZones(
@@ -135,20 +193,25 @@ public partial class MainViewModel
         {
             // Fn brightness already changed firmware; only update the cached/software-effect state.
             prod.Wmi.NoteBrightness(brightness);
-            if (prod.LightingEngine.IsRunning) prod.LightingEngine.SetBrightness(brightness);
+            if (prod.LightingEngine.IsRunning)
+            {
+                prod.LightingEngine.BrightnessPercent = brightness;
+                engineDrivesContinuous = prod.LightingEngine.IsContinuousEffectSelected;
+            }
         }
-        bool dynFrame = request.Work.HasFlag(LightingWork.Frame)
-            && keyboard.EffectTag.StartsWith("DYN:", StringComparison.Ordinal);
+
+        if (_hw is ProductionHardwareService prodState && !engineDrivesContinuous)
+            engineDrivesContinuous = prodState.LightingEngine.IsContinuousEffectSelected;
+
+        bool dynFrame = request.Work.HasFlag(LightingWork.Frame) && softwareEffect is not null;
         bool explicitCoverWrite = request.Work.HasFlag(LightingWork.Cover);
         bool coverWrite = explicitCoverWrite
-            || ((fullKeyboard || brightnessOnly) && cover.SyncWithKeyboard);
-        bool coverFrameWrite = dynFrame && cover.SyncWithKeyboard;
+            || ((fullKeyboard || brightnessOnly) && cover.SyncWithKeyboard && !engineDrivesContinuous);
+        bool coverFrameWrite = dynFrame && cover.SyncWithKeyboard && !engineDrivesContinuous;
         bool wroteCover = (coverWrite || coverFrameWrite) && _hw.IsCoverLightingAvailable;
         if (wroteCover)
         {
-            bool syncKeyboardMode = cover.SyncWithKeyboard &&
-                (keyboard.EffectTag.Equals("MODE", StringComparison.OrdinalIgnoreCase)
-                || keyboard.EffectTag.Equals("HW:Mode", StringComparison.OrdinalIgnoreCase));
+            bool syncKeyboardMode = cover.SyncWithKeyboard && keyboardMode;
             bool modeCover = syncKeyboardMode || cover.Mode == 4;
             bool coverEnabled = modeCover ? sharedLighting.ModeBrightness > 0 : cover.Enabled;
             int mode = !coverEnabled ? 0 : cover.SyncWithKeyboard
@@ -162,14 +225,19 @@ public partial class MainViewModel
                     : cover.SyncWithKeyboard ? brightness : cover.Brightness, 0, 100),
                 ToHidLogoSpeed(cover.SyncWithKeyboard ? keyboard.Speed : cover.Speed), coverEnabled);
         }
-        // Mode Key frame sync must run even when Cover sync is off (idle-off included).
-        bool wroteModeKey = (fullKeyboard || brightnessOnly || dynFrame)
-            && AnyModeKeySyncWithKeyboard() && ApplySyncedModeKeyDevices(keyboard);
-        // The keyboard and synced accessories can share a controller. Restore the
-        // timeout after their lighting writes so the configured idle duration wins.
-        if (fullKeyboard || request.Work.HasFlag(LightingWork.Timeout)
+
+        bool wroteModeKey = !engineDrivesContinuous
+            && (fullKeyboard || brightnessOnly || dynFrame)
+            && AnyModeKeySyncWithKeyboard()
+            && ApplySyncedModeKeyDevices(keyboard);
+
+        if ((fullKeyboard || request.Work.HasFlag(LightingWork.Timeout)
             || (explicitCoverWrite && wroteCover) || (brightnessOnly && (wroteCover || wroteModeKey)))
+            && !engineDrivesContinuous)
+        {
             TryApplyLightingTimeout(keyboard.BacklightTimeoutSeconds);
+        }
+
         if (request.Work.HasFlag(LightingWork.Save))
         {
             var brightnessTargets = brightnessOnly

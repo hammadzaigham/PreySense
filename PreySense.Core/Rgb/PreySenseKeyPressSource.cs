@@ -1,0 +1,57 @@
+// Copyright (C) 2026 Hammad Ahmed and PreySense contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using PreySense.Helpers;
+using PreySense.Lighting.Input;
+using PreySense.Lighting.Layout;
+
+namespace PreySense.Rgb;
+
+/// <summary>
+/// Reuses PreySense's active global <c>KeyboardHook</c> via <see cref="KeyboardActivity.PhysicalKeyScanDown"/>
+/// whenever available so reactive typing never installs a duplicate <c>WH_KEYBOARD_LL</c> hook.
+/// Falls back to <see cref="WindowsKeyHook"/> when no global hook is active.
+/// </summary>
+public sealed class PreySenseKeyPressSource : IKeyPressSource
+{
+    private readonly WindowsKeyHook? _fallbackHook;
+    private bool _disposed;
+
+    public event Action<int>? CellPressed;
+
+    public PreySenseKeyPressSource()
+    {
+        if (KeyboardActivity.HasActiveScanHook)
+        {
+            KeyboardActivity.PhysicalKeyScanDown += OnPhysicalKeyScanDown;
+        }
+        else
+        {
+            _fallbackHook = new WindowsKeyHook();
+            _fallbackHook.CellPressed += OnFallbackCellPressed;
+        }
+    }
+
+    private void OnPhysicalKeyScanDown(uint scanCode, bool extended)
+    {
+        if (_disposed) return;
+        if (ScanCodes.CellFor((int)scanCode, extended) is int cell) CellPressed?.Invoke(cell);
+    }
+
+    private void OnFallbackCellPressed(int cell)
+    {
+        if (!_disposed) CellPressed?.Invoke(cell);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        KeyboardActivity.PhysicalKeyScanDown -= OnPhysicalKeyScanDown;
+        if (_fallbackHook is not null)
+        {
+            _fallbackHook.CellPressed -= OnFallbackCellPressed;
+            _fallbackHook.Dispose();
+        }
+    }
+}

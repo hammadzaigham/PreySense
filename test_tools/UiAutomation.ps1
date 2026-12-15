@@ -412,9 +412,18 @@ try {
                 if ($label) { $item = $candidate; break }
             }
             if (!$item) { throw "Option '$Option' was not found." }
-            $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
-            $selected = @($selection.Current.GetSelection())
-            if ($selected.Count -ne 1 -or !$selected[0].Equals($item)) {
+            $selPattern = $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+            $selPattern.Select()
+            $selected = @()
+            for ($attempt = 0; $attempt -lt 5; $attempt++) {
+                $selected = @($selection.Current.GetSelection())
+                if ($selected.Count -eq 1 -and ($selected[0].Equals($item) -or $selected[0].Current.Name -eq $item.Current.Name)) {
+                    break
+                }
+                Start-Sleep -Milliseconds 30
+            }
+            $isConfirmed = ($selected.Count -eq 1 -and ($selected[0].Equals($item) -or $selected[0].Current.Name -eq $item.Current.Name)) -or $selPattern.Current.IsSelected
+            if (-not $isConfirmed) {
                 throw "ComboBox did not report '$Option' as selected."
             }
         } finally {

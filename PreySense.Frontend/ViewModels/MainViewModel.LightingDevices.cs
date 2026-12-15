@@ -231,7 +231,8 @@ public partial class MainViewModel
             if (value)
                 MirrorModeKeyEditorFromKeyboard();
             ScheduleDeviceLighting();
-            UpdateCoverSyncFrameHook();
+            if (_hw is ProductionHardwareService prod)
+                prod.SyncAuxiliarySinkConfigs(ConfigurationService.Instance.GetCurrent().Lighting);
         }
     }
     public bool IsModeKeyFollowMode =>

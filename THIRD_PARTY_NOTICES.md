@@ -199,3 +199,9 @@ The following upstream open-source projects informed hardware protocol documenta
 - **predator-sense** (`cleyton1986`, GPL-3.0)
 - **acer-predator-turbo-and-rgb-keyboard-linux-module** (`JafarAkhondali`, GPL-3.0)
 - **Linuwu-Sense** (`0x7375646F`, GPL-3.0)
+
+---
+
+## Trademarks & Descriptive Key Legends
+
+- **Acer Predator Key Emblem:** "Predator", "PredatorSense", "Nitro", and "NitroSense" are trademarks of Acer Incorporated, used purely descriptively to identify compatible laptops and physical keycap legends (`PREDATORSENSE` monochrome silhouette in `RgbKeyboardLayout`). PreySense is an independent open-source project and is not affiliated with or endorsed by Acer Incorporated.

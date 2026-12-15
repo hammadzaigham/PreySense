@@ -4,12 +4,15 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using PreySense.Frontend.Services;
+using PreySense.Frontend.Views;
 
 namespace PreySense.Frontend.Controls.Lighting;
 
@@ -79,10 +82,9 @@ public partial class AnimationEditorPanel : UserControl
 
     private readonly DispatcherTimer _saveTimer;
     private readonly DispatcherTimer _playTimer;
-    private readonly DispatcherTimer _deleteArmTimer;
     private readonly LightingRgb[] _liveBuffer = new LightingRgb[LightingCellGeometry.CellCount];
     private readonly List<EditFrame> _frames = [];
-    private readonly List<(Border Card, AnimationFrameThumb Thumb, TextBlock Label)> _thumbs = [];
+    private readonly List<(Border Card, AnimationFrameThumb Thumb, TextBlock IndexLabel, TextBlock DurationLabel)> _thumbs = [];
     private readonly List<(List<EditFrame> Frames, int Selected)> _undo = [];
     private readonly List<(List<EditFrame> Frames, int Selected)> _redo = [];
 
@@ -93,7 +95,7 @@ public partial class AnimationEditorPanel : UserControl
     private int _selectedIndex;
     private bool _loading;
     private bool _strokeOpen;
-    private bool _deleteArmed;
+    private bool _updatingTools;
     private string? _lastMergeKey;
     private DateTime _lastMergeUtc;
 
@@ -113,9 +115,6 @@ public partial class AnimationEditorPanel : UserControl
             _host.CopyLatestFrame(_liveBuffer);
             AnimKeyboard.UpdateLiveFrame(_liveBuffer);
         };
-
-        _deleteArmTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(3) };
-        _deleteArmTimer.Tick += (_, _) => DisarmDelete();
 
         AnimKeyboard.StrokeStarted += () =>
         {
@@ -140,6 +139,7 @@ public partial class AnimationEditorPanel : UserControl
             OnFrameEdited();
         };
         AnimKeyboard.PaintColorHex = BrushEditor.ActiveColor.ToHex();
+        SyncCanvasToolMode();
 
         Unloaded += (_, _) => FlushAndPause();
     }
@@ -155,11 +155,18 @@ public partial class AnimationEditorPanel : UserControl
             _ => 0
         };
         BrushEditor.AttachHost(host);
-        PopulateStarterCombo();
-        RefreshList();
+        PopulateStarterMenus();
 
         if (_currentName != null && !_host.AnimationExists(_currentName))
+        {
             _currentName = null;
+            _frames.Clear();
+            ClearHistory();
+            RebuildStrip();
+        }
+
+        RefreshList();
+
         if (_currentName is null && _host.ListAnimations().FirstOrDefault() is { } first)
             OpenAnimation(first);
         else
@@ -179,38 +186,41 @@ public partial class AnimationEditorPanel : UserControl
 
     public void FlushAndPause()
     {
+        if (_currentName != null && _frames.Count > 0 && (BoxHoldSeconds.IsKeyboardFocusWithin || BoxFadeSeconds.IsKeyboardFocusWithin))
+            CommitTimings();
         if (_saveTimer.IsEnabled) SaveCurrent();
         StopPlaying();
-        DisarmDelete();
     }
 
-    private void PopulateStarterCombo()
+    private void PopulateStarterMenus()
     {
+        PopulateStarterMenu(MenuFromStarter);
+        if (Resources["StarterContextMenu"] is ContextMenu starterMenu)
+            PopulateStarterMenu(starterMenu);
+    }
+
+    private void PopulateStarterMenu(ItemsControl container)
+    {
+        container.Items.Clear();
         if (_host is null) return;
-        _loading = true;
-        try
+        foreach (string starter in _host.StarterNames)
         {
-            var items = new List<string> { LocalizationService.Get("Lighting_Anim_From_Starter") };
-            items.AddRange(_host.StarterNames);
-            ComboStarters.ItemsSource = items;
-            ComboStarters.SelectedIndex = 0;
-        }
-        finally
-        {
-            _loading = false;
+            var item = new MenuItem { Header = starter };
+            item.Click += (_, _) => CreateFromStarter(starter);
+            container.Items.Add(item);
         }
     }
 
     private void RefreshList()
     {
         if (_host is null) return;
+        var names = _host.ListAnimations();
+
         _loading = true;
         try
         {
-            var names = _host.ListAnimations();
             ComboAnimations.ItemsSource = names;
             ComboAnimations.SelectedItem = _currentName != null && names.Contains(_currentName) ? _currentName : null;
-            BoxAnimName.Text = _currentName ?? string.Empty;
         }
         finally
         {
@@ -218,12 +228,19 @@ public partial class AnimationEditorPanel : UserControl
         }
 
         bool hasAnim = _currentName != null && _frames.Count > 0;
+        ComboAnimations.IsEnabled = names.Count > 0;
+        MenuDuplicateAnim.IsEnabled = _currentName != null;
+        MenuRenameAnim.IsEnabled = _currentName != null;
+        MenuExportAnim.IsEnabled = _currentName != null;
+        MenuDeleteAnim.IsEnabled = _currentName != null;
+        MenuFromStarter.IsEnabled = _host.StarterNames.Count > 0;
+        BtnEmptyStarter.IsEnabled = _host.StarterNames.Count > 0;
+
+        PanelEmptyState.Visibility = hasAnim ? Visibility.Collapsed : Visibility.Visible;
+        PanelPopulatedEditor.Visibility = hasAnim ? Visibility.Visible : Visibility.Collapsed;
         PanelFrameControls.IsEnabled = hasAnim;
-        BoxAnimName.IsEnabled = BtnRenameAnim.IsEnabled = BtnDeleteAnim.IsEnabled = BtnExportAnim.IsEnabled = BtnCopyAnim.IsEnabled = _currentName != null;
         BtnPlayAnim.IsEnabled = hasAnim;
         UpdateHistoryButtons();
-        if (_currentName == null)
-            TextSummary.Text = LocalizationService.Get("Lighting_Anim_Empty");
     }
 
     private void OpenAnimation(string name)
@@ -332,9 +349,14 @@ public partial class AnimationEditorPanel : UserControl
         if (any)
         {
             double totalLoop = _frames.Sum(f => Math.Max(1.0 / 60.0, f.Hold + f.Fade));
+            string summary = LocalizationService.Format("Lighting_Anim_Frames_Summary_0_1", _frames.Count, totalLoop);
             TextSummary.Text = _music == LightingMusicReaction.Beat
-                ? $"{LocalizationService.Format("Lighting_Anim_Frame_0_of_1", _selectedIndex + 1, _frames.Count)} · {LocalizationService.Get("Lighting_Anim_One_Per_Beat")}"
-                : $"{LocalizationService.Format("Lighting_Anim_Frame_0_of_1", _selectedIndex + 1, _frames.Count)} · {LocalizationService.Format("Lighting_Anim_Loop_Seconds_0", totalLoop)}";
+                ? $"{summary} · {LocalizationService.Get("Lighting_Anim_One_Per_Beat")}"
+                : summary;
+        }
+        else
+        {
+            TextSummary.Text = string.Empty;
         }
     }
 
@@ -346,53 +368,81 @@ public partial class AnimationEditorPanel : UserControl
         {
             int idx = i;
             var thumb = new AnimationFrameThumb(_frames[i].Cells);
-            var label = new TextBlock { FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 3, 0, 0) };
-            label.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+
+            var indexLabel = new TextBlock
+            {
+                FontSize = 11,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var durationLabel = new TextBlock
+            {
+                FontSize = 11,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            durationLabel.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+
+            var footer = new Grid { Margin = new Thickness(0, 4, 0, 0) };
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(indexLabel, 0);
+            Grid.SetColumn(durationLabel, 1);
+            footer.Children.Add(indexLabel);
+            footer.Children.Add(durationLabel);
 
             var stack = new StackPanel();
             stack.Children.Add(thumb);
-            stack.Children.Add(label);
+            stack.Children.Add(footer);
 
             var card = new Border
             {
                 BorderThickness = new Thickness(2),
                 CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(4),
+                Padding = new Thickness(6, 5, 6, 5),
                 Margin = new Thickness(0, 0, 6, 0),
                 Cursor = Cursors.Hand,
                 Child = stack
             };
             card.SetResourceReference(Border.BackgroundProperty, "ElevatedCardBgBrush");
-            if (i == _selectedIndex)
-                card.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
-            else
-                card.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
+            AutomationProperties.SetName(card, LocalizationService.Format("Lighting_Anim_Frame_0_of_1", idx + 1, _frames.Count));
 
             card.MouseLeftButtonDown += (_, _) => SelectFrame(idx);
             PanelStrip.Children.Add(card);
-            _thumbs.Add((card, thumb, label));
+            _thumbs.Add((card, thumb, indexLabel, durationLabel));
             UpdateThumb(i);
         }
+        ApplyStripSelectionVisuals(BtnPlayAnim.IsChecked == true ? -1 : _selectedIndex);
     }
 
     private void UpdateThumb(int index)
     {
         if (index < 0 || index >= _thumbs.Count || index >= _frames.Count) return;
-        var (_, thumb, label) = _thumbs[index];
+        var (_, thumb, indexLabel, durationLabel) = _thumbs[index];
         var f = _frames[index];
         thumb.Cells = f.Cells;
         thumb.InvalidateVisual();
-        label.Text = f.Fade > 0
-            ? $"{index + 1} · {f.Hold:0.##}s + {f.Fade:0.##}s"
-            : $"{index + 1} · {f.Hold:0.##}s";
+        indexLabel.Text = $"{index + 1}";
+        durationLabel.Text = f.Fade > 0
+            ? $"{f.Hold:0.##}s + {f.Fade:0.##}s"
+            : $"{f.Hold:0.##}s";
+    }
+
+    private void ApplyStripSelectionVisuals(int activeIndex)
+    {
+        for (int i = 0; i < _thumbs.Count; i++)
+        {
+            bool selected = i == activeIndex;
+            _thumbs[i].Card.SetResourceReference(Border.BorderBrushProperty, selected ? "AccentBrush" : "BorderSubtleBrush");
+            _thumbs[i].IndexLabel.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+            _thumbs[i].IndexLabel.SetResourceReference(TextBlock.ForegroundProperty, selected ? "TextPrimaryBrush" : "TextSecondaryBrush");
+        }
     }
 
     private void SelectFrame(int index)
     {
         _selectedIndex = Math.Clamp(index, 0, Math.Max(0, _frames.Count - 1));
         StopPlaying();
-        for (int i = 0; i < _thumbs.Count; i++)
-            _thumbs[i].Card.SetResourceReference(Border.BorderBrushProperty, i == _selectedIndex ? "AccentBrush" : "BorderSubtleBrush");
+        ApplyStripSelectionVisuals(_selectedIndex);
         ShowSelectedFrame();
         if (_currentName != null)
             _host?.ActivateAnimation(ToData(), pinnedFrame: _selectedIndex);
@@ -426,6 +476,7 @@ public partial class AnimationEditorPanel : UserControl
         _currentName = name;
         _selectedIndex = 0;
         if (!SaveCurrent()) return;
+        ClearNotice();
         RefreshList();
         RebuildStrip();
         ShowSelectedFrame();
@@ -448,14 +499,26 @@ public partial class AnimationEditorPanel : UserControl
         StartNewAnimation(_host.UniqueAnimationName(LocalizationService.Get("Lighting_Anim_Default_Stem")));
     }
 
-    private void ComboStarters_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void BtnAnimMenu_Click(object sender, RoutedEventArgs e)
     {
-        if (_loading || _host is null || ComboStarters.SelectedIndex <= 0) return;
-        if (ComboStarters.SelectedItem is not string starter) return;
+        if (AnimContextMenu is null) return;
+        AnimContextMenu.PlacementTarget = BtnAnimMenu;
+        AnimContextMenu.Placement = PlacementMode.Bottom;
+        AnimContextMenu.IsOpen = true;
+    }
+
+    private void BtnEmptyStarter_Click(object sender, RoutedEventArgs e)
+    {
+        if (Resources["StarterContextMenu"] is not ContextMenu menu || menu.Items.Count == 0) return;
+        menu.PlacementTarget = BtnEmptyStarter;
+        menu.Placement = PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    private void CreateFromStarter(string starter)
+    {
+        if (_host is null) return;
         var anim = _host.CreateStarterAnimation(starter, BrushEditor.ActiveColor);
-        _loading = true;
-        ComboStarters.SelectedIndex = 0;
-        _loading = false;
         if (anim is null) return;
 
         StopPlaying();
@@ -473,17 +536,185 @@ public partial class AnimationEditorPanel : UserControl
         StartNewAnimation(_host.UniqueAnimationName($"{_currentName} Copy"));
     }
 
+    private void MenuRenameAnim_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is null || _currentName is null) return;
+        string? next = PromptForAnimationName(_currentName);
+        if (string.IsNullOrWhiteSpace(next) || next == _currentName) return;
+
+        string old = _currentName;
+        _currentName = next;
+        if (!SaveCurrent())
+        {
+            _currentName = old;
+            return;
+        }
+        if (!string.Equals(next, old, StringComparison.OrdinalIgnoreCase))
+            _host.DeleteAnimation(old);
+        RefreshList();
+        ClearNotice();
+    }
+
+    private string? PromptForAnimationName(string currentName)
+    {
+        if (_host is null) return null;
+        string? result = null;
+        Window? owner = Window.GetWindow(this);
+
+        var dialog = new Window
+        {
+            Title = LocalizationService.Get("Lighting_Anim_Rename"),
+            MinWidth = 380,
+            MaxWidth = 480,
+            SizeToContent = SizeToContent.WidthAndHeight,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false,
+            WindowStyle = WindowStyle.None,
+            AllowsTransparency = false,
+            UseLayoutRounding = true,
+            SnapsToDevicePixels = true,
+            Owner = owner,
+            WindowStartupLocation = owner is not null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen
+        };
+
+        if (dialog.TryFindResource("AppWindowRenderingStyle") is Style windowStyle)
+            dialog.Style = windowStyle;
+        else
+        {
+            dialog.SetResourceReference(Control.BackgroundProperty, "WindowHostBgBrush");
+            dialog.SetResourceReference(Control.BorderBrushProperty, "WindowBgBrush");
+            dialog.BorderThickness = new Thickness(0);
+            WindowSystemShadow.SetEnable(dialog, true);
+        }
+
+        var shell = new Border();
+        shell.SetResourceReference(Border.StyleProperty, "AppWindowShellStyle");
+        shell.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "TextPrimaryBrush");
+        shell.SetResourceReference(System.Windows.Documents.TextElement.FontFamilyProperty, "AppFontFamily");
+
+        var rootGrid = new Grid();
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var titleBar = new WindowTitleBar { Subtitle = LocalizationService.Get("Lighting_Anim_Rename") };
+        titleBar.CloseClick += (_, _) => dialog.Close();
+        Grid.SetRow(titleBar, 0);
+        rootGrid.Children.Add(titleBar);
+
+        var contentStack = new StackPanel
+        {
+            Margin = dialog.TryFindResource("WindowContentMargin") is Thickness cm ? cm : new Thickness(14, 8, 14, 12)
+        };
+        var input = new TextBox
+        {
+            Height = 32,
+            Text = currentName,
+            Tag = LocalizationService.Get("Lighting_Anim_Name_Placeholder")
+        };
+        AutomationProperties.SetAutomationId(input, "Lighting.AnimRenameBox");
+        contentStack.Children.Add(input);
+
+        var errorText = new TextBlock
+        {
+            Visibility = Visibility.Collapsed,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 6, 0, 0)
+        };
+        errorText.SetResourceReference(TextBlock.FontSizeProperty, "FontSizeCaption");
+        errorText.SetResourceReference(TextBlock.ForegroundProperty, "WarningTextBrush");
+        contentStack.Children.Add(errorText);
+
+        Grid.SetRow(contentStack, 1);
+        rootGrid.Children.Add(contentStack);
+
+        var footer = new Border();
+        footer.SetResourceReference(Border.StyleProperty, "WindowFooterSurfaceStyle");
+        var buttonsPanel = new UniformGrid { Columns = 2, Rows = 1 };
+        buttonsPanel.SetResourceReference(UniformGrid.StyleProperty, "WindowFooterPanelStyle");
+
+        var cancelButton = new Button { Content = LocalizationService.Get("Cancel") };
+        cancelButton.SetResourceReference(Button.StyleProperty, "WindowFooterButtonStyle");
+        cancelButton.Click += (_, _) => dialog.Close();
+
+        var confirmButton = new Button
+        {
+            Content = LocalizationService.Get("Lighting_Anim_Rename"),
+            IsDefault = true
+        };
+        confirmButton.SetResourceReference(Button.StyleProperty, "PrimaryButtonStyle");
+        confirmButton.Click += (_, _) =>
+        {
+            string candidate = input.Text?.Trim() ?? string.Empty;
+            if (string.IsNullOrEmpty(candidate))
+            {
+                errorText.Text = LocalizationService.Get("Lighting_Anim_Name_Placeholder");
+                errorText.Visibility = Visibility.Visible;
+                input.Focus();
+                return;
+            }
+            if (candidate == currentName)
+            {
+                dialog.Close();
+                return;
+            }
+            if (!string.Equals(candidate, currentName, StringComparison.OrdinalIgnoreCase) && _host.AnimationExists(candidate))
+            {
+                errorText.Text = LocalizationService.Format("Lighting_Anim_Exists_0", candidate);
+                errorText.Visibility = Visibility.Visible;
+                input.Focus();
+                input.SelectAll();
+                return;
+            }
+            result = candidate;
+            dialog.Close();
+        };
+
+        buttonsPanel.Children.Add(cancelButton);
+        buttonsPanel.Children.Add(confirmButton);
+        footer.Child = buttonsPanel;
+        Grid.SetRow(footer, 2);
+        rootGrid.Children.Add(footer);
+
+        shell.Child = rootGrid;
+        dialog.Content = shell;
+
+        dialog.PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key == Key.Escape)
+            {
+                dialog.Close();
+                args.Handled = true;
+            }
+        };
+        dialog.Loaded += (_, _) =>
+        {
+            input.Focus();
+            input.SelectAll();
+        };
+
+        WindowTransition.PrepareModal(dialog);
+        using var _ = AutoHideScope.Enter();
+        dialog.ShowDialog();
+        return result;
+    }
+
     private void BtnDeleteAnim_Click(object sender, RoutedEventArgs e)
     {
         if (_host is null || _currentName is null) return;
-        if (!_deleteArmed)
+        var confirm = new CustomModalDialog
         {
-            _deleteArmed = true;
-            TextDeleteAnim.Text = LocalizationService.Get("Lighting_Confirm_Delete");
-            _deleteArmTimer.Start();
+            Owner = Window.GetWindow(this),
+            HeaderSubtitle = LocalizationService.Get("Lighting_Confirm_Delete"),
+            Message = _currentName,
+            ConfirmText = LocalizationService.Get("Delete"),
+            CancelText = LocalizationService.Get("Cancel"),
+            IsDestructiveConfirm = true,
+            ShowCancelButton = true
+        };
+        if (confirm.ShowDialog() != true)
             return;
-        }
-        DisarmDelete();
+
         _saveTimer.Stop();
         StopPlaying();
         _host.DeleteAnimation(_currentName);
@@ -495,39 +726,6 @@ public partial class AnimationEditorPanel : UserControl
         else { RebuildStrip(); ShowSelectedFrame(); }
     }
 
-    private void DisarmDelete()
-    {
-        _deleteArmTimer.Stop();
-        _deleteArmed = false;
-        TextDeleteAnim.Text = LocalizationService.Get("Delete");
-    }
-
-    private void BoxAnimName_KeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Enter) { RenameCurrent(); e.Handled = true; }
-    }
-
-    private void BtnRenameAnim_Click(object sender, RoutedEventArgs e) => RenameCurrent();
-
-    private void RenameCurrent()
-    {
-        if (_host is null || _currentName is null) return;
-        string next = BoxAnimName.Text?.Trim() ?? string.Empty;
-        if (string.IsNullOrEmpty(next) || next == _currentName) return;
-        if (!string.Equals(next, _currentName, StringComparison.OrdinalIgnoreCase) && _host.AnimationExists(next))
-        {
-            ShowNotice(LocalizationService.Format("Lighting_Anim_Exists_0", next), isError: true);
-            return;
-        }
-        string old = _currentName;
-        _currentName = next;
-        if (!SaveCurrent()) { _currentName = old; return; }
-        if (!string.Equals(next, old, StringComparison.OrdinalIgnoreCase))
-            _host.DeleteAnimation(old);
-        RefreshList();
-        ClearNotice();
-    }
-
     private void BtnImportAnim_Click(object sender, RoutedEventArgs e)
     {
         if (_host is null) return;
@@ -537,6 +735,7 @@ public partial class AnimationEditorPanel : UserControl
             Filter = "JSON (*.json)|*.json",
             Multiselect = true
         };
+        using var _ = AutoHideScope.Enter();
         if (dlg.ShowDialog() != true) return;
         string? last = null;
         foreach (string path in dlg.FileNames)
@@ -564,6 +763,7 @@ public partial class AnimationEditorPanel : UserControl
             DefaultExt = ".json",
             Filter = "JSON (*.json)|*.json"
         };
+        using var _ = AutoHideScope.Enter();
         if (dlg.ShowDialog() != true) return;
         try
         {
@@ -571,6 +771,55 @@ public partial class AnimationEditorPanel : UserControl
             ShowNotice(LocalizationService.Get("Lighting_Anim_Exported"), isError: false);
         }
         catch (Exception ex) { ShowNotice(ex.Message, isError: true); }
+    }
+
+    private void BtnPaintTool_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_updatingTools || BtnEraseTool is null || BtnBrushTool is null) return;
+        _updatingTools = true;
+        BtnEraseTool.IsChecked = false;
+        _updatingTools = false;
+        SyncCanvasToolMode();
+    }
+
+    private void BtnPaintTool_Unchecked(object sender, RoutedEventArgs e)
+    {
+        if (_updatingTools || BtnEraseTool is null || BtnBrushTool is null) return;
+        if (BtnEraseTool.IsChecked != true)
+        {
+            _updatingTools = true;
+            BtnBrushTool.IsChecked = true;
+            _updatingTools = false;
+        }
+        SyncCanvasToolMode();
+    }
+
+    private void BtnEraseTool_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_updatingTools || BtnEraseTool is null || BtnBrushTool is null) return;
+        _updatingTools = true;
+        BtnBrushTool.IsChecked = false;
+        _updatingTools = false;
+        SyncCanvasToolMode();
+    }
+
+    private void BtnEraseTool_Unchecked(object sender, RoutedEventArgs e)
+    {
+        if (_updatingTools || BtnEraseTool is null || BtnBrushTool is null) return;
+        if (BtnBrushTool.IsChecked != true)
+        {
+            _updatingTools = true;
+            BtnBrushTool.IsChecked = true;
+            _updatingTools = false;
+        }
+        SyncCanvasToolMode();
+    }
+
+    private void SyncCanvasToolMode()
+    {
+        if (AnimKeyboard is null || BtnBrushTool is null || BtnEraseTool is null) return;
+        AnimKeyboard.IsPaintMode = BtnBrushTool.IsChecked == true;
+        AnimKeyboard.IsEraseMode = BtnEraseTool.IsChecked == true;
     }
 
     private void BtnPlayAnim_Changed(object sender, RoutedEventArgs e)
@@ -582,14 +831,12 @@ public partial class AnimationEditorPanel : UserControl
     private void SetPlaying(bool on)
     {
         if (_host is null || _currentName is null) return;
-        TextPlayAnim.Text = LocalizationService.Get(on ? "Lighting_Stop" : "Lighting_Anim_Play");
         if (on)
         {
             var data = ToData();
             _host.ActivateAnimation(data, pinnedFrame: -1, fromStart: true);
             AnimationActivated?.Invoke(data);
-            foreach (var (card, _, _) in _thumbs)
-                card.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
+            ApplyStripSelectionVisuals(-1);
             _playTimer.Start();
         }
         else
@@ -604,11 +851,22 @@ public partial class AnimationEditorPanel : UserControl
         if (BtnPlayAnim.IsChecked != true) return;
         _loading = true;
         BtnPlayAnim.IsChecked = false;
-        TextPlayAnim.Text = LocalizationService.Get("Lighting_Anim_Play");
         _loading = false;
         _playTimer.Stop();
-        for (int i = 0; i < _thumbs.Count; i++)
-            _thumbs[i].Card.SetResourceReference(Border.BorderBrushProperty, i == _selectedIndex ? "AccentBrush" : "BorderSubtleBrush");
+        ApplyStripSelectionVisuals(_selectedIndex);
+        ShowSelectedFrame();
+    }
+
+    private void BtnFrameMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (FrameContextMenu is null) return;
+        MenuMoveEarlier.IsEnabled = _selectedIndex > 0;
+        MenuMoveLater.IsEnabled = _selectedIndex >= 0 && _selectedIndex < _frames.Count - 1;
+        MenuApplyTimesAll.IsEnabled = _frames.Count > 1;
+        MenuShiftCopy.IsEnabled = _frames.Count > 0 && _frames.Count < LightingAnimationData.MaxFrames;
+        FrameContextMenu.PlacementTarget = BtnFrameMenu;
+        FrameContextMenu.Placement = PlacementMode.Bottom;
+        FrameContextMenu.IsOpen = true;
     }
 
     private void TimingBox_KeyDown(object sender, KeyEventArgs e)
@@ -720,6 +978,7 @@ public partial class AnimationEditorPanel : UserControl
         _selectedIndex = target;
         RebuildStrip();
         OnFrameEdited();
+        if (_selectedIndex < _thumbs.Count) _thumbs[_selectedIndex].Card.BringIntoView();
     }
 
     private void BtnShiftLeft_Click(object sender, RoutedEventArgs e) => ShiftCopy(-1, 0);
@@ -803,13 +1062,14 @@ public partial class AnimationEditorPanel : UserControl
 
     private void UpdateHistoryButtons()
     {
-        BtnUndo.IsEnabled = _undo.Count > 0;
-        BtnRedo.IsEnabled = _redo.Count > 0;
+        bool active = _currentName != null && _frames.Count > 0;
+        BtnUndo.IsEnabled = active && _undo.Count > 0;
+        BtnRedo.IsEnabled = active && _redo.Count > 0;
     }
 
     private void RootAnimationEditor_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.OriginalSource is TextBox || !Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+        if (!IsVisible || _currentName is null || e.OriginalSource is TextBox || !Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
             return;
         bool shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
         if (e.Key == Key.Z && !shift) { StepHistory(_undo, _redo); e.Handled = true; }
@@ -818,10 +1078,24 @@ public partial class AnimationEditorPanel : UserControl
 
     private void ShowNotice(string text, bool isError)
     {
+        if (_currentName is null)
+        {
+            TextEmptyStatus.Text = text;
+            TextEmptyStatus.SetResourceReference(TextBlock.ForegroundProperty, isError ? "WarningTextBrush" : "AccentBrush");
+            TextEmptyStatus.Visibility = Visibility.Visible;
+            TextStatus.Visibility = Visibility.Collapsed;
+            return;
+        }
+
         TextStatus.Text = text;
         TextStatus.SetResourceReference(TextBlock.ForegroundProperty, isError ? "WarningTextBrush" : "AccentBrush");
         TextStatus.Visibility = Visibility.Visible;
+        TextEmptyStatus.Visibility = Visibility.Collapsed;
     }
 
-    private void ClearNotice() => TextStatus.Visibility = Visibility.Collapsed;
+    private void ClearNotice()
+    {
+        TextStatus.Visibility = Visibility.Collapsed;
+        TextEmptyStatus.Visibility = Visibility.Collapsed;
+    }
 }

@@ -22,6 +22,8 @@ public enum LightingSinkSyncMode
     IndependentStatic,
     IndependentHardwareEffect,
     Off,
+    /// <summary>Device is managed independently outside the unified keyboard render loop.</summary>
+    External,
 }
 
 /// <summary>Per-sink synchronization and independent fallback configuration.</summary>

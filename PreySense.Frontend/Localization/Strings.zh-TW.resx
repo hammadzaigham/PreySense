@@ -2200,7 +2200,7 @@
     <value>清除</value>
   </data>
   <data name="Lighting_Play_All" xml:space="preserve">
-    <value>全部輪播</value>
+    <value>全部播放</value>
   </data>
   <data name="Lighting_Play_All_Tooltip" xml:space="preserve">
     <value>依序在鍵盤上輪播所有顯示的效果</value>
@@ -2272,7 +2272,7 @@
     <value>打字</value>
   </data>
   <data name="Lighting_Cat_Keyboard" xml:space="preserve">
-    <value>鍵盤內建</value>
+    <value>內建燈效</value>
   </data>
   <data name="Lighting_CatDesc_Basic" xml:space="preserve">
     <value>純色、按鍵上色與自訂動畫。</value>
@@ -2462,5 +2462,44 @@
   </data>
   <data name="Lighting_Anim_Redo_Tooltip" xml:space="preserve">
     <value>重做 (Ctrl+Y)</value>
+  </data>
+  <data name="Lighting_Paint" xml:space="preserve">
+    <value>繪製</value>
+  </data>
+  <data name="Lighting_Erase" xml:space="preserve">
+    <value>擦除</value>
+  </data>
+  <data name="Lighting_Paint_Tooltip" xml:space="preserve">
+    <value>繪製按鍵或燈區（點擊或拖曳）</value>
+  </data>
+  <data name="Lighting_Erase_Tooltip" xml:space="preserve">
+    <value>擦除已繪製的按鍵或燈區</value>
+  </data>
+  <data name="Lighting_Customize" xml:space="preserve">
+    <value>自訂</value>
+  </data>
+  <data name="Lighting_Selected_0" xml:space="preserve">
+    <value>已選擇 {0}</value>
+  </data>
+  <data name="Lighting_Save_As" xml:space="preserve">
+    <value>另存新檔...</value>
+  </data>
+  <data name="Lighting_Frames_Header" xml:space="preserve">
+    <value>影格</value>
+  </data>
+  <data name="Lighting_Anim_Frames_Summary_0_1" xml:space="preserve">
+    <value>{0} 影格 · {1:0.#} 秒</value>
+  </data>
+  <data name="Lighting_Anim_Empty_Title" xml:space="preserve">
+    <value>尚無自訂動畫</value>
+  </data>
+  <data name="Lighting_Pause" xml:space="preserve">
+    <value>暫停</value>
+  </data>
+  <data name="Lighting_More_Actions" xml:space="preserve">
+    <value>更多動作</value>
+  </data>
+  <data name="Lighting_Edit_In_Animations" xml:space="preserve">
+    <value>在動畫中編輯</value>
   </data>
 </root>

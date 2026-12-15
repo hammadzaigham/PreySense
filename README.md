@@ -54,13 +54,17 @@ No installer is required. Settings live in `preysense.json` beside `PreySense.ex
 | :---: | :---: | :---: |
 | <img src="pics/v3.3.1/Games.png" alt="Game library" width="260"> | <img src="pics/v3.3.1/Game-Launcher.png" alt="Game Launcher" width="260"> | <img src="pics/v3.3.1/Game-Tuning.png" alt="Per-game tuning" width="260"> |
 
-| Lighting | Hardware tuning | Hardware Diagnostics |
+| Lighting Studio | Effect Gallery | Custom Animations |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.1/Lighting-Mode.png" alt="Lighting settings" width="260"> | <img src="pics/v3.3.1/Tuning-UsbC.png" alt="Tuning with USB-C power reporting" width="260"> | <img src="pics/v3.3.1/Hardware-Diagnostics.png" alt="Hardware Diagnostics" width="260"> |
+| <img src="pics/v3.4.4/Lighting.png" alt="Unified Lighting Studio with live preview" width="260"> | <img src="pics/v3.4.4/Lighting-Gallery.png" alt="Searchable Lighting Effect Gallery" width="260"> | <img src="pics/v3.4.4/Lighting-Animations.png" alt="Custom Animation Timeline Editor" width="260"> |
 
-| Performance overlay | Overlay settings | Graphite / Light / Glass / Predator |
+| Hardware tuning | Hardware Diagnostics | Graphite / Light / Glass / Predator |
 | :---: | :---: | :---: |
-| <img src="pics/Overlay.png" alt="Performance overlay" width="260"> | <img src="pics/Overlay-Settings.png" alt="Overlay settings" width="260"> | <img src="pics/Theme-Predator.png" alt="Predator theme" width="260"> |
+| <img src="pics/v3.3.1/Tuning-UsbC.png" alt="Tuning with USB-C power reporting" width="260"> | <img src="pics/v3.3.1/Hardware-Diagnostics.png" alt="Hardware Diagnostics" width="260"> | <img src="pics/Theme-Predator.png" alt="Predator theme" width="260"> |
+
+| Performance overlay | Overlay settings | |
+| :---: | :---: | :---: |
+| <img src="pics/Overlay.png" alt="Performance overlay" width="260"> | <img src="pics/Overlay-Settings.png" alt="Overlay settings" width="260"> | |
 
 </details>
 

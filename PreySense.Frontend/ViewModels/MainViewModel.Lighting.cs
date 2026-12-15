@@ -33,7 +33,24 @@ namespace PreySense.Frontend.ViewModels
         }
 
         private LightingEditorViewModel? _lightingStudio;
-        public LightingEditorViewModel LightingStudio => _lightingStudio ??= new LightingEditorViewModel(this);
+        public LightingEditorViewModel LightingStudio
+        {
+            get
+            {
+                if (_lightingStudio is null)
+                {
+                    var host = new Controls.Lighting.LocalLightingEditorHost(
+                        _hw is ProductionHardwareService prod ? prod.LightingEngine : null);
+                    _lightingStudio = new LightingEditorViewModel(this, host);
+                }
+                else if (_hw is ProductionHardwareService prod
+                    && _lightingStudio.Host is Controls.Lighting.LocalLightingEditorHost localHost)
+                {
+                    localHost.AttachEngine(prod.LightingEngine);
+                }
+                return _lightingStudio;
+            }
+        }
 
         public bool IsUnifiedKeyboardEditorVisible =>
             IsLegacyKeyboardEditorVisible || (IsDeviceLightingEditorVisible && IsPerKeyKeyboard);
@@ -76,6 +93,10 @@ namespace PreySense.Frontend.ViewModels
         [ObservableProperty] private int _rgbSpeed = 50;
         [ObservableProperty] private string _activeEffectName = "Mode";
         [ObservableProperty] private bool _isRgbSyncZonesEnabled = false;
+        [ObservableProperty] private string _secondaryHexColor = "#FF0080";
+        [ObservableProperty] private bool _isLightingAutoColor = false;
+        [ObservableProperty] private string? _lightingOverlayEffectId;
+        [ObservableProperty] private string? _lightingAnimationName;
 
         // Lighting Target Tabs (0 = Keyboard, 1 = Cover)
         [ObservableProperty] private int _selectedLightingTab = 0;
@@ -133,7 +154,6 @@ namespace PreySense.Frontend.ViewModels
         private readonly UiDebouncer _lightingDebouncer = new(TimeSpan.FromMilliseconds(80));
         // HID/EC keyboard brightness is a 0–100 byte; step matches hardware resolution.
         private const int BrightnessStep = 1;
-        private bool _coverSyncFrameHooked;
 
         private static int SnapBrightness(int value) =>
             Math.Clamp((int)Math.Round(value / (double)BrightnessStep) * BrightnessStep, 0, 100);
@@ -232,9 +252,29 @@ namespace PreySense.Frontend.ViewModels
             {
                 MirrorCoverFromKeyboard();
             }
-            UpdateCoverSyncFrameHook();
+            if (_hw is ProductionHardwareService prod)
+            {
+                var lighting = ConfigurationService.Instance.GetCurrent().Lighting;
+                lighting.Cover.SyncWithKeyboard = value;
+                prod.SyncAuxiliarySinkConfigs(lighting);
+            }
             ScheduleCoverLightingCommit();
         }
+
+        partial void OnSecondaryHexColorChanged(string value)
+        {
+            string normalized = NormalizeHex(value);
+            if (!string.Equals(value, normalized, StringComparison.Ordinal))
+            {
+                SecondaryHexColor = normalized;
+                return;
+            }
+            ScheduleKeyboardLightingCommit();
+        }
+
+        partial void OnIsLightingAutoColorChanged(bool value) => ScheduleKeyboardLightingCommit();
+        partial void OnLightingOverlayEffectIdChanged(string? value) => ScheduleKeyboardLightingCommit();
+        partial void OnLightingAnimationNameChanged(string? value) => ScheduleKeyboardLightingCommit();
 
         partial void OnIsRgbSyncZonesEnabledChanged(bool value)
         {
@@ -673,6 +713,22 @@ namespace PreySense.Frontend.ViewModels
                 _zoneHexColors[3] = NormalizeHex(kbd.Zone4ColorHex);
                 NotifyZoneColorProperties();
                 SelectedHexColor = _zoneHexColors[Math.Clamp(SelectedRgbZone - 1, 0, 3)];
+                SecondaryHexColor = NormalizeHex(kbd.SecondaryColorHex);
+                IsLightingAutoColor = kbd.AutoColor;
+                LightingOverlayEffectId = kbd.OverlayEffectId;
+                LightingAnimationName = kbd.AnimationName;
+                if (kbd.PaintedKeys is { Count: > 0 })
+                {
+                    PreySense.Lighting.Effects.Painted.Fill(PreySense.Lighting.Rgb.Black);
+                    foreach (var (keyLabel, hex) in kbd.PaintedKeys)
+                    {
+                        if (PreySense.Lighting.Layout.KeyMap.Find(keyLabel) is { } key
+                            && PreySense.Lighting.Rgb.TryParse(hex, out var rgb))
+                        {
+                            PreySense.Lighting.Effects.Painted[key.Cell] = rgb;
+                        }
+                    }
+                }
                 _lightingEffectTag = string.IsNullOrWhiteSpace(kbd.EffectTag) ? "MODE" : kbd.EffectTag;
                 string preset = string.IsNullOrWhiteSpace(kbd.PresetTheme) ? "Mode" : kbd.PresetTheme;
                 if (string.Equals(preset, "None", StringComparison.OrdinalIgnoreCase))
@@ -836,27 +892,17 @@ namespace PreySense.Frontend.ViewModels
                 effectTag.Equals("HW:Mode", StringComparison.OrdinalIgnoreCase))
                 return "Mode";
 
-            if (effectTag.StartsWith("DYN:", StringComparison.Ordinal) &&
-                Enum.TryParse<CustomEffectMode>(effectTag[4..], out var effect))
+            if (effectTag.StartsWith("RS:", StringComparison.Ordinal))
             {
-                return effect switch
-                {
-                    CustomEffectMode.RainbowCycle => "Rainbow_Cycle",
-                    CustomEffectMode.PoliceStrobe => "Police_Strobe",
-                    CustomEffectMode.FireEmber => "Fire_Ember",
-                    CustomEffectMode.MatrixCascade => "Matrix_Cascade",
-                    CustomEffectMode.CylonScanner => "Cylon_Scanner",
-                    CustomEffectMode.AuroraDrift => "Aurora_Drift",
-                    CustomEffectMode.Heartbeat => "Heartbeat",
-                    CustomEffectMode.LightningStorm => "Lightning_Storm",
-                    CustomEffectMode.Starlight => "Starlight",
-                    CustomEffectMode.NeonPulse => "Neon_Pulse",
-                    CustomEffectMode.PlasmaOrb => "Plasma_Orb",
-                    CustomEffectMode.GlitchStorm => "Glitch_Storm",
-                    CustomEffectMode.BioHazard => "Bio_Hazard",
-                    CustomEffectMode.SolarFlare => "Solar_Flare",
-                    _ => effect.ToString()
-                };
+                string raw = PreySense.Lighting.Effects.Find(effectTag[3..])?.Name ?? effectTag[3..];
+                return Controls.Lighting.LocalLightingEditorHost.TitleCaseEffectName(raw);
+            }
+
+            if (effectTag.StartsWith("DYN:", StringComparison.Ordinal))
+            {
+                string mapped = LightingEditorViewModel.LegacyDynToEffectId(effectTag[4..], isZone: false);
+                string raw = PreySense.Lighting.Effects.Find(mapped)?.Name ?? effectTag[4..];
+                return Controls.Lighting.LocalLightingEditorHost.TitleCaseEffectName(raw);
             }
 
             if (effectTag.StartsWith("HW:", StringComparison.Ordinal) &&

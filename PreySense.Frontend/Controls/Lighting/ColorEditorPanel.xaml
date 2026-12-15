@@ -5,49 +5,57 @@
              xmlns:loc="clr-namespace:PreySense.Frontend.Services"
              x:Name="RootColorEditor">
     <StackPanel>
-        <!-- Color 1 / Color 2 selector chips -->
+        <!-- Color 1 / Color 2 selector chips (collapsed cleanly when ShowColor2 is false) -->
         <StackPanel x:Name="PanelColorSlots" Orientation="Horizontal" Margin="0,0,0,10">
             <RadioButton x:Name="RadioColor1" GroupName="LightingStudioColorSlot" IsChecked="True"
-                         Style="{StaticResource SegmentedTabRadioStyle}" Height="32" Padding="10,4" Margin="0,0,6,0"
+                         Style="{StaticResource SegmentedTabRadioStyle}" Height="30" Padding="10,0" Margin="0,0,6,0"
                          Checked="ColorSlot_Checked" AutomationProperties.AutomationId="Lighting.ColorSlot1">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border x:Name="SwatchColor1" Width="14" Height="14" CornerRadius="7" BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1" Margin="0,0,6,0"/>
-                    <TextBlock Text="{loc:Translate Lighting_Color_1}" VerticalAlignment="Center"/>
+                    <Border x:Name="SwatchColor1" Width="12" Height="12" CornerRadius="6"
+                            BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1" Margin="0,0,6,0"/>
+                    <TextBlock Text="{loc:Translate Lighting_Color_1}" FontSize="{DynamicResource FontSizeControl}" VerticalAlignment="Center"/>
                 </StackPanel>
             </RadioButton>
             <RadioButton x:Name="RadioColor2" GroupName="LightingStudioColorSlot"
-                         Style="{StaticResource SegmentedTabRadioStyle}" Height="32" Padding="10,4" Margin="0"
+                         Style="{StaticResource SegmentedTabRadioStyle}" Height="30" Padding="10,0" Margin="0"
                          Checked="ColorSlot_Checked" AutomationProperties.AutomationId="Lighting.ColorSlot2">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border x:Name="SwatchColor2" Width="14" Height="14" CornerRadius="7" BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1" Margin="0,0,6,0"/>
-                    <TextBlock Text="{loc:Translate Lighting_Color_2}" VerticalAlignment="Center"/>
+                    <Border x:Name="SwatchColor2" Width="12" Height="12" CornerRadius="6"
+                            BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1" Margin="0,0,6,0"/>
+                    <TextBlock Text="{loc:Translate Lighting_Color_2}" FontSize="{DynamicResource FontSizeControl}" VerticalAlignment="Center"/>
                 </StackPanel>
             </RadioButton>
         </StackPanel>
 
-        <!-- Color Wheel + Hex & RGB -->
-        <Grid Margin="0,0,0,10">
+        <!-- Color Wheel (left) + Hex/Preview/Eyedropper & Swatches (right) -->
+        <Grid Margin="0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
-            <controls:ColorWheelControl x:Name="Wheel" Grid.Column="0" Width="136" Height="136"
-                                        HorizontalAlignment="Left" VerticalAlignment="Center"
+            <controls:ColorWheelControl x:Name="Wheel" Grid.Column="0" Width="134" Height="134"
+                                        HorizontalAlignment="Left" VerticalAlignment="Top"
                                         DraftColorChanged="Wheel_DraftColorChanged"
                                         ColorChanged="Wheel_ColorChanged"/>
 
-            <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,8">
-                    <Border x:Name="PreviewSwatch" Width="26" Height="26" CornerRadius="5"
+            <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Top">
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Border x:Name="PreviewSwatch" Grid.Column="0" Width="30" Height="30" CornerRadius="6"
                             BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1"
-                            Margin="0,0,8,0" VerticalAlignment="Center"/>
-                    <TextBox x:Name="BoxHex" Width="88" Height="28" Style="{StaticResource HexTextBoxStyle}"
+                            Margin="0,0,6,0" VerticalAlignment="Center"/>
+                    <TextBox x:Name="BoxHex" Grid.Column="1" Height="30" Style="{StaticResource HexTextBoxStyle}" Padding="6,0"
                              MaxLength="7" FontFamily="Consolas, Segoe UI" FontSize="{DynamicResource FontSizeBody}"
                              FontWeight="SemiBold" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                              TextChanged="BoxHex_TextChanged" AutomationProperties.AutomationId="Lighting.StudioHexInput"/>
-                    <ToggleButton x:Name="BtnEyedropper" Height="28" Padding="8,0" Margin="6,0,0,0"
-                                  Cursor="Hand" ToolTip="{loc:Translate Lighting_Eyedropper_Tooltip}"
+                    <ToggleButton x:Name="BtnEyedropper" Grid.Column="2" Width="30" Height="30" Padding="0" Margin="6,0,0,0"
+                                  Cursor="Hand" FocusVisualStyle="{StaticResource KeyboardFocusVisualStyle}"
+                                  ToolTip="{loc:Translate Lighting_Eyedropper_Tooltip}"
                                   AutomationProperties.Name="{loc:Translate Lighting_Eyedropper}"
                                   AutomationProperties.AutomationId="Lighting.BtnEyedropper"
                                   Checked="BtnEyedropper_Changed" Unchecked="BtnEyedropper_Changed">
@@ -65,12 +73,24 @@
                                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                             </Border>
                                             <ControlTemplate.Triggers>
-                                                <Trigger Property="IsMouseOver" Value="True">
+                                                <MultiTrigger>
+                                                    <MultiTrigger.Conditions>
+                                                        <Condition Property="IsMouseOver" Value="True"/>
+                                                        <Condition Property="IsChecked" Value="False"/>
+                                                    </MultiTrigger.Conditions>
                                                     <Setter TargetName="Bg" Property="Background" Value="{DynamicResource ButtonHoverBrush}"/>
-                                                </Trigger>
+                                                    <Setter TargetName="Bg" Property="BorderBrush" Value="{DynamicResource BorderMainBrush}"/>
+                                                </MultiTrigger>
                                                 <Trigger Property="IsChecked" Value="True">
                                                     <Setter TargetName="Bg" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                                                    <Setter TargetName="Bg" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
                                                     <Setter Property="Foreground" Value="{DynamicResource TextOnAccentBrush}"/>
+                                                </Trigger>
+                                                <Trigger Property="IsEnabled" Value="False">
+                                                    <Setter TargetName="Bg" Property="Background" Value="{DynamicResource DisabledControlBrush}"/>
+                                                    <Setter TargetName="Bg" Property="BorderBrush" Value="Transparent"/>
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+                                                    <Setter Property="Cursor" Value="Arrow"/>
                                                 </Trigger>
                                             </ControlTemplate.Triggers>
                                         </ControlTemplate>
@@ -78,25 +98,52 @@
                                 </Setter>
                             </Style>
                         </ToggleButton.Style>
-                        <TextBlock Text="{loc:Translate Lighting_Eyedropper}" FontSize="{DynamicResource FontSizeControl}" FontWeight="Medium"/>
+                        <controls:ThemedIcon Data="{StaticResource Lucide.Pipette}" Width="14" Height="14"
+                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
                     </ToggleButton>
-                </StackPanel>
+                </Grid>
 
                 <!-- Swatches -->
                 <TextBlock Text="{loc:Translate Lighting_Saved_Swatches}" FontSize="{DynamicResource FontSizeCaption}"
-                           Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,4"/>
+                           Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,6"/>
                 <WrapPanel x:Name="PanelSwatches" Orientation="Horizontal"/>
             </StackPanel>
         </Grid>
 
-        <!-- Auto color + Fill / Clear -->
-        <StackPanel x:Name="PanelColorActions" Orientation="Vertical">
+        <!-- Auto color + Paint Actions (collapses cleanly with zero trailing gap when both are hidden) -->
+        <StackPanel x:Name="PanelColorActions" Orientation="Vertical" Margin="0,10,0,0">
+            <StackPanel.Style>
+                <Style TargetType="StackPanel">
+                    <Setter Property="Visibility" Value="Visible"/>
+                    <Style.Triggers>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding ShowAutoColor, ElementName=RootColorEditor}" Value="False"/>
+                                <Condition Binding="{Binding ShowPaintActions, ElementName=RootColorEditor}" Value="False"/>
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                        </MultiDataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </StackPanel.Style>
+            <Border Height="1" Background="{DynamicResource SeparatorBrush}" Margin="0,0,0,8"/>
             <controls:SettingSwitchRow x:Name="SwitchAutoColor"
                                        Title="{loc:Translate Lighting_Auto_Color}"
+                                       Margin="0"
                                        ToggleButton.Checked="SwitchAutoColor_Changed"
                                        ToggleButton.Unchecked="SwitchAutoColor_Changed"
                                        InputAutomationId="Lighting.SwitchAutoColor"/>
-            <UniformGrid x:Name="GridPaintActions" Columns="2" Margin="0,4,0,0">
+            <UniformGrid x:Name="GridPaintActions" Columns="2">
+                <UniformGrid.Style>
+                    <Style TargetType="UniformGrid">
+                        <Setter Property="Margin" Value="0,4,0,0"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding ShowAutoColor, ElementName=RootColorEditor}" Value="False">
+                                <Setter Property="Margin" Value="0"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </UniformGrid.Style>
                 <Button x:Name="BtnFillKeys" Style="{StaticResource OriginalRButtonActionStyle}"
                         Height="32" Margin="0,0,4,0" Click="BtnFillKeys_Click"
                         AutomationProperties.AutomationId="Lighting.BtnFillAll">

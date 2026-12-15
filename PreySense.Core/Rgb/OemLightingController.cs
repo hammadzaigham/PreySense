@@ -4,6 +4,7 @@ using System.ServiceProcess;
 using System.Text;
 using PreySense.Core.Configuration;
 using PreySense.Core.Services;
+using PreySense.Lighting.Engine;
 
 namespace PreySense.Rgb;
 
@@ -341,6 +342,67 @@ public sealed class OemLightingController : IDisposable
     }
 
     public bool HasKeyboard => Discover().Any(d => d.Kind == "Keyboard");
+
+    /// <summary>
+    /// Creates thin <see cref="ILightingTransportSink"/> adapters over the already-discovered
+    /// hardware transport instances without opening duplicate device handles.
+    /// </summary>
+    public IReadOnlyList<ILightingTransportSink> CreateLightingSinks(
+        EnekRgbClient? enek = null,
+        Action<int>? onKeyboardHardwareApplied = null)
+    {
+        Discover();
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var sinks = new List<ILightingTransportSink>();
+
+            var usbDevices = _transports.OfType<OemUsbLightingDevice>().ToList();
+            var hidDevices = _transports.OfType<AcerHidLightingDevice>().ToList();
+            var ecDevices = _transports.OfType<AcerEcLightingDevice>().ToList();
+
+            bool hasKeyboardSink = false;
+            foreach (var usb in usbDevices)
+            {
+                sinks.Add(new OemUsbPerKeySink(usb));
+                hasKeyboardSink = true;
+            }
+
+            if (!hasKeyboardSink && enek is { IsKeyboardAvailable: true })
+            {
+                sinks.Add(new EnekZoneKeyboardSink(enek, onKeyboardHardwareApplied));
+                hasKeyboardSink = true;
+            }
+
+            bool hasCoverLogo83 = false;
+            foreach (var hid in hidDevices)
+            {
+                if (hid.Target == 0x21)
+                {
+                    if (hasKeyboardSink) continue;
+                    hasKeyboardSink = true;
+                }
+                if (hid.Target == 0x83)
+                    hasCoverLogo83 = true;
+                sinks.Add(new AcerHidTransportSink(hid, onKeyboardHardwareApplied));
+            }
+
+            foreach (var ec in ecDevices)
+            {
+                if (ec.IsKeyboard)
+                {
+                    if (hasKeyboardSink) continue;
+                    hasKeyboardSink = true;
+                }
+                sinks.Add(new AcerEcTransportSink(ec, onKeyboardHardwareApplied));
+            }
+
+            if (!hasCoverLogo83 && enek is { IsLogoAvailable: true })
+                sinks.Add(new EnekCoverLogoSink(enek));
+
+            return sinks;
+        }
+    }
 
     public bool ApplyKeyboardModeFallback(int mode, Color color, byte brightness, byte speed, byte direction)
     {

@@ -8,8 +8,11 @@ namespace PreySense.Frontend.ViewModels;
 
 public partial class MainViewModel
 {
+    internal static bool IsSoftwareEffectTag(string? effectTag) =>
+        !string.IsNullOrEmpty(effectTag) && (effectTag.StartsWith("DYN:", StringComparison.Ordinal) || effectTag.StartsWith("RS:", StringComparison.Ordinal));
+
     internal static bool IsDynamicNeonSyncEffect(string effectTag) =>
-        effectTag.StartsWith("DYN:", StringComparison.Ordinal)
+        IsSoftwareEffectTag(effectTag)
         || (effectTag.StartsWith("HW:", StringComparison.Ordinal)
             && int.TryParse(effectTag.AsSpan(3), out int effect) && effect >= 2);
 
@@ -24,7 +27,7 @@ public partial class MainViewModel
     /// </summary>
     private bool UsesAveragedCoverColor() =>
         _lightingEffectTag.Equals("HW:0", StringComparison.Ordinal)
-        || _lightingEffectTag.StartsWith("DYN:", StringComparison.Ordinal);
+        || IsSoftwareEffectTag(_lightingEffectTag);
 
     internal static string AverageZoneHexColor(params string[] zoneHex)
     {
@@ -54,11 +57,12 @@ public partial class MainViewModel
 
     private string AverageZoneHexColor()
     {
-        if (_hw is ProductionHardwareService prod)
+        if (_hw is ProductionHardwareService prod && prod.LightingEngine.IsLoopActive)
         {
-            var frame = new Color[4];
-            if (prod.LightingEngine.IsRunning && prod.LightingEngine.TryCopyLastFrame(frame))
-                return AverageZoneColors(frame[0], frame[1], frame[2], frame[3]);
+            Span<PreySense.Lighting.Rgb> cells = stackalloc PreySense.Lighting.Rgb[PreySense.Lighting.Frame.CellCount];
+            prod.LightingEngine.CopyLatestFrame(cells);
+            var avg = PreySense.Lighting.Engine.FrameProjection.AverageActiveColor(cells);
+            return $"#{avg.R:X2}{avg.G:X2}{avg.B:X2}";
         }
 
         if (_pendingZonePreset is { Length: >= 4 })
@@ -75,61 +79,6 @@ public partial class MainViewModel
         CoverBrightness = RgbBrightness;
         CoverSpeed = RgbSpeed;
         CoverLightingMode = CoverModeFromKeyboardEffect();
-    }
-
-    private void UpdateCoverSyncFrameHook()
-    {
-        if (_hw is not ProductionHardwareService prod)
-            return;
-
-        bool shouldHook = (IsCoverSyncWithKeyboard || AnyModeKeySyncWithKeyboard())
-            && _lightingEffectTag.StartsWith("DYN:", StringComparison.Ordinal);
-        if (shouldHook == _coverSyncFrameHooked)
-            return;
-
-        if (shouldHook)
-            prod.LightingEngine.IdleStateChanged += OnLightingEngineIdleStateChanged;
-        else
-            prod.LightingEngine.IdleStateChanged -= OnLightingEngineIdleStateChanged;
-        _coverSyncFrameHooked = shouldHook;
-    }
-
-    private void OnLightingEngineIdleStateChanged(Color[] frame, bool idleOff)
-    {
-        if (_disposed || frame is not { Length: >= 4 })
-            return;
-        bool coverSync = IsCoverSyncWithKeyboard;
-        bool modeKeySync = AnyModeKeySyncWithKeyboard();
-        if (!coverSync && !modeKeySync)
-            return;
-        // Neon runs on the device. The engine sends initial/idle transitions only,
-        // so normal animation frames perform no accessory discovery or configuration cloning.
-
-        string hex = AverageZoneColors(frame[0], frame[1], frame[2], frame[3]);
-        string effectTag = _lightingEffectTag;
-        _dispatcher.BeginInvoke(() =>
-        {
-            if (_disposed || _lightingEffectTag != effectTag
-                || !effectTag.StartsWith("DYN:", StringComparison.Ordinal))
-                return;
-            if (IsCoverSyncWithKeyboard)
-            {
-                _isApplyingLighting = true;
-                try { CoverHexColor = hex; }
-                finally { _isApplyingLighting = false; }
-            }
-            if (IsModeKeySyncWithKeyboard)
-            {
-                _loadingDeviceEditor = true;
-                try
-                {
-                    DeviceLightingColorHex = hex;
-                    DeviceLightingBrightness = idleOff ? 0 : RgbBrightness;
-                }
-                finally { _loadingDeviceEditor = false; }
-            }
-            _ = QueueLighting(LightingWork.Frame);
-        });
     }
 
     [RelayCommand]

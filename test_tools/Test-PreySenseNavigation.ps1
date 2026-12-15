@@ -108,6 +108,25 @@ $results = foreach ($name in $scenarioNames) {
             if (!$reopened.Visible -or $reopened.Minimized -or $reopened.Offscreen -or $reopened.Unresponsive) {
                 throw 'FAIL: Reopen did not return a usable destination HWND.'
             }
+            if ($name -eq 'Lighting') {
+                $lightingTree = Run-UiCommand @('-DumpTree', '-Window', 'Lighting') | ConvertFrom-Json
+                $tabIds = @($lightingTree.Controls | Where-Object { $_.Id -in @('Lighting.TabLighting', 'Lighting.TabGallery', 'Lighting.TabAnimations') -and -not $_.Offscreen } | ForEach-Object Id)
+                if ($tabIds -contains 'Lighting.TabGallery') {
+                    $null = Run-UiCommand @('-Invoke', 'Lighting.TabGallery', '-Window', 'Lighting')
+                    $searchBox = Run-UiCommand @('-Inspect', 'Lighting.GallerySearchBox', '-Window', 'Lighting') | ConvertFrom-Json
+                    if ($searchBox.Offscreen) { throw 'FAIL: Lighting.GallerySearchBox remained off-screen after switching to Effect Gallery tab.' }
+                }
+                if ($tabIds -contains 'Lighting.TabAnimations') {
+                    $null = Run-UiCommand @('-Invoke', 'Lighting.TabAnimations', '-Window', 'Lighting')
+                    $animPicker = Run-UiCommand @('-Inspect', 'Lighting.AnimPicker', '-Window', 'Lighting') | ConvertFrom-Json
+                    if ($animPicker.Offscreen) { throw 'FAIL: Lighting.AnimPicker remained off-screen after switching to Animations tab.' }
+                }
+                if ($tabIds -contains 'Lighting.TabLighting') {
+                    $null = Run-UiCommand @('-Invoke', 'Lighting.TabLighting', '-Window', 'Lighting')
+                    $effectCombo = Run-UiCommand @('-Inspect', 'Lighting.ComboSoftwareSelect', '-Window', 'Lighting') | ConvertFrom-Json
+                    if ($effectCombo.Offscreen) { throw 'FAIL: Lighting.ComboSoftwareSelect remained off-screen after returning to Lighting tab.' }
+                }
+            }
             # Keep parent windows available for the routes that follow.
             if ($name -notin @('Settings', 'Games')) { $null = Run-UiCommand @('-CloseWindow', $name) }
         }

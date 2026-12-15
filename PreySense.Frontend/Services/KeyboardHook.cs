@@ -98,6 +98,8 @@ namespace PreySense.Frontend.Services
             try
             {
                 _hookId = SetHook(_proc);
+                if (_hookId != IntPtr.Zero)
+                    PreySense.Helpers.KeyboardActivity.RegisterScanHook();
             }
             catch
             {
@@ -112,6 +114,7 @@ namespace PreySense.Frontend.Services
 
             if (_hookId != IntPtr.Zero)
             {
+                PreySense.Helpers.KeyboardActivity.UnregisterScanHook();
                 UnhookWindowsHookEx(_hookId);
                 _hookId = IntPtr.Zero;
             }
@@ -200,13 +203,19 @@ namespace PreySense.Frontend.Services
             if (nCode >= 0)
             {
                 bool isKeyDown = wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN;
-                if (isKeyDown)
-                    PreySense.Helpers.KeyboardActivity.NoteKeyDown();
                 bool isKeyUp = wParam == (IntPtr)WM_KEYUP || wParam == (IntPtr)WM_SYSKEYUP;
-
                 if (isKeyDown || isKeyUp)
                 {
                     var hookStruct = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+                    if ((hookStruct.flags & InjectedKey) == 0)
+                    {
+                        if (isKeyDown)
+                            PreySense.Helpers.KeyboardActivity.NoteKeyDown();
+                        PreySense.Helpers.KeyboardActivity.NotePhysicalScanKey(
+                            hookStruct.scanCode,
+                            (hookStruct.flags & ExtendedKey) != 0,
+                            isKeyDown);
+                    }
                     if (ProcessKeyEvent(hookStruct.vkCode, hookStruct.scanCode,
                         isKeyDown, isKeyUp, Environment.TickCount64, hookStruct.flags))
                         return (IntPtr)1;

@@ -474,11 +474,6 @@ namespace PreySense.Frontend.ViewModels
             TemperatureDisplay.PreferenceChanged -= OnTemperaturePreferenceChanged;
             _hidModeKeyWatcher.Dispose();
             _lightingDebouncer.Dispose();
-            if (_coverSyncFrameHooked && _hw is ProductionHardwareService hooked)
-            {
-                hooked.LightingEngine.IdleStateChanged -= OnLightingEngineIdleStateChanged;
-                _coverSyncFrameHooked = false;
-            }
             if (_hw is IDisposable disposableHardware)
                 disposableHardware.Dispose();
             GC.SuppressFinalize(this);

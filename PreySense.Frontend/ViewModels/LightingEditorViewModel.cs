@@ -24,6 +24,7 @@ public sealed class LightingEditorViewModel : ObservableObject
     private LightingEffectDescriptor? _selectedOverlay;
     private bool _isDemoAudioEnabled;
     private bool _isPaintMode;
+    private bool _isEraseMode;
     private bool _isEyedropperActive;
     private bool _isSyncing;
 
@@ -49,7 +50,9 @@ public sealed class LightingEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(Host));
     }
 
+    public ObservableCollection<LightingEffectDescriptor> AllKeyboardEffects { get; } = [];
     public ObservableCollection<LightingEffectDescriptor> QuickEffects { get; } = [];
+    public ObservableCollection<LightingEffectDescriptor> SoftwareEffects { get; } = [];
     public ObservableCollection<LightingEffectDescriptor> FavoriteEffects { get; } = [];
     public ObservableCollection<LightingEffectDescriptor> OverlayEffects { get; } = [];
 
@@ -101,14 +104,34 @@ public sealed class LightingEditorViewModel : ObservableObject
         {
             if (!SetProperty(ref _selectedEffect, value)) return;
             OnPropertyChanged(nameof(IsAudioReactive));
+            OnPropertyChanged(nameof(IsModeSelected));
             OnPropertyChanged(nameof(ShowOverlaySelector));
             OnPropertyChanged(nameof(ShowColorControls));
             OnPropertyChanged(nameof(ShowColor2Slot));
             OnPropertyChanged(nameof(ShowAutoColor));
             OnPropertyChanged(nameof(ShowSpeedControl));
+            OnPropertyChanged(nameof(ShowHardwareSpeedControl));
+            OnPropertyChanged(nameof(ShowSoftwareSpeedControl));
+            OnPropertyChanged(nameof(ShowDirectionSelector));
+            OnPropertyChanged(nameof(ShowStaticZoneOptions));
+            OnPropertyChanged(nameof(ShowPaintTools));
+            OnPropertyChanged(nameof(ShowPaintActions));
+            OnPropertyChanged(nameof(ShowAnimationQuickAction));
+            OnPropertyChanged(nameof(IsSelectedEffectFavorite));
+            OnPropertyChanged(nameof(CanFavoriteSelectedEffect));
             OnPropertyChanged(nameof(ActiveEffectTitle));
             if (!_isSyncing && value != null)
-                ApplySelectedEffectToMain(value);
+            {
+                _isSyncing = true;
+                try
+                {
+                    ApplySelectedEffectToMain(value);
+                }
+                finally
+                {
+                    _isSyncing = false;
+                }
+            }
         }
     }
 
@@ -120,6 +143,8 @@ public sealed class LightingEditorViewModel : ObservableObject
             if (!SetProperty(ref _selectedOverlay, value)) return;
             string? id = value is { Id: "__NONE__" } ? null : value?.Id;
             _host.SetOverlayEffect(id);
+            if (!_isSyncing)
+                _main.LightingOverlayEffectId = id;
             OnPropertyChanged(nameof(ShowColor2Slot));
         }
     }
@@ -131,13 +156,41 @@ public sealed class LightingEditorViewModel : ObservableObject
         {
             if (!SetProperty(ref _isDemoAudioEnabled, value)) return;
             _host.SetDemoAudio(value);
+            if (_main is not null && _host is LocalLightingEditorHost localHost)
+                SyncDemoAudioToEngine(value);
         }
+    }
+
+    private void SyncDemoAudioToEngine(bool enabled)
+    {
+        if (typeof(MainViewModel).GetField("_hw", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(_main) is ProductionHardwareService prod)
+            prod.LightingEngine.OverrideAudio = enabled ? new PreySense.Lighting.Audio.DemoAudio() : null;
     }
 
     public bool IsPaintMode
     {
         get => _isPaintMode;
-        set => SetProperty(ref _isPaintMode, value);
+        set
+        {
+            if (SetProperty(ref _isPaintMode, value) && value && _isEraseMode)
+            {
+                _isEraseMode = false;
+                OnPropertyChanged(nameof(IsEraseMode));
+            }
+        }
+    }
+
+    public bool IsEraseMode
+    {
+        get => _isEraseMode;
+        set
+        {
+            if (SetProperty(ref _isEraseMode, value) && value && _isPaintMode)
+            {
+                _isPaintMode = false;
+                OnPropertyChanged(nameof(IsPaintMode));
+            }
+        }
     }
 
     public bool IsEyedropperActive
@@ -148,9 +201,15 @@ public sealed class LightingEditorViewModel : ObservableObject
 
     public bool IsAudioReactive => SelectedEffect?.UsesAudio == true;
 
+    public bool IsModeSelected =>
+        SelectedEffect?.Id == "mode" || IsFollowModeTag(_main.LightingEffectTag);
+
     public bool ShowOverlaySelector =>
         SelectedEffect != null
+        && SelectedEffect.Id != "mode"
+        && SelectedEffect.Id is not ("static" or "custom" or "animation")
         && !SelectedEffect.IsHardwareEffect
+        && !SelectedEffect.UsesKeys
         && !IsFollowModeTag(_main.LightingEffectTag)
         && !string.Equals(_main.LightingEffectTag, "HW:0", StringComparison.OrdinalIgnoreCase);
 
@@ -158,11 +217,11 @@ public sealed class LightingEditorViewModel : ObservableObject
     {
         get
         {
-            if (IsFollowModeTag(_main.LightingEffectTag))
+            if (IsModeSelected)
                 return false;
-            if (_main.IsPerKeyKeyboard && _main.IsModeKeyFollowMode)
+            if (_main.IsPerKeyKeyboard && _main.IsModeKeyFollowMode && !MainViewModel.IsSoftwareEffectTag(_main.LightingEffectTag))
                 return false;
-            if (_main.IsPerKeyKeyboard && _main.SelectedLightingDeviceMode is { } mode)
+            if (_main.IsPerKeyKeyboard && !MainViewModel.IsSoftwareEffectTag(_main.LightingEffectTag) && _main.SelectedLightingDeviceMode is { } mode)
                 return mode.SupportsColorFields || mode.Value == -1;
             if (SelectedEffect != null)
                 return SelectedEffect.UsesColor || SelectedEffect.UsesColor2;
@@ -173,22 +232,66 @@ public sealed class LightingEditorViewModel : ObservableObject
     public bool ShowColor2Slot =>
         ShowColorControls
         && ((SelectedEffect?.UsesColor2 == true && !SelectedEffect.IsHardwareEffect)
-            || (_selectedOverlay != null && _selectedOverlay.Id != "__NONE__"));
+            || (ShowOverlaySelector && _selectedOverlay != null && _selectedOverlay.Id != "__NONE__"));
 
     public bool ShowAutoColor =>
         SelectedEffect != null
+        && SelectedEffect.Id != "mode"
         && !SelectedEffect.IsHardwareEffect
         && SelectedEffect.Id is not ("static" or "custom" or "animation");
 
     public bool ShowSpeedControl =>
-        !IsFollowModeTag(_main.LightingEffectTag)
-        && (SelectedEffect?.SupportsSpeed ?? true)
+        !IsModeSelected
+        && (SelectedEffect?.SupportsSpeed ?? false)
         && !string.Equals(_main.LightingEffectTag, "HW:0", StringComparison.OrdinalIgnoreCase);
+
+    public bool ShowHardwareSpeedControl =>
+        ShowSpeedControl && SelectedEffect?.IsHardwareEffect == true && !_main.IsPerKeyKeyboard;
+
+    public bool ShowSoftwareSpeedControl =>
+        ShowSpeedControl && SelectedEffect?.IsHardwareEffect == false;
+
+    public bool ShowDirectionSelector =>
+        !_main.IsPerKeyKeyboard
+        && SelectedEffect?.IsHardwareEffect == true
+        && SelectedEffect.SupportsDirection
+        && _main.HasKeyboardLightingDirection;
+
+    public bool ShowStaticZoneOptions =>
+        IsZoneKeyboard
+        && !IsModeSelected
+        && SelectedEffect?.Id is "static" or "kb-static";
+
+    public bool ShowPaintTools =>
+        !IsModeSelected
+        && (SelectedEffect?.Id is "static" or "custom" || (_main.IsPerKeyKeyboard && _main.IsDirectLightingDeviceMode));
+
+    public bool ShowPaintActions =>
+        ShowColorControls && ShowPaintTools;
+
+    public bool ShowAnimationQuickAction =>
+        SelectedEffect?.Id == "animation";
+
+    public bool CanFavoriteSelectedEffect =>
+        SelectedEffect != null && SelectedEffect.Id != "mode";
+
+    public bool IsSelectedEffectFavorite =>
+        SelectedEffect != null && _host.GetFavorites().Contains(SelectedEffect.Id);
+
+    public void ToggleSelectedEffectFavorite()
+    {
+        if (SelectedEffect == null || SelectedEffect.Id == "mode") return;
+        bool next = !_host.GetFavorites().Contains(SelectedEffect.Id);
+        _host.SetFavorite(SelectedEffect.Id, next);
+        OnPropertyChanged(nameof(IsSelectedEffectFavorite));
+    }
 
     public string ActiveEffectTitle
     {
         get
         {
+            if (MainViewModel.IsSoftwareEffectTag(_main.LightingEffectTag))
+                return SelectedEffect?.DefaultName ?? _main.ActiveEffectName;
             if (_main.IsPerKeyKeyboard)
             {
                 if (_main.IsModeKeyFollowMode) return LocalizationService.Get("Mode");
@@ -209,29 +312,94 @@ public sealed class LightingEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(IsZoneKeyboard));
         OnPropertyChanged(nameof(TopologyBadgeText));
 
+        RefreshSoftwareEffects();
         ApplyQuickFilter();
         RefreshFavorites();
         RefreshOverlays();
     }
 
+    private void RefreshSoftwareEffects()
+    {
+        var modeDescriptor = new LightingEffectDescriptor(
+            Id: "mode",
+            DefaultName: LocalizationService.Get("Mode"),
+            Category: LightingCategoryIds.Basic,
+            UsesColor: false,
+            UsesColor2: false,
+            IsHardwareEffect: true,
+            HardwareTag: "MODE",
+            SupportsSpeed: false);
+
+        var effects = _host.GetEffects(Topology);
+        bool matches = AllKeyboardEffects.Count == effects.Count + 1
+            && string.Equals(AllKeyboardEffects[0].Id, modeDescriptor.Id, StringComparison.Ordinal)
+            && string.Equals(AllKeyboardEffects[0].DefaultName, modeDescriptor.DefaultName, StringComparison.Ordinal);
+        if (matches)
+        {
+            for (int i = 0; i < effects.Count; i++)
+            {
+                if (!string.Equals(AllKeyboardEffects[i + 1].Id, effects[i].Id, StringComparison.Ordinal)
+                    || !string.Equals(AllKeyboardEffects[i + 1].DefaultName, effects[i].DefaultName, StringComparison.Ordinal))
+                {
+                    matches = false;
+                    break;
+                }
+            }
+        }
+
+        if (!matches)
+        {
+            AllKeyboardEffects.Clear();
+            AllKeyboardEffects.Add(modeDescriptor);
+            foreach (var fx in effects)
+                AllKeyboardEffects.Add(fx);
+        }
+
+        SoftwareEffects.Clear();
+        foreach (var fx in effects)
+        {
+            if (!fx.IsHardwareEffect)
+                SoftwareEffects.Add(fx);
+        }
+    }
+
     public void SyncFromMainViewModel()
     {
+        if (_isSyncing) return;
         _isSyncing = true;
         try
         {
             RefreshCatalog();
 
-            var c1 = LightingRgb.ParseOrDefault(_main.IsPerKeyKeyboard ? _main.DeviceLightingColorHex : _main.SelectedHexColor, LightingRgb.PredatorTeal);
+            var c1 = LightingRgb.ParseOrDefault(_main.IsPerKeyKeyboard && !MainViewModel.IsSoftwareEffectTag(_main.LightingEffectTag)
+                ? _main.DeviceLightingColorHex
+                : _main.SelectedHexColor, LightingRgb.PredatorTeal);
+            var c2 = LightingRgb.ParseOrDefault(_main.SecondaryHexColor, LightingRgb.SecondaryPink);
             _host.Settings.Color = c1;
+            _host.Settings.Color2 = c2;
+            _host.Settings.AutoColor = _main.IsLightingAutoColor;
             _host.Settings.Brightness = _main.IsPerKeyKeyboard ? _main.DeviceLightingBrightness : _main.RgbBrightness;
-            int spd = _main.IsPerKeyKeyboard ? _main.DeviceLightingSpeed : _main.RgbSpeed;
+            int spd = _main.IsPerKeyKeyboard && !MainViewModel.IsSoftwareEffectTag(_main.LightingEffectTag)
+                ? _main.DeviceLightingSpeed
+                : _main.RgbSpeed;
             _host.Settings.Speed = Math.Clamp(0.2 + (spd / 100.0) * 2.8, 0.1, 4.0);
 
             string mappedId = MapMainStateToEffectId();
-            _host.SelectEffect(mappedId);
-            var effects = _host.GetEffects(Topology);
-            SelectedEffect = effects.FirstOrDefault(e => string.Equals(e.Id, mappedId, StringComparison.OrdinalIgnoreCase))
-                             ?? effects.FirstOrDefault();
+            var matched = AllKeyboardEffects.FirstOrDefault(e => string.Equals(e.Id, mappedId, StringComparison.OrdinalIgnoreCase));
+            if (matched == null && IsZoneKeyboard && !mappedId.StartsWith("nitro-", StringComparison.OrdinalIgnoreCase))
+            {
+                matched = AllKeyboardEffects.FirstOrDefault(e => string.Equals(e.Id, "nitro-" + mappedId, StringComparison.OrdinalIgnoreCase));
+            }
+            SelectedEffect = matched ?? AllKeyboardEffects.FirstOrDefault();
+            if (SelectedEffect != null)
+                _host.SelectEffect(SelectedEffect.Id);
+
+            string? ovId = _main.LightingOverlayEffectId;
+            _host.SetOverlayEffect(ovId);
+            SelectedOverlay = string.IsNullOrWhiteSpace(ovId)
+                ? OverlayEffects.FirstOrDefault()
+                : OverlayEffects.FirstOrDefault(o => string.Equals(o.Id, ovId, StringComparison.OrdinalIgnoreCase))
+                  ?? OverlayEffects.FirstOrDefault();
 
             if (_main.IsPerKeyKeyboard)
             {
@@ -268,11 +436,21 @@ public sealed class LightingEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(IsZoneKeyboard));
         OnPropertyChanged(nameof(TopologyBadgeText));
         OnPropertyChanged(nameof(IsAudioReactive));
+        OnPropertyChanged(nameof(IsModeSelected));
         OnPropertyChanged(nameof(ShowOverlaySelector));
         OnPropertyChanged(nameof(ShowColorControls));
         OnPropertyChanged(nameof(ShowColor2Slot));
         OnPropertyChanged(nameof(ShowAutoColor));
         OnPropertyChanged(nameof(ShowSpeedControl));
+        OnPropertyChanged(nameof(ShowHardwareSpeedControl));
+        OnPropertyChanged(nameof(ShowSoftwareSpeedControl));
+        OnPropertyChanged(nameof(ShowDirectionSelector));
+        OnPropertyChanged(nameof(ShowStaticZoneOptions));
+        OnPropertyChanged(nameof(ShowPaintTools));
+        OnPropertyChanged(nameof(ShowPaintActions));
+        OnPropertyChanged(nameof(ShowAnimationQuickAction));
+        OnPropertyChanged(nameof(IsSelectedEffectFavorite));
+        OnPropertyChanged(nameof(CanFavoriteSelectedEffect));
         OnPropertyChanged(nameof(ActiveEffectTitle));
     }
 
@@ -287,7 +465,10 @@ public sealed class LightingEditorViewModel : ObservableObject
         _host.Settings.Color2 = color2;
         _host.Settings.AutoColor = autoColor;
 
-        if (_main.IsPerKeyKeyboard)
+        _main.SecondaryHexColor = color2.ToHex();
+        _main.IsLightingAutoColor = autoColor;
+
+        if (_main.IsPerKeyKeyboard && !MainViewModel.IsSoftwareEffectTag(_main.LightingEffectTag))
         {
             string hex = color1.ToHex();
             _main.DeviceLightingColorHex = hex;
@@ -432,6 +613,13 @@ public sealed class LightingEditorViewModel : ObservableObject
     private void ApplySelectedEffectToMain(LightingEffectDescriptor effect)
     {
         _host.SelectEffect(effect.Id);
+        if (effect.Id == "mode")
+        {
+            if (_main.IsPerKeyKeyboard && _main.LightingDeviceModes.FirstOrDefault(m => m.Value == PreySense.Rgb.ModeKeyLighting.FollowOperatingMode) is { } modeFollow)
+                _main.SelectedLightingDeviceMode = modeFollow;
+            _main.SetLightingEffect("MODE");
+            return;
+        }
         if (_main.IsPerKeyKeyboard)
         {
             if (effect.IsHardwareEffect && !string.IsNullOrWhiteSpace(effect.HardwareTag)
@@ -440,13 +628,27 @@ public sealed class LightingEditorViewModel : ObservableObject
                 var mode = _main.LightingDeviceModes.FirstOrDefault(m => m.Value == hwModeId);
                 if (mode != null)
                     _main.SelectedLightingDeviceMode = mode;
+                _main.SetLightingEffect(effect.HardwareTag);
+                return;
             }
-            else if (effect.Id is "static" or "custom")
+            if (effect.Id == "static")
             {
                 var direct = _main.LightingDeviceModes.FirstOrDefault(m => m.Value == -1);
                 if (direct != null)
                     _main.SelectedLightingDeviceMode = direct;
+                _main.SetLightingEffect("HW:0");
+                return;
             }
+            if (effect.Id == "custom")
+            {
+                var direct = _main.LightingDeviceModes.FirstOrDefault(m => m.Value == -1);
+                if (direct != null)
+                    _main.SelectedLightingDeviceMode = direct;
+                _main.SetLightingEffect("RS:custom");
+                return;
+            }
+
+            _main.SetLightingEffect("RS:" + effect.Id);
             return;
         }
 
@@ -458,16 +660,22 @@ public sealed class LightingEditorViewModel : ObservableObject
 
         if (effect.Id is "static" or "custom")
         {
+            _main.IsRgbSyncZonesEnabled = effect.Id == "static";
             _main.SetLightingEffect("HW:0");
             return;
         }
 
-        string dynTag = MapEffectIdToLegacyDynTag(effect.Id);
-        _main.SetLightingEffect(dynTag);
+        _main.SetLightingEffect("RS:" + effect.Id);
     }
 
     private string MapMainStateToEffectId()
     {
+        string tag = _main.LightingEffectTag ?? "MODE";
+        if (tag.StartsWith("RS:", StringComparison.OrdinalIgnoreCase))
+            return tag[3..];
+        if (tag.StartsWith("DYN:", StringComparison.OrdinalIgnoreCase))
+            return LegacyDynToEffectId(tag[4..], IsZoneKeyboard);
+
         if (_main.IsPerKeyKeyboard)
         {
             if (_main.IsModeKeyFollowMode) return "mode";
@@ -476,17 +684,23 @@ public sealed class LightingEditorViewModel : ObservableObject
             int modeVal = _main.SelectedLightingDeviceMode?.Value ?? 0;
             return modeVal switch
             {
-                1 => "kb-breathing",
-                2 => "kb-neon",
-                3 or 7 => "kb-wave",
-                4 or 8 => "kb-ripple",
-                5 => "kb-zoom",
-                6 => "kb-snake",
+                1 => "kb-static",
+                2 => "kb-breathing",
+                3 => "kb-wave",
+                5 => "kb-snake",
+                6 => "kb-ripple",
+                8 => "kb-neon",
+                10 => "kb-raindrop",
+                18 => "kb-lightning",
+                37 => "kb-spot",
+                38 => "kb-star",
+                39 => "kb-fireball",
+                40 => "kb-snow",
+                41 => "kb-heartbeat",
                 _ => "static"
             };
         }
 
-        string tag = _main.LightingEffectTag ?? "MODE";
         if (IsFollowModeTag(tag)) return "mode";
         if (tag.StartsWith("HW:", StringComparison.OrdinalIgnoreCase))
         {
@@ -504,53 +718,37 @@ public sealed class LightingEditorViewModel : ObservableObject
             };
         }
 
-        if (tag.StartsWith("DYN:", StringComparison.OrdinalIgnoreCase))
-        {
-            return tag[4..] switch
-            {
-                "RainbowCycle" => IsZoneKeyboard ? "z-drift" : "rainbow",
-                "PoliceStrobe" => IsZoneKeyboard ? "z-siren" : "sci-glitch",
-                "FireEmber" => IsZoneKeyboard ? "z-embers" : "fire",
-                "MatrixCascade" => IsZoneKeyboard ? "z-forest" : "matrix",
-                "CylonScanner" => IsZoneKeyboard ? "z-scanner" : "radar",
-                "AuroraDrift" => IsZoneKeyboard ? "z-northern" : "aurora",
-                "Heartbeat" => IsZoneKeyboard ? "z-breathwave" : "heartbeat",
-                "LightningStorm" => IsZoneKeyboard ? "z-party" : "lightning",
-                "Starlight" => IsZoneKeyboard ? "z-starry" : "stars",
-                "NeonPulse" => IsZoneKeyboard ? "z-comet" : "neon",
-                "PlasmaOrb" => IsZoneKeyboard ? "z-lava" : "pat-plasma",
-                "GlitchStorm" => IsZoneKeyboard ? "z-siren" : "sci-glitch",
-                "BioHazard" => IsZoneKeyboard ? "z-forest" : "sci-dna",
-                "SolarFlare" => IsZoneKeyboard ? "z-embers" : "spc-solar",
-                _ => "rainbow"
-            };
-        }
         return "static";
     }
 
-    private static string MapEffectIdToLegacyDynTag(string id) => id.ToLowerInvariant() switch
+    internal static string LegacyDynToEffectId(string legacyName, bool isZone) => legacyName switch
     {
-        "rainbow" or "z-drift" or "wave" or "z-sweep" or "z-fill" or "z-pastel" => "DYN:RainbowCycle",
-        "sci-glitch" or "z-siren" => "DYN:PoliceStrobe",
-        "fire" or "fireball" or "z-embers" or "nat-lava" or "nat-volcano" => "DYN:FireEmber",
-        "matrix" or "z-forest" or "sci-data" => "DYN:MatrixCascade",
-        "radar" or "z-scanner" or "sci-scan" => "DYN:CylonScanner",
-        "aurora" or "z-northern" or "z-ocean" or "nat-ocean" => "DYN:AuroraDrift",
-        "heartbeat" or "breathing" or "z-breathwave" or "amb-breathwave" => "DYN:Heartbeat",
-        "lightning" or "z-party" or "cel-fireworks" => "DYN:LightningStorm",
-        "stars" or "z-starry" or "spc-meteors" => "DYN:Starlight",
-        "neon" or "z-comet" or "z-chase" => "DYN:NeonPulse",
-        "pat-plasma" or "z-lava" or "amb-lavablobs" => "DYN:PlasmaOrb",
-        "sci-dna" => "DYN:BioHazard",
-        "spc-solar" => "DYN:SolarFlare",
-        _ => "DYN:RainbowCycle"
+        "RainbowCycle" => isZone ? "nitro-drift" : "rainbow",
+        "PoliceStrobe" => isZone ? "nitro-siren" : "sci-glitch",
+        "FireEmber" => isZone ? "nitro-embers" : "fire",
+        "MatrixCascade" => isZone ? "nitro-forest" : "matrix",
+        "CylonScanner" => isZone ? "nitro-scanner" : "radar",
+        "AuroraDrift" => isZone ? "nitro-aurora" : "aurora",
+        "Heartbeat" => isZone ? "nitro-breathe-wave" : "heartbeat",
+        "LightningStorm" => isZone ? "nitro-party" : "lightning",
+        "Starlight" => isZone ? "nitro-stars" : "stars",
+        "NeonPulse" => isZone ? "nitro-comet" : "neon",
+        "PlasmaOrb" => isZone ? "nitro-lava" : "pat-plasma",
+        "GlitchStorm" => isZone ? "nitro-siren" : "sci-glitch",
+        "BioHazard" => isZone ? "nitro-forest" : "sci-dna",
+        "SolarFlare" => isZone ? "nitro-embers" : "spc-solar",
+        _ => isZone ? "nitro-drift" : "rainbow"
     };
 
     private static bool IsFollowModeTag(string? tag) =>
         string.Equals(tag, "MODE", StringComparison.OrdinalIgnoreCase)
         || string.Equals(tag, "HW:Mode", StringComparison.OrdinalIgnoreCase);
 
-    private void OnHostFavoritesChanged(object? sender, EventArgs e) => RefreshFavorites();
+    private void OnHostFavoritesChanged(object? sender, EventArgs e)
+    {
+        RefreshFavorites();
+        OnPropertyChanged(nameof(IsSelectedEffectFavorite));
+    }
 
     private void RefreshFavorites()
     {

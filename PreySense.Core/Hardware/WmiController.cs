@@ -8,6 +8,7 @@ using PreySense.Battery;
 using PreySense.Core.Configuration;
 using PreySense.Core.Hardware;
 using PreySense.Core.Services;
+using PreySense.Lighting.Engine;
 using PreySense.Mode;
 using PreySense.Rgb;
 
@@ -219,24 +220,37 @@ namespace PreySense.Helpers
         internal Func<PreySense.Core.Hardware.AcerEcHidBacklight.Status?>? EcHidStatusReader { get; set; }
         internal Func<int, int, bool>? EcHidBacklightWriter { get; set; }
         internal int AppliedKeyboardBrightness => _appliedKeyboardBrightness;
-        private CustomLightingEffectsEngine? _attachedEffects;
-        private readonly Lazy<CustomLightingEffectsEngine> _customEffects;
+        private UnifiedLightingEngine? _attachedLightingEngine;
         private readonly Lazy<OemLightingController> _oemLighting = new(() => new OemLightingController(), true);
         public OemLightingController OemLighting => _oemLighting.Value;
 
-        private EnekRgbClient EnekRgbClient => _enekRgbClient.Value;
-        /// <summary>Prefer the Production-owned engine when attached so FrameUpdated/idle stay single-instance.</summary>
-        private CustomLightingEffectsEngine Effects => _attachedEffects ?? _customEffects.Value;
+        internal EnekRgbClient EnekRgbClient => _enekRgbClient.Value;
 
-        public void AttachLightingEngine(CustomLightingEffectsEngine engine) =>
-            _attachedEffects = engine ?? throw new ArgumentNullException(nameof(engine));
+        public IReadOnlyList<ILightingTransportSink> CreateLightingSinks() =>
+            OemLighting.CreateLightingSinks(
+                IsEnekRgbAvailable ? EnekRgbClient : null,
+                RearmKeyboardTimeout);
+
+        public void AttachLightingEngine(UnifiedLightingEngine engine)
+        {
+            ArgumentNullException.ThrowIfNull(engine);
+            if (_attachedLightingEngine is { } previous)
+                previous.HardwareTimeoutSuppressionChanged -= OnEngineHardwareTimeoutSuppressionChanged;
+            _attachedLightingEngine = engine;
+            engine.HardwareTimeoutSuppressionChanged += OnEngineHardwareTimeoutSuppressionChanged;
+        }
+
+        private void OnEngineHardwareTimeoutSuppressionChanged(bool suppress)
+        {
+            if (suppress) SuppressHardwareTimeout();
+            else RestoreHardwareTimeout();
+        }
 
         public bool IsEnekRgbAvailable => EnekRgbClient.IsAvailable;
         public bool IsCoverLogoHidAvailable => AcerHidLightingCapabilities.GetSupportedTargets().Contains(0x83);
 
         public WmiController()
         {
-            _customEffects = new Lazy<CustomLightingEffectsEngine>(() => new CustomLightingEffectsEngine(this), true);
         }
 
         private static bool IsKnownOperatingMode(byte mode)
@@ -393,22 +407,12 @@ namespace PreySense.Helpers
         {
             if (mode == 0)
             {
-                Effects.StopAndWait();
                 ApplyZoneLighting();
                 return;
             }
 
             if (mode >= 8)
-            {
-                byte customScaledBrightness = (byte)Math.Clamp((int)_brightness, 0, 100);
-                Effects.StartEffect((CustomEffectMode)mode, customScaledBrightness, _speed);
-                string customModeName = mode >= 0 && mode < RgbProfile.UiModeNames.Length ? RgbProfile.UiModeNames[mode] : $"Custom ({mode})";
-                AppLogger.Log($"Keyboard custom dynamic effect activated: {customModeName} (brightness={_brightness}, speed={_speed})");
                 return;
-            }
-
-            // Stop any running custom software effect when switching back to hardware modes (1..7)
-            Effects.StopAndWait();
 
             byte scaledBrightness = (byte)Math.Clamp((int)_brightness, 0, 100);
             byte scaledSpeed = (byte)Math.Clamp((int)_speed, 1, 10);
@@ -703,10 +707,11 @@ namespace PreySense.Helpers
         {
             seconds = Math.Max(0, seconds);
             _ledTimeoutSeconds = seconds;
+            if (_attachedLightingEngine is { } engine)
+                engine.IdleTimeoutSeconds = seconds;
             if (IsSoftwareEffectRunning && seconds > 0)
             {
                 // Software effect owns the idle countdown; keep hardware timeout suppressed.
-                (_attachedEffects ?? (_customEffects?.IsValueCreated == true ? _customEffects.Value : null))?.SetIdleTimeoutSeconds(seconds);
                 SuppressHardwareTimeout();
                 return;
             }
@@ -772,7 +777,7 @@ namespace PreySense.Helpers
         /// ("Update keyboard backlight 30s counter"), re-send the timeout with the new brightness.
         /// Software effects own the timeout themselves and write frames continuously, so skip them.
         /// </summary>
-        private void RearmKeyboardTimeout(int brightness)
+        internal void RearmKeyboardTimeout(int brightness)
         {
             int clamped = Math.Clamp(brightness, 0, 100);
             _appliedKeyboardBrightness = clamped;
@@ -782,7 +787,7 @@ namespace PreySense.Helpers
         }
 
         private bool IsSoftwareEffectRunning =>
-            (_attachedEffects ?? (_customEffects?.IsValueCreated == true ? _customEffects.Value : null))?.IsRunning == true;
+            _attachedLightingEngine is { IsContinuousEffectSelected: true };
 
         private bool TrySetEcHidKeyboardTimeout(int seconds, int brightness) =>
             EcHidBacklightWriter is not null
@@ -1058,8 +1063,11 @@ namespace PreySense.Helpers
         public void Dispose()
         {
             InvalidateCache();
-            if (_customEffects.IsValueCreated)
-                _customEffects.Value.Dispose();
+            if (_attachedLightingEngine is { } engine)
+            {
+                engine.HardwareTimeoutSuppressionChanged -= OnEngineHardwareTimeoutSuppressionChanged;
+                _attachedLightingEngine = null;
+            }
             if (_enekRgbClient.IsValueCreated)
                 EnekRgbClient.Dispose();
             if (_ecHidBacklight.IsValueCreated)

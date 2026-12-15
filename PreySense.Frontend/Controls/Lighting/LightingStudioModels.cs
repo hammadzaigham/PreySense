@@ -7,6 +7,9 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Media;
+using EngineKeyShift = PreySense.Lighting.KeyShift;
+using EngineRgb = PreySense.Lighting.Rgb;
+using EngineZoneLayout = PreySense.Lighting.Layout.ZoneLayout;
 
 namespace PreySense.Frontend.Controls.Lighting;
 
@@ -17,6 +20,9 @@ public readonly record struct LightingRgb(byte R, byte G, byte B)
     public static readonly LightingRgb White = new(255, 255, 255);
     public static readonly LightingRgb PredatorTeal = new(0x00, 0xAE, 0xC7);
     public static readonly LightingRgb SecondaryPink = new(0xFF, 0x00, 0x80);
+
+    internal EngineRgb ToEngineRgb() => new(R, G, B);
+    internal static LightingRgb FromEngineRgb(EngineRgb rgb) => new(rgb.R, rgb.G, rgb.B);
 
     public static LightingRgb FromMediaColor(Color c) => new(c.R, c.G, c.B);
     public Color ToMediaColor() => Color.FromRgb(R, G, B);
@@ -172,8 +178,6 @@ public static class LightingCellGeometry
 
     private static readonly Dictionary<string, PhysicalKey> ByLabel = BuildLabelLookup();
     private static readonly PhysicalKey?[] ByCell = BuildCellLookup();
-    private static readonly int[] FourZoneByCell = BuildZones(4);
-    private static readonly int[] ThreeZoneByCell = BuildZones(3);
 
     public static PhysicalKey? FindByLabel(string? label) =>
         string.IsNullOrWhiteSpace(label) ? null : ByLabel.GetValueOrDefault(label.Trim());
@@ -195,81 +199,43 @@ public static class LightingCellGeometry
         return Math.Clamp((cell % Rows) / (double)(Rows - 1), 0.0, 1.0);
     }
 
-    public static int ZoneOf(int cell, int zoneCount)
-    {
-        if (cell is < 0 or >= CellCount) return -1;
-        return zoneCount == 3 ? ThreeZoneByCell[cell] : FourZoneByCell[cell];
-    }
+    public static int ZoneOf(int cell, int zoneCount) => EngineZoneLayout.ZoneOf(cell, zoneCount);
 
     public static void AverageIntoZones(ReadOnlySpan<LightingRgb> cells, Span<LightingRgb> zonesOut)
     {
-        int count = zonesOut.Length;
-        if (count <= 0) return;
-        Span<int> r = stackalloc int[count];
-        Span<int> g = stackalloc int[count];
-        Span<int> b = stackalloc int[count];
-        Span<int> n = stackalloc int[count];
-
-        for (int cell = 0; cell < cells.Length && cell < CellCount; cell++)
-        {
-            int z = ZoneOf(cell, count);
-            if (z < 0 || z >= count) continue;
-            r[z] += cells[cell].R;
-            g[z] += cells[cell].G;
-            b[z] += cells[cell].B;
-            n[z]++;
-        }
-
-        for (int z = 0; z < count; z++)
-        {
-            zonesOut[z] = n[z] == 0
-                ? LightingRgb.Black
-                : new LightingRgb((byte)(r[z] / n[z]), (byte)(g[z] / n[z]), (byte)(b[z] / n[z]));
-        }
+        if (zonesOut.IsEmpty) return;
+        int len = Math.Min(cells.Length, CellCount);
+        Span<EngineRgb> src = stackalloc EngineRgb[len];
+        for (int i = 0; i < len; i++) src[i] = cells[i].ToEngineRgb();
+        Span<EngineRgb> dst = stackalloc EngineRgb[zonesOut.Length];
+        EngineZoneLayout.Average(src, zonesOut.Length, dst);
+        for (int i = 0; i < zonesOut.Length; i++) zonesOut[i] = LightingRgb.FromEngineRgb(dst[i]);
     }
 
     public static void SpreadZones(ReadOnlySpan<LightingRgb> zones, Span<LightingRgb> cellsOut)
     {
-        int count = zones.Length;
-        for (int cell = 0; cell < cellsOut.Length && cell < CellCount; cell++)
-        {
-            int z = ZoneOf(cell, count);
-            cellsOut[cell] = z >= 0 && z < count ? zones[z] : LightingRgb.Black;
-        }
+        if (cellsOut.IsEmpty) return;
+        Span<EngineRgb> src = stackalloc EngineRgb[zones.Length];
+        for (int i = 0; i < zones.Length; i++) src[i] = zones[i].ToEngineRgb();
+        int len = Math.Min(cellsOut.Length, CellCount);
+        Span<EngineRgb> dst = stackalloc EngineRgb[len];
+        EngineZoneLayout.Spread(src, dst, zones.Length);
+        for (int i = 0; i < len; i++) cellsOut[i] = LightingRgb.FromEngineRgb(dst[i]);
     }
 
     public static LightingRgb[] ShiftCells(ReadOnlySpan<LightingRgb> cells, int dx, int dy)
     {
-        var shifted = new LightingRgb[CellCount];
-        foreach (var from in Keys)
-        {
-            var c = from.Cell < cells.Length ? cells[from.Cell] : LightingRgb.Black;
-            if (c == LightingRgb.Black) continue;
-            double reach = Math.Max(Pitch, (dx != 0 ? from.Bounds.Width : from.Bounds.Height) / 2.0 + Pitch / 2.0);
-            double tx = from.CenterX + dx * reach;
-            double ty = from.CenterY + dy * reach;
-
-            int best = -1;
-            double bestGap = Pitch / 2.0;
-            double bestCenter = double.MaxValue;
-            foreach (var other in Keys)
-            {
-                if (other.Cell == from.Cell) continue;
-                double gapX = Math.Max(0.0, Math.Max(other.Bounds.X - tx, tx - other.Bounds.Right));
-                double gapY = Math.Max(0.0, Math.Max(other.Bounds.Y - ty, ty - other.Bounds.Bottom));
-                double gap = Math.Sqrt(gapX * gapX + gapY * gapY);
-                double center = Math.Abs(other.CenterX - tx) + Math.Abs(other.CenterY - ty);
-                if (gap < bestGap || (Math.Abs(gap - bestGap) < 1e-6 && center < bestCenter))
-                {
-                    best = other.Cell;
-                    bestGap = gap;
-                    bestCenter = center;
-                }
-            }
-            if (best >= 0)
-                shifted[best] = LightingRgb.Max(shifted[best], c);
-        }
-        return shifted;
+        int len = Math.Min(cells.Length, CellCount);
+        Span<EngineRgb> src = stackalloc EngineRgb[len];
+        for (int i = 0; i < len; i++) src[i] = cells[i].ToEngineRgb();
+        var dir = dx < 0 ? EngineKeyShift.Direction.Left
+            : dx > 0 ? EngineKeyShift.Direction.Right
+            : dy < 0 ? EngineKeyShift.Direction.Up
+            : EngineKeyShift.Direction.Down;
+        var moved = EngineKeyShift.Shift(src, dir);
+        var result = new LightingRgb[CellCount];
+        for (int i = 0; i < CellCount; i++) result[i] = LightingRgb.FromEngineRgb(moved[i]);
+        return result;
     }
 
     private static List<PhysicalKey> BuildKeys()
@@ -387,34 +353,6 @@ public static class LightingCellGeometry
                 arr[k.Cell] = k;
         return arr;
     }
-
-    private static int[] BuildZones(int zoneCount)
-    {
-        var zones = new int[CellCount];
-        Array.Fill(zones, -1);
-        foreach (var key in Keys)
-        {
-            if (zoneCount == 3)
-            {
-                double x = key.CenterX;
-                zones[key.Cell] = x < 395 ? 0 : x < 790 ? 1 : 2;
-            }
-            else
-            {
-                bool isArrow = key.Label is "Up" or "Down" or "Left" or "Right";
-                if (isArrow)
-                {
-                    zones[key.Cell] = 3;
-                }
-                else
-                {
-                    double x = key.CenterX;
-                    zones[key.Cell] = x < 315 ? 0 : x < 630 ? 1 : x < 950 ? 2 : 3;
-                }
-            }
-        }
-        return zones;
-    }
 }
 
 public enum LightingMusicReaction
@@ -530,7 +468,10 @@ public sealed record LightingEffectDescriptor(
     bool SupportsDirection = false,
     bool SupportsSpeed = true,
     bool SupportsZoneMode = true,
-    bool SupportsPerKeyMode = true);
+    bool SupportsPerKeyMode = true)
+{
+    public override string ToString() => DefaultName;
+}
 
 /// <summary>Live effect studio parameters pushed between UI controls and the lighting host.</summary>
 public sealed class LightingStudioSettings

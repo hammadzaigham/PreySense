@@ -2124,7 +2124,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Clear</value>
   </data>
   <data name="Lighting_Play_All" xml:space="preserve">
-    <value>Play Them All</value>
+    <value>Play All</value>
   </data>
   <data name="Lighting_Play_All_Tooltip" xml:space="preserve">
     <value>Play every visible effect on the keyboard in sequence</value>
@@ -2196,7 +2196,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Typing</value>
   </data>
   <data name="Lighting_Cat_Keyboard" xml:space="preserve">
-    <value>Built into Keyboard</value>
+    <value>Built-in</value>
   </data>
   <data name="Lighting_CatDesc_Basic" xml:space="preserve">
     <value>Plain colors, key painting, and custom animations.</value>
@@ -2386,5 +2386,44 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Lighting_Anim_Redo_Tooltip" xml:space="preserve">
     <value>Redo (Ctrl+Y)</value>
+  </data>
+  <data name="Lighting_Paint" xml:space="preserve">
+    <value>Paint</value>
+  </data>
+  <data name="Lighting_Erase" xml:space="preserve">
+    <value>Erase</value>
+  </data>
+  <data name="Lighting_Paint_Tooltip" xml:space="preserve">
+    <value>Paint keys or zones (click or drag)</value>
+  </data>
+  <data name="Lighting_Erase_Tooltip" xml:space="preserve">
+    <value>Erase painted keys or zones (click, drag, or right-click)</value>
+  </data>
+  <data name="Lighting_Customize" xml:space="preserve">
+    <value>Customize</value>
+  </data>
+  <data name="Lighting_Selected_0" xml:space="preserve">
+    <value>{0} selected</value>
+  </data>
+  <data name="Lighting_Save_As" xml:space="preserve">
+    <value>Save As...</value>
+  </data>
+  <data name="Lighting_Frames_Header" xml:space="preserve">
+    <value>Frames</value>
+  </data>
+  <data name="Lighting_Anim_Frames_Summary_0_1" xml:space="preserve">
+    <value>{0} frames · {1:0.#} s</value>
+  </data>
+  <data name="Lighting_Anim_Empty_Title" xml:space="preserve">
+    <value>No animations yet</value>
+  </data>
+  <data name="Lighting_Pause" xml:space="preserve">
+    <value>Pause</value>
+  </data>
+  <data name="Lighting_More_Actions" xml:space="preserve">
+    <value>More actions</value>
+  </data>
+  <data name="Lighting_Edit_In_Animations" xml:space="preserve">
+    <value>Edit in Animations</value>
   </data>
 </root>

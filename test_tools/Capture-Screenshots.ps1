@@ -48,12 +48,17 @@ foreach ($entry in $Scenario) {
         if (-not $trimmed) { continue }
         switch -Regex ($trimmed) {
             '^All$' {
-                foreach ($s in @('Dashboard', 'Firmware', 'Software', 'SoftwareCustom', 'AdvancedStageEditor', 'FanSettings', 'Tuning', 'Lighting', 'Games', 'GameConfig', 'OverlaySettings', 'AppSettings')) {
+                foreach ($s in @('Dashboard', 'Firmware', 'Software', 'SoftwareCustom', 'AdvancedStageEditor', 'FanSettings', 'Tuning', 'Lighting', 'LightingGallery', 'LightingAnimations', 'Games', 'GameConfig', 'OverlaySettings', 'AppSettings')) {
                     if (-not $requested.Contains($s)) { $requested.Add($s) }
                 }
             }
             '^Fans$' {
                 foreach ($s in @('Firmware', 'Software', 'SoftwareCustom', 'AdvancedStageEditor')) {
+                    if (-not $requested.Contains($s)) { $requested.Add($s) }
+                }
+            }
+            '^LightingStudio$' {
+                foreach ($s in @('Lighting', 'LightingStatic', 'LightingGallery', 'LightingAnimations', 'LightingAnimationsEmpty')) {
                     if (-not $requested.Contains($s)) { $requested.Add($s) }
                 }
             }
@@ -169,6 +174,21 @@ function Write-IsolatedCaptureConfig {
             ArtworkCacheEnabled = $true
             Profiles = $gamesProfiles
         }
+        Lighting = [ordered]@{
+            ModeBrightness = 100
+            Keyboard = [ordered]@{
+                Brightness = 100
+                Speed = 60
+                BacklightTimeoutSeconds = 30
+                EffectTag = 'RS:nitro-aurora'
+                SelectedColorHex = '#00AEC7'
+                SecondaryColorHex = '#FF0080'
+                Zone1ColorHex = '#00AEC7'
+                Zone2ColorHex = '#00E5FF'
+                Zone3ColorHex = '#FF0080'
+                Zone4ColorHex = '#7C3AED'
+            }
+        }
     }
 
     $cfg | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $devConfigPath -Encoding UTF8
@@ -245,9 +265,13 @@ $scenarioFileMap = @{
     SoftwareCustom      = 'Fans-Software-Custom.png'
     AdvancedStageEditor = 'Fans-Advanced-Stage-Editor.png'
     FanSettings         = 'Fans-Settings.png'
-    Tuning              = 'Tuning.png'
-    Lighting            = 'Lighting.png'
-    Games               = 'Games.png'
+    Tuning                  = 'Tuning.png'
+    Lighting                = 'Lighting.png'
+    LightingStatic          = 'Lighting-Static.png'
+    LightingGallery         = 'Lighting-Gallery.png'
+    LightingAnimations      = 'Lighting-Animations.png'
+    LightingAnimationsEmpty = 'Lighting-Animations-Empty.png'
+    Games                   = 'Games.png'
     GameLauncher        = 'Game-Launcher.png'
     GameConfig          = 'Game-Configuration.png'
     OverlaySettings     = 'Overlay-Settings.png'
@@ -493,6 +517,74 @@ try {
                     $capArgs = @{ Hwnd = [long]$dashWin.Hwnd; ProcessId = $activePid; OutputPath = $outPath; Retries = 3 }
                     if ($AllowForegroundFallback) { $capArgs.AllowForegroundFallback = $true }
                     $capInfo = (& "$PSScriptRoot\Capture-Window.ps1" @capArgs) | Select-Object -First 1
+                }
+                { $_ -in 'Lighting', 'LightingStatic', 'LightingGallery', 'LightingAnimations', 'LightingAnimationsEmpty' } {
+                    $animDir = Join-Path $exeDir 'lighting\animations'
+                    if ($sc -eq 'LightingAnimationsEmpty' -and (Test-Path -LiteralPath $animDir)) {
+                        Get-ChildItem -LiteralPath $animDir -Filter '*.json' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+                    }
+                    Start-IsolatedSession 'CustomSoftware'
+                    $litWin = Invoke-UiaTool @('-OpenWindow', 'Lighting') $activePid | ConvertFrom-Json
+                    $litHwnd = [IntPtr]$litWin.Hwnd
+                    $tabId = switch ($sc) {
+                        'LightingGallery'         { 'Lighting.TabGallery' }
+                        'LightingAnimations'      { 'Lighting.TabAnimations' }
+                        'LightingAnimationsEmpty' { 'Lighting.TabAnimations' }
+                        default                   { 'Lighting.TabLighting' }
+                    }
+                    $tabEl = Wait-ControlReady $litHwnd $tabId 2500
+                    if ($tabEl) {
+                        Invoke-Element $tabEl
+                        if ($sc -eq 'LightingStatic') {
+                            $null = Invoke-UiaTool @('-Select', 'Lighting.ComboSoftwareSelect', '-Option', 'Static Color', '-Window', 'Lighting') $activePid
+                            Start-Sleep -Milliseconds 300
+                        }
+                        if ($sc -eq 'LightingAnimations') {
+                            $starterBtn = Wait-ControlReady $litHwnd 'Lighting.AnimEmptyStarter' 600
+                            if ($starterBtn) {
+                                Invoke-Element $starterBtn
+                                Start-Sleep -Milliseconds 250
+                                $firstStarter = $null
+                                $popupRoot = [System.Windows.Automation.AutomationElement]::RootElement
+                                $pidCond = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$activePid)
+                                $menuItemCond = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)
+                                $both = [System.Windows.Automation.AndCondition]::new($pidCond, $menuItemCond)
+                                $firstStarter = $popupRoot.FindFirst([System.Windows.Automation.TreeScope]::Subtree, $both)
+                                if ($firstStarter) {
+                                    Invoke-Element $firstStarter
+                                    Start-Sleep -Milliseconds 250
+                                }
+                            }
+                            $emptyNew = Wait-ControlReady $litHwnd 'Lighting.AnimEmptyNew' 300
+                            if ($emptyNew) {
+                                Invoke-Element $emptyNew
+                                Start-Sleep -Milliseconds 200
+                                $addFrame = Wait-ControlReady $litHwnd 'Lighting.AnimNewFrame' 1000
+                                if ($addFrame) {
+                                    Invoke-Element $addFrame
+                                    Start-Sleep -Milliseconds 150
+                                    Invoke-Element $addFrame
+                                    Start-Sleep -Milliseconds 150
+                                }
+                            }
+                        }
+                        $readyId = switch ($sc) {
+                            'LightingGallery'         { 'Lighting.GallerySearchBox' }
+                            'LightingAnimations'      { 'Lighting.AnimPicker' }
+                            'LightingAnimationsEmpty' { 'Lighting.AnimPicker' }
+                            default                   { 'Lighting.ComboSoftwareSelect' }
+                        }
+                        $null = Wait-ControlReady $litHwnd $readyId 2500
+                        Start-Sleep -Milliseconds 450
+                    } elseif ($sc -ne 'Lighting') {
+                        throw "BLOCKED: '$tabId' is unavailable for the active lighting device."
+                    } else {
+                        Start-Sleep -Milliseconds 350
+                    }
+                    $capArgs = @{ Hwnd = [long]$litWin.Hwnd; ProcessId = $activePid; OutputPath = $outPath; Retries = 3 }
+                    if ($AllowForegroundFallback) { $capArgs.AllowForegroundFallback = $true }
+                    $capInfo = (& "$PSScriptRoot\Capture-Window.ps1" @capArgs) | Select-Object -First 1
+                    $null = Invoke-UiaTool @('-CloseWindow', 'Lighting') $activePid
                 }
                 'GameLauncher' {
                     throw 'BLOCKED: GameLauncher (QuickGaming) requires global Predator Key + G hotkey in an interactive desktop session.'

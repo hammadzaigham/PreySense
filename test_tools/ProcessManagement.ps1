@@ -190,7 +190,7 @@ function Resolve-PreySenseExecutable {
     }
 
     Write-Host "[*] Building PreySense.Frontend ($BuildConfig)..." -ForegroundColor Gray
-    & dotnet build (Join-Path $RepoRoot 'PreySense.slnx') -c $BuildConfig --nologo
+    & dotnet build (Join-Path $RepoRoot 'PreySense.slnx') -c $BuildConfig --nologo | Out-Host
     if ($LASTEXITCODE -ne 0) {
         throw "Build failed with exit code $LASTEXITCODE."
     }

@@ -340,7 +340,11 @@ namespace PreySense.Frontend.ViewModels
                         if (!_disposed) ActivePowerMode = mode;
                     });
                     if (_hw is ProductionHardwareService prodLighting)
+                    {
                         prodLighting.Wmi.OemLighting.ReassertPlatformEnablement();
+                        prodLighting.LightingEngine.InvalidateAllSinks();
+                        prodLighting.LightingEngine.WakeFromInput();
+                    }
                     await ApplySavedLightingAsync();
                     if (source != PowerSourceKind.Unknown)
                         await Task.Run(() => _hw.SetKbdBacklightTimeoutSeconds(KbdTimeoutSeconds));
