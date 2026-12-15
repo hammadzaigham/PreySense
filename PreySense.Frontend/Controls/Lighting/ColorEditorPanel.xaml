@@ -40,6 +40,22 @@
                             <TextBlock><Run Text="{loc:Translate Color}"/><Run Text=" 2"/></TextBlock>
                         </StackPanel>
                     </RadioButton>
+                    <RadioButton x:Name="ThirdColorSlot" Style="{StaticResource SegmentedTabRadioStyle}"
+                                 Margin="0,4,3,0" Padding="4,2" Checked="ColorSlot_Checked" Visibility="Collapsed"
+                                 AutomationProperties.AutomationId="Lighting.Color3">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border x:Name="ThirdSlotSwatch" Width="12" Height="12" CornerRadius="3" Margin="0,0,5,0"/>
+                            <TextBlock><Run Text="{loc:Translate Color}"/><Run Text=" 3"/></TextBlock>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="FourthColorSlot" Style="{StaticResource SegmentedTabRadioStyle}"
+                                 Margin="3,4,0,0" Padding="4,2" Checked="ColorSlot_Checked" Visibility="Collapsed"
+                                 AutomationProperties.AutomationId="Lighting.Color4">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border x:Name="FourthSlotSwatch" Width="12" Height="12" CornerRadius="3" Margin="0,0,5,0"/>
+                            <TextBlock><Run Text="{loc:Translate Color}"/><Run Text=" 4"/></TextBlock>
+                        </StackPanel>
+                    </RadioButton>
                 </UniformGrid>
                 <Grid Margin="0,0,0,10">
                     <Grid.ColumnDefinitions>
@@ -121,6 +137,7 @@
                             <MultiDataTrigger.Conditions>
                                 <Condition Binding="{Binding ShowAutoColor, ElementName=RootColorEditor}" Value="False"/>
                                 <Condition Binding="{Binding ShowPaintActions, ElementName=RootColorEditor}" Value="False"/>
+                                <Condition Binding="{Binding ShowFourColorOption, ElementName=RootColorEditor}" Value="False"/>
                             </MultiDataTrigger.Conditions>
                             <Setter Property="Visibility" Value="Collapsed"/>
                         </MultiDataTrigger>
@@ -135,6 +152,12 @@
                                        ToggleButton.Checked="SwitchAutoColor_Changed"
                                        ToggleButton.Unchecked="SwitchAutoColor_Changed"
                                        InputAutomationId="Lighting.SwitchAutoColor"/>
+            <controls:SettingSwitchRow x:Name="SwitchFourColors"
+                                       Title="{loc:Translate Lighting_Four_Colors}"
+                                       Margin="0" Visibility="Collapsed"
+                                       ToggleButton.Checked="SwitchFourColors_Changed"
+                                       ToggleButton.Unchecked="SwitchFourColors_Changed"
+                                       InputAutomationId="Lighting.SwitchFourColors"/>
             <UniformGrid x:Name="GridPaintActions" Columns="2">
                 <UniformGrid.Style>
                     <Style TargetType="UniformGrid">
