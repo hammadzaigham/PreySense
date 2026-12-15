@@ -525,7 +525,11 @@ public class QuickGamingCardSyncTests
             };
             int launches = 0, configures = 0, favorites = 0;
             card.LaunchRequested += (_, _) => launches++;
-            card.ConfigureRequested += (_, _) => configures++;
+            card.ConfigureRequested += (sender, _) =>
+            {
+                Assert.AreSame(card, sender);
+                configures++;
+            };
             card.FavoriteRequested += (_, _) => favorites++;
 
             var configureBtn = (Button)card.FindName("ConfigureButton");
@@ -579,6 +583,24 @@ public class QuickGamingCardSyncTests
             Assert.AreEqual(1, launches);
             coverBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, coverBtn));
             Assert.AreEqual(2, launches, "Each cover activation must request launch exactly once.");
+
+            var rightClick = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Right)
+            {
+                RoutedEvent = Mouse.PreviewMouseUpEvent
+            };
+            coverBtn.RaiseEvent(rightClick);
+            Assert.IsTrue(rightClick.Handled);
+            Assert.AreEqual(2, configures, "Right-clicking the cover must configure the game exactly once.");
+            Assert.AreEqual(2, launches, "Right-click must not launch the game.");
+            Assert.AreEqual(1, favorites);
+
+            card.IsPreview = true;
+            card.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Right)
+            {
+                RoutedEvent = Mouse.PreviewMouseUpEvent
+            });
+            Assert.AreEqual(2, configures, "Preview cards must not open configuration.");
+            Assert.AreEqual(2, launches);
         });
     }
 

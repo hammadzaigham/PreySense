@@ -12,26 +12,13 @@ namespace PreySense.Tests;
 [TestClass]
 public sealed class SharedHardwareDefinitionsParityTests
 {
-    private static string FindRepoRoot()
-    {
-        string? dir = AppContext.BaseDirectory;
-        while (!string.IsNullOrEmpty(dir))
-        {
-            if (File.Exists(Path.Combine(dir, "PreySense.slnx")) ||
-                File.Exists(Path.Combine(dir, "PreySense.Core", "PreySense.Core.csproj")))
-                return dir;
-            dir = Path.GetDirectoryName(dir);
-        }
-        throw new DirectoryNotFoundException("Could not locate PreySense repository root.");
-    }
-
     private static ulong ParseHex(string hex) =>
         ulong.Parse(hex.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 
     [TestMethod]
     public void CanonicalJson_MatchesProbeJson_AndGeneratedCoreConstants()
     {
-        string root = FindRepoRoot();
+        string root = TestRepoPaths.FindRepoRoot();
         string coreJsonPath = Path.Combine(root, "PreySense.Core", "Resources", "HardwareDefinitions.json");
         string probeJsonPath = Path.Combine(root, "tools", "hardware-research", "probe-definitions.json");
 
@@ -51,6 +38,10 @@ public sealed class SharedHardwareDefinitionsParityTests
         Assert.AreEqual(HardwareDefinitions.Pci.NvidiaVendorToken, pci.GetProperty("nvidiaVendorToken").GetString());
         Assert.IsTrue(IntelMchbarLayouts.TryGetLayout((ushort)pci.GetProperty("pantherLakeHostBridgeId").GetInt32(), out var ptlLayout));
         Assert.AreEqual(IntelMchbarAddressLayout.Bits42To17, ptlLayout);
+
+        var i51 = rootEl.GetProperty("platforms").GetProperty("phn16sI51");
+        Assert.AreEqual(HardwareDefinitions.Platforms.Phn16sI51ModelId, i51.GetProperty("modelId").GetString());
+        Assert.AreEqual(HardwareDefinitions.Platforms.Phn16sI51BoardProduct, i51.GetProperty("boardProduct").GetString());
 
         // ERAM & XRAM
         var eram = rootEl.GetProperty("registers").GetProperty("eram");

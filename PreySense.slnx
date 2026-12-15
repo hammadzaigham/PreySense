@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="PreySense.GpuPower/PreySense.GpuPower.csproj" />
+  <Project Path="PreySense.Lighting/PreySense.Lighting.csproj" />
   <Project Path="PreySense.Core/PreySense.Core.csproj" />
   <Project Path="PreySense.Overlay/PreySense.Overlay.csproj" />
   <Project Path="PreySense.Frontend/PreySense.Frontend.csproj" />

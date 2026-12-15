@@ -127,8 +127,6 @@
                                         TextElement.FontFamily="{StaticResource AppFontFamily}"
                                         KeyboardNavigation.TabNavigation="Cycle">
                                     <StackPanel>
-                                        <TextBlock Text="{loc:Translate Game_Library}" FontSize="{DynamicResource FontSizeSection}"
-                                                   FontWeight="SemiBold" Margin="0,0,0,10"/>
                                         <TextBlock Text="{loc:Translate SteamGridDB_API_Key}"
                                                    Style="{DynamicResource SettingLabelStyle}" Margin="0,0,0,6"/>
                                         <PasswordBox x:Name="SteamGridDbApiKeyBox" Style="{StaticResource RoundedPasswordBoxStyle}"

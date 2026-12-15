@@ -404,30 +404,15 @@ public static class CompassFanController
             return false;
         }
 
-        if (!TryReadStateUnsafe(backend, out byte fanmBefore, out byte stageBefore, out detail))
-            return false;
-        if (fanmBefore != expectedSlot)
+        if (!QuantaEcSnapshotReader.TryReadCoherentSnapshot(
+                backend,
+                CompassFanReference.TableBaseAddress,
+                CompassFanReference.SnapshotSizeBytes,
+                ReadValidatedState,
+                out (byte Fanm, byte Stage) state,
+                out byte[] first,
+                out detail))
         {
-            detail = $"FANM slot mismatch (expected 0x{expectedSlot:X2} for mode 0x{expectedWmiMode:X2}, read 0x{fanmBefore:X2}).";
-            return false;
-        }
-        if (stageBefore >= CompassFanReference.StageCount)
-        {
-            detail = $"Invalid ZGRJ CPU stage {stageBefore}.";
-            return false;
-        }
-
-        var first = new byte[CompassFanReference.SnapshotSizeBytes];
-        var second = new byte[CompassFanReference.SnapshotSizeBytes];
-        if (!backend.TryReadIteEcXramBytes(CompassFanReference.TableBaseAddress, first, out detail) ||
-            !backend.TryReadIteEcXramBytes(CompassFanReference.TableBaseAddress, second, out detail))
-            return false;
-
-        if (!TryReadStateUnsafe(backend, out byte fanmAfter, out byte stageAfter, out detail))
-            return false;
-        if (fanmAfter != fanmBefore || stageAfter != stageBefore || !first.AsSpan().SequenceEqual(second))
-        {
-            detail = $"EC snapshot changed during read (FANM 0x{fanmBefore:X2}->0x{fanmAfter:X2}, CPU stage {stageBefore}->{stageAfter}).";
             return false;
         }
 
@@ -437,8 +422,27 @@ public static class CompassFanController
             return false;
         }
 
-        snapshot = new CompassFanSnapshot(expectedWmiMode, fanmBefore, stageBefore, first);
+        snapshot = new CompassFanSnapshot(expectedWmiMode, state.Fanm, state.Stage, first);
         detail = "Coherent ZGRJ snapshot captured.";
         return true;
+
+        bool ReadValidatedState(out (byte Fanm, byte Stage) result, out string selDetail)
+        {
+            result = default;
+            if (!TryReadStateUnsafe(backend, out byte fanm, out byte stage, out selDetail))
+                return false;
+            if (fanm != expectedSlot)
+            {
+                selDetail = $"FANM slot mismatch (expected 0x{expectedSlot:X2} for mode 0x{expectedWmiMode:X2}, read 0x{fanm:X2}).";
+                return false;
+            }
+            if (stage >= CompassFanReference.StageCount)
+            {
+                selDetail = $"Invalid ZGRJ CPU stage {stage}.";
+                return false;
+            }
+            result = (fanm, stage);
+            return true;
+        }
     }
 }

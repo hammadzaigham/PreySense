@@ -695,7 +695,9 @@ catch {
 }
 
 try {
-    $ecPnp = @(Get-SafeCim -ClassName 'Win32_PnPEntity' -Filter "PNPDeviceID LIKE '%PNP0C09%' OR PNPDeviceID LIKE '%ITE%' OR PNPDeviceID LIKE '%ENE%' OR PNPDeviceID LIKE '%1025174B%'")
+    # Match the actual ACPI EC identity, not vendor substrings (e.g. ROOT\CompositeBus contains ITE).
+    $ecPnp = @(Get-SafeCim -ClassName 'Win32_PnPEntity' -Filter "PNPDeviceID LIKE '%PNP0C09%' OR PNPDeviceID LIKE '%VEN_PNP&DEV_0C09%'" |
+        Where-Object { $_.PNPDeviceID -match '^ACPI\\(?:PNP0C09|VEN_PNP&DEV_0C09)(?:\\|$)' })
     $EcDiscovery.acpiEcDevices = @($ecPnp | ForEach-Object {
         [ordered]@{
             name        = $_.Name
@@ -1369,7 +1371,9 @@ try {
         $GpuReport.nvidiaSmi.status = 'unsupported'
     }
 
-    if ($null -ne $AcerWmiReport.gamingFunction.gpuMuxMode) {
+    # A successful WMI call returning an unknown mode (e.g. 255) does not establish MUX support.
+    if ($null -ne $AcerWmiReport.gamingFunction.gpuMuxMode -and
+        $AcerWmiReport.gamingFunction.gpuMuxMode.rawByte -in 1, 2, 3) {
         $GpuReport.muxDds.status = 'supported'
     }
     elseif ($hasNvidia) {

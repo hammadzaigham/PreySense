@@ -8,6 +8,23 @@ public static class AcerEcLightingProtocol
 {
     public const ulong LegacyLightbarLedCommand = 0xFFF5000000000010UL;
     public const uint LightbarCapabilityQuery = 0x10;
+    public const ulong ClubmanPseePhysicalAddress = 0xFE0B0803UL;
+    public const byte ClubmanPseeBitMask = 0x10;
+
+    /// <summary>
+    /// Predator PT314-51s (Clubman_TLM) exposes EC register 0x03 bit 4 (<c>PSEE</c> in PECM @ 0xFE0B0800)
+    /// and ignores WMI RGB color writes until that flag is set.
+    /// </summary>
+    public static bool RequiresPseeEcEnable(string? productName, string? boardProduct)
+    {
+        string model = productName?.Trim() ?? string.Empty;
+        if (model.StartsWith("Predator ", StringComparison.OrdinalIgnoreCase))
+            model = model["Predator ".Length..].TrimStart();
+        string board = boardProduct?.Trim() ?? string.Empty;
+        if (string.Equals(model, "PT314-51s", StringComparison.OrdinalIgnoreCase))
+            return board.Length == 0 || string.Equals(board, "Clubman_TLM", StringComparison.OrdinalIgnoreCase);
+        return model.Length == 0 && string.Equals(board, "Clubman_TLM", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>
     /// These firmware families share the legacy LBST state contract, which rejects per-side masks.
@@ -39,6 +56,12 @@ public static class AcerEcLightingProtocol
         return (1UL << zeroBasedZone) | ((ulong)red << 8) | ((ulong)green << 16) | ((ulong)blue << 24);
     }
 
+    public static object EncodeKeyboardZoneColorPayload(int zeroBasedZone, byte red, byte green, byte blue, bool asUInt32)
+    {
+        ulong packed = CreateKeyboardZoneColor(zeroBasedZone, red, green, blue);
+        return asUInt32 ? (object)checked((uint)packed) : packed;
+    }
+
     /// <param name="sideSelector">Front=1, Left=2, Right=4, Rear=8.</param>
     public static ulong CreateLightbarColor(int sideSelector, int zeroBasedLed, byte red, byte green, byte blue)
     {
@@ -64,6 +87,22 @@ public static class AcerEcLightingProtocol
         for (int i = 0; i < rgbColors.Length; i++)
             if (rgbColors[i] != 0) packet[5] |= (byte)(1 << i);
         return packet;
+    }
+
+    /// <summary>Encodes the keyboard zone mask either as the 8/12/16-byte buffer or legacy packed UInt64.</summary>
+    public static object EncodeKeyboardLedMaskPayload(int smbiosMajor, int smbiosMinor, ReadOnlySpan<uint> rgbColors, bool asUInt64)
+    {
+        var packet = CreateKeyboardLedMask(smbiosMajor, smbiosMinor, rgbColors);
+        return asUInt64 ? BinaryPrimitives.ReadUInt64LittleEndian(packet.AsSpan(0, 8)) : packet;
+    }
+
+    public static object CreateAllZonesEnabledLedMaskPayload(int smbiosMajor, int smbiosMinor, int zoneCount, bool asUInt64)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(zoneCount);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(zoneCount, 4);
+        Span<uint> enabled = stackalloc uint[zoneCount];
+        enabled.Fill(1u);
+        return EncodeKeyboardLedMaskPayload(smbiosMajor, smbiosMinor, enabled, asUInt64);
     }
 
     public static byte[] CreateLightbarLedMask(int smbiosMajor, int smbiosMinor, int sideSelector, ReadOnlySpan<uint> rgbColors)

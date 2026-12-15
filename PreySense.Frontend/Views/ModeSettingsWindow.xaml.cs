@@ -104,12 +104,6 @@ namespace PreySense.Frontend.Views
 
         private void OnTuningVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(MainViewModel.CpuEffectiveThermalLimitCelsius) &&
-                sender is MainViewModel thermalVm && !_thermalLimitBusy)
-            {
-                _thermalLimitEffective = thermalVm.CpuEffectiveThermalLimitCelsius;
-                RefreshCpuThermalLimitText();
-            }
             if (e.PropertyName == nameof(MainViewModel.ActivePowerMode) && IsLoaded && sender is MainViewModel activeVm)
             {
                 if (ModeByteToIndex(activeVm.ActivePowerMode) != _selectedModeIndex)

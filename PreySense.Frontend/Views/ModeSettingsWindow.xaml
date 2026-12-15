@@ -169,11 +169,27 @@
                                             <controls:ThemedIcon Data="{StaticResource Lucide.SlidersHorizontal}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
                                             <TextBlock Text="{loc:Translate CPU_Frequency_And_Scheduling}" Style="{StaticResource OriginalSectionTitleStyle}"/>
                                         </StackPanel>
-                                        <controls:RectangularSwitch x:Name="SwitchApplyCpuProcessorPolicy" Grid.Column="1"
-                                            Width="56" Height="26" VerticalAlignment="Center"
-                                            AutomationProperties.AutomationId="EnableCpuProcessorPolicy"
-                                            AutomationProperties.Name="{loc:Translate CPU_Frequency_And_Scheduling}"
-                                            Checked="ApplyLimitsToggle_Changed" Unchecked="ApplyLimitsToggle_Changed"/>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Border x:Name="CpuFrequencyWarningIcon"
+                                                    Background="Transparent"
+                                                    Padding="2"
+                                                    Margin="0,0,6,0"
+                                                    VerticalAlignment="Center"
+                                                    Focusable="False"
+                                                    ToolTipService.ShowOnDisabled="True"
+                                                    Visibility="{Binding ShowIntelEpoConflictWarning, Converter={StaticResource BoolToVis}}"
+                                                    ToolTip="{Binding IntelEpoConflictBannerText}"
+                                                    AutomationProperties.Name="{Binding IntelEpoConflictBannerText}">
+                                                <controls:ThemedIcon Data="{StaticResource Lucide.TriangleAlert}"
+                                                                     Foreground="{DynamicResource WarningTextBrush}"
+                                                                     Width="14" Height="14"/>
+                                            </Border>
+                                            <controls:RectangularSwitch x:Name="SwitchApplyCpuProcessorPolicy"
+                                                Width="56" Height="26" VerticalAlignment="Center"
+                                                AutomationProperties.AutomationId="EnableCpuProcessorPolicy"
+                                                AutomationProperties.Name="{loc:Translate CPU_Frequency_And_Scheduling}"
+                                                Checked="ApplyLimitsToggle_Changed" Unchecked="ApplyLimitsToggle_Changed"/>
+                                        </StackPanel>
                                     </Grid>
 
                                     <StackPanel x:Name="CpuProcessorPolicyPanel" Margin="0,6,0,0" services:Motion.Reveal="True"
@@ -201,18 +217,6 @@
                                                                    InputAutomationId="Tuning.RowECoreMaxFrequency"/>
 
                                     </StackPanel>
-
-                                    <Border x:Name="IntelEpoConflictBanner"
-                                            Visibility="{Binding ShowIntelEpoConflictWarning, Converter={StaticResource BoolToVis}}"
-                                            Background="{DynamicResource WarningSurfaceBrush}"
-                                            CornerRadius="6"
-                                            Padding="10,7"
-                                            Margin="0,8,0,0">
-                                        <TextBlock Text="{Binding IntelEpoConflictBannerText}"
-                                                   FontSize="{DynamicResource FontSizeCaption}"
-                                                   Foreground="{DynamicResource WarningTextBrush}"
-                                                   TextWrapping="Wrap"/>
-                                    </Border>
                                 </StackPanel>
                             </StackPanel>
                         </Border>

@@ -11,6 +11,61 @@ POWERSHELL = shutil.which("pwsh") or shutil.which("powershell")
 
 @unittest.skipUnless(POWERSHELL, "PowerShell is required for collector tests")
 class CollectorTests(unittest.TestCase):
+    def test_ec_discovery_excludes_composite_bus_and_vendor_substrings(self):
+        script = r"""
+$ErrorActionPreference = 'Stop'
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    (Join-Path (Get-Location) 'Collect-HardwareReport.ps1'), [ref]$null, [ref]$null)
+$assignment = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+        $node.Left.Extent.Text -eq '$ecPnp'
+}, $true)
+function Get-SafeCim {
+    param($ClassName, $Filter)
+    foreach ($id in 'ROOT\CompositeBus', 'ACPI\PNP0C09\0', 'ACPI\VEN_PNP&DEV_0C09\1', 'HID\ENEK5130\0', 'ACPI\PNP0C090\0') {
+        @{PNPDeviceID = $id}
+    }
+}
+. ([scriptblock]::Create($assignment.Extent.Text))
+$ecPnp | ForEach-Object { $_.PNPDeviceID }
+"""
+        result = self.run_collector_fixture(script)
+        self.assertEqual(result.stdout.splitlines(), [
+            r"ACPI\PNP0C09\0", r"ACPI\VEN_PNP&DEV_0C09\1",
+        ])
+
+    def test_mux_unknown_is_not_supported(self):
+        script = r"""
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    (Join-Path (Get-Location) 'Collect-HardwareReport.ps1'), [ref]$null, [ref]$null)
+$classification = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.IfStatementAst] -and
+        $node.Extent.Text.StartsWith('if ($null -ne $AcerWmiReport.gamingFunction.gpuMuxMode') -and
+        $node.Extent.Text.Contains('$GpuReport.muxDds.status')
+}, $true)
+$hasNvidia = $true
+foreach ($raw in 1, 2, 3, 0, 255, $null) {
+    $mux = if ($null -ne $raw) { @{rawByte = $raw} } else { $null }
+    $AcerWmiReport = @{gamingFunction = @{gpuMuxMode = $mux}}
+    $GpuReport = @{muxDds = @{status = 'unverified'}}
+    . ([scriptblock]::Create($classification.Extent.Text))
+    $GpuReport.muxDds.status
+}
+$hasNvidia = $false
+$AcerWmiReport.gamingFunction.gpuMuxMode = $null
+. ([scriptblock]::Create($classification.Extent.Text))
+$GpuReport.muxDds.status
+"""
+        result = self.run_collector_fixture(script)
+        self.assertEqual(result.stdout.splitlines(), [
+            "supported", "supported", "supported",
+            "unverified", "unverified", "unverified", "unsupported",
+        ])
+
     def test_discovery_native_table_preserves_twelve_record_layout(self):
         script = r"""
 $ErrorActionPreference = 'Stop'

@@ -27,6 +27,7 @@ namespace PreySense.Core.Configuration
     /// <summary>Explicit settings for a detected device; discovery never creates profiles.</summary>
     public sealed class DeviceLightingConfig
     {
+        public bool Enabled { get; set; } = true;
         public int Mode { get; set; } = PreySense.Rgb.ModeKeyLighting.FollowOperatingMode;
         public int Brightness { get; set; } = 100;
         public int Speed { get; set; } = 50;
@@ -63,10 +64,26 @@ namespace PreySense.Core.Configuration
         public string Zone2ColorHex { get; set; } = "#00AEC7";
         public string Zone3ColorHex { get; set; } = "#00E5FF";
         public string Zone4ColorHex { get; set; } = "#00E5FF";
+        public int[]? ZoneBrightness { get; set; }
+        public string[]? ZoneBaseColors { get; set; }
         public string EffectTag { get; set; } = "MODE";
         public string PresetTheme { get; set; } = "Mode";
+        public string SecondaryColorHex { get; set; } = "#FF0080";
+        public bool AutoColor { get; set; }
+        public string? OverlayEffectId { get; set; }
+        public string? AnimationName { get; set; }
+        public Dictionary<string, string>? PaintedKeys { get; set; }
 
-        public KeyboardLightingConfig Clone() => (KeyboardLightingConfig)MemberwiseClone();
+        public KeyboardLightingConfig Clone()
+        {
+            var copy = (KeyboardLightingConfig)MemberwiseClone();
+            copy.ZoneBrightness = ZoneBrightness is not null ? (int[])ZoneBrightness.Clone() : null;
+            copy.ZoneBaseColors = ZoneBaseColors is not null ? (string[])ZoneBaseColors.Clone() : null;
+            copy.PaintedKeys = PaintedKeys is not null
+                ? new Dictionary<string, string>(PaintedKeys, StringComparer.OrdinalIgnoreCase)
+                : null;
+            return copy;
+        }
     }
 
     public sealed class CoverLightingConfig

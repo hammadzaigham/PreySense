@@ -11,6 +11,7 @@ public static class HotkeyCodeTable
     public const uint CopilotScanCode = 0x6E;
 
     public const byte AcpiModeKeyCategory = 0x07;
+    public const byte AcpiTurboKeyId = 0x04;
     public const byte AcpiModeKeyId = 0x05;
 
     public static bool IsBrightnessDownCode(uint code) => code is
@@ -66,7 +67,8 @@ public static class HotkeyCodeTable
         if (IsAcpiBrightnessEvent(category, subEventId, param))
             return false;
 
-        if (category == AcpiModeKeyCategory && (subEventId == AcpiModeKeyId || param == AcpiModeKeyId))
+        if (category == AcpiModeKeyCategory &&
+            (subEventId is AcpiModeKeyId or AcpiTurboKeyId || param == AcpiModeKeyId))
             return true;
 
         if (category == AcpiModeKeyCategory && subEventId == 0 && param == 0)

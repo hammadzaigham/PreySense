@@ -250,6 +250,39 @@ namespace PreySense
         #region Public RGB Operations
 
         /// <summary>
+        /// Sets the 4 individual keyboard zone colors (0x00BBGGRR packed colors, zero-allocation hot path).
+        /// </summary>
+        internal bool SetPackedZoneColors(ReadOnlySpan<uint> packedColors, byte brightness = 100)
+        {
+            if (packedColors.Length < 4) return false;
+
+            lock (_lock)
+            {
+                if (!EnsureDeviceOpen() || !HasValidHandle(_keyboardHandle)) return false;
+
+                byte b = Math.Clamp(brightness, (byte)0, (byte)100);
+                if (b == 0)
+                    return TurnOffBacklight();
+
+                uint first = packedColors[0] & 0x00FFFFFFu;
+                bool uniform = true;
+                for (int i = 1; i < 4; i++)
+                    uniform &= (packedColors[i] & 0x00FFFFFFu) == first;
+                if (uniform)
+                    return SendStaticZone(b, (byte)first, (byte)(first >> 8), (byte)(first >> 16), 0x0F);
+
+                bool succeeded = true;
+                for (int i = 0; i < 4; i++)
+                {
+                    uint c = packedColors[i];
+                    if (!SendStaticZone(b, (byte)c, (byte)(c >> 8), (byte)(c >> 16), ZoneMasks[i]))
+                        succeeded = false;
+                }
+                return succeeded;
+            }
+        }
+
+        /// <summary>
         /// Sets the 4 individual keyboard zone colors (100% standalone via direct HID feature report).
         /// </summary>
         public bool SetZoneColors(Color[] zoneColors, byte brightness = 100)
@@ -304,10 +337,7 @@ namespace PreySense
                 if (b == 0 || mode == 0)
                 {
                     if (mode == 0 && b > 0)
-                    {
-                        var solid = new Color[] { color, color, color, color };
-                        return SetZoneColors(solid, b);
-                    }
+                        return SendStaticZone(b, color.R, color.G, color.B, 0x0F);
                     return TurnOffBacklight();
                 }
 

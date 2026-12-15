@@ -310,6 +310,49 @@ public class GameProcessorPolicyTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task QuickTuningModeSwitchAppliesEffectivePolicyThroughTheNormalModeSwitch(bool hasGameOverride)
+    {
+        var (vm, config, store, _) = CreateSessionVm();
+        vm.GameModeSwitcher = null;
+        vm.ModeToastPresenter = (_, _) => { };
+        typeof(MainViewModel).GetField("_isRestoringSession", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(vm, true);
+        config.Tuning.Balanced.ApplyCpuProcessorPolicy = true;
+        config.Tuning.Balanced.CpuPCoreMaxFrequencyMhz = 2200;
+        config.Tuning.Balanced.CpuECoreMaxFrequencyMhz = 1600;
+        config.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
+        config.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 5000;
+        config.Tuning.Turbo.CpuECoreMaxFrequencyMhz = 3800;
+
+        var game = new GameProfile
+        {
+            PowerMode = 0x01,
+            ApplyCpuProcessorPolicy = hasGameOverride,
+            CpuPCoreMaxFrequencyMhz = 4400
+        };
+        Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(game, new GameLaunchContext(1234, null, null)));
+        try
+        {
+            uint initialPCoreMhz = hasGameOverride ? 4400u : 2200u;
+            Assert.AreEqual((initialPCoreMhz, initialPCoreMhz), store.Get(BalancedScheme, MaxFreqClass1Guid));
+            Assert.IsTrue(vm.TryGetQuickTuningSession(out long generation, out _));
+            store.Writes.Clear();
+            Assert.IsNull(await vm.ApplyQuickTuningAsync(generation, new(PowerMode: 0x05)));
+            uint expectedPCoreMhz = hasGameOverride ? 4400u : 5000u;
+            Assert.AreEqual((expectedPCoreMhz, expectedPCoreMhz), store.Get(BalancedScheme, MaxFreqClass1Guid));
+            Assert.AreEqual((3800u, 3800u), store.Get(BalancedScheme, MaxFreqClass0Guid));
+            if (hasGameOverride)
+                Assert.IsFalse(store.Writes.Any(write => write.Setting == MaxFreqClass1Guid && write.Ac == 5000u));
+        }
+        finally
+        {
+            Assert.IsTrue(await vm.EndExclusiveGameSessionAsync(), vm.GameModeStatus);
+        }
+    }
+
+    [TestMethod]
     public async Task GameWithoutProcessorPolicyOverrideUsesTargetModePolicyAndSupportsPartialUnmodifiedFields()
     {
         var (vm, config, store, _) = CreateSessionVm();
@@ -1117,8 +1160,7 @@ public class GameProcessorPolicyTests
             Assert.AreEqual(Visibility.Collapsed, details.Visibility);
             Assert.AreEqual(0d, details.DesiredSize.Height);
             Assert.IsFalse(save.IsEnabled);
-            StringAssert.Contains(readback.Text, "97 °C");
-            StringAssert.Contains(readback.Text, "105 °C");
+            Assert.AreEqual("Tj-Max: 105 °C", readback.Text);
             Assert.AreEqual(60d, target.Minimum);
             Assert.AreEqual(105d, target.Maximum);
             Assert.AreEqual(97d, target.Value);
@@ -1132,14 +1174,14 @@ public class GameProcessorPolicyTests
             Assert.AreEqual("105 °C", selected.Text);
             Assert.IsTrue(save.IsEnabled);
             Assert.AreEqual(0, hw.Writes);
-            StringAssert.Contains(readback.Text, "97 °C");
+            Assert.AreEqual("Tj-Max: 105 °C", readback.Text);
 
             var commit = typeof(ModeSettingsWindow).GetMethod("CommitCpuThermalLimitAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
             WaitWithDispatcherPump((Task)commit.Invoke(window, [false])!);
             Assert.AreEqual(105, hw.SavedTarget);
             Assert.AreEqual(1, hw.Writes);
             Assert.IsFalse(save.IsEnabled);
-            StringAssert.StartsWith(readback.Text, "PROCHOT: 105 °C");
+            Assert.AreEqual("Tj-Max: 105 °C", readback.Text);
 
             target.Value = 85;
             hw.FailNextWrite = true;
@@ -1155,7 +1197,7 @@ public class GameProcessorPolicyTests
             Assert.IsNull(hw.SavedTarget);
             Assert.AreEqual(3, hw.Writes);
             Assert.AreEqual(Visibility.Collapsed, details.Visibility);
-            StringAssert.StartsWith(readback.Text, "PROCHOT: 97 °C");
+            Assert.AreEqual("Tj-Max: 105 °C", readback.Text);
 
             toggle.IsChecked = true;
             WaitWithDispatcherPump((Task)commit.Invoke(window, [false])!);
@@ -1164,7 +1206,8 @@ public class GameProcessorPolicyTests
             Assert.AreEqual(5, hw.Writes);
             Assert.AreEqual(1, hw.Reads, "Each commit should reuse its verified readback.");
             Assert.IsFalse(save.IsEnabled);
-            StringAssert.Contains(readback.Text, "97 °C");
+            Assert.AreEqual("Tj-Max: 105 °C", readback.Text);
+            Assert.AreEqual("97 °C", selected.Text);
         }
         finally
         {
@@ -1255,9 +1298,12 @@ public class GameProcessorPolicyTests
                 Assert.IsTrue(vm.CanModifyCpuFrequency);
                 updatePanels.Invoke(window, null);
                 Assert.IsTrue(policySwitch.IsEnabled);
-                var epoBanner = (Border)window.FindName("IntelEpoConflictBanner");
-                var visibilityBinding = epoBanner.GetBindingExpression(UIElement.VisibilityProperty);
+                var epoWarningIcon = (FrameworkElement)window.FindName("CpuFrequencyWarningIcon");
+                Assert.IsNull(window.FindName("IntelEpoConflictBanner"));
+                var visibilityBinding = epoWarningIcon.GetBindingExpression(UIElement.VisibilityProperty);
                 Assert.AreEqual(nameof(vm.ShowIntelEpoConflictWarning), visibilityBinding?.ParentBinding.Path.Path);
+                var toolTipBinding = epoWarningIcon.GetBindingExpression(ToolTipService.ToolTipProperty);
+                Assert.AreEqual(nameof(vm.IntelEpoConflictBannerText), toolTipBinding?.ParentBinding.Path.Path);
                 Assert.IsFalse(vm.ShowIntelEpoConflictWarning);
                 Assert.IsTrue(vm.CanRestoreIntelEpoOverride);
 
@@ -1388,13 +1434,16 @@ public class GameProcessorPolicyTests
                 var modeSwitch = (RectangularSwitch)modeWindow.FindName("SwitchApplyCpuProcessorPolicy");
                 var modePCore = (SettingSliderRow)modeWindow.FindName("RowPCoreMaxFrequency");
                 var modeECore = (SettingSliderRow)modeWindow.FindName("RowECoreMaxFrequency");
-                var modeBanner = (Border)modeWindow.FindName("IntelEpoConflictBanner");
+                var modeWarningIcon = (FrameworkElement)modeWindow.FindName("CpuFrequencyWarningIcon");
+                Assert.IsNull(modeWindow.FindName("IntelEpoConflictBanner"));
 
                 Assert.IsTrue(modeSwitch.IsChecked);
                 Assert.IsFalse(modeSwitch.IsEnabled);
                 Assert.IsFalse(modePCore.IsEnabled);
                 Assert.IsFalse(modeECore.IsEnabled);
-                Assert.AreEqual(Visibility.Visible, modeBanner.Visibility);
+                Assert.AreEqual(Visibility.Visible, modeWarningIcon.Visibility);
+                Assert.AreEqual(vm.IntelEpoConflictBannerText, modeWarningIcon.ToolTip);
+                Assert.IsTrue(ToolTipService.GetShowOnDisabled(modeWarningIcon));
 
                 // Apply EPO override -> immediately unlocks without reopening.
                 vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.ActiveUpToDate;
@@ -1402,7 +1451,7 @@ public class GameProcessorPolicyTests
                 Assert.IsTrue(modeSwitch.IsEnabled);
                 Assert.IsTrue(modePCore.IsEnabled);
                 Assert.IsTrue(modeECore.IsEnabled);
-                Assert.AreEqual(Visibility.Collapsed, modeBanner.Visibility);
+                Assert.AreEqual(Visibility.Collapsed, modeWarningIcon.Visibility);
 
                 // Restore EPO override -> immediately re-gates without reopening.
                 vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.Inactive;
@@ -1410,7 +1459,8 @@ public class GameProcessorPolicyTests
                 Assert.IsFalse(modeSwitch.IsEnabled);
                 Assert.IsFalse(modePCore.IsEnabled);
                 Assert.IsFalse(modeECore.IsEnabled);
-                Assert.AreEqual(Visibility.Visible, modeBanner.Visibility);
+                Assert.AreEqual(Visibility.Visible, modeWarningIcon.Visibility);
+                Assert.AreEqual(vm.IntelEpoConflictBannerText, modeWarningIcon.ToolTip);
             }
             finally
             {
@@ -1427,14 +1477,17 @@ public class GameProcessorPolicyTests
                 var gamePanel = (FrameworkElement)gameWindow.FindName("CpuProcessorPolicyPanel");
                 var gamePCore = (SettingSliderRow)gameWindow.FindName("RowPCoreMaxFrequency");
                 var gameECore = (SettingSliderRow)gameWindow.FindName("RowECoreMaxFrequency");
-                var gameBanner = (Border)gameWindow.FindName("IntelEpoConflictBanner");
+                var gameWarningIcon = gameSwitch.WarningIconElement;
+                Assert.IsNull(gameWindow.FindName("IntelEpoConflictBanner"));
 
                 Assert.IsTrue(gameSwitch.IsChecked);
                 Assert.IsFalse(gameSwitch.IsEnabled);
                 Assert.IsFalse(gamePanel.IsEnabled);
                 Assert.IsFalse(gamePCore.IsEnabled);
                 Assert.IsFalse(gameECore.IsEnabled);
-                Assert.AreEqual(Visibility.Visible, gameBanner.Visibility);
+                Assert.AreEqual(Visibility.Visible, gameWarningIcon.Visibility);
+                Assert.AreEqual(vm.IntelEpoConflictBannerText, gameWarningIcon.ToolTip);
+                Assert.IsTrue(ToolTipService.GetShowOnDisabled(gameWarningIcon));
 
                 vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.ActiveUpToDate;
                 PumpDispatcher();
@@ -1442,7 +1495,7 @@ public class GameProcessorPolicyTests
                 Assert.IsTrue(gamePanel.IsEnabled);
                 Assert.IsTrue(gamePCore.IsEnabled);
                 Assert.IsTrue(gameECore.IsEnabled);
-                Assert.AreEqual(Visibility.Collapsed, gameBanner.Visibility);
+                Assert.AreEqual(Visibility.Collapsed, gameWarningIcon.Visibility);
 
                 vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.Inactive;
                 PumpDispatcher();
@@ -1450,7 +1503,8 @@ public class GameProcessorPolicyTests
                 Assert.IsFalse(gamePanel.IsEnabled);
                 Assert.IsFalse(gamePCore.IsEnabled);
                 Assert.IsFalse(gameECore.IsEnabled);
-                Assert.AreEqual(Visibility.Visible, gameBanner.Visibility);
+                Assert.AreEqual(Visibility.Visible, gameWarningIcon.Visibility);
+                Assert.AreEqual(vm.IntelEpoConflictBannerText, gameWarningIcon.ToolTip);
             }
             finally
             {
@@ -1476,34 +1530,38 @@ public class GameProcessorPolicyTests
                 var quickSwitch = (SettingSwitchRow)quickWindow.FindName("CpuProcessorPolicySwitch");
                 var quickPCore = (SettingSliderRow)quickWindow.FindName("RowPCoreMaxFrequency");
                 var quickECore = (SettingSliderRow)quickWindow.FindName("RowECoreMaxFrequency");
-                var quickBanner = (Border)quickWindow.FindName("IntelEpoConflictBanner");
+                var quickWarningIcon = quickSwitch.WarningIconElement;
+                Assert.IsNull(quickWindow.FindName("IntelEpoConflictBanner"));
 
                 Assert.IsTrue(quickSwitch.IsChecked);
                 Assert.IsFalse(quickSwitch.IsEnabled);
                 Assert.IsFalse(quickPCore.IsEnabled);
                 Assert.IsFalse(quickECore.IsEnabled);
-                Assert.AreEqual(Visibility.Visible, quickBanner.Visibility);
+                Assert.AreEqual(Visibility.Visible, quickWarningIcon.Visibility);
+                Assert.AreEqual(vm.IntelEpoConflictBannerText, quickWarningIcon.ToolTip);
+                Assert.IsTrue(ToolTipService.GetShowOnDisabled(quickWarningIcon));
 
                 vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.ActiveUpToDate;
                 PumpDispatcher();
                 Assert.IsTrue(quickSwitch.IsEnabled);
                 Assert.IsTrue(quickPCore.IsEnabled);
                 Assert.IsTrue(quickECore.IsEnabled);
-                Assert.AreEqual(Visibility.Collapsed, quickBanner.Visibility);
+                Assert.AreEqual(Visibility.Collapsed, quickWarningIcon.Visibility);
 
                 vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.Inactive;
                 PumpDispatcher();
                 Assert.IsFalse(quickSwitch.IsEnabled);
                 Assert.IsFalse(quickPCore.IsEnabled);
                 Assert.IsFalse(quickECore.IsEnabled);
-                Assert.AreEqual(Visibility.Visible, quickBanner.Visibility);
+                Assert.AreEqual(Visibility.Visible, quickWarningIcon.Visibility);
+                Assert.AreEqual(vm.IntelEpoConflictBannerText, quickWarningIcon.ToolTip);
 
                 // Stale override status continues to show warning even if services are stopped.
                 vm.IsIntelEpoActive = false;
                 vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.StaleDriverUpdated;
                 PumpDispatcher();
                 Assert.IsTrue(vm.ShowIntelEpoConflictWarning);
-                Assert.AreEqual(Visibility.Visible, quickBanner.Visibility);
+                Assert.AreEqual(Visibility.Visible, quickWarningIcon.Visibility);
             }
             finally
             {
@@ -1628,11 +1686,11 @@ public class GameProcessorPolicyTests
                 var modeSwitch = (RectangularSwitch)modeWindow.FindName("SwitchApplyCpuProcessorPolicy");
                 var modePCore = (SettingSliderRow)modeWindow.FindName("RowPCoreMaxFrequency");
                 var modeECore = (SettingSliderRow)modeWindow.FindName("RowECoreMaxFrequency");
-                var modeBanner = (Border)modeWindow.FindName("IntelEpoConflictBanner");
+                var modeWarningIcon = (FrameworkElement)modeWindow.FindName("CpuFrequencyWarningIcon");
                 Assert.IsTrue(modeSwitch.IsEnabled);
                 Assert.IsTrue(modePCore.IsEnabled);
                 Assert.IsTrue(modeECore.IsEnabled);
-                Assert.AreEqual(Visibility.Collapsed, modeBanner.Visibility);
+                Assert.AreEqual(Visibility.Collapsed, modeWarningIcon.Visibility);
             }
             finally { modeWindow.Close(); }
 
@@ -1644,11 +1702,11 @@ public class GameProcessorPolicyTests
                 var gameSwitch = (SettingSwitchRow)gameWindow.FindName("CpuProcessorPolicySwitch");
                 var gamePCore = (SettingSliderRow)gameWindow.FindName("RowPCoreMaxFrequency");
                 var gameECore = (SettingSliderRow)gameWindow.FindName("RowECoreMaxFrequency");
-                var gameBanner = (Border)gameWindow.FindName("IntelEpoConflictBanner");
+                var gameWarningIcon = gameSwitch.WarningIconElement;
                 Assert.IsTrue(gameSwitch.IsEnabled);
                 Assert.IsTrue(gamePCore.IsEnabled);
                 Assert.IsTrue(gameECore.IsEnabled);
-                Assert.AreEqual(Visibility.Collapsed, gameBanner.Visibility);
+                Assert.AreEqual(Visibility.Collapsed, gameWarningIcon.Visibility);
             }
             finally { gameWindow.Close(); }
 
@@ -1665,11 +1723,11 @@ public class GameProcessorPolicyTests
                 var quickSwitch = (SettingSwitchRow)quickWindow.FindName("CpuProcessorPolicySwitch");
                 var quickPCore = (SettingSliderRow)quickWindow.FindName("RowPCoreMaxFrequency");
                 var quickECore = (SettingSliderRow)quickWindow.FindName("RowECoreMaxFrequency");
-                var quickBanner = (Border)quickWindow.FindName("IntelEpoConflictBanner");
+                var quickWarningIcon = quickSwitch.WarningIconElement;
                 Assert.IsTrue(quickSwitch.IsEnabled);
                 Assert.IsTrue(quickPCore.IsEnabled);
                 Assert.IsTrue(quickECore.IsEnabled);
-                Assert.AreEqual(Visibility.Collapsed, quickBanner.Visibility);
+                Assert.AreEqual(Visibility.Collapsed, quickWarningIcon.Visibility);
             }
             finally
             {

@@ -4,6 +4,7 @@ using PreySense.Frontend.Services;
 namespace PreySense.Tests;
 
 [TestClass]
+[DoNotParallelize]
 public class StartupDiagnosticsTests
 {
     [TestMethod]

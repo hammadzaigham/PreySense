@@ -33,8 +33,7 @@ public sealed class Neo16SMacanFanAdapter : IFanHardwareAdapter
 
     public bool TryApplyTable(byte wmiMode, ReadOnlySpan<byte> table132, out string detail)
     {
-        byte? expectedFanm = wmiMode switch { 5 => (byte)0, 4 => (byte)1, 1 => (byte)2, 0 => (byte)3, 6 => (byte)4, _ => null };
-        if (expectedFanm is not byte fanm)
+        if (!QuantaFanSlotMapping.Standard.TryGetSlot(wmiMode, out byte fanm))
         {
             detail = $"Unsupported WMI mode 0x{wmiMode:X2} for native EC fan table.";
             return false;
@@ -74,47 +73,54 @@ public sealed class Neo16SMacanFanAdapter : IFanHardwareAdapter
         if (backend is null || !backend.IsInitialized)
             return false;
 
-        int? expectedEcMode = wmiMode switch { 5 => 0, 4 => 1, 1 => 2, 0 => 3, 6 => 4, _ => null };
-        if (expectedEcMode is null)
+        if (!QuantaFanSlotMapping.Standard.TryGetSlot(wmiMode, out int expectedEcMode))
             return false;
 
-        byte[] first = new byte[132];
-        byte[] second = new byte[132];
         for (int attempt = 0; attempt < 3; attempt++)
         {
-            var (okBefore, modeBefore) = _tryGetPowerMode();
-            if (!okBefore || modeBefore != wmiMode)
+            string? rejection = null;
+            if (QuantaEcSnapshotReader.TryReadCoherentSnapshot(
+                    backend,
+                    QuantaEcFanRegisters.TableBaseAddress,
+                    QuantaEcFanRegisters.SnapshotSizeBytes,
+                    ReadValidatedSelectors,
+                    out byte ecMode,
+                    out byte[] raw132,
+                    out string readDetail))
             {
-                sourceDetail = $"WMI mode mismatch before read (requested=0x{wmiMode:X2}).";
-                return false;
-            }
-            if (!backend.TryReadIteEcXramByte(0x0554, out byte ecModeBefore, out string ecDetail) || ecModeBefore != expectedEcMode.Value)
-            {
-                sourceDetail = $"EC FANM mismatch before read (expected={expectedEcMode.Value}, actual={ecModeBefore}; {ecDetail}).";
-                return false;
-            }
-
-            if (!backend.TryReadIteEcXramBytes(0x0800, first, out string d1) ||
-                !backend.TryReadIteEcXramBytes(0x0800, second, out _))
-            {
-                sourceDetail = d1;
-                return false;
-            }
-
-            var (okAfter, modeAfter) = _tryGetPowerMode();
-            if (!okAfter || modeAfter != wmiMode ||
-                !backend.TryReadIteEcXramByte(0x0554, out byte ecModeAfter, out _) || ecModeAfter != expectedEcMode.Value)
-                continue;
-
-            if (first.AsSpan().SequenceEqual(second))
-            {
-                if (FactoryFanReference.TryDecodeLiveXramTable(first, wmiMode, variantBit, out table, out string? decodeError, allowCustomTerminalCeiling))
+                if (FactoryFanReference.TryDecodeLiveXramTable(raw132, wmiMode, variantBit, out table, out string? decodeError, allowCustomTerminalCeiling))
                 {
-                    sourceDetail = $"{d1} FANM={ecModeAfter} XRAM[0x0800..0x0883]";
+                    sourceDetail = $"{readDetail} FANM={ecMode} XRAM[0x0800..0x0883]";
                     return true;
                 }
                 sourceDetail = decodeError;
                 return false;
+            }
+
+            if (rejection is not null)
+            {
+                sourceDetail = rejection;
+                return false;
+            }
+
+            bool ReadValidatedSelectors(out byte ecModeValue, out string selDetail)
+            {
+                ecModeValue = 0;
+                var (ok, actualMode) = _tryGetPowerMode();
+                if (!ok || actualMode != wmiMode)
+                {
+                    selDetail = $"WMI mode mismatch before read (requested=0x{wmiMode:X2}).";
+                    rejection = selDetail;
+                    return false;
+                }
+                if (!backend.TryReadIteEcXramByte(QuantaEcFanRegisters.FanmAddress, out ecModeValue, out string ecDetail) || ecModeValue != expectedEcMode)
+                {
+                    selDetail = $"EC FANM mismatch before read (expected={expectedEcMode}, actual={ecModeValue}; {ecDetail}).";
+                    rejection = selDetail;
+                    return false;
+                }
+                selDetail = ecDetail;
+                return true;
             }
         }
 

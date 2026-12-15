@@ -474,7 +474,7 @@ public class GpuPowerCapTests
     [TestMethod]
     public void ModeGpuPowerControlExposesFiveWattSlider()
     {
-        string root = SolutionRoot();
+        string root = TestRepoPaths.FindRepoRoot();
         string xaml = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "ModeSettingsWindow.xaml"));
         Assert.Contains("GPU_Power_Limit", xaml);
         Assert.Contains("SwitchApplyGpuLimits", xaml);
@@ -532,7 +532,7 @@ public class GpuPowerCapTests
     [TestMethod]
     public void ModeSettingsWindow_SubscribesToGpuPowerCapStateChanges()
     {
-        string cs = File.ReadAllText(Path.Combine(SolutionRoot(), "PreySense.Frontend", "Views", "ModeSettingsWindow.xaml.cs"));
+        string cs = File.ReadAllText(Path.Combine(TestRepoPaths.FindRepoRoot(), "PreySense.Frontend", "Views", "ModeSettingsWindow.xaml.cs"));
         Assert.Contains("nameof(MainViewModel.GpuPowerCapState)", cs);
     }
 
@@ -693,7 +693,12 @@ public class GpuPowerCapTests
     }
 
     [TestMethod]
-    public void MainViewModel_SleepSafeMismatchOnNaturalD0ReAppliesInD0()
+    [DataRow(0u, true, false)]
+    [DataRow(80_000u, true, false)]
+    [DataRow(80_000u, true, true)]
+    [DataRow(85_000u, false, false)]
+    public void MainViewModel_SleepSafeMismatchOnNaturalD0ReappliesOnlyOverEmptyOrPreviouslyOwnedCap(
+        uint observedMilliwatts, bool shouldApply, bool replaceStagedTarget)
     {
         var obs = new RuntimeObservation("gpu0", "RTX Laptop", "621.47", "95.00",
             180m, null, null, null, 115m, null, null, new RuntimeQualification(true, "qualified"),
@@ -703,20 +708,25 @@ public class GpuPowerCapTests
         var hw = new FakeSleepSafeHardwareService { PowerState = 1, PowerMode = 0x01 };
         var vm = CreateSleepSafeViewModel(hw, controller);
 
-        UpdateGpuPowerState(vm, controller.Read(allowWake: true));
+        InvokeApplyModeGpuPowerCap(vm, 80, mode: 0x01, allowWake: false);
+        Assert.AreEqual(1, transport.D0SetCalls);
         hw.PowerState = 4;
+        transport.ThrowOnRead = true;
+        if (replaceStagedTarget)
+            InvokeApplyModeGpuPowerCap(vm, 90, mode: 0x01, allowWake: false);
         InvokeApplyModeGpuPowerCap(vm, 100, mode: 0x01, allowWake: false);
-        Assert.AreEqual(1, transport.SleepSafeSetCalls);
+        Assert.AreEqual(replaceStagedTarget ? 2 : 1, transport.SleepSafeSetCalls);
 
-        // Natural D0 sees 0 mW (driver reset across D3cold) -> must re-apply in D0
+        // Natural D0 may see a reset bank, the previous owned cap, or another writer.
         hw.PowerState = 1;
-        transport.CurrentObservation = obs with { PcfRuntimeMw = 0u, EnforcedWatts = 115m };
-        transport.AfterWrite = obs with { PcfRuntimeMw = 100_000u, EnforcedWatts = 100m };
+        transport.ThrowOnRead = false;
+        transport.CurrentObservation = obs with { PcfRuntimeMw = observedMilliwatts };
 
         Assert.IsTrue(vm.VerifyPendingD0Once());
-        Assert.AreEqual(1, transport.D0SetCalls);
+        Assert.AreEqual(shouldApply ? 2 : 1, transport.D0SetCalls);
         Assert.IsNull(vm.PendingD0Verification);
-        Assert.AreEqual(100_000, vm.GpuPowerCapState?.CapMilliwatts);
+        Assert.AreEqual(shouldApply ? 100_000 : (int)observedMilliwatts, vm.GpuPowerCapState?.CapMilliwatts);
+        Assert.AreEqual(shouldApply, vm.HasActiveGpuPowerCap);
     }
 
     [TestMethod]
@@ -769,6 +779,101 @@ public class GpuPowerCapTests
         Assert.AreEqual(0, transport.SleepSafeClearCalls);
     }
 
+    [TestMethod]
+    public void MainViewModel_GameExitProtectionDefersD0PowerCapApplyAndVerification()
+    {
+        var obs = new RuntimeObservation("gpu0", "RTX Laptop", "621.47", "95.00",
+            180m, null, null, null, 115m, null, null, new RuntimeQualification(true, "qualified"),
+            "fixture", PcfRuntimeMw: 0u, MinimumWatts: 5m, Bdf: "00000000:01:00.0", DriverBinding: "nvlddmkm");
+        var transport = new FakeSleepSafeRuntimeTransport(obs);
+        var controller = new GpuPowerCap(_ => transport);
+        var hw = new FakeSleepSafeHardwareService { PowerState = 1, PowerMode = 0x01 };
+        var vm = CreateSleepSafeViewModel(hw, controller);
+        UpdateGpuPowerState(vm, controller.Read(allowWake: true));
+        hw.PowerState = 4;
+        InvokeApplyModeGpuPowerCap(vm, 100, mode: 0x01, allowWake: false);
+        Assert.IsNotNull(vm.PendingD0Verification);
+
+        hw.PowerState = 1;
+        var protection = typeof(MainViewModel).GetField("_gameExitRestoreInProgress",
+            BindingFlags.NonPublic | BindingFlags.Instance)!;
+        protection.SetValue(vm, 1);
+        int reads = transport.ReadCalls;
+        Assert.IsFalse(vm.VerifyPendingD0Once());
+        Assert.IsNotNull(vm.PendingD0Verification);
+        InvokeApplyModeGpuPowerCap(vm, 90, mode: 0x01, allowWake: false);
+        Assert.AreEqual(reads, transport.ReadCalls);
+        Assert.AreEqual(0, transport.D0SetCalls);
+
+        protection.SetValue(vm, 0);
+        InvokeApplyModeGpuPowerCap(vm, 90, mode: 0x01, allowWake: false);
+        Assert.AreEqual(1, transport.D0SetCalls);
+        Assert.AreEqual(90_000, vm.GpuPowerCapState?.CapMilliwatts);
+    }
+
+    [TestMethod]
+    public void GpuPowerCap_ReleaseReturnsVerifiedObservationWithoutExtraRead()
+    {
+        var obs = new RuntimeObservation("gpu0", "RTX Laptop", "621.47", "95.00",
+            180m, null, null, null, 100m, null, null, new RuntimeQualification(true, "qualified"),
+            "fixture", PcfRuntimeMw: 100_000u, MinimumWatts: 5m, Bdf: "00000000:01:00.0", DriverBinding: "nvlddmkm");
+        var transport = new FakeSleepSafeRuntimeTransport(obs);
+        var controller = new GpuPowerCap(_ => transport);
+        var owned = controller.Read() with { ManagedCap = true };
+        int reads = transport.ReadCalls;
+        var released = controller.Release(owned);
+        Assert.IsNotNull(released);
+        Assert.IsNull(released.CapMilliwatts);
+        Assert.IsFalse(released.ManagedCap);
+        Assert.AreEqual(reads + 3, transport.ReadCalls);
+    }
+
+    [TestMethod]
+    public void DeferredDesktopPowerCapPreservesAnotherWritersCap()
+    {
+        var obs = new RuntimeObservation("gpu0", "RTX Laptop", "621.47", "95.00",
+            180m, null, null, null, 105m, null, null, new RuntimeQualification(true, "qualified"),
+            "fixture", PcfRuntimeMw: 105_000u, MinimumWatts: 5m, Bdf: "00000000:01:00.0", DriverBinding: "nvlddmkm");
+        var transport = new FakeSleepSafeRuntimeTransport(obs);
+        var controller = new GpuPowerCap(_ => transport);
+        var formerOwner = new GpuPowerCapState("gpu0", 180, 100_000, 100_000, true);
+
+        Assert.AreEqual(105_000, controller.Release(formerOwner)?.CapMilliwatts);
+        var restored = controller.Apply(90, owned: formerOwner, preserveExternalCap: true);
+        Assert.AreEqual(105_000, restored.CapMilliwatts);
+        Assert.IsFalse(restored.ManagedCap);
+        Assert.AreEqual(0, transport.D0SetCalls);
+        Assert.AreEqual(105_000u, transport.CurrentObservation.PcfRuntimeMw);
+    }
+
+    [TestMethod]
+    [DataRow(null, 0u)]
+    [DataRow(90, 90_000u)]
+    public async Task ShutdownDrainsDeferredDesktopPowerCap(int? desktopWatts, uint expectedMilliwatts)
+    {
+        var obs = new RuntimeObservation("gpu0", "RTX Laptop", "621.47", "95.00",
+            180m, null, null, null, 100m, null, null, new RuntimeQualification(true, "qualified"),
+            "fixture", PcfRuntimeMw: 100_000u, MinimumWatts: 5m, Bdf: "00000000:01:00.0", DriverBinding: "nvlddmkm");
+        var transport = new FakeSleepSafeRuntimeTransport(obs);
+        var controller = new GpuPowerCap(_ => transport);
+        var hw = new FakeSleepSafeHardwareService { PowerState = 1, PowerMode = 0x01 };
+        var vm = CreateSleepSafeViewModel(hw, controller);
+        typeof(MainViewModel).GetField("_ownedGpuPowerCap", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, controller.Read() with { ManagedCap = true });
+        typeof(MainViewModel).GetField("_gameExitRestoreInProgress", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, 1);
+
+        InvokeApplyModeGpuPowerCap(vm, desktopWatts, mode: 0x01, allowWake: false);
+        Assert.AreEqual(100_000u, transport.CurrentObservation.PcfRuntimeMw);
+
+        hw.PowerState = 4;
+        Assert.IsFalse(await vm.RestoreDeferredGpuPowerCapOnShutdownAsync(CancellationToken.None));
+        Assert.AreEqual(100_000u, transport.CurrentObservation.PcfRuntimeMw);
+        hw.PowerState = 1;
+        Assert.IsTrue(await vm.RestoreDeferredGpuPowerCapOnShutdownAsync(CancellationToken.None));
+        Assert.AreEqual(expectedMilliwatts, transport.CurrentObservation.PcfRuntimeMw);
+    }
+
     private static MainViewModel CreateSleepSafeViewModel(FakeSleepSafeHardwareService hw, GpuPowerCap controller)
     {
         var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
@@ -777,6 +882,10 @@ public class GpuPowerCapTests
             .SetValue(vm, Dispatcher.CurrentDispatcher);
         typeof(MainViewModel).GetField("_currentPowerSource", BindingFlags.NonPublic | BindingFlags.Instance)!
             .SetValue(vm, PowerSourceKind.Ac);
+        typeof(MainViewModel).GetField("_modeSwitchGate", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, new SemaphoreSlim(1, 1));
+        typeof(MainViewModel).GetField("_deferredGpuPowerCapGate", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, new object());
         vm.TuningConfigurationReader = () => new PreySenseConfig();
         vm.GpuPowerCapProvider = () => controller;
         return vm;
@@ -786,14 +895,6 @@ public class GpuPowerCapTests
         typeof(MainViewModel).GetMethod("ApplyModeGpuPowerCap", BindingFlags.NonPublic | BindingFlags.Instance,
                 null, [typeof(int?), typeof(byte), typeof(bool)], null)!
             .Invoke(vm, [watts, mode, allowWake]);
-
-    private static string SolutionRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "PreySense.slnx")))
-            dir = dir.Parent;
-        return dir?.FullName ?? throw new InvalidOperationException("Solution root not found");
-    }
 
     private sealed class FakeRuntimeTransport(RuntimeObservation observation) : IRuntimeTransport
     {

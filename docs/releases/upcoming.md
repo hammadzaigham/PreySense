@@ -2,7 +2,12 @@
 
 ## Published
 
-- [v3.4.2 — PH18-73 Fan Control, PROCHOT and Game Resume](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.2) is the current release baseline.
+- [v3.4.5 — Unified Lighting Studio, Custom Animations, and RaptorSense Effects](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.5) is the current release baseline.
+- [v3.4.3 — Custom Fan Control Fix and PT314-51s Support](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.3) remains published.
+- [v3.4.2.3 — Game Card Right-Click Configuration and Per-P-Core Ratio Overrides](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.2.3) remains published.
+- [v3.4.2.2 — GPU Tuning, PHN16S-I51 Diagnostics, and Traditional Chinese](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.2.2) remains published.
+- [v3.4.2.1 — Advanced Optimus and Game Profile Restoration](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.2.1) remains published.
+- [v3.4.2 — PH18-73 Fan Control, PROCHOT and Game Resume](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.2) remains published.
 - [v3.4.1 — CPU Thermal Limit Tuning, Predator Shortcuts and Battery Recovery](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.1) remains published (`9c103510f0ba92e7e2d31d7aca3c63f5edae0a32`, SHA-256 `d9a4155992785c90c8e6062e0a11bd560af340796a15fee7207da6f02854a6e6`).
 - [v3.4.0.7 — Startup Responsiveness, Glass Accent and Hotkey Customization](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.0.7) remains published.
 - [v3.3.6.7 — Game Launcher, ACTP & Lighting Improvements](https://github.com/hammadzaigham/PreySense/releases/tag/v3.3.6.7) remains published (`77fe17e532addb3cb22bd218623f8e3aff3c45a5`, SHA-256 `cd5288cdb5fd1e99fff4ee166f69bd087ec9590ddc2abdae5e7798492c168cca`). PH16-73 physical WAVE acceptance remains reporter-side confirmation.
@@ -20,14 +25,15 @@
 
 Goal: model-specific hardware differences only—not model-specific product policy.
 
-1. **Completed (Phase B + #104 / #108 / Tests & Docs):**
+1. **Completed (Phase B + #104 / #108 / RaptorSense Lighting & Repo Modernization):**
    - Centralized native fan hardware-profile registration (`FanHardwareProfile` / `FanHardwareProfileRegistry`), unified `IFanHardwareAdapter` / `FanControlCoordinator` transaction & restoration machinery, and thin per-family adapters (`Neo16SMacanFanAdapter`, `CompassFanAdapter`, `ZpcFanAdapter`, `DiscoveryFanAdapter`) with all unverified write/restoration gates preserved.
    - Enforced universal 0-RPM and coupled CPU/GPU fan policy; removed redundant 0-RPM capability distinctions, research-only measurements from production capability objects, and WMI fan-percentage fallback.
    - Guarded Panther Lake (`FPACE_PTB`) out-of-range ERAM power readings (`1536.2 / 4096.2 W`, #104), verified `#108` passive dGPU gating with regression tests, and documented production executable footprint (`docs/architecture/production-footprint.md`).
+   - Integrated RaptorSense's lighting engine (`PreySense.Lighting`), replaced `CustomLightingEffectsEngine` with `UnifiedLightingEngine` + `ILightingTransportSink` adapters (USB per-key, ENEK, Acer HID, Acer EC, Cover Logo, Mode Key), unified the Graphite `KeyboardWindow` Studio UI, consolidated hardware/test/doc architecture, and transitioned PreySense to `GPL-3.0-or-later` with full upstream attribution (`THIRD_PARTY_NOTICES.md`, `docs/architecture/raptorsense-upstream-integration.md`, `docs/upstream-prs/`).
 2. **Queued / In Progress:**
    - Collapse runtime capability states to `Available` / `Unavailable` / `TemporarilyInaccessible` while keeping write-qualification in hardware profiles/evidence.
    - Share build-time hardware definitions between PreySense and PreySense Probe without a runtime dependency.
    - Align ACTP, ERAM discovery, Lighting, and Hotkeys on the capability-first pattern (NBFC-Linux / Linuwu-Sense / CapFrameX as research references; check licenses before any source reuse).
    - Continue physical validation for `#94` (`PH16-73`), `#104` (`PHN16S-I51`), `#106` (`PH16-71`), `#108`, and `#111`.
 
-For existing research, use [engineering references](../engineering-references.md), [fan maximum evidence](../fan-maximum-evidence.md), [telemetry provider benchmarks](../telemetry-provider-benchmarks-elevated.md) and [diagnostic distribution](../diagnostic-distribution.md). Historical investigations are evidence, not an active task queue.
+For existing research, use [engineering references](../engineering-references.md), [fan maximum evidence](../hardware/fan-maximum-evidence.md), [telemetry provider benchmarks](../developer/telemetry-provider-benchmarks-elevated.md) and [diagnostic distribution](../diagnostic-distribution.md). Historical investigations are evidence, not an active task queue.

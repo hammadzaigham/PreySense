@@ -61,6 +61,12 @@ public static class HardwareDefinitions
         public const ushort PantherLakeHostBridgeId = 0x$(("{0:X4}" -f [int]$def.pci.pantherLakeHostBridgeId));
     }
 
+    public static class Platforms
+    {
+        public const string Phn16sI51ModelId = "$(Escape-Cs $def.platforms.phn16sI51.modelId)";
+        public const string Phn16sI51BoardProduct = "$(Escape-Cs $def.platforms.phn16sI51.boardProduct)";
+    }
+
     public static class Eram
     {
         public const ulong Phn16s71Base = $($def.registers.eram.phn16s71Base)UL;

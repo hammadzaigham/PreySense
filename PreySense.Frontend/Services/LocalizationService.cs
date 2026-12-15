@@ -14,7 +14,7 @@ public sealed class LocalizationService : INotifyPropertyChanged
 
     public static readonly string[] Languages =
     [
-        "en-US", "zh-CN", "hi-IN", "es-ES", "fr-FR", "tr-TR"
+        "en-US", "zh-CN", "zh-TW", "hi-IN", "es-ES", "fr-FR", "tr-TR"
     ];
 
     private string _currentLanguage = "en-US";
@@ -33,6 +33,10 @@ public sealed class LocalizationService : INotifyPropertyChanged
     {
         if (string.IsNullOrWhiteSpace(language))
             return "en-US";
+        if (language.Equals("zh-TW", StringComparison.OrdinalIgnoreCase)
+            || language.Equals("zh-Hant", StringComparison.OrdinalIgnoreCase)
+            || language.StartsWith("zh-Hant-", StringComparison.OrdinalIgnoreCase))
+            return "zh-TW";
         if (language.StartsWith("zh", StringComparison.OrdinalIgnoreCase)) return "zh-CN";
         if (language.StartsWith("hi", StringComparison.OrdinalIgnoreCase)) return "hi-IN";
         if (language.StartsWith("es", StringComparison.OrdinalIgnoreCase)) return "es-ES";

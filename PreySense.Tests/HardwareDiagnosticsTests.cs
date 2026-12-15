@@ -20,11 +20,91 @@ public class HardwareDiagnosticsTests
         Assert.IsFalse(report.BatteryAc?.BarrelAdapterPresetWritable);
     }
 
+    [TestMethod]
+    public void Collect_RecognizesI51PlatformAlongsideIndependentHardwareEvidence()
+    {
+        var probe = new FakeDiagnosticsProbe
+        {
+            Model = "Predator PHN16S-I51",
+            Motherboard = "FPACE_PTB",
+            BiosVersion = "V1.04",
+            EcFirmwareVersion = "1.02",
+            AdapterProfile = null,
+            MsrPowerLimits = (70, 80, false),
+            MmioPowerLimits = (40, 80, false),
+            EcSnapshot = new(
+                AccessMechanism: "ERAM MMIO (0xFE800500)",
+                CpuTemperatureC: 36,
+                GpuTemperatureC: 34,
+                RawActpCode: 0x08,
+                EcRequestedPl1Raw: 0x3002,
+                EcRequestedPl2Raw: 0x8002,
+                EcRequestedPl1Status: EramPowerReadingStatus.OutOfRange,
+                EcRequestedPl2Status: EramPowerReadingStatus.OutOfRange,
+                HybridPeciLimit05A4Raw: 0x7807)
+        };
+        var context = new DiagnosticHardwareContext
+        {
+            FactoryModeLimitSource = "ERM4",
+            FactoryModeLimits = [new("Quiet", 40, 80), new("Turbo", 70, 80)],
+            FanControlDetailsSummary = "WMI Boost",
+            FanControlBackend = "PercentageBoost (WMI Boost)",
+            NativeFanTableSupported = false
+        };
+
+        var report = new HardwareDiagnosticsService(probe).Collect(context);
+        Assert.AreEqual("FPACE_PTB (recognized platform)", report.EcCompatibilityProfile);
+        Assert.AreEqual(report.EcCompatibilityProfile, report.LightingEc!.EcCompatibilityProfile);
+        Assert.AreEqual(70, report.CpuPower!.MsrPl1Watts);
+        Assert.AreEqual(40, report.CpuPower.MmioPl1Watts);
+        Assert.AreEqual("ERM4", report.CpuPower.FactoryModeLimitSource);
+        Assert.IsNull(report.CpuPower.EcRequestedPl1Watts);
+        Assert.IsNull(report.CpuPower.EcRequestedPl2Watts);
+        Assert.AreEqual("PercentageBoost (WMI Boost)", report.FansThermal!.FanControlBackend);
+        Assert.AreEqual("Unsupported", report.FansThermal.NativeFanControlStatus);
+        Assert.IsNull(report.FansThermal.FactoryMaxCpuRpm);
+        Assert.IsFalse(report.BatteryAc!.BarrelAdapterPresetWritable);
+        Assert.AreEqual((byte)0x08, report.BatteryAc.RawActpCode);
+        Assert.IsNull(report.BatteryAc.EcActpPowerClassWatts);
+
+        string markdown = HardwareDiagnosticsService.FormatMarkdownReport(report);
+        StringAssert.Contains(markdown, "| EC Compatibility Profile | FPACE_PTB (recognized platform) |");
+        StringAssert.Contains(markdown, "Out of range (raw 0x3002) / Out of range (raw 0x8002)");
+        StringAssert.Contains(markdown, "Out of range (raw 0x7807; EC staging only)");
+    }
+
+    [TestMethod]
+    [DataRow(" phn16s-i51 ", " fpace_ptb ", "FPACE_PTB (recognized platform)")]
+    [DataRow("Predator PHN16S-I51", "Unknown", "Unverified / Generic")]
+    [DataRow("PHN16S-I51X", "FPACE_PTB", "Unverified / Generic")]
+    public void Collect_PlatformIdentityDoesNotDependOnDriverOrFirmwareVersion(
+        string model, string board, string expectedProfile)
+    {
+        var probe = new FakeDiagnosticsProbe
+        {
+            Model = model,
+            Motherboard = board,
+            BiosVersion = "V1.05",
+            EcFirmwareVersion = "Unknown",
+            DriverInfo = (false, false, "CPU driver unavailable.", null),
+            AdapterProfile = null
+        };
+
+        var report = new HardwareDiagnosticsService(probe).Collect();
+
+        Assert.AreEqual(expectedProfile, report.EcCompatibilityProfile);
+        Assert.IsNull(report.CpuPower!.MmioPl1Watts);
+        Assert.IsNull(report.CpuPower.FactoryModeLimitSource);
+        Assert.IsFalse(report.BatteryAc!.BarrelAdapterPresetWritable);
+    }
+
     private sealed class FakeDiagnosticsProbe : IHardwareDiagnosticsProbe
     {
         public string Manufacturer { get; set; } = "Acer";
         public string Model { get; set; } = "Predator PHN16S-71";
         public string BiosVersion { get; set; } = "V1.28";
+        public string Motherboard { get; set; } = "Unknown";
+        public string EcFirmwareVersion { get; set; } = "Unknown";
         public string WindowsVersion { get; set; } = "Windows 11 Home 24H2 (Build 26100.1)";
         public (string Version, string Commit) AppVersion { get; set; } = ("3.2.1", "abc12345");
         public string CpuModel { get; set; } = "Intel Core Ultra 9 275HX";
@@ -40,6 +120,8 @@ public class HardwareDiagnosticsTests
         public IReadOnlyList<string> RecentErrors { get; set; } = Array.Empty<string>();
 
         public EcDiagnosticsSnapshot? EcSnapshot { get; set; }
+        public (int? Pl1Watts, int? Pl2Watts, bool? Locked) MsrPowerLimits { get; set; }
+        public (int? Pl1Watts, int? Pl2Watts, bool? Locked) MmioPowerLimits { get; set; }
         public bool QueriedActiveGpu { get; private set; }
 
         public EcDiagnosticsSnapshot ReadEcDiagnostics(string model) =>
@@ -54,6 +136,8 @@ public class HardwareDiagnosticsTests
         public string ReadManufacturer() => Manufacturer;
         public string ReadModel() => Model;
         public string ReadBiosVersion() => BiosVersion;
+        public string ReadMotherboard() => Motherboard;
+        public string ReadEcFirmwareVersion() => EcFirmwareVersion;
         public string ReadWindowsVersion() => WindowsVersion;
         public (string Version, string Commit) ReadApplicationVersion() => AppVersion;
         public string ReadCpuModel() => CpuModel;
@@ -67,6 +151,8 @@ public class HardwareDiagnosticsTests
         public int? ReadNvidiaDisplayPowerState() => NvidiaPowerState;
         public int ReadConfiguredBatteryLimitPercent() => BatteryLimitPercent;
         public IReadOnlyList<string> ReadRecentHardwareErrors() => RecentErrors;
+        public (int? Pl1Watts, int? Pl2Watts, bool? Locked) ReadMsrCpuPowerLimits() => MsrPowerLimits;
+        public (int? Pl1Watts, int? Pl2Watts, bool? Locked) ReadMmioCpuPowerLimits() => MmioPowerLimits;
     }
 
     [TestMethod]

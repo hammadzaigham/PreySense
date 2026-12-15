@@ -80,6 +80,7 @@ public partial class DiagnosticsWindow : Window
         InitializeComponent();
         MaxHeight = Math.Max(420, SystemParameters.WorkArea.Height - 48);
         SyncDebugLoggingFromConfig();
+        LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
         DataContextChanged += (_, _) => UpdateVmSubscription();
         Loaded += async (_, _) =>
         {
@@ -90,12 +91,23 @@ public partial class DiagnosticsWindow : Window
         };
         Closed += (_, _) =>
         {
+            LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
             UnsubscribeVm();
             _loadCts?.Cancel();
             _loadCts?.Dispose();
             _loadCts = null;
             DataContext = null;
         };
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        if (!Dispatcher.CheckAccess())
+            return;
+
+        if (_currentReport is { } report)
+            RenderReport(report, expandFailures: false);
+        SetCollectionStatus(_isCollecting, _currentReport?.GeneratedAtUtc);
     }
 
     private void UpdateVmSubscription()
@@ -254,9 +266,9 @@ public partial class DiagnosticsWindow : Window
         var modeStates = new (string Name, PreySense.Gpu.GpuModeState State)[]
         {
             ("Auto", vm.GpuCapabilities.Auto),
-            ("iGPU Only", vm.GpuCapabilities.IgpuOnly),
             ("Optimus", vm.GpuCapabilities.Optimus),
-            ("Advanced Optimus", vm.GpuCapabilities.AdvancedOptimus),
+            ("dGPU", vm.GpuCapabilities.AdvancedOptimus),
+            ("iGPU Only", vm.GpuCapabilities.IgpuOnly),
             ("dGPU Only", vm.GpuCapabilities.DgpuOnly)
         };
         string? availableModes = string.Join(", ", modeStates
@@ -386,8 +398,13 @@ public partial class DiagnosticsWindow : Window
     {
         _currentReport = report;
         TextLastCollected.Text = LocalizationService.Format("Diag_LastCollected", report.GeneratedAtUtc.ToLocalTime());
-        TextFailureCount.Text = LocalizationService.Format("Diag_FailureCount", report.Failures.Count);
         UpdateLogSizeText();
+        RenderReport(report, expandFailures: true);
+    }
+
+    private void RenderReport(HardwareDiagnosticsReport report, bool expandFailures)
+    {
+        TextFailureCount.Text = LocalizationService.Format("Diag_FailureCount", report.Failures.Count);
 
         var systemRows = new List<DiagnosticRowItem>
         {
@@ -398,13 +415,13 @@ public partial class DiagnosticsWindow : Window
         {
             new(LocalizationService.Get("BIOS_Version"), report.BiosVersion),
             new(LocalizationService.Get("Diag_Label_EcFirmware"), report.EcFirmwareVersion),
-            new(L("Diag_ModeAndPower"), $"{report.ActivePerformanceMode} / {report.PowerSource}"),
+            new(L("Diag_ModeAndPower"), $"{L(report.ActivePerformanceMode)} / {L(report.PowerSource)}"),
             new(LocalizationService.Get("Windows_Version"), report.WindowsVersion),
             new(LocalizationService.Get("PreySense_Version"), $"{report.PreySenseVersion} ({report.CommitRevision})"),
             new(LocalizationService.Get("CPU_Model"), report.CpuModel),
             new(LocalizationService.Get("GPU_Models"), string.Join(", ", report.GpuModels)),
             new(LocalizationService.Get("Driver_Status"), report.DriverStatus),
-            new(LocalizationService.Get("Supported_Performance_Modes"), string.Join(", ", report.SupportedPerformanceModes))
+            new(LocalizationService.Get("Supported_Performance_Modes"), string.Join(", ", report.SupportedPerformanceModes.Select(L)))
         });
         if (HasValue(report.TelemetryBackend))
             systemRows.Add(new(L("Diag_Label_TelemetryBackend"),
@@ -441,8 +458,10 @@ public partial class DiagnosticsWindow : Window
         if (report.GpuDisplay is { } gpu)
         {
             var gpuRows = new List<DiagnosticRowItem>();
-            if (HasValue(gpu.CurrentGpuMode)) gpuRows.Add(new(L("Diag_Label_CurrentGpuMode"), gpu.CurrentGpuMode!));
-            if (HasValue(gpu.AvailableModes)) gpuRows.Add(new(L("Diag_Label_AvailableGpuModes"), gpu.AvailableModes!));
+            if (HasValue(gpu.CurrentGpuMode)) gpuRows.Add(new(L("Diag_Label_CurrentGpuMode"), LocalGpuMode(gpu.CurrentGpuMode!)));
+            if (HasValue(gpu.AvailableModes))
+                gpuRows.Add(new(L("Diag_Label_AvailableGpuModes"), string.Join(", ",
+                    gpu.AvailableModes!.Split(',', StringSplitOptions.TrimEntries).Select(LocalGpuMode))));
             if (HasValue(gpu.GpuPowerRange ?? gpu.GpuPowerRangeStatus))
                 gpuRows.Add(new(L("Diag_Label_GpuPowerRange"), gpu.GpuPowerRange ?? LocalStatus(gpu.GpuPowerRangeStatus)));
             AddWatts(gpuRows, "Diag_GpuConfigured", gpu.ConfiguredGpuPowerLimitWatts);
@@ -452,7 +471,7 @@ public partial class DiagnosticsWindow : Window
             if (HasValue(gpu.DdsCapability) || HasValue(gpu.BiosMuxCapability))
                 gpuRows.Add(new(L("Diag_Label_DdsMux"), $"{LocalStatus(gpu.DdsCapability)} / {LocalStatus(gpu.BiosMuxCapability)}"));
             if (gpu.EcVgafDgpuActive is bool vgaf)
-                gpuRows.Add(new("dGPU Power State", vgaf ? L("Diag_GpuAwake") : L("Diag_GpuAsleep")));
+                gpuRows.Add(new(L("Diag_Label_DgpuPowerState"), vgaf ? L("Diag_GpuAwake") : L("Diag_GpuAsleep")));
             if (!string.IsNullOrWhiteSpace(gpu.DisplayPanel))
                 gpuRows.Add(new(LocalizationService.Get("Diag_Label_DisplayPanel"), gpu.DisplayPanel));
             if (!string.IsNullOrWhiteSpace(gpu.CurrentRefreshRate))
@@ -475,7 +494,7 @@ public partial class DiagnosticsWindow : Window
             if (HasValue(fans.NativeFanControlStatus))
                 fanRows.Add(new(L("Diag_NativeFanControl"), LocalStatus(fans.NativeFanControlStatus)));
             if (!string.IsNullOrWhiteSpace(fans.CoolBoostStatus))
-                fanRows.Add(new(LocalizationService.Get("Diag_Label_CoolBoost"), fans.CoolBoostStatus));
+                fanRows.Add(new(L("Diag_Label_CoolBoost"), LocalStatus(fans.CoolBoostStatus)));
             string verifiedTemperatures = FormatVerifiedTemperatures(fans, TemperatureDisplay.Current);
             if (verifiedTemperatures.Length > 0)
                 fanRows.Add(new(LocalizationService.Get("Diag_Label_VerifiedTemps"), verifiedTemperatures));
@@ -493,11 +512,11 @@ public partial class DiagnosticsWindow : Window
             AddWatts(batRows, "Diag_FactoryAdapter", bat.FactoryAdapterWatts);
             AddWatts(batRows, "Diag_Label_ConfiguredAdapterLimit", bat.ConfiguredAdapterLimitWatts);
             if (bat.EcActpPowerClassWatts is int actpWatts)
-                batRows.Add(new("EC ACTP Class", bat.RawActpCode is byte code ? $"{actpWatts} W (0x{code:X2})" : $"{actpWatts} W"));
+                batRows.Add(new(L("Diag_Label_ActpClass"), bat.RawActpCode is byte code ? $"{actpWatts} W (0x{code:X2})" : $"{actpWatts} W"));
             else if (bat.RawActpCode is byte rawActp)
-                batRows.Add(new("EC ACTP Class", $"0x{rawActp:X2}"));
+                batRows.Add(new(L("Diag_Label_ActpClass"), $"0x{rawActp:X2}"));
             if (bat.ChargerInputCurrentRegister is int inputCurrent)
-                batRows.Add(new("Charger InputCurrent (0x05DE)", inputCurrent.ToString()));
+                batRows.Add(new(L("Diag_Label_ChargerInputCurrent"), inputCurrent.ToString()));
             if (bat.BatteryChargeLimitPercent is int cl)
                 batRows.Add(new(L("Battery_Charge_Limit"), $"{cl}%"));
             if (bat.DesignCapacityMwh.HasValue || bat.FullChargeCapacityMwh.HasValue)
@@ -546,7 +565,8 @@ public partial class DiagnosticsWindow : Window
             TextNoFailures.Visibility = Visibility.Collapsed;
             FailuresList.Visibility = Visibility.Visible;
             FailuresList.ItemsSource = report.Failures.Select(f => $"• {f}").ToArray();
-            ExpFailures.IsExpanded = true;
+            if (expandFailures)
+                ExpFailures.IsExpanded = true;
         }
 
         if (report.RuntimeWarnings is { Count: > 0 } warnings)
@@ -576,7 +596,7 @@ public partial class DiagnosticsWindow : Window
         if (watts is double w)
             return $"{w:0.#} W";
         if (status == EramPowerReadingStatus.OutOfRange || raw is not null)
-            return raw is ushort r ? $"Out of range (0x{r:X4})" : "Out of range";
+            return raw is ushort r ? LocalizationService.Format("Diag_OutOfRange_Raw_0", $"0x{r:X4}") : L("Diag_OutOfRange");
         return Unavailable;
     }
 
@@ -648,12 +668,22 @@ public partial class DiagnosticsWindow : Window
         return LocalizationService.Format(key, variant);
     }
 
+    private static string LocalGpuMode(string value) => L(value switch
+    {
+        "dGPU" => "Advanced_Optimus",
+        "dGPU Only" => "dGPU_Only",
+        "iGPU Only" => "iGPU_Only",
+        _ => value
+    });
+
     private static string LocalStatus(string? value) => value switch
     {
         null or "" or "Unavailable" => Unavailable,
         "Unknown" or "dGPU power state unknown" => L("Diag_Unknown"),
         "Unsupported" => L("Diag_Unsupported"),
         "Supported" => L("Diag_Supported"),
+        "Supported (On)" => $"{L("Diag_Supported")} ({L("Diag_On")})",
+        "Supported (Off)" => $"{L("Diag_Supported")} ({L("Off")})",
         "dGPU asleep" => L("Diag_GpuAsleep"),
         "Live EC XRAM" => L("Diag_LiveEc"),
         "Enabled" => L("Enabled"),

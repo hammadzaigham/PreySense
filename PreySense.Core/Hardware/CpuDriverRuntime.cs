@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Win32;
 using PreySense.Core.Configuration;
 using PreySense.Mode;
@@ -23,6 +24,27 @@ public static class CpuDriverRuntime
     public static CpuPowerLimitController? PowerLimits { get { Initialize(); return _powerLimits; } }
     public static PreySenseDriverBackend? Backend { get { Initialize(); return _backend; } }
     public static PreySenseDriverBackend? InitializedBackend => Volatile.Read(ref _backend);
+
+    public static Task ReconcileAdvancedCpuTuningAsync()
+    {
+        if (ConfigurationService.Instance.GetAdvancedCpuTuning() is not { } configured ||
+            configured.ValueKind == JsonValueKind.Null)
+            return Task.CompletedTask;
+
+        return Task.Run(() =>
+        {
+            var settings = configured.Deserialize<CpuAdvancedTuning.Settings>(ConfigurationService.SerializerOptions)
+                ?? throw new IOException("The advanced CPU tuning section is invalid.");
+            if (!CpuAdvancedTuning.IsQualifiedPlatform())
+                throw new IOException("Advanced CPU tuning is unavailable for this CPU and BIOS.");
+            Initialize();
+            lock (Gate)
+            {
+                var backend = _backend ?? throw new IOException("The bundled CPU driver is unavailable.");
+                new CpuAdvancedTuning(backend).Apply(settings);
+            }
+        });
+    }
 
     public static void ReconcileThermalLimit()
     {

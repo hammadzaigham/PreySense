@@ -8,6 +8,7 @@ Single source of truth: **RESX** files in this folder, served by `LocalizationSe
 | --- | --- |
 | `Strings.resx` | Default English (neutral / `en-US`) |
 | `Strings.zh-CN.resx` | Simplified Chinese |
+| `Strings.zh-TW.resx` | Traditional Chinese (Taiwan), 繁體中文（台灣） |
 | `Strings.hi-IN.resx` | Hindi |
 | `Strings.es-ES.resx` | Spanish |
 | `Strings.fr-FR.resx` | French |
@@ -50,9 +51,10 @@ Use [ResX Resource Manager](https://marketplace.visualstudio.com/items?itemName=
 
 `LocalizationService.SetLanguage` updates `CurrentUICulture` (not `CurrentCulture`, so telemetry number formatting stays stable), raises binding refresh on `LocalizationService.Instance`, refreshes combo item templates, and notifies subscribers via `LanguageChanged`. The preference is stored in `General.Language`.
 
+Check translated labels in the selected and expanded states of dropdowns and in the narrowest supported layout for dialogs and settings rows. See [the localization layout inventory](../../docs/localization-truncation-inventory.md).
+
 ## Do not
 
 - Hardcode user-facing English in XAML or ViewModels (detection test enforces this with an explicit allowlist).
 - Reintroduce English-as-key dictionaries or visual-tree translation rewriters.
 - Translate hardware commands, ACPI/WMI identifiers, log tags, file/protocol constants, or overlay abbreviations.
-- Add new languages until the comprehensive UI redesign addresses longest-translation layout (see `docs/localization-truncation-inventory.md`).

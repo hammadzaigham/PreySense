@@ -29,7 +29,10 @@ public partial class MainViewModel
             lock (ExtendedLightingWriteGate)
             {
                 var lighting = ConfigurationService.Instance.GetCurrent().Lighting;
-                hardware.ApplyLightingDevice(request.DeviceId, ModeKeyLighting.ResolveForApply(settings, ActivePowerMode,
+                var hardwareSettings = settings.Enabled && settings.SyncWithKeyboard
+                    ? BuildSyncedModeKeySettings(lighting.Keyboard)
+                    : settings;
+                hardware.ApplyLightingDevice(request.DeviceId, ModeKeyLighting.ResolveForApply(hardwareSettings, ActivePowerMode,
                     lighting.PowerModeColors, lighting.ModeBrightness));
                 ConfigurationService.Instance.Update(config =>
                 {
@@ -98,7 +101,7 @@ public partial class MainViewModel
                             };
                         try
                         {
-                            if (settings.SyncWithKeyboard && device.Kind.Equals("Hotkey", StringComparison.OrdinalIgnoreCase))
+                            if (settings.Enabled && settings.SyncWithKeyboard && (device.IsModeKey || device.IsCoverLogo))
                                 settings = BuildSyncedModeKeySettings(lighting.Keyboard);
                             hardware.ApplyLightingDevice(device.Id, ModeKeyLighting.ResolveForApply(settings, ActivePowerMode, lighting.PowerModeColors, lighting.ModeBrightness));
                             wroteAcerHid |= IsAcerHidLightingDevice(device.Id);
@@ -154,6 +157,7 @@ public partial class MainViewModel
 
     private bool ShouldSkipDeviceForLegacyEditor(LightingDeviceInfo device, bool useLegacyEditors, CoverLightingConfig cover) =>
         (useLegacyEditors && device.EditorKind == LightingEditorKind.FourZoneKeyboard && _hw.IsRgbAvailable)
+        || (device.Kind == "Keyboard" && IsSoftwareEffectTag(ConfigurationService.Instance.GetCurrent().Lighting.Keyboard.EffectTag))
         || (device.IsCoverLogo && _hw.IsCoverLightingAvailable
             && (useLegacyEditors || (cover.SyncWithKeyboard && IsAcerHidLightingDevice(device.Id)
                 && device.Id.EndsWith("-83", StringComparison.OrdinalIgnoreCase))));
@@ -175,14 +179,14 @@ public partial class MainViewModel
                 // profile must not replace the four-zone or cover editor's current choice.
                 if (ShouldSkipDeviceForLegacyEditor(device, useLegacyEditors, lighting.Cover)) continue;
                 var settings = lighting.Devices.TryGetValue(device.Id, out var saved) ? saved : new DeviceLightingConfig();
-                bool shouldRestore = ModeKeyLighting.IsFollowMode(settings.Mode)
-                    || (settings.SyncWithKeyboard && (lighting.Keyboard.EffectTag.Equals("MODE", StringComparison.OrdinalIgnoreCase)
+                bool shouldRestore = (settings.Enabled && ModeKeyLighting.IsFollowMode(settings.Mode))
+                    || (settings.Enabled && settings.SyncWithKeyboard && (lighting.Keyboard.EffectTag.Equals("MODE", StringComparison.OrdinalIgnoreCase)
                         || lighting.Keyboard.EffectTag.Equals("HW:Mode", StringComparison.OrdinalIgnoreCase)))
-                    || (includeOtherHotkeyProfiles && (device.Kind.Equals("Hotkey", StringComparison.OrdinalIgnoreCase) || settings.SyncWithKeyboard));
+                    || (includeOtherHotkeyProfiles && (device.Kind.Equals("Hotkey", StringComparison.OrdinalIgnoreCase) || (settings.Enabled && settings.SyncWithKeyboard)));
                 if (!shouldRestore) continue;
                 try
                 {
-                    var apply = settings.SyncWithKeyboard
+                    var apply = settings.Enabled && settings.SyncWithKeyboard
                         ? BuildSyncedModeKeySettings(lighting.Keyboard) : settings;
                     // Resolve for every write rather than caching color equality. This also gives
                     // every transport and fake the same explicit current-mode color.

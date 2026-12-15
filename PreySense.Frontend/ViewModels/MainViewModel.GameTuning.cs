@@ -1,5 +1,6 @@
 using PreySense.Core.Configuration;
 using PreySense.Core.Driver;
+using PreySense.Core.Games;
 using PreySense.Core.Hardware;
 using PreySense.Frontend.Services;
 using PreySense.Mode;
@@ -111,8 +112,11 @@ public partial class MainViewModel
         return await ApplyCpuProcessorPolicyForModeAsync(mode);
     }
 
-    private Task<bool> SwitchGameModeAsync(byte mode, bool restoring = false) =>
-        GameModeSwitcher?.Invoke(mode) ?? ApplyModeSwitchCoreAsync(mode, applyCpuBoost: !restoring);
+    private Task<bool> SwitchGameModeAsync(byte mode, bool restoring = false, bool restoreFanProfile = true,
+        bool manageGpuPowerCap = true, bool applySavedCpuLimits = true) =>
+        GameModeSwitcher?.Invoke(mode) ?? ApplyModeSwitchCoreAsync(mode, applyCpuBoost: !restoring,
+            applyProcessorPolicy: false, restoreFanProfile: restoreFanProfile, manageGpuPowerCap: manageGpuPowerCap,
+            applySavedCpuLimits: applySavedCpuLimits);
 
     internal DriverTuningResult ExecuteGameTuningPlan(GameTuningPlan plan) =>
         ExecuteRequestedTuning(plan.Apply);
@@ -140,7 +144,8 @@ public partial class MainViewModel
             _activeGameTuning = plan;
             _gameRollbackMode = originalMode;
             changedMode = true;
-            if (!await SwitchGameModeAsync(game.PowerMode))
+            if (!await SwitchGameModeAsync(game.PowerMode, restoreFanProfile: !_exclusiveGameSession.IsActive,
+                manageGpuPowerCap: false, applySavedCpuLimits: !plan.Apply.ApplyCpuLimits))
                 throw new InvalidOperationException(string.IsNullOrEmpty(DiagnosticMessage) ? LocalizationService.Get("Could_not_switch_Acer_mode") : DiagnosticMessage);
             var result = await Task.Run(() => ExecuteGameTuningPlan(plan));
             if (!result.Success) throw new InvalidOperationException(result.Status);
@@ -154,6 +159,11 @@ public partial class MainViewModel
         catch (Exception ex)
         {
             string failure = ex.Message;
+            if (_exclusiveGameSession.IsActive)
+            {
+                GameModeStatus = failure;
+                return false;
+            }
             bool hadTuning = _activeGameTuning.HasValue;
             bool cleaned = await RestoreActiveGameTuningAsync(originalMode);
             if (changedMode && !hadTuning)
@@ -182,14 +192,17 @@ public partial class MainViewModel
         }
     }
 
-    private async Task<bool> RestoreActiveGameTuningAsync(byte finalMode)
+    private async Task<bool> RestoreActiveGameTuningAsync(byte finalMode, GlobalTuningSnapshot? snapshot = null)
     {
         if (_activeGameTuning is not { } plan) return true;
         if (!IsModeAvailable(plan.Restore.Mode))
             plan = plan with { Restore = plan.Restore with { ApplyCpuLimits = false, GpuPowerCapWatts = null } };
+        if (snapshot is not null)
+            plan = plan with { Restore = plan.Restore with { ManageGpuPowerCap = false } };
         var cleanup = await Task.Run(() => RestoreGameTuningPlan(plan));
         bool modeRestored;
-        try { modeRestored = await SwitchGameModeAsync(finalMode, restoring: true); }
+        try { modeRestored = await SwitchGameModeAsync(finalMode, restoring: true, restoreFanProfile: snapshot is null,
+            manageGpuPowerCap: snapshot is null); }
         catch (Exception ex) { GameModeStatus = ex.Message; return false; }
         bool processorPolicyRestored = modeRestored && await ApplyCpuProcessorPolicyForModeAsync(finalMode);
         if (cleanup.Success && modeRestored && processorPolicyRestored)

@@ -56,8 +56,8 @@ public partial class MainViewModel
         }
     }
 
-    private static bool HasCompleteFactoryDefaults(TuningConfig tuning) =>
-        tuning.HasFactoryDefaults && tuning.HasFactoryStaticCpuLimits;
+    private bool HasCompleteFactoryDefaults(TuningConfig tuning) =>
+        tuning.HasFactoryDefaultsFor(SupportedPowerModes) && tuning.HasFactoryStaticCpuLimits;
 
     private async Task CaptureMissingFactoryDefaultsCoreAsync()
     {

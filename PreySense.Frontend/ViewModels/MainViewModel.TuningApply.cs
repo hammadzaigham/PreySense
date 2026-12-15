@@ -121,11 +121,12 @@ public partial class MainViewModel
         return new(true, "Applied and read back successfully.");
     }
 
-    internal DriverTuningResult ApplySavedDriverTuning(byte mode)
+    internal DriverTuningResult ApplySavedDriverTuning(byte mode, bool manageGpuPowerCap = true,
+        bool applySavedCpuLimits = true)
     {
         var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
         var profile = ProfileForMode(tuning, mode);
-        bool applyCpuLimits = profile.ApplyCpuLimits;
+        bool applyCpuLimits = applySavedCpuLimits && profile.ApplyCpuLimits;
         int? gpuPowerCap = profile.GpuPowerCapWatts;
         if (!_hw.SetPowerMode(mode))
             return new(false, "Could not switch Acer mode.");
@@ -133,7 +134,7 @@ public partial class MainViewModel
             return new(false, "Acer did not confirm the requested mode before tuning.");
         return ExecuteRequestedTuning(new(mode,
             profile.CpuPl1Watts ?? 0, profile.CpuPl2Watts ?? 0, profile.TauSeconds ?? 0,
-            ApplyCpuLimits: applyCpuLimits, GpuPowerCapWatts: gpuPowerCap, ManageGpuPowerCap: true));
+            ApplyCpuLimits: applyCpuLimits, GpuPowerCapWatts: gpuPowerCap, ManageGpuPowerCap: manageGpuPowerCap));
     }
 
     internal DriverTuningResult RestoreSavedPowerMode(byte mode)

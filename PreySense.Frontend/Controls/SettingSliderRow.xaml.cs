@@ -66,7 +66,23 @@ namespace PreySense.Frontend.Controls
                 nameof(ValueText),
                 typeof(string),
                 typeof(SettingSliderRow),
-                new PropertyMetadata(string.Empty));
+                new PropertyMetadata(string.Empty, OnValueTextChanged));
+
+        private static void OnValueTextChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            ((SettingSliderRow)d).ClearDraftValueText();
+        }
+
+        public void PreviewValueText(string text)
+        {
+            ValueTextBlock?.SetCurrentValue(System.Windows.Controls.TextBlock.TextProperty, text);
+        }
+
+        private void ClearDraftValueText()
+        {
+            if (ValueTextBlock != null && System.Windows.Data.BindingOperations.GetBinding(this, ValueTextProperty) != null)
+                ValueTextBlock.ClearValue(System.Windows.Controls.TextBlock.TextProperty);
+        }
 
         public string ValueText
         {
@@ -100,6 +116,7 @@ namespace PreySense.Frontend.Controls
             double next = (double)e.NewValue;
             if (row.InnerSlider != null && Math.Abs(row.InnerSlider.Value - next) > 0.0001)
                 row.InnerSlider.SetCurrentValue(System.Windows.Controls.Primitives.RangeBase.ValueProperty, next);
+            row.ClearDraftValueText();
             row.SyncNumericInputText();
         }
 

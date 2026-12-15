@@ -232,6 +232,12 @@ try {
         $lw = Get-Win $appPid 'Lighting.Window'
         $lDeviceSizes += [pscustomobject]@{ Device = $dev; Size = (SizeOf $lw) }
     }
+    foreach ($tabId in @('Lighting.TabGallery', 'Lighting.TabAnimations', 'Lighting.TabLighting')) {
+        if ($lTree -match [regex]::Escape($tabId)) {
+            Invoke-Ui @('-Invoke', $tabId, '-Window', 'Lighting', '-ProcessId', "$appPid") | Out-Null
+            Start-Sleep -Milliseconds 300
+        }
+    }
     $null = Try-Capture 'Lighting' (Join-Path $OutputDirectory 'Lighting.png') $appPid
     $sizing += [pscustomobject]@{ Window = 'Lighting'; Initial = (SizeOf $l0); Devices = $lDeviceSizes }
     Invoke-Ui @('-CloseWindow', 'Lighting', '-ProcessId', "$appPid") | Out-Null

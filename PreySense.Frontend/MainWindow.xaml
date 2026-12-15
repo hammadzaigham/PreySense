@@ -161,25 +161,6 @@
                   <TextBlock Text="{loc:Translate Auto}" FontSize="{DynamicResource FontSizeTile}" HorizontalAlignment="Center" TextAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
               </Button>
-              <Button CommandParameter="igpu" Command="{Binding SetGpuMuxModeCommand}"
-                      Visibility="{Binding ShowIgpuOnlyTile, Converter={StaticResource BoolToVis}}"
-                      IsEnabled="{Binding IsIgpuOnlyTileEnabled}"
-                      ToolTip="{Binding IgpuOnlyTileTooltip}"
-                      ToolTipService.ShowOnDisabled="True">
-                <FrameworkElement.Style>
-                  <Style BasedOn="{StaticResource OriginalRButtonTileStyle}" TargetType="{x:Type Button}">
-                    <Style.Triggers>
-                      <DataTrigger Value="True" Binding="{Binding IsGpuIgpuOnlyActive}">
-                        <Setter Property="loc:Motion.SelectionVisible" Value="True" />
-                      </DataTrigger>
-                    </Style.Triggers>
-                  </Style>
-                </FrameworkElement.Style>
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                  <controls:ThemedIcon Data="{StaticResource Lucide.Cpu}" Style="{StaticResource ModeTileIconStyle}" />
-                  <TextBlock Text="{loc:Translate iGPU_Only}" FontSize="{DynamicResource FontSizeTile}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
-                </StackPanel>
-              </Button>
               <Button CommandParameter="0" Command="{Binding SetGpuMuxModeCommand}"
                       Visibility="{Binding ShowDdsGpuTiles, Converter={StaticResource BoolToVis}}"
                       IsEnabled="{Binding IsOptimusTileEnabled}"
@@ -216,6 +197,25 @@
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                   <controls:ThemedIcon Data="{StaticResource Lucide.Gamepad2}" Style="{StaticResource ModeTileIconStyle}" />
                   <TextBlock Text="{loc:Translate Advanced_Optimus}" FontSize="{DynamicResource FontSizeTile}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
+                </StackPanel>
+              </Button>
+              <Button CommandParameter="igpu" Command="{Binding SetGpuMuxModeCommand}"
+                      Visibility="{Binding ShowIgpuOnlyTile, Converter={StaticResource BoolToVis}}"
+                      IsEnabled="{Binding IsIgpuOnlyTileEnabled}"
+                      ToolTip="{Binding IgpuOnlyTileTooltip}"
+                      ToolTipService.ShowOnDisabled="True">
+                <FrameworkElement.Style>
+                  <Style BasedOn="{StaticResource OriginalRButtonTileStyle}" TargetType="{x:Type Button}">
+                    <Style.Triggers>
+                      <DataTrigger Value="True" Binding="{Binding IsGpuIgpuOnlyActive}">
+                        <Setter Property="loc:Motion.SelectionVisible" Value="True" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </FrameworkElement.Style>
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <controls:ThemedIcon Data="{StaticResource Lucide.Cpu}" Style="{StaticResource ModeTileIconStyle}" />
+                  <TextBlock Text="{loc:Translate iGPU_Only}" FontSize="{DynamicResource FontSizeTile}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
                 </StackPanel>
               </Button>
               <Button Command="{Binding SetBiosDiscreteGpuCommand}"

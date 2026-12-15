@@ -63,9 +63,10 @@ namespace PreySense.Frontend.ViewModels
                     if (source != PowerSourceKind.Unknown)
                     {
                         UpdatePowerSourceState(source);
-                        ActivePowerMode = source == PowerSourceKind.Battery
+                        byte requested = source == PowerSourceKind.Battery
                             ? ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex)
                             : ProfileManager.SourceProfileMode(AcPowerModeIndex);
+                        ActivePowerMode = ProfileManager.ResolveFallbackMode(requested, SupportedPowerModes, source);
                         UpdateModeName(ActivePowerMode);
                     }
                 }
@@ -202,6 +203,10 @@ namespace PreySense.Frontend.ViewModels
                 return;
 
             bool isResume = string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase);
+            if (_hw is ProductionHardwareService production)
+                await production.ReconcileAdvancedCpuTuningAsync();
+            if (_disposed)
+                return;
             bool applyBatteryChargeLimit;
             if (_startupBatteryCalibrationReconciliation is { } startupReconciliation)
             {
@@ -244,6 +249,8 @@ namespace PreySense.Frontend.ViewModels
             {
                 if (_disposed || !_exclusiveGameSession.IsActive)
                     return true;
+                if (_exclusiveGameSession.Phase == PreySense.Core.Games.GameSessionPhase.RecoveryRequired)
+                    return await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None);
                 if (!IsModeAvailable(ActivePowerMode) || !await Task.Run(() =>
                     _hw.TryGetPowerMode(out byte live) && live == ActivePowerMode))
                     return await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None);
@@ -307,9 +314,10 @@ namespace PreySense.Frontend.ViewModels
                         _hw.ReconcileCpuThermalLimit();
                         return;
                     }
-                    mode = source == PowerSourceKind.Battery
+                    byte requestedMode = source == PowerSourceKind.Battery
                         ? ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex)
                         : ProfileManager.SourceProfileMode(AcPowerModeIndex);
+                    mode = ProfileManager.ResolveFallbackMode(requestedMode, SupportedPowerModes, source);
 
                     bool isStartup = string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase);
                     restoreWarning = ApplyPersistedHardwareSettings(mode, applyKbdTimeout: isStartup,
@@ -331,6 +339,15 @@ namespace PreySense.Frontend.ViewModels
                     {
                         if (!_disposed) ActivePowerMode = mode;
                     });
+                    if (_hw is ProductionHardwareService prodLighting)
+                    {
+                        prodLighting.Wmi.OemLighting.ReassertPlatformEnablement();
+                        if (string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase))
+                            prodLighting.Wmi.ResetHardwareTimeoutSuppression();
+                        prodLighting.LightingEngine.InvalidateAllSinks();
+                        PreySense.Helpers.KeyboardActivity.NoteActivity();
+                        prodLighting.LightingEngine.WakeFromInput();
+                    }
                     await ApplySavedLightingAsync();
                     if (source != PowerSourceKind.Unknown)
                         await Task.Run(() => _hw.SetKbdBacklightTimeoutSeconds(KbdTimeoutSeconds));

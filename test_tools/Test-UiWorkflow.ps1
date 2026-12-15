@@ -70,10 +70,11 @@ if ($Full) {
     })
 } else {
     $btnCheck = (& "$PSScriptRoot\UiAutomation.ps1" -Window 'Dashboard' -Inspect 'BtnNavFans' -ProcessId $targetPid) | ConvertFrom-Json
+    $lightingBtnCheck = (& "$PSScriptRoot\UiAutomation.ps1" -Window 'Dashboard' -Inspect 'BtnNavLighting' -ProcessId $targetPid) | ConvertFrom-Json
     $testResults.Add([PSCustomObject]@{
         Phase  = 'NavigationLifecycle'
-        Status = if ($btnCheck -and $btnCheck.Enabled) { 'PASS' } else { 'FAIL' }
-        Notes  = 'Lightweight UIA check (BtnNavFans enabled). Use -Full for visible subwindow lifecycle.'
+        Status = if ($btnCheck -and $btnCheck.Enabled -and $lightingBtnCheck -and $lightingBtnCheck.Enabled) { 'PASS' } else { 'FAIL' }
+        Notes  = 'Lightweight UIA check (BtnNavFans and BtnNavLighting enabled). Use -Full for visible subwindow and Lighting studio tab lifecycle.'
     })
 }
 

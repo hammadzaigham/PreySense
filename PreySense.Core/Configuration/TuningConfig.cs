@@ -51,13 +51,32 @@ namespace PreySense.Core.Configuration
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public CpuThermalLimitSettings? CpuThermalLimit { get; set; }
 
+        private static readonly string[] CoreFactoryModeNames = { "Quiet", "Balanced", "Performance", "Turbo" };
+        private static readonly string[] AllFactoryModeNames = { "Eco", "Quiet", "Balanced", "Performance", "Turbo" };
+
         /// <summary>
-        /// True when all five modes have valid CPU factory limits. GPU ERM4 fields may be
+        /// True when all firmware-required modes have valid CPU factory limits (models without Eco
+        /// require Quiet, Balanced, Performance, and Turbo).
         /// </summary>
         [JsonIgnore]
-        public bool HasFactoryDefaults => new[] { "Eco", "Quiet", "Balanced", "Performance", "Turbo" }
-            .All(name => FactoryDefaults != null && FactoryDefaults.TryGetValue(name, out var profile)
-                && profile != null && HasValidFactoryCpu(profile));
+        public bool HasFactoryDefaults => HasValidModes(CoreFactoryModeNames) && AllPresentKnownModesValid();
+
+        public bool HasFactoryDefaultsFor(IReadOnlyCollection<byte>? supportedModes)
+        {
+            if (!HasFactoryDefaults)
+                return false;
+            if (supportedModes is not { Count: > 0 } || !supportedModes.Any(m => m == 0x06))
+                return true;
+            return FactoryDefaults.TryGetValue("Eco", out var eco) && eco != null && HasValidFactoryCpu(eco);
+        }
+
+        private bool HasValidModes(IEnumerable<string> modeNames) =>
+            FactoryDefaults != null && modeNames.All(name =>
+                FactoryDefaults.TryGetValue(name, out var profile) && profile != null && HasValidFactoryCpu(profile));
+
+        private bool AllPresentKnownModesValid() =>
+            FactoryDefaults != null && AllFactoryModeNames.All(name =>
+                !FactoryDefaults.TryGetValue(name, out var profile) || (profile != null && HasValidFactoryCpu(profile)));
 
         [JsonIgnore]
         public bool HasFactoryGpuProfiles => Erm4GpuProfilesSupported != false && HasFactoryDefaults && FactoryDefaults.Values.All(p => p.GpuWatts is > 0);

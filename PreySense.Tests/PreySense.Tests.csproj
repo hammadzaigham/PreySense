@@ -18,6 +18,7 @@
   <ItemGroup>
     <ProjectReference Include="..\PreySense.Core\PreySense.Core.csproj" />
     <ProjectReference Include="..\PreySense.Frontend\PreySense.Frontend.csproj" />
+    <ProjectReference Include="..\PreySense.Lighting\PreySense.Lighting.csproj" />
   </ItemGroup>
 
 </Project>

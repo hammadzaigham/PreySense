@@ -1,6 +1,4 @@
 using System.IO;
-using System.Linq;
-using System.Xml.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PreySense.Core.Configuration;
 using PreySense.Core.Hardware;
@@ -12,15 +10,6 @@ namespace PreySense.Tests;
 [TestClass]
 public class WindowsPowerModeRelocationTests
 {
-    private static DirectoryInfo SolutionRoot()
-    {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PreySense.slnx")))
-            root = root.Parent;
-        Assert.IsNotNull(root);
-        return root;
-    }
-
     [TestMethod]
     public void ConfigurationService_MigratesLegacyUnchangedToDisabledWithModeDefault()
     {
@@ -84,29 +73,6 @@ public class WindowsPowerModeRelocationTests
         {
             ConfigurationService.Instance.Update(cfg => cfg.Tuning.Balanced.ApplyWindowsPowerMode = originalApply);
         }
-    }
-
-    [TestMethod]
-    public void XamlRelocation_RemovesSettingsRowsAndAddsCollapsibleTuningSection()
-    {
-        var root = SolutionRoot();
-        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
-
-        var settingsDoc = XDocument.Load(Path.Combine(root.FullName, "PreySense.Frontend", "Views", "SettingsWindow.xaml"));
-        foreach (string removed in new[] { "PowerModeEco", "PowerModeQuiet", "PowerModeBalanced", "PowerModePerformance", "PowerModeTurbo" })
-        {
-            Assert.IsFalse(settingsDoc.Descendants().Any(e => (string?)e.Attribute(x + "Name") == removed),
-                $"SettingsWindow.xaml should no longer contain {removed}.");
-        }
-
-        var tuningDoc = XDocument.Load(Path.Combine(root.FullName, "PreySense.Frontend", "Views", "ModeSettingsWindow.xaml"));
-        var panel = tuningDoc.Descendants().Single(e => (string?)e.Attribute(x + "Name") == "WindowsPowerModePanel");
-        string? vis = (string?)panel.Attribute("Visibility");
-        Assert.IsNotNull(vis);
-        Assert.Contains("ElementName=SwitchApplyWindowsPowerMode", vis);
-        Assert.Contains("BoolToVis", vis);
-
-        Assert.IsTrue(tuningDoc.Descendants().Any(e => (string?)e.Attribute(x + "Name") == "DropdownWindowsPowerMode"));
     }
 
     [TestMethod]

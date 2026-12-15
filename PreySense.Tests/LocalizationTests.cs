@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using PreySense.Core.Configuration;
 using PreySense.Frontend.Localization;
 using PreySense.Frontend.Services;
 
@@ -9,7 +11,7 @@ namespace PreySense.Tests;
 [DoNotParallelize]
 public class LocalizationTests
 {
-    private static readonly string[] Cultures = ["zh-CN", "hi-IN", "es-ES", "fr-FR", "tr-TR"];
+    private static readonly string[] Cultures = ["zh-CN", "zh-TW", "hi-IN", "es-ES", "fr-FR", "tr-TR"];
 
     private static string LocalizationDir
     {
@@ -83,35 +85,47 @@ public class LocalizationTests
             Assert.AreEqual("正在读取节能…", LocalizationService.Format("Reading_0", LocalizationService.Get("Eco")));
             Assert.AreEqual(1, LocalizationService.LanguageIndex);
 
+            LocalizationService.SetLanguage("zh-TW", persist: false);
+            Assert.AreEqual("結束", LocalizationService.Get("Quit"));
+            Assert.AreEqual("電池充電上限", LocalizationService.Get("Battery_Charge_Limit"));
+            Assert.AreEqual("PreySense • 燈效", LocalizationService.WindowTitle("Lighting"));
+            Assert.AreEqual("要將「平衡」重設為原廠電源設定並立即套用嗎？",
+                LocalizationService.Format("Reset_0_to_factory_power_settings_and_apply_them_now", LocalizationService.Get("Balanced")));
+            Assert.AreEqual(2, LocalizationService.LanguageIndex);
+
             LocalizationService.SetLanguage("hi-IN", persist: false);
             Assert.AreEqual("बाहर निकलें", LocalizationService.Get("Quit"));
             Assert.AreNotEqual("Battery Charge Limit", LocalizationService.Get("Battery_Charge_Limit"));
-            Assert.AreEqual(2, LocalizationService.LanguageIndex);
+            Assert.AreEqual(3, LocalizationService.LanguageIndex);
 
             LocalizationService.SetLanguage("es-ES", persist: false);
             Assert.AreEqual("Salir", LocalizationService.Get("Quit"));
             Assert.AreEqual("Límite de carga de batería", LocalizationService.Get("Battery_Charge_Limit"));
             Assert.AreEqual("¿Restablecer Equilibrado a los ajustes de fábrica y aplicarlos ahora?",
                 LocalizationService.Format("Reset_0_to_factory_power_settings_and_apply_them_now", LocalizationService.Get("Balanced")));
-            Assert.AreEqual(3, LocalizationService.LanguageIndex);
+            Assert.AreEqual(4, LocalizationService.LanguageIndex);
 
             LocalizationService.SetLanguage("fr-FR", persist: false);
             Assert.AreEqual("Quitter", LocalizationService.Get("Quit"));
             Assert.AreEqual("Limite de charge de batterie", LocalizationService.Get("Battery_Charge_Limit"));
             Assert.AreEqual("PreySense • Éclairage", LocalizationService.WindowTitle("Lighting"));
-            Assert.AreEqual(4, LocalizationService.LanguageIndex);
+            Assert.AreEqual(5, LocalizationService.LanguageIndex);
 
             LocalizationService.SetLanguage("tr-TR", persist: false);
             Assert.AreEqual("Çıkış", LocalizationService.Get("Quit"));
             Assert.AreEqual("Pil Şarj Sınırı", LocalizationService.Get("Battery_Charge_Limit"));
             Assert.AreEqual("PreySense • Aydınlatma", LocalizationService.WindowTitle("Lighting"));
-            Assert.AreEqual(5, LocalizationService.LanguageIndex);
+            Assert.AreEqual(6, LocalizationService.LanguageIndex);
 
             // Missing key falls back to the key name (and English file value when culture lacks a satellite entry).
             Assert.AreEqual("Missing_Key_That_Does_Not_Exist", LocalizationService.Get("Missing_Key_That_Does_Not_Exist"));
 
             Assert.AreEqual("en-US", LocalizationService.Normalize("en-GB"));
             Assert.AreEqual("zh-CN", LocalizationService.Normalize("zh-CN"));
+            Assert.AreEqual("zh-CN", LocalizationService.Normalize("zh-Hans"));
+            Assert.AreEqual("zh-TW", LocalizationService.Normalize("ZH-tw"));
+            Assert.AreEqual("zh-TW", LocalizationService.Normalize("zh-Hant"));
+            Assert.AreEqual("zh-TW", LocalizationService.Normalize("zh-Hant-TW"));
             Assert.AreEqual("hi-IN", LocalizationService.Normalize("hi"));
             Assert.AreEqual("es-ES", LocalizationService.Normalize("es-MX"));
             Assert.AreEqual("fr-FR", LocalizationService.Normalize("fr-CA"));
@@ -211,34 +225,61 @@ public class LocalizationTests
     }
 
     [TestMethod]
-    public void Language_Preference_Persists_And_Live_Switch_Raises_Event()
+    public void Traditional_Chinese_Preference_Persists_And_Live_Switch_Raises_Event()
     {
+        var configuration = ConfigurationService.Instance;
+        string previousPreference = configuration.GetCurrent().General.Language;
         string previous = LocalizationService.CurrentLanguage;
+        var previousNumberCulture = CultureInfo.CurrentCulture;
         bool raised = false;
         void Handler(object? _, EventArgs __) => raised = true;
         LocalizationService.Instance.LanguageChanged += Handler;
         try
         {
-            LocalizationService.SetLanguage("fr-FR", persist: false);
-            Assert.AreEqual("fr-FR", LocalizationService.CurrentLanguage);
-            Assert.IsTrue(raised);
-            Assert.AreEqual("Quitter", LocalizationService.Get("Quit"));
+            LocalizationService.SetLanguage("en-US", persist: false);
 
             raised = false;
-            LocalizationService.SetLanguage("tr-TR", persist: false);
+            LocalizationService.SetLanguage("zh-tw");
             Assert.IsTrue(raised);
-            Assert.AreEqual("Çıkış", LocalizationService.Get("Quit"));
-            Assert.AreEqual("PreySense • Ayarlar", LocalizationService.Get("AppTitle_Settings"));
+            Assert.AreEqual("zh-TW", CultureInfo.CurrentUICulture.Name);
+            Assert.AreEqual(previousNumberCulture, CultureInfo.CurrentCulture);
+            Assert.AreEqual("PreySense • 設定", LocalizationService.Get("AppTitle_Settings"));
+            var result = configuration.Flush();
+            Assert.IsTrue(result.Succeeded, result.Error?.Message);
+            using var reopened = new ConfigurationService(configuration.ConfigPath);
+            Assert.AreEqual("zh-TW", reopened.GetCurrent().General.Language);
+
+            LocalizationService.SetLanguage("zh-CN", persist: false);
+            LocalizationService.Initialize();
+            Assert.AreEqual("zh-TW", LocalizationService.CurrentLanguage);
+            Assert.AreEqual("結束", LocalizationService.Get("Quit"));
         }
         finally
         {
             LocalizationService.Instance.LanguageChanged -= Handler;
             LocalizationService.SetLanguage(previous, persist: false);
+            configuration.Update(config => config.General.Language = previousPreference);
         }
     }
 
     [TestMethod]
-    public void Native_Transition_Delay_Keys_Are_Localized_In_All_Six_Cultures()
+    public void Traditional_Chinese_Satellite_Matches_Resx()
+    {
+        string previous = LocalizationService.CurrentLanguage;
+        try
+        {
+            LocalizationService.SetLanguage("zh-TW", persist: false);
+            foreach (var (key, value) in ReadResx(Path.Combine(LocalizationDir, "Strings.zh-TW.resx")))
+                Assert.AreEqual(value.Replace("\r\n", "\n"), LocalizationService.Get(key).Replace("\r\n", "\n"), key);
+        }
+        finally
+        {
+            LocalizationService.SetLanguage(previous, persist: false);
+        }
+    }
+
+    [TestMethod]
+    public void Native_Transition_Delay_Keys_Are_Localized_In_All_Cultures()
     {
         string previous = LocalizationService.CurrentLanguage;
         try

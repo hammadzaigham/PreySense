@@ -350,28 +350,28 @@ public sealed class ZpcFirmwareFanController
             !backend.TryReadIteEcChipId(out ushort chipId, out _, out _) || chipId != 0x5570)
             return null;
 
-        byte[] first = new byte[ZpcFanProbeTransaction.SnapshotSizeBytes];
-        byte[] second = new byte[first.Length];
-        if (!ReadSelectors(out byte mode, out byte fanm, out int variant) ||
-            !backend.TryReadIteEcXramBytes(ZpcFanProbeTransaction.TableBaseAddress, first, out _) ||
-            !backend.TryReadIteEcXramBytes(ZpcFanProbeTransaction.TableBaseAddress, second, out _) ||
-            !ReadSelectors(out byte modeAfter, out byte fanmAfter, out int variantAfter) ||
-            modeAfter != mode || fanmAfter != fanm || variantAfter != variant ||
-            !first.AsSpan().SequenceEqual(second))
+        if (!QuantaEcSnapshotReader.TryReadCoherentSnapshot(
+                backend,
+                ZpcFanProbeTransaction.TableBaseAddress,
+                ZpcFanProbeTransaction.SnapshotSizeBytes,
+                ReadSelectors,
+                out (byte Mode, byte Fanm, int Variant) sel,
+                out byte[] first,
+                out _))
             return null;
 
-        return new(mode, fanm, variant, 0, first) { IsZpd = zpd };
+        return new(sel.Mode, sel.Fanm, sel.Variant, 0, first) { IsZpd = zpd };
 
-        bool ReadSelectors(out byte wmiMode, out byte selector, out int variantBit)
+        bool ReadSelectors(out (byte Mode, byte Fanm, int Variant) selectors, out string detail)
         {
-            selector = 0;
-            variantBit = 0;
-            if (!tryGetMode(out wmiMode) ||
-                !backend.TryReadIteEcXramByte(ZpcFanProbeTransaction.FanmAddress, out selector, out _) ||
+            selectors = default;
+            detail = string.Empty;
+            if (!tryGetMode(out byte wmiMode) ||
+                !backend.TryReadIteEcXramByte(ZpcFanProbeTransaction.FanmAddress, out byte selector, out _) ||
                 !backend.TryReadIteEcXramByte(ZpcFanReference.VariantSelectorAddress, out byte raw, out _))
                 return false;
 
-            variantBit = raw & 1;
+            selectors = (wmiMode, selector, raw & 1);
             return true;
         }
     }

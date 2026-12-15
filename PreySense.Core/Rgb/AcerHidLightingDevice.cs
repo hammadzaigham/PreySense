@@ -15,6 +15,7 @@ public sealed class AcerHidLightingDevice : IDisposable
     private static readonly object TransportLock = AcerLightingTransportGate.Sync;
     private readonly SafeFileHandle _handle;
     private readonly int _reportLength;
+    private readonly byte[] _reportBuffer;
     private readonly IReadOnlyDictionary<ushort, int> _updateWidths;
     public string Id { get; }
     public string Name { get; }
@@ -30,6 +31,7 @@ public sealed class AcerHidLightingDevice : IDisposable
         _handle = Open(path);
         if (_handle.IsInvalid) { _handle.Dispose(); throw new InvalidOperationException("Cannot open Acer lighting HID target."); }
         _reportLength = reportLength;
+        _reportBuffer = new byte[reportLength];
         _updateWidths = updateWidths;
         Target = info.Target;
         LedCount = info.LedCount;
@@ -187,8 +189,8 @@ public sealed class AcerHidLightingDevice : IDisposable
     private void Send(byte mode, byte speed, byte direction, byte brightness, byte red, byte green, byte blue, ushort zone)
     {
         ObjectDisposedException.ThrowIf(_handle.IsClosed, this);
-        byte[] packet = AcerHidLightingProtocol.CreateUpdateReport(_reportLength, Target, mode, speed, direction, brightness, red, green, blue, zone, _updateWidths);
-        if (!HidD_SetFeature(_handle, packet, packet.Length)) throw new InvalidOperationException($"Acer HID lighting update failed (Win32 {Marshal.GetLastWin32Error()}).");
+        AcerHidLightingProtocol.WriteUpdateReport(_reportBuffer, Target, mode, speed, direction, brightness, red, green, blue, zone, _updateWidths);
+        if (!HidD_SetFeature(_handle, _reportBuffer, _reportBuffer.Length)) throw new InvalidOperationException($"Acer HID lighting update failed (Win32 {Marshal.GetLastWin32Error()}).");
     }
 
     public void Dispose() { lock (TransportLock) _handle.Dispose(); }

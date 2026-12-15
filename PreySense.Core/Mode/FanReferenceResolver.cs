@@ -52,6 +52,7 @@ public sealed record FactoryFanPreviewCurve(
 public sealed class FanReferenceResolution
 {
     private readonly Func<byte, FactoryFanPreviewCurve?>? _previewProvider;
+    private readonly FanHardwareProfile? _profile;
 
     internal FanReferenceResolution(
         bool hasVerifiedReference,
@@ -64,7 +65,8 @@ public sealed class FanReferenceResolution
         bool supportsDirectEcVariantSelector = false,
         NativeFanTableLayout? layout = null,
         Func<byte, FactoryFanPreviewCurve?>? previewProvider = null,
-        bool requiresAcForNativeFanEdits = false)
+        bool requiresAcForNativeFanEdits = false,
+        FanHardwareProfile? profile = null)
     {
         HasVerifiedReference = hasVerifiedReference;
         ReferenceSource = referenceSource;
@@ -77,6 +79,7 @@ public sealed class FanReferenceResolution
         Layout = layout;
         RequiresAcForNativeFanEdits = requiresAcForNativeFanEdits;
         _previewProvider = previewProvider;
+        _profile = profile;
     }
 
     public bool HasVerifiedReference { get; }
@@ -103,33 +106,33 @@ public sealed class FanReferenceResolution
 
     public int? FirmwareMaxCpuRpm => !HasVerifiedReference
         ? null
-        : IsDiscovery ? DiscoveryFanReference.MaxCpuRpm
-        : IsCompass
-            ? FanHardwareCapabilities.Phn1671Ec105.MaxCpuRpm
-            : IsMacan
-                ? MacanFanReference.GetFactoryTable(1, VariantBit)?.MaxCpuRpm ?? FanHardwareCapabilities.Phn1673Ec108.MaxCpuRpm
-                : FactoryFanReference.GetTable(1, VariantBit).MaxCpuRpm;
+        : ResolveProfile()?.GetFactoryTable?.Invoke(1, VariantBit)?.MaxCpuRpm
+          ?? ResolveProfile()?.Capabilities.MaxCpuRpm
+          ?? FactoryFanReference.GetTable(1, VariantBit).MaxCpuRpm;
     public int? FirmwareMaxGpuRpm => !HasVerifiedReference
         ? null
-        : IsDiscovery ? DiscoveryFanReference.MaxGpuRpm
-        : IsCompass
-            ? FanHardwareCapabilities.Phn1671Ec105.MaxGpuRpm
-            : IsMacan
-                ? MacanFanReference.GetFactoryTable(1, VariantBit)?.MaxGpuRpm ?? FanHardwareCapabilities.Phn1673Ec108.MaxGpuRpm
-                : FactoryFanReference.GetTable(1, VariantBit).MaxGpuRpm;
+        : ResolveProfile()?.GetFactoryTable?.Invoke(1, VariantBit)?.MaxGpuRpm
+          ?? ResolveProfile()?.Capabilities.MaxGpuRpm
+          ?? FactoryFanReference.GetTable(1, VariantBit).MaxGpuRpm;
 
     public FactoryFanTable? TryGetTable(byte mode) =>
-        !HasVerifiedReference ? null : IsDiscovery ? DiscoveryFanReference.GetFactoryTable(mode, VariantBit) : GetTable(mode, VariantBit);
+        !HasVerifiedReference ? null : (ResolveProfile()?.GetFactoryTable?.Invoke(mode, VariantBit) ?? GetTable(mode, VariantBit));
 
-    public FactoryFanTable GetTable(byte mode, int? variantBit = null) =>
-        IsDiscovery
-            ? DiscoveryFanReference.GetFactoryTable(mode, variantBit ?? VariantBit) ?? throw new ArgumentOutOfRangeException(nameof(mode))
-        : IsCompass
-            ? FactoryFanReference.CreateCompassTable(mode)
-            : IsMacan
-                ? MacanFanReference.GetFactoryTable(mode, variantBit ?? VariantBit)
-                    ?? MacanFanReference.GetFactoryTable(1, Math.Clamp(variantBit ?? VariantBit, 0, 3))!
-                : FactoryFanReference.GetTable(mode, variantBit ?? VariantBit);
+    public FactoryFanTable GetTable(byte mode, int? variantBit = null)
+    {
+        int effectiveVariant = variantBit ?? VariantBit;
+        var profile = ResolveProfile();
+        if (profile?.GetFactoryTable is { } provider)
+            return provider(mode, effectiveVariant) ?? throw new ArgumentOutOfRangeException(nameof(mode));
+        return FactoryFanReference.GetTable(mode, effectiveVariant);
+    }
+
+    private FanHardwareProfile? ResolveProfile() =>
+        _profile ?? (Layout == NativeFanTableLayout.Compass ? FanHardwareProfileRegistry.Compass
+            : Layout == NativeFanTableLayout.Macan ? FanHardwareProfileRegistry.Macan
+            : Layout == NativeFanTableLayout.Discovery ? FanHardwareProfileRegistry.Discovery
+            : Layout == NativeFanTableLayout.Neo16S ? FanHardwareProfileRegistry.Neo16S
+            : null);
 
     /// <summary>
     /// Resolves a read-only factory preview for <paramref name="wmiMode"/> on preview-capable models
@@ -241,10 +244,8 @@ public static class FanReferenceResolver
                 observedFactoryTable);
         }
 
-        if (Phn1672FanReference.MatchesModel(identity))
-        {
-            return Phn1672FanReference.ResolveGated(identity);
-        }
+        if (FanHardwareProfileRegistry.TryResolveGated(identity) is { } gatedResolution)
+            return gatedResolution;
 
         if (identity.Model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase) &&
             !IsPhn16s71VerifiedEc(identity.EcVersion))
@@ -274,7 +275,8 @@ public static class FanReferenceResolver
                 identity: identity,
                 variantDetail: directEcDetail,
                 supportsDirectEcVariantSelector: true,
-                layout: NativeFanTableLayout.Neo16S);
+                layout: NativeFanTableLayout.Neo16S,
+                profile: FanHardwareProfileRegistry.Neo16S);
         }
 
         var (variantBit, variantSource) = InferPhn16s71Variant(measuredCpuMaxRpm, measuredGpuMaxRpm);
@@ -285,7 +287,8 @@ public static class FanReferenceResolver
             variantSource: variantSource,
             identity: identity,
             supportsDirectEcVariantSelector: true,
-            layout: NativeFanTableLayout.Neo16S);
+            layout: NativeFanTableLayout.Neo16S,
+            profile: FanHardwareProfileRegistry.Neo16S);
     }
 
     internal static FanReferenceResolution ResolveMacan(
@@ -308,7 +311,8 @@ public static class FanReferenceResolver
             hasReadOnlyPreview: hasGroup,
             supportsDirectEcVariantSelector: true,
             layout: NativeFanTableLayout.Macan,
-            previewProvider: hasGroup ? mode => MacanFanReference.GetPreview(mode, group) : null);
+            previewProvider: hasGroup ? mode => MacanFanReference.GetPreview(mode, group) : null,
+            profile: FanHardwareProfileRegistry.Macan);
     }
 
     internal static FanReferenceResolution ResolveDiscovery(
@@ -327,7 +331,8 @@ public static class FanReferenceResolver
             variantBit: directEcVariantBit.GetValueOrDefault(),
             variantSource: groupKnown ? FanVariantSource.DirectEcXramSelector : FanVariantSource.None,
             identity: identity, variantDetail: directEcDetail,
-            supportsDirectEcVariantSelector: true, layout: NativeFanTableLayout.Discovery);
+            supportsDirectEcVariantSelector: true, layout: NativeFanTableLayout.Discovery,
+            profile: FanHardwareProfileRegistry.Discovery);
     }
 
     internal static FanReferenceResolution ResolveCompass(FanReferenceIdentity identity) =>
@@ -340,7 +345,8 @@ public static class FanReferenceResolver
             hasReadOnlyPreview: true,
             supportsDirectEcVariantSelector: false,
             layout: NativeFanTableLayout.Compass,
-            previewProvider: BuildCompassPreviewCurve);
+            previewProvider: BuildCompassPreviewCurve,
+            profile: FanHardwareProfileRegistry.Compass);
 
     private static FactoryFanPreviewCurve BuildCompassPreviewCurve(byte wmiMode)
     {
@@ -455,15 +461,8 @@ public static class FanReferenceResolver
             ZpcTable: null);
     }
 
-    internal static string FormatWmiModeName(byte wmiMode) => wmiMode switch
-    {
-        0x00 => "Quiet",
-        0x01 => "Balanced",
-        0x04 => "Performance",
-        0x05 => "Turbo",
-        0x06 => "Eco",
-        _ => $"Mode 0x{wmiMode:X2}"
-    };
+    internal static string FormatWmiModeName(byte wmiMode) =>
+        WmiFanModeMapping.FormatName(wmiMode);
 
     public static (int VariantBit, FanVariantSource Source) InferPhn16s71Variant(
         int? measuredCpuMaxRpm,

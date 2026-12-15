@@ -183,6 +183,25 @@ public class RefreshRateReadbackTests
     }
 
     [TestMethod]
+    public void VisibleDashboardPublishesBothDisplayRouteSnapshots()
+    {
+        var vm = Create(new DisplayHardware());
+        vm.SelectedRefreshRateOption = "240 Hz";
+        var apply = typeof(MainViewModel).GetMethod("ApplyRefreshRateOptions", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+        apply.Invoke(vm, [new List<int> { 240, 120, 100 }, 120]);
+
+        Assert.AreEqual(120, vm.CurrentRefreshRate);
+        CollectionAssert.AreEqual(new[] { "240 Hz", "120 Hz", "100 Hz" }, vm.AvailableRefreshRates.ToArray());
+        Assert.AreEqual("120 Hz", vm.SelectedRefreshRateOption);
+
+        apply.Invoke(vm, [new List<int> { 240, 144, 120, 60 }, 144]);
+
+        CollectionAssert.AreEqual(new[] { "240 Hz", "144 Hz", "120 Hz", "60 Hz" }, vm.AvailableRefreshRates.ToArray());
+        Assert.AreEqual("144 Hz", vm.SelectedRefreshRateOption);
+    }
+
+    [TestMethod]
     public async Task ExternalSelectionFlushesOnlyWhileVisibleAndAutoStillUsesInternalRates()
     {
         var hardware = new DisplayHardware { Rate = 60 };

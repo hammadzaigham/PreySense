@@ -1,0 +1,1333 @@
+// Copyright (C) 2026 Hammad Ahmed and PreySense contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using PreySense.Lighting.Audio;
+using PreySense.Lighting.Input;
+
+namespace PreySense.Lighting.Engine;
+
+/// <summary>
+/// Transport-agnostic multi-target lighting engine.
+/// Provides a single authoritative render loop with per-sink rate limiting, unchanged-frame suppression,
+/// outdated-frame coalescing, zero continuous loop when static/hardware-driven/idle-off,
+/// lazy audio capture, lazy key-press hook binding, multi-sink synchronization, and zero-allocation preview copying.
+/// </summary>
+public sealed class UnifiedLightingEngine : IDisposable
+{
+    static readonly Rgb[] BlackSingleLed = [Rgb.Black];
+
+    readonly Func<IAudioSpectrum> _audioFactory;
+    readonly Func<IKeyPressSource> _keySourceFactory;
+    readonly Func<double> _clockSeconds;
+    readonly Func<long>? _idleDurationMsProvider;
+
+    readonly object _stateLock = new();
+    readonly object _frameLock = new();
+    readonly object _lazyLock = new();
+
+    readonly Frame _latestFrame = new();
+    readonly Frame _workingFrame = new();
+    readonly Frame _overlayFrame = new();
+    readonly ConcurrentQueue<int> _pendingPresses = new();
+    readonly List<int> _pressesScratch = new(16);
+    readonly AutoResetEvent _wake = new(false);
+
+    readonly Dictionary<string, SinkEntry> _sinks = new(StringComparer.Ordinal);
+    readonly List<SinkEntry> _sinkSnapshot = [];
+    bool _sinkSnapshotDirty = true;
+
+    readonly EffectSettings _settings = new();
+    IEffect _effect = Effects.Static;
+    IEffect? _overlay;
+    IAudioSpectrum? _overrideAudio;
+    IAudioSpectrum? _ownedAudio;
+    IKeyPressSource? _ownedKeySource;
+
+    int _brightnessPercent = 100;
+    int _targetFps = 60;
+    int _idleTimeoutSeconds;
+    bool _outputEnabled = true;
+    bool _isIdleDimmed;
+    bool _lastHardwareTimeoutSuppressed;
+    int _hardwareDirection;
+    bool _hardwareRandomColors;
+    TimeSpan _keepAliveInterval = TimeSpan.Zero;
+    bool _dispatchSynchronously;
+
+    Thread? _thread;
+    volatile bool _running;
+    volatile bool _loopActive;
+    volatile bool _disposed;
+    long _stateVersion = 1;
+
+    double _lastClockSeconds;
+    double _phaseSeconds;
+    bool _clockInitialized;
+    double _statsStartSeconds;
+    int _statsFrames;
+    string _status = "Stopped";
+
+    public UnifiedLightingEngine(
+        Func<IAudioSpectrum>? audioFactory = null,
+        Func<IKeyPressSource>? keySourceFactory = null,
+        Func<double>? clockSeconds = null,
+        Func<long>? idleDurationMsProvider = null)
+    {
+        _audioFactory = audioFactory ?? (static () => new LoopbackSpectrum());
+        _keySourceFactory = keySourceFactory ?? (static () => new WindowsKeyHook());
+        _clockSeconds = clockSeconds ?? DefaultClockSeconds;
+        _idleDurationMsProvider = idleDurationMsProvider;
+    }
+
+    static double DefaultClockSeconds() => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+
+    /// <summary>Raised on the engine/render thread after a new frame has been written for <see cref="CopyLatestFrame"/>.</summary>
+    public event Action? FrameRendered;
+
+    public event Action<string>? StatusChanged;
+
+    /// <summary>Raised when software idle dimming transitions (true = dimmed off, false = awake).</summary>
+    public event Action<bool>? IdleDimmedChanged;
+
+    /// <summary>Raised when continuous software effects require suppressing (true) or restoring (false) EC hardware backlight timeout.</summary>
+    public event Action<bool>? HardwareTimeoutSuppressionChanged;
+
+    public EffectSettings Settings
+    {
+        get
+        {
+            lock (_stateLock) return _settings;
+        }
+    }
+
+    public IEffect Effect
+    {
+        get { lock (_stateLock) return _effect; }
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            lock (_stateLock)
+            {
+                if (ReferenceEquals(_effect, value)) return;
+                _effect = value;
+                _stateVersion++;
+            }
+            ReconcileLazyResources();
+            Wake();
+        }
+    }
+
+    /// <summary>Optional typing overlay rendered on top of <see cref="Effect"/> (brightest wins). Ignored when idle-dimmed or on built-in hardware effects.</summary>
+    public IEffect? Overlay
+    {
+        get { lock (_stateLock) return _overlay; }
+        set
+        {
+            lock (_stateLock)
+            {
+                if (ReferenceEquals(_overlay, value)) return;
+                _overlay = value;
+                _stateVersion++;
+            }
+            ReconcileLazyResources();
+            Wake();
+        }
+    }
+
+    /// <summary>Global brightness percentage (0..100).</summary>
+    public int BrightnessPercent
+    {
+        get { lock (_stateLock) return _brightnessPercent; }
+        set
+        {
+            int clamped = Math.Clamp(value, 0, 100);
+            lock (_stateLock)
+            {
+                if (_brightnessPercent == clamped) return;
+                _brightnessPercent = clamped;
+                _stateVersion++;
+            }
+            Wake();
+        }
+    }
+
+    public int TargetFps
+    {
+        get { lock (_stateLock) return _targetFps; }
+        set
+        {
+            int clamped = Math.Clamp(value, 1, 240);
+            lock (_stateLock)
+            {
+                if (_targetFps == clamped) return;
+                _targetFps = clamped;
+            }
+            Wake();
+        }
+    }
+
+    /// <summary>When false, frames still update <see cref="CopyLatestFrame"/> for preview without writing physical sinks.</summary>
+    public bool OutputEnabled
+    {
+        get { lock (_stateLock) return _outputEnabled; }
+        set
+        {
+            lock (_stateLock)
+            {
+                if (_outputEnabled == value) return;
+                _outputEnabled = value;
+                _stateVersion++;
+                if (value) InvalidateAllSinks_NoLock();
+            }
+            Wake();
+        }
+    }
+
+    /// <summary>When true, all synced sinks are dimmed off once and the render loop parks.</summary>
+    public bool IsIdleDimmed
+    {
+        get { lock (_stateLock) return _isIdleDimmed; }
+        set
+        {
+            bool changed;
+            lock (_stateLock)
+            {
+                changed = _isIdleDimmed != value;
+                if (!changed) return;
+                _isIdleDimmed = value;
+                _stateVersion++;
+                InvalidateAllSinks_NoLock();
+            }
+            ReconcileLazyResources();
+            IdleDimmedChanged?.Invoke(value);
+            Wake();
+        }
+    }
+
+    /// <summary>Software idle timeout in seconds (0 disables automatic software dimming).</summary>
+    public int IdleTimeoutSeconds
+    {
+        get { lock (_stateLock) return _idleTimeoutSeconds; }
+        set
+        {
+            int clamped = Math.Max(0, value);
+            bool wakeFromIdle = false;
+            lock (_stateLock)
+            {
+                if (_idleTimeoutSeconds == clamped) return;
+                _idleTimeoutSeconds = clamped;
+                if (clamped == 0 && _isIdleDimmed)
+                {
+                    _isIdleDimmed = false;
+                    InvalidateAllSinks_NoLock();
+                    wakeFromIdle = true;
+                }
+                _stateVersion++;
+            }
+            ReconcileHardwareTimeoutSuppression();
+            if (wakeFromIdle)
+            {
+                ReconcileLazyResources();
+                IdleDimmedChanged?.Invoke(false);
+            }
+            Wake();
+        }
+    }
+
+    /// <summary>Wakes the engine if it was parked in software idle-dimmed state.</summary>
+    public void WakeFromInput()
+    {
+        bool woke = false;
+        lock (_stateLock)
+        {
+            if (_isIdleDimmed)
+            {
+                _isIdleDimmed = false;
+                _stateVersion++;
+                InvalidateAllSinks_NoLock();
+                woke = true;
+            }
+        }
+        if (woke)
+        {
+            ReconcileLazyResources();
+            IdleDimmedChanged?.Invoke(false);
+            Wake();
+        }
+    }
+
+    public int HardwareDirection
+    {
+        get { lock (_stateLock) return _hardwareDirection; }
+        set
+        {
+            lock (_stateLock)
+            {
+                if (_hardwareDirection == value) return;
+                _hardwareDirection = value;
+                _stateVersion++;
+            }
+            Wake();
+        }
+    }
+
+    public bool HardwareRandomColors
+    {
+        get { lock (_stateLock) return _hardwareRandomColors; }
+        set
+        {
+            lock (_stateLock)
+            {
+                if (_hardwareRandomColors == value) return;
+                _hardwareRandomColors = value;
+                _stateVersion++;
+            }
+            Wake();
+        }
+    }
+
+    /// <summary>Optional re-send interval for unchanged frames. Zero (default) suppresses all unchanged frames.</summary>
+    public TimeSpan KeepAliveInterval
+    {
+        get { lock (_stateLock) return _keepAliveInterval; }
+        set
+        {
+            lock (_stateLock) _keepAliveInterval = value < TimeSpan.Zero ? TimeSpan.Zero : value;
+            Wake();
+        }
+    }
+
+    /// <summary>Optional injected audio spectrum (e.g. <see cref="DemoAudio"/>); suppresses starting WASAPI loopback.</summary>
+    public IAudioSpectrum? OverrideAudio
+    {
+        get { lock (_stateLock) return _overrideAudio; }
+        set
+        {
+            lock (_stateLock)
+            {
+                if (ReferenceEquals(_overrideAudio, value)) return;
+                _overrideAudio = value;
+                _stateVersion++;
+            }
+            ReconcileLazyResources();
+            Wake();
+        }
+    }
+
+    /// <summary>When true, sink writes run inline on the calling thread instead of the per-sink coalescing dispatcher.</summary>
+    public bool DispatchSynchronously
+    {
+        get { lock (_stateLock) return _dispatchSynchronously; }
+        set { lock (_stateLock) _dispatchSynchronously = value; }
+    }
+
+    public bool IsRunning => _running;
+
+    /// <summary>True only while a continuous effect or overlay requires timed ticks; false when parked on Static/Hardware/Idle-off.</summary>
+    public bool IsLoopActive => _loopActive;
+
+    /// <summary>True while running and a continuous software effect/overlay is selected (even if currently idle-dimmed).</summary>
+    public bool IsContinuousEffectSelected
+    {
+        get { lock (_stateLock) return _running && HasContinuousWork(_effect, _overlay, false); }
+    }
+
+    public bool NeedsAudio
+    {
+        get
+        {
+            lock (_stateLock) return NeedsAudio_NoLock();
+        }
+    }
+
+    public bool NeedsKeys
+    {
+        get
+        {
+            lock (_stateLock) return NeedsKeys_NoLock();
+        }
+    }
+
+    public bool HasActiveAudioCapture
+    {
+        get { lock (_lazyLock) return _ownedAudio is not null; }
+    }
+
+    public bool HasActiveKeySource
+    {
+        get { lock (_lazyLock) return _ownedKeySource is not null; }
+    }
+
+    public double RenderFps { get; private set; }
+
+    public string Status
+    {
+        get => _status;
+        private set
+        {
+            if (string.Equals(_status, value, StringComparison.Ordinal)) return;
+            _status = value;
+            StatusChanged?.Invoke(value);
+        }
+    }
+
+    public string? LastError { get; private set; }
+
+    public IReadOnlyList<ILightingTransportSink> Sinks
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                EnsureSinkSnapshot_NoLock();
+                var list = new ILightingTransportSink[_sinkSnapshot.Count];
+                for (int i = 0; i < _sinkSnapshot.Count; i++) list[i] = _sinkSnapshot[i].Sink;
+                return list;
+            }
+        }
+    }
+
+    /// <summary>Atomically updates <see cref="Settings"/> and triggers re-render/dispatch.</summary>
+    public void UpdateSettings(Action<EffectSettings> update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        lock (_stateLock)
+        {
+            update(_settings);
+            _settings.Speed = double.IsFinite(_settings.Speed) ? Math.Clamp(_settings.Speed, 0.1, 10.0) : 1.0;
+            _settings.ZoneCount = Math.Clamp(_settings.ZoneCount, 1, 16);
+            _stateVersion++;
+        }
+        Wake();
+    }
+
+    /// <summary>Call after mutating <see cref="PaintedEffect"/> or <see cref="AnimationEffect"/> externally to push updates immediately.</summary>
+    public void NotifyEffectContentChanged()
+    {
+        lock (_stateLock) _stateVersion++;
+        ReconcileLazyResources();
+        Wake();
+    }
+
+    public void AddSink(ILightingTransportSink sink, LightingSinkConfig? config = null)
+    {
+        ArgumentNullException.ThrowIfNull(sink);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        lock (_stateLock)
+        {
+            _sinks[sink.DeviceId] = new SinkEntry(this, sink, config ?? new LightingSinkConfig());
+            _sinkSnapshotDirty = true;
+            _stateVersion++;
+        }
+        Wake();
+    }
+
+    public bool RemoveSink(string deviceId)
+    {
+        if (string.IsNullOrEmpty(deviceId)) return false;
+        SinkEntry? removed;
+        lock (_stateLock)
+        {
+            if (!_sinks.Remove(deviceId, out removed)) return false;
+            _sinkSnapshotDirty = true;
+        }
+        removed.CancelPending();
+        return true;
+    }
+
+    public void ReplaceSinks(IEnumerable<ILightingTransportSink> sinks)
+    {
+        ArgumentNullException.ThrowIfNull(sinks);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var next = sinks.ToList();
+        lock (_stateLock)
+        {
+            var nextIds = new HashSet<string>(next.Select(s => s.DeviceId), StringComparer.Ordinal);
+            foreach (var existingId in _sinks.Keys.Where(id => !nextIds.Contains(id)).ToList())
+            {
+                if (_sinks.Remove(existingId, out var old)) old.CancelPending();
+            }
+
+            foreach (var sink in next)
+            {
+                if (_sinks.TryGetValue(sink.DeviceId, out var existing) && ReferenceEquals(existing.Sink, sink))
+                    continue;
+                var config = existing?.Config ?? new LightingSinkConfig();
+                existing?.CancelPending();
+                _sinks[sink.DeviceId] = new SinkEntry(this, sink, config);
+            }
+
+            _sinkSnapshotDirty = true;
+            _stateVersion++;
+        }
+        Wake();
+    }
+
+    public void SetSinkConfig(string deviceId, LightingSinkConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        lock (_stateLock)
+        {
+            if (_sinks.TryGetValue(deviceId, out var entry))
+            {
+                entry.Config = config;
+                entry.Invalidate();
+                _stateVersion++;
+            }
+        }
+        Wake();
+    }
+
+    public LightingSinkConfig GetSinkConfig(string deviceId)
+    {
+        lock (_stateLock)
+            return _sinks.TryGetValue(deviceId, out var entry) ? entry.Config : new LightingSinkConfig();
+    }
+
+    public void InvalidateSink(string deviceId)
+    {
+        lock (_stateLock)
+        {
+            if (_sinks.TryGetValue(deviceId, out var entry))
+            {
+                entry.Invalidate();
+                _stateVersion++;
+            }
+        }
+        Wake();
+    }
+
+    public void InvalidateAllSinks()
+    {
+        lock (_stateLock)
+        {
+            InvalidateAllSinks_NoLock();
+            _stateVersion++;
+        }
+        Wake();
+    }
+
+    /// <summary>Queues a cell press (0..127) for reactive effects. Thread-safe and non-blocking.</summary>
+    public void NotifyKeyPress(int cell)
+    {
+        if ((uint)cell >= Frame.CellCount) return;
+        _pendingPresses.Enqueue(cell);
+        Wake();
+    }
+
+    /// <summary>Copies the most recently rendered 128-cell frame into <paramref name="target"/> without allocations.</summary>
+    public void CopyLatestFrame(Frame target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        lock (_frameLock) _latestFrame.CopyTo(target);
+    }
+
+    /// <summary>Copies the most recently rendered 128-cell frame into <paramref name="destination"/> without allocations.</summary>
+    public void CopyLatestFrame(Span<Rgb> destination)
+    {
+        lock (_frameLock)
+        {
+            int count = Math.Min(destination.Length, _latestFrame.Cells.Length);
+            _latestFrame.Cells[..count].CopyTo(destination);
+        }
+    }
+
+    public void Start()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        lock (_stateLock)
+        {
+            if (_running) return;
+            _running = true;
+            _clockInitialized = false;
+            _phaseSeconds = 0;
+            _statsFrames = 0;
+            _statsStartSeconds = _clockSeconds();
+            _stateVersion++;
+        }
+        ReconcileLazyResources();
+        ReconcileHardwareTimeoutSuppression();
+        _thread = new Thread(RunLoop)
+        {
+            IsBackground = true,
+            Name = "PreySense unified lighting engine",
+            Priority = ThreadPriority.AboveNormal,
+        };
+        _thread.Start();
+        Status = "Running";
+    }
+
+    public void Stop()
+    {
+        if (!_running && _thread is null)
+        {
+            ReleaseLazyResources();
+            return;
+        }
+        _running = false;
+        _loopActive = false;
+        _wake.Set();
+        var t = _thread;
+        if (t is not null && Thread.CurrentThread != t) t.Join(2000);
+        _thread = null;
+        ReleaseLazyResources();
+        ReconcileHardwareTimeoutSuppression();
+        FlushSinks(2000);
+        RenderFps = 0;
+        Status = "Stopped";
+    }
+
+    /// <summary>
+    /// Renders one frame and dispatches to any rate-limit-ready sinks.
+    /// Useful for deterministic unit testing without starting background threads.
+    /// </summary>
+    public void StepOnce(double? deltaSeconds = null)
+    {
+        ReconcileLazyResources();
+        ExecuteTick(deltaSeconds);
+    }
+
+    /// <summary>Waits for all in-flight asynchronous sink writes to complete.</summary>
+    public bool FlushSinks(int timeoutMs = 2000)
+    {
+        List<SinkEntry> entries;
+        lock (_stateLock)
+        {
+            EnsureSinkSnapshot_NoLock();
+            entries = [.. _sinkSnapshot];
+        }
+
+        long startMs = Environment.TickCount64;
+        foreach (var entry in entries)
+        {
+            int elapsed = (int)(Environment.TickCount64 - startMs);
+            int remaining = Math.Max(0, timeoutMs - elapsed);
+            if (!entry.WaitIdle(remaining)) return false;
+        }
+        return true;
+    }
+
+    void RunLoop()
+    {
+        using var timer = new PreciseTimer();
+        double nextFrameAt = _clockSeconds();
+
+        while (_running)
+        {
+            ReconcileLazyResources();
+            var (hasContinuous, minNextRetrySeconds) = ExecuteTick(forcedDeltaSeconds: null);
+            _loopActive = hasContinuous && _running;
+
+            if (!_running) break;
+
+            if (hasContinuous)
+            {
+                int fps;
+                lock (_stateLock) fps = _targetFps;
+                double frameInterval = 1.0 / Math.Max(1, fps);
+                double now = _clockSeconds();
+                nextFrameAt = Math.Max(nextFrameAt + frameInterval, now - 0.1);
+                double waitSeconds = nextFrameAt - now;
+                if (waitSeconds > 0) timer.Wait(TimeSpan.FromSeconds(waitSeconds));
+            }
+            else
+            {
+                // Static / hardware-driven / idle-off: zero continuous timer loop.
+                // If a rate-limited sink still owes a pending final frame, wait only until its rate window opens,
+                // otherwise park indefinitely until woken by a state or key event.
+                double now = _clockSeconds();
+                if (minNextRetrySeconds is double retryAt && retryAt > now)
+                {
+                    int waitMs = Math.Clamp((int)Math.Ceiling((retryAt - now) * 1000.0), 1, 5000);
+                    _wake.WaitOne(waitMs);
+                }
+                else
+                {
+                    _wake.WaitOne(Timeout.Infinite);
+                }
+                nextFrameAt = _clockSeconds();
+            }
+        }
+
+        _loopActive = false;
+    }
+
+    (bool HasContinuousWork, double? MinNextRetrySeconds) ExecuteTick(double? forcedDeltaSeconds)
+    {
+        double now = _clockSeconds();
+        double delta;
+        if (forcedDeltaSeconds.HasValue)
+        {
+            delta = Math.Max(0, forcedDeltaSeconds.Value);
+            now = _clockInitialized ? _lastClockSeconds + delta : now;
+            _lastClockSeconds = now;
+            _clockInitialized = true;
+        }
+        else if (!_clockInitialized)
+        {
+            _lastClockSeconds = now;
+            _clockInitialized = true;
+            delta = 0;
+        }
+        else
+        {
+            delta = Math.Max(0, now - _lastClockSeconds);
+            _lastClockSeconds = now;
+        }
+
+        IEffect currentEffect;
+        IEffect? currentOverlay;
+        EffectSettings settingsSnapshot;
+        int brightness;
+        bool outputEnabled;
+        bool idleDimmed;
+        int hwDirection;
+        bool hwRandom;
+        TimeSpan keepAlive;
+        bool syncDispatch;
+        List<SinkEntry> sinks;
+        long stateVersion;
+
+        bool transitionedToIdle = false;
+        lock (_stateLock)
+        {
+            currentEffect = _effect;
+            currentOverlay = _overlay;
+            settingsSnapshot = new EffectSettings
+            {
+                Color = _settings.Color,
+                Color2 = _settings.Color2,
+                Speed = _settings.Speed,
+                AutoColor = _settings.AutoColor,
+                ZoneCount = _settings.ZoneCount,
+            };
+            brightness = _brightnessPercent;
+            outputEnabled = _outputEnabled;
+            if (!_isIdleDimmed
+                && _idleTimeoutSeconds > 0
+                && _idleDurationMsProvider is not null
+                && HasContinuousWork(currentEffect, currentOverlay, false)
+                && _idleDurationMsProvider() >= _idleTimeoutSeconds * 1000L)
+            {
+                _isIdleDimmed = true;
+                _stateVersion++;
+                InvalidateAllSinks_NoLock();
+                transitionedToIdle = true;
+            }
+            idleDimmed = _isIdleDimmed;
+            hwDirection = _hardwareDirection;
+            hwRandom = _hardwareRandomColors;
+            keepAlive = _keepAliveInterval;
+            syncDispatch = _dispatchSynchronously;
+            stateVersion = _stateVersion;
+            EnsureSinkSnapshot_NoLock();
+            sinks = [.. _sinkSnapshot];
+        }
+
+        if (transitionedToIdle)
+        {
+            ReconcileLazyResources();
+            IdleDimmedChanged?.Invoke(true);
+        }
+
+        _phaseSeconds += delta * settingsSnapshot.Speed;
+
+        _pressesScratch.Clear();
+        while (_pendingPresses.TryDequeue(out int cell)) _pressesScratch.Add(cell);
+
+        IAudioSpectrum? activeAudio = GetActiveAudio();
+        var ctx = new EffectContext(_phaseSeconds, now, delta, settingsSnapshot, activeAudio, _pressesScratch);
+
+        if (idleDimmed)
+        {
+            _workingFrame.Fill(Rgb.Black);
+        }
+        else
+        {
+            _workingFrame.Fill(Rgb.Black);
+            try { currentEffect.Render(_workingFrame, ctx); }
+            catch (Exception ex) { LastError = ex.Message; Status = $"Effect error: {ex.Message}"; }
+
+            if (currentOverlay is not null && !ReferenceEquals(currentOverlay, currentEffect) && currentEffect is not KeyboardEffect)
+            {
+                _overlayFrame.Fill(Rgb.Black);
+                try
+                {
+                    currentOverlay.Render(_overlayFrame, ctx);
+                    var w = _workingFrame.MutableCells;
+                    var o = _overlayFrame.Cells;
+                    for (int c = 0; c < Frame.CellCount; c++) w[c] = EffectMath.Max(w[c], o[c]);
+                }
+                catch (Exception ex) { LastError = ex.Message; Status = $"Overlay error: {ex.Message}"; }
+            }
+        }
+
+        lock (_frameLock) _workingFrame.CopyTo(_latestFrame);
+        FrameRendered?.Invoke();
+
+        _statsFrames++;
+        if (now - _statsStartSeconds >= 1.0)
+        {
+            RenderFps = _statsFrames / (now - _statsStartSeconds);
+            _statsFrames = 0;
+            _statsStartSeconds = now;
+        }
+
+        double? minRetryAt = null;
+        if (outputEnabled)
+        {
+            for (int i = 0; i < sinks.Count; i++)
+            {
+                double? sinkRetry = DispatchToSink(
+                    sinks[i],
+                    currentEffect,
+                    settingsSnapshot,
+                    brightness,
+                    idleDimmed,
+                    hwDirection,
+                    hwRandom,
+                    keepAlive,
+                    now,
+                    stateVersion,
+                    syncDispatch);
+
+                if (sinkRetry.HasValue && (!minRetryAt.HasValue || sinkRetry.Value < minRetryAt.Value))
+                    minRetryAt = sinkRetry.Value;
+            }
+        }
+
+        bool hasContinuous = HasContinuousWork(currentEffect, currentOverlay, idleDimmed);
+        return (hasContinuous, minRetryAt);
+    }
+
+    double? DispatchToSink(
+        SinkEntry entry,
+        IEffect currentEffect,
+        EffectSettings settings,
+        int engineBrightness,
+        bool idleDimmed,
+        int hwDirection,
+        bool hwRandom,
+        TimeSpan keepAlive,
+        double now,
+        long stateVersion,
+        bool syncDispatch)
+    {
+        var config = entry.Config;
+        if (config.SyncMode == LightingSinkSyncMode.External)
+            return null;
+        int effectiveBrightness = Math.Clamp(config.BrightnessPercent ?? engineBrightness, 0, 100);
+
+        if (config.SyncMode == LightingSinkSyncMode.Off)
+        {
+            return entry.TryQueueOff(now, stateVersion, syncDispatch);
+        }
+
+        if (config.SyncMode == LightingSinkSyncMode.IndependentStatic)
+        {
+            var colors = config.StaticLedColors ?? [config.StaticColor];
+            return entry.TryQueueStatic(colors, effectiveBrightness, now, stateVersion, syncDispatch);
+        }
+
+        if (config.SyncMode == LightingSinkSyncMode.IndependentHardwareEffect)
+        {
+            if (entry.Sink.SupportsHardwareEffects)
+            {
+                return entry.TryQueueHardware(
+                    config.HardwareModeId,
+                    config.HardwareColor,
+                    Math.Clamp(config.HardwareSpeedPercent, 0, 100),
+                    effectiveBrightness,
+                    config.HardwareDirection,
+                    config.HardwareRandomColors,
+                    now,
+                    stateVersion,
+                    syncDispatch);
+            }
+            return entry.TryQueueStatic([config.HardwareColor], effectiveBrightness, now, stateVersion, syncDispatch);
+        }
+
+        // SyncWithKeyboard
+        if (idleDimmed)
+        {
+            return entry.TryQueueFrame(_workingFrame.Cells, brightnessPercent: 0, now, keepAlive, stateVersion, syncDispatch);
+        }
+
+        if (currentEffect is KeyboardEffect kbEffect && entry.Sink.SupportsHardwareEffects)
+        {
+            int speedPct = Math.Clamp((int)Math.Round((settings.Speed - 0.1) / 3.9 * 100.0), 0, 100);
+            var hwColor = kbEffect.UsesColor ? settings.Color : Rgb.Black;
+            return entry.TryQueueHardware(
+                (int)kbEffect.Effect,
+                hwColor,
+                speedPct,
+                effectiveBrightness,
+                hwDirection,
+                hwRandom,
+                now,
+                stateVersion,
+                syncDispatch);
+        }
+
+        return entry.TryQueueFrame(_workingFrame.Cells, effectiveBrightness, now, keepAlive, stateVersion, syncDispatch);
+    }
+
+    static bool HasContinuousWork(IEffect effect, IEffect? overlay, bool idleDimmed)
+    {
+        if (idleDimmed) return false;
+        if (overlay is not null && effect is not KeyboardEffect) return true;
+        if (effect is KeyboardEffect) return false;
+        if (effect is StaticEffect or PaintedEffect) return false;
+        if (effect is AnimationEffect anim && (anim.PinnedFrame >= 0 || anim.Animation is null)) return false;
+        return true;
+    }
+
+    bool NeedsAudio_NoLock()
+    {
+        if (_isIdleDimmed) return false;
+        bool effectNeeds = _effect.UsesAudio && _effect is not KeyboardEffect;
+        bool overlayNeeds = _overlay?.UsesAudio == true && _effect is not KeyboardEffect;
+        return effectNeeds || overlayNeeds;
+    }
+
+    bool NeedsKeys_NoLock()
+    {
+        if (_isIdleDimmed) return false;
+        bool effectNeeds = _effect.UsesKeys && _effect is not KeyboardEffect;
+        bool overlayNeeds = _overlay?.UsesKeys == true && _effect is not KeyboardEffect;
+        return effectNeeds || overlayNeeds;
+    }
+
+    IAudioSpectrum? GetActiveAudio()
+    {
+        lock (_stateLock)
+        {
+            if (_overrideAudio is not null) return _overrideAudio;
+        }
+        ReconcileHardwareTimeoutSuppression();
+        lock (_lazyLock) return _ownedAudio;
+    }
+
+    void ReconcileLazyResources()
+    {
+        bool needAudio, needKeys;
+        bool hasOverride;
+        lock (_stateLock)
+        {
+            hasOverride = _overrideAudio is not null;
+            needAudio = !hasOverride && NeedsAudio_NoLock();
+            needKeys = NeedsKeys_NoLock();
+        }
+
+        ReconcileHardwareTimeoutSuppression();
+        lock (_lazyLock)
+        {
+            if (needAudio && _ownedAudio is null)
+            {
+                try { _ownedAudio = _audioFactory(); }
+                catch (Exception ex) { LastError = ex.Message; }
+            }
+            else if (!needAudio && _ownedAudio is not null)
+            {
+                try { _ownedAudio.Dispose(); }
+                catch { }
+                _ownedAudio = null;
+            }
+
+            if (needKeys && _ownedKeySource is null)
+            {
+                try
+                {
+                    var source = _keySourceFactory();
+                    source.CellPressed += OnKeySourceCellPressed;
+                    _ownedKeySource = source;
+                }
+                catch (Exception ex) { LastError = ex.Message; }
+            }
+            else if (!needKeys && _ownedKeySource is not null)
+            {
+                _ownedKeySource.CellPressed -= OnKeySourceCellPressed;
+                try { _ownedKeySource.Dispose(); }
+                catch { }
+                _ownedKeySource = null;
+            }
+        }
+    }
+
+    void ReleaseLazyResources()
+    {
+        ReconcileHardwareTimeoutSuppression();
+        lock (_lazyLock)
+        {
+            if (_ownedAudio is not null)
+            {
+                try { _ownedAudio.Dispose(); }
+                catch { }
+                _ownedAudio = null;
+            }
+            if (_ownedKeySource is not null)
+            {
+                _ownedKeySource.CellPressed -= OnKeySourceCellPressed;
+                try { _ownedKeySource.Dispose(); }
+                catch { }
+                _ownedKeySource = null;
+            }
+        }
+    }
+
+    void ReconcileHardwareTimeoutSuppression()
+    {
+        bool shouldSuppress;
+        bool changed = false;
+        lock (_stateLock)
+        {
+            shouldSuppress = _running && _idleTimeoutSeconds > 0 && HasContinuousWork(_effect, _overlay, false);
+            if (shouldSuppress != _lastHardwareTimeoutSuppressed)
+            {
+                _lastHardwareTimeoutSuppressed = shouldSuppress;
+                changed = true;
+            }
+        }
+        if (changed)
+            HardwareTimeoutSuppressionChanged?.Invoke(shouldSuppress);
+    }
+
+    void OnKeySourceCellPressed(int cell)
+    {
+        WakeFromInput();
+        NotifyKeyPress(cell);
+    }
+
+    void InvalidateAllSinks_NoLock()
+    {
+        foreach (var entry in _sinks.Values) entry.Invalidate();
+    }
+
+    void EnsureSinkSnapshot_NoLock()
+    {
+        if (!_sinkSnapshotDirty) return;
+        _sinkSnapshot.Clear();
+        _sinkSnapshot.AddRange(_sinks.Values);
+        _sinkSnapshotDirty = false;
+    }
+
+    void Wake()
+    {
+        if (!_disposed) _wake.Set();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        Stop();
+        lock (_stateLock)
+        {
+            foreach (var entry in _sinks.Values) entry.CancelPending();
+            _sinks.Clear();
+            _sinkSnapshot.Clear();
+        }
+        _wake.Dispose();
+    }
+
+    /// <summary>
+    /// Per-sink rate limiter, unchanged-frame filter, and non-blocking latest-frame mailbox.
+    /// </summary>
+    sealed class SinkEntry
+    {
+        enum PendingKind { None, Frame, Static, Hardware, Off }
+
+        readonly UnifiedLightingEngine _owner;
+        readonly object _mailboxLock = new();
+        readonly WaitCallback _drainCallback;
+        readonly ManualResetEventSlim _idleEvent = new(true);
+
+        readonly Rgb[] _lastSentCells = new Rgb[Frame.CellCount];
+        readonly Rgb[] _stagingCells = new Rgb[Frame.CellCount];
+        readonly Rgb[] _workerCells = new Rgb[Frame.CellCount];
+
+        bool _hasLastFrame;
+        int _lastBrightness = -1;
+        double _lastSendAtSeconds = double.NegativeInfinity;
+        double _nextAllowedAtSeconds = double.NegativeInfinity;
+
+        (int ModeId, Rgb Color, int Speed, int Brightness, int Direction, bool RandomColors)? _lastHardware;
+        (int Brightness, Rgb[] Colors)? _lastStatic;
+        bool _lastOff;
+
+        PendingKind _pendingKind;
+        int _pendingBrightness;
+        Rgb[]? _pendingStaticColors;
+        (int ModeId, Rgb Color, int Speed, int Brightness, int Direction, bool RandomColors) _pendingHardware;
+        bool _workerActive;
+        bool _cancelled;
+
+        public ILightingTransportSink Sink { get; }
+        public LightingSinkConfig Config { get; set; }
+
+        public SinkEntry(UnifiedLightingEngine owner, ILightingTransportSink sink, LightingSinkConfig config)
+        {
+            _owner = owner;
+            Sink = sink;
+            Config = config;
+            _drainCallback = _ => DrainLoop();
+        }
+
+        private bool HasAnyLastState => _hasLastFrame || _lastStatic is not null || _lastHardware is not null || _lastOff;
+
+        public void Invalidate()
+        {
+            lock (_mailboxLock)
+            {
+                _hasLastFrame = false;
+                _lastBrightness = -1;
+                _lastHardware = null;
+                _lastStatic = null;
+                _lastOff = false;
+            }
+        }
+
+        public void CancelPending()
+        {
+            lock (_mailboxLock)
+            {
+                _cancelled = true;
+                _pendingKind = PendingKind.None;
+            }
+        }
+
+        public bool WaitIdle(int timeoutMs) => _idleEvent.Wait(timeoutMs);
+
+        public double? TryQueueFrame(
+            ReadOnlySpan<Rgb> frameCells,
+            int brightnessPercent,
+            double now,
+            TimeSpan keepAlive,
+            long stateVersion,
+            bool syncDispatch)
+        {
+            bool shouldSend;
+            lock (_mailboxLock)
+            {
+                if (_cancelled) return null;
+                bool keepAliveDue = keepAlive > TimeSpan.Zero && (now - _lastSendAtSeconds) >= keepAlive.TotalSeconds;
+                bool changed = !_hasLastFrame
+                    || _lastBrightness != brightnessPercent
+                    || !frameCells.SequenceEqual(_lastSentCells);
+                shouldSend = changed || keepAliveDue;
+                if (!shouldSend) return null;
+
+                if (HasAnyLastState && now < _nextAllowedAtSeconds)
+                    return _nextAllowedAtSeconds;
+
+                // Coalesce: overwrite staging buffer in-place if worker is busy.
+                frameCells.CopyTo(_stagingCells);
+                _pendingKind = PendingKind.Frame;
+                _pendingBrightness = brightnessPercent;
+
+                // Update last-known immediately so unchanged ticks don't re-queue.
+                frameCells.CopyTo(_lastSentCells);
+                _lastBrightness = brightnessPercent;
+                _hasLastFrame = true;
+                _lastHardware = null;
+                _lastStatic = null;
+                _lastOff = false;
+                _lastSendAtSeconds = now;
+                _nextAllowedAtSeconds = now + 1.0 / Math.Max(1, Sink.MaxTargetFps);
+
+                if (syncDispatch)
+                {
+                    _pendingKind = PendingKind.None;
+                }
+                else if (!_workerActive)
+                {
+                    _workerActive = true;
+                    _idleEvent.Reset();
+                    ThreadPool.UnsafeQueueUserWorkItem(_drainCallback, null);
+                }
+            }
+
+            if (syncDispatch)
+            {
+                try { Sink.ApplyFrame(frameCells, brightnessPercent); }
+                catch (Exception ex) { _owner.LastError = ex.Message; }
+            }
+            return null;
+        }
+
+        public double? TryQueueStatic(IReadOnlyList<Rgb> colors, int brightnessPercent, double now, long stateVersion, bool syncDispatch)
+        {
+            var copy = colors as Rgb[] ?? colors.ToArray();
+            lock (_mailboxLock)
+            {
+                if (_cancelled) return null;
+                if (_lastStatic is { } prev && prev.Brightness == brightnessPercent && prev.Colors.AsSpan().SequenceEqual(copy))
+                    return null;
+
+                if (HasAnyLastState && now < _nextAllowedAtSeconds)
+                    return _nextAllowedAtSeconds;
+
+                _pendingKind = PendingKind.Static;
+                _pendingStaticColors = copy;
+                _pendingBrightness = brightnessPercent;
+                _lastStatic = (brightnessPercent, copy);
+                _hasLastFrame = false;
+                _lastHardware = null;
+                _lastOff = false;
+                _lastSendAtSeconds = now;
+                _nextAllowedAtSeconds = now + 1.0 / Math.Max(1, Sink.MaxTargetFps);
+
+                if (syncDispatch)
+                {
+                    _pendingKind = PendingKind.None;
+                }
+                else if (!_workerActive)
+                {
+                    _workerActive = true;
+                    _idleEvent.Reset();
+                    ThreadPool.UnsafeQueueUserWorkItem(_drainCallback, null);
+                }
+            }
+
+            if (syncDispatch)
+            {
+                try { Sink.ApplyStatic(copy, brightnessPercent); }
+                catch (Exception ex) { _owner.LastError = ex.Message; }
+            }
+            return null;
+        }
+
+        public double? TryQueueHardware(
+            int modeId, Rgb color, int speedPercent, int brightnessPercent, int direction, bool randomColors,
+            double now, long stateVersion, bool syncDispatch)
+        {
+            var request = (modeId, color, speedPercent, brightnessPercent, direction, randomColors);
+            lock (_mailboxLock)
+            {
+                if (_cancelled) return null;
+                if (_lastHardware == request) return null;
+
+                if (HasAnyLastState && now < _nextAllowedAtSeconds)
+                    return _nextAllowedAtSeconds;
+
+                _pendingKind = PendingKind.Hardware;
+                _pendingHardware = request;
+                _lastHardware = request;
+                _hasLastFrame = false;
+                _lastStatic = null;
+                _lastOff = false;
+                _lastSendAtSeconds = now;
+                _nextAllowedAtSeconds = now + 1.0 / Math.Max(1, Sink.MaxTargetFps);
+
+                if (syncDispatch)
+                {
+                    _pendingKind = PendingKind.None;
+                }
+                else if (!_workerActive)
+                {
+                    _workerActive = true;
+                    _idleEvent.Reset();
+                    ThreadPool.UnsafeQueueUserWorkItem(_drainCallback, null);
+                }
+            }
+
+            if (syncDispatch)
+            {
+                try { Sink.ApplyHardwareEffect(modeId, color, speedPercent, brightnessPercent, direction, randomColors); }
+                catch (Exception ex) { _owner.LastError = ex.Message; }
+            }
+            return null;
+        }
+
+        public double? TryQueueOff(double now, long stateVersion, bool syncDispatch)
+        {
+            lock (_mailboxLock)
+            {
+                if (_cancelled || _lastOff) return null;
+                if (HasAnyLastState && now < _nextAllowedAtSeconds)
+                    return _nextAllowedAtSeconds;
+
+                _pendingKind = PendingKind.Off;
+                _lastOff = true;
+                _hasLastFrame = false;
+                _lastHardware = null;
+                _lastStatic = null;
+                _lastSendAtSeconds = now;
+                _nextAllowedAtSeconds = now + 1.0 / Math.Max(1, Sink.MaxTargetFps);
+
+                if (syncDispatch)
+                {
+                    _pendingKind = PendingKind.None;
+                }
+                else if (!_workerActive)
+                {
+                    _workerActive = true;
+                    _idleEvent.Reset();
+                    ThreadPool.UnsafeQueueUserWorkItem(_drainCallback, null);
+                }
+            }
+
+            if (syncDispatch)
+            {
+                try { Sink.ApplyStatic(BlackSingleLed, 0); }
+                catch (Exception ex) { _owner.LastError = ex.Message; }
+            }
+            return null;
+        }
+
+        void DrainLoop()
+        {
+            while (true)
+            {
+                PendingKind kind;
+                int brightness;
+                Rgb[]? staticColors;
+                (int ModeId, Rgb Color, int Speed, int Brightness, int Direction, bool RandomColors) hw;
+
+                lock (_mailboxLock)
+                {
+                    if (_cancelled || _pendingKind == PendingKind.None)
+                    {
+                        _workerActive = false;
+                        _idleEvent.Set();
+                        return;
+                    }
+
+                    kind = _pendingKind;
+                    brightness = _pendingBrightness;
+                    staticColors = _pendingStaticColors;
+                    hw = _pendingHardware;
+                    if (kind == PendingKind.Frame)
+                        _stagingCells.CopyTo(_workerCells, 0);
+
+                    _pendingKind = PendingKind.None;
+                }
+
+                try
+                {
+                    switch (kind)
+                    {
+                        case PendingKind.Frame:
+                            Sink.ApplyFrame(_workerCells, brightness);
+                            break;
+                        case PendingKind.Static:
+                            Sink.ApplyStatic(staticColors ?? BlackSingleLed, brightness);
+                            break;
+                        case PendingKind.Hardware:
+                            Sink.ApplyHardwareEffect(hw.ModeId, hw.Color, hw.Speed, hw.Brightness, hw.Direction, hw.RandomColors);
+                            break;
+                        case PendingKind.Off:
+                            Sink.ApplyStatic(BlackSingleLed, 0);
+                            break;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _owner.LastError = ex.Message;
+                }
+            }
+        }
+    }
+}

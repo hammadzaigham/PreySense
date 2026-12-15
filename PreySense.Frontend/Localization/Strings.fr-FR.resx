@@ -35,7 +35,7 @@
     <value>Ajouter un emplacement</value>
   </data>
   <data name="Advanced_Optimus" xml:space="preserve">
-    <value>Optimus avancé</value>
+    <value>dGPU</value>
   </data>
   <data name="Aggressive" xml:space="preserve">
     <value>Agressif</value>
@@ -373,6 +373,9 @@
   <data name="Language_Turkish" xml:space="preserve">
     <value>Turc</value>
   </data>
+  <data name="Language_Traditional_Chinese_Taiwan" xml:space="preserve">
+    <value>繁體中文（台灣）</value>
+  </data>
   <data name="Later" xml:space="preserve">
     <value>Plus tard</value>
   </data>
@@ -404,7 +407,7 @@
     <value>Mode d’éclairage</value>
   </data>
   <data name="Lighting_Settings" xml:space="preserve">
-    <value>Paramètres du mode d’éclairage</value>
+    <value>Paramètres d’éclairage</value>
   </data>
   <data name="Lightning_Storm" xml:space="preserve">
     <value>Orage</value>
@@ -1465,6 +1468,12 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Diag_Label_ConfiguredAdapterLimit" xml:space="preserve">
     <value>Limite adaptateur configurée</value>
   </data>
+  <data name="Diag_Label_ActpClass" xml:space="preserve">
+    <value>Classe EC ACTP</value>
+  </data>
+  <data name="Diag_Label_ChargerInputCurrent" xml:space="preserve">
+    <value>Courant d’entrée du chargeur (0x05DE)</value>
+  </data>
   <data name="Diag_Section_FansThermal" xml:space="preserve">
     <value>Ventilateurs et thermique</value>
   </data>
@@ -1579,6 +1588,12 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Diag_EcRequested" xml:space="preserve">
     <value>Demande EC</value>
   </data>
+  <data name="Diag_OutOfRange" xml:space="preserve">
+    <value>Hors plage</value>
+  </data>
+  <data name="Diag_OutOfRange_Raw_0" xml:space="preserve">
+    <value>Hors plage ({0})</value>
+  </data>
   <data name="Generate_Report" xml:space="preserve">
     <value>Générer le rapport</value>
   </data>
@@ -1599,6 +1614,9 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   </data>
   <data name="Diag_GpuAwake" xml:space="preserve">
     <value>Actif</value>
+  </data>
+  <data name="Diag_Label_DgpuPowerState" xml:space="preserve">
+    <value>État d’alimentation du dGPU</value>
   </data>
   <data name="Diag_Firmware" xml:space="preserve">
     <value>Micrologiciel</value>
@@ -2018,5 +2036,338 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   </data>
   <data name="CPU_Thermal_Limit_Apply_Failed" xml:space="preserve">
     <value>La limite thermique du CPU n’a pas pu être appliquée ou vérifiée.</value>
+  </data>
+  <data name="All" xml:space="preserve">
+    <value>Tous</value>
+  </data>
+  <data name="Delete" xml:space="preserve">
+    <value>Supprimer</value>
+  </data>
+  <data name="Export" xml:space="preserve">
+    <value>Exporter</value>
+  </data>
+  <data name="Lighting_Tab_Gallery" xml:space="preserve">
+    <value>Galerie d'effets</value>
+  </data>
+  <data name="Lighting_Tab_Animations" xml:space="preserve">
+    <value>Animations</value>
+  </data>
+  <data name="Lighting_Three_Zone_Badge" xml:space="preserve">
+    <value>3 zones</value>
+  </data>
+  <data name="Lighting_Four_Zone_Badge" xml:space="preserve">
+    <value>4 zones</value>
+  </data>
+  <data name="Lighting_Badge_Audio" xml:space="preserve">
+    <value>♪ Réactif à l'audio</value>
+  </data>
+  <data name="Lighting_Demo_Audio" xml:space="preserve">
+    <value>Rythme démo</value>
+  </data>
+  <data name="Lighting_Keyboard_Preview_Hint" xml:space="preserve">
+    <value>Cliquez ou glissez sur les touches pour peindre ; clic droit pour effacer.</value>
+  </data>
+  <data name="Lighting_Search_Effects" xml:space="preserve">
+    <value>Rechercher des effets</value>
+  </data>
+  <data name="Lighting_Favorites" xml:space="preserve">
+    <value>Favoris</value>
+  </data>
+  <data name="Lighting_Favorite_Tooltip" xml:space="preserve">
+    <value>Favori : épingler en haut</value>
+  </data>
+  <data name="Lighting_No_Favorites" xml:space="preserve">
+    <value>Aucun favori. Cliquez sur l'étoile d'un effet dans la galerie.</value>
+  </data>
+  <data name="Lighting_No_Matching_Effects" xml:space="preserve">
+    <value>Aucun effet correspondant.</value>
+  </data>
+  <data name="Lighting_Typing_Overlay" xml:space="preserve">
+    <value>Superposition de frappe</value>
+  </data>
+  <data name="Lighting_Colors_Header" xml:space="preserve">
+    <value>Couleurs</value>
+  </data>
+  <data name="Lighting_Eyedropper" xml:space="preserve">
+    <value>Pipette</value>
+  </data>
+  <data name="Lighting_Eyedropper_Tooltip" xml:space="preserve">
+    <value>Prélever une couleur sur le clavier</value>
+  </data>
+  <data name="Lighting_Saved_Swatches" xml:space="preserve">
+    <value>Nuancier</value>
+  </data>
+  <data name="Lighting_Save_Swatch_Tooltip" xml:space="preserve">
+    <value>Enregistrer comme nuance</value>
+  </data>
+  <data name="Lighting_Right_Click_Remove" xml:space="preserve">
+    <value>clic droit pour supprimer</value>
+  </data>
+  <data name="Lighting_Auto_Color" xml:space="preserve">
+    <value>Couleur auto (arc-en-ciel)</value>
+  </data>
+  <data name="Lighting_Fill_All" xml:space="preserve">
+    <value>Tout remplir</value>
+  </data>
+  <data name="Lighting_Clear_All" xml:space="preserve">
+    <value>Effacer</value>
+  </data>
+  <data name="Lighting_Previous" xml:space="preserve">
+    <value>Précédent</value>
+  </data>
+  <data name="Lighting_Next" xml:space="preserve">
+    <value>Suivant</value>
+  </data>
+  <data name="Lighting_Keep_Effect" xml:space="preserve">
+    <value>Garder</value>
+  </data>
+  <data name="Lighting_Playing" xml:space="preserve">
+    <value>Actif</value>
+  </data>
+  <data name="Lighting_Tag_Music" xml:space="preserve">
+    <value>Musique</value>
+  </data>
+  <data name="Lighting_Tag_Typing" xml:space="preserve">
+    <value>Frappe</value>
+  </data>
+  <data name="Lighting_Tag_Hardware" xml:space="preserve">
+    <value>Matériel</value>
+  </data>
+  <data name="Lighting_Cat_Basic" xml:space="preserve">
+    <value>Basique</value>
+  </data>
+  <data name="Lighting_Cat_Animated" xml:space="preserve">
+    <value>Animé</value>
+  </data>
+  <data name="Lighting_Cat_Ambient" xml:space="preserve">
+    <value>Ambiance</value>
+  </data>
+  <data name="Lighting_Cat_Patterns" xml:space="preserve">
+    <value>Motifs</value>
+  </data>
+  <data name="Lighting_Cat_Nature" xml:space="preserve">
+    <value>Nature</value>
+  </data>
+  <data name="Lighting_Cat_Space" xml:space="preserve">
+    <value>Espace</value>
+  </data>
+  <data name="Lighting_Cat_Retro" xml:space="preserve">
+    <value>Rétro</value>
+  </data>
+  <data name="Lighting_Cat_SciFi" xml:space="preserve">
+    <value>Sci-Fi</value>
+  </data>
+  <data name="Lighting_Cat_Celebrations" xml:space="preserve">
+    <value>Célébrations</value>
+  </data>
+  <data name="Lighting_Cat_Handy" xml:space="preserve">
+    <value>Pratique</value>
+  </data>
+  <data name="Lighting_Cat_Music" xml:space="preserve">
+    <value>Musique</value>
+  </data>
+  <data name="Lighting_Cat_Typing" xml:space="preserve">
+    <value>Frappe</value>
+  </data>
+  <data name="Lighting_Cat_Keyboard" xml:space="preserve">
+    <value>Matériel</value>
+  </data>
+  <data name="Lighting_CatDesc_Basic" xml:space="preserve">
+    <value>Couleurs unies, peinture et animations.</value>
+  </data>
+  <data name="Lighting_CatDesc_Animated" xml:space="preserve">
+    <value>Effets lumineux classiques.</value>
+  </data>
+  <data name="Lighting_CatDesc_Ambient" xml:space="preserve">
+    <value>Effets lents et apaisants.</value>
+  </data>
+  <data name="Lighting_CatDesc_Patterns" xml:space="preserve">
+    <value>Formes et motifs géométriques.</value>
+  </data>
+  <data name="Lighting_CatDesc_Nature" xml:space="preserve">
+    <value>Eau, feu, météo et nature.</value>
+  </data>
+  <data name="Lighting_CatDesc_Space" xml:space="preserve">
+    <value>Étoiles, galaxies et phénomènes cosmiques.</value>
+  </data>
+  <data name="Lighting_CatDesc_Retro" xml:space="preserve">
+    <value>Jeux rétro et effets pixel.</value>
+  </data>
+  <data name="Lighting_CatDesc_SciFi" xml:space="preserve">
+    <value>Scanners, circuits et énergie futuriste.</value>
+  </data>
+  <data name="Lighting_CatDesc_Celebrations" xml:space="preserve">
+    <value>Lumières festives pour les fêtes.</value>
+  </data>
+  <data name="Lighting_CatDesc_Handy" xml:space="preserve">
+    <value>Dispositions pratiques : horloge, jeu et minuteur.</value>
+  </data>
+  <data name="Lighting_CatDesc_Music" xml:space="preserve">
+    <value>Réagissent en temps réel à l'audio du système.</value>
+  </data>
+  <data name="Lighting_CatDesc_Typing" xml:space="preserve">
+    <value>Réagissent dynamiquement à chaque frappe.</value>
+  </data>
+  <data name="Lighting_CatDesc_Keyboard" xml:space="preserve">
+    <value>Effets exécutés directement par le clavier.</value>
+  </data>
+  <data name="Lighting_Anim_New" xml:space="preserve">
+    <value>Nouveau</value>
+  </data>
+  <data name="Lighting_Anim_From_Starter" xml:space="preserve">
+    <value>Modèle de départ</value>
+  </data>
+  <data name="Lighting_Anim_Starter_Tooltip" xml:space="preserve">
+    <value>Créer une animation de départ avec la couleur du pinceau</value>
+  </data>
+  <data name="Lighting_Anim_Duplicate" xml:space="preserve">
+    <value>Dupliquer</value>
+  </data>
+  <data name="Lighting_Anim_Name_Placeholder" xml:space="preserve">
+    <value>Nom de l'animation</value>
+  </data>
+  <data name="Lighting_Anim_Rename" xml:space="preserve">
+    <value>Renommer</value>
+  </data>
+  <data name="Lighting_Anim_Paint_Hint" xml:space="preserve">
+    <value>Cliquez ou glissez pour peindre l'image · clic droit efface.</value>
+  </data>
+  <data name="Lighting_Anim_Play" xml:space="preserve">
+    <value>Lire</value>
+  </data>
+  <data name="Lighting_Anim_Selected_Frame" xml:space="preserve">
+    <value>Image sélectionnée</value>
+  </data>
+  <data name="Lighting_Anim_Hold_Seconds" xml:space="preserve">
+    <value>Maintien (s)</value>
+  </data>
+  <data name="Lighting_Anim_Fade_Seconds" xml:space="preserve">
+    <value>Fondu (s)</value>
+  </data>
+  <data name="Lighting_Anim_Apply_Times_All" xml:space="preserve">
+    <value>Appliquer à toutes les images</value>
+  </data>
+  <data name="Lighting_Anim_New_Frame" xml:space="preserve">
+    <value>Nouvelle</value>
+  </data>
+  <data name="Lighting_Anim_Copy_Frame" xml:space="preserve">
+    <value>Copier</value>
+  </data>
+  <data name="Lighting_Anim_Delete_Frame" xml:space="preserve">
+    <value>Supprimer</value>
+  </data>
+  <data name="Lighting_Anim_Move_Earlier" xml:space="preserve">
+    <value>Reculer</value>
+  </data>
+  <data name="Lighting_Anim_Move_Later" xml:space="preserve">
+    <value>Avancer</value>
+  </data>
+  <data name="Lighting_Anim_Undo" xml:space="preserve">
+    <value>Annuler</value>
+  </data>
+  <data name="Lighting_Anim_Redo" xml:space="preserve">
+    <value>Rétablir</value>
+  </data>
+  <data name="Lighting_Anim_Shift_Copy" xml:space="preserve">
+    <value>Dupliquer en décalant d'une touche</value>
+  </data>
+  <data name="Lighting_Anim_Music_Sync" xml:space="preserve">
+    <value>Synchro musique</value>
+  </data>
+  <data name="Lighting_Music_Beat" xml:space="preserve">
+    <value>Suivre le rythme</value>
+  </data>
+  <data name="Lighting_Music_Speed" xml:space="preserve">
+    <value>Plus vite si fort</value>
+  </data>
+  <data name="Lighting_Music_Pulse" xml:space="preserve">
+    <value>Pulser avec les basses</value>
+  </data>
+  <data name="Lighting_Anim_Brush" xml:space="preserve">
+    <value>Pinceau</value>
+  </data>
+  <data name="Lighting_Anim_Capture_Current" xml:space="preserve">
+    <value>Capturer le clavier</value>
+  </data>
+  <data name="Lighting_Anim_Default_Stem" xml:space="preserve">
+    <value>Animation</value>
+  </data>
+  <data name="Lighting_Anim_Frame_0_of_1" xml:space="preserve">
+    <value>Image {0} sur {1}</value>
+  </data>
+  <data name="Lighting_Anim_One_Per_Beat" xml:space="preserve">
+    <value>une image par temps</value>
+  </data>
+  <data name="Lighting_Anim_Loop_Seconds_0" xml:space="preserve">
+    <value>boucle de {0:0.##} s</value>
+  </data>
+  <data name="Lighting_Anim_Load_Failed_0" xml:space="preserve">
+    <value>Impossible de lire « {0} ».</value>
+  </data>
+  <data name="Lighting_Anim_Exists_0" xml:space="preserve">
+    <value>Une animation nommée « {0} » existe déjà.</value>
+  </data>
+  <data name="Lighting_Anim_Import_Title" xml:space="preserve">
+    <value>Importer une animation</value>
+  </data>
+  <data name="Lighting_Anim_Export_Title" xml:space="preserve">
+    <value>Exporter une animation</value>
+  </data>
+  <data name="Lighting_Anim_Exported" xml:space="preserve">
+    <value>Animation exportée.</value>
+  </data>
+  <data name="Lighting_Error_FileNotFound" xml:space="preserve">
+    <value>Fichier d'animation introuvable.</value>
+  </data>
+  <data name="Lighting_Error_FileTooLarge" xml:space="preserve">
+    <value>Le fichier dépasse la limite de 5 Mo.</value>
+  </data>
+  <data name="Lighting_Error_InvalidAnimation" xml:space="preserve">
+    <value>Fichier JSON d'animation invalide.</value>
+  </data>
+  <data name="Lighting_Anim_Undo_Tooltip" xml:space="preserve">
+    <value>Annuler (Ctrl+Z)</value>
+  </data>
+  <data name="Lighting_Anim_Redo_Tooltip" xml:space="preserve">
+    <value>Rétablir (Ctrl+Y)</value>
+  </data>
+  <data name="Lighting_Paint" xml:space="preserve">
+    <value>Peindre</value>
+  </data>
+  <data name="Lighting_Erase" xml:space="preserve">
+    <value>Effacer</value>
+  </data>
+  <data name="Lighting_Paint_Tooltip" xml:space="preserve">
+    <value>Peindre les touches ou zones (cliquer ou glisser)</value>
+  </data>
+  <data name="Lighting_Erase_Tooltip" xml:space="preserve">
+    <value>Effacer les touches ou zones peintes (clic, glisser ou clic droit)</value>
+  </data>
+  <data name="Lighting_Customize" xml:space="preserve">
+    <value>Personnaliser</value>
+  </data>
+  <data name="Lighting_Save_As" xml:space="preserve">
+    <value>Enregistrer sous...</value>
+  </data>
+  <data name="Lighting_Frames_Header" xml:space="preserve">
+    <value>Images</value>
+  </data>
+  <data name="Lighting_Anim_Frames_Summary_0_1" xml:space="preserve">
+    <value>{0} images · {1:0.#} s</value>
+  </data>
+  <data name="Lighting_Anim_Empty_Title" xml:space="preserve">
+    <value>Aucune animation</value>
+  </data>
+  <data name="Lighting_Pause" xml:space="preserve">
+    <value>Pause</value>
+  </data>
+  <data name="Lighting_More_Actions" xml:space="preserve">
+    <value>Plus d'actions</value>
+  </data>
+  <data name="Lighting_Edit_In_Animations" xml:space="preserve">
+    <value>Modifier dans Animations</value>
+  </data>
+  <data name="Lighting_Zone_Brightness_0" xml:space="preserve">
+    <value>Luminosité de la zone {0}</value>
   </data>
 </root>

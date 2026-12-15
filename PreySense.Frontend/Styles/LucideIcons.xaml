@@ -8,6 +8,7 @@
   <Geometry x:Key="Lucide.BatteryCharging">M11 7 l-3 5h4l-3 5 M14.856 6H16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.935 M22 14v-4 M5.14 18H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2.936</Geometry>
   <Geometry x:Key="Lucide.BatteryWarning">M10,17 L10.01,17 M10,7 L10,13 M14,6 H16 A2,2 0 0 1 18,8 V16 A2,2 0 0 1 16,18 H14 M22,14 V10 M6,6 H4 A2,2 0 0 0 2,8 V16 A2,2 0 0 0 4,18 H6</Geometry>
   <Geometry x:Key="Lucide.ChevronDown">M6 9 l6 6 6-6</Geometry>
+  <Geometry x:Key="Lucide.ChevronLeft">M15 18 l-6-6 6-6</Geometry>
   <Geometry x:Key="Lucide.ChevronRight">M9 18 l6-6-6-6</Geometry>
   <Geometry x:Key="Lucide.ChevronUp">M18 15 l-6-6-6 6</Geometry>
   <Geometry x:Key="Lucide.CircleCheck">M2,12 A10,10 0 1 0 22,12 A10,10 0 1 0 2,12 Z M16 9 l-5.5 5.5L8 12</Geometry>
@@ -61,4 +62,16 @@
   <Geometry x:Key="Lucide.Star">M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z</Geometry>
   <Geometry x:Key="Lucide.Link">M10,13 A5,5 0 0 0 17.5,13.5 L20.5,10.5 A5,5 0 0 0 13.5,3.5 L12,5 M14,11 A5,5 0 0 0 6.5,10.5 L3.5,13.5 A5,5 0 0 0 10.5,20.5 L12,19</Geometry>
   <Geometry x:Key="Lucide.Unlink">M18,8 L22,4 M15,5 L15,2 M19,12 L22,12 M6,16 L2,20 M9,19 L9,22 M5,12 L2,12 M13,7 L16,4 A4,4 0 0 1 22,10 L19,13 M11,17 L8,20 A4,4 0 0 1 2,14 L5,11</Geometry>
+  <Geometry x:Key="Lucide.Bookmark">M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z</Geometry>
+  <Geometry x:Key="Lucide.Camera">M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z M9,13 A3,3 0 1 0 15,13 A3,3 0 1 0 9,13 Z</Geometry>
+  <Geometry x:Key="Lucide.Ellipsis">M11,12 A1,1 0 1 0 13,12 A1,1 0 1 0 11,12 Z M18,12 A1,1 0 1 0 20,12 A1,1 0 1 0 18,12 Z M4,12 A1,1 0 1 0 6,12 A1,1 0 1 0 4,12 Z</Geometry>
+  <Geometry x:Key="Lucide.Eraser">M7,21 l-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21 M22 21H7 M5 11l9 9</Geometry>
+  <Geometry x:Key="Lucide.LayoutGrid">M4,3 H10 A1,1 0 0 1 11,4 V10 A1,1 0 0 1 10,11 H4 A1,1 0 0 1 3,10 V4 A1,1 0 0 1 4,3 Z M14,3 H20 A1,1 0 0 1 21,4 V10 A1,1 0 0 1 20,11 H14 A1,1 0 0 1 13,10 V4 A1,1 0 0 1 14,3 Z M14,13 H20 A1,1 0 0 1 21,14 V20 A1,1 0 0 1 20,21 H14 A1,1 0 0 1 13,20 V14 A1,1 0 0 1 14,13 Z M4,13 H10 A1,1 0 0 1 11,14 V20 A1,1 0 0 1 10,21 H4 A1,1 0 0 1 3,20 V14 A1,1 0 0 1 4,13 Z</Geometry>
+  <Geometry x:Key="Lucide.Music">M9 18V5l12-2v13 M3,18 A3,3 0 1 0 9,18 A3,3 0 1 0 3,18 Z M15,16 A3,3 0 1 0 21,16 A3,3 0 1 0 15,16 Z</Geometry>
+  <Geometry x:Key="Lucide.Paintbrush">M14.622 17.897 l-10.68-2.913 M18.376 2.622a1 1 0 1 1 3.002 3.002L17.36 9.643a.5.5 0 0 0 0 .707l.944.944a2.41 2.41 0 0 1 0 3.408l-.944.944a.5.5 0 0 1-.707 0L8.354 7.348a.5.5 0 0 1 0-.707l.944-.944a2.41 2.41 0 0 1 3.408 0l.944.944a.5.5 0 0 0 .707 0z M9 8c-1.804 2.71-3.97 3.46-6.583 3.948a.507.507 0 0 0-.302.819l7.32 8.883a1 1 0 0 0 1.185.204C12.735 20.405 16 16.792 16 15</Geometry>
+  <Geometry x:Key="Lucide.Pause">M15,4 H17 A1,1 0 0 1 18,5 V19 A1,1 0 0 1 17,20 H15 A1,1 0 0 1 14,19 V5 A1,1 0 0 1 15,4 Z M7,4 H9 A1,1 0 0 1 10,5 V19 A1,1 0 0 1 9,20 H7 A1,1 0 0 1 6,19 V5 A1,1 0 0 1 7,4 Z</Geometry>
+  <Geometry x:Key="Lucide.Pipette">M12 9 l-8.414 8.414A2 2 0 0 0 3 18.828v1.344a2 2 0 0 1-.586 1.414A2 2 0 0 1 3.828 21h1.344a2 2 0 0 0 1.414-.586L15 12 M18 9l.4.4a1 1 0 1 1-3 3l-3.8-3.8a1 1 0 1 1 3-3l.4.4 3.4-3.4a1 1 0 1 1 3 3z M2 22l.414-.414</Geometry>
+  <Geometry x:Key="Lucide.Redo2">M15 14 l5-5-5-5 M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13</Geometry>
+  <Geometry x:Key="Lucide.Square">M5,3 H19 A2,2 0 0 1 21,5 V19 A2,2 0 0 1 19,21 H5 A2,2 0 0 1 3,19 V5 A2,2 0 0 1 5,3 Z</Geometry>
+  <Geometry x:Key="Lucide.Undo2">M9 14 L4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11</Geometry>
 </ResourceDictionary>

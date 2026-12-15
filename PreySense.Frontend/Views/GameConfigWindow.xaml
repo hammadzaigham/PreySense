@@ -309,6 +309,8 @@
                                         <Separator x:Name="CpuProcessorPolicySeparator"/>
                                         <controls:SettingSwitchRow x:Name="CpuProcessorPolicySwitch" Title="{loc:Translate CPU_Frequency_And_Scheduling}"
                                                                    Icon="{StaticResource Lucide.SlidersHorizontal}"
+                                                                   WarningVisibility="{Binding ShowIntelEpoConflictWarning, Converter={StaticResource BoolToVis}}"
+                                                                   WarningToolTip="{Binding IntelEpoConflictBannerText}"
                                                                    ToggleButton.Checked="CpuProcessorPolicySwitch_Changed"
                                                                    ToggleButton.Unchecked="CpuProcessorPolicySwitch_Changed"
                                                                    InputAutomationId="GameConfiguration.CpuProcessorPolicySwitch"/>
@@ -336,18 +338,6 @@
                                                                        ValueChanged="ECoreMaxFreq_ValueChanged"
                                                                        InputAutomationId="GameConfiguration.RowECoreMaxFrequency"/>
                                         </StackPanel>
-
-                                        <Border x:Name="IntelEpoConflictBanner"
-                                                Visibility="{Binding ShowIntelEpoConflictWarning, Converter={StaticResource BoolToVis}}"
-                                                Background="{DynamicResource WarningSurfaceBrush}"
-                                                CornerRadius="6"
-                                                Padding="10,7"
-                                                Margin="0,8,0,0">
-                                            <TextBlock Text="{Binding IntelEpoConflictBannerText}"
-                                                       FontSize="{DynamicResource FontSizeCaption}"
-                                                       Foreground="{DynamicResource WarningTextBrush}"
-                                                       TextWrapping="Wrap"/>
-                                        </Border>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>

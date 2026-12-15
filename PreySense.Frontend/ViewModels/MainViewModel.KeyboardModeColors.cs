@@ -16,6 +16,8 @@ public partial class MainViewModel
         {
             int brightness = Math.Clamp(value, 0, 100);
             if (!SetProperty(ref _modeLightingBrightness, brightness)) return;
+            OnPropertyChanged(nameof(SecondaryBrightness));
+            NotifySecondaryLightingState();
             if (_isLoadingLighting) return;
             ConfigurationService.Instance.Update(config => config.Lighting.ModeBrightness = brightness);
             if (!_disposed && _dispatcher != null) _ = ApplySharedModePaletteAsync();
@@ -76,6 +78,7 @@ public partial class MainViewModel
             _isLoadingLighting = wasLoading;
         }
         UpdateKeyboardForMode(ActivePowerMode);
+        NotifySecondaryLightingState();
         if (_disposed || _dispatcher == null) return;
         _ = ApplySharedModePaletteAsync();
     }
@@ -90,6 +93,7 @@ public partial class MainViewModel
         // Editing a different slot must not repaint the current mode or move selection.
         if (sender is not ModePowerModeColorEditor edited || edited.PowerMode != ActivePowerMode) return;
         UpdateKeyboardForMode(ActivePowerMode);
+        NotifySecondaryLightingState();
         if (_disposed || _dispatcher == null) return;
         _ = ApplySharedModePaletteAsync();
     }

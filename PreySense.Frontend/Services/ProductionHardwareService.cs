@@ -9,6 +9,7 @@ using PreySense.Core.Hardware;
 using PreySense.Core.Services;
 using PreySense.Gpu;
 using PreySense.Helpers;
+using PreySense.Lighting.Engine;
 using PreySense.Mode;
 using PreySense.Rgb;
 
@@ -27,7 +28,7 @@ namespace PreySense.Frontend.Services
         private readonly IFanHardwareAdapter _discoveryAdapter;
         private PreySenseDriverBackend? _discoveryQualifiedBackend;
         private readonly BatteryPowerReader _batteryPowerReader = new();
-        private readonly Lazy<CustomLightingEffectsEngine> _lightingEngine;
+        private readonly Lazy<UnifiedLightingEngine> _lightingEngine;
         private readonly Lazy<int?> _memorySpeed = new(ReadMemorySpeed);
         private readonly object _lightingDiscoveryGate = new();
         private Task? _lightingDiscoveryTask;
@@ -50,8 +51,9 @@ namespace PreySense.Frontend.Services
         }
 
         private NvidiaGpuControl Gpu => NvidiaGpuControl.Shared;
+        internal Func<int?, bool>? DeferNvidiaTelemetry { get; set; }
         public bool TryGetPowerMode(out byte mode) => _wmi.TryGetPowerProfileWmi(out mode);
-        public CustomLightingEffectsEngine LightingEngine => _lightingEngine.Value;
+        public UnifiedLightingEngine LightingEngine => _lightingEngine.Value;
         public WmiController Wmi => _wmi;
 
         public ProductionHardwareService()
@@ -78,13 +80,16 @@ namespace PreySense.Frontend.Services
             _directEcFanBoost = new DirectEcFanBoostController(
                 () => PreySense.Core.Hardware.CpuDriverRuntime.Backend,
                 _wmi);
-            _lightingEngine = new Lazy<CustomLightingEffectsEngine>(() =>
+            _lightingEngine = new Lazy<UnifiedLightingEngine>(() =>
             {
-                var engine = new CustomLightingEffectsEngine(_wmi);
-                engine.SetIdleTimeoutSeconds(_kbdTimeoutSeconds);
+                var engine = new UnifiedLightingEngine(
+                    keySourceFactory: static () => new PreySenseKeyPressSource(),
+                    idleDurationMsProvider: static () => unchecked((uint)Environment.TickCount - KeyboardActivity.LastKeyTick));
+                engine.IdleTimeoutSeconds = _kbdTimeoutSeconds;
                 _wmi.AttachLightingEngine(engine);
                 return engine;
             }, true);
+            KeyboardActivity.KeyDown += OnUserKeyDownForLightingIdle;
             // Force attach before any WMI lighting path can lazy-create a second engine.
             _ = LightingEngine;
             // Probe hardwired lighting capabilities asynchronously without blocking startup or instantiating UI.
@@ -229,16 +234,31 @@ namespace PreySense.Frontend.Services
             return null;
         }
 
-        NvidiaGpuControl.Metrics ITelemetrySources.ReadGpu(TelemetryMetrics metrics)
+        NvidiaGpuControl.Metrics ITelemetrySources.ReadGpu(TelemetryMetrics metrics) =>
+            ReadGpuTelemetry(
+                metrics,
+                TelemetryCoordinator.ActiveDemand,
+                () => DeviceHelper.GetDisplayDevicePowerState("VEN_10DE"),
+                requested => Gpu.ReadMetrics(requested),
+                TryReadFallbackEcGpuTemperature,
+                () => Gpu.ReleaseResources());
+
+        internal NvidiaGpuControl.Metrics ReadGpuTelemetry(
+            TelemetryMetrics metrics,
+            TelemetryDemand activeDemand,
+            Func<int?> readDisplayPowerState,
+            Func<TelemetryMetrics, NvidiaGpuControl.Metrics> readNativeMetrics,
+            Func<int?> readFallbackEcTemperature,
+            Action releaseGpuResources)
         {
             // Passive CM_POWER_DATA before NVAPI/NVML: keep ConfirmedAsleep semantics and avoid
             // waking a sleeping (D1–D3) or unknown-state dGPU.
-            int? displayPower = DeviceHelper.GetDisplayDevicePowerState("VEN_10DE");
+            int? displayPower = readDisplayPowerState();
             if (displayPower != 1)
             {
-                Gpu.ReleaseResources();
+                releaseGpuResources();
                 if ((metrics & TelemetryMetrics.GpuTemperature) != 0 &&
-                    TryReadFallbackEcGpuTemperature() is int ecGtmp and > 0)
+                    readFallbackEcTemperature() is int ecGtmp and > 0)
                 {
                     return new NvidiaGpuControl.Metrics(
                         true, ecGtmp, null, null, null, null, null, null,
@@ -252,13 +272,33 @@ namespace PreySense.Frontend.Services
                         : GpuSensorSupply.Unknown);
             }
 
+            // D0 can persist during automatic display return. Use qualified EC
+            // temperature first; preserve essential Software fan telemetry if EC temperature is unavailable.
+            if (DeferNvidiaTelemetry?.Invoke(displayPower) == true)
+            {
+                bool needsGpuTemperature = (metrics & TelemetryMetrics.GpuTemperature) != 0;
+                if (needsGpuTemperature && readFallbackEcTemperature() is int ecTemp and > 0)
+                {
+                    return new NvidiaGpuControl.Metrics(
+                        true, ecTemp, null, null, null, null, null, null,
+                        SensorSupply: GpuSensorSupply.EcTemperatureOnly);
+                }
+                if (!needsGpuTemperature || !activeDemand.HasFlag(TelemetryDemand.FanController))
+                    return new NvidiaGpuControl.Metrics(false, null, null, null, null, null, null, null,
+                        SensorSupply: GpuSensorSupply.Unknown);
+
+                // The GPU is already awake. Do not starve the fan controller of its
+                // required sensor or sample unrelated NVIDIA metrics during the transition.
+                metrics = TelemetryMetrics.GpuTemperature;
+            }
+
             // Confirmed awake (D0): prefer native NVIDIA GPU temperature, then fall back to EC
             // only if native temperature is unavailable and the GPU is not intentionally idle-suppressed.
-            var native = Gpu.ReadMetrics(metrics);
+            var native = readNativeMetrics(metrics);
             if ((metrics & TelemetryMetrics.GpuTemperature) != 0 &&
                 native.Temperature is not (> 0 and <= 125) &&
                 native.SensorSupply != GpuSensorSupply.IdleSuppressed &&
-                TryReadFallbackEcGpuTemperature() is int fallbackGtmp and > 0)
+                readFallbackEcTemperature() is int fallbackGtmp and > 0)
             {
                 return native with
                 {
@@ -405,6 +445,12 @@ namespace PreySense.Frontend.Services
 
         public int? GetEffectiveCpuThermalLimitCelsius(int? sampledLimit) =>
             CpuDriverRuntime.InitializedTelemetry?.TryGetCachedEffectiveThermalLimitCelsius();
+
+        internal async Task ReconcileAdvancedCpuTuningAsync()
+        {
+            try { await CpuDriverRuntime.ReconcileAdvancedCpuTuningAsync().ConfigureAwait(false); }
+            catch (Exception ex) { AppLogger.Error($"Advanced CPU tuning failed: {ex}"); }
+        }
 
         public void ReconcileCpuThermalLimit()
         {
@@ -653,6 +699,7 @@ namespace PreySense.Frontend.Services
                     {
                         _ = _wmi.OemLighting.Discover();
                         _isRgbAvailable = _wmi.IsEnekRgbAvailable || _wmi.OemLighting.HasCachedKeyboard;
+                        SyncLightingEngineSinks();
                     }
                     finally
                     {
@@ -666,6 +713,52 @@ namespace PreySense.Frontend.Services
             return cancellationToken.CanBeCanceled ? discoveryTask.WaitAsync(cancellationToken) : discoveryTask;
         }
 
+        internal void SyncLightingEngineSinks()
+        {
+            if (_disposed) return;
+            var sinks = _wmi.CreateLightingSinks();
+            var engine = LightingEngine;
+            engine.ReplaceSinks(sinks);
+            SyncAuxiliarySinkConfigs(PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Lighting);
+        }
+
+        internal void SyncAuxiliarySinkConfigs(PreySense.Core.Configuration.LightingConfig lighting)
+        {
+            if (!_lightingEngine.IsValueCreated) return;
+            var engine = LightingEngine;
+            bool coverEnabled = lighting.Cover.Mode == 4
+                ? lighting.ModeBrightness > 0
+                : (lighting.Cover.Mode != 0 && lighting.Cover.Enabled);
+            bool coverSync = coverEnabled && lighting.Cover.SyncWithKeyboard;
+            foreach (var sink in engine.Sinks)
+            {
+                if (sink.Kind is LightingSinkKind.PerKeyKeyboard or LightingSinkKind.ZoneKeyboard)
+                {
+                    engine.SetSinkConfig(sink.DeviceId, new LightingSinkConfig { SyncMode = LightingSinkSyncMode.SyncWithKeyboard });
+                    continue;
+                }
+
+                bool sync = sink.Kind switch
+                {
+                    LightingSinkKind.CoverLogo => coverSync
+                        || (lighting.Devices.TryGetValue(sink.DeviceId, out var cDev) && cDev.Enabled && cDev.SyncWithKeyboard),
+                    LightingSinkKind.ModeKey => lighting.Devices.TryGetValue(sink.DeviceId, out var mDev) && mDev.Enabled && mDev.SyncWithKeyboard,
+                    LightingSinkKind.LightBar => lighting.Devices.TryGetValue(sink.DeviceId, out var lDev) && lDev.Enabled && lDev.SyncWithKeyboard,
+                    _ => false,
+                };
+                engine.SetSinkConfig(sink.DeviceId, new LightingSinkConfig
+                {
+                    SyncMode = sync ? LightingSinkSyncMode.SyncWithKeyboard : LightingSinkSyncMode.External
+                });
+            }
+        }
+
+        private void OnUserKeyDownForLightingIdle()
+        {
+            if (_lightingEngine.IsValueCreated)
+                _lightingEngine.Value.WakeFromInput();
+        }
+
         public bool IsRgbAvailable => _lightingDiscoveryCompleted ? _isRgbAvailable : (_wmi.IsEnekRgbAvailable || _wmi.OemLighting.HasKeyboard);
         public System.Collections.Generic.IReadOnlyList<LightingDeviceInfo> DiscoverLightingDevices(bool refresh = false) =>
             _wmi.OemLighting.Discover(refresh: refresh);
@@ -674,7 +767,7 @@ namespace PreySense.Frontend.Services
         public void ApplyLightingDevice(string deviceId, PreySense.Core.Configuration.DeviceLightingConfig settings)
         {
             if (_wmi.OemLighting.Discover().Any(d => d.Id == deviceId && d.Kind == "Keyboard") && _lightingEngine.IsValueCreated)
-                LightingEngine.StopAndWait();
+                LightingEngine.Stop();
             // The view model already resolved the shared palette for the confirmed mode.
             // Reading firmware again here can return the previous mode during a transition.
             _wmi.ApplyLightingDevice(deviceId, settings);
@@ -685,13 +778,13 @@ namespace PreySense.Frontend.Services
 
         public void SetRgbAllZones(Color z1, Color z2, Color z3, Color z4, byte brightness)
         {
-            LightingEngine.StopAndWait();
+            LightingEngine.Stop();
             _wmi.SetZoneColors([z1, z2, z3, z4], brightness);
         }
 
         public void SetRgbHardwareEffect(int mode, byte r, byte g, byte b, byte brightness, byte speed, byte direction)
         {
-            LightingEngine.StopAndWait();
+            LightingEngine.Stop();
             _wmi.SetRgbMode(mode, r, g, b, brightness, speed, direction);
         }
 
@@ -711,13 +804,13 @@ namespace PreySense.Frontend.Services
         public string BacklightTimeoutOwner =>
             _kbdTimeoutSeconds <= 0
                 ? "Always On"
-                : (_lightingEngine.IsValueCreated && LightingEngine.IsRunning ? "Software" : "Firmware");
+                : (_lightingEngine.IsValueCreated && LightingEngine.IsContinuousEffectSelected ? "Software" : "Firmware");
 
         public void SetKbdBacklightTimeoutSeconds(int seconds)
         {
             _kbdTimeoutSeconds = Math.Max(0, seconds);
             if (_lightingEngine.IsValueCreated)
-                LightingEngine.SetIdleTimeoutSeconds(_kbdTimeoutSeconds);
+                LightingEngine.IdleTimeoutSeconds = _kbdTimeoutSeconds;
             _wmi.SetLedTimeoutSeconds(_kbdTimeoutSeconds);
         }
 
@@ -738,8 +831,12 @@ namespace PreySense.Frontend.Services
 
         public void ReleaseGpuResources() => NvidiaGpuControl.Shared.ReleaseResources();
 
+        private volatile bool _disposed;
+
         public void Dispose()
         {
+            _disposed = true;
+            KeyboardActivity.KeyDown -= OnUserKeyDownForLightingIdle;
             if (_lightingEngine.IsValueCreated)
                 _lightingEngine.Value.Dispose();
             _batteryPowerReader.Dispose();

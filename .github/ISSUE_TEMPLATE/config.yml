@@ -1,10 +1,13 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Documentation
-    url: https://github.com/hammadzaigham/PreySense/tree/main/docs
-    about: Setup guides, driver tuning, lighting support, and streaming control docs
+  - name: User Guide & Documentation
+    url: https://github.com/hammadzaigham/PreySense/blob/main/docs/user-guide/README.md
+    about: Setup guide, fan curves, lighting, games, and troubleshooting
+  - name: Hardware & Lighting Compatibility
+    url: https://github.com/hammadzaigham/PreySense/blob/main/docs/hardware/compatibility-matrix.md
+    about: Check supported Acer Predator/Nitro models, EC families, and verification limits
   - name: Lighting Device Compatibility
-    url: https://github.com/hammadzaigham/PreySense/blob/main/docs/lighting_devices.md
+    url: https://github.com/hammadzaigham/PreySense/blob/main/docs/hardware/lighting_devices.md
     about: Check supported RGB keyboards, light bars, logos, and verification limits
   - name: Releases
     url: https://github.com/hammadzaigham/PreySense/releases

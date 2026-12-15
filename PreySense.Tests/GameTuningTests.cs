@@ -6,6 +6,7 @@ using PreySense.Core.Configuration;
 using PreySense.Core.Games;
 using PreySense.Core.Services;
 using PreySense.Frontend.ViewModels;
+using PreySense.Gpu;
 using PreySense.Mode;
 
 namespace PreySense.Tests;
@@ -16,9 +17,18 @@ public class GameTuningTests
     private sealed class CurveHardware : MockHardwareService, IHardwareService
     {
         public bool IsDirectEcBoostSupported => true;
+        public int? NvidiaPowerState { get; init; }
+        public DdsStatus? LiveDdsStatus { get; init; }
+        public int DdsReadCount { get; private set; }
+        int? IHardwareService.GetNvidiaDisplayPowerState() => NvidiaPowerState;
+        DdsStatus? IHardwareService.GetDdsStatus()
+        {
+            DdsReadCount++;
+            return LiveDdsStatus;
+        }
     }
 
-    private static (MainViewModel Vm, PreySenseConfig Config, Action<byte> Select) Create()
+    private static (MainViewModel Vm, PreySenseConfig Config, Action<byte> Select) Create(CurveHardware? hardware = null)
     {
         var config = new PreySenseConfig();
         config.Tuning.GpuBasePowerWatts = 85;
@@ -29,7 +39,7 @@ public class GameTuningTests
                 GpuWatts = 140
             };
         var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
-        var hardware = new CurveHardware();
+        hardware ??= new CurveHardware();
         void Set(string name, object value) => typeof(MainViewModel).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(vm, value);
         Set("_hw", hardware);
         Set("_modeSwitchGate", new SemaphoreSlim(1, 1));
@@ -59,6 +69,81 @@ public class GameTuningTests
         var game = Game();
         game.ApplyGpuLimits = false;
         return game;
+    }
+
+    [TestMethod]
+    [DataRow(1, false, true, false, null)]
+    [DataRow(0, false, false, false, "Intel Graphics")]
+    [DataRow(2, false, true, false, "NVIDIA GPU")]
+    [DataRow(2, false, true, true, "NVIDIA GPU")]
+    [DataRow(1, true, false, false, "NVIDIA GPU")]
+    [DataRow(1, false, false, true, "Intel Graphics")]
+    public void AutomaticReturnProtectionUsesKnownPolicyAndTopology(int selection, bool biosDiscrete,
+        bool expected, bool requireNvidiaPanel, string? panelGpu)
+    {
+        var (vm, _, _) = Create();
+        vm.InternalPanelGpuReader = () => panelGpu;
+        typeof(MainViewModel).GetField("_activeGpuMuxMode", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(vm, selection);
+        typeof(MainViewModel).GetField("_isBiosDiscreteGpuActive", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(vm, biosDiscrete);
+        Assert.AreEqual(expected, vm.MayNeedAutomaticDisplayReturn(requireNvidiaPanel));
+    }
+
+    [TestMethod]
+    [DataRow(2, 1, false, true, false, 1)]
+    [DataRow(2, 1, true, true, true, 1)]
+    [DataRow(2, 1, false, false, true, 1)]
+    [DataRow(2, 4, false, true, true, 0)]
+    [DataRow(1, 1, true, true, true, 0)]
+    public async Task ManualSwitchSkipsTheReturnGuardOnlyWithConfirmedLiveForcedDgpu(
+        int cachedMode, int powerState, bool automatic, bool hasLiveStatus, bool protect, int reads)
+    {
+        var hardware = new CurveHardware
+        {
+            NvidiaPowerState = powerState,
+            LiveDdsStatus = hasLiveStatus ? new(true, automatic, DdsActiveMux.dGPU, 0, 0) : null
+        };
+        var (vm, _, _) = Create(hardware);
+        vm.InternalPanelGpuReader = () => "NVIDIA GPU";
+        typeof(MainViewModel).GetField("_activeGpuMuxMode", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(vm, cachedMode);
+
+        Assert.AreEqual(protect, await vm.NeedsManualDisplayReturnProtectionAsync());
+        Assert.AreEqual(reads, hardware.DdsReadCount);
+    }
+
+    [TestMethod]
+    public void GameSnapshotDoesNotAdoptUnownedGpuPowerCapReadback()
+    {
+        var (vm, config, _) = Create();
+        typeof(MainViewModel).GetProperty(nameof(MainViewModel.GpuPowerCapState))!
+            .SetValue(vm, new PreySense.Gpu.GpuPowerCapState("fixture", 140, 95_000, 95_000, false));
+        Assert.IsNull(vm.CaptureGlobalTuningSnapshot().GpuPowerLimitWatts);
+        config.Tuning.Balanced.GpuPowerCapWatts = 100;
+        Assert.AreEqual(100, vm.CaptureGlobalTuningSnapshot().GpuPowerLimitWatts);
+        typeof(MainViewModel).GetField("_ownedGpuPowerCap", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(vm, new PreySense.Gpu.GpuPowerCapState("fixture", 140, 90_000, 90_000, true));
+        Assert.AreEqual(90, vm.CaptureGlobalTuningSnapshot().GpuPowerLimitWatts);
+    }
+
+    [TestMethod]
+    public async Task RestoringGameSessionDoesNotReapplyGameFanOverride()
+    {
+        var (vm, _, _) = Create();
+        var coordinator = (GameSessionCoordinator)typeof(MainViewModel)
+            .GetField("_exclusiveGameSession", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
+        var game = GameWithoutGpuCap();
+        game.ApplyFanOverride = true;
+        game.FanMode = FanControlMode.Max;
+        Assert.IsTrue(coordinator.TryBegin(game, 1234, null, null, new GlobalTuningSnapshot()));
+        coordinator.CompleteActivation();
+        Assert.IsTrue(vm.GetActiveGameFanOverride().ApplyOverride);
+        Assert.IsTrue(await coordinator.RestoreAsync(() =>
+        {
+            Assert.IsFalse(vm.GetActiveGameFanOverride().ApplyOverride);
+            return Task.FromResult(true);
+        }, endSession: true));
     }
 
     [TestMethod]

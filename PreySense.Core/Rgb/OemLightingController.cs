@@ -4,13 +4,14 @@ using System.ServiceProcess;
 using System.Text;
 using PreySense.Core.Configuration;
 using PreySense.Core.Services;
+using PreySense.Lighting.Engine;
 
 namespace PreySense.Rgb;
 
 /// <summary>Owns detected OEM lighting transports. Discovery reads capabilities, never colors.</summary>
 public sealed class OemLightingController : IDisposable
 {
-    private sealed record Device(LightingDeviceInfo Info, Action<DeviceLightingConfig> Apply, Func<int?>? ReadBrightness = null);
+    private sealed record Device(LightingDeviceInfo Info, Action<DeviceLightingConfig> Apply, Func<int?>? ReadBrightness = null, Action? ApplyOff = null);
     private readonly object _gate = new();
     private readonly Dictionary<string, Device> _devices = new(StringComparer.Ordinal);
     private readonly List<IDisposable> _transports = new();
@@ -131,7 +132,13 @@ public sealed class OemLightingController : IDisposable
                     foreach (var led in leds) colors[led.Index] = ColorFor(settings, led.Index);
                     if (!usb.ApplyColors(colors, checked((byte)settings.Brightness)))
                         throw new IOException(usb.LastError ?? "USB lighting update failed.");
-                }, () => usb.TryReadBrightness(out int b) ? b : null));
+                }, () => usb.TryReadBrightness(out int b) ? b : null,
+                () =>
+                {
+                    var offColors = Enumerable.Repeat(Color.Black, leds.Max(l => l.Index) + 1).ToArray();
+                    if (!usb.ApplyColors(offColors, 0))
+                        throw new IOException(usb.LastError ?? "USB lighting off update failed.");
+                }));
             }
         }
         catch (Exception ex) { AppLogger.Log($"USB lighting discovery: {ex.Message}"); }
@@ -180,7 +187,7 @@ public sealed class OemLightingController : IDisposable
                                 ? AcerHidLightingProtocol.NativeDirection(directional.ResolveDirection(settings.Direction)) : (byte)0,
                             color.R, color.G, color.B);
                     }
-                }));
+                }, ApplyOff: () => hid.ApplyMode(2, 0, 0, 0, 0, 0, 0)));
             }
         }
         catch (Exception ex) { AppLogger.Log($"Acer HID lighting discovery: {ex.Message}"); }
@@ -221,7 +228,8 @@ public sealed class OemLightingController : IDisposable
                                 : (byte)1,
                             color.R, color.G, color.B);
                     }
-                }, () => ec.TryReadBrightness(out int b) ? b : null));
+                }, () => ec.TryReadBrightness(out int b) ? b : null,
+                () => ec.ApplyColors(new uint[ec.LedCount], 0)));
             }
         }
         catch (Exception ex) { AppLogger.Log($"EC lighting discovery: {ex.Message}"); }
@@ -277,6 +285,15 @@ public sealed class OemLightingController : IDisposable
                         speed, brightness, info.Modes.Single(m => m.Value == settings.Mode).ResolveDirection(settings.Direction), cts.Token).GetAwaiter().GetResult();
                     if (settings.Mode == -1 || (followMode && direct != null))
                         pipe.SetDeviceLedsAsync(device.Index, leds.Select(l => Pack(ColorFor(settings, l.Index))).ToArray(), cts.Token).GetAwaiter().GetResult();
+                }, ApplyOff: () =>
+                {
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    var live = pipe.GetDeviceInfoAsync(device.Index, cts.Token).GetAwaiter().GetResult();
+                    int offMode = direct?.Value
+                        ?? live.Modes.FirstOrDefault(m => m.Name.Equals("Static", StringComparison.OrdinalIgnoreCase))?.Value
+                        ?? live.Modes.First().Value;
+                    pipe.SetDeviceModeAsync(device.Index, offMode, 0, 0, 0, 0, cts.Token).GetAwaiter().GetResult();
+                    pipe.SetDeviceLedsAsync(device.Index, new uint[leds.Length], cts.Token).GetAwaiter().GetResult();
                 }));
             }
         }
@@ -292,6 +309,20 @@ public sealed class OemLightingController : IDisposable
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (!_devices.TryGetValue(id, out var device)) throw new InvalidOperationException("Lighting device is no longer available.");
+            if (!settings.Enabled)
+            {
+                if (device.ApplyOff is not null)
+                    device.ApplyOff();
+                else
+                {
+                    var off = settings.Clone();
+                    off.Brightness = 0;
+                    off.ColorHex = "#000000";
+                    off.IndividualColors = false;
+                    device.Apply(off);
+                }
+                return device.Info.Kind == "Keyboard" && !id.StartsWith("usb:", StringComparison.Ordinal);
+            }
             if (!device.Info.Modes.Any(m => m.Value == settings.Mode)) throw new InvalidOperationException("Lighting effect is not supported by this device.");
             if (settings.RandomColors && !device.Info.Modes.Any(m => m.Value == settings.Mode && m.SupportsRandomColors))
                 throw new InvalidOperationException("Random colors are not supported by this effect.");
@@ -320,14 +351,88 @@ public sealed class OemLightingController : IDisposable
         Discover();
         lock (_gate)
         {
-            var keyboard = _ecDevices.FirstOrDefault(d => d.IsKeyboard && d.LedCount == colors.Length);
+            var keyboard = _ecDevices.FirstOrDefault(d => d.IsKeyboard && d.LedCount > 0 && d.LedCount <= colors.Length);
             if (keyboard == null) return false;
-            keyboard.ApplyColors(colors.Select(Pack).ToArray(), brightness);
+            var packed = new uint[keyboard.LedCount];
+            for (int i = 0; i < packed.Length; i++)
+                packed[i] = Pack(colors[i]);
+            keyboard.ApplyColors(packed, brightness);
             return true;
         }
     }
 
+    /// <summary>Clears cached sleep-volatile EC lighting platform state so the next write re-verifies it.</summary>
+    public void ReassertPlatformEnablement()
+    {
+        lock (_gate)
+        {
+            foreach (var ec in _ecDevices)
+                ec.ResetPlatformEnablementVerification();
+        }
+    }
+
     public bool HasKeyboard => Discover().Any(d => d.Kind == "Keyboard");
+
+    /// <summary>
+    /// Creates thin <see cref="ILightingTransportSink"/> adapters over the already-discovered
+    /// hardware transport instances without opening duplicate device handles.
+    /// </summary>
+    public IReadOnlyList<ILightingTransportSink> CreateLightingSinks(
+        EnekRgbClient? enek = null,
+        Action<int>? onKeyboardHardwareApplied = null)
+    {
+        Discover();
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var sinks = new List<ILightingTransportSink>();
+
+            var usbDevices = _transports.OfType<OemUsbLightingDevice>().ToList();
+            var hidDevices = _transports.OfType<AcerHidLightingDevice>().ToList();
+            var ecDevices = _transports.OfType<AcerEcLightingDevice>().ToList();
+
+            bool hasKeyboardSink = false;
+            foreach (var usb in usbDevices)
+            {
+                sinks.Add(new OemUsbPerKeySink(usb));
+                hasKeyboardSink = true;
+            }
+
+            if (!hasKeyboardSink && enek is { IsKeyboardAvailable: true })
+            {
+                sinks.Add(new EnekZoneKeyboardSink(enek, onKeyboardHardwareApplied));
+                hasKeyboardSink = true;
+            }
+
+            bool hasCoverLogo83 = false;
+            foreach (var hid in hidDevices)
+            {
+                if (hid.Target == 0x21)
+                {
+                    if (hasKeyboardSink) continue;
+                    hasKeyboardSink = true;
+                }
+                if (hid.Target == 0x83)
+                    hasCoverLogo83 = true;
+                sinks.Add(new AcerHidTransportSink(hid, onKeyboardHardwareApplied));
+            }
+
+            foreach (var ec in ecDevices)
+            {
+                if (ec.IsKeyboard)
+                {
+                    if (hasKeyboardSink) continue;
+                    hasKeyboardSink = true;
+                }
+                sinks.Add(new AcerEcTransportSink(ec, onKeyboardHardwareApplied));
+            }
+
+            if (!hasCoverLogo83 && enek is { IsLogoAvailable: true })
+                sinks.Add(new EnekCoverLogoSink(enek));
+
+            return sinks;
+        }
+    }
 
     public bool ApplyKeyboardModeFallback(int mode, Color color, byte brightness, byte speed, byte direction)
     {

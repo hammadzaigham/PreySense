@@ -299,7 +299,8 @@ public partial class WmiController : IDirectEcFanBoostWmiAdapter
         return _cachedSystemIdentity = new FanReferenceIdentity(model, bios, ec)
         {
             BoardProduct = MacanFanReference.IsModel(model) || DiscoveryFanReference.IsModel(model) ||
-                ZpcFanReference.IsModel(model) || ZpdFanReference.IsModel(model) ? AcerModel.BoardProduct : null
+                ZpcFanReference.IsModel(model) || ZpdFanReference.IsModel(model) ||
+                ClubmanFanReference.IsModel(model) || Phn1672FanReference.IsModel(model) ? AcerModel.BoardProduct : null
         };
     }
 
@@ -377,7 +378,7 @@ public partial class WmiController : IDirectEcFanBoostWmiAdapter
             return false;
         return Regex.IsMatch(
             model,
-            @"(?<![A-Za-z0-9])(ANV16-[A-Za-z0-9]+|ANV16S-[A-Za-z0-9]+|ANV15-51|NL16-71G|PHN16-73|PHN16S-71)(?![A-Za-z0-9])",
+            @"(?<![A-Za-z0-9])(ANV16-[A-Za-z0-9]+|ANV16S-[A-Za-z0-9]+|ANV15-51|NL16-71G|PHN16-73|PHN16S-71|PT314-51s)(?![A-Za-z0-9])",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
 }

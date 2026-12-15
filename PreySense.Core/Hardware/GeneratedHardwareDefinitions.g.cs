@@ -20,6 +20,12 @@ public static class HardwareDefinitions
         public const ushort PantherLakeHostBridgeId = 0xB002;
     }
 
+    public static class Platforms
+    {
+        public const string Phn16sI51ModelId = "PHN16S-I51";
+        public const string Phn16sI51BoardProduct = "FPACE_PTB";
+    }
+
     public static class Eram
     {
         public const ulong Phn16s71Base = 0xFE800500UL;

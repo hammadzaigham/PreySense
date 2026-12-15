@@ -1,0 +1,416 @@
+// Copyright (C) 2026 Hammad Ahmed and PreySense contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using PreySense.Lighting;
+using LightingRgb = PreySense.Lighting.Rgb;
+using PreySense.Lighting.Audio;
+using PreySense.Lighting.Engine;
+using PreySense.Lighting.Input;
+using PreySense.Lighting.Layout;
+using PreySense.Lighting.Profiles;
+
+namespace PreySense.Tests.LightingEngine;
+
+[TestClass]
+[DoNotParallelize]
+public sealed class UnifiedLightingEngineTests
+{
+    sealed class FakeSink(string deviceId, LightingSinkKind kind, int ledCount, int maxFps, bool supportsHw = true)
+        : ILightingTransportSink
+    {
+        readonly object _lock = new();
+        public string DeviceId => deviceId;
+        public LightingSinkKind Kind => kind;
+        public int LedCount => ledCount;
+        public int MaxTargetFps => maxFps;
+        public bool SupportsHardwareEffects => supportsHw;
+
+        public int FrameCalls { get; private set; }
+        public int StaticCalls { get; private set; }
+        public int HardwareCalls { get; private set; }
+        public int LastBrightness { get; private set; } = -1;
+        public LightingRgb[]? LastFrame { get; private set; }
+        public IReadOnlyList<LightingRgb>? LastStaticColors { get; private set; }
+        public (int ModeId, LightingRgb Color, int Speed, int Brightness, int Direction, bool RandomColors)? LastHardware { get; private set; }
+        public int SimulatedDelayMs { get; set; }
+        public ManualResetEventSlim? BlockGate { get; set; }
+        public ManualResetEventSlim? EnteredWrite { get; set; }
+
+        public bool ApplyFrame(ReadOnlySpan<LightingRgb> frameCells, int brightnessPercent)
+        {
+            EnteredWrite?.Set();
+            BlockGate?.Wait(2000);
+            if (SimulatedDelayMs > 0) Thread.Sleep(SimulatedDelayMs);
+            lock (_lock)
+            {
+                FrameCalls++;
+                LastBrightness = brightnessPercent;
+                LastFrame = frameCells.ToArray();
+            }
+            return true;
+        }
+
+        public bool ApplyStatic(IReadOnlyList<LightingRgb> ledColors, int brightnessPercent)
+        {
+            lock (_lock)
+            {
+                StaticCalls++;
+                LastBrightness = brightnessPercent;
+                LastStaticColors = ledColors.ToArray();
+            }
+            return true;
+        }
+
+        public bool ApplyHardwareEffect(int modeId, LightingRgb color, int speedPercent, int brightnessPercent, int direction, bool randomColors)
+        {
+            lock (_lock)
+            {
+                HardwareCalls++;
+                LastBrightness = brightnessPercent;
+                LastHardware = (modeId, color, speedPercent, brightnessPercent, direction, randomColors);
+            }
+            return true;
+        }
+    }
+
+    sealed class CountingAudio : IAudioSpectrum
+    {
+        public bool Disposed { get; private set; }
+        public float Bass => 0.5f;
+        public float Level => 0.5f;
+        public float Volume => 0.5f;
+        public float[] GetBands(int count) => new float[count];
+        public void Dispose() => Disposed = true;
+    }
+
+    sealed class FakeKeySource : IKeyPressSource
+    {
+        public bool Disposed { get; private set; }
+        public event Action<int>? CellPressed;
+        public void Emit(int cell) => CellPressed?.Invoke(cell);
+        public void Dispose() => Disposed = true;
+    }
+
+    [TestMethod]
+    public void StaticAndHardwareAndIdleOffNeverRunContinuousLoop()
+    {
+        using var engine = new UnifiedLightingEngine();
+        var sink = new FakeSink("usb:1", LightingSinkKind.PerKeyKeyboard, 128, 60);
+        engine.AddSink(sink);
+        engine.Effect = Effects.Static;
+
+        engine.Start();
+        Assert.IsTrue(SpinWait.SpinUntil(() => { engine.FlushSinks(50); return sink.FrameCalls >= 1; }, 1000));
+        Thread.Sleep(120);
+        Assert.IsFalse(engine.IsLoopActive);
+        int staticCalls = sink.FrameCalls;
+        Assert.AreEqual(1, staticCalls, "Static effect must render once and park with zero continuous ticks");
+
+        // Switch to built-in hardware effect -> dispatches once and stays parked.
+        engine.Effect = Effects.All.OfType<KeyboardEffect>().First(k => k.Effect == BuiltInEffect.Wave);
+        Assert.IsTrue(SpinWait.SpinUntil(() => { engine.FlushSinks(50); return sink.HardwareCalls >= 1; }, 1000));
+        Thread.Sleep(120);
+        Assert.IsFalse(engine.IsLoopActive);
+        Assert.AreEqual(1, sink.HardwareCalls);
+
+        // Switch to animated effect -> continuous loop becomes active.
+        engine.Effect = Effects.Find("rainbow")!;
+        Assert.IsTrue(SpinWait.SpinUntil(() => engine.IsLoopActive && sink.FrameCalls > staticCalls + 2, 1000));
+
+        // Idle dim -> sends black frame once and parks.
+        engine.IsIdleDimmed = true;
+        Assert.IsTrue(SpinWait.SpinUntil(() => !engine.IsLoopActive, 1000));
+        engine.FlushSinks(500);
+        int idleCount = sink.FrameCalls;
+        Assert.AreEqual(0, sink.LastBrightness);
+        Thread.Sleep(120);
+        Assert.AreEqual(idleCount, sink.FrameCalls, "Idle-dimmed engine must not tick continuously");
+    }
+
+    [TestMethod]
+    public void UnchangedFrameSuppressionSkipsIdenticalFramesUntilChanged()
+    {
+        double now = 1.0;
+        using var engine = new UnifiedLightingEngine(clockSeconds: () => now) { DispatchSynchronously = true };
+        var sink = new FakeSink("usb:1", LightingSinkKind.PerKeyKeyboard, 128, 60);
+        engine.AddSink(sink);
+        engine.Effect = Effects.Static;
+
+        engine.StepOnce(0.016);
+        now += 0.1;
+        engine.StepOnce(0.016);
+        now += 0.1;
+        engine.StepOnce(0.016);
+        Assert.AreEqual(1, sink.FrameCalls, "Identical static frames must be suppressed");
+
+        engine.BrightnessPercent = 50;
+        now += 0.1;
+        engine.StepOnce(0.016);
+        Assert.AreEqual(2, sink.FrameCalls);
+        Assert.AreEqual(50, sink.LastBrightness);
+    }
+
+    [TestMethod]
+    [DataRow(60, 10)]
+    [DataRow(30, 10)]
+    [DataRow(15, 10)]
+    public void PerSinkRateLimitingRespectsMaxTargetFps(int fastFps, int slowFps)
+    {
+        double now = 10.0;
+        using var engine = new UnifiedLightingEngine(clockSeconds: () => now) { DispatchSynchronously = true };
+        var fastSink = new FakeSink("fast", LightingSinkKind.PerKeyKeyboard, 128, fastFps);
+        var slowSink = new FakeSink("slow", LightingSinkKind.ZoneKeyboard, 4, slowFps);
+        engine.AddSink(fastSink);
+        engine.AddSink(slowSink);
+        engine.Effect = Effects.Find("rainbow")!;
+
+        // Simulate 0.5 seconds at 60 FPS (30 ticks, 1/60s apart).
+        for (int i = 0; i < 30; i++)
+        {
+            now = 10.0 + i / 60.0;
+            engine.StepOnce(1.0 / 60.0);
+        }
+
+        Assert.IsInRange((int)(fastFps * 0.45), (int)(fastFps * 0.55) + 1, fastSink.FrameCalls);
+        Assert.IsInRange(4, 6, slowSink.FrameCalls);
+    }
+
+    [TestMethod]
+    public void SlowSinkCoalescesOutdatedFramesWithoutBlockingFastSink()
+    {
+        double now = 0.0;
+        using var engine = new UnifiedLightingEngine(clockSeconds: () => now);
+        using var gate = new ManualResetEventSlim(false);
+        using var entered = new ManualResetEventSlim(false);
+
+        var fastSink = new FakeSink("usb", LightingSinkKind.PerKeyKeyboard, 128, 60);
+        var slowSink = new FakeSink("ec", LightingSinkKind.ZoneKeyboard, 4, 60) { BlockGate = gate, EnteredWrite = entered };
+        engine.AddSink(fastSink);
+        engine.AddSink(slowSink);
+
+        var painted = Effects.Painted;
+        painted.Fill(LightingRgb.Black);
+        painted[KeyMap.Find("W")!.Cell] = new LightingRgb(10, 0, 0);
+        engine.Effect = painted;
+
+        // First frame enters slowSink and blocks on gate.
+        now = 1.0;
+        engine.StepOnce(0.016);
+        Assert.IsTrue(entered.Wait(1000));
+        Assert.IsTrue(SpinWait.SpinUntil(() => fastSink.FrameCalls == 1, 1000));
+
+        // While slowSink is still mid-write, produce 3 newer frames — all fastSink frames run immediately,
+        // while slowSink coalesces them down to just the final frame!
+        for (int i = 1; i <= 3; i++)
+        {
+            painted[KeyMap.Find("W")!.Cell] = new LightingRgb((byte)(i * 60), 0, 0);
+            now = 1.0 + i * 0.05;
+            engine.StepOnce(0.05);
+            int expectedFastCalls = i + 1;
+            Assert.IsTrue(SpinWait.SpinUntil(() => fastSink.FrameCalls == expectedFastCalls, 1000),
+                $"fastSink stalled while slowSink was blocked (expected {expectedFastCalls}, got {fastSink.FrameCalls})");
+        }
+
+        // Release slowSink -> it receives the initial blocked frame + at most 1 coalesced latest frame (200, 0, 0).
+        gate.Set();
+        Assert.IsTrue(engine.FlushSinks(2000));
+        Assert.AreEqual(2, slowSink.FrameCalls);
+        Assert.AreEqual(new LightingRgb(180, 0, 0), slowSink.LastFrame![KeyMap.Find("W")!.Cell]);
+    }
+
+    [TestMethod]
+    public void LazyAudioCaptureStartsOnlyWhenNeededAndDisposesImmediately()
+    {
+        int created = 0;
+        CountingAudio? currentAudio = null;
+        using var engine = new UnifiedLightingEngine(audioFactory: () =>
+        {
+            created++;
+            currentAudio = new CountingAudio();
+            return currentAudio;
+        }) { DispatchSynchronously = true };
+
+        engine.Effect = Effects.Static;
+        engine.StepOnce(0.016);
+        Assert.AreEqual(0, created);
+        Assert.IsFalse(engine.HasActiveAudioCapture);
+
+        // Switch to music effect -> audio capture starts lazily.
+        engine.Effect = Effects.Find("spectrum")!;
+        Assert.AreEqual(1, created);
+        Assert.IsTrue(engine.HasActiveAudioCapture);
+        Assert.IsFalse(currentAudio!.Disposed);
+
+        // OverrideAudio (e.g. DemoAudio preview) disposes real loopback immediately.
+        var demo = new DemoAudio();
+        engine.OverrideAudio = demo;
+        Assert.IsFalse(engine.HasActiveAudioCapture);
+        Assert.IsTrue(currentAudio.Disposed);
+
+        // Clear OverrideAudio -> restarts loopback while still on music effect.
+        engine.OverrideAudio = null;
+        Assert.AreEqual(2, created);
+        Assert.IsTrue(engine.HasActiveAudioCapture);
+
+        // Switch to AnimationEffect with Beat music reaction -> keeps audio; pinning frame disposes it.
+        var anim = new KeyAnimation
+        {
+            Name = "beat",
+            Music = "beat",
+            Frames = [new AnimationFrame { Keys = new() { ["W"] = "FF0000" } }],
+        }.Compile();
+        Effects.Animation.Show(anim, pinnedFrame: -1);
+        engine.Effect = Effects.Animation;
+        Assert.IsTrue(engine.HasActiveAudioCapture);
+
+        Effects.Animation.Show(anim, pinnedFrame: 0);
+        engine.NotifyEffectContentChanged();
+        Assert.IsFalse(engine.HasActiveAudioCapture);
+        Assert.IsTrue(currentAudio.Disposed);
+    }
+
+    [TestMethod]
+    public void LazyKeySourceBindsOnlyWhenEffectOrOverlayUsesKeysAndDisposesImmediately()
+    {
+        int created = 0;
+        FakeKeySource? currentSource = null;
+        using var engine = new UnifiedLightingEngine(keySourceFactory: () =>
+        {
+            created++;
+            currentSource = new FakeKeySource();
+            return currentSource;
+        }) { DispatchSynchronously = true };
+
+        engine.Effect = Effects.Static;
+        engine.StepOnce(0.016);
+        Assert.AreEqual(0, created);
+        Assert.IsFalse(engine.HasActiveKeySource);
+
+        // Add typing overlay onto Static -> key source binds lazily.
+        engine.Overlay = Effects.Find("ripple")!;
+        Assert.AreEqual(1, created);
+        Assert.IsTrue(engine.HasActiveKeySource);
+        Assert.IsFalse(currentSource!.Disposed);
+
+        // Emit keypress through source -> reactive overlay lights keys.
+        currentSource.Emit(KeyMap.Find("G")!.Cell);
+        engine.StepOnce(0.016);
+        var preview = new Frame();
+        engine.CopyLatestFrame(preview);
+        Assert.AreNotEqual(LightingRgb.Black, preview[KeyMap.Find("G")!.Cell]);
+
+        // Idle dim -> unbinds & disposes key source.
+        engine.IsIdleDimmed = true;
+        Assert.IsFalse(engine.HasActiveKeySource);
+        Assert.IsTrue(currentSource.Disposed);
+
+        // Un-dim with overlay cleared -> stays unbound.
+        engine.Overlay = null;
+        engine.IsIdleDimmed = false;
+        Assert.AreEqual(1, created);
+        Assert.IsFalse(engine.HasActiveKeySource);
+    }
+
+    [TestMethod]
+    public void MultiSinkSynchronizationSupportsSyncedAndIndependentTargetsAndFrameProjection()
+    {
+        double now = 1.0;
+        using var engine = new UnifiedLightingEngine(clockSeconds: () => now) { DispatchSynchronously = true };
+        var usb = new FakeSink("usb", LightingSinkKind.PerKeyKeyboard, 128, 60);
+        var bar = new FakeSink("bar", LightingSinkKind.LightBar, 3, 30);
+        var logo = new FakeSink("logo", LightingSinkKind.CoverLogo, 1, 30);
+        var modeKey = new FakeSink("mode", LightingSinkKind.ModeKey, 1, 30);
+
+        engine.AddSink(usb);
+        engine.AddSink(bar, new LightingSinkConfig { SyncMode = LightingSinkSyncMode.SyncWithKeyboard, BrightnessPercent = 75 });
+        engine.AddSink(logo, new LightingSinkConfig { SyncMode = LightingSinkSyncMode.IndependentStatic, StaticColor = new LightingRgb(255, 100, 0), BrightnessPercent = 40 });
+        engine.AddSink(modeKey, new LightingSinkConfig { SyncMode = LightingSinkSyncMode.Off });
+
+        engine.UpdateSettings(s => s.Color = new LightingRgb(0, 200, 255));
+        engine.BrightnessPercent = 90;
+        engine.Effect = Effects.Static;
+
+        engine.StepOnce(0.016);
+
+        Assert.AreEqual(1, usb.FrameCalls);
+        Assert.AreEqual(90, usb.LastBrightness);
+        Assert.AreEqual(1, bar.FrameCalls);
+        Assert.AreEqual(75, bar.LastBrightness);
+        Assert.AreEqual(1, logo.StaticCalls);
+        Assert.AreEqual(40, logo.LastBrightness);
+        Assert.AreEqual(new LightingRgb(255, 100, 0), logo.LastStaticColors![0]);
+        Assert.AreEqual(1, modeKey.StaticCalls);
+        Assert.AreEqual(0, modeKey.LastBrightness);
+
+        // Verify FrameProjection onto 3-LED lightbar and 1-LED logo.
+        var barLeds = new LightingRgb[3];
+        FrameProjection.ProjectToLeds(usb.LastFrame!, LightingSinkKind.LightBar, barLeds);
+        foreach (var led in barLeds) Assert.AreEqual(new LightingRgb(0, 200, 255), led);
+
+        var logoLed = new LightingRgb[1];
+        FrameProjection.ProjectToLeds(usb.LastFrame!, LightingSinkKind.CoverLogo, logoLed);
+        Assert.AreEqual(new LightingRgb(0, 200, 255), logoLed[0]);
+    }
+
+    [TestMethod]
+    public void OutputDisabledUpdatesPreviewWithoutTouchingHardwareSinks()
+    {
+        using var engine = new UnifiedLightingEngine { DispatchSynchronously = true, OutputEnabled = false };
+        var usb = new FakeSink("usb", LightingSinkKind.PerKeyKeyboard, 128, 60);
+        engine.AddSink(usb);
+        engine.UpdateSettings(s => s.Color = new LightingRgb(12, 34, 56));
+        engine.Effect = Effects.Static;
+
+        int renderedCount = 0;
+        engine.FrameRendered += () => renderedCount++;
+        engine.StepOnce(0.016);
+
+        Assert.AreEqual(1, renderedCount);
+        Assert.AreEqual(0, usb.FrameCalls);
+        var frame = new Frame();
+        engine.CopyLatestFrame(frame);
+        Assert.AreEqual(new LightingRgb(12, 34, 56), frame[KeyMap.Find("W")!.Cell]);
+    }
+
+    [TestMethod]
+    public void ProfileCaptureAndStoreUseExplicitFolderWithoutTouchingRaptorSenseAppData()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "preysense-lighting-tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var profilesDir = Path.Combine(tempRoot, "profiles");
+            using var engine = new UnifiedLightingEngine { DispatchSynchronously = true };
+            Effects.Painted.Fill(LightingRgb.Black);
+            Effects.Painted[KeyMap.Find("Esc")!.Cell] = new LightingRgb(255, 10, 20);
+            engine.UpdateSettings(s => { s.Color = new LightingRgb(10, 20, 30); s.Color2 = new LightingRgb(40, 50, 60); s.Speed = 1.5; s.AutoColor = true; });
+            engine.BrightnessPercent = 65;
+            engine.Effect = Effects.Find("rainbow")!;
+            engine.Overlay = Effects.Find("ripple")!;
+
+            var profile = Profile.Capture("Gaming", engine);
+            ProfileStore.Save(profile, profilesDir);
+            ProfileStore.SaveSwatches(["00AEC7", "FF0080"], tempRoot);
+            ProfileStore.SaveLast(profile, tempRoot);
+
+            CollectionAssert.AreEqual(new[] { "Gaming" }, ProfileStore.List(profilesDir).ToArray());
+            CollectionAssert.AreEqual(new[] { "00AEC7", "FF0080" }, ProfileStore.LoadSwatches(tempRoot).ToArray());
+            var last = ProfileStore.LoadLast(tempRoot)!;
+            Assert.AreEqual("rainbow", last.Effect);
+            Assert.AreEqual("ripple", last.Overlay);
+            Assert.AreEqual(65, last.Brightness);
+
+            using var restored = new UnifiedLightingEngine { DispatchSynchronously = true };
+            ProfileStore.Load("Gaming", profilesDir)!.ApplyTo(restored);
+            Assert.AreEqual("rainbow", restored.Effect.Id);
+            Assert.AreEqual("ripple", restored.Overlay?.Id);
+            Assert.AreEqual(65, restored.BrightnessPercent);
+            Assert.IsTrue(restored.Settings.AutoColor);
+            Assert.AreEqual(new LightingRgb(255, 10, 20), Effects.Painted[KeyMap.Find("Esc")!.Cell]);
+            Assert.IsFalse(ProfileStore.DefaultRoot.Contains("RaptorSense", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+}

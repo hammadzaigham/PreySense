@@ -8,6 +8,7 @@ using PreySense.Core.Hardware;
 using PreySense.Core.Services;
 using PreySense.Frontend.Services;
 using PreySense.Frontend.Views;
+using PreySense.Gpu;
 using PreySense.Mode;
 
 namespace PreySense.Frontend.ViewModels
@@ -306,7 +307,22 @@ namespace PreySense.Frontend.ViewModels
             async Task<bool> ApplyAndRememberAsync()
             {
                 var source = _currentPowerSource;
-                bool applied = await ApplyModeSwitchCoreAsync(mode);
+                bool protectDisplayReturn = _hw is ProductionHardwareService &&
+                    await NeedsManualDisplayReturnProtectionAsync();
+                if (protectDisplayReturn)
+                    Interlocked.Increment(ref _gameExitRestoreInProgress);
+                bool applied;
+                try
+                {
+                    if (protectDisplayReturn)
+                        await ReleaseNvidiaResourcesAsync();
+                    applied = await ApplyModeSwitchCoreAsync(mode);
+                }
+                finally
+                {
+                    if (protectDisplayReturn)
+                        CompletePowerModeDisplayTransition();
+                }
                 bool confirmed = applied || await Task.Run(() => _hw.TryGetPowerMode(out byte actual) && actual == mode);
                 if (confirmed && source == _currentPowerSource && IsModeAvailable(mode))
                 {
@@ -316,6 +332,20 @@ namespace PreySense.Frontend.ViewModels
                 return applied;
             }
         }
+
+        internal Task<bool> NeedsManualDisplayReturnProtectionAsync() => Task.Run(async () =>
+        {
+            if (!MayNeedAutomaticDisplayReturn(requireNvidiaPanel: true))
+                return false;
+
+            // NVIDIA Control Panel can switch from forced dGPU to Auto with no panel route change.
+            if (!IsGpuNvidiaOnlyActive || _hw.GetNvidiaDisplayPowerState() != 1)
+                return true;
+
+            using var policyLease = await GpuDisplayPolicyGate.EnterAsync();
+            return _hw.GetNvidiaDisplayPowerState() != 1 ||
+                ReadLiveDdsStatus()?.Matches(DdsDisplayMode.NvidiaGpuOnly) != true;
+        });
 
         /// <summary>
         /// First click applies immediately. Further clicks only update the pending mode;
@@ -523,7 +553,9 @@ namespace PreySense.Frontend.ViewModels
         }
 
         /// <returns>False when the Acer mode was not applied (caller must not mark it as last-applied).</returns>
-        private async Task<bool> ApplyModeSwitchCoreAsync(byte mode, bool applyCustomLimits = true, bool applyCpuBoost = true)
+        private async Task<bool> ApplyModeSwitchCoreAsync(byte mode, bool applyCustomLimits = true,
+            bool applyCpuBoost = true, bool applyProcessorPolicy = true, bool restoreFanProfile = true,
+            bool manageGpuPowerCap = true, bool applySavedCpuLimits = true)
         {
             if (!IsModeAvailable(mode)) return false;
             if (applyCustomLimits && IsHardwareTuningEnabled)
@@ -531,7 +563,7 @@ namespace PreySense.Frontend.ViewModels
                 IsBusy = true;
                 try
                 {
-                    var result = await Task.Run(() => ApplySavedDriverTuning(mode));
+                    var result = await Task.Run(() => ApplySavedDriverTuning(mode, manageGpuPowerCap, applySavedCpuLimits));
                     if (!result.Success) throw new InvalidOperationException(result.Status);
                     DiagnosticMessage = result.Status;
                 }
@@ -585,9 +617,13 @@ namespace PreySense.Frontend.ViewModels
                 DiagnosticMessage = "Mode selected, but CPU boost failed.";
             if (WindowsPowerPolicyApplier is not null)
                 await ApplyWindowsPowerPolicyAsync(mode);
-            await ApplyCpuProcessorPolicyForModeAsync(mode);
+            // Game callers that apply and verify their own effective processor policy
+            // must not write the inherited policy first.
+            if (applyProcessorPolicy)
+                await ApplyCpuProcessorPolicyForModeAsync(mode);
             // OnPowerModeChanged skips RestoreFanMode while the mode-switch gate is held — load here.
-            await Task.Run(RestoreFanMode).ConfigureAwait(true);
+            if (restoreFanProfile)
+                await Task.Run(RestoreFanMode);
             QueuePersistSessionSettings();
             return true;
         }
@@ -788,7 +824,10 @@ namespace PreySense.Frontend.ViewModels
                 _suppressPowerProfile = true;
                 BatteryPowerModeIndex = oldValue;
                 _suppressPowerProfile = false;
-                _ = SetModeAsync(ProfileManager.BatterySourceProfileModeOrDefault(newValue));
+                _ = SetModeAsync(ProfileManager.ResolveFallbackMode(
+                    ProfileManager.BatterySourceProfileModeOrDefault(newValue),
+                    SupportedPowerModes,
+                    PowerSourceKind.Battery));
                 return;
             }
 

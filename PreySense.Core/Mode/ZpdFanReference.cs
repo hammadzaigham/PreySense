@@ -19,15 +19,8 @@ internal static class ZpdFanReference
             ZpcFanReference.GetFactorySlot(fanm, variantBit)]]));
 
     // Vantage DSDT _Q30 copies the mode index to CAUM. HIDA assigns it to FANM before EC command 0x83.
-    internal static int GetExpectedFanm(byte wmiMode) => wmiMode switch
-    {
-        0x05 => 0, // Turbo
-        0x04 => 1, // Performance
-        0x01 => 2, // Balanced
-        0x00 => 3, // Quiet
-        0x06 => 4, // Eco
-        _ => -1
-    };
+    internal static int GetExpectedFanm(byte wmiMode) =>
+        QuantaFanSlotMapping.Standard.TryGetSlot(wmiMode, out int slot) ? slot : -1;
 
     private static readonly int[] SlotToDistinctTable = [0, 1, 2, 3, 3, 0, 1, 4, 5, 5];
 

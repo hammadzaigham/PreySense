@@ -93,6 +93,34 @@ namespace PreySense.Frontend.Controls
             set => SetValue(OffTextProperty, value);
         }
 
+        public static readonly DependencyProperty WarningVisibilityProperty =
+            DependencyProperty.Register(
+                nameof(WarningVisibility),
+                typeof(Visibility),
+                typeof(SettingSwitchRow),
+                new PropertyMetadata(Visibility.Collapsed));
+
+        public Visibility WarningVisibility
+        {
+            get => (Visibility)GetValue(WarningVisibilityProperty);
+            set => SetValue(WarningVisibilityProperty, value);
+        }
+
+        public static readonly DependencyProperty WarningToolTipProperty =
+            DependencyProperty.Register(
+                nameof(WarningToolTip),
+                typeof(string),
+                typeof(SettingSwitchRow),
+                new PropertyMetadata(null));
+
+        public string? WarningToolTip
+        {
+            get => (string?)GetValue(WarningToolTipProperty);
+            set => SetValue(WarningToolTipProperty, value);
+        }
+
+        internal FrameworkElement WarningIconElement => WarningIcon;
+
         public static readonly DependencyProperty CommandProperty =
             DependencyProperty.Register(
                 nameof(Command),

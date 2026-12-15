@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Linq;
+using System.Xml.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PreySense.Core.Services;
 using PreySense.Helpers;
@@ -203,7 +205,7 @@ namespace PreySense.Tests
             // Switch to NVIDIA GPU Only (2)
             await vm.SetGpuMuxModeAsync(2);
             Assert.AreEqual(2, vm.ActiveGpuMuxMode);
-            Assert.AreEqual("NVIDIA GPU Only", vm.GpuMuxModeName);
+            Assert.AreEqual("dGPU", vm.GpuMuxModeName);
             Assert.IsTrue(vm.IsGpuNvidiaOnlyActive);
             Assert.IsFalse(vm.IsGpuAutoActive);
             Assert.IsFalse(vm.IsGpuOptimusActive);
@@ -212,6 +214,28 @@ namespace PreySense.Tests
             // CRITICAL: Advanced Optimus is a Windows runtime feature!
             // Switching between Auto, Optimus, and NVIDIA GPU Only must NEVER invoke the BIOS ACPI MUX.
             Assert.AreEqual(0, hw.SetGpuMuxModeCallCount, "Advanced Optimus must NEVER touch BIOS MUX via SetGpuMuxMode.");
+        }
+
+        [TestMethod]
+        public void DashboardGpuTilesUseTheSameOrderAndDgpuLabelAcrossCultures()
+        {
+            var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+            var frontend = Path.Combine(root, "PreySense.Frontend");
+            var xaml = XDocument.Load(Path.Combine(frontend, "MainWindow.xaml"));
+            var tiles = xaml.Descendants().Single(element =>
+                (string?)element.Attribute("Columns") == "{Binding GpuModeTileColumns}");
+            CollectionAssert.AreEqual(
+                new[] { "1", "0", "2", "igpu", "{Binding SetBiosDiscreteGpuCommand}" },
+                tiles.Elements().Select(tile => (string?)tile.Attribute("CommandParameter") ??
+                    (string?)tile.Attribute("Command")).ToArray());
+            Assert.IsTrue(tiles.Elements().ElementAt(2).Descendants().Any(element =>
+                (string?)element.Attribute("Text") == "{loc:Translate Advanced_Optimus}"));
+            foreach (var suffix in new[] { "", ".es-ES", ".fr-FR", ".hi-IN", ".tr-TR", ".zh-CN", ".zh-TW" })
+            {
+                var resources = XDocument.Load(Path.Combine(frontend, "Localization", $"Strings{suffix}.resx"));
+                Assert.AreEqual("dGPU", resources.Root!.Elements("data")
+                    .Single(data => (string?)data.Attribute("name") == "Advanced_Optimus").Element("value")!.Value);
+            }
         }
 
         [TestMethod]

@@ -190,14 +190,21 @@ try {
             $sizes += [pscustomobject]@{ Device = $d; Size = "ERROR:$($_.Exception.Message)" }
         }
     }
-    # Effect combo if present
+    # Studio tabs & effect combo if present (Keyboard editor)
     try {
-        Invoke-Ui @('-Select', 'Lighting.ComboLightingMode', '-Option', 'Dynamic', '-Window', 'Lighting', '-ProcessId', "$AppProcessId") | Out-Null
-        Start-Sleep -Milliseconds 400
-        $lighting.AfterDynamic = (SizeOf (Get-Win $AppProcessId 'Lighting.Window'))
-        Invoke-Ui @('-Select', 'Lighting.ComboLightingMode', '-Option', 'Static', '-Window', 'Lighting', '-ProcessId', "$AppProcessId") | Out-Null
-        Start-Sleep -Milliseconds 400
+        foreach ($tabId in @('Lighting.TabGallery', 'Lighting.TabAnimations', 'Lighting.TabLighting')) {
+            if ($ltree -match [regex]::Escape($tabId)) {
+                Invoke-Ui @('-Invoke', $tabId, '-Window', 'Lighting', '-ProcessId', "$AppProcessId") | Out-Null
+                Start-Sleep -Milliseconds 350
+                $lighting["Tab_$($tabId.Split('.')[-1])"] = (SizeOf (Get-Win $AppProcessId 'Lighting.Window'))
+            }
+        }
+        Invoke-Ui @('-Select', 'Lighting.ComboSoftwareSelect', '-Option', 'Static Color', '-Window', 'Lighting', '-ProcessId', "$AppProcessId") | Out-Null
+        Start-Sleep -Milliseconds 350
         $lighting.AfterStatic = (SizeOf (Get-Win $AppProcessId 'Lighting.Window'))
+        Invoke-Ui @('-Select', 'Lighting.ComboSoftwareSelect', '-Option', 'Mode', '-Window', 'Lighting', '-ProcessId', "$AppProcessId") | Out-Null
+        Start-Sleep -Milliseconds 350
+        $lighting.AfterMode = (SizeOf (Get-Win $AppProcessId 'Lighting.Window'))
     } catch {
         $lighting.EffectError = $_.Exception.Message
     }
