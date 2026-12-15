@@ -2109,4 +2109,358 @@
   <data name="CPU_Thermal_Limit_Apply_Failed" xml:space="preserve">
     <value>無法套用或確認 CPU 溫度上限。</value>
   </data>
+  <data name="All" xml:space="preserve">
+    <value>全部</value>
+  </data>
+  <data name="Delete" xml:space="preserve">
+    <value>刪除</value>
+  </data>
+  <data name="Export" xml:space="preserve">
+    <value>匯出</value>
+  </data>
+  <data name="Lighting_Tab_Gallery" xml:space="preserve">
+    <value>效果圖庫</value>
+  </data>
+  <data name="Lighting_Tab_Animations" xml:space="preserve">
+    <value>動畫</value>
+  </data>
+  <data name="Lighting_Three_Zone_Badge" xml:space="preserve">
+    <value>3 分區</value>
+  </data>
+  <data name="Lighting_Four_Zone_Badge" xml:space="preserve">
+    <value>4 分區</value>
+  </data>
+  <data name="Lighting_Badge_Audio" xml:space="preserve">
+    <value>♪ 音訊同步</value>
+  </data>
+  <data name="Lighting_Demo_Audio" xml:space="preserve">
+    <value>示範節拍</value>
+  </data>
+  <data name="Lighting_Keyboard_Preview_Hint" xml:space="preserve">
+    <value>開啟拖曳上色時點按或拖曳按鍵即可上色；右鍵可清除。</value>
+  </data>
+  <data name="Lighting_Follow_Mode_Desc" xml:space="preserve">
+    <value>色彩與亮度會自動跟隨目前運作模式。</value>
+  </data>
+  <data name="Lighting_Customize_Mode_Colors" xml:space="preserve">
+    <value>自訂模式色彩</value>
+  </data>
+  <data name="Lighting_Search_Effects" xml:space="preserve">
+    <value>搜尋效果</value>
+  </data>
+  <data name="Lighting_Browse_Gallery" xml:space="preserve">
+    <value>瀏覽圖庫</value>
+  </data>
+  <data name="Lighting_Favorites" xml:space="preserve">
+    <value>我的最愛</value>
+  </data>
+  <data name="Lighting_Favorite_Tooltip" xml:space="preserve">
+    <value>加到最愛：釘選至燈效分頁頂端</value>
+  </data>
+  <data name="Lighting_No_Favorites" xml:space="preserve">
+    <value>尚無最愛效果。請在效果圖庫中點選星號加入。</value>
+  </data>
+  <data name="Lighting_No_Matching_Effects" xml:space="preserve">
+    <value>找不到符合的效果。</value>
+  </data>
+  <data name="Lighting_Typing_Overlay" xml:space="preserve">
+    <value>打字疊加效果</value>
+  </data>
+  <data name="Lighting_Colors_Header" xml:space="preserve">
+    <value>色彩</value>
+  </data>
+  <data name="Lighting_Color_1" xml:space="preserve">
+    <value>色彩 1</value>
+  </data>
+  <data name="Lighting_Color_2" xml:space="preserve">
+    <value>色彩 2</value>
+  </data>
+  <data name="Lighting_Eyedropper" xml:space="preserve">
+    <value>滴管</value>
+  </data>
+  <data name="Lighting_Eyedropper_Tooltip" xml:space="preserve">
+    <value>從鍵盤預覽中的任意按鍵吸取色彩</value>
+  </data>
+  <data name="Lighting_Saved_Swatches" xml:space="preserve">
+    <value>色票</value>
+  </data>
+  <data name="Lighting_Save_Swatch_Tooltip" xml:space="preserve">
+    <value>將目前色彩儲存為色票</value>
+  </data>
+  <data name="Lighting_Right_Click_Remove" xml:space="preserve">
+    <value>右鍵移除</value>
+  </data>
+  <data name="Lighting_Auto_Color" xml:space="preserve">
+    <value>自動色彩（彩虹）</value>
+  </data>
+  <data name="Lighting_Fill_All" xml:space="preserve">
+    <value>全部填滿</value>
+  </data>
+  <data name="Lighting_Clear_All" xml:space="preserve">
+    <value>清除</value>
+  </data>
+  <data name="Lighting_Play_All" xml:space="preserve">
+    <value>全部輪播</value>
+  </data>
+  <data name="Lighting_Play_All_Tooltip" xml:space="preserve">
+    <value>依序在鍵盤上輪播所有顯示的效果</value>
+  </data>
+  <data name="Lighting_Showcase_Seconds_0" xml:space="preserve">
+    <value>每個 {0} 秒</value>
+  </data>
+  <data name="Lighting_Showcase_Progress_0_1" xml:space="preserve">
+    <value>展示：第 {0} / {1} 個</value>
+  </data>
+  <data name="Lighting_Previous" xml:space="preserve">
+    <value>上一個</value>
+  </data>
+  <data name="Lighting_Next" xml:space="preserve">
+    <value>下一個</value>
+  </data>
+  <data name="Lighting_Keep_Effect" xml:space="preserve">
+    <value>保留此效果</value>
+  </data>
+  <data name="Lighting_Stop" xml:space="preserve">
+    <value>停止</value>
+  </data>
+  <data name="Lighting_Playing" xml:space="preserve">
+    <value>播放中</value>
+  </data>
+  <data name="Lighting_Tag_Music" xml:space="preserve">
+    <value>音樂</value>
+  </data>
+  <data name="Lighting_Tag_Typing" xml:space="preserve">
+    <value>打字</value>
+  </data>
+  <data name="Lighting_Tag_Hardware" xml:space="preserve">
+    <value>硬體內建</value>
+  </data>
+  <data name="Lighting_Cat_Basic" xml:space="preserve">
+    <value>基本</value>
+  </data>
+  <data name="Lighting_Cat_Animated" xml:space="preserve">
+    <value>動態</value>
+  </data>
+  <data name="Lighting_Cat_Ambient" xml:space="preserve">
+    <value>氛圍</value>
+  </data>
+  <data name="Lighting_Cat_Patterns" xml:space="preserve">
+    <value>圖案</value>
+  </data>
+  <data name="Lighting_Cat_Nature" xml:space="preserve">
+    <value>自然</value>
+  </data>
+  <data name="Lighting_Cat_Space" xml:space="preserve">
+    <value>太空</value>
+  </data>
+  <data name="Lighting_Cat_Retro" xml:space="preserve">
+    <value>復古</value>
+  </data>
+  <data name="Lighting_Cat_SciFi" xml:space="preserve">
+    <value>科幻</value>
+  </data>
+  <data name="Lighting_Cat_Celebrations" xml:space="preserve">
+    <value>節慶</value>
+  </data>
+  <data name="Lighting_Cat_Handy" xml:space="preserve">
+    <value>實用</value>
+  </data>
+  <data name="Lighting_Cat_Music" xml:space="preserve">
+    <value>音樂</value>
+  </data>
+  <data name="Lighting_Cat_Typing" xml:space="preserve">
+    <value>打字</value>
+  </data>
+  <data name="Lighting_Cat_Keyboard" xml:space="preserve">
+    <value>鍵盤內建</value>
+  </data>
+  <data name="Lighting_CatDesc_Basic" xml:space="preserve">
+    <value>純色、按鍵上色與自訂動畫。</value>
+  </data>
+  <data name="Lighting_CatDesc_Animated" xml:space="preserve">
+    <value>經典動態燈光效果。</value>
+  </data>
+  <data name="Lighting_CatDesc_Ambient" xml:space="preserve">
+    <value>柔和沉靜的燈效，適合工作或夜間。</value>
+  </data>
+  <data name="Lighting_CatDesc_Patterns" xml:space="preserve">
+    <value>流動的幾何圖形與色彩場。</value>
+  </data>
+  <data name="Lighting_CatDesc_Nature" xml:space="preserve">
+    <value>水流、火焰、天候與自然律動。</value>
+  </data>
+  <data name="Lighting_CatDesc_Space" xml:space="preserve">
+    <value>星辰、星系與宇宙奇觀。</value>
+  </data>
+  <data name="Lighting_CatDesc_Retro" xml:space="preserve">
+    <value>經典街機遊戲與像素時代動畫。</value>
+  </data>
+  <data name="Lighting_CatDesc_SciFi" xml:space="preserve">
+    <value>掃描光束、電路紋理與科幻能量。</value>
+  </data>
+  <data name="Lighting_CatDesc_Celebrations" xml:space="preserve">
+    <value>適合節日與慶典的歡慶燈效。</value>
+  </data>
+  <data name="Lighting_CatDesc_Handy" xml:space="preserve">
+    <value>實用配置：時鐘、遊戲按鍵與專注計時器。</value>
+  </data>
+  <data name="Lighting_CatDesc_Music" xml:space="preserve">
+    <value>即時跟隨系統音訊節奏變化。</value>
+  </data>
+  <data name="Lighting_CatDesc_Typing" xml:space="preserve">
+    <value>對每一次按鍵做出動態反應。</value>
+  </data>
+  <data name="Lighting_CatDesc_Keyboard" xml:space="preserve">
+    <value>由鍵盤控制器直接執行的硬體燈效。</value>
+  </data>
+  <data name="Lighting_Anim_New" xml:space="preserve">
+    <value>新增</value>
+  </data>
+  <data name="Lighting_Anim_From_Starter" xml:space="preserve">
+    <value>從範本建立</value>
+  </data>
+  <data name="Lighting_Anim_Starter_Tooltip" xml:space="preserve">
+    <value>使用畫筆色彩從現成範本建立動畫</value>
+  </data>
+  <data name="Lighting_Anim_Duplicate" xml:space="preserve">
+    <value>複製</value>
+  </data>
+  <data name="Lighting_Anim_Name_Placeholder" xml:space="preserve">
+    <value>動畫名稱</value>
+  </data>
+  <data name="Lighting_Anim_Rename" xml:space="preserve">
+    <value>重新命名</value>
+  </data>
+  <data name="Lighting_Anim_Paint_Hint" xml:space="preserve">
+    <value>點按或拖曳按鍵繪製所選影格 · 右鍵清除。</value>
+  </data>
+  <data name="Lighting_Anim_Play" xml:space="preserve">
+    <value>播放</value>
+  </data>
+  <data name="Lighting_Anim_Selected_Frame" xml:space="preserve">
+    <value>所選影格</value>
+  </data>
+  <data name="Lighting_Anim_Hold_Seconds" xml:space="preserve">
+    <value>停留時間 (秒)</value>
+  </data>
+  <data name="Lighting_Anim_Fade_Seconds" xml:space="preserve">
+    <value>漸變時間 (秒)</value>
+  </data>
+  <data name="Lighting_Anim_Apply_Times_All" xml:space="preserve">
+    <value>將時間套用至所有影格</value>
+  </data>
+  <data name="Lighting_Anim_New_Frame" xml:space="preserve">
+    <value>新增影格</value>
+  </data>
+  <data name="Lighting_Anim_Copy_Frame" xml:space="preserve">
+    <value>複製影格</value>
+  </data>
+  <data name="Lighting_Anim_Delete_Frame" xml:space="preserve">
+    <value>刪除影格</value>
+  </data>
+  <data name="Lighting_Anim_Move_Earlier" xml:space="preserve">
+    <value>向前移動</value>
+  </data>
+  <data name="Lighting_Anim_Move_Later" xml:space="preserve">
+    <value>向後移動</value>
+  </data>
+  <data name="Lighting_Anim_Undo" xml:space="preserve">
+    <value>復原</value>
+  </data>
+  <data name="Lighting_Anim_Redo" xml:space="preserve">
+    <value>重做</value>
+  </data>
+  <data name="Lighting_Anim_Shift_Copy" xml:space="preserve">
+    <value>複製並平移一鍵</value>
+  </data>
+  <data name="Lighting_Anim_Music_Sync" xml:space="preserve">
+    <value>音樂同步</value>
+  </data>
+  <data name="Lighting_Music_Beat" xml:space="preserve">
+    <value>隨節拍切換</value>
+  </data>
+  <data name="Lighting_Music_Speed" xml:space="preserve">
+    <value>音量越大越快</value>
+  </data>
+  <data name="Lighting_Music_Pulse" xml:space="preserve">
+    <value>隨重低音脈動</value>
+  </data>
+  <data name="Lighting_Anim_Brush" xml:space="preserve">
+    <value>畫筆</value>
+  </data>
+  <data name="Lighting_Anim_Capture_Current" xml:space="preserve">
+    <value>擷取目前鍵盤畫面</value>
+  </data>
+  <data name="Lighting_Anim_Default_Stem" xml:space="preserve">
+    <value>動畫</value>
+  </data>
+  <data name="Lighting_Anim_Empty" xml:space="preserve">
+    <value>尚無動畫。請點選新增開始建立。</value>
+  </data>
+  <data name="Lighting_Anim_Frame_0_of_1" xml:space="preserve">
+    <value>第 {0} / {1} 格</value>
+  </data>
+  <data name="Lighting_Anim_One_Per_Beat" xml:space="preserve">
+    <value>每拍一格</value>
+  </data>
+  <data name="Lighting_Anim_Loop_Seconds_0" xml:space="preserve">
+    <value>單次循環 {0:0.##} 秒</value>
+  </data>
+  <data name="Lighting_Anim_Load_Failed_0" xml:space="preserve">
+    <value>無法讀取動畫「{0}」。</value>
+  </data>
+  <data name="Lighting_Anim_Exists_0" xml:space="preserve">
+    <value>已有命名為「{0}」的動畫。</value>
+  </data>
+  <data name="Lighting_Anim_Import_Title" xml:space="preserve">
+    <value>匯入燈光動畫</value>
+  </data>
+  <data name="Lighting_Anim_Export_Title" xml:space="preserve">
+    <value>匯出燈光動畫</value>
+  </data>
+  <data name="Lighting_Anim_Exported" xml:space="preserve">
+    <value>已匯出動畫。</value>
+  </data>
+  <data name="Lighting_Confirm_Delete" xml:space="preserve">
+    <value>確認刪除</value>
+  </data>
+  <data name="Lighting_Error_FileNotFound" xml:space="preserve">
+    <value>找不到動畫檔案。</value>
+  </data>
+  <data name="Lighting_Error_FileTooLarge" xml:space="preserve">
+    <value>動畫檔案超過 5 MB 上限。</value>
+  </data>
+  <data name="Lighting_Error_InvalidAnimation" xml:space="preserve">
+    <value>無效的燈光動畫 JSON 檔案。</value>
+  </data>
+  <data name="Lighting_Profiles_Header" xml:space="preserve">
+    <value>燈效設定檔</value>
+  </data>
+  <data name="Lighting_Profile_Load" xml:space="preserve">
+    <value>載入</value>
+  </data>
+  <data name="Lighting_Profile_Name_Placeholder" xml:space="preserve">
+    <value>設定檔名稱</value>
+  </data>
+  <data name="Lighting_Profile_Name_Required" xml:space="preserve">
+    <value>請先輸入設定檔名稱。</value>
+  </data>
+  <data name="Lighting_Profile_Load_Failed_0" xml:space="preserve">
+    <value>無法讀取設定檔「{0}」。</value>
+  </data>
+  <data name="Lighting_Profile_Loaded_0" xml:space="preserve">
+    <value>已載入設定檔「{0}」。</value>
+  </data>
+  <data name="Lighting_Profile_Deleted_0" xml:space="preserve">
+    <value>已刪除設定檔「{0}」。</value>
+  </data>
+  <data name="Lighting_Profile_Saved_0" xml:space="preserve">
+    <value>已儲存設定檔「{0}」。</value>
+  </data>
+  <data name="Lighting_Anim_Undo_Tooltip" xml:space="preserve">
+    <value>復原 (Ctrl+Z)</value>
+  </data>
+  <data name="Lighting_Anim_Redo_Tooltip" xml:space="preserve">
+    <value>重做 (Ctrl+Y)</value>
+  </data>
 </root>

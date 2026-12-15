@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using PreySense.Frontend.Controls.Lighting;
 using PreySense.Frontend.ViewModels;
 using PreySense.Rgb;
 
@@ -74,28 +75,23 @@ public static class KeyboardLayoutGeometry
             _ => key
         };
 
-        // Number row
         Add("`", 0, row1, 50, rowH, CapLabel("`"));
         Run(["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="], 57, row1, CapLabel);
         Add("BACKSPACE", 828, row1, 117, rowH, "Backspace");
 
-        // Top letter row
         Add("TAB", 0, row2, 75, rowH, "Tab");
         Run(["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "[", "]"], 87, row2, CapLabel);
         Add("\\", 859, row2, 86, rowH, CapLabel("\\"));
 
-        // Home row
         Add("CAPSLOCK", 0, row3, 87, rowH, "Caps Lock");
         Run(["A", "S", "D", "F", "G", "H", "J", "K", "L", ";", "'"], 97, row3, CapLabel);
         Add("ENTER", 805, row3, 140, rowH, "Enter");
 
-        // Bottom letter row
         Add("LEFTSHIFT", 0, row4, 117, rowH, "Shift");
         Run(["Z", "X", "C", "V", "B", "N", "M", ",", ".", "/"], 129, row4, CapLabel);
         Add("RIGHTSHIFT", 773, row4, 112, rowH, "Shift");
         Add("UPARROW", 897, row4, 50, rowH, "▲");
 
-        // Space row: right arrow sits under the first numpad column.
         Run(["LEFTCONTROL", "LEFTFN", "LEFTWINDOWS", "LEFTALT"], 0, row5, k => k switch
         {
             "LEFTCONTROL" => "Ctrl", "LEFTFN" => "Fn", "LEFTWINDOWS" => "Win", "LEFTALT" => "Alt", _ => k
@@ -107,7 +103,6 @@ public static class KeyboardLayoutGeometry
         Add("DOWNARROW", 897, row5, 50, rowH, "▼");
         Add("RIGHTARROW", 961, row5, 50, rowH, "▶");
 
-        // Numpad
         (string Key, string Label)[][] numpad =
         [
             [("PREDATORSENSE", "P"), ("NUMLOCK", "Num"), ("NUM/", "/"), ("NUM*", "*")],
@@ -206,19 +201,29 @@ public static class KeyboardLayoutGeometry
             string name = Normalize(key.Name);
             if (positions.TryGetValue(name, out var position) && used.Add(name))
             {
-                string label = position.Label switch { "INSERT" => "Ins", "HOME" => "Home", "PAGEUP" => "PgUp", "DELETE" => "Del", "END" => "End", "PAGEDOWN" => "PgDn",
-                    "NUMLOCK" => "Num", "MUTE" => "Mute", "VOLUMEDOWN" => "Vol−", "VOLUMEUP" => "Vol+", "POWER" => "Power", _ => position.Label.StartsWith("NUM", StringComparison.Ordinal) ? position.Label[3..] : position.Label };
+                string label = position.Label switch
+                {
+                    "INSERT" => "Ins", "HOME" => "Home", "PAGEUP" => "PgUp", "DELETE" => "Del", "END" => "End", "PAGEDOWN" => "PgDn",
+                    "NUMLOCK" => "Num", "MUTE" => "Mute", "VOLUMEDOWN" => "Vol−", "VOLUMEUP" => "Vol+", "POWER" => "Power",
+                    _ => position.Label.StartsWith("NUM", StringComparison.Ordinal) ? position.Label[3..] : position.Label
+                };
                 result.Add(new(key.Index, key.Name, label, new Rect(position.X * 40, position.Y * 40, position.W * 40 - 4, position.H * 40 - 4)));
             }
             else
             {
-                // Preserve vendor-specific keys without inventing their physical location.
                 result.Add(new(key.Index, key.Name, key.Name, new Rect(extraX * 40, extraY * 40, 56, 36)));
                 extraX += 1.5;
                 if (extraX > (numberPad ? 21 : 17)) { extraX = 0; extraY += 1.1; }
             }
         }
         return result;
+    }
+
+    /// <summary>Builds physical PH16-71 placements mapped to 128-cell indices for studio previews, 3-zone, and 4-zone keyboards.</summary>
+    public static IReadOnlyList<KeyboardKeyPlacement> BuildCellPreviewLayout()
+    {
+        var infos = LightingCellGeometry.Keys.Select(k => new LightingLedInfo(k.Cell, k.OemName)).ToArray();
+        return BuildPh1671(infos);
     }
 
     private static string Normalize(string name)
@@ -253,9 +258,30 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         new FrameworkPropertyMetadata(false));
     public static readonly DependencyProperty PaintColorHexProperty = DependencyProperty.Register(nameof(PaintColorHex), typeof(string), typeof(RgbKeyboardLayout),
         new FrameworkPropertyMetadata(null));
+    public static readonly DependencyProperty IsEyedropperActiveProperty = DependencyProperty.Register(nameof(IsEyedropperActive), typeof(bool), typeof(RgbKeyboardLayout),
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault, (d, _) => ((RgbKeyboardLayout)d).UpdateCursor()));
+    public static readonly DependencyProperty ZoneCountProperty = DependencyProperty.Register(nameof(ZoneCount), typeof(int), typeof(RgbKeyboardLayout),
+        new FrameworkPropertyMetadata(0, (d, _) => ((RgbKeyboardLayout)d).Rebuild()));
+    public static readonly DependencyProperty UseCellPreviewLayoutProperty = DependencyProperty.Register(nameof(UseCellPreviewLayout), typeof(bool), typeof(RgbKeyboardLayout),
+        new FrameworkPropertyMetadata(false, (d, _) => ((RgbKeyboardLayout)d).Rebuild()));
+
     public IEnumerable<LightingLedEditor>? KeysSource { get => (IEnumerable<LightingLedEditor>?)GetValue(KeysSourceProperty); set => SetValue(KeysSourceProperty, value); }
     public LightingLedEditor? SelectedKey { get => (LightingLedEditor?)GetValue(SelectedKeyProperty); set => SetValue(SelectedKeyProperty, value); }
     public IList<LightingLedEditor>? SelectedKeys { get => (IList<LightingLedEditor>?)GetValue(SelectedKeysProperty); set => SetValue(SelectedKeysProperty, value); }
+    public string CommonColorHex { get => (string)GetValue(CommonColorHexProperty); set => SetValue(CommonColorHexProperty, value); }
+    public bool UseIndividualColors { get => (bool)GetValue(UseIndividualColorsProperty); set => SetValue(UseIndividualColorsProperty, value); }
+    public bool IsPaintMode { get => (bool)GetValue(IsPaintModeProperty); set => SetValue(IsPaintModeProperty, value); }
+    public string? PaintColorHex { get => (string?)GetValue(PaintColorHexProperty); set => SetValue(PaintColorHexProperty, value); }
+    public bool IsEyedropperActive { get => (bool)GetValue(IsEyedropperActiveProperty); set => SetValue(IsEyedropperActiveProperty, value); }
+    /// <summary>0 = per-key layout from KeysSource; 3 or 4 = physical keyboard rendered with 3 or 4 lighting zones.</summary>
+    public int ZoneCount { get => (int)GetValue(ZoneCountProperty); set => SetValue(ZoneCountProperty, value); }
+    /// <summary>When true, builds the 128-cell PH16-71 physical layout even without KeysSource (used by Animation/Live Preview).</summary>
+    public bool UseCellPreviewLayout { get => (bool)GetValue(UseCellPreviewLayoutProperty); set => SetValue(UseCellPreviewLayoutProperty, value); }
+
+    public event Action? StrokeStarted;
+    public event Action<int, string, bool>? KeyPainted;
+    public event EventHandler<Color>? KeyColorPicked;
+
     private readonly List<LightingLedEditor> _localSelection = new();
     private IList<LightingLedEditor> Selection => SelectedKeys ?? _localSelection;
     private Point? _dragStart;
@@ -264,10 +290,6 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     private Rect? _selectionRectangle;
     private LightingLedEditor[] _selectionBeforeDrag = Array.Empty<LightingLedEditor>();
     private int? _anchor;
-    public string CommonColorHex { get => (string)GetValue(CommonColorHexProperty); set => SetValue(CommonColorHexProperty, value); }
-    public bool UseIndividualColors { get => (bool)GetValue(UseIndividualColorsProperty); set => SetValue(UseIndividualColorsProperty, value); }
-    public bool IsPaintMode { get => (bool)GetValue(IsPaintModeProperty); set => SetValue(IsPaintModeProperty, value); }
-    public string? PaintColorHex { get => (string?)GetValue(PaintColorHexProperty); set => SetValue(PaintColorHexProperty, value); }
     private readonly List<LightingLedEditor> _keys = new();
     private readonly Dictionary<int, LightingLedEditor> _keysByIndex = new();
     private readonly Dictionary<int, FormattedText> _cachedKeyTexts = new();
@@ -277,9 +299,17 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     private double _lastTextDpi = double.NaN;
     private IReadOnlyList<KeyboardKeyPlacement> _placements = Array.Empty<KeyboardKeyPlacement>();
     private bool _listening;
+    private bool _isZoneLayout;
+
+    // Live frame buffer (128 cells) for zero-allocation-per-frame animated previews
+    private readonly LightingRgb[] _liveFrame = new LightingRgb[LightingCellGeometry.CellCount];
+    private bool _hasLiveFrame;
+
     public RgbKeyboardLayout()
     {
-        Focusable = true; Cursor = Cursors.Hand; ClipToBounds = true;
+        Focusable = true;
+        Cursor = Cursors.Hand;
+        ClipToBounds = true;
         SetResourceReference(KeyBackgroundProperty, "ButtonMainBrush");
         SetResourceReference(KeyForegroundProperty, "TextPrimaryBrush");
         SetResourceReference(KeyAccentProperty, "AccentBrush");
@@ -319,6 +349,61 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         return brush;
     }
 
+    private void UpdateCursor() => Cursor = IsEyedropperActive ? Cursors.Cross : Cursors.Hand;
+
+    /// <summary>Updates the live 128-cell frame rendered on the keyboard preview without allocating per-key objects.</summary>
+    public void UpdateLiveFrame(ReadOnlySpan<LightingRgb> cells)
+    {
+        int count = Math.Min(cells.Length, _liveFrame.Length);
+        bool changed = !_hasLiveFrame;
+        if (!changed && cells[..count].SequenceEqual(_liveFrame.AsSpan(0, count)))
+            return;
+
+        cells[..count].CopyTo(_liveFrame);
+        if (count < _liveFrame.Length)
+            Array.Clear(_liveFrame, count, _liveFrame.Length - count);
+        _hasLiveFrame = true;
+        InvalidateVisual();
+    }
+
+    /// <summary>Returns the currently displayed color for a cell/key index.</summary>
+    public Color GetDisplayedColor(int indexOrCell)
+    {
+        if (_hasLiveFrame)
+        {
+            int cell = indexOrCell;
+            if (_isZoneLayout && ZoneCount is 3 or 4)
+            {
+                Span<LightingRgb> zones = stackalloc LightingRgb[ZoneCount];
+                LightingCellGeometry.AverageIntoZones(_liveFrame, zones);
+                int z = LightingCellGeometry.ZoneOf(cell, ZoneCount);
+                return z >= 0 && z < zones.Length ? zones[z].ToMediaColor() : Colors.Black;
+            }
+            if (cell is >= 0 and < LightingCellGeometry.CellCount)
+                return _liveFrame[cell].ToMediaColor();
+        }
+
+        if (_isZoneLayout && ZoneCount is 3 or 4)
+        {
+            int z = LightingCellGeometry.ZoneOf(indexOrCell, ZoneCount);
+            if (z >= 0 && _keysByIndex.TryGetValue(z, out var zoneKey) && TryParseHexColor(zoneKey.ColorHex, out var zCol))
+                return zCol;
+        }
+
+        if (_keysByIndex.TryGetValue(indexOrCell, out var editor) && UseIndividualColors && TryParseHexColor(editor.ColorHex, out var col))
+            return col;
+
+        return TryParseHexColor(CommonColorHex, out var common) ? common : Color.FromRgb(0, 174, 199);
+    }
+
+    public void ClearLiveFrame()
+    {
+        if (!_hasLiveFrame) return;
+        _hasLiveFrame = false;
+        Array.Clear(_liveFrame);
+        InvalidateVisual();
+    }
+
     private void ChangeSource(object? oldSource, object? newSource)
     {
         if (oldSource is INotifyCollectionChanged oldList) oldList.CollectionChanged -= OnCollectionChanged;
@@ -330,6 +415,7 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         _listening = true;
         Rebuild();
     }
+
     private void ChangeSelection(object? oldSelection, object? newSelection)
     {
         if (oldSelection is INotifyCollectionChanged oldList) oldList.CollectionChanged -= OnSelectionChanged;
@@ -340,9 +426,11 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         }
         InvalidateVisual();
     }
+
     private void OnSelectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => InvalidateVisual();
     private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => Rebuild();
     private void OnKeyChanged(object? sender, PropertyChangedEventArgs e) => InvalidateVisual();
+
     private void Rebuild()
     {
         foreach (var key in _keys) key.PropertyChanged -= OnKeyChanged;
@@ -356,10 +444,26 @@ public sealed class RgbKeyboardLayout : FrameworkElement
             key.PropertyChanged += OnKeyChanged;
             _keysByIndex[key.Index] = key;
         }
-        _placements = KeyboardLayoutGeometry.Build(_keys.Select(k => new LightingLedInfo(k.Index, k.Name)));
-        InvalidateMeasure(); InvalidateVisual();
+
+        bool looksLikeZones = ZoneCount is 3 or 4
+            || (_keys.Count is 3 or 4 && _keys.All(k => k.Name.StartsWith("Zone ", StringComparison.OrdinalIgnoreCase)));
+        _isZoneLayout = looksLikeZones;
+
+        if (_isZoneLayout || UseCellPreviewLayout)
+        {
+            _placements = KeyboardLayoutGeometry.BuildCellPreviewLayout();
+        }
+        else
+        {
+            _placements = KeyboardLayoutGeometry.Build(_keys.Select(k => new LightingLedInfo(k.Index, k.Name)));
+        }
+
+        InvalidateMeasure();
+        InvalidateVisual();
     }
-    protected override Size MeasureOverride(Size availableSize) => new(_placements.Count == 0 ? 740 : _placements.Max(p => p.Bounds.Right) + 4,
+
+    protected override Size MeasureOverride(Size availableSize) => new(
+        _placements.Count == 0 ? 740 : _placements.Max(p => p.Bounds.Right) + 4,
         _placements.Count == 0 ? 256 : _placements.Max(p => p.Bounds.Bottom) + 4);
 
     private static bool TryParseHexColor(string? hex, out Color color)
@@ -433,16 +537,67 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         if (!useIndividual && !TryParseHexColor(CommonColorHex, out commonColor))
             commonColor = background;
 
+        int effectiveZones = ZoneCount is 3 or 4 ? ZoneCount : (_keys.Count == 3 ? 3 : 4);
+        Span<LightingRgb> zoneAverages = stackalloc LightingRgb[effectiveZones];
+        if (_hasLiveFrame && _isZoneLayout)
+            LightingCellGeometry.AverageIntoZones(_liveFrame, zoneAverages);
+
         foreach (var placement in _placements)
         {
-            if (!_keysByIndex.TryGetValue(placement.Index, out var key))
-                continue;
+            LightingLedEditor? key = null;
+            Color rgb;
+            bool selected = false;
 
-            Color rgb = useIndividual
-                ? (TryParseHexColor(key.ColorHex, out var parsed) ? parsed : background)
-                : commonColor;
+            if (_hasLiveFrame)
+            {
+                if (_isZoneLayout)
+                {
+                    int zoneIdx = LightingCellGeometry.ZoneOf(placement.Index, effectiveZones);
+                    rgb = zoneIdx >= 0 && zoneIdx < zoneAverages.Length
+                        ? zoneAverages[zoneIdx].ToMediaColor()
+                        : Colors.Black;
+                    if (zoneIdx >= 0 && _keysByIndex.TryGetValue(zoneIdx, out key))
+                        selected = selectionCount > 0 ? selection.Contains(key) : ReferenceEquals(key, selectedKey);
+                }
+                else
+                {
+                    rgb = placement.Index is >= 0 and < LightingCellGeometry.CellCount
+                        ? _liveFrame[placement.Index].ToMediaColor()
+                        : Colors.Black;
+                    if (_keysByIndex.TryGetValue(placement.Index, out key))
+                        selected = selectionCount > 0 ? selection.Contains(key) : ReferenceEquals(key, selectedKey);
+                }
+            }
+            else if (_isZoneLayout)
+            {
+                int zoneIdx = LightingCellGeometry.ZoneOf(placement.Index, effectiveZones);
+                if (zoneIdx < 0 || !_keysByIndex.TryGetValue(zoneIdx, out key))
+                {
+                    rgb = commonColor;
+                }
+                else
+                {
+                    rgb = useIndividual
+                        ? (TryParseHexColor(key.ColorHex, out var parsed) ? parsed : background)
+                        : commonColor;
+                    selected = selectionCount > 0 ? selection.Contains(key) : ReferenceEquals(key, selectedKey);
+                }
+            }
+            else if (UseCellPreviewLayout)
+            {
+                rgb = commonColor;
+            }
+            else
+            {
+                if (!_keysByIndex.TryGetValue(placement.Index, out key))
+                    continue;
+                rgb = useIndividual
+                    ? (TryParseHexColor(key.ColorHex, out var parsed) ? parsed : background)
+                    : commonColor;
+                selected = selectionCount > 0 ? selection.Contains(key) : ReferenceEquals(key, selectedKey);
+            }
+
             Color tint = Color.FromRgb((byte)((background.R * 3 + rgb.R) / 4), (byte)((background.G * 3 + rgb.G) / 4), (byte)((background.B * 3 + rgb.B) / 4));
-            bool selected = selectionCount > 0 ? selection.Contains(key) : ReferenceEquals(key, selectedKey);
             dc.DrawRoundedRectangle(GetBrush(tint), selected ? _cachedAccentPen2 : null, placement.Bounds, 4, 4);
             var strip = new Rect(placement.Bounds.X + 4, placement.Bounds.Bottom - 5, Math.Max(1, placement.Bounds.Width - 8), 2);
             dc.DrawRoundedRectangle(GetBrush(rgb), null, strip, 1, 1);
@@ -456,6 +611,7 @@ public sealed class RgbKeyboardLayout : FrameworkElement
             }
             dc.DrawText(text, new Point(placement.Bounds.X + 3, placement.Bounds.Y + (placement.Bounds.Height - text.Height) / 2 - 1));
         }
+
         if (_selectionRectangle is Rect rectangle)
             dc.DrawRectangle(SelectionOverlayBrush, _cachedAccentPen1, rectangle);
     }
@@ -465,14 +621,30 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         base.OnMouseLeftButtonDown(e);
         var point = e.GetPosition(this);
         Focus();
+
+        if (IsEyedropperActive)
+        {
+            var hitEyedropper = _placements.FirstOrDefault(p => p.Bounds.Contains(point));
+            if (hitEyedropper != null)
+            {
+                var picked = GetDisplayedColor(hitEyedropper.Index);
+                SetCurrentValue(IsEyedropperActiveProperty, false);
+                KeyColorPicked?.Invoke(this, picked);
+                e.Handled = true;
+                return;
+            }
+        }
+
         if (IsPaintMode)
         {
             _paintErase = false;
             CaptureMouse();
+            StrokeStarted?.Invoke();
             PaintKeyAt(point, erase: false);
             e.Handled = true;
             return;
         }
+
         var hit = _placements.FirstOrDefault(p => p.Bounds.Contains(point));
         bool control = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         bool shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
@@ -480,9 +652,18 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         _additiveDrag = control || shift;
         _dragStart = point;
         CaptureMouse();
-        if (hit != null) SelectKeyByIndex(hit.Index, control, shift);
-        else if (!_additiveDrag) { Selection.Clear(); SetCurrentValue(SelectedKeyProperty, null); }
-        InvalidateVisual(); e.Handled = true;
+        if (hit != null)
+        {
+            int targetIndex = ResolveEditorIndexForPlacement(hit.Index);
+            SelectKeyByIndex(targetIndex, control, shift);
+        }
+        else if (!_additiveDrag)
+        {
+            Selection.Clear();
+            SetCurrentValue(SelectedKeyProperty, null);
+        }
+        InvalidateVisual();
+        e.Handled = true;
     }
 
     protected override void OnMouseRightButtonDown(MouseButtonEventArgs e)
@@ -492,15 +673,28 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         Focus();
         _paintErase = true;
         CaptureMouse();
+        StrokeStarted?.Invoke();
         PaintKeyAt(e.GetPosition(this), erase: true);
         e.Handled = true;
+    }
+
+    private int ResolveEditorIndexForPlacement(int placementIndex)
+    {
+        if (!_isZoneLayout) return placementIndex;
+        int effectiveZones = ZoneCount is 3 or 4 ? ZoneCount : (_keys.Count == 3 ? 3 : 4);
+        int zone = LightingCellGeometry.ZoneOf(placementIndex, effectiveZones);
+        return zone >= 0 ? zone : 0;
     }
 
     internal LightingLedEditor? PaintKeyAt(Point point, bool erase)
     {
         var hit = _placements.FirstOrDefault(p => p.Bounds.Contains(point));
         if (hit == null) return null;
-        var editor = _keys.FirstOrDefault(k => k.Index == hit.Index);
+
+        KeyPainted?.Invoke(hit.Index, hit.Name, erase);
+
+        int editorIndex = ResolveEditorIndexForPlacement(hit.Index);
+        var editor = _keys.FirstOrDefault(k => k.Index == editorIndex);
         if (editor == null) return null;
 
         string targetColor = erase ? "#000000" : ResolvePaintColorHex();
@@ -523,8 +717,22 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         if (!string.IsNullOrWhiteSpace(SelectedKey?.ColorHex)) return SelectedKey.ColorHex;
         return string.IsNullOrWhiteSpace(CommonColorHex) ? "#00E5FF" : CommonColorHex;
     }
+
     internal void SelectKeyByIndex(int index, bool control = false, bool shift = false)
     {
+        if (_isZoneLayout)
+        {
+            if (_keysByIndex.TryGetValue(index, out var zoneEditor))
+            {
+                Selection.Clear();
+                Selection.Add(zoneEditor);
+                SetCurrentValue(SelectedKeyProperty, zoneEditor);
+                AutomationProperties.SetName(this, "Keyboard: " + zoneEditor.Name);
+                InvalidateVisual();
+            }
+            return;
+        }
+
         var hit = _placements.FirstOrDefault(p => p.Index == index);
         if (hit == null) return;
 
@@ -540,10 +748,12 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         }
         else if (control)
         {
-            var editor = _keys.First(k => k.Index == hit.Index);
-            if (Selection.Contains(editor)) Selection.Remove(editor); else Selection.Add(editor);
-            SetCurrentValue(SelectedKeyProperty, Selection.LastOrDefault());
-            _anchor = hit.Index;
+            if (_keysByIndex.TryGetValue(hit.Index, out var editor))
+            {
+                if (Selection.Contains(editor)) Selection.Remove(editor); else Selection.Add(editor);
+                SetCurrentValue(SelectedKeyProperty, Selection.LastOrDefault());
+                _anchor = hit.Index;
+            }
         }
         else { Select(hit); _anchor = hit.Index; }
         InvalidateVisual();
@@ -555,11 +765,13 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         AddSelection(key);
         SetPrimary(key);
     }
+
     private void AddSelection(KeyboardKeyPlacement key)
     {
-        var editor = _keys.First(k => k.Index == key.Index);
-        if (!Selection.Contains(editor)) Selection.Add(editor);
+        if (_keysByIndex.TryGetValue(key.Index, out var editor) && !Selection.Contains(editor))
+            Selection.Add(editor);
     }
+
     private void SetPrimary(KeyboardKeyPlacement key)
     {
         if (!UseIndividualColors)
@@ -567,14 +779,16 @@ public sealed class RgbKeyboardLayout : FrameworkElement
             foreach (var editor in _keys) editor.ColorHex = CommonColorHex;
             SetCurrentValue(UseIndividualColorsProperty, true);
         }
-        SetCurrentValue(SelectedKeyProperty, _keys.First(k => k.Index == key.Index));
+        if (_keysByIndex.TryGetValue(key.Index, out var found))
+            SetCurrentValue(SelectedKeyProperty, found);
         AutomationProperties.SetName(this, "Keyboard: " + key.Name);
         InvalidateVisual();
     }
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Key is not (Key.Left or Key.Right or Key.Up or Key.Down) || _placements.Count == 0) return;
+        if (e.Key is not (Key.Left or Key.Right or Key.Up or Key.Down) || _placements.Count == 0 || _isZoneLayout) return;
         var ordered = _placements.OrderBy(p => p.Bounds.Y).ThenBy(p => p.Bounds.X).ToArray();
         var current = ordered.FirstOrDefault(p => p.Index == SelectedKey?.Index);
         if (current == null) { Select(ordered[0]); e.Handled = true; return; }
@@ -592,6 +806,7 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         }
         e.Handled = true;
     }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
@@ -614,13 +829,31 @@ public sealed class RgbKeyboardLayout : FrameworkElement
             _dragging = true;
             _selectionRectangle = new Rect(start, point);
             SelectKeysInRectangle(_selectionRectangle.Value, _additiveDrag ? _selectionBeforeDrag : Array.Empty<LightingLedEditor>());
-            InvalidateVisual(); return;
+            InvalidateVisual();
+            return;
         }
     }
+
     internal void SelectKeysInRectangle(Rect rectangle, IReadOnlyList<LightingLedEditor> previous)
     {
         Selection.Clear();
         foreach (var key in previous) if (_keys.Contains(key)) Selection.Add(key);
+        if (_isZoneLayout)
+        {
+            int effectiveZones = ZoneCount is 3 or 4 ? ZoneCount : (_keys.Count == 3 ? 3 : 4);
+            foreach (var placement in _placements.Where(p => rectangle.IntersectsWith(p.Bounds)))
+            {
+                int z = LightingCellGeometry.ZoneOf(placement.Index, effectiveZones);
+                if (z >= 0 && _keysByIndex.TryGetValue(z, out var zoneEditor) && !Selection.Contains(zoneEditor))
+                {
+                    Selection.Add(zoneEditor);
+                    SetCurrentValue(SelectedKeyProperty, zoneEditor);
+                }
+            }
+            InvalidateVisual();
+            return;
+        }
+
         KeyboardKeyPlacement? last = null;
         foreach (var key in _placements.Where(p => rectangle.IntersectsWith(p.Bounds)))
         { AddSelection(key); last = key; }

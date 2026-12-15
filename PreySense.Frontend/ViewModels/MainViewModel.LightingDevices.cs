@@ -98,6 +98,11 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(IsLegacyKeyboardEditorVisible));
         OnPropertyChanged(nameof(IsLegacyCoverEditorVisible));
         OnPropertyChanged(nameof(IsDeviceLightingEditorVisible));
+        OnPropertyChanged(nameof(IsUnifiedKeyboardEditorVisible));
+        OnPropertyChanged(nameof(IsAuxiliaryDeviceEditorVisible));
+        OnPropertyChanged(nameof(IsWideLightingWindow));
+        OnPropertyChanged(nameof(PreviewKeyboardZoneCount));
+        OnPropertyChanged(nameof(PreviewKeyboardLeds));
         OnPropertyChanged(nameof(ShowBacklightTimeout));
         OnPropertyChanged(nameof(DeviceLightingBrightnessStep));
         OnPropertyChanged(nameof(LightingDeviceTabColumns));
@@ -458,6 +463,7 @@ public partial class MainViewModel
             LoadDeviceLightingSettings(settings, lighting);
             LightingDeviceStatus = device.Details;
             NotifyLightingEditorVisibility();
+            _lightingStudio?.SyncFromMainViewModel();
         }
         finally { _loadingDeviceEditor = wasLoading; }
     }

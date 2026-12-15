@@ -2037,4 +2037,358 @@
   <data name="CPU_Thermal_Limit_Apply_Failed" xml:space="preserve">
     <value>CPU तापमान सीमा लागू या सत्यापित नहीं हो सकी।</value>
   </data>
+  <data name="All" xml:space="preserve">
+    <value>सभी</value>
+  </data>
+  <data name="Delete" xml:space="preserve">
+    <value>हटाएं</value>
+  </data>
+  <data name="Export" xml:space="preserve">
+    <value>निर्यात करें</value>
+  </data>
+  <data name="Lighting_Tab_Gallery" xml:space="preserve">
+    <value>इफ़ेक्ट गैलरी</value>
+  </data>
+  <data name="Lighting_Tab_Animations" xml:space="preserve">
+    <value>एनीमेशन</value>
+  </data>
+  <data name="Lighting_Three_Zone_Badge" xml:space="preserve">
+    <value>3-ज़ोन</value>
+  </data>
+  <data name="Lighting_Four_Zone_Badge" xml:space="preserve">
+    <value>4-ज़ोन</value>
+  </data>
+  <data name="Lighting_Badge_Audio" xml:space="preserve">
+    <value>♪ ऑडियो रिएक्टिव</value>
+  </data>
+  <data name="Lighting_Demo_Audio" xml:space="preserve">
+    <value>डेमो बीट</value>
+  </data>
+  <data name="Lighting_Keyboard_Preview_Hint" xml:space="preserve">
+    <value>पेंट मोड में कुंजियों पर क्लिक या ड्रैग करके रंग भरें; राइट-क्लिक से मिटाएं।</value>
+  </data>
+  <data name="Lighting_Follow_Mode_Desc" xml:space="preserve">
+    <value>रंग और चमक सक्रिय ऑपरेटिंग मोड का स्वतः अनुसरण करते हैं।</value>
+  </data>
+  <data name="Lighting_Customize_Mode_Colors" xml:space="preserve">
+    <value>मोड रंग बदलें</value>
+  </data>
+  <data name="Lighting_Search_Effects" xml:space="preserve">
+    <value>इफ़ेक्ट खोजें</value>
+  </data>
+  <data name="Lighting_Browse_Gallery" xml:space="preserve">
+    <value>गैलरी देखें</value>
+  </data>
+  <data name="Lighting_Favorites" xml:space="preserve">
+    <value>पसंदीदा</value>
+  </data>
+  <data name="Lighting_Favorite_Tooltip" xml:space="preserve">
+    <value>पसंदीदा: लाइटिंग टैब में ऊपर पिन करें</value>
+  </data>
+  <data name="Lighting_No_Favorites" xml:space="preserve">
+    <value>अभी कोई पसंदीदा नहीं। जोड़ने के लिए गैलरी में किसी भी इफ़ेक्ट के स्टार पर क्लिक करें।</value>
+  </data>
+  <data name="Lighting_No_Matching_Effects" xml:space="preserve">
+    <value>कोई मिलता इफ़ेक्ट नहीं मिला।</value>
+  </data>
+  <data name="Lighting_Typing_Overlay" xml:space="preserve">
+    <value>टाइपिंग इफ़ेक्ट ओवरले</value>
+  </data>
+  <data name="Lighting_Colors_Header" xml:space="preserve">
+    <value>रंग</value>
+  </data>
+  <data name="Lighting_Color_1" xml:space="preserve">
+    <value>रंग 1</value>
+  </data>
+  <data name="Lighting_Color_2" xml:space="preserve">
+    <value>रंग 2</value>
+  </data>
+  <data name="Lighting_Eyedropper" xml:space="preserve">
+    <value>आईड्रॉपर</value>
+  </data>
+  <data name="Lighting_Eyedropper_Tooltip" xml:space="preserve">
+    <value>कीबोर्ड पूर्वावलोकन की किसी भी कुंजी से रंग चुनें</value>
+  </data>
+  <data name="Lighting_Saved_Swatches" xml:space="preserve">
+    <value>स्वैच</value>
+  </data>
+  <data name="Lighting_Save_Swatch_Tooltip" xml:space="preserve">
+    <value>वर्तमान रंग को स्वैच के रूप में सहेजें</value>
+  </data>
+  <data name="Lighting_Right_Click_Remove" xml:space="preserve">
+    <value>हटाने के लिए राइट-क्लिक करें</value>
+  </data>
+  <data name="Lighting_Auto_Color" xml:space="preserve">
+    <value>ऑटो रंग (इंद्रधनुष)</value>
+  </data>
+  <data name="Lighting_Fill_All" xml:space="preserve">
+    <value>सभी भरें</value>
+  </data>
+  <data name="Lighting_Clear_All" xml:space="preserve">
+    <value>साफ़ करें</value>
+  </data>
+  <data name="Lighting_Play_All" xml:space="preserve">
+    <value>सभी चलाएं</value>
+  </data>
+  <data name="Lighting_Play_All_Tooltip" xml:space="preserve">
+    <value>सभी दृश्य इफ़ेक्ट क्रमानुसार चलाएं</value>
+  </data>
+  <data name="Lighting_Showcase_Seconds_0" xml:space="preserve">
+    <value>प्रत्येक {0} से.</value>
+  </data>
+  <data name="Lighting_Showcase_Progress_0_1" xml:space="preserve">
+    <value>शोकेस: {1} में से {0}</value>
+  </data>
+  <data name="Lighting_Previous" xml:space="preserve">
+    <value>पिछला</value>
+  </data>
+  <data name="Lighting_Next" xml:space="preserve">
+    <value>अगला</value>
+  </data>
+  <data name="Lighting_Keep_Effect" xml:space="preserve">
+    <value>इसे रखें</value>
+  </data>
+  <data name="Lighting_Stop" xml:space="preserve">
+    <value>रोकें</value>
+  </data>
+  <data name="Lighting_Playing" xml:space="preserve">
+    <value>चल रहा है</value>
+  </data>
+  <data name="Lighting_Tag_Music" xml:space="preserve">
+    <value>संगीत</value>
+  </data>
+  <data name="Lighting_Tag_Typing" xml:space="preserve">
+    <value>टाइपिंग</value>
+  </data>
+  <data name="Lighting_Tag_Hardware" xml:space="preserve">
+    <value>हार्डवेयर</value>
+  </data>
+  <data name="Lighting_Cat_Basic" xml:space="preserve">
+    <value>मूल</value>
+  </data>
+  <data name="Lighting_Cat_Animated" xml:space="preserve">
+    <value>एनीमेटेड</value>
+  </data>
+  <data name="Lighting_Cat_Ambient" xml:space="preserve">
+    <value>परिवेश</value>
+  </data>
+  <data name="Lighting_Cat_Patterns" xml:space="preserve">
+    <value>पैटर्न</value>
+  </data>
+  <data name="Lighting_Cat_Nature" xml:space="preserve">
+    <value>प्रकृति</value>
+  </data>
+  <data name="Lighting_Cat_Space" xml:space="preserve">
+    <value>अंतरिक्ष</value>
+  </data>
+  <data name="Lighting_Cat_Retro" xml:space="preserve">
+    <value>रेट्रो</value>
+  </data>
+  <data name="Lighting_Cat_SciFi" xml:space="preserve">
+    <value>साइ-फ़ाई</value>
+  </data>
+  <data name="Lighting_Cat_Celebrations" xml:space="preserve">
+    <value>उत्सव</value>
+  </data>
+  <data name="Lighting_Cat_Handy" xml:space="preserve">
+    <value>उपयोगी</value>
+  </data>
+  <data name="Lighting_Cat_Music" xml:space="preserve">
+    <value>संगीत</value>
+  </data>
+  <data name="Lighting_Cat_Typing" xml:space="preserve">
+    <value>टाइपिंग</value>
+  </data>
+  <data name="Lighting_Cat_Keyboard" xml:space="preserve">
+    <value>कीबोर्ड अंतर्निहित</value>
+  </data>
+  <data name="Lighting_CatDesc_Basic" xml:space="preserve">
+    <value>सादे रंग, की पेंटिंग और कस्टम एनीमेशन।</value>
+  </data>
+  <data name="Lighting_CatDesc_Animated" xml:space="preserve">
+    <value>क्लासिक चलते-फिरते लाइटिंग इफ़ेक्ट।</value>
+  </data>
+  <data name="Lighting_CatDesc_Ambient" xml:space="preserve">
+    <value>काम या शाम के लिए धीमे, शांत इफ़ेक्ट।</value>
+  </data>
+  <data name="Lighting_CatDesc_Patterns" xml:space="preserve">
+    <value>गतिमान ज्यामितीय आकृतियां और रंग क्षेत्र।</value>
+  </data>
+  <data name="Lighting_CatDesc_Nature" xml:space="preserve">
+    <value>पानी, आग, मौसम और प्राकृतिक गति।</value>
+  </data>
+  <data name="Lighting_CatDesc_Space" xml:space="preserve">
+    <value>तारे, आकाशगंगा और ब्रह्मांडीय दृश्य।</value>
+  </data>
+  <data name="Lighting_CatDesc_Retro" xml:space="preserve">
+    <value>क्लासिक रेट्रो गेम और पिक्सेल एनीमेशन।</value>
+  </data>
+  <data name="Lighting_CatDesc_SciFi" xml:space="preserve">
+    <value>स्कैनर, सर्किट और भविष्य की ऊर्जा।</value>
+  </data>
+  <data name="Lighting_CatDesc_Celebrations" xml:space="preserve">
+    <value>त्योहारों और विशेष अवसरों के लिए उत्सव की रोशनी।</value>
+  </data>
+  <data name="Lighting_CatDesc_Handy" xml:space="preserve">
+    <value>घड़ी, गेमिंग कुंजियां और फ़ोकस टाइमर जैसे उपयोगी लेआउट।</value>
+  </data>
+  <data name="Lighting_CatDesc_Music" xml:space="preserve">
+    <value>रीयल-टाइम में सिस्टम ऑडियो के साथ प्रतिक्रिया करें।</value>
+  </data>
+  <data name="Lighting_CatDesc_Typing" xml:space="preserve">
+    <value>हर दबाई गई कुंजी पर गतिशील प्रतिक्रिया।</value>
+  </data>
+  <data name="Lighting_CatDesc_Keyboard" xml:space="preserve">
+    <value>कीबोर्ड कंट्रोलर द्वारा सीधे चलने वाले हार्डवेयर इफ़ेक्ट।</value>
+  </data>
+  <data name="Lighting_Anim_New" xml:space="preserve">
+    <value>नया</value>
+  </data>
+  <data name="Lighting_Anim_From_Starter" xml:space="preserve">
+    <value>स्टार्टर से</value>
+  </data>
+  <data name="Lighting_Anim_Starter_Tooltip" xml:space="preserve">
+    <value>ब्रश रंग में तैयार स्टार्टर एनीमेशन बनाएं</value>
+  </data>
+  <data name="Lighting_Anim_Duplicate" xml:space="preserve">
+    <value>डुप्लिकेट</value>
+  </data>
+  <data name="Lighting_Anim_Name_Placeholder" xml:space="preserve">
+    <value>एनीमेशन नाम</value>
+  </data>
+  <data name="Lighting_Anim_Rename" xml:space="preserve">
+    <value>नाम बदलें</value>
+  </data>
+  <data name="Lighting_Anim_Paint_Hint" xml:space="preserve">
+    <value>चयनित फ़्रेम पेंट करने के लिए कुंजियों पर क्लिक/ड्रैग करें · मिटाने के लिए राइट-क्लिक करें।</value>
+  </data>
+  <data name="Lighting_Anim_Play" xml:space="preserve">
+    <value>चलाएं</value>
+  </data>
+  <data name="Lighting_Anim_Selected_Frame" xml:space="preserve">
+    <value>चयनित फ़्रेम</value>
+  </data>
+  <data name="Lighting_Anim_Hold_Seconds" xml:space="preserve">
+    <value>होल्ड (से.)</value>
+  </data>
+  <data name="Lighting_Anim_Fade_Seconds" xml:space="preserve">
+    <value>फ़ेड (से.)</value>
+  </data>
+  <data name="Lighting_Anim_Apply_Times_All" xml:space="preserve">
+    <value>सभी फ़्रेम पर समय लागू करें</value>
+  </data>
+  <data name="Lighting_Anim_New_Frame" xml:space="preserve">
+    <value>नया फ़्रेम</value>
+  </data>
+  <data name="Lighting_Anim_Copy_Frame" xml:space="preserve">
+    <value>कॉपी फ़्रेम</value>
+  </data>
+  <data name="Lighting_Anim_Delete_Frame" xml:space="preserve">
+    <value>फ़्रेम हटाएं</value>
+  </data>
+  <data name="Lighting_Anim_Move_Earlier" xml:space="preserve">
+    <value>पहले ले जाएं</value>
+  </data>
+  <data name="Lighting_Anim_Move_Later" xml:space="preserve">
+    <value>बाद में ले जाएं</value>
+  </data>
+  <data name="Lighting_Anim_Undo" xml:space="preserve">
+    <value>पूर्ववत</value>
+  </data>
+  <data name="Lighting_Anim_Redo" xml:space="preserve">
+    <value>पुनः करें</value>
+  </data>
+  <data name="Lighting_Anim_Shift_Copy" xml:space="preserve">
+    <value>फ़्रेम को एक कुंजी खिसकाकर कॉपी करें</value>
+  </data>
+  <data name="Lighting_Anim_Music_Sync" xml:space="preserve">
+    <value>संगीत सिंक</value>
+  </data>
+  <data name="Lighting_Music_Beat" xml:space="preserve">
+    <value>बीट पर बदलें</value>
+  </data>
+  <data name="Lighting_Music_Speed" xml:space="preserve">
+    <value>तेज़ आवाज़ में तेज़</value>
+  </data>
+  <data name="Lighting_Music_Pulse" xml:space="preserve">
+    <value>बास के साथ पल्स</value>
+  </data>
+  <data name="Lighting_Anim_Brush" xml:space="preserve">
+    <value>ब्रश</value>
+  </data>
+  <data name="Lighting_Anim_Capture_Current" xml:space="preserve">
+    <value>वर्तमान कीबोर्ड कैप्चर करें</value>
+  </data>
+  <data name="Lighting_Anim_Default_Stem" xml:space="preserve">
+    <value>एनीमेशन</value>
+  </data>
+  <data name="Lighting_Anim_Empty" xml:space="preserve">
+    <value>अभी कोई एनीमेशन नहीं। शुरू करने के लिए नया दबाएं।</value>
+  </data>
+  <data name="Lighting_Anim_Frame_0_of_1" xml:space="preserve">
+    <value>फ़्रेम {0} / {1}</value>
+  </data>
+  <data name="Lighting_Anim_One_Per_Beat" xml:space="preserve">
+    <value>प्रति बीट एक फ़्रेम</value>
+  </data>
+  <data name="Lighting_Anim_Loop_Seconds_0" xml:space="preserve">
+    <value>{0:0.##} से. लूप</value>
+  </data>
+  <data name="Lighting_Anim_Load_Failed_0" xml:space="preserve">
+    <value>एनीमेशन '{0}' नहीं पढ़ा जा सका।</value>
+  </data>
+  <data name="Lighting_Anim_Exists_0" xml:space="preserve">
+    <value>'{0}' नाम का एनीमेशन पहले से मौजूद है।</value>
+  </data>
+  <data name="Lighting_Anim_Import_Title" xml:space="preserve">
+    <value>लाइटिंग एनीमेशन आयात करें</value>
+  </data>
+  <data name="Lighting_Anim_Export_Title" xml:space="preserve">
+    <value>लाइटिंग एनीमेशन निर्यात करें</value>
+  </data>
+  <data name="Lighting_Anim_Exported" xml:space="preserve">
+    <value>एनीमेशन निर्यात किया गया।</value>
+  </data>
+  <data name="Lighting_Confirm_Delete" xml:space="preserve">
+    <value>हटाने की पुष्टि करें</value>
+  </data>
+  <data name="Lighting_Error_FileNotFound" xml:space="preserve">
+    <value>एनीमेशन फ़ाइल नहीं मिली।</value>
+  </data>
+  <data name="Lighting_Error_FileTooLarge" xml:space="preserve">
+    <value>एनीमेशन फ़ाइल 5 MB की सीमा से बड़ी है।</value>
+  </data>
+  <data name="Lighting_Error_InvalidAnimation" xml:space="preserve">
+    <value>अमान्य लाइटिंग एनीमेशन JSON फ़ाइल।</value>
+  </data>
+  <data name="Lighting_Profiles_Header" xml:space="preserve">
+    <value>लाइटिंग प्रोफ़ाइल</value>
+  </data>
+  <data name="Lighting_Profile_Load" xml:space="preserve">
+    <value>लोड करें</value>
+  </data>
+  <data name="Lighting_Profile_Name_Placeholder" xml:space="preserve">
+    <value>प्रोफ़ाइल नाम</value>
+  </data>
+  <data name="Lighting_Profile_Name_Required" xml:space="preserve">
+    <value>पहले प्रोफ़ाइल का नाम दर्ज करें।</value>
+  </data>
+  <data name="Lighting_Profile_Load_Failed_0" xml:space="preserve">
+    <value>प्रोफ़ाइल '{0}' नहीं पढ़ा जा सका।</value>
+  </data>
+  <data name="Lighting_Profile_Loaded_0" xml:space="preserve">
+    <value>प्रोफ़ाइल '{0}' लोड हो गया।</value>
+  </data>
+  <data name="Lighting_Profile_Deleted_0" xml:space="preserve">
+    <value>प्रोफ़ाइल '{0}' हटाया गया।</value>
+  </data>
+  <data name="Lighting_Profile_Saved_0" xml:space="preserve">
+    <value>प्रोफ़ाइल '{0}' सहेजा गया।</value>
+  </data>
+  <data name="Lighting_Anim_Undo_Tooltip" xml:space="preserve">
+    <value>पूर्ववत (Ctrl+Z)</value>
+  </data>
+  <data name="Lighting_Anim_Redo_Tooltip" xml:space="preserve">
+    <value>पुनः करें (Ctrl+Y)</value>
+  </data>
 </root>

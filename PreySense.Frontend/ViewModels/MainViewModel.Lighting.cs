@@ -32,6 +32,22 @@ namespace PreySense.Frontend.ViewModels
             set { if (value >= 0 && value < KeyboardZoneCount) SelectedRgbZone = value + 1; }
         }
 
+        private LightingEditorViewModel? _lightingStudio;
+        public LightingEditorViewModel LightingStudio => _lightingStudio ??= new LightingEditorViewModel(this);
+
+        public bool IsUnifiedKeyboardEditorVisible =>
+            IsLegacyKeyboardEditorVisible || (IsDeviceLightingEditorVisible && IsPerKeyKeyboard);
+
+        public bool IsAuxiliaryDeviceEditorVisible =>
+            IsDeviceLightingEditorVisible && !IsPerKeyKeyboard;
+
+        public bool IsWideLightingWindow => IsUnifiedKeyboardEditorVisible;
+
+        public int PreviewKeyboardZoneCount => IsPerKeyKeyboard ? 0 : KeyboardZoneCount;
+
+        public IReadOnlyList<LightingLedEditor> PreviewKeyboardLeds =>
+            IsPerKeyKeyboard ? LightingLedEditors : ZoneColorChoices;
+
         internal void RefreshKeyboardZoneChoices()
         {
             int count = KeyboardZoneCount;
@@ -44,6 +60,9 @@ namespace PreySense.Frontend.ViewModels
             OnPropertyChanged(nameof(KeyboardZoneCount));
             OnPropertyChanged(nameof(ZoneColorChoices));
             OnPropertyChanged(nameof(SelectedZoneColorIndex));
+            OnPropertyChanged(nameof(PreviewKeyboardZoneCount));
+            OnPropertyChanged(nameof(PreviewKeyboardLeds));
+            _lightingStudio?.RefreshCatalog();
         }
         public string Zone1HexColor => _zoneHexColors[0];
         public string Zone2HexColor => _zoneHexColors[1];
@@ -510,6 +529,7 @@ namespace PreySense.Frontend.ViewModels
             ActiveEffectName = GetEffectDisplayName(_lightingEffectTag, _selectedZonePreset);
             if (IsModeKeySyncWithKeyboard)
                 MirrorModeKeyEditorFromKeyboard();
+            _lightingStudio?.SyncFromMainViewModel();
             ScheduleKeyboardLightingCommit();
         }
 
