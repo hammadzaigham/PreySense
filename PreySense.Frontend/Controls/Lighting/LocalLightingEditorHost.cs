@@ -249,7 +249,6 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
                 : settings.Color2.ToEngineRgb(),
             Color3 = settings.Color3.ToEngineRgb(),
             Color4 = settings.Color4.ToEngineRgb(),
-            UseFourColors = settings.UseFourColors,
             Speed = speed,
             AutoColor = settings.AutoColor,
             ZoneCount = _topology == LightingKeyboardTopology.ThreeZone ? 3 : 4,
@@ -449,7 +448,6 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
             Color2 = settings.Color2.ToEngineRgb(),
             Color3 = settings.Color3.ToEngineRgb(),
             Color4 = settings.Color4.ToEngineRgb(),
-            UseFourColors = settings.UseFourColors,
             AutoColor = settings.AutoColor,
             Speed = speed,
             ZoneCount = zones
@@ -597,7 +595,7 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
             SupportsDirection: supportsDir,
             SupportsSpeed: supportsSpeed,
             SupportsAutoColor: supportsAutoColor,
-            SupportsFourColors: !isHw && FourColorIds.Contains(effect.Id));
+            PaletteColorCount: !isHw && FourColorIds.Contains(effect.Id) ? 4 : 0);
     }
 
     private static readonly Lazy<IReadOnlyList<LightingEffectDescriptor>> PerKeyCatalog = new(() =>
