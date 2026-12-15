@@ -2124,18 +2124,6 @@
   <data name="Lighting_Clear_All" xml:space="preserve">
     <value>清除</value>
   </data>
-  <data name="Lighting_Play_All" xml:space="preserve">
-    <value>全部播放</value>
-  </data>
-  <data name="Lighting_Play_All_Tooltip" xml:space="preserve">
-    <value>依次在键盘上播放所有可见效果</value>
-  </data>
-  <data name="Lighting_Showcase_Seconds_0" xml:space="preserve">
-    <value>每个 {0} 秒</value>
-  </data>
-  <data name="Lighting_Showcase_Progress_0_1" xml:space="preserve">
-    <value>轮播：{0} / {1}</value>
-  </data>
   <data name="Lighting_Previous" xml:space="preserve">
     <value>上一个</value>
   </data>
@@ -2144,9 +2132,6 @@
   </data>
   <data name="Lighting_Keep_Effect" xml:space="preserve">
     <value>保留此效果</value>
-  </data>
-  <data name="Lighting_Stop" xml:space="preserve">
-    <value>停止</value>
   </data>
   <data name="Lighting_Playing" xml:space="preserve">
     <value>播放中</value>

@@ -135,160 +135,17 @@
                 </Setter.Value>
             </Setter>
         </Style>
-
-        <Style x:Key="GalleryPlayAllButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource OriginalRButtonActionStyle}">
-            <Setter Property="Height" Value="32"/>
-            <Setter Property="MinWidth" Value="96"/>
-            <Setter Property="Padding" Value="12,0"/>
-            <Setter Property="FontSize" Value="{DynamicResource FontSizeControl}"/>
-            <Setter Property="Background" Value="{DynamicResource ElevatedCardBgBrush}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="{x:Type Button}">
-                        <Border x:Name="border"
-                                services:Motion.Background="{Binding Background, RelativeSource={RelativeSource TemplatedParent}}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="6"
-                                RenderTransformOrigin="0.5,0.5"
-                                SnapsToDevicePixels="True">
-                            <Border.RenderTransform>
-                                <ScaleTransform x:Name="PressScale" ScaleX="1" ScaleY="1"/>
-                            </Border.RenderTransform>
-                            <Grid>
-                                <Border x:Name="StateOverlay" Background="Transparent" CornerRadius="6" IsHitTestVisible="False"/>
-                                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
-                                                  Margin="{TemplateBinding Padding}"
-                                                  RecognizesAccessKey="True"/>
-                            </Grid>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <MultiTrigger>
-                                <MultiTrigger.Conditions>
-                                    <Condition Property="IsMouseOver" Value="True"/>
-                                    <Condition Property="Tag" Value="Idle"/>
-                                </MultiTrigger.Conditions>
-                                <Setter TargetName="border" Property="services:Motion.Background" Value="{DynamicResource ButtonHoverBrush}"/>
-                            </MultiTrigger>
-                            <MultiTrigger>
-                                <MultiTrigger.Conditions>
-                                    <Condition Property="IsPressed" Value="True"/>
-                                    <Condition Property="Tag" Value="Idle"/>
-                                </MultiTrigger.Conditions>
-                                <Setter TargetName="border" Property="services:Motion.Background" Value="{DynamicResource ButtonSecondBrush}"/>
-                            </MultiTrigger>
-                            <Trigger Property="Tag" Value="Active">
-                                <Setter Property="Background" Value="{DynamicResource DangerBrush}"/>
-                                <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}"/>
-                                <Setter Property="Foreground" Value="#FFFFFF"/>
-                                <Setter Property="FontWeight" Value="SemiBold"/>
-                            </Trigger>
-                            <MultiTrigger>
-                                <MultiTrigger.Conditions>
-                                    <Condition Property="IsMouseOver" Value="True"/>
-                                    <Condition Property="Tag" Value="Active"/>
-                                </MultiTrigger.Conditions>
-                                <Setter TargetName="StateOverlay" Property="Background" Value="#18FFFFFF"/>
-                            </MultiTrigger>
-                            <MultiTrigger>
-                                <MultiTrigger.Conditions>
-                                    <Condition Property="IsPressed" Value="True"/>
-                                    <Condition Property="Tag" Value="Active"/>
-                                </MultiTrigger.Conditions>
-                                <Setter TargetName="border" Property="services:Motion.Background" Value="{DynamicResource DangerPressedBrush}"/>
-                            </MultiTrigger>
-                            <MultiDataTrigger>
-                                <MultiDataTrigger.Conditions>
-                                    <Condition Binding="{Binding IsPressed, RelativeSource={RelativeSource Self}}" Value="True"/>
-                                    <Condition Binding="{Binding Source={x:Static SystemParameters.ClientAreaAnimation}}" Value="True"/>
-                                </MultiDataTrigger.Conditions>
-                                <MultiDataTrigger.EnterActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleX" To="0.97" Duration="{x:Static services:Motion.Press}" EasingFunction="{x:Static services:Motion.EaseOut}"/>
-                                            <DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleY" To="0.97" Duration="{x:Static services:Motion.Press}" EasingFunction="{x:Static services:Motion.EaseOut}"/>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </MultiDataTrigger.EnterActions>
-                                <MultiDataTrigger.ExitActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleX" To="1" Duration="{x:Static services:Motion.Hover}" EasingFunction="{x:Static services:Motion.EaseOut}"/>
-                                            <DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleY" To="1" Duration="{x:Static services:Motion.Hover}" EasingFunction="{x:Static services:Motion.EaseOut}"/>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </MultiDataTrigger.ExitActions>
-                            </MultiDataTrigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="border" Property="services:Motion.Background" Value="{DynamicResource DisabledControlBrush}"/>
-                                <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
-                                <Setter Property="Cursor" Value="Arrow"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
     </UserControl.Resources>
 
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Row 0: Top Toolbar -->
-        <Grid Grid.Row="0" Margin="0,0,0,10">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-
-            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                <controls:ThemedIcon Data="{StaticResource Lucide.LayoutGrid}"
-                                     Width="15" Height="15" Margin="0,0,8,0"
-                                     VerticalAlignment="Center"/>
-                <TextBlock Text="{loc:Translate Lighting_Tab_Gallery}"
-                           Style="{StaticResource OriginalSectionTitleStyle}"/>
-            </StackPanel>
-
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button x:Name="BtnPlayAll"
-                        Tag="Idle"
-                        Margin="0,0,8,0"
-                        Style="{StaticResource GalleryPlayAllButtonStyle}"
-                        Click="BtnPlayAll_Click"
-                        ToolTip="{loc:Translate Lighting_Play_All_Tooltip}"
-                        AutomationProperties.AutomationId="Lighting.GalleryPlayAll">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <controls:ThemedIcon x:Name="IconPlayAll"
-                                             Data="{StaticResource Lucide.Play}"
-                                             Width="13" Height="13" Margin="0,0,6,0"
-                                             VerticalAlignment="Center"
-                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                        <TextBlock x:Name="TextPlayAll"
-                                   Text="{loc:Translate Lighting_Play_All}"
-                                   VerticalAlignment="Center"/>
-                    </StackPanel>
-                </Button>
-
-                <Button x:Name="BtnCustomize"
-                        Style="{StaticResource PrimaryButtonStyle}"
-                        MinWidth="104" Height="32" Padding="14,0" Margin="0"
-                        Click="BtnCustomize_Click"
-                        AutomationProperties.AutomationId="Lighting.GalleryCustomize">
-                    <TextBlock Text="{loc:Translate Lighting_Customize}"/>
-                </Button>
-            </StackPanel>
-        </Grid>
-
-        <!-- Row 1: Full-width Search Bar -->
-        <TextBox x:Name="SearchBox" Grid.Row="1"
+        <!-- Row 0: Full-width Search Bar -->
+        <TextBox x:Name="SearchBox" Grid.Row="0"
                  Style="{StaticResource SearchTextBoxStyle}"
                  Height="34" Margin="0,0,0,10"
                  Tag="{loc:Translate Lighting_Search_Effects}"
@@ -296,14 +153,30 @@
                  AutomationProperties.Name="{loc:Translate Lighting_Search_Effects}"
                  AutomationProperties.AutomationId="Lighting.GallerySearchBox"/>
 
-        <!-- Row 2: Category Filter Pills -->
-        <WrapPanel x:Name="PanelChips" Grid.Row="2" Margin="0,0,0,6"/>
+        <!-- Row 1: Category Filter Pills + Top-Right Customize Action -->
+        <Grid Grid.Row="1" Margin="0,0,0,4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
 
-        <!-- Row 3: Single Responsive Effect Card Grid -->
-        <ScrollViewer x:Name="GalleryScroll" Grid.Row="3"
+            <WrapPanel x:Name="PanelChips" Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0"/>
+
+            <Button x:Name="BtnCustomize" Grid.Column="1"
+                    Style="{StaticResource PrimaryButtonStyle}"
+                    MinWidth="104" Height="32" Padding="14,0" Margin="0,0,0,6"
+                    VerticalAlignment="Top"
+                    Click="BtnCustomize_Click"
+                    AutomationProperties.AutomationId="Lighting.GalleryCustomize">
+                <TextBlock Text="{loc:Translate Lighting_Customize}"/>
+            </Button>
+        </Grid>
+
+        <!-- Row 2: Single Responsive Effect Card Grid -->
+        <ScrollViewer x:Name="GalleryScroll" Grid.Row="2"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled"
-                      MaxHeight="460"
+                      MaxHeight="480"
                       SizeChanged="GalleryScroll_SizeChanged">
             <Grid Margin="0,2,8,2">
                 <WrapPanel x:Name="PanelCards" Orientation="Horizontal" SizeChanged="PanelCards_SizeChanged"/>

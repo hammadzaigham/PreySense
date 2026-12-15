@@ -21,7 +21,6 @@ public partial class EffectGalleryPanel : UserControl
     private const double MinCardWidth = 200;
     private const double MaxCardWidth = 280;
     private const double CardGap = 8;
-    private const double ShowcaseIntervalSeconds = 6.0;
 
     private sealed record CardItem(
         LightingEffectDescriptor Effect,
@@ -37,7 +36,6 @@ public partial class EffectGalleryPanel : UserControl
         .ToArray();
 
     private readonly DispatcherTimer _previewTimer;
-    private readonly DispatcherTimer _showcaseTimer;
     private readonly Stopwatch _watch = new();
     private readonly Random _random = new();
     private readonly List<int> _previewPresses = [];
@@ -55,16 +53,10 @@ public partial class EffectGalleryPanel : UserControl
     private double _nextPress;
     private int _ticks;
 
-    private List<LightingEffectDescriptor> _playlist = [];
-    private int _playlistIndex;
-    private double _showUntilSeconds;
-    private string? _effectBeforeShowcase;
-
     public event Action<LightingEffectDescriptor>? EffectChosen;
     public event Action? CustomizeRequested;
 
     public bool IsActive => _active;
-    public bool IsShowcasing => _playlist.Count > 0;
 
     public EffectGalleryPanel()
     {
@@ -72,9 +64,6 @@ public partial class EffectGalleryPanel : UserControl
 
         _previewTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(66) };
         _previewTimer.Tick += (_, _) => TickPreviews();
-
-        _showcaseTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(100) };
-        _showcaseTimer.Tick += (_, _) => TickShowcase();
 
         LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
         _languageSubscribed = true;
@@ -97,7 +86,6 @@ public partial class EffectGalleryPanel : UserControl
             _languageSubscribed = true;
         }
         RebuildCatalog();
-        UpdatePlayAllButtonState();
     }
 
     public void UpdateTopology(LightingKeyboardTopology topology)
@@ -143,34 +131,9 @@ public partial class EffectGalleryPanel : UserControl
         }
     }
 
-    public void StopShowcase(bool keep)
-    {
-        if (_playlist.Count == 0 && !_showcaseTimer.IsEnabled)
-        {
-            UpdatePlayAllButtonState();
-            return;
-        }
-
-        _showcaseTimer.Stop();
-        var prevId = _effectBeforeShowcase;
-        _playlist = [];
-        _effectBeforeShowcase = null;
-        UpdatePlayAllButtonState();
-        _host?.SetDemoAudio(false);
-
-        if (!keep && _host != null && !string.IsNullOrWhiteSpace(prevId))
-        {
-            var prev = _cards.FirstOrDefault(c => string.Equals(c.Effect.Id, prevId, StringComparison.OrdinalIgnoreCase))?.Effect;
-            _host.SelectEffect(prevId);
-            HighlightActiveEffect(prevId);
-            if (prev != null) EffectChosen?.Invoke(prev);
-        }
-    }
-
     public void Shutdown()
     {
         AttachOwnerWindow(null);
-        StopShowcase(keep: true);
         SetActive(false);
         if (_host != null)
             _host.FavoritesChanged -= OnFavoritesChanged;
@@ -251,7 +214,6 @@ public partial class EffectGalleryPanel : UserControl
             return;
         }
         if (_host != null) RebuildCatalog();
-        UpdatePlayAllButtonState();
     }
 
     private void RebuildCatalog()
@@ -261,8 +223,6 @@ public partial class EffectGalleryPanel : UserControl
         bool wasActive = _active;
         double savedScrollOffset = GalleryScroll.VerticalOffset;
         _previewTimer.Stop();
-        if (IsShowcasing)
-            StopShowcase(keep: true);
 
         _cards.Clear();
         _chips.Clear();
@@ -451,8 +411,6 @@ public partial class EffectGalleryPanel : UserControl
         AutomationProperties.SetName(btn, effect.DefaultName);
         btn.Click += (_, _) =>
         {
-            if (IsShowcasing)
-                StopShowcase(keep: true);
             _host?.SelectEffect(effect.Id);
             HighlightActiveEffect(effect.Id);
             EffectChosen?.Invoke(effect);
@@ -628,77 +586,8 @@ public partial class EffectGalleryPanel : UserControl
 
     // ---- Showcase & Bottom Actions ----
 
-    private void BtnPlayAll_Click(object sender, RoutedEventArgs e)
-    {
-        if (IsShowcasing)
-            StopShowcase(keep: false);
-        else
-            StartShowcase();
-    }
-
     private void BtnCustomize_Click(object sender, RoutedEventArgs e)
     {
-        if (IsShowcasing)
-            StopShowcase(keep: true);
         CustomizeRequested?.Invoke();
-    }
-
-    private void StartShowcase()
-    {
-        if (_host is null) return;
-        _playlist = _cards
-            .Where(c => c.CardButton.Visibility == Visibility.Visible)
-            .Select(c => c.Effect)
-            .Where(e => !e.IsHardwareEffect && e.Id is not ("custom" or "animation" or "hnd-focus"))
-            .ToList();
-        if (_playlist.Count == 0) return;
-
-        _effectBeforeShowcase ??= _host.Settings.ActiveEffectId;
-        _host.SetDemoAudio(true);
-        UpdatePlayAllButtonState();
-        ShowShowcaseItem(0);
-        _showcaseTimer.Start();
-    }
-
-    private void ShowShowcaseItem(int index)
-    {
-        if (_playlist.Count == 0 || _host is null) return;
-        _playlistIndex = ((index % _playlist.Count) + _playlist.Count) % _playlist.Count;
-        var fx = _playlist[_playlistIndex];
-        _host.SelectEffect(fx.Id);
-        HighlightActiveEffect(fx.Id);
-        EffectChosen?.Invoke(fx);
-        _showUntilSeconds = Environment.TickCount64 / 1000.0 + ShowcaseIntervalSeconds;
-
-        var card = _cards.FirstOrDefault(c => string.Equals(c.Effect.Id, fx.Id, StringComparison.OrdinalIgnoreCase));
-        card?.CardButton.BringIntoView();
-    }
-
-    private void TickShowcase()
-    {
-        if (_playlist.Count == 0 || _host is null) return;
-        var current = _playlist[_playlistIndex];
-        if (!string.Equals(_host.Settings.ActiveEffectId, current.Id, StringComparison.OrdinalIgnoreCase))
-        {
-            StopShowcase(keep: true);
-            return;
-        }
-        if (current.UsesKeys && _random.NextDouble() < 0.5 && TypingSampleCells.Length > 0)
-            _host.NotifyKeyPress(TypingSampleCells[_random.Next(TypingSampleCells.Length)]);
-
-        if (Environment.TickCount64 / 1000.0 >= _showUntilSeconds)
-            ShowShowcaseItem(_playlistIndex + 1);
-    }
-
-    private void UpdatePlayAllButtonState()
-    {
-        bool active = IsShowcasing;
-        BtnPlayAll.Tag = active ? "Active" : "Idle";
-        if (TryFindResource(active ? "Lucide.Square" : "Lucide.Play") is Geometry geo)
-            IconPlayAll.Data = geo;
-
-        string label = LocalizationService.Get(active ? "Lighting_Stop" : "Lighting_Play_All");
-        TextPlayAll.Text = label;
-        AutomationProperties.SetName(BtnPlayAll, label);
     }
 }

@@ -2120,18 +2120,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Lighting_Clear_All" xml:space="preserve">
     <value>Clear</value>
   </data>
-  <data name="Lighting_Play_All" xml:space="preserve">
-    <value>Play All</value>
-  </data>
-  <data name="Lighting_Play_All_Tooltip" xml:space="preserve">
-    <value>Play every visible effect on the keyboard in sequence</value>
-  </data>
-  <data name="Lighting_Showcase_Seconds_0" xml:space="preserve">
-    <value>{0} s each</value>
-  </data>
-  <data name="Lighting_Showcase_Progress_0_1" xml:space="preserve">
-    <value>Showcase: {0} of {1}</value>
-  </data>
   <data name="Lighting_Previous" xml:space="preserve">
     <value>Previous</value>
   </data>
@@ -2140,9 +2128,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Lighting_Keep_Effect" xml:space="preserve">
     <value>Keep This</value>
-  </data>
-  <data name="Lighting_Stop" xml:space="preserve">
-    <value>Stop</value>
   </data>
   <data name="Lighting_Playing" xml:space="preserve">
     <value>Playing</value>

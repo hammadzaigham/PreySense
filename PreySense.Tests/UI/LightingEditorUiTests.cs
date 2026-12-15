@@ -311,12 +311,7 @@ public class LightingEditorUiTests
             Assert.AreEqual(Visibility.Visible, emptyText.Visibility);
 
             searchBox.Text = string.Empty;
-            var btnPlayAll = (Button)gallery.FindName("BtnPlayAll");
-            Assert.IsNotNull(btnPlayAll);
-            btnPlayAll.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-            Assert.IsTrue(gallery.IsShowcasing);
-            btnPlayAll.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-            Assert.IsFalse(gallery.IsShowcasing);
+            Assert.IsNull(gallery.FindName("BtnPlayAll"));
 
             bool customized = false;
             gallery.CustomizeRequested += () => customized = true;
