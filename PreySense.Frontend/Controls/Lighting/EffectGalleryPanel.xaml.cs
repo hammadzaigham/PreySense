@@ -55,6 +55,7 @@ public partial class EffectGalleryPanel : UserControl
 
     public event Action<LightingEffectDescriptor>? EffectChosen;
     public event Action? CustomizeRequested;
+    public event Action<LightingEffectDescriptor, double>? AnimationRequested;
 
     public bool IsActive => _active;
 
@@ -416,6 +417,16 @@ public partial class EffectGalleryPanel : UserControl
             EffectChosen?.Invoke(effect);
         };
 
+        if (effect.CanEditAsAnimation)
+        {
+            var menu = new ContextMenu();
+            var capture = new MenuItem { Header = LocalizationService.Get("Lighting_Edit_As_Animation") };
+            foreach (var item in CreateAnimationDurationItems(seconds => AnimationRequested?.Invoke(effect, seconds)))
+                capture.Items.Add(item);
+            menu.Items.Add(capture);
+            btn.ContextMenu = menu;
+        }
+
         return new CardItem(effect, btn, thumb, outline, badge, star);
     }
 
@@ -585,6 +596,16 @@ public partial class EffectGalleryPanel : UserControl
     }
 
     // ---- Showcase & Bottom Actions ----
+
+    internal static IEnumerable<MenuItem> CreateAnimationDurationItems(Action<double> capture)
+    {
+        foreach (double seconds in new[] { 5.0, 10.0, 20.0 })
+        {
+            var item = new MenuItem { Header = LocalizationService.Format("Lighting_Anim_Loop_Seconds_0", seconds) };
+            item.Click += (_, _) => capture(seconds);
+            yield return item;
+        }
+    }
 
     private void BtnCustomize_Click(object sender, RoutedEventArgs e)
     {
