@@ -68,6 +68,9 @@ public partial class MainViewModel
                 EffectTag = _lightingEffectTag, PresetTheme = _selectedZonePreset,
                 Direction = HasKeyboardLightingDirection ? KeyboardLightingDirection : _keyboardLightingDirection,
                 SecondaryColorHex = SecondaryHexColor,
+                ThirdColorHex = ThirdHexColor,
+                FourthColorHex = FourthHexColor,
+                UseFourColors = UseFourLightingColors,
                 AutoColor = IsLightingAutoColor,
                 OverlayEffectId = LightingOverlayEffectId,
                 AnimationName = Effects.Animation.Animation?.Name ?? LightingAnimationName,
@@ -155,6 +158,9 @@ public partial class MainViewModel
                     {
                         s.Color = ToEngineRgb(color);
                         s.Color2 = softwareEffect is RippleEffect ? ToEngineRgb(color) : ToEngineRgb(color2);
+                        s.Color3 = ToEngineRgb(ParseColorOrDefault(keyboard.ThirdColorHex));
+                        s.Color4 = ToEngineRgb(ParseColorOrDefault(keyboard.FourthColorHex));
+                        s.UseFourColors = keyboard.UseFourColors;
                         s.Speed = speedMultiplier;
                         s.AutoColor = keyboard.AutoColor;
                         s.ZoneCount = zoneCount;
