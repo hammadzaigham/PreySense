@@ -38,7 +38,6 @@ public partial class ColorEditorPanel : UserControl
     public event Action<int, LightingRgb>? ColorChanged;
     public event Action<int, LightingRgb>? DraftColorChanged;
     public event Action<bool>? AutoColorChanged;
-    public event Action<bool>? FourColorsChanged;
     public event Action<bool>? EyedropperToggled;
     public event Action<LightingRgb>? FillAllRequested;
     public event Action? ClearAllRequested;
@@ -59,14 +58,14 @@ public partial class ColorEditorPanel : UserControl
         1 => _color2, 2 => _color3, 3 => _color4, _ => _color1
     };
 
-    public static readonly DependencyProperty ShowFourColorOptionProperty = DependencyProperty.Register(
-        nameof(ShowFourColorOption), typeof(bool), typeof(ColorEditorPanel),
-        new PropertyMetadata(false, (d, _) => ((ColorEditorPanel)d).UpdateColorSlotVisibility()));
+    public static readonly DependencyProperty ColorSlotCountProperty = DependencyProperty.Register(
+        nameof(ColorSlotCount), typeof(int), typeof(ColorEditorPanel),
+        new PropertyMetadata(1, (d, _) => ((ColorEditorPanel)d).UpdateColorSlotVisibility()));
 
-    public bool ShowFourColorOption
+    public int ColorSlotCount
     {
-        get => (bool)GetValue(ShowFourColorOptionProperty);
-        set => SetValue(ShowFourColorOptionProperty, value);
+        get => (int)GetValue(ColorSlotCountProperty);
+        set => SetValue(ColorSlotCountProperty, value);
     }
 
     public static readonly DependencyProperty ShowPrimaryColorProperty = DependencyProperty.Register(
@@ -91,17 +90,17 @@ public partial class ColorEditorPanel : UserControl
 
     private void UpdateColorSlotVisibility()
     {
-        if (GridColorInputs is null || ColorSlotSelector is null || PanelColorActions is null || SwitchFourColors is null) return;
+        if (GridColorInputs is null || ColorSlotSelector is null || PanelColorActions is null) return;
         bool hasColor = ShowPrimaryColor || ShowSecondaryColor;
         GridColorInputs.Visibility = hasColor ? Visibility.Visible : Visibility.Collapsed;
         ColorSlotSelector.Visibility = ShowPrimaryColor && ShowSecondaryColor ? Visibility.Visible : Visibility.Collapsed;
         PanelColorActions.Margin = hasColor ? new Thickness(0, 12, 0, 0) : new Thickness(0);
-        SwitchFourColors.Visibility = ShowFourColorOption ? Visibility.Visible : Visibility.Collapsed;
-        bool showExtra = ShowFourColorOption && SwitchFourColors.IsChecked == true;
-        ThirdColorSlot.Visibility = FourthColorSlot.Visibility = showExtra ? Visibility.Visible : Visibility.Collapsed;
+        int count = Math.Max(ColorSlotCount, (ShowPrimaryColor ? 1 : 0) + (ShowSecondaryColor ? 1 : 0));
+        ThirdColorSlot.Visibility = count >= 3 ? Visibility.Visible : Visibility.Collapsed;
+        FourthColorSlot.Visibility = count >= 4 ? Visibility.Visible : Visibility.Collapsed;
         if (!ShowSecondaryColor) _activeSlot = 0;
         else if (!ShowPrimaryColor) _activeSlot = 1;
-        else if (!showExtra && _activeSlot > 1) _activeSlot = 0;
+        else if (_activeSlot >= count) _activeSlot = 0;
         SyncUiFromActiveColor();
     }
 
@@ -180,7 +179,7 @@ public partial class ColorEditorPanel : UserControl
         }
     }
 
-    public void SetExtendedColors(LightingRgb color3, LightingRgb color4, bool enabled)
+    public void SetExtendedColors(LightingRgb color3, LightingRgb color4)
     {
         bool was = _updatingUi;
         _updatingUi = true;
@@ -188,17 +187,9 @@ public partial class ColorEditorPanel : UserControl
         {
             _color3 = color3;
             _color4 = color4;
-            SwitchFourColors.IsChecked = enabled;
             UpdateColorSlotVisibility();
         }
         finally { _updatingUi = was; }
-    }
-
-    private void SwitchFourColors_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_updatingUi || SwitchFourColors is null) return;
-        UpdateColorSlotVisibility();
-        FourColorsChanged?.Invoke(SwitchFourColors.IsChecked == true);
     }
 
     public void ApplyPickedColor(Color color)
