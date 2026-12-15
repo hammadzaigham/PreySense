@@ -208,6 +208,7 @@ public sealed class LightingEditorViewModel : ObservableObject
     public bool ShowPrimaryColor =>
         !IsModeSelected && (SelectedEffect?.Id is "static" or "kb-static"
             || (IsPerKeyHardwareMode && _main.SelectedLightingDeviceMode?.SupportsColorFields == true)
+            || (IsZoneKeyboard && SelectedEffect is { IsHardwareEffect: true, UsesColor: true })
             || (SelectedEffect is { IsHardwareEffect: false, UsesColor: true })
             || ActiveColorOverlay?.UsesColor == true);
 
