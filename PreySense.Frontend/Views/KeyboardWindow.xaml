@@ -599,7 +599,7 @@
                                                                    Grid.Row="1"
                                                                    ShowPrimaryColor="{Binding LightingStudio.ShowPrimaryColor}"
                                                                     ShowSecondaryColor="{Binding LightingStudio.ShowSecondaryColor}"
-                                                                    ShowFourColorOption="{Binding LightingStudio.ShowFourColorOption}"
+                                                                    ColorSlotCount="{Binding LightingStudio.ColorSlotCount}"
                                                                     ShowAutoColor="{Binding LightingStudio.ShowAutoColor}"
                                                                    ShowEyedropper="True"
                                                                    ShowPaintActions="{Binding LightingStudio.ShowPaintActions}"/>
