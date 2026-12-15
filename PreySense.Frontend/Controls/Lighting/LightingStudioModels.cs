@@ -456,8 +456,10 @@ public sealed record LightingEffectDescriptor(
     bool SupportsZoneMode = true,
     bool SupportsPerKeyMode = true,
     bool SupportsAutoColor = false,
-    bool SupportsFourColors = false)
+    int PaletteColorCount = 0)
 {
+    public int ColorCount => PaletteColorCount > 0 ? PaletteColorCount : (UsesColor ? 1 : 0) + (UsesColor2 ? 1 : 0);
+
     public bool CanEditAsAnimation =>
         !IsHardwareEffect && !UsesAudio && !UsesKeys
         && Id is not ("mode" or "static" or "custom" or "animation");
@@ -472,7 +474,6 @@ public sealed class LightingStudioSettings
     public LightingRgb Color2 { get; set; } = LightingRgb.SecondaryPink;
     public LightingRgb Color3 { get; set; } = new(140, 0, 255);
     public LightingRgb Color4 { get; set; } = new(0, 255, 60);
-    public bool UseFourColors { get; set; }
     public double Speed { get; set; } = 1.0;
     public bool AutoColor { get; set; }
     public int Brightness { get; set; } = 100;
