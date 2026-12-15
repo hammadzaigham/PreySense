@@ -701,7 +701,6 @@ public sealed class UnifiedLightingEngine : IDisposable
                 Color2 = _settings.Color2,
                 Color3 = _settings.Color3,
                 Color4 = _settings.Color4,
-                UseFourColors = _settings.UseFourColors,
                 Speed = _settings.Speed,
                 AutoColor = _settings.AutoColor,
                 ZoneCount = _settings.ZoneCount,
