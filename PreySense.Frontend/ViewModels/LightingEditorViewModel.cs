@@ -215,8 +215,9 @@ public sealed class LightingEditorViewModel : ObservableObject
         !IsModeSelected && (SelectedEffect is { IsHardwareEffect: false, UsesColor2: true }
             || ActiveColorOverlay?.UsesColor2 == true);
 
-    public bool ShowFourColorOption =>
-        !IsModeSelected && SelectedEffect is { IsHardwareEffect: false, SupportsFourColors: true };
+    public int ColorSlotCount => IsModeSelected ? 0 : Math.Max(
+        (ShowPrimaryColor ? 1 : 0) + (ShowSecondaryColor ? 1 : 0),
+        Math.Max(SelectedEffect?.PaletteColorCount ?? 0, ActiveColorOverlay?.PaletteColorCount ?? 0));
 
     public bool ShowColorControls => ShowPrimaryColor || ShowSecondaryColor || ShowAutoColor;
 
@@ -437,7 +438,7 @@ public sealed class LightingEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowOverlaySelector));
         OnPropertyChanged(nameof(ShowPrimaryColor));
         OnPropertyChanged(nameof(ShowSecondaryColor));
-        OnPropertyChanged(nameof(ShowFourColorOption));
+        OnPropertyChanged(nameof(ColorSlotCount));
         OnPropertyChanged(nameof(ShowColorControls));
         OnPropertyChanged(nameof(ShowAutoColor));
         OnPropertyChanged(nameof(ShowSpeedControl));
@@ -464,7 +465,6 @@ public sealed class LightingEditorViewModel : ObservableObject
     {
         _host.Settings.Color3 = LightingRgb.ParseOrDefault(_main.ThirdHexColor, new(140, 0, 255));
         _host.Settings.Color4 = LightingRgb.ParseOrDefault(_main.FourthHexColor, new(0, 255, 60));
-        _host.Settings.UseFourColors = _main.UseFourLightingColors;
     }
 
     public void UpdateExtendedColor(int slot, LightingRgb color)
