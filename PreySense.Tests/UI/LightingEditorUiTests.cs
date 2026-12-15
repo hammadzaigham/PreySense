@@ -80,6 +80,35 @@ public class LightingEditorUiTests
     });
 
     [TestMethod]
+    public void ColorEditorPanel_FourColorModePreservesAllSlotsAndCollapsesExtraControls() => RunWithResources(() =>
+    {
+        var editor = new ColorEditorPanel { ShowSecondaryColor = true, ShowFourColorOption = true };
+        var first = new LightingRgb(1, 2, 3);
+        var second = new LightingRgb(4, 5, 6);
+        var third = new LightingRgb(7, 8, 9);
+        var fourth = new LightingRgb(10, 11, 12);
+        editor.SetColors(first, second, false);
+        editor.SetExtendedColors(third, fourth, true);
+        var lastSlot = -1;
+        editor.ColorChanged += (slot, _) => lastSlot = slot;
+        var fourthButton = (RadioButton)editor.FindName("FourthColorSlot");
+        Assert.AreEqual(Visibility.Visible, fourthButton.Visibility);
+        fourthButton.IsChecked = true;
+        editor.ApplyPickedColor(Color.FromRgb(22, 33, 44));
+        Assert.AreEqual(3, lastSlot);
+        Assert.AreEqual(first, editor.Color1);
+        Assert.AreEqual(second, editor.Color2);
+        Assert.AreEqual(third, editor.Color3);
+        Assert.AreEqual(new LightingRgb(22, 33, 44), editor.Color4);
+        editor.ShowFourColorOption = false;
+        Assert.AreEqual(Visibility.Collapsed, fourthButton.Visibility);
+        Assert.AreEqual(first, editor.ActiveColor);
+        editor.ShowFourColorOption = true;
+        Assert.AreEqual(Visibility.Visible, fourthButton.Visibility);
+        Assert.AreEqual(new LightingRgb(22, 33, 44), editor.Color4);
+    });
+
+    [TestMethod]
     public void UnifiedKeyboardWindow_HasNoSimpleAdvancedSplit_AndSwitchesStudioTabsAndPausesGalleryOnHide() => RunWithResources(() =>
     {
         MainViewModel? vm = null;
@@ -1476,6 +1505,8 @@ public class LightingEditorUiTests
                     window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                     Assert.IsTrue(vm.LightingStudio.ShowPrimaryColor);
                     Assert.IsTrue(vm.LightingStudio.ShowSecondaryColor);
+                    Assert.IsTrue(vm.LightingStudio.ShowFourColorOption);
+                    Assert.IsTrue(vm.LightingStudio.ShowEditEffectAsAnimation);
                     Assert.IsTrue(vm.LightingStudio.ShowAutoColor);
                     Assert.IsFalse(vm.LightingStudio.ShowPaintActions);
                     var colorEditor = (ColorEditorPanel)window.FindName("StudioColorEditor");
@@ -1487,6 +1518,14 @@ public class LightingEditorUiTests
                     Assert.AreEqual("#FF4020", vm.SecondaryHexColor);
                     Assert.AreEqual(new LightingRgb(255, 64, 32), colorEditor.Color2);
                     Assert.AreEqual("RS:pat-dissolve", vm.LightingEffectTag);
+                    vm.UseFourLightingColors = true;
+                    vm.LightingStudio.UpdateExtendedColor(2, new LightingRgb(12, 34, 56));
+                    vm.LightingStudio.UpdateExtendedColor(3, new LightingRgb(78, 90, 12));
+                    Assert.AreEqual("#0C2238", vm.ThirdHexColor);
+                    Assert.AreEqual("#4E5A0C", vm.FourthHexColor);
+                    Assert.AreEqual(new LightingRgb(12, 34, 56), colorEditor.Color3);
+                    Assert.AreEqual(new LightingRgb(78, 90, 12), colorEditor.Color4);
+                    Assert.IsTrue(vm.LightingStudio.Host.Settings.UseFourColors);
 
                     // 2. Per-Key hardware Breathing exposes Color, Auto Color (Random Colors), Per-Key Brightness, and Per-Key Speed
                     vm.LightingStudio.SelectedEffect = vm.LightingStudio.AllKeyboardEffects.First(e => e.Id == "kb-breathing");
