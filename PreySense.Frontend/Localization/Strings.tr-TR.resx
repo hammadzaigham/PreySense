@@ -2376,4 +2376,25 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Lighting_Anim_Generation_Failed" xml:space="preserve">
     <value>Animasyon oluşturulamadı.</value>
   </data>
+  <data name="Lighting_Anim_Paste_Frame" xml:space="preserve">
+    <value>Kareyi Yapıştır</value>
+  </data>
+  <data name="Lighting_Anim_Frame_Copied" xml:space="preserve">
+    <value>Kare kopyalandı.</value>
+  </data>
+  <data name="Lighting_Overlay_Settings" xml:space="preserve">
+    <value>Yazma Efekti Katmanı Ayarları</value>
+  </data>
+  <data name="Lighting_Keyboard_Off" xml:space="preserve">
+    <value>Kapalı</value>
+  </data>
+  <data name="Lighting_Keyboard_Off_Tooltip" xml:space="preserve">
+    <value>Parlaklık ve efekt ayarlarını koruyarak klavye aydınlatmasını kapatır</value>
+  </data>
+  <data name="Lighting_Fill_Gradient" xml:space="preserve">
+    <value>Gradyan Doldur</value>
+  </data>
+  <data name="Lighting_Device_Off_Tooltip" xml:space="preserve">
+    <value>Parlaklık ve mod ayarlarını koruyarak aydınlatmayı kapatır</value>
+  </data>
 </root>

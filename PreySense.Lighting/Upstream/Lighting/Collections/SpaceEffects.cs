@@ -71,8 +71,9 @@ public sealed class GalaxyEffect : KeyShader
         double dx = x - KeyGeometry.Width / 2, dy = (y - KeyGeometry.Height / 2) * 2.4;
         double r = Math.Sqrt(dx * dx + dy * dy) + 0.01, angle = Math.Atan2(dy, dx);
         double arms = Math.Pow(Wave(2 * (angle - Math.Log(r) * 2.2 + ctx.Time * 0.35)), 3) * Math.Exp(-r / 6);
-        var color = Rgb.Lerp(Arm, Dust, Wave(r * 0.6)).Scale(Math.Min(1, arms * 1.6));
-        color = EffectMath.Max(color, Core.Scale(Glow(r, 1.4)));
+        double u = KeyGeometry.U(cell);
+        var color = Rgb.Lerp(ctx.Primary(u), ctx.Secondary(u), Wave(r * 0.6)).Scale(Math.Min(1, arms * 1.6));
+        color = EffectMath.Max(color, Rgb.Lerp(Core, ctx.Primary(0.5), 0.35).Scale(Glow(r, 1.4)));
         return EffectMath.Max(color, Sky.Stars(cell, ctx.Time));
     }
 }
@@ -88,8 +89,9 @@ public sealed class NebulaEffect : KeyShader
     {
         double a = Cloud(x * 0.2 + ctx.Time * 0.06, y * 0.3);
         double b = Cloud(x * 0.25 - ctx.Time * 0.05 + 20, y * 0.35 + 9);
-        var gas = Shaping.Add(new Rgb(255, 40, 160).Scale(Smooth(0.45, 0.8, a) * 0.8), new Rgb(40, 180, 220).Scale(Smooth(0.5, 0.85, b) * 0.7));
-        gas = Shaping.Add(gas, new Rgb(90, 20, 160).Scale(0.25));
+        double u = KeyGeometry.U(cell);
+        var gas = Shaping.Add(ctx.Primary(u).Scale(Smooth(0.45, 0.8, a) * 0.8), ctx.Secondary(u).Scale(Smooth(0.5, 0.85, b) * 0.7));
+        gas = Shaping.Add(gas, Rgb.Lerp(ctx.Primary(u), ctx.Secondary(u), 0.5).Scale(0.2));
         return EffectMath.Max(gas, Sky.Stars(cell, ctx.Time, 0.3));
     }
 }

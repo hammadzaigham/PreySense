@@ -30,6 +30,7 @@ public sealed class UnifiedLightingEngine : IDisposable
     readonly Frame _latestFrame = new();
     readonly Frame _workingFrame = new();
     readonly Frame _overlayFrame = new();
+    readonly Frame _sinkWorkingFrame = new();
     readonly ConcurrentQueue<int> _pendingPresses = new();
     readonly List<int> _pressesScratch = new(16);
     readonly AutoResetEvent _wake = new(false);
@@ -39,6 +40,7 @@ public sealed class UnifiedLightingEngine : IDisposable
     bool _sinkSnapshotDirty = true;
 
     readonly EffectSettings _settings = new();
+    readonly EffectSettings _overlaySettings = new();
     IEffect _effect = Effects.Static;
     IEffect? _overlay;
     IAudioSpectrum? _overrideAudio;
@@ -99,6 +101,15 @@ public sealed class UnifiedLightingEngine : IDisposable
         get
         {
             lock (_stateLock) return _settings;
+        }
+    }
+
+    /// <summary>Independent settings used when rendering the active typing <see cref="Overlay"/>.</summary>
+    public EffectSettings OverlaySettings
+    {
+        get
+        {
+            lock (_stateLock) return _overlaySettings;
         }
     }
 
@@ -328,10 +339,16 @@ public sealed class UnifiedLightingEngine : IDisposable
     /// <summary>True only while a continuous effect or overlay requires timed ticks; false when parked on Static/Hardware/Idle-off.</summary>
     public bool IsLoopActive => _loopActive;
 
-    /// <summary>True while running and a continuous software effect/overlay is selected (even if currently idle-dimmed).</summary>
+    /// <summary>True while running and a continuous software effect/overlay is selected for the keyboard (even if currently idle-dimmed).</summary>
     public bool IsContinuousEffectSelected
     {
-        get { lock (_stateLock) return _running && HasContinuousWork(_effect, _overlay, false); }
+        get { lock (_stateLock) return _running && HasKeyboardContinuousWork_NoLock(); }
+    }
+
+    /// <summary>True when any non-keyboard sink is running an independent software effect.</summary>
+    public bool HasIndependentSoftwareSinks
+    {
+        get { lock (_stateLock) return HasIndependentSoftwareEffect_NoLock(includeStatic: true); }
     }
 
     public bool NeedsAudio
@@ -398,6 +415,20 @@ public sealed class UnifiedLightingEngine : IDisposable
             update(_settings);
             _settings.Speed = double.IsFinite(_settings.Speed) ? Math.Clamp(_settings.Speed, 0.1, 10.0) : 1.0;
             _settings.ZoneCount = Math.Clamp(_settings.ZoneCount, 1, 16);
+            _stateVersion++;
+        }
+        Wake();
+    }
+
+    /// <summary>Atomically updates <see cref="OverlaySettings"/> and triggers re-render/dispatch.</summary>
+    public void UpdateOverlaySettings(Action<EffectSettings> update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        lock (_stateLock)
+        {
+            update(_overlaySettings);
+            _overlaySettings.Speed = _settings.Speed;
+            _overlaySettings.ZoneCount = _settings.ZoneCount;
             _stateVersion++;
         }
         Wake();
@@ -680,6 +711,7 @@ public sealed class UnifiedLightingEngine : IDisposable
         IEffect currentEffect;
         IEffect? currentOverlay;
         EffectSettings settingsSnapshot;
+        EffectSettings overlaySettingsSnapshot;
         int brightness;
         bool outputEnabled;
         bool idleDimmed;
@@ -705,12 +737,22 @@ public sealed class UnifiedLightingEngine : IDisposable
                 AutoColor = _settings.AutoColor,
                 ZoneCount = _settings.ZoneCount,
             };
+            overlaySettingsSnapshot = new EffectSettings
+            {
+                Color = _overlaySettings.Color,
+                Color2 = _overlaySettings.Color2,
+                Color3 = _overlaySettings.Color3,
+                Color4 = _overlaySettings.Color4,
+                Speed = _settings.Speed,
+                AutoColor = _overlaySettings.AutoColor,
+                ZoneCount = _settings.ZoneCount,
+            };
             brightness = _brightnessPercent;
             outputEnabled = _outputEnabled;
             if (!_isIdleDimmed
                 && _idleTimeoutSeconds > 0
                 && _idleDurationMsProvider is not null
-                && HasContinuousWork(currentEffect, currentOverlay, false)
+                && HasKeyboardContinuousWork_NoLock()
                 && _idleDurationMsProvider() >= _idleTimeoutSeconds * 1000L)
             {
                 _isIdleDimmed = true;
@@ -759,7 +801,8 @@ public sealed class UnifiedLightingEngine : IDisposable
                 _overlayFrame.Fill(Rgb.Black);
                 try
                 {
-                    currentOverlay.Render(_overlayFrame, ctx);
+                    var overlayCtx = new EffectContext(_phaseSeconds, now, delta, overlaySettingsSnapshot, activeAudio, _pressesScratch);
+                    currentOverlay.Render(_overlayFrame, overlayCtx);
                     var w = _workingFrame.MutableCells;
                     var o = _overlayFrame.Cells;
                     for (int c = 0; c < Frame.CellCount; c++) w[c] = EffectMath.Max(w[c], o[c]);
@@ -794,6 +837,8 @@ public sealed class UnifiedLightingEngine : IDisposable
                     hwRandom,
                     keepAlive,
                     now,
+                    delta,
+                    activeAudio,
                     stateVersion,
                     syncDispatch);
 
@@ -802,7 +847,9 @@ public sealed class UnifiedLightingEngine : IDisposable
             }
         }
 
-        bool hasContinuous = HasContinuousWork(currentEffect, currentOverlay, idleDimmed);
+        bool hasContinuous;
+        lock (_stateLock)
+            hasContinuous = HasAnyContinuousWork_NoLock(idleDimmed);
         return (hasContinuous, minRetryAt);
     }
 
@@ -816,6 +863,8 @@ public sealed class UnifiedLightingEngine : IDisposable
         bool hwRandom,
         TimeSpan keepAlive,
         double now,
+        double delta,
+        IAudioSpectrum? activeAudio,
         long stateVersion,
         bool syncDispatch)
     {
@@ -853,6 +902,23 @@ public sealed class UnifiedLightingEngine : IDisposable
             return entry.TryQueueStatic([config.HardwareColor], effectiveBrightness, now, stateVersion, syncDispatch);
         }
 
+        if (config.SyncMode == LightingSinkSyncMode.IndependentSoftwareEffect && config.SoftwareEffect is { } sinkEffect)
+        {
+            if (idleDimmed)
+                return entry.TryQueueOff(now, stateVersion, syncDispatch);
+
+            var sinkSettings = config.SoftwareEffectSettings ?? settings;
+            double sinkSpeed = double.IsFinite(sinkSettings.Speed) ? Math.Clamp(sinkSettings.Speed, 0.1, 4.0) : 1.0;
+            double sinkPhase = now * sinkSpeed;
+            _sinkWorkingFrame.Fill(Rgb.Black);
+            try
+            {
+                sinkEffect.Render(_sinkWorkingFrame, new EffectContext(sinkPhase, now, delta, sinkSettings, activeAudio, _pressesScratch));
+            }
+            catch (Exception ex) { LastError = ex.Message; }
+            return entry.TryQueueFrame(_sinkWorkingFrame.Cells, effectiveBrightness, now, keepAlive, stateVersion, syncDispatch);
+        }
+
         // SyncWithKeyboard
         if (idleDimmed)
         {
@@ -878,30 +944,90 @@ public sealed class UnifiedLightingEngine : IDisposable
         return entry.TryQueueFrame(_workingFrame.Cells, effectiveBrightness, now, keepAlive, stateVersion, syncDispatch);
     }
 
-    static bool HasContinuousWork(IEffect effect, IEffect? overlay, bool idleDimmed)
+    bool HasKeyboardSinkDrivingEffect_NoLock()
+    {
+        if (_sinks.Count == 0) return true;
+        foreach (var entry in _sinks.Values)
+        {
+            if (entry.Config.SyncMode == LightingSinkSyncMode.SyncWithKeyboard)
+                return true;
+        }
+        return false;
+    }
+
+    bool HasIndependentSoftwareEffect_NoLock(bool includeStatic)
+    {
+        foreach (var entry in _sinks.Values)
+        {
+            if (entry.Config.SyncMode != LightingSinkSyncMode.IndependentSoftwareEffect
+                || entry.Config.SoftwareEffect is not { } fx)
+                continue;
+            if (includeStatic || HasContinuousEffect(fx))
+                return true;
+        }
+        return false;
+    }
+
+    bool HasKeyboardContinuousWork_NoLock() =>
+        HasKeyboardSinkDrivingEffect_NoLock() && HasContinuousWork(_effect, _overlay, false);
+
+    bool HasAnyContinuousWork_NoLock(bool idleDimmed)
     {
         if (idleDimmed) return false;
-        if (overlay is not null && effect is not KeyboardEffect) return true;
+        if (HasKeyboardSinkDrivingEffect_NoLock() && HasContinuousWork(_effect, _overlay, false))
+            return true;
+        return HasIndependentSoftwareEffect_NoLock(includeStatic: false);
+    }
+
+    static bool HasContinuousEffect(IEffect effect)
+    {
         if (effect is KeyboardEffect) return false;
         if (effect is StaticEffect or PaintedEffect) return false;
         if (effect is AnimationEffect anim && (anim.PinnedFrame >= 0 || anim.Animation is null)) return false;
         return true;
     }
 
+    static bool HasContinuousWork(IEffect effect, IEffect? overlay, bool idleDimmed)
+    {
+        if (idleDimmed) return false;
+        if (overlay is not null && effect is not KeyboardEffect) return true;
+        return HasContinuousEffect(effect);
+    }
+
     bool NeedsAudio_NoLock()
     {
         if (_isIdleDimmed) return false;
-        bool effectNeeds = _effect.UsesAudio && _effect is not KeyboardEffect;
-        bool overlayNeeds = _overlay?.UsesAudio == true && _effect is not KeyboardEffect;
-        return effectNeeds || overlayNeeds;
+        if (HasKeyboardSinkDrivingEffect_NoLock())
+        {
+            bool effectNeeds = _effect.UsesAudio && _effect is not KeyboardEffect;
+            bool overlayNeeds = _overlay?.UsesAudio == true && _effect is not KeyboardEffect;
+            if (effectNeeds || overlayNeeds) return true;
+        }
+        foreach (var entry in _sinks.Values)
+        {
+            if (entry.Config.SyncMode == LightingSinkSyncMode.IndependentSoftwareEffect
+                && entry.Config.SoftwareEffect is { UsesAudio: true } and not KeyboardEffect)
+                return true;
+        }
+        return false;
     }
 
     bool NeedsKeys_NoLock()
     {
         if (_isIdleDimmed) return false;
-        bool effectNeeds = _effect.UsesKeys && _effect is not KeyboardEffect;
-        bool overlayNeeds = _overlay?.UsesKeys == true && _effect is not KeyboardEffect;
-        return effectNeeds || overlayNeeds;
+        if (HasKeyboardSinkDrivingEffect_NoLock())
+        {
+            bool effectNeeds = _effect.UsesKeys && _effect is not KeyboardEffect;
+            bool overlayNeeds = _overlay?.UsesKeys == true && _effect is not KeyboardEffect;
+            if (effectNeeds || overlayNeeds) return true;
+        }
+        foreach (var entry in _sinks.Values)
+        {
+            if (entry.Config.SyncMode == LightingSinkSyncMode.IndependentSoftwareEffect
+                && entry.Config.SoftwareEffect is { UsesKeys: true } and not KeyboardEffect)
+                return true;
+        }
+        return false;
     }
 
     IAudioSpectrum? GetActiveAudio()
@@ -987,7 +1113,7 @@ public sealed class UnifiedLightingEngine : IDisposable
         bool changed = false;
         lock (_stateLock)
         {
-            shouldSuppress = _running && _idleTimeoutSeconds > 0 && HasContinuousWork(_effect, _overlay, false);
+            shouldSuppress = _running && _idleTimeoutSeconds > 0 && HasKeyboardContinuousWork_NoLock();
             if (shouldSuppress != _lastHardwareTimeoutSuppressed)
             {
                 _lastHardwareTimeoutSuppressed = shouldSuppress;

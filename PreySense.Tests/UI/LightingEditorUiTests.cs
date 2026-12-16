@@ -722,8 +722,8 @@ public class LightingEditorUiTests
 
                 var heatFx = vm.LightingStudio.AllKeyboardEffects.First(e => e.Id == "nitro-type-heat");
                 vm.LightingStudio.SelectedEffect = heatFx;
-                Assert.IsFalse(vm.LightingStudio.ShowAutoColor, "Zone Heat must not expose Auto Color.");
-                Assert.IsFalse(vm.LightingStudio.ShowColorControls, "Zone Heat must not show an empty Colors card.");
+                Assert.IsTrue(vm.LightingStudio.ShowAutoColor, "Zone Heat must expose Auto Color.");
+                Assert.IsTrue(vm.LightingStudio.ShowColorControls, "Zone Heat exposes Colors card to host Auto Color switch.");
                 Assert.IsFalse(vm.LightingStudio.ShowPrimaryColor);
                 Assert.IsFalse(vm.LightingStudio.ShowSecondaryColor);
 
@@ -737,18 +737,25 @@ public class LightingEditorUiTests
                 vm.LightingStudio.SelectedEffect = vm.LightingStudio.AllKeyboardEffects.First(e => e.Id == "nitro-forest");
                 Assert.IsFalse(vm.LightingStudio.ShowColorControls, "Fixed-palette Forest Light must not offer ineffective color controls.");
 
-                // Typing Effect Overlays: only Zone Flash and Ripple Across expose Auto Color / Colors; Zone Heat hides both.
+                // Typing Effect Overlays own their own color & Auto Color controls in the gear popup, leaving main controls untouched.
                 vm.LightingStudio.SelectedOverlay = vm.LightingStudio.OverlayEffects.First(o => o.Id == "nitro-type-heat");
-                Assert.IsFalse(vm.LightingStudio.ShowColorControls, "Zone Heat typing overlay must not open the Colors card.");
-                Assert.IsFalse(vm.LightingStudio.ShowAutoColor, "Zone Heat typing overlay must not expose Auto Color.");
+                Assert.IsFalse(vm.LightingStudio.ShowColorControls, "Main Colors card must remain unaffected by Zone Heat overlay.");
+                Assert.IsFalse(vm.LightingStudio.ShowAutoColor, "Main Auto Color switch must remain unaffected by Zone Heat overlay.");
+                Assert.IsTrue(vm.LightingStudio.ShowOverlaySettingsButton, "Zone Heat typing overlay should show overlay settings button for Auto Color.");
+                Assert.IsTrue(vm.LightingStudio.ShowOverlayAutoColor);
+                Assert.IsFalse(vm.LightingStudio.ShowOverlayPrimaryColor, "Zone Heat typing overlay must not show a color wheel.");
 
                 foreach (string colorOverlayId in new[] { "nitro-type-flash", "nitro-type-ripple" })
                 {
                     vm.LightingStudio.SelectedOverlay = vm.LightingStudio.OverlayEffects.First(o => o.Id == colorOverlayId);
-                    Assert.IsTrue(vm.LightingStudio.ShowColorControls, $"'{colorOverlayId}' overlay should expose Color 1.");
-                    Assert.IsTrue(vm.LightingStudio.ShowAutoColor, $"'{colorOverlayId}' overlay should expose Auto Color.");
+                    Assert.IsFalse(vm.LightingStudio.ShowColorControls, $"'{colorOverlayId}' overlay must not hijack the main Colors card.");
+                    Assert.IsFalse(vm.LightingStudio.ShowAutoColor, $"'{colorOverlayId}' overlay must not hijack main Auto Color.");
+                    Assert.IsTrue(vm.LightingStudio.ShowOverlaySettingsButton);
+                    Assert.IsTrue(vm.LightingStudio.ShowOverlayPrimaryColor, $"'{colorOverlayId}' overlay must expose Color in popup.");
+                    Assert.IsTrue(vm.LightingStudio.ShowOverlayAutoColor, $"'{colorOverlayId}' overlay must expose Auto Color in popup.");
                 }
                 vm.LightingStudio.SelectedOverlay = vm.LightingStudio.OverlayEffects.First(o => o.Id == "__NONE__");
+                Assert.IsFalse(vm.LightingStudio.ShowOverlaySettingsButton);
 
                 foreach (var typingOrMusicFx in vm.LightingStudio.AllKeyboardEffects.Where(e =>
                              e.UsesKeys || e.UsesAudio || e.Category is LightingCategoryIds.Typing or LightingCategoryIds.Music))
@@ -847,26 +854,36 @@ public class LightingEditorUiTests
             window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             Assert.AreEqual(Visibility.Collapsed, cardColor.Visibility);
 
-            Assert.IsFalse(studioColor.ShowAutoColor, "Auto Color belongs below Typing Effect Overlay in the Effect card, not in the Colors card.");
-            var switchAuto = (SettingSwitchRow)window.FindName("SwitchKeyboardAutoColor");
+            Assert.IsTrue(studioColor.ShowAutoColor || !vm.LightingStudio.ShowAutoColor);
+            var btnOverlaySettings = (Button)window.FindName("BtnOverlaySettings");
+            var overlayColor = (ColorEditorPanel)window.FindName("OverlayColorEditor");
             vm.LightingStudio.SelectedEffect = vm.LightingStudio.AllKeyboardEffects.First(e => e.Id == "nitro-forest");
             vm.LightingStudio.SelectedOverlay = vm.LightingStudio.OverlayEffects.First(o => o.Id == "nitro-type-heat");
             window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             Assert.AreEqual(Visibility.Collapsed, cardColor.Visibility);
-            Assert.AreEqual(Visibility.Collapsed, switchAuto.Visibility);
+            Assert.IsFalse(studioColor.ShowAutoColor);
+            Assert.AreEqual(Visibility.Visible, btnOverlaySettings.Visibility);
+            Assert.IsTrue(btnOverlaySettings.IsEnabled);
+            Assert.IsFalse(overlayColor.ShowPrimaryColor);
+            Assert.IsTrue(overlayColor.ShowAutoColor);
 
             vm.LightingStudio.SelectedOverlay = vm.LightingStudio.OverlayEffects.First(o => o.Id == "nitro-type-flash");
             window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            Assert.AreEqual(Visibility.Visible, cardColor.Visibility);
-            Assert.AreEqual(Visibility.Visible, switchAuto.Visibility);
-            vm.IsLightingAutoColor = true;
+            Assert.AreEqual(Visibility.Collapsed, cardColor.Visibility, "Main Colors card belongs only to main effect.");
+            Assert.IsFalse(studioColor.ShowAutoColor, "Main Auto Color switch belongs only to main effect.");
+            Assert.AreEqual(Visibility.Visible, btnOverlaySettings.Visibility);
+            Assert.IsTrue(btnOverlaySettings.IsEnabled);
+            Assert.IsTrue(overlayColor.ShowPrimaryColor);
+            Assert.IsTrue(overlayColor.ShowAutoColor);
+            vm.IsOverlayAutoColor = true;
             window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            Assert.IsFalse(vm.LightingStudio.ShowColorControls, "Auto Color ON must hide Colors panel for Auto Color overlay.");
-            Assert.AreEqual(Visibility.Collapsed, cardColor.Visibility);
-            vm.IsLightingAutoColor = false;
+            Assert.IsFalse(vm.LightingStudio.ShowOverlayPrimaryColor, "Overlay Auto Color ON must hide color wheel inside overlay popup.");
+            vm.IsOverlayAutoColor = false;
             window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            Assert.AreEqual(Visibility.Visible, cardColor.Visibility);
+            Assert.IsTrue(vm.LightingStudio.ShowOverlayPrimaryColor);
             vm.LightingStudio.SelectedOverlay = vm.LightingStudio.OverlayEffects.First(o => o.Id == "__NONE__");
+            Assert.AreEqual(Visibility.Visible, btnOverlaySettings.Visibility);
+            Assert.IsFalse(btnOverlaySettings.IsEnabled);
 
             combo.SelectedItem = staticFx;
             window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
@@ -1063,7 +1080,7 @@ public class LightingEditorUiTests
             var secondaryHeader = (StackPanel)window.FindName("SecondaryPreviewHeader");
             Assert.IsFalse(secondaryHeader.Children.OfType<Border>().Any(), "Secondary device header must not show a mode badge pill.");
             Assert.IsTrue(vm.SecondaryLightingModes.Any(m => m.Kind == SecondaryLightingModeKind.SyncWithKeyboard));
-            Assert.IsTrue(vm.SecondaryLightingModes.Any(m => m.Kind == SecondaryLightingModeKind.Off));
+            Assert.IsFalse(vm.SecondaryLightingModes.Any(m => m.Kind == SecondaryLightingModeKind.Off), "Off must live on header toggle button, not inside mode dropdown.");
             Assert.IsTrue(vm.ShowSecondaryColorEditor);
             Assert.AreEqual("#11AAFF", vm.SecondaryColorHex);
             Assert.AreEqual(65, vm.SecondaryBrightness);
@@ -1093,23 +1110,36 @@ public class LightingEditorUiTests
             Assert.IsTrue(vm.ShowSecondarySpeed);
             Assert.IsTrue(vm.ShowSecondaryColorEditor);
 
-            // Switch to Off -> collapses all parameter controls
-            vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Kind == SecondaryLightingModeKind.Off);
-            Assert.IsFalse(vm.ShowSecondaryBrightness);
-            Assert.IsFalse(vm.ShowSecondarySpeed);
-            Assert.IsFalse(vm.ShowSecondaryColorEditor);
+            // Switch to Off via header button -> blanks/dims preview while preserving selected mode & parameters
+            vm.IsSecondaryLightingOff = true;
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             Assert.IsFalse(vm.DeviceLightingEnabled);
+            Assert.AreEqual(SecondaryPreviewEffectKind.Off, vm.SecondaryPreviewEffect);
+            Assert.AreEqual(0, vm.SecondaryPreviewBrightness);
+            Assert.AreEqual("Breathing", vm.SelectedSecondaryLightingMode?.Name);
+            vm.IsSecondaryLightingOff = false;
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.IsTrue(vm.DeviceLightingEnabled);
+            Assert.AreEqual(SecondaryPreviewEffectKind.Breathing, vm.SecondaryPreviewEffect);
 
-            // Switch to Cover Logo -> migrated legacy Enabled=false becomes Off while preserving Brightness=75 & Color=#FF4400
+            // Switch to Cover Logo -> migrated legacy Enabled=false turns Off toggle ON while preserving Brightness=75 & Color=#FF4400
             vm.SelectedLightingDevice = hw.Devices[2];
             window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             Assert.AreEqual(initialWidth, window.Width, 0.5);
             Assert.AreEqual(SecondaryDevicePreviewKind.CoverLogo, vm.SecondaryPreviewKind);
-            Assert.AreEqual(SecondaryLightingModeKind.Off, vm.SelectedSecondaryLightingMode?.Kind);
+            Assert.IsFalse(vm.SecondaryLightingModes.Any(m => m.Kind == SecondaryLightingModeKind.Off));
+            Assert.IsTrue(vm.IsSecondaryLightingOff);
+            Assert.IsFalse(vm.IsSecondaryLightingEnabled);
+            Assert.IsFalse(vm.IsCoverLightingEnabled);
+            Assert.AreEqual(SecondaryPreviewEffectKind.Off, vm.SecondaryPreviewEffect);
             Assert.AreEqual(75, vm.CoverBrightness);
             Assert.AreEqual("#FF4400", vm.CoverHexColor);
 
+            vm.IsSecondaryLightingOff = false;
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Value == 1);
+            Assert.IsFalse(vm.IsSecondaryLightingOff);
+            Assert.AreEqual(SecondaryPreviewEffectKind.Static, vm.SecondaryPreviewEffect);
             Assert.IsTrue(vm.ShowSecondaryColorEditor);
             Assert.IsTrue(vm.ShowSecondaryBrightness);
             Assert.AreEqual(75, vm.SecondaryBrightness);
@@ -1122,15 +1152,17 @@ public class LightingEditorUiTests
 
             vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Value == 1);
 
-            // Switch to Dynamic Bar -> no Sync With Keyboard, shows Sync All LEDs + LED grid in Static
+            // Switch to Dynamic Bar -> exposes Sync With Keyboard, software effects, colors for animated modes, Sync All LEDs + LED grid in Static
             vm.SelectedLightingDevice = hw.Devices[3];
             window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             Assert.AreEqual(initialWidth, window.Width, 0.5);
             Assert.AreEqual(SecondaryDevicePreviewKind.LightBar, vm.SecondaryPreviewKind);
-            Assert.IsFalse(vm.SecondaryLightingModes.Any(m => m.Kind == SecondaryLightingModeKind.SyncWithKeyboard));
+            Assert.IsTrue(vm.SecondaryLightingModes.Any(m => m.Kind == SecondaryLightingModeKind.SyncWithKeyboard));
+            Assert.IsTrue(vm.SecondaryLightingModes.Any(m => m.Kind == SecondaryLightingModeKind.SoftwareEffect));
             vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Value == -1);
             Assert.IsTrue(vm.ShowSecondarySyncAllLeds);
             Assert.IsTrue(vm.ShowSecondaryIndividualLedGrid);
+            Assert.IsTrue(vm.ShowLightBarGradientAction);
 
             // Neo model flag tracks PHN vs PH models for rear lightbar style (while Cover Logo always uses the 6-bar Predator lid emblem)
             Assert.IsTrue(vm.IsNeoCoverLogo);
@@ -1607,24 +1639,28 @@ public class LightingEditorUiTests
                     Assert.AreEqual(Visibility.Visible, sliderPerKeySpeed.Visibility);
                     Assert.AreEqual(Visibility.Collapsed, sliderRgbSpeed.Visibility);
 
-                    // Auto Color ON hides the Colors card on both software effects and Per-Key hardware Random Colors
+                    // Auto Color / Random Colors ON keeps Color wheel, swatches, and Auto Color switch visible for the main effect
                     var cardColorPerKey = (Border)window.FindName("CardColorEditor");
                     vm.DeviceLightingRandomColors = true;
                     window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                    Assert.IsFalse(vm.LightingStudio.ShowColorControls, "Random Colors ON must hide Colors card in Per-Key Breathing.");
-                    Assert.AreEqual(Visibility.Collapsed, cardColorPerKey.Visibility);
+                    Assert.IsTrue(vm.LightingStudio.ShowPrimaryColor, "Random Colors ON must not hide the Color wheel in Per-Key Breathing.");
+                    Assert.IsTrue(vm.LightingStudio.ShowAutoColor);
+                    Assert.AreEqual(Visibility.Visible, cardColorPerKey.Visibility);
                     vm.DeviceLightingRandomColors = false;
                     window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    Assert.IsTrue(vm.LightingStudio.ShowPrimaryColor);
                     Assert.IsTrue(vm.LightingStudio.ShowColorControls);
                     Assert.AreEqual(Visibility.Visible, cardColorPerKey.Visibility);
 
                     vm.LightingStudio.SelectedEffect = vm.LightingStudio.AllKeyboardEffects.First(e => e.Id == "pat-dissolve");
                     vm.IsLightingAutoColor = true;
                     window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                    Assert.IsFalse(vm.LightingStudio.ShowColorControls, "Auto Color ON must hide Colors card for Dissolve.");
-                    Assert.AreEqual(Visibility.Collapsed, cardColorPerKey.Visibility);
+                    Assert.IsTrue(vm.LightingStudio.ShowPrimaryColor, "Auto Color ON must not hide the Color wheel for Dissolve.");
+                    Assert.IsTrue(vm.LightingStudio.ShowAutoColor);
+                    Assert.AreEqual(Visibility.Visible, cardColorPerKey.Visibility);
                     vm.IsLightingAutoColor = false;
                     window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    Assert.IsTrue(vm.LightingStudio.ShowPrimaryColor);
                     Assert.AreEqual(Visibility.Visible, cardColorPerKey.Visibility);
 
                     // 3. Per-Key hardware Wave hides Color, exposes Per-Key Speed & Direction
@@ -1670,6 +1706,167 @@ public class LightingEditorUiTests
         finally
         {
             if (window != null) WpfTestApplication.Invoke(window.Close);
+            if (vm != null) WpfTestApplication.Invoke(vm.Dispose);
+            store.Save(original);
+        }
+    }
+
+    [TestMethod]
+    public void KeyboardOffToggle_PreservesSavedSettingsAndDimsPreview() => RunWithResources(() =>
+    {
+        var store = ConfigurationService.Instance;
+        var original = store.GetCurrent();
+        MainViewModel? vm = null;
+        KeyboardWindow? window = null;
+        try
+        {
+            vm = new MainViewModel(new MockHardwareService());
+            vm.LightingStudio.SelectedEffect = vm.LightingStudio.AllKeyboardEffects.First(e => e.Id == "nitro-drift");
+            vm.RgbBrightness = 75;
+            window = new KeyboardWindow
+            {
+                DataContext = vm,
+                Left = -20000,
+                Top = -20000,
+                ShowActivated = false,
+                ShowInTaskbar = false
+            };
+            window.Show();
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+            var preview = (RgbKeyboardLayout)window.FindName("PreviewKeyboard");
+            Assert.IsTrue(vm.IsKeyboardLightingEnabled);
+            Assert.IsFalse(vm.IsKeyboardLightingOff);
+            Assert.AreEqual(1.0, preview.Opacity, 0.01);
+
+            vm.IsKeyboardLightingOff = true;
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.IsFalse(vm.IsKeyboardLightingEnabled);
+            Assert.AreEqual(75, vm.RgbBrightness, "Turning Keyboard Off must preserve saved brightness.");
+            Assert.AreEqual("RS:nitro-drift", vm.LightingEffectTag, "Turning Keyboard Off must preserve saved effect.");
+            Assert.AreEqual(0.35, preview.Opacity, 0.01, "Keyboard preview must dim when RGB is Off.");
+
+            vm.IsKeyboardLightingOff = false;
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.IsTrue(vm.IsKeyboardLightingEnabled);
+            Assert.AreEqual(75, vm.RgbBrightness);
+            Assert.AreEqual(1.0, preview.Opacity, 0.01);
+        }
+        finally
+        {
+            window?.Close();
+            vm?.Dispose();
+            store.Save(original);
+        }
+    });
+
+    [TestMethod]
+    public void AnimationEditor_CopyCopiesOnlyAndPasteInsertsCopiedFrame() => RunWithResources(() =>
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "ps-anim-cp-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var host = new LocalLightingEditorHost(rootFolderOverride: tempRoot);
+            host.SaveAnimation(new LightingAnimationData
+            {
+                Name = "TestAnim",
+                Frames =
+                [
+                    new LightingAnimationFrameData { Hold = 0.2, Keys = new() { ["Esc"] = "FF0000" } },
+                    new LightingAnimationFrameData { Hold = 0.6, Keys = new() { ["Esc"] = "0000FF" } },
+                ]
+            });
+
+            var editor = new AnimationEditorPanel();
+            editor.Initialize(host, LightingKeyboardTopology.PerKey);
+            var btnCopy = (Button)editor.FindName("BtnDupFrame");
+            var btnPaste = (Button)editor.FindName("BtnPasteFrame");
+            var summary = (TextBlock)editor.FindName("TextSummary");
+
+            Assert.IsTrue(btnCopy.IsEnabled);
+            Assert.IsFalse(btnPaste.IsEnabled, "Paste must start disabled before any frame is copied.");
+
+            btnCopy.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.StartsWith("2 ", summary.Text, $"Copy Frame must not insert a frame immediately (summary={summary.Text}).");
+            Assert.IsTrue(btnPaste.IsEnabled, "Paste must enable after copying a frame.");
+
+            btnPaste.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.StartsWith("3 ", summary.Text, $"Paste Frame must insert the copied frame (summary={summary.Text}).");
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+        }
+    });
+
+    [TestMethod]
+    public async Task DynamicBar_SupportsExtendedModes_Sync_SoftwareEffects_AndGradient()
+    {
+        var store = ConfigurationService.Instance;
+        var original = store.GetCurrent();
+        MainViewModel? vm = null;
+        try
+        {
+            var barLeds = Enumerable.Range(0, 6).Select(i => new LightingLedInfo(i, $"LED {i + 1}")).ToArray();
+            var hw = new MockLightingHardware
+            {
+                Devices =
+                [
+                    new("usb:kb", "Keyboard", "Keyboard",
+                        [new(0, "Z1"), new(1, "Z2"), new(2, "Z3"), new(3, "Z4")],
+                        [new(-1, "Static")], "Keyboard"),
+                    new("ec:lightbar", "Rear lightbar", "LightBar", barLeds,
+                        [
+                            new(-1, "Custom colors", SupportsColor: true),
+                            new(1, "Breathing", SupportsSpeed: true, SupportsColor: true, SpeedMinimum: 0, SpeedMaximum: 10),
+                            new(3, "Rainbow", SupportsSpeed: true, SupportsColor: false, SpeedMinimum: 0, SpeedMaximum: 10),
+                            new(4, "Wave", SupportsSpeed: true, SupportsColor: true, SpeedMinimum: 0, SpeedMaximum: 10),
+                            new(5, "Ripple", SupportsSpeed: true, SupportsColor: true, SpeedMinimum: 0, SpeedMaximum: 10),
+                            new(6, "Scanner", SupportsSpeed: true, SupportsColor: true, SpeedMinimum: 0, SpeedMaximum: 10),
+                            new(7, "Strobe", SupportsSpeed: true, SupportsColor: true, SpeedMinimum: 0, SpeedMaximum: 10),
+                        ],
+                        "EC lightbar")
+                ]
+            };
+
+            Task detect = Task.CompletedTask;
+            WpfTestApplication.Invoke(() =>
+            {
+                vm = new MainViewModel(hw);
+                detect = vm.DetectLightingDevicesAsync();
+            });
+            await detect.WaitAsync(TimeSpan.FromSeconds(5));
+
+            WpfTestApplication.Invoke(() =>
+            {
+                vm!.SelectedLightingDevice = hw.Devices[1];
+                foreach (string colorMode in new[] { "Wave", "Ripple", "Scanner", "Strobe" })
+                {
+                    var mode = vm.SecondaryLightingModes.First(m => m.Name.Contains(colorMode, StringComparison.OrdinalIgnoreCase));
+                    vm.SelectedSecondaryLightingMode = mode;
+                    Assert.IsTrue(vm.ShowSecondaryColorEditor, $"Dynamic Bar '{colorMode}' must expose Color Editor.");
+                }
+
+                var rainbowMode = vm.SecondaryLightingModes.First(m => m.Name.Contains("Rainbow", StringComparison.OrdinalIgnoreCase));
+                vm.SelectedSecondaryLightingMode = rainbowMode;
+                Assert.IsFalse(vm.ShowSecondaryColorEditor, "Rainbow cycle has no user color input.");
+
+                var softwareFx = vm.SecondaryLightingModes.First(m => m.Kind == SecondaryLightingModeKind.SoftwareEffect && m.ColorSlotCount >= 2);
+                vm.SelectedSecondaryLightingMode = softwareFx;
+                Assert.IsTrue(vm.ShowSecondaryColorEditor);
+                Assert.IsTrue(vm.ShowSecondarySecondaryColor);
+                Assert.IsGreaterThanOrEqualTo(2, vm.SecondaryColorSlotCount);
+
+                vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Value == -1);
+                vm.LightingLedEditors[0].ColorHex = "#FF0000";
+                vm.LightingLedEditors[^1].ColorHex = "#0000FF";
+                vm.ApplyLightBarGradient();
+                Assert.AreNotEqual("#FF0000", vm.LightingLedEditors[2].ColorHex);
+                Assert.AreNotEqual("#0000FF", vm.LightingLedEditors[2].ColorHex);
+            });
+        }
+        finally
+        {
             if (vm != null) WpfTestApplication.Invoke(vm.Dispose);
             store.Save(original);
         }

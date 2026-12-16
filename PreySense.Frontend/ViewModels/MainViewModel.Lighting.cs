@@ -167,6 +167,12 @@ namespace PreySense.Frontend.ViewModels
         public string Zone3Foreground => ContrastForegroundHex(_zoneHexColors[2]);
         public string Zone4Foreground => ContrastForegroundHex(_zoneHexColors[3]);
         [ObservableProperty] private int _rgbBrightness = 100;
+        [ObservableProperty] private bool _isKeyboardLightingEnabled = true;
+        public bool IsKeyboardLightingOff
+        {
+            get => !IsKeyboardLightingEnabled;
+            set => IsKeyboardLightingEnabled = !value;
+        }
         [ObservableProperty] private int _rgbSpeed = 50;
         [ObservableProperty] private string _activeEffectName = "Mode";
         [ObservableProperty] private bool _isRgbSyncZonesEnabled = false;
@@ -175,6 +181,11 @@ namespace PreySense.Frontend.ViewModels
         [ObservableProperty] private string _fourthHexColor = "#00FF3C";
         [ObservableProperty] private bool _isLightingAutoColor = false;
         [ObservableProperty] private string? _lightingOverlayEffectId;
+        [ObservableProperty] private string _overlayHexColor = "#FF0080";
+        [ObservableProperty] private string _overlaySecondaryHexColor = "#00AEC7";
+        [ObservableProperty] private string _overlayThirdHexColor = "#8C00FF";
+        [ObservableProperty] private string _overlayFourthHexColor = "#00FF3C";
+        [ObservableProperty] private bool _isOverlayAutoColor = false;
         [ObservableProperty] private string? _lightingAnimationName;
 
         // Lighting Target Tabs (0 = Keyboard, 1 = Cover)
@@ -277,6 +288,8 @@ namespace PreySense.Frontend.ViewModels
 
         partial void OnCoverLightingModeChanged(int value)
         {
+            if (value is > 0 and <= 4)
+                _lastActiveCoverLightingMode = value;
             CoverModeName = value switch
             {
                 0 => "Off",
@@ -374,6 +387,41 @@ namespace PreySense.Frontend.ViewModels
             ScheduleKeyboardLightingCommit();
         }
         partial void OnLightingOverlayEffectIdChanged(string? value) => ScheduleKeyboardLightingCommit();
+
+        partial void OnOverlayHexColorChanged(string value)
+        {
+            string normalized = NormalizeHex(value);
+            if (!string.Equals(value, normalized, StringComparison.Ordinal)) { OverlayHexColor = normalized; return; }
+            ScheduleKeyboardLightingCommit();
+        }
+
+        partial void OnOverlaySecondaryHexColorChanged(string value)
+        {
+            string normalized = NormalizeHex(value);
+            if (!string.Equals(value, normalized, StringComparison.Ordinal)) { OverlaySecondaryHexColor = normalized; return; }
+            ScheduleKeyboardLightingCommit();
+        }
+
+        partial void OnOverlayThirdHexColorChanged(string value)
+        {
+            string normalized = NormalizeHex(value);
+            if (!string.Equals(value, normalized, StringComparison.Ordinal)) { OverlayThirdHexColor = normalized; return; }
+            ScheduleKeyboardLightingCommit();
+        }
+
+        partial void OnOverlayFourthHexColorChanged(string value)
+        {
+            string normalized = NormalizeHex(value);
+            if (!string.Equals(value, normalized, StringComparison.Ordinal)) { OverlayFourthHexColor = normalized; return; }
+            ScheduleKeyboardLightingCommit();
+        }
+
+        partial void OnIsOverlayAutoColorChanged(bool value)
+        {
+            _lightingStudio?.NotifyOverlayColorChanged();
+            ScheduleKeyboardLightingCommit();
+        }
+
         partial void OnLightingAnimationNameChanged(string? value) => ScheduleKeyboardLightingCommit();
 
         partial void OnIsRgbSyncZonesEnabledChanged(bool value)
@@ -436,6 +484,32 @@ namespace PreySense.Frontend.ViewModels
             _isSyncingZoneColor = false;
         }
 
+        partial void OnIsKeyboardLightingEnabledChanged(bool value)
+        {
+            OnPropertyChanged(nameof(IsKeyboardLightingOff));
+            if (_isLoadingLighting)
+                return;
+
+            if (SelectedLightingDevice?.Kind == "Keyboard" && IsPerKeyKeyboard)
+            {
+                bool wasLoading = _loadingDeviceEditor;
+                _loadingDeviceEditor = true;
+                try { DeviceLightingEnabled = value; }
+                finally { _loadingDeviceEditor = wasLoading; }
+            }
+
+            if (_hw is ProductionHardwareService prod)
+            {
+                var lighting = ConfigurationService.Instance.GetCurrent().Lighting;
+                var previewKeyboard = lighting.Keyboard.Clone();
+                previewKeyboard.Enabled = value;
+                prod.SyncAuxiliarySinkConfigs(lighting, previewKeyboard);
+            }
+
+            ScheduleKeyboardLightingCommit();
+            NotifySecondaryLightingState();
+        }
+
         partial void OnRgbBrightnessChanged(int value)
         {
             if (_isSyncingRgbBrightness)
@@ -471,6 +545,28 @@ namespace PreySense.Frontend.ViewModels
             ActiveEffectName = GetEffectDisplayName(_lightingEffectTag, "Custom");
         }
 
+        internal bool IsKeyboardModeFollowForFn(LightingConfig lighting, LightingDeviceInfo? keyboardDevice)
+        {
+            if (IsSoftwareEffectTag(_lightingEffectTag))
+                return false;
+
+            if (SelectedLightingDevice is not null
+                && keyboardDevice is not null
+                && SelectedLightingDevice.Id == keyboardDevice.Id)
+            {
+                return IsModeKeyFollowMode
+                    || string.Equals(_lightingEffectTag, "MODE", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(_lightingEffectTag, "HW:Mode", StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (keyboardDevice?.HasNamedKeys == true)
+                return !lighting.Devices.TryGetValue(keyboardDevice.Id, out var keyboardProfile)
+                    || ModeKeyLighting.IsFollowMode(keyboardProfile.Mode);
+
+            return string.Equals(_lightingEffectTag, "MODE", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(_lightingEffectTag, "HW:Mode", StringComparison.OrdinalIgnoreCase);
+        }
+
         [RelayCommand]
         public void StepKeyboardBrightness(int delta)
         {
@@ -484,11 +580,7 @@ namespace PreySense.Frontend.ViewModels
 
                 var lighting = ConfigurationService.Instance.GetCurrent().Lighting;
                 var keyboardDevice = LightingDevices?.FirstOrDefault(d => d.Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase));
-                bool keyboardMode = keyboardDevice?.HasNamedKeys == true
-                    ? !lighting.Devices.TryGetValue(keyboardDevice.Id, out var keyboardProfile) || ModeKeyLighting.IsFollowMode(keyboardProfile.Mode)
-                    : string.Equals(_lightingEffectTag, "MODE", StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(_lightingEffectTag, "HW:Mode", StringComparison.OrdinalIgnoreCase);
-                if (keyboardMode)
+                if (IsKeyboardModeFollowForFn(lighting, keyboardDevice))
                 {
                     StepSharedModeBrightness(delta);
                     DiagnosticMessage = $"Mode Lighting Brightness: {ModeLightingBrightness}%";
@@ -502,6 +594,8 @@ namespace PreySense.Frontend.ViewModels
                 _isSyncingRgbBrightness = true;
                 RgbBrightness = next;
                 _isSyncingRgbBrightness = false;
+                if (_lightingStudio is not null)
+                    _lightingStudio.Host.Settings.Brightness = next;
                 if (SelectedLightingDevice?.Kind == "Keyboard")
                 {
                     // Reflect the firmware rung exactly, even on a USB editor whose
@@ -509,7 +603,17 @@ namespace PreySense.Frontend.ViewModels
                     _deviceLightingBrightness = next;
                     OnPropertyChanged(nameof(DeviceLightingBrightness));
                 }
-                _fnKeyboardBrightnessSave = QueueLighting(LightingWork.Brightness | LightingWork.Save);
+
+                LightingWork work = LightingWork.Brightness | LightingWork.Save;
+                if (!IsKeyboardLightingEnabled && delta > 0 && next > 0)
+                {
+                    _isLoadingLighting = true;
+                    try { IsKeyboardLightingEnabled = true; }
+                    finally { _isLoadingLighting = false; }
+                    work = LightingWork.Keyboard | LightingWork.Save;
+                }
+
+                _fnKeyboardBrightnessSave = QueueLighting(work);
                 DiagnosticMessage = $"Keyboard Brightness: {next}%";
                 AppLogger.Log($"TurboKey: Fn brightness {next}% saved");
             });
@@ -534,6 +638,8 @@ namespace PreySense.Frontend.ViewModels
 
         internal int KeyboardBrightnessForFn(LightingConfig lighting, LightingDeviceInfo? keyboardDevice)
         {
+            if (IsSoftwareEffectTag(_lightingEffectTag))
+                return RgbBrightness;
             if (SelectedLightingDevice?.Kind == "Keyboard" && IsDeviceLightingEditorVisible)
                 return DeviceLightingBrightness;
             // The per-key profile remains authoritative while another device's editor is open.
@@ -820,6 +926,7 @@ namespace PreySense.Frontend.ViewModels
                 _isSyncingRgbBrightness = true;
                 RgbBrightness = SnapBrightness(kbd.Brightness);
                 _isSyncingRgbBrightness = false;
+                IsKeyboardLightingEnabled = kbd.Enabled;
                 RgbSpeed = SnapBrightness(kbd.Speed);
                 KbdTimeoutSeconds = Math.Clamp(kbd.BacklightTimeoutSeconds, 0, 120);
                 SelectedRgbZone = Math.Clamp(kbd.SelectedZone, 1, 4);
@@ -845,6 +952,11 @@ namespace PreySense.Frontend.ViewModels
                 FourthHexColor = NormalizeHex(kbd.FourthColorHex);
                 IsLightingAutoColor = kbd.AutoColor;
                 LightingOverlayEffectId = kbd.OverlayEffectId;
+                OverlayHexColor = NormalizeHex(kbd.OverlayColorHex);
+                OverlaySecondaryHexColor = NormalizeHex(kbd.OverlaySecondaryColorHex);
+                OverlayThirdHexColor = NormalizeHex(kbd.OverlayThirdColorHex);
+                OverlayFourthHexColor = NormalizeHex(kbd.OverlayFourthColorHex);
+                IsOverlayAutoColor = kbd.OverlayAutoColor;
                 LightingAnimationName = kbd.AnimationName;
                 if (kbd.PaintedKeys is { Count: > 0 })
                 {

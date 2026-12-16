@@ -41,17 +41,17 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     {
         "gradient", "wave", "radar", "spotlight", "aurora", "stars", "lightning",
         "spectrum", "pulse", "reactive",
-        "amb-tide", "amb-clouds", "amb-breath-wave", "amb-moonlight", "amb-lava",
+        "amb-tide", "amb-clouds", "amb-breath-wave", "amb-moonlight", "amb-lava", "amb-fireflies", "amb-zen",
         "pat-plasma", "pat-kaleido", "pat-spiral", "pat-tunnel", "pat-checker",
         "pat-stripes", "pat-moire", "pat-cells", "pat-chevrons", "pat-diamonds",
         "pat-interference", "pat-dissolve", "pat-turning-gradient", "pat-ribbons",
-        "nat-bubbles", "ret-life", "ret-blocks", "ret-bounce", "ret-rally",
-        "ret-snake-hunt", "ret-sort", "ret-loading",
+        "snow", "nat-bubbles", "spc-galaxy", "spc-nebula",
+        "ret-life", "ret-blocks", "ret-bounce", "ret-rally", "ret-snake-hunt", "ret-sort", "ret-loading",
         "sci-circuit", "sci-scan-beam", "sci-data-stream", "sci-hud", "sci-glitch",
-        "sci-dna", "sci-charging", "hnd-clock", "hnd-gaming", "hnd-shortcuts",
+        "sci-dna", "sci-charging", "cel-candy-cane", "cel-hearts", "hnd-clock", "hnd-gaming", "hnd-shortcuts",
         "mus-mirror", "mus-beat-rings", "mus-bass-wave", "mus-treble-sparkle",
         "mus-disco", "mus-aurora", "mus-row-eq", "mus-circle", "typ-paint", "typ-shadow",
-        "nitro-sweep", "nitro-fill", "nitro-lava", "nitro-music-zones", "nitro-beat",
+        "nitro-sweep", "nitro-fill", "nitro-lava", "nitro-siren", "nitro-party", "nitro-music-zones", "nitro-beat",
         "nitro-type-speed", "nitro-chase", "nitro-comet", "nitro-music-flow",
     };
 
@@ -64,16 +64,16 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
         "pat-dissolve", "pat-turning-gradient", "pat-ribbons",
         "ret-blocks", "ret-sort", "ret-loading", "sci-glitch", "sci-charging",
         "mus-mirror", "mus-bass-wave", "mus-aurora", "mus-row-eq", "mus-circle",
-        "typ-paint", "nitro-sweep", "nitro-fill", "nitro-lava", "nitro-music-zones",
+        "typ-paint", "nitro-sweep", "nitro-fill", "nitro-lava", "nitro-party", "nitro-music-zones",
         "nitro-beat", "nitro-type-speed", "nitro-chase", "nitro-music-flow",
     };
 
     private static readonly HashSet<string> PrimaryColorIds = new(StringComparer.Ordinal)
     {
-        "static", "custom", "breathing", "snake", "heartbeat", "ripples", "raindrop", "snow",
+        "static", "custom", "breathing", "snake", "heartbeat", "ripples", "raindrop", "matrix",
         "ripple", // PreySense maps this effect's single accent to the primary color.
-        "amb-zen", "spc-warp", "spc-shooting-stars", "spc-pulsar", "spc-constellations",
-        "sci-hologram", "sci-reactor", "hnd-focus",
+        "spc-warp", "spc-shooting-stars", "spc-pulsar", "spc-constellations",
+        "sci-hologram", "sci-reactor", "sci-terminal", "hnd-focus", "hnd-night-light",
         "nitro-scanner", "nitro-type-flash", "nitro-type-ripple", "nitro-breathe-wave",
     };
 
@@ -86,7 +86,7 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
 
     private static readonly HashSet<string> AutoOnlyIds = new(StringComparer.Ordinal)
     {
-        "matrix", "fire", "fireball", "sci-terminal", "cel-colour-festival",
+        "fire", "fireball", "cel-colour-festival",
         "mus-vu", "mus-spectrogram", "mus-fire", "typing-fireball", "typing-heatmap",
         "typ-frost", "nitro-type-heat",
     };
@@ -743,6 +743,22 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
             SupportsAutoColor: supportsAutoColor,
             PaletteColorCount: !isHw && FourColorIds.Contains(effect.Id) ? 4 : 0);
     }
+
+    private static readonly Lazy<IReadOnlyList<LightingEffectDescriptor>> DynamicBarCatalog = new(() =>
+    {
+        var list = new List<LightingEffectDescriptor>();
+        if (Effects.Find("gradient") is { } grad)
+            list.Add(ToDescriptor(grad));
+        foreach (var fx in Effects.ZoneEffects)
+        {
+            if (fx.UsesKeys || fx is KeyboardEffect || fx.Id is "static" or "custom" or "animation")
+                continue;
+            list.Add(ToDescriptor(fx));
+        }
+        return list;
+    });
+
+    internal static IReadOnlyList<LightingEffectDescriptor> GetDynamicBarEffects() => DynamicBarCatalog.Value;
 
     private static readonly Lazy<IReadOnlyList<LightingEffectDescriptor>> PerKeyCatalog = new(() =>
         Effects.All.Where(e => e.Id != "custom").Select(e => ToDescriptor(e)).ToList());

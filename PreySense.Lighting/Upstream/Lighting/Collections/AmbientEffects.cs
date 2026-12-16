@@ -101,13 +101,14 @@ public sealed class FirefliesEffect : KeyShader
 
     protected override Rgb Shade(int cell, double x, double y, in EffectContext ctx)
     {
-        var color = new Rgb(0, 10, 3);
+        double u = KeyGeometry.U(cell);
+        var color = ctx.Secondary(u).Scale(0.05);
         for (int i = 0; i < Count; i++)
         {
             var f = flies[i];
             double level = f.Glow * Glow(Math.Sqrt((x - f.X) * (x - f.X) + (y - f.Y) * (y - f.Y)), 0.9);
             if (level < 0.02) continue;
-            var fly = new Rgb(190, 255, 60);
+            var fly = ctx.Primary(u);
             color = EffectMath.Max(color, fly.Scale(level));
         }
         return color;
@@ -165,7 +166,7 @@ public sealed class ZenGardenEffect : KeyShader
         foreach (var (sx, sy) in Stones) near = Math.Min(near, Math.Sqrt((x - sx) * (x - sx) + (y - sy) * (y - sy) * 1.6));
         if (near < 0.7) return ctx.Primary(KeyGeometry.U(cell)).Scale(0.8);
         double rake = 0.5 + 0.5 * Math.Cos(2 * Math.PI * (near / 1.5 - ctx.Time * 0.12));
-        var sand = Sand;
+        var sand = Rgb.Lerp(Sand, ctx.Secondary(KeyGeometry.U(cell)), 0.55);
         return sand.Scale(0.18 + 0.45 * rake);
     }
 }

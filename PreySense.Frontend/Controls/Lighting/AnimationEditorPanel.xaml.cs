@@ -98,6 +98,7 @@ public partial class AnimationEditorPanel : UserControl
     private LightingLedEditor[]? _zoneSelectors;
     private int _selectedZone = -1;
     private string? _currentName;
+    private EditFrame? _copiedFrame;
     private LightingMusicReaction _music = LightingMusicReaction.None;
     private int _selectedIndex;
     private int _playingHighlightIndex = -1;
@@ -330,6 +331,8 @@ public partial class AnimationEditorPanel : UserControl
     private void UpdateFrameActionButtons()
     {
         bool hasAnim = _currentName != null && _frames.Count > 0;
+        if (BtnDupFrame is not null) BtnDupFrame.IsEnabled = hasAnim;
+        if (BtnPasteFrame is not null) BtnPasteFrame.IsEnabled = hasAnim && _copiedFrame is not null && _frames.Count < LightingAnimationData.MaxFrames;
         if (BtnMoveFrameEarlier is not null) BtnMoveFrameEarlier.IsEnabled = hasAnim && _selectedIndex > 0;
         if (BtnMoveFrameLater is not null) BtnMoveFrameLater.IsEnabled = hasAnim && _selectedIndex >= 0 && _selectedIndex < _frames.Count - 1;
         if (MenuApplyTimesAll is not null) MenuApplyTimesAll.IsEnabled = hasAnim && _frames.Count > 1;
@@ -1111,7 +1114,15 @@ public partial class AnimationEditorPanel : UserControl
     private void BtnDupFrame_Click(object sender, RoutedEventArgs e)
     {
         if (_frames.Count == 0) return;
-        InsertFrame(_frames[_selectedIndex].Copy());
+        _copiedFrame = _frames[_selectedIndex].Copy();
+        UpdateFrameActionButtons();
+        ShowNotice(LocalizationService.Get("Lighting_Anim_Frame_Copied"), isError: false);
+    }
+
+    private void BtnPasteFrame_Click(object sender, RoutedEventArgs e)
+    {
+        if (_frames.Count == 0 || _copiedFrame is null) return;
+        InsertFrame(_copiedFrame.Copy());
     }
 
     private void InsertFrame(EditFrame frame)
@@ -1400,6 +1411,8 @@ public partial class AnimationEditorPanel : UserControl
         bool shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
         if (e.Key == Key.Z && !shift) { StepHistory(_undo, _redo); e.Handled = true; }
         else if (e.Key == Key.Y || (e.Key == Key.Z && shift)) { StepHistory(_redo, _undo); e.Handled = true; }
+        else if (e.Key == Key.C && !shift) { BtnDupFrame_Click(sender, e); e.Handled = true; }
+        else if (e.Key == Key.V && !shift && BtnPasteFrame?.IsEnabled == true) { BtnPasteFrame_Click(sender, e); e.Handled = true; }
     }
 
     private void ShowNotice(string text, bool isError)

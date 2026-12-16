@@ -303,7 +303,7 @@
 
                                             <ToggleButton x:Name="BtnEraseMode"
                                                           Style="{StaticResource CompactToolbarToggleStyle}"
-                                                          Width="30" Padding="0"
+                                                          Width="30" Padding="0" Margin="0,0,6,0"
                                                           IsChecked="{Binding LightingStudio.IsEraseMode, Mode=TwoWay}"
                                                           Visibility="{Binding LightingStudio.ShowPaintTools, Converter={StaticResource BoolToVis}}"
                                                           ToolTip="{loc:Translate Lighting_Erase_Tooltip}"
@@ -311,6 +311,19 @@
                                                           AutomationProperties.AutomationId="Lighting.BtnErase">
                                                 <controls:ThemedIcon Data="{StaticResource Lucide.Eraser}" Width="14" Height="14"
                                                                      Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
+                                            </ToggleButton>
+
+                                            <ToggleButton x:Name="BtnKeyboardRgbOff"
+                                                          Style="{StaticResource CompactToolbarToggleStyle}"
+                                                          IsChecked="{Binding IsKeyboardLightingOff, Mode=TwoWay}"
+                                                          ToolTip="{loc:Translate Lighting_Keyboard_Off_Tooltip}"
+                                                          AutomationProperties.Name="{loc:Translate Lighting_Keyboard_Off}"
+                                                          AutomationProperties.AutomationId="Lighting.BtnKeyboardOff">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <controls:ThemedIcon Data="{StaticResource Lucide.Power}" Width="13" Height="13" Margin="0,0,5,0"
+                                                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
+                                                    <TextBlock Text="{loc:Translate Lighting_Keyboard_Off}" VerticalAlignment="Center"/>
+                                                </StackPanel>
                                             </ToggleButton>
                                         </StackPanel>
                                     </Grid>
@@ -331,7 +344,18 @@
                                                                         IsEyedropperActive="{Binding LightingStudio.IsEyedropperActive, Mode=TwoWay}"
                                                                         PaintColorHex="{Binding SelectedHexColor}"
                                                                         SelectedKeys="{Binding SelectedLightingKeys}"
-                                                                        SelectedKey="{Binding SelectedLightingKey, Mode=TwoWay}"/>
+                                                                        SelectedKey="{Binding SelectedLightingKey, Mode=TwoWay}">
+                                                <controls:RgbKeyboardLayout.Style>
+                                                    <Style TargetType="{x:Type controls:RgbKeyboardLayout}">
+                                                        <Setter Property="Opacity" Value="1"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsKeyboardLightingEnabled}" Value="False">
+                                                                <Setter Property="Opacity" Value="0.35"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </controls:RgbKeyboardLayout.Style>
+                                            </controls:RgbKeyboardLayout>
                                         </Viewbox>
                                     </Border>
                                 </StackPanel>
@@ -552,6 +576,7 @@
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Text="{loc:Translate Lighting_Typing_Overlay}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,10,0"/>
                                             <ComboBox Grid.Column="1" x:Name="ComboTypingOverlay" MinWidth="175" MaxDropDownHeight="300"
@@ -559,16 +584,48 @@
                                                       SelectedItem="{Binding LightingStudio.SelectedOverlay, Mode=TwoWay}"
                                                       DisplayMemberPath="DefaultName"
                                                       AutomationProperties.AutomationId="Lighting.ComboTypingOverlay"/>
+                                            <Button Grid.Column="2" x:Name="BtnOverlaySettings" Width="32" Height="32" Padding="0" Margin="6,0,0,0"
+                                                    Click="BtnOverlaySettings_Click"
+                                                    IsEnabled="{Binding LightingStudio.ShowOverlaySettingsButton}"
+                                                    ToolTipService.ShowOnDisabled="True"
+                                                    ToolTip="{loc:Translate Lighting_Overlay_Settings}"
+                                                    AutomationProperties.Name="{loc:Translate Lighting_Overlay_Settings}"
+                                                    AutomationProperties.AutomationId="Lighting.BtnOverlaySettings">
+                                                <controls:ThemedIcon Data="{StaticResource Lucide.Settings}" Width="15" Height="15"
+                                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                            </Button>
+
+                                            <Popup x:Name="OverlaySettingsPopup" Placement="Custom"
+                                                   PlacementTarget="{Binding ElementName=BtnOverlaySettings}"
+                                                   AllowsTransparency="True" StaysOpen="True" PopupAnimation="None"
+                                                   services:PopupGlassBackdrop.Enable="True"
+                                                   Opened="OverlaySettingsPopup_Opened" Closed="OverlaySettingsPopup_Closed">
+                                                <Border x:Name="OverlaySettingsHost" Background="Transparent"
+                                                        PreviewKeyDown="OverlaySettingsPopup_PreviewKeyDown">
+                                                    <Border.RenderTransform>
+                                                        <TranslateTransform x:Name="OverlaySettingsShift"/>
+                                                    </Border.RenderTransform>
+                                                    <Border.Effect>
+                                                        <DropShadowEffect Color="{DynamicResource ShadowColor}" BlurRadius="8"
+                                                                          ShadowDepth="1" Opacity="0.35" RenderingBias="Performance"/>
+                                                    </Border.Effect>
+                                                    <Border Background="{DynamicResource PopupBgBrush}" BorderBrush="{DynamicResource PopupBorderBrush}"
+                                                            BorderThickness="1" CornerRadius="8" Padding="14" MinWidth="250" MaxWidth="420"
+                                                            TextElement.Foreground="{DynamicResource TextPrimaryBrush}"
+                                                            TextElement.FontFamily="{StaticResource AppFontFamily}"
+                                                            KeyboardNavigation.TabNavigation="Cycle">
+                                                        <lighting:ColorEditorPanel x:Name="OverlayColorEditor"
+                                                                                   ShowPrimaryColor="{Binding LightingStudio.ShowOverlayPrimaryColor}"
+                                                                                   ShowSecondaryColor="{Binding LightingStudio.ShowOverlaySecondaryColor}"
+                                                                                   ColorSlotCount="{Binding LightingStudio.OverlayColorSlotCount}"
+                                                                                   ShowAutoColor="{Binding LightingStudio.ShowOverlayAutoColor}"
+                                                                                   ShowEyedropper="False"
+                                                                                   ShowPaintActions="False"/>
+                                                    </Border>
+                                                </Border>
+                                            </Popup>
                                         </Grid>
 
-                                        <!-- Auto Color (Rainbow) -->
-                                        <controls:SettingSwitchRow x:Name="SwitchKeyboardAutoColor"
-                                                                   Title="{loc:Translate Lighting_Auto_Color}"
-                                                                   Margin="0"
-                                                                   Visibility="{Binding LightingStudio.ShowAutoColor, Converter={StaticResource BoolToVis}}"
-                                                                   ToggleButton.Checked="SwitchKeyboardAutoColor_Changed"
-                                                                   ToggleButton.Unchecked="SwitchKeyboardAutoColor_Changed"
-                                                                   InputAutomationId="Lighting.SwitchAutoColor"/>
                                         </StackPanel>
 
                                         <StackPanel Grid.Row="1" VerticalAlignment="Bottom">
@@ -604,9 +661,9 @@
                                         <lighting:ColorEditorPanel x:Name="StudioColorEditor"
                                                                    Grid.Row="1"
                                                                    ShowPrimaryColor="{Binding LightingStudio.ShowPrimaryColor}"
-                                                                    ShowSecondaryColor="{Binding LightingStudio.ShowSecondaryColor}"
-                                                                    ColorSlotCount="{Binding LightingStudio.ColorSlotCount}"
-                                                                    ShowAutoColor="False"
+                                                                   ShowSecondaryColor="{Binding LightingStudio.ShowSecondaryColor}"
+                                                                   ColorSlotCount="{Binding LightingStudio.ColorSlotCount}"
+                                                                   ShowAutoColor="{Binding LightingStudio.ShowAutoColor}"
                                                                    ShowEyedropper="True"
                                                                    ShowPaintActions="{Binding LightingStudio.ShowPaintActions}"/>
                                     </Grid>
@@ -635,44 +692,63 @@
                         <!-- Card 1: Physical Device Visual Preview -->
                         <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,10">
                             <StackPanel>
-                                <StackPanel x:Name="SecondaryPreviewHeader" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,8">
-                                    <Path Fill="{DynamicResource TextPrimaryBrush}"
-                                          Stretch="Uniform"
-                                          Width="15" Height="15"
-                                          Margin="0,0,8,0"
-                                          VerticalAlignment="Center">
-                                        <Path.Style>
-                                            <Style TargetType="Path">
-                                                <Setter Property="Data" Value="{StaticResource Brand.PredatorNeoLogo}"/>
-                                                <Setter Property="Visibility" Value="Collapsed"/>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding SecondaryPreviewKind}" Value="CoverLogo">
-                                                        <Setter Property="Visibility" Value="Visible"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Path.Style>
-                                    </Path>
-                                    <controls:ThemedIcon Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
-                                        <controls:ThemedIcon.Style>
-                                            <Style TargetType="controls:ThemedIcon" BasedOn="{StaticResource {x:Type controls:ThemedIcon}}">
-                                                <Setter Property="Data" Value="{StaticResource Lucide.Sparkles}"/>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding SecondaryPreviewKind}" Value="CoverLogo">
-                                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding SecondaryPreviewKind}" Value="TurboKey">
-                                                        <Setter Property="Data" Value="{StaticResource Lucide.Zap}"/>
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding SecondaryPreviewKind}" Value="LightBar">
-                                                        <Setter Property="Data" Value="{StaticResource Lucide.SlidersHorizontal}"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </controls:ThemedIcon.Style>
-                                    </controls:ThemedIcon>
-                                    <TextBlock Text="{Binding SecondaryDeviceTitle}" Style="{StaticResource OriginalSectionTitleStyle}"/>
-                                </StackPanel>
+                                <Grid Margin="0,0,0,8" MinHeight="28">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel x:Name="SecondaryPreviewHeader" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Path Fill="{DynamicResource TextPrimaryBrush}"
+                                              Stretch="Uniform"
+                                              Width="15" Height="15"
+                                              Margin="0,0,8,0"
+                                              VerticalAlignment="Center">
+                                            <Path.Style>
+                                                <Style TargetType="Path">
+                                                    <Setter Property="Data" Value="{StaticResource Brand.PredatorNeoLogo}"/>
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding SecondaryPreviewKind}" Value="CoverLogo">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Path.Style>
+                                        </Path>
+                                        <controls:ThemedIcon Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
+                                            <controls:ThemedIcon.Style>
+                                                <Style TargetType="controls:ThemedIcon" BasedOn="{StaticResource {x:Type controls:ThemedIcon}}">
+                                                    <Setter Property="Data" Value="{StaticResource Lucide.Sparkles}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding SecondaryPreviewKind}" Value="CoverLogo">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding SecondaryPreviewKind}" Value="TurboKey">
+                                                            <Setter Property="Data" Value="{StaticResource Lucide.Zap}"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding SecondaryPreviewKind}" Value="LightBar">
+                                                            <Setter Property="Data" Value="{StaticResource Lucide.SlidersHorizontal}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </controls:ThemedIcon.Style>
+                                        </controls:ThemedIcon>
+                                        <TextBlock Text="{Binding SecondaryDeviceTitle}" Style="{StaticResource OriginalSectionTitleStyle}"/>
+                                    </StackPanel>
+
+                                    <ToggleButton x:Name="BtnSecondaryRgbOff" Grid.Column="1"
+                                                  Style="{StaticResource CompactToolbarToggleStyle}"
+                                                  IsChecked="{Binding IsSecondaryLightingOff, Mode=TwoWay}"
+                                                  ToolTip="{loc:Translate Lighting_Device_Off_Tooltip}"
+                                                  AutomationProperties.Name="{loc:Translate Lighting_Keyboard_Off}"
+                                                  AutomationProperties.AutomationId="Lighting.BtnSecondaryOff">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <controls:ThemedIcon Data="{StaticResource Lucide.Power}" Width="13" Height="13" Margin="0,0,5,0"
+                                                                 Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
+                                            <TextBlock Text="{loc:Translate Lighting_Keyboard_Off}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </ToggleButton>
+                                </Grid>
 
                                 <Border Background="#111317" BorderBrush="#282C34"
                                         BorderThickness="1" CornerRadius="8" Padding="10">
@@ -680,13 +756,30 @@
                                                                      DeviceKind="{Binding SecondaryPreviewKind}"
                                                                      IsNeoLogo="{Binding IsNeoCoverLogo}"
                                                                      ColorHex="{Binding SecondaryPreviewColorHex}"
+                                                                     Color2Hex="{Binding SecondaryColor2Hex}"
+                                                                     Color3Hex="{Binding SecondaryColor3Hex}"
+                                                                     Color4Hex="{Binding SecondaryColor4Hex}"
+                                                                     AutoColor="{Binding SecondaryPreviewAutoColor}"
+                                                                     UsesColor="{Binding SecondaryPreviewUsesColor}"
+                                                                     SoftwareEffectId="{Binding SecondaryPreviewSoftwareEffectId}"
                                                                      Brightness="{Binding SecondaryPreviewBrightness}"
                                                                      EffectMode="{Binding SecondaryPreviewEffect}"
                                                                      Speed="{Binding SecondaryPreviewSpeed}"
                                                                      LedColors="{Binding LightingLedEditors}"
                                                                      SelectedLed="{Binding SelectedLightingKey, Mode=TwoWay}"
                                                                      SyncAllLeds="{Binding SyncAllBarLeds}"
-                                                                     ShowInteractiveLeds="{Binding ShowSecondaryIndividualLedGrid}"/>
+                                                                     ShowInteractiveLeds="{Binding ShowSecondaryIndividualLedGrid}">
+                                        <lighting:SecondaryDevicePreview.Style>
+                                            <Style TargetType="{x:Type lighting:SecondaryDevicePreview}">
+                                                <Setter Property="Opacity" Value="1"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSecondaryLightingEnabled}" Value="False">
+                                                        <Setter Property="Opacity" Value="0.35"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </lighting:SecondaryDevicePreview.Style>
+                                    </lighting:SecondaryDevicePreview>
                                 </Border>
                             </StackPanel>
                         </Border>
@@ -776,6 +869,21 @@
                                                                 Visibility="{Binding ShowSecondaryIndividualLedGrid, Converter={StaticResource BoolToVis}}"
                                                                 Margin="0,6,0,0"
                                                                 AutomationProperties.AutomationId="Lighting.IndividualLedGrid"/>
+
+                                    <Button x:Name="BtnLightBarGradient"
+                                            Style="{StaticResource OriginalRButtonActionStyle}"
+                                            Height="32"
+                                            Margin="0,8,0,0"
+                                            HorizontalAlignment="Stretch"
+                                            Click="BtnLightBarGradient_Click"
+                                            Visibility="{Binding ShowLightBarGradientAction, Converter={StaticResource BoolToVis}}"
+                                            AutomationProperties.AutomationId="Lighting.BtnLightBarGradient">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <controls:ThemedIcon Data="{StaticResource Lucide.Palette}" Width="13" Height="13" Margin="0,0,6,0"
+                                                                 Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                            <TextBlock Text="{loc:Translate Lighting_Fill_Gradient}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
                                 </StackPanel>
                             </Border>
 
@@ -791,7 +899,10 @@
                                     <TextBlock Grid.Row="0" Text="{loc:Translate Lighting_Colors_Header}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,10"/>
                                     <lighting:ColorEditorPanel x:Name="SecondaryColorEditor"
                                                                Grid.Row="1"
-                                                               ShowAutoColor="False"
+                                                               ShowPrimaryColor="{Binding ShowSecondaryPrimaryColor}"
+                                                               ShowSecondaryColor="{Binding ShowSecondarySecondaryColor}"
+                                                               ColorSlotCount="{Binding SecondaryColorSlotCount}"
+                                                               ShowAutoColor="{Binding ShowSecondaryColorAutoToggle}"
                                                                ShowEyedropper="False"
                                                                ShowPaintActions="False"/>
                                 </Grid>

@@ -442,6 +442,7 @@ public static class Strings
     public static string Lighting_Anim_Exported => Get(nameof(Lighting_Anim_Exported));
     public static string Lighting_Anim_Fade_Seconds => Get(nameof(Lighting_Anim_Fade_Seconds));
     public static string Lighting_Anim_Frame_0_of_1 => Get(nameof(Lighting_Anim_Frame_0_of_1));
+    public static string Lighting_Anim_Frame_Copied => Get(nameof(Lighting_Anim_Frame_Copied));
     public static string Lighting_Anim_Frames_Summary_0_1 => Get(nameof(Lighting_Anim_Frames_Summary_0_1));
     public static string Lighting_Anim_From_Starter => Get(nameof(Lighting_Anim_From_Starter));
     public static string Lighting_Anim_Generation_Failed => Get(nameof(Lighting_Anim_Generation_Failed));
@@ -457,6 +458,7 @@ public static class Strings
     public static string Lighting_Anim_New_Frame => Get(nameof(Lighting_Anim_New_Frame));
     public static string Lighting_Anim_One_Per_Beat => Get(nameof(Lighting_Anim_One_Per_Beat));
     public static string Lighting_Anim_Paint_Hint => Get(nameof(Lighting_Anim_Paint_Hint));
+    public static string Lighting_Anim_Paste_Frame => Get(nameof(Lighting_Anim_Paste_Frame));
     public static string Lighting_Anim_Play => Get(nameof(Lighting_Anim_Play));
     public static string Lighting_Anim_Redo => Get(nameof(Lighting_Anim_Redo));
     public static string Lighting_Anim_Redo_Tooltip => Get(nameof(Lighting_Anim_Redo_Tooltip));
@@ -498,6 +500,7 @@ public static class Strings
     public static string Lighting_Colors_Header => Get(nameof(Lighting_Colors_Header));
     public static string Lighting_Customize => Get(nameof(Lighting_Customize));
     public static string Lighting_Demo_Audio => Get(nameof(Lighting_Demo_Audio));
+    public static string Lighting_Device_Off_Tooltip => Get(nameof(Lighting_Device_Off_Tooltip));
     public static string Lighting_Edit_As_Animation => Get(nameof(Lighting_Edit_As_Animation));
     public static string Lighting_Edit_In_Animations => Get(nameof(Lighting_Edit_In_Animations));
     public static string Lighting_Erase => Get(nameof(Lighting_Erase));
@@ -510,9 +513,12 @@ public static class Strings
     public static string Lighting_Favorite_Tooltip => Get(nameof(Lighting_Favorite_Tooltip));
     public static string Lighting_Favorites => Get(nameof(Lighting_Favorites));
     public static string Lighting_Fill_All => Get(nameof(Lighting_Fill_All));
+    public static string Lighting_Fill_Gradient => Get(nameof(Lighting_Fill_Gradient));
     public static string Lighting_Four_Zone_Badge => Get(nameof(Lighting_Four_Zone_Badge));
     public static string Lighting_Frames_Header => Get(nameof(Lighting_Frames_Header));
     public static string Lighting_Keep_Effect => Get(nameof(Lighting_Keep_Effect));
+    public static string Lighting_Keyboard_Off => Get(nameof(Lighting_Keyboard_Off));
+    public static string Lighting_Keyboard_Off_Tooltip => Get(nameof(Lighting_Keyboard_Off_Tooltip));
     public static string Lighting_Keyboard_Preview_Hint => Get(nameof(Lighting_Keyboard_Preview_Hint));
     public static string Lighting_Mode => Get(nameof(Lighting_Mode));
     public static string Lighting_More_Actions => Get(nameof(Lighting_More_Actions));
@@ -522,6 +528,7 @@ public static class Strings
     public static string Lighting_Next => Get(nameof(Lighting_Next));
     public static string Lighting_No_Favorites => Get(nameof(Lighting_No_Favorites));
     public static string Lighting_No_Matching_Effects => Get(nameof(Lighting_No_Matching_Effects));
+    public static string Lighting_Overlay_Settings => Get(nameof(Lighting_Overlay_Settings));
     public static string Lighting_Paint => Get(nameof(Lighting_Paint));
     public static string Lighting_Paint_Tooltip => Get(nameof(Lighting_Paint_Tooltip));
     public static string Lighting_Pause => Get(nameof(Lighting_Pause));

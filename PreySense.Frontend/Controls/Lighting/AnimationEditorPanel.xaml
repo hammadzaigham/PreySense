@@ -447,6 +447,15 @@
                                                      Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
                             </Button>
 
+                            <Button x:Name="BtnPasteFrame" Style="{StaticResource OriginalRButtonActionStyle}" Width="30" Height="30" Padding="0" Margin="0,0,4,0"
+                                    Click="BtnPasteFrame_Click"
+                                    ToolTip="{loc:Translate Lighting_Anim_Paste_Frame}"
+                                    AutomationProperties.Name="{loc:Translate Lighting_Anim_Paste_Frame}"
+                                    AutomationProperties.AutomationId="Lighting.AnimPasteFrame">
+                                <controls:ThemedIcon Data="{StaticResource Lucide.ClipboardPaste}" Width="14" Height="14"
+                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                            </Button>
+
                             <Button x:Name="BtnDelFrame" Style="{StaticResource SubtleDangerButtonStyle}" Width="30" Height="30" Padding="0" Margin="0,0,4,0"
                                     Click="BtnDelFrame_Click"
                                     ToolTip="{loc:Translate Lighting_Anim_Delete_Frame}"

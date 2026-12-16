@@ -2376,4 +2376,25 @@
   <data name="Lighting_Anim_Generation_Failed" xml:space="preserve">
     <value>ऐनिमेशन नहीं बनाया जा सका।</value>
   </data>
+  <data name="Lighting_Anim_Paste_Frame" xml:space="preserve">
+    <value>फ़्रेम पेस्ट करें</value>
+  </data>
+  <data name="Lighting_Anim_Frame_Copied" xml:space="preserve">
+    <value>फ़्रेम कॉपी किया गया।</value>
+  </data>
+  <data name="Lighting_Overlay_Settings" xml:space="preserve">
+    <value>टाइपिंग प्रभाव ओवरले सेटिंग्स</value>
+  </data>
+  <data name="Lighting_Keyboard_Off" xml:space="preserve">
+    <value>बंद</value>
+  </data>
+  <data name="Lighting_Keyboard_Off_Tooltip" xml:space="preserve">
+    <value>चमक और प्रभाव सेटिंग्स सहेजे रखते हुए कीबोर्ड लाइटिंग बंद करें</value>
+  </data>
+  <data name="Lighting_Fill_Gradient" xml:space="preserve">
+    <value>ग्रेडिएंट भरें</value>
+  </data>
+  <data name="Lighting_Device_Off_Tooltip" xml:space="preserve">
+    <value>चमक और मोड सेटिंग्स सहेजे रखते हुए लाइटिंग बंद करें</value>
+  </data>
 </root>

@@ -413,4 +413,74 @@ public sealed class UnifiedLightingEngineTests
             if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
         }
     }
+
+    [TestMethod]
+    public void OverlaySettingsAreIndependentFromMainEffectSettings()
+    {
+        double now = 1.0;
+        using var engine = new UnifiedLightingEngine(clockSeconds: () => now) { DispatchSynchronously = true };
+        var sink = new FakeSink("kb", LightingSinkKind.PerKeyKeyboard, 128, 60);
+        engine.AddSink(sink);
+        Effects.Painted.Fill(LightingRgb.Black);
+        engine.UpdateSettings(s =>
+        {
+            s.Color = new LightingRgb(0, 0, 20);
+            s.Color2 = new LightingRgb(0, 255, 0); // Must NOT color the typing overlay
+            s.AutoColor = true;                    // Main auto-color must NOT force overlay auto-color
+        });
+        engine.UpdateOverlaySettings(s =>
+        {
+            s.Color = new LightingRgb(255, 0, 0);
+            s.Color2 = new LightingRgb(255, 0, 0);
+            s.AutoColor = false;
+        });
+        engine.Effect = Effects.Painted;
+        engine.Overlay = Effects.Find("typing-cross");
+
+        int gCell = KeyMap.Find("G")!.Cell;
+        engine.StepOnce(0.016);
+        engine.NotifyKeyPress(gCell);
+        now += 0.05;
+        engine.StepOnce(0.05);
+
+        var frame = new Frame();
+        engine.CopyLatestFrame(frame.MutableCells);
+        var rendered = frame[gCell];
+        // Overlay must use its own OverlaySettings (pure red from OverlaySettings, zero G from Settings.Color2/AutoColor).
+        Assert.IsGreaterThan(200, (int)rendered.R, $"Expected overlay red channel from OverlaySettings, got {rendered}.");
+        Assert.AreEqual(0, rendered.G, $"Main Settings.Color2/AutoColor must not bleed into overlay, got {rendered}.");
+    }
+
+    [TestMethod]
+    public void IndependentSoftwareEffectSinkDrivesAuxiliaryBarIndependently()
+    {
+        double now = 0.05;
+        using var engine = new UnifiedLightingEngine(clockSeconds: () => now) { DispatchSynchronously = true };
+        var kb = new FakeSink("kb", LightingSinkKind.ZoneKeyboard, 4, 60);
+        var bar = new FakeSink("bar", LightingSinkKind.LightBar, 6, 30);
+        engine.AddSink(kb);
+        engine.AddSink(bar, new LightingSinkConfig
+        {
+            SyncMode = LightingSinkSyncMode.IndependentSoftwareEffect,
+            BrightnessPercent = 100,
+            SoftwareEffect = Effects.CreateCopy(Effects.Find("nitro-siren")!),
+            SoftwareEffectSettings = new EffectSettings
+            {
+                Color = new LightingRgb(255, 0, 0),
+                Color2 = new LightingRgb(0, 0, 255),
+                ZoneCount = 4,
+            }
+        });
+        engine.Effect = Effects.Static;
+        engine.UpdateSettings(s => s.Color = new LightingRgb(0, 255, 0));
+
+        engine.StepOnce(0.05);
+        now += 0.5;
+        engine.StepOnce(0.05);
+
+        Assert.IsGreaterThan(0, bar.FrameCalls, "Independent software LightBar sink must receive rendered frames.");
+        Assert.IsNotNull(bar.LastFrame);
+        Assert.IsTrue(bar.LastFrame!.Any(c => c.R > 200 || c.B > 200),
+            "Dynamic Bar sink must render its independent Siren effect colors even while keyboard shows static green.");
+    }
 }

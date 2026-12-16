@@ -165,9 +165,6 @@ public sealed class NightLightEffect : KeyShader
     public override string Name => "Night light";
     public override string Category => EffectCategory.Handy;
 
-    protected override Rgb Shade(int cell, double x, double y, in EffectContext ctx)
-    {
-        var amber = new Rgb(255, 110, 20);
-        return (amber).Scale(0.28);
-    }
+    protected override Rgb Shade(int cell, double x, double y, in EffectContext ctx) =>
+        ctx.Primary(KeyGeometry.U(cell)).Scale(0.28);
 }

@@ -206,7 +206,9 @@ public sealed class PartyEffect : ZoneEffect
         {
             lastStep = step;
             int zone = random.Next(count);
-            colors[zone] = Rgb.FromHsv(random.NextDouble() * 360);
+            colors[zone] = ctx.Settings.AutoColor
+                ? Rgb.FromHsv(random.NextDouble() * 360)
+                : ctx.Palette(random.NextDouble());
             litAt[zone] = ctx.Time;
         }
         for (int z = 0; z < count; z++)
@@ -260,11 +262,9 @@ public sealed class DayAndNightEffect : ZoneEffect
     }
 }
 
-/// <summary>Red on the left, blue on the right, flashing in turn like a siren.</summary>
+/// <summary>Colour 1 on the left, colour 2 on the right, flashing in turn like a siren.</summary>
 public sealed class SirenEffect : ZoneEffect
 {
-    static readonly Rgb Red = new(255, 0, 0), Blue = new(0, 40, 255);
-
     public override string Id => "nitro-siren";
     public override string Name => "Siren";
 
@@ -280,9 +280,10 @@ public sealed class SirenEffect : ZoneEffect
         int midRight = (count + 1) / 2;
         for (int z = 0; z < count; z++)
         {
-            if (z < midLeft) zones[z] = Red.Scale(left);
-            else if (z >= midRight) zones[z] = Blue.Scale(right);
-            else zones[z] = EffectMath.Max(Red.Scale(left * 0.45), Blue.Scale(right * 0.45));
+            double u = U(z, count);
+            if (z < midLeft) zones[z] = ctx.Primary(u).Scale(left);
+            else if (z >= midRight) zones[z] = ctx.Secondary(u).Scale(right);
+            else zones[z] = EffectMath.Max(ctx.Primary(u).Scale(left * 0.45), ctx.Secondary(u).Scale(right * 0.45));
         }
     }
 }

@@ -202,17 +202,14 @@ public sealed class LightingEditorViewModel : ObservableObject
 
     public bool ShowPerKeyHardwareBrightnessControl => IsPerKeyHardwareMode;
 
-    private LightingEffectDescriptor? ActiveColorOverlay =>
+    private LightingEffectDescriptor? ActiveOverlayDescriptor =>
         ShowOverlaySelector && SelectedOverlay is { Id: not "__NONE__" } overlay ? overlay : null;
 
-    private bool IsAutoColorActive =>
-        ShowAutoColor && (IsPerKeyHardwareMode && _main.HasDeviceLightingRandomColors
-            ? _main.DeviceLightingRandomColors
-            : _main.IsLightingAutoColor);
+    private bool IsOverlayAutoColorActive =>
+        ShowOverlayAutoColor && _main.IsOverlayAutoColor;
 
     private bool BaseUsesPrimaryColor =>
         !IsModeSelected
-        && !(IsAutoColorActive && (SelectedEffect is { IsHardwareEffect: false, SupportsAutoColor: true } || IsPerKeyHardwareMode))
         && (SelectedEffect?.Id is "static" or "kb-static"
             || (IsPerKeyHardwareMode && _main.SelectedLightingDeviceMode?.SupportsColorFields == true)
             || (IsZoneKeyboard && SelectedEffect is { IsHardwareEffect: true, UsesColor: true })
@@ -220,38 +217,45 @@ public sealed class LightingEditorViewModel : ObservableObject
 
     private bool BaseUsesSecondaryColor =>
         !IsModeSelected
-        && !(IsAutoColorActive && SelectedEffect is { IsHardwareEffect: false, SupportsAutoColor: true })
         && (SelectedEffect is { IsHardwareEffect: false, UsesColor2: true });
 
-    private bool OverlayUsesPrimaryColor =>
-        !IsModeSelected
-        && !(IsAutoColorActive && ActiveColorOverlay is { SupportsAutoColor: true })
-        && ActiveColorOverlay?.UsesColor == true;
+    public bool ShowPrimaryColor => BaseUsesPrimaryColor;
 
-    private bool OverlayUsesSecondaryColor =>
-        !IsModeSelected
-        && !(IsAutoColorActive && ActiveColorOverlay is { SupportsAutoColor: true })
-        && ActiveColorOverlay?.UsesColor2 == true;
-
-    public bool ShowPrimaryColor => BaseUsesPrimaryColor || OverlayUsesPrimaryColor;
-
-    public bool ShowSecondaryColor => BaseUsesSecondaryColor || OverlayUsesSecondaryColor;
+    public bool ShowSecondaryColor => BaseUsesSecondaryColor;
 
     public int ColorSlotCount => IsModeSelected ? 0 : Math.Max(
         (ShowPrimaryColor ? 1 : 0) + (ShowSecondaryColor ? 1 : 0),
-        Math.Max(
-            BaseUsesPrimaryColor || BaseUsesSecondaryColor ? (SelectedEffect?.PaletteColorCount ?? 0) : 0,
-            OverlayUsesPrimaryColor || OverlayUsesSecondaryColor ? (ActiveColorOverlay?.PaletteColorCount ?? 0) : 0));
+        BaseUsesPrimaryColor || BaseUsesSecondaryColor ? (SelectedEffect?.PaletteColorCount ?? 0) : 0);
 
-    public bool ShowColorControls => ShowPrimaryColor || ShowSecondaryColor;
+    public bool ShowColorControls => ShowPrimaryColor || ShowSecondaryColor || ShowAutoColor;
 
     public bool ShowAutoColor =>
-        !IsModeSelected && ((SelectedEffect is { IsHardwareEffect: false, SupportsAutoColor: true }
-                && SelectedEffect.Id is not "nitro-type-heat")
-            || (ActiveColorOverlay is { SupportsAutoColor: true }
-                && (ActiveColorOverlay.UsesColor || ActiveColorOverlay.UsesColor2))
+        !IsModeSelected && ((SelectedEffect is { IsHardwareEffect: false, SupportsAutoColor: true })
             || (IsPerKeyHardwareMode && _main.HasDeviceLightingRandomColors
                 && _main.SelectedLightingDeviceMode?.SupportsColorFields == true));
+
+    public bool ShowOverlaySettingsButton =>
+        ActiveOverlayDescriptor is { } ov
+        && (ov.UsesColor || ov.UsesColor2 || ov.SupportsAutoColor);
+
+    public bool ShowOverlayAutoColor =>
+        ActiveOverlayDescriptor?.SupportsAutoColor == true;
+
+    public bool ShowOverlayPrimaryColor =>
+        ActiveOverlayDescriptor is { } ov
+        && !IsOverlayAutoColorActive
+        && (ov.UsesColor || ov.UsesColor2);
+
+    public bool ShowOverlaySecondaryColor =>
+        ActiveOverlayDescriptor is { } ov
+        && !IsOverlayAutoColorActive
+        && ov.ColorCount >= 2;
+
+    public int OverlayColorSlotCount => ActiveOverlayDescriptor is null || IsOverlayAutoColorActive
+        ? 0
+        : ActiveOverlayDescriptor.PaletteColorCount > 0
+            ? ActiveOverlayDescriptor.PaletteColorCount
+            : (ShowOverlayPrimaryColor ? 1 : 0) + (ShowOverlaySecondaryColor ? 1 : 0);
 
     public bool ShowSpeedControl =>
         !IsModeSelected
@@ -290,6 +294,15 @@ public sealed class LightingEditorViewModel : ObservableObject
 
     public void NotifyZoneSyncChanged() =>
         OnPropertyChanged(nameof(ShowZoneBrightness));
+
+    public void NotifyOverlayColorChanged()
+    {
+        OnPropertyChanged(nameof(ShowOverlaySettingsButton));
+        OnPropertyChanged(nameof(ShowOverlayAutoColor));
+        OnPropertyChanged(nameof(ShowOverlayPrimaryColor));
+        OnPropertyChanged(nameof(ShowOverlaySecondaryColor));
+        OnPropertyChanged(nameof(OverlayColorSlotCount));
+    }
 
     public void NotifyAutoColorChanged()
     {
@@ -431,6 +444,7 @@ public sealed class LightingEditorViewModel : ObservableObject
                 ? OverlayEffects.FirstOrDefault()
                 : OverlayEffects.FirstOrDefault(o => string.Equals(o.Id, ovId, StringComparison.OrdinalIgnoreCase))
                   ?? OverlayEffects.FirstOrDefault();
+            SyncOverlayColors();
 
             if (_main.IsPerKeyKeyboard)
             {
@@ -471,6 +485,11 @@ public sealed class LightingEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(IsPerKeyHardwareMode));
         OnPropertyChanged(nameof(ShowPerKeyHardwareBrightnessControl));
         OnPropertyChanged(nameof(ShowOverlaySelector));
+        OnPropertyChanged(nameof(ShowOverlaySettingsButton));
+        OnPropertyChanged(nameof(ShowOverlayAutoColor));
+        OnPropertyChanged(nameof(ShowOverlayPrimaryColor));
+        OnPropertyChanged(nameof(ShowOverlaySecondaryColor));
+        OnPropertyChanged(nameof(OverlayColorSlotCount));
         OnPropertyChanged(nameof(ShowPrimaryColor));
         OnPropertyChanged(nameof(ShowSecondaryColor));
         OnPropertyChanged(nameof(ColorSlotCount));
@@ -500,6 +519,35 @@ public sealed class LightingEditorViewModel : ObservableObject
     {
         _host.Settings.Color3 = LightingRgb.ParseOrDefault(_main.ThirdHexColor, new(140, 0, 255));
         _host.Settings.Color4 = LightingRgb.ParseOrDefault(_main.FourthHexColor, new(0, 255, 60));
+    }
+
+    public void SyncOverlayColors()
+    {
+        _host.Settings.OverlayColor = LightingRgb.ParseOrDefault(_main.OverlayHexColor, LightingRgb.SecondaryPink);
+        _host.Settings.OverlayColor2 = LightingRgb.ParseOrDefault(_main.OverlaySecondaryHexColor, LightingRgb.PredatorTeal);
+        _host.Settings.OverlayColor3 = LightingRgb.ParseOrDefault(_main.OverlayThirdHexColor, new(140, 0, 255));
+        _host.Settings.OverlayColor4 = LightingRgb.ParseOrDefault(_main.OverlayFourthHexColor, new(0, 255, 60));
+        _host.Settings.OverlayAutoColor = _main.IsOverlayAutoColor;
+    }
+
+    public void UpdateOverlayColor(int slot, LightingRgb color)
+    {
+        string hex = color.ToHex();
+        switch (slot)
+        {
+            case 1: _main.OverlaySecondaryHexColor = hex; break;
+            case 2: _main.OverlayThirdHexColor = hex; break;
+            case 3: _main.OverlayFourthHexColor = hex; break;
+            default: _main.OverlayHexColor = hex; break;
+        }
+        SyncOverlayColors();
+    }
+
+    public void UpdateOverlayAutoColor(bool autoColor)
+    {
+        _main.IsOverlayAutoColor = autoColor;
+        _host.Settings.OverlayAutoColor = autoColor;
+        NotifyOverlayColorChanged();
     }
 
     public void UpdateExtendedColor(int slot, LightingRgb color)
@@ -597,6 +645,8 @@ public sealed class LightingEditorViewModel : ObservableObject
 
     private void ApplySelectedEffectToMain(LightingEffectDescriptor effect)
     {
+        if (!_main.IsKeyboardLightingEnabled)
+            _main.IsKeyboardLightingEnabled = true;
         bool wasSoftware = MainViewModel.IsSoftwareEffectTag(_main.LightingEffectTag);
         _host.SelectEffect(effect.Id);
         if (effect.Id == "mode")

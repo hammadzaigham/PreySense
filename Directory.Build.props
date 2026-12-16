@@ -1,8 +1,8 @@
 <Project>
   <PropertyGroup>
-    <Version>3.4.5.1</Version>
-    <AssemblyVersion>3.4.5.1</AssemblyVersion>
-    <FileVersion>3.4.5.1</FileVersion>
+    <Version>3.4.6</Version>
+    <AssemblyVersion>3.4.6.0</AssemblyVersion>
+    <FileVersion>3.4.6.0</FileVersion>
     <Product>PreySense</Product>
     <Authors>Hammad Ahmed, aaronparayil, and contributors</Authors>
     <Copyright>Copyright (C) 2026 Hammad Ahmed and PreySense contributors. Lighting engine derived from RaptorSense (C) 2026 aaronparayil and contributors. Licensed under GPL-3.0-or-later.</Copyright>

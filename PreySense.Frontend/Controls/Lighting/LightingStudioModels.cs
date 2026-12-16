@@ -479,6 +479,11 @@ public sealed class LightingStudioSettings
     public int Brightness { get; set; } = 100;
     public string ActiveEffectId { get; set; } = "mode";
     public string? OverlayEffectId { get; set; }
+    public LightingRgb OverlayColor { get; set; } = LightingRgb.SecondaryPink;
+    public LightingRgb OverlayColor2 { get; set; } = LightingRgb.PredatorTeal;
+    public LightingRgb OverlayColor3 { get; set; } = new(140, 0, 255);
+    public LightingRgb OverlayColor4 { get; set; } = new(0, 255, 60);
+    public bool OverlayAutoColor { get; set; }
     public bool DemoAudioEnabled { get; set; }
 }
 

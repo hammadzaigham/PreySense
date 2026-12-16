@@ -21,6 +21,7 @@ public enum LightingSinkSyncMode
     SyncWithKeyboard,
     IndependentStatic,
     IndependentHardwareEffect,
+    IndependentSoftwareEffect,
     Off,
     /// <summary>Device is managed independently outside the unified keyboard render loop.</summary>
     External,
@@ -48,6 +49,12 @@ public sealed record LightingSinkConfig
     public int HardwareDirection { get; init; }
 
     public bool HardwareRandomColors { get; set; }
+
+    /// <summary>Independent software effect instance for <see cref="LightingSinkSyncMode.IndependentSoftwareEffect"/>.</summary>
+    public IEffect? SoftwareEffect { get; init; }
+
+    /// <summary>Effect parameters for <see cref="SoftwareEffect"/>.</summary>
+    public EffectSettings? SoftwareEffectSettings { get; init; }
 }
 
 /// <summary>

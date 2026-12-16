@@ -119,4 +119,19 @@ public sealed class EffectTests
             Assert.IsTrue(KeyGeometry.Cells.Any(cell => frame[cell] != LightingRgb.Black), $"{effect.Id} preview never lit");
         }
     }
+
+    [TestMethod]
+    public void FallingBlocksSurvivesLargeDeltaTimeWithoutOutOfBounds()
+    {
+        var effect = Effects.CreateCopy(Effects.Find("ret-blocks")!)!;
+        var settings = new EffectSettings { Speed = 4.0 };
+        var frame = new Frame();
+        double time = 0;
+        for (int i = 0; i < 600; i++)
+        {
+            time += 0.1;
+            effect.Render(frame, new EffectContext(time * 4.0, time, 0.1, settings, null, []));
+        }
+        Assert.IsTrue(KeyGeometry.Cells.Any(c => frame[c] != LightingRgb.Black));
+    }
 }

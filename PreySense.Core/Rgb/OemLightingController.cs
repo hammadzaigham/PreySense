@@ -323,6 +323,12 @@ public sealed class OemLightingController : IDisposable
                 }
                 return device.Info.Kind == "Keyboard" && !id.StartsWith("usb:", StringComparison.Ordinal);
             }
+            if (!string.IsNullOrWhiteSpace(settings.SoftwareEffectId))
+            {
+                if (PreySense.Lighting.Effects.Find(settings.SoftwareEffectId) is null)
+                    throw new InvalidOperationException("Lighting effect is not supported by this device.");
+                return false;
+            }
             if (!device.Info.Modes.Any(m => m.Value == settings.Mode)) throw new InvalidOperationException("Lighting effect is not supported by this device.");
             if (settings.RandomColors && !device.Info.Modes.Any(m => m.Value == settings.Mode && m.SupportsRandomColors))
                 throw new InvalidOperationException("Random colors are not supported by this effect.");
@@ -462,7 +468,9 @@ public sealed class OemLightingController : IDisposable
         {
             string[] names = ["Breathing", "Neon", "Rainbow", "Wave", "Ripple", "Scanner", "Strobe"];
             modes.AddRange(names.Select((name, index) => new LightingModeInfo(
-                index + 1, name, SupportsSpeed: true, SpeedMinimum: 0, SpeedMaximum: 10, DefaultDirection: 1)));
+                index + 1, name, SupportsSpeed: true,
+                SupportsColor: !name.Equals("Rainbow", StringComparison.OrdinalIgnoreCase),
+                SpeedMinimum: 0, SpeedMaximum: 10, DefaultDirection: 1)));
         }
         return modes;
     }
@@ -506,6 +514,9 @@ public sealed class OemLightingController : IDisposable
                 throw new ArgumentException("Lighting colors must be #RRGGBB.");
         }
         CheckColor(settings.ColorHex);
+        if (settings.SecondaryColorHex is not null) CheckColor(settings.SecondaryColorHex);
+        if (settings.ThirdColorHex is not null) CheckColor(settings.ThirdColorHex);
+        if (settings.FourthColorHex is not null) CheckColor(settings.FourthColorHex);
         foreach (var pair in settings.LedColors)
         {
             if (pair.Key < 0 || pair.Key > 4095) throw new ArgumentOutOfRangeException(nameof(settings));

@@ -167,9 +167,9 @@ public sealed class CandyCaneEffect : KeyShader
     protected override Rgb Shade(int cell, double x, double y, in EffectContext ctx)
     {
         double s = (x * 0.55 - y * 0.9) * 0.4 - ctx.Time * 0.5;
-        double white = Smooth(0.42, 0.58, Wave(2 * Math.PI * s));
-        var red = new Rgb(230, 0, 20);
-        return Rgb.Lerp(red, new Rgb(255, 235, 235), white);
+        double stripe = Smooth(0.42, 0.58, Wave(2 * Math.PI * s));
+        double u = KeyGeometry.U(cell);
+        return Rgb.Lerp(ctx.Primary(u), ctx.Secondary(u), stripe);
     }
 }
 
@@ -197,7 +197,7 @@ public sealed class HeartsEffect : SteppedEffect
         foreach (int cell in KeyGeometry.Cells)
         {
             double x = KeyGeometry.X(cell), y = KeyGeometry.Y(cell);
-            var color = new Rgb(25, 0, 10);
+            var color = ctx.Settings.AutoColor ? new Rgb(25, 0, 10) : ctx.Settings.Color2.Scale(0.1);
             foreach (var h in hearts)
             {
                 // The heart curve (x² + y² - 1)³ - x²y³ < 0, scaled to the heart's size, point up.
@@ -205,7 +205,9 @@ public sealed class HeartsEffect : SteppedEffect
                 double f = Math.Pow(hx * hx + hy * hy - 1, 3) - hx * hx * hy * hy * hy;
                 double inside = Smooth(0.25, -0.25, f);
                 if (inside <= 0) continue;
-                var tint = Rgb.FromHsv(h.Hue, 0.85);
+                var tint = ctx.Settings.AutoColor
+                    ? Rgb.FromHsv(h.Hue, 0.85)
+                    : Rgb.Lerp(ctx.Settings.Color, ctx.Settings.Color2, (h.Hue - 330) / 40.0 * 0.45);
                 color = EffectMath.Max(color, tint.Scale(inside));
             }
             frame[cell] = color;

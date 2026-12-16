@@ -280,7 +280,7 @@ public sealed class MatrixEffect : RainEffect
 
     protected override Rgb DropColor(in EffectContext ctx, double hue, double along)
     {
-        var body = ctx.Settings.AutoColor ? Rgb.FromHsv(hue) : new Rgb(0, 255, 70);
+        var body = ctx.Settings.AutoColor ? Rgb.FromHsv(hue) : ctx.Settings.Color;
         return along < 0.15 ? Rgb.Lerp(Rgb.White, body, along / 0.15) : body;
     }
 }
@@ -306,8 +306,8 @@ public sealed class SnowEffect : IEffect
         for (int i = 0; i < flakes.Count; i++) { var f = flakes[i]; flakes[i] = (f.X, f.Y + f.Speed * dt, f.Speed, f.Phase); }
         flakes.RemoveAll(f => f.Y > KeyGeometry.Height + 0.5);
 
-        var flake = ctx.Settings.AutoColor ? Rgb.White : Rgb.Lerp(Rgb.White, ctx.Settings.Color, 0.25);
-        var sky = new Rgb(0, 20, 45);
+        var flake = ctx.Settings.AutoColor ? Rgb.FromHsv(ctx.Time * 60 + 200) : Rgb.Lerp(Rgb.White, ctx.Settings.Color, 0.45);
+        var sky = ctx.Settings.AutoColor ? new Rgb(0, 20, 45) : ctx.Settings.Color2.Scale(0.15);
         foreach (int cell in KeyGeometry.Cells)
         {
             var color = sky;

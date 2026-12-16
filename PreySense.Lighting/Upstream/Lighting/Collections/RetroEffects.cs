@@ -125,17 +125,23 @@ public sealed class FallingBlocksEffect : SteppedEffect
                 for (int c = 0; c < W; c++) board[c, 0] = 0;
             }
             if (column < 0) Spawn();
-            row += dt * RowsPerSecond;
-            int below = (int)Math.Floor(row) + 1;
-            if (below >= H || (below >= 0 && board[column, below] > 0))
+            double remaining = dt * RowsPerSecond;
+            while (remaining > 0 && column >= 0)
             {
-                int landed = Math.Max(0, below - 1);
-                board[column, landed] = 1 + tone;
-                column = -1;
-                if (landed == 0) wipe = 1.0;
-                bool full = true;
-                for (int c = 0; c < W && full; c++) full = board[c, landed] > 0;
-                if (full) clearing[landed] = 0.45;
+                double step = Math.Min(remaining, 0.5);
+                remaining -= step;
+                row += step;
+                int below = (int)Math.Floor(row) + 1;
+                if (below >= H || (below >= 0 && board[column, below] > 0))
+                {
+                    int landed = Math.Clamp(below - 1, 0, H - 1);
+                    board[column, landed] = 1 + tone;
+                    column = -1;
+                    if (landed == 0) wipe = 1.0;
+                    bool full = true;
+                    for (int c = 0; c < W && full; c++) full = board[c, landed] > 0;
+                    if (full) clearing[landed] = 0.45;
+                }
             }
         }
 

@@ -2372,4 +2372,25 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Lighting_Anim_Generation_Failed" xml:space="preserve">
     <value>Could not create the animation.</value>
   </data>
+  <data name="Lighting_Anim_Paste_Frame" xml:space="preserve">
+    <value>Paste Frame</value>
+  </data>
+  <data name="Lighting_Anim_Frame_Copied" xml:space="preserve">
+    <value>Frame copied.</value>
+  </data>
+  <data name="Lighting_Overlay_Settings" xml:space="preserve">
+    <value>Typing Effect Overlay Settings</value>
+  </data>
+  <data name="Lighting_Keyboard_Off" xml:space="preserve">
+    <value>Off</value>
+  </data>
+  <data name="Lighting_Keyboard_Off_Tooltip" xml:space="preserve">
+    <value>Turn keyboard lighting off while preserving brightness and effect settings</value>
+  </data>
+  <data name="Lighting_Fill_Gradient" xml:space="preserve">
+    <value>Fill Gradient</value>
+  </data>
+  <data name="Lighting_Device_Off_Tooltip" xml:space="preserve">
+    <value>Turn lighting off while preserving brightness and mode settings</value>
+  </data>
 </root>

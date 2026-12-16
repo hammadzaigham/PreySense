@@ -2376,4 +2376,25 @@
   <data name="Lighting_Anim_Generation_Failed" xml:space="preserve">
     <value>无法创建动画。</value>
   </data>
+  <data name="Lighting_Anim_Paste_Frame" xml:space="preserve">
+    <value>粘贴帧</value>
+  </data>
+  <data name="Lighting_Anim_Frame_Copied" xml:space="preserve">
+    <value>已复制帧。</value>
+  </data>
+  <data name="Lighting_Overlay_Settings" xml:space="preserve">
+    <value>打字叠加效果设置</value>
+  </data>
+  <data name="Lighting_Keyboard_Off" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="Lighting_Keyboard_Off_Tooltip" xml:space="preserve">
+    <value>关闭键盘灯效并保留当前亮度和效果设置</value>
+  </data>
+  <data name="Lighting_Fill_Gradient" xml:space="preserve">
+    <value>填充渐变</value>
+  </data>
+  <data name="Lighting_Device_Off_Tooltip" xml:space="preserve">
+    <value>关闭灯效并保留当前的亮度和模式设置</value>
+  </data>
 </root>

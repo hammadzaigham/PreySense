@@ -279,7 +279,7 @@ public sealed class TerminalEffect : SteppedEffect
                 if (Random.NextDouble() < 0.06) pause = 0.3 + Random.NextDouble() * 0.6;
             }
 
-        var green = ctx.Settings.AutoColor ? Rgb.FromHsv(120 + time * 15) : new Rgb(40, 255, 90);
+        var green = ctx.Settings.AutoColor ? Rgb.FromHsv(120 + time * 15) : ctx.Settings.Color;
         double fade = clearing > 0 ? clearing / 0.8 : 1;
         frame.Fill(Rgb.Black);
         for (int i = 0; i < Order.Length && i < typed; i++)

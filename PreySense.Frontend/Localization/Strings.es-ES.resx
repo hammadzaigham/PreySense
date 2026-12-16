@@ -2376,4 +2376,25 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Lighting_Anim_Generation_Failed" xml:space="preserve">
     <value>No se pudo crear la animación.</value>
   </data>
+  <data name="Lighting_Anim_Paste_Frame" xml:space="preserve">
+    <value>Pegar fotograma</value>
+  </data>
+  <data name="Lighting_Anim_Frame_Copied" xml:space="preserve">
+    <value>Fotograma copiado.</value>
+  </data>
+  <data name="Lighting_Overlay_Settings" xml:space="preserve">
+    <value>Configuración de superposición al escribir</value>
+  </data>
+  <data name="Lighting_Keyboard_Off" xml:space="preserve">
+    <value>Apagado</value>
+  </data>
+  <data name="Lighting_Keyboard_Off_Tooltip" xml:space="preserve">
+    <value>Apaga la iluminación del teclado manteniendo el brillo y el efecto guardados</value>
+  </data>
+  <data name="Lighting_Fill_Gradient" xml:space="preserve">
+    <value>Rellenar degradado</value>
+  </data>
+  <data name="Lighting_Device_Off_Tooltip" xml:space="preserve">
+    <value>Apaga la iluminación manteniendo el brillo y el modo guardados</value>
+  </data>
 </root>

@@ -9,6 +9,11 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using PreySense.Frontend.ViewModels;
+using PreySense.Lighting;
+using PreySense.Lighting.Audio;
+using PreySense.Lighting.Layout;
+using EngineFrame = PreySense.Lighting.Frame;
+using EngineRgb = PreySense.Lighting.Rgb;
 
 namespace PreySense.Frontend.Controls.Lighting;
 
@@ -24,6 +29,12 @@ public sealed class SecondaryDevicePreview : FrameworkElement
     private readonly List<Rect> _segmentHitRects = [];
     private INotifyCollectionChanged? _subscribedCollection;
     private int _hoveredSegment = -1;
+    private string? _cachedEffectId;
+    private IEffect? _cachedEffect;
+    private EngineFrame? _previewFrame;
+    private EngineRgb[]? _previewZones;
+    private DemoAudio? _previewAudio;
+    private double _lastFrameTime;
 
     public static readonly DependencyProperty DeviceKindProperty = DependencyProperty.Register(
         nameof(DeviceKind), typeof(SecondaryDevicePreviewKind), typeof(SecondaryDevicePreview),
@@ -65,10 +76,77 @@ public sealed class SecondaryDevicePreview : FrameworkElement
         nameof(IsNeoLogo), typeof(bool), typeof(SecondaryDevicePreview),
         new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    public static readonly DependencyProperty SoftwareEffectIdProperty = DependencyProperty.Register(
+        nameof(SoftwareEffectId), typeof(string), typeof(SecondaryDevicePreview),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender, (d, _) => ((SecondaryDevicePreview)d).OnSoftwareEffectChanged()));
+
+    public static readonly DependencyProperty Color2HexProperty = DependencyProperty.Register(
+        nameof(Color2Hex), typeof(string), typeof(SecondaryDevicePreview),
+        new FrameworkPropertyMetadata("#FF0080", FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty Color3HexProperty = DependencyProperty.Register(
+        nameof(Color3Hex), typeof(string), typeof(SecondaryDevicePreview),
+        new FrameworkPropertyMetadata("#8C00FF", FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty Color4HexProperty = DependencyProperty.Register(
+        nameof(Color4Hex), typeof(string), typeof(SecondaryDevicePreview),
+        new FrameworkPropertyMetadata("#00FF3C", FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty AutoColorProperty = DependencyProperty.Register(
+        nameof(AutoColor), typeof(bool), typeof(SecondaryDevicePreview),
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty UsesColorProperty = DependencyProperty.Register(
+        nameof(UsesColor), typeof(bool), typeof(SecondaryDevicePreview),
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+
     public bool IsNeoLogo
     {
         get => (bool)GetValue(IsNeoLogoProperty);
         set => SetValue(IsNeoLogoProperty, value);
+    }
+
+    public string? SoftwareEffectId
+    {
+        get => (string?)GetValue(SoftwareEffectIdProperty);
+        set => SetValue(SoftwareEffectIdProperty, value);
+    }
+
+    public string Color2Hex
+    {
+        get => (string)GetValue(Color2HexProperty);
+        set => SetValue(Color2HexProperty, value);
+    }
+
+    public string Color3Hex
+    {
+        get => (string)GetValue(Color3HexProperty);
+        set => SetValue(Color3HexProperty, value);
+    }
+
+    public string Color4Hex
+    {
+        get => (string)GetValue(Color4HexProperty);
+        set => SetValue(Color4HexProperty, value);
+    }
+
+    public bool AutoColor
+    {
+        get => (bool)GetValue(AutoColorProperty);
+        set => SetValue(AutoColorProperty, value);
+    }
+
+    public bool UsesColor
+    {
+        get => (bool)GetValue(UsesColorProperty);
+        set => SetValue(UsesColorProperty, value);
+    }
+
+    private void OnSoftwareEffectChanged()
+    {
+        _cachedEffectId = null;
+        _cachedEffect = null;
+        UpdateTimerState();
     }
 
     public SecondaryDevicePreviewKind DeviceKind
@@ -436,21 +514,84 @@ public sealed class SecondaryDevicePreview : FrameworkElement
         double t = _clock.Elapsed.TotalSeconds * Math.Clamp(Speed, 0.25, 3.0);
 
         var segColors = new Color[count];
-        for (int i = 0; i < count; i++)
+        bool renderedSoftware = false;
+        if (level > 0.01 && EffectMode == SecondaryPreviewEffectKind.Animated && !string.IsNullOrWhiteSpace(SoftwareEffectId))
         {
-            Color segColor = color;
-            if (level > 0.01)
+            if (!string.Equals(_cachedEffectId, SoftwareEffectId, StringComparison.OrdinalIgnoreCase))
             {
-                if (EffectMode == SecondaryPreviewEffectKind.Animated)
-                {
-                    segColor = LightingRgb.FromHsv((t * 72.0 + (i / (double)Math.Max(1, count)) * 180.0) % 360.0).ToMediaColor();
-                }
-                else if (EffectMode == SecondaryPreviewEffectKind.Static && list is { Count: > 0 } && !SyncAllLeds)
-                {
-                    segColor = LightingRgb.ParseOrDefault(list[i].ColorHex, LightingRgb.PredatorTeal).ToMediaColor();
-                }
+                _cachedEffectId = SoftwareEffectId;
+                var found = Effects.Find(SoftwareEffectId);
+                _cachedEffect = found is null ? null : (Effects.CreateCopy(found) ?? found);
             }
-            segColors[i] = segColor;
+            if (_cachedEffect is not null)
+            {
+                _previewFrame ??= new EngineFrame();
+                if (_previewZones is null || _previewZones.Length != count)
+                    _previewZones = new EngineRgb[count];
+                double now = _clock.Elapsed.TotalSeconds;
+                double dt = Math.Clamp(now - _lastFrameTime, 0.0, 0.1);
+                _lastFrameTime = now;
+                double speed = Math.Clamp(Speed, 0.25, 3.0);
+                var settings = new EffectSettings
+                {
+                    Color = LightingRgb.ParseOrDefault(ColorHex, LightingRgb.PredatorTeal).ToEngineRgb(),
+                    Color2 = LightingRgb.ParseOrDefault(Color2Hex, new(255, 0, 128)).ToEngineRgb(),
+                    Color3 = LightingRgb.ParseOrDefault(Color3Hex, new(140, 0, 255)).ToEngineRgb(),
+                    Color4 = LightingRgb.ParseOrDefault(Color4Hex, new(0, 255, 60)).ToEngineRgb(),
+                    Speed = speed,
+                    AutoColor = AutoColor,
+                    ZoneCount = Math.Clamp(count, 1, 16),
+                };
+                IAudioSpectrum? audio = null;
+                if (_cachedEffect.UsesAudio)
+                {
+                    _previewAudio ??= new DemoAudio();
+                    _previewAudio.Time = now;
+                    audio = _previewAudio;
+                }
+                _previewFrame.Fill(EngineRgb.Black);
+                _cachedEffect.Render(_previewFrame, new EffectContext(now * speed, now, dt, settings, audio, Array.Empty<int>()));
+                ZoneLayout.Average(_previewFrame.Cells, count, _previewZones);
+                for (int i = 0; i < count; i++)
+                {
+                    var z = _previewZones[i];
+                    segColors[i] = Color.FromRgb(z.R, z.G, z.B);
+                }
+                renderedSoftware = true;
+            }
+        }
+
+        if (!renderedSoftware)
+        {
+            var baseColor = LightingRgb.ParseOrDefault(ColorHex, LightingRgb.PredatorTeal).ToMediaColor();
+            for (int i = 0; i < count; i++)
+            {
+                Color segColor = color;
+                if (level > 0.01)
+                {
+                    if (EffectMode == SecondaryPreviewEffectKind.Animated)
+                    {
+                        if (UsesColor)
+                        {
+                            double phase = (t * 0.8 + i / (double)Math.Max(1, count)) % 1.0;
+                            double wave = 0.25 + 0.75 * (0.5 - 0.5 * Math.Cos(phase * 2.0 * Math.PI));
+                            segColor = Color.FromRgb(
+                                (byte)Math.Clamp((int)Math.Round(baseColor.R * wave), 0, 255),
+                                (byte)Math.Clamp((int)Math.Round(baseColor.G * wave), 0, 255),
+                                (byte)Math.Clamp((int)Math.Round(baseColor.B * wave), 0, 255));
+                        }
+                        else
+                        {
+                            segColor = LightingRgb.FromHsv((t * 72.0 + (i / (double)Math.Max(1, count)) * 180.0) % 360.0).ToMediaColor();
+                        }
+                    }
+                    else if (EffectMode == SecondaryPreviewEffectKind.Static && list is { Count: > 0 } && !SyncAllLeds)
+                    {
+                        segColor = LightingRgb.ParseOrDefault(list[i].ColorHex, LightingRgb.PredatorTeal).ToMediaColor();
+                    }
+                }
+                segColors[i] = segColor;
+            }
         }
 
         Color SampleAt(double u)

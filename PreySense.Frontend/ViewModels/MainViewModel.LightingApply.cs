@@ -60,6 +60,7 @@ public partial class MainViewModel
 
             return new(new()
             {
+                Enabled = IsKeyboardLightingEnabled,
                 Brightness = brightness, Speed = RgbSpeed, BacklightTimeoutSeconds = KbdTimeoutSeconds,
                 SelectedColorHex = selected, SelectedZone = SelectedRgbZone, SyncZones = IsRgbSyncZonesEnabled,
                 Zone1ColorHex = z1, Zone2ColorHex = z2, Zone3ColorHex = z3, Zone4ColorHex = z4,
@@ -72,6 +73,11 @@ public partial class MainViewModel
                 FourthColorHex = FourthHexColor,
                 AutoColor = IsLightingAutoColor,
                 OverlayEffectId = LightingOverlayEffectId,
+                OverlayColorHex = OverlayHexColor,
+                OverlaySecondaryColorHex = OverlaySecondaryHexColor,
+                OverlayThirdColorHex = OverlayThirdHexColor,
+                OverlayFourthColorHex = OverlayFourthHexColor,
+                OverlayAutoColor = IsOverlayAutoColor,
                 AnimationName = Effects.Animation.Animation?.Name ?? LightingAnimationName,
                 PaintedKeys = paintedKeys,
             }, new()
@@ -113,24 +119,47 @@ public partial class MainViewModel
         bool keyboardMode = keyboard.EffectTag.Equals("MODE", StringComparison.OrdinalIgnoreCase)
             || keyboard.EffectTag.Equals("HW:Mode", StringComparison.OrdinalIgnoreCase);
         var sharedLighting = ConfigurationService.Instance.GetCurrent().Lighting;
-        byte brightness = (byte)Math.Clamp(keyboardMode ? sharedLighting.ModeBrightness : keyboard.Brightness, 0, 100);
+        bool keyboardEnabled = keyboard.Enabled;
+        byte brightness = (byte)Math.Clamp(!keyboardEnabled ? 0 : (keyboardMode ? sharedLighting.ModeBrightness : keyboard.Brightness), 0, 100);
         bool fullKeyboard = request.Work.HasFlag(LightingWork.Keyboard);
         bool brightnessOnly = request.Work.HasFlag(LightingWork.Brightness);
         bool isZoneKeyboard = !IsPerKeyKeyboard;
-        var softwareEffect = !keyboardMode ? ResolveSoftwareEffectForTag(keyboard.EffectTag, isZoneKeyboard) : null;
+        var softwareEffect = keyboardEnabled && !keyboardMode ? ResolveSoftwareEffectForTag(keyboard.EffectTag, isZoneKeyboard) : null;
         bool engineDrivesContinuous = false;
+        LightingDeviceInfo? perKeyKeyboard = _hw is IExtendedLightingHardware extForDiscovery
+            ? extForDiscovery.DiscoverLightingDevices().FirstOrDefault(d => d.Kind == "Keyboard" && d.HasNamedKeys)
+            : null;
 
         if (fullKeyboard)
         {
-            if (keyboardMode)
+            if (!keyboardEnabled)
+            {
+                if (_hw is ProductionHardwareService prodOff)
+                    prodOff.SyncAuxiliarySinkConfigs(sharedLighting, keyboard);
+                if (_hw is not ProductionHardwareService prodStateOff || !prodStateOff.LightingEngine.IsRunning)
+                {
+                    if (perKeyKeyboard is not null && _hw is IExtendedLightingHardware extOff)
+                        ApplyPerKeyKeyboardProfile(extOff, sharedLighting, perKeyKeyboard, keyboard, brightness: 0);
+                    else
+                        _hw.SetRgbAllZones(Color.Black, Color.Black, Color.Black, Color.Black, 0);
+                }
+            }
+            else if (keyboardMode)
             {
                 if (_hw is ProductionHardwareService prodMode)
-                    prodMode.LightingEngine.Stop();
-                // Resolve on every apply; stale static colors cannot replace Mode.
-                var (z1, z2, z3, z4) = ModeKeyLighting.GetZoneColors(ActivePowerMode, sharedLighting.PowerModeColors);
-                _hw.SetRgbAllZones(
-                    ParseColorOrDefault(z1), ParseColorOrDefault(z2),
-                    ParseColorOrDefault(z3), ParseColorOrDefault(z4), brightness);
+                    prodMode.SyncAuxiliarySinkConfigs(sharedLighting, keyboard);
+                if (perKeyKeyboard is not null && _hw is IExtendedLightingHardware extMode)
+                {
+                    ApplyPerKeyKeyboardProfile(extMode, sharedLighting, perKeyKeyboard, keyboard, brightness);
+                }
+                else
+                {
+                    // Resolve on every apply; stale static colors cannot replace Mode.
+                    var (z1, z2, z3, z4) = ModeKeyLighting.GetZoneColors(ActivePowerMode, sharedLighting.PowerModeColors);
+                    _hw.SetRgbAllZones(
+                        ParseColorOrDefault(z1), ParseColorOrDefault(z2),
+                        ParseColorOrDefault(z3), ParseColorOrDefault(z4), brightness);
+                }
             }
             else if (softwareEffect is not null)
             {
@@ -160,13 +189,29 @@ public partial class MainViewModel
                         s.AutoColor = keyboard.AutoColor;
                         s.ZoneCount = zoneCount;
                     });
-                    engine.BrightnessPercent = brightness;
-                    engine.Overlay = !string.IsNullOrWhiteSpace(keyboard.OverlayEffectId)
+                    var overlayEffect = !string.IsNullOrWhiteSpace(keyboard.OverlayEffectId)
                         && Effects.Find(keyboard.OverlayEffectId) is { WorksAsOverlay: true } ov
                             ? ov
                             : null;
+                    var ovC1 = ParseColorOrDefault(string.IsNullOrWhiteSpace(keyboard.OverlayColorHex) ? "#FF0080" : keyboard.OverlayColorHex);
+                    var ovC2 = ParseColorOrDefault(string.IsNullOrWhiteSpace(keyboard.OverlaySecondaryColorHex) ? "#00AEC7" : keyboard.OverlaySecondaryColorHex);
+                    var ovC3 = ParseColorOrDefault(string.IsNullOrWhiteSpace(keyboard.OverlayThirdColorHex) ? "#8C00FF" : keyboard.OverlayThirdColorHex);
+                    var ovC4 = ParseColorOrDefault(string.IsNullOrWhiteSpace(keyboard.OverlayFourthColorHex) ? "#00FF3C" : keyboard.OverlayFourthColorHex);
+                    bool multiStopOverlay = overlayEffect is PaintAsYouTypeEffect;
+                    engine.UpdateOverlaySettings(s =>
+                    {
+                        s.Color = ToEngineRgb(ovC1);
+                        s.Color2 = multiStopOverlay ? ToEngineRgb(ovC2) : ToEngineRgb(ovC1);
+                        s.Color3 = ToEngineRgb(ovC3);
+                        s.Color4 = ToEngineRgb(ovC4);
+                        s.Speed = speedMultiplier;
+                        s.AutoColor = keyboard.OverlayAutoColor;
+                        s.ZoneCount = zoneCount;
+                    });
+                    engine.BrightnessPercent = brightness;
+                    engine.Overlay = overlayEffect;
                     engine.Effect = softwareEffect;
-                    prod.SyncAuxiliarySinkConfigs(sharedLighting);
+                    prod.SyncAuxiliarySinkConfigs(sharedLighting, keyboard);
                     PreySense.Helpers.KeyboardActivity.NoteActivity();
                     engine.WakeFromInput();
                     engine.Start();
@@ -176,9 +221,13 @@ public partial class MainViewModel
             else
             {
                 if (_hw is ProductionHardwareService prodHw)
-                    prodHw.LightingEngine.Stop();
+                    prodHw.SyncAuxiliarySinkConfigs(sharedLighting, keyboard);
 
-                if (keyboard.EffectTag.StartsWith("HW:", StringComparison.Ordinal) &&
+                if (perKeyKeyboard is not null && _hw is IExtendedLightingHardware extHw)
+                {
+                    ApplyPerKeyKeyboardProfile(extHw, sharedLighting, perKeyKeyboard, keyboard, brightness);
+                }
+                else if (keyboard.EffectTag.StartsWith("HW:", StringComparison.Ordinal) &&
                     int.TryParse(keyboard.EffectTag.AsSpan(3), out int mode) && mode != 0)
                 {
                     _hw.SetRgbHardwareEffect(mode, color.R, color.G, color.B, brightness, ToHidKeyboardSpeed(keyboard.Speed),
@@ -194,17 +243,25 @@ public partial class MainViewModel
         }
         else if (brightnessOnly && _hw is ProductionHardwareService prod)
         {
-            // Fn brightness already changed firmware; only update the cached/software-effect state.
+            // Fn brightness already changed firmware on EC/ENEK; update cached/software-effect state,
+            // and push the new brightness directly to USB per-key hardware when no software engine is driving it.
             prod.Wmi.NoteBrightness(brightness);
-            if (prod.LightingEngine.IsRunning)
+            if (prod.LightingEngine.IsRunning && IsSoftwareEffectTag(keyboard.EffectTag))
             {
-                prod.LightingEngine.BrightnessPercent = brightness;
+                if (prod.LightingEngine.BrightnessPercent != brightness)
+                    prod.LightingEngine.BrightnessPercent = brightness;
+                else
+                    prod.LightingEngine.InvalidateAllSinks();
                 engineDrivesContinuous = prod.LightingEngine.IsContinuousEffectSelected;
                 if (brightness > 0 && engineDrivesContinuous)
                 {
                     PreySense.Helpers.KeyboardActivity.NoteActivity();
                     prod.LightingEngine.WakeFromInput();
                 }
+            }
+            else if (perKeyKeyboard is not null && _hw is IExtendedLightingHardware extHw)
+            {
+                ApplyPerKeyKeyboardProfile(extHw, sharedLighting, perKeyKeyboard, keyboard, brightness);
             }
         }
 
@@ -222,7 +279,7 @@ public partial class MainViewModel
             bool syncKeyboardMode = cover.SyncWithKeyboard && keyboardMode;
             bool modeCover = syncKeyboardMode || (!cover.SyncWithKeyboard && cover.Mode == 4);
             bool coverEnabled = cover.SyncWithKeyboard
-                ? (syncKeyboardMode ? sharedLighting.ModeBrightness > 0 : brightness > 0)
+                ? (keyboard.Enabled && (syncKeyboardMode ? sharedLighting.ModeBrightness > 0 : brightness > 0))
                 : (modeCover ? sharedLighting.ModeBrightness > 0 : (cover.Mode != 0 && cover.Enabled));
             int mode = !coverEnabled ? 0 : cover.SyncWithKeyboard
                 ? SyncedCoverModeFromKeyboardEffect(keyboard.EffectTag)
@@ -252,7 +309,7 @@ public partial class MainViewModel
 
         if (request.Work.HasFlag(LightingWork.Save))
         {
-            var brightnessTargets = brightnessOnly
+            var keyboardDeviceIds = (fullKeyboard || brightnessOnly)
                 && _hw is IExtendedLightingHardware lighting
                     ? lighting.DiscoverLightingDevices().Where(d => d.Kind == "Keyboard").Select(d => d.Id).ToArray()
                     : Array.Empty<string>();
@@ -263,10 +320,39 @@ public partial class MainViewModel
                     keyboard.Brightness = savedBrightness;
                 config.Lighting.Keyboard = keyboard;
                 config.Lighting.Cover = cover;
-                foreach (string id in brightnessTargets)
-                    if (config.Lighting.Devices.TryGetValue(id, out var saved)) saved.Brightness = keyboard.Brightness;
+                foreach (string id in keyboardDeviceIds)
+                {
+                    if (config.Lighting.Devices.TryGetValue(id, out var saved))
+                    {
+                        if (brightnessOnly) saved.Brightness = keyboard.Brightness;
+                        if (fullKeyboard || brightnessOnly) saved.Enabled = keyboard.Enabled;
+                    }
+                }
             });
         }
+    }
+
+    private void ApplyPerKeyKeyboardProfile(
+        IExtendedLightingHardware hardware,
+        LightingConfig sharedLighting,
+        LightingDeviceInfo keyboardDevice,
+        KeyboardLightingConfig keyboard,
+        byte brightness)
+    {
+        var profile = sharedLighting.Devices.TryGetValue(keyboardDevice.Id, out var saved)
+            ? saved.Clone()
+            : new DeviceLightingConfig
+            {
+                Mode = keyboard.EffectTag.Equals("MODE", StringComparison.OrdinalIgnoreCase)
+                    || keyboard.EffectTag.Equals("HW:Mode", StringComparison.OrdinalIgnoreCase)
+                        ? ModeKeyLighting.FollowOperatingMode
+                        : -1,
+                ColorHex = keyboard.SelectedColorHex
+            };
+        profile.Enabled = keyboard.Enabled;
+        profile.Brightness = brightness;
+        hardware.ApplyLightingDevice(keyboardDevice.Id, ModeKeyLighting.ResolveForApply(
+            profile, ActivePowerMode, sharedLighting.PowerModeColors, sharedLighting.ModeBrightness));
     }
 
     private void TryApplyLightingTimeout(int seconds)

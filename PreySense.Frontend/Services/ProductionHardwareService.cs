@@ -740,35 +740,127 @@ namespace PreySense.Frontend.Services
             SyncAuxiliarySinkConfigs(PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Lighting);
         }
 
-        internal void SyncAuxiliarySinkConfigs(PreySense.Core.Configuration.LightingConfig lighting)
+        internal void SetAuxiliarySinkExternal(string deviceId)
         {
-            if (!_lightingEngine.IsValueCreated) return;
+            if (_disposed || !_lightingEngine.IsValueCreated) return;
+            LightingEngine.SetSinkConfig(deviceId, new LightingSinkConfig { SyncMode = LightingSinkSyncMode.External });
+        }
+
+        internal void SyncAuxiliarySinkConfigs(
+            PreySense.Core.Configuration.LightingConfig lighting,
+            PreySense.Core.Configuration.KeyboardLightingConfig? keyboardOverride = null)
+        {
+            var effectiveKeyboard = keyboardOverride ?? lighting.Keyboard;
+            bool anyIndependentSoftware = lighting.Devices.Values.Any(d =>
+                d.Enabled && !d.SyncWithKeyboard && !string.IsNullOrWhiteSpace(d.SoftwareEffectId)
+                && PreySense.Lighting.Effects.Find(d.SoftwareEffectId) is not null);
+            if (!_lightingEngine.IsValueCreated && !anyIndependentSoftware) return;
+
             var engine = LightingEngine;
-            bool coverEnabled = lighting.Cover.Mode == 4
+            if (engine.Sinks.Count == 0 && anyIndependentSoftware)
+                engine.ReplaceSinks(_wmi.CreateLightingSinks());
+
+            bool keyboardEnabled = effectiveKeyboard.Enabled;
+            bool keyboardSoftware = keyboardEnabled
+                && ViewModels.MainViewModel.IsSoftwareEffectTag(effectiveKeyboard.EffectTag);
+            bool coverEnabled = keyboardEnabled && (lighting.Cover.Mode == 4
                 ? lighting.ModeBrightness > 0
-                : (lighting.Cover.Mode != 0 && lighting.Cover.Enabled);
+                : (lighting.Cover.Mode != 0 && lighting.Cover.Enabled));
             bool coverSync = coverEnabled && lighting.Cover.SyncWithKeyboard;
+
+            bool needEngineRunning = keyboardSoftware;
             foreach (var sink in engine.Sinks)
             {
                 if (sink.Kind is LightingSinkKind.PerKeyKeyboard or LightingSinkKind.ZoneKeyboard)
                 {
-                    engine.SetSinkConfig(sink.DeviceId, new LightingSinkConfig { SyncMode = LightingSinkSyncMode.SyncWithKeyboard });
+                    var kbMode = !keyboardEnabled
+                        ? LightingSinkSyncMode.Off
+                        : keyboardSoftware
+                            ? LightingSinkSyncMode.SyncWithKeyboard
+                            : LightingSinkSyncMode.External;
+                    engine.SetSinkConfig(sink.DeviceId, new LightingSinkConfig { SyncMode = kbMode });
                     continue;
                 }
 
-                bool sync = sink.Kind switch
+                if (sink.Kind == LightingSinkKind.LightBar
+                    && lighting.Devices.TryGetValue(sink.DeviceId, out var lDev))
+                {
+                    if (lDev.Enabled && !lDev.SyncWithKeyboard
+                        && !string.IsNullOrWhiteSpace(lDev.SoftwareEffectId)
+                        && PreySense.Lighting.Effects.Find(lDev.SoftwareEffectId) is { } barEffect)
+                    {
+                        needEngineRunning = true;
+                        var existingCfg = engine.GetSinkConfig(sink.DeviceId);
+                        var effectInstance = existingCfg.SyncMode == LightingSinkSyncMode.IndependentSoftwareEffect
+                            && existingCfg.SoftwareEffect is { } curFx
+                            && string.Equals(curFx.Id, barEffect.Id, StringComparison.OrdinalIgnoreCase)
+                            ? curFx
+                            : (PreySense.Lighting.Effects.CreateCopy(barEffect) ?? barEffect);
+                        double speedMultiplier = Math.Clamp(0.2 + (Math.Clamp(lDev.Speed, 0, 100) / 100.0) * 2.8, 0.1, 4.0);
+                        var fxSettings = new PreySense.Lighting.EffectSettings
+                        {
+                            Color = ParseEngineRgb(lDev.ColorHex, PreySense.Lighting.Rgb.PredatorTeal),
+                            Color2 = ParseEngineRgb(lDev.SecondaryColorHex, new(255, 0, 128)),
+                            Color3 = ParseEngineRgb(lDev.ThirdColorHex, new(140, 0, 255)),
+                            Color4 = ParseEngineRgb(lDev.FourthColorHex, new(0, 255, 60)),
+                            Speed = speedMultiplier,
+                            AutoColor = lDev.AutoColor,
+                            ZoneCount = Math.Clamp(sink.LedCount, 1, 16),
+                        };
+                        engine.SetSinkConfig(sink.DeviceId, new LightingSinkConfig
+                        {
+                            SyncMode = LightingSinkSyncMode.IndependentSoftwareEffect,
+                            BrightnessPercent = Math.Clamp(lDev.Brightness, 0, 100),
+                            SoftwareEffect = effectInstance,
+                            SoftwareEffectSettings = fxSettings,
+                        });
+                        continue;
+                    }
+
+                    bool barSync = lDev.Enabled && lDev.SyncWithKeyboard && keyboardEnabled && keyboardSoftware;
+                    engine.SetSinkConfig(sink.DeviceId, new LightingSinkConfig
+                    {
+                        SyncMode = barSync ? LightingSinkSyncMode.SyncWithKeyboard : LightingSinkSyncMode.External
+                    });
+                    continue;
+                }
+
+                bool sync = keyboardEnabled && keyboardSoftware && (sink.Kind switch
                 {
                     LightingSinkKind.CoverLogo => coverSync
                         || (lighting.Devices.TryGetValue(sink.DeviceId, out var cDev) && cDev.Enabled && cDev.SyncWithKeyboard),
                     LightingSinkKind.ModeKey => lighting.Devices.TryGetValue(sink.DeviceId, out var mDev) && mDev.Enabled && mDev.SyncWithKeyboard,
-                    LightingSinkKind.LightBar => lighting.Devices.TryGetValue(sink.DeviceId, out var lDev) && lDev.Enabled && lDev.SyncWithKeyboard,
                     _ => false,
-                };
+                });
                 engine.SetSinkConfig(sink.DeviceId, new LightingSinkConfig
                 {
                     SyncMode = sync ? LightingSinkSyncMode.SyncWithKeyboard : LightingSinkSyncMode.External
                 });
             }
+
+            if (needEngineRunning)
+                engine.Start();
+            else if (engine.IsRunning && !engine.HasIndependentSoftwareSinks && !keyboardSoftware)
+                engine.Stop();
+        }
+
+        private static PreySense.Lighting.Rgb ParseEngineRgb(string? hex, PreySense.Lighting.Rgb fallback) =>
+            PreySense.Lighting.Rgb.TryParse(hex, out var parsed) ? parsed : fallback;
+
+        private void StopKeyboardEngineSinks()
+        {
+            if (!_lightingEngine.IsValueCreated) return;
+            var engine = LightingEngine;
+            foreach (var sink in engine.Sinks)
+            {
+                if (sink.Kind is LightingSinkKind.PerKeyKeyboard or LightingSinkKind.ZoneKeyboard
+                    || engine.GetSinkConfig(sink.DeviceId).SyncMode == LightingSinkSyncMode.SyncWithKeyboard)
+                {
+                    engine.SetSinkConfig(sink.DeviceId, new LightingSinkConfig { SyncMode = LightingSinkSyncMode.External });
+                }
+            }
+            if (!engine.HasIndependentSoftwareSinks)
+                engine.Stop();
         }
 
         private void OnUserKeyDownForLightingIdle()
@@ -785,7 +877,7 @@ namespace PreySense.Frontend.Services
         public void ApplyLightingDevice(string deviceId, PreySense.Core.Configuration.DeviceLightingConfig settings)
         {
             if (_wmi.OemLighting.Discover().Any(d => d.Id == deviceId && d.Kind == "Keyboard") && _lightingEngine.IsValueCreated)
-                LightingEngine.Stop();
+                StopKeyboardEngineSinks();
             // The view model already resolved the shared palette for the confirmed mode.
             // Reading firmware again here can return the previous mode during a transition.
             _wmi.ApplyLightingDevice(deviceId, settings);
@@ -796,13 +888,13 @@ namespace PreySense.Frontend.Services
 
         public void SetRgbAllZones(Color z1, Color z2, Color z3, Color z4, byte brightness)
         {
-            LightingEngine.Stop();
+            StopKeyboardEngineSinks();
             _wmi.SetZoneColors([z1, z2, z3, z4], brightness);
         }
 
         public void SetRgbHardwareEffect(int mode, byte r, byte g, byte b, byte brightness, byte speed, byte direction)
         {
-            LightingEngine.Stop();
+            StopKeyboardEngineSinks();
             _wmi.SetRgbMode(mode, r, g, b, brightness, speed, direction);
         }
 

@@ -327,7 +327,12 @@ public sealed class NitroEffectTests
     public void TheSirenIsRedOnTheLeftAndBlueOnTheRight(int zoneCount)
     {
         var effect = new SirenEffect();
-        var settings = new EffectSettings { ZoneCount = zoneCount };
+        var settings = new EffectSettings
+        {
+            ZoneCount = zoneCount,
+            Color = new(255, 0, 0),
+            Color2 = new(0, 40, 255),
+        };
         bool red = false, blue = false;
         for (int i = 0; i < 20; i++)
         {
@@ -338,6 +343,28 @@ public sealed class NitroEffectTests
             blue |= zones[zoneCount - 1].B > 200 && zones[zoneCount - 1].R < 50;
         }
         Assert.IsTrue(red && blue);
+    }
+
+    [TestMethod]
+    public void TheSirenSupportsCustomColorsAndAutoColor()
+    {
+        var effect = new SirenEffect();
+        var customSettings = new EffectSettings
+        {
+            ZoneCount = 4,
+            Color = new(0, 255, 80),
+            Color2 = new(200, 0, 255),
+        };
+        var fCustom = new Frame();
+        effect.Render(fCustom, At(0.05, settings: customSettings));
+        var zCustom = Zones(fCustom, 4);
+        Assert.IsGreaterThan(200, (int)zCustom[0].G);
+        Assert.AreEqual(0, zCustom[0].R);
+
+        var fAuto = new Frame();
+        effect.Render(fAuto, At(0.05, settings: new EffectSettings { ZoneCount = 4, AutoColor = true }));
+        var zAuto = Zones(fAuto, 4);
+        Assert.AreNotEqual(zCustom[0], zAuto[0]);
     }
 
     [TestMethod]

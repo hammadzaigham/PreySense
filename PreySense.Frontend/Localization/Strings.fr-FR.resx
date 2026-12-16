@@ -2376,4 +2376,25 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Lighting_Anim_Generation_Failed" xml:space="preserve">
     <value>Impossible de créer l’animation.</value>
   </data>
+  <data name="Lighting_Anim_Paste_Frame" xml:space="preserve">
+    <value>Coller l’image</value>
+  </data>
+  <data name="Lighting_Anim_Frame_Copied" xml:space="preserve">
+    <value>Image copiée.</value>
+  </data>
+  <data name="Lighting_Overlay_Settings" xml:space="preserve">
+    <value>Paramètres de l’effet de frappe</value>
+  </data>
+  <data name="Lighting_Keyboard_Off" xml:space="preserve">
+    <value>Éteint</value>
+  </data>
+  <data name="Lighting_Keyboard_Off_Tooltip" xml:space="preserve">
+    <value>Éteint le rétroéclairage du clavier tout en conservant la luminosité et l’effet</value>
+  </data>
+  <data name="Lighting_Fill_Gradient" xml:space="preserve">
+    <value>Appliquer un dégradé</value>
+  </data>
+  <data name="Lighting_Device_Off_Tooltip" xml:space="preserve">
+    <value>Éteint l’éclairage tout en conservant la luminosité et le mode</value>
+  </data>
 </root>

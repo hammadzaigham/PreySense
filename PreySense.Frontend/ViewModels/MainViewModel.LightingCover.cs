@@ -129,6 +129,8 @@ public partial class MainViewModel
         try
         {
             var cover = (initialConfig ?? ConfigurationService.Instance.GetCurrent()).Lighting.Cover;
+            if (cover.Mode is > 0 and <= 4)
+                _lastActiveCoverLightingMode = cover.Mode;
             bool isOff = !cover.SyncWithKeyboard && (cover.Mode == 0 || (!cover.Enabled && cover.Mode != 4));
             CoverLightingMode = isOff ? 0 : Math.Clamp(cover.Mode, 0, 4);
             CoverHexColor = NormalizeHex(cover.ColorHex);
