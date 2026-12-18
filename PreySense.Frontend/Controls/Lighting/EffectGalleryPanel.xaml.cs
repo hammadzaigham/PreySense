@@ -512,6 +512,9 @@ public partial class EffectGalleryPanel : UserControl
             ? LocalizationService.Get("Lighting_No_Favorites")
             : LocalizationService.Get("Lighting_No_Matching_Effects");
         TextEmpty.Visibility = visibleCount > 0 ? Visibility.Collapsed : Visibility.Visible;
+
+        if (_active && IsVisible && visibleCount > 0)
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Render, TickPreviews);
     }
 
     private void GalleryScroll_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateCardLayout();
@@ -532,7 +535,8 @@ public partial class EffectGalleryPanel : UserControl
         if (available > 0)
         {
             cols = Math.Clamp((int)Math.Floor((available + CardGap) / (MinCardWidth + CardGap)), 1, 4);
-            cardWidth = Math.Min(MaxCardWidth, Math.Floor((available - CardGap * (cols - 1)) / cols));
+            // Leave 4 DIPs of slack so UseLayoutRounding at fractional DPI (125%/150%) cannot wrap the last card in a row.
+            cardWidth = Math.Min(MaxCardWidth, Math.Floor((available - CardGap * (cols - 1) - 4.0) / cols));
             if (cardWidth < 120)
                 cardWidth = Math.Max(120, available);
         }

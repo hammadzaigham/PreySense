@@ -1872,6 +1872,28 @@ public class LightingEditorUiTests
         }
     }
 
+    [TestMethod]
+    public void ColorEditorPanel_CollapsesColorInputsRowWhenOnlyAutoColorIsVisible() => RunWithResources(() =>
+    {
+        var panel = new ColorEditorPanel
+        {
+            ShowPrimaryColor = false,
+            ShowSecondaryColor = false,
+            ColorSlotCount = 0,
+            ShowAutoColor = true,
+            ShowPaintActions = false
+        };
+
+        var gridColorInputs = (FrameworkElement)panel.FindName("GridColorInputs");
+        var colorInputsRow = (RowDefinition)panel.FindName("ColorInputsRow");
+        Assert.AreEqual(Visibility.Collapsed, gridColorInputs.Visibility);
+        Assert.IsTrue(colorInputsRow.Height.IsAuto, "Collapsed color inputs row must not reserve star height above Auto Color.");
+
+        panel.ShowPrimaryColor = true;
+        Assert.AreEqual(Visibility.Visible, gridColorInputs.Visibility);
+        Assert.IsTrue(colorInputsRow.Height.IsStar);
+    });
+
     private sealed class MockLightingHardware : MockHardwareService, IHardwareService, IExtendedLightingHardware
     {
         public int ApplyLightingDeviceCalls { get; private set; }

@@ -255,7 +255,14 @@ public sealed class AcerEcLightingDevice : IDisposable
     }
 
     /// <param name="colors">Exactly LedCount packed colors, 0x00BBGGRR.</param>
-    public void ApplyColors(ReadOnlySpan<uint> colors, byte brightness)
+    public void ApplyColors(ReadOnlySpan<uint> colors, byte brightness) =>
+        ApplyColorsCore(colors, brightness, commitMultipleRounds: true);
+
+    /// <summary>Single-round frame update for continuous software animations without multi-round commit sleeps.</summary>
+    internal void ApplyFrameColors(ReadOnlySpan<uint> colors, byte brightness) =>
+        ApplyColorsCore(colors, brightness, commitMultipleRounds: false);
+
+    private void ApplyColorsCore(ReadOnlySpan<uint> colors, byte brightness, bool commitMultipleRounds)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (colors.Length != LedCount) throw new ArgumentException("Supply exactly one color per confirmed zone or LED.", nameof(colors));
@@ -283,7 +290,7 @@ public sealed class AcerEcLightingDevice : IDisposable
 
             var barMask = AcerEcLightingProtocol.CreateLightbarLedMask(_capabilities.Major, _capabilities.Minor, SideSelector, colorValues);
             var barBrightness = AcerEcLightingProtocol.CreateLightbarBrightness(brightness);
-            CommitLightbar(() =>
+            void WriteBarRound()
             {
                 _invoke("SetGamingLED", barMask);
                 _invoke("SetGamingKBBacklight", barBrightness);
@@ -293,7 +300,12 @@ public sealed class AcerEcLightingDevice : IDisposable
                     byte red = (byte)color, green = (byte)(color >> 8), blue = (byte)(color >> 16);
                     _invoke("SetGamingRgbKb", AcerEcLightingProtocol.CreateLightbarColor(SideSelector, i, red, green, blue));
                 }
-            });
+            }
+
+            if (commitMultipleRounds)
+                CommitLightbar(WriteBarRound);
+            else
+                WriteBarRound();
         }
     }
 

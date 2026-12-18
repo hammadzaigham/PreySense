@@ -318,7 +318,7 @@ internal sealed class AcerEcTransportSink : ILightingTransportSink
         FrameProjection.ProjectToLeds(frameCells, Kind, _leds);
         for (int i = 0; i < LedCount; i++)
             _packed[i] = LightingSinkHelpers.PackBbGgRr(_leds[i]);
-        _device.ApplyColors(_packed, (byte)Math.Clamp(brightnessPercent, 0, 100));
+        _device.ApplyFrameColors(_packed, (byte)Math.Clamp(brightnessPercent, 0, 100));
         return true;
     }
 

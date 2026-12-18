@@ -94,6 +94,7 @@ public partial class ColorEditorPanel : UserControl
         bool hasColor = ShowPrimaryColor || ShowSecondaryColor || ColorSlotCount >= 2;
         int count = hasColor ? Math.Max(ColorSlotCount, (ShowPrimaryColor ? 1 : 0) + (ShowSecondaryColor ? 1 : 0)) : 0;
         GridColorInputs.Visibility = hasColor ? Visibility.Visible : Visibility.Collapsed;
+        ColorInputsRow.Height = hasColor ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
         ColorSlotSelector.Visibility = count >= 2 ? Visibility.Visible : Visibility.Collapsed;
         PanelColorActions.Margin = hasColor ? new Thickness(0, 12, 0, 0) : new Thickness(0);
         PrimaryColorSlot.Visibility = count >= 2 ? Visibility.Visible : Visibility.Collapsed;

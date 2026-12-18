@@ -45,7 +45,7 @@
     </UserControl.Resources>
     <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="*"/>
+            <RowDefinition x:Name="ColorInputsRow" Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 

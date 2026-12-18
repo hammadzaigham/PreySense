@@ -4,7 +4,8 @@
 
 ## Published
 
-- [v3.4.6 — Expanded Dynamic Bar, Dedicated Off Toggles, Overlay Controls, and Backlight Hotkey Fixes](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.6) is the current release baseline.
+- [v3.4.6.1 — Dynamic Bar Frame Pacing, Effect Gallery Filtering, and Colors Layout Fix](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.6.1) is the current release baseline.
+- [v3.4.6 — Expanded Dynamic Bar, Dedicated Off Toggles, Overlay Controls, and Backlight Hotkey Fixes](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.6) remains published.
 - [v3.4.5.1 — Effect Color Customization, Typing Key Fixes, and Telemetry Fallback](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.5.1) remains published.
 - [v3.4.5 — Unified Lighting Studio, Custom Animations, and RaptorSense Effects](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.5) remains published.
 - [v3.4.3 — Custom Fan Control Fix and PT314-51s Support](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.3) remains published.

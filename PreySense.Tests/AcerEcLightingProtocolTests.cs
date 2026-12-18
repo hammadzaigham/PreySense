@@ -140,4 +140,21 @@ public class AcerEcLightingProtocolTests
         Assert.IsTrue(bar.TryReadBrightness(out int brightness));
         Assert.AreEqual(75, brightness);
     }
+
+    [TestMethod]
+    public void LightbarFrameWritesUseSingleRoundWithoutCommitSleeps()
+    {
+        var caps = new AcerEcLightingCapabilities(2, 90, Keyboard: true, Lightbars: true, KeyboardZoneCount: 4);
+        var calls = new List<(string Method, object Value)>();
+        var sleeps = new List<int>();
+
+        using var bar = new AcerEcLightingDevice(caps, sideSelector: 8, count: 3, (m, v) => calls.Add((m, v)), sleeps.Add);
+        var sink = new AcerEcTransportSink(bar);
+        var frame = new PreySense.Lighting.Frame();
+        frame.Fill(new PreySense.Lighting.Rgb(0, 174, 199));
+
+        Assert.IsTrue(sink.ApplyFrame(frame.Cells, 80));
+        Assert.HasCount(5, calls); // 1 round: SetGamingLED + SetGamingKBBacklight + 3 * SetGamingRgbKb
+        Assert.IsEmpty(sleeps);
+    }
 }
