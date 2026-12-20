@@ -779,6 +779,92 @@ public class GpuDisplayStateTests
         Assert.AreEqual(expectedSelection, vm.ActiveGpuMuxMode);
     }
 
+    [TestMethod]
+    public async Task BootRecoveryDetectsBiosDgpuOnlyAfterTransientBootFailure()
+    {
+        var hardware = new DelayedBootHardware
+        {
+            BiosDiscreteAfterAttempt = 6,
+            BiosMuxMode = null,
+            DdsAvailable = false
+        };
+        var vm = CreateDdsViewModel(hardware);
+        typeof(MainViewModel).GetField("_dispatcher", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, null);
+
+        await vm.RefreshGpuCapabilitiesAsync();
+        Assert.IsFalse(vm.IsBiosDiscreteGpuActive);
+        Assert.AreEqual("—", vm.GpuMuxModeName);
+
+        await vm.RecoverBootGpuDiscoveryAsync([0, 0, 0]);
+        Assert.IsTrue(vm.IsBiosDiscreteGpuActive);
+        Assert.AreEqual("dGPU Only", vm.GpuMuxModeName);
+    }
+
+    [TestMethod]
+    public async Task BootRecoveryDetectsActiveDdsMuxModeAfterTransientServiceDelay()
+    {
+        var hardware = new DelayedBootHardware
+        {
+            BiosMuxMode = 1,
+            DdsAvailableAfterAttempt = 2,
+            LiveDdsStatus = new(true, true, DdsActiveMux.Optimus, 0, 0)
+        };
+        var vm = CreateDdsViewModel(hardware);
+        typeof(MainViewModel).GetField("_dispatcher", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, null);
+        typeof(MainViewModel).GetField("_activeGpuMuxMode", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, -1);
+
+        await vm.RecoverBootGpuDiscoveryAsync([0, 0, 0]);
+        Assert.IsFalse(vm.IsBiosDiscreteGpuActive);
+        Assert.AreEqual(1, vm.ActiveGpuMuxMode);
+        Assert.AreEqual("Automatic", vm.GpuMuxModeName);
+    }
+
+    [TestMethod]
+    public async Task BootRecoveryDefersWhileGameExitTransitionIsActive()
+    {
+        var hardware = new DelayedBootHardware
+        {
+            BiosMuxMode = 1,
+            DdsAvailableAfterAttempt = 1,
+            LiveDdsStatus = new(true, true, DdsActiveMux.Optimus, 0, 0)
+        };
+        var vm = CreateDdsViewModel(hardware);
+        typeof(MainViewModel).GetField("_dispatcher", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, null);
+        typeof(MainViewModel).GetField("_activeGpuMuxMode", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, -1);
+        typeof(MainViewModel).GetField("_gameExitRestoreInProgress", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, 1);
+
+        await vm.RecoverBootGpuDiscoveryAsync([0, 0]);
+        Assert.AreEqual(0, hardware.DdsStatusReads);
+        Assert.AreEqual(-1, vm.ActiveGpuMuxMode);
+    }
+
+    private sealed class DelayedBootHardware : MockHardwareService, IHardwareService
+    {
+        public int TopologyReads;
+        public int DdsStatusReads;
+        public int? BiosMuxMode { get; init; } = 1;
+        public int BiosDiscreteAfterAttempt { get; init; } = int.MaxValue;
+        public int DdsAvailableAfterAttempt { get; init; } = int.MaxValue;
+        public bool DdsAvailable { get; init; }
+        public DdsStatus? LiveDdsStatus { get; init; }
+
+        public new bool IsBiosDiscreteGpuActive => ++TopologyReads >= BiosDiscreteAfterAttempt;
+        public new int? GetGpuMuxMode() => BiosMuxMode;
+        public bool? ReadNvidiaDisplayDisabled() => false;
+        public new bool IsDdsAvailable => DdsAvailable || DdsStatusReads + 1 >= DdsAvailableAfterAttempt;
+        public new DdsStatus? GetDdsStatus()
+        {
+            DdsStatusReads++;
+            return DdsStatusReads >= DdsAvailableAfterAttempt ? LiveDdsStatus : null;
+        }
+    }
+
     private sealed class SleepingPassiveDds : MockHardwareService, IHardwareService
     {
         public int? DisplayPowerState { get; init; } = 4;

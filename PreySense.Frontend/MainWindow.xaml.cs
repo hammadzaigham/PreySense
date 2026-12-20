@@ -128,7 +128,12 @@ namespace PreySense.Frontend
             {
                 _visibilitySession.RecordForeground(true);
                 if (DataContext is MainViewModel vm)
-                    vm.RefreshGpuPolicyOnDashboardActivation();
+                {
+                    if (vm.ActiveGpuMuxMode < 0 && !vm.IsBiosDiscreteGpuActive && !vm.IsGpuIgpuOnlyActive)
+                        vm.RetryGpuDiscoveryIfUnknown();
+                    else
+                        vm.RefreshGpuPolicyOnDashboardActivation();
+                }
             };
             IsVisibleChanged += (_, _) =>
             {

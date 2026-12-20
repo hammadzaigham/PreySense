@@ -501,6 +501,169 @@ public sealed class SecondaryDevicePreview : FrameworkElement
         dc.Pop();
     }
 
+    private static readonly Geometry[] Ph1671HousingRecesses =
+    [
+        FreezeGeometry("M23 19H134L179 75H35Z"),
+        FreezeGeometry("M152 19H312L357 75H197Z"),
+        FreezeGeometry("M330 19H468L543 90H405Z"),
+        FreezeGeometry("M1048 19H888L843 75H1003Z"),
+        FreezeGeometry("M1177 19H1066L1021 75H1165Z"),
+        FreezeGeometry("M870 19H732L657 90H795Z"),
+        FreezeGeometry("M482 19H718L666 78H534Z"),
+    ];
+
+    private static readonly Geometry Ph1671OuterTrapezoid = FreezeGeometry("M0 5H1200L1180 93H20Z");
+    private static readonly Geometry Ph1671BezelTrapezoid = FreezeGeometry("M9 10H1191L1175 85H25Z");
+    private static readonly Geometry Ph1671InnerDeck = FreezeGeometry("M17 15H1183L1169 79H31Z");
+    private static readonly Geometry Ph1671BottomLine = FreezeGeometry("M25 86H1175");
+    private static readonly Geometry[] Ph1671HeliosMark =
+    [
+        FreezeGeometry("M577 58V65M583 58V65M577 61.5H583"),
+        FreezeGeometry("M592 58H586V65H592M586 61.5H591"),
+        FreezeGeometry("M595 58V65H601"),
+        FreezeGeometry("M604.5 58V65"),
+        FreezeGeometry("M610 58H614L615 59V64L614 65H610L609 64V59Z"),
+        FreezeGeometry("M623 58H618V61.5H623V65H618"),
+    ];
+
+    private static readonly Geometry[] Ph1671Motifs =
+    [
+        // motif-left-outer
+        FreezeGeometry("M34 23H44L76 57H139L151 69H44L43.4 66H69L35 27Z"),
+        FreezeGeometry("M39 28H44L77 61H143L146 64H75Z"),
+        FreezeGeometry("M36.6 35H49L52 38H37.3ZM38.3 43H57L60 46H39ZM40.1 51H65L68 54H40.7ZM41.8 59H71L74 62H42.5Z"),
+        FreezeGeometry("M72 51H98L102 55H76Z"),
+        FreezeGeometry("M111 47H127Q132 47 134 50Q136 53 130 53H113Q108 53 108 50Q108 47 111 47ZM113 49Q111 49 111 50Q111 51 114 51H130Q132 51 131 50Q130 49 127 49Z"),
+        // motif-left-middle
+        FreezeGeometry("M170 23H175L205 54H318L330 66H211L169 25Z"),
+        FreezeGeometry("M178 23H181L211 51H315L317 53H209Z"),
+        FreezeGeometry("M184 23H187L216 47H313L315 49H214Z"),
+        FreezeGeometry("M215 44H248L253 48H219Z"),
+        FreezeGeometry("M279 43H304Q309 43 310 46Q311 49 306 49H280Q275 49 275 46Q275 43 279 43ZM281 45Q278 45 278 46Q278 47 281 47H305Q308 47 307 46Q307 45 304 45Z"),
+        // motif-left-inner
+        FreezeGeometry("M343 23H348L378 54H479L515 85H502L474 66H383L343 25Z"),
+        FreezeGeometry("M351 23H354L383 51H480L483 53H381Z"),
+        FreezeGeometry("M357 23H360L388 47H476L479 49H386Z"),
+        FreezeGeometry("M386 44H419L424 48H390Z"),
+        FreezeGeometry("M443 43H469Q474 43 475 46Q476 49 471 49H444Q439 49 439 46Q439 43 443 43ZM445 45Q442 45 442 46Q442 47 445 47H470Q473 47 472 46Q472 45 469 45Z"),
+        FreezeGeometry("M444 72H448L461 85H457ZM451 72H455L468 85H464ZM458 72H462L475 85H471ZM465 72H469L482 85H478ZM472 72H476L489 85H485ZM479 72H483L496 85H492Z"),
+        // motif-center
+        FreezeGeometry("M489 30H504L535 55H665L696 30H711L674 68H526Z"),
+        FreezeGeometry("M539 49H661Q666 49 666 52Q666 54 661 54H539Q534 54 534 52Q534 49 539 49ZM539 51Q537 51 537 52H663Q663 51 661 51Z"),
+        FreezeGeometry("M600 74L605 81H595Z"),
+        // motif-right-inner
+        FreezeGeometry("M857 23H852L822 54H721L685 85H698L726 66H817L857 25Z"),
+        FreezeGeometry("M849 23H846L817 51H720L717 53H819Z"),
+        FreezeGeometry("M843 23H840L812 47H724L721 49H814Z"),
+        FreezeGeometry("M814 44H781L776 48H810Z"),
+        FreezeGeometry("M757 43H731Q726 43 725 46Q724 49 729 49H756Q761 49 761 46Q761 43 757 43ZM755 45Q758 45 758 46Q758 47 755 47H730Q727 47 728 46Q728 45 731 45Z"),
+        FreezeGeometry("M756 72H752L739 85H743ZM749 72H745L732 85H736ZM742 72H738L725 85H729ZM735 72H731L718 85H722ZM728 72H724L711 85H715ZM721 72H717L704 85H708Z"),
+        // motif-right-middle
+        FreezeGeometry("M1030 23H1025L995 54H882L870 66H989L1031 25Z"),
+        FreezeGeometry("M1022 23H1019L989 51H885L883 53H991Z"),
+        FreezeGeometry("M1016 23H1013L984 47H887L885 49H986Z"),
+        FreezeGeometry("M985 44H952L947 48H981Z"),
+        FreezeGeometry("M921 43H896Q891 43 890 46Q889 49 894 49H920Q925 49 925 46Q925 43 921 43ZM919 45Q922 45 922 46Q922 47 919 47H895Q892 47 893 46Q893 45 896 45Z"),
+        // motif-right-outer
+        FreezeGeometry("M1166 23H1156L1124 57H1061L1049 69H1156L1156.6 66H1131L1165 27Z"),
+        FreezeGeometry("M1161 28H1156L1123 61H1057L1054 64H1125Z"),
+        FreezeGeometry("M1163.4 35H1151L1148 38H1162.7ZM1161.7 43H1143L1140 46H1161ZM1159.9 51H1135L1132 54H1159.3ZM1158.2 59H1129L1126 62H1157.5Z"),
+        FreezeGeometry("M1128 51H1102L1098 55H1124Z"),
+        FreezeGeometry("M1089 47H1073Q1068 47 1066 50Q1064 53 1070 53H1087Q1092 53 1092 50Q1092 47 1089 47ZM1087 49Q1089 49 1089 50Q1089 51 1086 51H1070Q1068 51 1069 50Q1070 49 1073 49Z"),
+    ];
+
+    private static Geometry FreezeGeometry(string data)
+    {
+        var g = Geometry.Parse(data);
+        if (g.CanFreeze) g.Freeze();
+        return g;
+    }
+
+    private void RenderPh1671TopDownLightBar(
+        DrawingContext dc,
+        double w,
+        double h,
+        double level,
+        int count,
+        Color[] segColors,
+        Func<double, Color> sampleAt)
+    {
+        const double svgW = 1200.0;
+        const double svgH = 100.0;
+        double targetW = Math.Min(560.0, w - 36.0);
+        double scale = targetW / svgW;
+        double drawW = svgW * scale;
+        double drawH = svgH * scale;
+        double originX = (w - drawW) * 0.5;
+        double originY = (h - drawH) * 0.5 + 4.0;
+
+        // Interactive LED hit-rects across the bar width
+        double segW = drawW / count;
+        for (int i = 0; i < count; i++)
+            _segmentHitRects.Add(new Rect(originX + i * segW, originY, segW, drawH));
+
+        dc.PushTransform(new TranslateTransform(originX, originY));
+        dc.PushTransform(new ScaleTransform(scale, scale));
+
+        // Housing layer from PH16-71-Dynamic-Bar.svg
+        dc.DrawGeometry(new SolidColorBrush(Color.FromRgb(0x30, 0x35, 0x3E)), null, Ph1671OuterTrapezoid);
+        dc.DrawGeometry(
+            new SolidColorBrush(Color.FromRgb(0x20, 0x25, 0x2E)),
+            new Pen(new SolidColorBrush(Color.FromRgb(0x43, 0x4A, 0x54)), 1.5),
+            Ph1671BezelTrapezoid);
+        dc.DrawGeometry(new SolidColorBrush(Color.FromRgb(0x18, 0x1C, 0x24)), null, Ph1671InnerDeck);
+
+        var recessFill = new SolidColorBrush(Color.FromRgb(0x22, 0x28, 0x32));
+        var recessPen = new Pen(new SolidColorBrush(Color.FromRgb(0x36, 0x3E, 0x49)), 1.5);
+        foreach (var recess in Ph1671HousingRecesses)
+            dc.DrawGeometry(recessFill, recessPen, recess);
+
+        dc.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromRgb(0x46, 0x4E, 0x5A)), 1.5), Ph1671BottomLine);
+
+        // Luminous motif layer driven by live segment colors (crisp SVG geometry, no blur)
+        Brush motifBrush;
+        if (level > 0.01)
+        {
+            var coreStops = new GradientStopCollection();
+            int stopCount = Math.Max(8, count * 2);
+            for (int s = 0; s <= stopCount; s++)
+            {
+                double u = s / (double)stopCount;
+                Color c = sampleAt(u);
+                Color core = Brighten(c, level);
+                coreStops.Add(new GradientStop(core, u));
+            }
+            motifBrush = new LinearGradientBrush(coreStops, new Point(0, 0), new Point(svgW, 0))
+            {
+                MappingMode = BrushMappingMode.Absolute
+            };
+        }
+        else
+        {
+            motifBrush = new SolidColorBrush(Color.FromRgb(0x2B, 0x31, 0x3D));
+        }
+
+        foreach (var motif in Ph1671Motifs)
+            dc.DrawGeometry(motifBrush, null, motif);
+
+        // Engraved HELIOS wordmark centered on the illuminated strip
+        var heliosPen = new Pen(
+            new SolidColorBrush(level > 0.01
+                ? Color.FromArgb(0xA3, 0x07, 0x3D, 0x3B)
+                : Color.FromArgb(0x88, 0x16, 0x1A, 0x22)),
+            1.15)
+        {
+            StartLineCap = PenLineCap.Square,
+            EndLineCap = PenLineCap.Square,
+            LineJoin = PenLineJoin.Miter
+        };
+        foreach (var stroke in Ph1671HeliosMark)
+            dc.DrawGeometry(null, heliosPen, stroke);
+
+        dc.Pop();
+        dc.Pop();
+    }
+
     private void RenderLightBar(DrawingContext dc, double w, double h, Color color, double level)
     {
         double cx = w * 0.5;
@@ -601,6 +764,12 @@ public sealed class SecondaryDevicePreview : FrameworkElement
             int idx0 = (int)Math.Floor(scaled);
             int idx1 = Math.Min(count - 1, idx0 + 1);
             return Blend(segColors[idx0], segColors[idx1], scaled - idx0);
+        }
+
+        if (!IsNeoLogo)
+        {
+            RenderPh1671TopDownLightBar(dc, w, h, level, count, segColors, SampleAt);
+            return;
         }
 
         // Subtle dark lid edge and hinges above the rear exhaust lightbar + upward light spill
@@ -734,88 +903,86 @@ public sealed class SecondaryDevicePreview : FrameworkElement
         }
         else
         {
-            // Classic Helios rear lightbar: crystalline mesh, vertical wing slits, angled ticks, and centered HELIOS
-            var meshPen = new Pen(new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)), 0.7);
-            for (double mx = glassRect.Left + 4; mx < glassRect.Right; mx += 7)
-                dc.DrawLine(meshPen, new Point(mx, glassRect.Top + 2), new Point(mx - 3, glassRect.Bottom - 2));
+            // Top-down Helios rear exhaust deck: angled side vent louvers + continuous rear Dynamic Bar strip
+            var louverPen = new Pen(new SolidColorBrush(Color.FromArgb(40, 120, 132, 152)), 1.2)
+            {
+                StartLineCap = PenLineCap.Round,
+                EndLineCap = PenLineCap.Round
+            };
+            double louverTop = glassRect.Top + 4;
+            double louverBottom = glassRect.Top + 14;
+            for (int k = 0; k < 6; k++)
+            {
+                double lx = glassRect.Left + 18 + k * 14;
+                dc.DrawLine(louverPen, new Point(lx, louverTop), new Point(lx - 5, louverBottom));
+                double rx = glassRect.Right - 18 - k * 14;
+                dc.DrawLine(louverPen, new Point(rx, louverTop), new Point(rx + 5, louverBottom));
+            }
 
-            var badgeRect = new Rect(cx - housingW * 0.145, glassRect.Top + 4, housingW * 0.29, glassRect.Height - 8);
+            // Centered subtle PREDATOR/HELIOS deck badge above the rear light strip
+            var badgeRect = new Rect(cx - 52, glassRect.Top + 4, 104, 11);
             dc.DrawRoundedRectangle(
-                new SolidColorBrush(Color.FromArgb(145, 13, 15, 20)),
-                new Pen(new SolidColorBrush(Color.FromArgb(70, 90, 100, 118)), 0.8),
-                badgeRect, 3, 3);
+                new SolidColorBrush(Color.FromArgb(140, 14, 17, 23)),
+                new Pen(new SolidColorBrush(Color.FromArgb(65, 84, 94, 112)), 0.7),
+                badgeRect, 2.5, 2.5);
+            var badgeText = new FormattedText(
+                "HELIOS",
+                System.Globalization.CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight,
+                typeface,
+                7.2,
+                new SolidColorBrush(Color.FromRgb(118, 128, 146)),
+                dpi);
+            dc.DrawText(badgeText, new Point(cx - badgeText.Width * 0.5, badgeRect.Top + (badgeRect.Height - badgeText.Height) * 0.5));
 
-            void DrawBarSlit(double u, double widthDip, double heightRatio)
-            {
-                double x = glassRect.Left + u * glassRect.Width;
-                double bh = glassRect.Height * heightRatio;
-                var r = new Rect(x - widthDip * 0.5, cy - bh * 0.5, widthDip, bh);
-                Color c = SampleAt(u);
-                if (level > 0.01)
-                {
-                    Color core = Blend(Brighten(c, level), Colors.White, 0.42 * level);
-                    byte haloAlpha = (byte)Math.Clamp(Math.Round(level * 125), 0, 145);
-                    dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(haloAlpha, c.R, c.G, c.B)), null,
-                        new Rect(r.Left - 2.5, r.Top - 1.5, r.Width + 5, r.Height + 3), 2.5, 2.5);
-                    dc.DrawRoundedRectangle(new SolidColorBrush(core), null, r, 1.2, 1.2);
-                }
-                else
-                {
-                    dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(42, 47, 58)), null, r, 1.2, 1.2);
-                }
-            }
+            // Continuous rear-edge translucent Dynamic Bar strip (top-down view)
+            double stripTop = glassRect.Bottom - 13;
+            double stripH = 8.5;
+            double stripLeft = glassRect.Left + 10;
+            double stripW = glassRect.Width - 20;
+            var stripRect = new Rect(stripLeft, stripTop, stripW, stripH);
 
-            void DrawSlashGroup(double startU, double stepU, int slashCount)
+            dc.DrawRoundedRectangle(
+                new SolidColorBrush(Color.FromRgb(20, 24, 31)),
+                new Pen(new SolidColorBrush(Color.FromRgb(48, 55, 68)), 0.8),
+                stripRect, 4, 4);
+
+            if (level > 0.01)
             {
-                for (int k = 0; k < slashCount; k++)
+                byte haloAlpha = (byte)Math.Clamp(Math.Round(level * 120), 0, 145);
+                var haloStops = new GradientStopCollection();
+                var coreStops = new GradientStopCollection();
+                int stopCount = Math.Max(8, count * 2);
+                for (int s = 0; s <= stopCount; s++)
                 {
-                    double u = startU + k * stepU;
-                    double x = glassRect.Left + u * glassRect.Width;
-                    double halfH = glassRect.Height * 0.16;
+                    double u = s / (double)stopCount;
                     Color c = SampleAt(u);
-                    Color stroke = level > 0.01
-                        ? Blend(Brighten(c, level), Colors.White, 0.48 * level)
-                        : Color.FromRgb(46, 52, 64);
-                    dc.DrawLine(new Pen(new SolidColorBrush(stroke), 1.6) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round },
-                        new Point(x - 1.8, cy + halfH), new Point(x + 1.8, cy - halfH));
+                    Color core = Blend(Brighten(c, level), Colors.White, 0.38 * level);
+                    haloStops.Add(new GradientStop(Color.FromArgb(haloAlpha, c.R, c.G, c.B), u));
+                    coreStops.Add(new GradientStop(core, u));
                 }
+                var haloBrush = new LinearGradientBrush(haloStops, new Point(0, 0.5), new Point(1, 0.5));
+                var coreBrush = new LinearGradientBrush(coreStops, new Point(0, 0.5), new Point(1, 0.5));
+
+                dc.DrawRoundedRectangle(
+                    haloBrush,
+                    null,
+                    new Rect(stripLeft - 2, stripTop - 3, stripW + 4, stripH + 6),
+                    4.5, 4.5);
+                dc.DrawRoundedRectangle(
+                    coreBrush,
+                    null,
+                    new Rect(stripLeft + 1.5, stripTop + 1.2, stripW - 3, stripH - 2.4),
+                    3.0, 3.0);
             }
-
-            DrawBarSlit(0.035, 4.4, 0.72);
-            DrawBarSlit(0.085, 1.5, 0.62);
-            DrawBarSlit(0.145, 4.4, 0.72);
-            DrawBarSlit(0.210, 1.5, 0.62);
-            DrawBarSlit(0.265, 4.2, 0.68);
-
-            DrawSlashGroup(0.320, 0.013, 4);
-
-            for (int li = 0; li < wordmark.Length; li++)
+            else
             {
-                double letterU = 0.405 + (li / (double)(wordmark.Length - 1)) * 0.19;
-                Color c = SampleAt(letterU);
-                Color fg = level > 0.01
-                    ? Blend(Brighten(c, level), Colors.White, 0.52 * level)
-                    : Color.FromRgb(56, 62, 74);
-                var ft = new FormattedText(
-                    wordmark[li].ToString(),
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    FlowDirection.LeftToRight,
-                    typeface,
-                    10.5,
-                    new SolidColorBrush(fg),
-                    dpi);
-                double lx = glassRect.Left + letterU * glassRect.Width - ft.Width * 0.5;
-                double ly = cy - ft.Height * 0.5;
-                dc.DrawText(ft, new Point(lx, ly));
+                dc.DrawRoundedRectangle(
+                    new SolidColorBrush(Color.FromRgb(38, 44, 55)),
+                    null,
+                    new Rect(stripLeft + 1.5, stripTop + 1.2, stripW - 3, stripH - 2.4),
+                    3.0, 3.0);
             }
-
-            DrawSlashGroup(0.640, 0.013, 4);
-
-            DrawBarSlit(0.735, 4.2, 0.68);
-            DrawBarSlit(0.790, 1.5, 0.62);
-            DrawBarSlit(0.855, 4.4, 0.72);
-            DrawBarSlit(0.915, 1.5, 0.62);
-            DrawBarSlit(0.965, 4.4, 0.72);
         }
 
         // Interactive segment selection/hover indicators

@@ -245,8 +245,10 @@ public sealed class DissolveEffect : KeyShader
 
     protected override Rgb Shade(int cell, double x, double y, in EffectContext ctx)
     {
-        double progress = 0.5 - 0.5 * Math.Cos(2 * Math.PI * ctx.Time / 10);
-        double threshold = 0.05 + 0.9 * Hash(cell + 500);
+        double cycle = (ctx.Time / 10.0) % 1.0;
+        if (cycle < 0) cycle += 1.0;
+        double progress = cycle < 0.5 ? cycle * 2.0 : 2.0 * (1.0 - cycle);
+        double threshold = 0.04 + 0.92 * Hash(cell + 500);
         return ctx.Blend(Smooth(threshold - 0.04, threshold + 0.04, progress), KeyGeometry.U(cell));
     }
 }

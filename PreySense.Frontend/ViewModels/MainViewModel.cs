@@ -334,6 +334,12 @@ namespace PreySense.Frontend.ViewModels
             await RefreshGpuCapabilitiesAsync().ConfigureAwait(false);
             if (_disposed || _dispatcher.HasShutdownStarted) return;
 
+            if (ActiveGpuMuxMode < 0 && !IsBiosDiscreteGpuActive && !IsGpuIgpuOnlyActive &&
+                !(_isBiosMuxSupported == false && IsDdsUnsupported(_lastDdsStatus)))
+            {
+                _ = RecoverBootGpuDiscoveryAsync();
+            }
+
             // Qualify PCF Bank 5 after DDS discovery, independently of opening Tuning or Games.
             // Subsequent qualified SET/CLEAR operations can run while NVIDIA is asleep.
             await _dispatcher.InvokeAsync<Task>(async () =>

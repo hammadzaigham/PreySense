@@ -28,6 +28,7 @@ namespace PreySense.Frontend.ViewModels
         private bool _nvidiaAdapterPresent;
         private bool _ddsInitializationMayRecover;
         private int _biosMuxProbeStarted;
+        private int _bootGpuRecoveryStarted;
         private int? _nvidiaRestorePollMaxAttempts;
         private int? _nvidiaRestorePollDelayMs;
         private int? _gpuAdapterRefreshMaxAttempts;
@@ -227,11 +228,47 @@ namespace PreySense.Frontend.ViewModels
         {
             if (_disposed || _isGpuDetectionPending || ActiveGpuMuxMode >= 0 ||
                 IsBiosDiscreteGpuActive || IsGpuIgpuOnlyActive ||
-                !Volatile.Read(ref _nvidiaAdapterPresent) || IsDdsUnsupported(_lastDdsStatus) ||
-                Volatile.Read(ref _gpuSwitchInProgress) != 0)
+                Volatile.Read(ref _gpuSwitchInProgress) != 0 ||
+                (_firmwareGpuMuxMode.HasValue && IsDdsUnsupported(_lastDdsStatus)) ||
+                ShouldDeferBootOrActivationGpuProbe())
                 return;
 
             _ = RefreshGpuCapabilitiesAsync(passive: true);
+        }
+
+        private bool ShouldDeferBootOrActivationGpuProbe()
+        {
+            if (ShouldDeferBackgroundNvidiaAccessDuringGameExit())
+                return true;
+            if (_exclusiveGameSession?.Phase is PreySense.Core.Games.GameSessionPhase.Activating or
+                PreySense.Core.Games.GameSessionPhase.Active)
+                return true;
+            return false;
+        }
+
+        internal async Task RecoverBootGpuDiscoveryAsync(int[]? retryDelaysMs = null)
+        {
+            if (Interlocked.CompareExchange(ref _bootGpuRecoveryStarted, 1, 0) != 0)
+                return;
+
+            int[] delays = retryDelaysMs ?? [1000, 2000, 3000, 5000, 8000];
+            foreach (int delayMs in delays)
+            {
+                if (delayMs > 0)
+                    await Task.Delay(delayMs).ConfigureAwait(false);
+
+                if (_disposed || ActiveGpuMuxMode >= 0 || IsBiosDiscreteGpuActive || IsGpuIgpuOnlyActive ||
+                    Volatile.Read(ref _gpuSwitchInProgress) != 0)
+                    return;
+
+                if (_firmwareGpuMuxMode.HasValue && IsDdsUnsupported(_lastDdsStatus))
+                    return;
+
+                if (ShouldDeferBootOrActivationGpuProbe() || _isGpuDetectionPending)
+                    continue;
+
+                await RefreshGpuCapabilitiesAsync(passive: true).ConfigureAwait(false);
+            }
         }
 
         internal void RefreshGpuPolicyOnDashboardActivation()
@@ -287,7 +324,7 @@ namespace PreySense.Frontend.ViewModels
                     }).ConfigureAwait(false);
 
                     if (result is not { } state || state.biosDiscrete || state.nvidiaDisabled == true ||
-                        HasKnownDdsSelection(state.dds) || IsDdsUnsupported(state.dds))
+                        HasKnownDdsSelection(state.dds) || (IsDdsUnsupported(state.dds) && _firmwareGpuMuxMode != null))
                         break;
 
                     if (attempt + 1 < attempts)
