@@ -462,4 +462,66 @@ public class GameFanInheritanceTests
         Assert.AreEqual(68, ecFallback.Temperature);
         Assert.AreEqual(PreySense.Gpu.GpuSensorSupply.EcTemperatureOnly, ecFallback.SensorSupply);
     }
+
+    [TestMethod]
+    public async Task SameModeGameSessionSwitch_InvalidatesZgrjSoftwareOwnershipForReapply()
+    {
+        var (vm, _, original) = CreateTestHarness(initialMode: 1);
+        try
+        {
+            int ensureAutoCalls = 0;
+            int applyCalls = 0;
+            var transport = new TestZgrjTransport(
+                () => { ensureAutoCalls++; return true; },
+                () => { applyCalls++; return true; });
+            typeof(MainViewModel).GetField("_dispatcher", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(vm, null);
+            typeof(MainViewModel).GetField("_sessionPersistGate", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(vm, new object());
+            typeof(MainViewModel).GetField("_sessionPersistenceClosed", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(vm, true);
+            vm.ModeToastPresenter = (_, _) => { };
+            var zgrj = new ZgrjSoftwareFanController(transport);
+            typeof(MainViewModel).GetField("_zgrjSoftwareController", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(vm, zgrj);
+
+            var profile = FanCurveProfile.CreateDefault(1);
+            profile.ControlMode = FanControlMode.Custom;
+            profile.CustomMethod = CustomFanControlMethod.Software;
+            var follower = new FanCurveFollower();
+            var caps = FanHardwareCapabilities.Phn1671Ec105;
+
+            var first = zgrj.ApplyCurveTick(1, 65, 60, profile, follower, caps, nowMs: 1000);
+            Assert.IsTrue(first.Succeeded);
+            Assert.IsTrue(first.WroteHardware);
+            Assert.IsTrue(zgrj.IsTableOwned);
+
+            // Simulate firmware mode switch in the same mode (e.g., Balanced game session without fan override).
+            var switchMethod = typeof(MainViewModel).GetMethod("ApplyModeSwitchAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            Assert.IsTrue(await (Task<bool>)switchMethod.Invoke(vm, [(byte)1, false, false])!);
+            Assert.IsFalse(zgrj.IsTableOwned, "Firmware SetPowerMode resets EC XRAM to ROM even for the same mode.");
+
+            var reapplied = zgrj.ApplyCurveTick(1, 65, 60, profile, follower, caps, nowMs: 2000);
+            Assert.IsTrue(reapplied.Succeeded);
+            Assert.IsTrue(reapplied.WroteHardware, "Next curve tick must re-write the EC table after mode switch.");
+            Assert.AreEqual(2, ensureAutoCalls);
+            Assert.AreEqual(2, applyCalls);
+        }
+        finally { Cleanup(vm, original); }
+    }
+
+    private sealed class TestZgrjTransport(Func<bool> ensureAuto, Func<bool> apply) : IZgrjFanTableTransport
+    {
+        public bool EnsureAutoFanMode() => ensureAuto();
+        public bool TryApplyStageTargets(byte wmiMode, IReadOnlyList<CompassFanStage> stages, out string detail)
+        {
+            detail = "ok";
+            return apply();
+        }
+        public bool TryRestoreFactoryTable(byte wmiMode, out string detail)
+        {
+            detail = "ok";
+            return true;
+        }
+    }
 }

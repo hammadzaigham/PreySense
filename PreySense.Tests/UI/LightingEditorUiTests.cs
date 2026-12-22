@@ -2158,6 +2158,79 @@ public class LightingEditorUiTests
         }
     });
 
+    [TestMethod]
+    public void BaseLogoBreathingAndCoverLogoModesExposeExpectedColorAndSyncControls() => RunWithResources(() =>
+    {
+        var store = ConfigurationService.Instance;
+        var original = store.GetCurrent();
+        MainViewModel? vm = null;
+        KeyboardWindow? window = null;
+        try
+        {
+            var hw = new MockLightingHardware
+            {
+                FanReferenceIdentity = new("Predator PH16-72", "V1.11", "1.05"),
+                Devices =
+                [
+                    new("usb:sunrex666a", "Sunrex USB keyboard (666A)", "Keyboard",
+                        Enumerable.Range(0, 26).Select(i => new LightingLedInfo(i, ((char)('A' + i)).ToString())).ToArray(),
+                        [new(-1, "Static / individual keys"), new(3, "WAVE", SupportsSpeed: true), new(8, "NEON", SupportsSpeed: true)],
+                        "PerKey"),
+                    new("usb:darfonba51", "Cover Logo", "Logo",
+                        [new(0, "LED 1"), new(1, "LED 2"), new(2, "LED 3")],
+                        OemLightingController.BuildDarfonCoverLogoModes(),
+                        "Darfon Cover Logo"),
+                    new("acer-ec-baselogo", "Base Logo", "Logo",
+                        [new(0, "LED 1")],
+                        OemLightingController.BuildEcLogoModes(),
+                        "EC Base Logo"),
+                ]
+            };
+
+            vm = new MainViewModel(hw);
+            window = new KeyboardWindow
+            {
+                DataContext = vm,
+                ShowActivated = false,
+                ShowInTaskbar = false
+            };
+            window.Show();
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+            // Darfon Cover Logo: Static shows color picker; Wave/Neon hide color picker; Sync with Keyboard works.
+            vm.SelectedLightingDevice = hw.Devices[1];
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.AreEqual(SecondaryDevicePreviewKind.CoverLogo, vm.SecondaryPreviewKind);
+            Assert.AreEqual(LocalizationService.Get("Cover_Logo"), vm.SecondaryDeviceTitle);
+            vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Value == DarfonCoverLogoProtocol.ModeStatic);
+            Assert.IsTrue(vm.ShowSecondaryColorEditor);
+            vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Value == DarfonCoverLogoProtocol.ModeWave);
+            Assert.IsFalse(vm.ShowSecondaryColorEditor);
+
+            // Base Logo: Static and Breathing both show primary color picker; Neon hides it; Sync with Keyboard available.
+            vm.SelectedLightingDevice = hw.Devices[2];
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.AreEqual(SecondaryDevicePreviewKind.CoverLogo, vm.SecondaryPreviewKind);
+            Assert.AreEqual(LocalizationService.Get("Base_Logo"), vm.SecondaryDeviceTitle);
+            Assert.IsTrue(vm.SecondaryLightingModes.Any(m => m.Kind == SecondaryLightingModeKind.SyncWithKeyboard));
+            vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Value == 1);
+            Assert.IsTrue(vm.ShowSecondaryPrimaryColor);
+            vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Value == 3);
+            Assert.AreEqual(SecondaryPreviewEffectKind.Breathing, vm.SecondaryPreviewEffect);
+            Assert.IsTrue(vm.ShowSecondaryPrimaryColor);
+            Assert.IsTrue(vm.ShowSecondarySpeed);
+            vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Value == 4);
+            Assert.AreEqual(SecondaryPreviewEffectKind.Neon, vm.SecondaryPreviewEffect);
+            Assert.IsFalse(vm.ShowSecondaryPrimaryColor);
+        }
+        finally
+        {
+            window?.Close();
+            vm?.Dispose();
+            store.Save(original);
+        }
+    });
+
     private sealed class MockLightingHardware : MockHardwareService, IHardwareService, IExtendedLightingHardware
     {
         public int ApplyLightingDeviceCalls { get; private set; }

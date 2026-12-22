@@ -1785,7 +1785,7 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Battery_Chemistry" xml:space="preserve"><value>Química</value></data>
   <data name="Metrics_Live_Power" xml:space="preserve"><value>Potencia en directo</value></data>
   <data name="Metrics_Throttled_By" xml:space="preserve"><value>Motivo del límite</value></data>
-  <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>GPU inactiva</value></data>
+  <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>Inactiva</value></data>
   <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>Temperatura crítica</value></data>
   <data name="Metrics_Power_Brake" xml:space="preserve"><value>Freno de potencia</value></data>
   <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>Ralentización de hardware</value></data>

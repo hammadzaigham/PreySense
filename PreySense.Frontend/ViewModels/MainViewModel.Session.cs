@@ -367,7 +367,7 @@ namespace PreySense.Frontend.ViewModels
                     if (source == PowerSourceKind.Unknown) { DiagnosticMessage = restoreWarning; return; }
                     _startupProcessorPolicyApplied = true;
                     _ = ApplyStartupCpuProcessorPolicyIfCurrentAsync(mode);
-                    ScheduleHotkeyLightingRestoreAfterModeSwitch();
+                    ScheduleHotkeyLightingRestoreAfterModeSwitch(reapplySavedLightingOnResume: isResume);
                     bool onAc = source == PowerSourceKind.Ac;
                     _lastAcState = onAc;
                     ApplyAutoRefreshForPower(onAc);

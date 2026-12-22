@@ -1785,7 +1785,7 @@
   <data name="Battery_Chemistry" xml:space="preserve"><value>रासायनिक प्रकार</value></data>
   <data name="Metrics_Live_Power" xml:space="preserve"><value>लाइव पावर</value></data>
   <data name="Metrics_Throttled_By" xml:space="preserve"><value>सीमा का कारण</value></data>
-  <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>GPU निष्क्रिय</value></data>
+  <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>निष्क्रिय</value></data>
   <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>गंभीर तापमान</value></data>
   <data name="Metrics_Power_Brake" xml:space="preserve"><value>पावर ब्रेक</value></data>
   <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>हार्डवेयर मंदी</value></data>

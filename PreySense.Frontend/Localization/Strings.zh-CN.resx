@@ -1785,7 +1785,7 @@
   <data name="Battery_Chemistry" xml:space="preserve"><value>电池化学类型</value></data>
   <data name="Metrics_Live_Power" xml:space="preserve"><value>实时功率</value></data>
   <data name="Metrics_Throttled_By" xml:space="preserve"><value>限制原因</value></data>
-  <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>GPU 空闲</value></data>
+  <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>空闲</value></data>
   <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>临界温度</value></data>
   <data name="Metrics_Power_Brake" xml:space="preserve"><value>外部功率限制</value></data>
   <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>硬件降速</value></data>

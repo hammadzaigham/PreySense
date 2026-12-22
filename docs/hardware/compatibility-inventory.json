@@ -188,7 +188,7 @@
       "firmware_fan_control": "Unverified",
       "telemetry_registers": "WMI GetGamingSysInfo",
       "actp_status": "unverified",
-      "charging_gpu_display_lighting": "Unverified",
+      "charging_gpu_display_lighting": "Sunrex 05AF:666A FF02 per-key keyboard, Darfon 0D62:BA51 FF01 3-segment Cover Logo, WMI GetGamingLED rear 7-LED lightbar, and WMI SetGamingLEDColor/SetGamingLEDBehavior Base Logo (PreySense-Diagnostics #1); DDS MUX + BatteryControl supported",
       "qualification_status": "blocked_protected_sfx",
       "blockers": [
         "Protected Insyde SFX executable wrapper; requires unencrypted Microsoft Update Catalog capsule or live EC dump"

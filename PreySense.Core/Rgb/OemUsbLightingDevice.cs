@@ -39,10 +39,14 @@ public sealed partial class OemUsbLightingDevice : IDisposable
     }
 
     /// <summary>Reads identity and capabilities only. Discovery does not send reports.</summary>
-    public static IReadOnlyList<OemUsbLightingDevice> Discover()
+    public static IReadOnlyList<OemUsbLightingDevice> Discover() =>
+        Discover(EnekRgbClient.EnumerateAllHidPaths().Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+
+    internal static IReadOnlyList<OemUsbLightingDevice> Discover(IReadOnlyList<string> hidPaths)
     {
         var devices = new List<OemUsbLightingDevice>();
-        foreach (var path in EnekRgbClient.EnumerateAllHidPaths().Distinct(StringComparer.OrdinalIgnoreCase))
+        bool? hasDarfonBa51Keyboard = null;
+        foreach (var path in hidPaths)
         {
             // Bound probing to paths with vendor identities recovered from OEM status exports.
             if (!path.Contains("vid_04f2", StringComparison.OrdinalIgnoreCase) &&
@@ -63,6 +67,12 @@ public sealed partial class OemUsbLightingDevice : IDisposable
                     case 0x0d62: family = OemUsbKeyboardFamily.Darfon; expectedPage = 0xff01; break;
                     case 0x05af: family = OemUsbKeyboardFamily.Sunrex; expectedPage = 0xff02; break;
                     default: continue;
+                }
+                if (family == OemUsbKeyboardFamily.Darfon && attributes.ProductId == DarfonCoverLogoProtocol.ProductId)
+                {
+                    hasDarfonBa51Keyboard ??= HasHidKeyboardCollectionForDevice(hidPaths, "vid_0d62&pid_ba51");
+                    if (!hasDarfonBa51Keyboard.Value)
+                        continue; // Handled by DarfonCoverLogoDevice as the 3-segment Cover Logo.
                 }
                 if (!OemUsbLightingProtocol.IsKnownProduct(family, attributes.ProductId)) continue;
                 if (!HidD_GetPreparsedData(handle, out var preparsed)) continue;
@@ -90,6 +100,35 @@ public sealed partial class OemUsbLightingDevice : IDisposable
             finally { handle?.Dispose(); }
         }
         return devices.AsReadOnly();
+    }
+
+    internal static bool HasHidKeyboardCollectionForDevice(IEnumerable<string> hidPaths, string vidPidFragment)
+    {
+        foreach (string path in hidPaths)
+        {
+            if (!path.Contains(vidPidFragment, StringComparison.OrdinalIgnoreCase))
+                continue;
+            try
+            {
+                using var handle = CreateFile(path, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+                if (handle.IsInvalid || !HidD_GetPreparsedData(handle, out var preparsed))
+                    continue;
+                try
+                {
+                    if (HidP_GetCaps(preparsed, out var caps) == 0x00110000
+                        && caps.UsagePage == 0x0001
+                        && caps.Usage == 0x0006)
+                    {
+                        return true;
+                    }
+                }
+                finally { HidD_FreePreparsedData(preparsed); }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExternalException)
+            {
+            }
+        }
+        return false;
     }
 
     public bool TryReadBrightness(out int brightness)

@@ -34,6 +34,35 @@ public static class AcerEcLightingProtocol
         productName?.Contains("PH315-55", StringComparison.OrdinalIgnoreCase) == true ||
         productName?.Contains("PHN16-72", StringComparison.OrdinalIgnoreCase) == true;
 
+    /// <summary>
+    /// On Predator PH16-72 and PH18-72, the EC logo (<c>SetGamingLEDColor</c>/<c>SetGamingLEDBehavior</c>)
+    /// drives the palmrest/base Predator logo below the keyboard, while the lid cover logo uses Darfon USB.
+    /// </summary>
+    public static bool IsBaseLogoModel(string? productName) =>
+        productName?.Contains("PH16-72", StringComparison.OrdinalIgnoreCase) == true ||
+        productName?.Contains("PH18-72", StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>
+    /// Encodes the 64-bit <c>SetGamingLEDColor</c> payload (<c>group | R&lt;&lt;8 | G&lt;&lt;16 | B&lt;&lt;24 | brightness&lt;&lt;32 | speed&lt;&lt;40</c>).
+    /// </summary>
+    public static ulong CreateLogoLedColorPayload(byte red, byte green, byte blue, byte brightness, byte speed = 0, byte group = 1)
+    {
+        byte clampedBrightness = Math.Clamp(brightness, (byte)0, (byte)100);
+        return group
+            | ((ulong)red << 8)
+            | ((ulong)green << 16)
+            | ((ulong)blue << 24)
+            | ((ulong)clampedBrightness << 32)
+            | ((ulong)speed << 40);
+    }
+
+    /// <summary>
+    /// Encodes the 64-bit <c>SetGamingLEDBehavior</c> payload (<c>(behavior &lt;&lt; 16) | group</c>):
+    /// <c>1</c> = Static, <c>3</c> = Breathing, <c>4</c> = Neon.
+    /// </summary>
+    public static ulong CreateLogoLedBehaviorPayload(byte behavior, byte group = 1) =>
+        group | ((ulong)behavior << 16);
+
     public static byte[] CreateKeyboardMode(byte mode, byte speed, byte brightness, byte direction, byte red, byte green, byte blue)
         => CreateMode(mode, speed, brightness, direction, red, green, blue, 1);
 

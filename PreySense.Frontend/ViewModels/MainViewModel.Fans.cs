@@ -519,6 +519,30 @@ public partial class MainViewModel
     private readonly SoftwareCpuTempFilter _softwareCpuTempFilter = new();
     private SoftwareGpuTempFilter? _softwareGpuTempFilter = new();
 
+    /// <summary>
+    /// Firmware mode switches reload the EC fan table from ROM and reset fans to Auto,
+    /// even when switching to the already-active mode. Clear cached controller state so the
+    /// active profile is always re-applied afterward.
+    /// </summary>
+    internal void InvalidateFanOwnershipAfterFirmwareModeSwitch()
+    {
+        if (_fanControlGate is null)
+        {
+            _zgrjSoftwareController?.Invalidate();
+            return;
+        }
+        lock (_fanControlGate)
+        {
+            _zgrjSoftwareController?.Invalidate();
+            _nativeEcProfileApplied = false;
+            _hybridAbsoluteBaselineActive = false;
+            _sentCpuFan = _sentGpuFan = null;
+            _sentMaxFanMode = false;
+            _autoFanModeApplied = false;
+            _hw?.InvalidateFanTargets();
+        }
+    }
+
     private void ResetFanFollower()
     {
         _fanFollower.Reset();

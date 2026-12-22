@@ -1781,7 +1781,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Battery_Chemistry" xml:space="preserve"><value>Chemistry</value></data>
   <data name="Metrics_Live_Power" xml:space="preserve"><value>Live Power</value></data>
   <data name="Metrics_Throttled_By" xml:space="preserve"><value>Limiting Reason</value></data>
-  <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>GPU idle</value></data>
+  <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>Idle</value></data>
   <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>Critical Temperature</value></data>
   <data name="Metrics_Power_Brake" xml:space="preserve"><value>Power Brake</value></data>
   <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>Hardware Slowdown</value></data>

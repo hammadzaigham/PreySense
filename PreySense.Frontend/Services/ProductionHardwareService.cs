@@ -831,9 +831,11 @@ namespace PreySense.Frontend.Services
                     continue;
                 }
 
+                bool isLegacyOrHidCover = string.Equals(sink.DeviceId, "legacy-cover-logo", StringComparison.Ordinal)
+                    || sink.DeviceId.EndsWith("-83", StringComparison.OrdinalIgnoreCase);
                 bool sync = keyboardEnabled && keyboardSoftware && (sink.Kind switch
                 {
-                    LightingSinkKind.CoverLogo => coverSync
+                    LightingSinkKind.CoverLogo => (isLegacyOrHidCover && coverSync)
                         || (lighting.Devices.TryGetValue(sink.DeviceId, out var cDev) && cDev.Enabled && cDev.SyncWithKeyboard),
                     LightingSinkKind.ModeKey => lighting.Devices.TryGetValue(sink.DeviceId, out var mDev) && mDev.Enabled && mDev.SyncWithKeyboard,
                     _ => false,

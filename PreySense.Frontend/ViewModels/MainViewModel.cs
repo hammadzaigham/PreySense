@@ -122,38 +122,47 @@ namespace PreySense.Frontend.ViewModels
 
         private async Task<bool> ReconcileBatteryCalibrationBeforeRestoreAsync(bool refreshSleepGuard)
         {
-            (PreySense.Battery.BatteryHealthControlReading reading, bool canApplyChargeLimit) result;
-
-            // Resume can briefly leave WMI unavailable while the embedded controller wakes.
-            // Release the operation gate between read attempts so calibration controls remain usable.
-            int attempt = 0;
-            do
+            try
             {
+                (PreySense.Battery.BatteryHealthControlReading reading, bool canApplyChargeLimit) result;
+
+                // Resume can briefly leave WMI unavailable while the embedded controller wakes.
+                // Release the operation gate between read attempts so calibration controls remain usable.
+                int attempt = 0;
+                do
+                {
+                    if (_disposed)
+                        return false;
+
+                    bool refresh = refreshSleepGuard && attempt == 0;
+                    result = await Task.Run(() => PreySense.Battery.BatteryCalibrationService.ReconcileLiveFirmwareState(
+                        _hw.ReadBatteryHealthControlStatus, refresh));
+                    if (result.reading.State is not PreySense.Battery.BatteryHealthControlState.Unknown
+                        and not PreySense.Battery.BatteryHealthControlState.TemporarilyInaccessible)
+                        break;
+
+                    if (attempt < 2)
+                        await Task.Delay(250);
+                } while (++attempt < 3);
+
                 if (_disposed)
                     return false;
 
-                bool refresh = refreshSleepGuard && attempt == 0;
-                result = await Task.Run(() => PreySense.Battery.BatteryCalibrationService.ReconcileLiveFirmwareState(
-                    _hw.ReadBatteryHealthControlStatus, refresh));
-                if (result.reading.State is not PreySense.Battery.BatteryHealthControlState.Unknown
-                    and not PreySense.Battery.BatteryHealthControlState.TemporarilyInaccessible)
-                    break;
+                var (reading, canApplyChargeLimit) = result;
+                if (!canApplyChargeLimit)
+                {
+                    AppLogger.Log(
+                        $"Battery charge-limit restore deferred because firmware state is {reading.State}: {reading.Detail}");
+                }
 
-                if (attempt < 2)
-                    await Task.Delay(250);
-            } while (++attempt < 3);
-
-            if (_disposed)
-                return false;
-
-            var (reading, canApplyChargeLimit) = result;
-            if (!canApplyChargeLimit)
-            {
-                AppLogger.Log(
-                    $"Battery charge-limit restore deferred because firmware state is {reading.State}: {reading.Detail}");
+                return canApplyChargeLimit;
             }
-
-            return canApplyChargeLimit;
+            catch (Exception ex)
+            {
+                if (!_disposed)
+                    AppLogger.Log($"Battery calibration reconciliation skipped: {ex.Message}");
+                return false;
+            }
         }
 
         private void ApplyPowerSourceTransition(PowerSourceKind source)

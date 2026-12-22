@@ -613,6 +613,7 @@ namespace PreySense.Frontend.ViewModels
                 return false;
             }
             NotifyConfirmedPowerMode(mode);
+            InvalidateFanOwnershipAfterFirmwareModeSwitch();
             if (applyCpuBoost && CpuBoostWriter is not null && !await ApplyCpuBoostForModeAsync(mode))
                 DiagnosticMessage = "Mode selected, but CPU boost failed.";
             if (WindowsPowerPolicyApplier is not null)

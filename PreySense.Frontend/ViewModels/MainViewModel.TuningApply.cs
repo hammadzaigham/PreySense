@@ -130,6 +130,7 @@ public partial class MainViewModel
         int? gpuPowerCap = profile.GpuPowerCapWatts;
         if (!_hw.SetPowerMode(mode))
             return new(false, "Could not switch Acer mode.");
+        InvalidateFanOwnershipAfterFirmwareModeSwitch();
         if (!_hw.TryGetPowerMode(out byte confirmed) || confirmed != mode)
             return new(false, "Acer did not confirm the requested mode before tuning.");
         return ExecuteRequestedTuning(new(mode,
@@ -142,8 +143,10 @@ public partial class MainViewModel
         try
         {
             if (IsHardwareTuningEnabled) return ApplySavedDriverTuning(mode);
-            return _hw.SetPowerMode(mode) ? new(true, "Acer mode restored.")
-                : new(false, "Could not switch Acer mode.");
+            if (!_hw.SetPowerMode(mode))
+                return new(false, "Could not switch Acer mode.");
+            InvalidateFanOwnershipAfterFirmwareModeSwitch();
+            return new(true, "Acer mode restored.");
         }
         catch (Exception ex) { return new(false, ex.Message); }
     }

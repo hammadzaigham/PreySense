@@ -189,6 +189,7 @@ public partial class MainViewModel
             : (SelectedSecondaryLightingMode is { Kind: SecondaryLightingModeKind.DeviceMode, SupportsColorFields: true }
                 && SecondaryPreviewEffect != SecondaryPreviewEffectKind.Neon
                 && !(SecondaryPreviewKind == SecondaryDevicePreviewKind.CoverLogo
+                    && SelectedLightingDevice?.IsBaseLogo != true
                     && SecondaryPreviewEffect != SecondaryPreviewEffectKind.Static));
 
     public bool ShowSecondarySecondaryColor =>

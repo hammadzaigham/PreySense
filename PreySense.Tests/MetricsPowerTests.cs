@@ -99,6 +99,12 @@ public class MetricsPowerTests
         });
         Assert.AreEqual(LocalizationService.Get("None"), none.CpuReason);
         Assert.AreEqual(LocalizationService.Get("None"), none.GpuReason);
+
+        var gpuIdle = MetricsWindow.FormatLivePower(TelemetrySnapshot.Empty with
+        {
+            GpuThrottleReasons = 1
+        });
+        Assert.AreEqual("Idle", gpuIdle.GpuReason);
     }
 
     [TestMethod]

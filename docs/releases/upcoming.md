@@ -4,7 +4,8 @@
 
 ## Published
 
-- [v3.4.6.3 — Fan Response, Base Logo Support, Lighting Sync, and Reliability Fixes](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.6.3) is the current release baseline.
+- [v3.4.6.4 — PH16-72 Logo Controls, Game Fan Fix, and Sleep Lighting Fix](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.6.4) is the current release baseline.
+- [v3.4.6.3 — Fan Response, Base Logo Support, Lighting Sync, and Reliability Fixes](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.6.3) remains published.
 - [v3.4.6.2 — Top-Down Dynamic Bar Preview, Dissolve Pacing, and Boot GPU Mode Detection](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.6.2) remains published.
 - [v3.4.6.1 — Dynamic Bar Frame Pacing, Effect Gallery Filtering, and Colors Layout Fix](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.6.1) remains published.
 - [v3.4.6 — Expanded Dynamic Bar, Dedicated Off Toggles, Overlay Controls, and Backlight Hotkey Fixes](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.6) remains published.

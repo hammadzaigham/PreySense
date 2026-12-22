@@ -330,7 +330,7 @@ internal sealed class AcerHidTransportSink : ILightingTransportSink
     }
 }
 
-/// <summary>Acer WMI EC lighting sink for 3-zone / 4-zone EC keyboards (e.g., PT314-51s) and EC lightbars at 10 FPS.</summary>
+/// <summary>Acer WMI EC lighting sink for 3-zone / 4-zone EC keyboards, EC lightbars, and EC base/cover logos at 10 FPS.</summary>
 [SupportedOSPlatform("windows")]
 internal sealed class AcerEcTransportSink : ILightingTransportSink
 {
@@ -346,7 +346,11 @@ internal sealed class AcerEcTransportSink : ILightingTransportSink
         LedCount = Math.Max(1, device.LedCount);
         _leds = new LightingRgb[LedCount];
         _packed = new uint[LedCount];
-        Kind = device.IsKeyboard ? LightingSinkKind.ZoneKeyboard : LightingSinkKind.LightBar;
+        Kind = device.IsKeyboard
+            ? LightingSinkKind.ZoneKeyboard
+            : device.IsLogo
+                ? LightingSinkKind.CoverLogo
+                : LightingSinkKind.LightBar;
     }
 
     public string DeviceId => _device.Id;
@@ -375,10 +379,27 @@ internal sealed class AcerEcTransportSink : ILightingTransportSink
         return true;
     }
 
-    public bool ApplyHardwareEffect(int modeId, LightingRgb color, int speedPercent, int brightnessPercent, int direction, bool randomColors)
+    public bool ApplyHardwareEffect(int modeId, LightingRgb color, int speedPercent, int brightnessPercent, int direction, bool randomColors) =>
+        ApplyBuiltInHardwareEffect((BuiltInEffect)modeId, color, speedPercent, brightnessPercent, direction, randomColors);
+
+    public bool ApplyBuiltInHardwareEffect(BuiltInEffect effect, LightingRgb color, int speedPercent, int brightnessPercent, int direction, bool randomColors)
     {
-        byte ecMode = LightingSinkHelpers.MapBuiltInToLegacyKeyboardMode((BuiltInEffect)modeId);
         int bri = Math.Clamp(brightnessPercent, 0, 100);
+        if (_device.IsLogo)
+        {
+            if (effect == BuiltInEffect.Static)
+            {
+                _packed[0] = LightingSinkHelpers.PackBbGgRr(color);
+                _device.ApplyColors(_packed, (byte)bri);
+                return true;
+            }
+            byte logoMode = effect == BuiltInEffect.Breathing ? (byte)3 : (byte)4;
+            byte logoSpeed = (byte)Math.Clamp((int)Math.Round(Math.Max(speedPercent, 1) / 10.0), 1, 9);
+            _device.ApplyMode(logoMode, logoSpeed, (byte)bri, 0, color.R, color.G, color.B);
+            return true;
+        }
+
+        byte ecMode = LightingSinkHelpers.MapBuiltInToLegacyKeyboardMode(effect);
         if (ecMode == 0)
         {
             uint packed = LightingSinkHelpers.PackBbGgRr(color);
@@ -392,6 +413,66 @@ internal sealed class AcerEcTransportSink : ILightingTransportSink
         _device.ApplyMode(ecMode, speed, (byte)bri, dir, color.R, color.G, color.B);
         if (Kind == LightingSinkKind.ZoneKeyboard) _onHardwareApplied?.Invoke(bri);
         return true;
+    }
+}
+
+/// <summary>Darfon USB Cover Logo (<c>0D62:BA51</c>) sink supporting 30 FPS software sync and hardware effects.</summary>
+[SupportedOSPlatform("windows")]
+internal sealed class DarfonCoverLogoSink : ILightingTransportSink
+{
+    private readonly DarfonCoverLogoDevice _device;
+    private readonly LightingRgb[] _leds = new LightingRgb[DarfonCoverLogoProtocol.SegmentCount];
+    private readonly uint[] _packed = new uint[DarfonCoverLogoProtocol.SegmentCount];
+
+    public DarfonCoverLogoSink(DarfonCoverLogoDevice device)
+    {
+        _device = device ?? throw new ArgumentNullException(nameof(device));
+        DeviceId = "usb:" + LightingSinkHelpers.StableId(device.Id);
+    }
+
+    public string DeviceId { get; }
+    public LightingSinkKind Kind => LightingSinkKind.CoverLogo;
+    public int LedCount => DarfonCoverLogoProtocol.SegmentCount;
+    public int MaxTargetFps => 30;
+    public bool SupportsHardwareEffects => true;
+
+    public bool ApplyFrame(ReadOnlySpan<LightingRgb> frameCells, int brightnessPercent)
+    {
+        FrameProjection.ProjectToLeds(frameCells, Kind, _leds);
+        for (int i = 0; i < _leds.Length; i++)
+            _packed[i] = LightingSinkHelpers.PackBbGgRr(_leds[i]);
+        return _device.ApplyPackedBbGgRrColors(_packed, (byte)Math.Clamp(brightnessPercent, 0, 100), forceHeader: false);
+    }
+
+    public bool ApplyStatic(IReadOnlyList<LightingRgb> ledColors, int brightnessPercent)
+    {
+        if (ledColors.Count == 0) return false;
+        for (int i = 0; i < _packed.Length; i++)
+            _packed[i] = LightingSinkHelpers.PackBbGgRr(ledColors[i < ledColors.Count ? i : 0]);
+        return _device.ApplyPackedBbGgRrColors(_packed, (byte)Math.Clamp(brightnessPercent, 0, 100), forceHeader: true);
+    }
+
+    public bool ApplyHardwareEffect(int modeId, LightingRgb color, int speedPercent, int brightnessPercent, int direction, bool randomColors)
+    {
+        int bri = Math.Clamp(brightnessPercent, 0, 100);
+        byte darfonMode = modeId switch
+        {
+            DarfonCoverLogoProtocol.ModeStatic => DarfonCoverLogoProtocol.ModeStatic,
+            DarfonCoverLogoProtocol.ModeWave => DarfonCoverLogoProtocol.ModeWave,
+            _ => DarfonCoverLogoProtocol.ModeNeon
+        };
+        return _device.ApplyMode(darfonMode, (byte)bri, color.R, color.G, color.B);
+    }
+
+    public bool ApplyBuiltInHardwareEffect(BuiltInEffect effect, LightingRgb color, int speedPercent, int brightnessPercent, int direction, bool randomColors)
+    {
+        byte darfonMode = effect switch
+        {
+            BuiltInEffect.Static => DarfonCoverLogoProtocol.ModeStatic,
+            BuiltInEffect.Wave => DarfonCoverLogoProtocol.ModeWave,
+            _ => DarfonCoverLogoProtocol.ModeNeon
+        };
+        return ApplyHardwareEffect(darfonMode, color, speedPercent, brightnessPercent, direction, randomColors);
     }
 }
 

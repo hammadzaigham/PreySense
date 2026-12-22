@@ -1785,7 +1785,7 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Battery_Chemistry" xml:space="preserve"><value>Kimya</value></data>
   <data name="Metrics_Live_Power" xml:space="preserve"><value>Canlı güç</value></data>
   <data name="Metrics_Throttled_By" xml:space="preserve"><value>Sınırlama nedeni</value></data>
-  <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>GPU boşta</value></data>
+  <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>Boşta</value></data>
   <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>Kritik sıcaklık</value></data>
   <data name="Metrics_Power_Brake" xml:space="preserve"><value>Güç freni</value></data>
   <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>Donanım yavaşlatması</value></data>

@@ -1828,7 +1828,7 @@
     <value>效能受限原因</value>
   </data>
   <data name="Metrics_Gpu_Idle" xml:space="preserve">
-    <value>GPU 閒置</value>
+    <value>閒置</value>
   </data>
   <data name="Metrics_Critical_Temperature" xml:space="preserve">
     <value>臨界溫度</value>

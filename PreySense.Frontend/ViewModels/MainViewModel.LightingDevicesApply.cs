@@ -156,7 +156,7 @@ public partial class MainViewModel
     /// <summary>Firmware can overwrite any LED during a mode transition, even when the desired color is unchanged.</summary>
     private int _modeLightingRestoreRevision;
 
-    private void ScheduleHotkeyLightingRestoreAfterModeSwitch()
+    private void ScheduleHotkeyLightingRestoreAfterModeSwitch(bool reapplySavedLightingOnResume = false)
     {
         if (_disposed || _dispatcher == null) return;
         int revision = System.Threading.Interlocked.Increment(ref _modeLightingRestoreRevision);
@@ -166,14 +166,33 @@ public partial class MainViewModel
             {
                 await Task.Delay(ModeKeyLighting.EcModeTransitionDelay).ConfigureAwait(false);
                 if (_disposed || revision != System.Threading.Volatile.Read(ref _modeLightingRestoreRevision)) return;
+                bool reappliedAll = false;
                 await _dispatcher.InvokeAsync(() =>
                 {
                     if (_disposed || revision != System.Threading.Volatile.Read(ref _modeLightingRestoreRevision))
                         return Task.CompletedTask;
+                    if (reapplySavedLightingOnResume)
+                    {
+                        if (_hw is ProductionHardwareService prodLighting)
+                        {
+                            prodLighting.Wmi.OemLighting.ReassertPlatformEnablement();
+                            prodLighting.Wmi.ResetHardwareTimeoutSuppression();
+                            prodLighting.LightingEngine.InvalidateAllSinks();
+                            PreySense.Helpers.KeyboardActivity.NoteActivity();
+                            prodLighting.LightingEngine.WakeFromInput();
+                        }
+                        if (!string.Equals(_lightingEffectTag, "MODE", StringComparison.OrdinalIgnoreCase)
+                            && !string.Equals(_lightingEffectTag, "HW:Mode", StringComparison.OrdinalIgnoreCase)
+                            && !(IsPerKeyKeyboard && IsModeKeyFollowMode))
+                        {
+                            reappliedAll = true;
+                            return ApplySavedLightingAsync();
+                        }
+                    }
                     if (_zoneHexColors != null) UpdateKeyboardForMode(ActivePowerMode);
                     return ApplySharedModePaletteAsync(restoreSyncedCover: true);
                 }).Task.Unwrap().ConfigureAwait(false);
-                if (!_disposed && revision == System.Threading.Volatile.Read(ref _modeLightingRestoreRevision)
+                if (!reappliedAll && !_disposed && revision == System.Threading.Volatile.Read(ref _modeLightingRestoreRevision)
                     && ReapplyExtendedModeLighting())
                     await QueueLighting(LightingWork.Timeout).ConfigureAwait(false);
             }

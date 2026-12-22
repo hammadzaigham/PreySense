@@ -32,6 +32,9 @@ public sealed class AcerEcLightingDevice : IDisposable
     internal const int LightbarCommitRounds = 3;
     internal const int LightbarCommitGapMs = 65;
 
+    internal const int BaseLogoSideSelector = -1;
+    internal const int CoverLogoSideSelector = -2;
+
     private static readonly object TransportLock = new();
     private readonly AcerEcLightingCapabilities _capabilities;
     private readonly Action<string, object> _invoke;
@@ -49,9 +52,12 @@ public sealed class AcerEcLightingDevice : IDisposable
     private bool? _initialPseeWasSet;
     private bool _pseeOwnedByUs;
     private bool _loggedPseeUnavailable;
+    private byte? _lastLogoBehavior;
     public string Id { get; }
     public string Name { get; }
     public bool IsKeyboard => SideSelector == 0;
+    public bool IsLogo => SideSelector is BaseLogoSideSelector or CoverLogoSideSelector;
+    public bool IsBaseLogo => SideSelector == BaseLogoSideSelector;
     public int SideSelector { get; }
     public int LedCount { get; }
 
@@ -86,13 +92,32 @@ public sealed class AcerEcLightingDevice : IDisposable
         _physicalMemoryProvider = physicalMemoryProvider;
         _invokeSysInfo = invokeSysInfo;
         _requiresPseeEnable = requiresPseeEnable ?? false;
-        string target = sideSelector switch { 0 => "Keyboard", 1 => "Front", 2 => "Left", 4 => "Right", 8 => "Rear", _ => throw new ArgumentOutOfRangeException(nameof(sideSelector)) };
+        string target = sideSelector switch
+        {
+            BaseLogoSideSelector => "BaseLogo",
+            CoverLogoSideSelector => "Logo",
+            0 => "Keyboard",
+            1 => "Front",
+            2 => "Left",
+            4 => "Right",
+            8 => "Rear",
+            _ => throw new ArgumentOutOfRangeException(nameof(sideSelector))
+        };
         Id = "acer-ec-" + target.ToLowerInvariant();
-        Name = sideSelector == 0 ? $"Keyboard ({count} zones)" : target + " lightbar";
+        Name = sideSelector switch
+        {
+            BaseLogoSideSelector => "Base Logo",
+            CoverLogoSideSelector => "Cover Logo",
+            0 => $"Keyboard ({count} zones)",
+            _ => target + " lightbar"
+        };
     }
 
-    /// <summary>Only reads SMBIOS, WMI method metadata and GetGamingLED. No lighting writes.</summary>
-    public static IReadOnlyList<AcerEcLightingDevice> Discover(out string diagnostic)
+    /// <summary>Only reads SMBIOS, WMI method metadata and GetGamingLED/GetGamingLEDBehavior. No lighting writes.</summary>
+    public static IReadOnlyList<AcerEcLightingDevice> Discover(out string diagnostic) =>
+        Discover(out diagnostic, hasHidTargets: false, hasCoverLogo: false);
+
+    internal static IReadOnlyList<AcerEcLightingDevice> Discover(out string diagnostic, bool hasHidTargets, bool hasCoverLogo)
     {
         var devices = new List<AcerEcLightingDevice>();
         diagnostic = "No EC lighting declared by firmware.";
@@ -109,13 +134,19 @@ public sealed class AcerEcLightingDevice : IDisposable
                         { capabilities = found; break; }
                 }
             }
-            if (capabilities is null || (!capabilities.Keyboard && !capabilities.Lightbars)) return devices;
             using var metadata = new ManagementClass(@"root\wmi:AcerGamingFunction");
             metadata.Get();
             var signatures = ReadWmiSignatures(metadata);
-            if (!TryResolveWmiSchema(signatures, capabilities, out var schema))
+            EcWmiSchema schema = new();
+            bool hasSchema = capabilities is not null && (capabilities.Keyboard || capabilities.Lightbars)
+                && TryResolveWmiSchema(signatures, capabilities, out schema);
+
+            bool canProbeEcLogo = !hasHidTargets && SupportsEcLogoWmi(signatures);
+            if (!hasSchema && !canProbeEcLogo)
             {
-                diagnostic = "Acer EC lighting method schema is unsupported.";
+                diagnostic = capabilities is null || (!capabilities.Keyboard && !capabilities.Lightbars)
+                    ? "No EC lighting declared by firmware."
+                    : "Acer EC lighting method schema is unsupported.";
                 return devices;
             }
             using var searcher = new ManagementObjectSearcher(@"root\wmi", "SELECT * FROM AcerGamingFunction");
@@ -128,13 +159,13 @@ public sealed class AcerEcLightingDevice : IDisposable
                 ? () => CpuDriverRuntime.InitializedBackend is { IsInitialized: true } active ? active
                     : CpuDriverRuntime.Backend is { IsInitialized: true } initialized ? initialized : null
                 : null;
-            if (capabilities.Keyboard)
+            if (hasSchema && capabilities!.Keyboard)
                 devices.Add(new(path, capabilities, 0, capabilities.KeyboardZoneCount, schema, physicalMemory, requiresPsee));
 
             bool withholdLightbarWrites = AcerEcLightingProtocol.UsesLegacyLightbarState(
                 PreySense.Core.Hardware.AcerModel.ProductName);
             var detectedLightbars = new List<string>();
-            if (capabilities.Lightbars && !schema.LedMaskAsUInt64 && !schema.ZoneColorAsUInt32 &&
+            if (hasSchema && capabilities!.Lightbars && !schema.LedMaskAsUInt64 && !schema.ZoneColorAsUInt32 &&
                 AcerEcLightingProtocol.GetLedCommandLength(capabilities.Major, capabilities.Minor) >= 12 &&
                 Matches(metadata, "GetGamingLED", CimType.UInt32, false, CimType.UInt8, true, true))
             {
@@ -157,10 +188,19 @@ public sealed class AcerEcLightingDevice : IDisposable
                 }
             }
 
+            if (canProbeEcLogo && IsEcLogoPresent(instance, signatures))
+            {
+                bool isBaseLogo = hasCoverLogo || AcerEcLightingProtocol.IsBaseLogoModel(AcerModel.ProductName);
+                var logoCaps = capabilities ?? new AcerEcLightingCapabilities(0, 0, false, false, 0);
+                devices.Add(new(path, logoCaps, isBaseLogo ? BaseLogoSideSelector : CoverLogoSideSelector, 1, schema, null, requiresPseeEnable: false));
+            }
+
             diagnostic = devices.Count == 0
                 ? "No supported EC lighting targets confirmed."
-                : $"Confirmed {devices.Count} EC lighting target(s), Acer SMBIOS {capabilities.Major}.{capabilities.Minor}.";
-            if (withholdLightbarWrites && capabilities.Lightbars)
+                : capabilities is not null
+                    ? $"Confirmed {devices.Count} EC lighting target(s), Acer SMBIOS {capabilities.Major}.{capabilities.Minor}."
+                    : $"Confirmed {devices.Count} EC lighting target(s).";
+            if (withholdLightbarWrites && capabilities is { Lightbars: true })
             {
                 string detected = detectedLightbars.Count > 0
                     ? $" The current per-side decoder reported {string.Join(", ", detectedLightbars)} from GetGamingLED."
@@ -174,6 +214,47 @@ public sealed class AcerEcLightingDevice : IDisposable
             diagnostic = "EC lighting discovery: " + ex.Message;
         }
         return devices;
+    }
+
+    internal static bool SupportsEcLogoWmi(IReadOnlyDictionary<string, EcWmiMethodSignature> signatures)
+    {
+        return signatures.TryGetValue("GetGamingLEDBehavior", out var getBehavior)
+            && getBehavior.InputType == CimType.UInt32 && !getBehavior.InputIsArray
+            && getBehavior.OutputType == CimType.UInt64 && !getBehavior.OutputIsArray
+            && signatures.TryGetValue("SetGamingLEDBehavior", out var setBehavior)
+            && setBehavior.InputType == CimType.UInt64 && !setBehavior.InputIsArray
+            && setBehavior.OutputType == CimType.UInt32 && !setBehavior.OutputIsArray
+            && signatures.TryGetValue("SetGamingLEDColor", out var setColor)
+            && setColor.InputType == CimType.UInt64 && !setColor.InputIsArray
+            && setColor.OutputType == CimType.UInt32 && !setColor.OutputIsArray;
+    }
+
+    private static bool IsEcLogoPresent(ManagementObject instance, IReadOnlyDictionary<string, EcWmiMethodSignature> signatures)
+    {
+        if (!TryInvokeUInt32QueryStatusZero(instance, "GetGamingLEDBehavior", 1u))
+            return false;
+        if (signatures.TryGetValue("GetGamingLEDColor", out var getColor)
+            && getColor.InputType == CimType.UInt32 && !getColor.InputIsArray
+            && getColor.OutputType == CimType.UInt64 && !getColor.OutputIsArray
+            && !TryInvokeUInt32QueryStatusZero(instance, "GetGamingLEDColor", 1u))
+        {
+            return false;
+        }
+        return true;
+    }
+
+    private static bool TryInvokeUInt32QueryStatusZero(ManagementObject instance, string method, uint query)
+    {
+        try
+        {
+            using var input = instance.GetMethodParameters(method);
+            input["gmInput"] = query;
+            using var output = instance.InvokeMethod(method, input, null);
+            if (output?["gmOutput"] is not object raw) return false;
+            ulong value = Convert.ToUInt64(raw);
+            return (value & 0xFF) == 0;
+        }
+        catch { return false; }
     }
 
     internal static bool TryResolveWmiSchema(
@@ -288,6 +369,19 @@ public sealed class AcerEcLightingDevice : IDisposable
                 return;
             }
 
+            if (IsLogo)
+            {
+                uint color = colorValues[0];
+                byte red = (byte)color, green = (byte)(color >> 8), blue = (byte)(color >> 16);
+                _invoke("SetGamingLEDColor", AcerEcLightingProtocol.CreateLogoLedColorPayload(red, green, blue, brightness));
+                if (commitMultipleRounds || _lastLogoBehavior != 1)
+                {
+                    _invoke("SetGamingLEDBehavior", AcerEcLightingProtocol.CreateLogoLedBehaviorPayload(1));
+                    _lastLogoBehavior = 1;
+                }
+                return;
+            }
+
             var barMask = AcerEcLightingProtocol.CreateLightbarLedMask(_capabilities.Major, _capabilities.Minor, SideSelector, colorValues);
             var barBrightness = AcerEcLightingProtocol.CreateLightbarBrightness(brightness);
             void WriteBarRound()
@@ -323,6 +417,23 @@ public sealed class AcerEcLightingDevice : IDisposable
                         _capabilities.Major, _capabilities.Minor, LedCount, asUInt64: true));
                 }
                 _invoke("SetGamingKBBacklight", AcerEcLightingProtocol.CreateKeyboardMode(mode, speed, brightness, direction, red, green, blue));
+                return;
+            }
+
+            if (IsLogo)
+            {
+                byte behavior = mode switch
+                {
+                    1 => 1,
+                    3 => 3,
+                    4 => 4,
+                    _ => throw new ArgumentOutOfRangeException(nameof(mode), "Unsupported EC logo effect mode.")
+                };
+                byte wireSpeed = behavior == 1 ? (byte)0 : Math.Clamp(speed, (byte)1, (byte)9);
+                (byte lr, byte lg, byte lb) = behavior == 4 ? ((byte)0, (byte)0, (byte)0) : (red, green, blue);
+                _invoke("SetGamingLEDColor", AcerEcLightingProtocol.CreateLogoLedColorPayload(lr, lg, lb, brightness, wireSpeed));
+                _invoke("SetGamingLEDBehavior", AcerEcLightingProtocol.CreateLogoLedBehaviorPayload(behavior));
+                _lastLogoBehavior = behavior;
                 return;
             }
 
@@ -371,6 +482,7 @@ public sealed class AcerEcLightingDevice : IDisposable
             _keyboardInitialized = false;
             _pseeAttempted = false;
             _pseeVerifiedApplied = false;
+            _lastLogoBehavior = null;
         }
     }
 

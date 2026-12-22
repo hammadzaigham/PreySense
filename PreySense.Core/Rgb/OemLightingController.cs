@@ -98,9 +98,16 @@ public sealed class OemLightingController : IDisposable
     private void DiscoverCore()
     {
         _discovered = true;
+        var hidPaths = Array.Empty<string>();
         try
         {
-            foreach (var usb in OemUsbLightingDevice.Discover())
+            hidPaths = EnekRgbClient.EnumerateAllHidPaths().Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+        catch (Exception ex) { AppLogger.Log($"HID enumeration: {ex.Message}"); }
+
+        try
+        {
+            foreach (var usb in OemUsbLightingDevice.Discover(hidPaths))
             {
                 _transports.Add(usb);
                 var leds = usb.Keys.Select(k => new LightingLedInfo(k.Index, k.Name)).ToArray();
@@ -145,7 +152,42 @@ public sealed class OemLightingController : IDisposable
 
         try
         {
-            foreach (var hid in AcerHidLightingDevice.Discover(out string diagnostic))
+            foreach (var coverLogo in DarfonCoverLogoDevice.Discover(hidPaths))
+            {
+                _transports.Add(coverLogo);
+                var leds = Enumerable.Range(0, coverLogo.LedCount)
+                    .Select(i => new LightingLedInfo(i, $"LED {i + 1}")).ToArray();
+                var modes = BuildDarfonCoverLogoModes();
+                var info = new LightingDeviceInfo("usb:" + StableId(coverLogo.Id), coverLogo.Name, "Logo", leds,
+                    modes, "Darfon USB cover logo • 3 segments and hardware effects");
+                _devices.Add(info.Id, new(info, settings =>
+                {
+                    if (settings.Mode == ModeKeyLighting.FollowOperatingMode || settings.Mode == DarfonCoverLogoProtocol.ModeStatic)
+                    {
+                        var color = ColorTranslator.FromHtml(settings.ColorHex);
+                        if (!coverLogo.ApplyUniformColor(color.R, color.G, color.B, checked((byte)settings.Brightness)))
+                            throw new IOException(coverLogo.LastError ?? "Darfon USB cover logo update failed.");
+                    }
+                    else
+                    {
+                        if (!coverLogo.ApplyMode(checked((byte)settings.Mode), checked((byte)settings.Brightness)))
+                            throw new IOException(coverLogo.LastError ?? "Darfon USB cover logo mode failed.");
+                    }
+                }, ApplyOff: () =>
+                {
+                    if (!coverLogo.ApplyOff())
+                        throw new IOException(coverLogo.LastError ?? "Darfon USB cover logo off update failed.");
+                }));
+            }
+        }
+        catch (Exception ex) { AppLogger.Log($"Darfon cover logo discovery: {ex.Message}"); }
+
+        bool hasHidTargets = false;
+        try
+        {
+            var hidDevices = AcerHidLightingDevice.Discover(out string diagnostic);
+            hasHidTargets = hidDevices.Count > 0;
+            foreach (var hid in hidDevices)
             {
                 _transports.Add(hid);
                 var leds = Enumerable.Range(0, hid.LedCount)
@@ -194,7 +236,8 @@ public sealed class OemLightingController : IDisposable
 
         try
         {
-            _ecDevices = AcerEcLightingDevice.Discover(out string diagnostic);
+            bool hasCoverLogo = _devices.Values.Any(d => d.Info.IsCoverLogo);
+            _ecDevices = AcerEcLightingDevice.Discover(out string diagnostic, hasHidTargets, hasCoverLogo);
             if (!string.IsNullOrEmpty(diagnostic)) AppLogger.Log($"EC lighting discovery: {diagnostic}");
             foreach (var ec in _ecDevices)
             {
@@ -203,13 +246,36 @@ public sealed class OemLightingController : IDisposable
                 if (ec.IsKeyboard && _devices.Values.Any(d => d.Info.Kind == "Keyboard")) continue;
                 var leds = Enumerable.Range(0, ec.LedCount)
                     .Select(i => new LightingLedInfo(i, ec.IsKeyboard ? $"Zone {i + 1}" : $"LED {i + 1}")).ToArray();
-                var modes = BuildEcModes(ec.IsKeyboard, ec.LedCount);
-                var info = new LightingDeviceInfo(ec.Id, ec.Name, ec.IsKeyboard ? "Keyboard" : "Light bar", leds,
-                    modes, ec.IsKeyboard
-                        ? $"Keyboard with {ec.LedCount} independent color zones"
-                        : "Colors apply to this bar. Hardware animations affect all light bars.");
+                var modes = ec.IsLogo ? BuildEcLogoModes() : BuildEcModes(ec.IsKeyboard, ec.LedCount);
+                string kind = ec.IsKeyboard ? "Keyboard" : ec.IsLogo ? "Logo" : "Light bar";
+                string details = ec.IsKeyboard
+                    ? $"Keyboard with {ec.LedCount} independent color zones"
+                    : ec.IsBaseLogo
+                        ? "Predator base logo below keyboard • hardware effects"
+                        : ec.IsLogo
+                            ? "Predator cover logo • hardware effects"
+                            : "Colors apply to this bar. Hardware animations affect all light bars.";
+                var info = new LightingDeviceInfo(ec.Id, ec.Name, kind, leds, modes, details);
                 _devices.Add(info.Id, new(info, settings =>
                 {
+                    if (ec.IsLogo)
+                    {
+                        var color = ColorTranslator.FromHtml(settings.ColorHex);
+                        if (settings.Mode == ModeKeyLighting.FollowOperatingMode || settings.Mode == 1)
+                        {
+                            ec.ApplyColors([Pack(color)], checked((byte)settings.Brightness));
+                        }
+                        else
+                        {
+                            var modeInfo = info.Modes.Single(m => m.Value == settings.Mode);
+                            ec.ApplyMode(checked((byte)settings.Mode),
+                                (byte)ResolveAnimationSpeed(settings, modeInfo.SpeedMinimum, modeInfo.SpeedMaximum),
+                                checked((byte)settings.Brightness),
+                                0,
+                                color.R, color.G, color.B);
+                        }
+                        return;
+                    }
                     if (settings.Mode == -1)
                         ec.ApplyColors(leds.Select(l => Pack(ColorFor(settings, l.Index))).ToArray(), checked((byte)settings.Brightness));
                     else if (settings.Mode == ModeKeyLighting.FollowOperatingMode)
@@ -228,7 +294,7 @@ public sealed class OemLightingController : IDisposable
                                 : (byte)1,
                             color.R, color.G, color.B);
                     }
-                }, () => ec.TryReadBrightness(out int b) ? b : null,
+                }, () => ec.IsLogo ? null : (ec.TryReadBrightness(out int b) ? b : null),
                 () => ec.ApplyColors(new uint[ec.LedCount], 0)));
             }
         }
@@ -367,13 +433,15 @@ public sealed class OemLightingController : IDisposable
         }
     }
 
-    /// <summary>Clears cached sleep-volatile EC lighting platform state so the next write re-verifies it.</summary>
+    /// <summary>Clears cached sleep-volatile EC/USB lighting platform state so the next write re-verifies it.</summary>
     public void ReassertPlatformEnablement()
     {
         lock (_gate)
         {
             foreach (var ec in _ecDevices)
                 ec.ResetPlatformEnablementVerification();
+            foreach (var darfon in _transports.OfType<DarfonCoverLogoDevice>())
+                darfon.ResetSessionState();
         }
     }
 
@@ -394,6 +462,7 @@ public sealed class OemLightingController : IDisposable
             var sinks = new List<ILightingTransportSink>();
 
             var usbDevices = _transports.OfType<OemUsbLightingDevice>().ToList();
+            var darfonLogos = _transports.OfType<DarfonCoverLogoDevice>().ToList();
             var hidDevices = _transports.OfType<AcerHidLightingDevice>().ToList();
             var ecDevices = _transports.OfType<AcerEcLightingDevice>().ToList();
 
@@ -410,7 +479,13 @@ public sealed class OemLightingController : IDisposable
                 hasKeyboardSink = true;
             }
 
-            bool hasCoverLogo83 = false;
+            bool hasCoverLogo = false;
+            foreach (var darfonLogo in darfonLogos)
+            {
+                sinks.Add(new DarfonCoverLogoSink(darfonLogo));
+                hasCoverLogo = true;
+            }
+
             foreach (var hid in hidDevices)
             {
                 if (hid.Target == 0x21)
@@ -419,7 +494,7 @@ public sealed class OemLightingController : IDisposable
                     hasKeyboardSink = true;
                 }
                 if (hid.Target == 0x83)
-                    hasCoverLogo83 = true;
+                    hasCoverLogo = true;
                 sinks.Add(new AcerHidTransportSink(hid, onKeyboardHardwareApplied));
             }
 
@@ -430,10 +505,12 @@ public sealed class OemLightingController : IDisposable
                     if (hasKeyboardSink) continue;
                     hasKeyboardSink = true;
                 }
+                if (ec.IsLogo && !ec.IsBaseLogo)
+                    hasCoverLogo = true;
                 sinks.Add(new AcerEcTransportSink(ec, onKeyboardHardwareApplied));
             }
 
-            if (!hasCoverLogo83 && enek is { IsLogoAvailable: true })
+            if (!hasCoverLogo && enek is { IsLogoAvailable: true })
                 sinks.Add(new EnekCoverLogoSink(enek));
 
             return sinks;
@@ -452,6 +529,22 @@ public sealed class OemLightingController : IDisposable
             return true;
         }
     }
+
+    internal static IReadOnlyList<LightingModeInfo> BuildDarfonCoverLogoModes() =>
+    [
+        new(ModeKeyLighting.FollowOperatingMode, "Mode"),
+        new(DarfonCoverLogoProtocol.ModeStatic, "Static", SupportsSpeed: false, SupportsColor: true),
+        new(DarfonCoverLogoProtocol.ModeWave, "Wave", SupportsSpeed: false, SupportsColor: false),
+        new(DarfonCoverLogoProtocol.ModeNeon, "Neon", SupportsSpeed: false, SupportsColor: false),
+    ];
+
+    internal static IReadOnlyList<LightingModeInfo> BuildEcLogoModes() =>
+    [
+        new(ModeKeyLighting.FollowOperatingMode, "Mode"),
+        new(1, "Static", SupportsSpeed: false, SupportsColor: true),
+        new(3, "Breathing", SupportsSpeed: true, SupportsColor: true, SpeedMinimum: 1, SpeedMaximum: 9),
+        new(4, "Neon", SupportsSpeed: true, SupportsColor: false, SpeedMinimum: 1, SpeedMaximum: 9),
+    ];
 
     internal static IReadOnlyList<LightingModeInfo> BuildEcModes(bool isKeyboard, int ledCount)
     {
