@@ -63,6 +63,12 @@ The accompanying `preysense.schema.json` lists supported fields for the canonica
 
 A game profile can store its source in `Store` and the platform identifier in `StoreId`. Older profiles infer their source from existing launch metadata when possible. A legacy GOG entry can recover its store and ID when its saved installation directory has a matching GOG manifest for the exact executable. Ambiguous entries continue to appear as Standalone. Artwork-provider matches do not update the source. `IsFavorite` defaults to false and is shared by Games and Game Launcher. Optional `DateAddedUtc` and `LastPlayedUtc` timestamps support library sorting; Last Played updates when an exclusive game session activates successfully.
 
+## Game power limits
+
+New games inherit their selected performance mode. With the game’s `ApplyCpuLimits` or `ApplyGpuLimits` switch off, the corresponding fields in the game profile are ignored. PreySense reads the selected mode’s current PL1, PL2, Tau and GPU cap when applying the profile. An enabled override applies only to that game and stays in effect across mode changes. Turning it off returns to **Mode default**.
+
+For example, a Turbo game inherits Turbo’s saved 150 W GPU cap even when the desktop was using Performance at 180 W. If Turbo has no cap, PreySense releases its own cap and leaves GPU power management to the driver and firmware. A slider’s fallback value is only a starting point for editing. The existing AC, Eco, hardware tuning and GPU availability checks still apply. Game exit restores the pre-game settings.
+
 ## Game fan behavior
 
 Game profiles store `ApplyFanOverride` (default `false`, inheriting the selected performance mode's complete fan configuration) and `FanMode` as Auto (0), Max (1), or Custom (2). When migrating earlier schemas, explicit `Max` (`1`) or `Custom` (`2`) selections set `ApplyFanOverride = true`, while historical `Auto` (`0`) defaults migrate to `ApplyFanOverride = false` so mode fan curves are inherited. Custom uses the existing Fans profile for the selected performance mode. Game sessions restore the pre-game fan settings.

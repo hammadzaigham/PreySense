@@ -15,6 +15,15 @@ public sealed record OemUsbFeatureStep(byte[] Report, int DelayAfterMs);
 
 public static partial class OemUsbLightingProtocol
 {
+    // Only the OEM mode name is portable across families. For example 03 is Wave
+    // on Acer and Sunrex, but Snake on Darfon. Use the untranslated catalog name.
+    public static string EffectKey(string name) => name.ToLowerInvariant() switch
+    {
+        "color cycle" => "neon",
+        "rain drop" => "raindrop",
+        var key => key
+    };
+
     public const byte OrdinaryWaveModeId = 0x03;
     public const byte RowWaveModeId = 0x31;
     public const byte Ph1673ColorCycleModeId = 0x08;

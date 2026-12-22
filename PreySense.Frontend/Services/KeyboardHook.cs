@@ -209,16 +209,12 @@ namespace PreySense.Frontend.Services
                     var hookStruct = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
                     if ((hookStruct.flags & InjectedKey) == 0)
                     {
-                        if (isKeyDown)
-                            PreySense.Helpers.KeyboardActivity.NoteKeyDown(
-                                hookStruct.scanCode,
-                                (hookStruct.flags & ExtendedKey) != 0,
-                                hookStruct.vkCode);
-                        PreySense.Helpers.KeyboardActivity.NotePhysicalScanKey(
+                        PreySense.Helpers.KeyboardActivity.NoteKeyboardTransition(
                             hookStruct.scanCode,
                             (hookStruct.flags & ExtendedKey) != 0,
                             isKeyDown,
-                            hookStruct.vkCode);
+                            hookStruct.vkCode,
+                            fromRawInput: false);
                     }
                     if (ProcessKeyEvent(hookStruct.vkCode, hookStruct.scanCode,
                         isKeyDown, isKeyUp, Environment.TickCount64, hookStruct.flags))

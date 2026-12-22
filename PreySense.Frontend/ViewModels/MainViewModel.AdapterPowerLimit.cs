@@ -530,6 +530,7 @@ public partial class MainViewModel
                     cfg.Tuning.AdapterPowerLimitWatts = watts;
                     if (confirmed)
                     {
+                        cfg.Tuning.AdapterPowerPresetVersion = Math.Max(1, cfg.Tuning.AdapterPowerPresetVersion);
                         cfg.Tuning.AdapterPowerLimitConfirmedWatts = Math.Max(
                             cfg.Tuning.AdapterPowerLimitConfirmedWatts ?? 0, watts);
                     }

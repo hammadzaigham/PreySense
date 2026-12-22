@@ -763,6 +763,7 @@ public partial class MainViewModel
             "STATIC" or "STATIC / INDIVIDUAL KEYS" or "CUSTOM COLORS" => LocalizationService.Get("Static"),
             "BREATHING" => LocalizationService.Get("Breathing"),
             "NEON" => LocalizationService.Get("Neon"),
+            "COLOR CYCLE" => LocalizationService.Get("Rainbow_Cycle"),
             "OFF" => LocalizationService.Get("Off"),
             "RIPPLE" => LocalizationService.Get("Ripple"),
             "ZOOM" => LocalizationService.Get("Zoom"),

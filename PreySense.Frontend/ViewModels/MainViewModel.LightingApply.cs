@@ -35,18 +35,15 @@ public partial class MainViewModel
         {
             string selected = SelectedHexColor;
             string z1 = _zoneHexColors[0], z2 = _zoneHexColors[1], z3 = _zoneHexColors[2], z4 = _zoneHexColors[3];
+            // The engine already emits black while idle. Keep the configured brightness for the waking frame.
             int brightness = RgbBrightness;
             bool isSoftware = IsSoftwareEffectTag(_lightingEffectTag);
-            bool idleOff = isSoftware && _hw is ProductionHardwareService prod && prod.LightingEngine.IsIdleDimmed;
 
             if (work.HasFlag(LightingWork.Frame) && isSoftware)
             {
                 string live = AverageZoneHexColor();
                 selected = z1 = z2 = z3 = z4 = live;
             }
-            if (idleOff)
-                brightness = 0;
-
             Dictionary<string, string>? paintedKeys = null;
             if (string.Equals(_lightingEffectTag, "RS:custom", StringComparison.OrdinalIgnoreCase))
             {
@@ -117,7 +114,17 @@ public partial class MainViewModel
             _lastNonFrameLightingApplyError = null;
         try
         {
-            ApplyLightingRequestCore(request);
+            var perKeyKeyboard = (_hw as IExtendedLightingHardware)?.DiscoverLightingDevices()
+                .FirstOrDefault(d => d.Kind == "Keyboard" && d.HasNamedKeys);
+            if (perKeyKeyboard != null && (request.Work & (LightingWork.Keyboard | LightingWork.Brightness)) != 0)
+            {
+                // The device editor can finish a newer mode selection during discovery.
+                // Read the profile and apply it under the same gate as its write-and-save.
+                lock (ExtendedLightingWriteGate)
+                    ApplyLightingRequestCore(request, perKeyKeyboard);
+            }
+            else
+                ApplyLightingRequestCore(request, perKeyKeyboard);
         }
         catch (Exception ex)
         {
@@ -127,7 +134,7 @@ public partial class MainViewModel
         }
     }
 
-    private void ApplyLightingRequestCore(LightingRequest request)
+    private void ApplyLightingRequestCore(LightingRequest request, LightingDeviceInfo? perKeyKeyboard)
     {
         if (_disposed) return;
         var keyboard = request.Keyboard;
@@ -144,9 +151,6 @@ public partial class MainViewModel
         bool isZoneKeyboard = !IsPerKeyKeyboard;
         var softwareEffect = keyboardEnabled && !keyboardMode ? ResolveSoftwareEffectForTag(keyboard.EffectTag, isZoneKeyboard) : null;
         bool engineDrivesContinuous = false;
-        LightingDeviceInfo? perKeyKeyboard = _hw is IExtendedLightingHardware extForDiscovery
-            ? extForDiscovery.DiscoverLightingDevices().FirstOrDefault(d => d.Kind == "Keyboard" && d.HasNamedKeys)
-            : null;
 
         if (fullKeyboard)
         {

@@ -1172,6 +1172,21 @@
   <data name="Game_Launcher" xml:space="preserve">
     <value>Game Launcher</value>
   </data>
+  <data name="Game_Override_CPU_Boost" xml:space="preserve">
+    <value>Override CPU Boost Tuning</value>
+  </data>
+  <data name="Game_Override_CPU_Frequency" xml:space="preserve">
+    <value>Override CPU Frequency</value>
+  </data>
+  <data name="Game_Override_Fan_Control" xml:space="preserve">
+    <value>Override Fan Control</value>
+  </data>
+  <data name="Game_Override_CPU_Limits" xml:space="preserve">
+    <value>Override CPU Power Limit</value>
+  </data>
+  <data name="Game_Override_GPU_Limit" xml:space="preserve">
+    <value>Override GPU Power Limit</value>
+  </data>
   <data name="Game_Tuning" xml:space="preserve">
     <value>Game Tuning</value>
   </data>

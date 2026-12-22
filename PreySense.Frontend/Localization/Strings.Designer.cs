@@ -357,6 +357,11 @@ public static class Strings
     public static string Game_Launch_Cancelled => Get(nameof(Game_Launch_Cancelled));
     public static string Game_Launcher => Get(nameof(Game_Launcher));
     public static string Game_Library => Get(nameof(Game_Library));
+    public static string Game_Override_CPU_Boost => Get(nameof(Game_Override_CPU_Boost));
+    public static string Game_Override_CPU_Frequency => Get(nameof(Game_Override_CPU_Frequency));
+    public static string Game_Override_CPU_Limits => Get(nameof(Game_Override_CPU_Limits));
+    public static string Game_Override_Fan_Control => Get(nameof(Game_Override_Fan_Control));
+    public static string Game_Override_GPU_Limit => Get(nameof(Game_Override_GPU_Limit));
     public static string Game_Profile_Saved => Get(nameof(Game_Profile_Saved));
     public static string Game_Tuning => Get(nameof(Game_Tuning));
     public static string Games => Get(nameof(Games));

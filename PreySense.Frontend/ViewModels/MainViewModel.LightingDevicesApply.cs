@@ -30,6 +30,10 @@ public partial class MainViewModel
             {
                 var lighting = ConfigurationService.Instance.GetCurrent().Lighting;
                 var targetDevice = request.TargetDevice;
+                // A debounced device edit may complete after a gallery selection. Keep the
+                // saved hardware preferences without stopping the newer software effect.
+                bool softwareOwnsKeyboard = targetDevice?.EditorKind == LightingEditorKind.PerKeyKeyboard
+                    && IsSoftwareEffectTag(_lightingEffectTag);
                 bool isLightBar = request.IsLightBar;
                 bool isIndependentSoftware = isLightBar && settings.Enabled && !settings.SyncWithKeyboard
                     && !string.IsNullOrWhiteSpace(settings.SoftwareEffectId);
@@ -38,7 +42,7 @@ public partial class MainViewModel
                     && IsSoftwareEffectTag(lighting.Keyboard.EffectTag)
                     && _hw is ProductionHardwareService;
 
-                if (!isIndependentSoftware && !isSyncedKeyboardSoftware)
+                if (!softwareOwnsKeyboard && !isIndependentSoftware && !isSyncedKeyboardSoftware)
                 {
                     if (isSyncableSecondary && _hw is ProductionHardwareService prodPre)
                         prodPre.SetAuxiliarySinkExternal(request.DeviceId);
@@ -56,7 +60,7 @@ public partial class MainViewModel
                     if (request.DisableCoverSync) config.Lighting.Cover.SyncWithKeyboard = false;
                 });
 
-                if ((isSyncableSecondary || targetDevice?.Kind == "Keyboard") && _hw is ProductionHardwareService prodPost)
+                if (!softwareOwnsKeyboard && (isSyncableSecondary || targetDevice?.Kind == "Keyboard") && _hw is ProductionHardwareService prodPost)
                     prodPost.SyncAuxiliarySinkConfigs(ConfigurationService.Instance.GetCurrent().Lighting);
 
                 if (IsAcerHidLightingDevice(request.DeviceId) && UsesFourZoneKeyboardEditor(hardware.DiscoverLightingDevices()))
@@ -284,12 +288,12 @@ public partial class MainViewModel
 
                     bool reappliedAll = false;
                     int timeoutSeconds = KbdTimeoutSeconds;
+                    ReassertResumeLightingTransportState();
                     await _dispatcher.InvokeAsync(() =>
                     {
                         if (!IsRestoreCurrent(revision, userRevision))
                             return Task.CompletedTask;
                         timeoutSeconds = KbdTimeoutSeconds;
-                        ReassertResumeLightingTransportState();
                         if (!string.Equals(_lightingEffectTag, "MODE", StringComparison.OrdinalIgnoreCase)
                             && !string.Equals(_lightingEffectTag, "HW:Mode", StringComparison.OrdinalIgnoreCase)
                             && !(IsPerKeyKeyboard && IsModeKeyFollowMode))

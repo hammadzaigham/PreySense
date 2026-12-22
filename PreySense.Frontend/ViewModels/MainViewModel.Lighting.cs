@@ -239,7 +239,7 @@ namespace PreySense.Frontend.ViewModels
                 }
             }
         }
-        private string _lightingEffectTag = "MODE";
+        private volatile string _lightingEffectTag = "MODE";
         public string LightingEffectTag => _lightingEffectTag;
         private readonly UiDebouncer _lightingDebouncer = new(TimeSpan.FromMilliseconds(80));
         // HID/EC keyboard brightness is a 0–100 byte; step matches hardware resolution.
@@ -1151,7 +1151,7 @@ namespace PreySense.Frontend.ViewModels
             "Mode" or "Custom" or "None" or "Predator" or "Stealth" or
             "Nord" or "Gruvbox" or "FireIce" or "Synthwave" or "Sakura" or "Aurora";
 
-        private static string GetEffectDisplayName(string effectTag, string preset)
+        private string GetEffectDisplayName(string effectTag, string preset)
         {
             if (effectTag.Equals("MODE", StringComparison.OrdinalIgnoreCase) ||
                 effectTag.Equals("HW:Mode", StringComparison.OrdinalIgnoreCase))
@@ -1186,6 +1186,13 @@ namespace PreySense.Frontend.ViewModels
             if (effectTag.StartsWith("HW:", StringComparison.Ordinal) &&
                 int.TryParse(effectTag[3..], out int mode))
             {
+                var perKey = LightingDevices.FirstOrDefault(d => d.EditorKind == LightingEditorKind.PerKeyKeyboard);
+                if (perKey != null)
+                {
+                    if (mode == 0) return LocalizationService.Get("Static");
+                    if (perKey.Modes.FirstOrDefault(m => m.Value == mode) is { } selected)
+                        return LocalizeSecondaryModeName(selected.Name);
+                }
                 string[] hwNames = { "Static", "Breathing", "Neon", "Wave", "Ripple", "Zoom", "Snake", "Disco" };
                 if (mode == 0 && !string.IsNullOrWhiteSpace(preset) &&
                     !preset.Equals("None", StringComparison.OrdinalIgnoreCase) &&

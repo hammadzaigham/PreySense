@@ -64,7 +64,7 @@ internal sealed class GameCardArtworkLoader(GameArtworkService resolver) : IDisp
 
         Cancel(element);
         var profile = card.Profile.Copy();
-        var config = ConfigurationService.Instance.GetCurrent().Games;
+        var config = ConfigurationService.Instance.GetArtworkSettings();
         int width = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(element, GameArtworkBitmapCache.CardWidth);
         int iconWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(element, GameArtworkBitmapCache.IconWidth);
         var request = new CancellationTokenSource();

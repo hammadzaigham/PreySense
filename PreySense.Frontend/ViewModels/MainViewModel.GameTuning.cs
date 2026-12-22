@@ -17,8 +17,29 @@ public partial class MainViewModel
     private byte? _gameRollbackMode;
     internal Func<byte, Task<bool>>? GameModeSwitcher { get; set; }
 
-    internal int? GetGameGpuCapTarget(GameProfile game) =>
-        ResolveDefaultGpuPowerCapTarget(GpuModeIndex(game.PowerMode), game.GpuPowerCapWatts);
+    // A null mode cap releases our override. Factory and vBIOS values are slider
+    // defaults only and must never turn into an implicit driver write.
+    private int? GameGpuCap(ModeTuningConfig saved, bool applyOverride, int? gameWatts) =>
+        applyOverride && gameWatts.HasValue ? gameWatts :
+        IsHardwareTuningEnabled ? saved.GpuPowerCapWatts : null;
+
+    internal DriverTuningRequest GameResumePowerLimits(QuickTuningState current, ModeTuningConfig saved) =>
+        new(current.PowerMode, current.CpuPl1Watts, current.CpuPl2Watts, current.CpuTauSeconds,
+            ApplyCpuLimits: current.ApplyCpuLimits || (IsHardwareTuningEnabled && saved.ApplyCpuLimits),
+            GpuPowerCapWatts: GameGpuCap(saved, current.ApplyGpuLimits, current.GpuPowerLimitWatts),
+            ManageGpuPowerCap: true);
+
+    internal int? GetGameGpuCapTarget(GameProfile game)
+    {
+        int index = GpuModeIndex(game.PowerMode);
+        var saved = SavedTuningMode(index);
+        return ResolveDefaultGpuPowerCapTarget(index, GameGpuCap(saved, game.ApplyGpuLimits, game.GpuPowerCapWatts));
+    }
+
+    internal static (int? Pl1, int? Pl2, int? Tau) InheritedCpuLimits(ModeTuningConfig saved, ModeTuningConfig? factory) =>
+        ((saved.ApplyCpuLimits ? saved.CpuPl1Watts : null) ?? factory?.CpuPl1Watts,
+         (saved.ApplyCpuLimits ? saved.CpuPl2Watts : null) ?? factory?.CpuPl2Watts,
+         (saved.ApplyCpuLimits ? saved.TauSeconds : null) ?? factory?.TauSeconds);
 
     internal bool TryCreateGameTuningPlan(GameProfile game, out GameTuningPlan plan, out string status)
     {
@@ -28,12 +49,12 @@ public partial class MainViewModel
         var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
         bool applyCpu = game.ApplyCpuLimits;
         bool applyGpu = game.ApplyGpuLimits;
-        int? gpuCap = applyGpu ? game.GpuPowerCapWatts : null;
         tuning.FactoryDefaults.TryGetValue(ProfileManager.ModeToProfileName(game.PowerMode), out var factory);
         if ((applyCpu || applyGpu) && (!IsHardwareTuningEnabled || !tuning.HasFactoryDefaults || factory is null))
         { status = LocalizationService.Get("Tuning_is_unavailable_until_factory_defaults_are_ready"); return false; }
         factory ??= new();
         var saved = ProfileForMode(tuning, game.PowerMode);
+        int? gpuCap = GameGpuCap(saved, applyGpu, game.GpuPowerCapWatts);
         if (applyCpu && (
             game.CpuPl1Watts is not (>= CpuPowerLimitConfiguration.MinPowerLimitWatts and <= CpuPowerLimitConfiguration.MaxPowerLimitWatts) ||
             game.CpuPl2Watts is not (>= CpuPowerLimitConfiguration.MinPowerLimitWatts and <= CpuPowerLimitConfiguration.MaxPowerLimitWatts) ||
@@ -48,9 +69,8 @@ public partial class MainViewModel
         if (gpuCap is < 5 or > 999)
         { status = LocalizationService.Get("GPU_power_limit_is_out_of_range"); return false; }
         bool restoreCpu = applyCpu || saved.ApplyCpuLimits;
-        int pl1 = (saved.ApplyCpuLimits ? saved.CpuPl1Watts ?? factory.CpuPl1Watts : factory.CpuPl1Watts) ?? 0;
-        int pl2 = (saved.ApplyCpuLimits ? saved.CpuPl2Watts ?? factory.CpuPl2Watts : factory.CpuPl2Watts) ?? 0;
-        int tau = (saved.ApplyCpuLimits ? saved.TauSeconds ?? factory.TauSeconds : factory.TauSeconds) ?? 0;
+        var inherited = InheritedCpuLimits(saved, factory);
+        int pl1 = inherited.Pl1 ?? 0, pl2 = inherited.Pl2 ?? 0, tau = inherited.Tau ?? 0;
         if (restoreCpu && (pl1 is < 5 or > 1000 || pl2 is < 5 or > 1000 || tau is < 0 or > 449))
         { status = LocalizationService.Get("The_saved_CPU_profile_cannot_be_restored"); return false; }
         ProcessorPolicyRequest? processorPolicy = game.ApplyCpuProcessorPolicy || game.ApplyCpuBoost
@@ -69,9 +89,9 @@ public partial class MainViewModel
         { status = LocalizationService.Get("Could_not_apply"); return false; }
         plan = new(new(game.PowerMode, game.CpuPl1Watts ?? 0, game.CpuPl2Watts ?? 0, game.TauSeconds ?? 0,
                 ApplyCpuLimits: applyCpu,
-                GpuPowerCapWatts: gpuCap, ManageGpuPowerCap: true, AllowGpuWake: gpuCap.HasValue),
+                GpuPowerCapWatts: gpuCap, ManageGpuPowerCap: true, AllowGpuWake: applyGpu && game.GpuPowerCapWatts.HasValue),
             new(game.PowerMode, pl1, pl2, tau, ApplyCpuLimits: restoreCpu,
-                GpuPowerCapWatts: saved.GpuPowerCapWatts,
+                GpuPowerCapWatts: GameGpuCap(saved, false, null),
                 ManageGpuPowerCap: true),
             processorPolicy);
         return true;

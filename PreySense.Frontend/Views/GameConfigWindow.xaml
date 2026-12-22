@@ -266,7 +266,7 @@
                             <Border x:Name="CpuCard" Style="{StaticResource OriginalSectionPanelStyle}">
                                 <StackPanel>
                                     <StackPanel x:Name="CpuBoostSection">
-                                        <controls:SettingSwitchRow x:Name="CpuBoostSwitch" Title="{loc:Translate CPU_Boost_Tuning}"
+                                        <controls:SettingSwitchRow x:Name="CpuBoostSwitch" Title="{loc:Translate Game_Override_CPU_Boost}"
                                                                    Icon="{StaticResource Lucide.Rocket}"
                                                                    ToggleButton.Checked="CpuBoostSwitch_Changed"
                                                                    ToggleButton.Unchecked="CpuBoostSwitch_Changed"
@@ -283,7 +283,8 @@
 
                                     <StackPanel x:Name="CpuLimitsSection">
                                         <Separator x:Name="CpuLimitsSeparator"/>
-                                        <controls:SettingSwitchRow x:Name="CpuLimitsSwitch" Title="{loc:Translate CPU_Power_Limits}"
+                                        <controls:SettingSwitchRow x:Name="CpuLimitsSwitch" Title="{loc:Translate Game_Override_CPU_Limits}"
+                                                                   ToggleButton.Unchecked="CpuLimitsSwitch_Unchecked"
                                                                    Icon="{StaticResource Lucide.Cpu}" InputAutomationId="GameConfiguration.CpuLimitsSwitch"/>
                                         <StackPanel services:Motion.Reveal="True"
                                                     Visibility="{Binding IsChecked, ElementName=CpuLimitsSwitch, Converter={StaticResource BoolToVis}}">
@@ -307,7 +308,7 @@
 
                                     <StackPanel x:Name="CpuProcessorPolicySection">
                                         <Separator x:Name="CpuProcessorPolicySeparator"/>
-                                        <controls:SettingSwitchRow x:Name="CpuProcessorPolicySwitch" Title="{loc:Translate CPU_Frequency_And_Scheduling}"
+                                        <controls:SettingSwitchRow x:Name="CpuProcessorPolicySwitch" Title="{loc:Translate Game_Override_CPU_Frequency}"
                                                                    Icon="{StaticResource Lucide.SlidersHorizontal}"
                                                                    WarningVisibility="{Binding ShowIntelEpoConflictWarning, Converter={StaticResource BoolToVis}}"
                                                                    WarningToolTip="{Binding IntelEpoConflictBannerText}"
@@ -345,7 +346,9 @@
                             <!-- GPU Card -->
                             <Border x:Name="GpuLimitsSection" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
                                 <StackPanel>
-                                    <controls:SettingSwitchRow x:Name="GpuLimitsSwitch" Title="{loc:Translate GPU_Power_Limit}"
+                                    <controls:SettingSwitchRow x:Name="GpuLimitsSwitch" Title="{loc:Translate Game_Override_GPU_Limit}"
+                                                               ToggleButton.Checked="GpuLimitsSwitch_Changed"
+                                                               ToggleButton.Unchecked="GpuLimitsSwitch_Changed"
                                                                Icon="{StaticResource Lucide.CircuitBoard}" InputAutomationId="GameConfiguration.GpuLimitsSwitch"/>
                                     <StackPanel services:Motion.Reveal="True"
                                                 Visibility="{Binding IsChecked, ElementName=GpuLimitsSwitch, Converter={StaticResource BoolToVis}}">
@@ -368,7 +371,7 @@
                             </Border>
                             <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,8,0,0">
                                 <StackPanel>
-                                    <controls:SettingSwitchRow x:Name="FanOverrideSwitch" Title="{loc:Translate Fan_Control}"
+                                    <controls:SettingSwitchRow x:Name="FanOverrideSwitch" Title="{loc:Translate Game_Override_Fan_Control}"
                                                                Icon="{StaticResource Lucide.Fan}" InputAutomationId="GameConfiguration.FanOverrideSwitch"/>
                                     <StackPanel services:Motion.Reveal="True"
                                                 Visibility="{Binding IsChecked, ElementName=FanOverrideSwitch, Converter={StaticResource BoolToVis}}">

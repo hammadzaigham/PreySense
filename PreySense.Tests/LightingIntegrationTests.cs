@@ -20,6 +20,54 @@ namespace PreySense.Tests;
 public class LightingIntegrationTests
 {
     [TestMethod]
+    [DataRow(OemUsbKeyboardFamily.Acer, 0x0117, 3, 5, 6, 8, 10, 39)]
+    [DataRow(OemUsbKeyboardFamily.Darfon, 0xBA51, 4, 3, 88, 5, 89, 91)]
+    [DataRow(OemUsbKeyboardFamily.Sunrex, 0x666A, 3, 5, 6, 8, 10, 39)]
+    [DataRow(OemUsbKeyboardFamily.Sunrex, 0x667B, 3, 5, 6, 8, 10, 39)]
+    public void PerKeyGallery_UsesDeviceLogicalModesAndOnlySupportedEffects(OemUsbKeyboardFamily family,
+        int pid, int wave, int snake, int ripple, int neon, int rain, int fireball)
+    {
+        var modes = OemUsbLightingProtocol.GetEditorModes(family, (ushort)pid)
+            .Select(m => new LightingModeInfo(m.Id, m.Name, m.SupportsSpeed, m.SupportsColor)).ToList();
+        modes.Add(new(-1, "Static / individual keys"));
+        var keys = Enumerable.Range('A', 26).Select((n, i) => new LightingLedInfo(i, ((char)n).ToString())).ToArray();
+        var host = new LocalLightingEditorHost(Path.GetTempPath());
+        host.SetPerKeyKeyboard(new("usb:test", "Keyboard", "Keyboard", keys, modes, ""));
+        var effects = host.GetEffects(LightingKeyboardTopology.PerKey).ToDictionary(e => e.Id);
+        Assert.AreEqual($"HW:{wave}", effects["kb-wave"].HardwareTag);
+        Assert.AreEqual($"HW:{snake}", effects["kb-snake"].HardwareTag);
+        Assert.AreEqual($"HW:{ripple}", effects["kb-ripple"].HardwareTag);
+        Assert.AreEqual($"HW:{neon}", effects["kb-neon"].HardwareTag);
+        Assert.AreEqual(pid == 0x667B ? "Rainbow Cycle" : "Neon", effects["kb-neon"].DefaultName);
+        Assert.AreEqual($"HW:{rain}", effects["kb-raindrop"].HardwareTag);
+        Assert.AreEqual($"HW:{fireball}", effects["kb-fireball"].HardwareTag);
+        Assert.AreEqual("HW:41", effects["kb-heartbeat"].HardwareTag);
+        Assert.IsTrue(effects.ContainsKey("static"));
+        Assert.IsFalse(effects.ContainsKey("kb-static"));
+        Assert.AreEqual(family != OemUsbKeyboardFamily.Sunrex, effects.ContainsKey("kb-spot"));
+        Assert.AreEqual(family != OemUsbKeyboardFamily.Sunrex, effects.ContainsKey("kb-star"));
+        Assert.AreEqual(family == OemUsbKeyboardFamily.Sunrex ? "HW:42" : null, effects["dazzling"].HardwareTag);
+        Assert.AreEqual(family == OemUsbKeyboardFamily.Sunrex ? "HW:43" : null, effects["blue-matrix"].HardwareTag);
+        Assert.AreEqual("HW:4", host.GetEffects(LightingKeyboardTopology.ThreeZone).Single(e => e.Id == "kb-ripple").HardwareTag);
+    }
+
+    [TestMethod]
+    public void PerKeySoftwareEffects_UseIndependentColorsAndSparseBluePulses()
+    {
+        var frame = new Frame();
+        var settings = new EffectSettings();
+        var context = new EffectContext(0.5, 0.5, 0.016, settings, null, []);
+        new DazzlingEffect().Render(frame, context);
+        Assert.IsTrue(KeyGeometry.Cells.All(c => frame[c] != LightingRgb.Black));
+        Assert.IsGreaterThan(30, KeyGeometry.Cells.Select(c => frame[c]).Distinct().Count());
+        frame.Fill(LightingRgb.Black);
+        new BlueMatrixEffect().Render(frame, context);
+        var lit = KeyGeometry.Cells.Where(c => frame[c] != LightingRgb.Black).ToArray();
+        Assert.IsInRange(4, 5, lit.Length);
+        Assert.IsTrue(lit.All(c => frame[c].B > frame[c].G && frame[c].R == 0));
+    }
+
+    [TestMethod]
     public void PreySenseKeyPressSource_ReusesActiveKeyboardHookWithoutRepeatsOrAltGrFakeCtrl()
     {
         KeyboardActivity.RegisterScanHook();

@@ -16,6 +16,7 @@ public sealed class OemLightingController : IDisposable
     private readonly Dictionary<string, Device> _devices = new(StringComparer.Ordinal);
     private readonly List<IDisposable> _transports = new();
     private IReadOnlyList<AcerEcLightingDevice> _ecDevices = Array.Empty<AcerEcLightingDevice>();
+    public bool RequiresDisplayWakeRecovery => _ecDevices.Any(device => device.RequiresDisplayWakeRecovery);
     private bool _discovered, _discovering, _disposed;
     private IReadOnlyList<LightingDeviceInfo>? _deviceSnapshot;
 

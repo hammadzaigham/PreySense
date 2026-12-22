@@ -1172,6 +1172,21 @@
   <data name="Game_Launcher" xml:space="preserve">
     <value>游戏启动器</value>
   </data>
+  <data name="Game_Override_CPU_Boost" xml:space="preserve">
+    <value>覆盖 CPU 睿频设置</value>
+  </data>
+  <data name="Game_Override_CPU_Frequency" xml:space="preserve">
+    <value>覆盖 CPU 频率</value>
+  </data>
+  <data name="Game_Override_Fan_Control" xml:space="preserve">
+    <value>覆盖风扇控制</value>
+  </data>
+  <data name="Game_Override_CPU_Limits" xml:space="preserve">
+    <value>覆盖 CPU 功耗限制</value>
+  </data>
+  <data name="Game_Override_GPU_Limit" xml:space="preserve">
+    <value>覆盖 GPU 功耗限制</value>
+  </data>
   <data name="Game_Tuning" xml:space="preserve">
     <value>游戏调校</value>
   </data>

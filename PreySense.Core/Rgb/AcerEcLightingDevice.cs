@@ -50,6 +50,7 @@ public sealed class AcerEcLightingDevice : IDisposable
     private readonly Func<IPhysicalMemoryByteAccess?>? _physicalMemoryProvider;
     private readonly Action<uint>? _invokeSysInfo;
     private readonly bool _requiresPseeEnable;
+    internal bool RequiresDisplayWakeRecovery => IsKeyboard && _requiresPseeEnable;
     private readonly Action? _disposeAction;
     private bool _disposed;
     private bool _keyboardInitialized;

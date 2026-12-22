@@ -17,6 +17,7 @@ namespace PreySense.Frontend
     {
         private Services.KeyboardHook? _keyboardHook;
         private Services.BuiltInKeyboardWatcher? _builtInKeyboardWatcher;
+        private SessionDisplayWatcher? _sessionDisplayWatcher;
         private GlobalHotkeyRegistration? _globalHotkeys;
 
         internal bool IsHotkeyRegistered(HotkeyAction action) => _globalHotkeys?.IsRegistered(action) == true;
@@ -177,7 +178,7 @@ namespace PreySense.Frontend
                                 mvm.HandleModeKeyPressed();
                         });
                     },
-                    onBrightnessDelta: delta => (DataContext as MainViewModel)?.HandleFnBrightness(delta, "Keyboard"));
+                    onBrightnessDelta: delta => RunOnUi(() => (DataContext as MainViewModel)?.HandleFnBrightness(delta, "Keyboard")));
             }
             catch { }
 
@@ -200,7 +201,10 @@ namespace PreySense.Frontend
             OnUpdateStateChanged(null, EventArgs.Empty);
 
             if (_hwndSource is not null)
+            {
                 _globalHotkeys = new GlobalHotkeyRegistration(_hwndSource, InvokeHotkey);
+                _sessionDisplayWatcher = new SessionDisplayWatcher(_hwndSource, vm.OnSessionDisplayChanged);
+            }
 
             // Setup built-in keyboard wake isolation & HID hotkeys after hardware provider selection.
             try
@@ -239,6 +243,8 @@ namespace PreySense.Frontend
             _keyboardHook = null;
             _builtInKeyboardWatcher?.Dispose();
             _builtInKeyboardWatcher = null;
+            _sessionDisplayWatcher?.Dispose();
+            _sessionDisplayWatcher = null;
             _globalHotkeys?.Dispose();
             _globalHotkeys = null;
             if (_trayIconManager != null)

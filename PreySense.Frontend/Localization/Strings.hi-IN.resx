@@ -1172,6 +1172,21 @@
   <data name="Game_Launcher" xml:space="preserve">
     <value>गेम लॉन्चर</value>
   </data>
+  <data name="Game_Override_CPU_Boost" xml:space="preserve">
+    <value>CPU बूस्ट सेटिंग बदलें</value>
+  </data>
+  <data name="Game_Override_CPU_Frequency" xml:space="preserve">
+    <value>CPU फ़्रीक्वेंसी बदलें</value>
+  </data>
+  <data name="Game_Override_Fan_Control" xml:space="preserve">
+    <value>पंखे का नियंत्रण बदलें</value>
+  </data>
+  <data name="Game_Override_CPU_Limits" xml:space="preserve">
+    <value>CPU की पावर सीमाएँ बदलें</value>
+  </data>
+  <data name="Game_Override_GPU_Limit" xml:space="preserve">
+    <value>GPU की पावर सीमा बदलें</value>
+  </data>
   <data name="Game_Tuning" xml:space="preserve">
     <value>गेम ट्यूनिंग</value>
   </data>

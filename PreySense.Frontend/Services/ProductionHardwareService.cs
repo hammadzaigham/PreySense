@@ -881,10 +881,12 @@ namespace PreySense.Frontend.Services
         private void OnBuiltInKeyDownWithScan(uint scanCode, bool extended, uint vkCode)
         {
             if (!_lightingEngine.IsValueCreated) return;
-            var engine = _lightingEngine.Value;
-            // While idle-dimmed, _ownedKeySource is unbound; forward the waking keystroke directly
-            // so the first key after sleep/idle still triggers reactive typing effects.
-            if (!engine.HasActiveKeySource
+            WakeLightingWithKey(_lightingEngine.Value, scanCode, extended, vkCode);
+        }
+
+        internal static void WakeLightingWithKey(UnifiedLightingEngine engine, uint scanCode, bool extended, uint vkCode)
+        {
+            if (engine.TryWakeFromInput()
                 && engine.NeedsKeys
                 && PreySense.Lighting.Layout.ScanCodes.CellFor((int)scanCode, extended, vkCode) is int cell)
             {
@@ -893,6 +895,7 @@ namespace PreySense.Frontend.Services
         }
 
         public bool IsRgbAvailable => _lightingDiscoveryCompleted ? _isRgbAvailable : (_wmi.IsEnekRgbAvailable || _wmi.OemLighting.HasKeyboard);
+        public bool RequiresDisplayWakeLightingRecovery => _wmi.OemLighting.RequiresDisplayWakeRecovery;
         public System.Collections.Generic.IReadOnlyList<LightingDeviceInfo> DiscoverLightingDevices(bool refresh = false) =>
             _wmi.OemLighting.Discover(refresh: refresh);
         public int? TryGetLightingDeviceBrightness(string deviceId) =>

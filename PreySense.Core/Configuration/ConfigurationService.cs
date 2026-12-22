@@ -90,11 +90,18 @@ namespace PreySense.Core.Configuration
         public PreySenseConfig GetCurrent()
         {
             lock (_gate)
-            {
-                var clone = Clone(_currentConfig);
-                HydrateCredentials(clone);
-                return clone;
-            }
+                return CloneWithCredentials();
+        }
+
+        /// <summary>Only the resolver settings, without cloning the game library for each visible card.</summary>
+        public GamesConfig GetArtworkSettings()
+        {
+            lock (_gate)
+                return new GamesConfig
+                {
+                    ArtworkCacheEnabled = _currentConfig.Games.ArtworkCacheEnabled,
+                    SteamGridDbApiKey = ReadCredential(_currentConfig.Games.SteamGridDbApiKeyProtected)
+                };
         }
 
         internal JsonElement? GetAdvancedCpuTuning()
@@ -118,6 +125,8 @@ namespace PreySense.Core.Configuration
                 ThrowIfDisposed();
                 long nextRevision = _revision + 1;
                 _currentConfig = LoadOrInitialize();
+                CancelCoalesceLocked();
+                _persistPending = false;
                 _revision = nextRevision;
                 _persistedRevision = _revision;
                 return CloneWithCredentials();
@@ -498,6 +507,12 @@ namespace PreySense.Core.Configuration
                 if (document.RootElement.ValueKind != JsonValueKind.Object)
                     throw new InvalidDataException("Configuration root must be a JSON object.");
 
+                // Deserialization is case-insensitive. Do not accept a second version
+                // that contradicts the one used for the compatibility check.
+                if (document.RootElement.EnumerateObject().Count(p =>
+                        p.Name.Equals(nameof(PreySenseConfig.SchemaVersion), StringComparison.OrdinalIgnoreCase)) > 1)
+                    throw new InvalidDataException("Duplicate SchemaVersion. The file was not modified.");
+
                 int schemaVersion = 0;
                 if (document.RootElement.TryGetProperty(nameof(PreySenseConfig.SchemaVersion), out var version)
                     && version.TryGetInt32(out int parsed))
@@ -573,7 +588,9 @@ namespace PreySense.Core.Configuration
             loaded.Tuning.FactoryDefaults ??= new();
             if (loaded.Tuning.AdapterPowerPresetVersion < 1)
             {
-                if (loaded.Tuning.AdapterPowerLimitWatts == 330)
+                // Fresh v3.4.6.6 configurations could save an explicit confirmation before
+                // the first reload initialized the preset version. Older presets lack it.
+                if (loaded.Tuning.AdapterPowerLimitWatts == 330 && loaded.Tuning.AdapterPowerLimitConfirmedWatts != 330)
                     loaded.Tuning.AdapterPowerLimitWatts = null;
                 loaded.Tuning.AdapterPowerPresetVersion = 1;
             }
@@ -797,34 +814,33 @@ namespace PreySense.Core.Configuration
             return clone;
         }
 
-        private void HydrateCredentials(PreySenseConfig config)
+        private void HydrateCredentials(PreySenseConfig config) =>
+            config.Games.SteamGridDbApiKey = ReadCredential(config.Games.SteamGridDbApiKeyProtected);
+
+        private string? ReadCredential(string? protectedValue)
         {
-            config.Games.SteamGridDbApiKey = null;
-            string? protectedValue = config.Games.SteamGridDbApiKeyProtected;
             if (string.IsNullOrWhiteSpace(protectedValue))
             {
                 _cachedProtectedKey = null;
                 _cachedPlaintextKey = null;
-                return;
+                return null;
             }
 
             if (string.Equals(_cachedProtectedKey, protectedValue, StringComparison.Ordinal))
-            {
-                config.Games.SteamGridDbApiKey = _cachedPlaintextKey;
-                return;
-            }
+                return _cachedPlaintextKey;
 
             try
             {
                 string plain = DpapiStringProtector.UnprotectFromBase64(protectedValue);
                 _cachedProtectedKey = protectedValue;
                 _cachedPlaintextKey = plain;
-                config.Games.SteamGridDbApiKey = plain;
+                return plain;
             }
             catch (Exception ex)
             {
                 AppLogger.Error($"Credential hydrate failed: {ex.Message}");
                 // Leave plaintext null; keep Protected so the blob is not wiped on decrypt failure.
+                return null;
             }
         }
 
@@ -904,6 +920,7 @@ namespace PreySense.Core.Configuration
 
         private void RaiseChangedLocked(ConfigurationPersistKind kind, string? origin, Exception? error = null)
         {
+            if (ConfigurationChanged is null) return;
             var args = new ConfigurationChangeEventArgs
             {
                 Revision = _revision,

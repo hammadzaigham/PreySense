@@ -2,6 +2,12 @@
 
 This document records the static binary and physical hardware evidence used to group Acer Predator and Nitro models by equivalent EC handlers. All static counts below were measured with `tools/hardware-research/analyze_ec_batch.py` against deduplicated EC images.
 
+## Game power limits and adapter preset persistence
+
+Game profiles resolve CPU and GPU limits before dispatch to the existing hardware backends. The same policy covers Quanta Predator (including FTYPE, Macan, ZPC, Discovery, ZGRJ and ZPD), Quanta Nitro and Compal ProjectHook. ERM4 factory readings and non-ERM4 vBIOS maxima can initialize an editor. Neither establishes a user cap. The GPU backend retains its existing power-source, sleep, ownership and restoration checks.
+
+A confirmed 330 W adapter selection survives the first configuration reload only with a matching 330 W confirmation. Each family still requires its existing preset qualification and source checks. ZPD 330 W remains blocked pending input-current calibration, and read-only Panther Lake paths remain read-only. No register layouts or write sequences changed. These changes have configuration and simulated GPU coverage.
+
 ## Group 1: Quanta ITE IT5570 `12x11` + Direct EFN1/EFN2 (`PHN16S-71` ↔ `PHN16-73`)
 
 - **Models:** `Predator PHN16S-71` (`ZBJ-KQ` EC 1.08, `sha256=8152e02dd2bb046ae363431f56ca82481cb6b78aa1646579d2dedcfee809ef11`) and `Predator PHN16-73` (`Macan_ARX` / `ZBJ-ACD` EC 1.08, live hardware).

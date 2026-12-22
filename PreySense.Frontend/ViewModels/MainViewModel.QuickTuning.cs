@@ -83,7 +83,7 @@ public partial class MainViewModel
 
     private int? ResolveQuickTuningInheritedGpuWatts(byte mode, Core.Configuration.ModeTuningConfig saved)
     {
-        int? target = ResolveDefaultGpuPowerCapTarget(GpuModeIndex(mode), saved.GpuPowerCapWatts);
+        int? target = ResolveDefaultGpuPowerCapTarget(GpuModeIndex(mode), GameGpuCap(saved, false, null));
         if (GetQuickTuningGpuRange() is { } range)
         {
             int fallback = target is > 0 ? target.Value : range.Maximum;
@@ -118,7 +118,7 @@ public partial class MainViewModel
         var activeProfile = _exclusiveGameSession.ActiveProfile;
 
         bool profileCpuLimits = activeProfile?.ApplyCpuLimits ?? plan.Apply.ApplyCpuLimits;
-        bool profileGpuLimits = activeProfile?.ApplyGpuLimits ?? plan.Apply.GpuPowerCapWatts.HasValue;
+        bool profileGpuLimits = activeProfile is { ApplyGpuLimits: true, GpuPowerCapWatts: not null };
         bool profileProcessorPolicy = activeProfile?.ApplyCpuProcessorPolicy ?? false;
         bool profileCpuBoost = activeProfile?.ApplyCpuBoost ?? false;
 
@@ -127,9 +127,10 @@ public partial class MainViewModel
         bool applyCpuProcessorPolicy = _quickTuningEdits.ApplyCpuProcessorPolicy ?? profileProcessorPolicy;
         bool applyCpuBoost = _quickTuningEdits.ApplyCpuBoost ?? profileCpuBoost;
 
-        int inheritedPl1 = (saved.ApplyCpuLimits ? saved.CpuPl1Watts : null) ?? factory?.CpuPl1Watts ?? Pl1Watts;
-        int inheritedPl2 = (saved.ApplyCpuLimits ? saved.CpuPl2Watts : null) ?? factory?.CpuPl2Watts ?? Pl2Watts;
-        int inheritedTau = (saved.ApplyCpuLimits ? saved.TauSeconds : null) ?? factory?.TauSeconds ?? TauSeconds;
+        var inherited = InheritedCpuLimits(saved, factory);
+        int inheritedPl1 = inherited.Pl1 ?? Pl1Watts;
+        int inheritedPl2 = inherited.Pl2 ?? Pl2Watts;
+        int inheritedTau = inherited.Tau ?? TauSeconds;
         int? inheritedGpu = ResolveQuickTuningInheritedGpuWatts(mode, saved);
 
         int cpuPl1 = applyCpuLimits
@@ -148,7 +149,7 @@ public partial class MainViewModel
 
         int cpuTau = applyCpuLimits
             ? ((originalMode && plan.Apply.ApplyCpuLimits ? (int?)plan.Apply.Tau : null)
-                ?? activeProfile?.TauSeconds
+                ?? (profileCpuLimits ? activeProfile?.TauSeconds : null)
                 ?? inheritedTau)
             : inheritedTau;
 
@@ -244,7 +245,8 @@ public partial class MainViewModel
                     bool hadApplyCpuBoost = current.ApplyCpuBoost;
                     int? overrideCpuBoostMode = hadApplyCpuBoost ? current.CpuBoostMode : null;
 
-                    if (!await SwitchGameModeAsync(mode))
+                    if (!await SwitchGameModeAsync(mode, manageGpuPowerCap: !hadApplyGpuLimits,
+                        applySavedCpuLimits: !hadApplyCpuLimits))
                         return LocalizationService.Get("Could_not_switch_Acer_mode");
                     switchedMode = true;
 
@@ -319,14 +321,15 @@ public partial class MainViewModel
 
                 bool disablingCpu = change.ApplyCpuLimits == false;
                 bool applyingCpu = !disablingCpu && (change.ApplyCpuLimits == true || change.CpuPl1Watts.HasValue || change.CpuPl2Watts.HasValue);
+                var inherited = InheritedCpuLimits(saved, factory);
                 int pl1 = disablingCpu
-                    ? ((saved.ApplyCpuLimits ? saved.CpuPl1Watts : null) ?? factory?.CpuPl1Watts ?? current.CpuPl1Watts)
+                    ? inherited.Pl1 ?? current.CpuPl1Watts
                     : (change.CpuPl1Watts ?? current.CpuPl1Watts);
                 int pl2 = disablingCpu
-                    ? ((saved.ApplyCpuLimits ? saved.CpuPl2Watts : null) ?? factory?.CpuPl2Watts ?? current.CpuPl2Watts)
+                    ? inherited.Pl2 ?? current.CpuPl2Watts
                     : (change.CpuPl2Watts ?? current.CpuPl2Watts);
                 int tau = disablingCpu
-                    ? ((saved.ApplyCpuLimits ? saved.TauSeconds : null) ?? factory?.TauSeconds ?? current.CpuTauSeconds)
+                    ? inherited.Tau ?? current.CpuTauSeconds
                     : current.CpuTauSeconds;
 
                 int maxCpuWatts = disablingCpu ? 1000 : CpuPowerLimitConfiguration.MaxPowerLimitWatts;

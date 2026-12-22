@@ -18,6 +18,38 @@ namespace PreySense.Tests;
 public sealed class ResumeLightingRecoveryTests
 {
     [TestMethod]
+    public void DisplayWake_WithoutResume_OnlyRestoresAffectedKeyboardsOncePerCycle() => RunWithSavedCustomColor(() =>
+    {
+        var hw = new FakeResumeLightingHardware { RequiresDisplayWakeLightingRecovery = true };
+        using var vm = new MainViewModel(hw)
+        {
+            ResumeLightingRecoveryDelays = [TimeSpan.FromMilliseconds(10)]
+        };
+        vm.OnSessionDisplayChanged(1);
+        vm.OnSessionDisplayChanged(2);
+        vm.OnSessionDisplayChanged(1);
+        Assert.IsNull(vm.LastResumeLightingRecoveryTask);
+        vm.OnSessionDisplayChanged(0);
+        vm.OnSessionDisplayChanged(2);
+        Assert.IsNull(vm.LastResumeLightingRecoveryTask);
+        vm.OnSessionDisplayChanged(1);
+        var recovery = vm.LastResumeLightingRecoveryTask;
+        Assert.IsNotNull(recovery);
+        vm.OnSessionDisplayChanged(1);
+        Assert.AreSame(recovery, vm.LastResumeLightingRecoveryTask);
+        WaitWithDispatcherPump(recovery);
+        Assert.HasCount(1, hw.ZoneWrites);
+        Assert.AreEqual(Color.FromArgb(0xAB, 0xCD, 0xEF), hw.ZoneWrites[0].Z1);
+        Assert.AreEqual(40, hw.ZoneWrites[0].Brightness);
+        Assert.Contains(60, hw.TimeoutWrites);
+
+        hw.RequiresDisplayWakeLightingRecovery = false;
+        vm.OnSessionDisplayChanged(0);
+        vm.OnSessionDisplayChanged(1);
+        Assert.AreSame(recovery, vm.LastResumeLightingRecoveryTask);
+    });
+
+    [TestMethod]
     public void Resume_RestoresLightingAndTimeout_WhenPowerSourceIsUnknown() => RunWithSavedCustomColor(() =>
     {
         var hw = new FakeResumeLightingHardware { PowerSource = PowerSourceKind.Unknown };
@@ -299,6 +331,7 @@ public sealed class ResumeLightingRecoveryTests
 
     private sealed class FakeResumeLightingHardware : MockHardwareService, IHardwareService
     {
+        public bool RequiresDisplayWakeLightingRecovery { get; set; }
         public PowerSourceKind PowerSource { get; set; } = PowerSourceKind.Ac;
         public bool ThrowOnGetPowerSource { get; set; }
         public int SimulateFirmwareResetAfterWriteCount { get; set; }

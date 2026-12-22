@@ -351,7 +351,7 @@ public partial class GamesWindow : Window
         _isLoadingSteamGridDbKey = true;
         try
         {
-            SteamGridDbApiKeyBox.Password = ConfigurationService.Instance.GetCurrent().Games?.SteamGridDbApiKey ?? string.Empty;
+            SteamGridDbApiKeyBox.Password = ConfigurationService.Instance.GetArtworkSettings().SteamGridDbApiKey ?? string.Empty;
         }
         finally
         {
@@ -407,7 +407,7 @@ public partial class GamesWindow : Window
         }
 
         string? nextKey = string.IsNullOrWhiteSpace(trimmed) ? null : trimmed;
-        string? currentKey = ConfigurationService.Instance.GetCurrent().Games?.SteamGridDbApiKey;
+        string? currentKey = ConfigurationService.Instance.GetArtworkSettings().SteamGridDbApiKey;
         string? normalizedCurrent = string.IsNullOrWhiteSpace(currentKey) ? null : currentKey.Trim();
 
         if (string.Equals(nextKey, normalizedCurrent, StringComparison.Ordinal))
@@ -443,6 +443,8 @@ public partial class GamesWindow : Window
             var added = _viewModel.AddGameProfilePath(picker.FileName);
             if (added is not null)
                 UpdateStatusBanner(LocalizationService.Format("Added_0", added.DisplayName));
+            else
+                UpdateStatusBanner(LocalizationService.Get("Settings_Save_Failed"));
         }
     }
 
@@ -452,8 +454,7 @@ public partial class GamesWindow : Window
         var dialog = new GameDiscoveryDialog(GameDiscoveryMode.FolderScan, _viewModel) { Owner = this };
         if (dialog.ShowDialog() == true && dialog.SelectedProfiles.Count > 0)
         {
-            int added = _viewModel.AddDiscoveredGameProfiles(dialog.SelectedProfiles);
-            UpdateStatusBanner(LocalizationService.Format(added == 1 ? "Imported_Game_One" : "Imported_Games_Many", added));
+            ShowImportResult(_viewModel.AddDiscoveredGameProfiles(dialog.SelectedProfiles));
         }
     }
 
@@ -473,10 +474,13 @@ public partial class GamesWindow : Window
         var dialog = new GameDiscoveryDialog(GameDiscoveryMode.StoreImport, _viewModel, store) { Owner = this };
         if (dialog.ShowDialog() == true && dialog.SelectedProfiles.Count > 0)
         {
-            int added = _viewModel.AddDiscoveredGameProfiles(dialog.SelectedProfiles);
-            UpdateStatusBanner(LocalizationService.Format(added == 1 ? "Imported_Game_One" : "Imported_Games_Many", added));
+            ShowImportResult(_viewModel.AddDiscoveredGameProfiles(dialog.SelectedProfiles));
         }
     }
+
+    private void ShowImportResult(int? added) => UpdateStatusBanner(added is int count
+        ? LocalizationService.Format(count == 1 ? "Imported_Game_One" : "Imported_Games_Many", count)
+        : LocalizationService.Get("Settings_Save_Failed"));
 
     private async void ClearCache_Click(object sender, RoutedEventArgs e)
     {

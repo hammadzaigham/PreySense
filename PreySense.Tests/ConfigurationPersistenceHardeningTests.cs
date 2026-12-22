@@ -24,6 +24,63 @@ public class ConfigurationPersistenceHardeningTests
     }
 
     [TestMethod]
+    [DataRow(330, 330)]
+    [DataRow(230, null)]
+    [DataRow(null, null)]
+    public void FirstLaunch_OnlyKeepsExplicitlyConfirmed330WAfterRestart(int? confirmed, int? expected)
+    {
+        using (var service = new ConfigurationService(_path))
+        {
+            service.Update(c =>
+            {
+                c.Tuning.AdapterPowerLimitWatts = 330;
+                c.Tuning.AdapterPowerLimitConfirmedWatts = confirmed;
+            });
+        }
+        using var reopened = new ConfigurationService(_path);
+        var tuning = reopened.GetCurrent().Tuning;
+        Assert.AreEqual(expected, tuning.AdapterPowerLimitWatts);
+        Assert.AreEqual(1, tuning.AdapterPowerPresetVersion);
+        Assert.AreEqual(confirmed, tuning.AdapterPowerLimitConfirmedWatts);
+    }
+
+    [TestMethod]
+    public void Reload_WithPendingEdit_DoesNotRecreateDeletedConfiguration()
+    {
+        using var service = new ConfigurationService(_path, coalesceDelay: TimeSpan.FromSeconds(30));
+        service.Update(c => c.General.Language = "es-ES");
+        service.ScheduleUpdate(c => c.General.Language = "fr-FR");
+        File.Delete(_path);
+        Assert.AreEqual("en-US", service.Reload().General.Language);
+        Assert.IsTrue(service.Flush().SkippedUnchanged);
+        Assert.IsFalse(File.Exists(_path));
+    }
+
+    [TestMethod]
+    public void AmbiguousSchemaVersion_IsRejectedWithoutRewritingFile()
+    {
+        const string json = """{"SchemaVersion":4,"schemaVersion":5,"futureSetting":true}""";
+        File.WriteAllText(_path, json);
+        Assert.Throws<InvalidOperationException>(() => new ConfigurationService(_path));
+        Assert.AreEqual(json, File.ReadAllText(_path));
+    }
+
+    [TestMethod]
+    public void ArtworkSettings_TrackCredentialChangesWithoutIncludingProfilesOrProtectedData()
+    {
+        using var service = new ConfigurationService(_path);
+        service.Update(c => c.Games.Profiles.Add(new() { DisplayName = "Fixture" }));
+        service.SetSteamGridDbApiKey("fixture-key");
+        var artwork = service.GetArtworkSettings();
+        Assert.AreEqual("fixture-key", artwork.SteamGridDbApiKey);
+        Assert.IsNull(artwork.SteamGridDbApiKeyProtected);
+        Assert.IsEmpty(artwork.Profiles);
+        service.SetSteamGridDbApiKey(null);
+        Assert.IsNull(service.GetArtworkSettings().SteamGridDbApiKey);
+        Assert.HasCount(1, service.GetCurrent().Games.Profiles);
+    }
+
+    [TestMethod]
     public void ScheduleUpdate_CoalescesThenFlushPersists()
     {
         var service = new ConfigurationService(_path, coalesceDelay: TimeSpan.FromMilliseconds(50));

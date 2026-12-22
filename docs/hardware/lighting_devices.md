@@ -17,6 +17,12 @@ Single-color, individual key/LED colors, brightness, hardware effects, speed, an
 
 ## Transports
 
+The per-key gallery matches hardware effects by their OEM names and saves the device's logical mode number. Acer and Sunrex use 3 for Wave and 5 for Snake. Darfon uses 4 for Wave, 3 for Snake, 88 for Ripple, 5 for Neon, 89 for Raindrop and 91 for Fireball. Sunrex 667B keeps its Wave and color-cycle wire translations. Static uses the existing individual-key editor. Unsupported hardware modes are omitted. Sunrex advertises Dazzling and Matrix as modes 42 and 43. Other per-key keyboards use software crossfades and sparse blue pulses based on the reported appearance. Matrix Rain remains separate.
+
+Typing effects and overlays share one press and release stream across per-key USB and three- and four-zone keyboards. When built-in wake isolation is available, foreground and background Raw Input drive typing and only built-in presses reset the idle timer. Otherwise the global keyboard hook supplies both. No key events are recorded.
+
+For [#184](https://github.com/hammadzaigham/PreySense/issues/184), an interactive session display off/on transition also schedules the existing delayed lighting recovery on the PSEE-gated PT314-51s EC keyboard. A full Windows resume takes precedence. The fallback leaves power modes, fans and tuning alone. Other EC keyboards, HID, ENEK, USB and service-backed devices retain normal resume recovery because they lack the verified Clubman PSEE reset behavior. Confirm the physical result on PT314-51s after idle standby with the same process running, including the display wake and subsequent PSEE verification entries in the log.
+
 | Transport | Confirmed capability boundary |
 | --- | --- |
 | Acer KYD100 HID / ENEK | A1 advertises targets; descriptor-sized A2/A3 queries confirm count and effect mask. Only validated A4 layouts and targets are writable. Supports advertised keyboard, general/front/left/right/rear bars, cover/base/general logo, and mode/turbo-key targets. |

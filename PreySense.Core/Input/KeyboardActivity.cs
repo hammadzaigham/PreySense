@@ -25,7 +25,26 @@ namespace PreySense.Helpers
         public static void RegisterScanHook() => Interlocked.Increment(ref _activeScanHooks);
         public static void UnregisterScanHook() => Interlocked.Decrement(ref _activeScanHooks);
 
-        public static void SetBuiltInWakeIsolationActive(bool active) => _builtInWakeIsolationActive = active;
+        public static void SetBuiltInWakeIsolationActive(bool active)
+        {
+            if (_builtInWakeIsolationActive == active) return;
+            _builtInWakeIsolationActive = active;
+            ResetHeldScanKeys();
+        }
+
+        // Use one make/break stream. Windows delivers the same press to both the low-level
+        // hook and Raw Input. Only the idle timer needs the originating device's identity.
+        public static void NoteKeyboardTransition(uint scanCode, bool extended, bool isKeyDown, uint vkCode,
+            bool fromRawInput, bool builtIn = false)
+        {
+            if (fromRawInput != _builtInWakeIsolationActive) return;
+
+            // Deliver to the current subscriber before waking. When idle it is unbound,
+            // and the wake handler owns this first press even if the worker rebinds immediately.
+            NotePhysicalScanKey(scanCode, extended, isKeyDown, vkCode);
+            if (isKeyDown && (!fromRawInput || builtIn))
+                NoteBuiltInKeyDown(scanCode, extended, vkCode);
+        }
 
         public static void ResetHeldScanKeys()
         {
@@ -49,16 +68,6 @@ namespace PreySense.Helpers
         public static void NoteBuiltInKeyDown(uint scanCode, bool extended, uint vkCode)
         {
             NoteActivity();
-            var handlers = KeyDown;
-            if (handlers != null)
-            {
-                foreach (Action subscriber in handlers.GetInvocationList())
-                {
-                    try { subscriber(); }
-                    catch { }
-                }
-            }
-
             if (scanCode != 0 || vkCode != 0)
             {
                 var detailHandlers = BuiltInKeyDownDetails;
@@ -69,6 +78,16 @@ namespace PreySense.Helpers
                         try { subscriber(scanCode & 0xFFu, extended, vkCode); }
                         catch { }
                     }
+                }
+            }
+
+            var handlers = KeyDown;
+            if (handlers != null)
+            {
+                foreach (Action subscriber in handlers.GetInvocationList())
+                {
+                    try { subscriber(); }
+                    catch { }
                 }
             }
         }

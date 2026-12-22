@@ -10,6 +10,7 @@ using PreySense.Lighting.Audio;
 using PreySense.Lighting.Engine;
 using PreySense.Lighting.Layout;
 using PreySense.Lighting.Profiles;
+using PreySense.Rgb;
 using EngineRgb = PreySense.Lighting.Rgb;
 using EngineFrame = PreySense.Lighting.Frame;
 
@@ -109,6 +110,8 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     private readonly HashSet<object> _livePreviewOwners = [];
     private UnifiedLightingEngine? _engine;
     private LightingKeyboardTopology _topology = LightingKeyboardTopology.PerKey;
+    private LightingDeviceInfo? _keyboard;
+    private IReadOnlyList<LightingEffectDescriptor>? _deviceCatalog;
 
     public event EventHandler? FavoritesChanged;
     public event EventHandler? AnimationsChanged;
@@ -188,7 +191,49 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     public IReadOnlyList<LightingEffectDescriptor> GetEffects(LightingKeyboardTopology topology)
     {
         _topology = topology;
-        return topology == LightingKeyboardTopology.PerKey ? PerKeyCatalog.Value : ZoneCatalog.Value;
+        return topology == LightingKeyboardTopology.PerKey ? _deviceCatalog ?? PerKeyCatalog.Value : ZoneCatalog.Value;
+    }
+
+    internal void SetPerKeyKeyboard(LightingDeviceInfo keyboard)
+    {
+        if (ReferenceEquals(keyboard, _keyboard)) return;
+        _keyboard = keyboard;
+        var modes = keyboard.GetEditorModes();
+        var catalog = new List<LightingEffectDescriptor>();
+        foreach (var effect in PerKeyCatalog.Value)
+        {
+            if (!effect.IsHardwareEffect && effect.Id is not ("dazzling" or "blue-matrix"))
+            {
+                catalog.Add(effect);
+                continue;
+            }
+
+            string key = effect.Id switch
+            {
+                "blue-matrix" => "matrix",
+                "dazzling" => "dazzling",
+                _ => effect.Id[3..]
+            };
+            var mode = modes.FirstOrDefault(m => m.Value > 0 && OemUsbLightingProtocol.EffectKey(m.Name) == key);
+            if (mode is null)
+            {
+                if (!effect.IsHardwareEffect) catalog.Add(effect);
+                continue;
+            }
+            bool colorCycle = mode.Name.Equals("Color Cycle", StringComparison.OrdinalIgnoreCase);
+            catalog.Add(effect with
+            {
+                DefaultName = colorCycle ? "Rainbow Cycle" : effect.DefaultName,
+                LocalizationKey = colorCycle ? "Rainbow_Cycle" : effect.LocalizationKey,
+                Category = LightingCategoryIds.Keyboard,
+                IsHardwareEffect = true,
+                HardwareTag = $"HW:{mode.Value}",
+                UsesColor = mode.SupportsColorFields,
+                SupportsSpeed = mode.SupportsSpeed,
+                SupportsDirection = mode.SupportsDirection
+            });
+        }
+        _deviceCatalog = catalog;
     }
 
     public IReadOnlyList<LightingEffectDescriptor> GetOverlayEffects(LightingKeyboardTopology topology) =>
@@ -328,7 +373,7 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
             cells[i] = LightingRgb.FromEngineRgb(src[i]);
     }
 
-    private static IEffect? ResolveEngineEffect(string effectId)
+    private IEffect? ResolveEngineEffect(string effectId)
     {
         if (string.IsNullOrWhiteSpace(effectId)) return Effects.Static;
         if (effectId.Equals("mode", StringComparison.OrdinalIgnoreCase)
@@ -352,6 +397,8 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
             };
         }
 
+        if (_keyboard != null && _topology == LightingKeyboardTopology.PerKey && Effects.Find(effectId) is KeyboardEffect keyboard)
+            return keyboard;
         if (effectId.Equals("kb-breathing", StringComparison.OrdinalIgnoreCase))
             return BreathingPreviewEffect;
         if (effectId.Equals("kb-ripple", StringComparison.OrdinalIgnoreCase))
@@ -595,7 +642,7 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     public LightingAnimationData? CreateEffectAnimation(string effectId, LightingKeyboardTopology topology,
         LightingStudioSettings settings, double durationSeconds)
     {
-        var catalog = topology == LightingKeyboardTopology.PerKey ? PerKeyCatalog.Value : ZoneCatalog.Value;
+        var catalog = GetEffects(topology);
         if (catalog.FirstOrDefault(e => e.Id == effectId) is not { CanEditAsAnimation: true })
             return null;
 
@@ -758,6 +805,8 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     {
         if (string.IsNullOrWhiteSpace(effectId))
             return null;
+        if (effectId == "dazzling") return "Lighting_Mode_Dazzling";
+        if (effectId == "blue-matrix") return "Lighting_Mode_Matrix";
         if (string.Equals(effectId, "mode", StringComparison.OrdinalIgnoreCase))
             return "Mode";
         if (string.Equals(effectId, "__NONE__", StringComparison.OrdinalIgnoreCase))

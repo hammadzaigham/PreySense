@@ -8,7 +8,7 @@ using PreySense.Lighting.Layout;
 namespace PreySense.Rgb;
 
 /// <summary>
-/// Reuses PreySense's active global <c>KeyboardHook</c> via <see cref="KeyboardActivity.PhysicalKeyScanDown"/>
+/// Reuses PreySense's Raw Input or global hook via <see cref="KeyboardActivity.PhysicalKeyEventDown"/>
 /// whenever available so reactive typing never installs a duplicate <c>WH_KEYBOARD_LL</c> hook.
 /// Falls back to <see cref="WindowsKeyHook"/> when no global hook is active.
 /// </summary>
@@ -21,7 +21,7 @@ public sealed class PreySenseKeyPressSource : IKeyPressSource
 
     public PreySenseKeyPressSource()
     {
-        if (KeyboardActivity.HasActiveScanHook)
+        if (KeyboardActivity.HasActiveScanHook || KeyboardActivity.IsBuiltInWakeIsolationActive)
         {
             KeyboardActivity.PhysicalKeyEventDown += OnPhysicalKeyEventDown;
         }

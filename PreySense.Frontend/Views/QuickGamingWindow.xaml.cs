@@ -103,7 +103,7 @@ public partial class QuickGamingWindow : Window
                 int iconWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(ActiveArtworkCard, 32);
                 var tuningCard = new GameCardItem(activeProfile);
                 ActiveArtworkCard.DataContext = tuningCard;
-                var gamesConfig = Core.Configuration.ConfigurationService.Instance.GetCurrent().Games;
+                var gamesConfig = Core.Configuration.ConfigurationService.Instance.GetArtworkSettings();
                 var snapshot = activeProfile.Copy();
                 var token = _artworkLifetime.Token;
                 var warmed = GameArtworkBitmapCache.TryGet(snapshot, gamesConfig, decodeWidth, iconWidth);
@@ -434,7 +434,8 @@ public partial class QuickGamingWindow : Window
         };
         if (picker.ShowDialog(this) != true)
             return;
-        _ = _viewModel.AddGameProfilePath(picker.FileName);
+        if (_viewModel.AddGameProfilePath(picker.FileName) is null)
+            ShowStatus("Settings_Save_Failed");
     }
 
     private void ImportMenuButton_Click(object sender, RoutedEventArgs e)
@@ -467,8 +468,9 @@ public partial class QuickGamingWindow : Window
     {
         using var scope = AutoHideScope.Enter();
         var dialog = new GameDiscoveryDialog(mode, _viewModel, store) { Owner = this };
-        if (dialog.ShowDialog() == true && dialog.SelectedProfiles.Count > 0)
-            _ = _viewModel.AddDiscoveredGameProfiles(dialog.SelectedProfiles);
+        if (dialog.ShowDialog() == true && dialog.SelectedProfiles.Count > 0 &&
+            _viewModel.AddDiscoveredGameProfiles(dialog.SelectedProfiles) is null)
+            ShowStatus("Settings_Save_Failed");
     }
 
     private void LaunchGame(object sender, RoutedEventArgs e)

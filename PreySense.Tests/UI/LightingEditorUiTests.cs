@@ -2348,6 +2348,53 @@ public class LightingEditorUiTests
         }
     });
 
+    [TestMethod]
+    public async Task DarfonGallery_RoundTripsLogicalModesAndDoesNotInterruptTypingWithPendingEdits()
+    {
+        var store = ConfigurationService.Instance;
+        var original = store.GetCurrent();
+        var keys = Enumerable.Range('A', 26).Select((n, i) => new LightingLedInfo(i, ((char)n).ToString())).ToArray();
+        var hw = new MockLightingHardware
+        {
+            Devices = [new("usb:darfon-test", "Keyboard", "Keyboard", keys,
+                [new(-1, "Static / individual keys"), new(3, "SNAKE"), new(4, "WAVE"), new(88, "RIPPLE")], "")]
+        };
+        MainViewModel? vm = null;
+        Task pending = Task.CompletedTask;
+        try
+        {
+            WpfTestApplication.Invoke(() =>
+            {
+                vm = new MainViewModel(hw);
+                pending = vm.DetectLightingDevicesAsync();
+            });
+            await pending.WaitAsync(TimeSpan.FromSeconds(5));
+            WpfTestApplication.Invoke(() =>
+            {
+                var editor = vm!.LightingStudio;
+                editor.SyncFromMainViewModel();
+                foreach (var (id, mode) in new[] { ("kb-wave", 4), ("kb-snake", 3), ("kb-ripple", 88) })
+                {
+                    editor.SelectEffectFromStudio(editor.AllKeyboardEffects.Single(e => e.Id == id));
+                    Assert.AreEqual(mode, vm.SelectedLightingDeviceMode?.Value);
+                    Assert.AreEqual($"HW:{mode}", vm.LightingEffectTag);
+                    editor.SyncFromMainViewModel();
+                    Assert.AreEqual(id, editor.SelectedEffect?.Id);
+                }
+                editor.SelectEffectFromStudio(editor.AllKeyboardEffects.Single(e => e.Id == "typ-chain"));
+                pending = vm.FlushExtendedLightingEditsAsync();
+            });
+            await pending.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.AreEqual(0, hw.ApplyLightingDeviceCalls);
+            Assert.AreEqual(88, store.GetCurrent().Lighting.Devices["usb:darfon-test"].Mode);
+        }
+        finally
+        {
+            if (vm != null) WpfTestApplication.Invoke(vm.Dispose);
+            store.Save(original);
+        }
+    }
+
     private sealed class MockLightingHardware : MockHardwareService, IHardwareService, IExtendedLightingHardware
     {
         public int ApplyLightingDeviceCalls { get; private set; }

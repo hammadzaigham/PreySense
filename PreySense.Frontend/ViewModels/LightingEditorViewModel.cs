@@ -407,6 +407,8 @@ public sealed class LightingEditorViewModel : ObservableObject
             HardwareTag: "MODE",
             SupportsSpeed: false);
 
+        if (_main.IsPerKeyKeyboard && _main.SelectedLightingDevice is { } keyboard && _host is LocalLightingEditorHost local)
+            local.SetPerKeyKeyboard(keyboard);
         var effects = _host.GetEffects(Topology);
         bool matches = !forceReset && AllKeyboardEffects.Count == effects.Count + 1
             && string.Equals(AllKeyboardEffects[0].Id, modeDescriptor.Id, StringComparison.Ordinal)
@@ -415,8 +417,7 @@ public sealed class LightingEditorViewModel : ObservableObject
         {
             for (int i = 0; i < effects.Count; i++)
             {
-                if (!string.Equals(AllKeyboardEffects[i + 1].Id, effects[i].Id, StringComparison.Ordinal)
-                    || !string.Equals(AllKeyboardEffects[i + 1].DefaultName, effects[i].DefaultName, StringComparison.Ordinal))
+                if (AllKeyboardEffects[i + 1] != effects[i])
                 {
                     matches = false;
                     break;
@@ -709,9 +710,9 @@ public sealed class LightingEditorViewModel : ObservableObject
                 && int.TryParse(effect.HardwareTag.AsSpan(3), out int hwModeId))
             {
                 var mode = _main.LightingDeviceModes.FirstOrDefault(m => m.Value == hwModeId);
-                bool modeChanged = mode != null && !ReferenceEquals(_main.SelectedLightingDeviceMode, mode);
-                if (mode != null)
-                    _main.SelectedLightingDeviceMode = mode;
+                if (mode is null) return;
+                bool modeChanged = !ReferenceEquals(_main.SelectedLightingDeviceMode, mode);
+                _main.SelectedLightingDeviceMode = mode;
                 _main.SetLightingEffect(effect.HardwareTag);
                 if (wasSoftware || !modeChanged)
                     _main.RequestDeviceLightingApply();
@@ -764,24 +765,8 @@ public sealed class LightingEditorViewModel : ObservableObject
             if (_main.IsModeKeyFollowMode) return "mode";
             if (_main.IsDirectLightingDeviceMode)
                 return "static";
-            int modeVal = _main.SelectedLightingDeviceMode?.Value ?? 0;
-            return modeVal switch
-            {
-                1 => "kb-static",
-                2 => "kb-breathing",
-                3 => "kb-wave",
-                5 => "kb-snake",
-                6 => "kb-ripple",
-                8 => "kb-neon",
-                10 => "kb-raindrop",
-                18 => "kb-lightning",
-                37 => "kb-spot",
-                38 => "kb-star",
-                39 => "kb-fireball",
-                40 => "kb-snow",
-                41 => "kb-heartbeat",
-                _ => "static"
-            };
+            string hardwareTag = $"HW:{_main.SelectedLightingDeviceMode?.Value}";
+            return AllKeyboardEffects.FirstOrDefault(fx => fx.HardwareTag == hardwareTag)?.Id ?? "static";
         }
 
         if (IsFollowModeTag(tag)) return "mode";

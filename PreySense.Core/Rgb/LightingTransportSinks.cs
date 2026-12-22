@@ -126,8 +126,7 @@ internal sealed class OemUsbPerKeySink : ILightingTransportSink
     {
         byte logical = OemUsbLightingProtocol.NormalizeLogicalModeId(
             _device.Family, _device.ProductId, unchecked((byte)modeId));
-        var mode = _device.GetEditorModes().FirstOrDefault(m => m.Id == logical)
-            ?? _device.GetEditorModes().FirstOrDefault();
+        var mode = _device.GetEditorModes().FirstOrDefault(m => m.Id == logical);
         if (mode is null) return false;
 
         int speed = LightingModeInfo.NativeSpeed(speedPercent, mode.SpeedMin, mode.SpeedMax);
@@ -151,24 +150,8 @@ internal sealed class OemUsbPerKeySink : ILightingTransportSink
             return _device.ApplyPackedRgbColors(_packedRgb, (byte)Math.Clamp(brightnessPercent, 0, 100));
         }
 
-        string targetKeyword = effect switch
-        {
-            BuiltInEffect.Breathing => "breath",
-            BuiltInEffect.Wave => "wave",
-            BuiltInEffect.Neon => "neon",
-            BuiltInEffect.Ripple => "ripple",
-            BuiltInEffect.Spot => "zoom",
-            BuiltInEffect.Snake => "snake",
-            BuiltInEffect.Star => "twink",
-            BuiltInEffect.Raindrop => "raindrop",
-            BuiltInEffect.Lightning => "lightning",
-            _ => "neon",
-        };
-        var modes = _device.GetEditorModes();
-        var mode = modes.FirstOrDefault(m => m.Name.Contains(targetKeyword, StringComparison.OrdinalIgnoreCase))
-            ?? modes.FirstOrDefault(m => m.Name.Contains("neon", StringComparison.OrdinalIgnoreCase)
-                || m.Name.Contains("color cycle", StringComparison.OrdinalIgnoreCase))
-            ?? modes.FirstOrDefault();
+        string key = effect.ToString().ToLowerInvariant();
+        var mode = _device.GetEditorModes().FirstOrDefault(m => OemUsbLightingProtocol.EffectKey(m.Name) == key);
         if (mode is null) return false;
         return ApplyHardwareEffect(mode.Id, color, speedPercent, brightnessPercent, direction, randomColors);
     }

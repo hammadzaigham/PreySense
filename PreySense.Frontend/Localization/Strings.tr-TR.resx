@@ -1172,6 +1172,21 @@
   <data name="Game_Launcher" xml:space="preserve">
     <value>Oyun Başlatıcı</value>
   </data>
+  <data name="Game_Override_CPU_Boost" xml:space="preserve">
+    <value>CPU hız artırma ayarını özelleştir</value>
+  </data>
+  <data name="Game_Override_CPU_Frequency" xml:space="preserve">
+    <value>CPU frekansını özelleştir</value>
+  </data>
+  <data name="Game_Override_Fan_Control" xml:space="preserve">
+    <value>Fan kontrolünü özelleştir</value>
+  </data>
+  <data name="Game_Override_CPU_Limits" xml:space="preserve">
+    <value>CPU güç sınırlarını özelleştir</value>
+  </data>
+  <data name="Game_Override_GPU_Limit" xml:space="preserve">
+    <value>GPU güç sınırını özelleştir</value>
+  </data>
   <data name="Game_Tuning" xml:space="preserve">
     <value>Oyun Ayarları</value>
   </data>

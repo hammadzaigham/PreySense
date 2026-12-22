@@ -180,23 +180,18 @@ internal sealed class BuiltInKeyboardWatcher : IDisposable
 
     private void ProcessRawInput(IntPtr hRawInput)
     {
-        uint size = (uint)Marshal.SizeOf<RAWINPUT_KEYBOARD>();
+        uint expectedSize = (uint)Marshal.SizeOf<RAWINPUT_KEYBOARD>();
+        uint size = expectedSize;
         uint headerSize = (uint)Marshal.SizeOf<RAWINPUTHEADER>();
         uint read = GetRawInputData(hRawInput, RID_INPUT, out RAWINPUT_KEYBOARD raw, ref size, headerSize);
-        if (read == uint.MaxValue || read < headerSize)
+        if (read == uint.MaxValue || read < expectedSize)
             return;
         if (raw.Header.dwType != RIM_TYPEKEYBOARD || raw.Header.hDevice == IntPtr.Zero)
             return;
-        if ((raw.Keyboard.Flags & RI_KEY_BREAK) != 0)
-            return;
-
-        if (IsBuiltInKeyboardDevice(raw.Header.hDevice))
-        {
-            KeyboardActivity.NoteBuiltInKeyDown(
-                raw.Keyboard.MakeCode,
-                (raw.Keyboard.Flags & RI_KEY_E0) != 0,
-                raw.Keyboard.VKey);
-        }
+        bool down = (raw.Keyboard.Flags & RI_KEY_BREAK) == 0;
+        KeyboardActivity.NoteKeyboardTransition(
+            raw.Keyboard.MakeCode, (raw.Keyboard.Flags & RI_KEY_E0) != 0, down, raw.Keyboard.VKey,
+            fromRawInput: true, builtIn: down && IsBuiltInKeyboardDevice(raw.Header.hDevice));
     }
 
     private bool IsBuiltInKeyboardDevice(IntPtr hDevice)

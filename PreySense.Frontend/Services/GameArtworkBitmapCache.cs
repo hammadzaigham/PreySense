@@ -232,7 +232,7 @@ internal static class GameArtworkBitmapCache
         {
             if (token.IsCancellationRequested)
                 return;
-            var config = ConfigurationService.Instance.GetCurrent().Games;
+            var config = ConfigurationService.Instance.GetArtworkSettings();
             int coverWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(window, CardWidth);
             int iconWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(window, IconWidth);
             const int firstScreen = 15;

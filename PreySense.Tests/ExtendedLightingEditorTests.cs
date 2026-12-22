@@ -335,6 +335,28 @@ public class ExtendedLightingEditorTests
     }
 
     [TestMethod]
+    public void PerKeyApplyUsesTheModeSavedByTheEditorDuringDiscovery()
+    {
+        string id = Guid.NewGuid().ToString("N");
+        var store = ConfigurationService.Instance;
+        var keys = Enumerable.Range('A', 26).Select((c, i) => new LightingLedInfo(i, ((char)c).ToString())).ToArray();
+        var hardware = new FakeLightingHardware
+        {
+            Devices = [new(id, "Keyboard", "Keyboard", keys, [new(3, "Snake"), new(4, "Wave")], "Test")],
+            OnDiscover = () => store.Update(config => config.Lighting.Devices[id].Mode = 4)
+        };
+        hardware.Release.Set();
+        var vm = Create(hardware);
+        try
+        {
+            store.Update(config => config.Lighting.Devices[id] = new() { Mode = 3 });
+            vm.ApplyLightingRequest(new(new() { Enabled = true, EffectTag = "HW:4" }, new(), MainViewModel.LightingWork.Keyboard));
+            Assert.AreEqual(4, hardware.Applied!.Mode);
+        }
+        finally { store.Update(config => config.Lighting.Devices.Remove(id)); }
+    }
+
+    [TestMethod]
     public void EditDuringRestoreDiscoveryWinsOnHardwareAndDisk()
     {
         string id = Guid.NewGuid().ToString("N");

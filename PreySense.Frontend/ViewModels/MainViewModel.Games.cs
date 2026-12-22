@@ -1,4 +1,5 @@
 ﻿using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PreySense.Core.Configuration;
@@ -11,7 +12,22 @@ namespace PreySense.Frontend.ViewModels;
 
 public partial class MainViewModel
 {
-    public ObservableCollection<GameProfile> GameProfiles { get; } = new();
+    private sealed class GameProfileCollection : ObservableCollection<GameProfile>
+    {
+        public void Append(IReadOnlyList<GameProfile> profiles)
+        {
+            if (profiles.Count == 1) { Add(profiles[0]); return; }
+            // Both library windows sort and rebuild on each collection notification.
+            CheckReentrancy();
+            foreach (var profile in profiles) Items.Add(profile);
+            OnPropertyChanged(new(nameof(Count)));
+            OnPropertyChanged(new("Item[]"));
+            OnCollectionChanged(new(NotifyCollectionChangedAction.Reset));
+        }
+    }
+
+    private readonly GameProfileCollection _gameProfiles = new();
+    public ObservableCollection<GameProfile> GameProfiles => _gameProfiles;
     public ObservableCollection<string> ScanDirectories { get; } = new();
     public double GameListHeight => 5 * 32 + 2;
     public IReadOnlyList<string> GameModeNames => ProfileManager.SourceProfileNames;
@@ -560,25 +576,26 @@ public partial class MainViewModel
             WorkingDirectory = metadata.WorkingDirectory,
             InstallDirectory = metadata.WorkingDirectory
         };
-        PopulateDefaultTuning(profile);
         profile.DateAddedUtc = DateTimeOffset.UtcNow;
-        GameProfiles.Add(profile);
-        OnPropertyChanged(nameof(GameListHeight));
-        SelectedGameProfile = profile;
-        SaveGameProfiles();
-        if (_gameModeReady) _ = UpdateGameWatcherAsync();
-        return profile;
+        return TryAddGameProfiles([profile]) ? profile : null;
     }
 
-    internal void PopulateDefaultTuning(GameProfile profile)
+    private bool TryAddGameProfiles(IReadOnlyList<GameProfile> additions)
     {
-        var tuning = TuningStore.GetCurrent().Tuning;
-        var saved = ProfileForMode(tuning, profile.PowerMode);
-        tuning.FactoryDefaults.TryGetValue(ProfileManager.ModeToProfileName(profile.PowerMode), out var factory);
-        profile.CpuPl1Watts ??= saved.CpuPl1Watts ?? factory?.CpuPl1Watts;
-        profile.CpuPl2Watts ??= saved.CpuPl2Watts ?? factory?.CpuPl2Watts;
-        profile.TauSeconds ??= saved.TauSeconds ?? factory?.TauSeconds;
-        profile.GpuPowerCapWatts ??= saved.GpuPowerCapWatts;
+        if (additions.Count == 0) return true;
+        try { SaveGameProfiles(GameProfiles.Concat(additions)); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.IO.IOException or UnauthorizedAccessException)
+        {
+            AppLogger.Error($"Could not add game profiles ({ex.GetType().Name}, 0x{ex.HResult:X8}).");
+            GameModeStatus = LocalizationService.Get("Settings_Save_Failed");
+            return false;
+        }
+
+        _gameProfiles.Append(additions);
+        OnPropertyChanged(nameof(GameListHeight));
+        SelectedGameProfile = additions[^1];
+        if (_gameModeReady) _ = UpdateGameWatcherAsync();
+        return true;
     }
 
     internal bool SaveEditedGameProfile(GameProfile original, GameProfile edited, out string errorStatus)
@@ -625,12 +642,12 @@ public partial class MainViewModel
         if (_gameModeReady) _ = UpdateGameWatcherAsync();
     }
 
-    internal int AddDiscoveredGameProfiles(IEnumerable<GameProfile> candidates)
+    internal int? AddDiscoveredGameProfiles(IEnumerable<GameProfile> candidates)
     {
         var existing = new GameImportIdentity(GameProfiles);
 
-        int added = 0;
-        GameProfile? lastAdded = null;
+        List<GameProfile> additions = [];
+        TuningConfig? tuning = null;
         foreach (var candidate in candidates)
         {
             if (candidate is null || existing.Contains(candidate)) continue;
@@ -638,22 +655,27 @@ public partial class MainViewModel
             var profile = candidate.Copy();
             if (!ProfileManager.IsSupportedMode(profile.PowerMode))
                 profile.PowerMode = 5;
-            PopulateDefaultTuning(profile);
+            // Leave inherited values unset so future mode changes remain live.
+            if (profile.ApplyCpuLimits || profile.ApplyGpuLimits)
+            {
+                tuning ??= (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
+                var saved = ProfileForMode(tuning, profile.PowerMode);
+                if (profile.ApplyCpuLimits)
+                {
+                    tuning.FactoryDefaults.TryGetValue(ProfileManager.ModeToProfileName(profile.PowerMode), out var factory);
+                    var inherited = InheritedCpuLimits(saved, factory);
+                    profile.CpuPl1Watts ??= inherited.Pl1;
+                    profile.CpuPl2Watts ??= inherited.Pl2;
+                    profile.TauSeconds ??= inherited.Tau;
+                }
+                if (profile.ApplyGpuLimits) profile.GpuPowerCapWatts ??= saved.GpuPowerCapWatts;
+            }
             profile.DateAddedUtc ??= DateTimeOffset.UtcNow;
-            GameProfiles.Add(profile);
+            additions.Add(profile);
             existing.Add(profile);
-            lastAdded = profile;
-            added++;
         }
 
-        if (added > 0)
-        {
-            OnPropertyChanged(nameof(GameListHeight));
-            SelectedGameProfile = lastAdded ?? SelectedGameProfile;
-            SaveGameProfiles();
-            if (_gameModeReady) _ = UpdateGameWatcherAsync();
-        }
-        return added;
+        return TryAddGameProfiles(additions) ? additions.Count : null;
     }
 
     internal void UpdateScanDirectories(IEnumerable<string> directories)

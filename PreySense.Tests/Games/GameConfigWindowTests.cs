@@ -2,6 +2,8 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using PreySense.Core.Games;
+using PreySense.Core.Configuration;
+using PreySense.Frontend.Controls;
 using PreySense.Core.Services;
 using PreySense.Frontend.Services;
 using PreySense.Frontend.ViewModels;
@@ -47,6 +49,108 @@ public class GameConfigWindowTests
             foreach (var dict in added)
                 app.Resources.MergedDictionaries.Remove(dict);
         }
+    });
+
+    [TestMethod]
+    public void GameImport_InheritsLiveDefaultsAndPublishesOnlySuccessfulBatches() => WpfTestApplication.Invoke(() =>
+    {
+        var service = ConfigurationService.Instance;
+        var original = service.GetCurrent();
+        try
+        {
+            var config = new PreySenseConfig();
+            config.Tuning.Turbo = new() { ApplyCpuLimits = true, CpuPl1Watts = 65, CpuPl2Watts = 95, TauSeconds = 56, GpuPowerCapWatts = 150 };
+            using var vm = new MainViewModel(new MockHardwareService()) { TuningConfigurationReader = () => config };
+            vm.GameProfiles.Clear();
+            int refreshes = 0;
+            vm.GameProfiles.CollectionChanged += (_, _) => refreshes++;
+            var first = new GameProfile { ExecutablePath = @"D:\Games\Alpha.exe" };
+            var second = new GameProfile { ExecutablePath = @"D:\Games\Beta.exe", ApplyCpuLimits = true, CpuPl1Watts = 70 };
+            Assert.AreEqual(2, vm.AddDiscoveredGameProfiles([first, first.Copy(), second]));
+            Assert.AreEqual(1, refreshes);
+            var saved = service.GetCurrent().Games.Profiles;
+            Assert.HasCount(2, saved);
+            Assert.IsNull(saved[0].CpuPl1Watts);
+            Assert.IsNull(saved[0].GpuPowerCapWatts);
+            Assert.AreEqual(70, saved[1].CpuPl1Watts);
+            Assert.AreEqual(95, saved[1].CpuPl2Watts);
+            Assert.IsNull(second.CpuPl2Watts);
+            Assert.AreEqual(second.Id, vm.SelectedGameProfile?.Id);
+
+            Assert.IsNull(vm.AddDiscoveredGameProfiles([new GameProfile { GpuPowerCapWatts = -1 }]));
+            Assert.AreEqual(1, refreshes);
+            Assert.HasCount(2, vm.GameProfiles);
+            Assert.HasCount(2, service.GetCurrent().Games.Profiles);
+            Assert.AreEqual(second.Id, vm.SelectedGameProfile?.Id);
+        }
+        finally { Assert.IsTrue(service.Save(original).Succeeded); }
+    });
+
+    [TestMethod]
+    public void GameConfigWindow_OpeningAndCommittingKeepsSavedGpuOverride() => RunWithResources(() =>
+    {
+        using var vm = new MainViewModel(new MockHardwareService { SupportedPowerModes = ProfileManager.AllModes });
+        typeof(MainViewModel).GetProperty(nameof(MainViewModel.GpuPowerCapState))!
+            .SetValue(vm, new PreySense.Gpu.GpuPowerCapState("fixture", 200, null, null, false, 5));
+        var game = new GameProfile { PowerMode = 5, ApplyGpuLimits = true, GpuPowerCapWatts = 175 };
+        var window = new GameConfigWindow(vm, game);
+        try
+        {
+            Assert.AreEqual(175d, ((SettingSliderRow)window.FindName("GpuPowerSlider")).Value);
+            window.CommitControlsToDraft();
+            var draft = (GameProfile)typeof(GameConfigWindow).GetField("_draft",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(window)!;
+            Assert.AreEqual(175, draft.GpuPowerCapWatts);
+        }
+        finally { window.Close(); }
+    });
+
+    [TestMethod]
+    public void GameConfigWindow_ModeChangesRefreshDefaultsAndPreserveEnabledOverrides() => RunWithResources(() =>
+    {
+        var config = new PreySenseConfig();
+        config.Tuning.Performance = new() { ApplyCpuLimits = true, CpuPl1Watts = 40, CpuPl2Watts = 70, TauSeconds = 28, GpuPowerCapWatts = 180 };
+        config.Tuning.Turbo = new() { ApplyCpuLimits = true, CpuPl1Watts = 65, CpuPl2Watts = 95, TauSeconds = 56, GpuPowerCapWatts = 155 };
+        using var vm = new MainViewModel(new MockHardwareService { SupportedPowerModes = ProfileManager.AllModes })
+        {
+            TuningConfigurationReader = () => config
+        };
+        typeof(MainViewModel).GetField("_isHardwareTuningEnabled", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .SetValue(vm, true);
+        typeof(MainViewModel).GetProperty(nameof(MainViewModel.GpuPowerCapState))!
+            .SetValue(vm, new PreySense.Gpu.GpuPowerCapState("fixture", 200, null, null, false, 5));
+        var game = new GameProfile { PowerMode = 5, CpuPl1Watts = 15, CpuPl2Watts = 25, GpuPowerCapWatts = 50 };
+        var window = new GameConfigWindow(vm, game);
+        try
+        {
+            var modes = (SettingDropdownRow)window.FindName("PerfModeDropdown");
+            var cpu = (SettingSwitchRow)window.FindName("CpuLimitsSwitch");
+            var gpu = (SettingSwitchRow)window.FindName("GpuLimitsSwitch");
+            var pl1 = (CpuPowerLimitSliderRow)window.FindName("Pl1Row");
+            var pl2 = (CpuPowerLimitSliderRow)window.FindName("Pl2Row");
+            var cap = (SettingSliderRow)window.FindName("GpuPowerSlider");
+            Assert.AreEqual(65, pl1.Watts);
+            Assert.AreEqual(155d, cap.Value);
+            Assert.AreEqual("Override CPU Power Limit", cpu.Title);
+            Assert.AreEqual("Override GPU Power Limit", gpu.Title);
+            modes.SelectedItem = "Performance";
+            Assert.AreEqual(40, pl1.Watts);
+            Assert.AreEqual(70, pl2.Watts);
+            Assert.AreEqual(180d, cap.Value);
+            cpu.IsChecked = gpu.IsChecked = true;
+            pl1.Watts = 53;
+            var decrease = (System.Windows.Controls.Primitives.RepeatButton)cap.FindName("BtnStepDown");
+            decrease.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            modes.SelectedItem = "Turbo";
+            Assert.AreEqual(53, pl1.Watts);
+            Assert.AreEqual(175d, cap.Value);
+            cpu.IsChecked = gpu.IsChecked = false;
+            Assert.AreEqual(65, pl1.Watts);
+            Assert.AreEqual(95, pl2.Watts);
+            Assert.AreEqual(155d, cap.Value);
+            Assert.AreEqual(50, game.GpuPowerCapWatts);
+        }
+        finally { window.Close(); }
     });
 
     [TestMethod]

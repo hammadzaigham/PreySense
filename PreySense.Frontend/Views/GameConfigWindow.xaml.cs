@@ -19,7 +19,8 @@ public partial class GameConfigWindow : Window
     private GameProfile _originalProfile;
     private GameProfile _draft;
     private readonly ObservableCollection<string> _runtimeExecutables = new();
-    private bool _updatingControls;
+    // Initial slider range changes during InitializeComponent must not edit the saved draft.
+    private bool _updatingControls = true;
     private ProcessorPolicyBaselineInfo? _baseline;
     private int _baselineRefreshGeneration;
     private int _previewRevision;
@@ -137,12 +138,9 @@ public partial class GameConfigWindow : Window
             PerfModeDropdown.SelectedItem = _viewModel.IsModeAvailable(_draft.PowerMode) ? _draft.ModeTitle : null;
 
             CpuLimitsSwitch.IsChecked = _draft.ApplyCpuLimits;
-            Pl1Row.Watts = _draft.CpuPl1Watts;
-            Pl2Row.Watts = _draft.CpuPl2Watts;
-
             TauSlider.Maximum = CpuPowerLimitConfiguration.TauSliderMaximum;
-            TauSlider.Value = CpuPowerLimitConfiguration.TauStepIndex(_draft.TauSeconds ?? 0);
-            UpdateTauLabel();
+            SetCpuLimits(_draft.CpuPl1Watts, _draft.CpuPl2Watts, _draft.TauSeconds);
+            RefreshInheritedCpuLimits();
 
             LoadProcessorPolicyControls();
 
@@ -209,6 +207,39 @@ public partial class GameConfigWindow : Window
         }
     }
 
+    private void SetCpuLimits(int? pl1, int? pl2, int? tau)
+    {
+        Pl1Row.Watts = pl1;
+        Pl2Row.Watts = pl2;
+        TauSlider.Value = CpuPowerLimitConfiguration.TauStepIndex(tau ?? 0);
+        UpdateTauLabel();
+    }
+
+    private void RefreshInheritedCpuLimits()
+    {
+        if (CpuLimitsSwitch.IsChecked == true) return;
+        int index = MainViewModel.ModeByteToIndex(_draft.PowerMode);
+        var inherited = MainViewModel.InheritedCpuLimits(ResolveSelectedModeProfile(), _viewModel.FactoryTuningMode(index));
+        SetCpuLimits(inherited.Pl1, inherited.Pl2, inherited.Tau);
+    }
+
+    private void CpuLimitsSwitch_Unchecked(object sender, RoutedEventArgs e)
+    {
+        if (!_updatingControls) RefreshInheritedCpuLimits();
+    }
+
+    private void GpuLimitsSwitch_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_updatingControls) return;
+        bool enabled = GpuLimitsSwitch.IsChecked == true;
+        if (enabled)
+            _draft.GpuPowerCapWatts = _viewModel.GetGameGpuCapTarget(_draft);
+        _draft.ApplyGpuLimits = enabled;
+        _updatingControls = true;
+        try { UpdateGpuPowerCapControls(); }
+        finally { _updatingControls = false; }
+    }
+
     private void UpdateGpuPowerCapControls()
     {
         var gpuState = _viewModel.GpuPowerCapState;
@@ -220,7 +251,7 @@ public partial class GameConfigWindow : Window
         GpuLimitsSection.ToolTip = _viewModel.GetGpuPowerLimitUnavailableTooltip(_draft.PowerMode, _draft.GpuPowerCapWatts.HasValue);
         GpuPowerSlider.Minimum = gpuState?.MinimumWatts ?? 5;
         int? target = _viewModel.GetGameGpuCapTarget(_draft);
-        GpuPowerSlider.Maximum = gpuState?.MaximumWatts ?? Math.Max(5, _draft.GpuPowerCapWatts ?? 5);
+        GpuPowerSlider.Maximum = gpuState?.MaximumWatts ?? Math.Max(5, target ?? 5);
         GpuPowerSlider.Value = PreySense.Gpu.GpuPowerCap.ClampRequestedWatts(target ?? 5, (int)GpuPowerSlider.Minimum, (int)GpuPowerSlider.Maximum);
         GpuPowerSlider.ValueText = target.HasValue && (gpuState is not null || _draft.GpuPowerCapWatts.HasValue)
             ? $"{GpuPowerSlider.Value:0} W"
@@ -258,9 +289,12 @@ public partial class GameConfigWindow : Window
         }
 
         _draft.ApplyCpuLimits = CpuLimitsSwitch.IsChecked == true;
-        _draft.CpuPl1Watts = Pl1Row.Watts;
-        _draft.CpuPl2Watts = Pl2Row.Watts;
-        _draft.TauSeconds = CpuPowerLimitConfiguration.TauSecondsForIndex((int)Math.Round(TauSlider.Value));
+        if (_draft.ApplyCpuLimits)
+        {
+            _draft.CpuPl1Watts = Pl1Row.Watts;
+            _draft.CpuPl2Watts = Pl2Row.Watts;
+            _draft.TauSeconds = CpuPowerLimitConfiguration.TauSecondsForIndex((int)Math.Round(TauSlider.Value));
+        }
 
         _draft.ApplyCpuBoost = CpuBoostSwitch.IsChecked == true;
         _draft.ApplyCpuProcessorPolicy = CpuProcessorPolicySwitch.IsChecked == true;
@@ -288,7 +322,7 @@ public partial class GameConfigWindow : Window
         ResetArtworkButton.IsEnabled = !string.IsNullOrWhiteSpace(profile.CustomArtworkPath);
         int decodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(ArtworkPreviewCard, 88);
         int iconWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(ArtworkPreviewCard, GameArtworkBitmapCache.IconWidth);
-        var gamesConfig = ConfigurationService.Instance.GetCurrent().Games;
+        var gamesConfig = ConfigurationService.Instance.GetArtworkSettings();
         var warmed = GameArtworkBitmapCache.TryGet(profile, gamesConfig, decodeWidth, iconWidth);
         if (warmed is not null)
             ApplyArtworkPreview(profile, warmed);
@@ -342,7 +376,7 @@ public partial class GameConfigWindow : Window
         if (cachedPath.Contains("librarycache", StringComparison.OrdinalIgnoreCase))
             return LocalizationService.Get("Steam");
 
-        string? sgdbKey = ConfigurationService.Instance.GetCurrent().Games?.SteamGridDbApiKey;
+        string? sgdbKey = ConfigurationService.Instance.GetArtworkSettings().SteamGridDbApiKey;
         if (!string.IsNullOrWhiteSpace(sgdbKey))
             return LocalizationService.Get("SteamGridDB");
 
@@ -507,7 +541,7 @@ public partial class GameConfigWindow : Window
             var profile = _draft.Copy();
             profile.DisplayName = DisplayNameBox.Text.Trim();
             profile.CustomArtworkPath = null;
-            var config = ConfigurationService.Instance.GetCurrent().Games;
+            var config = ConfigurationService.Instance.GetArtworkSettings();
             using var artwork = new GameArtworkService(imageDecodeValidator: ArtworkDecodeHelper.CanDecode);
             var result = await Task.Run(async () =>
             {
@@ -656,6 +690,7 @@ public partial class GameConfigWindow : Window
                 _updatingControls = true;
                 try
                 {
+                    RefreshInheritedCpuLimits();
                     LoadProcessorPolicyControls();
                     UpdateGpuPowerCapControls();
                 }
@@ -674,6 +709,7 @@ public partial class GameConfigWindow : Window
         if (_updatingControls) return;
         int watts = PreySense.Gpu.GpuPowerCap.ClampRequestedWatts((int)Math.Round(e.NewValue), (int)GpuPowerSlider.Minimum, (int)GpuPowerSlider.Maximum);
         GpuPowerSlider.ValueText = $"{watts} W";
+        if (_draft.ApplyGpuLimits) _draft.GpuPowerCapWatts = watts;
     }
 
     private void GpuPowerSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

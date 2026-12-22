@@ -780,6 +780,38 @@ public class GpuPowerCapTests
     }
 
     [TestMethod]
+    public void GameLaunch_ReplacesDesktopCapWithSelectedModeCapAndReleasesItForSystemDefaults()
+    {
+        var obs = new RuntimeObservation("gpu0", "RTX Laptop", "621.47", "95.00",
+            200m, null, null, null, 115m, null, null, new RuntimeQualification(true, "qualified"),
+            "fixture", PcfRuntimeMw: 0u, MinimumWatts: 5m, Bdf: "00000000:01:00.0", DriverBinding: "nvlddmkm");
+        var transport = new FakeSleepSafeRuntimeTransport(obs);
+        var controller = new GpuPowerCap(_ => transport);
+        var hw = new FakeSleepSafeHardwareService { PowerState = 1, PowerMode = 4 };
+        var vm = CreateSleepSafeViewModel(hw, controller);
+        var config = new PreySenseConfig();
+        config.Tuning.Turbo.GpuPowerCapWatts = 150;
+        vm.TuningConfigurationReader = () => config;
+        typeof(MainViewModel).GetField("_isHardwareTuningEnabled", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(vm, true);
+        UpdateGpuPowerState(vm, controller.Read(allowWake: true));
+        InvokeApplyModeGpuPowerCap(vm, 180, mode: 4, allowWake: false);
+        Assert.AreEqual(180_000u, transport.CurrentObservation.PcfRuntimeMw);
+
+        hw.PowerMode = 5;
+        var game = new GameProfile { PowerMode = 5, ApplyGpuLimits = false, GpuPowerCapWatts = 110 };
+        Assert.IsTrue(vm.TryCreateGameTuningPlan(game, out var plan, out var error), error);
+        var applied = vm.ExecuteGameTuningPlan(plan);
+        Assert.IsTrue(applied.Success, applied.Status);
+        Assert.AreEqual(150_000u, transport.CurrentObservation.PcfRuntimeMw);
+
+        config.Tuning.Turbo.GpuPowerCapWatts = null;
+        Assert.IsTrue(vm.TryCreateGameTuningPlan(game, out plan, out error), error);
+        var released = vm.ExecuteGameTuningPlan(plan);
+        Assert.IsTrue(released.Success, released.Status);
+        Assert.AreEqual(0u, transport.CurrentObservation.PcfRuntimeMw);
+    }
+
+    [TestMethod]
     public void MainViewModel_GameExitProtectionDefersD0PowerCapApplyAndVerification()
     {
         var obs = new RuntimeObservation("gpu0", "RTX Laptop", "621.47", "95.00",

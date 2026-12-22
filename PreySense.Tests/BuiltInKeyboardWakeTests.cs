@@ -2,6 +2,10 @@ using System.Collections.Generic;
 using PreySense.Core.Hardware;
 using PreySense.Frontend.Services;
 using PreySense.Helpers;
+using PreySense.Lighting;
+using PreySense.Lighting.Engine;
+using PreySense.Lighting.Layout;
+using PreySense.Rgb;
 
 namespace PreySense.Tests;
 
@@ -9,6 +13,71 @@ namespace PreySense.Tests;
 [DoNotParallelize]
 public class BuiltInKeyboardWakeTests
 {
+    [TestMethod]
+    [DataRow(true, true)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public void Typing_UsesOneStreamWithOrWithoutLivePreviewAndRecoversFirstIdleKey(bool isolated, bool preview)
+    {
+        bool previous = KeyboardActivity.IsBuiltInWakeIsolationActive;
+        KeyboardActivity.RegisterScanHook();
+        KeyboardActivity.SetBuiltInWakeIsolationActive(isolated);
+        KeyboardActivity.ResetHeldScanKeys();
+        using var engine = new UnifiedLightingEngine(keySourceFactory: () => new PreySenseKeyPressSource())
+        {
+            Effect = new RainbowKeysEffect(),
+            DispatchSynchronously = true
+        };
+        engine.SetLivePreviewDemand(this, preview);
+        var frame = new Frame();
+        var presses = new List<uint>();
+        void OnScan(uint scan, bool extended) => presses.Add(scan);
+        void OnWake(uint scan, bool extended, uint vk) => ProductionHardwareService.WakeLightingWithKey(engine, scan, extended, vk);
+        KeyboardActivity.PhysicalKeyScanDown += OnScan;
+        KeyboardActivity.BuiltInKeyDownDetails += OnWake;
+        KeyboardActivity.KeyDown += engine.WakeFromInput;
+        try
+        {
+            void Transition(uint scan, bool down, bool builtIn = true)
+            {
+                KeyboardActivity.NoteKeyboardTransition(scan, false, down, 0, fromRawInput: false);
+                KeyboardActivity.NoteKeyboardTransition(scan, false, down, 0, fromRawInput: true, builtIn);
+            }
+
+            Transition(0x11, true);
+            Transition(0x11, true);
+            Transition(0x11, false);
+            Transition(0x11, true);
+            Transition(0x11, false);
+            Assert.HasCount(2, presses);
+            engine.StepOnce(0.016);
+            engine.CopyLatestFrame(frame);
+            Assert.AreNotEqual(PreySense.Lighting.Rgb.Black, frame[KeyMap.Find("W")!.Cell]);
+            engine.IsIdleDimmed = true;
+            if (isolated)
+            {
+                Transition(0x1E, true, builtIn: false);
+                Transition(0x1E, false, builtIn: false);
+                Assert.IsTrue(engine.IsIdleDimmed);
+            }
+            Transition(0x22, true);
+            Transition(0x22, false);
+            engine.StepOnce(0.016);
+            engine.CopyLatestFrame(frame);
+            Assert.IsFalse(engine.IsIdleDimmed);
+            Assert.AreNotEqual(PreySense.Lighting.Rgb.Black, frame[KeyMap.Find("G")!.Cell]);
+        }
+        finally
+        {
+            KeyboardActivity.KeyDown -= engine.WakeFromInput;
+            KeyboardActivity.BuiltInKeyDownDetails -= OnWake;
+            KeyboardActivity.PhysicalKeyScanDown -= OnScan;
+            KeyboardActivity.ResetHeldScanKeys();
+            KeyboardActivity.SetBuiltInWakeIsolationActive(previous);
+            KeyboardActivity.UnregisterScanHook();
+        }
+    }
+
     [TestMethod]
     public void ClassifyKeyboardDevice_IdentifiesAcpiAndNonAcpiBuiltInKeyboards()
     {

@@ -314,6 +314,7 @@ public class ClubmanRgbProtocolTests
             physicalMemoryProvider: () => memory,
             requiresPseeEnable: true))
         {
+            Assert.IsTrue(device.RequiresDisplayWakeRecovery);
             device.ApplyColors([0x11u, 0x22u, 0x33u], 100);
             Assert.AreEqual((byte)0x34, memory.ByteValue, "Post-WMI PSEE readback must detect the cleared bit and re-enable it.");
             Assert.AreEqual(2, memory.WriteCount);
@@ -333,6 +334,7 @@ public class ClubmanRgbProtocolTests
         using var nonClubman = new AcerEcLightingDevice(
             caps, 0, 3, (_, _) => { }, schema: schema, physicalMemoryProvider: () => memory, requiresPseeEnable: false);
         var notApplicable = nonClubman.VerifyPseeReadback();
+        Assert.IsFalse(nonClubman.RequiresDisplayWakeRecovery);
         Assert.IsFalse(notApplicable.Supported);
         Assert.IsFalse(notApplicable.Verified);
     }

@@ -418,8 +418,6 @@ public class GameTuningTests
         string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
         var document = XDocument.Load(Path.Combine(root, "PreySense.Frontend", "Views", "GameConfigWindow.xaml"));
         string source = document.ToString();
-        Assert.IsLessThan(source.IndexOf("Title=\"{loc:Translate GPU_Power_Limit}\"", StringComparison.Ordinal), source.IndexOf("Title=\"{loc:Translate CPU_Power_Limits}\"", StringComparison.Ordinal));
-        Assert.IsLessThan(source.IndexOf("Title=\"{loc:Translate CPU_Frequency_And_Scheduling}\"", StringComparison.Ordinal), source.IndexOf("Title=\"{loc:Translate CPU_Power_Limits}\"", StringComparison.Ordinal));
         Assert.Contains("Name=\"CpuBoostSwitch\"", source);
         Assert.Contains("Name=\"DropdownCpuBoost\"", source);
         Assert.DoesNotContain("Name=\"RowPCoreEpp\"", source);
@@ -432,6 +430,19 @@ public class GameTuningTests
         {
             var xaml = XDocument.Load(Path.Combine(root, "PreySense.Frontend", "Views", view));
             Assert.AreEqual(2, xaml.Descendants().Count(e => e.Name.LocalName == "CpuPowerLimitSliderRow"), view);
+            if (view == "ModeSettingsWindow.xaml") continue;
+            var overrides = xaml.Descendants().Where(e => e.Name.LocalName == "SettingSwitchRow")
+                .Select(e => (string?)e.Attribute("Title"))
+                .Where(title => title?.StartsWith("{loc:Translate Game_Override_", StringComparison.Ordinal) == true)
+                .ToArray();
+            CollectionAssert.AreEqual(new[]
+            {
+                "{loc:Translate Game_Override_CPU_Boost}",
+                "{loc:Translate Game_Override_CPU_Limits}",
+                "{loc:Translate Game_Override_CPU_Frequency}",
+                "{loc:Translate Game_Override_GPU_Limit}",
+                "{loc:Translate Game_Override_Fan_Control}"
+            }, overrides, view);
         }
         var sliders = document.Descendants().Where(e => e.Name.LocalName == "Slider").ToArray();
         CollectionAssert.AreEqual(new[] { "11" }, sliders.Select(e => (string)e.Attribute("Maximum")!).ToArray());
@@ -443,17 +454,56 @@ public class GameTuningTests
     }
 
     [TestMethod]
-    public void TryCreateGameTuningPlan_ManagesGpuPowerCapWhenGameHasNoCapAndModeHasSavedCap()
+    public void GameGpuCap_FollowsSelectedModeUntilExplicitlyOverridden()
     {
         var (vm, config, _) = Create();
-        config.Tuning.Turbo.GpuPowerCapWatts = 95;
-        var game = new GameProfile { PowerMode = 5, ApplyGpuLimits = false, GpuPowerCapWatts = null };
+        config.Tuning.Performance.GpuPowerCapWatts = 180;
+        config.Tuning.Turbo.GpuPowerCapWatts = 150;
+        var game = new GameProfile { PowerMode = 5, ApplyGpuLimits = false, GpuPowerCapWatts = 130 };
 
         Assert.IsTrue(vm.TryCreateGameTuningPlan(game, out var plan, out string status), status);
         Assert.IsTrue(plan.Apply.ManageGpuPowerCap);
-        Assert.IsNull(plan.Apply.GpuPowerCapWatts);
+        Assert.AreEqual(150, plan.Apply.GpuPowerCapWatts);
+        Assert.AreEqual(150, vm.GetGameGpuCapTarget(game));
+        Assert.IsFalse(plan.Apply.AllowGpuWake);
+        config.Tuning.Turbo.GpuPowerCapWatts = 95;
+        Assert.IsTrue(vm.TryCreateGameTuningPlan(game, out plan, out status), status);
+        Assert.AreEqual(95, plan.Apply.GpuPowerCapWatts);
+        game.ApplyGpuLimits = true;
+        Assert.IsTrue(vm.TryCreateGameTuningPlan(game, out plan, out status), status);
+        Assert.AreEqual(130, plan.Apply.GpuPowerCapWatts);
+        Assert.IsTrue(plan.Apply.AllowGpuWake);
         Assert.IsTrue(plan.Restore.ManageGpuPowerCap);
         Assert.AreEqual(95, plan.Restore.GpuPowerCapWatts);
+        game.ApplyGpuLimits = false;
+        game.PowerMode = 4;
+        Assert.IsTrue(vm.TryCreateGameTuningPlan(game, out plan, out status), status);
+        Assert.AreEqual(180, plan.Apply.GpuPowerCapWatts);
+        config.Tuning.Performance.GpuPowerCapWatts = null;
+        Assert.IsTrue(vm.TryCreateGameTuningPlan(game, out plan, out status), status);
+        Assert.IsNull(plan.Apply.GpuPowerCapWatts);
+        Assert.IsTrue(plan.Apply.ManageGpuPowerCap);
+    }
+
+    [TestMethod]
+    public void GameResume_ReappliesInheritedLimitsAndNeverWritesTheSliderFallback()
+    {
+        var (vm, config, _) = Create();
+        var saved = config.Tuning.Turbo;
+        saved.ApplyCpuLimits = true;
+        saved.GpuPowerCapWatts = 125;
+        var state = new MainViewModel.QuickTuningState(5, false, 55, 80, 28, false, 140, false, FanControlMode.Auto);
+        var request = vm.GameResumePowerLimits(state, saved);
+        Assert.IsTrue(request.ApplyCpuLimits);
+        Assert.AreEqual(125, request.GpuPowerCapWatts);
+        Assert.IsFalse(request.AllowGpuWake);
+        saved.GpuPowerCapWatts = null;
+        saved.ApplyCpuLimits = false;
+        request = vm.GameResumePowerLimits(state, saved);
+        Assert.IsNull(request.GpuPowerCapWatts);
+        Assert.IsFalse(request.ApplyCpuLimits);
+        request = vm.GameResumePowerLimits(state with { ApplyGpuLimits = true, GpuPowerLimitWatts = 105 }, saved);
+        Assert.AreEqual(105, request.GpuPowerCapWatts);
     }
 
     [TestMethod]
@@ -542,6 +592,7 @@ public class GameTuningTests
             Id = "g-toggle",
             DisplayName = "Toggle Game",
             PowerMode = 5,
+            TauSeconds = 28,
             ApplyCpuLimits = false,
             ApplyGpuLimits = false,
             ApplyCpuProcessorPolicy = false
@@ -567,6 +618,7 @@ public class GameTuningTests
         Assert.IsTrue(enabledCpu.ApplyCpuLimits);
         Assert.AreEqual(55, enabledCpu.CpuPl1Watts);
         Assert.AreEqual(85, enabledCpu.CpuPl2Watts);
+        Assert.AreEqual(56, enabledCpu.CpuTauSeconds);
         Assert.AreEqual(55, driverRequests[^1].Pl1);
 
         // Modifying CPU limits updates override.

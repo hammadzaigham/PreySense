@@ -313,19 +313,17 @@ namespace PreySense.Frontend.ViewModels
                         var current = GetQuickTuningState(_exclusiveGameSession.Generation);
                         if (current is null)
                             return false;
-                        var request = new DriverTuningRequest(current.PowerMode, current.CpuPl1Watts, current.CpuPl2Watts,
-                            current.CpuTauSeconds, ApplyCpuLimits: current.ApplyCpuLimits,
-                            GpuPowerCapWatts: current.GpuPowerLimitWatts, ManageGpuPowerCap: current.ApplyGpuLimits);
+                        var tuning = (TuningConfigurationReader?.Invoke() ??
+                            (ResolveProcessorPolicyConfigStore() ?? TuningStore).GetCurrent()).Tuning;
+                        var saved = ProfileForMode(tuning, current.PowerMode);
+                        var request = GameResumePowerLimits(current, saved);
                         var result = await Task.Run(() => ExecuteRequestedTuning(request));
                         if (!result.Success)
                         {
                             GameModeStatus = result.Status;
                             return false;
                         }
-                        var tuning = (TuningConfigurationReader?.Invoke() ??
-                            (ResolveProcessorPolicyConfigStore() ?? TuningStore).GetCurrent()).Tuning;
-                        bool policyVerified = await ApplyQuickTuningProcessorPolicyAsync(current,
-                            ProfileForMode(tuning, current.PowerMode));
+                        bool policyVerified = await ApplyQuickTuningProcessorPolicyAsync(current, saved);
                         if (!policyVerified)
                             GameModeStatus = string.IsNullOrEmpty(DiagnosticMessage)
                                 ? LocalizationService.Get("Could_not_apply") : DiagnosticMessage;
@@ -548,6 +546,27 @@ namespace PreySense.Frontend.ViewModels
             }
         }
 
+        private int _displayOff;
+
+        internal void OnSessionDisplayChanged(int state)
+        {
+            if (_disposed) return;
+            if (state == 0)
+            {
+                Interlocked.Exchange(ref _displayOff, 1);
+                if (_hw.RequiresDisplayWakeLightingRecovery)
+                    Interlocked.Increment(ref _modeLightingRestoreRevision);
+                return;
+            }
+
+            // Ignore initial On, dimming, and duplicate notifications. A normal resume owns recovery.
+            if (state != 1 || Interlocked.Exchange(ref _displayOff, 0) == 0) return;
+            if (!_hw.RequiresDisplayWakeLightingRecovery || !IsKeyboardLightingEnabled) return;
+
+            AppLogger.Info($"Session display woke (PID {Environment.ProcessId}). Scheduling EC keyboard lighting recovery.");
+            ScheduleHotkeyLightingRestoreAfterModeSwitch(reapplySavedLightingOnResume: true);
+        }
+
         private void OnSystemPowerModeChanged(object sender, PowerModeChangedEventArgs e)
         {
             if (e.Mode == PowerModes.Suspend)
@@ -560,6 +579,8 @@ namespace PreySense.Frontend.ViewModels
             if (e.Mode != PowerModes.Resume)
                 return;
 
+            Interlocked.Exchange(ref _displayOff, 0);
+            Interlocked.Increment(ref _modeLightingRestoreRevision);
             AppLogger.Info($"System power transition: Resume (PID {Environment.ProcessId}).");
             PreySense.Core.Services.CpuUsageMonitor.InvalidateBaseline();
             PreySense.Core.Services.TelemetryCoordinator.InvalidateCurrentSnapshot();

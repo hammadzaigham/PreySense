@@ -215,7 +215,7 @@
                             <Border x:Name="CpuCard" Style="{StaticResource OriginalSectionPanelStyle}" Margin="{StaticResource StandardSectionMargin}">
                                 <StackPanel>
                                     <StackPanel x:Name="CpuBoostSection">
-                                        <controls:SettingSwitchRow x:Name="CpuBoostSwitch" Title="{loc:Translate CPU_Boost_Tuning}"
+                                        <controls:SettingSwitchRow x:Name="CpuBoostSwitch" Title="{loc:Translate Game_Override_CPU_Boost}"
                                                                    Icon="{StaticResource Lucide.Rocket}"
                                                                    ToggleButton.Checked="CpuBoostSwitch_Changed"
                                                                    ToggleButton.Unchecked="CpuBoostSwitch_Changed"
@@ -232,7 +232,7 @@
                                     </StackPanel>
                                     <StackPanel x:Name="CpuLimitsSection">
                                         <Separator x:Name="CpuLimitsSeparator"/>
-                                        <controls:SettingSwitchRow x:Name="CpuLimitsSwitch" Title="{loc:Translate CPU_Power_Limits}"
+                                        <controls:SettingSwitchRow x:Name="CpuLimitsSwitch" Title="{loc:Translate Game_Override_CPU_Limits}"
                                                                    Icon="{StaticResource Lucide.Cpu}"
                                                                    ToggleButton.Checked="CpuLimitsSwitch_Changed"
                                                                    ToggleButton.Unchecked="CpuLimitsSwitch_Changed"
@@ -249,7 +249,7 @@
                                     </StackPanel>
                                     <Separator x:Name="CpuProcessorPolicySeparator"/>
                                     <StackPanel x:Name="CpuProcessorPolicySection">
-                                        <controls:SettingSwitchRow x:Name="CpuProcessorPolicySwitch" Title="{loc:Translate CPU_Frequency_And_Scheduling}"
+                                        <controls:SettingSwitchRow x:Name="CpuProcessorPolicySwitch" Title="{loc:Translate Game_Override_CPU_Frequency}"
                                                                    Icon="{StaticResource Lucide.SlidersHorizontal}"
                                                                    WarningVisibility="{Binding ShowIntelEpoConflictWarning, Converter={StaticResource BoolToVis}}"
                                                                    WarningToolTip="{Binding IntelEpoConflictBannerText}"
@@ -286,7 +286,7 @@
                             </Border>
                             <Border x:Name="GpuLimitsSection" Style="{StaticResource OriginalSectionPanelStyle}" Margin="{StaticResource StandardSectionMargin}">
                                 <StackPanel>
-                                    <controls:SettingSwitchRow x:Name="GpuLimitsSwitch" Title="{loc:Translate GPU_Power_Limit}"
+                                    <controls:SettingSwitchRow x:Name="GpuLimitsSwitch" Title="{loc:Translate Game_Override_GPU_Limit}"
                                                                Icon="{StaticResource Lucide.CircuitBoard}"
                                                                ToggleButton.Checked="GpuLimitsSwitch_Changed"
                                                                ToggleButton.Unchecked="GpuLimitsSwitch_Changed"
@@ -305,7 +305,7 @@
                             </Border>
                             <Border x:Name="FanControlCard" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
                                 <StackPanel>
-                                    <controls:SettingSwitchRow x:Name="FanOverrideSwitch" Title="{loc:Translate Fan_Control}"
+                                    <controls:SettingSwitchRow x:Name="FanOverrideSwitch" Title="{loc:Translate Game_Override_Fan_Control}"
                                                                Icon="{StaticResource Lucide.Fan}"
                                                                ToggleButton.Checked="FanOverrideSwitch_Changed"
                                                                ToggleButton.Unchecked="FanOverrideSwitch_Changed"

@@ -84,6 +84,7 @@ public static class Effects
         new CometEffect(), new BurstEffect(), new SplashEffect(), new CrosshairEffect(),
         new HeatmapEffect(), new ConfettiEffect(), new SparkleEffect(),
         .. Collections,
+        new DazzlingEffect(), new BlueMatrixEffect(),
         // Run by the keyboard itself; previewed with the closest software effect
         new KeyboardEffect(BuiltInEffect.Static, "static"), new KeyboardEffect(BuiltInEffect.Breathing, "breathing"),
         new KeyboardEffect(BuiltInEffect.Wave, "rainbow"), new KeyboardEffect(BuiltInEffect.Snake, "snake"),
