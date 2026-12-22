@@ -200,19 +200,22 @@ public class FirmwareStageEditorTests
                     "Global Firmware Temperature Hysteresis slider must be removed.");
                 var softwarePanel = window.FindName("SoftwareCurveSettingsPanel") as StackPanel;
                 var softwareSlider = window.FindName("HysteresisSlider") as Slider;
+                var responseSlider = window.FindName("FanResponseSlider") as Slider;
                 var delaySlider = window.FindName("DecreaseDelaySlider") as Slider;
                 var linkedToggle = window.FindName("NativeLinkedTargets") as ToggleButton;
 
                 Assert.IsNotNull(softwarePanel);
                 Assert.IsNotNull(softwareSlider);
-                Assert.IsNotNull(delaySlider);
+                Assert.IsNotNull(responseSlider);
+                Assert.IsNull(delaySlider, "Software Fan Speed Decrease Delay slider must be removed.");
                 Assert.IsNull(linkedToggle);
                 Assert.IsTrue(IsLogicalDescendant(softwareSlider, softwarePanel));
-                Assert.IsTrue(IsLogicalDescendant(delaySlider, softwarePanel));
+                Assert.IsTrue(IsLogicalDescendant(responseSlider, softwarePanel));
                 Assert.AreEqual(0d, softwareSlider.Minimum);
                 Assert.AreEqual(5d, softwareSlider.Maximum);
-                Assert.AreEqual(0d, delaySlider.Minimum);
-                Assert.AreEqual(5d, delaySlider.Maximum);
+                Assert.AreEqual(0d, responseSlider.Minimum);
+                Assert.AreEqual(2d, responseSlider.Maximum);
+                Assert.AreEqual(1d, responseSlider.Value);
             }
             finally
             {

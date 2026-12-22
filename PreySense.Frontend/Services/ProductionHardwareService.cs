@@ -105,9 +105,14 @@ namespace PreySense.Frontend.Services
         private bool _cyclePackageThermalResolved;
         private int? _cycleWmiCpuTemp;
         private bool _cycleWmiCpuTempResolved;
+        private readonly object _powerInletLock = new();
         private PreySense.Core.Hardware.EcPowerInletTelemetry? _latestPowerInlet;
 
-        internal PreySense.Core.Hardware.EcPowerInletTelemetry? LatestPowerInlet => _latestPowerInlet;
+        internal PreySense.Core.Hardware.EcPowerInletTelemetry? LatestPowerInlet
+        {
+            get { lock (_powerInletLock) return _latestPowerInlet; }
+        }
+
         internal PreySense.Core.Hardware.EcPowerInletTelemetry? ReadPowerInletTelemetry()
         {
             var next = PreySense.Core.Hardware.EcDiagnosticsReader.TryReadPowerInletTelemetry(
@@ -117,7 +122,8 @@ namespace PreySense.Frontend.Services
                 && telemetry.Supported
                 ? telemetry
                 : (PreySense.Core.Hardware.EcPowerInletTelemetry?)null;
-            _latestPowerInlet = next;
+            lock (_powerInletLock)
+                _latestPowerInlet = next;
             return next;
         }
 
@@ -200,7 +206,7 @@ namespace PreySense.Frontend.Services
             var package = GetCyclePackageThermal();
             int? temperatureC = temperature
                 ? PreySense.Core.Hardware.EcThermalTelemetrySelection.PreferCpuTemperature(
-                    GetCycleEcThermal(),
+                    package.TemperatureC is null ? GetCycleEcThermal() : null,
                     package.TemperatureC,
                     GetCycleWmiCpuTemperature)
                 : null;
@@ -525,7 +531,7 @@ namespace PreySense.Frontend.Services
                     bool supported = PreySense.Mode.CompassFanController.IsSupportedHardware(
                         backend, _wmi.GetSystemIdentity(), out _);
                     _cachedCompassBackend = backend;
-                    _cachedCompassSupport = supported ? true : null;
+                    _cachedCompassSupport = supported;
                     return supported;
                 }
             }

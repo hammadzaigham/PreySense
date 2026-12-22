@@ -375,7 +375,13 @@
         },
         "InterpolationMode": { "type": ["integer", "null"], "enum": [0, 1, null] },
         "HysteresisCelsius": { "type": "integer", "minimum": 0 },
-        "DecreaseDelaySeconds": { "type": "integer", "minimum": 0 },
+        "DecreaseDelaySeconds": { "type": "integer", "minimum": 0, "description": "Deprecated for Software Custom; nonzero saved values migrate to 0." },
+        "SoftwareResponseMode": {
+          "type": "integer",
+          "enum": [0, 1, 2],
+          "default": 1,
+          "description": "Global Software Custom EMA response preset: 0 = Fast, 1 = Balanced, 2 = Smooth."
+        },
         "FirmwareLinkedTargets": { "type": "boolean" },
         "CoolBoostEnabled": {
           "type": ["boolean", "null"],

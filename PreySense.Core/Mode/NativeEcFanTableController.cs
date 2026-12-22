@@ -114,9 +114,14 @@ public static partial class NativeEcFanTableController
 
         int hysteresis = Math.Clamp(profile.HysteresisCelsius, 0, FanCurveProfile.MaxHysteresisCelsius);
         // EC FanTempCtrl (B1:91D5) runs at 1 Hz; 0xFF = immediate transition (full 1..255 range).
-        byte transitionCounter = profile.DecreaseDelaySeconds <= 0
+        int effectiveDelay = profile.DecreaseDelaySeconds > 0
+            ? profile.DecreaseDelaySeconds
+            : (profile.NativeTransitionCounter > 0 && profile.NativeTransitionCounter < FanCurveProfile.MaxNativeTransitionCounter
+                ? profile.NativeTransitionCounter
+                : 0);
+        byte transitionCounter = effectiveDelay <= 0
             ? (byte)0xFF
-            : (byte)Math.Clamp(profile.DecreaseDelaySeconds, 1, FanCurveProfile.MaxNativeTransitionCounter);
+            : (byte)Math.Clamp(effectiveDelay, 1, FanCurveProfile.MaxNativeTransitionCounter);
 
         var stage0 = immutableFactory.Stages[0];
         int leadCpu = 0;
@@ -774,6 +779,12 @@ public static partial class NativeEcFanTableController
             OwnedSlotRecords.Remove(key);
     }
 
+    private static void ClearAllTrackedOwnership()
+    {
+        lock (OwnershipGate)
+            OwnedSlotRecords.Clear();
+    }
+
     private static bool IsRecoverablePartialMutation(
         ReadOnlySpan<byte> live132,
         IReadOnlyList<byte[]> allowedStates,
@@ -1144,7 +1155,7 @@ public static partial class NativeEcFanTableController
 
         if (live.AsSpan().SequenceEqual(factoryBytes))
         {
-            ClearTrackedOwnership((expectedSlot, liveGroup));
+            ClearAllTrackedOwnership();
             detail = $"Factory EC fan table restored for {immutableFactory.ModeName}.";
             return true;
         }
@@ -1163,7 +1174,7 @@ public static partial class NativeEcFanTableController
             return false;
         }
 
-        ClearTrackedOwnership((expectedSlot, liveGroup));
+        ClearAllTrackedOwnership();
         detail = $"Factory EC fan table restored for {immutableFactory.ModeName}.";
         return true;
     }

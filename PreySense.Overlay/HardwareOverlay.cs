@@ -123,8 +123,10 @@ namespace PreySense.Overlay
         private const int WM_SETCURSOR  = 0x0020;
         private const int OverlayRepaintMessage = 0x8000 + 92;
         private const int OverlayTickMessage = 0x8000 + 93;
+        private const int DisplaySettingsChangedMessage = 0x8000 + 94;
         private int _repaintQueued;
         private int _tickQueued;
+        private int _displaySettingsQueued;
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == OverlayRepaintMessage)
@@ -140,6 +142,12 @@ namespace PreySense.Overlay
                 if (_active && !IsDisposed) TickCore();
                 return;
             }
+            if (m.Msg == DisplaySettingsChangedMessage)
+            {
+                Interlocked.Exchange(ref _displaySettingsQueued, 0);
+                if (_active && !IsDisposed) RestorePosition();
+                return;
+            }
             if (m.Msg == ForegroundChangedMessage)
             {
                 Interlocked.Exchange(ref _foregroundUpdateQueued, 0);
@@ -150,6 +158,7 @@ namespace PreySense.Overlay
             if (m.Msg == WM_NCDESTROY)
             {
                 Interlocked.Exchange(ref _foregroundUpdateQueued, 0);
+                Interlocked.Exchange(ref _displaySettingsQueued, 0);
                 base.WndProc(ref m);
                 if (_active)
                 {

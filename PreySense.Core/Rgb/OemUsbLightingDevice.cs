@@ -9,13 +9,16 @@ namespace PreySense.Rgb;
 [SupportedOSPlatform("windows")]
 public sealed partial class OemUsbLightingDevice : IDisposable
 {
-    private const string AcerMutexFormat = @"Global\ECHIDFeatureVID_{0:X4}&PID_{1:X4}";
     private const ushort AcerVendorId = 0x04f2;
     private readonly object _gate = new();
     private readonly SafeFileHandle _handle;
     private readonly byte[] _frameBuffer = new byte[512];
     private readonly byte[] _outputReportBuffer = new byte[65];
     private readonly byte[] _featureReportBuffer = new byte[9];
+    private Mutex? _acerMutex;
+    private AcerMutexReleaser? _acerMutexReleaser;
+    private long _nextAcerMutexLookupTicks;
+    private bool _acerMutexInaccessible;
     private bool _initialized;
     private bool _disposed;
     public string Id { get; }
@@ -98,7 +101,8 @@ public sealed partial class OemUsbLightingDevice : IDisposable
             if (_disposed) return false;
             try
             {
-                using var _ = AcquireAcerMutex();
+                if (!TryAcquireAcerMutex(out var acerMutex)) return false;
+                using var _ = acerMutex;
                 byte[] query = [0x00, 0x88, 0, 0, 0, 0, 0, 0, 0x77];
                 if (!HidD_SetFeature(_handle, query, query.Length)) return false;
                 byte[] response = new byte[9];
@@ -139,8 +143,8 @@ public sealed partial class OemUsbLightingDevice : IDisposable
     {
         // Shared OEM Direct mode stores brightness at offset 0x44 and copies it into the commit report.
         var level = OemUsbLightingProtocol.MapBrightnessPercent(brightness);
-        var (beforeBodyDelayMs, betweenWritesDelayMs, beforeCommitDelayMs) = OemUsbLightingProtocol.GetTransferTimings(Family);
-        using var _ = AcquireAcerMutex();
+        if (!TryAcquireAcerMutex(out var acerMutex)) return false;
+        using var _ = acerMutex;
         if (!_initialized)
         {
             if (!WriteOutput(OemUsbLightingProtocol.InitializationReportSpan)) return false;
@@ -149,43 +153,73 @@ public sealed partial class OemUsbLightingDevice : IDisposable
         }
         OemUsbLightingProtocol.WriteBeginFeatureReport(_featureReportBuffer);
         if (!WriteFeature(_featureReportBuffer)) return false;
-        if (beforeBodyDelayMs > 0) Thread.Sleep(beforeBodyDelayMs);
         for (int offset = 0; offset < frameLength; offset += 64)
         {
             int count = Math.Min(64, frameLength - offset);
             Array.Clear(_outputReportBuffer, 0, _outputReportBuffer.Length);
             Buffer.BlockCopy(_frameBuffer, offset, _outputReportBuffer, 1, count);
             if (!WriteOutputPrepared(_outputReportBuffer)) return false;
-            if (betweenWritesDelayMs > 0) Thread.Sleep(betweenWritesDelayMs);
         }
-        if (beforeCommitDelayMs > 0) Thread.Sleep(beforeCommitDelayMs);
         OemUsbLightingProtocol.WriteCommitFeatureReport((byte)level, _featureReportBuffer);
         if (!WriteFeature(_featureReportBuffer)) return false;
         LastError = null;
         return true;
     }
 
-    private IDisposable? AcquireAcerMutex()
+    private bool TryAcquireAcerMutex(out IDisposable? releaser)
     {
-        if (Family != OemUsbKeyboardFamily.Acer) return null;
-        Mutex? mutex = null;
+        releaser = null;
+        if (Family != OemUsbKeyboardFamily.Acer) return true;
         try
         {
-            if (Mutex.TryOpenExisting(string.Format(AcerMutexFormat, AcerVendorId, ProductId), out mutex))
+            if (_acerMutex is null && !_acerMutexInaccessible)
             {
-                try
+                long now = Environment.TickCount64;
+                if (now >= _nextAcerMutexLookupTicks)
                 {
-                    if (mutex.WaitOne(1000)) return new AcerMutexReleaser(mutex);
-                }
-                catch (AbandonedMutexException)
-                {
-                    return new AcerMutexReleaser(mutex);
+                    _nextAcerMutexLookupTicks = now + 2000;
+                    if (!Mutex.TryOpenExisting($"Global\\ECHIDFeatureVID_{AcerVendorId:X4}&PID_{ProductId:X4}", out _acerMutex))
+                        _acerMutex = null;
                 }
             }
+            if (_acerMutex is null) return true;
+            try
+            {
+                if (_acerMutex.WaitOne(500))
+                {
+                    releaser = _acerMutexReleaser ??= new AcerMutexReleaser(_acerMutex);
+                    return true;
+                }
+                LastError = "Acer USB lighting mutex busy.";
+                return false;
+            }
+            catch (AbandonedMutexException)
+            {
+                releaser = _acerMutexReleaser ??= new AcerMutexReleaser(_acerMutex);
+                return true;
+            }
+            catch (ObjectDisposedException)
+            {
+                _acerMutex = null;
+                _acerMutexReleaser = null;
+                return true;
+            }
         }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or WaitHandleCannotBeOpenedException) { }
-        mutex?.Dispose();
-        return null;
+        catch (UnauthorizedAccessException)
+        {
+            _acerMutexInaccessible = true;
+            _acerMutex?.Dispose();
+            _acerMutex = null;
+            _acerMutexReleaser = null;
+            return true;
+        }
+        catch (WaitHandleCannotBeOpenedException)
+        {
+            _acerMutex?.Dispose();
+            _acerMutex = null;
+            _acerMutexReleaser = null;
+            return true;
+        }
     }
 
     private sealed class AcerMutexReleaser(Mutex mutex) : IDisposable
@@ -193,8 +227,7 @@ public sealed partial class OemUsbLightingDevice : IDisposable
         public void Dispose()
         {
             try { mutex.ReleaseMutex(); }
-            catch (ApplicationException) { }
-            finally { mutex.Dispose(); }
+            catch (Exception ex) when (ex is ApplicationException or ObjectDisposedException) { }
         }
     }
 
@@ -223,6 +256,8 @@ public sealed partial class OemUsbLightingDevice : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
+            _acerMutex?.Dispose();
+            _acerMutex = null;
             _handle.Dispose();
         }
     }

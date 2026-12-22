@@ -2,6 +2,13 @@ using System.Collections.Generic;
 
 namespace PreySense.Mode;
 
+public enum SoftwareFanResponseMode
+{
+    Fast = 0,
+    Balanced = 1,
+    Smooth = 2
+}
+
 /// <summary>
 /// Optional live package thermal hints for Software demand smoothing only.
 /// <see cref="EffectiveThermalLimitC"/> is verified PROCHOT/TCC activation (°C), not TjMax.
@@ -20,7 +27,7 @@ public readonly record struct SoftwareCpuThermalHints(
 public sealed class SoftwareCpuTempFilter
 {
     /// <summary>Conservative rising time constant when package power is unavailable or invalid.</summary>
-    public const double DefaultTimeConstantSeconds = 3.0;
+    public const double DefaultTimeConstantSeconds = 3.5;
 
     /// <summary>
     /// Default immediate upward raw-tracking ceiling when no verified effective thermal limit is available.
@@ -31,7 +38,7 @@ public sealed class SoftwareCpuTempFilter
     public const int DefaultSafetyOverrideTempC = DefaultImmediateRawTempC;
 
     public const double RisingQuietTauSeconds = 5.5;
-    public const double RisingLoadedTauSeconds = 1.75;
+    public const double RisingLoadedTauSeconds = 2.0;
     public const double FallingTauSeconds = 4.5;
 
     /// <summary>Universal Software rising-tau quiet RAPL breakpoint (calibrated on PHN16S-71; not a per-CPU optimum).</summary>
@@ -41,17 +48,34 @@ public sealed class SoftwareCpuTempFilter
     public const float LoadedPackagePowerWatts = 35f;
 
     private readonly int _defaultImmediateRawTempC;
+    private SoftwareFanResponseMode _responseMode = SoftwareFanResponseMode.Balanced;
     private double? _smoothedTempC;
     private long _lastTimestampMs;
 
     public SoftwareCpuTempFilter(
         double timeConstantSeconds = DefaultTimeConstantSeconds,
-        int safetyOverrideTempC = DefaultImmediateRawTempC)
+        int safetyOverrideTempC = DefaultImmediateRawTempC,
+        SoftwareFanResponseMode responseMode = SoftwareFanResponseMode.Balanced)
     {
-        // timeConstantSeconds retained for call-site compatibility; production uses adaptive taus.
+        // timeConstantSeconds retained for call-site compatibility; production uses ResponseMode presets.
         _ = timeConstantSeconds;
         _defaultImmediateRawTempC = safetyOverrideTempC > 0 ? safetyOverrideTempC : DefaultImmediateRawTempC;
+        ResponseMode = responseMode;
     }
+
+    public SoftwareFanResponseMode ResponseMode
+    {
+        get => _responseMode;
+        set => _responseMode = Enum.IsDefined(value) ? value : SoftwareFanResponseMode.Balanced;
+    }
+
+    public static (double QuietRiseSeconds, double LoadedRiseSeconds, double FallbackRiseSeconds, double FallSeconds) GetResponseTaus(
+        SoftwareFanResponseMode mode) => mode switch
+    {
+        SoftwareFanResponseMode.Fast => (3.0, 1.75, 2.0, FallingTauSeconds),
+        SoftwareFanResponseMode.Smooth => (8.0, 5.0, 5.0, FallingTauSeconds),
+        _ => (RisingQuietTauSeconds, RisingLoadedTauSeconds, DefaultTimeConstantSeconds, FallingTauSeconds),
+    };
 
     /// <summary>Current internal EMA state (°C), if seeded.</summary>
     public double? SmoothedTempC => _smoothedTempC;
@@ -115,7 +139,8 @@ public sealed class SoftwareCpuTempFilter
         }
 
         double dtSec = Math.Clamp((nowMs - _lastTimestampMs) / 1000.0, 0.0, 30.0);
-        double tau = rising ? ResolveRisingTau(packagePowerWatts) : FallingTauSeconds;
+        var (quietTau, loadedTau, fallbackTau, fallTau) = GetResponseTaus(_responseMode);
+        double tau = rising ? ResolveRisingTau(packagePowerWatts, quietTau, loadedTau, fallbackTau) : fallTau;
         double alpha = 1.0 - Math.Exp(-dtSec / tau);
         _smoothedTempC = _smoothedTempC.Value + alpha * (raw - _smoothedTempC.Value);
         _lastTimestampMs = nowMs;
@@ -123,7 +148,11 @@ public sealed class SoftwareCpuTempFilter
         return (int)Math.Round(_smoothedTempC.Value);
     }
 
-    private static double ResolveRisingTau(float? packagePowerWatts)
+    private static double ResolveRisingTau(
+        float? packagePowerWatts,
+        double quietTauSeconds,
+        double loadedTauSeconds,
+        double fallbackTauSeconds)
     {
         if (packagePowerWatts is float power && float.IsFinite(power) && power > 0f)
         {
@@ -131,11 +160,87 @@ public sealed class SoftwareCpuTempFilter
                 (power - QuietPackagePowerWatts) / (LoadedPackagePowerWatts - QuietPackagePowerWatts),
                 0.0,
                 1.0);
-            return RisingQuietTauSeconds + (RisingLoadedTauSeconds - RisingQuietTauSeconds) * t;
+            return quietTauSeconds + (loadedTauSeconds - quietTauSeconds) * t;
         }
 
-        // Missing/invalid RAPL: always the conservative 3 s rise (never quiet 5.5 s).
-        return DefaultTimeConstantSeconds;
+        // Missing/invalid RAPL uses the active preset's conservative fallback rise (never quiet tau).
+        return fallbackTauSeconds;
+    }
+}
+
+/// <summary>
+/// Software-only GPU temperature filter. Uses a 2-second EMA across valid measured temperatures
+/// with immediate upward raw tracking at or above the safety ceiling (85 °C) and clean resets on
+/// sleep or telemetry loss. Displayed GPU temperature is never altered here.
+/// </summary>
+public sealed class SoftwareGpuTempFilter
+{
+    public const double TimeConstantSeconds = 2.0;
+    public const int DefaultImmediateRawTempC = 85;
+
+    private readonly double _timeConstantSeconds;
+    private readonly int _immediateRawTempC;
+    private double? _smoothedTempC;
+    private long _lastTimestampMs;
+
+    public SoftwareGpuTempFilter(
+        double timeConstantSeconds = TimeConstantSeconds,
+        int immediateRawTempC = DefaultImmediateRawTempC)
+    {
+        _timeConstantSeconds = timeConstantSeconds > 0 ? timeConstantSeconds : TimeConstantSeconds;
+        _immediateRawTempC = immediateRawTempC > 0 ? immediateRawTempC : DefaultImmediateRawTempC;
+    }
+
+    /// <summary>Current internal EMA state (°C), if seeded.</summary>
+    public double? SmoothedTempC => _smoothedTempC;
+
+    public void Reset()
+    {
+        _smoothedTempC = null;
+        _lastTimestampMs = 0;
+    }
+
+    public int Update(int? rawGpuTempC, long nowMs, bool freezeFalling = false)
+    {
+        if (rawGpuTempC is not int raw || raw <= 0 || raw > 125)
+            return _smoothedTempC.HasValue ? (int)Math.Round(_smoothedTempC.Value) : 0;
+
+        bool immediateZone = raw >= _immediateRawTempC;
+
+        if (!_smoothedTempC.HasValue || _lastTimestampMs <= 0)
+        {
+            _smoothedTempC = raw;
+            _lastTimestampMs = nowMs;
+            return raw;
+        }
+
+        if (nowMs <= _lastTimestampMs)
+        {
+            if (immediateZone && raw > _smoothedTempC.Value)
+                _smoothedTempC = raw;
+            return (int)Math.Round(_smoothedTempC.Value);
+        }
+
+        bool rising = raw > _smoothedTempC.Value;
+        if (immediateZone && rising)
+        {
+            _smoothedTempC = raw;
+            _lastTimestampMs = nowMs;
+            return raw;
+        }
+
+        if (freezeFalling && !rising)
+        {
+            _lastTimestampMs = nowMs;
+            return (int)Math.Round(_smoothedTempC.Value);
+        }
+
+        double dtSec = Math.Clamp((nowMs - _lastTimestampMs) / 1000.0, 0.0, 30.0);
+        double alpha = 1.0 - Math.Exp(-dtSec / _timeConstantSeconds);
+        _smoothedTempC = _smoothedTempC.Value + alpha * (raw - _smoothedTempC.Value);
+        _lastTimestampMs = nowMs;
+
+        return (int)Math.Round(_smoothedTempC.Value);
     }
 }
 

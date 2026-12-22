@@ -2397,4 +2397,19 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Lighting_Device_Off_Tooltip" xml:space="preserve">
     <value>Éteint l’éclairage tout en conservant la luminosité et le mode</value>
   </data>
+  <data name="Cover_Logo" xml:space="preserve">
+    <value>Logo du capot</value>
+  </data>
+  <data name="Base_Logo" xml:space="preserve">
+    <value>Logo de la base</value>
+  </data>
+  <data name="Fan_Response" xml:space="preserve">
+    <value>Réponse du ventilateur</value>
+  </data>
+  <data name="Fan_Response_Fast" xml:space="preserve">
+    <value>Rapide</value>
+  </data>
+  <data name="Fan_Response_Smooth" xml:space="preserve">
+    <value>Douce</value>
+  </data>
 </root>

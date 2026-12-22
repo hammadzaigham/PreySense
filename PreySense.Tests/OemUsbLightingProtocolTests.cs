@@ -54,9 +54,17 @@ public class OemUsbLightingProtocolTests
         Assert.HasCount(8, transfer.BodyWriteReports);
         Assert.IsTrue(transfer.BodyWriteReports.Take(7).All(r => r.Length == 65));
         Assert.HasCount(57, transfer.BodyWriteReports[7]);
-        Assert.AreEqual(15, transfer.BeforeBodyDelayMs);
-        Assert.AreEqual(2, transfer.BetweenWritesDelayMs);
-        Assert.AreEqual(15, transfer.BeforeCommitDelayMs);
+        Assert.AreEqual(0, transfer.BeforeBodyDelayMs);
+        Assert.AreEqual(0, transfer.BetweenWritesDelayMs);
+        Assert.AreEqual(0, transfer.BeforeCommitDelayMs);
+
+        var darfon = OemUsbLightingProtocol.BuildTransfer(OemUsbKeyboardFamily.Darfon, 0xba51, [], 0);
+        Assert.HasCount(8, darfon.BodyWriteReports);
+        Assert.IsTrue(darfon.BodyWriteReports.All(r => r.Length == 65));
+        Assert.AreEqual(0, darfon.BeforeBodyDelayMs);
+        Assert.AreEqual(0, darfon.BetweenWritesDelayMs);
+        Assert.AreEqual(0, darfon.BeforeCommitDelayMs);
+
         foreach (var pid in new ushort[] { 0x0117, 0x011a, 0x0119 })
         {
             var acer = OemUsbLightingProtocol.BuildTransfer(OemUsbKeyboardFamily.Acer, pid, [], 0);
@@ -113,5 +121,23 @@ public class OemUsbLightingProtocolTests
         var initial = OemUsbLightingProtocol.BuildInitializationReport();
         Assert.HasCount(65, initial);
         CollectionAssert.AreEqual(new byte[] { 0, 0x41, 1 }, initial[..3]);
+    }
+
+    [TestMethod]
+    public void PerKeySinkTargetsSixtyFpsWithoutArtificialPerFrameDelays()
+    {
+        var sink = (OemUsbPerKeySink)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(OemUsbPerKeySink));
+        Assert.AreEqual(60, sink.MaxTargetFps);
+    }
+
+    [TestMethod]
+    public void BuiltInAcerHidModeMappingAvoidsOpcodeCollisionsWithBuiltInEnumValues()
+    {
+        Assert.AreEqual((byte)2, LightingSinkHelpers.MapBuiltInToAcerHidMode(PreySense.Lighting.BuiltInEffect.Static));
+        Assert.AreEqual((byte)4, LightingSinkHelpers.MapBuiltInToAcerHidMode(PreySense.Lighting.BuiltInEffect.Breathing));
+        Assert.AreEqual((byte)5, LightingSinkHelpers.MapBuiltInToAcerHidMode(PreySense.Lighting.BuiltInEffect.Neon));
+        Assert.AreEqual((byte)7, LightingSinkHelpers.MapBuiltInToAcerHidMode(PreySense.Lighting.BuiltInEffect.Wave));
+        Assert.AreEqual((byte)8, LightingSinkHelpers.MapBuiltInToAcerHidMode(PreySense.Lighting.BuiltInEffect.Ripple));
+        Assert.AreEqual((byte)10, LightingSinkHelpers.MapBuiltInToAcerHidMode(PreySense.Lighting.BuiltInEffect.Snake));
     }
 }

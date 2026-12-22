@@ -221,8 +221,10 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
 
     public object? CreatePreviewState(string effectId)
     {
-        if (effectId is "custom" or "animation" or "mode")
+        if (effectId is "custom" or "mode")
             return new PreviewState(null);
+        if (effectId is "animation")
+            return new PreviewState(new AnimationEffect());
         var source = ResolveEngineEffect(effectId);
         var copy = source is null ? null : (Effects.CreateCopy(source) ?? source);
         return new PreviewState(copy);
@@ -254,6 +256,14 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
         IEffect? effect = pState?.Effect ?? ResolveEngineEffect(effectId);
         if (effect is null)
             return;
+
+        if (effect is AnimationEffect previewAnim && !ReferenceEquals(previewAnim, Effects.Animation))
+        {
+            var liveAnim = Effects.Animation.Animation;
+            int livePinned = Effects.Animation.PinnedFrame;
+            if (!ReferenceEquals(previewAnim.Animation, liveAnim) || previewAnim.PinnedFrame != livePinned)
+                previewAnim.Show(liveAnim, livePinned, fromStart: !ReferenceEquals(previewAnim.Animation, liveAnim));
+        }
 
         double speed = Math.Clamp(settings.Speed, 0.1, 4.0);
         var engineSettings = new EffectSettings

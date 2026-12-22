@@ -359,5 +359,18 @@ namespace PreySense.Tests
             service.Save(service.GetCurrent());
             Assert.AreEqual("en-US", service.Reload().General.Language);
         }
+
+        [TestMethod]
+        public void ReloadKeepsRevisionStrictlyIncreasing()
+        {
+            var service = new ConfigurationService(_testConfigPath);
+            service.Update(config => config.Overlay.ScalePercent = 110);
+            service.Update(config => config.Overlay.ScalePercent = 120);
+            long beforeReload = service.Revision;
+
+            service.Reload();
+
+            Assert.IsGreaterThan(beforeReload, service.Revision, "Reload must advance Revision monotonically rather than resetting to 1.");
+        }
     }
 }

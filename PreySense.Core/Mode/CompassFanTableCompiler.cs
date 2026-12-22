@@ -184,9 +184,14 @@ public static class CompassFanTableCompiler
         }
 
         int hyst = Math.Clamp(profile.HysteresisCelsius, 0, FanCurveProfile.MaxHysteresisCelsius);
-        int counter = profile.DecreaseDelaySeconds <= 0
+        int effectiveDelay = profile.DecreaseDelaySeconds > 0
+            ? profile.DecreaseDelaySeconds
+            : (profile.NativeTransitionCounter > 0 && profile.NativeTransitionCounter < FanCurveProfile.MaxNativeTransitionCounter
+                ? profile.NativeTransitionCounter
+                : 0);
+        int counter = effectiveDelay <= 0
             ? 0xFF
-            : Math.Clamp(profile.DecreaseDelaySeconds, 1, FanCurveProfile.MaxNativeTransitionCounter);
+            : Math.Clamp(effectiveDelay, 1, FanCurveProfile.MaxNativeTransitionCounter);
 
         int leadCpuRpm = 0;
         int leadGpuRpm = 0;

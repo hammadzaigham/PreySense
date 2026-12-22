@@ -365,6 +365,7 @@ namespace PreySense.Frontend.ViewModels
                 return;
             }
             ScheduleKeyboardLightingCommit();
+            NotifySecondaryLightingState();
         }
 
         partial void OnThirdHexColorChanged(string value)
@@ -372,6 +373,7 @@ namespace PreySense.Frontend.ViewModels
             string normalized = NormalizeHex(value);
             if (value != normalized) { ThirdHexColor = normalized; return; }
             ScheduleKeyboardLightingCommit();
+            NotifySecondaryLightingState();
         }
 
         partial void OnFourthHexColorChanged(string value)
@@ -379,12 +381,14 @@ namespace PreySense.Frontend.ViewModels
             string normalized = NormalizeHex(value);
             if (value != normalized) { FourthHexColor = normalized; return; }
             ScheduleKeyboardLightingCommit();
+            NotifySecondaryLightingState();
         }
 
         partial void OnIsLightingAutoColorChanged(bool value)
         {
             _lightingStudio?.NotifyAutoColorChanged();
             ScheduleKeyboardLightingCommit();
+            NotifySecondaryLightingState();
         }
         partial void OnLightingOverlayEffectIdChanged(string? value) => ScheduleKeyboardLightingCommit();
 
@@ -449,6 +453,8 @@ namespace PreySense.Frontend.ViewModels
                 return;
             }
 
+            if (_lightingStudio is not null)
+                _lightingStudio.Host.Settings.Speed = 0.2 + (snapped / 100.0) * 2.8;
             OnPropertyChanged(nameof(KeyboardAnimationSpeedLevel));
             ScheduleKeyboardLightingCommit();
             NotifySecondaryLightingState();
@@ -629,6 +635,11 @@ namespace PreySense.Frontend.ViewModels
             // If the keyboard is idle-dimmed off (Enabled=false, Brightness=0) while pressing Fn Up,
             // do not treat idle-off as 0%; fall back to stepping from the last confirmed value.
             if (!ecStatus.Enabled && ecStatus.Brightness == 0 && delta > 0)
+                return false;
+            // If KeyboardHook intercepted Fn+F11/F12 before EC processed it, hardware readback stays
+            // unchanged at fallbackCurrent; step explicitly instead of cancelling the user press.
+            if ((delta < 0 && ecStatus.Brightness >= fallbackCurrent && fallbackCurrent > 0)
+                || (delta > 0 && ecStatus.Brightness <= fallbackCurrent && fallbackCurrent < 100))
                 return false;
             confirmed = ecStatus.Brightness;
             return true;

@@ -378,7 +378,21 @@ namespace PreySense.Frontend.ViewModels
 
         private void OnPowerModeChanged(object? sender, byte mode)
         {
-            (_dispatcher ?? App.Current?.Dispatcher)?.InvokeAsync(async () => await ReconcilePowerModeChangeAsync(mode));
+            var dispatcher = _dispatcher ?? App.Current?.Dispatcher;
+            if (dispatcher is null) return;
+            _ = ReconcilePowerModeOnDispatcherAsync(dispatcher, mode);
+        }
+
+        private async Task ReconcilePowerModeOnDispatcherAsync(System.Windows.Threading.Dispatcher dispatcher, byte mode)
+        {
+            try
+            {
+                await await dispatcher.InvokeAsync(() => ReconcilePowerModeChangeAsync(mode));
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error($"Power mode reconciliation failed: {ex.Message}");
+            }
         }
 
         private bool ShouldIgnorePowerModeChange(byte mode) =>
@@ -414,25 +428,37 @@ namespace PreySense.Frontend.ViewModels
 
         public void HandleModeKeyPressed()
         {
-            _dispatcher.InvokeAsync(async () =>
+            _ = HandleModeKeyPressedAsync();
+        }
+
+        private async Task HandleModeKeyPressedAsync()
+        {
+            try
             {
-                // An exclusive game session owns the mode; ignore the key before changing toggle history.
-                if (_disposed || _exclusiveGameSession?.IsActive == true) return;
-                if ((DateTime.UtcNow - _lastPhysicalModeKeyUtc).TotalMilliseconds < 80)
-                    return;
-                _lastPhysicalModeKeyUtc = DateTime.UtcNow;
-                byte current = PeekPendingOrActiveMode();
-                var behavior = Core.Configuration.ConfigurationService.Instance.GetCurrent().General.ModeKeyBehavior;
-                if (behavior != _lastModeKeyBehavior)
+                await await _dispatcher.InvokeAsync(async () =>
                 {
-                    _lastModeKeyBehavior = behavior;
-                    _modeBeforeModeKey = null;
-                }
-                byte next = ProfileManager.ResolveModeKeyTarget(current, GetAvailablePowerModes(), behavior, ref _modeBeforeModeKey);
-                if (next == current) return;
-                AppLogger.Log($"TurboKey: mode 0x{next:X2} (was 0x{current:X2}); applying.");
-                await SetModeAsync(next);
-            });
+                    // An exclusive game session owns the mode; ignore the key before changing toggle history.
+                    if (_disposed || _exclusiveGameSession?.IsActive == true) return;
+                    if ((DateTime.UtcNow - _lastPhysicalModeKeyUtc).TotalMilliseconds < 80)
+                        return;
+                    _lastPhysicalModeKeyUtc = DateTime.UtcNow;
+                    byte current = PeekPendingOrActiveMode();
+                    var behavior = Core.Configuration.ConfigurationService.Instance.GetCurrent().General.ModeKeyBehavior;
+                    if (behavior != _lastModeKeyBehavior)
+                    {
+                        _lastModeKeyBehavior = behavior;
+                        _modeBeforeModeKey = null;
+                    }
+                    byte next = ProfileManager.ResolveModeKeyTarget(current, GetAvailablePowerModes(), behavior, ref _modeBeforeModeKey);
+                    if (next == current) return;
+                    AppLogger.Log($"TurboKey: mode 0x{next:X2} (was 0x{current:X2}); applying.");
+                    await SetModeAsync(next);
+                });
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error($"Mode key press handling failed: {ex.Message}");
+            }
         }
 
         public void Dispose()

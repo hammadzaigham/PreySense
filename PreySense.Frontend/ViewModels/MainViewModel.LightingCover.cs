@@ -12,7 +12,9 @@ public partial class MainViewModel
         !string.IsNullOrEmpty(effectTag) && (effectTag.StartsWith("DYN:", StringComparison.Ordinal) || effectTag.StartsWith("RS:", StringComparison.Ordinal));
 
     internal static bool IsDynamicNeonSyncEffect(string effectTag) =>
-        IsSoftwareEffectTag(effectTag)
+        (IsSoftwareEffectTag(effectTag)
+            && !string.Equals(effectTag, "RS:static", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(effectTag, "RS:custom", StringComparison.OrdinalIgnoreCase))
         || (effectTag.StartsWith("HW:", StringComparison.Ordinal)
             && int.TryParse(effectTag.AsSpan(3), out int effect) && effect >= 2);
 

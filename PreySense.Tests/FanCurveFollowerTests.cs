@@ -13,9 +13,9 @@ public class FanCurveFollowerTests
         var filter = new SoftwareCpuTempFilter();
 
         Assert.AreEqual(40, filter.Update(40, 1000));
-        // Missing RAPL always uses the conservative 3 s rise.
-        Assert.AreEqual(59, filter.Update(70, 4000));
-        Assert.AreEqual(59, filter.Update(null, 4100));
+        // Missing RAPL always uses the conservative 3.5 s rise.
+        Assert.AreEqual(57, filter.Update(70, 4000));
+        Assert.AreEqual(57, filter.Update(null, 4100));
         Assert.AreEqual(96, filter.Update(96, 4200), "Immediate raw tracking at the default 95°C ceiling.");
 
         filter.Reset();

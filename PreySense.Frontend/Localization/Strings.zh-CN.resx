@@ -2397,4 +2397,19 @@
   <data name="Lighting_Device_Off_Tooltip" xml:space="preserve">
     <value>关闭灯效并保留当前的亮度和模式设置</value>
   </data>
+  <data name="Cover_Logo" xml:space="preserve">
+    <value>顶盖徽标</value>
+  </data>
+  <data name="Base_Logo" xml:space="preserve">
+    <value>底座徽标</value>
+  </data>
+  <data name="Fan_Response" xml:space="preserve">
+    <value>风扇响应</value>
+  </data>
+  <data name="Fan_Response_Fast" xml:space="preserve">
+    <value>快速</value>
+  </data>
+  <data name="Fan_Response_Smooth" xml:space="preserve">
+    <value>平滑</value>
+  </data>
 </root>

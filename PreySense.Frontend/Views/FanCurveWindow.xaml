@@ -137,13 +137,18 @@
                                 </StackPanel>
                                 <StackPanel Margin="{StaticResource StandardRowMargin}">
                                     <Grid Margin="0,0,0,4">
-                                        <TextBlock Text="{loc:Translate Fan_Speed_Decrease_Delay}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
-                                        <TextBlock x:Name="DecreaseDelayValueText" Text="{loc:Translate Off}" Style="{DynamicResource SettingValueStyle}"/>
+                                        <TextBlock Text="{loc:Translate Fan_Response}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
+                                        <TextBlock x:Name="FanResponseValueText" Text="{loc:Translate Balanced}" Style="{DynamicResource SettingValueStyle}"/>
                                     </Grid>
-                                    <Slider x:Name="DecreaseDelaySlider" Minimum="0" Maximum="5" SmallChange="1" LargeChange="1"
+                                    <Slider x:Name="FanResponseSlider" Minimum="0" Maximum="2" Value="1" SmallChange="1" LargeChange="1"
                                             TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
-                                            services:SliderDebounce.DraftValueChanged="DecreaseDelaySlider_DraftValueChanged"
-                                            ValueChanged="DecreaseDelaySlider_ValueChanged" AutomationProperties.AutomationId="Fans.DecreaseDelaySlider"/>
+                                            services:SliderDebounce.DraftValueChanged="FanResponseSlider_DraftValueChanged"
+                                            ValueChanged="FanResponseSlider_ValueChanged" AutomationProperties.AutomationId="Fans.FanResponseSlider"/>
+                                    <Grid Margin="0,2,0,0">
+                                        <TextBlock Text="{loc:Translate Fan_Response_Fast}" FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Left"/>
+                                        <TextBlock Text="{loc:Translate Balanced}" FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center"/>
+                                        <TextBlock Text="{loc:Translate Fan_Response_Smooth}" FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Right"/>
+                                    </Grid>
                                 </StackPanel>
                             </StackPanel>
                             <controls:SettingSwitchRow x:Name="CoolBoostSwitch"

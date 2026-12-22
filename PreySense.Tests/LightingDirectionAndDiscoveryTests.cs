@@ -1,3 +1,4 @@
+using PreySense.Lighting.Layout;
 using PreySense.Rgb;
 using PreySense.Core.Configuration;
 
@@ -38,6 +39,7 @@ public class LightingDirectionAndDiscoveryTests
             Device("acer-ec-rear", "Rear lightbar", "Light bar"),
             Device("acer-hid-first-83", "Cover Logo", "Logo"),
             Device("acer-service:logo", "Logo", "Lighting device"),
+            Device("acer-service:usb-logo", "AcerUSBLogo Device", "Lighting device"),
         };
         var unique = LightingDeviceInfo.UniqueTargets(discovered);
         Assert.HasCount(5, unique);
@@ -49,8 +51,41 @@ public class LightingDirectionAndDiscoveryTests
         Assert.IsTrue(unique.Any(d => d.Name == "Rear lightbar"));
         Assert.AreEqual("Dynamic_Bar", unique.Single(d => d.Name == "Rear lightbar").DisplayName);
         Assert.AreEqual("acer-hid-first-83", unique.Single(d => d.Kind == "Logo").Id);
-        CollectionAssert.AreEqual(unique.Select(d => d.Id).Order().ToArray(),
-            LightingDeviceInfo.UniqueTargets(discovered.Reverse()).Select(d => d.Id).Order().ToArray());
+        Assert.AreEqual("Cover_Logo", unique.Single(d => d.Kind == "Logo").DisplayName);
+        Assert.AreEqual("Keyboard", unique[0].Kind, "Keyboard must stay first even if Hotkey/Logo enumerate earlier after reboot.");
+        CollectionAssert.AreEqual(unique.Select(d => d.Id).ToArray(),
+            LightingDeviceInfo.UniqueTargets(discovered.Reverse()).Select(d => d.Id).ToArray());
+    }
+
+    [TestMethod]
+    public void LogoDiscoveryKeepsBaseLogoDistinctFromCoverLogo()
+    {
+        LightingDeviceInfo Device(string id, string name, string kind) =>
+            new(id, name, kind, [new(0, "LED 1")], [new(2, "Static")], "Test");
+
+        var discovered = new[]
+        {
+            Device("acer-hid-first-83", "Cover Logo", "Logo"),
+            Device("acer-service:usb-logo", "AcerUSBLogo Device", "Lighting device"),
+            Device("acer-hid-first-84", "Base Logo", "Logo"),
+        };
+
+        var unique = LightingDeviceInfo.UniqueTargets(discovered);
+        Assert.HasCount(2, unique);
+        var cover = unique.Single(d => d.IsCoverLogo);
+        var @base = unique.Single(d => d.IsBaseLogo);
+        Assert.AreEqual("acer-hid-first-83", cover.Id);
+        Assert.AreEqual("Cover_Logo", cover.DisplayName);
+        Assert.AreEqual("acer-hid-first-84", @base.Id);
+        Assert.AreEqual("Base_Logo", @base.DisplayName);
+    }
+
+    [TestMethod]
+    public void OemKeyBridgeMapsSunrexMediaNextTrackToNext()
+    {
+        Assert.AreEqual("Next", OemKeyBridge.ToKeyMapLabel("Media Next Track"));
+        int expectedCell = KeyMap.Find("Next")!.Cell;
+        Assert.AreEqual(expectedCell, OemKeyBridge.CellForOemKeyName("Media Next Track"));
     }
 
     [TestMethod]

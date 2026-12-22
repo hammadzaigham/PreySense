@@ -100,6 +100,7 @@ public sealed class FanCurveProfile
     public FanCurveInterpolationMode InterpolationMode { get; set; } = FanCurveInterpolationMode.Linear;
     public int HysteresisCelsius { get; set; } = DefaultHysteresisCelsius;
     public int DecreaseDelaySeconds { get; set; } = DefaultDecreaseDelaySeconds;
+    public SoftwareFanResponseMode SoftwareResponseMode { get; set; } = SoftwareFanResponseMode.Balanced;
     public int? WmiCpuBoostPercent { get; set; }
     public int? WmiGpuBoostPercent { get; set; }
     public List<SoftwareCoolingPoint>? SoftwareCoolingPoints { get; set; } = CreateGenericSoftwareCoolingPoints();
@@ -304,6 +305,7 @@ public sealed class FanCurveProfile
         InterpolationMode = InterpolationMode,
         HysteresisCelsius = HysteresisCelsius,
         DecreaseDelaySeconds = DecreaseDelaySeconds,
+        SoftwareResponseMode = SoftwareResponseMode,
         WmiCpuBoostPercent = WmiCpuBoostPercent,
         WmiGpuBoostPercent = WmiGpuBoostPercent,
         SoftwareCoolingPoints = SoftwareCoolingPoints?.Select(point => point?.Copy()!).ToList(),
@@ -324,6 +326,7 @@ public sealed class FanCurveProfile
     {
         if (!Enum.IsDefined(ControlMode)) ControlMode = FanControlMode.Auto;
         if (!Enum.IsDefined(CustomMethod)) CustomMethod = CustomFanControlMethod.Software;
+        if (!Enum.IsDefined(SoftwareResponseMode)) SoftwareResponseMode = SoftwareFanResponseMode.Balanced;
         // Software Custom is Linear-only; Firmware Native EC is intrinsically Stepped (stage table).
         InterpolationMode = SoftwareInterpolationMode;
         // Absolute encoding clamps only — normal UI ceilings are MaxSoftware* / UiMax* (do not rewrite legacy saved values here).
@@ -604,9 +607,12 @@ public static class FanCurveStorage
                 : CustomFanControlMethod.Software;
             // Product policy: Software interpolation is Linear only (points preserved; Stepped enum discarded).
             profile.InterpolationMode = FanCurveProfile.SoftwareInterpolationMode;
-            // Absolute clamps only — values above MaxSoftwareHysteresisCelsius / MaxSoftwareDecreaseDelaySeconds stay until UI edit.
+            // Absolute clamps only — values above MaxSoftwareHysteresisCelsius stay until UI edit.
             profile.HysteresisCelsius = Math.Clamp(cfg.Fans.HysteresisCelsius, 0, FanCurveProfile.MaxHysteresisCelsius);
-            profile.DecreaseDelaySeconds = Math.Clamp(cfg.Fans.DecreaseDelaySeconds, 0, FanCurveProfile.MaxDecreaseDelaySeconds);
+            profile.DecreaseDelaySeconds = 0;
+            profile.SoftwareResponseMode = Enum.IsDefined((SoftwareFanResponseMode)cfg.Fans.SoftwareResponseMode)
+                ? (SoftwareFanResponseMode)cfg.Fans.SoftwareResponseMode
+                : SoftwareFanResponseMode.Balanced;
 
             profile.WmiCpuBoostPercent = fanMode.WmiCpuBoostPercent;
             profile.WmiGpuBoostPercent = fanMode.WmiGpuBoostPercent;
@@ -651,7 +657,8 @@ public static class FanCurveStorage
             cfg.Fans.CustomMethod = (int)saved.CustomMethod;
             cfg.Fans.InterpolationMode = (int)saved.InterpolationMode;
             cfg.Fans.HysteresisCelsius = saved.HysteresisCelsius;
-            cfg.Fans.DecreaseDelaySeconds = saved.DecreaseDelaySeconds;
+            cfg.Fans.DecreaseDelaySeconds = 0;
+            cfg.Fans.SoftwareResponseMode = (int)saved.SoftwareResponseMode;
             fanMode.ControlMode = (int)saved.ControlMode;
             fanMode.WmiCpuBoostPercent = saved.WmiCpuBoostPercent;
             fanMode.WmiGpuBoostPercent = saved.WmiGpuBoostPercent;

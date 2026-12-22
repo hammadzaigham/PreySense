@@ -140,8 +140,7 @@ public partial class EffectGalleryPanel : UserControl
     }
 
     private LightingEffectDescriptor? ResolveSelectedEditableEffect() =>
-        _cards.FirstOrDefault(c => string.Equals(c.Effect.Id, _highlightedId, StringComparison.OrdinalIgnoreCase))?.Effect
-        ?? _cards.FirstOrDefault(c => c.Effect.CanEditAsAnimation)?.Effect;
+        _cards.FirstOrDefault(c => string.Equals(c.Effect.Id, _highlightedId, StringComparison.OrdinalIgnoreCase))?.Effect;
 
     private void UpdateEditAsAnimationAvailability()
     {

@@ -160,4 +160,30 @@ public class EnekRgbSelectionTests
         Assert.IsFalse(hasA1);
         Assert.IsFalse(hasA4);
     }
+
+    [TestMethod]
+    public void SelectTargetCollections_PrefersExplicitTargetOverUnadvertisedCollection()
+    {
+        var candidates = new[]
+        {
+            new EnekRgbClient.EnekCollectionCandidate(
+                @"\\?\hid#enek5130&col01#inst#guid",
+                UsagePage: 0xFF5A,
+                FeatureReportByteLength: 11,
+                HasReportA4: true,
+                AdvertisedTargets: null),
+            new EnekRgbClient.EnekCollectionCandidate(
+                @"\\?\hid#enek5130&col02#inst#guid",
+                UsagePage: 0xFF5A,
+                FeatureReportByteLength: 11,
+                HasReportA4: true,
+                AdvertisedTargets: new byte[] { 0x65, 0x21, 0x83 }.ToFrozenSet())
+        };
+
+        var selection = EnekRgbClient.SelectTargetCollections(candidates);
+        Assert.IsNotNull(selection.Keyboard);
+        Assert.IsNotNull(selection.CoverLogo);
+        Assert.AreEqual(@"\\?\hid#enek5130&col02#inst#guid", selection.Keyboard.Path);
+        Assert.AreEqual(@"\\?\hid#enek5130&col02#inst#guid", selection.CoverLogo.Path);
+    }
 }

@@ -520,7 +520,8 @@ public static class TelemetryCoordinator
 
         var snapshot = TelemetrySnapshot.Empty;
         bool producedSnapshot = false;
-        bool sampled = false;
+        bool hardwareSampled = false;
+        bool framesSampled = false;
         try
         {
             if (metrics != TelemetryMetrics.None && (metricSampler != null || fullSampler != null || fanOnlySampler != null))
@@ -542,7 +543,7 @@ public static class TelemetryCoordinator
                 }
                 else
                 {
-                    sampled = true;
+                    hardwareSampled = true;
                     snapshot = metricSampler != null ? metricSampler(metrics, !uiDemand)
                         : uiDemand ? (fullSampler ?? fanOnlySampler!)() : (fanOnlySampler ?? fullSampler!)();
                     if (!uiDemand && snapshot.IsFanOnly)
@@ -563,7 +564,7 @@ public static class TelemetryCoordinator
             }
             if (wantsFrames)
             {
-                sampled = true;
+                framesSampled = true;
                 // FPS counters and hardware sensors are sampled only here, on the same one-second path.
                 FrameTelemetry frame = default;
                 try { frame = frameSampler?.Invoke() ?? default; }
@@ -582,11 +583,13 @@ public static class TelemetryCoordinator
             else snapshot = snapshot with { FramesPerSecond = null, FrameTimeMilliseconds = null, FrameProcessId = null };
             if (producedSnapshot)
             {
+                // A busy hardware gate only invalidates stale data; do not consume a hardware sampling interval
+                // when hardware metrics were requested but skipped due to gate contention.
+                bool shouldStampPoll = metrics == TelemetryMetrics.None ? framesSampled : hardwareSampled;
                 lock (SyncLock)
                 {
                     _currentSnapshot = snapshot;
-                    // A busy hardware gate only invalidates stale data; it does not consume a sampling interval.
-                    if (sampled) _lastPollTicks = _customTimestampProvider != null ? _customTimestampProvider() : Stopwatch.GetTimestamp();
+                    if (shouldStampPoll) _lastPollTicks = _customTimestampProvider != null ? _customTimestampProvider() : Stopwatch.GetTimestamp();
                 }
                 Interlocked.Increment(ref TelemetryInstrumentation.TotalSnapshotsProduced);
             }

@@ -95,6 +95,31 @@ public sealed class GameDirectoryScanner
     ];
 
     /// <summary>
+    /// Scans the specified root directories synchronously on the caller's thread and returns grouped game candidates.
+    /// </summary>
+    public IReadOnlyList<ScannedGameCandidate> Scan(
+        IEnumerable<string> rootDirectories,
+        IReadOnlyCollection<GameProfile>? existingProfiles = null,
+        int maxDepth = 4,
+        CancellationToken cancellationToken = default)
+    {
+        if (rootDirectories == null)
+            return Array.Empty<ScannedGameCandidate>();
+
+        var roots = rootDirectories
+            .Where(d => !string.IsNullOrWhiteSpace(d))
+            .Select(NormalizePath)
+            .Where(d => d.Length > 0 && Directory.Exists(d))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (roots.Count == 0)
+            return Array.Empty<ScannedGameCandidate>();
+
+        return ScanCore(roots, existingProfiles, Math.Clamp(maxDepth, 1, 10), cancellationToken);
+    }
+
+    /// <summary>
     /// Scans the specified root directories on demand and returns grouped game candidates.
     /// </summary>
     public async Task<IReadOnlyList<ScannedGameCandidate>> ScanAsync(

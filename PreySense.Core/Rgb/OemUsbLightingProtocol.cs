@@ -104,14 +104,6 @@ public static partial class OemUsbLightingProtocol
         return length;
     }
 
-    internal static (int BeforeBodyDelayMs, int BetweenWritesDelayMs, int BeforeCommitDelayMs) GetTransferTimings(OemUsbKeyboardFamily family) =>
-        family switch
-        {
-            OemUsbKeyboardFamily.Acer => (0, 0, 0),
-            OemUsbKeyboardFamily.Sunrex => (15, 2, 15),
-            _ => (20, 2, 20)
-        };
-
     internal static void WriteBeginFeatureReport(Span<byte> report) => BeginFeatureTemplate.CopyTo(report);
 
     internal static void WriteCommitFeatureReport(byte commitValue, Span<byte> report)
@@ -142,14 +134,13 @@ public static partial class OemUsbLightingProtocol
             Array.Copy(frame, offset, report, 1, count);
             writes.Add(report);
         }
-        var (beforeBody, betweenWrites, beforeCommit) = GetTransferTimings(family);
         var commitReport = new byte[9];
         WriteCommitFeatureReport(commitValue, commitReport);
         return new OemUsbLightingTransfer(
             (byte[])BeginFeatureTemplate.Clone(),
             writes.AsReadOnly(),
             commitReport,
-            beforeBody, betweenWrites, beforeCommit);
+            0, 0, 0);
     }
 
     /// <summary>The OEM factory sends this output report once before color updates, then waits 2ms.</summary>

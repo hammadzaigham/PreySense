@@ -54,6 +54,7 @@ public static class OemKeyBridge
         ["PredatorSense"] = "Predator",
         ["Media Previous"] = "Prev",
         ["Media Play/Pause"] = "Play",
+        ["Media Next Track"] = "Next",
         ["Volume Down"] = "Prev",
         ["Volume Up"] = "Play",
         ["Mute"] = "Next",

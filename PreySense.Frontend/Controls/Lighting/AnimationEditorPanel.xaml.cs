@@ -105,6 +105,10 @@ public partial class AnimationEditorPanel : UserControl
     private CompiledAnimation? _previewCompiled;
     private readonly EngineFrame _previewFrame = new();
     private readonly Stopwatch _playWatch = new();
+    private double _previewPhase;
+    private double _lastPreviewSeconds;
+    private string _shownHoldText = "0.50";
+    private string _shownFadeText = "0.00";
     private bool _loading;
     private bool _strokeOpen;
     private bool _updatingTools;
@@ -335,7 +339,9 @@ public partial class AnimationEditorPanel : UserControl
         if (BtnPasteFrame is not null) BtnPasteFrame.IsEnabled = hasAnim && _copiedFrame is not null && _frames.Count < LightingAnimationData.MaxFrames;
         if (BtnMoveFrameEarlier is not null) BtnMoveFrameEarlier.IsEnabled = hasAnim && _selectedIndex > 0;
         if (BtnMoveFrameLater is not null) BtnMoveFrameLater.IsEnabled = hasAnim && _selectedIndex >= 0 && _selectedIndex < _frames.Count - 1;
-        if (MenuApplyTimesAll is not null) MenuApplyTimesAll.IsEnabled = hasAnim && _frames.Count > 1;
+        bool canApplyAll = hasAnim && _frames.Count > 1;
+        if (MenuApplyTimesAll is not null) MenuApplyTimesAll.IsEnabled = canApplyAll;
+        if (BtnApplyTimesAll is not null) BtnApplyTimesAll.IsEnabled = canApplyAll;
     }
 
     private void OpenAnimation(string name)
@@ -455,11 +461,15 @@ public partial class AnimationEditorPanel : UserControl
             AnimKeyboard.UpdateLiveFrame(_liveBuffer);
         }
 
+        string holdText = any ? _frames[_selectedIndex].Hold.ToString("0.00", CultureInfo.InvariantCulture) : "0.50";
+        string fadeText = any ? _frames[_selectedIndex].Fade.ToString("0.00", CultureInfo.InvariantCulture) : "0.00";
+        _shownHoldText = holdText;
+        _shownFadeText = fadeText;
         _loading = true;
         try
         {
-            BoxHoldSeconds.Text = any ? _frames[_selectedIndex].Hold.ToString("0.00", CultureInfo.InvariantCulture) : "0.50";
-            BoxFadeSeconds.Text = any ? _frames[_selectedIndex].Fade.ToString("0.00", CultureInfo.InvariantCulture) : "0.00";
+            BoxHoldSeconds.Text = holdText;
+            BoxFadeSeconds.Text = fadeText;
         }
         finally
         {
@@ -672,6 +682,8 @@ public partial class AnimationEditorPanel : UserControl
         RefreshList();
         RebuildStrip();
         ShowSelectedFrame();
+        // Start playing the generated animation immediately so edits to frame timing update live playback.
+        BtnPlayAnim.IsChecked = true;
         return true;
     }
 
@@ -978,13 +990,16 @@ public partial class AnimationEditorPanel : UserControl
         }
         else
         {
-            double rate = Math.Clamp(_host.Settings.Speed, AnimationEffect.SlowestRate, AnimationEffect.FastestRate);
-            double elapsed = _playWatch.Elapsed.TotalSeconds * rate;
-            _previewCompiled.Render(_previewFrame, elapsed);
+            double nowSeconds = _playWatch.Elapsed.TotalSeconds;
+            double delta = Math.Max(0, nowSeconds - _lastPreviewSeconds);
+            _lastPreviewSeconds = nowSeconds;
+            double rate = Math.Clamp(_host.Settings.Speed, 0.1, 4.0);
+            _previewPhase += delta * rate;
+            _previewCompiled.Render(_previewFrame, _previewPhase);
             var cells = _previewFrame.Cells;
             for (int i = 0; i < LightingCellGeometry.CellCount; i++)
                 _liveBuffer[i] = LightingRgb.FromEngineRgb(cells[i]);
-            activeFrame = _previewCompiled.IndexAt(elapsed);
+            activeFrame = _previewCompiled.IndexAt(_previewPhase);
         }
 
         AnimKeyboard.UpdateLiveFrame(_liveBuffer);
@@ -1006,6 +1021,8 @@ public partial class AnimationEditorPanel : UserControl
                 CommitTimings();
             var data = ToData();
             _previewCompiled = LocalLightingEditorHost.CompileAnimation(data);
+            _previewPhase = 0;
+            _lastPreviewSeconds = 0;
             _playWatch.Restart();
             _host.ActivateAnimation(data, pinnedFrame: -1, fromStart: true);
             AnimationActivated?.Invoke(data);
@@ -1064,8 +1081,10 @@ public partial class AnimationEditorPanel : UserControl
     {
         if (_loading || _currentName is null || _frames.Count == 0) return;
         bool changed = false;
-        if (double.TryParse(BoxHoldSeconds.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out double h)
-            || double.TryParse(BoxHoldSeconds.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out h))
+        bool holdEdited = !string.Equals(BoxHoldSeconds.Text, _shownHoldText, StringComparison.Ordinal);
+        bool fadeEdited = !string.Equals(BoxFadeSeconds.Text, _shownFadeText, StringComparison.Ordinal);
+        if (holdEdited && (double.TryParse(BoxHoldSeconds.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out double h)
+            || double.TryParse(BoxHoldSeconds.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out h)))
         {
             double clamped = Math.Clamp(h, 0.0, LightingAnimationFrameData.MaxHold);
             if (Math.Abs(clamped - _frames[_selectedIndex].Hold) > 0.001)
@@ -1075,8 +1094,8 @@ public partial class AnimationEditorPanel : UserControl
                 changed = true;
             }
         }
-        if (double.TryParse(BoxFadeSeconds.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out double f)
-            || double.TryParse(BoxFadeSeconds.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out f))
+        if (fadeEdited && (double.TryParse(BoxFadeSeconds.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out double f)
+            || double.TryParse(BoxFadeSeconds.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out f)))
         {
             double clamped = Math.Clamp(f, 0.0, LightingAnimationFrameData.MaxFade);
             if (Math.Abs(clamped - _frames[_selectedIndex].Fade) > 0.001)
@@ -1086,13 +1105,15 @@ public partial class AnimationEditorPanel : UserControl
                 changed = true;
             }
         }
-        if (changed) OnFrameEdited();
+        if (changed) ApplyTimingChange(refreshAllThumbs: false);
         else ShowSelectedFrame();
     }
 
     private void BtnApplyTimesAll_Click(object sender, RoutedEventArgs e)
     {
         if (_frames.Count == 0) return;
+        if (BoxHoldSeconds.IsKeyboardFocusWithin || BoxFadeSeconds.IsKeyboardFocusWithin)
+            CommitTimings();
         Remember();
         double hold = _frames[_selectedIndex].Hold;
         double fade = _frames[_selectedIndex].Fade;
@@ -1101,8 +1122,34 @@ public partial class AnimationEditorPanel : UserControl
             frame.Hold = hold;
             frame.Fade = fade;
         }
-        for (int i = 0; i < _thumbs.Count; i++) UpdateThumb(i);
-        OnFrameEdited();
+        ApplyTimingChange(refreshAllThumbs: true);
+    }
+
+    private void ApplyTimingChange(bool refreshAllThumbs)
+    {
+        if (refreshAllThumbs)
+        {
+            for (int i = 0; i < _thumbs.Count; i++) UpdateThumb(i);
+        }
+        else
+        {
+            UpdateThumb(_selectedIndex);
+        }
+
+        ShowSelectedFrame();
+        var compiled = ToData();
+        if (BtnPlayAnim.IsChecked == true && _host is not null)
+        {
+            _previewCompiled = LocalLightingEditorHost.CompileAnimation(compiled);
+            _host.ActivateAnimation(compiled, pinnedFrame: -1, fromStart: false);
+        }
+        else
+        {
+            _host?.ActivateAnimation(compiled, pinnedFrame: _selectedIndex);
+        }
+        AnimationActivated?.Invoke(compiled);
+        _saveTimer.Stop();
+        _saveTimer.Start();
     }
 
     private void BtnNewFrame_Click(object sender, RoutedEventArgs e)

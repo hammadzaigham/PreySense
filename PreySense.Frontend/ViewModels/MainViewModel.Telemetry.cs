@@ -20,6 +20,7 @@ public partial class MainViewModel
     [ObservableProperty] private string _batteryPercentText = "—";
     [ObservableProperty] private double _batteryPercentValue;
     [ObservableProperty] private BatteryPowerState _batteryPowerState = BatteryPowerState.Unavailable;
+    private readonly object _telemetryUiLock = new();
     private volatile bool _mainWindowTelemetryVisible;
     private int _mainWindowTelemetryRevision;
     private int _latestUiSnapshotRevision;
@@ -64,15 +65,25 @@ public partial class MainViewModel
     private void OnMainWindowTelemetrySnapshot(TelemetrySnapshot snapshot)
     {
         if (!_mainWindowTelemetryVisible || _disposed || _dispatcher.HasShutdownStarted) return;
-        _latestUiSnapshot = snapshot;
-        int revision = System.Threading.Volatile.Read(ref _mainWindowTelemetryRevision);
-        System.Threading.Volatile.Write(ref _latestUiSnapshotRevision, revision);
+        lock (_telemetryUiLock)
+        {
+            _latestUiSnapshot = snapshot;
+            int revision = System.Threading.Volatile.Read(ref _mainWindowTelemetryRevision);
+            System.Threading.Volatile.Write(ref _latestUiSnapshotRevision, revision);
+        }
         if (System.Threading.Interlocked.Exchange(ref _telemetryUiUpdateQueued, 1) != 0) return;
         _dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
         {
             System.Threading.Interlocked.Exchange(ref _telemetryUiUpdateQueued, 0);
-            if (System.Threading.Volatile.Read(ref _latestUiSnapshotRevision) == _mainWindowTelemetryRevision)
-                ApplyMainWindowTelemetry(_latestUiSnapshot);
+            TelemetrySnapshot latest;
+            int latestRev;
+            lock (_telemetryUiLock)
+            {
+                latest = _latestUiSnapshot;
+                latestRev = _latestUiSnapshotRevision;
+            }
+            if (latestRev == _mainWindowTelemetryRevision)
+                ApplyMainWindowTelemetry(latest);
         });
     }
 

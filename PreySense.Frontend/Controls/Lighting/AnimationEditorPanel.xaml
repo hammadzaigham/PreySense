@@ -551,7 +551,7 @@
                                          AutomationProperties.AutomationId="Lighting.AnimHoldBox"/>
                             </Grid>
 
-                            <Grid Margin="0">
+                            <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
@@ -562,6 +562,12 @@
                                          LostFocus="BoxFadeSeconds_LostFocus" KeyDown="TimingBox_KeyDown"
                                          AutomationProperties.AutomationId="Lighting.AnimFadeBox"/>
                             </Grid>
+
+                            <Button x:Name="BtnApplyTimesAll" Style="{StaticResource OriginalRButtonActionStyle}" Height="30"
+                                    Click="BtnApplyTimesAll_Click"
+                                    AutomationProperties.AutomationId="Lighting.AnimApplyTimesAllButton">
+                                <TextBlock Text="{loc:Translate Lighting_Anim_Apply_Times_All}" VerticalAlignment="Center"/>
+                            </Button>
                         </StackPanel>
 
                         <StackPanel Grid.Row="1" VerticalAlignment="Center" Margin="0,10">

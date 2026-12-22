@@ -357,9 +357,7 @@ public sealed class SteamLibraryImporter
         try
         {
             var scanner = new GameDirectoryScanner();
-            var scanned = scanner.ScanAsync([installDir], maxDepth: 3, cancellationToken: cancellationToken)
-                .GetAwaiter()
-                .GetResult();
+            var scanned = scanner.Scan([installDir], maxDepth: 3, cancellationToken: cancellationToken);
             return scanned.SelectMany(s => s.ExecutablePaths).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
         catch (OperationCanceledException)

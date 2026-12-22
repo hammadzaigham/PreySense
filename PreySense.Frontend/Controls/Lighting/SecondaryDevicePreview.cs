@@ -11,6 +11,7 @@ using System.Windows.Threading;
 using PreySense.Frontend.ViewModels;
 using PreySense.Lighting;
 using PreySense.Lighting.Audio;
+using PreySense.Lighting.Engine;
 using PreySense.Lighting.Layout;
 using EngineFrame = PreySense.Lighting.Frame;
 using EngineRgb = PreySense.Lighting.Rgb;
@@ -27,12 +28,15 @@ public sealed class SecondaryDevicePreview : FrameworkElement
     private readonly DispatcherTimer _animTimer;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly List<Rect> _segmentHitRects = [];
+    private readonly EngineRgb[] _liveSyncedCells = new EngineRgb[EngineFrame.CellCount];
     private INotifyCollectionChanged? _subscribedCollection;
     private int _hoveredSegment = -1;
+    private bool _hasLiveSyncedFrame;
     private string? _cachedEffectId;
     private IEffect? _cachedEffect;
     private EngineFrame? _previewFrame;
     private EngineRgb[]? _previewZones;
+    private EngineRgb[]? _liveProjectedLeds;
     private DemoAudio? _previewAudio;
     private double _lastFrameTime;
 
@@ -203,29 +207,62 @@ public sealed class SecondaryDevicePreview : FrameworkElement
         set => SetValue(ShowInteractiveLedsProperty, value);
     }
 
+    private Window? _ownerWindow;
+
     public SecondaryDevicePreview()
     {
         _animTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
         _animTimer.Tick += (_, _) => InvalidateVisual();
         IsVisibleChanged += (_, _) => UpdateTimerState();
+        Loaded += (_, _) =>
+        {
+            AttachLedCollection(LedColors);
+            HookOwnerWindow();
+            UpdateTimerState();
+        };
         Unloaded += (_, _) =>
         {
             _animTimer.Stop();
             DetachLedCollection();
+            UnhookOwnerWindow();
         };
     }
+
+    private void HookOwnerWindow()
+    {
+        UnhookOwnerWindow();
+        _ownerWindow = Window.GetWindow(this);
+        if (_ownerWindow is not null)
+            _ownerWindow.StateChanged += OnOwnerWindowStateChanged;
+    }
+
+    private void UnhookOwnerWindow()
+    {
+        if (_ownerWindow is not null)
+        {
+            _ownerWindow.StateChanged -= OnOwnerWindowStateChanged;
+            _ownerWindow = null;
+        }
+    }
+
+    private void OnOwnerWindowStateChanged(object? sender, EventArgs e) => UpdateTimerState();
 
     private static void OnLedColorsChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         var self = (SecondaryDevicePreview)d;
-        self.DetachLedCollection();
-        if (e.NewValue is INotifyCollectionChanged ncc)
-        {
-            self._subscribedCollection = ncc;
-            ncc.CollectionChanged += self.OnLedCollectionChanged;
-        }
-        self.AttachLedItems(e.NewValue as IEnumerable<LightingLedEditor>);
+        self.AttachLedCollection(e.NewValue as IEnumerable<LightingLedEditor>);
         self.InvalidateVisual();
+    }
+
+    private void AttachLedCollection(IEnumerable<LightingLedEditor>? items)
+    {
+        DetachLedCollection();
+        if (items is INotifyCollectionChanged ncc)
+        {
+            _subscribedCollection = ncc;
+            ncc.CollectionChanged += OnLedCollectionChanged;
+        }
+        AttachLedItems(items);
     }
 
     private void OnLedCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -262,10 +299,37 @@ public sealed class SecondaryDevicePreview : FrameworkElement
 
     private void UpdateCursor() => Cursor = ShowInteractiveLeds ? Cursors.Hand : Cursors.Arrow;
 
+    internal void UpdateLiveSyncedFrame(ReadOnlySpan<LightingRgb> frameCells)
+    {
+        bool wasLive = _hasLiveSyncedFrame;
+        int copyCount = Math.Min(frameCells.Length, EngineFrame.CellCount);
+        for (int i = 0; i < copyCount; i++)
+            _liveSyncedCells[i] = frameCells[i].ToEngineRgb();
+        if (copyCount < EngineFrame.CellCount)
+            Array.Clear(_liveSyncedCells, copyCount, EngineFrame.CellCount - copyCount);
+        _hasLiveSyncedFrame = true;
+        if (!wasLive)
+            UpdateTimerState();
+        InvalidateVisual();
+    }
+
+    internal void ClearLiveSyncedFrame()
+    {
+        if (!_hasLiveSyncedFrame)
+            return;
+        _hasLiveSyncedFrame = false;
+        Array.Clear(_liveSyncedCells, 0, _liveSyncedCells.Length);
+        UpdateTimerState();
+        InvalidateVisual();
+    }
+
     private void UpdateTimerState()
     {
+        bool windowActive = _ownerWindow is null || _ownerWindow.WindowState != WindowState.Minimized;
         bool shouldAnimate = IsVisible
+            && windowActive
             && Brightness > 0
+            && !_hasLiveSyncedFrame
             && EffectMode is SecondaryPreviewEffectKind.Breathing or SecondaryPreviewEffectKind.Neon or SecondaryPreviewEffectKind.Animated;
         if (shouldAnimate)
         {
@@ -379,11 +443,81 @@ public sealed class SecondaryDevicePreview : FrameworkElement
             SecondaryPreviewEffectKind.Breathing => (
                 parsed.ToMediaColor(),
                 bri * (0.14 + 0.86 * (0.5 - 0.5 * Math.Cos(t * 2.2)))),
-            SecondaryPreviewEffectKind.Neon or SecondaryPreviewEffectKind.Animated => (
+            SecondaryPreviewEffectKind.Neon => (
                 LightingRgb.FromHsv((t * 72.0) % 360.0).ToMediaColor(),
                 bri),
+            SecondaryPreviewEffectKind.Animated => ResolveAnimatedSingleLedColor(elapsedSeconds, t, parsed, bri),
             _ => (parsed.ToMediaColor(), bri)
         };
+    }
+
+    private (Color Color, double Level) ResolveAnimatedSingleLedColor(double elapsedSeconds, double t, LightingRgb parsed, double bri)
+    {
+        if (_hasLiveSyncedFrame)
+        {
+            var avg = FrameProjection.AverageActiveColor(_liveSyncedCells);
+            return (Color.FromRgb(avg.R, avg.G, avg.B), bri);
+        }
+
+        if (!string.IsNullOrWhiteSpace(SoftwareEffectId) && TryRenderCachedSoftwareEffect(elapsedSeconds, zoneCount: 4))
+        {
+            var avg = FrameProjection.AverageActiveColor(_previewFrame!.Cells);
+            return (Color.FromRgb(avg.R, avg.G, avg.B), bri);
+        }
+
+        if (UsesColor)
+        {
+            double wave = 0.25 + 0.75 * (0.5 - 0.5 * Math.Cos(t * 2.2));
+            return (parsed.ToMediaColor(), bri * wave);
+        }
+
+        return (LightingRgb.FromHsv((t * 72.0) % 360.0).ToMediaColor(), bri);
+    }
+
+    private bool TryRenderCachedSoftwareEffect(double elapsedSeconds, int zoneCount)
+    {
+        if (string.IsNullOrWhiteSpace(SoftwareEffectId))
+            return false;
+
+        if (!string.Equals(_cachedEffectId, SoftwareEffectId, StringComparison.OrdinalIgnoreCase))
+        {
+            _cachedEffectId = SoftwareEffectId;
+            var found = Effects.Find(SoftwareEffectId);
+            _cachedEffect = found is null ? null : (Effects.CreateCopy(found) ?? found);
+        }
+
+        if (_cachedEffect is null)
+            return false;
+
+        int zones = Math.Clamp(zoneCount, 1, 16);
+        _previewFrame ??= new EngineFrame();
+        if (_previewZones is null || _previewZones.Length != zones)
+            _previewZones = new EngineRgb[zones];
+
+        double now = Math.Max(0.0, elapsedSeconds);
+        double dt = Math.Clamp(now - _lastFrameTime, 0.0, 0.1);
+        _lastFrameTime = now;
+        double speed = Math.Clamp(Speed, 0.25, 3.0);
+        var settings = new EffectSettings
+        {
+            Color = LightingRgb.ParseOrDefault(ColorHex, LightingRgb.PredatorTeal).ToEngineRgb(),
+            Color2 = LightingRgb.ParseOrDefault(Color2Hex, new(255, 0, 128)).ToEngineRgb(),
+            Color3 = LightingRgb.ParseOrDefault(Color3Hex, new(140, 0, 255)).ToEngineRgb(),
+            Color4 = LightingRgb.ParseOrDefault(Color4Hex, new(0, 255, 60)).ToEngineRgb(),
+            Speed = speed,
+            AutoColor = AutoColor,
+            ZoneCount = zones,
+        };
+        IAudioSpectrum? audio = null;
+        if (_cachedEffect.UsesAudio)
+        {
+            _previewAudio ??= new DemoAudio();
+            _previewAudio.Time = now;
+            audio = _previewAudio;
+        }
+        _previewFrame.Fill(EngineRgb.Black);
+        _cachedEffect.Render(_previewFrame, new EffectContext(now * speed, now, dt, settings, audio, Array.Empty<int>()));
+        return true;
     }
 
     private static (Color Color, double Level) ResolveCyclingBreath(double t, double bri)
@@ -439,7 +573,8 @@ public sealed class SecondaryDevicePreview : FrameworkElement
 
         // Centered horizontal LED slit inside the keycap
         var ledRect = new Rect(cx - 32, cy - 2.2, 64, 4.4);
-        if (level > 0.01)
+        bool isLit = level > 0.01 && (color.R > 0 || color.G > 0 || color.B > 0);
+        if (isLit)
         {
             Color ledFill = Blend(Color.FromRgb(28, 32, 40), Brighten(color, level), Math.Clamp(0.28 + level * 0.72, 0, 1));
             dc.DrawRoundedRectangle(new SolidColorBrush(ledFill), null, ledRect, 2.2, 2.2);
@@ -485,10 +620,11 @@ public sealed class SecondaryDevicePreview : FrameworkElement
         double targetSize = 62.0;
         double scale = targetSize / Math.Max(bounds.Width, bounds.Height);
 
-        Color emblemFill = level > 0.01
+        bool isLit = level > 0.01 && (color.R > 0 || color.G > 0 || color.B > 0);
+        Color emblemFill = isLit
             ? Blend(Color.FromRgb(42, 47, 58), Brighten(color, level), Math.Clamp(0.28 + level * 0.72, 0, 1))
             : Color.FromRgb(46, 52, 63);
-        Pen? emblemPen = level > 0.01
+        Pen? emblemPen = isLit
             ? new Pen(new SolidColorBrush(Blend(emblemFill, Colors.White, 0.25 * level)), 0.5)
             : new Pen(new SolidColorBrush(Color.FromRgb(64, 71, 84)), 0.5);
 
@@ -678,46 +814,26 @@ public sealed class SecondaryDevicePreview : FrameworkElement
 
         var segColors = new Color[count];
         bool renderedSoftware = false;
-        if (level > 0.01 && EffectMode == SecondaryPreviewEffectKind.Animated && !string.IsNullOrWhiteSpace(SoftwareEffectId))
+        if (level > 0.01 && EffectMode == SecondaryPreviewEffectKind.Animated)
         {
-            if (!string.Equals(_cachedEffectId, SoftwareEffectId, StringComparison.OrdinalIgnoreCase))
+            if (_hasLiveSyncedFrame)
             {
-                _cachedEffectId = SoftwareEffectId;
-                var found = Effects.Find(SoftwareEffectId);
-                _cachedEffect = found is null ? null : (Effects.CreateCopy(found) ?? found);
-            }
-            if (_cachedEffect is not null)
-            {
-                _previewFrame ??= new EngineFrame();
-                if (_previewZones is null || _previewZones.Length != count)
-                    _previewZones = new EngineRgb[count];
-                double now = _clock.Elapsed.TotalSeconds;
-                double dt = Math.Clamp(now - _lastFrameTime, 0.0, 0.1);
-                _lastFrameTime = now;
-                double speed = Math.Clamp(Speed, 0.25, 3.0);
-                var settings = new EffectSettings
-                {
-                    Color = LightingRgb.ParseOrDefault(ColorHex, LightingRgb.PredatorTeal).ToEngineRgb(),
-                    Color2 = LightingRgb.ParseOrDefault(Color2Hex, new(255, 0, 128)).ToEngineRgb(),
-                    Color3 = LightingRgb.ParseOrDefault(Color3Hex, new(140, 0, 255)).ToEngineRgb(),
-                    Color4 = LightingRgb.ParseOrDefault(Color4Hex, new(0, 255, 60)).ToEngineRgb(),
-                    Speed = speed,
-                    AutoColor = AutoColor,
-                    ZoneCount = Math.Clamp(count, 1, 16),
-                };
-                IAudioSpectrum? audio = null;
-                if (_cachedEffect.UsesAudio)
-                {
-                    _previewAudio ??= new DemoAudio();
-                    _previewAudio.Time = now;
-                    audio = _previewAudio;
-                }
-                _previewFrame.Fill(EngineRgb.Black);
-                _cachedEffect.Render(_previewFrame, new EffectContext(now * speed, now, dt, settings, audio, Array.Empty<int>()));
-                ZoneLayout.Average(_previewFrame.Cells, count, _previewZones);
+                if (_liveProjectedLeds is null || _liveProjectedLeds.Length != count)
+                    _liveProjectedLeds = new EngineRgb[count];
+                FrameProjection.ProjectToLeds(_liveSyncedCells, LightingSinkKind.LightBar, _liveProjectedLeds);
                 for (int i = 0; i < count; i++)
                 {
-                    var z = _previewZones[i];
+                    var z = _liveProjectedLeds[i];
+                    segColors[i] = Color.FromRgb(z.R, z.G, z.B);
+                }
+                renderedSoftware = true;
+            }
+            else if (TryRenderCachedSoftwareEffect(_clock.Elapsed.TotalSeconds, count))
+            {
+                ZoneLayout.Average(_previewFrame!.Cells, count, _previewZones!);
+                for (int i = 0; i < count; i++)
+                {
+                    var z = _previewZones![i];
                     segColors[i] = Color.FromRgb(z.R, z.G, z.B);
                 }
                 renderedSoftware = true;

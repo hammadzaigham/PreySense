@@ -26,6 +26,7 @@ public class GameFanInheritanceTests
         cfg.Fans.CustomMethod = (int)CustomFanControlMethod.Software;
         cfg.Fans.HysteresisCelsius = 4;
         cfg.Fans.DecreaseDelaySeconds = 10;
+        cfg.Fans.SoftwareResponseMode = (int)SoftwareFanResponseMode.Smooth;
         cfg.Fans.Balanced.ControlMode = (int)FanControlMode.Auto;
         cfg.Fans.Turbo.ControlMode = (int)FanControlMode.Custom;
         cfg.Fans.Turbo.SoftwareCoolingPoints =
@@ -142,7 +143,8 @@ public class GameFanInheritanceTests
             Assert.IsNotNull(running);
             Assert.AreEqual(FanControlMode.Custom, running.ControlMode);
             Assert.AreEqual(4, running.HysteresisCelsius);
-            Assert.AreEqual(10, running.DecreaseDelaySeconds);
+            Assert.AreEqual(0, running.DecreaseDelaySeconds);
+            Assert.AreEqual(SoftwareFanResponseMode.Smooth, running.SoftwareResponseMode);
 
             await vm.EndExclusiveGameSessionAsync();
             Assert.AreEqual((byte)1, vm.ActivePowerMode);

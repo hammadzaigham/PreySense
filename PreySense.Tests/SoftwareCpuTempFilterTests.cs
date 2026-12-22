@@ -28,7 +28,7 @@ public class SoftwareCpuTempFilterTests
         int quietTracked = quietFilter.Update(72, 12f, 2000);
         Assert.IsGreaterThan(quietTracked, tracked,
             "Elevated RAPL package power must track sustained heat faster than quiet power.");
-        Assert.IsGreaterThanOrEqualTo(62, tracked);
+        Assert.IsGreaterThanOrEqualTo(59, tracked);
     }
 
     [TestMethod]
@@ -108,7 +108,7 @@ public class SoftwareCpuTempFilterTests
     }
 
     [TestMethod]
-    public void InvalidPackagePower_UsesThreeSecondRiseNotQuietTau()
+    public void InvalidPackagePower_UsesThreePointFiveSecondRiseNotQuietTau()
     {
         var withPower = new SoftwareCpuTempFilter();
         withPower.Update(60, 12f, 1000);
@@ -127,6 +127,30 @@ public class SoftwareCpuTempFilterTests
     }
 
     [TestMethod]
+    public void SoftwareGpuTempFilter_SmoothsTwoSecondsAndResetsOnSleep()
+    {
+        var filter = new SoftwareGpuTempFilter();
+        Assert.AreEqual(50, filter.Update(50, nowMs: 1000));
+
+        // 1-sample +14C wake spike in 500ms only lifts ~3C instead of snapping to 64C.
+        int damped = filter.Update(64, nowMs: 1500);
+        Assert.IsLessThanOrEqualTo(54, damped);
+        Assert.IsGreaterThan(50, damped);
+
+        // Safety ceiling (>= 85C) tracks upward immediately.
+        Assert.AreEqual(86, filter.Update(86, nowMs: 2000));
+        // Falling below ceiling decays smoothly rather than snapping down.
+        int falling = filter.Update(70, nowMs: 2500);
+        Assert.IsGreaterThan(70, falling);
+        Assert.IsLessThan(86, falling);
+
+        // Sleep reset clears stale state so wake reseeds cleanly.
+        filter.Reset();
+        Assert.IsNull(filter.SmoothedTempC);
+        Assert.AreEqual(45, filter.Update(45, nowMs: 3000));
+    }
+
+    [TestMethod]
     public void FallingTemperature_UsesLongerTauThanLoadedRise()
     {
         var filter = new SoftwareCpuTempFilter();
@@ -142,5 +166,160 @@ public class SoftwareCpuTempFilterTests
         Assert.IsNull(
             typeof(SoftwareCpuTempFilter).GetField("AcceleratedRiseTauSeconds"),
             "The 0.75 s near-TCC acceleration band must be removed.");
+    }
+
+    [TestMethod]
+    public void ProposedConstants_ReduceTransientBurstFluctuationsWhilePreservingSustainedCooling()
+    {
+        var table = FactoryFanReference.GetTable(1);
+        var profile = FanCurveProfile.CreateDefault(1, table);
+        profile.ControlMode = FanControlMode.Custom;
+        profile.CustomMethod = CustomFanControlMethod.Software;
+        profile.HysteresisCelsius = 3;
+        profile.DecreaseDelaySeconds = 2;
+
+        var prodFilter = new SoftwareCpuTempFilter();
+        var prevFollower = new FanCurveFollower();
+        var prodFollower = new FanCurveFollower();
+
+        // Compare previous loaded=1.75/missing=3.0 vs production 3.5/3.5 on transient CPU bursts + sustained load.
+        double prevSmoothed = 55;
+        long lastMs = 0;
+        int prevDutySwing = 0, prodDutySwing = 0;
+        int prevPeakBurstC = 0, prodPeakBurstC = 0;
+        int? prevLastPct = null, prodLastPct = null;
+        int? prodSustainedMs = null;
+
+        for (long ms = 1000; ms <= 25000; ms += 500)
+        {
+            bool inSustained = ms > 13000;
+            bool inBurst = !inSustained && ((ms - 1000) % 3000 == 500);
+            int rawCpu = inSustained ? 86 : (inBurst ? 82 : 55);
+            float powerW = inSustained ? 45f : (inBurst ? 42f : 14f);
+
+            // Previous baseline constants: quiet=5.5, loaded=1.75, missing=3.0, fall=4.5
+            if (lastMs > 0)
+            {
+                double dt = (ms - lastMs) / 1000.0;
+                bool rising = rawCpu > prevSmoothed;
+                double t = Math.Clamp((powerW - 18.0) / (35.0 - 18.0), 0.0, 1.0);
+                double tau = rising ? 5.5 + (1.75 - 5.5) * t : 4.5;
+                prevSmoothed += (1.0 - Math.Exp(-dt / tau)) * (rawCpu - prevSmoothed);
+            }
+            lastMs = ms;
+            int prevCtrl = (int)Math.Round(prevSmoothed);
+            int prodCtrl = prodFilter.Update(rawCpu, powerW, ms);
+
+            var (prevPct, _, _) = prevFollower.EvaluateProfile(prevCtrl, 0, profile, table, ms, absoluteOfMaxRpm: true, SoftwareGpuThermalPolicy.ExcludeAsleep);
+            var (prodPct, _, _) = prodFollower.EvaluateProfile(prodCtrl, 0, profile, table, ms, absoluteOfMaxRpm: true, SoftwareGpuThermalPolicy.ExcludeAsleep);
+
+            if (!inSustained)
+            {
+                prevPeakBurstC = Math.Max(prevPeakBurstC, prevCtrl);
+                prodPeakBurstC = Math.Max(prodPeakBurstC, prodCtrl);
+                if (prevLastPct is int p) prevDutySwing += Math.Abs(prevPct - p);
+                if (prodLastPct is int q) prodDutySwing += Math.Abs(prodPct - q);
+            }
+            else if (prodSustainedMs is null && prodPct >= 38)
+            {
+                prodSustainedMs = (int)(ms - 13000);
+            }
+            prevLastPct = prevPct;
+            prodLastPct = prodPct;
+        }
+
+        Assert.IsLessThan(prevPeakBurstC, prodPeakBurstC, "Production 3.5s loaded rise must lower peak transient temperature excursion.");
+        Assert.IsLessThanOrEqualTo(prevDutySwing, prodDutySwing, "Production 3.5s loaded rise must not increase transient duty swing.");
+        Assert.IsNotNull(prodSustainedMs, "Sustained load must reach target cooling demand promptly.");
+        Assert.IsLessThanOrEqualTo(8000, prodSustainedMs!.Value, "Sustained cooling response must stay within 8 s.");
+    }
+
+    [TestMethod]
+    public void SmoothedCpuAndGpuDemand_CompatibleAcrossHybridZpcZgrjAndLegacyBackends()
+    {
+        var table = FactoryFanReference.GetTable(1);
+        var profile = FanCurveProfile.CreateDefault(1, table);
+        var legacyProfile = new FanCurveProfile
+        {
+            ControlMode = FanControlMode.Custom,
+            CustomMethod = CustomFanControlMethod.Software,
+            SoftwareCoolingPoints =
+            [
+                new() { CpuTempC = 40, GpuTempC = 35, CoolingPercent = 0 },
+                new() { CpuTempC = 90, GpuTempC = 85, CoolingPercent = 100 }
+            ]
+        };
+        var cpuFilter = new SoftwareCpuTempFilter();
+        var gpuFilter = new SoftwareGpuTempFilter();
+
+        int cpu = cpuFilter.Update(76, 42f, 1000);
+        cpu = cpuFilter.Update(78, 42f, 2000);
+        int gpu = gpuFilter.Update(68, 1000);
+        gpu = gpuFilter.Update(70, 2000);
+
+        var hybrid = new FanCurveFollower().EvaluateProfile(cpu, gpu, profile, table, 2000, absoluteOfMaxRpm: true, SoftwareGpuThermalPolicy.UseMeasuredTemperature);
+        var legacy = new FanCurveFollower().EvaluateProfile(cpu, gpu, legacyProfile, table, 2000, absoluteOfMaxRpm: false, SoftwareGpuThermalPolicy.UseMeasuredTemperature);
+        var zpcAbs = new FanCurveFollower().EvaluateAbsoluteRpmProfile(cpu, gpu, profile, 0, table.MaxCpuRpm, 0, table.MaxGpuRpm, 2000, SoftwareGpuThermalPolicy.UseMeasuredTemperature);
+
+        var zgrjTransport = new FakeZgrjTransport();
+        var zgrj = new ZgrjSoftwareFanController(zgrjTransport);
+        var zgrjCaps = new FanHardwareCapabilities
+        {
+            Model = FanHardwareCapabilities.Phn1671Model,
+            AbsoluteRpmSupported = true,
+            NativeTableSoftwareSupported = true,
+            MaxCpuRpm = table.MaxCpuRpm,
+            MaxGpuRpm = table.MaxGpuRpm,
+        };
+        var zgrjResult = zgrj.ApplyCurveTick(1, cpu, gpu, profile, new FanCurveFollower(), zgrjCaps, 2000, SoftwareGpuThermalPolicy.UseMeasuredTemperature);
+
+        Assert.IsGreaterThan(0, hybrid.CpuPercent);
+        Assert.IsGreaterThan(0, legacy.CpuPercent);
+        Assert.IsGreaterThan(1800, zpcAbs.CpuRpm);
+        Assert.IsGreaterThan(1800, zpcAbs.GpuRpm);
+        Assert.IsTrue(zgrjResult.Succeeded);
+        Assert.IsTrue(zgrjResult.WroteHardware);
+        Assert.IsGreaterThanOrEqualTo(1800, zgrjResult.CpuTargetRpm);
+    }
+
+    [TestMethod]
+    public void FanResponsePresets_OrderResponsivenessAndNeverAffectThermalProtection()
+    {
+        var fast = new SoftwareCpuTempFilter(responseMode: SoftwareFanResponseMode.Fast);
+        var balanced = new SoftwareCpuTempFilter(responseMode: SoftwareFanResponseMode.Balanced);
+        var smooth = new SoftwareCpuTempFilter(responseMode: SoftwareFanResponseMode.Smooth);
+
+        fast.Update(55, 14f, 1000);
+        balanced.Update(55, 14f, 1000);
+        smooth.Update(55, 14f, 1000);
+
+        int fastBurst = fast.Update(80, 40f, 2000);
+        int balancedBurst = balanced.Update(80, 40f, 2000);
+        int smoothBurst = smooth.Update(80, 40f, 2000);
+
+        Assert.IsGreaterThan(balancedBurst, fastBurst, "Fast preset must ramp faster than Balanced.");
+        Assert.IsGreaterThan(smoothBurst, balancedBurst, "Balanced preset must ramp faster than Smooth.");
+
+        // Thermal protection (PROCHOT / immediate ceiling and ActiveThermalStatus) stays immediate in Smooth mode.
+        var hints = new SoftwareCpuThermalHints(EffectiveThermalLimitC: 97);
+        Assert.AreEqual(92, smooth.Update(92, 40f, 2500, hints));
+        var activeHints = new SoftwareCpuThermalHints(ActiveThermalStatus: true);
+        Assert.AreEqual(88, new SoftwareCpuTempFilter(responseMode: SoftwareFanResponseMode.Smooth)
+            .Update(60, 12f, 1000) + 0 == 60 ? new SoftwareCpuTempFilter(responseMode: SoftwareFanResponseMode.Smooth).Update(88, 12f, 1500, activeHints) : 0);
+    }
+
+    private sealed class FakeZgrjTransport : IZgrjFanTableTransport
+    {
+        public bool EnsureAutoFanMode() => true;
+        public bool TryApplyStageTargets(byte wmiMode, IReadOnlyList<CompassFanStage> stages, out string detail)
+        {
+            detail = "ok";
+            return stages.Count > 0;
+        }
+        public bool TryRestoreFactoryTable(byte wmiMode, out string detail)
+        {
+            detail = "ok";
+            return true;
+        }
     }
 }

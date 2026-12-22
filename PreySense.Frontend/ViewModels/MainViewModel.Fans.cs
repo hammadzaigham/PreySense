@@ -517,11 +517,13 @@ public partial class MainViewModel
         DiagnosticMessage = $"{ProfileManager.ModeToProfileName(mode)} fan settings saved.";
     }
     private readonly SoftwareCpuTempFilter _softwareCpuTempFilter = new();
+    private SoftwareGpuTempFilter? _softwareGpuTempFilter = new();
 
     private void ResetFanFollower()
     {
         _fanFollower.Reset();
         _softwareCpuTempFilter.Reset();
+        _softwareGpuTempFilter?.Reset();
         _lastValidSoftwareCpuTempC = null;
         _lastValidSoftwareCpuTempMs = 0;
         _gpuActiveSensorFailureSinceMs = 0;
@@ -680,6 +682,11 @@ public partial class MainViewModel
                 return;
             if (!TryHandleSoftwareGpuPolicy(telemetry, nowMs, ref gpuThermalPolicy))
                 return;
+            if (gpuThermalPolicy == SoftwareGpuThermalPolicy.UseMeasuredTemperature && gpuTemp > 0)
+                gpuTemp = (_softwareGpuTempFilter ??= new()).Update(gpuTemp, nowMs);
+            else if (_gpuActiveSensorFailureSinceMs == 0)
+                _softwareGpuTempFilter?.Reset();
+            _softwareCpuTempFilter.ResponseMode = _runningFanProfile.SoftwareResponseMode;
             int filteredCpuTemp = HoldSoftwareFilteredCpuDuringGrace(
                 _softwareCpuTempFilter.Update(
                     softwareCpuTemp,
@@ -1239,6 +1246,7 @@ public partial class MainViewModel
 
         // Reclaim this tick — do not write Auto immediately before resuming Software control.
         _softwareCpuTempFilter.Reset();
+        _softwareGpuTempFilter?.Reset();
         _fanFollower.Reset();
         _softwareAwaitingTelemetryRecovery = false;
         _softwareAutoRestoreConfirmed = false;
@@ -1305,6 +1313,7 @@ public partial class MainViewModel
         {
             AppLogger.Log($"Software fans: {reason}; restoring Auto.");
             _softwareCpuTempFilter.Reset();
+            _softwareGpuTempFilter?.Reset();
             _lastValidSoftwareCpuTempC = null;
             _lastValidSoftwareCpuTempMs = 0;
             _gpuActiveSensorFailureSinceMs = 0;

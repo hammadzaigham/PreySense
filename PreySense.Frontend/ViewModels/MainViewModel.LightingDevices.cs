@@ -250,7 +250,7 @@ public partial class MainViewModel
     // Static and Breathing take a base color. Neon is a hardware color cycle — no color UI.
     // Mode uses the five performance-mode color slots instead.
     public bool IsModeKeyLightingDevice => SelectedLightingDevice?.IsModeKey == true;
-    public bool CanDeviceSyncWithKeyboard => SelectedLightingDevice is { IsModeKey: true } or { IsCoverLogo: true } or { IsLightBar: true };
+    public bool CanDeviceSyncWithKeyboard => SelectedLightingDevice is { IsModeKey: true } or { IsCoverLogo: true } or { IsBaseLogo: true } or { IsLightBar: true };
     private bool _isModeKeySyncWithKeyboard;
     public bool IsModeKeySyncWithKeyboard
     {
@@ -465,7 +465,13 @@ public partial class MainViewModel
     public bool HasCoverLighting { get => _hasCoverLighting; private set => SetProperty(ref _hasCoverLighting, value); }
     private LatestBackgroundWorker<Dictionary<string, ExtendedLightingRequest>>? _extendedLightingWorker;
     private Task? _deviceLightingSubmissions;
-    private sealed record ExtendedLightingRequest(string DeviceId, string SettingsJson, bool DisableCoverSync, bool IsLightBar = false);
+    private sealed record ExtendedLightingRequest(
+        string DeviceId,
+        string SettingsJson,
+        bool DisableCoverSync,
+        bool IsLightBar = false,
+        LightingDeviceInfo? TargetDevice = null,
+        IReadOnlyList<LightingModeInfo>? PerKeyKeyboardModes = null);
 
     private bool _lightingDeviceDetectionPending;
     public async Task DetectLightingDevicesAsync()
@@ -495,7 +501,9 @@ public partial class MainViewModel
                 LightingDevices.Clear();
                 foreach (var device in devices) LightingDevices.Add(device);
             }
-            SelectedLightingDevice = LightingDevices.FirstOrDefault(device => device.Id == previous) ?? LightingDevices.FirstOrDefault();
+            SelectedLightingDevice = LightingDevices.FirstOrDefault(device => device.Id == previous)
+                ?? LightingDevices.FirstOrDefault(device => device.Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase))
+                ?? LightingDevices.FirstOrDefault();
             if (SelectedLightingDevice?.Id == previous && draft != null)
             {
                 LoadDeviceLightingSettings(draft);
@@ -595,7 +603,7 @@ public partial class MainViewModel
             DeviceLightingIndividualColors = SelectedLightingDeviceMode?.Value == -1 || settings.IndividualColors;
             DeviceLightingRandomColors = settings.RandomColors;
             SyncAllBarLeds = device.IsLightBar && settings.SyncLeds;
-            IsModeKeySyncWithKeyboard = (device.IsModeKey || device.IsCoverLogo || device.IsLightBar) && settings.SyncWithKeyboard;
+            IsModeKeySyncWithKeyboard = (device.IsModeKey || device.IsCoverLogo || device.IsBaseLogo || device.IsLightBar) && settings.SyncWithKeyboard;
             foreach (var led in device.Leds)
             {
                 var editor = new LightingLedEditor(led, settings.LedColors.TryGetValue(led.Index, out var color) ? color : settings.ColorHex);
@@ -639,7 +647,9 @@ public partial class MainViewModel
             SelectedLightingDevice.Id,
             JsonSerializer.Serialize(settings),
             disableCoverSync,
-            SelectedLightingDevice.IsLightBar);
+            SelectedLightingDevice.IsLightBar,
+            SelectedLightingDevice,
+            LightingDevices.FirstOrDefault(d => d.Kind == "Keyboard" && d.HasNamedKeys)?.Modes);
         Task submitted = SubmitExtendedAfterLegacyAsync(request, _lightingWorker?.WhenIdleAsync() ?? Task.CompletedTask);
         _deviceLightingSubmissions = _deviceLightingSubmissions is { IsCompleted: false } previous
             ? Task.WhenAll(previous, submitted) : submitted;
@@ -676,6 +686,110 @@ public partial class MainViewModel
         return settings;
     }
 
+    internal static string NormalizeHardwareEffectKey(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+        string clean = name.Trim();
+        if (clean.EndsWith("(Hardware)", StringComparison.OrdinalIgnoreCase))
+            clean = clean[..^"(Hardware)".Length].Trim();
+        return clean.ToLowerInvariant() switch
+        {
+            "mode" => "mode",
+            "static" or "static / individual keys" or "custom colors" or "custom" => "static",
+            "breathing" or "breath" => "breathing",
+            "neon" or "neon wave" or "color cycle" or "color_cycle" => "neon",
+            "wave" or "color wave" or "rowwave" or "row wave" => "wave",
+            "ripple" => "ripple",
+            "zoom" => "zoom",
+            "snake" => "snake",
+            "disco" => "disco",
+            "rainbow" or "rainbow wave" => "rainbow",
+            "raindrop" => "raindrop",
+            "scanner" => "scanner",
+            "strobe" => "strobe",
+            "shifting" or "sweep" => "shifting",
+            "meteor" => "meteor",
+            "twinkling" or "sparkle" => "twinkling",
+            _ => clean.ToLowerInvariant()
+        };
+    }
+
+    internal static (string EffectKey, bool IsFollowMode, bool IsStatic) ResolveKeyboardHardwareEffectKey(
+        string effectTag,
+        IReadOnlyList<LightingModeInfo>? perKeyKeyboardModes = null)
+    {
+        if (string.Equals(effectTag, "MODE", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(effectTag, "HW:Mode", StringComparison.OrdinalIgnoreCase))
+            return ("mode", true, false);
+
+        if (IsSoftwareEffectTag(effectTag))
+        {
+            bool isStaticSw = string.Equals(effectTag, "RS:static", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(effectTag, "RS:custom", StringComparison.OrdinalIgnoreCase);
+            return isStaticSw ? ("static", false, true) : ("neon", false, false);
+        }
+
+        if (effectTag.StartsWith("HW:", StringComparison.Ordinal)
+            && int.TryParse(effectTag.AsSpan(3), out int hwModeId))
+        {
+            if (hwModeId == 0)
+                return ("static", false, true);
+
+            if (perKeyKeyboardModes is { Count: > 0 })
+            {
+                if (hwModeId == ModeKeyLighting.FollowOperatingMode)
+                    return ("mode", true, false);
+                var matched = perKeyKeyboardModes.FirstOrDefault(m => m.Value == hwModeId);
+                string key = NormalizeHardwareEffectKey(matched?.Name);
+                if (string.IsNullOrEmpty(key) || key == "static")
+                    return ("static", false, true);
+                return (key, false, false);
+            }
+
+            string zoneKey = hwModeId switch
+            {
+                1 => "breathing",
+                2 => "neon",
+                3 => "wave",
+                4 => "ripple",
+                5 => "zoom",
+                6 => "snake",
+                7 => "disco",
+                _ => "neon",
+            };
+            return (zoneKey, false, false);
+        }
+
+        return ("static", false, true);
+    }
+
+    internal static LightingModeInfo? ResolveSyncedTargetMode(
+        IReadOnlyList<LightingModeInfo>? targetModes,
+        string effectTag,
+        IReadOnlyList<LightingModeInfo>? perKeyKeyboardModes = null)
+    {
+        if (targetModes is not { Count: > 0 }) return null;
+        var (effectKey, isFollowMode, isStatic) = ResolveKeyboardHardwareEffectKey(effectTag, perKeyKeyboardModes);
+        if (isFollowMode)
+        {
+            return targetModes.FirstOrDefault(m => ModeKeyLighting.IsFollowMode(m.Value))
+                ?? targetModes.FirstOrDefault(m => NormalizeHardwareEffectKey(m.Name) == "static")
+                ?? targetModes.FirstOrDefault();
+        }
+        if (isStatic)
+        {
+            return targetModes.FirstOrDefault(m => m.Value == -1)
+                ?? targetModes.FirstOrDefault(m => NormalizeHardwareEffectKey(m.Name) == "static")
+                ?? targetModes.FirstOrDefault();
+        }
+
+        return targetModes.FirstOrDefault(m => NormalizeHardwareEffectKey(m.Name) == effectKey)
+            ?? targetModes.FirstOrDefault(m => NormalizeHardwareEffectKey(m.Name) == "neon")
+            ?? targetModes.FirstOrDefault(m => NormalizeHardwareEffectKey(m.Name) is "rainbow" or "breathing")
+            ?? targetModes.FirstOrDefault(m => NormalizeHardwareEffectKey(m.Name) == "static")
+            ?? targetModes.FirstOrDefault();
+    }
+
     /// <summary>Acer HID: Static=2, Breathing=4, Neon=5. Other dynamic effects sync as Neon.</summary>
     internal static int SyncedModeKeyModeFromKeyboardEffect(string effectTag) => effectTag switch
     {
@@ -697,16 +811,25 @@ public partial class MainViewModel
         return string.IsNullOrWhiteSpace(keyboard.SelectedColorHex) ? "#00E5FF" : keyboard.SelectedColorHex;
     }
 
-    private static DeviceLightingConfig BuildSyncedModeKeySettings(KeyboardLightingConfig keyboard)
+    private static DeviceLightingConfig BuildSyncedDeviceSettings(
+        LightingDeviceInfo device,
+        KeyboardLightingConfig keyboard,
+        IReadOnlyList<LightingModeInfo>? perKeyKeyboardModes = null)
     {
-        int mode = SyncedModeKeyModeFromKeyboardEffect(keyboard.EffectTag);
+        var resolved = ResolveSyncedTargetMode(device.Modes, keyboard.EffectTag, perKeyKeyboardModes);
+        int mode = resolved?.Value ?? (device.IsLightBar
+            ? BuildSyncedLightBarSettings(keyboard).Mode
+            : SyncedModeKeyModeFromKeyboardEffect(keyboard.EffectTag));
         return new DeviceLightingConfig
         {
             Enabled = keyboard.Enabled,
             Mode = mode,
             Brightness = keyboard.Enabled ? keyboard.Brightness : 0,
-            Speed = mode is 4 or 5 ? keyboard.Speed : 0,
+            Speed = (resolved?.SupportsSpeed ?? mode > 0) ? keyboard.Speed : 0,
+            Direction = resolved?.SupportsDirection == true ? keyboard.Direction : null,
             ColorHex = ModeKeyColorFromKeyboardConfig(keyboard),
+            IndividualColors = false,
+            SyncLeds = device.IsLightBar,
             SyncWithKeyboard = true,
         };
     }
@@ -743,23 +866,25 @@ public partial class MainViewModel
         {
             var lighting = ConfigurationService.Instance.GetCurrent().Lighting;
             var profiles = lighting.Devices;
-            bool useLegacyEditors = !hardware.DiscoverLightingDevices().Any(device => device.HasNamedKeys);
-            bool keyboardSoftware = IsSoftwareEffectTag(keyboard.EffectTag) && keyboard.Enabled;
+            var devices = hardware.DiscoverLightingDevices();
+            var perKeyKeyboard = devices.FirstOrDefault(d => d.Kind == "Keyboard" && d.HasNamedKeys);
+            bool useLegacyEditors = perKeyKeyboard is null;
+            bool engineDrivesSoftware = _hw is ProductionHardwareService
+                && IsSoftwareEffectTag(keyboard.EffectTag)
+                && keyboard.Enabled;
             bool wroteSharedHid = false;
             // Discover() is a cached snapshot after the one-time startup probe (no HID re-scan).
-            foreach (var device in hardware.DiscoverLightingDevices())
+            foreach (var device in devices)
             {
-                if (!device.IsModeKey && !device.IsCoverLogo && !device.IsLightBar) continue;
+                if (!device.IsModeKey && !device.IsCoverLogo && !device.IsBaseLogo && !device.IsLightBar) continue;
                 if (device.IsCoverLogo && _hw.IsCoverLightingAvailable && useLegacyEditors) continue;
-                if (device.IsLightBar && keyboardSoftware) continue;
+                if (engineDrivesSoftware) continue;
                 profiles.TryGetValue(device.Id, out var saved);
                 if (saved?.Enabled == false) continue;
                 bool sync = saved?.SyncWithKeyboard == true
                     || (SelectedLightingDevice?.Id == device.Id && IsModeKeySyncWithKeyboard);
                 if (!sync) continue;
-                var settings = device.IsLightBar
-                    ? BuildSyncedLightBarSettings(keyboard)
-                    : BuildSyncedModeKeySettings(keyboard);
+                var settings = BuildSyncedDeviceSettings(device, keyboard, perKeyKeyboard?.Modes);
                 try
                 {
                     OemLightingController.Validate(settings);
@@ -783,7 +908,7 @@ public partial class MainViewModel
         var profiles = ConfigurationService.Instance.GetCurrent().Lighting.Devices;
         foreach (var device in hardware.DiscoverLightingDevices())
         {
-            if (!device.IsModeKey && !device.IsCoverLogo && !device.IsLightBar) continue;
+            if (!device.IsModeKey && !device.IsCoverLogo && !device.IsBaseLogo && !device.IsLightBar) continue;
             if (profiles.TryGetValue(device.Id, out var saved) && saved.Enabled && saved.SyncWithKeyboard)
                 return true;
         }

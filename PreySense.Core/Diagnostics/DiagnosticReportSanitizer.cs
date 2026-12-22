@@ -15,6 +15,8 @@ public static partial class DiagnosticReportSanitizer
     private static readonly string? CachedAppData = TryGetFolder(Environment.SpecialFolder.ApplicationData);
     private static readonly string? CachedUserName = TryGetEnv(() => Environment.UserName);
     private static readonly string? CachedMachineName = TryGetEnv(() => Environment.MachineName);
+    private static readonly Regex? CachedUserRegex = BuildWordBoundaryRegex(CachedUserName);
+    private static readonly Regex? CachedMachineRegex = BuildWordBoundaryRegex(CachedMachineName);
 
     public static string Sanitize(
         string? input,
@@ -46,20 +48,39 @@ public static partial class DiagnosticReportSanitizer
         text = SerialIdentifierRegex().Replace(text, "$1" + Redacted);
         text = GuidRegex().Replace(text, Redacted);
 
-        if (!string.IsNullOrWhiteSpace(resolvedUser) && resolvedUser.Length >= 3)
-            text = Regex.Replace(text, $@"(?<![A-Za-z0-9_]){Regex.Escape(resolvedUser)}(?![A-Za-z0-9_])", Redacted, RegexOptions.IgnoreCase);
+        if (userName is null)
+        {
+            if (CachedUserRegex is not null)
+                text = CachedUserRegex.Replace(text, Redacted);
+        }
+        else if (!string.IsNullOrWhiteSpace(userName) && userName.Length >= 3)
+        {
+            text = BuildWordBoundaryRegex(userName)!.Replace(text, Redacted);
+        }
 
-        if (!string.IsNullOrWhiteSpace(resolvedMachine) && resolvedMachine.Length >= 3)
-            text = Regex.Replace(text, $@"(?<![A-Za-z0-9_]){Regex.Escape(resolvedMachine)}(?![A-Za-z0-9_])", Redacted, RegexOptions.IgnoreCase);
+        if (machineName is null)
+        {
+            if (CachedMachineRegex is not null)
+                text = CachedMachineRegex.Replace(text, Redacted);
+        }
+        else if (!string.IsNullOrWhiteSpace(machineName) && machineName.Length >= 3)
+        {
+            text = BuildWordBoundaryRegex(machineName)!.Replace(text, Redacted);
+        }
 
         return text;
     }
+
+    private static Regex? BuildWordBoundaryRegex(string? identifier) =>
+        !string.IsNullOrWhiteSpace(identifier) && identifier.Length >= 3
+            ? new Regex($@"(?<![A-Za-z0-9_]){Regex.Escape(identifier)}(?![A-Za-z0-9_])", RegexOptions.IgnoreCase | RegexOptions.Compiled)
+            : null;
 
     private static string ReplaceLiteral(string text, string? target, string replacement)
     {
         if (string.IsNullOrWhiteSpace(target) || target.Length < 4)
             return text;
-        return Regex.Replace(text, Regex.Escape(target), replacement, RegexOptions.IgnoreCase);
+        return text.Replace(target, replacement, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string? TryGetFolder(Environment.SpecialFolder folder)

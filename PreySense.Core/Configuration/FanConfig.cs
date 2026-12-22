@@ -21,25 +21,28 @@ namespace PreySense.Core.Configuration
         public int DecreaseDelaySeconds { get; set; } = FanCurveProfile.DefaultDecreaseDelaySeconds;
 
         [JsonPropertyOrder(5)]
+        public int SoftwareResponseMode { get; set; } = (int)PreySense.Mode.SoftwareFanResponseMode.Balanced;
+
+        [JsonPropertyOrder(6)]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public bool? CoolBoostEnabled { get; set; }
 
-        [JsonPropertyOrder(6)]
+        [JsonPropertyOrder(7)]
         public bool FirmwareLinkedTargets { get; set; }
 
-        [JsonPropertyOrder(7)]
+        [JsonPropertyOrder(8)]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public FanCalibrationConfig? Calibration { get; set; }
 
-        [JsonPropertyOrder(8)]
-        public ModeFanCurveConfig Quiet { get; set; } = ModeFanCurveConfig.CreateDefaultQuiet();
         [JsonPropertyOrder(9)]
-        public ModeFanCurveConfig Eco { get; set; } = ModeFanCurveConfig.CreateDefaultEco();
+        public ModeFanCurveConfig Quiet { get; set; } = ModeFanCurveConfig.CreateDefaultQuiet();
         [JsonPropertyOrder(10)]
-        public ModeFanCurveConfig Balanced { get; set; } = ModeFanCurveConfig.CreateDefaultBalanced();
+        public ModeFanCurveConfig Eco { get; set; } = ModeFanCurveConfig.CreateDefaultEco();
         [JsonPropertyOrder(11)]
-        public ModeFanCurveConfig Performance { get; set; } = ModeFanCurveConfig.CreateDefaultPerformance();
+        public ModeFanCurveConfig Balanced { get; set; } = ModeFanCurveConfig.CreateDefaultBalanced();
         [JsonPropertyOrder(12)]
+        public ModeFanCurveConfig Performance { get; set; } = ModeFanCurveConfig.CreateDefaultPerformance();
+        [JsonPropertyOrder(13)]
         public ModeFanCurveConfig Turbo { get; set; } = ModeFanCurveConfig.CreateDefaultTurbo();
 
         public FanConfig Clone() => new()
@@ -48,6 +51,7 @@ namespace PreySense.Core.Configuration
             InterpolationMode = InterpolationMode,
             HysteresisCelsius = HysteresisCelsius,
             DecreaseDelaySeconds = DecreaseDelaySeconds,
+            SoftwareResponseMode = SoftwareResponseMode,
             CoolBoostEnabled = CoolBoostEnabled,
             FirmwareLinkedTargets = FirmwareLinkedTargets,
             Calibration = Calibration?.Clone(),

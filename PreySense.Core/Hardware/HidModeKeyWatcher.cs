@@ -271,10 +271,35 @@ namespace PreySense
             _ = Task.Run(StartReadersSafely);
         }
 
+        private int _discoveryRunning;
+        private int _discoveryPending;
+
         private void OnHidArrived()
         {
             if (!_disposed)
-                _ = Task.Run(StartReadersSafely);
+                ScheduleDiscovery();
+        }
+
+        private void ScheduleDiscovery()
+        {
+            Volatile.Write(ref _discoveryPending, 1);
+            if (Interlocked.Exchange(ref _discoveryRunning, 1) != 0)
+                return;
+
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    while (Interlocked.Exchange(ref _discoveryPending, 0) != 0 && !_disposed)
+                        StartReadersSafely();
+                }
+                finally
+                {
+                    Volatile.Write(ref _discoveryRunning, 0);
+                    if (Volatile.Read(ref _discoveryPending) != 0 && !_disposed)
+                        ScheduleDiscovery();
+                }
+            });
         }
 
         private void StartReadersSafely()
@@ -313,14 +338,16 @@ namespace PreySense
         private int StartNewReaders()
         {
             CancellationToken token;
+            HashSet<string> activeSnapshot;
             lock (_pathsLock)
             {
                 if (_disposed)
                     return 0;
                 token = _cts.Token;
+                activeSnapshot = new HashSet<string>(_activePaths, StringComparer.OrdinalIgnoreCase);
             }
             int started = 0;
-            foreach (var (path, source) in EnumerateWatchedHidDevices())
+            foreach (var (path, source) in EnumerateWatchedHidDevices(activeSnapshot))
             {
                 lock (_pathsLock)
                 {
@@ -333,12 +360,13 @@ namespace PreySense
             return started;
         }
 
-        private static IEnumerable<(string Path, HidReportSource Source)> EnumerateWatchedHidDevices()
+        private static IEnumerable<(string Path, HidReportSource Source)> EnumerateWatchedHidDevices(HashSet<string>? skipPaths = null)
         {
+            var allPaths = EnekRgbClient.EnumerateAllHidPaths();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (string path in EnumerateAcerEcHidPaths())
+            foreach (string path in FilterAcerEcHidPaths(allPaths))
             {
-                if (!seen.Add(path))
+                if (!seen.Add(path) || (skipPaths is not null && skipPaths.Contains(path)))
                     continue;
                 var source = TryGetHidCaps(path, out var caps) &&
                              IsNitroSpecialKeyCaps(caps.UsagePage, caps.Usage, caps.InputReportByteLength)
@@ -346,21 +374,24 @@ namespace PreySense
                     : HidReportSource.AcerEc;
                 yield return (path, source);
             }
-            foreach (string path in EnumerateChiconySpecialKeyHidPaths())
+            foreach (string path in FilterChiconySpecialKeyHidPaths(allPaths, skipPaths))
             {
                 if (seen.Add(path))
                     yield return (path, HidReportSource.ChiconyModeKey);
             }
-            foreach (string path in EnumerateNitroSpecialKeyHidPaths())
+            foreach (string path in FilterNitroSpecialKeyHidPaths(allPaths, skipPaths))
             {
                 if (seen.Add(path))
                     yield return (path, HidReportSource.NitroSpecialKey);
             }
         }
 
-        internal static IEnumerable<string> EnumerateAcerEcHidPaths()
+        internal static IEnumerable<string> EnumerateAcerEcHidPaths() =>
+            FilterAcerEcHidPaths(EnekRgbClient.EnumerateAllHidPaths());
+
+        private static IEnumerable<string> FilterAcerEcHidPaths(IEnumerable<string> allPaths)
         {
-            foreach (string path in EnekRgbClient.EnumerateAllHidPaths())
+            foreach (string path in allPaths)
             {
                 if (path.IndexOf(AcerEcHardwareId, StringComparison.OrdinalIgnoreCase) < 0)
                     continue;
@@ -386,10 +417,15 @@ namespace PreySense
                 || path.EndsWith(@"\mou", StringComparison.OrdinalIgnoreCase);
         }
 
-        internal static IEnumerable<string> EnumerateChiconySpecialKeyHidPaths()
+        internal static IEnumerable<string> EnumerateChiconySpecialKeyHidPaths() =>
+            FilterChiconySpecialKeyHidPaths(EnekRgbClient.EnumerateAllHidPaths(), skipPaths: null);
+
+        private static IEnumerable<string> FilterChiconySpecialKeyHidPaths(IEnumerable<string> allPaths, HashSet<string>? skipPaths)
         {
-            foreach (string path in EnekRgbClient.EnumerateAllHidPaths())
+            foreach (string path in allPaths)
             {
+                if (skipPaths is not null && skipPaths.Contains(path))
+                    continue;
                 if (!IsChiconySpecialKeyPath(path))
                     continue;
                 if (TryGetHidCaps(path, out var caps) && IsChiconySpecialKeyCaps(caps.UsagePage, caps.InputReportByteLength))
@@ -414,10 +450,15 @@ namespace PreySense
         public static bool IsChiconySpecialKeyCaps(ushort usagePage, ushort inputReportByteLength) =>
             usagePage == ChiconySpecialKeyUsagePage && inputReportByteLength >= 3;
 
-        internal static IEnumerable<string> EnumerateNitroSpecialKeyHidPaths()
+        internal static IEnumerable<string> EnumerateNitroSpecialKeyHidPaths() =>
+            FilterNitroSpecialKeyHidPaths(EnekRgbClient.EnumerateAllHidPaths(), skipPaths: null);
+
+        private static IEnumerable<string> FilterNitroSpecialKeyHidPaths(IEnumerable<string> allPaths, HashSet<string>? skipPaths)
         {
-            foreach (string path in EnekRgbClient.EnumerateAllHidPaths())
+            foreach (string path in allPaths)
             {
+                if (skipPaths is not null && skipPaths.Contains(path))
+                    continue;
                 if (!IsNitroSpecialKeyPath(path))
                     continue;
                 if (TryGetHidCaps(path, out var caps) && IsNitroSpecialKeyCaps(caps.UsagePage, caps.Usage, caps.InputReportByteLength))

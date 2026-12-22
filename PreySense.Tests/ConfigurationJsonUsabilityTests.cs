@@ -164,6 +164,8 @@ public class ConfigurationJsonUsabilityTests
         Assert.AreEqual(2, config.Tuning.Balanced.CpuBoostMode);
         var fan = config.Fans.Balanced;
         Assert.AreEqual((int)PreySense.Mode.FanControlMode.Custom, fan.ControlMode);
+        Assert.AreEqual(0, config.Fans.DecreaseDelaySeconds, "Saved Software decrease delay must migrate to 0.");
+        Assert.AreEqual((int)PreySense.Mode.SoftwareFanResponseMode.Balanced, config.Fans.SoftwareResponseMode);
         Assert.IsNull(fan.SoftwareCoolingPoints);
         Assert.AreEqual(65, config.Lighting.ModeBrightness);
         Assert.AreEqual("#AA11BB", config.Lighting.PowerModeColors["05"]);

@@ -116,8 +116,9 @@ namespace PreySense.Core.Configuration
             lock (_gate)
             {
                 ThrowIfDisposed();
+                long nextRevision = _revision + 1;
                 _currentConfig = LoadOrInitialize();
-                _revision++;
+                _revision = nextRevision;
                 _persistedRevision = _revision;
                 return CloneWithCredentials();
             }
@@ -577,6 +578,10 @@ namespace PreySense.Core.Configuration
                 loaded.Tuning.AdapterPowerPresetVersion = 1;
             }
             loaded.Fans ??= new FanConfig();
+            // Migrate saved Software Custom decrease delay to 0; 4.5 s falling EMA handles deceleration.
+            loaded.Fans.DecreaseDelaySeconds = 0;
+            if (!Enum.IsDefined((Mode.SoftwareFanResponseMode)loaded.Fans.SoftwareResponseMode))
+                loaded.Fans.SoftwareResponseMode = (int)Mode.SoftwareFanResponseMode.Balanced;
             NormalizeFanMode(loaded.Fans.Quiet);
             NormalizeFanMode(loaded.Fans.Eco);
             NormalizeFanMode(loaded.Fans.Balanced);

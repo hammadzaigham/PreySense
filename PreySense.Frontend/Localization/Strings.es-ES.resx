@@ -2397,4 +2397,19 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Lighting_Device_Off_Tooltip" xml:space="preserve">
     <value>Apaga la iluminación manteniendo el brillo y el modo guardados</value>
   </data>
+  <data name="Cover_Logo" xml:space="preserve">
+    <value>Logotipo de la tapa</value>
+  </data>
+  <data name="Base_Logo" xml:space="preserve">
+    <value>Logotipo de la base</value>
+  </data>
+  <data name="Fan_Response" xml:space="preserve">
+    <value>Respuesta del ventilador</value>
+  </data>
+  <data name="Fan_Response_Fast" xml:space="preserve">
+    <value>Rápida</value>
+  </data>
+  <data name="Fan_Response_Smooth" xml:space="preserve">
+    <value>Suave</value>
+  </data>
 </root>

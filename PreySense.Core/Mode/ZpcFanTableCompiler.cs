@@ -266,9 +266,14 @@ public static class ZpcFanTableCompiler
         var cpu = shared.Select(p => new FanControlPoint { TempC = p.CpuTempC, BoostPercent = p.CoolingPercent }).OrderBy(p => p.TempC).ToList();
         var gpuCurve = shared.Select(p => new FanControlPoint { TempC = p.GpuTempC, BoostPercent = p.CoolingPercent }).OrderBy(p => p.TempC).ToList();
         int hysteresis = profile.HysteresisCelsius;
-        byte transitionCounter = profile.DecreaseDelaySeconds <= 0
+        int effectiveDelay = profile.DecreaseDelaySeconds > 0
+            ? profile.DecreaseDelaySeconds
+            : (profile.NativeTransitionCounter > 0 && profile.NativeTransitionCounter < FanCurveProfile.MaxNativeTransitionCounter
+                ? profile.NativeTransitionCounter
+                : 0);
+        byte transitionCounter = effectiveDelay <= 0
             ? (byte)0xFF
-            : (byte)Math.Clamp(profile.DecreaseDelaySeconds, 1, FanCurveProfile.MaxNativeTransitionCounter);
+            : (byte)Math.Clamp(effectiveDelay, 1, FanCurveProfile.MaxNativeTransitionCounter);
 
         byte[] buffer = EncodeTable(baseline, padToSnapshot132);
         int cpuMax = baseline.CpuCustomCeilingRpm;

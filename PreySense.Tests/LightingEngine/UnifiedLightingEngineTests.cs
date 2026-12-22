@@ -35,6 +35,8 @@ public sealed class UnifiedLightingEngineTests
         public int SimulatedDelayMs { get; set; }
         public ManualResetEventSlim? BlockGate { get; set; }
         public ManualResetEventSlim? EnteredWrite { get; set; }
+        public Func<bool>? ApplyFrameResult { get; set; }
+        public Func<bool>? ApplyStaticResult { get; set; }
 
         public bool ApplyFrame(ReadOnlySpan<LightingRgb> frameCells, int brightnessPercent)
         {
@@ -47,7 +49,7 @@ public sealed class UnifiedLightingEngineTests
                 LastBrightness = brightnessPercent;
                 LastFrame = frameCells.ToArray();
             }
-            return true;
+            return ApplyFrameResult?.Invoke() ?? true;
         }
 
         public bool ApplyStatic(IReadOnlyList<LightingRgb> ledColors, int brightnessPercent)
@@ -58,7 +60,7 @@ public sealed class UnifiedLightingEngineTests
                 LastBrightness = brightnessPercent;
                 LastStaticColors = ledColors.ToArray();
             }
-            return true;
+            return ApplyStaticResult?.Invoke() ?? true;
         }
 
         public bool ApplyHardwareEffect(int modeId, LightingRgb color, int speedPercent, int brightnessPercent, int direction, bool randomColors)
@@ -178,8 +180,7 @@ public sealed class UnifiedLightingEngineTests
     [TestMethod]
     public void SlowSinkCoalescesOutdatedFramesWithoutBlockingFastSink()
     {
-        double now = 0.0;
-        using var engine = new UnifiedLightingEngine(clockSeconds: () => now);
+        using var engine = new UnifiedLightingEngine();
         using var gate = new ManualResetEventSlim(false);
         using var entered = new ManualResetEventSlim(false);
 
@@ -194,7 +195,6 @@ public sealed class UnifiedLightingEngineTests
         engine.Effect = painted;
 
         // First frame enters slowSink and blocks on gate.
-        now = 1.0;
         engine.StepOnce(0.016);
         Assert.IsTrue(entered.Wait(1000));
         Assert.IsTrue(SpinWait.SpinUntil(() => fastSink.FrameCalls == 1, 1000));
@@ -203,8 +203,8 @@ public sealed class UnifiedLightingEngineTests
         // while slowSink coalesces them down to just the final frame!
         for (int i = 1; i <= 3; i++)
         {
+            Thread.Sleep(30);
             painted[KeyMap.Find("W")!.Cell] = new LightingRgb((byte)(i * 60), 0, 0);
-            now = 1.0 + i * 0.05;
             engine.StepOnce(0.05);
             int expectedFastCalls = i + 1;
             Assert.IsTrue(SpinWait.SpinUntil(() => fastSink.FrameCalls == expectedFastCalls, 1000),
@@ -482,5 +482,248 @@ public sealed class UnifiedLightingEngineTests
         Assert.IsNotNull(bar.LastFrame);
         Assert.IsTrue(bar.LastFrame!.Any(c => c.R > 200 || c.B > 200),
             "Dynamic Bar sink must render its independent Siren effect colors even while keyboard shows static green.");
+    }
+
+    sealed class RecordingEffect : IEffect
+    {
+        readonly object _lock = new();
+        readonly List<(double Time, double DeltaTime)> _renders = [];
+        public ManualResetEventSlim? RenderedOnce { get; set; }
+        public string Id => "test-recording";
+        public string Name => "Test Recording";
+
+        public void Reset()
+        {
+            lock (_lock) _renders.Clear();
+            RenderedOnce?.Reset();
+        }
+
+        public (double Time, double DeltaTime)[] SnapshotRenders()
+        {
+            lock (_lock) return _renders.ToArray();
+        }
+
+        public void Render(Frame frame, in EffectContext ctx)
+        {
+            lock (_lock) _renders.Add((ctx.Time, ctx.DeltaTime));
+            frame.Fill(new LightingRgb(0, 128, 255));
+            RenderedOnce?.Set();
+        }
+    }
+
+    [TestMethod]
+    public void TransientFrameAndStaticFailuresRetryAndSucceed()
+    {
+        int frameAttempts = 0;
+        int staticAttempts = 0;
+        using var engine = new UnifiedLightingEngine();
+        var frameSink = new FakeSink("usb", LightingSinkKind.PerKeyKeyboard, 128, 60)
+        {
+            ApplyFrameResult = () => Interlocked.Increment(ref frameAttempts) >= 3
+        };
+        var staticSink = new FakeSink("logo", LightingSinkKind.CoverLogo, 1, 30)
+        {
+            ApplyStaticResult = () => Interlocked.Increment(ref staticAttempts) >= 3
+        };
+
+        engine.AddSink(frameSink);
+        engine.AddSink(staticSink, new LightingSinkConfig
+        {
+            SyncMode = LightingSinkSyncMode.IndependentStatic,
+            StaticColor = new LightingRgb(255, 64, 0),
+            BrightnessPercent = 80
+        });
+        engine.Effect = Effects.Static;
+
+        engine.Start();
+        Assert.IsTrue(SpinWait.SpinUntil(() => frameSink.FrameCalls >= 3 && staticSink.StaticCalls >= 3, 2000),
+            $"Expected transient failures to retry and succeed (frame={frameSink.FrameCalls}, static={staticSink.StaticCalls}).");
+        Assert.IsTrue(engine.FlushSinks(500));
+        Thread.Sleep(150);
+        Assert.AreEqual(3, frameSink.FrameCalls, "Frame sink must stop retrying once delivery succeeds.");
+        Assert.AreEqual(3, staticSink.StaticCalls, "Static sink must stop retrying once delivery succeeds.");
+    }
+
+    [TestMethod]
+    public void PersistentFrameAndStaticFailuresStopRetryingAfterMaxRetryAttempts()
+    {
+        using var engine = new UnifiedLightingEngine();
+        var frameSink = new FakeSink("usb", LightingSinkKind.PerKeyKeyboard, 128, 60)
+        {
+            ApplyFrameResult = () => false
+        };
+        var staticSink = new FakeSink("logo", LightingSinkKind.CoverLogo, 1, 30)
+        {
+            ApplyStaticResult = () => false
+        };
+
+        engine.AddSink(frameSink);
+        engine.AddSink(staticSink, new LightingSinkConfig
+        {
+            SyncMode = LightingSinkSyncMode.IndependentStatic,
+            StaticColor = new LightingRgb(255, 0, 0),
+            BrightnessPercent = 50
+        });
+        engine.Effect = Effects.Static;
+
+        engine.Start();
+        // 1 initial attempt + MaxRetryAttempts (5) = 6 total attempts (~1.55s cumulative backoff).
+        Assert.IsTrue(SpinWait.SpinUntil(() => frameSink.FrameCalls == 6 && staticSink.StaticCalls == 6, 4000),
+            $"Expected 6 attempts (1 initial + 5 retries), got frame={frameSink.FrameCalls}, static={staticSink.StaticCalls}.");
+        Thread.Sleep(300);
+        Assert.AreEqual(6, frameSink.FrameCalls, "Engine must stop retrying ApplyFrame after MaxRetryAttempts.");
+        Assert.AreEqual(6, staticSink.StaticCalls, "Engine must stop retrying ApplyStatic after MaxRetryAttempts.");
+        Assert.IsFalse(engine.IsLoopActive);
+    }
+
+    [TestMethod]
+    public void StaticFailureRecoversAutomaticallyAfterMultiSecondTemporaryOutage()
+    {
+        bool transportHealthy = false;
+        using var recovered = new ManualResetEventSlim(false);
+        using var engine = new UnifiedLightingEngine();
+        var staticSink = new FakeSink("logo", LightingSinkKind.CoverLogo, 1, 30)
+        {
+            ApplyStaticResult = () =>
+            {
+                if (!Volatile.Read(ref transportHealthy)) return false;
+                recovered.Set();
+                return true;
+            }
+        };
+
+        engine.AddSink(staticSink, new LightingSinkConfig
+        {
+            SyncMode = LightingSinkSyncMode.IndependentStatic,
+            StaticColor = new LightingRgb(0, 180, 255),
+            BrightnessPercent = 90
+        });
+        engine.Effect = Effects.Static;
+
+        engine.Start();
+        // Wait for initial + 5 rapid retries (~1.55s cumulative) to settle before restoring transport.
+        Assert.IsTrue(SpinWait.SpinUntil(() => staticSink.StaticCalls == 6, 4000),
+            $"Expected 6 rapid attempts before slow recovery, got {staticSink.StaticCalls}.");
+        Assert.IsFalse(recovered.IsSet);
+
+        // Simulate transport coming back after >2s outage; slow 5s recovery attempt must restore static lighting automatically.
+        Volatile.Write(ref transportHealthy, true);
+        Assert.IsTrue(recovered.Wait(7500),
+            $"Static lighting must recover automatically via slow periodic retry after temporary outage (calls={staticSink.StaticCalls}).");
+    }
+
+    [TestMethod]
+    public void WakingFromParkedWaitHasZeroPhaseJumpDelta()
+    {
+        double clock = 10.0;
+        using var rendered = new ManualResetEventSlim(false);
+        var recording = new RecordingEffect { RenderedOnce = rendered };
+        using var engine = new UnifiedLightingEngine(clockSeconds: () => Volatile.Read(ref clock));
+        var sink = new FakeSink("usb", LightingSinkKind.PerKeyKeyboard, 128, 60);
+        engine.AddSink(sink);
+        engine.Effect = Effects.Static;
+
+        engine.Start();
+        Assert.IsTrue(SpinWait.SpinUntil(() => { engine.FlushSinks(50); return sink.FrameCalls >= 1 && !engine.IsLoopActive; }, 1000));
+        // Allow RunLoop to enter _wake.WaitOne(Timeout.Infinite) after reporting IsLoopActive = false.
+        Thread.Sleep(60);
+
+        // Simulate a long parked interval before switching to a continuous effect.
+        Volatile.Write(ref clock, 1010.0);
+        recording.Reset();
+        engine.Effect = recording;
+
+        Assert.IsTrue(rendered.Wait(1000), "Continuous effect did not render after waking from parked wait.");
+        var firstWakeRender = recording.SnapshotRenders()[0];
+        Assert.AreEqual(0.0, firstWakeRender.DeltaTime, 1e-9, "First tick after parked wait must have zero delta.");
+        Assert.AreEqual(0.0, firstWakeRender.Time, 1e-9, "First tick after parked wait must not jump effect phase.");
+
+        // Park again via idle-dim, jump clock forward, and wake again.
+        engine.IsIdleDimmed = true;
+        Assert.IsTrue(SpinWait.SpinUntil(() => !engine.IsLoopActive, 1000));
+        Thread.Sleep(60);
+
+        double phaseBeforeSecondPark = recording.SnapshotRenders()[^1].Time;
+        Volatile.Write(ref clock, 2010.0);
+        recording.Reset();
+        engine.IsIdleDimmed = false;
+
+        Assert.IsTrue(rendered.Wait(1000), "Continuous effect did not render after waking from idle-dimmed park.");
+        var secondWakeRender = recording.SnapshotRenders()[0];
+        Assert.AreEqual(0.0, secondWakeRender.DeltaTime, 1e-9, "First tick after idle-dimmed wake must have zero delta.");
+        Assert.AreEqual(phaseBeforeSecondPark, secondWakeRender.Time, 1e-9, "Phase must resume without jumping across idle-dimmed park.");
+    }
+
+    [TestMethod]
+    public void IndependentSoftwareEffectPhaseRemainsMonotonicWhenSpeedChanges()
+    {
+        double now = 100.0;
+        using var engine = new UnifiedLightingEngine(clockSeconds: () => now) { DispatchSynchronously = true };
+        var sink = new FakeSink("bar", LightingSinkKind.LightBar, 8, 30);
+        var speedEffect = new RecordingEffect();
+        var settings = new EffectSettings { Speed = 3.0 };
+        engine.AddSink(sink, new LightingSinkConfig
+        {
+            SyncMode = LightingSinkSyncMode.IndependentSoftwareEffect,
+            SoftwareEffect = speedEffect,
+            SoftwareEffectSettings = settings
+        });
+        engine.Effect = Effects.Static;
+
+        engine.StepOnce(0.1);
+        now += 0.1;
+        engine.StepOnce(0.1);
+        double phaseAtFast = speedEffect.SnapshotRenders()[^1].Time;
+
+        // Lower speed after 100s of wall-clock time; phase must still advance rather than jumping backward.
+        settings.Speed = 0.5;
+        now += 0.1;
+        engine.StepOnce(0.1);
+        double phaseAfterSlow = speedEffect.SnapshotRenders()[^1].Time;
+
+        Assert.IsGreaterThanOrEqualTo(phaseAtFast, phaseAfterSlow,
+            $"Independent sink phase jumped backward on speed decrease ({phaseAtFast} -> {phaseAfterSlow}).");
+    }
+
+    [TestMethod]
+    public void WakeFromInputDoesNotInvokeLazyFactoriesSynchronouslyOnCallerThread()
+    {
+        long idleMs = 0;
+        int audioCalls = 0;
+        int keyCalls = 0;
+        using var engine = new UnifiedLightingEngine(
+            audioFactory: () => { Interlocked.Increment(ref audioCalls); return new DemoAudio(); },
+            keySourceFactory: () => { Interlocked.Increment(ref keyCalls); return new NullKeyPressSource(); },
+            idleDurationMsProvider: () => idleMs)
+        {
+            DispatchSynchronously = true,
+            Effect = Effects.Find("spectrum")!,
+            IdleTimeoutSeconds = 10
+        };
+        engine.AddSink(new FakeSink("kbd", LightingSinkKind.PerKeyKeyboard, 128, 60));
+
+        engine.StepOnce(0.016);
+        int audioBeforeDim = audioCalls;
+
+        idleMs = 10_000;
+        engine.StepOnce(0.016);
+        Assert.IsTrue(engine.IsIdleDimmed);
+
+        // WakeFromInput must not invoke lazy factories on the caller/hook thread.
+        int callsBeforeWake = audioCalls + keyCalls;
+        idleMs = 0;
+        engine.WakeFromInput();
+        Assert.AreEqual(callsBeforeWake, audioCalls + keyCalls,
+            "WakeFromInput must defer lazy resource recreation off the hook caller thread.");
+        Assert.IsFalse(engine.IsIdleDimmed);
+
+        engine.StepOnce(0.016);
+        Assert.IsGreaterThan(audioBeforeDim, audioCalls, "StepOnce/RunLoop should recreate lazy audio after waking.");
+    }
+
+    private sealed class NullKeyPressSource : PreySense.Lighting.Input.IKeyPressSource
+    {
+        public event Action<int>? CellPressed { add { } remove { } }
+        public void Dispose() { }
     }
 }

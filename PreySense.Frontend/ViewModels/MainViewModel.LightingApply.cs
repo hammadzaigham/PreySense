@@ -243,8 +243,8 @@ public partial class MainViewModel
         }
         else if (brightnessOnly && _hw is ProductionHardwareService prod)
         {
-            // Fn brightness already changed firmware on EC/ENEK; update cached/software-effect state,
-            // and push the new brightness directly to USB per-key hardware when no software engine is driving it.
+            // Update cached/software-effect state and push the stepped brightness directly to hardware
+            // when KeyboardHook intercepted the Fn key or when a slider/hotkey adjusted brightness.
             prod.Wmi.NoteBrightness(brightness);
             if (prod.LightingEngine.IsRunning && IsSoftwareEffectTag(keyboard.EffectTag))
             {
@@ -262,6 +262,21 @@ public partial class MainViewModel
             else if (perKeyKeyboard is not null && _hw is IExtendedLightingHardware extHw)
             {
                 ApplyPerKeyKeyboardProfile(extHw, sharedLighting, perKeyKeyboard, keyboard, brightness);
+            }
+            else if (keyboard.Enabled && !keyboardMode)
+            {
+                if (keyboard.EffectTag.StartsWith("HW:", StringComparison.Ordinal) &&
+                    int.TryParse(keyboard.EffectTag.AsSpan(3), out int mode) && mode != 0)
+                {
+                    _hw.SetRgbHardwareEffect(mode, color.R, color.G, color.B, brightness, ToHidKeyboardSpeed(keyboard.Speed),
+                        mode is 3 or 4 && keyboard.Direction is int direction ? AcerHidLightingProtocol.NativeDirection(direction) : (byte)1);
+                }
+                else
+                {
+                    _hw.SetRgbAllZones(
+                        ParseColorOrDefault(keyboard.Zone1ColorHex), ParseColorOrDefault(keyboard.Zone2ColorHex),
+                        ParseColorOrDefault(keyboard.Zone3ColorHex), ParseColorOrDefault(keyboard.Zone4ColorHex), brightness);
+                }
             }
         }
 

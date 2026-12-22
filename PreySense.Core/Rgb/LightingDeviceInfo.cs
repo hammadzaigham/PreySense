@@ -67,10 +67,17 @@ public sealed record LightingDeviceInfo(string Id, string Name, string Kind,
     private readonly bool? _isCoverLogo;
     private readonly bool? _isModeKey;
 
+    public bool IsBaseLogo =>
+        (Kind.Equals("Logo", StringComparison.OrdinalIgnoreCase)
+         || Name.Contains("logo", StringComparison.OrdinalIgnoreCase))
+        && (Name.Contains("base", StringComparison.OrdinalIgnoreCase)
+            || Name.Contains("palmrest", StringComparison.OrdinalIgnoreCase));
+
     public bool IsCoverLogo
     {
-        get => _isCoverLogo ?? (Kind.Equals("Logo", StringComparison.OrdinalIgnoreCase)
-            || Name.Contains("logo", StringComparison.OrdinalIgnoreCase));
+        get => _isCoverLogo ?? ((Kind.Equals("Logo", StringComparison.OrdinalIgnoreCase)
+            || Name.Contains("logo", StringComparison.OrdinalIgnoreCase))
+            && !IsBaseLogo);
         init => _isCoverLogo = value;
     }
 
@@ -83,14 +90,14 @@ public sealed record LightingDeviceInfo(string Id, string Name, string Kind,
     public LightingEditorKind EditorKind
     {
         get => _editorKind ?? (IsModeKey ? LightingEditorKind.ModeKey
-            : IsCoverLogo ? LightingEditorKind.CoverLogo
+            : (IsCoverLogo || IsBaseLogo) ? LightingEditorKind.CoverLogo
             : HasNamedKeys ? LightingEditorKind.PerKeyKeyboard
             : Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase) && Leds.Count is 3 or 4 ? LightingEditorKind.FourZoneKeyboard
             : IsLightBar ? LightingEditorKind.LightBar
             : LightingEditorKind.Generic);
         init => _editorKind = value;
     }
-    /// <summary>Choose one editor for each physical laptop target while retaining transport IDs.</summary>
+    /// <summary>Choose one editor for each physical laptop target in deterministic role order while retaining transport IDs.</summary>
     public static IReadOnlyList<LightingDeviceInfo> UniqueTargets(IEnumerable<LightingDeviceInfo> devices) => devices
         .GroupBy(PhysicalTarget, StringComparer.OrdinalIgnoreCase)
         .Select(group => group.OrderByDescending(device => device.HasNamedKeys)
@@ -100,7 +107,20 @@ public sealed record LightingDeviceInfo(string Id, string Name, string Kind,
                 : device.Id.StartsWith("acer-hid-", StringComparison.Ordinal) ? 1
                 : device.Id.StartsWith("acer-ec-", StringComparison.Ordinal) ? 2 : 3)
             .ThenByDescending(device => device.Id.EndsWith("-65", StringComparison.OrdinalIgnoreCase))
-            .ThenByDescending(device => device.Modes.Count).ThenBy(device => device.Id, StringComparer.Ordinal).First()).ToArray();
+            .ThenByDescending(device => device.Modes.Count).ThenBy(device => device.Id, StringComparer.Ordinal).First())
+        .OrderBy(TargetDisplayOrder)
+        .ThenBy(device => device.Id, StringComparer.Ordinal)
+        .ToArray();
+
+    private static int TargetDisplayOrder(LightingDeviceInfo device)
+    {
+        if (device.Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase)) return 0;
+        if (device.IsCoverLogo) return 1;
+        if (device.IsBaseLogo) return 2;
+        if (device.IsLightBar) return 3;
+        if (device.IsModeKey) return 4;
+        return 5;
+    }
 
     private static readonly string[] LightBarSides = ["front", "left", "right", "rear"];
     private static readonly string[] DynamicBarSides = ["Front", "Left", "Right"];
@@ -161,6 +181,8 @@ public sealed record LightingDeviceInfo(string Id, string Name, string Kind,
     public string DisplayName => Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase)
         ? "Keyboard"
         : IsLightBar ? DynamicBarName()
+        : IsBaseLogo ? "Base_Logo"
+        : IsCoverLogo ? "Cover_Logo"
         : Kind.Equals("Hotkey", StringComparison.OrdinalIgnoreCase)
             && (Name.Contains("Mode Key", StringComparison.OrdinalIgnoreCase) || Name.Contains("Turbo Key", StringComparison.OrdinalIgnoreCase))
                 ? "Turbo_Key" : Name;

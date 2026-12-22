@@ -29,19 +29,22 @@ public partial class MainViewModel
             lock (ExtendedLightingWriteGate)
             {
                 var lighting = ConfigurationService.Instance.GetCurrent().Lighting;
+                var targetDevice = request.TargetDevice;
                 bool isLightBar = request.IsLightBar;
                 bool isIndependentSoftware = isLightBar && settings.Enabled && !settings.SyncWithKeyboard
                     && !string.IsNullOrWhiteSpace(settings.SoftwareEffectId);
-                bool isSyncedKeyboardSoftware = isLightBar && settings.Enabled && settings.SyncWithKeyboard
-                    && IsSoftwareEffectTag(lighting.Keyboard.EffectTag);
+                bool isSyncableSecondary = targetDevice is { IsModeKey: true } or { IsCoverLogo: true } or { IsBaseLogo: true } or { IsLightBar: true };
+                bool isSyncedKeyboardSoftware = isSyncableSecondary && settings.Enabled && settings.SyncWithKeyboard
+                    && IsSoftwareEffectTag(lighting.Keyboard.EffectTag)
+                    && _hw is ProductionHardwareService;
 
                 if (!isIndependentSoftware && !isSyncedKeyboardSoftware)
                 {
-                    if (isLightBar && _hw is ProductionHardwareService prodPre)
+                    if (isSyncableSecondary && _hw is ProductionHardwareService prodPre)
                         prodPre.SetAuxiliarySinkExternal(request.DeviceId);
 
-                    var hardwareSettings = settings.Enabled && settings.SyncWithKeyboard
-                        ? (isLightBar ? BuildSyncedLightBarSettings(lighting.Keyboard) : BuildSyncedModeKeySettings(lighting.Keyboard))
+                    var hardwareSettings = settings.Enabled && settings.SyncWithKeyboard && targetDevice is not null
+                        ? BuildSyncedDeviceSettings(targetDevice, lighting.Keyboard, request.PerKeyKeyboardModes)
                         : settings;
                     hardware.ApplyLightingDevice(request.DeviceId, ModeKeyLighting.ResolveForApply(hardwareSettings, ActivePowerMode,
                         lighting.PowerModeColors, lighting.ModeBrightness));
@@ -53,7 +56,7 @@ public partial class MainViewModel
                     if (request.DisableCoverSync) config.Lighting.Cover.SyncWithKeyboard = false;
                 });
 
-                if (isLightBar && _hw is ProductionHardwareService prodPost)
+                if ((isSyncableSecondary || targetDevice?.Kind == "Keyboard") && _hw is ProductionHardwareService prodPost)
                     prodPost.SyncAuxiliarySinkConfigs(ConfigurationService.Instance.GetCurrent().Lighting);
 
                 if (IsAcerHidLightingDevice(request.DeviceId) && UsesFourZoneKeyboardEditor(hardware.DiscoverLightingDevices()))
@@ -102,7 +105,11 @@ public partial class MainViewModel
                 {
                     var lighting = ConfigurationService.Instance.GetCurrent().Lighting;
                     var profiles = lighting.Devices;
-                    bool useLegacyEditors = !devices.Any(device => device.HasNamedKeys);
+                    var perKeyKeyboard = devices.FirstOrDefault(device => device.Kind == "Keyboard" && device.HasNamedKeys);
+                    bool useLegacyEditors = perKeyKeyboard is null;
+                    bool engineDrivesSoftware = _hw is ProductionHardwareService
+                        && IsSoftwareEffectTag(lighting.Keyboard.EffectTag)
+                        && lighting.Keyboard.Enabled;
                     bool wroteAcerHid = false;
                     foreach (var device in devices.OrderByDescending(device => device.Kind == "Keyboard"))
                     {
@@ -121,19 +128,15 @@ public partial class MainViewModel
                         {
                             continue;
                         }
-                        if (device.IsLightBar && settings.Enabled && settings.SyncWithKeyboard
-                            && IsSoftwareEffectTag(lighting.Keyboard.EffectTag))
+                        bool isSyncable = device.IsModeKey || device.IsCoverLogo || device.IsBaseLogo || device.IsLightBar;
+                        if (isSyncable && settings.Enabled && settings.SyncWithKeyboard && engineDrivesSoftware)
                         {
                             continue;
                         }
                         try
                         {
-                            if (settings.Enabled && settings.SyncWithKeyboard && (device.IsModeKey || device.IsCoverLogo || device.IsLightBar))
-                            {
-                                settings = device.IsLightBar
-                                    ? BuildSyncedLightBarSettings(lighting.Keyboard)
-                                    : BuildSyncedModeKeySettings(lighting.Keyboard);
-                            }
+                            if (settings.Enabled && settings.SyncWithKeyboard && isSyncable)
+                                settings = BuildSyncedDeviceSettings(device, lighting.Keyboard, perKeyKeyboard?.Modes);
                             hardware.ApplyLightingDevice(device.Id, ModeKeyLighting.ResolveForApply(settings, ActivePowerMode, lighting.PowerModeColors, lighting.ModeBrightness));
                             wroteAcerHid |= IsAcerHidLightingDevice(device.Id);
                         }
@@ -201,7 +204,11 @@ public partial class MainViewModel
         {
             var lighting = ConfigurationService.Instance.GetCurrent().Lighting;
             var devices = hardware.DiscoverLightingDevices();
-            bool useLegacyEditors = !devices.Any(device => device.HasNamedKeys);
+            var perKeyKeyboard = devices.FirstOrDefault(device => device.Kind == "Keyboard" && device.HasNamedKeys);
+            bool useLegacyEditors = perKeyKeyboard is null;
+            bool engineDrivesSoftware = _hw is ProductionHardwareService
+                && IsSoftwareEffectTag(lighting.Keyboard.EffectTag)
+                && lighting.Keyboard.Enabled;
             bool wroteAcerHid = false;
             foreach (var device in devices)
             {
@@ -218,13 +225,13 @@ public partial class MainViewModel
                 if (device.IsLightBar && settings.Enabled && !settings.SyncWithKeyboard
                     && !string.IsNullOrWhiteSpace(settings.SoftwareEffectId))
                     continue;
-                if (device.IsLightBar && settings.Enabled && settings.SyncWithKeyboard
-                    && IsSoftwareEffectTag(lighting.Keyboard.EffectTag))
+                bool isSyncable = device.IsModeKey || device.IsCoverLogo || device.IsBaseLogo || device.IsLightBar;
+                if (isSyncable && settings.Enabled && settings.SyncWithKeyboard && engineDrivesSoftware)
                     continue;
                 try
                 {
-                    var apply = settings.Enabled && settings.SyncWithKeyboard
-                        ? (device.IsLightBar ? BuildSyncedLightBarSettings(lighting.Keyboard) : BuildSyncedModeKeySettings(lighting.Keyboard))
+                    var apply = settings.Enabled && settings.SyncWithKeyboard && isSyncable
+                        ? BuildSyncedDeviceSettings(device, lighting.Keyboard, perKeyKeyboard?.Modes)
                         : settings;
                     // Resolve for every write rather than caching color equality. This also gives
                     // every transport and fake the same explicit current-mode color.

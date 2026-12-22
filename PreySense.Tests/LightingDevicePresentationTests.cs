@@ -52,4 +52,41 @@ public class LightingDevicePresentationTests
         Assert.AreEqual("Keyboard", zones.DisplayName);
         CollectionAssert.AreEqual(zones.Modes.ToArray(), zones.GetEditorModes().Where(m => !ModeKeyLighting.IsFollowMode(m.Value)).ToArray());
     }
+
+    [TestMethod]
+    public void Logos_DistinguishCoverAndBaseDisplayKeysWithoutMutatingRawIdentity()
+    {
+        LightingLedInfo[] led = [new(0, "LED 1")];
+        LightingModeInfo[] modes = [new(2, "Static")];
+
+        var acerUsbLogo = new LightingDeviceInfo("acer-service:usb-logo", "AcerUSBLogo Device", "Lighting device", led, modes, "USB");
+        var coverLogo = new LightingDeviceInfo("acer-hid-first-83", "Cover Logo", "Logo", led, modes, "HID");
+        var genericLogo = new LightingDeviceInfo("acer-service:logo", "Logo", "Lighting device", led, modes, "Service");
+        var baseLogo = new LightingDeviceInfo("acer-hid-base", "Base Logo", "Logo", led, modes, "HID");
+        var palmrestLogo = new LightingDeviceInfo("acer-hid-palmrest", "Palmrest Logo", "Lighting device", led, modes, "HID");
+
+        foreach (var cover in new[] { acerUsbLogo, coverLogo, genericLogo })
+        {
+            Assert.IsTrue(cover.IsCoverLogo, $"{cover.Name} should be classified as Cover Logo.");
+            Assert.IsFalse(cover.IsBaseLogo, $"{cover.Name} must not be classified as Base Logo.");
+            Assert.AreEqual("Cover_Logo", cover.DisplayName);
+        }
+
+        Assert.AreEqual("AcerUSBLogo Device", acerUsbLogo.Name);
+        Assert.AreEqual("acer-service:usb-logo", acerUsbLogo.Id);
+        Assert.AreEqual("Cover Logo", coverLogo.Name);
+        Assert.AreEqual("acer-hid-first-83", coverLogo.Id);
+        Assert.AreEqual("Logo", genericLogo.Name);
+        Assert.AreEqual("acer-service:logo", genericLogo.Id);
+
+        foreach (var @base in new[] { baseLogo, palmrestLogo })
+        {
+            Assert.IsTrue(@base.IsBaseLogo, $"{@base.Name} should be classified as Base Logo.");
+            Assert.IsFalse(@base.IsCoverLogo, $"{@base.Name} must not collide with Cover Logo.");
+            Assert.AreEqual("Base_Logo", @base.DisplayName);
+        }
+
+        Assert.AreEqual("Base Logo", baseLogo.Name);
+        Assert.AreEqual("acer-hid-base", baseLogo.Id);
+    }
 }

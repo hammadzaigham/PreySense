@@ -131,13 +131,46 @@ internal sealed class OemUsbPerKeySink : ILightingTransportSink
         if (mode is null) return false;
 
         int speed = LightingModeInfo.NativeSpeed(speedPercent, mode.SpeedMin, mode.SpeedMax);
+        byte safeDirection = mode.SupportsDirection ? (byte)Math.Clamp(direction, 0, 7) : (byte)0;
+        bool safeRandom = randomColors && mode.SupportsRandomColors;
         return _device.TryApplyMode(
             mode.Id,
             Color.FromArgb(color.R, color.G, color.B),
             (byte)Math.Clamp(brightnessPercent, 0, 100),
             (byte)speed,
-            (byte)Math.Clamp(direction, 0, 255),
-            randomColors);
+            safeDirection,
+            safeRandom);
+    }
+
+    public bool ApplyBuiltInHardwareEffect(BuiltInEffect effect, LightingRgb color, int speedPercent, int brightnessPercent, int direction, bool randomColors)
+    {
+        if (effect == BuiltInEffect.Static)
+        {
+            uint c = LightingSinkHelpers.PackRrGgBb(color);
+            Array.Fill(_packedRgb, c);
+            return _device.ApplyPackedRgbColors(_packedRgb, (byte)Math.Clamp(brightnessPercent, 0, 100));
+        }
+
+        string targetKeyword = effect switch
+        {
+            BuiltInEffect.Breathing => "breath",
+            BuiltInEffect.Wave => "wave",
+            BuiltInEffect.Neon => "neon",
+            BuiltInEffect.Ripple => "ripple",
+            BuiltInEffect.Spot => "zoom",
+            BuiltInEffect.Snake => "snake",
+            BuiltInEffect.Star => "twink",
+            BuiltInEffect.Raindrop => "raindrop",
+            BuiltInEffect.Lightning => "lightning",
+            _ => "neon",
+        };
+        var modes = _device.GetEditorModes();
+        var mode = modes.FirstOrDefault(m => m.Name.Contains(targetKeyword, StringComparison.OrdinalIgnoreCase))
+            ?? modes.FirstOrDefault(m => m.Name.Contains("neon", StringComparison.OrdinalIgnoreCase)
+                || m.Name.Contains("color cycle", StringComparison.OrdinalIgnoreCase))
+            ?? modes.FirstOrDefault();
+        if (mode is null) return false;
+        return ApplyHardwareEffect(mode.Id, color, speedPercent, brightnessPercent, direction, randomColors);
     }
 }
 
@@ -260,9 +293,18 @@ internal sealed class AcerHidTransportSink : ILightingTransportSink
 
     public bool ApplyHardwareEffect(int modeId, LightingRgb color, int speedPercent, int brightnessPercent, int direction, bool randomColors)
     {
-        byte hidMode = modeId is >= 2 and <= 11
-            ? (byte)modeId
-            : LightingSinkHelpers.MapBuiltInToAcerHidMode((BuiltInEffect)modeId);
+        byte hidMode = unchecked((byte)modeId);
+        return ApplyResolvedHardwareEffect(hidMode, color, speedPercent, brightnessPercent, direction);
+    }
+
+    public bool ApplyBuiltInHardwareEffect(BuiltInEffect effect, LightingRgb color, int speedPercent, int brightnessPercent, int direction, bool randomColors)
+    {
+        byte hidMode = LightingSinkHelpers.MapBuiltInToAcerHidMode(effect);
+        return ApplyResolvedHardwareEffect(hidMode, color, speedPercent, brightnessPercent, direction);
+    }
+
+    private bool ApplyResolvedHardwareEffect(byte hidMode, LightingRgb color, int speedPercent, int brightnessPercent, int direction)
+    {
         if (!_device.Modes.Any(m => m.Value == hidMode))
             hidMode = _device.Modes.FirstOrDefault()?.Value ?? 2;
 
@@ -390,7 +432,15 @@ internal sealed class EnekCoverLogoSink : ILightingTransportSink
     public bool ApplyHardwareEffect(int modeId, LightingRgb color, int speedPercent, int brightnessPercent, int direction, bool randomColors)
     {
         int bri = Math.Clamp(brightnessPercent, 0, 100);
-        int logoMode = modeId is >= 0 and <= 3 ? modeId : LightingSinkHelpers.MapBuiltInToCoverLogoMode((BuiltInEffect)modeId);
+        int logoMode = Math.Clamp(modeId, 0, 3);
+        byte speed = (byte)Math.Clamp((int)Math.Round(Math.Max(speedPercent, 1) / 20.0), 1, 5);
+        return _client.SetLogoLighting(bri == 0 ? 0 : logoMode, Color.FromArgb(color.R, color.G, color.B), (byte)bri, speed);
+    }
+
+    public bool ApplyBuiltInHardwareEffect(BuiltInEffect effect, LightingRgb color, int speedPercent, int brightnessPercent, int direction, bool randomColors)
+    {
+        int bri = Math.Clamp(brightnessPercent, 0, 100);
+        int logoMode = LightingSinkHelpers.MapBuiltInToCoverLogoMode(effect);
         byte speed = (byte)Math.Clamp((int)Math.Round(Math.Max(speedPercent, 1) / 20.0), 1, 5);
         return _client.SetLogoLighting(bri == 0 ? 0 : logoMode, Color.FromArgb(color.R, color.G, color.B), (byte)bri, speed);
     }

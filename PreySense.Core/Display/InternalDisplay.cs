@@ -13,6 +13,7 @@ public static partial class DisplayManager
         private const uint ExternalDisplayPort = 10;
         private static string? _builtInPanelPath;
         private static string? _cachedPanelGpuName;
+        private static bool _hasCachedPanelGpuName;
         private static int _displayTopologyRevision;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -92,14 +93,15 @@ public static partial class DisplayManager
             int revision;
             lock (PrimaryGpuNameGate)
             {
-                if (_cachedPanelGpuName is not null) return _cachedPanelGpuName;
+                if (_hasCachedPanelGpuName) return _cachedPanelGpuName;
                 revision = _displayTopologyRevision;
             }
 
             string? gpu = QueryInternalDisplayGpuName();
             lock (PrimaryGpuNameGate)
             {
-                if (revision != _displayTopologyRevision) return null;
+                if (revision != _displayTopologyRevision) return gpu;
+                _hasCachedPanelGpuName = true;
                 return _cachedPanelGpuName = gpu;
             }
         }

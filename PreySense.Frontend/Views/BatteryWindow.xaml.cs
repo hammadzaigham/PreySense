@@ -43,15 +43,24 @@ public partial class BatteryWindow : Window
 
     private async void OnBatteryCalibrationChanged(object? sender, BatteryCalibrationEventOutcome outcome)
     {
-        if (!IsVisible)
+        if (!IsVisible || !IsLoaded)
             return;
-        var hardwareService = (DataContext as MainViewModel)?.HardwareService;
-        var (healthReading, calibrationCap) = await Task.Run(() => ReadFirmwareCalibrationState(hardwareService));
-        var prevHealthState = _lastHealthControlState;
-        _lastHealthControlState = healthReading.State;
-        _lastHealthReading = healthReading;
-        _lastCalibrationCapability = calibrationCap;
-        RenderMaintenance(_lastPowerReading, healthReading, calibrationCap, prevHealthState);
+        try
+        {
+            var hardwareService = (DataContext as MainViewModel)?.HardwareService;
+            var (healthReading, calibrationCap) = await Task.Run(() => ReadFirmwareCalibrationState(hardwareService));
+            if (!IsLoaded)
+                return;
+            var prevHealthState = _lastHealthControlState;
+            _lastHealthControlState = healthReading.State;
+            _lastHealthReading = healthReading;
+            _lastCalibrationCapability = calibrationCap;
+            RenderMaintenance(_lastPowerReading, healthReading, calibrationCap, prevHealthState);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"Battery calibration state refresh failed: {ex.Message}");
+        }
     }
 
     private void UpdateSampling()
@@ -368,20 +377,31 @@ public partial class BatteryWindow : Window
             return;
 
         StartCalibrationButton.IsEnabled = false;
-        var vm = DataContext as MainViewModel;
-        var hardwareService = vm?.HardwareService;
-        var result = hardwareService is not null
-            ? await Task.Run(() => hardwareService.StartBatteryCalibration(_lastPowerReading))
-            : new BatteryCalibrationStartResult(
-                false, _lastCalibrationCapability, _lastHealthReading, "Hardware service unavailable.");
-        var (healthReading, calibrationCap) = await Task.Run(() => ReadFirmwareCalibrationState(hardwareService));
-        var prevHealthState = _lastHealthControlState;
-        _lastHealthControlState = healthReading.State;
-        _lastHealthReading = healthReading;
-        _lastCalibrationCapability = calibrationCap;
-        RenderMaintenance(_lastPowerReading, healthReading, calibrationCap, prevHealthState);
-        if (!result.Started)
-            StartCalibrationButton.ToolTip = result.Message;
+        try
+        {
+            var vm = DataContext as MainViewModel;
+            var hardwareService = vm?.HardwareService;
+            var result = hardwareService is not null
+                ? await Task.Run(() => hardwareService.StartBatteryCalibration(_lastPowerReading))
+                : new BatteryCalibrationStartResult(
+                    false, _lastCalibrationCapability, _lastHealthReading, "Hardware service unavailable.");
+            var (healthReading, calibrationCap) = await Task.Run(() => ReadFirmwareCalibrationState(hardwareService));
+            if (!IsLoaded)
+                return;
+            var prevHealthState = _lastHealthControlState;
+            _lastHealthControlState = healthReading.State;
+            _lastHealthReading = healthReading;
+            _lastCalibrationCapability = calibrationCap;
+            RenderMaintenance(_lastPowerReading, healthReading, calibrationCap, prevHealthState);
+            if (!result.Started)
+                StartCalibrationButton.ToolTip = result.Message;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"Battery calibration start failed: {ex.Message}");
+            if (IsLoaded)
+                StartCalibrationButton.IsEnabled = true;
+        }
     }
 
     private async void StopCalibration_Click(object sender, RoutedEventArgs e)
@@ -393,15 +413,26 @@ public partial class BatteryWindow : Window
             return;
 
         StopCalibrationButton.IsEnabled = false;
-        var hardwareService = vm.HardwareService;
-        var result = await Task.Run(() => hardwareService.StopBatteryCalibration());
-        var (healthReading, calibrationCap) = await Task.Run(() => ReadFirmwareCalibrationState(hardwareService));
-        var prevHealthState = _lastHealthControlState;
-        _lastHealthControlState = healthReading.State;
-        _lastHealthReading = healthReading;
-        _lastCalibrationCapability = calibrationCap;
-        RenderMaintenance(_lastPowerReading, healthReading, calibrationCap, prevHealthState);
-        if (!result.Started)
-            StopCalibrationButton.ToolTip = result.Message;
+        try
+        {
+            var hardwareService = vm.HardwareService;
+            var result = await Task.Run(() => hardwareService.StopBatteryCalibration());
+            var (healthReading, calibrationCap) = await Task.Run(() => ReadFirmwareCalibrationState(hardwareService));
+            if (!IsLoaded)
+                return;
+            var prevHealthState = _lastHealthControlState;
+            _lastHealthControlState = healthReading.State;
+            _lastHealthReading = healthReading;
+            _lastCalibrationCapability = calibrationCap;
+            RenderMaintenance(_lastPowerReading, healthReading, calibrationCap, prevHealthState);
+            if (!result.Started)
+                StopCalibrationButton.ToolTip = result.Message;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"Battery calibration stop failed: {ex.Message}");
+            if (IsLoaded)
+                StopCalibrationButton.IsEnabled = true;
+        }
     }
 }

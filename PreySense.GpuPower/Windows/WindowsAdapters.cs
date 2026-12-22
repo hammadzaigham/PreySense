@@ -23,5 +23,5 @@ internal static class WindowsAdapters {
    rows.Add(new(new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(instance))),bdf,Token(instance,"DEV_",4),Token(instance,"SUBSYS_",8),null,instance,driverBinding),title,state));
   }return rows;}finally{SetupDiDestroyDeviceInfoList(set);}
  }
- static string Token(string text,string key,int count){int i=text.IndexOf(key,StringComparison.OrdinalIgnoreCase);return i<0?"":text.Substring(i+key.Length,count);}
+ static string Token(string text,string key,int count){int i=text.IndexOf(key,StringComparison.OrdinalIgnoreCase);if(i<0)return "";int start=i+key.Length;return start+count<=text.Length?text.Substring(start,count):"";}
 }

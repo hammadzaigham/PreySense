@@ -2397,4 +2397,19 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Lighting_Device_Off_Tooltip" xml:space="preserve">
     <value>Parlaklık ve mod ayarlarını koruyarak aydınlatmayı kapatır</value>
   </data>
+  <data name="Cover_Logo" xml:space="preserve">
+    <value>Kapak Logosu</value>
+  </data>
+  <data name="Base_Logo" xml:space="preserve">
+    <value>Taban Logosu</value>
+  </data>
+  <data name="Fan_Response" xml:space="preserve">
+    <value>Fan Tepkisi</value>
+  </data>
+  <data name="Fan_Response_Fast" xml:space="preserve">
+    <value>Hızlı</value>
+  </data>
+  <data name="Fan_Response_Smooth" xml:space="preserve">
+    <value>Yumuşak</value>
+  </data>
 </root>

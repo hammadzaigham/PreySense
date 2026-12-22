@@ -8,29 +8,54 @@ public partial class HardwareOverlay
 {
     private void EnsureFpsMonitor()
     {
-        if (!_showFps || !IsShowing)
+        EtwFpsMonitor? oldFps = null;
+        EtwFpsMonitor? newFps = null;
+        lock (_foregroundGate)
         {
-            _fps?.Dispose(); _fps = null; ResetFpsDisplayState(); return;
+            if (!_showFps || !IsShowing)
+            {
+                oldFps = _fps;
+                _fps = null;
+                ResetFpsDisplayState();
+            }
+            else if (_fps == null && _active)
+            {
+                ResetFpsDisplayState();
+                newFps = new EtwFpsMonitor();
+                _fps = newFps;
+            }
         }
-        if (_fps != null || !_active) return;
-        ResetFpsDisplayState();
-        var fps = new EtwFpsMonitor();
-        _fps = fps;
+        oldFps?.Dispose();
+        if (newFps is null) return;
+
         _ = Task.Run(() =>
         {
-            if (!_active || !ReferenceEquals(_fps, fps)) return;
-            fps.Start(onReady: () =>
+            lock (_foregroundGate)
             {
-                if (_active && ReferenceEquals(_fps, fps))
+                if (!_active || !ReferenceEquals(_fps, newFps)) return;
+            }
+            newFps.Start(onReady: () =>
+            {
+                bool active;
+                lock (_foregroundGate) active = _active && ReferenceEquals(_fps, newFps);
+                if (active)
                     _foregroundEvents?.Refresh();
             });
-            if (!_active || !ReferenceEquals(_fps, fps)) { fps.Dispose(); }
+            bool shouldDispose;
+            lock (_foregroundGate) shouldDispose = !_active || !ReferenceEquals(_fps, newFps);
+            if (shouldDispose)
+                newFps.Dispose();
         });
     }
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
     {
-        if (_active) RestorePosition();
+        if (!_active || IsDisposed || Handle == 0) return;
+        if (Interlocked.Exchange(ref _displaySettingsQueued, 1) == 0 &&
+            !PostMessage(Handle, DisplaySettingsChangedMessage, 0, 0))
+        {
+            Interlocked.Exchange(ref _displaySettingsQueued, 0);
+        }
     }
 
     private void OnOverlayPowerModeChanged(object sender, PowerModeChangedEventArgs e)
@@ -75,7 +100,15 @@ public partial class HardwareOverlay
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         SystemEvents.PowerModeChanged -= OnOverlayPowerModeChanged;
         SystemEvents.PowerModeChanged += OnOverlayPowerModeChanged;
-        _fps?.Dispose(); _fps = null; ResetFpsDisplayState(); Size = CalculateOverlaySize(_scalePercent);
+        EtwFpsMonitor? oldFps;
+        lock (_foregroundGate)
+        {
+            oldFps = _fps;
+            _fps = null;
+            ResetFpsDisplayState();
+        }
+        oldFps?.Dispose();
+        Size = CalculateOverlaySize(_scalePercent);
         RestorePosition(config); base.Show();
         Invalidate();
         EnsureFpsMonitor();
@@ -140,7 +173,14 @@ public partial class HardwareOverlay
         PreySense.Core.Services.TelemetryCoordinator.SnapshotAvailable -= OnTelemetrySnapshot;
         PreySense.Core.Services.TelemetryCoordinator.SetDemand(PreySense.Core.Services.TelemetryDemand.Overlay, false);
         PreySense.Core.Services.TelemetryCoordinator.SetOverlayMetrics(PreySense.Core.Services.TelemetryMetrics.None);
-        _dragModeActive = false; _dragging = false; _fps?.Dispose(); _fps = null; ResetFpsDisplayState();
+        EtwFpsMonitor? oldFps;
+        lock (_foregroundGate)
+        {
+            oldFps = _fps;
+            _fps = null;
+            ResetFpsDisplayState();
+        }
+        _dragModeActive = false; _dragging = false; oldFps?.Dispose();
         _cachedFpsGlyphs?.Dispose(); _cachedFpsGlyphs = null; _cachedFpsValue = int.MinValue;
         _pendingPaintLayout = null;
         _measuredTextWidths.Clear();

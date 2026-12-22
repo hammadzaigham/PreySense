@@ -33,9 +33,18 @@ public sealed class LoopbackSpectrum : IAudioSpectrum
     public LoopbackSpectrum()
     {
         capture = new QuickLoopbackCapture();
-        analyzer = new SpectrumAnalyzer(capture.WaveFormat.SampleRate);
-        capture.DataAvailable += OnData;
-        capture.StartRecording();
+        try
+        {
+            analyzer = new SpectrumAnalyzer(capture.WaveFormat.SampleRate);
+            capture.DataAvailable += OnData;
+            capture.StartRecording();
+        }
+        catch
+        {
+            capture.DataAvailable -= OnData;
+            capture.Dispose();
+            throw;
+        }
     }
 
     void OnData(object? sender, WaveInEventArgs e)

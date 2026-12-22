@@ -2397,4 +2397,19 @@
   <data name="Lighting_Device_Off_Tooltip" xml:space="preserve">
     <value>चमक और मोड सेटिंग्स सहेजे रखते हुए लाइटिंग बंद करें</value>
   </data>
+  <data name="Cover_Logo" xml:space="preserve">
+    <value>कवर का लोगो</value>
+  </data>
+  <data name="Base_Logo" xml:space="preserve">
+    <value>बेस का लोगो</value>
+  </data>
+  <data name="Fan_Response" xml:space="preserve">
+    <value>पंखे की प्रतिक्रिया</value>
+  </data>
+  <data name="Fan_Response_Fast" xml:space="preserve">
+    <value>तेज़</value>
+  </data>
+  <data name="Fan_Response_Smooth" xml:space="preserve">
+    <value>स्मूद</value>
+  </data>
 </root>

@@ -50,9 +50,10 @@ public partial class FanCurveWindow : Window
 
     public FanCurveWindow()
     {
-        InitializeComponent();
+        _loading = true;
+        try { InitializeComponent(); }
+        finally { _loading = false; }
         HysteresisSlider.Maximum = FanCurveProfile.MaxSoftwareHysteresisCelsius;
-        DecreaseDelaySlider.Maximum = FanCurveProfile.MaxSoftwareDecreaseDelaySeconds;
         NativeStageGraph.StageSelected += SelectNativeStage;
         NativeStageGraph.StageAdded += AddNativeStage;
         NativeStageGraph.StageRemoved += RemoveNativeStage;
@@ -65,21 +66,8 @@ public partial class FanCurveWindow : Window
             if (_subscribedVm != null) _subscribedVm.PropertyChanged += OnVmPropertyChanged;
             UpdateSupportedModeItems();
         };
-        IsVisibleChanged += (_, _) =>
-        {
-            _fanTelemetryRevision++;
-            ApplyFanReadings(TelemetrySnapshot.Empty);
-            _fanTelemetry.SetVisible(IsVisible);
-            if (IsVisible && IsLoaded && Vm != null && !_applying)
-            {
-                _loading = true;
-                UpdateSupportedModeItems();
-                _mode = ResolveTargetMode(Vm.ActivePowerMode);
-                ProfileRow.SelectedItem = ProfileManager.ModeToProfileName(_mode);
-                _loading = false;
-                LoadProfile();
-            }
-        };
+        IsVisibleChanged += (_, _) => UpdateFanTelemetryVisibility(reloadOnShow: true);
+        StateChanged += (_, _) => UpdateFanTelemetryVisibility(reloadOnShow: false);
         Closing += (_, _) =>
         {
         };
@@ -245,14 +233,14 @@ public partial class FanCurveWindow : Window
             draft.CustomMethod = _profile.CustomMethod;
             draft.InterpolationMode = _profile.InterpolationMode;
             draft.HysteresisCelsius = _profile.HysteresisCelsius;
-            draft.DecreaseDelaySeconds = _profile.DecreaseDelaySeconds;
+            draft.SoftwareResponseMode = _profile.SoftwareResponseMode;
         }
         if (_profile.ControlMode != FanControlMode.Custom)
         {
             var method = _profile.CustomMethod;
             var interp = _profile.InterpolationMode;
             int hyst = _profile.HysteresisCelsius;
-            int delay = _profile.DecreaseDelaySeconds;
+            int responseMode = (int)_profile.SoftwareResponseMode;
             _ = System.Threading.Tasks.Task.Run(() =>
             {
                 try
@@ -262,7 +250,8 @@ public partial class FanCurveWindow : Window
                         cfg.Fans.CustomMethod = (int)method;
                         cfg.Fans.InterpolationMode = (int)interp;
                         cfg.Fans.HysteresisCelsius = hyst;
-                        cfg.Fans.DecreaseDelaySeconds = delay;
+                        cfg.Fans.DecreaseDelaySeconds = 0;
+                        cfg.Fans.SoftwareResponseMode = responseMode;
                     });
                 }
                 catch (Exception ex) { AppLogger.Log($"Global fan preferences save failed: {ex.Message}"); }
@@ -281,7 +270,7 @@ public partial class FanCurveWindow : Window
             _profile.CustomMethod = previousGlobal.CustomMethod;
             _profile.InterpolationMode = previousGlobal.InterpolationMode;
             _profile.HysteresisCelsius = previousGlobal.HysteresisCelsius;
-            _profile.DecreaseDelaySeconds = previousGlobal.DecreaseDelaySeconds;
+            _profile.SoftwareResponseMode = previousGlobal.SoftwareResponseMode;
         }
         AutoOption.IsChecked = _profile.ControlMode == FanControlMode.Auto;
         MaxOption.IsChecked = _profile.ControlMode == FanControlMode.Max;
@@ -312,14 +301,23 @@ public partial class FanCurveWindow : Window
             if (HysteresisValueText is not null)
                 HysteresisValueText.Text = TemperatureDisplay.Current.FormatDifference(hyst);
         }
-        if (DecreaseDelaySlider is not null)
+        if (FanResponseSlider is not null)
         {
-            int delay = Math.Clamp(_profile.DecreaseDelaySeconds, 0, FanCurveProfile.MaxDecreaseDelaySeconds);
-            DecreaseDelaySlider.Value = Math.Clamp(delay, 0, FanCurveProfile.MaxSoftwareDecreaseDelaySeconds);
-            if (DecreaseDelayValueText is not null)
-                DecreaseDelayValueText.Text = delay == 0 ? LocalizationService.Get("Off") : $"{delay}s";
+            var mode = Enum.IsDefined(_profile.SoftwareResponseMode)
+                ? _profile.SoftwareResponseMode
+                : SoftwareFanResponseMode.Balanced;
+            FanResponseSlider.Value = (int)mode;
+            if (FanResponseValueText is not null)
+                FanResponseValueText.Text = FormatFanResponseMode(mode);
         }
     }
+
+    private static string FormatFanResponseMode(SoftwareFanResponseMode mode) => mode switch
+    {
+        SoftwareFanResponseMode.Fast => LocalizationService.Get("Fan_Response_Fast"),
+        SoftwareFanResponseMode.Smooth => LocalizationService.Get("Fan_Response_Smooth"),
+        _ => LocalizationService.Get("Balanced"),
+    };
 
     private FactoryFanTable? ActiveFactoryTable =>
         Vm?.TryGetFactoryFanTable(_mode);
@@ -735,20 +733,25 @@ public partial class FanCurveWindow : Window
         SaveDraft();
     }
 
-    private void DecreaseDelaySlider_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private static SoftwareFanResponseMode ClampFanResponseMode(double value)
     {
-        if (_loading || _applying) return;
-        int delay = Math.Clamp((int)Math.Round(e.NewValue), 0, FanCurveProfile.MaxSoftwareDecreaseDelaySeconds);
-        if (DecreaseDelayValueText is not null)
-            DecreaseDelayValueText.Text = delay == 0 ? LocalizationService.Get("Off") : $"{delay}s";
+        int index = Math.Clamp((int)Math.Round(value), 0, 2);
+        return (SoftwareFanResponseMode)index;
     }
 
-    private void DecreaseDelaySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void FanResponseSlider_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_loading || _applying) return;
-        DecreaseDelaySlider_DraftValueChanged(sender, e);
-        int delay = Math.Clamp((int)Math.Round(e.NewValue), 0, FanCurveProfile.MaxSoftwareDecreaseDelaySeconds);
-        _profile.DecreaseDelaySeconds = delay;
+        var mode = ClampFanResponseMode(e.NewValue);
+        if (FanResponseValueText is not null)
+            FanResponseValueText.Text = FormatFanResponseMode(mode);
+    }
+
+    private void FanResponseSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_loading || _applying) return;
+        FanResponseSlider_DraftValueChanged(sender, e);
+        _profile.SoftwareResponseMode = ClampFanResponseMode(e.NewValue);
         ApplyGlobalFanSettingsToDrafts();
         SaveDraft();
     }
@@ -784,7 +787,8 @@ public partial class FanCurveWindow : Window
             updated.SoftwareCoolingPoints = defaultProfile.SoftwareCoolingPoints;
             updated.InterpolationMode = defaultProfile.InterpolationMode;
             updated.HysteresisCelsius = defaultProfile.HysteresisCelsius;
-            updated.DecreaseDelaySeconds = defaultProfile.DecreaseDelaySeconds;
+            updated.DecreaseDelaySeconds = 0;
+            updated.SoftwareResponseMode = defaultProfile.SoftwareResponseMode;
         }
         _drafts[_mode] = updated;
         LoadProfile();
@@ -879,6 +883,23 @@ public partial class FanCurveWindow : Window
         ApplyGlobalFanSettingsToDrafts();
         SaveDraft();
         UpdateEditor();
+    }
+
+    private void UpdateFanTelemetryVisibility(bool reloadOnShow)
+    {
+        bool active = IsVisible && WindowState != WindowState.Minimized;
+        _fanTelemetryRevision++;
+        ApplyFanReadings(TelemetrySnapshot.Empty);
+        _fanTelemetry.SetVisible(active);
+        if (reloadOnShow && active && IsLoaded && Vm != null && !_applying)
+        {
+            _loading = true;
+            UpdateSupportedModeItems();
+            _mode = ResolveTargetMode(Vm.ActivePowerMode);
+            ProfileRow.SelectedItem = ProfileManager.ModeToProfileName(_mode);
+            _loading = false;
+            LoadProfile();
+        }
     }
 
 }

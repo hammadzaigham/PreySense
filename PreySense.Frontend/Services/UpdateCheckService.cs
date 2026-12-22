@@ -328,8 +328,8 @@ public static class UpdateCheckService
             ErrorMessage = null;
             SetState(UpdateState.Checking);
 
-            using var client = TestHandlerFactory is not null ? GetClient(Timeout.InfiniteTimeSpan) : null;
-            var http = client ?? SharedDownloadClient;
+            using var client = TestHandlerFactory is not null ? GetClient(TimeSpan.FromSeconds(15)) : null;
+            var http = client ?? SharedClient;
             using var response = await http.GetAsync(LatestReleaseApi, HttpCompletionOption.ResponseHeadersRead, ct);
 
             if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)

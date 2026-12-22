@@ -81,6 +81,7 @@ public static class Strings
     public static string Background_Opacity => Get(nameof(Background_Opacity));
     public static string Backlight_Timeout => Get(nameof(Backlight_Timeout));
     public static string Balanced => Get(nameof(Balanced));
+    public static string Base_Logo => Get(nameof(Base_Logo));
     public static string Battery => Get(nameof(Battery));
     public static string Battery_AC => Get(nameof(Battery_AC));
     public static string Battery_Calibration => Get(nameof(Battery_Calibration));
@@ -179,6 +180,7 @@ public static class Strings
     public static string Could_not_restore_the_previous_power_mode => Get(nameof(Could_not_restore_the_previous_power_mode));
     public static string Could_not_save_game_favorite => Get(nameof(Could_not_save_game_favorite));
     public static string Could_not_switch_Acer_mode => Get(nameof(Could_not_switch_Acer_mode));
+    public static string Cover_Logo => Get(nameof(Cover_Logo));
     public static string Curve => Get(nameof(Curve));
     public static string Custom => Get(nameof(Custom));
     public static string Custom_Artwork => Get(nameof(Custom_Artwork));
@@ -328,6 +330,9 @@ public static class Strings
     public static string Fan_LeadIn_Label => Get(nameof(Fan_LeadIn_Label));
     public static string Fan_Method_NativeEc => Get(nameof(Fan_Method_NativeEc));
     public static string Fan_Method_Software => Get(nameof(Fan_Method_Software));
+    public static string Fan_Response => Get(nameof(Fan_Response));
+    public static string Fan_Response_Fast => Get(nameof(Fan_Response_Fast));
+    public static string Fan_Response_Smooth => Get(nameof(Fan_Response_Smooth));
     public static string Fan_Settings => Get(nameof(Fan_Settings));
     public static string Fan_Speed => Get(nameof(Fan_Speed));
     public static string Fan_Speed_Decrease_Delay => Get(nameof(Fan_Speed_Decrease_Delay));

@@ -81,6 +81,12 @@ public class KeyboardBrightnessTests
         Assert.IsTrue(vm.TryReadFnHardwareBrightness(delta: -1, fallbackCurrent: 75, out int confirmed));
         Assert.AreEqual(50, confirmed);
 
+        // Unchanged hardware readback (e.g. KeyboardHook swallowed Fn+F11/F12 before EC saw it) must fall back to StepFnBrightness.
+        hw.MockKeyboardBacklightStatus = new AcerEcHidBacklight.Status(true, 100, 30);
+        Assert.IsFalse(vm.TryReadFnHardwareBrightness(delta: -1, fallbackCurrent: 100, out _));
+        hw.MockKeyboardBacklightStatus = new AcerEcHidBacklight.Status(true, 25, 30);
+        Assert.IsFalse(vm.TryReadFnHardwareBrightness(delta: 1, fallbackCurrent: 25, out _));
+
         // Idle-off (Enabled=false, Brightness=0) while pressing Fn Up must NOT overwrite with 0%.
         hw.MockKeyboardBacklightStatus = new AcerEcHidBacklight.Status(false, 0, 30);
         Assert.IsFalse(vm.TryReadFnHardwareBrightness(delta: 1, fallbackCurrent: 50, out _));

@@ -55,6 +55,7 @@ namespace PreySense
         private readonly Queue<string> _recentIssues = new(16);
         private readonly ConcurrentQueue<(long Sequence, TaskCompletionSource<bool> Tcs)> _flushWaiters = new();
 
+        private readonly object _enqueueGate = new();
         private readonly Task _writerTask;
         private StreamWriter? _writer;
         private string _activeDirectory;
@@ -64,6 +65,7 @@ namespace PreySense
         private long _processedSequence;
         private int _minimumLevel = (int)LogLevel.Information;
         private int _disposed;
+        private int _writerCompleted;
         private bool _fileSinkDisabled;
 
         public RollingFileLogger(
@@ -134,11 +136,14 @@ namespace PreySense
                     formatted = $"{formatted} (suppressed {suppressed} similar)";
             }
 
-            if (_channel.Writer.TryWrite(new LogEntry(now, level, formatted)))
+            bool written;
+            lock (_enqueueGate)
             {
-                Interlocked.Increment(ref _enqueuedSequence);
+                written = _channel.Writer.TryWrite(new LogEntry(now, level, formatted));
+                if (written)
+                    Interlocked.Increment(ref _enqueuedSequence);
             }
-            else
+            if (!written)
             {
                 Interlocked.Increment(ref _droppedCount);
             }
@@ -149,15 +154,19 @@ namespace PreySense
             if (Volatile.Read(ref _disposed) != 0)
                 return true;
 
-            long target = Interlocked.Read(ref _enqueuedSequence);
-            if (Interlocked.Read(ref _processedSequence) >= target)
-                return true;
+            TaskCompletionSource<bool> tcs;
+            lock (_enqueueGate)
+            {
+                long target = Interlocked.Read(ref _enqueuedSequence);
+                if (Interlocked.Read(ref _processedSequence) >= target || Volatile.Read(ref _writerCompleted) != 0)
+                    return true;
 
-            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _flushWaiters.Enqueue((target, tcs));
+                tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _flushWaiters.Enqueue((target, tcs));
 
-            if (Interlocked.Read(ref _processedSequence) >= target)
-                tcs.TrySetResult(true);
+                if (Interlocked.Read(ref _processedSequence) >= target || Volatile.Read(ref _writerCompleted) != 0)
+                    tcs.TrySetResult(true);
+            }
 
             try
             {
@@ -289,14 +298,16 @@ namespace PreySense
                     Interlocked.Add(ref _processedSequence, batch.Count);
                 }
 
+                Interlocked.Exchange(ref _writerCompleted, 1);
                 CompleteFlushWaiters();
             }
         }
 
         private void CompleteFlushWaiters()
         {
+            bool completed = Volatile.Read(ref _writerCompleted) != 0;
             long processed = Interlocked.Read(ref _processedSequence);
-            while (_flushWaiters.TryPeek(out var waiter) && processed >= waiter.Sequence)
+            while (_flushWaiters.TryPeek(out var waiter) && (completed || processed >= waiter.Sequence))
             {
                 if (_flushWaiters.TryDequeue(out waiter))
                     waiter.Tcs.TrySetResult(true);
@@ -377,14 +388,17 @@ namespace PreySense
             if (_writer is not null)
             {
                 if (_currentFileBytes > 0 && _currentFileBytes + incomingBytes > _maxFileBytes)
+                {
                     TrimOldestEntries(Path.Combine(ActiveDirectory, DefaultLogFileName));
-                return _writer is not null || OpenWriter(incomingBytes);
+                    return OpenWriter(incomingBytes, alreadyTrimmed: true);
+                }
+                return true;
             }
 
-            return OpenWriter(incomingBytes);
+            return OpenWriter(incomingBytes, alreadyTrimmed: false);
         }
 
-        private bool OpenWriter(long incomingBytes = 0)
+        private bool OpenWriter(long incomingBytes = 0, bool alreadyTrimmed = false)
         {
             for (int attempt = 0; attempt < 2; attempt++)
             {
@@ -397,7 +411,7 @@ namespace PreySense
                     if (File.Exists(path))
                     {
                         long existingLen = new FileInfo(path).Length;
-                        if (existingLen > 0 && existingLen + incomingBytes > _maxFileBytes)
+                        if (!alreadyTrimmed && existingLen > 0 && existingLen + incomingBytes > _maxFileBytes)
                             TrimOldestEntries(path);
                         else
                             _currentFileBytes = existingLen;

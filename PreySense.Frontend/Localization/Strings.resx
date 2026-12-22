@@ -2393,4 +2393,19 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Lighting_Device_Off_Tooltip" xml:space="preserve">
     <value>Turn lighting off while preserving brightness and mode settings</value>
   </data>
+  <data name="Cover_Logo" xml:space="preserve">
+    <value>Cover Logo</value>
+  </data>
+  <data name="Base_Logo" xml:space="preserve">
+    <value>Base Logo</value>
+  </data>
+  <data name="Fan_Response" xml:space="preserve">
+    <value>Fan Response</value>
+  </data>
+  <data name="Fan_Response_Fast" xml:space="preserve">
+    <value>Fast</value>
+  </data>
+  <data name="Fan_Response_Smooth" xml:space="preserve">
+    <value>Smooth</value>
+  </data>
 </root>

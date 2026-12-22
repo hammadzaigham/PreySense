@@ -491,6 +491,11 @@ public partial class KeyboardWindow : Window
         UpdateActiveTimers();
     }
 
+    private static bool IsLiveSyncedSecondaryActive(MainViewModel vm) =>
+        vm.IsSecondaryDeviceEditorVisible
+        && vm.SelectedSecondaryLightingMode?.Kind == SecondaryLightingModeKind.SyncWithKeyboard
+        && MainViewModel.IsSoftwareEffectTag(vm.LightingEffectTag);
+
     private void UpdateActiveTimers()
     {
         bool windowVisible = IsVisible && WindowState != WindowState.Minimized;
@@ -503,8 +508,8 @@ public partial class KeyboardWindow : Window
         bool shouldRunLivePreview = windowVisible
             && TabBtnLighting.IsChecked == true
             && DataContext is MainViewModel vm
-            && vm.IsUnifiedKeyboardEditorVisible
             && vm.IsKeyboardLightingEnabled
+            && (vm.IsUnifiedKeyboardEditorVisible || IsLiveSyncedSecondaryActive(vm))
             && IsAnimatedEffectActive(vm);
 
         if (shouldRunLivePreview)
@@ -542,12 +547,19 @@ public partial class KeyboardWindow : Window
 
     private void UpdatePreviewSnapshot(MainViewModel vm)
     {
-        if (!vm.IsUnifiedKeyboardEditorVisible) return;
+        bool keyboardVisible = vm.IsUnifiedKeyboardEditorVisible;
+        bool syncedSecondary = IsLiveSyncedSecondaryActive(vm);
+        if (!syncedSecondary)
+            SecondaryPreview?.ClearLiveSyncedFrame();
+
+        if (!keyboardVisible && !syncedSecondary)
+            return;
 
         if (!vm.IsKeyboardLightingEnabled)
         {
             Array.Fill(_previewCells, LightingRgb.Black);
-            PreviewKeyboard.UpdateLiveFrame(_previewCells);
+            if (keyboardVisible) PreviewKeyboard.UpdateLiveFrame(_previewCells);
+            if (syncedSecondary) SecondaryPreview?.UpdateLiveSyncedFrame(_previewCells);
             return;
         }
 
@@ -563,13 +575,14 @@ public partial class KeyboardWindow : Window
                 vm.ActivePowerMode);
             var rgb = LightingRgb.ParseOrDefault(modeHex, LightingRgb.PredatorTeal);
             Array.Fill(_previewCells, rgb);
-            PreviewKeyboard.UpdateLiveFrame(_previewCells);
+            if (keyboardVisible) PreviewKeyboard.UpdateLiveFrame(_previewCells);
             return;
         }
 
         if (!IsAnimatedEffectActive(vm))
         {
-            PreviewKeyboard.ClearLiveFrame();
+            if (keyboardVisible) PreviewKeyboard.ClearLiveFrame();
+            SecondaryPreview?.ClearLiveSyncedFrame();
             return;
         }
 
@@ -578,13 +591,22 @@ public partial class KeyboardWindow : Window
 
     private void TickLiveKeyboardPreview()
     {
-        if (DataContext is not MainViewModel vm || !vm.IsUnifiedKeyboardEditorVisible)
+        if (DataContext is not MainViewModel vm)
             return;
+
+        bool keyboardVisible = vm.IsUnifiedKeyboardEditorVisible;
+        bool syncedSecondary = IsLiveSyncedSecondaryActive(vm);
+        if (!keyboardVisible && !syncedSecondary)
+        {
+            SecondaryPreview?.ClearLiveSyncedFrame();
+            return;
+        }
 
         if (!vm.IsKeyboardLightingEnabled)
         {
             Array.Fill(_previewCells, LightingRgb.Black);
-            PreviewKeyboard.UpdateLiveFrame(_previewCells);
+            if (keyboardVisible) PreviewKeyboard.UpdateLiveFrame(_previewCells);
+            if (syncedSecondary) SecondaryPreview?.UpdateLiveSyncedFrame(_previewCells);
             return;
         }
 
@@ -595,7 +617,8 @@ public partial class KeyboardWindow : Window
             && IsHardwareEngineRunning(vm))
         {
             localHost.CopyLatestFrame(_previewCells);
-            PreviewKeyboard.UpdateLiveFrame(_previewCells);
+            if (keyboardVisible) PreviewKeyboard.UpdateLiveFrame(_previewCells);
+            if (syncedSecondary) SecondaryPreview?.UpdateLiveSyncedFrame(_previewCells);
             return;
         }
 
@@ -620,7 +643,8 @@ public partial class KeyboardWindow : Window
             _previewCells,
             _previewState);
 
-        PreviewKeyboard.UpdateLiveFrame(_previewCells);
+        if (keyboardVisible) PreviewKeyboard.UpdateLiveFrame(_previewCells);
+        if (syncedSecondary) SecondaryPreview?.UpdateLiveSyncedFrame(_previewCells);
     }
 
     private static bool IsHardwareEngineRunning(MainViewModel vm)
@@ -815,7 +839,12 @@ public partial class KeyboardWindow : Window
                 vm.SelectedLightingKey = null;
             }
         }
-        else if (e.PropertyName is nameof(MainViewModel.ActivePowerMode) or nameof(MainViewModel.LightingEffectTag))
+        else if (e.PropertyName is nameof(MainViewModel.ActivePowerMode)
+            or nameof(MainViewModel.LightingEffectTag)
+            or nameof(MainViewModel.SelectedLightingDevice)
+            or nameof(MainViewModel.SelectedSecondaryLightingMode)
+            or nameof(MainViewModel.IsCoverSyncWithKeyboard)
+            or nameof(MainViewModel.IsModeKeySyncWithKeyboard))
         {
             if (e.PropertyName == nameof(MainViewModel.LightingEffectTag))
             {
@@ -955,8 +984,8 @@ public partial class KeyboardWindow : Window
             if (animation is null)
                 throw new InvalidOperationException("Effect could not be rendered independently.");
             EnsureAnimationsInitialized(vm);
-            AnimEditorPanel.OpenGeneratedAnimation(animation, effect.DefaultName);
-            TabBtnAnimations.IsChecked = true;
+            if (AnimEditorPanel.OpenGeneratedAnimation(animation, effect.DefaultName))
+                TabBtnAnimations.IsChecked = true;
         }
         catch (Exception ex)
         {
