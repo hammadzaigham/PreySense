@@ -26,6 +26,23 @@ public static class AcerModel
             || trimmed.Contains("Helios Neo", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// Returns whether the SMBIOS product name identifies a Predator Helios model with the
+    /// continuous mirrored rear Dynamic Bar (PH16-72 / PH18-72), preserving PH16-71 and Helios Neo previews.
+    /// </summary>
+    public static bool IsContinuousHeliosLightBarModel(string? model)
+    {
+        if (string.IsNullOrWhiteSpace(model))
+            return false;
+
+        string trimmed = model.Trim();
+        if (trimmed.StartsWith("Predator ", StringComparison.OrdinalIgnoreCase))
+            trimmed = trimmed["Predator ".Length..].TrimStart();
+
+        return trimmed.StartsWith("PH16-72", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("PH18-72", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Recognizes a platform from SMBIOS identity independently of hardware capability checks.</summary>
     internal static string? RecognizePlatform(string model, string boardProduct)
     {

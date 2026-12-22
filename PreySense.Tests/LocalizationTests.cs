@@ -306,4 +306,49 @@ public class LocalizationTests
             LocalizationService.SetLanguage(previous, persist: false);
         }
     }
+
+    [TestMethod]
+    public void Lighting_Effects_And_Secondary_Modes_Localize_And_Search_In_English_And_Target_Culture()
+    {
+        string previous = LocalizationService.CurrentLanguage;
+        var host = new PreySense.Frontend.Controls.Lighting.LocalLightingEditorHost(Path.GetTempPath());
+        try
+        {
+            LocalizationService.SetLanguage("en-US", persist: false);
+            var perKey = host.GetEffects(PreySense.Frontend.Controls.Lighting.LightingKeyboardTopology.PerKey);
+            var fourZone = host.GetEffects(PreySense.Frontend.Controls.Lighting.LightingKeyboardTopology.FourZone);
+            Assert.IsNotEmpty(perKey);
+            Assert.IsNotEmpty(fourZone);
+
+            foreach (var fx in perKey.Concat(fourZone))
+            {
+                Assert.AreEqual(fx.DefaultName, fx.LocalizedName, $"English label drifted for {fx.Id}");
+            }
+
+            Assert.AreEqual("Mode", PreySense.Frontend.ViewModels.MainViewModel.LocalizeSecondaryModeName("MODE"));
+            Assert.AreEqual("Static", PreySense.Frontend.ViewModels.MainViewModel.LocalizeSecondaryModeName("static"));
+            Assert.AreEqual("Wave", PreySense.Frontend.ViewModels.MainViewModel.LocalizeSecondaryModeName("WAVE"));
+            Assert.AreEqual("Shifting", PreySense.Frontend.ViewModels.MainViewModel.LocalizeSecondaryModeName("SHIFTING"));
+
+            LocalizationService.SetLanguage("zh-CN", persist: false);
+            var aurora = fourZone.Single(e => e.Id == "nitro-aurora");
+            Assert.AreEqual("Northern Lights", aurora.DefaultName);
+            Assert.AreEqual("北极光", aurora.LocalizedName);
+            Assert.IsTrue(aurora.MatchesSearch("北极光"));
+            Assert.IsTrue(aurora.MatchesSearch("Northern Lights"));
+            Assert.IsTrue(aurora.MatchesSearch("nitro-aurora"));
+
+            var kbWave = fourZone.Single(e => e.Id == "kb-wave");
+            Assert.AreEqual("Color Wave (Hardware)", kbWave.DefaultName);
+            Assert.AreEqual("彩虹波（硬件）", kbWave.LocalizedName);
+
+            Assert.AreEqual("模式", PreySense.Frontend.ViewModels.MainViewModel.LocalizeSecondaryModeName("mode"));
+            Assert.AreEqual("波浪", PreySense.Frontend.ViewModels.MainViewModel.LocalizeSecondaryModeName("WAVE"));
+            Assert.AreEqual("流星", PreySense.Frontend.ViewModels.MainViewModel.LocalizeSecondaryModeName("METEOR"));
+        }
+        finally
+        {
+            LocalizationService.SetLanguage(previous, persist: false);
+        }
+    }
 }

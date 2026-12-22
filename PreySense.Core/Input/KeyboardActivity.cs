@@ -9,10 +9,12 @@ namespace PreySense.Helpers
     {
         private static int _lastKeyTick = Environment.TickCount;
         private static int _activeScanHooks;
+        private static volatile bool _builtInWakeIsolationActive;
         private static readonly bool[] HeldScanSlots = new bool[768];
 
         public static uint LastKeyTick => unchecked((uint)Volatile.Read(ref _lastKeyTick));
         public static bool HasActiveScanHook => Volatile.Read(ref _activeScanHooks) > 0;
+        public static bool IsBuiltInWakeIsolationActive => _builtInWakeIsolationActive;
         public static event Action? KeyDown;
         public static event Action<uint, bool>? PhysicalKeyScanDown;
         public static event Action<uint, bool, uint>? PhysicalKeyEventDown;
@@ -20,9 +22,18 @@ namespace PreySense.Helpers
         public static void RegisterScanHook() => Interlocked.Increment(ref _activeScanHooks);
         public static void UnregisterScanHook() => Interlocked.Decrement(ref _activeScanHooks);
 
+        public static void SetBuiltInWakeIsolationActive(bool active) => _builtInWakeIsolationActive = active;
+
         public static void NoteActivity() => Volatile.Write(ref _lastKeyTick, Environment.TickCount);
 
         public static void NoteKeyDown()
+        {
+            if (_builtInWakeIsolationActive)
+                return;
+            NoteBuiltInKeyDown();
+        }
+
+        public static void NoteBuiltInKeyDown()
         {
             NoteActivity();
             var handlers = KeyDown;

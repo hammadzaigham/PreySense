@@ -19,6 +19,7 @@ public partial class MainViewModel
             OnPropertyChanged(nameof(SecondaryBrightness));
             NotifySecondaryLightingState();
             if (_isLoadingLighting) return;
+            NoteUserLightingSelectionChanged();
             ConfigurationService.Instance.Update(config => config.Lighting.ModeBrightness = brightness);
             if (!_disposed && _dispatcher != null) _ = ApplySharedModePaletteAsync();
         }
@@ -77,6 +78,7 @@ public partial class MainViewModel
         {
             _isLoadingLighting = wasLoading;
         }
+        NoteUserLightingSelectionChanged();
         UpdateKeyboardForMode(ActivePowerMode);
         NotifySecondaryLightingState();
         if (_disposed || _dispatcher == null) return;
@@ -86,6 +88,7 @@ public partial class MainViewModel
     private void OnKeyboardModeColorEdited(object? sender, PropertyChangedEventArgs e)
     {
         if (_isLoadingLighting || e.PropertyName != nameof(ModePowerModeColorEditor.ColorHex)) return;
+        NoteUserLightingSelectionChanged();
         _keyboardPowerModeColors = ModeKeyLighting.OnlyCustomOverrides(KeyboardModeColorEditors
             .ToDictionary(editor => ModeKeyLighting.Key(editor.PowerMode), editor => editor.ColorHex));
         ConfigurationService.Instance.Update(config =>

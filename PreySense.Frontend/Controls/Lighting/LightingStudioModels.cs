@@ -460,11 +460,31 @@ public sealed record LightingEffectDescriptor(
 {
     public int ColorCount => PaletteColorCount > 0 ? PaletteColorCount : (UsesColor ? 1 : 0) + (UsesColor2 ? 1 : 0);
 
+    public string LocalizedName =>
+        !string.IsNullOrEmpty(LocalizationKey)
+            ? Services.LocalizationService.Get(LocalizationKey)
+            : DefaultName;
+
+    public bool MatchesSearch(string query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+            return true;
+
+        if (LocalizedName.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || DefaultName.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || Category.Contains(query, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        string catName = Services.LocalizationService.Get(LightingCategoryIds.CategoryResourceKey(Category));
+        return catName.Contains(query, StringComparison.OrdinalIgnoreCase);
+    }
+
     public bool CanEditAsAnimation =>
         !IsHardwareEffect && !UsesAudio && !UsesKeys
         && Id is not ("mode" or "static" or "custom" or "animation");
 
-    public override string ToString() => DefaultName;
+    public override string ToString() => LocalizedName;
 }
 
 /// <summary>Live effect studio parameters pushed between UI controls and the lighting host.</summary>
@@ -508,6 +528,7 @@ public interface ILightingEditorHost
     void SetPaintedCell(int cell, LightingRgb color);
     void FillPainted(LightingRgb color);
     void CopyLatestFrame(Span<LightingRgb> destination);
+    void SetLivePreviewDemand(object owner, bool active) { }
     void RenderEffectPreview(string effectId, double timeSeconds, double deltaSeconds,
         LightingStudioSettings settings, bool demoAudio, IReadOnlyList<int> keyPresses,
         Span<LightingRgb> destination, object? state = null);

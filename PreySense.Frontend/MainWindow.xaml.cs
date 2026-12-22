@@ -16,6 +16,7 @@ namespace PreySense.Frontend
     public partial class MainWindow : Window
     {
         private Services.KeyboardHook? _keyboardHook;
+        private Services.BuiltInKeyboardWatcher? _builtInKeyboardWatcher;
         private GlobalHotkeyRegistration? _globalHotkeys;
 
         internal bool IsHotkeyRegistered(HotkeyAction action) => _globalHotkeys?.IsRegistered(action) == true;
@@ -197,6 +198,8 @@ namespace PreySense.Frontend
                         });
                     },
                     onBrightnessDelta: delta => vm.HandleFnBrightness(delta, "Keyboard"));
+                if (hw is not MockHardwareService)
+                    _builtInKeyboardWatcher = new Services.BuiltInKeyboardWatcher();
                 ConfigurationService.Instance.ConfigurationChanged += OnHotkeyConfigurationChanged;
                 HidModeKeyWatcher.DashboardKeyPressed += OnHidDashboardKeyPressed;
             }
@@ -227,6 +230,8 @@ namespace PreySense.Frontend
             _hidArrivalWatcher = null;
             _keyboardHook?.Dispose();
             _keyboardHook = null;
+            _builtInKeyboardWatcher?.Dispose();
+            _builtInKeyboardWatcher = null;
             _globalHotkeys?.Dispose();
             _globalHotkeys = null;
             if (_trayIconManager != null)

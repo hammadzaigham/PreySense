@@ -168,9 +168,29 @@ public partial class AnimationEditorPanel : UserControl
         AnimKeyboard.PaintColorHex = BrushEditor.ActiveColor.ToHex();
         SyncCanvasToolMode();
 
-        Unloaded += (_, _) => FlushAndPause();
+        Loaded += (_, _) =>
+        {
+            if (!_languageSubscribed)
+            {
+                LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
+                _languageSubscribed = true;
+            }
+            if (_host is not null)
+                PopulateOverlayOptions(_topology);
+        };
+        Unloaded += (_, _) =>
+        {
+            FlushAndPause();
+            if (_languageSubscribed)
+            {
+                LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
+                _languageSubscribed = false;
+            }
+        };
         IsVisibleChanged += (_, _) =>
         {
+            bool liveDemand = IsVisible && BtnPlayAnim.IsChecked == true && _host?.IsLiveAnimationEngineActive == true;
+            _host?.SetLivePreviewDemand(this, liveDemand);
             if (IsVisible)
             {
                 if (BtnPlayAnim.IsChecked == true && !_playTimer.IsEnabled)
@@ -181,6 +201,18 @@ public partial class AnimationEditorPanel : UserControl
                 _playTimer.Stop();
             }
         };
+    }
+
+    private bool _languageSubscribed;
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(() => OnLanguageChanged(sender, e));
+            return;
+        }
+        PopulateOverlayOptions(_topology);
     }
 
     public void Initialize(ILightingEditorHost host, LightingKeyboardTopology topology)
@@ -247,7 +279,7 @@ public partial class AnimationEditorPanel : UserControl
         if (_host is null || ComboAnimTypingOverlay is null) return;
         var items = new List<LightingEffectDescriptor>
         {
-            new("__NONE__", LocalizationService.Get("None"), LightingCategoryIds.Basic)
+            new("__NONE__", "None", LightingCategoryIds.Basic, LocalizationKey: "None")
         };
         items.AddRange(_host.GetOverlayEffects(topology));
 
@@ -1028,11 +1060,13 @@ public partial class AnimationEditorPanel : UserControl
             AnimationActivated?.Invoke(data);
             _playingHighlightIndex = _thumbs.Count > 0 ? 0 : -1;
             ApplyStripSelectionVisuals(_playingHighlightIndex);
+            _host.SetLivePreviewDemand(this, IsVisible && _host.IsLiveAnimationEngineActive);
             _playTimer.Start();
             TickPlayPreview(advanceFallback: true);
         }
         else
         {
+            _host?.SetLivePreviewDemand(this, false);
             _playTimer.Stop();
             _playWatch.Stop();
             _previewCompiled = null;
@@ -1043,6 +1077,7 @@ public partial class AnimationEditorPanel : UserControl
 
     private void StopPlaying()
     {
+        _host?.SetLivePreviewDemand(this, false);
         if (BtnPlayAnim.IsChecked != true) return;
         _loading = true;
         BtnPlayAnim.IsChecked = false;

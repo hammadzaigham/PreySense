@@ -721,6 +721,62 @@ public sealed class UnifiedLightingEngineTests
         Assert.IsGreaterThan(audioBeforeDim, audioCalls, "StepOnce/RunLoop should recreate lazy audio after waking.");
     }
 
+    [TestMethod]
+    public void MatchedRateClockJitterDoesNotCauseBeatFrequencyFrameDrops()
+    {
+        double now = 10.0;
+        using var engine = new UnifiedLightingEngine(clockSeconds: () => now) { DispatchSynchronously = true };
+        var sink = new FakeSink("zone", LightingSinkKind.ZoneKeyboard, 4, 15);
+        engine.AddSink(sink);
+        engine.Effect = Effects.Find("rainbow")!;
+
+        double[] jitterOffsets = [0.0, -0.0012, 0.0008, -0.0015, 0.0005, -0.0009, 0.0011, -0.0014];
+        for (int i = 0; i < 60; i++)
+        {
+            now = 10.0 + i / 15.0 + jitterOffsets[i % jitterOffsets.Length];
+            engine.StepOnce(1.0 / 15.0);
+        }
+
+        Assert.AreEqual(60, sink.FrameCalls,
+            "Equal-rate ticks with +/-1.5 ms timer jitter must not drop frames on SinkEntry rate checks.");
+    }
+
+    [TestMethod]
+    public void DemandBasedRenderFps_CapsWhenHiddenAndPreservesPerKeyAndPreviewDemand()
+    {
+        using var engine = new UnifiedLightingEngine
+        {
+            TargetFps = 60,
+            Effect = Effects.Find("nitro-aurora")!
+        };
+
+        // 15 FPS 4-zone sink without visible UI preview -> caps to 15 FPS.
+        var zoneSink = new FakeSink("zone", LightingSinkKind.ZoneKeyboard, 4, 15);
+        engine.AddSink(zoneSink, new LightingSinkConfig { SyncMode = LightingSinkSyncMode.SyncWithKeyboard });
+        Assert.IsFalse(engine.HasLivePreviewDemand);
+        Assert.AreEqual(15, engine.EffectiveRenderFps);
+
+        // Adding a faster 30 FPS synced sink raises cap to the highest active streaming sink (30 FPS).
+        var coverSink = new FakeSink("cover", LightingSinkKind.CoverLogo, 3, 30);
+        engine.AddSink(coverSink, new LightingSinkConfig { SyncMode = LightingSinkSyncMode.SyncWithKeyboard });
+        Assert.AreEqual(30, engine.EffectiveRenderFps);
+
+        // Explicit preview demand restores full 60 FPS; clearing returns to 30 FPS.
+        var owner = new object();
+        engine.SetLivePreviewDemand(owner, true);
+        Assert.IsTrue(engine.HasLivePreviewDemand);
+        Assert.AreEqual(60, engine.EffectiveRenderFps);
+
+        engine.SetLivePreviewDemand(owner, false);
+        Assert.IsFalse(engine.HasLivePreviewDemand);
+        Assert.AreEqual(30, engine.EffectiveRenderFps);
+
+        // Adding a 60 FPS per-key USB keyboard retains full 60 FPS even without preview demand.
+        var perKeySink = new FakeSink("perkey", LightingSinkKind.PerKeyKeyboard, 128, 60);
+        engine.AddSink(perKeySink, new LightingSinkConfig { SyncMode = LightingSinkSyncMode.SyncWithKeyboard });
+        Assert.AreEqual(60, engine.EffectiveRenderFps);
+    }
+
     private sealed class NullKeyPressSource : PreySense.Lighting.Input.IKeyPressSource
     {
         public event Action<int>? CellPressed { add { } remove { } }

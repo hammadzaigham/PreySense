@@ -220,11 +220,33 @@ namespace PreySense.Helpers
         internal Func<PreySense.Core.Hardware.AcerEcHidBacklight.Status?>? EcHidStatusReader { get; set; }
         internal Func<int, int, bool>? EcHidBacklightWriter { get; set; }
         internal int AppliedKeyboardBrightness => _appliedKeyboardBrightness;
+        public string LastKeyboardTransport { get; private set; } = "none";
+        public bool LastKeyboardWriteSucceeded { get; private set; }
         private UnifiedLightingEngine? _attachedLightingEngine;
         private readonly Lazy<OemLightingController> _oemLighting = new(() => new OemLightingController(), true);
         public OemLightingController OemLighting => _oemLighting.Value;
 
         internal EnekRgbClient EnekRgbClient => _enekRgbClient.Value;
+
+        public string DescribeKeyboardLightingTransport()
+        {
+            if (IsEnekRgbAvailable)
+                return "ENEK5130 HID";
+            return _oemLighting.IsValueCreated
+                ? OemLighting.DescribeActiveKeyboardTransport()
+                : LastKeyboardTransport;
+        }
+
+        public AcerEcLightingDevice.PseeVerificationResult VerifyKeyboardPseeReadback() =>
+            _oemLighting.IsValueCreated
+                ? OemLighting.VerifyKeyboardPseeReadback()
+                : new AcerEcLightingDevice.PseeVerificationResult(false, false, null, "not applicable");
+
+        public void ResetKeyboardLightingTransport()
+        {
+            if (_enekRgbClient.IsValueCreated)
+                _enekRgbClient.Value.ForceReconnect();
+        }
 
         public IReadOnlyList<ILightingTransportSink> CreateLightingSinks() =>
             OemLighting.CreateLightingSinks(
@@ -400,13 +422,33 @@ namespace PreySense.Helpers
         {
             byte scaledBrightness = (byte)Math.Clamp((int)_brightness, 0, 100);
 
-            if ((EnekRgbClient.IsAvailable && EnekRgbClient.SetZoneColors(_zoneColors, scaledBrightness))
-                || OemLighting.ApplyKeyboardFallback(_zoneColors, scaledBrightness))
+            if (EnekRgbClient.IsAvailable && EnekRgbClient.SetZoneColors(_zoneColors, scaledBrightness))
             {
+                LastKeyboardTransport = "ENEK5130 HID";
+                LastKeyboardWriteSucceeded = true;
                 RearmKeyboardTimeout(scaledBrightness);
                 return;
             }
 
+            try
+            {
+                if (OemLighting.ApplyKeyboardFallback(_zoneColors, scaledBrightness))
+                {
+                    LastKeyboardTransport = OemLighting.DescribeActiveKeyboardTransport();
+                    LastKeyboardWriteSucceeded = true;
+                    RearmKeyboardTimeout(scaledBrightness);
+                    return;
+                }
+            }
+            catch
+            {
+                LastKeyboardTransport = OemLighting.DescribeActiveKeyboardTransport();
+                LastKeyboardWriteSucceeded = false;
+                throw;
+            }
+
+            LastKeyboardTransport = "none";
+            LastKeyboardWriteSucceeded = false;
             AppLogger.Log("ApplyZoneLighting: no supported RGB transport is available.");
         }
 
@@ -432,16 +474,31 @@ namespace PreySense.Helpers
                 {
                     string modeName = mode >= 0 && mode < RgbProfile.UiModeNames.Length ? RgbProfile.UiModeNames[mode] : $"Unknown (0x{mode:X})";
                     AppLogger.Log($"Keyboard lighting mode set via ENEK5130 Direct HID: {modeName} (brightness={_brightness}, speed={_speed}, direction={_direction})");
+                    LastKeyboardTransport = "ENEK5130 HID";
+                    LastKeyboardWriteSucceeded = true;
                     RearmKeyboardTimeout(scaledBrightness);
                     return;
                 }
             }
 
-            if (OemLighting.ApplyKeyboardModeFallback(mode, effectColor, scaledBrightness, scaledSpeed, _direction))
+            try
             {
-                RearmKeyboardTimeout(scaledBrightness);
-                return;
+                if (OemLighting.ApplyKeyboardModeFallback(mode, effectColor, scaledBrightness, scaledSpeed, _direction))
+                {
+                    LastKeyboardTransport = OemLighting.DescribeActiveKeyboardTransport();
+                    LastKeyboardWriteSucceeded = true;
+                    RearmKeyboardTimeout(scaledBrightness);
+                    return;
+                }
             }
+            catch
+            {
+                LastKeyboardTransport = OemLighting.DescribeActiveKeyboardTransport();
+                LastKeyboardWriteSucceeded = false;
+                throw;
+            }
+            LastKeyboardTransport = "none";
+            LastKeyboardWriteSucceeded = false;
             AppLogger.Log($"ApplyLightingMode: no supported RGB transport is available (mode={mode}).");
         }
 
@@ -785,8 +842,21 @@ namespace PreySense.Helpers
 
         public void ApplyLightingDevice(string deviceId, DeviceLightingConfig settings)
         {
-            if (OemLighting.ApplyAndCheckBuiltInKeyboard(deviceId, settings))
-                RearmKeyboardTimeout(settings.Brightness);
+            try
+            {
+                if (OemLighting.ApplyAndCheckBuiltInKeyboard(deviceId, settings))
+                {
+                    LastKeyboardTransport = OemLighting.DescribeActiveKeyboardTransport();
+                    LastKeyboardWriteSucceeded = true;
+                    RearmKeyboardTimeout(settings.Brightness);
+                }
+            }
+            catch
+            {
+                LastKeyboardTransport = OemLighting.DescribeActiveKeyboardTransport();
+                LastKeyboardWriteSucceeded = false;
+                throw;
+            }
         }
 
         /// <summary>

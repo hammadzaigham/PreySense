@@ -512,6 +512,10 @@ public partial class KeyboardWindow : Window
             && (vm.IsUnifiedKeyboardEditorVisible || IsLiveSyncedSecondaryActive(vm))
             && IsAnimatedEffectActive(vm);
 
+        (DataContext as MainViewModel)?.LightingStudio.Host.SetLivePreviewDemand(
+            this,
+            shouldRunLivePreview && DataContext is MainViewModel demandVm && !demandVm.LightingStudio.IsDemoAudioEnabled);
+
         if (shouldRunLivePreview)
         {
             if (!_livePreviewTimer.IsEnabled)
@@ -712,6 +716,7 @@ public partial class KeyboardWindow : Window
     private void KeyboardWindow_Closed(object? sender, EventArgs e)
     {
         _livePreviewTimer.Stop();
+        (_boundVm ?? DataContext as MainViewModel)?.LightingStudio.Host.SetLivePreviewDemand(this, false);
         if (_galleryInitialized) GalleryPanel.Shutdown();
         if (_animInitialized) AnimEditorPanel.FlushAndPause();
         PreySense.Core.Hardware.HidArrivalHub.Arrived -= OnLightingDevicesChanged;
@@ -984,7 +989,7 @@ public partial class KeyboardWindow : Window
             if (animation is null)
                 throw new InvalidOperationException("Effect could not be rendered independently.");
             EnsureAnimationsInitialized(vm);
-            if (AnimEditorPanel.OpenGeneratedAnimation(animation, effect.DefaultName))
+            if (AnimEditorPanel.OpenGeneratedAnimation(animation, effect.LocalizedName))
                 TabBtnAnimations.IsChecked = true;
         }
         catch (Exception ex)

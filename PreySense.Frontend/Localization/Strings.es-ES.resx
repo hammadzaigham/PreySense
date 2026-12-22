@@ -2412,4 +2412,646 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Fan_Response_Smooth" xml:space="preserve">
     <value>Suave</value>
   </data>
+  <data name="Lighting_Mode_Wave" xml:space="preserve">
+    <value>Onda</value>
+  </data>
+  <data name="Lighting_Mode_Shifting" xml:space="preserve">
+    <value>Desplazamiento</value>
+  </data>
+  <data name="Lighting_Mode_Meteor" xml:space="preserve">
+    <value>Meteoro</value>
+  </data>
+  <data name="Lighting_Mode_Twinkling" xml:space="preserve">
+    <value>Centelleo</value>
+  </data>
+  <data name="Lighting_Mode_Flash" xml:space="preserve">
+    <value>Destello</value>
+  </data>
+  <data name="Lighting_Mode_Rainbow" xml:space="preserve">
+    <value>Arcoíris</value>
+  </data>
+  <data name="Lighting_Mode_Spectrum" xml:space="preserve">
+    <value>Espectro</value>
+  </data>
+  <data name="Lighting_Mode_Music" xml:space="preserve">
+    <value>Música</value>
+  </data>
+  <data name="Lighting_Mode_Direct" xml:space="preserve">
+    <value>Directo</value>
+  </data>
+  <data name="Lighting_Mode_Snake" xml:space="preserve">
+    <value>Serpiente</value>
+  </data>
+  <data name="Lighting_Mode_Disco" xml:space="preserve">
+    <value>Disco</value>
+  </data>
+  <data name="Lighting_Mode_Scanner" xml:space="preserve">
+    <value>Escáner</value>
+  </data>
+  <data name="Lighting_Mode_Strobe" xml:space="preserve">
+    <value>Estroboscópico</value>
+  </data>
+  <data name="Lighting_Mode_Raindrop" xml:space="preserve">
+    <value>Gota de lluvia</value>
+  </data>
+  <data name="Lighting_Mode_Lightning" xml:space="preserve">
+    <value>Relámpago</value>
+  </data>
+  <data name="Lighting_Mode_Spot" xml:space="preserve">
+    <value>Foco</value>
+  </data>
+  <data name="Lighting_Mode_Star" xml:space="preserve">
+    <value>Estrella</value>
+  </data>
+  <data name="Lighting_Mode_Fireball" xml:space="preserve">
+    <value>Bola de fuego</value>
+  </data>
+  <data name="Lighting_Mode_Snow" xml:space="preserve">
+    <value>Nieve</value>
+  </data>
+  <data name="Lighting_Mode_Heartbeat" xml:space="preserve">
+    <value>Latido</value>
+  </data>
+  <data name="Lighting_Mode_Dazzling" xml:space="preserve">
+    <value>Deslumbrante</value>
+  </data>
+  <data name="Lighting_Mode_Matrix" xml:space="preserve">
+    <value>Matrix</value>
+  </data>
+  <data name="Lighting_Mode_Swiping" xml:space="preserve">
+    <value>Barrido</value>
+  </data>
+  <data name="Lighting_Mode_Racing" xml:space="preserve">
+    <value>Carrera</value>
+  </data>
+  <data name="Lighting_Mode_Sprouting" xml:space="preserve">
+    <value>Brote</value>
+  </data>
+  <data name="Lighting_Mode_PingPong" xml:space="preserve">
+    <value>Ping-pong</value>
+  </data>
+  <data name="Lighting_Mode_RowWave" xml:space="preserve">
+    <value>Onda por filas</value>
+  </data>
+  <data name="Lighting_Mode_LightShow" xml:space="preserve">
+    <value>Espectáculo de luces</value>
+  </data>
+  <data name="Lighting_Mode_SnakeRainbow" xml:space="preserve">
+    <value>Serpiente arcoíris</value>
+  </data>
+  <data name="Lighting_Mode_Stack" xml:space="preserve">
+    <value>Apilado</value>
+  </data>
+  <data name="Lighting_Mode_MotionPoint" xml:space="preserve">
+    <value>Punto en movimiento</value>
+  </data>
+  <data name="Lighting_Mode_ZoomIn" xml:space="preserve">
+    <value>Acercamiento</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_breathing" xml:space="preserve">
+    <value>Respiración (Hardware)</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_neon" xml:space="preserve">
+    <value>Onda neón (Hardware)</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_wave" xml:space="preserve">
+    <value>Onda de color (Hardware)</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_ripple" xml:space="preserve">
+    <value>Onda expansiva (Hardware)</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_zoom" xml:space="preserve">
+    <value>Zoom (Hardware)</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_snake" xml:space="preserve">
+    <value>Serpiente (Hardware)</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_disco" xml:space="preserve">
+    <value>Disco (Hardware)</value>
+  </data>
+  <data name="Lighting_Fx_kb_static" xml:space="preserve">
+    <value>Estático</value>
+  </data>
+  <data name="Lighting_Fx_kb_breathing" xml:space="preserve">
+    <value>Respiración</value>
+  </data>
+  <data name="Lighting_Fx_kb_wave" xml:space="preserve">
+    <value>Onda</value>
+  </data>
+  <data name="Lighting_Fx_kb_snake" xml:space="preserve">
+    <value>Serpiente</value>
+  </data>
+  <data name="Lighting_Fx_kb_ripple" xml:space="preserve">
+    <value>Onda expansiva</value>
+  </data>
+  <data name="Lighting_Fx_kb_neon" xml:space="preserve">
+    <value>Neón</value>
+  </data>
+  <data name="Lighting_Fx_kb_raindrop" xml:space="preserve">
+    <value>Gota de lluvia</value>
+  </data>
+  <data name="Lighting_Fx_kb_lightning" xml:space="preserve">
+    <value>Relámpago</value>
+  </data>
+  <data name="Lighting_Fx_kb_spot" xml:space="preserve">
+    <value>Foco</value>
+  </data>
+  <data name="Lighting_Fx_kb_star" xml:space="preserve">
+    <value>Estrella</value>
+  </data>
+  <data name="Lighting_Fx_kb_fireball" xml:space="preserve">
+    <value>Bola de fuego</value>
+  </data>
+  <data name="Lighting_Fx_kb_snow" xml:space="preserve">
+    <value>Nieve</value>
+  </data>
+  <data name="Lighting_Fx_kb_heartbeat" xml:space="preserve">
+    <value>Latido</value>
+  </data>
+  <data name="Lighting_Fx_static" xml:space="preserve">
+    <value>Color estático</value>
+  </data>
+  <data name="Lighting_Fx_custom" xml:space="preserve">
+    <value>Personalizado (pintar teclas)</value>
+  </data>
+  <data name="Lighting_Fx_animation" xml:space="preserve">
+    <value>Animación personalizada</value>
+  </data>
+  <data name="Lighting_Fx_startup_show" xml:space="preserve">
+    <value>Secuencia de inicio</value>
+  </data>
+  <data name="Lighting_Fx_aurora" xml:space="preserve">
+    <value>Aurora</value>
+  </data>
+  <data name="Lighting_Fx_breathing" xml:space="preserve">
+    <value>Respiración</value>
+  </data>
+  <data name="Lighting_Fx_fire" xml:space="preserve">
+    <value>Fuego</value>
+  </data>
+  <data name="Lighting_Fx_fireball" xml:space="preserve">
+    <value>Bola de fuego</value>
+  </data>
+  <data name="Lighting_Fx_gradient" xml:space="preserve">
+    <value>Degradado</value>
+  </data>
+  <data name="Lighting_Fx_heartbeat" xml:space="preserve">
+    <value>Latido</value>
+  </data>
+  <data name="Lighting_Fx_lightning" xml:space="preserve">
+    <value>Relámpago</value>
+  </data>
+  <data name="Lighting_Fx_matrix" xml:space="preserve">
+    <value>Lluvia Matrix</value>
+  </data>
+  <data name="Lighting_Fx_neon" xml:space="preserve">
+    <value>Neón</value>
+  </data>
+  <data name="Lighting_Fx_pulse" xml:space="preserve">
+    <value>Pulso de graves</value>
+  </data>
+  <data name="Lighting_Fx_radar" xml:space="preserve">
+    <value>Barrido de radar</value>
+  </data>
+  <data name="Lighting_Fx_rainbow" xml:space="preserve">
+    <value>Onda arcoíris</value>
+  </data>
+  <data name="Lighting_Fx_raindrop" xml:space="preserve">
+    <value>Gota de lluvia</value>
+  </data>
+  <data name="Lighting_Fx_reactive" xml:space="preserve">
+    <value>Teclas reactivas</value>
+  </data>
+  <data name="Lighting_Fx_ripple" xml:space="preserve">
+    <value>Onda al escribir</value>
+  </data>
+  <data name="Lighting_Fx_ripples" xml:space="preserve">
+    <value>Ondas</value>
+  </data>
+  <data name="Lighting_Fx_snake" xml:space="preserve">
+    <value>Serpiente</value>
+  </data>
+  <data name="Lighting_Fx_snow" xml:space="preserve">
+    <value>Nieve</value>
+  </data>
+  <data name="Lighting_Fx_spectrum" xml:space="preserve">
+    <value>Espectro musical</value>
+  </data>
+  <data name="Lighting_Fx_spotlight" xml:space="preserve">
+    <value>Foco de luz</value>
+  </data>
+  <data name="Lighting_Fx_stars" xml:space="preserve">
+    <value>Estrellas centelleantes</value>
+  </data>
+  <data name="Lighting_Fx_wave" xml:space="preserve">
+    <value>Onda de color</value>
+  </data>
+  <data name="Lighting_Fx_nitro_drift" xml:space="preserve">
+    <value>Deriva de color</value>
+  </data>
+  <data name="Lighting_Fx_nitro_sweep" xml:space="preserve">
+    <value>Barrido bitono</value>
+  </data>
+  <data name="Lighting_Fx_nitro_scanner" xml:space="preserve">
+    <value>Escáner</value>
+  </data>
+  <data name="Lighting_Fx_nitro_fill" xml:space="preserve">
+    <value>Llenado y vaciado</value>
+  </data>
+  <data name="Lighting_Fx_nitro_lava" xml:space="preserve">
+    <value>Lámpara de lava</value>
+  </data>
+  <data name="Lighting_Fx_nitro_party" xml:space="preserve">
+    <value>Fiesta</value>
+  </data>
+  <data name="Lighting_Fx_nitro_siren" xml:space="preserve">
+    <value>Sirena</value>
+  </data>
+  <data name="Lighting_Fx_nitro_breathe_wave" xml:space="preserve">
+    <value>Onda respiratoria</value>
+  </data>
+  <data name="Lighting_Fx_nitro_chase" xml:space="preserve">
+    <value>Persecución de color</value>
+  </data>
+  <data name="Lighting_Fx_nitro_pastel" xml:space="preserve">
+    <value>Sueño pastel</value>
+  </data>
+  <data name="Lighting_Fx_nitro_comet" xml:space="preserve">
+    <value>Cometa</value>
+  </data>
+  <data name="Lighting_Fx_nitro_ocean" xml:space="preserve">
+    <value>Oleaje oceánico</value>
+  </data>
+  <data name="Lighting_Fx_nitro_aurora" xml:space="preserve">
+    <value>Aurora boreal</value>
+  </data>
+  <data name="Lighting_Fx_nitro_candle" xml:space="preserve">
+    <value>Luz de vela</value>
+  </data>
+  <data name="Lighting_Fx_nitro_day" xml:space="preserve">
+    <value>Día y noche</value>
+  </data>
+  <data name="Lighting_Fx_nitro_embers" xml:space="preserve">
+    <value>Brasas</value>
+  </data>
+  <data name="Lighting_Fx_nitro_forest" xml:space="preserve">
+    <value>Luz del bosque</value>
+  </data>
+  <data name="Lighting_Fx_nitro_stars" xml:space="preserve">
+    <value>Noche estrellada</value>
+  </data>
+  <data name="Lighting_Fx_nitro_music_zones" xml:space="preserve">
+    <value>Zonas musicales</value>
+  </data>
+  <data name="Lighting_Fx_nitro_beat" xml:space="preserve">
+    <value>Color al ritmo</value>
+  </data>
+  <data name="Lighting_Fx_nitro_music_meter" xml:space="preserve">
+    <value>Medidor de nivel</value>
+  </data>
+  <data name="Lighting_Fx_nitro_music_flow" xml:space="preserve">
+    <value>Flujo musical</value>
+  </data>
+  <data name="Lighting_Fx_nitro_type_flash" xml:space="preserve">
+    <value>Destello de zona</value>
+  </data>
+  <data name="Lighting_Fx_nitro_type_ripple" xml:space="preserve">
+    <value>Onda transversal</value>
+  </data>
+  <data name="Lighting_Fx_nitro_type_heat" xml:space="preserve">
+    <value>Calor por zona</value>
+  </data>
+  <data name="Lighting_Fx_nitro_type_speed" xml:space="preserve">
+    <value>Velocidad de escritura</value>
+  </data>
+  <data name="Lighting_Fx_nitro_type_rainbow" xml:space="preserve">
+    <value>Arcoíris al escribir</value>
+  </data>
+  <data name="Lighting_Fx_amb_breath_wave" xml:space="preserve">
+    <value>Onda respiratoria</value>
+  </data>
+  <data name="Lighting_Fx_amb_candle" xml:space="preserve">
+    <value>Luz de vela</value>
+  </data>
+  <data name="Lighting_Fx_amb_clouds" xml:space="preserve">
+    <value>Nubes a la deriva</value>
+  </data>
+  <data name="Lighting_Fx_amb_deep_sea" xml:space="preserve">
+    <value>Mar profundo</value>
+  </data>
+  <data name="Lighting_Fx_amb_fireflies" xml:space="preserve">
+    <value>Luciérnagas</value>
+  </data>
+  <data name="Lighting_Fx_amb_lava" xml:space="preserve">
+    <value>Lámpara de lava</value>
+  </data>
+  <data name="Lighting_Fx_amb_moonlight" xml:space="preserve">
+    <value>Luz de luna</value>
+  </data>
+  <data name="Lighting_Fx_amb_sunset" xml:space="preserve">
+    <value>Resplandor del atardecer</value>
+  </data>
+  <data name="Lighting_Fx_amb_tide" xml:space="preserve">
+    <value>Marea</value>
+  </data>
+  <data name="Lighting_Fx_amb_zen" xml:space="preserve">
+    <value>Jardín zen</value>
+  </data>
+  <data name="Lighting_Fx_cel_candy_cane" xml:space="preserve">
+    <value>Bastón de caramelo</value>
+  </data>
+  <data name="Lighting_Fx_cel_colour_festival" xml:space="preserve">
+    <value>Festival de colores</value>
+  </data>
+  <data name="Lighting_Fx_cel_diyas" xml:space="preserve">
+    <value>Lámparas Diya</value>
+  </data>
+  <data name="Lighting_Fx_cel_festive_lights" xml:space="preserve">
+    <value>Luces festivas</value>
+  </data>
+  <data name="Lighting_Fx_cel_fireworks" xml:space="preserve">
+    <value>Fuegos artificiales</value>
+  </data>
+  <data name="Lighting_Fx_cel_hearts" xml:space="preserve">
+    <value>Corazones</value>
+  </data>
+  <data name="Lighting_Fx_hnd_clock" xml:space="preserve">
+    <value>Reloj</value>
+  </data>
+  <data name="Lighting_Fx_hnd_focus" xml:space="preserve">
+    <value>Temporizador de enfoque</value>
+  </data>
+  <data name="Lighting_Fx_hnd_gaming" xml:space="preserve">
+    <value>Teclas de juego</value>
+  </data>
+  <data name="Lighting_Fx_hnd_night_light" xml:space="preserve">
+    <value>Luz nocturna</value>
+  </data>
+  <data name="Lighting_Fx_hnd_shortcuts" xml:space="preserve">
+    <value>Teclas de acceso rápido</value>
+  </data>
+  <data name="Lighting_Fx_hnd_typing_guide" xml:space="preserve">
+    <value>Guía de escritura</value>
+  </data>
+  <data name="Lighting_Fx_mus_aurora" xml:space="preserve">
+    <value>Aurora musical</value>
+  </data>
+  <data name="Lighting_Fx_mus_bass_wave" xml:space="preserve">
+    <value>Onda de graves</value>
+  </data>
+  <data name="Lighting_Fx_mus_beat_rings" xml:space="preserve">
+    <value>Anillos de ritmo</value>
+  </data>
+  <data name="Lighting_Fx_mus_circle" xml:space="preserve">
+    <value>Espectro circular</value>
+  </data>
+  <data name="Lighting_Fx_mus_disco" xml:space="preserve">
+    <value>Pista de baile</value>
+  </data>
+  <data name="Lighting_Fx_mus_fire" xml:space="preserve">
+    <value>Fuego musical</value>
+  </data>
+  <data name="Lighting_Fx_mus_mirror" xml:space="preserve">
+    <value>Espectro reflejado</value>
+  </data>
+  <data name="Lighting_Fx_mus_mood" xml:space="preserve">
+    <value>Color ambiental</value>
+  </data>
+  <data name="Lighting_Fx_mus_row_eq" xml:space="preserve">
+    <value>Ecualizador por filas</value>
+  </data>
+  <data name="Lighting_Fx_mus_spectrogram" xml:space="preserve">
+    <value>Espectrograma</value>
+  </data>
+  <data name="Lighting_Fx_mus_treble_sparkle" xml:space="preserve">
+    <value>Destellos agudos</value>
+  </data>
+  <data name="Lighting_Fx_mus_vu" xml:space="preserve">
+    <value>Medidor VU</value>
+  </data>
+  <data name="Lighting_Fx_nat_bubbles" xml:space="preserve">
+    <value>Burbujas</value>
+  </data>
+  <data name="Lighting_Fx_nat_forest" xml:space="preserve">
+    <value>Dosel del bosque</value>
+  </data>
+  <data name="Lighting_Fx_nat_frost" xml:space="preserve">
+    <value>Escarcha</value>
+  </data>
+  <data name="Lighting_Fx_nat_lava_flow" xml:space="preserve">
+    <value>Flujo de lava</value>
+  </data>
+  <data name="Lighting_Fx_nat_leaves" xml:space="preserve">
+    <value>Hojas cayendo</value>
+  </data>
+  <data name="Lighting_Fx_nat_meadow" xml:space="preserve">
+    <value>Pradera</value>
+  </data>
+  <data name="Lighting_Fx_nat_ocean" xml:space="preserve">
+    <value>Olas del océano</value>
+  </data>
+  <data name="Lighting_Fx_nat_rainstorm" xml:space="preserve">
+    <value>Tormenta de lluvia</value>
+  </data>
+  <data name="Lighting_Fx_nat_reef" xml:space="preserve">
+    <value>Arrecife de coral</value>
+  </data>
+  <data name="Lighting_Fx_nat_sunrise" xml:space="preserve">
+    <value>Amanecer</value>
+  </data>
+  <data name="Lighting_Fx_nat_volcano" xml:space="preserve">
+    <value>Volcán</value>
+  </data>
+  <data name="Lighting_Fx_nat_waterfall" xml:space="preserve">
+    <value>Cascada</value>
+  </data>
+  <data name="Lighting_Fx_pat_cells" xml:space="preserve">
+    <value>Células vivas</value>
+  </data>
+  <data name="Lighting_Fx_pat_checker" xml:space="preserve">
+    <value>Tablero de ajedrez</value>
+  </data>
+  <data name="Lighting_Fx_pat_chevrons" xml:space="preserve">
+    <value>Cheurones</value>
+  </data>
+  <data name="Lighting_Fx_pat_diamonds" xml:space="preserve">
+    <value>Diamantes</value>
+  </data>
+  <data name="Lighting_Fx_pat_dissolve" xml:space="preserve">
+    <value>Disolver</value>
+  </data>
+  <data name="Lighting_Fx_pat_interference" xml:space="preserve">
+    <value>Interferencia</value>
+  </data>
+  <data name="Lighting_Fx_pat_kaleido" xml:space="preserve">
+    <value>Caleidoscopio</value>
+  </data>
+  <data name="Lighting_Fx_pat_moire" xml:space="preserve">
+    <value>Moiré</value>
+  </data>
+  <data name="Lighting_Fx_pat_plasma" xml:space="preserve">
+    <value>Plasma</value>
+  </data>
+  <data name="Lighting_Fx_pat_ribbons" xml:space="preserve">
+    <value>Cintas</value>
+  </data>
+  <data name="Lighting_Fx_pat_spiral" xml:space="preserve">
+    <value>Espiral</value>
+  </data>
+  <data name="Lighting_Fx_pat_stripes" xml:space="preserve">
+    <value>Rayas diagonales</value>
+  </data>
+  <data name="Lighting_Fx_pat_tunnel" xml:space="preserve">
+    <value>Túnel</value>
+  </data>
+  <data name="Lighting_Fx_pat_turning_gradient" xml:space="preserve">
+    <value>Degradado giratorio</value>
+  </data>
+  <data name="Lighting_Fx_ret_8bit_rainbow" xml:space="preserve">
+    <value>Arcoíris de 8 bits</value>
+  </data>
+  <data name="Lighting_Fx_ret_blocks" xml:space="preserve">
+    <value>Bloques cayendo</value>
+  </data>
+  <data name="Lighting_Fx_ret_bounce" xml:space="preserve">
+    <value>Pelota rebotando</value>
+  </data>
+  <data name="Lighting_Fx_ret_life" xml:space="preserve">
+    <value>Juego de la vida</value>
+  </data>
+  <data name="Lighting_Fx_ret_loading" xml:space="preserve">
+    <value>Barra de carga</value>
+  </data>
+  <data name="Lighting_Fx_ret_rally" xml:space="preserve">
+    <value>Tenis retro</value>
+  </data>
+  <data name="Lighting_Fx_ret_snake_hunt" xml:space="preserve">
+    <value>Caza de la serpiente</value>
+  </data>
+  <data name="Lighting_Fx_ret_sort" xml:space="preserve">
+    <value>Ordenamiento</value>
+  </data>
+  <data name="Lighting_Fx_sci_charging" xml:space="preserve">
+    <value>Cargando</value>
+  </data>
+  <data name="Lighting_Fx_sci_circuit" xml:space="preserve">
+    <value>Placa de circuito</value>
+  </data>
+  <data name="Lighting_Fx_sci_data_stream" xml:space="preserve">
+    <value>Flujo de datos</value>
+  </data>
+  <data name="Lighting_Fx_sci_dna" xml:space="preserve">
+    <value>Hélice de ADN</value>
+  </data>
+  <data name="Lighting_Fx_sci_glitch" xml:space="preserve">
+    <value>Glitch</value>
+  </data>
+  <data name="Lighting_Fx_sci_hologram" xml:space="preserve">
+    <value>Holograma</value>
+  </data>
+  <data name="Lighting_Fx_sci_hud" xml:space="preserve">
+    <value>Anillos HUD</value>
+  </data>
+  <data name="Lighting_Fx_sci_reactor" xml:space="preserve">
+    <value>Núcleo del reactor</value>
+  </data>
+  <data name="Lighting_Fx_sci_scan_beam" xml:space="preserve">
+    <value>Haz de escaneo</value>
+  </data>
+  <data name="Lighting_Fx_sci_terminal" xml:space="preserve">
+    <value>Terminal</value>
+  </data>
+  <data name="Lighting_Fx_spc_black_hole" xml:space="preserve">
+    <value>Agujero negro</value>
+  </data>
+  <data name="Lighting_Fx_spc_constellations" xml:space="preserve">
+    <value>Constelaciones</value>
+  </data>
+  <data name="Lighting_Fx_spc_eclipse" xml:space="preserve">
+    <value>Eclipse</value>
+  </data>
+  <data name="Lighting_Fx_spc_galaxy" xml:space="preserve">
+    <value>Galaxia</value>
+  </data>
+  <data name="Lighting_Fx_spc_nebula" xml:space="preserve">
+    <value>Nebulosa</value>
+  </data>
+  <data name="Lighting_Fx_spc_orbits" xml:space="preserve">
+    <value>Órbitas</value>
+  </data>
+  <data name="Lighting_Fx_spc_pulsar" xml:space="preserve">
+    <value>Púlsar</value>
+  </data>
+  <data name="Lighting_Fx_spc_shooting_stars" xml:space="preserve">
+    <value>Estrellas fugaces</value>
+  </data>
+  <data name="Lighting_Fx_spc_sun_surface" xml:space="preserve">
+    <value>Superficie solar</value>
+  </data>
+  <data name="Lighting_Fx_spc_warp" xml:space="preserve">
+    <value>Velocidad warp</value>
+  </data>
+  <data name="Lighting_Fx_typ_arc" xml:space="preserve">
+    <value>Arco eléctrico</value>
+  </data>
+  <data name="Lighting_Fx_typ_bloom" xml:space="preserve">
+    <value>Floración</value>
+  </data>
+  <data name="Lighting_Fx_typ_chain" xml:space="preserve">
+    <value>Reacción en cadena</value>
+  </data>
+  <data name="Lighting_Fx_typ_column" xml:space="preserve">
+    <value>Haz de columna</value>
+  </data>
+  <data name="Lighting_Fx_typ_fireworks" xml:space="preserve">
+    <value>Fuegos en teclas</value>
+  </data>
+  <data name="Lighting_Fx_typ_frost" xml:space="preserve">
+    <value>Teclas heladas</value>
+  </data>
+  <data name="Lighting_Fx_typ_gravity" xml:space="preserve">
+    <value>Teclas cayendo</value>
+  </data>
+  <data name="Lighting_Fx_typ_paint" xml:space="preserve">
+    <value>Pintar al escribir</value>
+  </data>
+  <data name="Lighting_Fx_typ_rainbow" xml:space="preserve">
+    <value>Teclas arcoíris</value>
+  </data>
+  <data name="Lighting_Fx_typ_row_sweep" xml:space="preserve">
+    <value>Barrido de fila</value>
+  </data>
+  <data name="Lighting_Fx_typ_shadow" xml:space="preserve">
+    <value>Teclas de sombra</value>
+  </data>
+  <data name="Lighting_Fx_typ_trail" xml:space="preserve">
+    <value>Rastro de luz</value>
+  </data>
+  <data name="Lighting_Fx_typing_burst" xml:space="preserve">
+    <value>Estallido</value>
+  </data>
+  <data name="Lighting_Fx_typing_comet" xml:space="preserve">
+    <value>Cometa</value>
+  </data>
+  <data name="Lighting_Fx_typing_confetti" xml:space="preserve">
+    <value>Confeti</value>
+  </data>
+  <data name="Lighting_Fx_typing_cross" xml:space="preserve">
+    <value>Mira</value>
+  </data>
+  <data name="Lighting_Fx_typing_fireball" xml:space="preserve">
+    <value>Bola de fuego al escribir</value>
+  </data>
+  <data name="Lighting_Fx_typing_heatmap" xml:space="preserve">
+    <value>Mapa de calor</value>
+  </data>
+  <data name="Lighting_Fx_typing_lightning" xml:space="preserve">
+    <value>Rayo al escribir</value>
+  </data>
+  <data name="Lighting_Fx_typing_sparkle" xml:space="preserve">
+    <value>Chispa</value>
+  </data>
+  <data name="Lighting_Fx_typing_splash" xml:space="preserve">
+    <value>Salpicadura</value>
+  </data>
 </root>

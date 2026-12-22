@@ -25,6 +25,7 @@ public partial class MainViewModel
         return latest with { Work = pending.Work | latest.Work };
     }
     private readonly LatestBackgroundWorker<LightingRequest> _lightingWorker;
+    private volatile string? _lastNonFrameLightingApplyError;
 
     // Only the dispatcher captures mutable editor state; the worker owns these copies.
     private LightingRequest CaptureLighting(LightingWork work)
@@ -110,6 +111,23 @@ public partial class MainViewModel
     private static EngineRgb ToEngineRgb(Color c) => new(c.R, c.G, c.B);
 
     internal void ApplyLightingRequest(LightingRequest request)
+    {
+        if (_disposed) return;
+        if (request.Work != LightingWork.Frame)
+            _lastNonFrameLightingApplyError = null;
+        try
+        {
+            ApplyLightingRequestCore(request);
+        }
+        catch (Exception ex)
+        {
+            if (request.Work != LightingWork.Frame)
+                _lastNonFrameLightingApplyError = ex.Message;
+            throw;
+        }
+    }
+
+    private void ApplyLightingRequestCore(LightingRequest request)
     {
         if (_disposed) return;
         var keyboard = request.Keyboard;

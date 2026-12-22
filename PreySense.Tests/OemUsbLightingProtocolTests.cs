@@ -1,4 +1,5 @@
 using System.Drawing;
+using PreySense.Lighting.Layout;
 using PreySense.Rgb;
 
 namespace PreySense.Tests;
@@ -139,5 +140,83 @@ public class OemUsbLightingProtocolTests
         Assert.AreEqual((byte)7, LightingSinkHelpers.MapBuiltInToAcerHidMode(PreySense.Lighting.BuiltInEffect.Wave));
         Assert.AreEqual((byte)8, LightingSinkHelpers.MapBuiltInToAcerHidMode(PreySense.Lighting.BuiltInEffect.Ripple));
         Assert.AreEqual((byte)10, LightingSinkHelpers.MapBuiltInToAcerHidMode(PreySense.Lighting.BuiltInEffect.Snake));
+    }
+
+    [TestMethod]
+    public void DirectHidAndUsbLightingSinksTargetSixtyFps()
+    {
+        using var enek = new EnekRgbClient();
+        Assert.AreEqual(60, new EnekZoneKeyboardSink(enek).MaxTargetFps);
+        Assert.AreEqual(60, new EnekCoverLogoSink(enek).MaxTargetFps);
+
+        var hidSink = (AcerHidTransportSink)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(AcerHidTransportSink));
+        var darfonSink = (DarfonCoverLogoSink)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(DarfonCoverLogoSink));
+        Assert.AreEqual(60, hidSink.MaxTargetFps);
+        Assert.AreEqual(60, darfonSink.MaxTargetFps);
+    }
+
+    [TestMethod]
+    public void Sunrex666And667LayoutsMapAllPhysicalSlotsAndPreviouslyUnlitKeys()
+    {
+        (int Index, string Name, int Slot)[] expectedAnsi =
+        [
+            (13, "\\ (ANSI)", 92),
+            (15, "Q", 8),
+            (20, "A", 9),
+            (26, "S", 15),
+            (60, "Right Alt", 59),
+            (72, "Option", 65),
+            (73, "/", 70),
+            (74, ";", 63),
+            (80, "'", 69),
+            (81, "]", 74),
+            (82, "Backspace", 91),
+            (86, "Left Enter", 93),
+            (103, "Media Next Track", 108),
+            (104, "Media Previous", 96),
+            (105, "Media Play/Pause", 102),
+            (106, "PredatorSense", 97),
+            (107, "Power", 114),
+            (115, "Number Pad 3", 112),
+            (120, "Number Pad Enter", 119),
+            (122, "Number Pad +", 117),
+            (123, "Number Pad -", 116),
+            (124, "Number Pad *", 115),
+        ];
+
+        foreach (ushort pid in new ushort[] { 0x666a, 0x666d, 0x866a, 0x866d, 0x667a, 0x667d, 0x867a, 0x867d })
+        {
+            var keys = OemUsbLightingProtocol.GetKeys(OemUsbKeyboardFamily.Sunrex, pid);
+            Assert.HasCount(103, keys, $"Unexpected key count for Sunrex {pid:X4}");
+            foreach (var (index, name, slot) in expectedAnsi)
+                Assert.AreEqual(new OemUsbKey(index, name, slot), keys.Single(k => k.Index == index));
+        }
+
+        // Verify full-keyboard frame routing illuminates all 103 firmware slots (no dropped keys or blank white slots).
+        var sunrex666a = OemUsbLightingProtocol.GetKeys(OemUsbKeyboardFamily.Sunrex, 0x666a);
+        var bridgeMap = OemKeyBridge.BuildOemIndexToFrameCellMap(sunrex666a.Select(k => (k.Index, k.Name)), 126);
+        var frame = new PreySense.Lighting.Frame();
+        frame.Fill(new PreySense.Lighting.Rgb(255, 255, 255));
+        var oemRgb = new PreySense.Lighting.Rgb[126];
+        OemKeyBridge.MapFrameToOemBuffer(frame.Cells, bridgeMap, oemRgb);
+        var colors = oemRgb.Select(c => Color.FromArgb(c.R, c.G, c.B)).ToArray();
+        var wire = OemUsbLightingProtocol.BuildStaticFrame(OemUsbKeyboardFamily.Sunrex, 0x666a, colors);
+        foreach (var (_, name, slot) in expectedAnsi)
+        {
+            int offset = slot * 4;
+            Assert.AreEqual((byte)255, wire[offset + 1], $"Slot {slot} ({name}) R channel remained unlit.");
+            Assert.AreEqual((byte)255, wire[offset + 2], $"Slot {slot} ({name}) G channel remained unlit.");
+            Assert.AreEqual((byte)255, wire[offset + 3], $"Slot {slot} ({name}) B channel remained unlit.");
+        }
+
+        // ISO and JIS siblings keep region-specific keys mapped alongside those slots.
+        var iso = OemUsbLightingProtocol.GetKeys(OemUsbKeyboardFamily.Sunrex, 0x667b);
+        Assert.AreEqual(new OemUsbKey(13, "045", 10), iso.Single(k => k.Index == 13));
+        Assert.AreEqual(new OemUsbKey(87, "042", 87), iso.Single(k => k.Index == 87));
+        Assert.AreEqual(new OemUsbKey(86, "Left Enter", 93), iso.Single(k => k.Index == 86));
+
+        var jp = OemUsbLightingProtocol.GetKeys(OemUsbKeyboardFamily.Sunrex, 0x666c);
+        Assert.AreEqual(new OemUsbKey(66, "Left Space", 29), jp.Single(k => k.Index == 66));
+        Assert.AreEqual(new OemUsbKey(87, "]", 87), jp.Single(k => k.Index == 87));
     }
 }

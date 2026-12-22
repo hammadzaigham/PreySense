@@ -254,15 +254,123 @@ public class ClubmanRgbProtocolTests
         Assert.AreEqual(0x00998877u, sliced[2]);
     }
 
+    [TestMethod]
+    public void TransientPseeFailure_DoesNotLatchPermanentFailure_AndRecoversOnRetry()
+    {
+        var caps = new AcerEcLightingCapabilities(2, 81, Keyboard: true, Lightbars: false, KeyboardZoneCount: 3);
+        var schema = new EcWmiSchema(LedMaskAsUInt64: true, ZoneColorAsUInt32: true, GetBacklightTakesInput: false);
+        var memory = new FakePhysicalMemory { ByteValue = 0x65, FailReads = true };
+        var calls = new List<string>();
+
+        using (var device = new AcerEcLightingDevice(
+            caps, 0, 3, (m, _) => calls.Add(m), schema: schema, physicalMemoryProvider: () => memory, requiresPseeEnable: true))
+        {
+            // First attempt fails physical read; WMI writes must still run and failure must NOT latch.
+            device.ApplyColors([1u, 2u, 3u], 80);
+            Assert.HasCount(5, calls);
+            Assert.IsFalse(device.VerifyPseeReadback().Verified);
+
+            // Second attempt reads successfully, fails write; WMI fallback still proceeds and failure still does NOT latch.
+            calls.Clear();
+            memory.FailReads = false;
+            memory.FailWrites = true;
+            device.ApplyMode(1, 3, 80, 1, 0xFF, 0x00, 0x00);
+            Assert.HasCount(2, calls);
+            Assert.IsFalse(device.VerifyPseeReadback().Verified);
+
+            // Third attempt succeeds once physical memory write recovers, and enables PSEE with readback.
+            calls.Clear();
+            memory.FailWrites = false;
+            device.ApplyColors([4u, 5u, 6u], 90);
+            Assert.HasCount(5, calls);
+            Assert.AreEqual((byte)0x75, memory.ByteValue);
+            var verify = device.VerifyPseeReadback();
+            Assert.IsTrue(verify.Supported);
+            Assert.IsTrue(verify.Verified);
+            Assert.AreEqual((byte)0x75, verify.RegisterValue);
+        }
+
+        Assert.AreEqual((byte)0x65, memory.ByteValue, "Dispose must still clear PSEE bit 4 once PreySense acquired ownership.");
+    }
+
+    [TestMethod]
+    public void PostWmiPseeReadback_DetectsClearedBitAndReenables_AndReportsPlatformSupport()
+    {
+        var caps = new AcerEcLightingCapabilities(2, 81, Keyboard: true, Lightbars: false, KeyboardZoneCount: 3);
+        var schema = new EcWmiSchema(LedMaskAsUInt64: true, ZoneColorAsUInt32: true, GetBacklightTakesInput: false);
+        var memory = new FakePhysicalMemory { ByteValue = 0x24 };
+
+        using (var device = new AcerEcLightingDevice(
+            caps,
+            sideSelector: 0,
+            count: 3,
+            (method, _) =>
+            {
+                // Simulate firmware/SMM clearing PSEE bit 4 during SetGamingKBBacklight.
+                if (method == "SetGamingKBBacklight")
+                    memory.ByteValue &= unchecked((byte)~AcerEcLightingProtocol.ClubmanPseeBitMask);
+            },
+            schema: schema,
+            physicalMemoryProvider: () => memory,
+            requiresPseeEnable: true))
+        {
+            device.ApplyColors([0x11u, 0x22u, 0x33u], 100);
+            Assert.AreEqual((byte)0x34, memory.ByteValue, "Post-WMI PSEE readback must detect the cleared bit and re-enable it.");
+            Assert.AreEqual(2, memory.WriteCount);
+
+            device.ApplyMode(1, 3, 75, 1, 0xAA, 0xBB, 0xCC);
+            Assert.AreEqual((byte)0x34, memory.ByteValue, "ApplyMode must also verify and restore PSEE after WMI writes.");
+            Assert.AreEqual(3, memory.WriteCount);
+
+            // Simulate firmware clearing PSEE externally after WMI finished.
+            memory.ByteValue = 0x24;
+            var afterDrop = device.VerifyPseeReadback();
+            Assert.IsTrue(afterDrop.Supported);
+            Assert.IsFalse(afterDrop.Verified);
+            Assert.AreEqual((byte)0x24, afterDrop.RegisterValue);
+        }
+
+        using var nonClubman = new AcerEcLightingDevice(
+            caps, 0, 3, (_, _) => { }, schema: schema, physicalMemoryProvider: () => memory, requiresPseeEnable: false);
+        var notApplicable = nonClubman.VerifyPseeReadback();
+        Assert.IsFalse(notApplicable.Supported);
+        Assert.IsFalse(notApplicable.Verified);
+    }
+
+    [TestMethod]
+    public void FrameStreaming_ThrottlesRepeatedPseeReads_WhenPhysicalMemoryFails()
+    {
+        var caps = new AcerEcLightingCapabilities(2, 81, Keyboard: true, Lightbars: false, KeyboardZoneCount: 3);
+        var schema = new EcWmiSchema(LedMaskAsUInt64: true, ZoneColorAsUInt32: true, GetBacklightTakesInput: false);
+        var memory = new FakePhysicalMemory { ByteValue = 0x24, FailReads = true };
+
+        using var device = new AcerEcLightingDevice(
+            caps, 0, 3, (_, _) => { }, schema: schema, physicalMemoryProvider: () => memory, requiresPseeEnable: true);
+
+        for (int frame = 0; frame < 10; frame++)
+            device.ApplyFrameColors([1u, 2u, 3u], 80);
+
+        Assert.AreEqual(1, memory.ReadCount,
+            "Continuous frame streaming must throttle failed PSEE reads rather than polling physical memory every frame.");
+
+        // Explicit write must still retry immediately without waiting for the frame cooldown.
+        memory.FailReads = false;
+        device.ApplyColors([4u, 5u, 6u], 80);
+        Assert.AreEqual((byte)0x34, memory.ByteValue);
+    }
+
     private sealed class FakePhysicalMemory : IPhysicalMemoryByteAccess
     {
         public byte ByteValue { get; set; }
+        public bool FailReads { get; set; }
         public bool FailWrites { get; set; }
+        public int ReadCount { get; private set; }
         public int WriteCount { get; private set; }
 
         public bool ReadPhysicalByte(ulong physicalAddress, out byte value)
         {
-            if (physicalAddress != AcerEcLightingProtocol.ClubmanPseePhysicalAddress)
+            ReadCount++;
+            if (FailReads || physicalAddress != AcerEcLightingProtocol.ClubmanPseePhysicalAddress)
             {
                 value = 0;
                 return false;

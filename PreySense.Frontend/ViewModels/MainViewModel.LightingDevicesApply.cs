@@ -92,12 +92,15 @@ public partial class MainViewModel
         }
     }
 
+    private volatile string? _lastExtendedKeyboardApplyError;
+
     private async Task RestoreExtendedLightingAfterAsync(Task keyboardStartup)
     {
         try
         {
             await keyboardStartup.ConfigureAwait(false);
             if (_disposed || _hw is not IExtendedLightingHardware hardware) return;
+            _lastExtendedKeyboardApplyError = null;
             bool wroteSharedHid = await Task.Run(() =>
             {
                 var devices = hardware.DiscoverLightingDevices();
@@ -140,7 +143,12 @@ public partial class MainViewModel
                             hardware.ApplyLightingDevice(device.Id, ModeKeyLighting.ResolveForApply(settings, ActivePowerMode, lighting.PowerModeColors, lighting.ModeBrightness));
                             wroteAcerHid |= IsAcerHidLightingDevice(device.Id);
                         }
-                        catch (Exception ex) { AppLogger.Log($"Saved device lighting unavailable ({device.Name}): {ex.Message}"); }
+                        catch (Exception ex)
+                        {
+                            if (string.Equals(device.Kind, "Keyboard", StringComparison.OrdinalIgnoreCase))
+                                _lastExtendedKeyboardApplyError = ex.Message;
+                            AppLogger.Log($"Saved device lighting unavailable ({device.Name}): {ex.Message}");
+                        }
                     }
                     return wroteAcerHid && useLegacyEditors && HasFourZoneKeyboard(devices);
                 }
@@ -149,38 +157,139 @@ public partial class MainViewModel
         }
         catch (Exception ex)
         {
+            _lastExtendedKeyboardApplyError = ex.Message;
             AppLogger.Error($"Could not restore saved device lighting: {ex}");
         }
     }
 
     /// <summary>Firmware can overwrite any LED during a mode transition, even when the desired color is unchanged.</summary>
     private int _modeLightingRestoreRevision;
+    private int _userLightingEditRevision;
 
-    private void ScheduleHotkeyLightingRestoreAfterModeSwitch(bool reapplySavedLightingOnResume = false)
+    internal IReadOnlyList<TimeSpan> ResumeLightingRecoveryDelays { get; set; } =
+        [ModeKeyLighting.EcModeTransitionDelay, TimeSpan.FromMilliseconds(1500), TimeSpan.FromMilliseconds(2500)];
+
+    internal Func<(bool Supported, bool Verified, string Transport, string Detail)>? ResumeLightingVerificationProvider { get; set; }
+
+    internal Task? LastResumeLightingRecoveryTask { get; private set; }
+
+    internal void NoteUserLightingSelectionChanged() =>
+        System.Threading.Interlocked.Increment(ref _userLightingEditRevision);
+
+    private bool IsRestoreCurrent(int restoreRevision, int userEditRevision) =>
+        !_disposed
+        && restoreRevision == System.Threading.Volatile.Read(ref _modeLightingRestoreRevision)
+        && userEditRevision == System.Threading.Volatile.Read(ref _userLightingEditRevision);
+
+    private void ReassertResumeLightingTransportState()
+    {
+        if (_hw is not ProductionHardwareService prodLighting)
+            return;
+        prodLighting.Wmi.OemLighting.ReassertPlatformEnablement();
+        prodLighting.Wmi.ResetKeyboardLightingTransport();
+        prodLighting.Wmi.ResetHardwareTimeoutSuppression();
+        prodLighting.LightingEngine.InvalidateAllSinks();
+        PreySense.Helpers.KeyboardActivity.NoteActivity();
+        prodLighting.LightingEngine.WakeFromInput();
+    }
+
+    private void VerifyResumeLightingOutcome(
+        out string transport,
+        out bool pseeSupported,
+        out bool pseeVerified,
+        out string pseeDetail,
+        out string? error)
+    {
+        error = _lastNonFrameLightingApplyError ?? _lastExtendedKeyboardApplyError;
+        if (ResumeLightingVerificationProvider is { } provider)
+        {
+            var custom = provider();
+            pseeSupported = custom.Supported;
+            pseeVerified = custom.Verified;
+            transport = string.IsNullOrWhiteSpace(custom.Transport) ? "custom" : custom.Transport;
+            pseeDetail = string.IsNullOrWhiteSpace(custom.Detail)
+                ? (pseeSupported ? (pseeVerified ? "verified" : "unverified") : "N/A")
+                : custom.Detail;
+            return;
+        }
+
+        if (_hw is ProductionHardwareService prod)
+        {
+            transport = prod.Wmi.DescribeKeyboardLightingTransport();
+            var psee = prod.Wmi.VerifyKeyboardPseeReadback();
+            pseeSupported = psee.Supported;
+            pseeVerified = psee.Verified;
+            pseeDetail = psee.Summary;
+            bool engineRunning = prod.LightingEngine.IsRunning;
+            if (engineRunning && !string.IsNullOrWhiteSpace(prod.LightingEngine.LastError))
+                error ??= prod.LightingEngine.LastError;
+            else if (!engineRunning && prod.IsRgbAvailable && !prod.Wmi.LastKeyboardWriteSucceeded)
+                error ??= "keyboard lighting transport write was not confirmed";
+            return;
+        }
+
+        transport = _hw.IsRgbAvailable ? "IHardwareService" : "none";
+        pseeSupported = false;
+        pseeVerified = false;
+        pseeDetail = "N/A";
+    }
+
+    private void ScheduleHotkeyLightingRestoreAfterModeSwitch(
+        bool reapplySavedLightingOnResume = false,
+        int? expectedUserEditRevision = null)
     {
         if (_disposed || _dispatcher == null) return;
         int revision = System.Threading.Interlocked.Increment(ref _modeLightingRestoreRevision);
-        _ = Task.Run(async () =>
+        int userRevision = expectedUserEditRevision ?? System.Threading.Volatile.Read(ref _userLightingEditRevision);
+        Task recoveryTask = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(ModeKeyLighting.EcModeTransitionDelay).ConfigureAwait(false);
-                if (_disposed || revision != System.Threading.Volatile.Read(ref _modeLightingRestoreRevision)) return;
-                bool reappliedAll = false;
-                await _dispatcher.InvokeAsync(() =>
+                if (!reapplySavedLightingOnResume)
                 {
-                    if (_disposed || revision != System.Threading.Volatile.Read(ref _modeLightingRestoreRevision))
-                        return Task.CompletedTask;
-                    if (reapplySavedLightingOnResume)
+                    await Task.Delay(ModeKeyLighting.EcModeTransitionDelay).ConfigureAwait(false);
+                    if (!IsRestoreCurrent(revision, userRevision)) return;
+                    await _dispatcher.InvokeAsync(() =>
                     {
-                        if (_hw is ProductionHardwareService prodLighting)
-                        {
-                            prodLighting.Wmi.OemLighting.ReassertPlatformEnablement();
-                            prodLighting.Wmi.ResetHardwareTimeoutSuppression();
-                            prodLighting.LightingEngine.InvalidateAllSinks();
-                            PreySense.Helpers.KeyboardActivity.NoteActivity();
-                            prodLighting.LightingEngine.WakeFromInput();
-                        }
+                        if (!IsRestoreCurrent(revision, userRevision))
+                            return Task.CompletedTask;
+                        if (_zoneHexColors != null) UpdateKeyboardForMode(ActivePowerMode);
+                        return ApplySharedModePaletteAsync(restoreSyncedCover: true);
+                    }).Task.Unwrap().ConfigureAwait(false);
+                    if (IsRestoreCurrent(revision, userRevision) && ReapplyExtendedModeLighting())
+                        await QueueLighting(LightingWork.Timeout).ConfigureAwait(false);
+                    return;
+                }
+
+                var delays = ResumeLightingRecoveryDelays;
+                int maxAttempts = delays.Count > 0 ? delays.Count : 1;
+                int minConfirmationAttempts = Math.Min(2, maxAttempts);
+                for (int attempt = 1; attempt <= maxAttempts; attempt++)
+                {
+                    TimeSpan delay = delays.Count > 0 ? delays[attempt - 1] : ModeKeyLighting.EcModeTransitionDelay;
+                    if (!IsRestoreCurrent(revision, userRevision))
+                    {
+                        if (!_disposed && userRevision != System.Threading.Volatile.Read(ref _userLightingEditRevision))
+                            AppLogger.Info($"Resume lighting recovery cancelled (PID {Environment.ProcessId}, reason=superseded by user lighting selection).");
+                        return;
+                    }
+                    if (delay > TimeSpan.Zero)
+                        await Task.Delay(delay).ConfigureAwait(false);
+                    if (!IsRestoreCurrent(revision, userRevision))
+                    {
+                        if (!_disposed && userRevision != System.Threading.Volatile.Read(ref _userLightingEditRevision))
+                            AppLogger.Info($"Resume lighting recovery cancelled (PID {Environment.ProcessId}, reason=superseded by user lighting selection).");
+                        return;
+                    }
+
+                    bool reappliedAll = false;
+                    int timeoutSeconds = KbdTimeoutSeconds;
+                    await _dispatcher.InvokeAsync(() =>
+                    {
+                        if (!IsRestoreCurrent(revision, userRevision))
+                            return Task.CompletedTask;
+                        timeoutSeconds = KbdTimeoutSeconds;
+                        ReassertResumeLightingTransportState();
                         if (!string.Equals(_lightingEffectTag, "MODE", StringComparison.OrdinalIgnoreCase)
                             && !string.Equals(_lightingEffectTag, "HW:Mode", StringComparison.OrdinalIgnoreCase)
                             && !(IsPerKeyKeyboard && IsModeKeyFollowMode))
@@ -188,16 +297,75 @@ public partial class MainViewModel
                             reappliedAll = true;
                             return ApplySavedLightingAsync();
                         }
+                        if (_zoneHexColors != null) UpdateKeyboardForMode(ActivePowerMode);
+                        return ApplySharedModePaletteAsync(restoreSyncedCover: true);
+                    }).Task.Unwrap().ConfigureAwait(false);
+
+                    if (!IsRestoreCurrent(revision, userRevision))
+                    {
+                        if (!_disposed && userRevision != System.Threading.Volatile.Read(ref _userLightingEditRevision))
+                            AppLogger.Info($"Resume lighting recovery cancelled (PID {Environment.ProcessId}, reason=superseded by user lighting selection).");
+                        return;
                     }
-                    if (_zoneHexColors != null) UpdateKeyboardForMode(ActivePowerMode);
-                    return ApplySharedModePaletteAsync(restoreSyncedCover: true);
-                }).Task.Unwrap().ConfigureAwait(false);
-                if (!reappliedAll && !_disposed && revision == System.Threading.Volatile.Read(ref _modeLightingRestoreRevision)
-                    && ReapplyExtendedModeLighting())
-                    await QueueLighting(LightingWork.Timeout).ConfigureAwait(false);
+
+                    if (!reappliedAll && IsRestoreCurrent(revision, userRevision))
+                    {
+                        _ = ReapplyExtendedModeLighting();
+                        if (IsRestoreCurrent(revision, userRevision))
+                            await QueueLighting(LightingWork.Timeout).ConfigureAwait(false);
+                    }
+
+                    if (!IsRestoreCurrent(revision, userRevision))
+                    {
+                        if (!_disposed && userRevision != System.Threading.Volatile.Read(ref _userLightingEditRevision))
+                            AppLogger.Info($"Resume lighting recovery cancelled (PID {Environment.ProcessId}, reason=superseded by user lighting selection).");
+                        return;
+                    }
+
+                    await Task.Run(() =>
+                    {
+                        try { _hw.SetKbdBacklightTimeoutSeconds(timeoutSeconds); }
+                        catch (Exception ex) { AppLogger.Log($"Resume keyboard timeout restore failed: {ex.Message}"); }
+                    }).ConfigureAwait(false);
+
+                    if (!IsRestoreCurrent(revision, userRevision))
+                        return;
+
+                    if (_hw is ProductionHardwareService prodWait && prodWait.LightingEngine.IsRunning)
+                    {
+                        VerifyResumeLightingOutcome(out _, out bool sup, out bool ver, out _, out _);
+                        if (sup && !ver)
+                            await Task.Delay(150).ConfigureAwait(false);
+                        if (!IsRestoreCurrent(revision, userRevision))
+                            return;
+                    }
+
+                    VerifyResumeLightingOutcome(out string transport, out bool pseeSupported, out bool pseeVerified, out string pseeDetail, out string? error);
+                    string pseeLog = pseeSupported ? $"{(pseeVerified ? "Verified" : "Failed")} ({pseeDetail})" : "N/A";
+
+                    if (error is null && (!pseeSupported || pseeVerified))
+                    {
+                        if (attempt >= minConfirmationAttempts)
+                        {
+                            AppLogger.Info($"Resume lighting recovery succeeded (PID {Environment.ProcessId}, attempt={attempt}/{maxAttempts}, transport={transport}, psee={pseeLog}).");
+                            return;
+                        }
+                        AppLogger.Info($"Resume lighting recovery attempt {attempt}/{maxAttempts} verified (PID {Environment.ProcessId}, transport={transport}, psee={pseeLog}); scheduling delayed confirmation.");
+                    }
+                    else if (attempt < maxAttempts)
+                    {
+                        AppLogger.Warn($"Resume lighting recovery attempt {attempt}/{maxAttempts} incomplete (PID {Environment.ProcessId}, transport={transport}, psee={pseeLog}, result={error ?? "unverified"}); retrying.");
+                    }
+                    else
+                    {
+                        AppLogger.Warn($"Resume lighting recovery exhausted after {maxAttempts} attempts (PID {Environment.ProcessId}, transport={transport}, psee={pseeLog}, result={error ?? "unverified"}).");
+                    }
+                }
             }
             catch (Exception ex) { AppLogger.Log($"Lighting restore after mode switch failed: {ex.Message}"); }
         });
+        if (reapplySavedLightingOnResume)
+            LastResumeLightingRecoveryTask = recoveryTask;
     }
 
     private static bool IsAcerHidLightingDevice(string id) => id.StartsWith("acer-hid-", StringComparison.OrdinalIgnoreCase);

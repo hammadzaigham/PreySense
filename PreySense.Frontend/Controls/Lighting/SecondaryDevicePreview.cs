@@ -28,6 +28,7 @@ public sealed class SecondaryDevicePreview : FrameworkElement
     private readonly DispatcherTimer _animTimer;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly List<Rect> _segmentHitRects = [];
+    private readonly ContinuousHeliosLightBarArtwork _continuousLightBarArtwork = new();
     private readonly EngineRgb[] _liveSyncedCells = new EngineRgb[EngineFrame.CellCount];
     private INotifyCollectionChanged? _subscribedCollection;
     private int _hoveredSegment = -1;
@@ -76,8 +77,15 @@ public sealed class SecondaryDevicePreview : FrameworkElement
         nameof(ShowInteractiveLeds), typeof(bool), typeof(SecondaryDevicePreview),
         new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender, (d, _) => ((SecondaryDevicePreview)d).UpdateCursor()));
 
+    internal ContinuousHeliosLightBarArtwork ContinuousLightBarArtwork => _continuousLightBarArtwork;
+    internal IReadOnlyList<Rect> SegmentHitRects => _segmentHitRects;
+
     public static readonly DependencyProperty IsNeoLogoProperty = DependencyProperty.Register(
         nameof(IsNeoLogo), typeof(bool), typeof(SecondaryDevicePreview),
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty IsContinuousLightBarProperty = DependencyProperty.Register(
+        nameof(IsContinuousLightBar), typeof(bool), typeof(SecondaryDevicePreview),
         new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
 
     public static readonly DependencyProperty SoftwareEffectIdProperty = DependencyProperty.Register(
@@ -108,6 +116,12 @@ public sealed class SecondaryDevicePreview : FrameworkElement
     {
         get => (bool)GetValue(IsNeoLogoProperty);
         set => SetValue(IsNeoLogoProperty, value);
+    }
+
+    public bool IsContinuousLightBar
+    {
+        get => (bool)GetValue(IsContinuousLightBarProperty);
+        set => SetValue(IsContinuousLightBarProperty, value);
     }
 
     public string? SoftwareEffectId
@@ -418,6 +432,9 @@ public sealed class SecondaryDevicePreview : FrameworkElement
             case SecondaryDevicePreviewKind.CoverLogo:
                 RenderCoverLogo(dc, w, h, color, level);
                 break;
+            case SecondaryDevicePreviewKind.BaseLogo:
+                RenderBaseLogo(dc, w, h, color, level);
+                break;
             default:
                 RenderLightBar(dc, w, h, color, level);
                 break;
@@ -614,17 +631,31 @@ public sealed class SecondaryDevicePreview : FrameworkElement
             new Pen(new SolidColorBrush(Color.FromRgb(40, 45, 56)), 0.8), hingeRect, 2, 2);
 
         // All Helios / Predator cover logos use the 6-bar Predator lid emblem centered on the lid
-        Point emblemCenter = new(cx, cy - 4);
-        var geom = RgbKeyboardLayout.PredatorNeoEmblemGeometry;
+        RenderEmblem(dc, RgbKeyboardLayout.PredatorNeoEmblemGeometry, new Point(cx, cy - 4), 62.0, color, level);
+    }
+
+    private static void RenderBaseLogo(DrawingContext dc, double w, double h, Color color, double level)
+    {
+        double targetSize = Math.Clamp(Math.Min(w, h) * 0.72, 48.0, 96.0);
+        RenderEmblem(dc, RgbKeyboardLayout.PredatorEmblemGeometry, new Point(w * 0.5, h * 0.5), targetSize, color, level);
+    }
+
+    private static void RenderEmblem(
+        DrawingContext dc,
+        Geometry geom,
+        Point emblemCenter,
+        double targetSize,
+        Color color,
+        double level)
+    {
         Rect bounds = geom.Bounds;
-        double targetSize = 62.0;
         double scale = targetSize / Math.Max(bounds.Width, bounds.Height);
 
         bool isLit = level > 0.01 && (color.R > 0 || color.G > 0 || color.B > 0);
         Color emblemFill = isLit
             ? Blend(Color.FromRgb(42, 47, 58), Brighten(color, level), Math.Clamp(0.28 + level * 0.72, 0, 1))
             : Color.FromRgb(46, 52, 63);
-        Pen? emblemPen = isLit
+        Pen emblemPen = isLit
             ? new Pen(new SolidColorBrush(Blend(emblemFill, Colors.White, 0.25 * level)), 0.5)
             : new Pen(new SolidColorBrush(Color.FromRgb(64, 71, 84)), 0.5);
 
@@ -800,6 +831,67 @@ public sealed class SecondaryDevicePreview : FrameworkElement
         dc.Pop();
     }
 
+    private static readonly Pen SelectedSegmentPen = CreateFrozenPen(Brushes.White, 1.8);
+    private static readonly Pen HoveredSegmentPen = CreateFrozenPen(new SolidColorBrush(Color.FromArgb(180, 255, 255, 255)), 1.2);
+
+    private static Pen CreateFrozenPen(Brush brush, double thickness)
+    {
+        if (brush.CanFreeze) brush.Freeze();
+        var pen = new Pen(brush, thickness);
+        pen.Freeze();
+        return pen;
+    }
+
+    private void RenderContinuousHeliosLightBar(
+        DrawingContext dc,
+        double w,
+        double h,
+        double level,
+        int count,
+        IList<LightingLedEditor>? list,
+        Func<double, Color> sampleAt)
+    {
+        const double svgW = ContinuousHeliosLightBarArtwork.Width;
+        const double svgH = ContinuousHeliosLightBarArtwork.Height;
+        double targetW = Math.Min(560.0, w - 36.0);
+        double scale = targetW / svgW;
+        double drawW = svgW * scale;
+        double drawH = svgH * scale;
+        double originX = (w - drawW) * 0.5;
+        double originY = (h - drawH) * 0.5 + 4.0;
+
+        double ledLeft = originX + ContinuousHeliosLightBarArtwork.LedLeft * scale;
+        double ledWidth = (ContinuousHeliosLightBarArtwork.LedRight - ContinuousHeliosLightBarArtwork.LedLeft) * scale;
+        double segW = ledWidth / count;
+        for (int i = 0; i < count; i++)
+            _segmentHitRects.Add(new Rect(ledLeft + i * segW, originY, segW, drawH));
+
+        dc.PushTransform(new TranslateTransform(originX, originY));
+        dc.PushTransform(new ScaleTransform(scale, scale));
+        _continuousLightBarArtwork.Draw(dc, level, count, sampleAt);
+        dc.Pop();
+        dc.Pop();
+
+        DrawInteractiveSegmentOutlines(dc, count, list);
+    }
+
+    private void DrawInteractiveSegmentOutlines(DrawingContext dc, int count, IList<LightingLedEditor>? list)
+    {
+        if (!ShowInteractiveLeds || list is not { Count: > 0 })
+            return;
+
+        for (int i = 0; i < count && i < list.Count && i < _segmentHitRects.Count; i++)
+        {
+            var segRect = _segmentHitRects[i];
+            bool isSelected = ReferenceEquals(list[i], SelectedLed);
+            bool isHovered = i == _hoveredSegment;
+            if (isSelected)
+                dc.DrawRoundedRectangle(null, SelectedSegmentPen, new Rect(segRect.Left + 1, segRect.Top + 1, segRect.Width - 2, segRect.Height - 2), 3, 3);
+            else if (isHovered)
+                dc.DrawRoundedRectangle(null, HoveredSegmentPen, new Rect(segRect.Left + 1, segRect.Top + 1, segRect.Width - 2, segRect.Height - 2), 3, 3);
+        }
+    }
+
     private void RenderLightBar(DrawingContext dc, double w, double h, Color color, double level)
     {
         double cx = w * 0.5;
@@ -880,6 +972,12 @@ public sealed class SecondaryDevicePreview : FrameworkElement
             int idx0 = (int)Math.Floor(scaled);
             int idx1 = Math.Min(count - 1, idx0 + 1);
             return Blend(segColors[idx0], segColors[idx1], scaled - idx0);
+        }
+
+        if (!IsNeoLogo && IsContinuousLightBar)
+        {
+            RenderContinuousHeliosLightBar(dc, w, h, level, count, list, SampleAt);
+            return;
         }
 
         if (!IsNeoLogo)
@@ -1102,19 +1200,7 @@ public sealed class SecondaryDevicePreview : FrameworkElement
         }
 
         // Interactive segment selection/hover indicators
-        if (ShowInteractiveLeds && list is { Count: > 0 })
-        {
-            for (int i = 0; i < count && i < list.Count; i++)
-            {
-                var segRect = _segmentHitRects[i];
-                bool isSelected = ReferenceEquals(list[i], SelectedLed);
-                bool isHovered = i == _hoveredSegment;
-                if (isSelected)
-                    dc.DrawRoundedRectangle(null, new Pen(Brushes.White, 1.8), new Rect(segRect.Left + 1, segRect.Top + 1, segRect.Width - 2, segRect.Height - 2), 3, 3);
-                else if (isHovered)
-                    dc.DrawRoundedRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(180, 255, 255, 255)), 1.2), new Rect(segRect.Left + 1, segRect.Top + 1, segRect.Width - 2, segRect.Height - 2), 3, 3);
-            }
-        }
+        DrawInteractiveSegmentOutlines(dc, count, list);
 
         dc.Pop();
     }

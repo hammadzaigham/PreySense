@@ -8,7 +8,7 @@
 
 Performance tuning, cooling, lighting, game profiles, and hardware monitoring in one portable Windows application.
 
-[**Download PreySense**](https://github.com/hammadzaigham/PreySense/releases/latest) · [User Guide](docs/user-guide/README.md) · [Release Notes](https://github.com/hammadzaigham/PreySense/releases) · [Documentation](docs/README.md)
+[**Download PreySense**](https://github.com/hammadzaigham/PreySense/releases/latest) · [User Guide](docs/user-guide/README.md) · [Release Notes](https://github.com/hammadzaigham/PreySense/releases) · [Documentation](docs/README.md) · [简体中文](README.zh-CN.md)
 
 [![Latest release](https://img.shields.io/github/v/release/hammadzaigham/PreySense?label=Release)](https://github.com/hammadzaigham/PreySense/releases/latest)
 ![Windows x64](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4)

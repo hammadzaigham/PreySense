@@ -2484,4 +2484,646 @@
   <data name="Fan_Response_Smooth" xml:space="preserve">
     <value>平滑</value>
   </data>
+  <data name="Lighting_Mode_Wave" xml:space="preserve">
+    <value>波浪</value>
+  </data>
+  <data name="Lighting_Mode_Shifting" xml:space="preserve">
+    <value>流光漸變</value>
+  </data>
+  <data name="Lighting_Mode_Meteor" xml:space="preserve">
+    <value>流星</value>
+  </data>
+  <data name="Lighting_Mode_Twinkling" xml:space="preserve">
+    <value>閃爍星光</value>
+  </data>
+  <data name="Lighting_Mode_Flash" xml:space="preserve">
+    <value>閃爍</value>
+  </data>
+  <data name="Lighting_Mode_Rainbow" xml:space="preserve">
+    <value>彩虹</value>
+  </data>
+  <data name="Lighting_Mode_Spectrum" xml:space="preserve">
+    <value>頻譜</value>
+  </data>
+  <data name="Lighting_Mode_Music" xml:space="preserve">
+    <value>音樂</value>
+  </data>
+  <data name="Lighting_Mode_Direct" xml:space="preserve">
+    <value>直連</value>
+  </data>
+  <data name="Lighting_Mode_Snake" xml:space="preserve">
+    <value>貪食蛇</value>
+  </data>
+  <data name="Lighting_Mode_Disco" xml:space="preserve">
+    <value>迪斯可</value>
+  </data>
+  <data name="Lighting_Mode_Scanner" xml:space="preserve">
+    <value>掃描</value>
+  </data>
+  <data name="Lighting_Mode_Strobe" xml:space="preserve">
+    <value>頻閃</value>
+  </data>
+  <data name="Lighting_Mode_Raindrop" xml:space="preserve">
+    <value>雨滴</value>
+  </data>
+  <data name="Lighting_Mode_Lightning" xml:space="preserve">
+    <value>閃電</value>
+  </data>
+  <data name="Lighting_Mode_Spot" xml:space="preserve">
+    <value>聚光</value>
+  </data>
+  <data name="Lighting_Mode_Star" xml:space="preserve">
+    <value>星光</value>
+  </data>
+  <data name="Lighting_Mode_Fireball" xml:space="preserve">
+    <value>火球</value>
+  </data>
+  <data name="Lighting_Mode_Snow" xml:space="preserve">
+    <value>飄雪</value>
+  </data>
+  <data name="Lighting_Mode_Heartbeat" xml:space="preserve">
+    <value>心跳</value>
+  </data>
+  <data name="Lighting_Mode_Dazzling" xml:space="preserve">
+    <value>炫彩</value>
+  </data>
+  <data name="Lighting_Mode_Matrix" xml:space="preserve">
+    <value>矩陣</value>
+  </data>
+  <data name="Lighting_Mode_Swiping" xml:space="preserve">
+    <value>橫掃</value>
+  </data>
+  <data name="Lighting_Mode_Racing" xml:space="preserve">
+    <value>極速流光</value>
+  </data>
+  <data name="Lighting_Mode_Sprouting" xml:space="preserve">
+    <value>萌芽</value>
+  </data>
+  <data name="Lighting_Mode_PingPong" xml:space="preserve">
+    <value>桌球</value>
+  </data>
+  <data name="Lighting_Mode_RowWave" xml:space="preserve">
+    <value>行波浪</value>
+  </data>
+  <data name="Lighting_Mode_LightShow" xml:space="preserve">
+    <value>燈光秀</value>
+  </data>
+  <data name="Lighting_Mode_SnakeRainbow" xml:space="preserve">
+    <value>彩虹貪食蛇</value>
+  </data>
+  <data name="Lighting_Mode_Stack" xml:space="preserve">
+    <value>堆疊</value>
+  </data>
+  <data name="Lighting_Mode_MotionPoint" xml:space="preserve">
+    <value>動態光點</value>
+  </data>
+  <data name="Lighting_Mode_ZoomIn" xml:space="preserve">
+    <value>放大</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_breathing" xml:space="preserve">
+    <value>呼吸（硬體）</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_neon" xml:space="preserve">
+    <value>霓虹波（硬體）</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_wave" xml:space="preserve">
+    <value>彩虹波（硬體）</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_ripple" xml:space="preserve">
+    <value>漣漪（硬體）</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_zoom" xml:space="preserve">
+    <value>縮放（硬體）</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_snake" xml:space="preserve">
+    <value>貪食蛇（硬體）</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_disco" xml:space="preserve">
+    <value>迪斯可（硬體）</value>
+  </data>
+  <data name="Lighting_Fx_kb_static" xml:space="preserve">
+    <value>靜態</value>
+  </data>
+  <data name="Lighting_Fx_kb_breathing" xml:space="preserve">
+    <value>呼吸</value>
+  </data>
+  <data name="Lighting_Fx_kb_wave" xml:space="preserve">
+    <value>波浪</value>
+  </data>
+  <data name="Lighting_Fx_kb_snake" xml:space="preserve">
+    <value>貪食蛇</value>
+  </data>
+  <data name="Lighting_Fx_kb_ripple" xml:space="preserve">
+    <value>漣漪</value>
+  </data>
+  <data name="Lighting_Fx_kb_neon" xml:space="preserve">
+    <value>霓虹</value>
+  </data>
+  <data name="Lighting_Fx_kb_raindrop" xml:space="preserve">
+    <value>雨滴</value>
+  </data>
+  <data name="Lighting_Fx_kb_lightning" xml:space="preserve">
+    <value>閃電</value>
+  </data>
+  <data name="Lighting_Fx_kb_spot" xml:space="preserve">
+    <value>聚光</value>
+  </data>
+  <data name="Lighting_Fx_kb_star" xml:space="preserve">
+    <value>星光</value>
+  </data>
+  <data name="Lighting_Fx_kb_fireball" xml:space="preserve">
+    <value>火球</value>
+  </data>
+  <data name="Lighting_Fx_kb_snow" xml:space="preserve">
+    <value>飄雪</value>
+  </data>
+  <data name="Lighting_Fx_kb_heartbeat" xml:space="preserve">
+    <value>心跳</value>
+  </data>
+  <data name="Lighting_Fx_static" xml:space="preserve">
+    <value>靜態純色</value>
+  </data>
+  <data name="Lighting_Fx_custom" xml:space="preserve">
+    <value>自訂按鍵塗色</value>
+  </data>
+  <data name="Lighting_Fx_animation" xml:space="preserve">
+    <value>自訂動畫</value>
+  </data>
+  <data name="Lighting_Fx_startup_show" xml:space="preserve">
+    <value>開機燈光秀</value>
+  </data>
+  <data name="Lighting_Fx_aurora" xml:space="preserve">
+    <value>極光</value>
+  </data>
+  <data name="Lighting_Fx_breathing" xml:space="preserve">
+    <value>呼吸</value>
+  </data>
+  <data name="Lighting_Fx_fire" xml:space="preserve">
+    <value>火焰</value>
+  </data>
+  <data name="Lighting_Fx_fireball" xml:space="preserve">
+    <value>火球</value>
+  </data>
+  <data name="Lighting_Fx_gradient" xml:space="preserve">
+    <value>漸層</value>
+  </data>
+  <data name="Lighting_Fx_heartbeat" xml:space="preserve">
+    <value>心跳</value>
+  </data>
+  <data name="Lighting_Fx_lightning" xml:space="preserve">
+    <value>閃電</value>
+  </data>
+  <data name="Lighting_Fx_matrix" xml:space="preserve">
+    <value>駭客任務雨</value>
+  </data>
+  <data name="Lighting_Fx_neon" xml:space="preserve">
+    <value>霓虹</value>
+  </data>
+  <data name="Lighting_Fx_pulse" xml:space="preserve">
+    <value>低音脈衝</value>
+  </data>
+  <data name="Lighting_Fx_radar" xml:space="preserve">
+    <value>雷達掃描</value>
+  </data>
+  <data name="Lighting_Fx_rainbow" xml:space="preserve">
+    <value>彩虹波浪</value>
+  </data>
+  <data name="Lighting_Fx_raindrop" xml:space="preserve">
+    <value>雨滴</value>
+  </data>
+  <data name="Lighting_Fx_reactive" xml:space="preserve">
+    <value>按鍵響應</value>
+  </data>
+  <data name="Lighting_Fx_ripple" xml:space="preserve">
+    <value>打字漣漪</value>
+  </data>
+  <data name="Lighting_Fx_ripples" xml:space="preserve">
+    <value>水波漣漪</value>
+  </data>
+  <data name="Lighting_Fx_snake" xml:space="preserve">
+    <value>貪食蛇</value>
+  </data>
+  <data name="Lighting_Fx_snow" xml:space="preserve">
+    <value>飄雪</value>
+  </data>
+  <data name="Lighting_Fx_spectrum" xml:space="preserve">
+    <value>音樂頻譜</value>
+  </data>
+  <data name="Lighting_Fx_spotlight" xml:space="preserve">
+    <value>聚光燈</value>
+  </data>
+  <data name="Lighting_Fx_stars" xml:space="preserve">
+    <value>閃爍星光</value>
+  </data>
+  <data name="Lighting_Fx_wave" xml:space="preserve">
+    <value>色彩波浪</value>
+  </data>
+  <data name="Lighting_Fx_nitro_drift" xml:space="preserve">
+    <value>色彩漂移</value>
+  </data>
+  <data name="Lighting_Fx_nitro_sweep" xml:space="preserve">
+    <value>雙色掃描</value>
+  </data>
+  <data name="Lighting_Fx_nitro_scanner" xml:space="preserve">
+    <value>雷達掃光</value>
+  </data>
+  <data name="Lighting_Fx_nitro_fill" xml:space="preserve">
+    <value>往復填充</value>
+  </data>
+  <data name="Lighting_Fx_nitro_lava" xml:space="preserve">
+    <value>熔岩燈</value>
+  </data>
+  <data name="Lighting_Fx_nitro_party" xml:space="preserve">
+    <value>派對閃耀</value>
+  </data>
+  <data name="Lighting_Fx_nitro_siren" xml:space="preserve">
+    <value>警燈閃爍</value>
+  </data>
+  <data name="Lighting_Fx_nitro_breathe_wave" xml:space="preserve">
+    <value>呼吸波浪</value>
+  </data>
+  <data name="Lighting_Fx_nitro_chase" xml:space="preserve">
+    <value>流光追逐</value>
+  </data>
+  <data name="Lighting_Fx_nitro_pastel" xml:space="preserve">
+    <value>粉彩夢境</value>
+  </data>
+  <data name="Lighting_Fx_nitro_comet" xml:space="preserve">
+    <value>彗星劃過</value>
+  </data>
+  <data name="Lighting_Fx_nitro_ocean" xml:space="preserve">
+    <value>海洋湧浪</value>
+  </data>
+  <data name="Lighting_Fx_nitro_aurora" xml:space="preserve">
+    <value>北極光</value>
+  </data>
+  <data name="Lighting_Fx_nitro_candle" xml:space="preserve">
+    <value>燭光搖曳</value>
+  </data>
+  <data name="Lighting_Fx_nitro_day" xml:space="preserve">
+    <value>晝夜更替</value>
+  </data>
+  <data name="Lighting_Fx_nitro_embers" xml:space="preserve">
+    <value>餘燼微光</value>
+  </data>
+  <data name="Lighting_Fx_nitro_forest" xml:space="preserve">
+    <value>林間微光</value>
+  </data>
+  <data name="Lighting_Fx_nitro_stars" xml:space="preserve">
+    <value>璀璨星空</value>
+  </data>
+  <data name="Lighting_Fx_nitro_music_zones" xml:space="preserve">
+    <value>音樂分區</value>
+  </data>
+  <data name="Lighting_Fx_nitro_beat" xml:space="preserve">
+    <value>節拍變色</value>
+  </data>
+  <data name="Lighting_Fx_nitro_music_meter" xml:space="preserve">
+    <value>音量電平表</value>
+  </data>
+  <data name="Lighting_Fx_nitro_music_flow" xml:space="preserve">
+    <value>音樂流光</value>
+  </data>
+  <data name="Lighting_Fx_nitro_type_flash" xml:space="preserve">
+    <value>分區閃爍</value>
+  </data>
+  <data name="Lighting_Fx_nitro_type_ripple" xml:space="preserve">
+    <value>橫向漣漪</value>
+  </data>
+  <data name="Lighting_Fx_nitro_type_heat" xml:space="preserve">
+    <value>分區熱力</value>
+  </data>
+  <data name="Lighting_Fx_nitro_type_speed" xml:space="preserve">
+    <value>打字速度</value>
+  </data>
+  <data name="Lighting_Fx_nitro_type_rainbow" xml:space="preserve">
+    <value>打字彩虹</value>
+  </data>
+  <data name="Lighting_Fx_amb_breath_wave" xml:space="preserve">
+    <value>呼吸波浪</value>
+  </data>
+  <data name="Lighting_Fx_amb_candle" xml:space="preserve">
+    <value>燭光</value>
+  </data>
+  <data name="Lighting_Fx_amb_clouds" xml:space="preserve">
+    <value>流雲</value>
+  </data>
+  <data name="Lighting_Fx_amb_deep_sea" xml:space="preserve">
+    <value>深海</value>
+  </data>
+  <data name="Lighting_Fx_amb_fireflies" xml:space="preserve">
+    <value>螢火蟲</value>
+  </data>
+  <data name="Lighting_Fx_amb_lava" xml:space="preserve">
+    <value>熔岩燈</value>
+  </data>
+  <data name="Lighting_Fx_amb_moonlight" xml:space="preserve">
+    <value>月光</value>
+  </data>
+  <data name="Lighting_Fx_amb_sunset" xml:space="preserve">
+    <value>日落餘暉</value>
+  </data>
+  <data name="Lighting_Fx_amb_tide" xml:space="preserve">
+    <value>潮汐</value>
+  </data>
+  <data name="Lighting_Fx_amb_zen" xml:space="preserve">
+    <value>禪意庭園</value>
+  </data>
+  <data name="Lighting_Fx_cel_candy_cane" xml:space="preserve">
+    <value>拐杖糖</value>
+  </data>
+  <data name="Lighting_Fx_cel_colour_festival" xml:space="preserve">
+    <value>色彩節</value>
+  </data>
+  <data name="Lighting_Fx_cel_diyas" xml:space="preserve">
+    <value>節慶油燈</value>
+  </data>
+  <data name="Lighting_Fx_cel_festive_lights" xml:space="preserve">
+    <value>節日彩燈</value>
+  </data>
+  <data name="Lighting_Fx_cel_fireworks" xml:space="preserve">
+    <value>煙火</value>
+  </data>
+  <data name="Lighting_Fx_cel_hearts" xml:space="preserve">
+    <value>愛心</value>
+  </data>
+  <data name="Lighting_Fx_hnd_clock" xml:space="preserve">
+    <value>時鐘</value>
+  </data>
+  <data name="Lighting_Fx_hnd_focus" xml:space="preserve">
+    <value>專注計時</value>
+  </data>
+  <data name="Lighting_Fx_hnd_gaming" xml:space="preserve">
+    <value>遊戲按鍵突顯</value>
+  </data>
+  <data name="Lighting_Fx_hnd_night_light" xml:space="preserve">
+    <value>護眼夜燈</value>
+  </data>
+  <data name="Lighting_Fx_hnd_shortcuts" xml:space="preserve">
+    <value>快速鍵突顯</value>
+  </data>
+  <data name="Lighting_Fx_hnd_typing_guide" xml:space="preserve">
+    <value>打字指法引導</value>
+  </data>
+  <data name="Lighting_Fx_mus_aurora" xml:space="preserve">
+    <value>音樂極光</value>
+  </data>
+  <data name="Lighting_Fx_mus_bass_wave" xml:space="preserve">
+    <value>低音波浪</value>
+  </data>
+  <data name="Lighting_Fx_mus_beat_rings" xml:space="preserve">
+    <value>節拍光環</value>
+  </data>
+  <data name="Lighting_Fx_mus_circle" xml:space="preserve">
+    <value>環形頻譜</value>
+  </data>
+  <data name="Lighting_Fx_mus_disco" xml:space="preserve">
+    <value>迪斯可舞池</value>
+  </data>
+  <data name="Lighting_Fx_mus_fire" xml:space="preserve">
+    <value>音樂火焰</value>
+  </data>
+  <data name="Lighting_Fx_mus_mirror" xml:space="preserve">
+    <value>鏡像頻譜</value>
+  </data>
+  <data name="Lighting_Fx_mus_mood" xml:space="preserve">
+    <value>氛圍律動</value>
+  </data>
+  <data name="Lighting_Fx_mus_row_eq" xml:space="preserve">
+    <value>行級等化器</value>
+  </data>
+  <data name="Lighting_Fx_mus_spectrogram" xml:space="preserve">
+    <value>聲譜圖</value>
+  </data>
+  <data name="Lighting_Fx_mus_treble_sparkle" xml:space="preserve">
+    <value>高音星閃</value>
+  </data>
+  <data name="Lighting_Fx_mus_vu" xml:space="preserve">
+    <value>VU 電平表</value>
+  </data>
+  <data name="Lighting_Fx_nat_bubbles" xml:space="preserve">
+    <value>氣泡</value>
+  </data>
+  <data name="Lighting_Fx_nat_forest" xml:space="preserve">
+    <value>森林樹冠</value>
+  </data>
+  <data name="Lighting_Fx_nat_frost" xml:space="preserve">
+    <value>寒霜</value>
+  </data>
+  <data name="Lighting_Fx_nat_lava_flow" xml:space="preserve">
+    <value>熔岩流</value>
+  </data>
+  <data name="Lighting_Fx_nat_leaves" xml:space="preserve">
+    <value>落葉</value>
+  </data>
+  <data name="Lighting_Fx_nat_meadow" xml:space="preserve">
+    <value>青青草地</value>
+  </data>
+  <data name="Lighting_Fx_nat_ocean" xml:space="preserve">
+    <value>海浪</value>
+  </data>
+  <data name="Lighting_Fx_nat_rainstorm" xml:space="preserve">
+    <value>暴雨</value>
+  </data>
+  <data name="Lighting_Fx_nat_reef" xml:space="preserve">
+    <value>珊瑚礁</value>
+  </data>
+  <data name="Lighting_Fx_nat_sunrise" xml:space="preserve">
+    <value>日出</value>
+  </data>
+  <data name="Lighting_Fx_nat_volcano" xml:space="preserve">
+    <value>火山</value>
+  </data>
+  <data name="Lighting_Fx_nat_waterfall" xml:space="preserve">
+    <value>瀑布</value>
+  </data>
+  <data name="Lighting_Fx_pat_cells" xml:space="preserve">
+    <value>生命細胞</value>
+  </data>
+  <data name="Lighting_Fx_pat_checker" xml:space="preserve">
+    <value>棋盤格</value>
+  </data>
+  <data name="Lighting_Fx_pat_chevrons" xml:space="preserve">
+    <value>人字紋</value>
+  </data>
+  <data name="Lighting_Fx_pat_diamonds" xml:space="preserve">
+    <value>菱形陣列</value>
+  </data>
+  <data name="Lighting_Fx_pat_dissolve" xml:space="preserve">
+    <value>溶解消散</value>
+  </data>
+  <data name="Lighting_Fx_pat_interference" xml:space="preserve">
+    <value>干涉波紋</value>
+  </data>
+  <data name="Lighting_Fx_pat_kaleido" xml:space="preserve">
+    <value>萬花筒</value>
+  </data>
+  <data name="Lighting_Fx_pat_moire" xml:space="preserve">
+    <value>摩爾紋</value>
+  </data>
+  <data name="Lighting_Fx_pat_plasma" xml:space="preserve">
+    <value>電漿</value>
+  </data>
+  <data name="Lighting_Fx_pat_ribbons" xml:space="preserve">
+    <value>絲帶流光</value>
+  </data>
+  <data name="Lighting_Fx_pat_spiral" xml:space="preserve">
+    <value>螺旋</value>
+  </data>
+  <data name="Lighting_Fx_pat_stripes" xml:space="preserve">
+    <value>斜向條紋</value>
+  </data>
+  <data name="Lighting_Fx_pat_tunnel" xml:space="preserve">
+    <value>光影隧道</value>
+  </data>
+  <data name="Lighting_Fx_pat_turning_gradient" xml:space="preserve">
+    <value>旋轉漸層</value>
+  </data>
+  <data name="Lighting_Fx_ret_8bit_rainbow" xml:space="preserve">
+    <value>8 位元像素彩虹</value>
+  </data>
+  <data name="Lighting_Fx_ret_blocks" xml:space="preserve">
+    <value>俄羅斯方塊</value>
+  </data>
+  <data name="Lighting_Fx_ret_bounce" xml:space="preserve">
+    <value>彈跳小球</value>
+  </data>
+  <data name="Lighting_Fx_ret_life" xml:space="preserve">
+    <value>生命遊戲</value>
+  </data>
+  <data name="Lighting_Fx_ret_loading" xml:space="preserve">
+    <value>載入進度條</value>
+  </data>
+  <data name="Lighting_Fx_ret_rally" xml:space="preserve">
+    <value>桌球對戰</value>
+  </data>
+  <data name="Lighting_Fx_ret_snake_hunt" xml:space="preserve">
+    <value>貪食蛇覓食</value>
+  </data>
+  <data name="Lighting_Fx_ret_sort" xml:space="preserve">
+    <value>排序視覺化</value>
+  </data>
+  <data name="Lighting_Fx_sci_charging" xml:space="preserve">
+    <value>能量充能</value>
+  </data>
+  <data name="Lighting_Fx_sci_circuit" xml:space="preserve">
+    <value>電路板脈衝</value>
+  </data>
+  <data name="Lighting_Fx_sci_data_stream" xml:space="preserve">
+    <value>資料流</value>
+  </data>
+  <data name="Lighting_Fx_sci_dna" xml:space="preserve">
+    <value>DNA 雙螺旋</value>
+  </data>
+  <data name="Lighting_Fx_sci_glitch" xml:space="preserve">
+    <value>故障藝術</value>
+  </data>
+  <data name="Lighting_Fx_sci_hologram" xml:space="preserve">
+    <value>全息投影</value>
+  </data>
+  <data name="Lighting_Fx_sci_hud" xml:space="preserve">
+    <value>HUD 光環</value>
+  </data>
+  <data name="Lighting_Fx_sci_reactor" xml:space="preserve">
+    <value>反應爐核心</value>
+  </data>
+  <data name="Lighting_Fx_sci_scan_beam" xml:space="preserve">
+    <value>掃描光束</value>
+  </data>
+  <data name="Lighting_Fx_sci_terminal" xml:space="preserve">
+    <value>終端機游標</value>
+  </data>
+  <data name="Lighting_Fx_spc_black_hole" xml:space="preserve">
+    <value>黑洞</value>
+  </data>
+  <data name="Lighting_Fx_spc_constellations" xml:space="preserve">
+    <value>星座連線</value>
+  </data>
+  <data name="Lighting_Fx_spc_eclipse" xml:space="preserve">
+    <value>日食</value>
+  </data>
+  <data name="Lighting_Fx_spc_galaxy" xml:space="preserve">
+    <value>星系</value>
+  </data>
+  <data name="Lighting_Fx_spc_nebula" xml:space="preserve">
+    <value>星雲</value>
+  </data>
+  <data name="Lighting_Fx_spc_orbits" xml:space="preserve">
+    <value>行星軌道</value>
+  </data>
+  <data name="Lighting_Fx_spc_pulsar" xml:space="preserve">
+    <value>脈衝星</value>
+  </data>
+  <data name="Lighting_Fx_spc_shooting_stars" xml:space="preserve">
+    <value>流星雨</value>
+  </data>
+  <data name="Lighting_Fx_spc_sun_surface" xml:space="preserve">
+    <value>太陽表面</value>
+  </data>
+  <data name="Lighting_Fx_spc_warp" xml:space="preserve">
+    <value>曲速躍遷</value>
+  </data>
+  <data name="Lighting_Fx_typ_arc" xml:space="preserve">
+    <value>電弧</value>
+  </data>
+  <data name="Lighting_Fx_typ_bloom" xml:space="preserve">
+    <value>光暈綻放</value>
+  </data>
+  <data name="Lighting_Fx_typ_chain" xml:space="preserve">
+    <value>連鎖反應</value>
+  </data>
+  <data name="Lighting_Fx_typ_column" xml:space="preserve">
+    <value>縱列光柱</value>
+  </data>
+  <data name="Lighting_Fx_typ_fireworks" xml:space="preserve">
+    <value>按鍵煙花</value>
+  </data>
+  <data name="Lighting_Fx_typ_frost" xml:space="preserve">
+    <value>寒霜按鍵</value>
+  </data>
+  <data name="Lighting_Fx_typ_gravity" xml:space="preserve">
+    <value>重力墜落</value>
+  </data>
+  <data name="Lighting_Fx_typ_paint" xml:space="preserve">
+    <value>打字留色</value>
+  </data>
+  <data name="Lighting_Fx_typ_rainbow" xml:space="preserve">
+    <value>彩虹按鍵</value>
+  </data>
+  <data name="Lighting_Fx_typ_row_sweep" xml:space="preserve">
+    <value>整行掃描</value>
+  </data>
+  <data name="Lighting_Fx_typ_shadow" xml:space="preserve">
+    <value>暗影按鍵</value>
+  </data>
+  <data name="Lighting_Fx_typ_trail" xml:space="preserve">
+    <value>光跡拖尾</value>
+  </data>
+  <data name="Lighting_Fx_typing_burst" xml:space="preserve">
+    <value>星爆</value>
+  </data>
+  <data name="Lighting_Fx_typing_comet" xml:space="preserve">
+    <value>按鍵彗星</value>
+  </data>
+  <data name="Lighting_Fx_typing_confetti" xml:space="preserve">
+    <value>彩色紙屑</value>
+  </data>
+  <data name="Lighting_Fx_typing_cross" xml:space="preserve">
+    <value>十字準星</value>
+  </data>
+  <data name="Lighting_Fx_typing_fireball" xml:space="preserve">
+    <value>按鍵火球</value>
+  </data>
+  <data name="Lighting_Fx_typing_heatmap" xml:space="preserve">
+    <value>按鍵熱力圖</value>
+  </data>
+  <data name="Lighting_Fx_typing_lightning" xml:space="preserve">
+    <value>按鍵閃電</value>
+  </data>
+  <data name="Lighting_Fx_typing_sparkle" xml:space="preserve">
+    <value>星火閃爍</value>
+  </data>
+  <data name="Lighting_Fx_typing_splash" xml:space="preserve">
+    <value>水花飛濺</value>
+  </data>
 </root>

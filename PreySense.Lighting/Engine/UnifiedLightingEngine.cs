@@ -54,6 +54,8 @@ public sealed class UnifiedLightingEngine : IDisposable
 
     int _brightnessPercent = 100;
     int _targetFps = 60;
+    readonly HashSet<object> _livePreviewOwners = [];
+    bool _previewDemandChanged;
     int _idleTimeoutSeconds;
     bool _outputEnabled = true;
     bool _isIdleDimmed;
@@ -182,6 +184,31 @@ public sealed class UnifiedLightingEngine : IDisposable
             }
             Wake();
         }
+    }
+
+    /// <summary>True while at least one visible UI preview consumer requests full render FPS.</summary>
+    public bool HasLivePreviewDemand
+    {
+        get { lock (_stateLock) return _livePreviewOwners.Count > 0; }
+    }
+
+    /// <summary>Current effective render FPS used by the worker loop.</summary>
+    public int EffectiveRenderFps
+    {
+        get { lock (_stateLock) return ResolveEffectiveRenderFps_NoLock(); }
+    }
+
+    /// <summary>Tracks whether a visible UI preview needs full render FPS vs sink-paced software FPS.</summary>
+    public void SetLivePreviewDemand(object owner, bool active)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        bool changed;
+        lock (_stateLock)
+        {
+            changed = active ? _livePreviewOwners.Add(owner) : _livePreviewOwners.Remove(owner);
+            if (changed) _previewDemandChanged = true;
+        }
+        if (changed) Wake();
     }
 
     /// <summary>When false, frames still update <see cref="CopyLatestFrame"/> for preview without writing physical sinks.</summary>
@@ -662,9 +689,17 @@ public sealed class UnifiedLightingEngine : IDisposable
             if (hasContinuous)
             {
                 int fps;
-                lock (_stateLock) fps = _targetFps;
+                bool demandChanged;
+                lock (_stateLock)
+                {
+                    fps = ResolveEffectiveRenderFps_NoLock();
+                    demandChanged = _previewDemandChanged;
+                    _previewDemandChanged = false;
+                }
                 double frameInterval = 1.0 / Math.Max(1, fps);
                 double now = _clockSeconds();
+                if (demandChanged)
+                    nextFrameAt = Math.Min(nextFrameAt, now + frameInterval);
                 nextFrameAt = Math.Max(nextFrameAt + frameInterval, now - 0.1);
                 double waitSeconds = nextFrameAt - now;
                 if (waitSeconds > 0) timer.Wait(TimeSpan.FromSeconds(waitSeconds));
@@ -1011,6 +1046,34 @@ public sealed class UnifiedLightingEngine : IDisposable
         return HasIndependentSoftwareEffect_NoLock(includeStatic: false);
     }
 
+    int ResolveEffectiveRenderFps_NoLock()
+    {
+        int fps = _targetFps;
+        if (_livePreviewOwners.Count > 0 || !_outputEnabled)
+            return fps;
+
+        // When no live UI preview is visible, cap render FPS to the fastest actively
+        // software-streaming sink (keeping 60 FPS for per-key USB keyboards).
+        int maxActiveSinkFps = 0;
+        bool keyboardStreaming = HasContinuousWork(_effect, _overlay, _isIdleDimmed);
+
+        foreach (var entry in _sinks.Values)
+        {
+            bool isStreaming = entry.Config.SyncMode switch
+            {
+                LightingSinkSyncMode.SyncWithKeyboard => keyboardStreaming,
+                LightingSinkSyncMode.IndependentSoftwareEffect =>
+                    !_isIdleDimmed && entry.Config.SoftwareEffect is { } fx && HasContinuousEffect(fx),
+                _ => false
+            };
+
+            if (isStreaming && entry.Sink.MaxTargetFps > maxActiveSinkFps)
+                maxActiveSinkFps = entry.Sink.MaxTargetFps;
+        }
+
+        return maxActiveSinkFps > 0 ? Math.Min(fps, maxActiveSinkFps) : fps;
+    }
+
     static bool HasContinuousEffect(IEffect effect)
     {
         if (effect is KeyboardEffect) return false;
@@ -1252,6 +1315,37 @@ public sealed class UnifiedLightingEngine : IDisposable
 
         private bool HasAnyLastState => _hasLastFrame || _lastStatic is not null || _lastHardware is not null || _lastOff;
 
+        private bool ShouldRateLimit_NoLock(double now, double minInterval, out double retryAt)
+        {
+            if (!(HasAnyLastState || (_consecutiveFailures > 0 && _consecutiveFailures <= MaxRetryAttempts + MaxSlowRecoveryAttempts)))
+            {
+                retryAt = 0;
+                return false;
+            }
+
+            // Allow sub-tick wakeup/render jitter (15% of interval, up to 2.5 ms) during healthy
+            // streaming so an engine running at Sink.MaxTargetFps does not suffer beat-frequency drops.
+            double jitterTolerance = _consecutiveFailures == 0
+                ? Math.Min(0.0025, minInterval * 0.15)
+                : 0.0;
+            if (now + jitterTolerance < _nextAllowedAtSeconds)
+            {
+                retryAt = _nextAllowedAtSeconds;
+                return true;
+            }
+
+            retryAt = 0;
+            return false;
+        }
+
+        private void AdvanceRateWindow_NoLock(double now, double minInterval)
+        {
+            double nextGrid = _nextAllowedAtSeconds + minInterval;
+            _nextAllowedAtSeconds = nextGrid >= now + minInterval * 0.25 && nextGrid <= now + minInterval * 1.25
+                ? nextGrid
+                : now + minInterval;
+        }
+
         public void Invalidate()
         {
             lock (_mailboxLock)
@@ -1296,9 +1390,9 @@ public sealed class UnifiedLightingEngine : IDisposable
                 shouldSend = changed || keepAliveDue;
                 if (!shouldSend) return null;
 
-                if ((HasAnyLastState || (_consecutiveFailures > 0 && _consecutiveFailures <= MaxRetryAttempts + MaxSlowRecoveryAttempts))
-                    && now < _nextAllowedAtSeconds)
-                    return _nextAllowedAtSeconds;
+                double minInterval = 1.0 / Math.Max(1, Sink.MaxTargetFps);
+                if (ShouldRateLimit_NoLock(now, minInterval, out double retryAt))
+                    return retryAt;
 
                 // Coalesce: overwrite staging buffer in-place if worker is busy.
                 frameCells.CopyTo(_stagingCells);
@@ -1313,7 +1407,7 @@ public sealed class UnifiedLightingEngine : IDisposable
                 _lastStatic = null;
                 _lastOff = false;
                 _lastSendAtSeconds = now;
-                _nextAllowedAtSeconds = now + 1.0 / Math.Max(1, Sink.MaxTargetFps);
+                AdvanceRateWindow_NoLock(now, minInterval);
                 seq = ++_sendSequence;
                 _dispatchedAtSeconds = now;
 
@@ -1362,9 +1456,9 @@ public sealed class UnifiedLightingEngine : IDisposable
                 if (_lastStatic is { } prev && prev.Brightness == brightnessPercent && ColorsEqual(prev.Colors, colors))
                     return null;
 
-                if ((HasAnyLastState || (_consecutiveFailures > 0 && _consecutiveFailures <= MaxRetryAttempts + MaxSlowRecoveryAttempts))
-                    && now < _nextAllowedAtSeconds)
-                    return _nextAllowedAtSeconds;
+                double minInterval = 1.0 / Math.Max(1, Sink.MaxTargetFps);
+                if (ShouldRateLimit_NoLock(now, minInterval, out double retryAt))
+                    return retryAt;
 
                 copy = colors as Rgb[] ?? colors.ToArray();
                 if (ReferenceEquals(copy, _owner._singleStaticScratch))
@@ -1378,7 +1472,7 @@ public sealed class UnifiedLightingEngine : IDisposable
                 _lastHardware = null;
                 _lastOff = false;
                 _lastSendAtSeconds = now;
-                _nextAllowedAtSeconds = now + 1.0 / Math.Max(1, Sink.MaxTargetFps);
+                AdvanceRateWindow_NoLock(now, minInterval);
                 seq = ++_sendSequence;
                 _dispatchedAtSeconds = now;
 
@@ -1415,9 +1509,9 @@ public sealed class UnifiedLightingEngine : IDisposable
                 if (_cancelled) return null;
                 if (_lastHardware == request) return null;
 
-                if ((HasAnyLastState || (_consecutiveFailures > 0 && _consecutiveFailures <= MaxRetryAttempts + MaxSlowRecoveryAttempts))
-                    && now < _nextAllowedAtSeconds)
-                    return _nextAllowedAtSeconds;
+                double minInterval = 1.0 / Math.Max(1, Sink.MaxTargetFps);
+                if (ShouldRateLimit_NoLock(now, minInterval, out double retryAt))
+                    return retryAt;
 
                 _pendingKind = PendingKind.Hardware;
                 _pendingHardware = request;
@@ -1426,7 +1520,7 @@ public sealed class UnifiedLightingEngine : IDisposable
                 _lastStatic = null;
                 _lastOff = false;
                 _lastSendAtSeconds = now;
-                _nextAllowedAtSeconds = now + 1.0 / Math.Max(1, Sink.MaxTargetFps);
+                AdvanceRateWindow_NoLock(now, minInterval);
                 seq = ++_sendSequence;
                 _dispatchedAtSeconds = now;
 
@@ -1463,9 +1557,9 @@ public sealed class UnifiedLightingEngine : IDisposable
             lock (_mailboxLock)
             {
                 if (_cancelled || _lastOff) return null;
-                if ((HasAnyLastState || (_consecutiveFailures > 0 && _consecutiveFailures <= MaxRetryAttempts + MaxSlowRecoveryAttempts))
-                    && now < _nextAllowedAtSeconds)
-                    return _nextAllowedAtSeconds;
+                double minInterval = 1.0 / Math.Max(1, Sink.MaxTargetFps);
+                if (ShouldRateLimit_NoLock(now, minInterval, out double retryAt))
+                    return retryAt;
 
                 _pendingKind = PendingKind.Off;
                 _lastOff = true;
@@ -1473,7 +1567,7 @@ public sealed class UnifiedLightingEngine : IDisposable
                 _lastHardware = null;
                 _lastStatic = null;
                 _lastSendAtSeconds = now;
-                _nextAllowedAtSeconds = now + 1.0 / Math.Max(1, Sink.MaxTargetFps);
+                AdvanceRateWindow_NoLock(now, minInterval);
                 seq = ++_sendSequence;
                 _dispatchedAtSeconds = now;
 

@@ -63,7 +63,7 @@ public partial class EffectGalleryPanel : UserControl
     {
         InitializeComponent();
 
-        _previewTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(66) };
+        _previewTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(66) };
         _previewTimer.Tick += (_, _) => TickPreviews();
 
         LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
@@ -366,7 +366,7 @@ public partial class EffectGalleryPanel : UserControl
 
         var nameText = new TextBlock
         {
-            Text = effect.DefaultName,
+            Text = effect.LocalizedName,
             FontSize = 12.5,
             FontWeight = FontWeights.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis
@@ -425,7 +425,7 @@ public partial class EffectGalleryPanel : UserControl
         };
         if (TryFindResource("GalleryCardButtonStyle") is Style cardButtonStyle)
             btn.Style = cardButtonStyle;
-        AutomationProperties.SetName(btn, effect.DefaultName);
+        AutomationProperties.SetName(btn, effect.LocalizedName);
         btn.Click += (_, _) =>
         {
             _host?.SelectEffect(effect.Id);
@@ -449,7 +449,7 @@ public partial class EffectGalleryPanel : UserControl
     private static void UpdateStarAccessibility(ToggleButton star, LightingEffectDescriptor effect, bool isFavorite)
     {
         string action = LocalizationService.Get(isFavorite ? "Remove_from_Favorites" : "Add_to_Favorites");
-        AutomationProperties.SetName(star, $"{effect.DefaultName} — {action}");
+        AutomationProperties.SetName(star, $"{effect.LocalizedName} — {action}");
     }
 
     private static string DescribeEffect(LightingEffectDescriptor effect)
@@ -492,10 +492,7 @@ public partial class EffectGalleryPanel : UserControl
             };
             if (match && query.Length > 0)
             {
-                string catName = LocalizationService.Get(LightingCategoryIds.CategoryResourceKey(card.Effect.Category));
-                match = card.Effect.DefaultName.Contains(query, StringComparison.OrdinalIgnoreCase)
-                        || card.Effect.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
-                        || catName.Contains(query, StringComparison.OrdinalIgnoreCase);
+                match = card.Effect.MatchesSearch(query);
             }
 
             card.CardButton.Visibility = match ? Visibility.Visible : Visibility.Collapsed;
@@ -513,7 +510,7 @@ public partial class EffectGalleryPanel : UserControl
         TextEmpty.Visibility = visibleCount > 0 ? Visibility.Collapsed : Visibility.Visible;
 
         if (_active && IsVisible && visibleCount > 0)
-            _ = Dispatcher.BeginInvoke(DispatcherPriority.Render, TickPreviews);
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, TickPreviews);
     }
 
     private void GalleryScroll_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateCardLayout();

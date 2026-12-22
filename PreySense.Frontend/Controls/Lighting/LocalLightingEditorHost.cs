@@ -106,6 +106,7 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     private readonly List<string> _swatches = new();
     private readonly List<KeyAnimation> _animations = new();
     private readonly object _gate = new();
+    private readonly HashSet<object> _livePreviewOwners = [];
     private UnifiedLightingEngine? _engine;
     private LightingKeyboardTopology _topology = LightingKeyboardTopology.PerKey;
 
@@ -129,7 +130,37 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
 
     public void AttachEngine(UnifiedLightingEngine? engine)
     {
-        lock (_gate) _engine = engine;
+        UnifiedLightingEngine? previous;
+        object[] owners;
+        lock (_gate)
+        {
+            previous = _engine;
+            _engine = engine;
+            owners = _livePreviewOwners.Count > 0 ? [.. _livePreviewOwners] : [];
+        }
+        if (previous is not null && !ReferenceEquals(previous, engine))
+        {
+            foreach (object owner in owners)
+                previous.SetLivePreviewDemand(owner, false);
+        }
+        if (engine is not null)
+        {
+            foreach (object owner in owners)
+                engine.SetLivePreviewDemand(owner, true);
+        }
+    }
+
+    public void SetLivePreviewDemand(object owner, bool active)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        UnifiedLightingEngine? engine;
+        lock (_gate)
+        {
+            if (active) _livePreviewOwners.Add(owner);
+            else _livePreviewOwners.Remove(owner);
+            engine = _engine;
+        }
+        engine?.SetLivePreviewDemand(owner, active);
     }
 
     private static string ResolveLightingJsonPath(string? rootFolderOverride)
@@ -723,6 +754,17 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
         _ => TitleCaseEffectName(effect.Name)
     };
 
+    internal static string? ResourceKeyForEffectId(string? effectId)
+    {
+        if (string.IsNullOrWhiteSpace(effectId))
+            return null;
+        if (string.Equals(effectId, "mode", StringComparison.OrdinalIgnoreCase))
+            return "Mode";
+        if (string.Equals(effectId, "__NONE__", StringComparison.OrdinalIgnoreCase))
+            return "None";
+        return "Lighting_Fx_" + effectId.Replace('-', '_').ToLowerInvariant();
+    }
+
     private static LightingEffectDescriptor ToDescriptor(IEffect effect, string? hwTagOverride = null)
     {
         bool isHw = effect is KeyboardEffect;
@@ -741,6 +783,7 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
             Id: effect.Id,
             DefaultName: DisplayNameFor(effect),
             Category: effect.Category,
+            LocalizationKey: ResourceKeyForEffectId(effect.Id),
             UsesAudio: effect.UsesAudio,
             UsesKeys: effect.UsesKeys,
             WorksAsOverlay: effect.WorksAsOverlay,
@@ -776,13 +819,13 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     private static readonly Lazy<IReadOnlyList<LightingEffectDescriptor>> ZoneCatalog = new(() =>
     {
         var list = Effects.ZoneEffects.Where(e => e.Id != "custom").Select(e => ToDescriptor(e)).ToList();
-        list.Add(new("kb-breathing", "Breathing (Hardware)", LightingCategoryIds.Keyboard, UsesColor: true, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:1"));
-        list.Add(new("kb-neon", "Neon Wave (Hardware)", LightingCategoryIds.Keyboard, UsesColor: false, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:2"));
-        list.Add(new("kb-wave", "Color Wave (Hardware)", LightingCategoryIds.Keyboard, UsesColor: false, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:3", SupportsDirection: true));
-        list.Add(new("kb-ripple", "Ripple (Hardware)", LightingCategoryIds.Keyboard, UsesColor: true, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:4", SupportsDirection: true));
-        list.Add(new("kb-zoom", "Zoom (Hardware)", LightingCategoryIds.Keyboard, UsesColor: false, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:5"));
-        list.Add(new("kb-snake", "Snake (Hardware)", LightingCategoryIds.Keyboard, UsesColor: true, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:6"));
-        list.Add(new("kb-disco", "Disco (Hardware)", LightingCategoryIds.Keyboard, UsesColor: false, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:7"));
+        list.Add(new("kb-breathing", "Breathing (Hardware)", LightingCategoryIds.Keyboard, LocalizationKey: "Lighting_Fx_zone_kb_breathing", UsesColor: true, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:1"));
+        list.Add(new("kb-neon", "Neon Wave (Hardware)", LightingCategoryIds.Keyboard, LocalizationKey: "Lighting_Fx_zone_kb_neon", UsesColor: false, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:2"));
+        list.Add(new("kb-wave", "Color Wave (Hardware)", LightingCategoryIds.Keyboard, LocalizationKey: "Lighting_Fx_zone_kb_wave", UsesColor: false, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:3", SupportsDirection: true));
+        list.Add(new("kb-ripple", "Ripple (Hardware)", LightingCategoryIds.Keyboard, LocalizationKey: "Lighting_Fx_zone_kb_ripple", UsesColor: true, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:4", SupportsDirection: true));
+        list.Add(new("kb-zoom", "Zoom (Hardware)", LightingCategoryIds.Keyboard, LocalizationKey: "Lighting_Fx_zone_kb_zoom", UsesColor: false, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:5"));
+        list.Add(new("kb-snake", "Snake (Hardware)", LightingCategoryIds.Keyboard, LocalizationKey: "Lighting_Fx_zone_kb_snake", UsesColor: true, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:6"));
+        list.Add(new("kb-disco", "Disco (Hardware)", LightingCategoryIds.Keyboard, LocalizationKey: "Lighting_Fx_zone_kb_disco", UsesColor: false, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:7"));
         return list;
     });
 }

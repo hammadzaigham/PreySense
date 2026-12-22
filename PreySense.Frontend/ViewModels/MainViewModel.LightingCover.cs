@@ -140,14 +140,7 @@ public partial class MainViewModel
             IsCoverLightingEnabled = !isOff && (CoverLightingMode == 4 || CoverBrightness > 0);
             CoverSpeed = SnapBrightness(cover.Speed);
             IsCoverSyncWithKeyboard = cover.SyncWithKeyboard;
-            CoverModeName = CoverLightingMode switch
-            {
-                0 => "Off",
-                4 => "Mode",
-                2 => "Breathing",
-                3 => "Neon Wave",
-                _ => "Static"
-            };
+            CoverModeName = ResolveCoverModeName(CoverLightingMode);
         }
         catch (Exception ex)
         {

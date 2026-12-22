@@ -22,6 +22,7 @@ public partial class MainViewModel
     private void ScheduleDeviceLighting()
     {
         if (!_autoDeviceLightingEnabled || _loadingDeviceEditor || _disposed || SelectedLightingDevice == null) return;
+        NoteUserLightingSelectionChanged();
         _deviceLightingEditPending = true;
         _deviceLightingDebouncer ??= new(TimeSpan.FromMilliseconds(80));
         _deviceLightingDebouncer.Debounce(() => { _deviceLightingEditPending = false; _ = ApplySelectedLightingDeviceAsync(); });
@@ -621,6 +622,7 @@ public partial class MainViewModel
     {
         if (!_dispatcher.CheckAccess()) return _dispatcher.InvokeAsync(ApplySelectedLightingDeviceAsync).Task.Unwrap();
         if (_disposed || SelectedLightingDevice is null || _hw is not IExtendedLightingHardware) return Task.CompletedTask;
+        if (!_loadingDeviceEditor) NoteUserLightingSelectionChanged();
         var settings = CaptureDeviceLightingSettings();
         try
         {

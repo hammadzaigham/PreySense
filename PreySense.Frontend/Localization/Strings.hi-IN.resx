@@ -2412,4 +2412,646 @@
   <data name="Fan_Response_Smooth" xml:space="preserve">
     <value>स्मूद</value>
   </data>
+  <data name="Lighting_Mode_Wave" xml:space="preserve">
+    <value>तरंग</value>
+  </data>
+  <data name="Lighting_Mode_Shifting" xml:space="preserve">
+    <value>शिफ्टिंग</value>
+  </data>
+  <data name="Lighting_Mode_Meteor" xml:space="preserve">
+    <value>उल्का</value>
+  </data>
+  <data name="Lighting_Mode_Twinkling" xml:space="preserve">
+    <value>टिमटिमाता</value>
+  </data>
+  <data name="Lighting_Mode_Flash" xml:space="preserve">
+    <value>फ्लैश</value>
+  </data>
+  <data name="Lighting_Mode_Rainbow" xml:space="preserve">
+    <value>इंद्रधनुष</value>
+  </data>
+  <data name="Lighting_Mode_Spectrum" xml:space="preserve">
+    <value>स्पेक्ट्रम</value>
+  </data>
+  <data name="Lighting_Mode_Music" xml:space="preserve">
+    <value>संगीत</value>
+  </data>
+  <data name="Lighting_Mode_Direct" xml:space="preserve">
+    <value>डायरेक्ट</value>
+  </data>
+  <data name="Lighting_Mode_Snake" xml:space="preserve">
+    <value>स्नेक</value>
+  </data>
+  <data name="Lighting_Mode_Disco" xml:space="preserve">
+    <value>डिस्को</value>
+  </data>
+  <data name="Lighting_Mode_Scanner" xml:space="preserve">
+    <value>स्कैनर</value>
+  </data>
+  <data name="Lighting_Mode_Strobe" xml:space="preserve">
+    <value>स्ट्रोब</value>
+  </data>
+  <data name="Lighting_Mode_Raindrop" xml:space="preserve">
+    <value>बारिश की बूँद</value>
+  </data>
+  <data name="Lighting_Mode_Lightning" xml:space="preserve">
+    <value>बिजली</value>
+  </data>
+  <data name="Lighting_Mode_Spot" xml:space="preserve">
+    <value>स्पॉट</value>
+  </data>
+  <data name="Lighting_Mode_Star" xml:space="preserve">
+    <value>तारा</value>
+  </data>
+  <data name="Lighting_Mode_Fireball" xml:space="preserve">
+    <value>आग का गोला</value>
+  </data>
+  <data name="Lighting_Mode_Snow" xml:space="preserve">
+    <value>बर्फ़</value>
+  </data>
+  <data name="Lighting_Mode_Heartbeat" xml:space="preserve">
+    <value>दिल की धड़कन</value>
+  </data>
+  <data name="Lighting_Mode_Dazzling" xml:space="preserve">
+    <value>चकाचौंध</value>
+  </data>
+  <data name="Lighting_Mode_Matrix" xml:space="preserve">
+    <value>मैट्रिक्स</value>
+  </data>
+  <data name="Lighting_Mode_Swiping" xml:space="preserve">
+    <value>स्वाइपिंग</value>
+  </data>
+  <data name="Lighting_Mode_Racing" xml:space="preserve">
+    <value>रेसिंग</value>
+  </data>
+  <data name="Lighting_Mode_Sprouting" xml:space="preserve">
+    <value>अंकुरण</value>
+  </data>
+  <data name="Lighting_Mode_PingPong" xml:space="preserve">
+    <value>पिंग-पोंग</value>
+  </data>
+  <data name="Lighting_Mode_RowWave" xml:space="preserve">
+    <value>पंक्ति तरंग</value>
+  </data>
+  <data name="Lighting_Mode_LightShow" xml:space="preserve">
+    <value>लाइट शो</value>
+  </data>
+  <data name="Lighting_Mode_SnakeRainbow" xml:space="preserve">
+    <value>स्नेक इंद्रधनुष</value>
+  </data>
+  <data name="Lighting_Mode_Stack" xml:space="preserve">
+    <value>स्टैक</value>
+  </data>
+  <data name="Lighting_Mode_MotionPoint" xml:space="preserve">
+    <value>मोशन पॉइंट</value>
+  </data>
+  <data name="Lighting_Mode_ZoomIn" xml:space="preserve">
+    <value>ज़ूम इन</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_breathing" xml:space="preserve">
+    <value>श्वास (हार्डवेयर)</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_neon" xml:space="preserve">
+    <value>नियॉन तरंग (हार्डवेयर)</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_wave" xml:space="preserve">
+    <value>रंग तरंग (हार्डवेयर)</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_ripple" xml:space="preserve">
+    <value>तरंगित (हार्डवेयर)</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_zoom" xml:space="preserve">
+    <value>ज़ूम (हार्डवेयर)</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_snake" xml:space="preserve">
+    <value>स्नेक (हार्डवेयर)</value>
+  </data>
+  <data name="Lighting_Fx_zone_kb_disco" xml:space="preserve">
+    <value>डिस्को (हार्डवेयर)</value>
+  </data>
+  <data name="Lighting_Fx_kb_static" xml:space="preserve">
+    <value>स्थिर</value>
+  </data>
+  <data name="Lighting_Fx_kb_breathing" xml:space="preserve">
+    <value>श्वास</value>
+  </data>
+  <data name="Lighting_Fx_kb_wave" xml:space="preserve">
+    <value>तरंग</value>
+  </data>
+  <data name="Lighting_Fx_kb_snake" xml:space="preserve">
+    <value>स्नेक</value>
+  </data>
+  <data name="Lighting_Fx_kb_ripple" xml:space="preserve">
+    <value>लहर</value>
+  </data>
+  <data name="Lighting_Fx_kb_neon" xml:space="preserve">
+    <value>नियॉन</value>
+  </data>
+  <data name="Lighting_Fx_kb_raindrop" xml:space="preserve">
+    <value>बारिश की बूँद</value>
+  </data>
+  <data name="Lighting_Fx_kb_lightning" xml:space="preserve">
+    <value>बिजली</value>
+  </data>
+  <data name="Lighting_Fx_kb_spot" xml:space="preserve">
+    <value>स्पॉट</value>
+  </data>
+  <data name="Lighting_Fx_kb_star" xml:space="preserve">
+    <value>तारा</value>
+  </data>
+  <data name="Lighting_Fx_kb_fireball" xml:space="preserve">
+    <value>आग का गोला</value>
+  </data>
+  <data name="Lighting_Fx_kb_snow" xml:space="preserve">
+    <value>बर्फ़</value>
+  </data>
+  <data name="Lighting_Fx_kb_heartbeat" xml:space="preserve">
+    <value>दिल की धड़कन</value>
+  </data>
+  <data name="Lighting_Fx_static" xml:space="preserve">
+    <value>स्थिर रंग</value>
+  </data>
+  <data name="Lighting_Fx_custom" xml:space="preserve">
+    <value>कस्टम (कुंजी रंगें)</value>
+  </data>
+  <data name="Lighting_Fx_animation" xml:space="preserve">
+    <value>कस्टम एनीमेशन</value>
+  </data>
+  <data name="Lighting_Fx_startup_show" xml:space="preserve">
+    <value>स्टार्ट-अप शो</value>
+  </data>
+  <data name="Lighting_Fx_aurora" xml:space="preserve">
+    <value>अरोरा</value>
+  </data>
+  <data name="Lighting_Fx_breathing" xml:space="preserve">
+    <value>श्वास</value>
+  </data>
+  <data name="Lighting_Fx_fire" xml:space="preserve">
+    <value>अग्नि</value>
+  </data>
+  <data name="Lighting_Fx_fireball" xml:space="preserve">
+    <value>आग का गोला</value>
+  </data>
+  <data name="Lighting_Fx_gradient" xml:space="preserve">
+    <value>ग्रेडिएंट</value>
+  </data>
+  <data name="Lighting_Fx_heartbeat" xml:space="preserve">
+    <value>दिल की धड़कन</value>
+  </data>
+  <data name="Lighting_Fx_lightning" xml:space="preserve">
+    <value>बिजली</value>
+  </data>
+  <data name="Lighting_Fx_matrix" xml:space="preserve">
+    <value>मैट्रिक्स वर्षा</value>
+  </data>
+  <data name="Lighting_Fx_neon" xml:space="preserve">
+    <value>नियॉन</value>
+  </data>
+  <data name="Lighting_Fx_pulse" xml:space="preserve">
+    <value>बास पल्स</value>
+  </data>
+  <data name="Lighting_Fx_radar" xml:space="preserve">
+    <value>रडार स्वीप</value>
+  </data>
+  <data name="Lighting_Fx_rainbow" xml:space="preserve">
+    <value>इंद्रधनुष तरंग</value>
+  </data>
+  <data name="Lighting_Fx_raindrop" xml:space="preserve">
+    <value>बारिश की बूँद</value>
+  </data>
+  <data name="Lighting_Fx_reactive" xml:space="preserve">
+    <value>प्रतिक्रियाशील कुंजियाँ</value>
+  </data>
+  <data name="Lighting_Fx_ripple" xml:space="preserve">
+    <value>टाइपिंग लहर</value>
+  </data>
+  <data name="Lighting_Fx_ripples" xml:space="preserve">
+    <value>तरंगें</value>
+  </data>
+  <data name="Lighting_Fx_snake" xml:space="preserve">
+    <value>स्नेक</value>
+  </data>
+  <data name="Lighting_Fx_snow" xml:space="preserve">
+    <value>बर्फ़</value>
+  </data>
+  <data name="Lighting_Fx_spectrum" xml:space="preserve">
+    <value>संगीत स्पेक्ट्रम</value>
+  </data>
+  <data name="Lighting_Fx_spotlight" xml:space="preserve">
+    <value>स्पॉटलाइट</value>
+  </data>
+  <data name="Lighting_Fx_stars" xml:space="preserve">
+    <value>टिमटिमाते तारे</value>
+  </data>
+  <data name="Lighting_Fx_wave" xml:space="preserve">
+    <value>रंग तरंग</value>
+  </data>
+  <data name="Lighting_Fx_nitro_drift" xml:space="preserve">
+    <value>रंग बहाव</value>
+  </data>
+  <data name="Lighting_Fx_nitro_sweep" xml:space="preserve">
+    <value>द्वि-रंग स्वीप</value>
+  </data>
+  <data name="Lighting_Fx_nitro_scanner" xml:space="preserve">
+    <value>स्कैनर</value>
+  </data>
+  <data name="Lighting_Fx_nitro_fill" xml:space="preserve">
+    <value>भरण और रिक्ति</value>
+  </data>
+  <data name="Lighting_Fx_nitro_lava" xml:space="preserve">
+    <value>लावा लैंप</value>
+  </data>
+  <data name="Lighting_Fx_nitro_party" xml:space="preserve">
+    <value>पार्टी</value>
+  </data>
+  <data name="Lighting_Fx_nitro_siren" xml:space="preserve">
+    <value>सायरन</value>
+  </data>
+  <data name="Lighting_Fx_nitro_breathe_wave" xml:space="preserve">
+    <value>श्वास तरंग</value>
+  </data>
+  <data name="Lighting_Fx_nitro_chase" xml:space="preserve">
+    <value>रंग पीछा</value>
+  </data>
+  <data name="Lighting_Fx_nitro_pastel" xml:space="preserve">
+    <value>पेस्टल स्वप्न</value>
+  </data>
+  <data name="Lighting_Fx_nitro_comet" xml:space="preserve">
+    <value>धूमकेतु</value>
+  </data>
+  <data name="Lighting_Fx_nitro_ocean" xml:space="preserve">
+    <value>समुद्री लहर</value>
+  </data>
+  <data name="Lighting_Fx_nitro_aurora" xml:space="preserve">
+    <value>उत्तरी प्रकाश</value>
+  </data>
+  <data name="Lighting_Fx_nitro_candle" xml:space="preserve">
+    <value>मोमबत्ती की रोशनी</value>
+  </data>
+  <data name="Lighting_Fx_nitro_day" xml:space="preserve">
+    <value>दिन और रात</value>
+  </data>
+  <data name="Lighting_Fx_nitro_embers" xml:space="preserve">
+    <value>अंगारे</value>
+  </data>
+  <data name="Lighting_Fx_nitro_forest" xml:space="preserve">
+    <value>वन प्रकाश</value>
+  </data>
+  <data name="Lighting_Fx_nitro_stars" xml:space="preserve">
+    <value>तारों भरी रात</value>
+  </data>
+  <data name="Lighting_Fx_nitro_music_zones" xml:space="preserve">
+    <value>संगीत क्षेत्र</value>
+  </data>
+  <data name="Lighting_Fx_nitro_beat" xml:space="preserve">
+    <value>बीट रंग</value>
+  </data>
+  <data name="Lighting_Fx_nitro_music_meter" xml:space="preserve">
+    <value>स्तर मीटर</value>
+  </data>
+  <data name="Lighting_Fx_nitro_music_flow" xml:space="preserve">
+    <value>संगीत प्रवाह</value>
+  </data>
+  <data name="Lighting_Fx_nitro_type_flash" xml:space="preserve">
+    <value>ज़ोन फ़्लैश</value>
+  </data>
+  <data name="Lighting_Fx_nitro_type_ripple" xml:space="preserve">
+    <value>आर-पार लहर</value>
+  </data>
+  <data name="Lighting_Fx_nitro_type_heat" xml:space="preserve">
+    <value>ज़ोन ताप</value>
+  </data>
+  <data name="Lighting_Fx_nitro_type_speed" xml:space="preserve">
+    <value>टाइपिंग गति</value>
+  </data>
+  <data name="Lighting_Fx_nitro_type_rainbow" xml:space="preserve">
+    <value>टाइपिंग इंद्रधनुष</value>
+  </data>
+  <data name="Lighting_Fx_amb_breath_wave" xml:space="preserve">
+    <value>श्वास तरंग</value>
+  </data>
+  <data name="Lighting_Fx_amb_candle" xml:space="preserve">
+    <value>मोमबत्ती</value>
+  </data>
+  <data name="Lighting_Fx_amb_clouds" xml:space="preserve">
+    <value>बहते बादल</value>
+  </data>
+  <data name="Lighting_Fx_amb_deep_sea" xml:space="preserve">
+    <value>गहरा समुद्र</value>
+  </data>
+  <data name="Lighting_Fx_amb_fireflies" xml:space="preserve">
+    <value>जुगनू</value>
+  </data>
+  <data name="Lighting_Fx_amb_lava" xml:space="preserve">
+    <value>लावा लैंप</value>
+  </data>
+  <data name="Lighting_Fx_amb_moonlight" xml:space="preserve">
+    <value>चाँदनी</value>
+  </data>
+  <data name="Lighting_Fx_amb_sunset" xml:space="preserve">
+    <value>सूर्यास्त की चमक</value>
+  </data>
+  <data name="Lighting_Fx_amb_tide" xml:space="preserve">
+    <value>ज्वार</value>
+  </data>
+  <data name="Lighting_Fx_amb_zen" xml:space="preserve">
+    <value>ज़ेन उद्यान</value>
+  </data>
+  <data name="Lighting_Fx_cel_candy_cane" xml:space="preserve">
+    <value>कैंडी केन</value>
+  </data>
+  <data name="Lighting_Fx_cel_colour_festival" xml:space="preserve">
+    <value>रंग उत्सव</value>
+  </data>
+  <data name="Lighting_Fx_cel_diyas" xml:space="preserve">
+    <value>दीये</value>
+  </data>
+  <data name="Lighting_Fx_cel_festive_lights" xml:space="preserve">
+    <value>उत्सव की रोशनी</value>
+  </data>
+  <data name="Lighting_Fx_cel_fireworks" xml:space="preserve">
+    <value>आतिशबाज़ी</value>
+  </data>
+  <data name="Lighting_Fx_cel_hearts" xml:space="preserve">
+    <value>दिल</value>
+  </data>
+  <data name="Lighting_Fx_hnd_clock" xml:space="preserve">
+    <value>घड़ी</value>
+  </data>
+  <data name="Lighting_Fx_hnd_focus" xml:space="preserve">
+    <value>फ़ोकस टाइमर</value>
+  </data>
+  <data name="Lighting_Fx_hnd_gaming" xml:space="preserve">
+    <value>गेमिंग कुंजियाँ</value>
+  </data>
+  <data name="Lighting_Fx_hnd_night_light" xml:space="preserve">
+    <value>रात्रि प्रकाश</value>
+  </data>
+  <data name="Lighting_Fx_hnd_shortcuts" xml:space="preserve">
+    <value>शॉर्टकट कुंजियाँ</value>
+  </data>
+  <data name="Lighting_Fx_hnd_typing_guide" xml:space="preserve">
+    <value>टाइपिंग गाइड</value>
+  </data>
+  <data name="Lighting_Fx_mus_aurora" xml:space="preserve">
+    <value>संगीत अरोरा</value>
+  </data>
+  <data name="Lighting_Fx_mus_bass_wave" xml:space="preserve">
+    <value>बास तरंग</value>
+  </data>
+  <data name="Lighting_Fx_mus_beat_rings" xml:space="preserve">
+    <value>बीट रिंग्स</value>
+  </data>
+  <data name="Lighting_Fx_mus_circle" xml:space="preserve">
+    <value>वृत्ताकार स्पेक्ट्रम</value>
+  </data>
+  <data name="Lighting_Fx_mus_disco" xml:space="preserve">
+    <value>डिस्को फ़्लोर</value>
+  </data>
+  <data name="Lighting_Fx_mus_fire" xml:space="preserve">
+    <value>संगीत अग्नि</value>
+  </data>
+  <data name="Lighting_Fx_mus_mirror" xml:space="preserve">
+    <value>दर्पण स्पेक्ट्रम</value>
+  </data>
+  <data name="Lighting_Fx_mus_mood" xml:space="preserve">
+    <value>मूड रंग</value>
+  </data>
+  <data name="Lighting_Fx_mus_row_eq" xml:space="preserve">
+    <value>पंक्ति इक्वलाइज़र</value>
+  </data>
+  <data name="Lighting_Fx_mus_spectrogram" xml:space="preserve">
+    <value>स्पेक्ट्रोग्राम</value>
+  </data>
+  <data name="Lighting_Fx_mus_treble_sparkle" xml:space="preserve">
+    <value>ट्रेबल चमक</value>
+  </data>
+  <data name="Lighting_Fx_mus_vu" xml:space="preserve">
+    <value>VU मीटर</value>
+  </data>
+  <data name="Lighting_Fx_nat_bubbles" xml:space="preserve">
+    <value>बुलबुले</value>
+  </data>
+  <data name="Lighting_Fx_nat_forest" xml:space="preserve">
+    <value>वन वितान</value>
+  </data>
+  <data name="Lighting_Fx_nat_frost" xml:space="preserve">
+    <value>पाला</value>
+  </data>
+  <data name="Lighting_Fx_nat_lava_flow" xml:space="preserve">
+    <value>लावा प्रवाह</value>
+  </data>
+  <data name="Lighting_Fx_nat_leaves" xml:space="preserve">
+    <value>गिरते पत्ते</value>
+  </data>
+  <data name="Lighting_Fx_nat_meadow" xml:space="preserve">
+    <value>घास का मैदान</value>
+  </data>
+  <data name="Lighting_Fx_nat_ocean" xml:space="preserve">
+    <value>समुद्री लहरें</value>
+  </data>
+  <data name="Lighting_Fx_nat_rainstorm" xml:space="preserve">
+    <value>मूसलाधार बारिश</value>
+  </data>
+  <data name="Lighting_Fx_nat_reef" xml:space="preserve">
+    <value>मूंगा चट्टान</value>
+  </data>
+  <data name="Lighting_Fx_nat_sunrise" xml:space="preserve">
+    <value>सूर्योदय</value>
+  </data>
+  <data name="Lighting_Fx_nat_volcano" xml:space="preserve">
+    <value>ज्वालामुखी</value>
+  </data>
+  <data name="Lighting_Fx_nat_waterfall" xml:space="preserve">
+    <value>झरना</value>
+  </data>
+  <data name="Lighting_Fx_pat_cells" xml:space="preserve">
+    <value>जीवित कोशिकाएँ</value>
+  </data>
+  <data name="Lighting_Fx_pat_checker" xml:space="preserve">
+    <value>शतरंज बोर्ड</value>
+  </data>
+  <data name="Lighting_Fx_pat_chevrons" xml:space="preserve">
+    <value>शेवरॉन</value>
+  </data>
+  <data name="Lighting_Fx_pat_diamonds" xml:space="preserve">
+    <value>हीरे</value>
+  </data>
+  <data name="Lighting_Fx_pat_dissolve" xml:space="preserve">
+    <value>घुलना</value>
+  </data>
+  <data name="Lighting_Fx_pat_interference" xml:space="preserve">
+    <value>व्यतिकरण</value>
+  </data>
+  <data name="Lighting_Fx_pat_kaleido" xml:space="preserve">
+    <value>कैलिडोस्कोप</value>
+  </data>
+  <data name="Lighting_Fx_pat_moire" xml:space="preserve">
+    <value>मोइरे</value>
+  </data>
+  <data name="Lighting_Fx_pat_plasma" xml:space="preserve">
+    <value>प्लाज़्मा</value>
+  </data>
+  <data name="Lighting_Fx_pat_ribbons" xml:space="preserve">
+    <value>रिबन</value>
+  </data>
+  <data name="Lighting_Fx_pat_spiral" xml:space="preserve">
+    <value>सर्पिल</value>
+  </data>
+  <data name="Lighting_Fx_pat_stripes" xml:space="preserve">
+    <value>तिरछी धारियाँ</value>
+  </data>
+  <data name="Lighting_Fx_pat_tunnel" xml:space="preserve">
+    <value>सुरंग</value>
+  </data>
+  <data name="Lighting_Fx_pat_turning_gradient" xml:space="preserve">
+    <value>घूमता ग्रेडिएंट</value>
+  </data>
+  <data name="Lighting_Fx_ret_8bit_rainbow" xml:space="preserve">
+    <value>8-बिट इंद्रधनुष</value>
+  </data>
+  <data name="Lighting_Fx_ret_blocks" xml:space="preserve">
+    <value>गिरते ब्लॉक</value>
+  </data>
+  <data name="Lighting_Fx_ret_bounce" xml:space="preserve">
+    <value>उछलती गेंद</value>
+  </data>
+  <data name="Lighting_Fx_ret_life" xml:space="preserve">
+    <value>गेम ऑफ़ लाइफ़</value>
+  </data>
+  <data name="Lighting_Fx_ret_loading" xml:space="preserve">
+    <value>लोडिंग बार</value>
+  </data>
+  <data name="Lighting_Fx_ret_rally" xml:space="preserve">
+    <value>पैडल रैली</value>
+  </data>
+  <data name="Lighting_Fx_ret_snake_hunt" xml:space="preserve">
+    <value>स्नेक हंट</value>
+  </data>
+  <data name="Lighting_Fx_ret_sort" xml:space="preserve">
+    <value>सॉर्टिंग</value>
+  </data>
+  <data name="Lighting_Fx_sci_charging" xml:space="preserve">
+    <value>चार्जिंग</value>
+  </data>
+  <data name="Lighting_Fx_sci_circuit" xml:space="preserve">
+    <value>सर्किट बोर्ड</value>
+  </data>
+  <data name="Lighting_Fx_sci_data_stream" xml:space="preserve">
+    <value>डेटा स्ट्रीम</value>
+  </data>
+  <data name="Lighting_Fx_sci_dna" xml:space="preserve">
+    <value>डीएनए हेलिक्स</value>
+  </data>
+  <data name="Lighting_Fx_sci_glitch" xml:space="preserve">
+    <value>ग्लिच</value>
+  </data>
+  <data name="Lighting_Fx_sci_hologram" xml:space="preserve">
+    <value>होलोग्राम</value>
+  </data>
+  <data name="Lighting_Fx_sci_hud" xml:space="preserve">
+    <value>HUD रिंग्स</value>
+  </data>
+  <data name="Lighting_Fx_sci_reactor" xml:space="preserve">
+    <value>रिएक्टर कोर</value>
+  </data>
+  <data name="Lighting_Fx_sci_scan_beam" xml:space="preserve">
+    <value>स्कैन बीम</value>
+  </data>
+  <data name="Lighting_Fx_sci_terminal" xml:space="preserve">
+    <value>टर्मिनल</value>
+  </data>
+  <data name="Lighting_Fx_spc_black_hole" xml:space="preserve">
+    <value>ब्लैक होल</value>
+  </data>
+  <data name="Lighting_Fx_spc_constellations" xml:space="preserve">
+    <value>नक्षत्र</value>
+  </data>
+  <data name="Lighting_Fx_spc_eclipse" xml:space="preserve">
+    <value>ग्रहण</value>
+  </data>
+  <data name="Lighting_Fx_spc_galaxy" xml:space="preserve">
+    <value>आकाशगंगा</value>
+  </data>
+  <data name="Lighting_Fx_spc_nebula" xml:space="preserve">
+    <value>नीहारिका</value>
+  </data>
+  <data name="Lighting_Fx_spc_orbits" xml:space="preserve">
+    <value>कक्षाएँ</value>
+  </data>
+  <data name="Lighting_Fx_spc_pulsar" xml:space="preserve">
+    <value>पल्सर</value>
+  </data>
+  <data name="Lighting_Fx_spc_shooting_stars" xml:space="preserve">
+    <value>टूटते तारे</value>
+  </data>
+  <data name="Lighting_Fx_spc_sun_surface" xml:space="preserve">
+    <value>सौर सतह</value>
+  </data>
+  <data name="Lighting_Fx_spc_warp" xml:space="preserve">
+    <value>वार्प गति</value>
+  </data>
+  <data name="Lighting_Fx_typ_arc" xml:space="preserve">
+    <value>विद्युत चाप</value>
+  </data>
+  <data name="Lighting_Fx_typ_bloom" xml:space="preserve">
+    <value>ब्लूम</value>
+  </data>
+  <data name="Lighting_Fx_typ_chain" xml:space="preserve">
+    <value>शृंखला प्रतिक्रिया</value>
+  </data>
+  <data name="Lighting_Fx_typ_column" xml:space="preserve">
+    <value>स्तंभ बीम</value>
+  </data>
+  <data name="Lighting_Fx_typ_fireworks" xml:space="preserve">
+    <value>कुंजी आतिशबाज़ी</value>
+  </data>
+  <data name="Lighting_Fx_typ_frost" xml:space="preserve">
+    <value>हिम कुंजियाँ</value>
+  </data>
+  <data name="Lighting_Fx_typ_gravity" xml:space="preserve">
+    <value>गिरती कुंजियाँ</value>
+  </data>
+  <data name="Lighting_Fx_typ_paint" xml:space="preserve">
+    <value>टाइप करते समय रंगें</value>
+  </data>
+  <data name="Lighting_Fx_typ_rainbow" xml:space="preserve">
+    <value>इंद्रधनुषी कुंजियाँ</value>
+  </data>
+  <data name="Lighting_Fx_typ_row_sweep" xml:space="preserve">
+    <value>पंक्ति स्वीप</value>
+  </data>
+  <data name="Lighting_Fx_typ_shadow" xml:space="preserve">
+    <value>छाया कुंजियाँ</value>
+  </data>
+  <data name="Lighting_Fx_typ_trail" xml:space="preserve">
+    <value>प्रकाश निशान</value>
+  </data>
+  <data name="Lighting_Fx_typing_burst" xml:space="preserve">
+    <value>विस्फोट</value>
+  </data>
+  <data name="Lighting_Fx_typing_comet" xml:space="preserve">
+    <value>धूमकेतु</value>
+  </data>
+  <data name="Lighting_Fx_typing_confetti" xml:space="preserve">
+    <value>कन्फ़ेटी</value>
+  </data>
+  <data name="Lighting_Fx_typing_cross" xml:space="preserve">
+    <value>क्रॉसहेयर</value>
+  </data>
+  <data name="Lighting_Fx_typing_fireball" xml:space="preserve">
+    <value>टाइपिंग आग का गोला</value>
+  </data>
+  <data name="Lighting_Fx_typing_heatmap" xml:space="preserve">
+    <value>हीटमैप</value>
+  </data>
+  <data name="Lighting_Fx_typing_lightning" xml:space="preserve">
+    <value>टाइपिंग बिजली</value>
+  </data>
+  <data name="Lighting_Fx_typing_sparkle" xml:space="preserve">
+    <value>चमक</value>
+  </data>
+  <data name="Lighting_Fx_typing_splash" xml:space="preserve">
+    <value>छींटा</value>
+  </data>
 </root>

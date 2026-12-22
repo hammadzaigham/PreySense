@@ -13,7 +13,8 @@ public enum SecondaryDevicePreviewKind
     TurboKey = 0,
     CoverLogo = 1,
     LightBar = 2,
-    Generic = 3
+    Generic = 3,
+    BaseLogo = 4
 }
 
 public enum SecondaryPreviewEffectKind
@@ -76,13 +77,15 @@ public partial class MainViewModel
     }
 
     public SecondaryDevicePreviewKind SecondaryPreviewKind =>
-        IsLegacyCoverEditorVisible || SelectedLightingDevice is { IsCoverLogo: true } or { IsBaseLogo: true }
-            ? SecondaryDevicePreviewKind.CoverLogo
-            : SelectedLightingDevice?.IsModeKey == true
-                ? SecondaryDevicePreviewKind.TurboKey
-                : SelectedLightingDevice?.IsLightBar == true
-                    ? SecondaryDevicePreviewKind.LightBar
-                    : SecondaryDevicePreviewKind.Generic;
+        SelectedLightingDevice is { IsBaseLogo: true }
+            ? SecondaryDevicePreviewKind.BaseLogo
+            : IsLegacyCoverEditorVisible || SelectedLightingDevice is { IsCoverLogo: true }
+                ? SecondaryDevicePreviewKind.CoverLogo
+                : SelectedLightingDevice?.IsModeKey == true
+                    ? SecondaryDevicePreviewKind.TurboKey
+                    : SelectedLightingDevice?.IsLightBar == true
+                        ? SecondaryDevicePreviewKind.LightBar
+                        : SecondaryDevicePreviewKind.Generic;
 
     public string SecondaryDeviceTitle =>
         IsLegacyCoverEditorVisible
@@ -93,8 +96,14 @@ public partial class MainViewModel
                 ? LocalizationService.Get(dev.DisplayName)
                 : LocalizationService.Get("Lighting");
 
+    private string? ResolveLightingHardwareModel() =>
+        _cachedFanIdentity?.Model ?? _hw?.GetFanReferenceIdentity().Model ?? AcerModel.ProductName;
+
     public bool IsNeoCoverLogo =>
-        AcerModel.IsNeoModel(_cachedFanIdentity?.Model ?? _hw?.GetFanReferenceIdentity().Model ?? AcerModel.ProductName);
+        AcerModel.IsNeoModel(ResolveLightingHardwareModel());
+
+    public bool IsContinuousHeliosLightBar =>
+        AcerModel.IsContinuousHeliosLightBarModel(ResolveLightingHardwareModel());
 
     public bool ShowSecondaryBrightness =>
         SelectedSecondaryLightingMode?.Kind is SecondaryLightingModeKind.FollowMode
@@ -575,7 +584,7 @@ public partial class MainViewModel
                         SecondaryLightingModes.Add(new(
                             SecondaryLightingModeKind.SoftwareEffect,
                             -100,
-                            fx.DefaultName,
+                            fx.LocalizedName,
                             SupportsSpeed: fx.SupportsSpeed,
                             SupportsColorFields: fx.ColorCount > 0,
                             SpeedMin: 0,
@@ -708,6 +717,7 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(IsSecondaryLightingEnabled));
         OnPropertyChanged(nameof(IsSecondaryLightingOff));
         OnPropertyChanged(nameof(IsNeoCoverLogo));
+        OnPropertyChanged(nameof(IsContinuousHeliosLightBar));
         OnPropertyChanged(nameof(SecondaryDeviceTitle));
         OnPropertyChanged(nameof(ShowSecondaryBrightness));
         OnPropertyChanged(nameof(SecondaryBrightness));
@@ -741,13 +751,82 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(SecondaryPreviewUsesColor));
     }
 
-    private static string LocalizeSecondaryModeName(string rawName) => rawName switch
+    internal static string LocalizeSecondaryModeName(string rawName)
     {
-        "Mode" => LocalizationService.Get("Mode"),
-        "Static" or "Static / individual keys" or "Custom colors" => LocalizationService.Get("Static"),
-        "Breathing" => LocalizationService.Get("Breathing"),
-        "Neon" => LocalizationService.Get("Neon"),
-        "Off" => LocalizationService.Get("Off"),
-        _ => Controls.Lighting.LocalLightingEditorHost.TitleCaseEffectName(rawName)
-    };
+        string trimmed = (rawName ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+            return string.Empty;
+
+        return trimmed.ToUpperInvariant() switch
+        {
+            "MODE" => LocalizationService.Get("Mode"),
+            "STATIC" or "STATIC / INDIVIDUAL KEYS" or "CUSTOM COLORS" => LocalizationService.Get("Static"),
+            "BREATHING" => LocalizationService.Get("Breathing"),
+            "NEON" => LocalizationService.Get("Neon"),
+            "OFF" => LocalizationService.Get("Off"),
+            "RIPPLE" => LocalizationService.Get("Ripple"),
+            "ZOOM" => LocalizationService.Get("Zoom"),
+            "WAVE" => LocalizationService.Get("Lighting_Mode_Wave"),
+            "SHIFTING" => LocalizationService.Get("Lighting_Mode_Shifting"),
+            "METEOR" => LocalizationService.Get("Lighting_Mode_Meteor"),
+            "TWINKLING" => LocalizationService.Get("Lighting_Mode_Twinkling"),
+            "FLASH" => LocalizationService.Get("Lighting_Mode_Flash"),
+            "RAINBOW" => LocalizationService.Get("Lighting_Mode_Rainbow"),
+            "SPECTRUM" => LocalizationService.Get("Lighting_Mode_Spectrum"),
+            "MUSIC" => LocalizationService.Get("Lighting_Mode_Music"),
+            "DIRECT" => LocalizationService.Get("Lighting_Mode_Direct"),
+            "SNAKE" => LocalizationService.Get("Lighting_Mode_Snake"),
+            "DISCO" => LocalizationService.Get("Lighting_Mode_Disco"),
+            "SCANNER" => LocalizationService.Get("Lighting_Mode_Scanner"),
+            "STROBE" => LocalizationService.Get("Lighting_Mode_Strobe"),
+            "RAINDROP" or "RAIN DROP" => LocalizationService.Get("Lighting_Mode_Raindrop"),
+            "LIGHTNING" => LocalizationService.Get("Lighting_Mode_Lightning"),
+            "SPOT" => LocalizationService.Get("Lighting_Mode_Spot"),
+            "STAR" => LocalizationService.Get("Lighting_Mode_Star"),
+            "FIREBALL" => LocalizationService.Get("Lighting_Mode_Fireball"),
+            "SNOW" => LocalizationService.Get("Lighting_Mode_Snow"),
+            "HEARTBEAT" => LocalizationService.Get("Lighting_Mode_Heartbeat"),
+            "DAZZLING" => LocalizationService.Get("Lighting_Mode_Dazzling"),
+            "MATRIX" => LocalizationService.Get("Lighting_Mode_Matrix"),
+            "SWIPING" => LocalizationService.Get("Lighting_Mode_Swiping"),
+            "RACING" => LocalizationService.Get("Lighting_Mode_Racing"),
+            "SPROUTING" => LocalizationService.Get("Lighting_Mode_Sprouting"),
+            "PINGPONG" or "PING-PONG" => LocalizationService.Get("Lighting_Mode_PingPong"),
+            "ROWWAVE" or "ROW WAVE" => LocalizationService.Get("Lighting_Mode_RowWave"),
+            "LIGHT SHOW" or "LIGHT_SHOW" => LocalizationService.Get("Lighting_Mode_LightShow"),
+            "SNAKE_RAINROW" or "SNAKE_RAINBOW" or "SNAKE RAINBOW" => LocalizationService.Get("Lighting_Mode_SnakeRainbow"),
+            "STACK" => LocalizationService.Get("Lighting_Mode_Stack"),
+            "MOTION_POINT" or "MOTION POINT" => LocalizationService.Get("Lighting_Mode_MotionPoint"),
+            "ZOOM_IN" or "ZOOM IN" => LocalizationService.Get("Lighting_Mode_ZoomIn"),
+            _ => FormatSecondaryModeFallback(trimmed)
+        };
+    }
+
+    private static string FormatSecondaryModeFallback(string rawName)
+    {
+        string normalized = rawName.Replace('_', ' ').Trim();
+        if (normalized.Length == 0)
+            return string.Empty;
+
+        var chars = normalized.ToCharArray();
+        bool capitalizeNext = true;
+        for (int i = 0; i < chars.Length; i++)
+        {
+            char c = chars[i];
+            if (char.IsLetter(c))
+            {
+                chars[i] = capitalizeNext ? char.ToUpperInvariant(c) : char.ToLowerInvariant(c);
+                capitalizeNext = false;
+            }
+            else if (char.IsWhiteSpace(c) || c == '-' || c == '/' || c == '(')
+            {
+                capitalizeNext = true;
+            }
+            else if (c != '\'')
+            {
+                capitalizeNext = false;
+            }
+        }
+        return new string(chars);
+    }
 }

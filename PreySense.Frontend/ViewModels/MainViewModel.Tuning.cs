@@ -66,6 +66,10 @@ namespace PreySense.Frontend.ViewModels
             OnPropertyChanged(nameof(GpuOverrideWarningText));
             OnPropertyChanged(nameof(IntelEpoConflictBannerText));
             UpdateModeName(ActivePowerMode);
+            ActiveEffectName = GetEffectDisplayName(_lightingEffectTag, _selectedZonePreset);
+            CoverModeName = ResolveCoverModeName(CoverLightingMode);
+            RebuildSecondaryLightingModes();
+            _lightingStudio?.RefreshLocalization();
         }
 
         private void OnLanguageChanged(object? sender, EventArgs e)

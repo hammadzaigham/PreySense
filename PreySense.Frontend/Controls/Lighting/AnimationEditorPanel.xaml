@@ -595,7 +595,8 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="{loc:Translate Lighting_Typing_Overlay}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
                                 <ComboBox x:Name="ComboAnimTypingOverlay" Grid.Column="1" MinWidth="165" Height="32" MaxDropDownHeight="300"
-                                          DisplayMemberPath="DefaultName"
+                                          DisplayMemberPath="LocalizedName"
+                                          IsTextSearchEnabled="False"
                                           SelectionChanged="ComboAnimTypingOverlay_SelectionChanged"
                                           AutomationProperties.Name="{loc:Translate Lighting_Typing_Overlay}"
                                           AutomationProperties.AutomationId="Lighting.AnimTypingOverlay"/>

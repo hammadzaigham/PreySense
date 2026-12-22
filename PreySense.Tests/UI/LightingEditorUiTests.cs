@@ -1302,7 +1302,7 @@ public class LightingEditorUiTests
             new(new(2, "LED 3"), "#0000FF")
         };
 
-        foreach (var kind in new[] { SecondaryDevicePreviewKind.TurboKey, SecondaryDevicePreviewKind.CoverLogo, SecondaryDevicePreviewKind.LightBar })
+        foreach (var kind in new[] { SecondaryDevicePreviewKind.TurboKey, SecondaryDevicePreviewKind.CoverLogo, SecondaryDevicePreviewKind.BaseLogo, SecondaryDevicePreviewKind.LightBar })
         {
             var preview = new SecondaryDevicePreview
             {
@@ -1379,6 +1379,102 @@ public class LightingEditorUiTests
         syncedCover.UpdateLiveSyncedFrame(liveCells);
         var warm = syncedCover.ResolveDisplayColorAndLevelAt(1.0);
         Assert.AreEqual(Color.FromRgb(0xFF, 0x60, 0x10), warm.Color);
+    });
+
+    [TestMethod]
+    public void ContinuousHeliosLightBarArtwork_ModelMappingAndStatesRenderAndPreserveHitTesting() => RunWithResources(() =>
+    {
+        Assert.IsTrue(AcerModel.IsContinuousHeliosLightBarModel("Predator PH16-72"));
+        Assert.IsTrue(AcerModel.IsContinuousHeliosLightBarModel("PH18-72"));
+        Assert.IsFalse(AcerModel.IsContinuousHeliosLightBarModel("Predator PH16-71"));
+        Assert.IsFalse(AcerModel.IsContinuousHeliosLightBarModel("Predator PHN16S-71"));
+        Assert.IsFalse(AcerModel.IsContinuousHeliosLightBarModel(null));
+
+        var leds = new ObservableCollection<LightingLedEditor>
+        {
+            new(new(0, "LED 1"), "#FF0000"),
+            new(new(1, "LED 2"), "#000000"),
+            new(new(2, "LED 3"), "#00FF80"),
+            new(new(3, "LED 4"), "#0066FF")
+        };
+
+        var preview = new SecondaryDevicePreview
+        {
+            DeviceKind = SecondaryDevicePreviewKind.LightBar,
+            IsContinuousLightBar = true,
+            IsNeoLogo = false,
+            ColorHex = "#00AEC7",
+            Brightness = 100,
+            EffectMode = SecondaryPreviewEffectKind.Static,
+            LedColors = leds,
+            ShowInteractiveLeds = true,
+            SyncAllLeds = false
+        };
+
+        var artwork = preview.ContinuousLightBarArtwork;
+        preview.Measure(new Size(640, 200));
+        preview.Arrange(new Rect(0, 0, 640, 168));
+
+        static void RenderToVisual(SecondaryDevicePreview target)
+        {
+            var dv = new System.Windows.Media.DrawingVisual();
+            using var dc = dv.RenderOpen();
+            var onRender = typeof(SecondaryDevicePreview).GetMethod(
+                "OnRender",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            onRender.Invoke(target, [dc]);
+        }
+
+        // 1. Static individual LED gradient + black LED preserves neutral mirror (alpha == 0)
+        RenderToVisual(preview);
+        Assert.AreSame(artwork, preview.ContinuousLightBarArtwork, "Renderer must be instantiated once per SecondaryDevicePreview.");
+        Assert.HasCount(4, artwork.CoreBrush.GradientStops);
+        Assert.HasCount(4, artwork.MirrorTintBrush.GradientStops);
+        Assert.AreEqual(Color.FromRgb(0xFF, 0x00, 0x00), artwork.CoreBrush.GradientStops[0].Color);
+        Assert.AreEqual(Color.FromRgb(0x00, 0x66, 0xFF), artwork.CoreBrush.GradientStops[3].Color);
+        Assert.IsGreaterThan((byte)0, artwork.MirrorTintBrush.GradientStops[0].Color.A);
+        Assert.AreEqual((byte)0, artwork.MirrorTintBrush.GradientStops[1].Color.A,
+            "Unlit black LEDs must not darken or tint the neutral silver mirror.");
+
+        // 2. Hit testing and LED selection
+        Assert.HasCount(4, preview.SegmentHitRects);
+        var hitSegment = preview.SegmentHitRects[2];
+        var clickPoint = new Point(hitSegment.Left + hitSegment.Width * 0.5, hitSegment.Top + hitSegment.Height * 0.5);
+        var hitMethod = typeof(SecondaryDevicePreview).GetMethod(
+            "HitSegment",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        Assert.AreEqual(2, (int)hitMethod.Invoke(preview, [clickPoint])!);
+        preview.SelectedLed = leds[2];
+        RenderToVisual(preview);
+
+        // 3. Brightness transition fades reflection alpha proportionally while preserving SyncAllLeds static color
+        preview.SyncAllLeds = true;
+        preview.ColorHex = "#00AEC7";
+        preview.Brightness = 100;
+        RenderToVisual(preview);
+        byte fullAlpha = artwork.MirrorTintBrush.GradientStops[0].Color.A;
+        preview.Brightness = 40;
+        RenderToVisual(preview);
+        byte dimmedAlpha = artwork.MirrorTintBrush.GradientStops[0].Color.A;
+        Assert.IsLessThan(fullAlpha, dimmedAlpha, "Lower brightness must fade mirror RGB reflection.");
+
+        // 4. Animated live synced frame drives continuous stops
+        preview.EffectMode = SecondaryPreviewEffectKind.Animated;
+        preview.Brightness = 100;
+        var liveCells = new LightingRgb[128];
+        for (int c = 0; c < liveCells.Length; c++)
+            liveCells[c] = c < 64 ? new LightingRgb(0xFF, 0x20, 0x40) : new LightingRgb(0x20, 0x80, 0xFF);
+        preview.UpdateLiveSyncedFrame(liveCells);
+        RenderToVisual(preview);
+        Assert.AreNotEqual(artwork.CoreBrush.GradientStops[0].Color, artwork.CoreBrush.GradientStops[3].Color);
+
+        // 5. Off state renders neutral silver without running UpdateColors
+        var lastLitColor = artwork.MirrorTintBrush.GradientStops[0].Color;
+        preview.EffectMode = SecondaryPreviewEffectKind.Off;
+        preview.Brightness = 0;
+        RenderToVisual(preview);
+        Assert.AreEqual(lastLitColor, artwork.MirrorTintBrush.GradientStops[0].Color,
+            "Off state must skip emissive/mirror tint drawing and leave neutral silver mirror intact.");
     });
 
     [TestMethod]
@@ -2197,6 +2293,11 @@ public class LightingEditorUiTests
             window.Show();
             window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
+            var comboSoftware = (ComboBox)window.FindName("ComboSoftwareSelect")!;
+            var comboOverlay = (ComboBox)window.FindName("ComboTypingOverlay")!;
+            Assert.IsFalse(comboSoftware.IsTextSearchEnabled, "Effect dropdown must not hijack typing effect keystrokes.");
+            Assert.IsFalse(comboOverlay.IsTextSearchEnabled, "Overlay dropdown must not hijack typing effect keystrokes.");
+
             // Darfon Cover Logo: Static shows color picker; Wave/Neon hide color picker; Sync with Keyboard works.
             vm.SelectedLightingDevice = hw.Devices[1];
             window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
@@ -2207,11 +2308,17 @@ public class LightingEditorUiTests
             vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Value == DarfonCoverLogoProtocol.ModeWave);
             Assert.IsFalse(vm.ShowSecondaryColorEditor);
 
-            // Base Logo: Static and Breathing both show primary color picker; Neon hides it; Sync with Keyboard available.
+            // Base Logo: Predator key SVG preview with no background, Static/Breathing show primary color picker; Neon hides it.
             vm.SelectedLightingDevice = hw.Devices[2];
             window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            Assert.AreEqual(SecondaryDevicePreviewKind.CoverLogo, vm.SecondaryPreviewKind);
+            Assert.AreEqual(SecondaryDevicePreviewKind.BaseLogo, vm.SecondaryPreviewKind);
             Assert.AreEqual(LocalizationService.Get("Base_Logo"), vm.SecondaryDeviceTitle);
+            var previewElement = (PreySense.Frontend.Controls.Lighting.SecondaryDevicePreview)window.FindName("SecondaryPreview")!;
+            Assert.IsTrue(vm.IsContinuousHeliosLightBar);
+            Assert.IsTrue(previewElement.IsContinuousLightBar);
+            var previewHostBorder = (System.Windows.Controls.Border)previewElement.Parent;
+            Assert.AreEqual(System.Windows.Media.Brushes.Transparent, previewHostBorder.Background);
+            Assert.AreEqual(new Thickness(0), previewHostBorder.BorderThickness);
             Assert.IsTrue(vm.SecondaryLightingModes.Any(m => m.Kind == SecondaryLightingModeKind.SyncWithKeyboard));
             vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Value == 1);
             Assert.IsTrue(vm.ShowSecondaryPrimaryColor);
@@ -2222,6 +2329,16 @@ public class LightingEditorUiTests
             vm.SelectedSecondaryLightingMode = vm.SecondaryLightingModes.Single(m => m.Value == 4);
             Assert.AreEqual(SecondaryPreviewEffectKind.Neon, vm.SecondaryPreviewEffect);
             Assert.IsFalse(vm.ShowSecondaryPrimaryColor);
+
+            // Dynamic Bar hardware effect names from OEM pipe/DLLs normalize out of ALL_CAPS + underscores.
+            Assert.AreEqual("Wave", MainViewModel.LocalizeSecondaryModeName("WAVE"));
+            Assert.AreEqual("Snake", MainViewModel.LocalizeSecondaryModeName("SNAKE"));
+            Assert.AreEqual("Snake Rainbow", MainViewModel.LocalizeSecondaryModeName("SNAKE_RAINROW"));
+            Assert.AreEqual("Lightning", MainViewModel.LocalizeSecondaryModeName("LIGHTNING"));
+            Assert.AreEqual("Stack", MainViewModel.LocalizeSecondaryModeName("STACK"));
+            Assert.AreEqual("Motion Point", MainViewModel.LocalizeSecondaryModeName("MOTION_POINT"));
+            Assert.AreEqual("Zoom In", MainViewModel.LocalizeSecondaryModeName("ZOOM_IN"));
+            Assert.AreEqual("Custom Effect", MainViewModel.LocalizeSecondaryModeName("CUSTOM_EFFECT"));
         }
         finally
         {

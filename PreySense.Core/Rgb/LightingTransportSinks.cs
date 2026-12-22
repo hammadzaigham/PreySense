@@ -174,7 +174,7 @@ internal sealed class OemUsbPerKeySink : ILightingTransportSink
     }
 }
 
-/// <summary>ENEK5130 4-zone HID keyboard sink capped at 15 FPS with zero per-frame allocations.</summary>
+/// <summary>ENEK5130 4-zone HID keyboard sink capped at 60 FPS with zero per-frame allocations.</summary>
 [SupportedOSPlatform("windows")]
 internal sealed class EnekZoneKeyboardSink : ILightingTransportSink
 {
@@ -192,7 +192,7 @@ internal sealed class EnekZoneKeyboardSink : ILightingTransportSink
     public string DeviceId => "enek-keyboard";
     public LightingSinkKind Kind => LightingSinkKind.ZoneKeyboard;
     public int LedCount => 4;
-    public int MaxTargetFps => 15;
+    public int MaxTargetFps => 60;
     public bool SupportsHardwareEffects => true;
 
     public bool ApplyFrame(ReadOnlySpan<LightingRgb> frameCells, int brightnessPercent)
@@ -257,18 +257,12 @@ internal sealed class AcerHidTransportSink : ILightingTransportSink
             0x64 or 0x65 => LightingSinkKind.ModeKey,
             _ => LightingSinkKind.CoverLogo,
         };
-        MaxTargetFps = device.Target switch
-        {
-            0x21 => 15,
-            0x64 or 0x65 => 10,
-            _ => 30,
-        };
     }
 
     public string DeviceId => _device.Id;
     public LightingSinkKind Kind { get; }
     public int LedCount { get; }
-    public int MaxTargetFps { get; }
+    public int MaxTargetFps => 60;
     public bool SupportsHardwareEffects => true;
 
     public bool ApplyFrame(ReadOnlySpan<LightingRgb> frameCells, int brightnessPercent)
@@ -416,7 +410,7 @@ internal sealed class AcerEcTransportSink : ILightingTransportSink
     }
 }
 
-/// <summary>Darfon USB Cover Logo (<c>0D62:BA51</c>) sink supporting 30 FPS software sync and hardware effects.</summary>
+/// <summary>Darfon USB Cover Logo (<c>0D62:BA51</c>) sink supporting 60 FPS software sync and hardware effects.</summary>
 [SupportedOSPlatform("windows")]
 internal sealed class DarfonCoverLogoSink : ILightingTransportSink
 {
@@ -433,7 +427,7 @@ internal sealed class DarfonCoverLogoSink : ILightingTransportSink
     public string DeviceId { get; }
     public LightingSinkKind Kind => LightingSinkKind.CoverLogo;
     public int LedCount => DarfonCoverLogoProtocol.SegmentCount;
-    public int MaxTargetFps => 30;
+    public int MaxTargetFps => 60;
     public bool SupportsHardwareEffects => true;
 
     public bool ApplyFrame(ReadOnlySpan<LightingRgb> frameCells, int brightnessPercent)
@@ -491,7 +485,7 @@ internal sealed class EnekCoverLogoSink : ILightingTransportSink
     public string DeviceId => "legacy-cover-logo";
     public LightingSinkKind Kind => LightingSinkKind.CoverLogo;
     public int LedCount => 1;
-    public int MaxTargetFps => 15;
+    public int MaxTargetFps => 60;
     public bool SupportsHardwareEffects => true;
 
     public bool ApplyFrame(ReadOnlySpan<LightingRgb> frameCells, int brightnessPercent)

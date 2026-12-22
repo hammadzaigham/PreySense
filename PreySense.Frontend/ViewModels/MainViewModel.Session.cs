@@ -197,205 +197,283 @@ namespace PreySense.Frontend.ViewModels
             });
         }
 
+        private async Task RestoreLightingAfterResumeAsync(int resumeUserLightingRevision)
+        {
+            if (_disposed)
+                return;
+
+            if (resumeUserLightingRevision != Volatile.Read(ref _userLightingEditRevision))
+            {
+                AppLogger.Info($"Resume lighting restore skipped (PID {Environment.ProcessId}, reason=superseded by user lighting selection).");
+                return;
+            }
+
+            ReassertResumeLightingTransportState();
+            await ApplySavedLightingAsync().ConfigureAwait(false);
+            if (_disposed)
+                return;
+
+            if (resumeUserLightingRevision != Volatile.Read(ref _userLightingEditRevision))
+            {
+                AppLogger.Info($"Resume lighting recovery skipped (PID {Environment.ProcessId}, reason=superseded by user lighting selection).");
+                return;
+            }
+
+            int timeoutSeconds = KbdTimeoutSeconds;
+            await Task.Run(() =>
+            {
+                try { _hw.SetKbdBacklightTimeoutSeconds(timeoutSeconds); }
+                catch (Exception ex) { AppLogger.Log($"Resume keyboard timeout restore failed: {ex.Message}"); }
+            }).ConfigureAwait(false);
+
+            if (_disposed)
+                return;
+
+            VerifyResumeLightingOutcome(out string transport, out bool pseeSupported, out bool pseeVerified, out string pseeDetail, out string? error);
+            string pseeLog = pseeSupported ? $"{(pseeVerified ? "Verified" : "Failed")} ({pseeDetail})" : "N/A";
+            string resultSummary = error ?? "applied";
+            string message = $"Resume lighting restore (PID {Environment.ProcessId}, phase=immediate, transport={transport}, effect={_lightingEffectTag}, enabled={IsKeyboardLightingEnabled}, psee={pseeLog}, result={resultSummary}).";
+            if (error is not null || (pseeSupported && !pseeVerified))
+                AppLogger.Warn(message);
+            else
+                AppLogger.Info(message);
+
+            ScheduleHotkeyLightingRestoreAfterModeSwitch(
+                reapplySavedLightingOnResume: true,
+                expectedUserEditRevision: resumeUserLightingRevision);
+        }
+
         public async Task RestoreSessionSettingsAsync(string reason)
         {
             if (_disposed)
                 return;
 
             bool isResume = string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase);
-            if (_hw is ProductionHardwareService production)
-                await production.ReconcileAdvancedCpuTuningAsync();
-            if (_disposed)
-                return;
-            bool applyBatteryChargeLimit;
-            if (_startupBatteryCalibrationReconciliation is { } startupReconciliation)
-            {
-                bool startupChargeLimitSafe = await startupReconciliation;
-                _startupBatteryCalibrationReconciliation = null;
-                applyBatteryChargeLimit = isResume
-                    ? await ReconcileBatteryCalibrationBeforeRestoreAsync(refreshSleepGuard: true)
-                    : startupChargeLimitSafe;
-            }
-            else
-            {
-                applyBatteryChargeLimit = await ReconcileBatteryCalibrationBeforeRestoreAsync(
-                    refreshSleepGuard: isResume);
-            }
-
-            if (_disposed)
-                return;
-
-            if (string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase))
-            {
-                await Task.Run(ReconcileFanOwnershipAfterResume);
-                try { UpdatePowerSourceState(await Task.Run(_hw.GetPowerSource)); }
-                catch (Exception ex) { AppLogger.Error($"Could not read power source after resume: {ex.Message}"); }
-                RefreshSupportedPowerModes();
-                if (_gameLaunchWatcher is not null)
-                    await _gameLaunchWatcher.RecheckForegroundAfterResumeAsync();
-                if (_exclusiveGameSession?.IsActive == true)
-                {
-                    await _exclusiveGameSession.ExecuteAsync(ReconcileActiveGameAfterResumeAsync);
-                    if (_exclusiveGameSession.IsActive)
-                    {
-                        if (OverlayBridge.ShouldRun)
-                            await _dispatcher.InvokeAsync(OverlayBridge.StartIfNeeded);
-                        return;
-                    }
-                }
-            }
-
-            async Task<bool> ReconcileActiveGameAfterResumeAsync()
-            {
-                if (_disposed || !_exclusiveGameSession.IsActive)
-                    return true;
-                if (_exclusiveGameSession.Phase == PreySense.Core.Games.GameSessionPhase.RecoveryRequired)
-                    return await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None);
-                if (!IsModeAvailable(ActivePowerMode) || !await Task.Run(() =>
-                    _hw.TryGetPowerMode(out byte live) && live == ActivePowerMode))
-                    return await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None);
-                if (!await TryEnterModeSwitchGateAsync()) return false;
-                try
-                {
-                    await Task.Run(_hw.ReconcileCpuThermalLimit);
-                    var current = GetQuickTuningState(_exclusiveGameSession.Generation);
-                    if (current is null)
-                        return false;
-                    var request = new DriverTuningRequest(current.PowerMode, current.CpuPl1Watts, current.CpuPl2Watts,
-                        current.CpuTauSeconds, ApplyCpuLimits: current.ApplyCpuLimits,
-                        GpuPowerCapWatts: current.GpuPowerLimitWatts, ManageGpuPowerCap: current.ApplyGpuLimits);
-                    var result = await Task.Run(() => ExecuteRequestedTuning(request));
-                    if (!result.Success)
-                    {
-                        GameModeStatus = result.Status;
-                        return false;
-                    }
-                    var tuning = (TuningConfigurationReader?.Invoke() ??
-                        (ResolveProcessorPolicyConfigStore() ?? TuningStore).GetCurrent()).Tuning;
-                    bool policyVerified = await ApplyQuickTuningProcessorPolicyAsync(current,
-                        ProfileForMode(tuning, current.PowerMode));
-                    if (!policyVerified)
-                        GameModeStatus = string.IsNullOrEmpty(DiagnosticMessage)
-                            ? LocalizationService.Get("Could_not_apply") : DiagnosticMessage;
-                    await ApplyTemporaryFanModeAsync(current.PowerMode, current.FanMode, CancellationToken.None);
-                    return policyVerified;
-                }
-                finally { ExitModeSwitchGate(); }
-            }
-
-            bool gateHeld = false;
+            int resumeUserLightingRevision = isResume ? Volatile.Read(ref _userLightingEditRevision) : 0;
+            bool resumeLightingRestored = false;
             try
             {
-                if (!await TryEnterModeSwitchGateAsync()) return;
-                gateHeld = true;
-                _isRestoringSession = true;
-                AppLogger.Log($"Restoring PreySense session settings ({reason}).");
-                byte mode = ActivePowerMode;
-                PowerSourceKind source = PowerSourceKind.Unknown;
-                string restoreWarning = string.Empty;
-                await EnsureFanCapabilitiesProbedAsync();
-                if (_disposed) return;
-                if (string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase))
-                    InvalidateAdapterPowerLimitProbe();
-                await Task.Run(() =>
+                if (_hw is ProductionHardwareService production)
+                    await production.ReconcileAdvancedCpuTuningAsync();
+                if (_disposed)
+                    return;
+                bool applyBatteryChargeLimit;
+                if (_startupBatteryCalibrationReconciliation is { } startupReconciliation)
                 {
-                    try
-                    {
-                        source = _hw.GetPowerSource();
-                    }
-                    catch
-                    {
-                    }
-
-                    if (source == PowerSourceKind.Unknown)
-                    {
-                        restoreWarning = "Power source: —. Source-specific settings were not applied.";
-                        if (_hw.TryGetPowerMode(out byte currentMode)) mode = currentMode;
-                        _hw.ReconcileCpuThermalLimit();
-                        return;
-                    }
-                    byte requestedMode = source == PowerSourceKind.Battery
-                        ? ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex)
-                        : ProfileManager.SourceProfileMode(AcPowerModeIndex);
-                    mode = ProfileManager.ResolveFallbackMode(requestedMode, SupportedPowerModes, source);
-
-                    bool isStartup = string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase);
-                    restoreWarning = ApplyPersistedHardwareSettings(mode, applyKbdTimeout: isStartup,
-                        restoreLcdOverdrive: !isStartup, applyBatteryChargeLimit: applyBatteryChargeLimit);
-                    if (_hw.TryGetPowerMode(out byte confirmedMode)) mode = confirmedMode;
-                });
-
-                if (string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase))
-                {
-                    // Reconcile the panel once, under the session gate, after restoring the saved mode.
-                    // This also discovers the panel when the startup power source is unknown.
-                    if (!_disposed && _hw is not MockHardwareService)
-                        await InitializeLcdOverdriveAsync(PreySense.Core.Configuration.ConfigurationService.Instance);
+                    bool startupChargeLimitSafe = await startupReconciliation;
+                    _startupBatteryCalibrationReconciliation = null;
+                    applyBatteryChargeLimit = isResume
+                        ? await ReconcileBatteryCalibrationBeforeRestoreAsync(refreshSleepGuard: true)
+                        : startupChargeLimitSafe;
                 }
                 else
                 {
-                    // The restored palette must resolve against the confirmed mode before any LED writes.
-                    await _dispatcher.InvokeAsync(() =>
-                    {
-                        if (!_disposed) ActivePowerMode = mode;
-                    });
-                    if (_hw is ProductionHardwareService prodLighting)
-                    {
-                        prodLighting.Wmi.OemLighting.ReassertPlatformEnablement();
-                        if (string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase))
-                            prodLighting.Wmi.ResetHardwareTimeoutSuppression();
-                        prodLighting.LightingEngine.InvalidateAllSinks();
-                        PreySense.Helpers.KeyboardActivity.NoteActivity();
-                        prodLighting.LightingEngine.WakeFromInput();
-                    }
-                    await ApplySavedLightingAsync();
-                    if (source != PowerSourceKind.Unknown)
-                        await Task.Run(() => _hw.SetKbdBacklightTimeoutSeconds(KbdTimeoutSeconds));
+                    applyBatteryChargeLimit = await ReconcileBatteryCalibrationBeforeRestoreAsync(
+                        refreshSleepGuard: isResume);
                 }
 
-                if (string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase) && OverlayBridge.ShouldRun)
-                    await _dispatcher.InvokeAsync(OverlayBridge.StartIfNeeded);
+                if (_disposed)
+                    return;
 
-                await _dispatcher.InvokeAsync(() =>
+                if (isResume)
                 {
-                    if (_disposed)
-                        return;
-                    UpdatePowerSourceState(source);
-                    ActivePowerMode = mode;
-                    UpdateModeName(mode);
-                    NotifyModeSelectionsChanged();
-                    if (source == PowerSourceKind.Unknown) { DiagnosticMessage = restoreWarning; return; }
-                    _startupProcessorPolicyApplied = true;
-                    _ = ApplyStartupCpuProcessorPolicyIfCurrentAsync(mode);
-                    ScheduleHotkeyLightingRestoreAfterModeSwitch(reapplySavedLightingOnResume: isResume);
-                    bool onAc = source == PowerSourceKind.Ac;
-                    _lastAcState = onAc;
-                    ApplyAutoRefreshForPower(onAc);
-                    DiagnosticMessage = reason.Equals("startup", StringComparison.OrdinalIgnoreCase)
-                        ? "Saved settings applied."
-                        : "Saved settings reapplied after wake.";
-                    if (!string.IsNullOrEmpty(restoreWarning))
-                        DiagnosticMessage = "Some settings could not be restored: " + restoreWarning;
-                });
+                    await Task.Run(ReconcileFanOwnershipAfterResume);
+                    try { UpdatePowerSourceState(await Task.Run(_hw.GetPowerSource)); }
+                    catch (Exception ex) { AppLogger.Error($"Could not read power source after resume: {ex.Message}"); }
+                    RefreshSupportedPowerModes();
+                    if (_gameLaunchWatcher is not null)
+                        await _gameLaunchWatcher.RecheckForegroundAfterResumeAsync();
+                    if (_exclusiveGameSession?.IsActive == true)
+                    {
+                        await _exclusiveGameSession.ExecuteAsync(ReconcileActiveGameAfterResumeAsync);
+                        if (_exclusiveGameSession.IsActive)
+                        {
+                            if (OverlayBridge.ShouldRun)
+                                await _dispatcher.InvokeAsync(OverlayBridge.StartIfNeeded);
+                            await RestoreLightingAfterResumeAsync(resumeUserLightingRevision);
+                            resumeLightingRestored = true;
+                            return;
+                        }
+                    }
+                }
+
+                async Task<bool> ReconcileActiveGameAfterResumeAsync()
+                {
+                    if (_disposed || !_exclusiveGameSession.IsActive)
+                        return true;
+                    if (_exclusiveGameSession.Phase == PreySense.Core.Games.GameSessionPhase.RecoveryRequired)
+                        return await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None);
+                    if (!IsModeAvailable(ActivePowerMode) || !await Task.Run(() =>
+                        _hw.TryGetPowerMode(out byte live) && live == ActivePowerMode))
+                        return await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None);
+                    if (!await TryEnterModeSwitchGateAsync()) return false;
+                    try
+                    {
+                        await Task.Run(_hw.ReconcileCpuThermalLimit);
+                        var current = GetQuickTuningState(_exclusiveGameSession.Generation);
+                        if (current is null)
+                            return false;
+                        var request = new DriverTuningRequest(current.PowerMode, current.CpuPl1Watts, current.CpuPl2Watts,
+                            current.CpuTauSeconds, ApplyCpuLimits: current.ApplyCpuLimits,
+                            GpuPowerCapWatts: current.GpuPowerLimitWatts, ManageGpuPowerCap: current.ApplyGpuLimits);
+                        var result = await Task.Run(() => ExecuteRequestedTuning(request));
+                        if (!result.Success)
+                        {
+                            GameModeStatus = result.Status;
+                            return false;
+                        }
+                        var tuning = (TuningConfigurationReader?.Invoke() ??
+                            (ResolveProcessorPolicyConfigStore() ?? TuningStore).GetCurrent()).Tuning;
+                        bool policyVerified = await ApplyQuickTuningProcessorPolicyAsync(current,
+                            ProfileForMode(tuning, current.PowerMode));
+                        if (!policyVerified)
+                            GameModeStatus = string.IsNullOrEmpty(DiagnosticMessage)
+                                ? LocalizationService.Get("Could_not_apply") : DiagnosticMessage;
+                        await ApplyTemporaryFanModeAsync(current.PowerMode, current.FanMode, CancellationToken.None);
+                        return policyVerified;
+                    }
+                    finally { ExitModeSwitchGate(); }
+                }
+
+                bool gateHeld = false;
+                try
+                {
+                    if (!await TryEnterModeSwitchGateAsync()) return;
+                    gateHeld = true;
+                    _isRestoringSession = true;
+                    AppLogger.Log($"Restoring PreySense session settings ({reason}).");
+                    byte mode = ActivePowerMode;
+                    PowerSourceKind source = PowerSourceKind.Unknown;
+                    string restoreWarning = string.Empty;
+                    await EnsureFanCapabilitiesProbedAsync();
+                    if (_disposed) return;
+                    if (isResume)
+                        InvalidateAdapterPowerLimitProbe();
+                    await Task.Run(() =>
+                    {
+                        try
+                        {
+                            source = _hw.GetPowerSource();
+                        }
+                        catch
+                        {
+                        }
+
+                        if (source == PowerSourceKind.Unknown)
+                        {
+                            restoreWarning = "Power source: —. Source-specific settings were not applied.";
+                            if (_hw.TryGetPowerMode(out byte currentMode)) mode = currentMode;
+                            _hw.ReconcileCpuThermalLimit();
+                            return;
+                        }
+                        byte requestedMode = source == PowerSourceKind.Battery
+                            ? ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex)
+                            : ProfileManager.SourceProfileMode(AcPowerModeIndex);
+                        mode = ProfileManager.ResolveFallbackMode(requestedMode, SupportedPowerModes, source);
+
+                        bool isStartup = string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase);
+                        restoreWarning = ApplyPersistedHardwareSettings(mode, applyKbdTimeout: isStartup,
+                            restoreLcdOverdrive: !isStartup, applyBatteryChargeLimit: applyBatteryChargeLimit);
+                        if (_hw.TryGetPowerMode(out byte confirmedMode)) mode = confirmedMode;
+                    });
+
+                    if (string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Reconcile the panel once, under the session gate, after restoring the saved mode.
+                        // This also discovers the panel when the startup power source is unknown.
+                        if (!_disposed && _hw is not MockHardwareService)
+                            await InitializeLcdOverdriveAsync(PreySense.Core.Configuration.ConfigurationService.Instance);
+                    }
+                    else
+                    {
+                        // The restored palette must resolve against the confirmed mode before any LED writes.
+                        await _dispatcher.InvokeAsync(() =>
+                        {
+                            if (!_disposed) ActivePowerMode = mode;
+                        });
+                        if (isResume)
+                        {
+                            await RestoreLightingAfterResumeAsync(resumeUserLightingRevision);
+                            resumeLightingRestored = true;
+                        }
+                        else
+                        {
+                            if (_hw is ProductionHardwareService prodLighting)
+                            {
+                                prodLighting.Wmi.OemLighting.ReassertPlatformEnablement();
+                                prodLighting.LightingEngine.InvalidateAllSinks();
+                                PreySense.Helpers.KeyboardActivity.NoteActivity();
+                                prodLighting.LightingEngine.WakeFromInput();
+                            }
+                            await ApplySavedLightingAsync();
+                            if (source != PowerSourceKind.Unknown)
+                                await Task.Run(() => _hw.SetKbdBacklightTimeoutSeconds(KbdTimeoutSeconds));
+                        }
+                    }
+
+                    if (isResume && OverlayBridge.ShouldRun)
+                        await _dispatcher.InvokeAsync(OverlayBridge.StartIfNeeded);
+
+                    await _dispatcher.InvokeAsync(() =>
+                    {
+                        if (_disposed)
+                            return;
+                        UpdatePowerSourceState(source);
+                        ActivePowerMode = mode;
+                        UpdateModeName(mode);
+                        NotifyModeSelectionsChanged();
+                        if (source == PowerSourceKind.Unknown) { DiagnosticMessage = restoreWarning; return; }
+                        _startupProcessorPolicyApplied = true;
+                        _ = ApplyStartupCpuProcessorPolicyIfCurrentAsync(mode);
+                        if (!isResume)
+                            ScheduleHotkeyLightingRestoreAfterModeSwitch(reapplySavedLightingOnResume: false);
+                        bool onAc = source == PowerSourceKind.Ac;
+                        _lastAcState = onAc;
+                        ApplyAutoRefreshForPower(onAc);
+                        DiagnosticMessage = reason.Equals("startup", StringComparison.OrdinalIgnoreCase)
+                            ? "Saved settings applied."
+                            : "Saved settings reapplied after wake.";
+                        if (!string.IsNullOrEmpty(restoreWarning))
+                            DiagnosticMessage = "Some settings could not be restored: " + restoreWarning;
+                    });
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.Log($"RestoreSessionSettingsAsync ({reason}): {ex.Message}");
+                    await _dispatcher.InvokeAsync(() =>
+                    {
+                        if (!_disposed) DiagnosticMessage = $"Could not restore settings: {ex.Message}";
+                    });
+                }
+                finally
+                {
+                    if (gateHeld)
+                    {
+                        _isRestoringSession = false;
+                        ExitModeSwitchGate();
+                    }
+                }
+                if (!_disposed && isResume && _gameLaunchWatcher != null)
+                    await _gameLaunchWatcher.RecheckForegroundAfterResumeAsync();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (isResume)
             {
-                AppLogger.Log($"RestoreSessionSettingsAsync ({reason}): {ex.Message}");
-                await _dispatcher.InvokeAsync(() =>
-                {
-                    if (!_disposed) DiagnosticMessage = $"Could not restore settings: {ex.Message}";
-                });
+                AppLogger.Error($"Resume session restoration failed (PID {Environment.ProcessId}): {ex.Message}");
             }
             finally
             {
-                if (gateHeld)
+                if (isResume && !resumeLightingRestored && !_disposed)
                 {
-                    _isRestoringSession = false;
-                    ExitModeSwitchGate();
+                    try
+                    {
+                        await RestoreLightingAfterResumeAsync(resumeUserLightingRevision);
+                    }
+                    catch (Exception ex)
+                    {
+                        AppLogger.Error($"Resume lighting restoration fallback failed (PID {Environment.ProcessId}): {ex.Message}");
+                    }
                 }
             }
-            if (!_disposed && string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase) && _gameLaunchWatcher != null)
-                await _gameLaunchWatcher.RecheckForegroundAfterResumeAsync();
         }
 
         private string ApplyPersistedHardwareSettings(byte? modeOverride = null, bool applyKbdTimeout = true,
@@ -474,6 +552,7 @@ namespace PreySense.Frontend.ViewModels
         {
             if (e.Mode == PowerModes.Suspend)
             {
+                AppLogger.Info($"System power transition: Suspend (PID {Environment.ProcessId}).");
                 CancelBatteryCalibrationBeforeSuspend();
                 return;
             }
@@ -481,6 +560,7 @@ namespace PreySense.Frontend.ViewModels
             if (e.Mode != PowerModes.Resume)
                 return;
 
+            AppLogger.Info($"System power transition: Resume (PID {Environment.ProcessId}).");
             PreySense.Core.Services.CpuUsageMonitor.InvalidateBaseline();
             PreySense.Core.Services.TelemetryCoordinator.InvalidateCurrentSnapshot();
             InvalidateSoftwareCpuThermalLimitCache();

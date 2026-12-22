@@ -330,17 +330,54 @@ public sealed class LightingEditorViewModel : ObservableObject
         get
         {
             if (MainViewModel.IsSoftwareEffectTag(_main.LightingEffectTag))
-                return SelectedEffect?.DefaultName ?? _main.ActiveEffectName;
+                return SelectedEffect?.LocalizedName ?? _main.ActiveEffectName;
             if (_main.IsPerKeyKeyboard)
             {
                 if (_main.IsModeKeyFollowMode) return LocalizationService.Get("Mode");
                 if (_main.IsDirectLightingDeviceMode)
-                    return SelectedEffect?.DefaultName ?? LocalizationService.Get("Static");
-                return _main.SelectedLightingDeviceMode?.Name ?? LocalizationService.Get("Static");
+                    return SelectedEffect?.LocalizedName ?? LocalizationService.Get("Static");
+                return _main.SelectedLightingDeviceMode is { } mode
+                    ? MainViewModel.LocalizeSecondaryModeName(mode.Name)
+                    : LocalizationService.Get("Static");
             }
             if (IsFollowModeTag(_main.LightingEffectTag))
                 return LocalizationService.Get("Mode");
-            return SelectedEffect?.DefaultName ?? _main.ActiveEffectName;
+            return SelectedEffect?.LocalizedName ?? _main.ActiveEffectName;
+        }
+    }
+
+    public void RefreshLocalization()
+    {
+        if (_isSyncing) return;
+        _isSyncing = true;
+        try
+        {
+            string? selectedId = _selectedEffect?.Id;
+            string? overlayId = _selectedOverlay?.Id;
+            RefreshSoftwareEffects(forceReset: true);
+            ApplyQuickFilter();
+            RefreshFavorites();
+            RefreshOverlays(forceReset: true);
+
+            if (!string.IsNullOrEmpty(selectedId))
+            {
+                _selectedEffect = AllKeyboardEffects.FirstOrDefault(e => string.Equals(e.Id, selectedId, StringComparison.OrdinalIgnoreCase))
+                    ?? AllKeyboardEffects.FirstOrDefault();
+                OnPropertyChanged(nameof(SelectedEffect));
+            }
+
+            if (!string.IsNullOrEmpty(overlayId))
+            {
+                _selectedOverlay = OverlayEffects.FirstOrDefault(e => string.Equals(e.Id, overlayId, StringComparison.OrdinalIgnoreCase))
+                    ?? OverlayEffects.FirstOrDefault();
+                OnPropertyChanged(nameof(SelectedOverlay));
+            }
+            OnPropertyChanged(nameof(TopologyBadgeText));
+            OnPropertyChanged(nameof(ActiveEffectTitle));
+        }
+        finally
+        {
+            _isSyncing = false;
         }
     }
 
@@ -357,12 +394,13 @@ public sealed class LightingEditorViewModel : ObservableObject
         RefreshOverlays();
     }
 
-    private void RefreshSoftwareEffects()
+    private void RefreshSoftwareEffects(bool forceReset = false)
     {
         var modeDescriptor = new LightingEffectDescriptor(
             Id: "mode",
-            DefaultName: LocalizationService.Get("Mode"),
+            DefaultName: "Mode",
             Category: LightingCategoryIds.Basic,
+            LocalizationKey: "Mode",
             UsesColor: false,
             UsesColor2: false,
             IsHardwareEffect: true,
@@ -370,7 +408,7 @@ public sealed class LightingEditorViewModel : ObservableObject
             SupportsSpeed: false);
 
         var effects = _host.GetEffects(Topology);
-        bool matches = AllKeyboardEffects.Count == effects.Count + 1
+        bool matches = !forceReset && AllKeyboardEffects.Count == effects.Count + 1
             && string.Equals(AllKeyboardEffects[0].Id, modeDescriptor.Id, StringComparison.Ordinal)
             && string.Equals(AllKeyboardEffects[0].DefaultName, modeDescriptor.DefaultName, StringComparison.Ordinal);
         if (matches)
@@ -805,12 +843,15 @@ public sealed class LightingEditorViewModel : ObservableObject
         }
     }
 
-    private void RefreshOverlays()
+    private void RefreshOverlays(bool forceReset = false)
     {
-        OverlayEffects.Clear();
-        OverlayEffects.Add(new LightingEffectDescriptor("__NONE__", LocalizationService.Get("None"), LightingCategoryIds.Basic));
-        foreach (var ov in _host.GetOverlayEffects(Topology))
-            OverlayEffects.Add(ov);
+        if (forceReset || OverlayEffects.Count == 0)
+        {
+            OverlayEffects.Clear();
+            OverlayEffects.Add(new LightingEffectDescriptor("__NONE__", "None", LightingCategoryIds.Basic, LocalizationKey: "None"));
+            foreach (var ov in _host.GetOverlayEffects(Topology))
+                OverlayEffects.Add(ov);
+        }
         _selectedOverlay ??= OverlayEffects.FirstOrDefault();
         OnPropertyChanged(nameof(SelectedOverlay));
     }
@@ -823,8 +864,7 @@ public sealed class LightingEditorViewModel : ObservableObject
         {
             if (_selectedCategory != "__ALL__" && !string.Equals(fx.Category, _selectedCategory, StringComparison.Ordinal))
                 continue;
-            if (query.Length > 0 && !fx.DefaultName.Contains(query, StringComparison.OrdinalIgnoreCase)
-                && !fx.Category.Contains(query, StringComparison.OrdinalIgnoreCase))
+            if (!fx.MatchesSearch(query))
                 continue;
             QuickEffects.Add(fx);
         }

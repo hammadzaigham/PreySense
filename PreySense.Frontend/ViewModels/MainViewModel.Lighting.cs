@@ -290,18 +290,20 @@ namespace PreySense.Frontend.ViewModels
         {
             if (value is > 0 and <= 4)
                 _lastActiveCoverLightingMode = value;
-            CoverModeName = value switch
-            {
-                0 => "Off",
-                4 => "Mode",
-                2 => "Breathing",
-                3 => "Neon Wave",
-                _ => "Static"
-            };
+            CoverModeName = ResolveCoverModeName(value);
             IsCoverLightingEnabled = value != 0 && (value == 4 || CoverBrightness > 0);
             ScheduleCoverLightingCommit();
             NotifySecondaryLightingState();
         }
+
+        private static string ResolveCoverModeName(int value) => value switch
+        {
+            0 => LocalizationService.Get("Off"),
+            4 => LocalizationService.Get("Mode"),
+            2 => LocalizationService.Get("Breathing"),
+            3 => LocalizationService.Get("Neon_Wave"),
+            _ => LocalizationService.Get("Static")
+        };
 
         partial void OnCoverBrightnessChanged(int value)
         {
@@ -619,6 +621,7 @@ namespace PreySense.Frontend.ViewModels
                     work = LightingWork.Keyboard | LightingWork.Save;
                 }
 
+                NoteUserLightingSelectionChanged();
                 _fnKeyboardBrightnessSave = QueueLighting(work);
                 DiagnosticMessage = $"Keyboard Brightness: {next}%";
                 AppLogger.Log($"TurboKey: Fn brightness {next}% saved");
@@ -811,10 +814,12 @@ namespace PreySense.Frontend.ViewModels
 
         private void ScheduleCoverLightingCommit() => ScheduleLightingCommit(LightingWork.Cover);
 
-        private void ScheduleLightingCommit(LightingWork work)
+        private void ScheduleLightingCommit(LightingWork work, bool isUserEdit = true)
         {
             if (_disposed || _isRestoringSession || _isLoadingLighting || _isApplyingLighting)
                 return;
+            if (isUserEdit)
+                NoteUserLightingSelectionChanged();
             _pendingLightingWork |= work;
             _lightingDebouncer?.Debounce(FlushLightingCommits);
         }
@@ -1130,15 +1135,15 @@ namespace PreySense.Frontend.ViewModels
                 _isSyncingZoneColor = true;
                 SelectedHexColor = _zoneHexColors[Math.Clamp(SelectedRgbZone - 1, 0, 3)];
                 _isSyncingZoneColor = false;
-                ActiveEffectName = "Mode";
+                ActiveEffectName = LocalizationService.Get("Mode");
                 if (IsCoverSyncWithKeyboard || CoverLightingMode == 4)
                     NotifySecondaryLightingState();
-                ScheduleKeyboardLightingCommit();
+                ScheduleLightingCommit(LightingWork.Keyboard, isUserEdit: false);
             }
             else if (CoverLightingMode == 4)
             {
                 NotifySecondaryLightingState();
-                ScheduleCoverLightingCommit();
+                ScheduleLightingCommit(LightingWork.Cover, isUserEdit: false);
             }
         }
 
@@ -1150,17 +1155,30 @@ namespace PreySense.Frontend.ViewModels
         {
             if (effectTag.Equals("MODE", StringComparison.OrdinalIgnoreCase) ||
                 effectTag.Equals("HW:Mode", StringComparison.OrdinalIgnoreCase))
-                return "Mode";
+                return LocalizationService.Get("Mode");
 
             if (effectTag.StartsWith("RS:", StringComparison.Ordinal))
             {
-                string raw = PreySense.Lighting.Effects.Find(effectTag[3..])?.Name ?? effectTag[3..];
+                string effectId = effectTag[3..];
+                if (Controls.Lighting.LocalLightingEditorHost.ResourceKeyForEffectId(effectId) is { } key)
+                {
+                    string localized = LocalizationService.Get(key);
+                    if (!string.Equals(localized, key, StringComparison.Ordinal))
+                        return localized;
+                }
+                string raw = PreySense.Lighting.Effects.Find(effectId)?.Name ?? effectId;
                 return Controls.Lighting.LocalLightingEditorHost.TitleCaseEffectName(raw);
             }
 
             if (effectTag.StartsWith("DYN:", StringComparison.Ordinal))
             {
                 string mapped = LightingEditorViewModel.LegacyDynToEffectId(effectTag[4..], isZone: false);
+                if (Controls.Lighting.LocalLightingEditorHost.ResourceKeyForEffectId(mapped) is { } key)
+                {
+                    string localized = LocalizationService.Get(key);
+                    if (!string.Equals(localized, key, StringComparison.Ordinal))
+                        return localized;
+                }
                 string raw = PreySense.Lighting.Effects.Find(mapped)?.Name ?? effectTag[4..];
                 return Controls.Lighting.LocalLightingEditorHost.TitleCaseEffectName(raw);
             }
@@ -1177,10 +1195,10 @@ namespace PreySense.Frontend.ViewModels
                         ? name
                         : System.Globalization.CultureInfo.CurrentCulture.TextInfo.ToTitleCase(preset.ToLowerInvariant()) + " Preset";
                 }
-                return mode >= 0 && mode < hwNames.Length ? hwNames[mode] : $"Hardware ({mode})";
+                return mode >= 0 && mode < hwNames.Length ? LocalizeSecondaryModeName(hwNames[mode]) : $"Hardware ({mode})";
             }
 
-            return "Static";
+            return LocalizationService.Get("Static");
         }
 
     }

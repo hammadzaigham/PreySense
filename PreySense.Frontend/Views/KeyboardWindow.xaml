@@ -392,7 +392,8 @@
                                                   FontSize="{DynamicResource FontSizeControl}"
                                                   ItemsSource="{Binding LightingStudio.AllKeyboardEffects}"
                                                   SelectedItem="{Binding LightingStudio.SelectedEffect, Mode=TwoWay}"
-                                                  DisplayMemberPath="DefaultName"
+                                                  DisplayMemberPath="LocalizedName"
+                                                  IsTextSearchEnabled="False"
                                                   AutomationProperties.AutomationId="Lighting.ComboSoftwareSelect"/>
 
                                         <!-- Mode Options -->
@@ -582,7 +583,8 @@
                                             <ComboBox Grid.Column="1" x:Name="ComboTypingOverlay" MinWidth="175" MaxDropDownHeight="300"
                                                       ItemsSource="{Binding LightingStudio.OverlayEffects}"
                                                       SelectedItem="{Binding LightingStudio.SelectedOverlay, Mode=TwoWay}"
-                                                      DisplayMemberPath="DefaultName"
+                                                      DisplayMemberPath="LocalizedName"
+                                                      IsTextSearchEnabled="False"
                                                       AutomationProperties.AutomationId="Lighting.ComboTypingOverlay"/>
                                             <Button Grid.Column="2" x:Name="BtnOverlaySettings" Width="32" Height="32" Padding="0" Margin="6,0,0,0"
                                                     Click="BtnOverlaySettings_Click"
@@ -711,6 +713,10 @@
                                                         <DataTrigger Binding="{Binding SecondaryPreviewKind}" Value="CoverLogo">
                                                             <Setter Property="Visibility" Value="Visible"/>
                                                         </DataTrigger>
+                                                        <DataTrigger Binding="{Binding SecondaryPreviewKind}" Value="BaseLogo">
+                                                            <Setter Property="Data" Value="{StaticResource Brand.PredatorLogo}"/>
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
                                             </Path.Style>
@@ -721,6 +727,9 @@
                                                     <Setter Property="Data" Value="{StaticResource Lucide.Sparkles}"/>
                                                     <Style.Triggers>
                                                         <DataTrigger Binding="{Binding SecondaryPreviewKind}" Value="CoverLogo">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding SecondaryPreviewKind}" Value="BaseLogo">
                                                             <Setter Property="Visibility" Value="Collapsed"/>
                                                         </DataTrigger>
                                                         <DataTrigger Binding="{Binding SecondaryPreviewKind}" Value="TurboKey">
@@ -750,11 +759,25 @@
                                     </ToggleButton>
                                 </Grid>
 
-                                <Border Background="#111317" BorderBrush="#282C34"
-                                        BorderThickness="1" CornerRadius="8" Padding="10">
+                                <Border CornerRadius="8" Padding="10">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="#111317"/>
+                                            <Setter Property="BorderBrush" Value="#282C34"/>
+                                            <Setter Property="BorderThickness" Value="1"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding SecondaryPreviewKind}" Value="BaseLogo">
+                                                    <Setter Property="Background" Value="Transparent"/>
+                                                    <Setter Property="BorderBrush" Value="Transparent"/>
+                                                    <Setter Property="BorderThickness" Value="0"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
                                     <lighting:SecondaryDevicePreview x:Name="SecondaryPreview"
                                                                      DeviceKind="{Binding SecondaryPreviewKind}"
                                                                      IsNeoLogo="{Binding IsNeoCoverLogo}"
+                                                                     IsContinuousLightBar="{Binding IsContinuousHeliosLightBar}"
                                                                      ColorHex="{Binding SecondaryPreviewColorHex}"
                                                                      Color2Hex="{Binding SecondaryPreviewColor2Hex}"
                                                                      Color3Hex="{Binding SecondaryPreviewColor3Hex}"

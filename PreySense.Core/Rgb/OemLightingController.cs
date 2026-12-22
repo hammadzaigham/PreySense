@@ -445,6 +445,38 @@ public sealed class OemLightingController : IDisposable
         }
     }
 
+    public string DescribeActiveKeyboardTransport()
+    {
+        lock (_gate)
+        {
+            if (!_discovered)
+                return "undiscovered";
+            var kb = _devices.Values.Select(d => d.Info).FirstOrDefault(d => d.Kind == "Keyboard");
+            if (kb is null)
+                return _ecDevices.FirstOrDefault(d => d.IsKeyboard) is { } fallback ? $"EC WMI fallback ({fallback.Name})" : "none";
+            if (kb.Id.StartsWith("usb:", StringComparison.Ordinal))
+                return $"USB Per-Key ({kb.Name})";
+            if (kb.Id.StartsWith("acer-hid-", StringComparison.OrdinalIgnoreCase))
+                return $"Acer HID ({kb.Name})";
+            if (kb.Id.StartsWith("acer-ec-", StringComparison.OrdinalIgnoreCase))
+                return $"EC WMI ({kb.Name})";
+            if (kb.Id.StartsWith("acer-service:", StringComparison.OrdinalIgnoreCase))
+                return $"Acer Service ({kb.Name})";
+            return kb.Name;
+        }
+    }
+
+    public AcerEcLightingDevice.PseeVerificationResult VerifyKeyboardPseeReadback()
+    {
+        lock (_gate)
+        {
+            var kb = _ecDevices.FirstOrDefault(d => d.IsKeyboard);
+            return kb is not null
+                ? kb.VerifyPseeReadback()
+                : new AcerEcLightingDevice.PseeVerificationResult(false, false, null, "not applicable");
+        }
+    }
+
     public bool HasKeyboard => Discover().Any(d => d.Kind == "Keyboard");
 
     /// <summary>
