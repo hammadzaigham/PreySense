@@ -4,7 +4,8 @@
 
 ## Published
 
-- [v3.4.6.5 — Smoother 60 FPS Lighting, PH16-72 Fixes, and Sleep Recovery](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.6.5) is the current release baseline.
+- [v3.4.6.6 — Typing Effect Fixes, Adapter Power Restore, and CI Reliability](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.6.6) is the current release baseline.
+- [v3.4.6.5 — Smoother 60 FPS Lighting, PH16-72 Fixes, and Sleep Recovery](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.6.5) remains published.
 - [v3.4.6.4 — PH16-72 Logo Controls, Game Fan Fix, and Sleep Lighting Fix](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.6.4) remains published.
 - [v3.4.6.3 — Fan Response, Base Logo Support, Lighting Sync, and Reliability Fixes](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.6.3) remains published.
 - [v3.4.6.2 — Top-Down Dynamic Bar Preview, Dissolve Pacing, and Boot GPU Mode Detection](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.6.2) remains published.

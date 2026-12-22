@@ -472,6 +472,7 @@
                                                 <TextBlock Text="{loc:Translate Preset_Themes}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
                                                 <ComboBox Grid.Column="1" x:Name="ComboPresetStatic" SelectedIndex="0" MinWidth="175" MaxDropDownHeight="360"
                                                           HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
+                                                          IsTextSearchEnabled="False"
                                                           SelectionChanged="ComboPresetStatic_SelectionChanged" AutomationProperties.AutomationId="Lighting.ComboPresetStatic">
                                                     <ComboBoxItem Content="{loc:Translate Custom}" Tag="Custom"/>
                                                     <ComboBoxItem Content="{loc:Translate Predator}" Tag="Predator"/>
@@ -508,6 +509,7 @@
                                             <TextBlock Text="{loc:Translate Direction}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
                                             <ComboBox Grid.Column="1" MinWidth="175" ItemsSource="{Binding KeyboardLightingDirections}"
                                                       SelectedValuePath="Value" SelectedValue="{Binding KeyboardLightingDirection}"
+                                                      IsTextSearchEnabled="False"
                                                       AutomationProperties.AutomationId="Lighting.ComboDirection">
                                                 <ComboBox.ItemTemplate>
                                                     <DataTemplate>
@@ -527,6 +529,7 @@
                                             <TextBlock Text="{loc:Translate Direction}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
                                             <ComboBox x:Name="ComboPerKeyDirection" Grid.Column="1" MinWidth="175" ItemsSource="{Binding DeviceLightingDirections}"
                                                       SelectedValuePath="Value" SelectedValue="{Binding DeviceLightingDirection}"
+                                                      IsTextSearchEnabled="False"
                                                       AutomationProperties.AutomationId="Lighting.ComboPerKeyDirection">
                                                 <ComboBox.ItemTemplate>
                                                     <DataTemplate>
@@ -833,6 +836,7 @@
                                               ItemsSource="{Binding SecondaryLightingModes}"
                                               SelectedItem="{Binding SelectedSecondaryLightingMode, Mode=TwoWay}"
                                               DisplayMemberPath="Name"
+                                              IsTextSearchEnabled="False"
                                               AutomationProperties.AutomationId="Lighting.ComboSecondaryMode"/>
 
                                     <controls:SettingSliderRow x:Name="SliderSecondaryBrightness"
@@ -867,6 +871,7 @@
                                         <TextBlock Text="{loc:Translate Direction}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
                                         <ComboBox Grid.Column="1" MinWidth="175" ItemsSource="{Binding DeviceLightingDirections}"
                                                   SelectedValuePath="Value" SelectedValue="{Binding DeviceLightingDirection}"
+                                                  IsTextSearchEnabled="False"
                                                   AutomationProperties.AutomationId="Lighting.ComboSecondaryDirection">
                                             <ComboBox.ItemTemplate>
                                                 <DataTemplate>

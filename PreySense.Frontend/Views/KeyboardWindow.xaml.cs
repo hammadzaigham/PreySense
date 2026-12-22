@@ -38,6 +38,7 @@ public partial class KeyboardWindow : Window
     private bool _isGeneratingAnimation;
     private MainViewModel? _boundVm;
     private LightingEditorViewModel? _boundStudio;
+    private PreySense.Lighting.Engine.UnifiedLightingEngine? _boundEngine;
 
     public KeyboardWindow()
     {
@@ -75,9 +76,21 @@ public partial class KeyboardWindow : Window
                 OverlaySettingsPopup.IsOpen = false;
         };
         SizeChanged += (_, _) => UpdateResponsiveEditorLayout();
+        Activated += (_, _) => WakeIdleLightingIfNeeded(DataContext as MainViewModel);
         IsVisibleChanged += KeyboardWindow_IsVisibleChanged;
         StateChanged += (_, _) => UpdateActiveTimers();
         Closed += KeyboardWindow_Closed;
+    }
+
+    private void WakeIdleLightingIfNeeded(MainViewModel? vm)
+    {
+        if (vm is null || !IsVisible || !vm.IsKeyboardLightingEnabled || !MainViewModel.IsSoftwareEffectTag(vm.LightingEffectTag))
+            return;
+        if (vm.HardwareService is ProductionHardwareService prod && prod.LightingEngine.IsIdleDimmed)
+        {
+            PreySense.Helpers.KeyboardActivity.NoteActivity();
+            prod.LightingEngine.WakeFromInput();
+        }
     }
 
     private async void KeyboardWindow_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -96,6 +109,7 @@ public partial class KeyboardWindow : Window
 
         try
         {
+            WakeIdleLightingIfNeeded(vm);
             SyncFromViewModel(vm);
             await vm.DetectLightingDevicesAsync();
             UpdateLightingWindowWidth(vm);
@@ -119,6 +133,7 @@ public partial class KeyboardWindow : Window
             SyncFromViewModel(vm);
             UpdateLightingWindowWidth(vm);
             _isLoaded = true;
+            WakeIdleLightingIfNeeded(vm);
             PreySense.Core.Hardware.HidArrivalHub.Arrived += OnLightingDevicesChanged;
             UpdateActiveTimers();
 
@@ -707,10 +722,21 @@ public partial class KeyboardWindow : Window
             _boundVm.PropertyChanged -= OnLightingVmPropertyChanged;
         if (_boundStudio != null)
             _boundStudio.PropertyChanged -= OnLightingStudioPropertyChanged;
+        if (_boundEngine != null)
+            _boundEngine.IdleDimmedChanged -= OnEngineIdleDimmedChanged;
         _boundVm = vm;
         _boundVm.PropertyChanged += OnLightingVmPropertyChanged;
         _boundStudio = vm.LightingStudio;
         _boundStudio.PropertyChanged += OnLightingStudioPropertyChanged;
+        _boundEngine = vm.HardwareService is ProductionHardwareService prod ? prod.LightingEngine : null;
+        if (_boundEngine != null)
+            _boundEngine.IdleDimmedChanged += OnEngineIdleDimmedChanged;
+    }
+
+    private void OnEngineIdleDimmedChanged(bool idleDimmed)
+    {
+        if (!Dispatcher.HasShutdownStarted)
+            _ = Dispatcher.BeginInvoke(UpdateActiveTimers);
     }
 
     private void KeyboardWindow_Closed(object? sender, EventArgs e)
@@ -720,6 +746,11 @@ public partial class KeyboardWindow : Window
         if (_galleryInitialized) GalleryPanel.Shutdown();
         if (_animInitialized) AnimEditorPanel.FlushAndPause();
         PreySense.Core.Hardware.HidArrivalHub.Arrived -= OnLightingDevicesChanged;
+        if (_boundEngine != null)
+        {
+            _boundEngine.IdleDimmedChanged -= OnEngineIdleDimmedChanged;
+            _boundEngine = null;
+        }
         if (_boundStudio != null)
         {
             _boundStudio.PropertyChanged -= OnLightingStudioPropertyChanged;

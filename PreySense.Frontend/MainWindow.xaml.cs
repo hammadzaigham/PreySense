@@ -161,6 +161,26 @@ namespace PreySense.Frontend
             _hwndSource?.AddHook(_trayIconManager.WndProc);
             try { _hidArrivalWatcher = new Services.HidDeviceArrivalWatcher(hWnd); } catch { }
 
+            // Register the global scan-code hook before hardware discovery can lazily start
+            // UnifiedLightingEngine, so reactive effects share KeyboardHook rather than spawning a duplicate hook.
+            try
+            {
+                _keyboardHook = new Services.KeyboardHook(
+                    onPredatorSensePressed: ToggleAppVisibility,
+                    onPredatorChord: action => RunOnUi(() => InvokeHotkey(action)),
+                    predatorKeys: ConfigurationService.Instance.GetCurrent().General.Hotkeys.PredatorKeys,
+                    onModeKeyPressed: () =>
+                    {
+                        RunOnUi(() =>
+                        {
+                            if (DataContext is MainViewModel mvm)
+                                mvm.HandleModeKeyPressed();
+                        });
+                    },
+                    onBrightnessDelta: delta => (DataContext as MainViewModel)?.HandleFnBrightness(delta, "Keyboard"));
+            }
+            catch { }
+
             IHardwareService hw;
             try
             {
@@ -182,22 +202,9 @@ namespace PreySense.Frontend
             if (_hwndSource is not null)
                 _globalHotkeys = new GlobalHotkeyRegistration(_hwndSource, InvokeHotkey);
 
-            // Setup Predator Sense Key & Combos
+            // Setup built-in keyboard wake isolation & HID hotkeys after hardware provider selection.
             try
             {
-                _keyboardHook = new Services.KeyboardHook(
-                    onPredatorSensePressed: ToggleAppVisibility,
-                    onPredatorChord: action => RunOnUi(() => InvokeHotkey(action)),
-                    predatorKeys: ConfigurationService.Instance.GetCurrent().General.Hotkeys.PredatorKeys,
-                    onModeKeyPressed: () =>
-                    {
-                        RunOnUi(() =>
-                        {
-                            if (DataContext is MainViewModel mvm)
-                                mvm.HandleModeKeyPressed();
-                        });
-                    },
-                    onBrightnessDelta: delta => vm.HandleFnBrightness(delta, "Keyboard"));
                 if (hw is not MockHardwareService)
                     _builtInKeyboardWatcher = new Services.BuiltInKeyboardWatcher();
                 ConfigurationService.Instance.ConfigurationChanged += OnHotkeyConfigurationChanged;

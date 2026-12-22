@@ -254,7 +254,12 @@ public sealed class NitroEffectTests
     {
         var effect = new ZoneHeatEffect();
         var frame = new Frame();
-        for (int i = 0; i < 10; i++) { frame = new Frame(); effect.Render(frame, At(i * 0.1, presses: [Cell("Num5")])); }
+        effect.Render(frame, At(0.05, presses: [Cell("Num5")]));
+        var firstTap = Zones(frame);
+        Assert.IsGreaterThan(80, (int)firstTap[3].R, "A single keystroke should produce a clearly visible warm glow.");
+        Assert.AreEqual(LightingRgb.Black, firstTap[0]);
+
+        for (int i = 1; i < 10; i++) { frame = new Frame(); effect.Render(frame, At(0.05 + i * 0.1, presses: [Cell("Num5")])); }
         var zones = Zones(frame);
         Assert.AreNotEqual(LightingRgb.Black, zones[3]);
         Assert.AreEqual(LightingRgb.Black, zones[0]);

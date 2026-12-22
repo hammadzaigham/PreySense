@@ -430,7 +430,7 @@ public sealed class TypingRippleEffect : ZoneEffect
 /// <summary>Each zone warms up as you type in it and cools down when you stop. Also works as an overlay.</summary>
 public sealed class ZoneHeatEffect : ZoneEffect
 {
-    const double PerPress = 0.07, CoolingPerSecond = 0.12;
+    const double PerPress = 0.22, CoolingPerSecond = 0.08;
 
     readonly double[] heat = new double[MaxZones];
 

@@ -90,6 +90,7 @@ namespace PreySense.Frontend.Services
                 return engine;
             }, true);
             KeyboardActivity.KeyDown += OnUserKeyDownForLightingIdle;
+            KeyboardActivity.BuiltInKeyDownDetails += OnBuiltInKeyDownWithScan;
             // Force attach before any WMI lighting path can lazy-create a second engine.
             _ = LightingEngine;
             // Probe hardwired lighting capabilities asynchronously without blocking startup or instantiating UI.
@@ -877,6 +878,20 @@ namespace PreySense.Frontend.Services
                 _lightingEngine.Value.WakeFromInput();
         }
 
+        private void OnBuiltInKeyDownWithScan(uint scanCode, bool extended, uint vkCode)
+        {
+            if (!_lightingEngine.IsValueCreated) return;
+            var engine = _lightingEngine.Value;
+            // While idle-dimmed, _ownedKeySource is unbound; forward the waking keystroke directly
+            // so the first key after sleep/idle still triggers reactive typing effects.
+            if (!engine.HasActiveKeySource
+                && engine.NeedsKeys
+                && PreySense.Lighting.Layout.ScanCodes.CellFor((int)scanCode, extended, vkCode) is int cell)
+            {
+                engine.NotifyKeyPress(cell);
+            }
+        }
+
         public bool IsRgbAvailable => _lightingDiscoveryCompleted ? _isRgbAvailable : (_wmi.IsEnekRgbAvailable || _wmi.OemLighting.HasKeyboard);
         public System.Collections.Generic.IReadOnlyList<LightingDeviceInfo> DiscoverLightingDevices(bool refresh = false) =>
             _wmi.OemLighting.Discover(refresh: refresh);
@@ -955,6 +970,7 @@ namespace PreySense.Frontend.Services
         {
             _disposed = true;
             KeyboardActivity.KeyDown -= OnUserKeyDownForLightingIdle;
+            KeyboardActivity.BuiltInKeyDownDetails -= OnBuiltInKeyDownWithScan;
             if (_lightingEngine.IsValueCreated)
                 _lightingEngine.Value.Dispose();
             _batteryPowerReader.Dispose();

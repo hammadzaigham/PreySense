@@ -34,6 +34,7 @@ internal sealed class BuiltInKeyboardWatcher : IDisposable
     private const uint RIDEV_INPUTSINK = 0x00000100;
     private const uint RIDEV_DEVNOTIFY = 0x00002000;
     private const ushort RI_KEY_BREAK = 0x0001;
+    private const ushort RI_KEY_E0 = 0x0002;
     private const uint RemovalPolicyExpectSurpriseRemoval = 3;
     private const int CrSuccess = 0;
     private const uint DevPropTypeBoolean = 17;
@@ -76,6 +77,8 @@ internal sealed class BuiltInKeyboardWatcher : IDisposable
     {
         if (_disposed || e.Mode != PowerModes.Resume)
             return;
+
+        KeyboardActivity.ResetHeldScanKeys();
 
         if (_dispatcher is null || _dispatcher.HasShutdownStarted)
             return;
@@ -188,7 +191,12 @@ internal sealed class BuiltInKeyboardWatcher : IDisposable
             return;
 
         if (IsBuiltInKeyboardDevice(raw.Header.hDevice))
-            KeyboardActivity.NoteBuiltInKeyDown();
+        {
+            KeyboardActivity.NoteBuiltInKeyDown(
+                raw.Keyboard.MakeCode,
+                (raw.Keyboard.Flags & RI_KEY_E0) != 0,
+                raw.Keyboard.VKey);
+        }
     }
 
     private bool IsBuiltInKeyboardDevice(IntPtr hDevice)

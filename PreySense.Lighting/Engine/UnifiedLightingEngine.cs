@@ -279,7 +279,13 @@ public sealed class UnifiedLightingEngine : IDisposable
     }
 
     /// <summary>Wakes the engine if it was parked in software idle-dimmed state.</summary>
-    public void WakeFromInput()
+    public void WakeFromInput() => TryWakeFromInput();
+
+    /// <summary>
+    /// Wakes the engine if it was parked in software idle-dimmed state, returning true when
+    /// it transitioned from idle-dimmed back to active.
+    /// </summary>
+    public bool TryWakeFromInput()
     {
         bool woke = false;
         lock (_stateLock)
@@ -299,6 +305,7 @@ public sealed class UnifiedLightingEngine : IDisposable
             Interlocked.Exchange(ref _pendingWakeFromIdleNotification, 1);
             Wake();
         }
+        return woke;
     }
 
     public int HardwareDirection

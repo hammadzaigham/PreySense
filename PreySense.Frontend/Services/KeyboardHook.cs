@@ -210,7 +210,10 @@ namespace PreySense.Frontend.Services
                     if ((hookStruct.flags & InjectedKey) == 0)
                     {
                         if (isKeyDown)
-                            PreySense.Helpers.KeyboardActivity.NoteKeyDown();
+                            PreySense.Helpers.KeyboardActivity.NoteKeyDown(
+                                hookStruct.scanCode,
+                                (hookStruct.flags & ExtendedKey) != 0,
+                                hookStruct.vkCode);
                         PreySense.Helpers.KeyboardActivity.NotePhysicalScanKey(
                             hookStruct.scanCode,
                             (hookStruct.flags & ExtendedKey) != 0,

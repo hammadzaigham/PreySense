@@ -384,4 +384,58 @@ public class AdapterPowerLimitDiagnosticsInitTests
             try { File.Delete(path); } catch { /* best-effort temp cleanup */ }
         }
     }
+
+    [TestMethod]
+    public void ApplyPersistedAdapterPowerLimit_RestoresConfirmed330W_AndBlocksUnconfirmedLegacyConfig()
+    {
+        using var memory = new FakePhysicalMemory();
+        var identity = new FanReferenceIdentity("Predator PHN16S-71", "V1.28", "1.08") { BoardProduct = "FTYPE_ARX" };
+
+        string path = Path.Combine(Path.GetTempPath(), $"PreySense-ActpRestore-{Guid.NewGuid():N}.json");
+        try
+        {
+            memory.Bytes[AdapterPowerLimitService.ActpPhysicalAddress] = AdapterPowerLimitService.Preset230WCode;
+            var store = new ConfigurationService(path);
+            // Version 0 without AdapterPowerLimitConfirmedWatts must still block auto-raising to 330 W.
+            store.Update(cfg =>
+            {
+                cfg.Tuning.AdapterPowerLimitWatts = 330;
+                cfg.Tuning.AdapterPowerPresetVersion = 0;
+                cfg.Tuning.AdapterPowerLimitConfirmedWatts = null;
+            });
+
+            using var vm = new MainViewModel(new MockHardwareService());
+            vm.TuningConfigurationStore = store;
+            vm.AdapterPowerLimitServiceFactory = () => new AdapterPowerLimitService(
+                () => memory,
+                () => "Predator PHN16S-71",
+                () => identity);
+
+            vm.ApplyPersistedAdapterPowerLimit();
+            Assert.AreEqual(0, memory.WriteCount, "Unconfirmed Version 0 330 W config must stay gated.");
+            Assert.AreEqual((byte)0x08, memory.Bytes[AdapterPowerLimitService.ActpPhysicalAddress]);
+
+            // Explicit user confirmation restores 330 W cleanly on startup/resume.
+            store.Update(cfg =>
+            {
+                cfg.Tuning.AdapterPowerPresetVersion = 1;
+                cfg.Tuning.AdapterPowerLimitConfirmedWatts = 330;
+            });
+            vm.ApplyPersistedAdapterPowerLimit();
+            Assert.AreEqual(1, memory.WriteCount);
+            Assert.AreEqual((byte)0x09, memory.Bytes[AdapterPowerLimitService.ActpPhysicalAddress]);
+            Assert.AreEqual(330, vm.AdapterPowerLimitReadbackWatts);
+
+            // Version >= 1 saved 330 W configs (prior to AdapterPowerLimitConfirmedWatts field) also restore cleanly.
+            memory.Bytes[AdapterPowerLimitService.ActpPhysicalAddress] = AdapterPowerLimitService.Preset230WCode;
+            store.Update(cfg => cfg.Tuning.AdapterPowerLimitConfirmedWatts = null);
+            vm.ApplyPersistedAdapterPowerLimit();
+            Assert.AreEqual(2, memory.WriteCount);
+            Assert.AreEqual((byte)0x09, memory.Bytes[AdapterPowerLimitService.ActpPhysicalAddress]);
+        }
+        finally
+        {
+            try { File.Delete(path); } catch { /* best-effort temp cleanup */ }
+        }
+    }
 }

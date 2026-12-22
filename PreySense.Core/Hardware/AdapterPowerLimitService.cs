@@ -719,7 +719,14 @@ public sealed class AdapterPowerLimitService
     /// Applies a configured ACTP preference when the current profile allows writes.
     /// Used for startup and resume; never clears caller config. Matching live presets are a no-op.
     /// </summary>
-    public AdapterPowerLimitApplyResult TryReconcileConfiguredBarrelPreset(int configuredWatts)
+    public AdapterPowerLimitApplyResult TryReconcileConfiguredBarrelPreset(int configuredWatts) =>
+        TryReconcileConfiguredBarrelPreset(configuredWatts, ratedAdapterConfirmed: false);
+
+    /// <summary>
+    /// Applies a configured ACTP preference when the current profile allows writes, honoring
+    /// persisted user confirmation when <paramref name="ratedAdapterConfirmed"/> is true.
+    /// </summary>
+    public AdapterPowerLimitApplyResult TryReconcileConfiguredBarrelPreset(int configuredWatts, bool ratedAdapterConfirmed)
     {
         var applicability = GetBarrelPresetApplicability();
         if (!applicability.CanApply)
@@ -728,7 +735,7 @@ public sealed class AdapterPowerLimitService
             return new(false, configuredWatts, blockedCode == 0 ? null : blockedCode, null, null, applicability.Reason);
         }
 
-        return ApplyPreset(configuredWatts);
+        return ApplyPreset(configuredWatts, ratedAdapterConfirmed);
     }
 
     public AdapterPowerLimitApplyResult ApplyPreset(int watts, bool ratedAdapterConfirmed = false)

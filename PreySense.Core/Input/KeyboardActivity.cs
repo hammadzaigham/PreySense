@@ -7,15 +7,18 @@ namespace PreySense.Helpers
     /// </summary>
     public static class KeyboardActivity
     {
+        private const long HoldRecoveryTimeoutMs = 5000;
         private static int _lastKeyTick = Environment.TickCount;
         private static int _activeScanHooks;
         private static volatile bool _builtInWakeIsolationActive;
-        private static readonly bool[] HeldScanSlots = new bool[768];
+        // Stores (TickCount64 | 1) while a physical scan slot is held so a missed key-up recovers.
+        private static readonly long[] HeldScanSlotTicks = new long[768];
 
         public static uint LastKeyTick => unchecked((uint)Volatile.Read(ref _lastKeyTick));
         public static bool HasActiveScanHook => Volatile.Read(ref _activeScanHooks) > 0;
         public static bool IsBuiltInWakeIsolationActive => _builtInWakeIsolationActive;
         public static event Action? KeyDown;
+        public static event Action<uint, bool, uint>? BuiltInKeyDownDetails;
         public static event Action<uint, bool>? PhysicalKeyScanDown;
         public static event Action<uint, bool, uint>? PhysicalKeyEventDown;
 
@@ -24,24 +27,49 @@ namespace PreySense.Helpers
 
         public static void SetBuiltInWakeIsolationActive(bool active) => _builtInWakeIsolationActive = active;
 
+        public static void ResetHeldScanKeys()
+        {
+            for (int i = 0; i < HeldScanSlotTicks.Length; i++)
+                Volatile.Write(ref HeldScanSlotTicks[i], 0);
+        }
+
         public static void NoteActivity() => Volatile.Write(ref _lastKeyTick, Environment.TickCount);
 
-        public static void NoteKeyDown()
+        public static void NoteKeyDown() => NoteKeyDown(0, false, 0);
+
+        public static void NoteKeyDown(uint scanCode, bool extended, uint vkCode)
         {
             if (_builtInWakeIsolationActive)
                 return;
-            NoteBuiltInKeyDown();
+            NoteBuiltInKeyDown(scanCode, extended, vkCode);
         }
 
-        public static void NoteBuiltInKeyDown()
+        public static void NoteBuiltInKeyDown() => NoteBuiltInKeyDown(0, false, 0);
+
+        public static void NoteBuiltInKeyDown(uint scanCode, bool extended, uint vkCode)
         {
             NoteActivity();
             var handlers = KeyDown;
-            if (handlers == null) return;
-            foreach (Action subscriber in handlers.GetInvocationList())
+            if (handlers != null)
             {
-                try { subscriber(); }
-                catch { }
+                foreach (Action subscriber in handlers.GetInvocationList())
+                {
+                    try { subscriber(); }
+                    catch { }
+                }
+            }
+
+            if (scanCode != 0 || vkCode != 0)
+            {
+                var detailHandlers = BuiltInKeyDownDetails;
+                if (detailHandlers != null)
+                {
+                    foreach (Action<uint, bool, uint> subscriber in detailHandlers.GetInvocationList())
+                    {
+                        try { subscriber(scanCode & 0xFFu, extended, vkCode); }
+                        catch { }
+                    }
+                }
             }
         }
 
@@ -60,12 +88,18 @@ namespace PreySense.Helpers
                 : 0x200 + (int)(vkCode & 0xFFu);
             if (!isKeyDown)
             {
-                HeldScanSlots[slot] = false;
+                Volatile.Write(ref HeldScanSlotTicks[slot], 0);
                 return;
             }
 
-            if (HeldScanSlots[slot]) return;
-            HeldScanSlots[slot] = true;
+            long now = Environment.TickCount64 | 1L;
+            long heldAt = Volatile.Read(ref HeldScanSlotTicks[slot]);
+            if (heldAt != 0 && unchecked(now - heldAt) <= HoldRecoveryTimeoutMs)
+            {
+                Volatile.Write(ref HeldScanSlotTicks[slot], now);
+                return;
+            }
+            Volatile.Write(ref HeldScanSlotTicks[slot], now);
 
             if (maskedScan != 0)
             {

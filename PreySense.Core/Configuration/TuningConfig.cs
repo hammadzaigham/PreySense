@@ -38,6 +38,11 @@ namespace PreySense.Core.Configuration
         [JsonPropertyOrder(16)]
         public int AdapterPowerPresetVersion { get; set; }
 
+        /// <summary>Highest higher-than-factory ACTP wattage explicitly confirmed by the user for a rated adapter.</summary>
+        [JsonPropertyOrder(19)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? AdapterPowerLimitConfirmedWatts { get; set; }
+
         /// <summary>Persisted ownership snapshot of Windows processor policy values modified by PreySense.</summary>
         [JsonPropertyOrder(17)]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -116,6 +121,7 @@ namespace PreySense.Core.Configuration
             FactoryDefaults = FactoryDefaults?.ToDictionary(kvp => kvp.Key, kvp => kvp.Value?.Clone()!)!,
             AdapterPowerLimitWatts = AdapterPowerLimitWatts,
             AdapterPowerPresetVersion = AdapterPowerPresetVersion,
+            AdapterPowerLimitConfirmedWatts = AdapterPowerLimitConfirmedWatts,
             ProcessorPolicySnapshot = ProcessorPolicySnapshot?.Clone(),
             IntelEpoOverride = IntelEpoOverride?.Clone(),
             CpuThermalLimit = CpuThermalLimit,

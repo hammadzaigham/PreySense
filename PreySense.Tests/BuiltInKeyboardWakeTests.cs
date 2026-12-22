@@ -102,4 +102,56 @@ public class BuiltInKeyboardWakeTests
         using var wmi = new WmiController();
         wmi.ResetKeyboardLightingTransport();
     }
+
+    [TestMethod]
+    public void BuiltInWakeWithScanDetails_ForwardsWakingKeyAndResetRecoversStuckSlots()
+    {
+        bool previousIsolation = KeyboardActivity.IsBuiltInWakeIsolationActive;
+        var details = new List<(uint Scan, bool Ext, uint Vk)>();
+        var scanEvents = new List<(uint Scan, bool Ext)>();
+        void OnDetails(uint scan, bool ext, uint vk) => details.Add((scan, ext, vk));
+        void OnScan(uint scan, bool ext) => scanEvents.Add((scan, ext));
+
+        KeyboardActivity.BuiltInKeyDownDetails += OnDetails;
+        KeyboardActivity.PhysicalKeyScanDown += OnScan;
+        try
+        {
+            KeyboardActivity.ResetHeldScanKeys();
+            KeyboardActivity.SetBuiltInWakeIsolationActive(true);
+            KeyboardActivity.NoteBuiltInKeyDown(0x1Eu, extended: false, vkCode: 0x41u);
+            CollectionAssert.AreEqual(new[] { (0x1Eu, false, 0x41u) }, details);
+
+            KeyboardActivity.NotePhysicalScanKey(0x1Eu, extended: false, isKeyDown: true, vkCode: 0x41u);
+            KeyboardActivity.NotePhysicalScanKey(0x1Eu, extended: false, isKeyDown: true, vkCode: 0x41u);
+            Assert.HasCount(1, scanEvents);
+
+            // Simulate resume recovery after a missed WM_KEYUP.
+            KeyboardActivity.ResetHeldScanKeys();
+            KeyboardActivity.NotePhysicalScanKey(0x1Eu, extended: false, isKeyDown: true, vkCode: 0x41u);
+            Assert.HasCount(2, scanEvents);
+            KeyboardActivity.NotePhysicalScanKey(0x1Eu, extended: false, isKeyDown: false, vkCode: 0x41u);
+        }
+        finally
+        {
+            KeyboardActivity.ResetHeldScanKeys();
+            KeyboardActivity.SetBuiltInWakeIsolationActive(previousIsolation);
+            KeyboardActivity.BuiltInKeyDownDetails -= OnDetails;
+            KeyboardActivity.PhysicalKeyScanDown -= OnScan;
+        }
+    }
+
+    [TestMethod]
+    public void TryWakeFromInput_ReturnsTrueOnlyOnIdleDimmedTransition()
+    {
+        using var engine = new PreySense.Lighting.Engine.UnifiedLightingEngine
+        {
+            DispatchSynchronously = true,
+            Effect = PreySense.Lighting.Effects.Find("nitro-type-flash")!
+        };
+        Assert.IsFalse(engine.TryWakeFromInput());
+        engine.IsIdleDimmed = true;
+        Assert.IsTrue(engine.TryWakeFromInput());
+        Assert.IsFalse(engine.IsIdleDimmed);
+        Assert.IsFalse(engine.TryWakeFromInput());
+    }
 }

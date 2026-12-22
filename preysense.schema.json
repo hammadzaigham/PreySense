@@ -331,6 +331,11 @@
           "type": "integer",
           "default": 0
         },
+        "AdapterPowerLimitConfirmedWatts": {
+          "type": ["integer", "null"],
+          "enum": [180, 230, 330, null],
+          "description": "Highest above-factory ACTP wattage explicitly confirmed by the user."
+        },
         "ProcessorPolicySnapshot": {
           "type": ["object", "null"],
           "description": "Persisted ownership snapshot of Windows processor policy values modified by PreySense.",
