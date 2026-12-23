@@ -332,7 +332,7 @@ public partial class BatteryWindow : Window
     {
         try
         {
-            return ConfigurationService.Instance.GetCurrent().Battery.LastCalibratedUtc;
+            return ConfigurationService.Instance.GetBatterySettings().LastCalibratedUtc;
         }
         catch
         {

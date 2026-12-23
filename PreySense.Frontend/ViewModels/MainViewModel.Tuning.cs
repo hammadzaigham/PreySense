@@ -7,7 +7,7 @@ namespace PreySense.Frontend.ViewModels
     {
         public void ResetModeToCapturedFactoryDefaults(int modeIndex)
         {
-            var tuning = TuningStore.GetCurrent().Tuning;
+            var tuning = TuningStore.GetTuningSettings();
             if (!tuning.HasFactoryDefaults || !tuning.FactoryDefaults.TryGetValue(TuningModeName(modeIndex), out var profile)
                 || profile.CpuPl1Watts is null || profile.CpuPl2Watts is null || profile.TauSeconds is null)
             {

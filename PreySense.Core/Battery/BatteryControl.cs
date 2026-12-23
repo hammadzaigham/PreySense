@@ -14,7 +14,7 @@ namespace PreySense.Battery
         {
             try
             {
-                return ConfigurationService.Instance.GetCurrent().Battery.ChargeLimitEnabled
+                return ConfigurationService.Instance.GetBatterySettings().ChargeLimitEnabled
                     ? BatteryLimitEnabled
                     : BatteryLimitDisabled;
             }
@@ -49,7 +49,7 @@ namespace PreySense.Battery
                     try
                     {
                         persistedCalibrationInProgress = ConfigurationService.Instance
-                            .GetCurrent().Battery.CalibrationInProgress;
+                            .GetBatterySettings().CalibrationInProgress;
                     }
                     catch (Exception ex)
                     {

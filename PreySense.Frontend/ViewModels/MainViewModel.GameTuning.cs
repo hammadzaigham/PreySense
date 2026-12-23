@@ -46,7 +46,7 @@ public partial class MainViewModel
         plan = default;
         status = "";
         if (!IsModeAvailable(game.PowerMode)) { status = LocalizationService.Get("Invalid_power_mode"); return false; }
-        var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
+        var tuning = ReadTuningSettings();
         bool applyCpu = game.ApplyCpuLimits;
         bool applyGpu = game.ApplyGpuLimits;
         tuning.FactoryDefaults.TryGetValue(ProfileManager.ModeToProfileName(game.PowerMode), out var factory);

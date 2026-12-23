@@ -202,7 +202,7 @@ public partial class MainViewModel
     {
         try
         {
-            var tuning = TuningStore.GetCurrent().Tuning;
+            var tuning = TuningStore.GetTuningSettings();
             int? watts = tuning.AdapterPowerLimitWatts;
             if (watts is not int target)
                 return;
@@ -381,7 +381,7 @@ public partial class MainViewModel
 
             // Prefer the configured ACTP preference for the slider when live writes are deferred.
             if (!result.applicability.CanApply &&
-                TuningStore.GetCurrent().Tuning.AdapterPowerLimitWatts is int configured &&
+                TuningStore.GetTuningSettings().AdapterPowerLimitWatts is int configured &&
                 AdapterPowerLimitService.IsSupportedWatts(_adapterPowerLimitPresets, configured))
             {
                 _adapterPowerLimitRequestedWatts = configured;
@@ -456,7 +456,7 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(AdapterPowerLimitRequestedWatts));
         OnPropertyChanged(nameof(AdapterPowerLimitReadbackText));
 
-        int persistedConfirmed = TuningStore.GetCurrent().Tuning.AdapterPowerLimitConfirmedWatts ?? 0;
+        int persistedConfirmed = TuningStore.GetTuningSettings().AdapterPowerLimitConfirmedWatts ?? 0;
         bool capacityEstablished = watts <= Math.Max(_confirmedAdapterCapacityWatts, persistedConfirmed) &&
             _barrelAdapterPresetInlet == PowerInletKind.Barrel;
         try

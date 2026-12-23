@@ -45,7 +45,6 @@ internal interface IGameWatcherPlatform
 /// </summary>
 public sealed class GameLaunchWatcher : IDisposable
 {
-    private readonly Func<IReadOnlyList<GameProfile>> _getProfiles;
     private readonly Func<GameProfile, GameLaunchContext, Task> _onLaunch;
     private readonly Func<Task> _onExit;
     private readonly Func<uint, GameLaunchContext, Task>? _onHandoff;
@@ -114,14 +113,14 @@ public sealed class GameLaunchWatcher : IDisposable
         Func<uint, GameLaunchContext, Task>? onHandoff = null,
         Func<GameProfile, GameLaunchContext, Task>? onUntunedGameDetected = null)
     {
-        _getProfiles = getProfiles ?? throw new ArgumentNullException(nameof(getProfiles));
+        ArgumentNullException.ThrowIfNull(getProfiles);
         _onLaunch = onLaunch ?? throw new ArgumentNullException(nameof(onLaunch));
         _onExit = onExit ?? throw new ArgumentNullException(nameof(onExit));
         _onHandoff = onHandoff;
         _onUntunedGameDetected = onUntunedGameDetected;
         _platform = platform ?? throw new ArgumentNullException(nameof(platform));
 
-        _profilesSnapshot = _getProfiles() ?? Array.Empty<GameProfile>();
+        _profilesSnapshot = getProfiles() ?? Array.Empty<GameProfile>();
         _matcher = new GameProfileMatcher(_profilesSnapshot);
         UpdateHistoryMatcher();
         _hasEnabledProfiles = _profilesSnapshot.Any(p => p != null &&

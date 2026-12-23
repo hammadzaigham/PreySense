@@ -17,6 +17,139 @@ namespace PreySense.Tests;
 [DoNotParallelize]
 public sealed class ResumeLightingRecoveryTests
 {
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool PostMessage(nint window, int message, nint wParam, nint lParam);
+
+    [TestMethod]
+    [TestCategory("UI")]
+    public void HiddenWindowRoutesNativePowerMessagesUntilDisposal() => WpfTestApplication.Invoke(() =>
+    {
+        using var source = new System.Windows.Interop.HwndSource(
+            new System.Windows.Interop.HwndSourceParameters("Power notification test") { WindowStyle = 0 });
+        var received = new List<SessionPowerEvent>();
+        using var watcher = new SessionPowerWatcher(source, _ => { }, received.Add);
+        var registration = typeof(SessionPowerWatcher).GetField("_powerRegistration",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Assert.AreNotEqual(IntPtr.Zero, (IntPtr)registration!.GetValue(watcher)!);
+        // Synthetic messages go only to the test HWND, with no session or hardware attached.
+        foreach (int code in new[] { 4, 18, 7, 10 })
+            Assert.IsTrue(PostMessage(source.Handle, 0x0218, code, 0));
+        PumpDispatcher();
+        watcher.Dispose();
+        Assert.IsTrue(PostMessage(source.Handle, 0x0218, 4, 0));
+        PumpDispatcher();
+        CollectionAssert.AreEqual(new[] { SessionPowerEvent.Suspend, SessionPowerEvent.ResumeAutomatic,
+            SessionPowerEvent.ResumeInteractive }, received);
+    });
+
+    [TestMethod]
+    public void NativeWake_WithoutDisplayNotifications_RecoversOnceAndRearmsOnSuspend() => RunWithSavedCustomColor(() =>
+    {
+        var hw = new FakeResumeLightingHardware { PowerSource = PowerSourceKind.Unknown };
+        using var vm = new MainViewModel(hw) { ResumeLightingRecoveryDelays = [TimeSpan.Zero] };
+        Assert.IsTrue(vm.OnSessionPowerChanged(SessionPowerEvent.ResumeAutomatic));
+        WaitWithDispatcherPump(vm.SessionResumeTask);
+        WaitWithDispatcherPump(vm.LastResumeLightingRecoveryTask!);
+        Assert.IsFalse(vm.OnSessionPowerChanged(SessionPowerEvent.ResumeInteractive));
+        Assert.IsFalse(vm.OnSessionPowerChanged(SessionPowerEvent.ResumeAutomatic));
+        Assert.IsFalse(vm.OnSessionDisplayChanged(1));
+        Assert.HasCount(2, hw.ZoneWrites);
+
+        vm.OnSessionPowerChanged(SessionPowerEvent.Suspend);
+        Assert.IsTrue(vm.OnSessionPowerChanged(SessionPowerEvent.ResumeInteractive));
+        Assert.IsFalse(vm.OnSessionPowerChanged(SessionPowerEvent.ResumeAutomatic));
+        WaitWithDispatcherPump(vm.SessionResumeTask);
+        WaitWithDispatcherPump(vm.LastResumeLightingRecoveryTask!);
+        Assert.HasCount(4, hw.ZoneWrites);
+    });
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void BackgroundWake_DefersWritesAndCombinesInteractiveAndDisplayReturn(bool displayFirst) => RunWithSavedCustomColor(() =>
+    {
+        var hw = new FakeResumeLightingHardware { RequiresDisplayWakeLightingRecovery = true, PowerSource = PowerSourceKind.Unknown };
+        using var vm = new MainViewModel(hw) { ResumeLightingRecoveryDelays = [TimeSpan.Zero] };
+        vm.OnSessionDisplayChanged(0);
+        vm.OnSessionPowerChanged(SessionPowerEvent.Suspend);
+        Assert.IsTrue(vm.OnSessionPowerChanged(SessionPowerEvent.ResumeAutomatic));
+        Assert.IsFalse(vm.OnSessionPowerChanged(SessionPowerEvent.ResumeAutomatic));
+        PumpDispatcher();
+        Assert.IsTrue(vm.SessionResumeTask.IsCompleted);
+        Assert.IsNull(vm.LastResumeLightingRecoveryTask);
+        Assert.IsEmpty(hw.ZoneWrites);
+
+        if (displayFirst) Assert.IsFalse(vm.OnSessionDisplayChanged(1));
+        Assert.IsFalse(vm.OnSessionPowerChanged(SessionPowerEvent.ResumeInteractive));
+        if (!displayFirst) Assert.IsFalse(vm.OnSessionDisplayChanged(1));
+        WaitWithDispatcherPump(vm.SessionResumeTask);
+        WaitWithDispatcherPump(vm.LastResumeLightingRecoveryTask!);
+        Assert.HasCount(2, hw.ZoneWrites);
+    });
+
+    [TestMethod]
+    public void DisplayReturnsBeforeNativeResume_RecoversInputOnceAndSupersedesFallback() => RunWithSavedCustomColor(() =>
+    {
+        var hw = new FakeResumeLightingHardware { RequiresDisplayWakeLightingRecovery = true, PowerSource = PowerSourceKind.Unknown };
+        using var vm = new MainViewModel(hw) { ResumeLightingRecoveryDelays = [TimeSpan.FromMilliseconds(50)] };
+        vm.OnSessionPowerChanged(SessionPowerEvent.Suspend);
+        vm.OnSessionDisplayChanged(0);
+        Assert.IsTrue(vm.OnSessionDisplayChanged(1));
+        var displayRecovery = vm.LastResumeLightingRecoveryTask;
+        Assert.IsNotNull(displayRecovery);
+        Assert.IsFalse(vm.OnSessionPowerChanged(SessionPowerEvent.ResumeAutomatic));
+        WaitWithDispatcherPump(vm.SessionResumeTask);
+        WaitWithDispatcherPump(displayRecovery);
+        WaitWithDispatcherPump(vm.LastResumeLightingRecoveryTask!);
+        Assert.HasCount(2, hw.ZoneWrites);
+    });
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void SuspendDuringResume_DropsStaleWorkAndPreservesANewWake(bool wakeAgain) => RunWithSavedCustomColor(() =>
+    {
+        var hw = new FakeResumeLightingHardware { PowerSource = PowerSourceKind.Unknown };
+        using var vm = new MainViewModel(hw) { ResumeLightingRecoveryDelays = [TimeSpan.Zero] };
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        bool interrupted = false;
+        hw.OnPowerRead = () => dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() =>
+        {
+            interrupted = true;
+            vm.OnSessionPowerChanged(SessionPowerEvent.Suspend);
+            if (wakeAgain) vm.OnSessionPowerChanged(SessionPowerEvent.ResumeAutomatic);
+        }));
+        vm.OnSessionPowerChanged(SessionPowerEvent.ResumeInteractive);
+        WaitWithDispatcherPump(vm.SessionResumeTask);
+        Assert.IsTrue(interrupted);
+        if (wakeAgain)
+        {
+            WaitWithDispatcherPump(vm.LastResumeLightingRecoveryTask!);
+            Assert.HasCount(2, hw.ZoneWrites);
+        }
+        else
+        {
+            Assert.IsNull(vm.LastResumeLightingRecoveryTask);
+            Assert.IsEmpty(hw.ZoneWrites);
+        }
+    });
+
+    [TestMethod]
+    public void SecondSuspendOrDisposal_CancelsQueuedRecovery() => RunWithSavedCustomColor(() =>
+    {
+        var hw = new FakeResumeLightingHardware();
+        using var vm = new MainViewModel(hw);
+        vm.OnSessionPowerChanged(SessionPowerEvent.ResumeInteractive);
+        vm.OnSessionPowerChanged(SessionPowerEvent.Suspend);
+        WaitWithDispatcherPump(vm.SessionResumeTask);
+        Assert.IsEmpty(hw.ZoneWrites);
+        vm.OnSessionPowerChanged(SessionPowerEvent.ResumeCritical);
+        vm.Dispose();
+        WaitWithDispatcherPump(vm.SessionResumeTask);
+        Assert.IsFalse(vm.OnSessionPowerChanged(SessionPowerEvent.ResumeInteractive));
+        Assert.IsEmpty(hw.ZoneWrites);
+    });
+
     [TestMethod]
     public void DisplayWake_WithoutResume_OnlyRestoresAffectedKeyboardsOncePerCycle() => RunWithSavedCustomColor(() =>
     {
@@ -25,27 +158,27 @@ public sealed class ResumeLightingRecoveryTests
         {
             ResumeLightingRecoveryDelays = [TimeSpan.FromMilliseconds(10)]
         };
-        vm.OnSessionDisplayChanged(1);
-        vm.OnSessionDisplayChanged(2);
-        vm.OnSessionDisplayChanged(1);
+        Assert.IsFalse(vm.OnSessionDisplayChanged(1));
+        Assert.IsFalse(vm.OnSessionDisplayChanged(2));
+        Assert.IsFalse(vm.OnSessionDisplayChanged(1));
         Assert.IsNull(vm.LastResumeLightingRecoveryTask);
-        vm.OnSessionDisplayChanged(0);
-        vm.OnSessionDisplayChanged(2);
+        Assert.IsFalse(vm.OnSessionDisplayChanged(0));
+        Assert.IsFalse(vm.OnSessionDisplayChanged(2));
         Assert.IsNull(vm.LastResumeLightingRecoveryTask);
-        vm.OnSessionDisplayChanged(1);
+        Assert.IsTrue(vm.OnSessionDisplayChanged(1));
         var recovery = vm.LastResumeLightingRecoveryTask;
         Assert.IsNotNull(recovery);
-        vm.OnSessionDisplayChanged(1);
+        Assert.IsFalse(vm.OnSessionDisplayChanged(1));
         Assert.AreSame(recovery, vm.LastResumeLightingRecoveryTask);
         WaitWithDispatcherPump(recovery);
         Assert.HasCount(1, hw.ZoneWrites);
         Assert.AreEqual(Color.FromArgb(0xAB, 0xCD, 0xEF), hw.ZoneWrites[0].Z1);
         Assert.AreEqual(40, hw.ZoneWrites[0].Brightness);
-        Assert.Contains(60, hw.TimeoutWrites);
+        CollectionAssert.AreEqual(new[] { 60 }, hw.TimeoutWrites, "Rearm the timer once after restoring the keyboard.");
 
         hw.RequiresDisplayWakeLightingRecovery = false;
         vm.OnSessionDisplayChanged(0);
-        vm.OnSessionDisplayChanged(1);
+        Assert.IsTrue(vm.OnSessionDisplayChanged(1));
         Assert.AreSame(recovery, vm.LastResumeLightingRecoveryTask);
     });
 
@@ -339,8 +472,12 @@ public sealed class ResumeLightingRecoveryTests
         public List<(Color Z1, Color Z2, Color Z3, Color Z4, byte Brightness)> ZoneWrites { get; } = [];
         public List<int> TimeoutWrites { get; } = [];
 
-        public override PowerSourceKind GetPowerSource() =>
-            ThrowOnGetPowerSource ? throw new InvalidOperationException("Simulated power source probe fault") : PowerSource;
+        public Action? OnPowerRead;
+        public override PowerSourceKind GetPowerSource()
+        {
+            Interlocked.Exchange(ref OnPowerRead, null)?.Invoke();
+            return ThrowOnGetPowerSource ? throw new InvalidOperationException("Simulated power source probe fault") : PowerSource;
+        }
 
         bool IHardwareService.TryGetPowerMode(out byte mode)
         {

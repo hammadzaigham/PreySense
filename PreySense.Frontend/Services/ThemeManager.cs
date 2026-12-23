@@ -79,7 +79,7 @@ public static class ThemeManager
     public static ApplicationTheme LoadAndApply()
     {
         var theme = GeneralConfig.DefaultTheme;
-        try { theme = ResolveTheme(ConfigurationService.Instance.GetCurrent().General); }
+        try { theme = ResolveTheme(ConfigurationService.Instance.GetGeneralSettings()); }
         catch { }
         Apply(theme, persist: false);
         return theme;

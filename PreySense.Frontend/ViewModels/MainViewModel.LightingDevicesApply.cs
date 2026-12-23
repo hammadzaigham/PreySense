@@ -28,7 +28,7 @@ public partial class MainViewModel
             var settings = JsonSerializer.Deserialize<DeviceLightingConfig>(request.SettingsJson)!;
             lock (ExtendedLightingWriteGate)
             {
-                var lighting = ConfigurationService.Instance.GetCurrent().Lighting;
+                var lighting = ConfigurationService.Instance.GetLightingSettings();
                 var targetDevice = request.TargetDevice;
                 // A debounced device edit may complete after a gallery selection. Keep the
                 // saved hardware preferences without stopping the newer software effect.
@@ -61,7 +61,7 @@ public partial class MainViewModel
                 });
 
                 if (!softwareOwnsKeyboard && (isSyncableSecondary || targetDevice?.Kind == "Keyboard") && _hw is ProductionHardwareService prodPost)
-                    prodPost.SyncAuxiliarySinkConfigs(ConfigurationService.Instance.GetCurrent().Lighting);
+                    prodPost.SyncAuxiliarySinkConfigs(ConfigurationService.Instance.GetLightingSettings());
 
                 if (IsAcerHidLightingDevice(request.DeviceId) && UsesFourZoneKeyboardEditor(hardware.DiscoverLightingDevices()))
                     TryApplyLightingTimeout(lighting.Keyboard.BacklightTimeoutSeconds);
@@ -98,19 +98,21 @@ public partial class MainViewModel
 
     private volatile string? _lastExtendedKeyboardApplyError;
 
-    private async Task RestoreExtendedLightingAfterAsync(Task keyboardStartup)
+    internal async Task RestoreExtendedLightingAfterAsync(Task keyboardStartup, bool primaryIncluded = false)
     {
+        bool rearmTimeout = primaryIncluded;
         try
         {
             await keyboardStartup.ConfigureAwait(false);
-            if (_disposed || _hw is not IExtendedLightingHardware hardware) return;
+            if (_disposed) return;
             _lastExtendedKeyboardApplyError = null;
             bool wroteSharedHid = await Task.Run(() =>
             {
+                if (_hw is not IExtendedLightingHardware hardware) return false;
                 var devices = hardware.DiscoverLightingDevices();
                 lock (ExtendedLightingWriteGate)
                 {
-                    var lighting = ConfigurationService.Instance.GetCurrent().Lighting;
+                    var lighting = ConfigurationService.Instance.GetLightingSettings();
                     var profiles = lighting.Devices;
                     var perKeyKeyboard = devices.FirstOrDefault(device => device.Kind == "Keyboard" && device.HasNamedKeys);
                     bool useLegacyEditors = perKeyKeyboard is null;
@@ -123,7 +125,8 @@ public partial class MainViewModel
                         if (_disposed) return false;
                         // The four-zone editor owns this keyboard through Lighting.Keyboard. An old
                         // device profile must not overwrite the settings just restored by that path.
-                        if (ShouldSkipDeviceForLegacyEditor(device, useLegacyEditors, lighting.Cover)) continue;
+                        if (primaryIncluded && device == perKeyKeyboard && _lastNonFrameLightingApplyError is null) continue;
+                        if (ShouldSkipDeviceForLegacyEditor(device, useLegacyEditors, lighting)) continue;
                         var settings = profiles.TryGetValue(device.Id, out var saved)
                             ? saved
                             : new DeviceLightingConfig
@@ -157,13 +160,16 @@ public partial class MainViewModel
                     return wroteAcerHid && useLegacyEditors && HasFourZoneKeyboard(devices);
                 }
             }).ConfigureAwait(false);
-            if (wroteSharedHid) await QueueLighting(LightingWork.Timeout).ConfigureAwait(false);
+            rearmTimeout |= wroteSharedHid;
         }
         catch (Exception ex)
         {
             _lastExtendedKeyboardApplyError = ex.Message;
             AppLogger.Error($"Could not restore saved device lighting: {ex}");
         }
+        // Discovery can fail after the keyboard has already disarmed the firmware timer.
+        if (!_disposed && rearmTimeout)
+            await QueueLighting(LightingWork.Timeout).ConfigureAwait(false);
     }
 
     /// <summary>Firmware can overwrite any LED during a mode transition, even when the desired color is unchanged.</summary>
@@ -225,7 +231,9 @@ public partial class MainViewModel
             pseeVerified = psee.Verified;
             pseeDetail = psee.Summary;
             bool engineRunning = prod.LightingEngine.IsRunning;
-            if (engineRunning && !string.IsNullOrWhiteSpace(prod.LightingEngine.LastError))
+            if (prod.LightingEngine.NeedsKeys && (!engineRunning || !prod.LightingEngine.HasActiveKeySource))
+                error ??= "reactive lighting input is unavailable";
+            else if (engineRunning && !string.IsNullOrWhiteSpace(prod.LightingEngine.LastError))
                 error ??= prod.LightingEngine.LastError;
             else if (!engineRunning && prod.IsRgbAvailable && !prod.Wmi.LastKeyboardWriteSucceeded)
                 error ??= "keyboard lighting transport write was not confirmed";
@@ -258,10 +266,9 @@ public partial class MainViewModel
                         if (!IsRestoreCurrent(revision, userRevision))
                             return Task.CompletedTask;
                         if (_zoneHexColors != null) UpdateKeyboardForMode(ActivePowerMode);
-                        return ApplySharedModePaletteAsync(restoreSyncedCover: true);
+                        return ApplySharedModePaletteAsync(restoreSyncedCover: true,
+                            stillCurrent: () => IsRestoreCurrent(revision, userRevision));
                     }).Task.Unwrap().ConfigureAwait(false);
-                    if (IsRestoreCurrent(revision, userRevision) && ReapplyExtendedModeLighting())
-                        await QueueLighting(LightingWork.Timeout).ConfigureAwait(false);
                     return;
                 }
 
@@ -286,23 +293,22 @@ public partial class MainViewModel
                         return;
                     }
 
-                    bool reappliedAll = false;
-                    int timeoutSeconds = KbdTimeoutSeconds;
                     ReassertResumeLightingTransportState();
+                    if (attempt == 1 && _hw is ProductionHardwareService prod && prod.LightingEngine.IsRunning)
+                        prod.LightingEngine.RefreshKeySourceAfterWake();
                     await _dispatcher.InvokeAsync(() =>
                     {
                         if (!IsRestoreCurrent(revision, userRevision))
                             return Task.CompletedTask;
-                        timeoutSeconds = KbdTimeoutSeconds;
                         if (!string.Equals(_lightingEffectTag, "MODE", StringComparison.OrdinalIgnoreCase)
                             && !string.Equals(_lightingEffectTag, "HW:Mode", StringComparison.OrdinalIgnoreCase)
                             && !(IsPerKeyKeyboard && IsModeKeyFollowMode))
                         {
-                            reappliedAll = true;
                             return ApplySavedLightingAsync();
                         }
                         if (_zoneHexColors != null) UpdateKeyboardForMode(ActivePowerMode);
-                        return ApplySharedModePaletteAsync(restoreSyncedCover: true);
+                        return ApplySharedModePaletteAsync(restoreSyncedCover: true, restoreTimeout: true,
+                            stillCurrent: () => IsRestoreCurrent(revision, userRevision));
                     }).Task.Unwrap().ConfigureAwait(false);
 
                     if (!IsRestoreCurrent(revision, userRevision))
@@ -312,39 +318,15 @@ public partial class MainViewModel
                         return;
                     }
 
-                    if (!reappliedAll && IsRestoreCurrent(revision, userRevision))
+                    VerifyResumeLightingOutcome(out string transport, out bool pseeSupported, out bool pseeVerified, out string pseeDetail, out string? error);
+                    if (pseeSupported && !pseeVerified && _hw is ProductionHardwareService prodWait && prodWait.LightingEngine.IsRunning)
                     {
-                        _ = ReapplyExtendedModeLighting();
-                        if (IsRestoreCurrent(revision, userRevision))
-                            await QueueLighting(LightingWork.Timeout).ConfigureAwait(false);
-                    }
-
-                    if (!IsRestoreCurrent(revision, userRevision))
-                    {
-                        if (!_disposed && userRevision != System.Threading.Volatile.Read(ref _userLightingEditRevision))
-                            AppLogger.Info($"Resume lighting recovery cancelled (PID {Environment.ProcessId}, reason=superseded by user lighting selection).");
-                        return;
-                    }
-
-                    await Task.Run(() =>
-                    {
-                        try { _hw.SetKbdBacklightTimeoutSeconds(timeoutSeconds); }
-                        catch (Exception ex) { AppLogger.Log($"Resume keyboard timeout restore failed: {ex.Message}"); }
-                    }).ConfigureAwait(false);
-
-                    if (!IsRestoreCurrent(revision, userRevision))
-                        return;
-
-                    if (_hw is ProductionHardwareService prodWait && prodWait.LightingEngine.IsRunning)
-                    {
-                        VerifyResumeLightingOutcome(out _, out bool sup, out bool ver, out _, out _);
-                        if (sup && !ver)
-                            await Task.Delay(150).ConfigureAwait(false);
+                        await Task.Delay(150).ConfigureAwait(false);
                         if (!IsRestoreCurrent(revision, userRevision))
                             return;
+                        VerifyResumeLightingOutcome(out transport, out pseeSupported, out pseeVerified, out pseeDetail, out error);
                     }
 
-                    VerifyResumeLightingOutcome(out string transport, out bool pseeSupported, out bool pseeVerified, out string pseeDetail, out string? error);
                     string pseeLog = pseeSupported ? $"{(pseeVerified ? "Verified" : "Failed")} ({pseeDetail})" : "N/A";
 
                     if (error is null && (!pseeSupported || pseeVerified))
@@ -380,20 +362,20 @@ public partial class MainViewModel
     private bool HasFourZoneKeyboard(IReadOnlyList<LightingDeviceInfo> devices) =>
         devices.Any(device => device.EditorKind == LightingEditorKind.FourZoneKeyboard) && _hw.IsRgbAvailable;
 
-    private bool ShouldSkipDeviceForLegacyEditor(LightingDeviceInfo device, bool useLegacyEditors, CoverLightingConfig cover) =>
+    private bool ShouldSkipDeviceForLegacyEditor(LightingDeviceInfo device, bool useLegacyEditors, LightingConfig lighting) =>
         (useLegacyEditors && device.EditorKind == LightingEditorKind.FourZoneKeyboard && _hw.IsRgbAvailable)
-        || (device.Kind == "Keyboard" && IsSoftwareEffectTag(ConfigurationService.Instance.GetCurrent().Lighting.Keyboard.EffectTag))
+        || (device.Kind == "Keyboard" && IsSoftwareEffectTag(lighting.Keyboard.EffectTag))
         || (device.IsCoverLogo && _hw.IsCoverLightingAvailable
-            && (useLegacyEditors || (cover.SyncWithKeyboard && IsAcerHidLightingDevice(device.Id)
+            && (useLegacyEditors || (lighting.Cover.SyncWithKeyboard && IsAcerHidLightingDevice(device.Id)
                 && device.Id.EndsWith("-83", StringComparison.OrdinalIgnoreCase))));
 
     // Returns true if an Acer HID write can affect the four-zone keyboard's timeout.
-    internal bool ReapplyExtendedModeLighting(bool includeOtherHotkeyProfiles = true)
+    internal bool ReapplyExtendedModeLighting(bool includeOtherHotkeyProfiles = true, bool primaryIncluded = false)
     {
         if (_disposed || _hw is not IExtendedLightingHardware hardware) return false;
         lock (ExtendedLightingWriteGate)
         {
-            var lighting = ConfigurationService.Instance.GetCurrent().Lighting;
+            var lighting = ConfigurationService.Instance.GetLightingSettings();
             var devices = hardware.DiscoverLightingDevices();
             var perKeyKeyboard = devices.FirstOrDefault(device => device.Kind == "Keyboard" && device.HasNamedKeys);
             bool useLegacyEditors = perKeyKeyboard is null;
@@ -406,7 +388,8 @@ public partial class MainViewModel
                 if (_disposed) return false;
                 // Keep the same single authoritative profile as startup. A stale extended
                 // profile must not replace the four-zone or cover editor's current choice.
-                if (ShouldSkipDeviceForLegacyEditor(device, useLegacyEditors, lighting.Cover)) continue;
+                if (primaryIncluded && device == perKeyKeyboard && _lastNonFrameLightingApplyError is null) continue;
+                if (ShouldSkipDeviceForLegacyEditor(device, useLegacyEditors, lighting)) continue;
                 var settings = lighting.Devices.TryGetValue(device.Id, out var saved) ? saved : new DeviceLightingConfig();
                 bool shouldRestore = (settings.Enabled && ModeKeyLighting.IsFollowMode(settings.Mode))
                     || (settings.Enabled && settings.SyncWithKeyboard && (lighting.Keyboard.EffectTag.Equals("MODE", StringComparison.OrdinalIgnoreCase)

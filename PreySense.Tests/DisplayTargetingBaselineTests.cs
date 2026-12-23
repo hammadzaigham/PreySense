@@ -82,6 +82,19 @@ public sealed class DisplayTargetingBaselineTests
     }
 
     [TestMethod]
+    public void DashboardReusesOnlyACompleteUnambiguousPanelReading()
+    {
+        var panel = MakeTarget("internal", "Built-in", true, "Intel", 240, 60, 240);
+        var monitor = MakeTarget("external", "Monitor", false, "NVIDIA", 144, 60, 144);
+        Assert.AreSame(panel, MainViewModel.VerifiedPanelSnapshot([monitor, panel]));
+        Assert.IsNull(MainViewModel.VerifiedPanelSnapshot([monitor]));
+        Assert.IsNull(MainViewModel.VerifiedPanelSnapshot([panel, panel]));
+        Assert.IsNull(MainViewModel.VerifiedPanelSnapshot([panel with { WriteBlock = DisplayWriteBlock.SharedSource }]));
+        Assert.IsNull(MainViewModel.VerifiedPanelSnapshot([panel with { Binding = null }]));
+        Assert.IsNull(MainViewModel.VerifiedPanelSnapshot([panel with { CurrentRate = 120 }]));
+    }
+
+    [TestMethod]
     public void StructurallyIdenticalSnapshotsPreserveCollectionAndSelectionInstances()
     {
         var vm = CreateViewModel();

@@ -44,7 +44,7 @@ public partial class MainViewModel
 
     private void LoadKeyboardModeColors(IReadOnlyDictionary<string, string>? colors)
     {
-        _modeLightingBrightness = ConfigurationService.Instance.GetCurrent().Lighting.ModeBrightness;
+        _modeLightingBrightness = ConfigurationService.Instance.GetLightingSettings().ModeBrightness;
         OnPropertyChanged(nameof(ModeLightingBrightness));
         _keyboardPowerModeColors = ModeKeyLighting.OnlyCustomOverrides(colors);
         foreach (var editor in KeyboardModeColorEditors)
@@ -100,20 +100,25 @@ public partial class MainViewModel
         if (_disposed || _dispatcher == null) return;
         _ = ApplySharedModePaletteAsync();
     }
-    internal async Task ApplySharedModePaletteAsync(bool restoreSyncedCover = false)
+    internal async Task ApplySharedModePaletteAsync(bool restoreSyncedCover = false,
+        bool restoreTimeout = false, Func<bool>? stillCurrent = null)
     {
         if (_disposed) return;
+        LightingWork work = LightingWork.None;
         if (_lightingWorker != null && _dispatcher != null && _zoneHexColors != null)
         {
-            LightingWork work = LightingWork.None;
             bool keyboardMode = string.Equals(_lightingEffectTag, "MODE", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(_lightingEffectTag, "HW:Mode", StringComparison.OrdinalIgnoreCase);
             if (keyboardMode) work |= LightingWork.Keyboard;
             if (CoverLightingMode == 4 || (IsCoverSyncWithKeyboard && (keyboardMode || restoreSyncedCover)))
                 work |= LightingWork.Cover;
-            if (work != LightingWork.None) await QueueLighting(work);
+            if (work != LightingWork.None) await QueueLighting(work | LightingWork.Restore);
         }
-        if (!_disposed && await Task.Run(() => ReapplyExtendedModeLighting(includeOtherHotkeyProfiles: false)))
+        if (_disposed || stillCurrent?.Invoke() == false) return;
+        bool wroteSharedHid = await Task.Run(() => ReapplyExtendedModeLighting(
+            includeOtherHotkeyProfiles: restoreSyncedCover, primaryIncluded: work.HasFlag(LightingWork.Keyboard)));
+        bool primaryWrite = work.HasFlag(LightingWork.Keyboard) || (work.HasFlag(LightingWork.Cover) && _hw.IsCoverLightingAvailable);
+        if (!_disposed && stillCurrent?.Invoke() != false && (restoreTimeout || wroteSharedHid || primaryWrite))
             await QueueLighting(LightingWork.Timeout);
     }
 }

@@ -46,6 +46,14 @@ namespace PreySense.Helpers
                 NoteBuiltInKeyDown(scanCode, extended, vkCode);
         }
 
+        // The laptop's dedicated key can arrive through HID, the hook, or both.
+        public static void NotePredatorTransition(bool isKeyDown)
+        {
+            const uint scanCode = Core.Hardware.HotkeyCodeTable.PredatorScanCode;
+            if (TryPublishScanDown(scanCode, true, isKeyDown, 0))
+                NoteBuiltInKeyDown(scanCode, true, 0);
+        }
+
         public static void ResetHeldScanKeys()
         {
             for (int i = 0; i < HeldScanSlotTicks.Length; i++)
@@ -96,10 +104,13 @@ namespace PreySense.Helpers
         /// Broadcasts physical scan-code transitions (never characters or typed text)
         /// for reactive lighting overlays, suppressing OS auto-repeat.
         /// </summary>
-        public static void NotePhysicalScanKey(uint scanCode, bool extended, bool isKeyDown, uint vkCode = 0)
+        public static void NotePhysicalScanKey(uint scanCode, bool extended, bool isKeyDown, uint vkCode = 0) =>
+            TryPublishScanDown(scanCode, extended, isKeyDown, vkCode);
+
+        private static bool TryPublishScanDown(uint scanCode, bool extended, bool isKeyDown, uint vkCode)
         {
             const uint AltGrFakeCtrl = 0x21D;
-            if (scanCode == AltGrFakeCtrl) return;
+            if (scanCode == AltGrFakeCtrl) return false;
 
             uint maskedScan = scanCode & 0xFFu;
             int slot = maskedScan != 0
@@ -108,17 +119,14 @@ namespace PreySense.Helpers
             if (!isKeyDown)
             {
                 Volatile.Write(ref HeldScanSlotTicks[slot], 0);
-                return;
+                return false;
             }
 
             long now = Environment.TickCount64 | 1L;
-            long heldAt = Volatile.Read(ref HeldScanSlotTicks[slot]);
+            // HID reports and low-level hook callbacks run on separate threads.
+            long heldAt = Interlocked.Exchange(ref HeldScanSlotTicks[slot], now);
             if (heldAt != 0 && unchecked(now - heldAt) <= HoldRecoveryTimeoutMs)
-            {
-                Volatile.Write(ref HeldScanSlotTicks[slot], now);
-                return;
-            }
-            Volatile.Write(ref HeldScanSlotTicks[slot], now);
+                return false;
 
             if (maskedScan != 0)
             {
@@ -142,6 +150,7 @@ namespace PreySense.Helpers
                     catch { }
                 }
             }
+            return true;
         }
     }
 }

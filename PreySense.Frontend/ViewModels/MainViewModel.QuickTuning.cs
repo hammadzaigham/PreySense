@@ -110,7 +110,7 @@ public partial class MainViewModel
             return null;
 
         byte mode = ActivePowerMode;
-        var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
+        var tuning = ReadTuningSettings();
         var saved = ProfileForMode(tuning, mode);
         tuning.FactoryDefaults.TryGetValue(ProfileManager.ModeToProfileName(mode), out var factory);
 
@@ -224,7 +224,7 @@ public partial class MainViewModel
                 if (GetQuickTuningState(generation) is not { } current)
                     return LocalizationService.Get("Could_not_apply");
 
-                var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
+                var tuning = ReadTuningSettings();
 
                 bool switchedMode = false;
                 if (change.PowerMode is byte mode && mode != current.PowerMode)

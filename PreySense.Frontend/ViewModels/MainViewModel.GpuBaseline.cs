@@ -20,7 +20,7 @@ public partial class MainViewModel
         if (_disposed) return;
         try
         {
-            var tuning = TuningStore.GetCurrent().Tuning;
+            var tuning = TuningStore.GetTuningSettings();
             if (!tuning.HasFactoryDefaults) return;
 
             // Complete legacy factory records distinguish the ERM4 read from the CPU-only fallback.
@@ -55,7 +55,7 @@ public partial class MainViewModel
                 if (cfg.Tuning.HasFactoryGpuProfiles)
                     cfg.Tuning.GpuBasePowerWatts ??= watts;
             });
-            GpuBasePowerWatts = TuningStore.GetCurrent().Tuning.GpuBasePowerWatts;
+            GpuBasePowerWatts = TuningStore.GetTuningSettings().GpuBasePowerWatts;
         }
         catch (Exception ex) { AppLogger.Log($"GPU baseline capture failed: {ex.Message}"); }
     }

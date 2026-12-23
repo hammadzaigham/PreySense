@@ -149,7 +149,7 @@ public static class UpdateCheckService
     }
 
     public static UpdateCheckFrequency GetUpdateCheckFrequency() =>
-        ConfigurationService.Instance.GetCurrent().General.UpdateCheckFrequency;
+        ConfigurationService.Instance.GetGeneralSettings().UpdateCheckFrequency;
 
     public static void SetUpdateCheckFrequency(UpdateCheckFrequency frequency)
     {
@@ -177,7 +177,7 @@ public static class UpdateCheckService
         {
             CancelScheduledCheckLocked();
 
-            var general = ConfigurationService.Instance.GetCurrent().General;
+            var general = ConfigurationService.Instance.GetGeneralSettings();
             var delay = GetDelayUntilNextAutoCheck(general, UtcNow(), _hasCheckedOnStartup, EffectiveCurrentVersion);
             if (delay is null)
                 return;
@@ -242,7 +242,7 @@ public static class UpdateCheckService
                 if (shouldReschedule)
                 {
                     var nextDelay = GetDelayUntilNextAutoCheck(
-                        ConfigurationService.Instance.GetCurrent().General, UtcNow(), _hasCheckedOnStartup, EffectiveCurrentVersion);
+                        ConfigurationService.Instance.GetGeneralSettings(), UtcNow(), _hasCheckedOnStartup, EffectiveCurrentVersion);
                     if (nextDelay is { } nd)
                         RescheduleAutoCheck(initialDelay: nd > TimeSpan.Zero ? null : FailedCheckRetryDelay);
                 }
@@ -255,7 +255,7 @@ public static class UpdateCheckService
 
     public static async Task CheckForUpdatesOnStartupAsync()
     {
-        var general = ConfigurationService.Instance.GetCurrent().General;
+        var general = ConfigurationService.Instance.GetGeneralSettings();
         var delay = GetDelayUntilNextAutoCheck(general, UtcNow(), _hasCheckedOnStartup, EffectiveCurrentVersion);
         if (delay is null || delay.Value > TimeSpan.Zero)
             return;
@@ -370,7 +370,7 @@ public static class UpdateCheckService
 
             if (!userInitiated)
             {
-                string? skippedText = ConfigurationService.Instance.GetCurrent().General.SkippedUpdateVersion;
+                string? skippedText = ConfigurationService.Instance.GetGeneralSettings().SkippedUpdateVersion;
                 if (TryParseSemanticVersion(skippedText, out var skipped) && parsed.Version <= skipped)
                 {
                     AvailableRelease = null;

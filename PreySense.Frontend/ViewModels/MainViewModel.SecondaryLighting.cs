@@ -393,7 +393,7 @@ public partial class MainViewModel
 
             if (mode.Kind == SecondaryLightingModeKind.FollowMode)
                 return ModeKeyLighting.SharedColorFor(
-                    ConfigurationService.Instance.GetCurrent().Lighting.PowerModeColors,
+                    ConfigurationService.Instance.GetLightingSettings().PowerModeColors,
                     ActivePowerMode);
 
             if (mode.Kind == SecondaryLightingModeKind.SyncWithKeyboard)
@@ -405,7 +405,7 @@ public partial class MainViewModel
                     || (IsPerKeyKeyboard && IsModeKeyFollowMode))
                 {
                     return ModeKeyLighting.SharedColorFor(
-                        ConfigurationService.Instance.GetCurrent().Lighting.PowerModeColors,
+                        ConfigurationService.Instance.GetLightingSettings().PowerModeColors,
                         ActivePowerMode);
                 }
                 if (IsSoftwareEffectTag(_lightingEffectTag) && SecondaryPreviewEffect == SecondaryPreviewEffectKind.Animated)
@@ -706,7 +706,7 @@ public partial class MainViewModel
                 finally { _loadingDeviceEditor = false; }
                 ScheduleDeviceLighting();
                 if (_hw is ProductionHardwareService prod)
-                    prod.SyncAuxiliarySinkConfigs(ConfigurationService.Instance.GetCurrent().Lighting);
+                    prod.SyncAuxiliarySinkConfigs(ConfigurationService.Instance.GetLightingSettings());
                 break;
         }
     }

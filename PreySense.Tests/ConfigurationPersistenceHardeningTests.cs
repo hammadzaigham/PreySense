@@ -24,6 +24,43 @@ public class ConfigurationPersistenceHardeningTests
     }
 
     [TestMethod]
+    public void ReadSnapshots_PreserveValuesAndIsolateNestedCollections()
+    {
+        using var service = new ConfigurationService(_path);
+        service.Update(c =>
+        {
+            c.General.Language = "fr-FR";
+            c.Games.Profiles.Add(new() { DisplayName = "Sample", ExecutablePath = @"D:\Game.exe", RuntimeExecutables = ["game.exe"] });
+            c.Lighting.Keyboard.ZoneBrightness = [10, 20, 30, 40];
+            c.Lighting.Keyboard.PaintedKeys = new() { ["A"] = "#112233", ["a"] = "#445566" };
+            c.Lighting.Devices["test"] = new() { LedColors = new() { [0] = "#123456" } };
+            c.Tuning.Performance.GpuPowerCapWatts = 150;
+            c.Tuning.Turbo.AdditionalSettings = new() { ["Extra"] = JsonSerializer.SerializeToElement(17) };
+            c.Fans.Quiet.UnifiedNativePoints = [new() { TempC = 60, BoostPercent = 50 }];
+        });
+        var snapshot = service.GetCurrent();
+        var persisted = JsonSerializer.Deserialize<PreySenseConfig>(File.ReadAllText(_path))!;
+        var expected = JsonSerializer.Serialize(persisted);
+        Assert.AreEqual(expected, JsonSerializer.Serialize(snapshot));
+        Assert.AreEqual("fr-FR", service.GetGeneralSettings().Language);
+        Assert.AreEqual(150, service.GetTuningSettings().Performance.GpuPowerCapWatts);
+        Assert.HasCount(2, service.GetLightingSettings().Keyboard.PaintedKeys!);
+        service.GetGeneralSettings().Language = "de-DE";
+        service.GetBatterySettings().CalibrationInProgress = !snapshot.Battery.CalibrationInProgress;
+        service.GetTuningSettings().Performance.GpuPowerCapWatts = 110;
+        service.GetTuningSettings().Turbo.AdditionalSettings!.Clear();
+        service.GetLightingSettings().Keyboard.ZoneBrightness![0] = 100;
+        service.GetLightingSettings().Devices["test"].LedColors.Clear();
+        service.GetOverlaySettings().Slots.Clear();
+        service.GetGameProfiles()[0].RuntimeExecutables.Clear();
+        snapshot.Games.Profiles[0].RuntimeExecutables.Clear();
+        snapshot.Lighting.Keyboard.PaintedKeys!.Clear();
+        snapshot.Fans.Quiet.UnifiedNativePoints![0].TempC = 85;
+        snapshot.Overlay.Slots.Clear();
+        Assert.AreEqual(expected, JsonSerializer.Serialize(service.GetCurrent()));
+    }
+
+    [TestMethod]
     [DataRow(330, 330)]
     [DataRow(230, null)]
     [DataRow(null, null)]

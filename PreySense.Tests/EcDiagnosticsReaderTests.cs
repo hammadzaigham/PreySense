@@ -19,8 +19,12 @@ public class EcDiagnosticsReaderTests
             _bytes[addr] = (byte)(val & 0xFF);
             _bytes[addr + 1] = (byte)(val >> 8);
         }
-        public bool ReadPhysicalByte(ulong physicalAddress, out byte value) =>
-            _bytes.TryGetValue(physicalAddress, out value);
+        public List<ulong> Reads { get; } = [];
+        public bool ReadPhysicalByte(ulong physicalAddress, out byte value)
+        {
+            Reads.Add(physicalAddress);
+            return _bytes.TryGetValue(physicalAddress, out value);
+        }
         public bool WritePhysicalByte(ulong physicalAddress, byte value)
         {
             _bytes[physicalAddress] = value;
@@ -31,6 +35,9 @@ public class EcDiagnosticsReaderTests
 
     [TestInitialize]
     public void ResetEramDiscoveryCache() => AcerEramRegion.Reset();
+
+    [TestCleanup]
+    public void ClearEramDiscoveryCache() => AcerEramRegion.Reset();
 
     [TestMethod]
     public void IsPhn16s71EramSupported_RequiresPredatorSignatureNotAdapterModelList()
@@ -122,26 +129,92 @@ public class EcDiagnosticsReaderTests
         Assert.IsTrue(awake.DgpuActive);
     }
 
+    private static readonly PreySense.Mode.FanReferenceIdentity Macan =
+        new("Predator PHN16-73", "V1.28", "1.08") { BoardProduct = "Macan_ARX" };
+
     [TestMethod]
     public void MacanGpuTemperatureRequiresExactFirmwareAndVerifiedEramButDoesNotUseVgaf()
     {
         using var memory = new FakeEramMemory();
-        var macan = new PreySense.Mode.FanReferenceIdentity("Predator PHN16-73", "V1.28", "1.08")
-        {
-            BoardProduct = "Macan_ARX"
-        };
         const ulong gt = 0xFE800559;
         memory.WritePhysicalByte(gt, 72);
-        Assert.IsFalse(EcDiagnosticsReader.TryReadMacanGpuTemperature(memory, macan, out _));
+        Assert.IsFalse(EcDiagnosticsReader.TryReadMacanGpuTemperature(memory, Macan, out _));
 
         WritePredatorSignature(memory, AcerErm4Table.Phn16s71Base);
-        Assert.IsFalse(EcDiagnosticsReader.TryReadMacanGpuTemperature(memory, macan with { BiosVersion = "V1.26" }, out _));
-        Assert.IsTrue(EcDiagnosticsReader.TryReadMacanGpuTemperature(memory, macan, out var active));
+        Assert.IsFalse(EcDiagnosticsReader.TryReadMacanGpuTemperature(memory, Macan with { BiosVersion = "V1.26" }, out _));
+        Assert.IsTrue(EcDiagnosticsReader.TryReadMacanGpuTemperature(memory, Macan, out var active));
         Assert.AreEqual(72, active);
 
         memory.WritePhysicalByte(gt, 0);
-        Assert.IsTrue(EcDiagnosticsReader.TryReadMacanGpuTemperature(memory, macan, out var inactive));
+        Assert.IsTrue(EcDiagnosticsReader.TryReadMacanGpuTemperature(memory, Macan, out var inactive));
         Assert.IsNull(inactive, "An absent EC reading must keep the qualified temperature-only path selected.");
+    }
+
+    [TestMethod]
+    public void MacanTemperatureReusesOnlyTheSignatureAndRetriesUnreadSamplesOnDemand()
+    {
+        using var memory = new FakeEramMemory();
+        const ulong gt = 0xFE800559;
+        WritePredatorSignature(memory, AcerErm4Table.Phn16s71Base);
+        Assert.IsTrue(EcDiagnosticsReader.TryReadMacanGpuTemperature(memory, Macan, out var missing));
+        Assert.IsNull(missing);
+        Assert.HasCount(9, memory.Reads);
+
+        memory.Reads.Clear();
+        Assert.IsFalse(EcDiagnosticsReader.TryReadMacanGpuTemperature(memory, Macan with { BiosVersion = "V1.26" }, out _));
+        memory.WritePhysicalByte(gt, 64);
+        Assert.IsTrue(EcDiagnosticsReader.TryReadMacanGpuTemperature(memory, Macan, out var current));
+        Assert.AreEqual(64, current);
+        memory.WritePhysicalByte(gt, 0);
+        Assert.IsTrue(EcDiagnosticsReader.TryReadMacanGpuTemperature(memory, Macan, out var idle));
+        Assert.IsNull(idle);
+        CollectionAssert.AreEqual(new[] { gt, gt }, memory.Reads);
+
+        using var other = new FakeEramMemory();
+        other.WritePhysicalByte(gt, 70);
+        Assert.IsFalse(EcDiagnosticsReader.TryReadMacanGpuTemperature(other, Macan, out _));
+        Assert.DoesNotContain(gt, other.Reads);
+
+        memory.WritePhysicalByte(AcerErm4Table.Phn16s71Base, 0);
+        AcerEramRegion.SetBase(AcerEramRegion.Phn16s71Base);
+        Assert.IsFalse(AcerEramRegion.TryResolveVerified(memory, Macan.Model, out _, out _),
+            "Telemetry evidence must not qualify the general ERAM resolver.");
+        AcerEramRegion.Reset();
+        Assert.IsFalse(EcDiagnosticsReader.TryReadMacanGpuTemperature(memory, Macan, out _));
+    }
+
+    [TestMethod]
+    public void MacanSignatureRecoveryPreservesNegativeGeneralDiscovery()
+    {
+        using var memory = new FakeEramMemory();
+        AcerEramRegion.SetBase(AcerEramRegion.Phn16s71Base);
+        Assert.IsFalse(AcerEramRegion.TryResolveVerified(memory, Macan.Model, out _, out _));
+        Assert.IsFalse(EcDiagnosticsReader.TryReadMacanGpuTemperature(memory, Macan, out _));
+
+        WritePredatorSignature(memory, AcerErm4Table.Phn16s71Base);
+        memory.WritePhysicalByte(0xFE800559, 67);
+        Assert.IsTrue(EcDiagnosticsReader.TryReadMacanGpuTemperature(memory, Macan, out var sample));
+        Assert.AreEqual(67, sample);
+
+        memory.Reads.Clear();
+        Assert.IsFalse(AcerEramRegion.TryResolveVerified(memory, Macan.Model, out _, out _));
+        Assert.IsEmpty(memory.Reads);
+    }
+
+    [TestMethod]
+    [DataRow(AcerEramRegion.Phn16s71Base, true)]
+    [DataRow(AcerEramRegion.Phn1671Base, false)]
+    public void MacanTemperatureCanReuseOnlyMatchingVerifiedDiscovery(ulong discoveredBase, bool matches)
+    {
+        using var memory = new FakeEramMemory();
+        AcerEramRegion.SetBase(discoveredBase);
+        WritePredatorSignature(memory, discoveredBase - 0x100);
+        Assert.IsTrue(AcerEramRegion.TryResolveVerified(memory, Macan.Model, out _, out _));
+        memory.Reads.Clear();
+        memory.WritePhysicalByte(0xFE800559, 66);
+        Assert.AreEqual(matches, EcDiagnosticsReader.TryReadMacanGpuTemperature(memory, Macan, out var sample));
+        Assert.AreEqual(matches ? 66 : (int?)null, sample);
+        CollectionAssert.AreEqual(new[] { matches ? 0xFE800559UL : 0xFE800400UL }, memory.Reads);
     }
 
     [TestMethod]

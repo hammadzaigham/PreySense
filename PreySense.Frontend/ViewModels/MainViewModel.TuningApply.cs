@@ -13,7 +13,7 @@ public partial class MainViewModel
 {
     internal readonly record struct DriverTuningRequest(byte Mode, int Pl1, int Pl2, int Tau,
         bool ApplyCpuLimits = true, bool RestoreMsrToStaticFloor = false, int? GpuPowerCapWatts = null, bool ManageGpuPowerCap = false, bool AllowGpuWake = false);
-    internal readonly record struct DriverTuningResult(bool Success, string Status);
+    internal readonly record struct DriverTuningResult(bool Success, string Status, bool RecheckPowerMode = false);
     // Allows regression tests to exercise the same automatic/manual orchestration without hardware writes.
     internal Func<DriverTuningRequest, DriverTuningResult>? DriverTuningExecutor { get; set; }
     internal Func<PreySenseConfig>? TuningConfigurationReader { get; set; }
@@ -22,11 +22,14 @@ public partial class MainViewModel
     private ConfigurationService TuningStore =>
         TuningConfigurationStore ?? ProfileManager.ConfigurationStore ?? ConfigurationService.Instance;
 
+    private TuningConfig ReadTuningSettings() =>
+        TuningConfigurationReader?.Invoke().Tuning ?? TuningStore.GetTuningSettings();
+
     private void LoadTuningProfilesFromJson(PreySenseConfig? initialConfig = null)
     {
-        var t = (initialConfig != null && TuningConfigurationStore == null && ProfileManager.ConfigurationStore == null
-            ? initialConfig
-            : TuningStore.GetCurrent()).Tuning;
+        var t = initialConfig != null && TuningConfigurationStore == null && ProfileManager.ConfigurationStore == null
+            ? initialConfig.Tuning
+            : TuningStore.GetTuningSettings();
         RefreshFactoryTuningFlags(t);
         LoadAdapterPowerLimitFromConfig(t.AdapterPowerLimitWatts);
 
@@ -109,7 +112,7 @@ public partial class MainViewModel
         if (request.ApplyCpuLimits)
         {
             // EC transitions reload CPU limits, so CPU registers must be written last.
-            var tuning = TuningStore.GetCurrent().Tuning;
+            var tuning = TuningStore.GetTuningSettings();
             var result = cpu.ExecuteCombinedTransaction(
                 mchbar, request.Pl1, request.Pl2, true, request.Tau,
                 tuning.FactoryStaticCpuPl1Watts, tuning.FactoryStaticCpuPl2Watts,
@@ -121,21 +124,29 @@ public partial class MainViewModel
         return new(true, "Applied and read back successfully.");
     }
 
+    private bool TrySwitchFirmwareMode(byte mode)
+    {
+        if (!_hw.TrySetConfirmedPowerMode(mode)) return false;
+        InvalidateFanOwnershipAfterFirmwareModeSwitch();
+        return true;
+    }
+
     internal DriverTuningResult ApplySavedDriverTuning(byte mode, bool manageGpuPowerCap = true,
         bool applySavedCpuLimits = true)
     {
-        var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
+        var tuning = ReadTuningSettings();
         var profile = ProfileForMode(tuning, mode);
         bool applyCpuLimits = applySavedCpuLimits && profile.ApplyCpuLimits;
         int? gpuPowerCap = profile.GpuPowerCapWatts;
-        if (!_hw.SetPowerMode(mode))
-            return new(false, "Could not switch Acer mode.");
-        InvalidateFanOwnershipAfterFirmwareModeSwitch();
-        if (!_hw.TryGetPowerMode(out byte confirmed) || confirmed != mode)
-            return new(false, "Acer did not confirm the requested mode before tuning.");
+        if (!TrySwitchFirmwareMode(mode))
+            return new(false, "Could not switch and confirm Acer mode.");
+        // Capture ownership before a GPU release can clear it. Recheck the mode after
+        // potentially long driver transactions, even when the new cap is disabled.
+        bool recheck = applyCpuLimits || HasActiveGpuPowerCap || (manageGpuPowerCap && gpuPowerCap.HasValue);
         return ExecuteRequestedTuning(new(mode,
             profile.CpuPl1Watts ?? 0, profile.CpuPl2Watts ?? 0, profile.TauSeconds ?? 0,
-            ApplyCpuLimits: applyCpuLimits, GpuPowerCapWatts: gpuPowerCap, ManageGpuPowerCap: manageGpuPowerCap));
+            ApplyCpuLimits: applyCpuLimits, GpuPowerCapWatts: gpuPowerCap, ManageGpuPowerCap: manageGpuPowerCap))
+            with { RecheckPowerMode = recheck };
     }
 
     internal DriverTuningResult RestoreSavedPowerMode(byte mode)
@@ -143,9 +154,8 @@ public partial class MainViewModel
         try
         {
             if (IsHardwareTuningEnabled) return ApplySavedDriverTuning(mode);
-            if (!_hw.SetPowerMode(mode))
+            if (!TrySwitchFirmwareMode(mode))
                 return new(false, "Could not switch Acer mode.");
-            InvalidateFanOwnershipAfterFirmwareModeSwitch();
             return new(true, "Acer mode restored.");
         }
         catch (Exception ex) { return new(false, ex.Message); }

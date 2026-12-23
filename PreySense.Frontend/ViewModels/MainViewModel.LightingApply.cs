@@ -13,7 +13,12 @@ namespace PreySense.Frontend.ViewModels;
 public partial class MainViewModel
 {
     [Flags]
-    internal enum LightingWork { None = 0, Keyboard = 1, Cover = 2, Save = 4, Brightness = 8, Frame = 16, Timeout = 32 }
+    internal enum LightingWork
+    {
+        None = 0, Keyboard = 1, Cover = 2, Save = 4, Brightness = 8, Frame = 16, Timeout = 32,
+        // The restore orchestrator applies auxiliary devices and rearms the timer last.
+        Restore = 64
+    }
     internal sealed record LightingRequest(KeyboardLightingConfig Keyboard, CoverLightingConfig Cover, LightingWork Work,
         int? SavedKeyboardBrightness = null);
 
@@ -110,21 +115,26 @@ public partial class MainViewModel
     internal void ApplyLightingRequest(LightingRequest request)
     {
         if (_disposed) return;
+        if (request.Work == LightingWork.Timeout)
+        {
+            TryApplyLightingTimeout(request.Keyboard.BacklightTimeoutSeconds);
+            return;
+        }
         if (request.Work != LightingWork.Frame)
             _lastNonFrameLightingApplyError = null;
         try
         {
-            var perKeyKeyboard = (_hw as IExtendedLightingHardware)?.DiscoverLightingDevices()
-                .FirstOrDefault(d => d.Kind == "Keyboard" && d.HasNamedKeys);
+            var devices = (_hw as IExtendedLightingHardware)?.DiscoverLightingDevices() ?? [];
+            var perKeyKeyboard = devices.FirstOrDefault(d => d.Kind == "Keyboard" && d.HasNamedKeys);
             if (perKeyKeyboard != null && (request.Work & (LightingWork.Keyboard | LightingWork.Brightness)) != 0)
             {
                 // The device editor can finish a newer mode selection during discovery.
                 // Read the profile and apply it under the same gate as its write-and-save.
                 lock (ExtendedLightingWriteGate)
-                    ApplyLightingRequestCore(request, perKeyKeyboard);
+                    ApplyLightingRequestCore(request, perKeyKeyboard, devices);
             }
             else
-                ApplyLightingRequestCore(request, perKeyKeyboard);
+                ApplyLightingRequestCore(request, perKeyKeyboard, devices);
         }
         catch (Exception ex)
         {
@@ -134,7 +144,8 @@ public partial class MainViewModel
         }
     }
 
-    private void ApplyLightingRequestCore(LightingRequest request, LightingDeviceInfo? perKeyKeyboard)
+    private void ApplyLightingRequestCore(LightingRequest request, LightingDeviceInfo? perKeyKeyboard,
+        IReadOnlyList<LightingDeviceInfo> devices)
     {
         if (_disposed) return;
         var keyboard = request.Keyboard;
@@ -143,7 +154,7 @@ public partial class MainViewModel
         var color2 = ParseColorOrDefault(keyboard.SecondaryColorHex);
         bool keyboardMode = keyboard.EffectTag.Equals("MODE", StringComparison.OrdinalIgnoreCase)
             || keyboard.EffectTag.Equals("HW:Mode", StringComparison.OrdinalIgnoreCase);
-        var sharedLighting = ConfigurationService.Instance.GetCurrent().Lighting;
+        var sharedLighting = ConfigurationService.Instance.GetLightingSettings();
         bool keyboardEnabled = keyboard.Enabled;
         byte brightness = (byte)Math.Clamp(!keyboardEnabled ? 0 : (keyboardMode ? sharedLighting.ModeBrightness : keyboard.Brightness), 0, 100);
         bool fullKeyboard = request.Work.HasFlag(LightingWork.Keyboard);
@@ -332,23 +343,22 @@ public partial class MainViewModel
                 ToHidLogoSpeed(cover.SyncWithKeyboard ? keyboard.Speed : cover.Speed), coverEnabled);
         }
 
-        bool wroteModeKey = !engineDrivesContinuous
+        bool restoring = request.Work.HasFlag(LightingWork.Restore) && !request.Work.HasFlag(LightingWork.Save);
+        bool wroteModeKey = !restoring && !engineDrivesContinuous
             && (fullKeyboard || brightnessOnly || dynFrame)
-            && AnyModeKeySyncWithKeyboard()
-            && ApplySyncedModeKeyDevices(keyboard);
+            && ApplySyncedModeKeyDevices(keyboard, devices, perKeyKeyboard);
 
         if (request.Work.HasFlag(LightingWork.Timeout)
             || ((fullKeyboard || (explicitCoverWrite && wroteCover) || (brightnessOnly && (wroteCover || wroteModeKey)))
-                && !engineDrivesContinuous))
+                && !engineDrivesContinuous && !restoring))
         {
             TryApplyLightingTimeout(keyboard.BacklightTimeoutSeconds);
         }
 
         if (request.Work.HasFlag(LightingWork.Save))
         {
-            var keyboardDeviceIds = (fullKeyboard || brightnessOnly)
-                && _hw is IExtendedLightingHardware lighting
-                    ? lighting.DiscoverLightingDevices().Where(d => d.Kind == "Keyboard").Select(d => d.Id).ToArray()
+            var keyboardDeviceIds = fullKeyboard || brightnessOnly
+                    ? devices.Where(d => d.Kind == "Keyboard").Select(d => d.Id).ToArray()
                     : Array.Empty<string>();
             ConfigurationService.Instance.Update(config =>
             {

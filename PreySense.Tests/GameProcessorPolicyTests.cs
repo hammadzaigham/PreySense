@@ -135,7 +135,8 @@ public class GameProcessorPolicyTests
         }
 
         public bool TryApplyActiveScheme(Guid scheme) => !FailActiveSchemeRefresh && scheme == _activeScheme;
-        public bool IsIntelEpoActive() => false;
+        public int EpoChecks { get; private set; }
+        public bool IsIntelEpoActive() { EpoChecks++; return false; }
     }
 
     private static CpuTopologyInfo SingleClassTopology() =>
@@ -1577,11 +1578,50 @@ public class GameProcessorPolicyTests
         }
     });
 
+    [TestMethod]
+    public async Task DisabledProcessorPolicy_SkipsEpoScansButRetriesPersistedSchemeRefresh()
+    {
+        var (vm, config, store, _) = CreateSessionVm();
+        var controller = new ApoOnlyController();
+        string root = Path.Combine(Path.GetTempPath(), $"preysense-dtt-{Guid.NewGuid():N}");
+        vm.IntelEpoOverrideServiceOverride = new IntelEpoOverrideService(
+            Path.Combine(root, "epo.config"), root, () => null, _ => { }, controller);
+        vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.Inactive;
+        vm.IsIntelEpoActive = true;
+
+        Assert.IsTrue(await vm.ApplyCpuProcessorPolicyForModeAsync(4));
+        Assert.AreEqual(0, controller.ModuleScans);
+        Assert.AreEqual(0, store.EpoChecks);
+        Assert.IsEmpty(store.Writes);
+        Assert.IsTrue(vm.IsIntelEpoActive, "A skipped detection must not clear a known conflict.");
+
+        config.Tuning.ProcessorPolicySnapshot = new() { RefreshPending = true };
+        store.FailActiveSchemeRefresh = true;
+        Assert.IsFalse(await vm.ApplyCpuProcessorPolicyForModeAsync(4));
+        Assert.IsTrue(config.Tuning.ProcessorPolicySnapshot?.RefreshPending);
+        store.FailActiveSchemeRefresh = false;
+        Assert.IsTrue(await vm.ApplyCpuProcessorPolicyForModeAsync(4));
+        Assert.IsNull(config.Tuning.ProcessorPolicySnapshot);
+
+        config.Tuning.Performance.ApplyCpuProcessorPolicy = true;
+        config.Tuning.Performance.CpuPCoreMaxFrequencyMhz = 4200;
+        Assert.IsTrue(await vm.ApplyCpuProcessorPolicyForModeAsync(4));
+        Assert.IsGreaterThan(0, controller.ModuleScans);
+        Assert.IsGreaterThan(0, store.EpoChecks);
+        Assert.AreEqual((4200u, 4200u), store.Get(BalancedScheme, MaxFreqClass1Guid));
+
+        config.Tuning.ProcessorPolicySnapshot = null;
+        Assert.IsTrue(await vm.ApplyCpuProcessorPolicyForModeAsync(1));
+        Assert.AreEqual((0u, 0u), store.Get(BalancedScheme, MaxFreqClass1Guid),
+            "An in-memory snapshot still requires restoration.");
+    }
+
     private sealed class ApoOnlyController : IIntelDttServiceController
     {
         public bool IsAnyServiceInstalled() => true;
         public bool IsAnyServiceRunning() => true;
-        public bool? IsEpoPolicyLoaded() => false;
+        public int ModuleScans { get; private set; }
+        public bool? IsEpoPolicyLoaded() { ModuleScans++; return false; }
         public bool RestartRunningServices(out string? error) { error = null; return true; }
     }
 

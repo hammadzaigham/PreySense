@@ -93,6 +93,42 @@ namespace PreySense.Core.Configuration
                 return CloneWithCredentials();
         }
 
+        public BatteryConfig GetBatterySettings()
+        {
+            lock (_gate)
+                return _currentConfig.Battery.Clone();
+        }
+
+        public GeneralConfig GetGeneralSettings()
+        {
+            lock (_gate)
+                return _currentConfig.General.Clone();
+        }
+
+        public LightingConfig GetLightingSettings()
+        {
+            lock (_gate)
+                return _currentConfig.Lighting.Clone();
+        }
+
+        public TuningConfig GetTuningSettings()
+        {
+            lock (_gate)
+                return _currentConfig.Tuning.Clone();
+        }
+
+        public OverlayConfig GetOverlaySettings()
+        {
+            lock (_gate)
+                return _currentConfig.Overlay.Clone();
+        }
+
+        public IReadOnlyList<Mode.GameProfile> GetGameProfiles()
+        {
+            lock (_gate)
+                return _currentConfig.Games.Profiles.Select(profile => profile.Copy()).ToArray();
+        }
+
         /// <summary>Only the resolver settings, without cloning the game library for each visible card.</summary>
         public GamesConfig GetArtworkSettings()
         {
@@ -146,8 +182,7 @@ namespace PreySense.Core.Configuration
                 snapshot.SchemaVersion = PreySenseConfig.CurrentSchemaVersion;
                 Validate(snapshot);
                 ExtractCredentials(snapshot);
-                var owned = Clone(snapshot);
-                return PersistLocked(owned, origin: "Save", raiseAccepted: true);
+                return PersistLocked(snapshot, origin: "Save", raiseAccepted: true);
             }
         }
 
@@ -177,8 +212,7 @@ namespace PreySense.Core.Configuration
                 if (_shuttingDown)
                     throw new InvalidOperationException("Configuration is shutting down.");
 
-                var draft = Clone(_currentConfig);
-                HydrateCredentials(draft);
+                var draft = CloneWithCredentials();
                 mutator(draft);
                 // Own a fresh clone so callers cannot mutate the live snapshot via the mutator argument.
                 var owned = Clone(draft);
@@ -809,7 +843,9 @@ namespace PreySense.Core.Configuration
 
         private PreySenseConfig CloneWithCredentials()
         {
-            var clone = Clone(_currentConfig);
+            // Reads and change notifications start from an already validated, owned
+            // snapshot. Keep the JSON boundary for caller-supplied mutations and saves.
+            var clone = _currentConfig.Clone();
             HydrateCredentials(clone);
             return clone;
         }

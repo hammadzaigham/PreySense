@@ -246,6 +246,23 @@ public class GpuDisplayStateTests
 
     [TestMethod]
     [DoNotParallelize]
+    public async Task SupersededDisplayNotificationSkipsPanelEnumerationAfterPolicyGate()
+    {
+        var hardware = new StartupDds(biosDiscrete: false, disabled: false);
+        var vm = CreateDdsViewModel(hardware);
+        typeof(MainViewModel).GetField("_dispatcher", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, null);
+        using var policy = await GpuDisplayPolicyGate.EnterAsync();
+        int reads = hardware.PanelReads;
+        var first = vm.RefreshDisplayAndDdsStateAsync();
+        var latest = vm.RefreshDisplayAndDdsStateAsync();
+        policy.Dispose();
+        await Task.WhenAll(first, latest).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(reads + 1, hardware.PanelReads);
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
     public async Task DisplayNotificationReadsDdsWithoutWaitingForTelemetryGate()
     {
         var hardware = new StartupDds(biosDiscrete: false, disabled: false);
@@ -293,6 +310,9 @@ public class GpuDisplayStateTests
 
     private sealed class StartupDds(bool biosDiscrete, bool disabled) : MockHardwareService, IHardwareService
     {
+        public int PanelReads;
+        List<int> IHardwareService.GetSupportedRefreshRates() { PanelReads++; return [60]; }
+        int IHardwareService.GetDisplayRefreshRate() => 60;
         public int StatusReads, WakeChecks, TransientStatusReads;
         public bool DdsAvailable = true;
         public new bool IsDdsAvailable => DdsAvailable;

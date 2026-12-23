@@ -1142,7 +1142,24 @@ public sealed class UnifiedLightingEngine : IDisposable
         lock (_lazyLock) return _ownedAudio;
     }
 
-    void ReconcileLazyResources()
+    /// <summary>Rebind typing input after standby, including a fallback Windows hook
+    /// that may still exist in memory after Windows stopped delivering events.</summary>
+    public void RefreshKeySourceAfterWake()
+    {
+        if (!_disposed && NeedsKeys)
+            ReconcileLazyResources(refreshKeys: true);
+    }
+
+    void ReleaseKeySource_NoLock()
+    {
+        if (_ownedKeySource is null) return;
+        _ownedKeySource.CellPressed -= OnKeySourceCellPressed;
+        try { _ownedKeySource.Dispose(); }
+        catch { }
+        _ownedKeySource = null;
+    }
+
+    void ReconcileLazyResources(bool refreshKeys = false)
     {
         bool needAudio, needKeys;
         bool hasOverride;
@@ -1168,6 +1185,8 @@ public sealed class UnifiedLightingEngine : IDisposable
                 _ownedAudio = null;
             }
 
+            if (refreshKeys || !needKeys)
+                ReleaseKeySource_NoLock();
             if (needKeys && _ownedKeySource is null)
             {
                 try
@@ -1177,13 +1196,6 @@ public sealed class UnifiedLightingEngine : IDisposable
                     _ownedKeySource = source;
                 }
                 catch (Exception ex) { LastError = ex.Message; }
-            }
-            else if (!needKeys && _ownedKeySource is not null)
-            {
-                _ownedKeySource.CellPressed -= OnKeySourceCellPressed;
-                try { _ownedKeySource.Dispose(); }
-                catch { }
-                _ownedKeySource = null;
             }
         }
     }
@@ -1199,13 +1211,7 @@ public sealed class UnifiedLightingEngine : IDisposable
                 catch { }
                 _ownedAudio = null;
             }
-            if (_ownedKeySource is not null)
-            {
-                _ownedKeySource.CellPressed -= OnKeySourceCellPressed;
-                try { _ownedKeySource.Dispose(); }
-                catch { }
-                _ownedKeySource = null;
-            }
+            ReleaseKeySource_NoLock();
         }
     }
 

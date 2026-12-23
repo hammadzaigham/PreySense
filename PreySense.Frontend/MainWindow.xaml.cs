@@ -17,7 +17,7 @@ namespace PreySense.Frontend
     {
         private Services.KeyboardHook? _keyboardHook;
         private Services.BuiltInKeyboardWatcher? _builtInKeyboardWatcher;
-        private SessionDisplayWatcher? _sessionDisplayWatcher;
+        private SessionPowerWatcher? _sessionPowerWatcher;
         private GlobalHotkeyRegistration? _globalHotkeys;
 
         internal bool IsHotkeyRegistered(HotkeyAction action) => _globalHotkeys?.IsRegistered(action) == true;
@@ -34,7 +34,7 @@ namespace PreySense.Frontend
         internal void EndHotkeyCapture() => _keyboardHook?.EndShortcutCapture();
 
         internal void RefreshPredatorHotkeys() =>
-            _keyboardHook?.UpdatePredatorKeys(ConfigurationService.Instance.GetCurrent().General.Hotkeys.PredatorKeys);
+            _keyboardHook?.UpdatePredatorKeys(ConfigurationService.Instance.GetGeneralSettings().Hotkeys.PredatorKeys);
 
         private void OnHotkeyConfigurationChanged(object? sender, ConfigurationChangeEventArgs e)
         {
@@ -169,7 +169,7 @@ namespace PreySense.Frontend
                 _keyboardHook = new Services.KeyboardHook(
                     onPredatorSensePressed: ToggleAppVisibility,
                     onPredatorChord: action => RunOnUi(() => InvokeHotkey(action)),
-                    predatorKeys: ConfigurationService.Instance.GetCurrent().General.Hotkeys.PredatorKeys,
+                    predatorKeys: ConfigurationService.Instance.GetGeneralSettings().Hotkeys.PredatorKeys,
                     onModeKeyPressed: () =>
                     {
                         RunOnUi(() =>
@@ -203,7 +203,15 @@ namespace PreySense.Frontend
             if (_hwndSource is not null)
             {
                 _globalHotkeys = new GlobalHotkeyRegistration(_hwndSource, InvokeHotkey);
-                _sessionDisplayWatcher = new SessionDisplayWatcher(_hwndSource, vm.OnSessionDisplayChanged);
+                _sessionPowerWatcher = new SessionPowerWatcher(_hwndSource, state =>
+                {
+                    if (vm.OnSessionDisplayChanged(state))
+                        _builtInKeyboardWatcher?.RecoverAfterWake();
+                }, power =>
+                {
+                    if (vm.OnSessionPowerChanged(power))
+                        _builtInKeyboardWatcher?.RecoverAfterWake();
+                });
             }
 
             // Setup built-in keyboard wake isolation & HID hotkeys after hardware provider selection.
@@ -243,8 +251,8 @@ namespace PreySense.Frontend
             _keyboardHook = null;
             _builtInKeyboardWatcher?.Dispose();
             _builtInKeyboardWatcher = null;
-            _sessionDisplayWatcher?.Dispose();
-            _sessionDisplayWatcher = null;
+            _sessionPowerWatcher?.Dispose();
+            _sessionPowerWatcher = null;
             _globalHotkeys?.Dispose();
             _globalHotkeys = null;
             if (_trayIconManager != null)

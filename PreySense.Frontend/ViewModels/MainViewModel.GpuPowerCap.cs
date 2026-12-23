@@ -258,7 +258,7 @@ public partial class MainViewModel
                     return;
 
                 int? watts = IsHardwareTuningEnabled && CanApplyGpuPowerLimitForPowerSource(source, mode)
-                    ? ProfileForMode((TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning, mode).GpuPowerCapWatts
+                    ? ProfileForMode(ReadTuningSettings(), mode).GpuPowerCapWatts
                     : null;
                 ApplyModeGpuPowerCap(watts, mode, allowWake: false);
             });

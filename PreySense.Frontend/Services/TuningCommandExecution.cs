@@ -132,7 +132,7 @@ internal static class TuningCommandExecution
             tau = CpuPowerLimitController.DecodeTau(current.Pl1TauRaw, units);
         }
 
-        var tuning = ConfigurationService.Instance.GetCurrent().Tuning;
+        var tuning = ConfigurationService.Instance.GetTuningSettings();
         if (!tuning.HasFactoryStaticCpuLimits)
             throw new InvalidOperationException("Complete PreySense factory CPU calibration before changing CPU power limits.");
         var result = controller.ExecuteCombinedTransaction(mchbar, pl1, pl2, current.Pl2Enabled || command.Pl2Watts.HasValue,

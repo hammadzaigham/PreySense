@@ -355,7 +355,7 @@ public static class BatteryCalibrationService
             bool persistedInProgress = true;
             try
             {
-                persistedInProgress = ConfigurationService.Instance.GetCurrent().Battery.CalibrationInProgress;
+                persistedInProgress = ConfigurationService.Instance.GetBatterySettings().CalibrationInProgress;
             }
             catch (Exception ex)
             {

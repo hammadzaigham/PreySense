@@ -60,7 +60,7 @@ public partial class MainViewModel
 
     private bool IsModeCpuBoostTuningEnabled(byte mode)
     {
-        var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
+        var tuning = ReadTuningSettings();
         return ProfileForMode(tuning, mode).ApplyCpuBoost;
     }
 

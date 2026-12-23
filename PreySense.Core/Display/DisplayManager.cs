@@ -287,11 +287,14 @@ namespace PreySense.Helpers
 
         private static System.Collections.Generic.List<int> GetSupportedRefreshRatesForDevice(string devName)
         {
+            DEVMODE current = new() { dmSize = (short)Marshal.SizeOf(typeof(DEVMODE)) };
+            return EnumDisplaySettings(devName, -1, ref current) ? GetSupportedRefreshRatesForDevice(devName, current) : [];
+        }
+
+        private static System.Collections.Generic.List<int> GetSupportedRefreshRatesForDevice(string devName, DEVMODE current)
+        {
             var rates = new System.Collections.Generic.List<int>();
             DEVMODE dm = new() { dmSize = (short)Marshal.SizeOf(typeof(DEVMODE)) };
-            DEVMODE current = dm;
-            if (!EnumDisplaySettings(devName, -1, ref current))
-                return rates;
             if (current.dmDisplayFrequency > 1)
                 rates.Add(current.dmDisplayFrequency);
             int modeNum = 0;

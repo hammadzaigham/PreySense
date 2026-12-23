@@ -272,7 +272,7 @@ namespace PreySense.Frontend
             _configuration = Core.Configuration.ConfigurationService.Instance;
             Services.LocalizationService.Initialize();
             _configuration.ConfigurationChanged += OnConfigurationChanged;
-            var initialGeneral = _configuration.GetCurrent().General;
+            var initialGeneral = _configuration.GetGeneralSettings();
             AppLogger.SetDebugLogging(initialGeneral.DebugLogging);
             Core.Services.TemperatureDisplay.SetPreference(initialGeneral.TemperatureUnit);
             Services.ThemeManager.LoadAndApply();

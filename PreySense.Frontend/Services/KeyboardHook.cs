@@ -207,22 +207,34 @@ namespace PreySense.Frontend.Services
                 if (isKeyDown || isKeyUp)
                 {
                     var hookStruct = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
-                    if ((hookStruct.flags & InjectedKey) == 0)
-                    {
-                        PreySense.Helpers.KeyboardActivity.NoteKeyboardTransition(
-                            hookStruct.scanCode,
-                            (hookStruct.flags & ExtendedKey) != 0,
-                            isKeyDown,
-                            hookStruct.vkCode,
-                            fromRawInput: false);
-                    }
-                    if (ProcessKeyEvent(hookStruct.vkCode, hookStruct.scanCode,
-                        isKeyDown, isKeyUp, Environment.TickCount64, hookStruct.flags))
+                    if (HandleHookTransition(hookStruct.vkCode, hookStruct.scanCode,
+                        isKeyDown, Environment.TickCount64, hookStruct.flags))
                         return (IntPtr)1;
                 }
             }
             return CallNextHookEx(_hookId, nCode, wParam, lParam);
         }
+
+        internal bool HandleHookTransition(uint vkCode, uint scanCode, bool down, long now, uint flags = 0)
+        {
+            if ((flags & InjectedKey) != 0) return false;
+            bool consumed = ProcessKeyEvent(vkCode, scanCode, down, !down, now, flags);
+            bool extended = (flags & ExtendedKey) != 0;
+            if (consumed && IsPredatorKey(vkCode, scanCode, flags))
+                Helpers.KeyboardActivity.NotePredatorTransition(down);
+            else if (consumed && Helpers.KeyboardActivity.IsBuiltInWakeIsolationActive)
+            {
+                // Blocked shortcuts never reach Raw Input. Their device is unknown,
+                // so light the key without treating it as a built-in wake event.
+                Helpers.KeyboardActivity.NotePhysicalScanKey(scanCode, extended, down, vkCode);
+            }
+            else
+                Helpers.KeyboardActivity.NoteKeyboardTransition(scanCode, extended, down, vkCode, fromRawInput: false);
+            return consumed;
+        }
+
+        private static bool IsPredatorKey(uint vkCode, uint scanCode, uint flags) =>
+            scanCode == HotkeyCodeTable.PredatorScanCode && (flags & ExtendedKey) != 0 && vkCode is 0xFF or 0x00;
 
         internal bool ProcessKeyEvent(uint vkCode, uint scanCode, bool isKeyDown, bool isKeyUp,
             long now, uint flags = 0)
@@ -279,8 +291,7 @@ namespace PreySense.Frontend.Services
 
             // Windows reports E0 75 as make code 75 with LLKHF_EXTENDED. A bare
             // 75 or an ordinary mapped virtual key with that make code is ambiguous.
-            if (scanCode == HotkeyCodeTable.PredatorScanCode &&
-                (flags & ExtendedKey) != 0 && (vkCode is 0xFF or 0x00))
+            if (IsPredatorKey(vkCode, scanCode, flags))
             {
                 if (isKeyDown && !_isPredatorKeyPressed)
                 {

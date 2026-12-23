@@ -520,9 +520,8 @@ public partial class MainViewModel
     private SoftwareGpuTempFilter? _softwareGpuTempFilter = new();
 
     /// <summary>
-    /// Firmware mode switches reload the EC fan table from ROM and reset fans to Auto,
-    /// even when switching to the already-active mode. Clear cached controller state so the
-    /// active profile is always re-applied afterward.
+    /// Firmware can reload the EC fan table even on a same-mode switch. Invalidate
+    /// every override, retaining only an already successful, unowned Auto handoff.
     /// </summary>
     internal void InvalidateFanOwnershipAfterFirmwareModeSwitch()
     {
@@ -533,15 +532,23 @@ public partial class MainViewModel
         }
         lock (_fanControlGate)
         {
+            _autoFanModeApplied = CanKeepFirmwareAuto;
             _zgrjSoftwareController?.Invalidate();
             _nativeEcProfileApplied = false;
             _hybridAbsoluteBaselineActive = false;
             _sentCpuFan = _sentGpuFan = null;
             _sentMaxFanMode = false;
-            _autoFanModeApplied = false;
             _hw?.InvalidateFanTargets();
         }
     }
+
+    private bool CanKeepFirmwareAuto =>
+        _autoFanModeApplied && _fanControllerState == FanControllerState.FirmwareAuto &&
+        _runningFanProfile?.ControlMode == FanControlMode.Auto &&
+        !_fanOverrideActive && !_sentMaxFanMode && !_fanWriteFailed &&
+        !_resumeRequiresFanOwnershipProof && !_resumeFanRecoveryPending && _fanRestoreRetries == 0 &&
+        !_nativeEcTableApplied && !_nativeEcProfileApplied && !_hybridAbsoluteBaselineActive &&
+        _zgrjSoftwareController?.IsTableOwned != true && !HasOwnedNativeTable;
 
     private void ResetFanFollower()
     {
@@ -955,6 +962,28 @@ public partial class MainViewModel
         _sentMaxFanMode = false;
         _dispatcher.InvokeAsync(() => DiagnosticMessage = reason ?? "Fan update failed. Apply fan settings again to resume.");
     }
+
+    private void RestoreFanModeAfterSwitch(byte confirmedMode)
+    {
+        lock (_fanControlGate)
+        {
+            // Reuse the switch readback only when no fan write or ownership change
+            // is required. Custom, Max, recovery and game overrides use live mode.
+            if (CanKeepFirmwareAuto && !GetActiveGameFanOverride().ApplyOverride)
+            {
+                var profile = LoadFanProfile(confirmedMode);
+                if (profile.ControlMode == FanControlMode.Auto)
+                {
+                    PrepareFanProfileForMode(confirmedMode);
+                    _runningFanProfile = profile;
+                    _runningFanProfileMode = confirmedMode;
+                    return;
+                }
+            }
+            RestoreFanMode();
+        }
+    }
+
     private void RestoreFanMode()
     {
         lock (_fanControlGate)

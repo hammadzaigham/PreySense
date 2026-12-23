@@ -5,8 +5,6 @@ namespace PreySense.Overlay
 {
     public static class AppConfig
     {
-        private static PreySenseConfig Cfg => ConfigurationService.Instance.GetCurrent();
-
         public static void Set(string name, int value)
         {
             ConfigurationService.Instance.Update(cfg =>
@@ -34,7 +32,7 @@ namespace PreySense.Overlay
 
         public static System.Collections.Generic.List<OverlaySlotConfig> LoadOverlaySlots()
         {
-            return Cfg.Overlay.Slots;
+            return ConfigurationService.Instance.GetOverlaySettings().Slots;
         }
 
         public static void SaveOverlaySlots(System.Collections.Generic.List<OverlaySlotConfig> slots)
@@ -48,7 +46,7 @@ namespace PreySense.Overlay
 
         public static bool IsOverlay()
         {
-            return Cfg.Overlay.Enabled;
+            return ConfigurationService.Instance.GetOverlaySettings().Enabled;
         }
 
         public static bool ShouldRunOverlay()

@@ -65,7 +65,7 @@ public partial class HardwareOverlay
 
     private void RestorePosition(OverlayConfig? config = null)
     {
-        config ??= ConfigurationService.Instance.GetCurrent().Overlay;
+        config ??= ConfigurationService.Instance.GetOverlaySettings();
         string hPos = config.PositionHorizontal;
         string vPos = config.PositionVertical;
         if (!string.IsNullOrEmpty(hPos) && !string.IsNullOrEmpty(vPos)) { PlaceConfiguredPosition(hPos, vPos); return; }
@@ -131,7 +131,7 @@ public partial class HardwareOverlay
 
     private OverlayConfig LoadDisplayConfiguration()
     {
-        var config = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Overlay;
+        var config = PreySense.Core.Configuration.ConfigurationService.Instance.GetOverlaySettings();
         bool showCpu = config.ShowCpuMetrics;
         bool showGpu = config.ShowGpuMetrics;
         var slots = OverlayMetricCoupling.ExpandForLayout(config.Slots, config.Orientation, showCpu, showGpu);

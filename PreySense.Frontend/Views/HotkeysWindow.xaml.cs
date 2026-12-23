@@ -41,7 +41,7 @@ public partial class HotkeysWindow : Window
 
     private void RefreshRows()
     {
-        var general = ConfigurationService.Instance.GetCurrent().General;
+        var general = ConfigurationService.Instance.GetGeneralSettings();
         _syncing = true;
         try
         {
@@ -143,7 +143,7 @@ public partial class HotkeysWindow : Window
         try
         {
             HotkeyAction? owner = shortcut is { } candidate
-                ? ConfigurationService.Instance.GetCurrent().General.Hotkeys.FindConflict(row.Action, candidate) : null;
+                ? ConfigurationService.Instance.GetGeneralSettings().Hotkeys.FindConflict(row.Action, candidate) : null;
             if (owner is { } prior && MessageBox.Show(this,
                     LocalizationService.Format("Hotkey_Reassign_0", _rows.First(r => r.Action == prior).Label),
                     LocalizationService.Get("Hotkeys"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)

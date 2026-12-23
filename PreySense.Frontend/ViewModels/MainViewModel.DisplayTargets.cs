@@ -23,6 +23,44 @@ public partial class MainViewModel
     private IReadOnlyList<DisplayTarget>? ReadDashboardDisplayTargets() =>
         _hw is ProductionHardwareService ? DisplayManager.ReadDisplayTargets() : null;
 
+    internal static DisplayTarget? VerifiedPanelSnapshot(IReadOnlyList<DisplayTarget>? targets)
+    {
+        if (targets is null) return null;
+        DisplayTarget? panel = null;
+        foreach (var target in targets)
+        {
+            if (!target.IsInternal) continue;
+            if (panel is not null || target.Binding is null || target.WriteBlock != DisplayWriteBlock.None ||
+                target.CurrentRate <= 1 || !target.CompatibleRates.Contains(target.CurrentRate)) return null;
+            panel = target;
+        }
+        return panel;
+    }
+
+    // Read-only presentation. Preview, revert and automatic changes validate fresh routes separately.
+    private (List<int>? supportedRates, int currentRate, IReadOnlyList<DisplayTarget>? targets, string? panelGpu)
+        ReadDashboardDisplaySnapshot(bool retry)
+    {
+        var targets = ReadDashboardDisplayTargets();
+        if (VerifiedPanelSnapshot(targets) is { } panel)
+            return (panel.CompatibleRates.ToList(), panel.CurrentRate, targets, panel.GpuName);
+
+        List<int>? rates = null;
+        int current = 0;
+        try
+        {
+            (rates, current) = retry ? ReadRefreshRateOptionsWithRetry()
+                : (_hw.GetSupportedRefreshRates(), _hw.GetDisplayRefreshRate());
+            // A panel can appear during a MUX transition. Don't keep a pre-transition target list.
+            if (targets is not null && current > 1) targets = ReadDashboardDisplayTargets();
+        }
+        catch (System.Exception ex)
+        {
+            AppLogger.Error($"Display refresh rate read failed: {ex.Message}");
+        }
+        return (rates, current, targets, targets is null ? null : DisplayManager.GetInternalDisplayGpuName());
+    }
+
     private DisplayTarget? ResolveDashboardDisplay()
     {
         var targets = _displayTargets;

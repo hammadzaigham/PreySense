@@ -55,6 +55,10 @@ namespace PreySense.Core.Services
         byte CurrentPowerMode { get; }
         bool TryGetPowerMode(out byte mode) { mode = CurrentPowerMode; return true; }
         bool SetPowerMode(byte mode);
+        // A successful request alone is insufficient for mode-specific tuning.
+        // Services that already wait for live readback can return that result directly.
+        bool TrySetConfirmedPowerMode(byte mode) =>
+            SetPowerMode(mode) && TryGetPowerMode(out byte actual) && actual == mode;
         event EventHandler<byte>? PowerModeChanged;
         IReadOnlyList<byte> GetSupportedPowerModes() => ProfileManager.AllModes;
         bool IsPowerModeSupported(byte mode) => GetSupportedPowerModes().Contains(mode);

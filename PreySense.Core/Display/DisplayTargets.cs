@@ -20,10 +20,12 @@ public static partial class DisplayManager
 {
     public static IReadOnlyList<DisplayTarget> ReadDisplayTargets()
     {
+        int revision;
+        lock (PrimaryGpuNameGate) revision = _displayTopologyRevision;
         var routes = ReadPanelRoutes();
         string? internalSource = GetBuiltInPanelDeviceName(routes);
         var sourceModes = new Dictionary<string, (DEVMODE Mode, IReadOnlyList<int> Rates)>(StringComparer.OrdinalIgnoreCase);
-        return routes.Select(route =>
+        var targets = routes.Select(route =>
         {
             string source = route.Source!;
             var (gpu, primary) = ReadDisplaySource(source);
@@ -31,8 +33,9 @@ public static partial class DisplayManager
                 string.Equals(internalSource, source, StringComparison.OrdinalIgnoreCase);
             if (!sourceModes.TryGetValue(source, out var sourceMode))
             {
-                TryReadSourceMode(source, out var mode);
-                sourceMode = (mode, GetSupportedRefreshRatesForDevice(source).AsReadOnly());
+                var compatible = TryReadSourceMode(source, out var mode)
+                    ? GetSupportedRefreshRatesForDevice(source, mode) : [];
+                sourceMode = (mode, compatible.AsReadOnly());
                 sourceModes.Add(source, sourceMode);
             }
             var binding = route.DevicePath is { Length: > 0 } path
@@ -51,6 +54,19 @@ public static partial class DisplayManager
             return new DisplayTarget(binding, name,
                 internalPanel, gpu, primary, current, rates, block);
         }).ToArray();
+
+        if (internalSource is not null && targets.FirstOrDefault(t => t.IsInternal)?.GpuName is { Length: > 0 } gpuName)
+        {
+            lock (PrimaryGpuNameGate)
+            {
+                if (revision == _displayTopologyRevision)
+                {
+                    _cachedPanelGpuName = gpuName;
+                    _hasCachedPanelGpuName = true;
+                }
+            }
+        }
+        return targets;
     }
 
     private static bool HasSharedSource(IReadOnlyList<PanelRoute> routes, PanelRoute candidate) =>

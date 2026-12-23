@@ -20,7 +20,7 @@ internal sealed class GlobalHotkeyRegistration : IDisposable
         _source = source;
         _invoke = invoke;
         _source.AddHook(WndProc);
-        Synchronize(ConfigurationService.Instance.GetCurrent().General.Hotkeys);
+        Synchronize(ConfigurationService.Instance.GetGeneralSettings().Hotkeys);
         ConfigurationService.Instance.ConfigurationChanged += OnConfigurationChanged;
     }
 
@@ -29,7 +29,7 @@ internal sealed class GlobalHotkeyRegistration : IDisposable
     public bool TrySet(HotkeyAction action, KeyboardShortcut? shortcut, HotkeyAction? confirmedOwner = null)
     {
         if (_disposed || (shortcut is { } value && !value.IsValid)) return false;
-        var current = ConfigurationService.Instance.GetCurrent().General.Hotkeys;
+        var current = ConfigurationService.Instance.GetGeneralSettings().Hotkeys;
         HotkeyAction? owner = shortcut is { } candidate ? current.FindConflict(action, candidate) : null;
         if (owner != confirmedOwner) return false;
 
@@ -66,7 +66,7 @@ internal sealed class GlobalHotkeyRegistration : IDisposable
             Remove(action);
             if (shortcut is { } registered) _registered[action] = (id, registered);
         }
-        _lastConfig = ConfigurationService.Instance.GetCurrent().General.Hotkeys;
+        _lastConfig = ConfigurationService.Instance.GetGeneralSettings().Hotkeys;
         return true;
     }
 
@@ -115,7 +115,7 @@ internal sealed class GlobalHotkeyRegistration : IDisposable
         _ = _source.Dispatcher.InvokeAsync(() =>
         {
             if (_disposed) return;
-            var current = ConfigurationService.Instance.GetCurrent().General.Hotkeys;
+            var current = ConfigurationService.Instance.GetGeneralSettings().Hotkeys;
             if (current != _lastConfig) Synchronize(current);
         });
     }

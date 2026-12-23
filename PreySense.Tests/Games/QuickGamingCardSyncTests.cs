@@ -109,9 +109,9 @@ public class QuickGamingCardSyncTests
     }
 
     [TestMethod]
-    public void LastPlayedUpdatePreservesFocusedLaunchButton()
+    public void LastPlayedAndFavoriteUpdatesPreserveFocusedLauncherCard()
     {
-        RunIsolatedSta(nameof(LastPlayedUpdatePreservesFocusedLaunchButton), () =>
+        RunIsolatedSta(nameof(LastPlayedAndFavoriteUpdatesPreserveFocusedLauncherCard), () =>
         {
             using var vm = new MainViewModel(new MockHardwareService());
             vm.GameProfiles.Clear();
@@ -131,8 +131,14 @@ public class QuickGamingCardSyncTests
                 ((Action)changed.GetValue(vm)!).Invoke();
                 window.UpdateLayout();
                 Assert.IsTrue(card.IsLoaded && card.IsKeyboardFocused);
+
+                game.IsFavorite = true;
+                var favoriteChanged = typeof(MainViewModel).GetField("GameFavoriteChanged", BindingFlags.NonPublic | BindingFlags.Instance)!;
+                ((Action<GameProfile>)favoriteChanged.GetValue(vm)!).Invoke(game);
+                window.UpdateLayout();
+                Assert.IsTrue(card.IsLoaded && card.IsKeyboardFocused);
             }
-            finally { window.Close(); }
+            finally { window.CloseImmediately(); }
         });
     }
 
@@ -198,11 +204,17 @@ public class QuickGamingCardSyncTests
                 var initialOrder = gameRows.Items.Cast<GameCardItem[]>().SelectMany(r => r).Select(c => c.Profile.Id).ToArray();
                 CollectionAssert.AreEqual(new[] { "g-alpha", "g-zulu" }, initialOrder);
 
-                // Favorites do not change Last Played order.
+                // Favorites update the bound card in place, without resetting focus or reloading covers.
+                var initialRows = gameRows.ItemsSource;
+                var zuluCard = ((GameCardItem[])gameRows.Items[0])[1];
+                bool favoriteUpdated = false;
+                zuluCard.PropertyChanged += (_, e) => favoriteUpdated |= e.PropertyName == nameof(GameCardItem.IsFavorite);
                 zulu.IsFavorite = true;
                 var onFavorite = typeof(QuickGamingWindow).GetMethod("OnGameFavoriteChanged", BindingFlags.Instance | BindingFlags.NonPublic)!;
                 onFavorite.Invoke(window, [zulu]);
 
+                Assert.IsTrue(favoriteUpdated && zuluCard.IsFavorite);
+                Assert.AreSame(initialRows, gameRows.ItemsSource);
                 var afterFavOrder = gameRows.Items.Cast<GameCardItem[]>().SelectMany(r => r).Select(c => c.Profile.Id).ToArray();
                 CollectionAssert.AreEqual(new[] { "g-alpha", "g-zulu" }, afterFavOrder);
 
@@ -233,6 +245,52 @@ public class QuickGamingCardSyncTests
             finally
             {
                 window.Close();
+            }
+        });
+    }
+
+    [TestMethod]
+    public void GameSearchKeepsRealizedCardsUntilMatchesChange()
+    {
+        RunIsolatedSta(nameof(GameSearchKeepsRealizedCardsUntilMatchesChange), () =>
+        {
+            using var vm = new MainViewModel(new MockHardwareService());
+            vm.GameProfiles.Clear();
+            vm.GameProfiles.Add(new GameProfile { Id = "alpha", DisplayName = "Alpha" });
+            vm.GameProfiles.Add(new GameProfile { Id = "beta", DisplayName = "Beta" });
+            var games = new GamesWindow { DataContext = vm, ShowActivated = false, ShowInTaskbar = false };
+            var launcher = new QuickGamingWindow(vm) { ShowActivated = false };
+            try
+            {
+                CheckSearch(games, "GameRowsControl");
+                CheckSearch(launcher, "GameRows");
+            }
+            finally
+            {
+                launcher.CloseImmediately();
+                games.Close();
+            }
+
+            static void CheckSearch(Window window, string rowsName)
+            {
+                window.Show();
+                var search = (TextBox)window.FindName("SearchBox");
+                var rows = (ItemsControl)window.FindName(rowsName);
+                search.Text = "Al";
+                window.UpdateLayout();
+                var row = rows.Items[0];
+                var card = VisibleCards(rows).Single();
+                Assert.AreEqual("Alpha", ((GameCardItem)card.DataContext).DisplayName);
+
+                search.Text = "Alp";
+                search.Text = "Alpha";
+                window.UpdateLayout();
+                Assert.AreSame(row, rows.Items[0], rowsName);
+                Assert.AreSame(card, VisibleCards(rows).Single(), rowsName);
+
+                search.Text = "Beta";
+                window.UpdateLayout();
+                Assert.AreEqual("Beta", ((GameCardItem)VisibleCards(rows).Single().DataContext).DisplayName);
             }
         });
     }

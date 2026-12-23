@@ -103,7 +103,7 @@ public partial class MetricsWindow : Window
 
     private void LoadSettings()
     {
-        var overlay = ConfigurationService.Instance.GetCurrent().Overlay;
+        var overlay = ConfigurationService.Instance.GetOverlaySettings();
         _slots = OverlayMetricCoupling.NormalizeToCoupled(overlay.Slots);
         CheckEnableOverlay.IsChecked = overlay.Enabled;
 
@@ -321,7 +321,7 @@ public partial class MetricsWindow : Window
     {
         if (_isInitializing || DropdownOverlayTheme.SelectedIndex < 0) return;
         var theme = (OverlayTheme)DropdownOverlayTheme.SelectedIndex;
-        if (theme == ConfigurationService.Instance.GetCurrent().Overlay.Theme) return;
+        if (theme == ConfigurationService.Instance.GetOverlaySettings().Theme) return;
         _isInitializing = true;
         IsEnabled = false;
         try

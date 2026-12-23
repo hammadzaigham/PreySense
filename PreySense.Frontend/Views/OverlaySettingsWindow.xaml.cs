@@ -51,7 +51,7 @@ public partial class OverlaySettingsWindow : Window
 
     private void LoadSettings()
     {
-        var overlay = ConfigurationService.Instance.GetCurrent().Overlay;
+        var overlay = ConfigurationService.Instance.GetOverlaySettings();
         int scalePercent = Math.Clamp((int)Math.Round(overlay.ScalePercent / 5.0) * 5, 50, 200);
         int backgroundOpacityPercent = NormalizeSavedOpacity(overlay.BackgroundAlphaPercent);
         int textOpacityPercent = NormalizeSavedOpacity(overlay.TextAlphaPercent);
@@ -86,7 +86,7 @@ public partial class OverlaySettingsWindow : Window
         if (_isInitializing || DropdownOverlayTheme.SelectedIndex < 0) return;
         var theme = (OverlayTheme)DropdownOverlayTheme.SelectedIndex;
         // Re-selecting the same theme must not wipe hand-edited colors/opacity.
-        if (theme == ConfigurationService.Instance.GetCurrent().Overlay.Theme) return;
+        if (theme == ConfigurationService.Instance.GetOverlaySettings().Theme) return;
         _isInitializing = true;
         IsEnabled = false;
         try

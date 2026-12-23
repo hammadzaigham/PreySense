@@ -270,7 +270,7 @@ public partial class MainViewModel
             if (_loadingDeviceEditor) return;
             ScheduleDeviceLighting();
             if (_hw is ProductionHardwareService prod)
-                prod.SyncAuxiliarySinkConfigs(ConfigurationService.Instance.GetCurrent().Lighting);
+                prod.SyncAuxiliarySinkConfigs(ConfigurationService.Instance.GetLightingSettings());
         }
     }
     public bool IsModeKeyFollowMode =>
@@ -544,7 +544,7 @@ public partial class MainViewModel
             OnPropertyChanged(nameof(ShowIndividualLedGrid));
             var device = SelectedLightingDevice;
             if (device is null) { SelectedLightingDeviceMode = null; return; }
-            var lighting = ConfigurationService.Instance.GetCurrent().Lighting;
+            var lighting = ConfigurationService.Instance.GetLightingSettings();
             var saved = lighting.Devices;
             var settings = saved.TryGetValue(device.Id, out var profile) ? profile : new DeviceLightingConfig();
             if (!saved.ContainsKey(device.Id) && device.Kind == "Keyboard" && device.Leds.Count == 4 && _zoneHexColors is { Length: 4 })
@@ -575,7 +575,7 @@ public partial class MainViewModel
         {
             var device = SelectedLightingDevice;
             if (device == null) return;
-            var lighting = lightingConfig ?? ConfigurationService.Instance.GetCurrent().Lighting;
+            var lighting = lightingConfig ?? ConfigurationService.Instance.GetLightingSettings();
             ClearLightingLedEditors();
             DeviceLightingEnabled = settings.Enabled;
             SelectedLightingDeviceMode = LightingDeviceModes.FirstOrDefault(mode => mode.Value == settings.Mode)
@@ -861,26 +861,23 @@ public partial class MainViewModel
         };
     }
 
-    private bool ApplySyncedModeKeyDevices(KeyboardLightingConfig keyboard)
+    private bool ApplySyncedModeKeyDevices(KeyboardLightingConfig keyboard, IReadOnlyList<LightingDeviceInfo> devices,
+        LightingDeviceInfo? perKeyKeyboard)
     {
-        if (_disposed || _hw is not IExtendedLightingHardware hardware) return false;
+        if (_disposed || devices.Count == 0 || _hw is not IExtendedLightingHardware hardware) return false;
+        if (_hw is ProductionHardwareService && keyboard.Enabled && IsSoftwareEffectTag(keyboard.EffectTag))
+            return false;
         lock (ExtendedLightingWriteGate)
         {
-            var lighting = ConfigurationService.Instance.GetCurrent().Lighting;
+            var lighting = ConfigurationService.Instance.GetLightingSettings();
             var profiles = lighting.Devices;
-            var devices = hardware.DiscoverLightingDevices();
-            var perKeyKeyboard = devices.FirstOrDefault(d => d.Kind == "Keyboard" && d.HasNamedKeys);
             bool useLegacyEditors = perKeyKeyboard is null;
-            bool engineDrivesSoftware = _hw is ProductionHardwareService
-                && IsSoftwareEffectTag(keyboard.EffectTag)
-                && keyboard.Enabled;
             bool wroteSharedHid = false;
             // Discover() is a cached snapshot after the one-time startup probe (no HID re-scan).
             foreach (var device in devices)
             {
                 if (!device.IsModeKey && !device.IsCoverLogo && !device.IsBaseLogo && !device.IsLightBar) continue;
                 if (device.IsCoverLogo && _hw.IsCoverLightingAvailable && useLegacyEditors) continue;
-                if (engineDrivesSoftware) continue;
                 profiles.TryGetValue(device.Id, out var saved);
                 if (saved?.Enabled == false) continue;
                 bool sync = saved?.SyncWithKeyboard == true
@@ -903,17 +900,4 @@ public partial class MainViewModel
         }
     }
 
-    private bool AnyModeKeySyncWithKeyboard()
-    {
-        if (IsModeKeySyncWithKeyboard) return true;
-        if (_hw is not IExtendedLightingHardware hardware) return false;
-        var profiles = ConfigurationService.Instance.GetCurrent().Lighting.Devices;
-        foreach (var device in hardware.DiscoverLightingDevices())
-        {
-            if (!device.IsModeKey && !device.IsCoverLogo && !device.IsBaseLogo && !device.IsLightBar) continue;
-            if (profiles.TryGetValue(device.Id, out var saved) && saved.Enabled && saved.SyncWithKeyboard)
-                return true;
-        }
-        return false;
-    }
 }

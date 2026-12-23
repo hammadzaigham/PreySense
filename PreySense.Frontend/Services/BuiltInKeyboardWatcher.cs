@@ -7,7 +7,6 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Windows.Interop;
-using Microsoft.Win32;
 using PreySense.Helpers;
 using PreySense.Rgb;
 
@@ -46,7 +45,6 @@ internal sealed class BuiltInKeyboardWatcher : IDisposable
     private readonly Dictionary<IntPtr, bool> _deviceBuiltInCache = new();
     private readonly System.Windows.Threading.Dispatcher? _dispatcher;
     private HwndSource? _hwndSource;
-    private bool _powerEventsSubscribed;
     private bool _registeredRawInput;
     private bool _disposed;
 
@@ -64,29 +62,18 @@ internal sealed class BuiltInKeyboardWatcher : IDisposable
         if (_dispatcher is null)
             return;
 
-        SystemEvents.PowerModeChanged += OnPowerModeChanged;
-        _powerEventsSubscribed = true;
-
         if (_dispatcher.CheckAccess())
             InitializeOnUiThread();
         else
             _ = _dispatcher.BeginInvoke(InitializeOnUiThread);
     }
 
-    private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    internal void RecoverAfterWake()
     {
-        if (_disposed || e.Mode != PowerModes.Resume)
-            return;
-
+        if (_disposed) return;
         KeyboardActivity.ResetHeldScanKeys();
-
-        if (_dispatcher is null || _dispatcher.HasShutdownStarted)
-            return;
-
-        if (_dispatcher.CheckAccess())
-            HandleDeviceOrPowerChange();
-        else
-            _ = _dispatcher.BeginInvoke(HandleDeviceOrPowerChange);
+        _deviceBuiltInCache.Clear();
+        InitializeOnUiThread();
     }
 
     private void InitializeOnUiThread()
@@ -96,15 +83,19 @@ internal sealed class BuiltInKeyboardWatcher : IDisposable
 
         try
         {
-            var parameters = new HwndSourceParameters("PreySenseRawInputSink")
+            // Renew the registration on the existing HWND even if standby never
+            // delivered a keyboard removal/arrival pair.
+            if (_hwndSource is null || _hwndSource.IsDisposed)
             {
-                ParentWindow = HwndMessage,
-                Width = 0,
-                Height = 0,
-                WindowStyle = 0
-            };
-            _hwndSource = new HwndSource(parameters);
-            _hwndSource.AddHook(WndProc);
+                _hwndSource = new HwndSource(new HwndSourceParameters("PreySenseRawInputSink")
+                {
+                    ParentWindow = HwndMessage,
+                    Width = 0,
+                    Height = 0,
+                    WindowStyle = 0
+                });
+                _hwndSource.AddHook(WndProc);
+            }
 
             var devices = new[]
             {
@@ -436,12 +427,6 @@ internal sealed class BuiltInKeyboardWatcher : IDisposable
             return;
         _disposed = true;
         KeyboardActivity.SetBuiltInWakeIsolationActive(false);
-
-        if (_powerEventsSubscribed)
-        {
-            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
-            _powerEventsSubscribed = false;
-        }
 
         if (_dispatcher is not null && !_dispatcher.HasShutdownStarted)
         {

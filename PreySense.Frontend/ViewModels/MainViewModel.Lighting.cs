@@ -350,7 +350,7 @@ namespace PreySense.Frontend.ViewModels
         {
             if (_hw is ProductionHardwareService prod)
             {
-                var lighting = ConfigurationService.Instance.GetCurrent().Lighting;
+                var lighting = ConfigurationService.Instance.GetLightingSettings();
                 lighting.Cover.SyncWithKeyboard = value;
                 prod.SyncAuxiliarySinkConfigs(lighting);
             }
@@ -508,7 +508,7 @@ namespace PreySense.Frontend.ViewModels
 
             if (_hw is ProductionHardwareService prod)
             {
-                var lighting = ConfigurationService.Instance.GetCurrent().Lighting;
+                var lighting = ConfigurationService.Instance.GetLightingSettings();
                 var previewKeyboard = lighting.Keyboard.Clone();
                 previewKeyboard.Enabled = value;
                 prod.SyncAuxiliarySinkConfigs(lighting, previewKeyboard);
@@ -586,7 +586,7 @@ namespace PreySense.Frontend.ViewModels
                 if (_disposed)
                     return;
 
-                var lighting = ConfigurationService.Instance.GetCurrent().Lighting;
+                var lighting = ConfigurationService.Instance.GetLightingSettings();
                 var keyboardDevice = LightingDevices?.FirstOrDefault(d => d.Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase));
                 if (IsKeyboardModeFollowForFn(lighting, keyboardDevice))
                 {
@@ -845,7 +845,7 @@ namespace PreySense.Frontend.ViewModels
             if (Interlocked.CompareExchange(ref _startupLightingRan, 1, 0) != 0)
                 return Task.CompletedTask;
 
-            var keyboardStartup = Task.Run(async () =>
+            return Task.Run(async () =>
             {
                 AppLogger.Log("ApplyStartupLighting: applying lighting from JSON once.");
 
@@ -899,18 +899,19 @@ namespace PreySense.Frontend.ViewModels
                         if (_hw.IsCoverLightingAvailable)
                             await _dispatcher.InvokeAsync(() => IsCoverSyncWithKeyboard
                                 ? QueueLighting(LightingWork.Cover) : Task.CompletedTask).Task.Unwrap();
+                        await RestoreExtendedLightingAfterAsync(Task.CompletedTask);
                         return;
                     }
 
-                    await _dispatcher.InvokeAsync(() => QueueLighting(LightingWork.Keyboard | LightingWork.Cover)).Task.Unwrap();
+                    await ApplySavedLightingAsync().ConfigureAwait(false);
                     AppLogger.Log("ApplyStartupLighting: applied once from JSON.");
                 }
                 catch (Exception ex)
                 {
                     AppLogger.Log($"ApplyStartupLighting error: {ex.Message}");
+                    await RestoreExtendedLightingAfterAsync(Task.CompletedTask);
                 }
             });
-            return RestoreExtendedLightingAfterAsync(keyboardStartup);
         }
 
         public bool TryGetKeyboardBacklightStatusForDiagnostics(out PreySense.Core.Hardware.AcerEcHidBacklight.Status status) =>
@@ -923,7 +924,8 @@ namespace PreySense.Frontend.ViewModels
             if (_disposed) return Task.CompletedTask;
             if (_dispatcher != null && !_dispatcher.CheckAccess())
                 return _dispatcher.InvokeAsync(ApplySavedLightingAsync).Task.Unwrap();
-            return RestoreExtendedLightingAfterAsync(QueueLighting(LightingWork.Keyboard | LightingWork.Cover));
+            return RestoreExtendedLightingAfterAsync(
+                QueueLighting(LightingWork.Keyboard | LightingWork.Cover | LightingWork.Restore), primaryIncluded: true);
         }
 
         public void LoadRgbSettings(PreySenseConfig? initialConfig = null)
@@ -931,7 +933,7 @@ namespace PreySense.Frontend.ViewModels
             _isLoadingLighting = true;
             try
             {
-                var lighting = (initialConfig ?? PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent()).Lighting;
+                var lighting = initialConfig?.Lighting ?? PreySense.Core.Configuration.ConfigurationService.Instance.GetLightingSettings();
                 var kbd = lighting.Keyboard;
                 bool isModeEffect = string.Equals(kbd.EffectTag, "MODE", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(kbd.EffectTag, "HW:Mode", StringComparison.OrdinalIgnoreCase);

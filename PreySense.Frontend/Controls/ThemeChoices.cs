@@ -48,7 +48,7 @@ internal static class ThemeChoices
     public static void ConfigureApplication(SettingDropdownRow row)
     {
         string language = LocalizationService.CurrentLanguage;
-        var general = ConfigurationService.Instance.GetCurrent().General;
+        var general = ConfigurationService.Instance.GetGeneralSettings();
         if (_applicationChoices is null || _applicationCustomPalette != general.CustomTheme ||
             !string.Equals(_applicationLanguage, language, StringComparison.Ordinal))
         {

@@ -26,6 +26,12 @@ public static class AcerEcLightingProtocol
         return model.Length == 0 && string.Equals(board, "Clubman_TLM", StringComparison.OrdinalIgnoreCase);
     }
 
+    // JH63T/JH83T gates the group-1 logo's active RGB triplet on F403.4.
+    // Its keyboard and the independent LBST lightbar use different handlers.
+    internal static bool RequiresLogoPsee(string? productName, string? boardProduct) =>
+        Mode.Phn1672FanReference.IsModel(productName) &&
+        !string.IsNullOrWhiteSpace(boardProduct) && Mode.Phn1672FanReference.MatchesBoard(boardProduct);
+
     /// <summary>
     /// These firmware families share the legacy LBST state contract, which rejects per-side masks.
     /// SMBIOS revisions describe packet width and cannot distinguish the two write protocols.

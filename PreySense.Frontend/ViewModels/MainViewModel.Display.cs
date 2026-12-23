@@ -170,25 +170,29 @@ namespace PreySense.Frontend.ViewModels
             var lockObj = _displaySettingsDebounceLock ?? this;
             lock (lockObj)
             {
+                if (_disposed || _sleepPhase is SleepPhase.Suspended or SleepPhase.BackgroundWake) return;
                 _displaySettingsDebounceCts?.Cancel();
                 _displaySettingsDebounceCts?.Dispose();
                 _displaySettingsDebounceCts = new CancellationTokenSource();
                 var token = _displaySettingsDebounceCts.Token;
 
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        await Task.Delay(delayMs, token).ConfigureAwait(false);
-                        if (token.IsCancellationRequested || _disposed) return;
-                        await RefreshDisplayAndDdsStateAsync().ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException) { }
-                });
+                _ = RefreshAfterDelayAsync(delayMs, token);
             }
         }
 
-        private void DisposeDisplaySettingsWatcher()
+        private async Task RefreshAfterDelayAsync(int delayMs, CancellationToken token)
+        {
+            try
+            {
+                await Task.Delay(delayMs, token).ConfigureAwait(false);
+                if (token.IsCancellationRequested || _disposed) return;
+                await RefreshDisplayAndDdsStateAsync().ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception ex) { AppLogger.Error($"Display refresh failed: {ex.Message}"); }
+        }
+
+        private void CancelPendingDisplayRefresh()
         {
             var lockObj = _displaySettingsDebounceLock ?? this;
             lock (lockObj)
@@ -206,6 +210,7 @@ namespace PreySense.Frontend.ViewModels
         {
             lock (_displaySettingsDebounceLock ?? this)
             {
+                if (_sleepPhase is SleepPhase.Suspended or SleepPhase.BackgroundWake) return true;
                 if (Volatile.Read(ref _gpuSwitchInProgress) == 0)
                     return false;
                 _pendingDisplayRefreshAfterSwitch = true;
@@ -242,22 +247,10 @@ namespace PreySense.Frontend.ViewModels
                     }
                 }
 
-                System.Collections.Generic.List<int>? supportedRates = null;
-                int currentRate = 0;
-                try
-                {
-                    (supportedRates, currentRate) = ReadRefreshRateOptionsWithRetry();
-                }
-                catch (Exception ex)
-                {
-                    AppLogger.Error($"Display refresh rate read failed: {ex.Message}");
-                }
-
-                var targets = ReadDashboardDisplayTargets();
-                string? panelGpu = targets?.FirstOrDefault(t => t.IsInternal)?.GpuName
-                    ?? (_hw is PreySense.Frontend.Services.ProductionHardwareService
-                        ? PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName()
-                        : null);
+                var (supportedRates, currentRate, targets, panelGpu) =
+                    !_disposed && revision == Volatile.Read(ref _gpuDisplayRevision) &&
+                    readGeneration == Volatile.Read(ref _displayReadGeneration) && !ShouldDeferDisplayRefresh()
+                        ? ReadDashboardDisplaySnapshot(retry: true) : default;
                 return (biosDiscrete, dds, nvidiaDisabled, supportedRates, currentRate, deferred, targets, panelGpu);
             });
 
@@ -297,23 +290,7 @@ namespace PreySense.Frontend.ViewModels
             int expectedSnapshotGen = Volatile.Read(ref _expectedDisplaySnapshotGeneration);
             int readGeneration = Interlocked.Increment(ref _displayReadGeneration);
 
-            var result = await Task.Run(() =>
-            {
-                System.Collections.Generic.List<int>? supportedRates = null;
-                int currentRate = 0;
-                try
-                {
-                    (supportedRates, currentRate) = ReadRefreshRateOptionsWithRetry();
-                }
-                catch (Exception ex)
-                {
-                    AppLogger.Error($"Lightweight display refresh rate read failed: {ex.Message}");
-                }
-                var targets = ReadDashboardDisplayTargets();
-                string? panelGpu = targets?.FirstOrDefault(t => t.IsInternal)?.GpuName
-                    ?? PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName();
-                return (supportedRates, currentRate, targets, panelGpu);
-            });
+            var result = await Task.Run(() => ReadDashboardDisplaySnapshot(retry: true));
 
             if (_disposed || Volatile.Read(ref _gpuSwitchInProgress) != 0 ||
                 revision != Volatile.Read(ref _gpuDisplayRevision) ||

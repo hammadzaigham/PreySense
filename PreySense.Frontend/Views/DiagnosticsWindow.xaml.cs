@@ -157,7 +157,7 @@ public partial class DiagnosticsWindow : Window
         _isSyncingConfig = true;
         try
         {
-            IsDebugLoggingEnabled = ConfigurationService.Instance.GetCurrent().General.DebugLogging;
+            IsDebugLoggingEnabled = ConfigurationService.Instance.GetGeneralSettings().DebugLogging;
         }
         catch
         {

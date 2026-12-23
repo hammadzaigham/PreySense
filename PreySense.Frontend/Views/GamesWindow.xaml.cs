@@ -239,18 +239,19 @@ public partial class GamesWindow : Window
         var sort = Enum.IsDefined((GameLibrarySort)sortIndex)
             ? (GameLibrarySort)sortIndex
             : GameLibrarySort.NameAscending;
-        var sorted = GameCardItem.OrderBy(filtered, sort);
-
-        var list = sorted.ToList();
-        _cardRows.Clear();
-
-        for (int i = 0; i < list.Count; i += FixedColumns)
+        var list = GameCardItem.OrderBy(filtered, sort).ToList();
+        // Resetting the rows unloads realized covers and cancels their artwork requests.
+        if (!_cardRows.SelectMany(row => row.Items).SequenceEqual(list))
         {
-            int count = Math.Min(FixedColumns, list.Count - i);
-            _cardRows.Add(new GameCardRow(list.GetRange(i, count), FixedColumns));
+            _cardRows.Clear();
+            for (int i = 0; i < list.Count; i += FixedColumns)
+            {
+                int count = Math.Min(FixedColumns, list.Count - i);
+                _cardRows.Add(new GameCardRow(list.GetRange(i, count), FixedColumns));
+            }
+            UpdateScrollbarVisibility();
         }
 
-        UpdateScrollbarVisibility();
         int totalCount = _allCardItems.Count;
 
         if (list.Count == 0)

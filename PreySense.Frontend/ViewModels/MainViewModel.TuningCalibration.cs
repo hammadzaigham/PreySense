@@ -20,7 +20,7 @@ public partial class MainViewModel
 
     private void RefreshFactoryTuningFlags(TuningConfig? tuning = null)
     {
-        var t = tuning ?? (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
+        var t = tuning ?? ReadTuningSettings();
         _hasFactoryDefaults = t.HasFactoryDefaults;
         _hasFactoryGpuProfiles = t.HasFactoryGpuProfiles;
         _hasFactoryStaticCpuLimits = t.HasFactoryStaticCpuLimits;
@@ -61,7 +61,7 @@ public partial class MainViewModel
 
     private async Task CaptureMissingFactoryDefaultsCoreAsync()
     {
-        if (_disposed || HasCompleteFactoryDefaults(TuningStore.GetCurrent().Tuning)) return;
+        if (_disposed || HasCompleteFactoryDefaults(TuningStore.GetTuningSettings())) return;
         bool gateHeld = false;
         bool busyChanged = false;
         bool wasBusy = IsBusy;
@@ -69,7 +69,7 @@ public partial class MainViewModel
         {
             if (!await TryEnterModeSwitchGateAsync()) return;
             gateHeld = true;
-            if (HasCompleteFactoryDefaults(TuningStore.GetCurrent().Tuning)) return;
+            if (HasCompleteFactoryDefaults(TuningStore.GetTuningSettings())) return;
             wasBusy = IsBusy;
             IsBusy = true;
             busyChanged = true;
@@ -145,7 +145,7 @@ public partial class MainViewModel
             if (_disposed) return;
             await CaptureMissingFactoryDefaultsAsync();
             await CaptureGpuBaselineOnceAsync();
-            if (!HasCompleteFactoryDefaults(TuningStore.GetCurrent().Tuning))
+            if (!HasCompleteFactoryDefaults(TuningStore.GetTuningSettings()))
                 captureFailure = DiagnosticMessage;
         }
         if (_disposed) return;
@@ -193,7 +193,7 @@ public partial class MainViewModel
             }
             gateHeld = true;
 
-            if (!HasCompleteFactoryDefaults(await Task.Run(() => TuningStore.GetCurrent().Tuning)))
+            if (!HasCompleteFactoryDefaults(await Task.Run(() => TuningStore.GetTuningSettings())))
             {
                 SetTuningEnabledState(false);
                 try { await Task.Run(() => TuningStore.Update(cfg => cfg.General.HardwareTuningEnabled = false)); } catch { }
@@ -225,14 +225,14 @@ public partial class MainViewModel
 
     internal ModeTuningConfig SavedTuningMode(int index, TuningConfig? tuning = null)
     {
-        var t = tuning ?? (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
+        var t = tuning ?? ReadTuningSettings();
         return index switch { 0 => t.Eco, 1 => t.Quiet, 2 => t.Balanced,
             3 => t.Performance, 4 => t.Turbo, _ => throw new ArgumentOutOfRangeException(nameof(index)) };
     }
 
     internal ModeTuningConfig TuningEditorMode(int index, TuningConfig? tuning = null)
     {
-        var t = tuning ?? (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
+        var t = tuning ?? ReadTuningSettings();
         var saved = SavedTuningMode(index, t);
         var factory = FactoryTuningMode(index, t);
         return new ModeTuningConfig
@@ -254,12 +254,12 @@ public partial class MainViewModel
 
 
     internal ModeTuningConfig? FactoryTuningMode(int index, TuningConfig? tuning = null) =>
-        (tuning ?? (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning)
+        (tuning ?? ReadTuningSettings())
             .FactoryDefaults.GetValueOrDefault(TuningModeName(index));
 
     /// <summary>GPU offset tuning requires verified ERM4 profiles.</summary>
     public bool IsGpuProfileTuningAvailable =>
         _factoryTuningFlagsCached && TuningConfigurationReader is null && TuningConfigurationStore is null
             ? _hasFactoryGpuProfiles
-            : (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning.HasFactoryGpuProfiles;
+            : ReadTuningSettings().HasFactoryGpuProfiles;
 }

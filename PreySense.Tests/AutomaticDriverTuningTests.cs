@@ -192,7 +192,7 @@ public class AutomaticDriverTuningTests
         public int Attempts;
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
-            if (method!.Name == "SetPowerMode") { Attempts++; throw new InvalidOperationException("Simulated hardware failure"); }
+            if (method!.Name == nameof(IHardwareService.TrySetConfirmedPowerMode)) { Attempts++; throw new InvalidOperationException("Simulated hardware failure"); }
             if (method.Name == "TryGetPowerMode")
             {
                 if (ReadbackFails) throw new InvalidOperationException("Simulated readback failure");

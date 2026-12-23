@@ -17,7 +17,7 @@ namespace PreySense.Core.Configuration
         public LightingConfig Clone() => new()
         {
             ModeBrightness = ModeBrightness,
-            PowerModeColors = PowerModeColors is not null ? new Dictionary<string, string>(PowerModeColors, StringComparer.OrdinalIgnoreCase) : null!,
+            PowerModeColors = PowerModeColors is not null ? new Dictionary<string, string>(PowerModeColors, PowerModeColors.Comparer) : null!,
             Keyboard = Keyboard?.Clone()!,
             Cover = Cover?.Clone()!,
             Devices = Devices?.ToDictionary(kvp => kvp.Key, kvp => kvp.Value?.Clone()!)!
@@ -93,7 +93,7 @@ namespace PreySense.Core.Configuration
             copy.ZoneBrightness = ZoneBrightness is not null ? (int[])ZoneBrightness.Clone() : null;
             copy.ZoneBaseColors = ZoneBaseColors is not null ? (string[])ZoneBaseColors.Clone() : null;
             copy.PaintedKeys = PaintedKeys is not null
-                ? new Dictionary<string, string>(PaintedKeys, StringComparer.OrdinalIgnoreCase)
+                ? new Dictionary<string, string>(PaintedKeys, PaintedKeys.Comparer)
                 : null;
             return copy;
         }

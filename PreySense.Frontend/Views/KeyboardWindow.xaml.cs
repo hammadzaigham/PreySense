@@ -590,7 +590,7 @@ public partial class KeyboardWindow : Window
         if (isFollowMode)
         {
             var modeHex = ModeKeyLighting.SharedColorFor(
-                PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Lighting.PowerModeColors,
+                PreySense.Core.Configuration.ConfigurationService.Instance.GetLightingSettings().PowerModeColors,
                 vm.ActivePowerMode);
             var rgb = LightingRgb.ParseOrDefault(modeHex, LightingRgb.PredatorTeal);
             Array.Fill(_previewCells, rgb);

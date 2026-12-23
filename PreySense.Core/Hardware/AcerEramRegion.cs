@@ -17,9 +17,15 @@ public static class AcerEramRegion
 
     private sealed record VerifiedEramCacheEntry(ulong EramBase, string Evidence, string? ModelHint, bool Verified = true);
 
+    private sealed class BackendCache
+    {
+        public VerifiedEramCacheEntry? Discovery;
+        public ulong? TelemetrySignatureBase;
+    }
+
     private static readonly object Gate = new();
     private static ulong? _resolvedBase;
-    private static System.Runtime.CompilerServices.ConditionalWeakTable<IPhysicalMemoryByteAccess, VerifiedEramCacheEntry> _verifiedCache = new();
+    private static System.Runtime.CompilerServices.ConditionalWeakTable<IPhysicalMemoryByteAccess, BackendCache> _verifiedCache = new();
 
     public static ulong? ResolvedBase
     {
@@ -38,6 +44,27 @@ public static class AcerEramRegion
     public static void SetBase(ulong baseAddress)
     {
         lock (Gate) _resolvedBase = baseAddress;
+    }
+
+    // Fixed-address telemetry can reuse discovery evidence. A signature alone must never
+    // populate the general discovery result used by hardware-control paths.
+    internal static bool HasPredatorSignatureForTelemetry(IPhysicalMemoryByteAccess memory, ulong eramBase)
+    {
+        BackendCache cache;
+        lock (Gate)
+        {
+            cache = _verifiedCache.GetValue(memory, static _ => new());
+            if (cache.TelemetrySignatureBase == eramBase ||
+                (cache.Discovery is { Verified: true, ModelHint: null } verified && verified.EramBase == eramBase))
+                return true;
+        }
+
+        if (!AcerErm4Table.HasPredatorSignature(memory, eramBase - 0x100UL))
+            return false;
+
+        lock (Gate)
+            cache.TelemetrySignatureBase = eramBase;
+        return true;
     }
 
     /// <summary>
@@ -104,9 +131,11 @@ public static class AcerEramRegion
         out ulong eramBase,
         out string evidence)
     {
+        BackendCache cache;
         lock (Gate)
         {
-            if (_verifiedCache.TryGetValue(memory, out var cached))
+            cache = _verifiedCache.GetValue(memory, static _ => new());
+            if (cache.Discovery is { } cached)
             {
                 if (cached.Verified &&
                     (cached.ModelHint is null || string.Equals(cached.ModelHint, model, StringComparison.OrdinalIgnoreCase)))
@@ -131,7 +160,7 @@ public static class AcerEramRegion
             eramBase = resolved;
             evidence = $"{discEvidence}; Predator ERM4 signature verified at 0x{resolved - 0x100UL:X8}";
             lock (Gate)
-                _verifiedCache.AddOrUpdate(memory, new VerifiedEramCacheEntry(eramBase, evidence, ModelHint: null));
+                cache.Discovery = new VerifiedEramCacheEntry(eramBase, evidence, ModelHint: null);
             return true;
         }
 
@@ -142,7 +171,7 @@ public static class AcerEramRegion
             eramBase = Phn16s71Base;
             evidence = "PHN16S-71 model hint + catalog ERAM 0xFE800500 with Predator signature";
             lock (Gate)
-                _verifiedCache.AddOrUpdate(memory, new VerifiedEramCacheEntry(eramBase, evidence, ModelHint: model));
+                cache.Discovery = new VerifiedEramCacheEntry(eramBase, evidence, ModelHint: model);
             return true;
         }
 
@@ -152,14 +181,14 @@ public static class AcerEramRegion
             eramBase = roProfile.EramBaseAddress;
             evidence = $"{roProfile.ModelId} read-only diagnostic hint + catalog ERAM 0x{roProfile.EramBaseAddress:X8} with Predator signature";
             lock (Gate)
-                _verifiedCache.AddOrUpdate(memory, new VerifiedEramCacheEntry(eramBase, evidence, ModelHint: model));
+                cache.Discovery = new VerifiedEramCacheEntry(eramBase, evidence, ModelHint: model);
             return true;
         }
 
         eramBase = 0;
         evidence = "Predator Quanta ERAM unverified";
         lock (Gate)
-            _verifiedCache.AddOrUpdate(memory, new VerifiedEramCacheEntry(0, evidence, ModelHint: model, Verified: false));
+            cache.Discovery = new VerifiedEramCacheEntry(0, evidence, ModelHint: model, Verified: false);
         return false;
     }
 

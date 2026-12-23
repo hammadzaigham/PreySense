@@ -194,7 +194,6 @@ namespace PreySense.Frontend.ViewModels
             _lightingWorker = new(ApplyLightingRequest,
                 MergeLightingRequests);
             _selectedThemeIndex = Controls.ThemeChoices.IndexOfApplicationTheme(ThemeManager.CurrentTheme);
-            AttachSessionLifecycleHooks();
 
             _dispatcher = Dispatcher.CurrentDispatcher;
             LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
@@ -280,7 +279,7 @@ namespace PreySense.Frontend.ViewModels
 
             var tuningStartupTask = InitializeTuningAndSessionAsync();
             _ = ApplyStartupCpuProcessorPolicyAfterSessionAsync(tuningStartupTask);
-            InitializeGameMode();
+            InitializeGameMode(initialConfig?.Games);
             if (_hw is MockHardwareService)
             {
                 _ = InitializeLcdOverdriveAsync();
@@ -306,21 +305,7 @@ namespace PreySense.Frontend.ViewModels
             int expectedSnapshotGen = System.Threading.Volatile.Read(ref _expectedDisplaySnapshotGeneration);
             int displayGeneration = System.Threading.Volatile.Read(ref _displayReadGeneration);
             var gpuTask = InitializeGpuCapabilitiesAsync();
-            var refreshTask = Task.Run(() =>
-            {
-                System.Collections.Generic.List<int>? rates = null;
-                int refreshRate = 0;
-                try
-                {
-                    rates = _hw.GetSupportedRefreshRates();
-                    refreshRate = _hw.GetDisplayRefreshRate();
-                }
-                catch { }
-                string? panelGpu = _hw is PreySense.Frontend.Services.ProductionHardwareService
-                    ? PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName()
-                    : null;
-                return (rates, refreshRate, targets: ReadDashboardDisplayTargets(), panelGpu);
-            });
+            var refreshTask = Task.Run(() => ReadDashboardDisplaySnapshot(retry: false));
             var refresh = await refreshTask.ConfigureAwait(false);
             if (!_disposed && !_dispatcher.HasShutdownStarted)
             {
@@ -331,7 +316,7 @@ namespace PreySense.Frontend.ViewModels
                         _displayTargets = refresh.targets;
                         _authoritativePanelGpu = refresh.panelGpu;
                         System.Threading.Volatile.Write(ref _committedDisplaySnapshotGeneration, expectedSnapshotGen);
-                        ApplyRefreshRateOptions(refresh.rates, refresh.refreshRate);
+                        ApplyRefreshRateOptions(refresh.supportedRates, refresh.currentRate);
                     }
                 });
             }
@@ -452,7 +437,7 @@ namespace PreySense.Frontend.ViewModels
                         return;
                     _lastPhysicalModeKeyUtc = DateTime.UtcNow;
                     byte current = PeekPendingOrActiveMode();
-                    var behavior = Core.Configuration.ConfigurationService.Instance.GetCurrent().General.ModeKeyBehavior;
+                    var behavior = Core.Configuration.ConfigurationService.Instance.GetGeneralSettings().ModeKeyBehavior;
                     if (behavior != _lastModeKeyBehavior)
                     {
                         _lastModeKeyBehavior = behavior;
@@ -497,7 +482,6 @@ namespace PreySense.Frontend.ViewModels
             InvalidateAdapterPowerLimitProbe();
             RestoreFansOnShutdown();
             PreySense.Core.Hardware.CpuDriverRuntime.Dispose();
-            DetachSessionLifecycleHooks();
             _hw.PowerModeChanged -= OnPowerModeChanged;
             if (_lightingCapabilitiesHooked)
             {
@@ -505,7 +489,7 @@ namespace PreySense.Frontend.ViewModels
                 _lightingCapabilitiesHooked = false;
             }
             SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
-            DisposeDisplaySettingsWatcher();
+            CancelPendingDisplayRefresh();
             _turboKeyWatcher.TurboKeyPressed -= OnTurboKeyPressed;
             _turboKeyWatcher.PowerSourceReceived -= OnAcerPowerSourceReceived;
             _turboKeyWatcher.BatteryCalibrationEventReceived -= OnBatteryCalibrationEventReceived;

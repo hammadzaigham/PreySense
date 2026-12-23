@@ -14,6 +14,59 @@ namespace PreySense.Tests;
 public class BuiltInKeyboardWakeTests
 {
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void PredatorAndConsumedChords_LightOnceAcrossHookAndHid(bool isolated)
+    {
+        bool previous = KeyboardActivity.IsBuiltInWakeIsolationActive;
+        KeyboardActivity.RegisterScanHook();
+        KeyboardActivity.SetBuiltInWakeIsolationActive(isolated);
+        KeyboardActivity.ResetHeldScanKeys();
+        using var source = new PreySenseKeyPressSource();
+        var cells = new List<int>();
+        source.CellPressed += cells.Add;
+        int taps = 0, shortcuts = 0, wakes = 0;
+        using var hook = new KeyboardHook(() => taps++, _ => shortcuts++, startHook: false);
+        void Wake(uint scan, bool extended, uint vk)
+        {
+            if (scan == HotkeyCodeTable.PredatorScanCode && extended) wakes++;
+        }
+        KeyboardActivity.BuiltInKeyDownDetails += Wake;
+        try
+        {
+            long now = 0;
+            bool Predator(bool down) => hook.HandleHookTransition(0xff, 0x75, down, ++now, 1);
+            bool G(bool down) => hook.HandleHookTransition(0x47, 0x22, down, ++now);
+            Assert.IsFalse(hook.HandleHookTransition(0xff, 0x75, true, ++now, 0x11));
+            Assert.IsTrue(Predator(true));
+            KeyboardActivity.NotePredatorTransition(true);
+            Assert.IsTrue(Predator(false));
+            KeyboardActivity.NotePredatorTransition(false);
+            KeyboardActivity.NotePredatorTransition(true);
+            Assert.IsTrue(Predator(true));
+            Assert.IsTrue(G(true));
+            Assert.IsTrue(G(true));
+            Assert.IsTrue(Predator(false));
+            KeyboardActivity.NotePredatorTransition(false);
+            Assert.IsTrue(G(false));
+            Assert.IsFalse(G(true));
+            KeyboardActivity.NoteKeyboardTransition(0x22, false, true, 0x47, fromRawInput: true);
+            Assert.AreEqual(1, taps);
+            Assert.AreEqual(1, shortcuts);
+            Assert.AreEqual(2, wakes);
+            int predator = KeyMap.Find("Predator")!.Cell, g = KeyMap.Find("G")!.Cell;
+            CollectionAssert.AreEqual(new[] { predator, predator, g, g }, cells);
+        }
+        finally
+        {
+            KeyboardActivity.BuiltInKeyDownDetails -= Wake;
+            KeyboardActivity.ResetHeldScanKeys();
+            KeyboardActivity.SetBuiltInWakeIsolationActive(previous);
+            KeyboardActivity.UnregisterScanHook();
+        }
+    }
+
+    [TestMethod]
     [DataRow(true, true)]
     [DataRow(true, false)]
     [DataRow(false, true)]
@@ -66,6 +119,19 @@ public class BuiltInKeyboardWakeTests
             engine.CopyLatestFrame(frame);
             Assert.IsFalse(engine.IsIdleDimmed);
             Assert.AreNotEqual(PreySense.Lighting.Rgb.Black, frame[KeyMap.Find("G")!.Cell]);
+
+            engine.IsIdleDimmed = true;
+            using var hook = new KeyboardHook(() => { }, _ => { }, startHook: false);
+            Assert.IsTrue(hook.HandleHookTransition(0xff, 0x75, true, 100, 1));
+            engine.StepOnce(0.016);
+            Assert.IsFalse(engine.IsIdleDimmed);
+            Assert.IsTrue(hook.HandleHookTransition(0x52, 0x13, true, 120));
+            Assert.IsTrue(hook.HandleHookTransition(0x52, 0x13, false, 130));
+            Assert.IsTrue(hook.HandleHookTransition(0xff, 0x75, false, 140, 1));
+            engine.StepOnce(0.016);
+            engine.CopyLatestFrame(frame);
+            Assert.AreNotEqual(PreySense.Lighting.Rgb.Black, frame[KeyMap.Find("Predator")!.Cell]);
+            Assert.AreNotEqual(PreySense.Lighting.Rgb.Black, frame[KeyMap.Find("R")!.Cell]);
         }
         finally
         {

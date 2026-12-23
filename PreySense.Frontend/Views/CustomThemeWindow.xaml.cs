@@ -11,7 +11,7 @@ public partial class CustomThemeWindow : Window
     public CustomThemeWindow()
     {
         InitializeComponent();
-        var general = ConfigurationService.Instance.GetCurrent().General;
+        var general = ConfigurationService.Instance.GetGeneralSettings();
         Load(general.CustomTheme ?? ThemePalettes.Application(ThemeManager.CurrentTheme, general));
     }
 

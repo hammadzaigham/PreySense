@@ -23,7 +23,7 @@ namespace PreySense.Frontend.Views
             _syncingPreferences = true;
             try
             {
-                var general = ConfigurationService.Instance.GetCurrent().General;
+                var general = ConfigurationService.Instance.GetGeneralSettings();
                 ThemeChoices.ConfigureApplication(ThemeSelector);
                 ThemeSelector.SelectedIndex = ThemeChoices.IndexOfApplicationTheme(ThemeManager.CurrentTheme);
                 LanguageSelector.SelectedIndex = LocalizationService.LanguageIndex;
@@ -38,7 +38,7 @@ namespace PreySense.Frontend.Views
             bool custom = theme == ApplicationTheme.Custom;
             CustomThemePanel.Visibility = custom || theme == ApplicationTheme.Glass ? Visibility.Visible : Visibility.Collapsed;
             CustomSurfaceRows.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
-            var general = ConfigurationService.Instance.GetCurrent().General;
+            var general = ConfigurationService.Instance.GetGeneralSettings();
             if (custom)
                 LoadCustomTheme(general.CustomTheme ?? ThemePalettes.Application(GeneralConfig.DefaultTheme, general));
             else if (theme == ApplicationTheme.Glass)
@@ -66,7 +66,7 @@ namespace PreySense.Frontend.Views
             if (_syncingPreferences || ThemeSelector.SelectedIndex < 0) return;
             var theme = ThemeChoices.ApplicationThemeAt(ThemeSelector.SelectedIndex);
             SyncPaletteVisibility(theme);
-            if (theme == ApplicationTheme.Custom && ConfigurationService.Instance.GetCurrent().General.CustomTheme is null)
+            if (theme == ApplicationTheme.Custom && ConfigurationService.Instance.GetGeneralSettings().CustomTheme is null)
                 return;
             ThemeManager.Apply(theme);
         }

@@ -177,7 +177,7 @@ namespace PreySense.Overlay
 
         internal void RefreshAppearance()
         {
-            ApplyColors(ConfigurationService.Instance.GetCurrent().Overlay);
+            ApplyColors(ConfigurationService.Instance.GetOverlaySettings());
             Invalidate();
         }
 
@@ -188,7 +188,7 @@ namespace PreySense.Overlay
             _cornerRadius = config.CornerRadiusPixels;
             _showBackgroundShading = config.Theme != OverlayTheme.Minimal && config.ShowBackgroundShading;
             var palette = ThemePalettes.Overlay(config.Theme,
-                config.Theme == OverlayTheme.MatchApplication ? ConfigurationService.Instance.GetCurrent().General : null);
+                config.Theme == OverlayTheme.MatchApplication ? ConfigurationService.Instance.GetGeneralSettings() : null);
             _outlineText = palette is not null && _bgAlpha < 210;
             Color background = ColorTranslator.FromHtml(palette?.Background ?? config.BackgroundColorHex);
             _textBrush.Color = Color.FromArgb(textAlpha, ColorTranslator.FromHtml(palette?.Text ?? config.CpuTextColorHex));

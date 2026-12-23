@@ -270,6 +270,33 @@ public sealed class UnifiedLightingEngineTests
     }
 
     [TestMethod]
+    public void WakeRebindsTypingInputWithoutChangingTheOverlayOrBindingStaticEffects()
+    {
+        var sources = new List<FakeKeySource>();
+        using var engine = new UnifiedLightingEngine(keySourceFactory: () =>
+        {
+            var source = new FakeKeySource();
+            sources.Add(source);
+            return source;
+        });
+        engine.Effect = Effects.Static;
+        engine.RefreshKeySourceAfterWake();
+        Assert.IsEmpty(sources);
+        var overlay = new RainbowKeysEffect();
+        engine.Overlay = overlay;
+        engine.RefreshKeySourceAfterWake();
+        Assert.HasCount(2, sources);
+        Assert.IsTrue(sources[0].Disposed);
+        Assert.IsFalse(sources[1].Disposed);
+        Assert.AreSame(overlay, engine.Overlay);
+        Assert.IsTrue(engine.HasActiveKeySource);
+        engine.IsIdleDimmed = true;
+        engine.RefreshKeySourceAfterWake();
+        Assert.HasCount(2, sources);
+        Assert.IsFalse(engine.HasActiveKeySource);
+    }
+
+    [TestMethod]
     public void LazyKeySourceBindsOnlyWhenEffectOrOverlayUsesKeysAndDisposesImmediately()
     {
         int created = 0;

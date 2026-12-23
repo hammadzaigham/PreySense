@@ -558,6 +558,7 @@ namespace PreySense.Frontend.ViewModels
             bool manageGpuPowerCap = true, bool applySavedCpuLimits = true)
         {
             if (!IsModeAvailable(mode)) return false;
+            bool recheckPowerMode = false;
             if (applyCustomLimits && IsHardwareTuningEnabled)
             {
                 IsBusy = true;
@@ -565,6 +566,7 @@ namespace PreySense.Frontend.ViewModels
                 {
                     var result = await Task.Run(() => ApplySavedDriverTuning(mode, manageGpuPowerCap, applySavedCpuLimits));
                     if (!result.Success) throw new InvalidOperationException(result.Status);
+                    recheckPowerMode = result.RecheckPowerMode;
                     DiagnosticMessage = result.Status;
                 }
                 catch (Exception ex)
@@ -586,7 +588,7 @@ namespace PreySense.Frontend.ViewModels
             else
             {
                 bool changed;
-                try { changed = await Task.Run(() => _hw.SetPowerMode(mode)); }
+                try { changed = await Task.Run(() => TrySwitchFirmwareMode(mode)); }
                 catch (Exception ex)
                 {
                     AppLogger.Error($"Acer mode switch failed: {ex}");
@@ -603,9 +605,10 @@ namespace PreySense.Frontend.ViewModels
             }
             if (!await Task.Run(() =>
                 {
-                    bool confirmed = _hw.TryGetPowerMode(out byte actual) && actual == mode;
-                    if (confirmed) _hw.ReconcileCpuThermalLimit();
-                    return confirmed;
+                    if (recheckPowerMode && (!_hw.TryGetPowerMode(out byte actual) || actual != mode))
+                        return false;
+                    _hw.ReconcileCpuThermalLimit();
+                    return true;
                 }))
             {
                 DiagnosticMessage = "Acer mode request was not confirmed.";
@@ -613,7 +616,6 @@ namespace PreySense.Frontend.ViewModels
                 return false;
             }
             NotifyConfirmedPowerMode(mode);
-            InvalidateFanOwnershipAfterFirmwareModeSwitch();
             if (applyCpuBoost && CpuBoostWriter is not null && !await ApplyCpuBoostForModeAsync(mode))
                 DiagnosticMessage = "Mode selected, but CPU boost failed.";
             if (WindowsPowerPolicyApplier is not null)
@@ -624,7 +626,7 @@ namespace PreySense.Frontend.ViewModels
                 await ApplyCpuProcessorPolicyForModeAsync(mode);
             // OnPowerModeChanged skips RestoreFanMode while the mode-switch gate is held — load here.
             if (restoreFanProfile)
-                await Task.Run(RestoreFanMode);
+                await Task.Run(() => RestoreFanModeAfterSwitch(mode));
             QueuePersistSessionSettings();
             return true;
         }

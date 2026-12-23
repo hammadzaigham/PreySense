@@ -48,7 +48,7 @@ public sealed class LocalizationService : INotifyPropertyChanged
 
     public static void Initialize()
     {
-        string saved = ConfigurationService.Instance.GetCurrent().General.Language;
+        string saved = ConfigurationService.Instance.GetGeneralSettings().Language;
         if (string.IsNullOrWhiteSpace(saved))
             saved = CultureInfo.CurrentUICulture.Name;
         SetLanguage(saved, persist: false);

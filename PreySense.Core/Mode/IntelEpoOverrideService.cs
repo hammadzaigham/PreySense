@@ -292,7 +292,7 @@ public sealed class IntelEpoOverrideService
         : this(
             DefaultDriverDataPath,
             DefaultDriverStoreRoot,
-            () => ConfigurationService.Instance.GetCurrent().Tuning.IntelEpoOverride?.Clone(),
+            () => ConfigurationService.Instance.GetTuningSettings().IntelEpoOverride,
             state => ConfigurationService.Instance.Update(cfg => cfg.Tuning.IntelEpoOverride = state?.Clone()),
             new WindowsIntelDttServiceController())
     {

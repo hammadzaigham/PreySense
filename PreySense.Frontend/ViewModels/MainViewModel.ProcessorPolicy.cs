@@ -258,8 +258,7 @@ public partial class MainViewModel
         if (ProcessorSchemeStore is null && _hw is not ProductionHardwareService)
             return true;
 
-        var configStore = ResolveProcessorPolicyConfigStore();
-        var tuning = (TuningConfigurationReader?.Invoke() ?? configStore?.GetCurrent() ?? TuningStore.GetCurrent()).Tuning;
+        var tuning = ReadTuningSettings();
         var profile = ProfileForMode(tuning, mode);
         return await ApplyProcessorPolicyRequestAsync(
             BuildProcessorPolicyRequest(profile, includeBoost: CpuBoostWriter is null),
@@ -294,8 +293,8 @@ public partial class MainViewModel
 
     private ProcessorPolicySnapshotState? ReadProcessorPolicySnapshotState(ConfigurationService? configStore) =>
         (configStore is not null
-            ? configStore.GetCurrent()
-            : TuningConfigurationReader?.Invoke())?.Tuning.ProcessorPolicySnapshot;
+            ? configStore.GetTuningSettings()
+            : TuningConfigurationReader?.Invoke().Tuning)?.ProcessorPolicySnapshot;
 
     private void PersistProcessorPolicySnapshotState(ConfigurationService? configStore, ProcessorPolicySnapshotState? nextState)
     {
@@ -319,7 +318,6 @@ public partial class MainViewModel
         {
             (result, epoStatus, epoActive) = await Task.Run(() =>
             {
-                var topology = CpuTopology;
                 lock (LazyInitializer.EnsureInitialized(ref _processorPolicySync))
                 {
                     if (shouldApply is not null && !shouldApply())
@@ -328,7 +326,12 @@ public partial class MainViewModel
                     var configStore = ResolveProcessorPolicyConfigStore();
                     var persistedState = ReadProcessorPolicySnapshotState(configStore);
                     _processorPolicySnapshot ??= ProcessorPolicySnapshot.FromState(persistedState);
+                    // Disabled policies still restore owned values and pending scheme refreshes.
+                    // With no work, leave EPO detection to the editor's baseline read.
+                    if (!request.ApplyEnabled && _processorPolicySnapshot is null && persistedState is null)
+                        return ((ProcessorPolicyApplyResult?)null, default(IntelEpoOverrideStatus), false);
 
+                    var topology = CpuTopology;
                     var applyResult = store is null
                         ? WindowsProcessorPolicy.Apply(request, topology, ref _processorPolicySnapshot)
                         : WindowsProcessorPolicy.Apply(request, topology, store, ref _processorPolicySnapshot);

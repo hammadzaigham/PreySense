@@ -50,11 +50,12 @@ public sealed class AcerEcLightingDevice : IDisposable
     private readonly Func<IPhysicalMemoryByteAccess?>? _physicalMemoryProvider;
     private readonly Action<uint>? _invokeSysInfo;
     private readonly bool _requiresPseeEnable;
-    internal bool RequiresDisplayWakeRecovery => IsKeyboard && _requiresPseeEnable;
+    internal bool RequiresDisplayWakeRecovery => _requiresPseeEnable;
     private readonly Action? _disposeAction;
     private bool _disposed;
     private bool _keyboardInitialized;
     private bool _pseeVerifiedApplied;
+    private bool _awaitingVisibleFrame;
     private bool? _initialPseeWasSet;
     private bool _pseeOwnedByUs;
     private bool _loggedPseeUnavailable;
@@ -162,7 +163,8 @@ public sealed class AcerEcLightingDevice : IDisposable
             if (instance is null) { diagnostic = "Acer gaming WMI instance is unavailable."; return devices; }
             string path = instance.Path.Path;
             bool requiresPsee = AcerEcLightingProtocol.RequiresPseeEcEnable(AcerModel.ProductName, AcerModel.BoardProduct);
-            Func<IPhysicalMemoryByteAccess?>? physicalMemory = requiresPsee
+            bool logoRequiresPsee = canProbeEcLogo && AcerEcLightingProtocol.RequiresLogoPsee(AcerModel.ProductName, AcerModel.BoardProduct);
+            Func<IPhysicalMemoryByteAccess?>? physicalMemory = requiresPsee || logoRequiresPsee
                 ? () => CpuDriverRuntime.InitializedBackend is { IsInitialized: true } active ? active
                     : CpuDriverRuntime.Backend is { IsInitialized: true } initialized ? initialized : null
                 : null;
@@ -199,7 +201,8 @@ public sealed class AcerEcLightingDevice : IDisposable
             {
                 bool isBaseLogo = hasCoverLogo || AcerEcLightingProtocol.IsBaseLogoModel(AcerModel.ProductName);
                 var logoCaps = capabilities ?? new AcerEcLightingCapabilities(0, 0, false, false, 0);
-                devices.Add(new(path, logoCaps, isBaseLogo ? BaseLogoSideSelector : CoverLogoSideSelector, 1, schema, null, requiresPseeEnable: false));
+                devices.Add(new(path, logoCaps, isBaseLogo ? BaseLogoSideSelector : CoverLogoSideSelector, 1,
+                    schema, physicalMemory, logoRequiresPsee));
             }
 
             diagnostic = devices.Count == 0
@@ -359,7 +362,11 @@ public sealed class AcerEcLightingDevice : IDisposable
         {
             if (IsKeyboard)
             {
-                EnsureKeyboardReadyUnsafe(allowImmediatePseeRetry: commitMultipleRounds);
+                // A reactive effect may send only black frames throughout resume recovery.
+                // Check the controller again when typing first lights a zone.
+                bool firstVisible = _awaitingVisibleFrame && brightness > 0 && colorValues.AsSpan().ContainsAnyExcept(0u);
+                if (firstVisible) _pseeVerifiedApplied = false;
+                EnsureKeyboardReadyUnsafe(allowImmediatePseeRetry: commitMultipleRounds || firstVisible);
                 var mask = AcerEcLightingProtocol.EncodeKeyboardLedMaskPayload(
                     _capabilities.Major, _capabilities.Minor, colorValues, _schema.LedMaskAsUInt64);
                 _invoke("SetGamingLED", mask);
@@ -373,8 +380,9 @@ public sealed class AcerEcLightingDevice : IDisposable
                     _invoke("SetGamingRgbKb", AcerEcLightingProtocol.EncodeKeyboardZoneColorPayload(
                         i, red, green, blue, _schema.ZoneColorAsUInt32));
                 }
-                if (commitMultipleRounds && _requiresPseeEnable)
+                if ((commitMultipleRounds || firstVisible) && _requiresPseeEnable)
                     VerifyPseeAfterWmiWriteUnsafe();
+                if (firstVisible) _awaitingVisibleFrame = false;
                 return;
             }
 
@@ -382,12 +390,7 @@ public sealed class AcerEcLightingDevice : IDisposable
             {
                 uint color = colorValues[0];
                 byte red = (byte)color, green = (byte)(color >> 8), blue = (byte)(color >> 16);
-                _invoke("SetGamingLEDColor", AcerEcLightingProtocol.CreateLogoLedColorPayload(red, green, blue, brightness));
-                if (commitMultipleRounds || _lastLogoBehavior != 1)
-                {
-                    _invoke("SetGamingLEDBehavior", AcerEcLightingProtocol.CreateLogoLedBehaviorPayload(1));
-                    _lastLogoBehavior = 1;
-                }
+                ApplyLogoUnsafe(red, green, blue, brightness, 0, 1, commitMultipleRounds);
                 return;
             }
 
@@ -442,9 +445,7 @@ public sealed class AcerEcLightingDevice : IDisposable
                 };
                 byte wireSpeed = behavior == 1 ? (byte)0 : Math.Clamp(speed, (byte)1, (byte)9);
                 (byte lr, byte lg, byte lb) = behavior == 4 ? ((byte)0, (byte)0, (byte)0) : (red, green, blue);
-                _invoke("SetGamingLEDColor", AcerEcLightingProtocol.CreateLogoLedColorPayload(lr, lg, lb, brightness, wireSpeed));
-                _invoke("SetGamingLEDBehavior", AcerEcLightingProtocol.CreateLogoLedBehaviorPayload(behavior));
-                _lastLogoBehavior = behavior;
+                ApplyLogoUnsafe(lr, lg, lb, brightness, wireSpeed, behavior, explicitApply: true);
                 return;
             }
 
@@ -457,6 +458,37 @@ public sealed class AcerEcLightingDevice : IDisposable
                 _invoke("SetGamingLED", barMask);
                 _invoke("SetGamingKBBacklight", barMode);
             });
+        }
+    }
+
+    private void ApplyLogoUnsafe(byte red, byte green, byte blue, byte brightness, byte speed, byte behavior, bool explicitApply)
+    {
+        bool wasOwned = _pseeOwnedByUs;
+        try
+        {
+            if (_requiresPseeEnable && brightness > 0)
+            {
+                if (explicitApply || (!_pseeVerifiedApplied && Environment.TickCount64 >= _nextPseeRetryTick))
+                {
+                    _pseeVerifiedApplied = false;
+                    EnsurePseeEnabledUnsafe();
+                }
+                if (!_pseeVerifiedApplied)
+                    throw new InvalidOperationException("Acer EC logo enablement could not be verified.");
+            }
+            _invoke("SetGamingLEDColor", AcerEcLightingProtocol.CreateLogoLedColorPayload(red, green, blue, brightness, speed));
+            if (explicitApply || _lastLogoBehavior != behavior)
+            {
+                _invoke("SetGamingLEDBehavior", AcerEcLightingProtocol.CreateLogoLedBehaviorPayload(behavior));
+                _lastLogoBehavior = behavior;
+            }
+        }
+        catch
+        {
+            _lastLogoBehavior = null;
+            _pseeVerifiedApplied = false;
+            if (!wasOwned) RestorePseeUnsafe();
+            throw;
         }
     }
 
@@ -491,6 +523,7 @@ public sealed class AcerEcLightingDevice : IDisposable
         {
             if (_disposed) return;
             _keyboardInitialized = false;
+            _awaitingVisibleFrame = IsKeyboard && _requiresPseeEnable;
             _pseeVerifiedApplied = false;
             _nextPseeRetryTick = 0;
             _lastLogoBehavior = null;
@@ -581,24 +614,25 @@ public sealed class AcerEcLightingDevice : IDisposable
         }
 
         byte target = (byte)(current | AcerEcLightingProtocol.ClubmanPseeBitMask);
-        if (!memory.WritePhysicalByte(AcerEcLightingProtocol.ClubmanPseePhysicalAddress, target) ||
-            !memory.ReadPhysicalByte(AcerEcLightingProtocol.ClubmanPseePhysicalAddress, out byte verify) ||
+        bool written = memory.WritePhysicalByte(AcerEcLightingProtocol.ClubmanPseePhysicalAddress, target);
+        // Retain ownership for rollback even if the first read following a successful write fails.
+        if (written && _initialPseeWasSet == false) _pseeOwnedByUs = true;
+        if (!written || !memory.ReadPhysicalByte(AcerEcLightingProtocol.ClubmanPseePhysicalAddress, out byte verify) ||
             (verify & AcerEcLightingProtocol.ClubmanPseeBitMask) == 0)
         {
             _nextPseeRetryTick = Environment.TickCount64 + FramePseeRetryCooldownMs;
             if (!_loggedPseeUnavailable)
             {
                 _loggedPseeUnavailable = true;
-                AppLogger.Warn("Acer EC lighting: PSEE register (0xFE0B0803 bit 4) write/readback failed; keyboard RGB colors may remain unrendered.");
+                AppLogger.Warn("Acer EC lighting: PSEE register (0xFE0B0803 bit 4) write/readback failed.");
             }
             return;
         }
 
-        _pseeOwnedByUs = _initialPseeWasSet == false;
         _pseeVerifiedApplied = true;
         _nextPseeRetryTick = 0;
         _loggedPseeUnavailable = false;
-        AppLogger.Info($"Acer EC lighting: enabled PSEE flag (0xFE0B0803 bit 4, readback=0x{verify:X2}) for {LedCount}-zone RGB output.");
+        AppLogger.Info($"Acer EC lighting: enabled PSEE flag (0xFE0B0803 bit 4, readback=0x{verify:X2}) for {Name}.");
     }
 
     private void VerifyPseeAfterWmiWriteUnsafe()
@@ -656,6 +690,7 @@ public sealed class AcerEcLightingDevice : IDisposable
                 (verify & AcerEcLightingProtocol.ClubmanPseeBitMask) != 0)
             {
                 AppLogger.Log("Acer EC lighting: PSEE register restoration readback did not confirm cleared bit 4.");
+                return;
             }
         }
         _pseeOwnedByUs = false;

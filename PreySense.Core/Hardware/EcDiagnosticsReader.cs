@@ -528,10 +528,10 @@ public static class EcDiagnosticsReader
     public static bool TryReadMacanGpuTemperature(
         IPhysicalMemoryByteAccess? memory, FanReferenceIdentity? identity, out int? temperature)
     {
-        const ulong macanEramBase = 0xFE800500;
+        const ulong macanEramBase = AcerEramRegion.Phn16s71Base;
         temperature = null;
         if (memory is null || !MacanFanReference.Matches(identity) ||
-            !AcerErm4Table.HasPredatorSignature(memory, macanEramBase - 0x100))
+            !AcerEramRegion.HasPredatorSignatureForTelemetry(memory, macanEramBase))
             return false;
 
         if (memory.ReadPhysicalByte(macanEramBase + EramGpuTempOffset, out byte value) && value is > 0 and <= 125)

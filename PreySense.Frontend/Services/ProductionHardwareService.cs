@@ -299,7 +299,8 @@ namespace PreySense.Frontend.Services
 
             // D0 can persist during automatic display return. Use qualified EC
             // temperature first; preserve essential Software fan telemetry if EC temperature is unavailable.
-            if (DeferNvidiaTelemetry?.Invoke(displayPower) == true)
+            bool deferred = DeferNvidiaTelemetry?.Invoke(displayPower) == true;
+            if (deferred)
             {
                 bool needsGpuTemperature = (metrics & TelemetryMetrics.GpuTemperature) != 0;
                 if (needsGpuTemperature && readFallbackEcTemperature() is int ecTemp and > 0)
@@ -320,7 +321,8 @@ namespace PreySense.Frontend.Services
             // Confirmed awake (D0): prefer native NVIDIA GPU temperature, then fall back to EC
             // only if native temperature is unavailable and the GPU is not intentionally idle-suppressed.
             var native = readNativeMetrics(metrics);
-            if ((metrics & TelemetryMetrics.GpuTemperature) != 0 &&
+            // During display return the EC was already sampled before the native fallback.
+            if (!deferred && (metrics & TelemetryMetrics.GpuTemperature) != 0 &&
                 native.Temperature is not (> 0 and <= 125) &&
                 native.SensorSupply != GpuSensorSupply.IdleSuppressed &&
                 readFallbackEcTemperature() is int fallbackGtmp and > 0)
@@ -446,7 +448,9 @@ namespace PreySense.Frontend.Services
         public bool HasSingleNvidiaDisplayAdapter() => DeviceHelper.HasSingleNvidiaDisplayAdapter();
         public bool SetNvidiaDisplayEnabled(bool enabled) => DeviceHelper.SetNvidiaDisplayEnabled(enabled);
 
-        public bool SetPowerMode(byte mode)
+        public bool SetPowerMode(byte mode) => TrySetConfirmedPowerMode(mode);
+
+        public bool TrySetConfirmedPowerMode(byte mode)
         {
             if (!_wmi.SetPowerMode(mode)) return false;
             long deadline = Environment.TickCount64 + AcerOperatingModeTiming.TransitionMilliseconds;
@@ -744,7 +748,7 @@ namespace PreySense.Frontend.Services
             var sinks = _wmi.CreateLightingSinks();
             var engine = LightingEngine;
             engine.ReplaceSinks(sinks);
-            SyncAuxiliarySinkConfigs(PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Lighting);
+            SyncAuxiliarySinkConfigs(PreySense.Core.Configuration.ConfigurationService.Instance.GetLightingSettings());
         }
 
         internal void SetAuxiliarySinkExternal(string deviceId)

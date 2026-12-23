@@ -54,10 +54,10 @@ public partial class MainViewModel
     private bool _gameModeStopping;
     private readonly SemaphoreSlim _gameWatcherGate = new(1, 1);
 
-    private void InitializeGameMode()
+    private void InitializeGameMode(GamesConfig? initialGames)
     {
         if (_disposed || _gameModeReady) return;
-        var saved = ConfigurationService.Instance.GetCurrent().Games ?? new();
+        var saved = initialGames ?? ConfigurationService.Instance.GetCurrent().Games;
         IsGameModeEnabled = true;
         ArtworkCacheEnabled = true;
         ShowGamePerformanceModeControl = saved.ShowPerformanceModeControl;
@@ -76,7 +76,7 @@ public partial class MainViewModel
         SelectedGameProfile = GameProfiles.FirstOrDefault();
         OnPropertyChanged(nameof(GameListHeight));
         _gameModeReady = true;
-        _ = UpdateGameWatcherAsync();
+        _ = UpdateGameWatcherAsync(saved.Profiles);
     }
 
     partial void OnIsGameModeEnabledChanged(bool value)
@@ -111,14 +111,14 @@ public partial class MainViewModel
         if (_gameModeReady && !_disposed) SaveGameProfiles();
     }
 
-    private async Task UpdateGameWatcherAsync()
+    private async Task UpdateGameWatcherAsync(IReadOnlyList<GameProfile>? initialProfiles = null)
     {
         int revision = ++_gameWatcherRevision;
         await _gameWatcherGate.WaitAsync();
         try
         {
             if (_disposed || _gameModeStopping || revision != _gameWatcherRevision) return;
-            var profiles = ConfigurationService.Instance.GetCurrent().Games?.Profiles?.ToArray() ?? [];
+            var profiles = initialProfiles ?? ConfigurationService.Instance.GetGameProfiles();
 
             if (_gameLaunchWatcher != null)
             {
@@ -126,7 +126,7 @@ public partial class MainViewModel
                 return;
             }
 
-            if (profiles.Length == 0)
+            if (profiles.Count == 0)
                 return;
 
             _gameLaunchWatcher = new GameLaunchWatcher(
@@ -168,7 +168,7 @@ public partial class MainViewModel
         if (!ProfileManager.IsSupportedMode(mode))
             mode = 0x01;
 
-        var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
+        var tuning = ReadTuningSettings();
         var modeConfig = ProfileForMode(tuning, mode);
         tuning.FactoryDefaults.TryGetValue(ProfileManager.ModeToProfileName(mode), out var factory);
 
@@ -408,7 +408,7 @@ public partial class MainViewModel
             {
                 if (restoreMode is byte target && (IsHardwareTuningEnabled || HasActiveGpuPowerCap))
                 {
-                    var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
+                    var tuning = ReadTuningSettings();
                     var saved = ProfileForMode(tuning, target);
                     bool restoreOriginal = target == snapshot.PowerMode && IsHardwareTuningEnabled;
                     bool restoreCpu = restoreOriginal && saved.ApplyCpuLimits &&
@@ -658,7 +658,7 @@ public partial class MainViewModel
             // Leave inherited values unset so future mode changes remain live.
             if (profile.ApplyCpuLimits || profile.ApplyGpuLimits)
             {
-                tuning ??= (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
+                tuning ??= ReadTuningSettings();
                 var saved = ProfileForMode(tuning, profile.PowerMode);
                 if (profile.ApplyCpuLimits)
                 {
