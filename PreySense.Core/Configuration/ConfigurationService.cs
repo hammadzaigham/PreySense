@@ -700,9 +700,8 @@ namespace PreySense.Core.Configuration
                     _persistPending = false;
                     if (_revision == 0) _revision = 1;
                     _persistedRevision = _revision;
-                    if (raiseAccepted)
-                        RaiseChangedLocked(ConfigurationPersistKind.AcceptedInMemory, origin);
-                    RaiseChangedLocked(ConfigurationPersistKind.Persisted, origin);
+                    RaiseChangedLocked(ConfigurationPersistKind.Persisted, origin,
+                        acceptedAt: raiseAccepted ? _persistedRevision : null);
                     return ConfigurationPersistResult.Ok(_revision, _persistedRevision, skipped: true);
                 }
 
@@ -714,13 +713,10 @@ namespace PreySense.Core.Configuration
                 _persistedJson = json;
                 RecordPersistedFileMetadata();
                 _persistPending = false;
-                if (raiseAccepted)
-                {
-                    _revision++;
-                    RaiseChangedLocked(ConfigurationPersistKind.AcceptedInMemory, origin);
-                }
+                long? acceptedAt = raiseAccepted ? _persistedRevision : null;
+                if (raiseAccepted) _revision++;
                 _persistedRevision = _revision;
-                RaiseChangedLocked(ConfigurationPersistKind.Persisted, origin);
+                RaiseChangedLocked(ConfigurationPersistKind.Persisted, origin, acceptedAt: acceptedAt);
                 return ConfigurationPersistResult.Ok(_revision, _persistedRevision);
             }
             catch (Exception ex)
@@ -954,19 +950,23 @@ namespace PreySense.Core.Configuration
         private long _nextNotification;
         private long _lastNotification;
 
-        private void RaiseChangedLocked(ConfigurationPersistKind kind, string? origin, Exception? error = null)
+        private void RaiseChangedLocked(ConfigurationPersistKind kind, string? origin, Exception? error = null,
+            long? acceptedAt = null)
         {
             if (ConfigurationChanged is null) return;
-            var args = new ConfigurationChangeEventArgs
+            ConfigurationChangeEventArgs Snapshot(ConfigurationPersistKind change, long persistedRevision) => new()
             {
                 Revision = _revision,
-                PersistedRevision = _persistedRevision,
-                Kind = kind,
+                PersistedRevision = persistedRevision,
+                Kind = change,
                 Snapshot = CloneWithCredentials(),
                 Origin = origin,
                 Error = error
             };
-            // Raise outside the lock to avoid reentrancy deadlocks.
+            // Queue a durable update as one work item. Separate workers can deliver Persisted
+            // first, causing the stale-notification guard to discard AcceptedInMemory.
+            var accepted = acceptedAt is long previous ? Snapshot(ConfigurationPersistKind.AcceptedInMemory, previous) : null;
+            var args = Snapshot(kind, _persistedRevision);
             long notification = ++_nextNotification;
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -974,10 +974,16 @@ namespace PreySense.Core.Configuration
                 {
                     if (notification <= _lastNotification) return;
                     _lastNotification = notification;
-                    try { ConfigurationChanged?.Invoke(this, args); }
-                    catch (Exception ex) { AppLogger.Error($"ConfigurationChanged handler failed: {ex}"); }
+                    if (accepted is not null) Notify(accepted);
+                    Notify(args);
                 }
             });
+
+            void Notify(ConfigurationChangeEventArgs change)
+            {
+                try { ConfigurationChanged?.Invoke(this, change); }
+                catch (Exception ex) { AppLogger.Error($"ConfigurationChanged handler failed: {ex}"); }
+            }
         }
 
         private void ThrowIfDisposed()

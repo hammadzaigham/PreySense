@@ -191,21 +191,30 @@ public class ConfigurationPersistenceHardeningTests
     }
 
     [TestMethod]
-    public void ConfigurationChanged_FiresForAcceptAndPersist()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ConfigurationChanged_FiresForAcceptAndPersist(bool unchanged)
     {
-        var service = new ConfigurationService(_path);
-        int accepted = 0, persisted = 0;
+        using var service = new ConfigurationService(_path);
+        service.Update(c => c.Overlay.ScalePercent = 100);
+        long previous = service.PersistedRevision;
+        var changes = new List<ConfigurationChangeEventArgs>();
+        var persisted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         service.ConfigurationChanged += (_, e) =>
         {
-            if (e.Kind == ConfigurationPersistKind.AcceptedInMemory) Interlocked.Increment(ref accepted);
-            if (e.Kind == ConfigurationPersistKind.Persisted) Interlocked.Increment(ref persisted);
+            changes.Add(e);
+            if (e.Kind == ConfigurationPersistKind.Persisted) persisted.SetResult();
         };
-        service.Update(c => c.Overlay.ScalePercent = 110);
-        var start = DateTime.UtcNow;
-        while (DateTime.UtcNow - start < TimeSpan.FromSeconds(2) && (accepted < 1 || persisted < 1))
-            Thread.Sleep(20);
-        Assert.IsGreaterThanOrEqualTo(1, accepted);
-        Assert.IsGreaterThanOrEqualTo(1, persisted);
+        service.Update(c => c.Overlay.ScalePercent = unchanged ? 100 : 110);
+        await persisted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.HasCount(2, changes);
+        Assert.AreEqual(ConfigurationPersistKind.AcceptedInMemory, changes[0].Kind);
+        Assert.AreEqual(ConfigurationPersistKind.Persisted, changes[1].Kind);
+        Assert.AreEqual(previous, changes[0].PersistedRevision);
+        Assert.AreEqual(service.Revision, changes[0].Revision);
+        Assert.AreEqual(service.Revision, changes[1].PersistedRevision);
+        Assert.AreNotSame(changes[0].Snapshot, changes[1].Snapshot);
     }
 
     [TestMethod]
