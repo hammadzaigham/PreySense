@@ -2181,6 +2181,9 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Lighting_Cat_Music" xml:space="preserve">
     <value>Musique</value>
   </data>
+  <data name="Lighting_Cat_Screen" xml:space="preserve">
+    <value>Écran</value>
+  </data>
   <data name="Lighting_Cat_Typing" xml:space="preserve">
     <value>Frappe</value>
   </data>
@@ -2219,6 +2222,9 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   </data>
   <data name="Lighting_CatDesc_Music" xml:space="preserve">
     <value>Réagissent en temps réel à l'audio du système.</value>
+  </data>
+  <data name="Lighting_CatDesc_Screen" xml:space="preserve">
+    <value>Reproduit les couleurs de l’écran principal.</value>
   </data>
   <data name="Lighting_CatDesc_Typing" xml:space="preserve">
     <value>Réagissent dynamiquement à chaque frappe.</value>
@@ -2732,6 +2738,21 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   </data>
   <data name="Lighting_Fx_nitro_type_ripple" xml:space="preserve">
     <value>Ondulation transversale</value>
+  </data>
+  <data name="Lighting_Fx_screen_mirror" xml:space="preserve">
+    <value>Reflet de l’écran</value>
+  </data>
+  <data name="Lighting_Fx_nitro_thundercloud" xml:space="preserve">
+    <value>Nuage d’orage</value>
+  </data>
+  <data name="Lighting_Fx_collision" xml:space="preserve">
+    <value>Collision</value>
+  </data>
+  <data name="Lighting_Fx_marquee" xml:space="preserve">
+    <value>Rampe lumineuse</value>
+  </data>
+  <data name="Lighting_Fx_hourglass" xml:space="preserve">
+    <value>Sablier</value>
   </data>
   <data name="Lighting_Fx_nitro_type_heat" xml:space="preserve">
     <value>Chaleur de zone</value>

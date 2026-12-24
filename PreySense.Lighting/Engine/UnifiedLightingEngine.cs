@@ -18,6 +18,10 @@ public sealed class UnifiedLightingEngine : IDisposable
 {
     static readonly Rgb[] BlackSingleLed = [Rgb.Black];
 
+    internal Func<IScreenCapture>? ScreenCaptureFactory { get; init; }
+    ScreenGrid? _screen;
+    bool _displayOff;
+
     readonly Func<IAudioSpectrum> _audioFactory;
     readonly Func<IKeyPressSource> _keySourceFactory;
     readonly Func<double> _clockSeconds;
@@ -82,12 +86,14 @@ public sealed class UnifiedLightingEngine : IDisposable
         Func<IAudioSpectrum>? audioFactory = null,
         Func<IKeyPressSource>? keySourceFactory = null,
         Func<double>? clockSeconds = null,
-        Func<long>? idleDurationMsProvider = null)
+        Func<long>? idleDurationMsProvider = null,
+        bool enableScreenCapture = false)
     {
         _audioFactory = audioFactory ?? (static () => new LoopbackSpectrum());
         _keySourceFactory = keySourceFactory ?? (static () => new WindowsKeyHook());
         _clockSeconds = clockSeconds ?? DefaultClockSeconds;
         _idleDurationMsProvider = idleDurationMsProvider;
+        if (enableScreenCapture) ScreenCaptureFactory = static () => new WindowsScreenCapture();
     }
 
     static double DefaultClockSeconds() => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
@@ -190,6 +196,17 @@ public sealed class UnifiedLightingEngine : IDisposable
     public bool HasLivePreviewDemand
     {
         get { lock (_stateLock) return _livePreviewOwners.Count > 0; }
+    }
+
+    public void SetDisplayOff(bool off)
+    {
+        lock (_stateLock)
+        {
+            if (_displayOff == off) return;
+            _displayOff = off;
+            if (_effect.Category != EffectCategory.Screen && !HasIndependentSoftwareEffect_NoLock(false)) return;
+        }
+        Wake();
     }
 
     /// <summary>Current effective render FPS used by the worker loop.</summary>
@@ -743,7 +760,14 @@ public sealed class UnifiedLightingEngine : IDisposable
             }
         }
 
+        ReleaseScreen();
         _loopActive = false;
+    }
+
+    void ReleaseScreen()
+    {
+        _screen?.Dispose();
+        _screen = null;
     }
 
     (bool HasContinuousWork, double? MinNextRetrySeconds) ExecuteTick(double? forcedDeltaSeconds)
@@ -774,6 +798,7 @@ public sealed class UnifiedLightingEngine : IDisposable
         EffectSettings settingsSnapshot;
         EffectSettings overlaySettingsSnapshot;
         int brightness;
+        int screenFps;
         bool outputEnabled;
         bool idleDimmed;
         int hwDirection;
@@ -818,6 +843,7 @@ public sealed class UnifiedLightingEngine : IDisposable
                 transitionedToIdle = true;
             }
             idleDimmed = _isIdleDimmed;
+            screenFps = ScreenFps_NoLock();
             hwDirection = _hardwareDirection;
             hwRandom = _hardwareRandomColors;
             keepAlive = _keepAliveInterval;
@@ -846,7 +872,16 @@ public sealed class UnifiedLightingEngine : IDisposable
         IAudioSpectrum? activeAudio = GetActiveAudio();
         if (activeAudio is DemoAudio demoAudio)
             demoAudio.Time += delta;
-        var ctx = new EffectContext(_phaseSeconds, now, delta, settingsSnapshot, activeAudio, _pressesScratch);
+        if (screenFps > 0)
+        {
+            _screen ??= new ScreenGrid();
+            try { _screen.Update(now, screenFps, ScreenCaptureFactory!); }
+            catch (Exception ex) { LastError = $"Screen Mirror: {ex.Message}"; }
+        }
+        else if (_screen != null) ReleaseScreen();
+
+        var ctx = new EffectContext(_phaseSeconds, now, delta, settingsSnapshot, activeAudio, _pressesScratch)
+            { Screen = _screen ?? (ScreenCaptureFactory != null ? ScreenGrid.Dark : null) };
 
         if (idleDimmed)
         {
@@ -901,6 +936,7 @@ public sealed class UnifiedLightingEngine : IDisposable
                     now,
                     delta,
                     activeAudio,
+                    ctx.Screen,
                     stateVersion,
                     syncDispatch);
 
@@ -911,7 +947,9 @@ public sealed class UnifiedLightingEngine : IDisposable
 
         bool hasContinuous;
         lock (_stateLock)
-            hasContinuous = HasAnyContinuousWork_NoLock(idleDimmed);
+            hasContinuous = HasAnyContinuousWork_NoLock(idleDimmed)
+                && !(ScreenCaptureFactory != null && _effect.Category == EffectCategory.Screen
+                     && _overlay == null && !HasIndependentSoftwareEffect_NoLock(false) && ScreenFps_NoLock() == 0);
         return (hasContinuous, minRetryAt);
     }
 
@@ -927,6 +965,7 @@ public sealed class UnifiedLightingEngine : IDisposable
         double now,
         double delta,
         IAudioSpectrum? activeAudio,
+        ScreenGrid? screen,
         long stateVersion,
         bool syncDispatch)
     {
@@ -986,7 +1025,7 @@ public sealed class UnifiedLightingEngine : IDisposable
             _sinkWorkingFrame.Fill(Rgb.Black);
             try
             {
-                sinkEffect.Render(_sinkWorkingFrame, new EffectContext(sinkPhase, now, delta, sinkSettings, activeAudio, _pressesScratch));
+                sinkEffect.Render(_sinkWorkingFrame, new EffectContext(sinkPhase, now, delta, sinkSettings, activeAudio, _pressesScratch) { Screen = screen });
             }
             catch (Exception ex) { LastError = ex.Message; }
             return entry.TryQueueFrame(_sinkWorkingFrame.Cells, effectiveBrightness, now, keepAlive, stateVersion, syncDispatch);
@@ -1053,9 +1092,35 @@ public sealed class UnifiedLightingEngine : IDisposable
         return HasIndependentSoftwareEffect_NoLock(includeStatic: false);
     }
 
+    int ScreenFps_NoLock()
+    {
+        if (ScreenCaptureFactory == null || _displayOff || !_outputEnabled || _isIdleDimmed) return 0;
+        int fps = 0;
+        foreach (var entry in _sinks.Values)
+        {
+            var config = entry.Config;
+            if ((config.BrightnessPercent ?? _brightnessPercent) <= 0) continue;
+            var effect = config.SyncMode switch
+            {
+                LightingSinkSyncMode.SyncWithKeyboard => _effect,
+                LightingSinkSyncMode.IndependentSoftwareEffect => config.SoftwareEffect,
+                _ => null
+            };
+            if (effect?.Category == EffectCategory.Screen)
+                fps = Math.Max(fps, entry.Sink.MaxTargetFps);
+        }
+        return Math.Min(fps, Math.Min(ScreenGrid.MaxFps, _targetFps));
+    }
+
     int ResolveEffectiveRenderFps_NoLock()
     {
         int fps = _targetFps;
+        if (_effect.Category == EffectCategory.Screen && _overlay == null && !HasIndependentSoftwareEffect_NoLock(false))
+        {
+            int screenFps = ScreenFps_NoLock();
+            if (screenFps == 0) return Math.Min(fps, ScreenGrid.MaxFps);
+            return _screen?.IsStill == true ? Math.Min(ScreenGrid.StillFps, screenFps) : screenFps;
+        }
         if (_livePreviewOwners.Count > 0 || !_outputEnabled)
             return fps;
 
@@ -1202,6 +1267,7 @@ public sealed class UnifiedLightingEngine : IDisposable
 
     void ReleaseLazyResources()
     {
+        ReleaseScreen();
         ReconcileHardwareTimeoutSuppression();
         lock (_lazyLock)
         {

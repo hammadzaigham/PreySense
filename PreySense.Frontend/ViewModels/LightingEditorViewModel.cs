@@ -260,7 +260,7 @@ public sealed class LightingEditorViewModel : ObservableObject
     public bool ShowSpeedControl =>
         !IsModeSelected
         && SelectedEffect is { SupportsSpeed: true, UsesAudio: false, UsesKeys: false }
-        && SelectedEffect.Category is not (LightingCategoryIds.Music or LightingCategoryIds.Typing)
+        && SelectedEffect.Category is not (LightingCategoryIds.Music or LightingCategoryIds.Typing or LightingCategoryIds.Screen)
         && !string.Equals(_main.LightingEffectTag, "HW:0", StringComparison.OrdinalIgnoreCase);
 
     public bool ShowHardwareSpeedControl =>

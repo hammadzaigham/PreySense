@@ -2181,6 +2181,9 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Lighting_Cat_Music" xml:space="preserve">
     <value>Música</value>
   </data>
+  <data name="Lighting_Cat_Screen" xml:space="preserve">
+    <value>Pantalla</value>
+  </data>
   <data name="Lighting_Cat_Typing" xml:space="preserve">
     <value>Escritura</value>
   </data>
@@ -2219,6 +2222,9 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   </data>
   <data name="Lighting_CatDesc_Music" xml:space="preserve">
     <value>Reaccionan en tiempo real al audio del sistema.</value>
+  </data>
+  <data name="Lighting_CatDesc_Screen" xml:space="preserve">
+    <value>Refleja los colores de la pantalla principal.</value>
   </data>
   <data name="Lighting_CatDesc_Typing" xml:space="preserve">
     <value>Reaccionan dinámicamente a cada pulsación.</value>
@@ -2732,6 +2738,21 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   </data>
   <data name="Lighting_Fx_nitro_type_ripple" xml:space="preserve">
     <value>Onda transversal</value>
+  </data>
+  <data name="Lighting_Fx_screen_mirror" xml:space="preserve">
+    <value>Reflejo de pantalla</value>
+  </data>
+  <data name="Lighting_Fx_nitro_thundercloud" xml:space="preserve">
+    <value>Tormenta</value>
+  </data>
+  <data name="Lighting_Fx_collision" xml:space="preserve">
+    <value>Colisión</value>
+  </data>
+  <data name="Lighting_Fx_marquee" xml:space="preserve">
+    <value>Luces de marquesina</value>
+  </data>
+  <data name="Lighting_Fx_hourglass" xml:space="preserve">
+    <value>Reloj de arena</value>
   </data>
   <data name="Lighting_Fx_nitro_type_heat" xml:space="preserve">
     <value>Calor por zona</value>

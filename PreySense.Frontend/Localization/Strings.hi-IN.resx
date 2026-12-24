@@ -2181,6 +2181,9 @@
   <data name="Lighting_Cat_Music" xml:space="preserve">
     <value>संगीत</value>
   </data>
+  <data name="Lighting_Cat_Screen" xml:space="preserve">
+    <value>स्क्रीन</value>
+  </data>
   <data name="Lighting_Cat_Typing" xml:space="preserve">
     <value>टाइपिंग</value>
   </data>
@@ -2219,6 +2222,9 @@
   </data>
   <data name="Lighting_CatDesc_Music" xml:space="preserve">
     <value>रीयल-टाइम में सिस्टम ऑडियो के साथ प्रतिक्रिया करें।</value>
+  </data>
+  <data name="Lighting_CatDesc_Screen" xml:space="preserve">
+    <value>मुख्य स्क्रीन के रंग कीबोर्ड पर दिखाएँ।</value>
   </data>
   <data name="Lighting_CatDesc_Typing" xml:space="preserve">
     <value>हर दबाई गई कुंजी पर गतिशील प्रतिक्रिया।</value>
@@ -2732,6 +2738,21 @@
   </data>
   <data name="Lighting_Fx_nitro_type_ripple" xml:space="preserve">
     <value>आर-पार लहर</value>
+  </data>
+  <data name="Lighting_Fx_screen_mirror" xml:space="preserve">
+    <value>स्क्रीन प्रतिबिंब</value>
+  </data>
+  <data name="Lighting_Fx_nitro_thundercloud" xml:space="preserve">
+    <value>गरजते बादल</value>
+  </data>
+  <data name="Lighting_Fx_collision" xml:space="preserve">
+    <value>टकराव</value>
+  </data>
+  <data name="Lighting_Fx_marquee" xml:space="preserve">
+    <value>दौड़ती रोशनियाँ</value>
+  </data>
+  <data name="Lighting_Fx_hourglass" xml:space="preserve">
+    <value>रेत घड़ी</value>
   </data>
   <data name="Lighting_Fx_nitro_type_heat" xml:space="preserve">
     <value>ज़ोन ताप</value>

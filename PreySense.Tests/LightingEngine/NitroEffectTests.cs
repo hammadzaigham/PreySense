@@ -81,7 +81,9 @@ public sealed class NitroEffectTests
         Assert.IsTrue(Effects.Nitro.Contains(Effects.DefaultFor(LaptopLayout.ThreeZones)));
         Assert.IsTrue(Effects.All.Contains(Effects.DefaultFor(LaptopLayout.Helios)));
         Assert.AreSame(Effects.Nitro, Effects.For(LaptopLayout.Nitro));
-        Assert.AreSame(Effects.Nitro, Effects.For(LaptopLayout.ThreeZones));
+        Assert.AreSame(Effects.ForZoneCount(3), Effects.For(LaptopLayout.ThreeZones));
+        CollectionAssert.AreEquivalent(Effects.Nitro.Where(fx => fx is not ZoneCollisionEffect).ToArray(),
+            Effects.For(LaptopLayout.ThreeZones).ToArray());
         Assert.AreSame(Effects.All, Effects.For(LaptopLayout.Helios));
     }
 
@@ -263,6 +265,98 @@ public sealed class NitroEffectTests
         var zones = Zones(frame);
         Assert.AreNotEqual(LightingRgb.Black, zones[3]);
         Assert.AreEqual(LightingRgb.Black, zones[0]);
+    }
+
+    [TestMethod]
+    [DataRow(3, false)]
+    [DataRow(4, false)]
+    [DataRow(3, true)]
+    [DataRow(4, true)]
+    public void ZoneHeatGlowsOnContactAndKeepsWarmingThroughABurst(int count, bool rainbow)
+    {
+        var effect = new ZoneHeatEffect();
+        var settings = new EffectSettings { ZoneCount = count, AutoColor = rainbow };
+        var frame = new Frame();
+        int key = Cell("A");
+        LightingRgb Tap(int i)
+        {
+            effect.Render(frame, At(i * 0.1, presses: [key], settings: settings));
+            Assert.AreEqual(LightingRgb.Black, Zones(frame, count)[^1]);
+            return frame[key];
+        }
+
+        var first = Tap(0);
+        Assert.IsGreaterThan(80, (int)(rainbow ? first.B : first.R));
+        effect.Render(frame, At(0.08, settings: settings));
+        Assert.IsGreaterThan(first.R + first.B, frame[key].R + frame[key].B, "A single press should bloom briefly.");
+        for (int i = 1; i < 4; i++) Tap(i);
+        var five = Tap(4);
+        for (int i = 5; i < 11; i++) Tap(i);
+        var twelve = Tap(11);
+        if (rainbow)
+        {
+            Assert.IsGreaterThan(first.G, five.G);
+            Assert.IsGreaterThan(five.R, twelve.R);
+        }
+        else
+        {
+            Assert.IsGreaterThan(first.G, five.G);
+            Assert.IsGreaterThan(five.G, twelve.G);
+            Assert.IsLessThan(100, (int)twelve.B, "A typing burst should retain its warm colour.");
+        }
+    }
+
+    [TestMethod]
+    public void ZoneHeatCoolsAcrossIdleGapsBeforeTheNextPress()
+    {
+        var effect = new ZoneHeatEffect();
+        var frame = new Frame();
+        for (int i = 0; i < 30; i++)
+            effect.Render(frame, At(i * 0.1, presses: [Cell("A")]));
+        effect.Render(frame, At(4));
+        Assert.AreNotEqual(LightingRgb.Black, frame[Cell("A")]);
+        effect.Render(frame, At(12, presses: [Cell("Num5")]));
+        Assert.AreEqual(LightingRgb.Black, frame[Cell("A")]);
+        Assert.IsGreaterThan(80, (int)frame[Cell("Num5")].R);
+        effect.Render(frame, At(14));
+        Assert.AreEqual(LightingRgb.Black, frame[Cell("Num5")]);
+    }
+
+    [TestMethod]
+    public void ZoneHeatClearsOldZonesWhenPreviewRestartsOrLayoutChanges()
+    {
+        var effect = new ZoneHeatEffect();
+        var frame = new Frame();
+        effect.Render(frame, At(10, presses: [Cell("A")]));
+        effect.Render(frame, At(0, presses: [Cell("Num5")]));
+        Assert.AreEqual(LightingRgb.Black, frame[Cell("A")]);
+        Assert.AreNotEqual(LightingRgb.Black, frame[Cell("Num5")]);
+        effect.Render(frame, At(0.1, settings: new EffectSettings { ZoneCount = 3 }));
+        effect.Render(frame, At(0.2));
+        Assert.IsTrue(Zones(frame).All(z => z == LightingRgb.Black));
+    }
+
+    [TestMethod]
+    public void ZoneHeatFollowsElapsedTimeAcrossFrameRates()
+    {
+        static LightingRgb RenderAt(int fps)
+        {
+            var effect = new ZoneHeatEffect();
+            var frame = new Frame();
+            var settings = new EffectSettings();
+            int key = Cell("A");
+            for (int i = 0; i <= 2 * fps; i++)
+            {
+                double time = (double)i / fps;
+                effect.Render(frame, new EffectContext(time, time, 1.0 / fps, settings, null,
+                    i < fps && i % (fps / 5) == 0 ? [key] : []));
+            }
+            return frame[key];
+        }
+        var at60Fps = RenderAt(60);
+        Assert.AreNotEqual(LightingRgb.Black, at60Fps);
+        Assert.AreEqual(at60Fps, RenderAt(10));
+        Assert.AreEqual(at60Fps, RenderAt(5));
     }
 
     [TestMethod]

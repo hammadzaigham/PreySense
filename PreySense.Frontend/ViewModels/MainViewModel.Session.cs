@@ -551,6 +551,7 @@ namespace PreySense.Frontend.ViewModels
             {
                 if (_displayOff) return false;
                 _displayOff = true;
+                if (_hw is ProductionHardwareService prod) prod.LightingEngine.SetDisplayOff(true);
                 if (_hw.RequiresDisplayWakeLightingRecovery)
                     Interlocked.Increment(ref _modeLightingRestoreRevision);
                 return false;
@@ -559,6 +560,7 @@ namespace PreySense.Frontend.ViewModels
             // Ignore initial On, dimming, and duplicate notifications. A normal resume owns recovery.
             if (state != 1 || !_displayOff) return false;
             _displayOff = false;
+            if (_hw is ProductionHardwareService lighting) lighting.LightingEngine.SetDisplayOff(false);
             if (_sleepPhase == SleepPhase.BackgroundWake)
             {
                 QueueSessionResume();
@@ -580,6 +582,7 @@ namespace PreySense.Frontend.ViewModels
             {
                 if (_sleepPhase == SleepPhase.Suspended) return false;
                 _sleepPhase = SleepPhase.Suspended;
+                if (_hw is ProductionHardwareService prod) prod.LightingEngine.SetDisplayOff(true);
                 _resumePending = false;
                 Interlocked.Increment(ref _sleepGeneration);
                 Interlocked.Increment(ref _displayReadGeneration);
@@ -621,6 +624,7 @@ namespace PreySense.Frontend.ViewModels
         {
             _sleepPhase = SleepPhase.Resumed;
             _displayOff = false;
+            if (_hw is ProductionHardwareService lighting) lighting.LightingEngine.SetDisplayOff(false);
             _resumePending = true;
             if (!SessionResumeTask.IsCompleted) return;
 

@@ -426,6 +426,12 @@ public partial class EffectGalleryPanel : UserControl
         if (TryFindResource("GalleryCardButtonStyle") is Style cardButtonStyle)
             btn.Style = cardButtonStyle;
         AutomationProperties.SetName(btn, effect.LocalizedName);
+        if (effect.Category == LightingCategoryIds.Screen)
+        {
+            string description = LocalizationService.Get(LightingCategoryIds.CategoryDescriptionKey(effect.Category));
+            btn.ToolTip = description;
+            AutomationProperties.SetHelpText(btn, description);
+        }
         btn.Click += (_, _) =>
         {
             _host?.SelectEffect(effect.Id);

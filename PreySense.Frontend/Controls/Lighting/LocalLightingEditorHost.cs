@@ -40,6 +40,7 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     // Fixed-palette effects must not expose a color picker that cannot affect their output.
     private static readonly HashSet<string> TwoColorIds = new(StringComparer.Ordinal)
     {
+        "collision", "nitro-collision", "hourglass",
         "gradient", "wave", "radar", "spotlight", "aurora", "stars", "lightning",
         "spectrum", "pulse", "reactive",
         "amb-tide", "amb-clouds", "amb-breath-wave", "amb-moonlight", "amb-lava", "amb-fireflies", "amb-zen",
@@ -71,7 +72,7 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
 
     private static readonly HashSet<string> PrimaryColorIds = new(StringComparer.Ordinal)
     {
-        "static", "custom", "breathing", "snake", "heartbeat", "ripples", "raindrop", "matrix",
+        "static", "custom", "breathing", "marquee", "snake", "heartbeat", "ripples", "raindrop", "matrix",
         "ripple", // PreySense maps this effect's single accent to the primary color.
         "spc-warp", "spc-shooting-stars", "spc-pulsar", "spc-constellations",
         "sci-hologram", "sci-reactor", "sci-terminal", "hnd-focus", "hnd-night-light",
@@ -191,7 +192,12 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     public IReadOnlyList<LightingEffectDescriptor> GetEffects(LightingKeyboardTopology topology)
     {
         _topology = topology;
-        return topology == LightingKeyboardTopology.PerKey ? _deviceCatalog ?? PerKeyCatalog.Value : ZoneCatalog.Value;
+        return topology switch
+        {
+            LightingKeyboardTopology.PerKey => _deviceCatalog ?? PerKeyCatalog.Value,
+            LightingKeyboardTopology.ThreeZone => ThreeZoneCatalog.Value,
+            _ => FourZoneCatalog.Value
+        };
     }
 
     internal void SetPerKeyKeyboard(LightingDeviceInfo keyboard)
@@ -805,6 +811,8 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     {
         if (string.IsNullOrWhiteSpace(effectId))
             return null;
+        if (effectId == "nitro-screen-mirror") return "Lighting_Fx_screen_mirror";
+        if (effectId == "nitro-collision") return "Lighting_Fx_collision";
         if (effectId == "dazzling") return "Lighting_Mode_Dazzling";
         if (effectId == "blue-matrix") return "Lighting_Mode_Matrix";
         if (string.Equals(effectId, "mode", StringComparison.OrdinalIgnoreCase))
@@ -826,7 +834,7 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
         bool supportsSpeed = !NoSpeedIds.Contains(effect.Id)
             && !effect.UsesAudio
             && !effect.UsesKeys
-            && effect.Category is not (EffectCategory.Music or EffectCategory.Typing);
+            && effect.Category is not (EffectCategory.Music or EffectCategory.Typing or EffectCategory.Screen);
         bool supportsDir = effect is KeyboardEffect { Effect: BuiltInEffect.Wave or BuiltInEffect.Ripple };
         return new LightingEffectDescriptor(
             Id: effect.Id,
@@ -853,7 +861,7 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
             list.Add(ToDescriptor(grad));
         foreach (var fx in Effects.ZoneEffects)
         {
-            if (fx.UsesKeys || fx is KeyboardEffect || fx.Id is "static" or "custom" or "animation")
+            if (fx.UsesKeys || fx is KeyboardEffect or ZoneCollisionEffect or ZoneScreenMirrorEffect || fx.Id is "static" or "custom" or "animation")
                 continue;
             list.Add(ToDescriptor(fx));
         }
@@ -865,9 +873,12 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
     private static readonly Lazy<IReadOnlyList<LightingEffectDescriptor>> PerKeyCatalog = new(() =>
         Effects.All.Where(e => e.Id != "custom").Select(e => ToDescriptor(e)).ToList());
 
-    private static readonly Lazy<IReadOnlyList<LightingEffectDescriptor>> ZoneCatalog = new(() =>
+    private static readonly Lazy<IReadOnlyList<LightingEffectDescriptor>> ThreeZoneCatalog = new(() => BuildZoneCatalog(3));
+    private static readonly Lazy<IReadOnlyList<LightingEffectDescriptor>> FourZoneCatalog = new(() => BuildZoneCatalog(4));
+
+    private static IReadOnlyList<LightingEffectDescriptor> BuildZoneCatalog(int count)
     {
-        var list = Effects.ZoneEffects.Where(e => e.Id != "custom").Select(e => ToDescriptor(e)).ToList();
+        var list = Effects.ForZoneCount(count).Where(e => e.Id != "custom").Select(e => ToDescriptor(e)).ToList();
         list.Add(new("kb-breathing", "Breathing (Hardware)", LightingCategoryIds.Keyboard, LocalizationKey: "Lighting_Fx_zone_kb_breathing", UsesColor: true, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:1"));
         list.Add(new("kb-neon", "Neon Wave (Hardware)", LightingCategoryIds.Keyboard, LocalizationKey: "Lighting_Fx_zone_kb_neon", UsesColor: false, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:2"));
         list.Add(new("kb-wave", "Color Wave (Hardware)", LightingCategoryIds.Keyboard, LocalizationKey: "Lighting_Fx_zone_kb_wave", UsesColor: false, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:3", SupportsDirection: true));
@@ -876,5 +887,5 @@ public sealed class LocalLightingEditorHost : ILightingEditorHost
         list.Add(new("kb-snake", "Snake (Hardware)", LightingCategoryIds.Keyboard, LocalizationKey: "Lighting_Fx_zone_kb_snake", UsesColor: true, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:6"));
         list.Add(new("kb-disco", "Disco (Hardware)", LightingCategoryIds.Keyboard, LocalizationKey: "Lighting_Fx_zone_kb_disco", UsesColor: false, UsesColor2: false, IsHardwareEffect: true, HardwareTag: "HW:7"));
         return list;
-    });
+    }
 }

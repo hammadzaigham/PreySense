@@ -2181,6 +2181,9 @@
   <data name="Lighting_Cat_Music" xml:space="preserve">
     <value>音乐</value>
   </data>
+  <data name="Lighting_Cat_Screen" xml:space="preserve">
+    <value>屏幕</value>
+  </data>
   <data name="Lighting_Cat_Typing" xml:space="preserve">
     <value>打字</value>
   </data>
@@ -2219,6 +2222,9 @@
   </data>
   <data name="Lighting_CatDesc_Music" xml:space="preserve">
     <value>实时响应系统播放的音乐。</value>
+  </data>
+  <data name="Lighting_CatDesc_Screen" xml:space="preserve">
+    <value>跟随主屏幕的颜色变化。</value>
   </data>
   <data name="Lighting_CatDesc_Typing" xml:space="preserve">
     <value>对你的每一次按键做出动态响应。</value>
@@ -2732,6 +2738,21 @@
   </data>
   <data name="Lighting_Fx_nitro_type_ripple" xml:space="preserve">
     <value>横向涟漪</value>
+  </data>
+  <data name="Lighting_Fx_screen_mirror" xml:space="preserve">
+    <value>屏幕映射</value>
+  </data>
+  <data name="Lighting_Fx_nitro_thundercloud" xml:space="preserve">
+    <value>雷云</value>
+  </data>
+  <data name="Lighting_Fx_collision" xml:space="preserve">
+    <value>碰撞</value>
+  </data>
+  <data name="Lighting_Fx_marquee" xml:space="preserve">
+    <value>跑马灯</value>
+  </data>
+  <data name="Lighting_Fx_hourglass" xml:space="preserve">
+    <value>沙漏</value>
   </data>
   <data name="Lighting_Fx_nitro_type_heat" xml:space="preserve">
     <value>分区热力</value>

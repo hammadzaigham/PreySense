@@ -2177,6 +2177,9 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Lighting_Cat_Music" xml:space="preserve">
     <value>Music</value>
   </data>
+  <data name="Lighting_Cat_Screen" xml:space="preserve">
+    <value>Screen</value>
+  </data>
   <data name="Lighting_Cat_Typing" xml:space="preserve">
     <value>Typing</value>
   </data>
@@ -2215,6 +2218,9 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Lighting_CatDesc_Music" xml:space="preserve">
     <value>React to system audio playback in real time.</value>
+  </data>
+  <data name="Lighting_CatDesc_Screen" xml:space="preserve">
+    <value>Mirror the colors of your primary display.</value>
   </data>
   <data name="Lighting_CatDesc_Typing" xml:space="preserve">
     <value>React dynamically to every key you press.</value>
@@ -2728,6 +2734,21 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Lighting_Fx_nitro_type_ripple" xml:space="preserve">
     <value>Ripple Across</value>
+  </data>
+  <data name="Lighting_Fx_screen_mirror" xml:space="preserve">
+    <value>Screen Mirror</value>
+  </data>
+  <data name="Lighting_Fx_nitro_thundercloud" xml:space="preserve">
+    <value>Thundercloud</value>
+  </data>
+  <data name="Lighting_Fx_collision" xml:space="preserve">
+    <value>Collision</value>
+  </data>
+  <data name="Lighting_Fx_marquee" xml:space="preserve">
+    <value>Marquee</value>
+  </data>
+  <data name="Lighting_Fx_hourglass" xml:space="preserve">
+    <value>Hourglass</value>
   </data>
   <data name="Lighting_Fx_nitro_type_heat" xml:space="preserve">
     <value>Zone Heat</value>

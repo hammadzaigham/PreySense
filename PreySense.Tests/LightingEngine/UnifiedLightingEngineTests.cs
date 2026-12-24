@@ -75,6 +75,107 @@ public sealed class UnifiedLightingEngineTests
         }
     }
 
+    sealed class ScreenSource : IScreenCapture
+    {
+        public int Calls, Releases;
+        public bool Fail, Still;
+
+        public bool TrySample(int[] pixels)
+        {
+            Calls++;
+            if (Fail) throw new InvalidOperationException("display changed");
+            if (Still) return false;
+            Array.Fill(pixels, 0x2378df);
+            return true;
+        }
+
+        public void Dispose() => Releases++;
+    }
+
+    [TestMethod]
+    public void ScreenMirrorSharesOneCaptureAndReleasesItWhenOutputIsInactive()
+    {
+        var source = new ScreenSource();
+        using var engine = new UnifiedLightingEngine(clockSeconds: () => 0)
+        {
+            ScreenCaptureFactory = () => source,
+            DispatchSynchronously = true,
+            Effect = new ZoneScreenMirrorEffect()
+        };
+        engine.SetLivePreviewDemand(this, true);
+        engine.StepOnce(0);
+        var sink = new FakeSink("zones", LightingSinkKind.ZoneKeyboard, 4, 10);
+        engine.OutputEnabled = false;
+        engine.AddSink(sink);
+        engine.StepOnce(0.2);
+        Assert.AreEqual(0, source.Calls);
+        engine.OutputEnabled = true;
+        Assert.AreEqual(10, engine.EffectiveRenderFps);
+        engine.StepOnce(0.2);
+        Assert.AreEqual(new LightingRgb(35, 120, 223), sink.LastFrame![KeyMap.Find("Esc")!.Cell]);
+
+        var second = new FakeSink("sync", LightingSinkKind.LightBar, 4, 60);
+        engine.AddSink(second);
+        Assert.AreEqual(15, engine.EffectiveRenderFps);
+        for (int i = 0; i < 60; i++) engine.StepOnce(1.0 / 60);
+        Assert.AreEqual(15, source.Calls);
+        Assert.AreEqual(1, second.FrameCalls, "Identical frames should not resend.");
+        source.Still = true;
+        engine.StepOnce(0.7);
+        Assert.AreEqual(5, engine.EffectiveRenderFps);
+        source.Still = false;
+        engine.StepOnce(0.2);
+        Assert.AreEqual(15, engine.EffectiveRenderFps);
+        int before = source.Calls;
+        engine.SetDisplayOff(true);
+        engine.StepOnce(0.3);
+        engine.SetDisplayOff(false);
+        engine.BrightnessPercent = 0;
+        engine.StepOnce(0.3);
+        Assert.AreEqual(before, source.Calls);
+        Assert.AreEqual(1, source.Releases);
+        engine.BrightnessPercent = 100;
+        engine.StepOnce(0.3);
+        engine.IsIdleDimmed = true;
+        engine.StepOnce(0.3);
+        Assert.AreEqual(2, source.Releases);
+        engine.IsIdleDimmed = false;
+        engine.StepOnce(0.3);
+        engine.Effect = Effects.Static;
+        engine.StepOnce(0.3);
+        Assert.AreEqual(3, source.Releases);
+        Assert.AreEqual(before + 2, source.Calls);
+    }
+
+    [TestMethod]
+    public void ScreenMirrorBlanksOnAccessLossThenRetriesWithoutStaleColors()
+    {
+        var source = new ScreenSource();
+        using var engine = new UnifiedLightingEngine(clockSeconds: () => 0)
+        {
+            ScreenCaptureFactory = () => source,
+            DispatchSynchronously = true,
+            Effect = new ScreenMirrorEffect()
+        };
+        var sink = new FakeSink("keys", LightingSinkKind.PerKeyKeyboard, 128, 60);
+        engine.AddSink(sink);
+        engine.StepOnce(0);
+        foreach (int cell in KeyGeometry.Cells)
+            Assert.AreEqual(new LightingRgb(35, 120, 223), sink.LastFrame![cell]);
+        source.Fail = true;
+        engine.StepOnce(0.2);
+        Assert.AreEqual(1, source.Releases);
+        Assert.IsTrue(sink.LastFrame!.All(c => c == LightingRgb.Black));
+        source.Fail = false;
+        engine.StepOnce(2.8);
+        Assert.AreEqual(2, source.Calls);
+        engine.StepOnce(0.3);
+        Assert.AreEqual(3, source.Calls);
+        Assert.AreEqual(new LightingRgb(35, 120, 223), sink.LastFrame![KeyMap.Find("Esc")!.Cell]);
+        engine.Stop();
+        Assert.AreEqual(2, source.Releases);
+    }
+
     sealed class CountingAudio : IAudioSpectrum
     {
         public bool Disposed { get; private set; }

@@ -491,6 +491,7 @@ public static class Strings
     public static string Lighting_CatDesc_Patterns => Get(nameof(Lighting_CatDesc_Patterns));
     public static string Lighting_CatDesc_Retro => Get(nameof(Lighting_CatDesc_Retro));
     public static string Lighting_CatDesc_SciFi => Get(nameof(Lighting_CatDesc_SciFi));
+    public static string Lighting_CatDesc_Screen => Get(nameof(Lighting_CatDesc_Screen));
     public static string Lighting_CatDesc_Space => Get(nameof(Lighting_CatDesc_Space));
     public static string Lighting_CatDesc_Typing => Get(nameof(Lighting_CatDesc_Typing));
     public static string Lighting_Cat_Ambient => Get(nameof(Lighting_Cat_Ambient));
@@ -504,6 +505,7 @@ public static class Strings
     public static string Lighting_Cat_Patterns => Get(nameof(Lighting_Cat_Patterns));
     public static string Lighting_Cat_Retro => Get(nameof(Lighting_Cat_Retro));
     public static string Lighting_Cat_SciFi => Get(nameof(Lighting_Cat_SciFi));
+    public static string Lighting_Cat_Screen => Get(nameof(Lighting_Cat_Screen));
     public static string Lighting_Cat_Space => Get(nameof(Lighting_Cat_Space));
     public static string Lighting_Cat_Typing => Get(nameof(Lighting_Cat_Typing));
     public static string Lighting_Clear_All => Get(nameof(Lighting_Clear_All));
@@ -545,6 +547,7 @@ public static class Strings
     public static string Lighting_Fx_cel_festive_lights => Get(nameof(Lighting_Fx_cel_festive_lights));
     public static string Lighting_Fx_cel_fireworks => Get(nameof(Lighting_Fx_cel_fireworks));
     public static string Lighting_Fx_cel_hearts => Get(nameof(Lighting_Fx_cel_hearts));
+    public static string Lighting_Fx_collision => Get(nameof(Lighting_Fx_collision));
     public static string Lighting_Fx_custom => Get(nameof(Lighting_Fx_custom));
     public static string Lighting_Fx_fire => Get(nameof(Lighting_Fx_fire));
     public static string Lighting_Fx_fireball => Get(nameof(Lighting_Fx_fireball));
@@ -556,6 +559,7 @@ public static class Strings
     public static string Lighting_Fx_hnd_night_light => Get(nameof(Lighting_Fx_hnd_night_light));
     public static string Lighting_Fx_hnd_shortcuts => Get(nameof(Lighting_Fx_hnd_shortcuts));
     public static string Lighting_Fx_hnd_typing_guide => Get(nameof(Lighting_Fx_hnd_typing_guide));
+    public static string Lighting_Fx_hourglass => Get(nameof(Lighting_Fx_hourglass));
     public static string Lighting_Fx_kb_breathing => Get(nameof(Lighting_Fx_kb_breathing));
     public static string Lighting_Fx_kb_fireball => Get(nameof(Lighting_Fx_kb_fireball));
     public static string Lighting_Fx_kb_heartbeat => Get(nameof(Lighting_Fx_kb_heartbeat));
@@ -570,6 +574,7 @@ public static class Strings
     public static string Lighting_Fx_kb_static => Get(nameof(Lighting_Fx_kb_static));
     public static string Lighting_Fx_kb_wave => Get(nameof(Lighting_Fx_kb_wave));
     public static string Lighting_Fx_lightning => Get(nameof(Lighting_Fx_lightning));
+    public static string Lighting_Fx_marquee => Get(nameof(Lighting_Fx_marquee));
     public static string Lighting_Fx_matrix => Get(nameof(Lighting_Fx_matrix));
     public static string Lighting_Fx_mus_aurora => Get(nameof(Lighting_Fx_mus_aurora));
     public static string Lighting_Fx_mus_bass_wave => Get(nameof(Lighting_Fx_mus_bass_wave));
@@ -618,6 +623,7 @@ public static class Strings
     public static string Lighting_Fx_nitro_siren => Get(nameof(Lighting_Fx_nitro_siren));
     public static string Lighting_Fx_nitro_stars => Get(nameof(Lighting_Fx_nitro_stars));
     public static string Lighting_Fx_nitro_sweep => Get(nameof(Lighting_Fx_nitro_sweep));
+    public static string Lighting_Fx_nitro_thundercloud => Get(nameof(Lighting_Fx_nitro_thundercloud));
     public static string Lighting_Fx_nitro_type_flash => Get(nameof(Lighting_Fx_nitro_type_flash));
     public static string Lighting_Fx_nitro_type_heat => Get(nameof(Lighting_Fx_nitro_type_heat));
     public static string Lighting_Fx_nitro_type_rainbow => Get(nameof(Lighting_Fx_nitro_type_rainbow));
@@ -662,6 +668,7 @@ public static class Strings
     public static string Lighting_Fx_sci_reactor => Get(nameof(Lighting_Fx_sci_reactor));
     public static string Lighting_Fx_sci_scan_beam => Get(nameof(Lighting_Fx_sci_scan_beam));
     public static string Lighting_Fx_sci_terminal => Get(nameof(Lighting_Fx_sci_terminal));
+    public static string Lighting_Fx_screen_mirror => Get(nameof(Lighting_Fx_screen_mirror));
     public static string Lighting_Fx_snake => Get(nameof(Lighting_Fx_snake));
     public static string Lighting_Fx_snow => Get(nameof(Lighting_Fx_snow));
     public static string Lighting_Fx_spc_black_hole => Get(nameof(Lighting_Fx_spc_black_hole));

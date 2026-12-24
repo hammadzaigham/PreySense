@@ -112,13 +112,14 @@ public static class LightingCategoryIds
     public const string Celebrations = "Celebrations";
     public const string Handy = "Handy";
     public const string Music = "Music";
+    public const string Screen = "Screen";
     public const string Typing = "Typing";
     public const string Keyboard = "Built into the keyboard";
 
     public static IReadOnlyList<string> Order { get; } =
     [
         Basic, Animated, Ambient, Patterns, Nature, Space, Retro, SciFi,
-        Celebrations, Handy, Music, Typing, Keyboard
+        Celebrations, Handy, Music, Screen, Typing, Keyboard
     ];
 
     public static string CategoryResourceKey(string category) => category switch
@@ -134,6 +135,7 @@ public static class LightingCategoryIds
         Celebrations => "Lighting_Cat_Celebrations",
         Handy => "Lighting_Cat_Handy",
         Music => "Lighting_Cat_Music",
+        Screen => "Lighting_Cat_Screen",
         Typing => "Lighting_Cat_Typing",
         Keyboard => "Lighting_Cat_Keyboard",
         _ => "Lighting_Cat_Basic"
@@ -152,6 +154,7 @@ public static class LightingCategoryIds
         Celebrations => "Lighting_CatDesc_Celebrations",
         Handy => "Lighting_CatDesc_Handy",
         Music => "Lighting_CatDesc_Music",
+        Screen => "Lighting_CatDesc_Screen",
         Typing => "Lighting_CatDesc_Typing",
         Keyboard => "Lighting_CatDesc_Keyboard",
         _ => "Lighting_CatDesc_Basic"
@@ -481,7 +484,7 @@ public sealed record LightingEffectDescriptor(
     }
 
     public bool CanEditAsAnimation =>
-        !IsHardwareEffect && !UsesAudio && !UsesKeys
+        !IsHardwareEffect && !UsesAudio && !UsesKeys && Category != LightingCategoryIds.Screen
         && Id is not ("mode" or "static" or "custom" or "animation");
 
     public override string ToString() => LocalizedName;

@@ -83,6 +83,7 @@ namespace PreySense.Frontend.Services
             _lightingEngine = new Lazy<UnifiedLightingEngine>(() =>
             {
                 var engine = new UnifiedLightingEngine(
+                    enableScreenCapture: true,
                     keySourceFactory: static () => new PreySenseKeyPressSource(),
                     idleDurationMsProvider: static () => unchecked((uint)Environment.TickCount - KeyboardActivity.LastKeyTick));
                 engine.IdleTimeoutSeconds = _kbdTimeoutSeconds;
