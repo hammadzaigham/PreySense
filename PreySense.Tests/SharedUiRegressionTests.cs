@@ -1,4 +1,3 @@
-using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -9,6 +8,8 @@ namespace PreySense.Tests;
 
 [TestClass]
 [TestCategory("UI")]
+// These tests pump nested dispatcher frames and temporarily change application resources.
+[DoNotParallelize]
 public class SharedUiRegressionTests
 {
     [TestMethod]
@@ -38,7 +39,7 @@ public class SharedUiRegressionTests
     }
 
     [TestMethod]
-    public void HoverBrushPreservesHueAndSettlesOnAuthoritativeBrush() => OnSta(window =>
+    public void HoverBrushPreservesHueAndSettlesOnAuthoritativeBrush() => WithWindow(window =>
     {
         var border = new Border();
         var normal = Brushes.Transparent;
@@ -98,7 +99,7 @@ public class SharedUiRegressionTests
     });
 
     [TestMethod]
-    public void HoverBrushImmediateWhenReducedMotionOrUnloaded() => OnSta(window =>
+    public void HoverBrushImmediateWhenReducedMotionOrUnloaded() => WithWindow(window =>
     {
         var border = new Border { Width = 40, Height = 24 };
         var normal = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x18));
@@ -132,7 +133,7 @@ public class SharedUiRegressionTests
     }
 
     [TestMethod]
-    public void SubtleDangerButton_HoverFillAndForegroundResetAcrossThemes() => OnSta(window =>
+    public void SubtleDangerButton_HoverFillAndForegroundResetAcrossThemes() => WithWindow(window =>
     {
         var resources = new ResourceDictionary();
         var frontend = typeof(PreySense.Frontend.App).Assembly;
@@ -163,9 +164,8 @@ public class SharedUiRegressionTests
                      PreySense.Core.Configuration.ApplicationTheme.Light
                  })
         {
-            // ThemeManager writes Application.Current.Resources; use a persistent STA Application.
-            var app = WpfTestApplication.Ensure();
-            WpfTestApplication.Invoke(() => ThemeManager.Apply(theme, persist: false));
+            var app = Application.Current!;
+            ThemeManager.Apply(theme, persist: false);
             foreach (string key in new[] { "ButtonRaisedBgBrush", "DangerBrush", "DangerPressedBrush", "TextPrimaryBrush" })
                 resources[key] = app.Resources[key];
 
@@ -201,7 +201,7 @@ public class SharedUiRegressionTests
     });
 
     [TestMethod]
-    public void ContentSizedWindowGrowsScrollsAndShrinksWithinMonitorLimit() => OnSta(window =>
+    public void ContentSizedWindowGrowsScrollsAndShrinksWithinMonitorLimit() => WithWindow(window =>
     {
         var stack = new StackPanel();
         var section = new Border { Height = 10000, Visibility = Visibility.Collapsed };
@@ -248,8 +248,10 @@ public class SharedUiRegressionTests
     });
 
     [TestMethod]
-    public void WindowPlacement_ClampsOffscreenPositionAtShowAndPreservesValidPositionOnReopen() => OnSta(window =>
+    public void WindowPlacement_ClampsOffscreenPositionAtShowAndPreservesValidPositionOnReopen() => WithWindow(window =>
     {
+        Assert.AreSame(WpfTestApplication.Ensure().Dispatcher, window.Dispatcher,
+            "Windows using WindowChrome must share the application dispatcher.");
         double desktopRight = SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth;
         var work = SystemParameters.WorkArea;
         window.WindowStartupLocation = WindowStartupLocation.Manual;
@@ -269,7 +271,7 @@ public class SharedUiRegressionTests
     });
 
     [TestMethod]
-    public void WindowPlacement_FirstShowCentersContentSizedWindowWithExistingHandle() => OnSta(window =>
+    public void WindowPlacement_FirstShowCentersContentSizedWindowWithExistingHandle() => WithWindow(window =>
     {
         window.Height = double.NaN;
         window.SizeToContent = SizeToContent.Height;
@@ -288,7 +290,7 @@ public class SharedUiRegressionTests
     });
 
     [TestMethod]
-    public void WindowPlacement_OwnedWindowUsesOwnerCenter() => OnSta(owner =>
+    public void WindowPlacement_OwnedWindowUsesOwnerCenter() => WithWindow(owner =>
     {
         var work = SystemParameters.WorkArea;
         owner.WindowStartupLocation = WindowStartupLocation.Manual;
@@ -334,13 +336,17 @@ public class SharedUiRegressionTests
                 ShowCancelButton = false,
                 ShowActivated = false
             };
-            shortDialog.Show();
-            shortDialog.UpdateLayout();
-            Assert.AreEqual(SizeToContent.WidthAndHeight, shortDialog.SizeToContent);
-            Assert.IsGreaterThanOrEqualTo(380, shortDialog.ActualWidth);
-            Assert.IsLessThanOrEqualTo(560, shortDialog.ActualWidth);
-            double shortHeight = shortDialog.ActualHeight;
-            shortDialog.Close();
+            double shortHeight;
+            try
+            {
+                shortDialog.Show();
+                shortDialog.UpdateLayout();
+                Assert.AreEqual(SizeToContent.WidthAndHeight, shortDialog.SizeToContent);
+                Assert.IsGreaterThanOrEqualTo(380, shortDialog.ActualWidth);
+                Assert.IsLessThanOrEqualTo(560, shortDialog.ActualWidth);
+                shortHeight = shortDialog.ActualHeight;
+            }
+            finally { shortDialog.Close(); }
 
             var longDialog = new PreySense.Frontend.Views.CustomModalDialog
             {
@@ -350,13 +356,16 @@ public class SharedUiRegressionTests
                 ShowCancelButton = true,
                 ShowActivated = false
             };
-            longDialog.Show();
-            longDialog.UpdateLayout();
-            Assert.IsGreaterThanOrEqualTo(380, longDialog.ActualWidth);
-            Assert.IsLessThanOrEqualTo(560, longDialog.ActualWidth);
-            Assert.IsGreaterThan(shortHeight, longDialog.ActualHeight);
-            Assert.IsLessThanOrEqualTo(longDialog.MaxHeight + 1, longDialog.ActualHeight);
-            longDialog.Close();
+            try
+            {
+                longDialog.Show();
+                longDialog.UpdateLayout();
+                Assert.IsGreaterThanOrEqualTo(380, longDialog.ActualWidth);
+                Assert.IsLessThanOrEqualTo(560, longDialog.ActualWidth);
+                Assert.IsGreaterThan(shortHeight, longDialog.ActualHeight);
+                Assert.IsLessThanOrEqualTo(longDialog.MaxHeight + 1, longDialog.ActualHeight);
+            }
+            finally { longDialog.Close(); }
         }
         finally
         {
@@ -386,7 +395,7 @@ public class SharedUiRegressionTests
     [TestMethod]
     public void CachedControls_InvalidateAndRenderOnBrushAndDimensionChanges()
     {
-        OnSta(window =>
+        WithWindow(window =>
         {
             var icon = new PreySense.Frontend.Controls.ThemedIcon
             {
@@ -477,26 +486,18 @@ public class SharedUiRegressionTests
         return frame;
     }
 
-    private static void OnSta(Action<Window> test)
+    // WindowChrome shares property descriptors across windows. Create and close
+    // every test window on the same dispatcher as the dialogs it runs alongside.
+    private static void WithWindow(Action<Window> test) => WpfTestApplication.Invoke(() =>
     {
-        Exception? failure = null;
-        var thread = new Thread(() =>
+        var window = new Window
         {
-            var window = new Window
-            {
-                Width = 280, Height = 180, ShowActivated = false, ShowInTaskbar = false,
-                WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize
-            };
-            try { test(window); }
-            catch (Exception ex) { failure = ex; }
-            finally { window.Close(); }
-        }) { IsBackground = true };
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(15)));
-        if (failure is not null)
-            ExceptionDispatchInfo.Capture(failure).Throw();
-    }
+            Width = 280, Height = 180, ShowActivated = false, ShowInTaskbar = false,
+            WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize
+        };
+        try { test(window); }
+        finally { window.Close(); }
+    });
 
     [TestMethod]
     public void GamesWindow_SteamGridDbRow_UsesRoundedPasswordBoxWithoutSaveOrClearButtons()
@@ -519,7 +520,7 @@ public class SharedUiRegressionTests
     }
 
     [TestMethod]
-    public void Motion_IsExpanded_RapidTogglingCompletesWithoutStuckState() => OnSta(window =>
+    public void Motion_IsExpanded_RapidTogglingCompletesWithoutStuckState() => WithWindow(window =>
     {
         var panel = new StackPanel
         {
