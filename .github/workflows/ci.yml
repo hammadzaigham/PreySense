@@ -43,8 +43,8 @@ jobs:
         shell: pwsh
         run: |
           $sourceScript = Get-Content -LiteralPath 'tools/hardware-research/Collect-HardwareReport.ps1' -Raw
-          if (!$sourceScript.Contains('$ScriptVersion = ''1.3.2''')) {
-            throw 'Collector source is not version 1.3.2.'
+          if (!$sourceScript.Contains('$ScriptVersion = ''1.3.4''')) {
+            throw 'Collector source is not version 1.3.4.'
           }
           if (!$sourceScript.Contains('(?<![0-9A-Fa-f][:-])') -or !$sourceScript.Contains('(?![:-][0-9A-Fa-f])')) {
             throw 'Collector is missing the ERM4/XRAM-safe MAC redaction expression.'
@@ -55,29 +55,30 @@ jobs:
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $archive = [IO.Compression.ZipFile]::OpenRead($zipPath)
           try {
+            if ($null -eq $archive.GetEntry('Create Report.cmd')) { throw 'Report launcher is missing from the package.' }
             $entry = $archive.GetEntry('Collect-HardwareReport.ps1')
             if ($null -eq $entry) { throw 'Collector script is missing from the package.' }
             $reader = [IO.StreamReader]::new($entry.Open())
             try { $packaged = $reader.ReadToEnd() } finally { $reader.Dispose() }
-            if (!$packaged.Contains('$ScriptVersion = ''1.3.2''')) { throw 'Packaged collector version mismatch.' }
+            if (!$packaged.Contains('$ScriptVersion = ''1.3.4''')) { throw 'Packaged collector version mismatch.' }
             if (!$packaged.Contains('(?<![0-9A-Fa-f][:-])') -or !$packaged.Contains('(?![:-][0-9A-Fa-f])')) {
               throw 'Packaged collector is missing the ERM4/XRAM-safe redaction fix.'
             }
           }
           finally { $archive.Dispose() }
-          $versioned = 'dist/probe/PreySense-Probe-v1.3.2.zip'
+          $versioned = 'dist/probe/PreySense-Probe-v1.3.4.zip'
           Copy-Item -LiteralPath $zipPath -Destination $versioned
           $hash = (Get-FileHash -LiteralPath $versioned -Algorithm SHA256).Hash.ToLowerInvariant()
-          Set-Content -LiteralPath "$versioned.sha256" -Value "$hash  PreySense-Probe-v1.3.2.zip" -Encoding ascii
-      - name: Upload standalone Probe v1.3.2 package
+          Set-Content -LiteralPath "$versioned.sha256" -Value "$hash  PreySense-Probe-v1.3.4.zip" -Encoding ascii
+      - name: Upload standalone Probe v1.3.4 package
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
-          name: PreySense-Probe-v1.3.2
+          name: PreySense-Probe-v1.3.4
           path: |
             dist/probe/PreySense-Probe.zip
             dist/probe/PreySense-Probe.zip.sha256
-            dist/probe/PreySense-Probe-v1.3.2.zip
-            dist/probe/PreySense-Probe-v1.3.2.zip.sha256
+            dist/probe/PreySense-Probe-v1.3.4.zip
+            dist/probe/PreySense-Probe-v1.3.4.zip.sha256
           if-no-files-found: error
           retention-days: 30

@@ -88,10 +88,15 @@ PreySense detects your laptop model, BIOS/EC versions, and firmware interfaces b
 
 See the [Hardware Compatibility Matrix](docs/hardware/compatibility-matrix.md) for exact firmware hashes, supported variants, and open blockers.
 
-## Reporting issues & hardware evidence
+## Reporting issues
 
-- **Bug reports & feature requests:** Check [existing issues](https://github.com/hammadzaigham/PreySense/issues) and open an issue with your laptop model, PreySense version, BIOS/EC version, and steps to reproduce.
-- **Unsupported hardware / new model requests:** Download [PreySense-Probe.zip](https://github.com/hammadzaigham/PreySense-Diagnostics/releases/latest/download/PreySense-Probe.zip), run `Collect-HardwareReport.ps1` as Administrator, review `SUMMARY.md` and the ZIP for personal data, and attach the report to a [Hardware Support Request](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml). See the [Hardware Probe User Guide](tools/hardware-research/USER-GUIDE.md).
+Check [existing issues](https://github.com/hammadzaigham/PreySense/issues) first. **Reports missing the required files or steps won’t get a reply.** I need enough detail to reproduce the problem or check whether your laptop supports the feature.
+
+- [Report an app bug](https://github.com/hammadzaigham/PreySense/issues/new?template=bug_report.yml) with your model, exact PreySense version, steps and what happened. Attach `preysense.log` from beside `PreySense.exe` or `%LOCALAPPDATA%\PreySense`. If startup fails before a log is created, include the error instead.
+- For [hardware problems and new model requests](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml), attach the log and the ZIP created by [PreySense Probe](https://github.com/hammadzaigham/PreySense-Diagnostics/releases/latest/download/PreySense-Probe.zip). Follow the [quick start](tools/hardware-research/USER-GUIDE.md#quick-start) to generate it. The in-app summary alone isn’t enough.
+- [Suggest a feature](https://github.com/hammadzaigham/PreySense/issues/new?template=feature_request.yml) for general improvements to the app.
+
+Review files for personal information before uploading. Attach files instead of pasting their contents. Never share `preysense.json` or API keys.
 
 ## Build from source
 

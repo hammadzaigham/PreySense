@@ -175,6 +175,41 @@ public sealed class FactoryBoostTests
         Assert.HasCount(count, memory.Writes);
     }
 
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void CompalFactoryPolicyAllowsDiscoveryButNeverGrantsWriteOwnership(bool neo)
+    {
+        const ulong address = ClubmanFanReference.PecmMmioBaseAddress;
+        using var memory = new Memory();
+        var bytes = memory.Bytes;
+        bytes[address + 0x37] = bytes[address + 0x3A] = 0;
+        bytes[address + 0x21] = bytes[address + 0x22] = 0;
+        bytes[address + 3] = 0;
+        if (neo) bytes[address + 0x350] = 8;
+        Assert.IsFalse(CompalFanBoost.TryReadProfile(memory, neo, out _, out _));
+
+        bytes[address + 3] = 0x50;
+        Assert.IsTrue(CompalFanBoost.TryReadProfile(memory, neo, out bool? variant, out string reason), reason);
+        Assert.AreEqual(neo ? true : (bool?)null, variant);
+        Assert.IsFalse(CompalFanBoost.TryUpdate(memory, 20, 30));
+        bytes[address + 0x21] = 0x30;
+        Assert.IsFalse(CompalFanBoost.TryUpdate(memory, 20, 30));
+        bytes[address + 0x22] = 0xFF;
+        Assert.IsFalse(CompalFanBoost.TryReadProfile(memory, neo, out _, out _));
+        Assert.IsFalse(CompalFanBoost.TryUpdate(memory, 20, 30));
+        bytes[address + 0x22] = 0x04;
+        bytes[address + 0x21] = 0x10;
+        bytes[address + 0x350] = 0xFF;
+        Assert.AreEqual(!neo, CompalFanBoost.TryReadProfile(memory, neo, out _, out _));
+        bytes[address + 0x350] = 0;
+        Assert.IsTrue(CompalFanBoost.TryReadProfile(memory, neo, out variant, out _));
+        Assert.AreEqual(neo ? false : (bool?)null, variant);
+        bytes[address + 0x37] = 101;
+        Assert.IsFalse(CompalFanBoost.TryReadProfile(memory, neo, out _, out _));
+        Assert.IsEmpty(memory.Writes);
+    }
+
     private sealed class Memory : IPhysicalMemoryByteAccess
     {
         public readonly Dictionary<ulong, byte> Bytes = [];

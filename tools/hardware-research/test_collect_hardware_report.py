@@ -1,10 +1,9 @@
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import unittest
-
+from pathlib import Path
 
 POWERSHELL = shutil.which("pwsh") or shutil.which("powershell")
 
@@ -149,29 +148,37 @@ if ($null -eq $decoded) { 'null' } else { $decoded | ConvertTo-Json -Depth 5 -Co
                 )
                 self.assertEqual(result.stdout.strip(), "null")
 
-    def test_max_fan_measurement_skips_when_starting_mode_is_unknown(self):
+    def test_fan_report_keeps_current_readings_without_running_a_fan_test(self):
         script = r"""
 $ErrorActionPreference = 'Stop'
-$ast = [System.Management.Automation.Language.Parser]::ParseFile(
-    (Join-Path (Get-Location) 'Collect-HardwareReport.ps1'), [ref]$null, [ref]$null)
-$measurement = $ast.EndBlock.Statements | Where-Object {
-    $_ -is [System.Management.Automation.Language.IfStatementAst] -and
-    $_.Extent.Text.StartsWith('if ($MeasureFans)')
+$source = Get-Content -LiteralPath ./Collect-HardwareReport.ps1 -Raw
+$ast = [System.Management.Automation.Language.Parser]::ParseInput($source, [ref]$null, [ref]$null)
+$parameters = $ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }
+if ('MeasureFans' -in $parameters -or 'FanSampleTimeoutSeconds' -in $parameters -or $source.Contains('0x820009')) {
+    throw 'Max fan testing must not be offered by the collector.'
 }
-function Get-Process {}
+$ValidateCompassBoost = $false
 function Invoke-AcerWmiMethod { throw 'Unexpected hardware request' }
-$MeasureFans = $true
-$FanControlStatus = 'supported'
-foreach ($mode in $null, '0xFF') {
-    $AcerWmiReport = @{gamingFunction = @{currentMode = $mode}}
-    $FansReport = @{maxFanMeasurement = @{status = ''; note = ''; executed = $false}}
-    . ([scriptblock]::Create($measurement.Extent.Text))
-    Write-Output $FansReport.maxFanMeasurement.status
-    Write-Output $FansReport.maxFanMeasurement.executed
+function Write-CollectorLog {}
+$AcerWmiReport = @{
+    gamingFunction = @{
+        present = $true
+        methods = @('SetGamingFanBehavior')
+        supportedModes = @('Balanced')
+        sensors = @{cpuFanRpm = 2100; gpuFanRpm = 1900; cpuTempC = 49; gpuTempC = 47}
+    }
+    apgeAction = @{present = $false}
 }
+$start = $source.IndexOf('#region 5. Fan Capabilities')
+$end = $source.IndexOf('$Capabilities.Add(', $start)
+. ([scriptblock]::Create($source.Substring($start, $end - $start)))
+$FansReport | ConvertTo-Json -Depth 6 -Compress
 """
-        result = self.run_collector_fixture(script)
-        self.assertEqual(result.stdout.splitlines(), ["unavailable", "False", "unavailable", "False"])
+        report = json.loads(self.run_collector_fixture(script).stdout)
+        self.assertNotIn("maxFanMeasurement", report)
+        self.assertNotIn("compassBoostValidation", report)
+        self.assertEqual(report["baselineSensors"]["cpuFanRpm"], 2100)
+        self.assertEqual(report["baselineSensors"]["gpuFanRpm"], 1900)
 
     def test_vbios_version_survives_redaction(self):
         # Load only the pure formatting functions. The collector entry point requires elevation.
@@ -613,8 +620,11 @@ ConvertTo-Json -InputObject $samples -Compress
         self.assertEqual(redacted["erm4HexDump"], "01-02-03-04-05-06-07-08-FF-FF-BB-BB")
 
     def run_collector_fixture(self, script):
+        if POWERSHELL is None:
+            self.skipTest("PowerShell is required for collector tests")
         result = subprocess.run(
             [POWERSHELL, "-NoProfile", "-Command", script],
+            check=False,
             cwd=Path(__file__).resolve().parent,
             env={key: value for key, value in os.environ.items() if key.casefold() != "psmodulepath"},
             capture_output=True,

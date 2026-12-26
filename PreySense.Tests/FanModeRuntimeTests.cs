@@ -968,8 +968,34 @@ public class FanModeRuntimeTests
         finally { Run(vm, "DisposeFanTelemetry"); }
     }
 
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task NeoPerformanceEditorUsesQualifiedSoftwareCurveWithoutWritingFans(bool qualified)
+    {
+        var hardware = new RecordingFans
+        {
+            FanReferenceIdentity = new("Predator PHN16-72", "V1.20", "1.15") { BoardProduct = "EQE_RTX" },
+            RomBoostQualified = qualified,
+            IsDirectEcBoostSupported = qualified,
+            TestMode = 4
+        };
+        var vm = Create(hardware);
+        await vm.EnsureFanCapabilitiesProbedAsync();
+        var profile = vm.LoadFanProfile(4);
+        Assert.AreEqual(qualified, profile.RomCurve is not null);
+        Assert.AreEqual(qualified, vm.SupportsFanCurvesFor(4, profile));
+        Assert.AreEqual(qualified, vm.GetFanControlDiagnostics().RpmEditorAvailable);
+        Assert.IsFalse(vm.UsesFanSliders(4));
+        Assert.IsFalse(vm.SupportsFirmwareFanCurve(4));
+        Assert.IsEmpty(hardware.Calls);
+    }
+
     private sealed class RecordingFans : MockHardwareService, IHardwareService
     {
+        public bool RomBoostQualified { get; init; }
+        public bool TryQualifyRomBoost() => RomBoostQualified;
+        public CompalFanCurve? GetRomFanCurve(byte mode) => RomBoostQualified ? CompalFanCurve.ForNeo(mode, false) : null;
         public bool IsDirectEcBoostSupported { get; set; } = true;
         public bool IsZpcFirmwareFanTableSupported { get; init; }
         public byte TestMode { get; init; } = 1;

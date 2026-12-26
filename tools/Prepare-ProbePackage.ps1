@@ -23,6 +23,7 @@ if ((Test-Path -LiteralPath $zipPath) -or (Test-Path -LiteralPath $checksumPath)
 
 $files = [ordered]@{
     'README.md'                    = 'tools/hardware-research/USER-GUIDE.md'
+    'Create Report.cmd'            = 'tools/hardware-research/Create Report.cmd'
     'Collect-HardwareReport.ps1'    = 'tools/hardware-research/Collect-HardwareReport.ps1'
     'Extract-FirmwareInfo.ps1'      = 'tools/hardware-research/Extract-FirmwareInfo.ps1'
     'Get-AcerFirmwarePackage.ps1'   = 'tools/hardware-research/Get-AcerFirmwarePackage.ps1'
@@ -37,7 +38,7 @@ foreach ($source in $files.Values) {
     }
 }
 
-Add-Type -AssemblyName System.IO.Compression.FileSystem
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $archive = [IO.Compression.ZipFile]::Open($zipPath, [IO.Compression.ZipArchiveMode]::Create)
 try {
     foreach ($entry in $files.GetEnumerator()) {

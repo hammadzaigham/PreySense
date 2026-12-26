@@ -1,5 +1,5 @@
-name: Feature Request
-description: Suggest a new feature or improvement for PreySense
+name: Suggest a feature
+description: Share an idea that would make PreySense easier to use.
 title: "[Feature]: "
 labels:
   - enhancement
@@ -7,38 +7,29 @@ body:
   - type: markdown
     attributes:
       value: |
-        Have an idea to make PreySense better? Describe the use case and what you would like to see.
+        Need support for your laptop or a missing control? [Use the hardware form](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml) and attach your report.
 
   - type: textarea
     id: problem_use_case
     attributes:
-      label: Problem / Use Case
-      description: What problem are you trying to solve, or what workflow would this improve?
-      placeholder: "When I am ..., I want to ... so that ..."
+      label: What are you trying to do?
+      description: What gets in the way today?
     validations:
       required: true
 
   - type: textarea
     id: proposed_feature
     attributes:
-      label: Proposed Feature
-      description: Describe how the feature should work from a user perspective.
+      label: What would you like PreySense to do?
+      description: Give an example of how you’d use it.
     validations:
       required: true
 
-  - type: input
-    id: hardware_context
+  - type: upload
+    id: screenshot
     attributes:
-      label: Laptop Model / Hardware Context (if applicable)
-      description: Include your Predator model or relevant hardware details if this relates to specific sensors, keys, lighting, or power/fan controls.
-      placeholder: "e.g. PHN16S-71, 4-zone RGB keyboard, RTX 4070"
+      label: Add a screenshot (optional)
+      description: Hide any personal details first.
     validations:
       required: false
-
-  - type: textarea
-    id: alternatives
-    attributes:
-      label: Alternatives or Additional Context
-      description: Any workarounds, screenshots, or references to other tools.
-    validations:
-      required: false
+      accept: ".png,.jpg,.jpeg,.webp"

@@ -257,7 +257,7 @@ public partial class MainViewModel
         var caps = FanHardwareCapabilities.TryGetVerified(identity);
         bool firmwareTableSupported = SupportsFirmwareFanCurve(ActivePowerMode);
         var mechanisms = new System.Collections.Generic.List<string>();
-        if (_hw.IsDirectEcBoostSupported) mechanisms.Add("Direct EC Boost (ERAM)");
+        if (_hw.IsDirectEcBoostSupported) mechanisms.Add(_romBoost ? "Direct EC Boost (PECM)" : "Direct EC Boost (ERAM)");
         if (firmwareTableSupported) mechanisms.Add("Firmware Table");
         if (caps?.HybridAbsoluteSoftwareSupported == true) mechanisms.Add("Hybrid Absolute Software");
         if (resolved.HasVerifiedReference || resolved.HasReadOnlyPreview) mechanisms.Add("Factory Reference (display)");
@@ -318,7 +318,7 @@ public partial class MainViewModel
                 MeasuredMaxCpuRpm = cal?.CpuMeasuredMaxRpm,
                 MeasuredMaxGpuRpm = cal?.GpuMeasuredMaxRpm,
                 CalibrationStatus = calStatus,
-                RpmEditorAvailable = resolved.HasVerifiedReference,
+                RpmEditorAvailable = resolved.HasVerifiedReference || (_romBoost && _hw.GetRomFanCurve(ActivePowerMode) is not null),
                 CoolBoostSupported = _coolBoostSupported,
                 CoolBoostEnabled = _coolBoostSupported ? _coolBoostEnabled : null,
                 NativeFanTableSupported = firmwareTableSupported,

@@ -203,11 +203,7 @@ namespace PreySense.Frontend
             if (_hwndSource is not null)
             {
                 _globalHotkeys = new GlobalHotkeyRegistration(_hwndSource, InvokeHotkey);
-                _sessionPowerWatcher = new SessionPowerWatcher(_hwndSource, state =>
-                {
-                    if (vm.OnSessionDisplayChanged(state))
-                        _builtInKeyboardWatcher?.RecoverAfterWake();
-                }, power =>
+                _sessionPowerWatcher = new SessionPowerWatcher(_hwndSource, vm.OnSessionDisplayChanged, power =>
                 {
                     if (vm.OnSessionPowerChanged(power))
                         _builtInKeyboardWatcher?.RecoverAfterWake();

@@ -1,35 +1,19 @@
 ﻿<#
 .SYNOPSIS
-    Standalone PreySense hardware research collector.
+    Create a hardware report to attach to a PreySense issue.
 
 .DESCRIPTION
-    Collects system identity, CPU/GPU/chipset/PCI IDs, ACPI tables, Acer WMI
-    classes and safe read-only capabilities, EC discovery, fan capabilities
-    (with optional -MeasureFans opt-in), CPU/GPU power & MUX capabilities,
-    display EDID & refresh rates, keyboard lighting, battery controls, and
-    PreySenseDriver status.
-
-    Outputs a timestamped PreySense-HardwareReport-<timestamp>/ directory and
-    one ZIP archive for manual sharing. Requires Administrator privileges.
+    Reads the laptop model, firmware, devices and current settings. The
+    standard report leaves fan speeds and power modes alone. Nothing is
+    uploaded. Review the new ZIP for personal details before sharing it.
 
 .PARAMETER OutputRoot
     Parent directory where the timestamped report directory and ZIP archive
     will be created. Defaults to the current working directory.
 
-.PARAMETER MeasureFans
-    Opt-in switch. Set both fans to OEM Auto before running. The test saves
-    the operating mode and available CoolBoost state, temporarily sets fans
-    to Max, and samples CPU/GPU fan RPMs until stabilized or timeout. It
-    attempts to restore Auto, the saved operating mode, and CoolBoost.
-    Never runs by default.
-
 .PARAMETER ValidateCompassBoost
     PHN16-71 BIOS V1.20 / EC 1.05 only. Separately opt in to a short,
     conservative OEM WMI Custom percentage test with readback and Auto restoration.
-
-.PARAMETER FanSampleTimeoutSeconds
-    Maximum seconds to sample fan RPMs when -MeasureFans is specified.
-    Defaults to 20 seconds.
 
 #>
 [CmdletBinding()]
@@ -38,8 +22,6 @@ param(
     [string]$OutputRoot = (Get-Location).Path,
 
     [Parameter()]
-    [switch]$MeasureFans,
-    [Parameter()]
     [switch]$ValidateCompassBoost,
 
     [switch]$AcquireOfficialFirmware,
@@ -47,17 +29,12 @@ param(
     [switch]$IncludeComparisonFirmware,
     [switch]$IncludeUnrecognizedFirmware,
 
-    [Parameter()]
-    [ValidateRange(5, 60)]
-    [int]$FanSampleTimeoutSeconds = 20,
-
     [Parameter(DontShow)]
     [switch]$ElevationRequested
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Continue'
-if ($MeasureFans -and $ValidateCompassBoost) { throw 'Run the Max and Compass boost validations separately.' }
 
 #region Redaction & Logging Helpers
 
@@ -199,9 +176,10 @@ if (-not (Test-IsAdministrator)) {
     # Preserve trailing backslashes before the closing native argument quote.
     $outputArgument = $OutputRoot -replace '(\\+)$', '$1$1'
     $arguments = "-NoProfile -File `"$PSCommandPath`" -OutputRoot `"$outputArgument`" -ElevationRequested"
-    if ($MeasureFans) {
-        $arguments += " -MeasureFans -FanSampleTimeoutSeconds $FanSampleTimeoutSeconds"
+    if ((Get-ExecutionPolicy -Scope Process) -eq 'Bypass') {
+        $arguments = "-ExecutionPolicy Bypass $arguments"
     }
+    Write-Host 'Select Yes when Windows asks for permission to read your hardware details.'
     if ($ValidateCompassBoost) { $arguments += ' -ValidateCompassBoost' }
     if ($AcquireOfficialFirmware) { $arguments += " -AcquireOfficialFirmware" }
     if ($IncludeComparisonFirmware) { $arguments += " -IncludeComparisonFirmware" }
@@ -210,16 +188,16 @@ if (-not (Test-IsAdministrator)) {
         $child = Start-Process -FilePath (Join-Path $PSHOME $hostExe) -ArgumentList $arguments -Verb RunAs -Wait -PassThru -ErrorAction Stop
     }
     catch {
-        throw "Administrator elevation failed. Approve the Windows UAC prompt or open PowerShell as Administrator and retry. $($_.Exception.Message)"
+        throw "Could not start the report. Run it again and select Yes when Windows asks for permission. $($_.Exception.Message)"
     }
     if ($child.ExitCode -ne 0) {
-        throw "The elevated hardware collector failed (exit code $($child.ExitCode)). Run from an Administrator PowerShell window to see its error output."
+        throw "Could not finish the report (error $($child.ExitCode)). Please include this error in your issue."
     }
-    Write-Host "Hardware collection complete. Find the report ZIP in $OutputRoot."
+    Write-Host "Report ready. Review the newest PreySense-HardwareReport-*.zip in $OutputRoot before attaching it."
     return
 }
 
-$ScriptVersion = '1.3.2'
+$ScriptVersion = '1.3.4'
 $Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $ReportName = "PreySense-HardwareReport-$Timestamp"
 
@@ -561,7 +539,8 @@ function Parse-PciIds {
 
 #endregion
 
-Write-CollectorLog -Level 'INFO' -Message "Starting PreySense hardware research collector v$ScriptVersion (MeasureFans=$($MeasureFans.IsPresent), IsAdmin=$(Test-IsAdministrator))"
+Write-Host 'Reading your laptop details. Please leave this window open.'
+Write-CollectorLog -Level 'INFO' -Message "Starting PreySense Probe v$ScriptVersion."
 
 $IsAdmin = $true
 $Capabilities = [System.Collections.Generic.List[object]]::new()
@@ -835,6 +814,7 @@ catch {
 
 #region 4. Acer WMI Discovery & Safe Read-Only Queries
 
+Write-Host 'Checking which controls your laptop supports.'
 Write-CollectorLog -Level 'INFO' -Message 'Discovering Acer WMI classes and running safe read-only queries...'
 $gamingCls = $null
 $AcerWmiReport = [ordered]@{
@@ -997,7 +977,7 @@ catch {
 
 #endregion
 
-#region 5. Fan Capabilities & Optional -MeasureFans
+#region 5. Fan Capabilities
 
 Write-CollectorLog -Level 'INFO' -Message 'Evaluating fan capabilities...'
 $CoolBoostStatus = 'unsupported'
@@ -1042,12 +1022,6 @@ $FansReport = [ordered]@{
         cpuTempC  = $AcerWmiReport.gamingFunction.sensors['cpuTempC']
         gpuTempC  = $AcerWmiReport.gamingFunction.sensors['gpuTempC']
     }
-    maxFanMeasurement     = [ordered]@{
-        executed = $false
-        status   = 'unverified'
-        note     = 'Run with -MeasureFans to temporarily set Max fan mode, sample stabilized RPMs, and restore original settings.'
-        samples  = @()
-    }
 }
 
 if ($ValidateCompassBoost) {
@@ -1063,125 +1037,6 @@ if ($ValidateCompassBoost) {
     finally {
         if ($ownsControllerMutex) { $controllerMutex.ReleaseMutex() }
         $controllerMutex.Dispose()
-    }
-}
-
-if ($MeasureFans) {
-    $activeControllers = @(Get-Process -Name 'PreySense', 'PredatorSense', 'NitroSense' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ProcessName -Unique)
-    if ($activeControllers.Count -gt 0) {
-        $FansReport.maxFanMeasurement.status = 'unavailable'
-        $FansReport.maxFanMeasurement.note = "Active fan controller detected ($($activeControllers -join ', ')). Close it first so -MeasureFans does not compete with it."
-    }
-    elseif ($FanControlStatus -ne 'supported') {
-        $FansReport.maxFanMeasurement.status = 'unsupported'
-        $FansReport.maxFanMeasurement.note = 'SetGamingFanBehavior not supported on this machine.'
-    }
-    elseif ($AcerWmiReport.gamingFunction.currentMode -notmatch '^0x(0[01456])$') {
-        $FansReport.maxFanMeasurement.status = 'unavailable'
-        $FansReport.maxFanMeasurement.note = 'Skipped Max because a known starting performance mode could not be captured for restoration.'
-    }
-    else {
-        Write-CollectorLog -Level 'INFO' -Message "Starting -MeasureFans test (timeout=${FanSampleTimeoutSeconds}s)..."
-        $origMode = [Convert]::ToByte($AcerWmiReport.gamingFunction.currentMode.Substring(2), 16)
-        $origCoolBoost = $CoolBoostEnabled
-        $samples = [System.Collections.Generic.List[object]]::new()
-        $stabilized = $false
-
-        try {
-            # 0x820009 = Max fan mode (0x410009 = Auto, 0xC30009 = Custom)
-            $maxRes = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'SetGamingFanBehavior' -InputValue 0x820009
-            if (-not $maxRes.ok) {
-                $FansReport.maxFanMeasurement.status = 'failed'
-                $FansReport.maxFanMeasurement.note = "Failed to set Max fan behavior (0x820009): $($maxRes.error)"
-            }
-            else {
-                $FansReport.maxFanMeasurement.executed = $true
-                $sw = [System.Diagnostics.Stopwatch]::StartNew()
-                $stableCount = 0
-                $prevCpu = -1
-                $prevGpu = -1
-
-                while ($sw.Elapsed.TotalSeconds -lt $FanSampleTimeoutSeconds) {
-                    Start-Sleep -Seconds 1
-                    $cRpm = Read-AcerGamingSensor -SensorId 0x02 -Unavailable -1
-                    $gRpm = Read-AcerGamingSensor -SensorId 0x06 -Unavailable -1
-
-                    $samples.Add([ordered]@{
-                        elapsedSec = [math]::Round($sw.Elapsed.TotalSeconds, 1)
-                        cpuFanRpm  = $cRpm
-                        gpuFanRpm  = $gRpm
-                    })
-
-                    if ($cRpm -gt 0 -and $gRpm -gt 0 -and $prevCpu -gt 0 -and $prevGpu -gt 0 -and
-                        [math]::Abs($cRpm - $prevCpu) -le 100 -and
-                        [math]::Abs($gRpm - $prevGpu) -le 100) {
-                        $stableCount++
-                        if ($stableCount -ge 3) {
-                            $stabilized = $true
-                            break
-                        }
-                    }
-                    else {
-                        $stableCount = 0
-                    }
-                    $prevCpu = $cRpm
-                    $prevGpu = $gRpm
-                }
-                $sw.Stop()
-                $validCpu = @($samples | Where-Object { $_.cpuFanRpm -gt 0 } | ForEach-Object { $_.cpuFanRpm })
-                $validGpu = @($samples | Where-Object { $_.gpuFanRpm -gt 0 } | ForEach-Object { $_.gpuFanRpm })
-                $FansReport.maxFanMeasurement.status = if ($validCpu.Count -eq 0 -and $validGpu.Count -eq 0) {
-                    'failed'
-                } elseif ($stabilized) {
-                    'verified_stabilized'
-                } else {
-                    'timeout_peak'
-                }
-                $FansReport.maxFanMeasurement.stabilized = $stabilized
-                $FansReport.maxFanMeasurement.samples = $samples.ToArray()
-                $FansReport.maxFanMeasurement.stabilizedCpuRpm = if ($stabilized -and $validCpu.Count -gt 0) { $validCpu[-1] } else { $null }
-                $FansReport.maxFanMeasurement.stabilizedGpuRpm = if ($stabilized -and $validGpu.Count -gt 0) { $validGpu[-1] } else { $null }
-                $FansReport.maxFanMeasurement.peakCpuRpm = if ($validCpu.Count -gt 0) { ($validCpu | Measure-Object -Maximum).Maximum } else { $null }
-                $FansReport.maxFanMeasurement.peakGpuRpm = if ($validGpu.Count -gt 0) { ($validGpu | Measure-Object -Maximum).Maximum } else { $null }
-                $FansReport.maxFanMeasurement.note = if ($stabilized) {
-                    "Stabilized after $([math]::Round($sw.Elapsed.TotalSeconds, 1))s ($($samples.Count) samples)."
-                } else {
-                    "Timed out at $([math]::Round($sw.Elapsed.TotalSeconds, 1))s before stabilization; peak RPM recorded."
-                }
-            }
-        }
-        catch {
-            $FansReport.maxFanMeasurement.status = 'failed'
-            $FansReport.maxFanMeasurement.note = $_.Exception.Message
-            Write-CollectorLog -Level 'ERROR' -Message "-MeasureFans failed: $($_.Exception.Message)"
-        }
-        finally {
-            # Restore Auto fan behavior (0x410009) and original operating mode / CoolBoost
-            $restoreFan = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'SetGamingFanBehavior' -InputValue 0x410009
-            $restoreMode = $null
-            if ($null -ne $origMode) {
-                $payload = [uint64](0x0B -bor (([uint64]$origMode) -shl 8))
-                $restoreMode = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'SetGamingMiscSetting' -InputValue $payload
-            }
-            $restoreCb = $null
-            if ($CoolBoostStatus -eq 'supported' -and $null -ne $origCoolBoost) {
-                $cbPayload = if ($origCoolBoost) { 0x10007 } else { 0x0007 }
-                $restoreCb = Invoke-AcerWmiMethod -ClassName 'APGeAction' -MethodName 'SetFunction' -InputValue $cbPayload
-            }
-            $restoreAllOk = $restoreFan.ok -and ($null -eq $restoreMode -or $restoreMode.ok) -and ($null -eq $restoreCb -or $restoreCb.ok)
-            $FansReport.maxFanMeasurement.restored = [ordered]@{
-                allOk         = $restoreAllOk
-                fanAutoOk     = $restoreFan.ok
-                operatingMode = if ($restoreMode) { $restoreMode.ok } else { $null }
-                coolBoostOk   = if ($restoreCb) { $restoreCb.ok } else { $null }
-            }
-            if (-not $restoreAllOk) {
-                $FansReport.maxFanMeasurement.note += ' WARNING: Fan/mode restoration failed; verify Auto fan mode manually.'
-                Write-CollectorLog -Level 'ERROR' -Message "Fan restoration failed: fanAuto=$($restoreFan.ok), mode=$(if($restoreMode){$restoreMode.ok}else{'n/a'})."
-            } else {
-                Write-CollectorLog -Level 'INFO' -Message "Restored fan Auto=$($restoreFan.ok)."
-            }
-        }
     }
 }
 
@@ -2152,6 +2007,8 @@ catch {
 
 #region 10. Optional Extract-FirmwareInfo.ps1 Invocation
 
+Write-Host 'Checking firmware and preparing the ZIP file.'
+
 $FirmwareReport = [ordered]@{
     status = 'unavailable'
     scriptPath = 'tools/hardware-research/Extract-FirmwareInfo.ps1'
@@ -2537,6 +2394,8 @@ if ($CpuReport.preySenseDriver.status -eq 'supported' -and ('PreySenseEcProbe' -
     } catch { $CpuReport.acpiEcMemory.detail = $_.Exception.Message }
 }
 
+# Never tell the launcher a report is ready if writing any file or the archive fails.
+$ErrorActionPreference = 'Stop'
 Write-SafeJson -Data $HardwareJson -Path (Join-Path $ReportDir 'hardware.json')
 Write-SafeJson -Data $CapabilitiesJson -Path (Join-Path $ReportDir 'capabilities.json')
 Write-SafeJson -Data $AcerWmiReport -Path (Join-Path $ReportDir 'acer-wmi.json')
@@ -2555,7 +2414,7 @@ $cpuNames = ($CpuReport.processors | ForEach-Object { "- $($_.name) ($($_.number
 
 $productName = if ($SystemInfo.product) { $SystemInfo.product.name }
 $SummaryMd = @"
-# PreySense Hardware Research Report
+# PreySense hardware report
 
 - **Generated (UTC)**: $($SystemInfo.collectedAtUtc)
 - **Collector Version**: $ScriptVersion
@@ -2572,10 +2431,11 @@ $cpuNames
 ## GPUs
 $gpuNames
 
-## Lighting discovery
-The lighting capability rows distinguish Acer SMBIOS/WMI discovery from HID PnP candidates and read-only HID descriptor inspection (``UsagePage``, report byte lengths, Feature Report IDs, and read-only ``GetFeature(0xA1)`` targets on ``0xFF5A``). The probe does not exercise lighting writes.
+## What the report found
 
-## Capability Matrix
+These checks show which controls the laptop reports. They cannot tell whether
+a light turned on or a setting worked. Describe what you saw in your issue.
+
 | Capability | Status | Detail |
 | --- | --- | --- |
 $capRows
@@ -2584,7 +2444,7 @@ $capRows
 - ``hardware.json`` - System identity, EC discovery, keyboard lighting, battery, PCI IDs
 - ``capabilities.json`` - Normalized capability matrix (``supported``, ``unsupported``, ``unavailable``, ``unverified``, ``failed``)
 - ``acer-wmi.json`` - ``root\wmi`` Acer classes, methods, and safe read-only probes
-- ``fans.json`` - Fan modes, CoolBoost, native fan table probe, optional ``-MeasureFans`` RPM samples, and optional ``-ValidateCompassBoost`` write/readback/restoration results
+- ``fans.json`` - Fan controls, current fan speeds and temperatures
 - ``cpu.json`` - CPU topology, Intel host bridge PCI IDs, thermal services, and ``PreySenseDriver`` status
 - ``gpu.json`` - GPU adapters, NVPCF, ``nvidia-smi`` power/vBIOS, and MUX/DDS status
 - ``display.json`` - Monitor EDID metadata (serials redacted) and supported display modes
@@ -2597,9 +2457,11 @@ $capRows
 Write-CollectorLog -Level 'INFO' -Message 'Collection complete.'
 [System.IO.File]::WriteAllLines($LogPath, $script:LogEntries, [System.Text.UTF8Encoding]::new($false))
 
-Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem -ErrorAction Stop
 [System.IO.Compression.ZipFile]::CreateFromDirectory(
     $ReportDir, $ZipPath, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+Write-Host "Report ready. Review this ZIP for personal details before attaching it:"
+Write-Host $ZipPath
 
 [PSCustomObject]@{
     ReportDirectory = $ReportDir

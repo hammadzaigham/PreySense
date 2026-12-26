@@ -524,8 +524,9 @@ namespace PreySense.Frontend.Services
 
         public bool TrySetFactoryBoost(byte mode, int group, byte cpu, byte gpu)
         {
-            _activeFanBoostTransport = "Direct EC Boost (ERAM)";
-            return _romBoost.IsAvailable ? _romBoost.TrySetBoost(cpu, gpu) : _etron.TrySetBoost(mode, group, cpu, gpu);
+            bool compal = _romBoost.IsAvailable;
+            _activeFanBoostTransport = compal ? "Direct EC Boost (PECM)" : "Direct EC Boost (ERAM)";
+            return compal ? _romBoost.TrySetBoost(cpu, gpu) : _etron.TrySetBoost(mode, group, cpu, gpu);
         }
 
         public string ActiveFanBoostTransport => _activeFanBoostTransport;
@@ -934,7 +935,6 @@ namespace PreySense.Frontend.Services
         }
 
         public bool IsRgbAvailable => _lightingDiscoveryCompleted ? _isRgbAvailable : (_wmi.IsEnekRgbAvailable || _wmi.OemLighting.HasKeyboard);
-        public bool RequiresDisplayWakeLightingRecovery => _wmi.OemLighting.RequiresDisplayWakeRecovery;
         public System.Collections.Generic.IReadOnlyList<LightingDeviceInfo> DiscoverLightingDevices(bool refresh = false) =>
             _wmi.OemLighting.Discover(refresh: refresh);
         public int? TryGetLightingDeviceBrightness(string deviceId) =>

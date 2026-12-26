@@ -1,14 +1,14 @@
-blank_issues_enabled: true
+blank_issues_enabled: false
 contact_links:
   - name: User Guide & Documentation
     url: https://github.com/hammadzaigham/PreySense/blob/main/docs/user-guide/README.md
     about: Setup guide, fan curves, lighting, games, and troubleshooting
   - name: Hardware & Lighting Compatibility
     url: https://github.com/hammadzaigham/PreySense/blob/main/docs/hardware/compatibility-matrix.md
-    about: Check supported Acer Predator/Nitro models, EC families, and verification limits
+    about: Check which controls work on your Predator or Nitro laptop
   - name: Lighting Device Compatibility
     url: https://github.com/hammadzaigham/PreySense/blob/main/docs/hardware/lighting_devices.md
-    about: Check supported RGB keyboards, light bars, logos, and verification limits
+    about: Check which keyboards, light bars and logos are supported
   - name: Releases
     url: https://github.com/hammadzaigham/PreySense/releases
     about: Download the latest PreySense release and read release notes

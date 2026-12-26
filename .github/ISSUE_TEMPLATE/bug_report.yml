@@ -1,5 +1,5 @@
-name: Bug Report
-description: Report a bug, crash, or unexpected behavior in PreySense
+name: Report an app bug
+description: The app crashes, won’t open or behaves differently than you expected.
 title: "[Bug]: "
 labels:
   - bug
@@ -7,94 +7,55 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting an issue with PreySense! Please fill out the details below so we can reproduce and diagnose it quickly.
+        Is this about fans, lights, charging or another laptop control? [Use the hardware form](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml).
+
+        **I won’t reply without steps and an attachment.** Remove personal details before uploading. Never share `preysense.json` or passwords.
 
   - type: input
     id: preysense_version
     attributes:
-      label: PreySense Version
-      description: Version shown in Settings or the release tag you downloaded.
-      placeholder: "e.g. v3.4.3"
+      label: PreySense version
+      description: Check Settings or the download page for the exact number.
+      placeholder: "v3.4.8"
     validations:
       required: true
 
   - type: input
     id: laptop_model
     attributes:
-      label: Laptop Model
-      description: Exact Acer Predator model name (e.g. from PredatorSense, msinfo32, or the bottom label).
-      placeholder: "e.g. PHN16S-71, PHN16-71, PHN16-73"
+      label: Laptop model
+      description: Open System Information in Windows and look for System Model.
+      placeholder: "PHN16-72"
     validations:
       required: true
 
   - type: input
     id: windows_version
     attributes:
-      label: Windows Version
-      description: Windows edition and OS build (run `winver` to check).
-      placeholder: "e.g. Windows 11 24H2 (Build 26100)"
+      label: Windows version and build
+      description: Press Windows + R, type `winver` and press Enter.
+      placeholder: "Windows 11 24H2, build 26100"
     validations:
       required: true
-
-  - type: dropdown
-    id: area
-    attributes:
-      label: Affected Area
-      options:
-        - Performance Modes / WMI
-        - CPU / GPU Power Tuning (PreySenseDriver)
-        - Fan Control
-        - Lighting (Keyboard / Logo / Light Bar / Mode Key)
-        - GPU Mode / Refresh Rate
-        - Telemetry Overlay
-        - Games & Game Launcher
-        - UI / Tray / Startup / Settings
-        - Release Download / Windows Security
-        - Other
-    validations:
-      required: false
 
   - type: textarea
     id: steps_to_reproduce
     attributes:
-      label: Steps to Reproduce
-      description: Clear, numbered steps to trigger the issue.
+      label: What did you try and what happened?
+      description: Include what you expected and roughly when it happened.
       placeholder: |
-        1. Launch PreySense as Administrator
-        2. Open '...'
-        3. Click '...'
-        4. Observe '...'
+        1. I opened Games at 08:20.
+        2. I chose a cover image and clicked Save.
+        3. I expected the new cover to appear, but the window closed and the old cover stayed.
     validations:
       required: true
 
-  - type: textarea
-    id: expected_vs_actual
+  - type: upload
+    id: log
     attributes:
-      label: Expected vs. Actual Behavior
-      description: Describe what you expected to happen and what actually happened.
-      placeholder: |
-        **Expected:** ...
-        **Actual:** ...
-    validations:
-      required: true
-
-  - type: textarea
-    id: logs_and_config
-    attributes:
-      label: Diagnostics, Logs & Configuration
+      label: Attach your PreySense log
       description: |
-        In PreySense, open **Settings → Hardware Diagnostics → Copy Report** and paste the sanitized Markdown report here.
-        You may also attach or paste relevant lines from `preysense.json` next to `PreySense.exe` (or your published output folder) and `preysense.log` beside the executable (or `%LOCALAPPDATA%\PreySense\preysense.log` if the install directory is not writable). Please redact personal paths and never paste SteamGridDB API keys.
-        For antivirus reports, include the exact detection name, affected filename, release URL, and whether Windows Security blocked or quarantined it.
-        For startup failures, include whether PreySense still opens manually and the Last Run Result for the PreySense task in Task Scheduler.
-      render: markdown
+        Look for `preysense.log` in the same folder as `PreySense.exe`. If it’s missing, open `%LOCALAPPDATA%\PreySense` in File Explorer. If the app never started, attach a screenshot of the error instead.
     validations:
-      required: false
-
-  - type: checkboxes
-    id: checks
-    attributes:
-      label: Pre-flight Checks
-      options:
-        - label: I am running PreySense as Administrator.
-        - label: Official Predator Sense is closed / not conflicting with PreySense.
+      required: true
+      accept: ".log,.txt,.zip,.png,.jpg,.jpeg"

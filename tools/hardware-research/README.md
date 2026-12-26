@@ -4,20 +4,9 @@ Standalone PowerShell hardware research collector for Acer Nitro / Predator lapt
 
 **End users:** download [PreySense-Probe.zip](https://github.com/hammadzaigham/PreySense-Diagnostics/releases/latest/download/PreySense-Probe.zip) and follow the [user guide](USER-GUIDE.md). This README is the field reference for maintainers and advanced contributors.
 
-## Quick Start
+## Collect a report
 
-```powershell
-# Standard read-only collection (safe default; does not change fan or power modes)
-powershell -ExecutionPolicy Bypass -File .\tools\hardware-research\Collect-HardwareReport.ps1
-
-# Optional: save to a specific parent directory
-powershell -ExecutionPolicy Bypass -File .\tools\hardware-research\Collect-HardwareReport.ps1 -OutputRoot .\artifacts
-
-# Optional: select OEM Auto and close PreySense/PredatorSense before measuring Max fan RPMs
-powershell -ExecutionPolicy Bypass -File .\tools\hardware-research\Collect-HardwareReport.ps1 -MeasureFans
-```
-
-The collector requires Administrator privileges and requests elevation through UAC. The default run includes ACPI binaries exposed by Windows, excluding licensing tables, and always creates one ZIP for manual sharing.
+Use **Create Report.cmd** in the latest Probe package. It runs the standard collector and opens the Reports folder. The standard run leaves fan and power modes unchanged. It includes the ACPI tables exposed by Windows except for licensing tables. Use `OutputRoot` to select a different output folder in automated runs.
 
 ## Capability Status Taxonomy
 
@@ -28,7 +17,7 @@ Every probe in `capabilities.json` and `SUMMARY.md` uses a five-state taxonomy s
 | `supported` | Hardware/interface is present and responded as expected. |
 | `unsupported` | Hardware/interface is confirmed absent or not applicable on this model. |
 | `unavailable` | Interface exists or may exist, but is currently inaccessible (e.g., driver not running, dGPU asleep, optional script absent). |
-| `unverified` | Interface markers exist, but behavior cannot be confirmed without opt-in testing (e.g., `-MeasureFans`) or driver runtime. |
+| `unverified` | The interface exists but the available evidence cannot confirm its behavior. |
 | `failed` | Probe threw an unexpected error; error details are recorded in `logs/collector.log` and `capabilities.json`. |
 
 ## Output Structure (`PreySense-HardwareReport-<timestamp>/` + `.zip`)
@@ -80,7 +69,6 @@ Normalized capability matrix using the 5-state taxonomy (`supported`, `unsupport
 | `coolBoost` | `APGeAction` (`0x0007`, `0x0207`) | Detect CoolBoost support and current state. |
 | `nativeFanTable` | `AcerGamingFunction.GetGamingFanTable` / `SetGamingFanTable` | Check if firmware exposes native fan table methods. |
 | `baselineSensors` | `AcerGamingFunction.GetGamingSysInfo` | Baseline idle/current RPMs and temperatures. |
-| `maxFanMeasurement` | Opt-in `-MeasureFans` from OEM Auto | Records RPM ramp samples until stabilization or timeout, then attempts to restore Auto and the captured operating mode and CoolBoost settings. |
 
 ### `cpu.json`
 | Field | Source | Research Purpose |
@@ -132,3 +120,33 @@ The acquisition catalog records verified Acer download IDs and the PHN16-71 V1.2
 The report analyzer compares coherent PHN16-71 EC 1.05 snapshots from multiple archives against supplied EC payloads. JSON output records the stride, stage count, FANM value, exact-match offset and EC payload hash. A byte match does not enable runtime fan control.
 
 NVIDIA reports query the enforced limit separately when the driver supports that field. ACPI output includes exported binaries and the parsed table-header index. Full AML disassembly is outside the collector.
+
+## Follow-up checks for maintainers
+
+### PHN16-71 fan mode follow-up
+
+If a maintainer already has your report and only needs the mode-to-table mapping, attach the requested report ZIP with the `liveEcXram` object in `fans.json`. On AC power, leave fan control in OEM Auto and select an available performance mode using the normal Acer controls. Wait for the mode change to settle, then create a standard report. Keep the mode unchanged during collection. Repeat for the requested modes and restore your original mode afterward.
+
+Label each ZIP with the selected mode, BIOS and EC versions, and AC or battery state. A usable excerpt has `tableCoherent: true`, a nonempty `stableWmiMode`, and `raw0800Hex`. If coherence fails, repeat after the system settles. These captures establish table selection and do not require any custom fan table or adapter power writes.
+
+### PHN16-71 experimental WMI fan test
+
+Use only on a PHN16-71 with BIOS V1.20 / EC 1.05. Connect AC, leave the system idle with both fans in Auto, and exit fan-control applications. Run `pwsh -NoProfile -File .\Collect-HardwareReport.ps1 -ValidateCompassBoost`. Keep the performance mode unchanged until the run ends.
+
+The optional test issues one 10% Custom request per fan through Acer WMI. It reports the starting mode, command responses, percentage readback, RPM and temperature samples, and verified Auto restoration in `fans.json` under `compassBoostValidation`. If Auto restoration fails, use the OEM utility to restore Auto and confirm the starting performance mode before loading the system.
+
+### PHN16-71 adapter power follow-up
+
+If a maintainer asks for adapter evidence, export Diagnostics from the PreySense desktop app and attach a text file containing only the relevant rows under **Battery & AC Adapter**. Include **Active Power Inlet**, **USB-C Negotiated Contract**, **EC ACTP Class / Fw Barrel Label**, and **Charger InputCurrent staging**. Keep unavailable entries as shown. Label each sample with the BIOS and EC versions, the connector in use, and the adapter's rated wattage. Sample the normal barrel adapter and USB-C separately if both connections are already supported on your machine. Leave power presets at their existing settings.
+
+The raw ACTP code is in parentheses in the ACTP row. The adjacent firmware label and charger staging value do not measure adapter watts. If you already have an input-power measurement, label its source and include it separately.
+
+## EC research when normal extraction fails
+
+For an EC investigation, leave the existing PreySenseDriver service running, select OEM Auto fans, and avoid changing performance modes during collection. Close other hardware tools accessing the same EC ports. The Probe does not start a stopped driver or unlock an unknown controller.
+
+The `-IncludeUnrecognizedFirmware` option includes a copy of a bounded existing Insyde .fd/.cap update file when no EC payload was recognized, together with its SHA-256. It is not an SPI dump or NVRAM extraction. Review the ZIP before sharing; the copied binary is not text-redacted.
+
+The collector reports raw ITE chip-ID observations (including failures), active XRAM fan table bytes where the existing EC2I interface is available, and independent read-only ERAM power bytes / ERM4 profile-window captures for the DSDT-confirmed Discovery_RTX and FPACE_PTB boards. Stable mode and matching double-read evidence are recorded separately. An unsuccessful ITE probe does not prove there is no EC. A successful XRAM capture is live data, not the entire EC program image.
+
+For multiple modes, collect one report per manually selected mode. Do not run fan-control writes or firmware updates during collection.

@@ -536,43 +536,23 @@ namespace PreySense.Frontend.ViewModels
         }
 
         // The HWND delivers all transitions on the dispatcher, including while hidden.
-        private enum SleepPhase { Initial, Suspended, DisplayReturned, BackgroundWake, Resumed }
+        private enum SleepPhase { Initial, Suspended, BackgroundWake, Resumed }
         private volatile SleepPhase _sleepPhase;
         private int _sleepGeneration;
         private bool _displayOff;
         private bool _resumePending;
         internal Task SessionResumeTask { get; private set; } = Task.CompletedTask;
 
-        // Return true only for a genuine wake so the window can renew Raw Input.
-        internal bool OnSessionDisplayChanged(int state)
+        // Display changes gate screen capture and unattended resumes. Only a
+        // Windows power broadcast starts recovery or renews keyboard input.
+        internal void OnSessionDisplayChanged(int state)
         {
-            if (_disposed) return false;
-            if (state == 0)
-            {
-                if (_displayOff) return false;
-                _displayOff = true;
-                if (_hw is ProductionHardwareService prod) prod.LightingEngine.SetDisplayOff(true);
-                if (_hw.RequiresDisplayWakeLightingRecovery)
-                    Interlocked.Increment(ref _modeLightingRestoreRevision);
-                return false;
-            }
-
-            // Ignore initial On, dimming, and duplicate notifications. A normal resume owns recovery.
-            if (state != 1 || !_displayOff) return false;
-            _displayOff = false;
-            if (_hw is ProductionHardwareService lighting) lighting.LightingEngine.SetDisplayOff(false);
-            if (_sleepPhase == SleepPhase.BackgroundWake)
-            {
+            if (_disposed || state is not (0 or 1) || _displayOff == (state == 0)) return;
+            _displayOff = state == 0;
+            if (!_displayOff && _sleepPhase == SleepPhase.BackgroundWake)
                 QueueSessionResume();
-                return false; // Raw Input was already renewed on automatic resume.
-            }
-            // Keep keyboard recovery available even if a matching power broadcast never arrives.
-            if (_sleepPhase == SleepPhase.Suspended) _sleepPhase = SleepPhase.DisplayReturned;
-            if (!_hw.RequiresDisplayWakeLightingRecovery || !IsKeyboardLightingEnabled) return true;
-
-            AppLogger.Info($"Session display woke (PID {Environment.ProcessId}). Scheduling EC keyboard lighting recovery.");
-            ScheduleHotkeyLightingRestoreAfterModeSwitch(reapplySavedLightingOnResume: true);
-            return true;
+            else if (_sleepPhase != SleepPhase.Suspended && _hw is ProductionHardwareService prod)
+                prod.LightingEngine.SetDisplayOff(_displayOff);
         }
 
         internal bool OnSessionPowerChanged(SessionPowerEvent power)
@@ -602,7 +582,6 @@ namespace PreySense.Frontend.ViewModels
                 return false;
             }
 
-            bool renewInput = _sleepPhase != SleepPhase.DisplayReturned;
             Interlocked.Increment(ref _modeLightingRestoreRevision);
             AppLogger.Info($"System power transition: {power} (PID {Environment.ProcessId}).");
             PreySense.Core.Services.CpuUsageMonitor.InvalidateBaseline();
@@ -617,7 +596,7 @@ namespace PreySense.Frontend.ViewModels
                 _sleepPhase = SleepPhase.BackgroundWake;
             else
                 QueueSessionResume();
-            return renewInput;
+            return true;
         }
 
         private void QueueSessionResume()

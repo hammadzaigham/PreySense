@@ -146,25 +146,69 @@ public class ClubmanRgbProtocolTests
     {
         var memory = new FakePhysicalMemory { ByteValue = 0x40 };
         bool clearDuringWrite = false;
+        int litZoneWrites = 0;
         using var keyboard = new AcerEcLightingDevice(new(2, 81, true, false, 3), 0, 3,
             (method, _) =>
             {
+                if (method == "SetGamingRgbKb" && memory.ByteValue == 0x50) litZoneWrites++;
                 if (method != "SetGamingKBBacklight" || !clearDuringWrite) return;
                 Assert.AreEqual((byte)0x50, memory.ByteValue);
                 memory.ByteValue = 0x40;
+                clearDuringWrite = false;
             }, schema: new(true, true), physicalMemoryProvider: () => memory, requiresPseeEnable: true);
         keyboard.ResetPlatformEnablementVerification();
         keyboard.ApplyFrameColors([0, 0, 0], 100);
         Assert.IsTrue(keyboard.VerifyPseeReadback().Verified);
+        litZoneWrites = 0;
         memory.ByteValue = 0x40;
         clearDuringWrite = true;
         keyboard.ApplyFrameColors([0, 0xff, 0], 100);
         Assert.AreEqual((byte)0x50, memory.ByteValue);
+        Assert.AreEqual(3, litZoneWrites, "Replay all zones after restoring the dropped flag.");
         int reads = memory.ReadCount;
-        clearDuringWrite = false;
         keyboard.ApplyFrameColors([0, 0, 0], 100);
         keyboard.ApplyFrameColors([1, 2, 3], 100);
         Assert.AreEqual(reads, memory.ReadCount);
+    }
+
+    [TestMethod]
+    public void Resume_AlreadyEnabledBitAloneDoesNotConfirmKeyboardOutput()
+    {
+        var memory = new FakePhysicalMemory { ByteValue = 0x50 };
+        using var keyboard = new AcerEcLightingDevice(new(2, 81, true, false, 3), 0, 3,
+            (_, _) => { }, schema: new(true, true), physicalMemoryProvider: () => memory, requiresPseeEnable: true);
+        keyboard.ResetPlatformEnablementVerification();
+        Assert.IsFalse(keyboard.VerifyPseeReadback().Verified);
+        keyboard.ApplyFrameColors([0x11, 0x22, 0x33], 80);
+        Assert.IsTrue(keyboard.VerifyPseeReadback().Verified);
+        keyboard.ResetPlatformEnablementVerification();
+        Assert.IsFalse(keyboard.VerifyPseeReadback().Verified);
+        keyboard.ApplyMode(1, 3, 75, 1, 0xAA, 0xBB, 0xCC);
+        Assert.IsTrue(keyboard.VerifyPseeReadback().Verified);
+        Assert.AreEqual(0, memory.WriteCount);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Phn1672Logo_ReplaysOnceWhenEnablementDropsAndRollsBackPersistentFailure(bool persistent)
+    {
+        var memory = new FakePhysicalMemory { ByteValue = 0x41 };
+        var calls = new List<string>();
+        using var logo = new AcerEcLightingDevice(new(2, 91, true, false, 4),
+            AcerEcLightingDevice.CoverLogoSideSelector, 1, (method, _) =>
+            {
+                calls.Add(method);
+                if (method == "SetGamingLEDBehavior" && (persistent || calls.Count == 2))
+                    memory.ByteValue = 0x41;
+            }, physicalMemoryProvider: () => memory, requiresPseeEnable: true);
+        if (persistent)
+            Assert.ThrowsExactly<InvalidOperationException>(() => logo.ApplyColors([0xFF], 100));
+        else
+            logo.ApplyColors([0xFF], 100);
+        CollectionAssert.AreEqual(new[] { "SetGamingLEDColor", "SetGamingLEDBehavior",
+            "SetGamingLEDColor", "SetGamingLEDBehavior" }, calls);
+        Assert.AreEqual(persistent ? (byte)0x41 : (byte)0x51, memory.ByteValue);
     }
 
     [TestMethod]
@@ -179,6 +223,38 @@ public class ClubmanRgbProtocolTests
     public void LogoEnablement_RequiresMatchingProductAndBoard(string product, string board, bool expected)
     {
         Assert.AreEqual(expected, AcerEcLightingProtocol.RequiresLogoPsee(product, board));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Phn1672Logo_ChecksSavedEffectAndColorWithoutPollingFrames(bool persistent)
+    {
+        var memory = new FakePhysicalMemory { ByteValue = 0x40 };
+        int writes = 0, reads = 0;
+        using var logo = new AcerEcLightingDevice(new(2, 91, true, false, 4),
+            AcerEcLightingDevice.CoverLogoSideSelector, 1, (_, _) => writes++,
+            physicalMemoryProvider: () => memory, requiresPseeEnable: true,
+            readLogo: method =>
+            {
+                reads++;
+                if (method == "GetGamingLEDBehavior") return writes == 2 ? 1UL : 3UL;
+                Assert.AreEqual("GetGamingLEDColor", method);
+                return persistent ? 0UL : 0x0564332211UL;
+            });
+        void Apply() => logo.ApplyMode(3, 5, 100, 0, 0x11, 0x22, 0x33);
+        if (persistent)
+        {
+            Assert.ThrowsExactly<InvalidOperationException>(Apply);
+            Assert.AreEqual((byte)0x40, memory.ByteValue);
+        }
+        else
+        {
+            Apply();
+            Assert.AreEqual(4, writes);
+            logo.ApplyFrameColors([0x112233], 80);
+        }
+        Assert.AreEqual(4, reads);
     }
 
     [TestMethod]
@@ -407,7 +483,6 @@ public class ClubmanRgbProtocolTests
             physicalMemoryProvider: () => memory,
             requiresPseeEnable: true))
         {
-            Assert.IsTrue(device.RequiresDisplayWakeRecovery);
             device.ApplyColors([0x11u, 0x22u, 0x33u], 100);
             Assert.AreEqual((byte)0x34, memory.ByteValue, "Post-WMI PSEE readback must detect the cleared bit and re-enable it.");
             Assert.AreEqual(2, memory.WriteCount);
@@ -427,7 +502,6 @@ public class ClubmanRgbProtocolTests
         using var nonClubman = new AcerEcLightingDevice(
             caps, 0, 3, (_, _) => { }, schema: schema, physicalMemoryProvider: () => memory, requiresPseeEnable: false);
         var notApplicable = nonClubman.VerifyPseeReadback();
-        Assert.IsFalse(nonClubman.RequiresDisplayWakeRecovery);
         Assert.IsFalse(notApplicable.Supported);
         Assert.IsFalse(notApplicable.Verified);
     }

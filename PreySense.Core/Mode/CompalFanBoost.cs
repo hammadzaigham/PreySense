@@ -21,23 +21,49 @@ public sealed class CompalFanBoost(IDirectEcFanBoostWmiAdapter wmi)
     {
         _device = null;
         var identity = wmi.GetSystemIdentity();
-        if (!FanHardwareProfileRegistry.SupportsRomBoost(identity) ||
-            device is not { IsInitialized: true } ||
-            !AcerEramRegion.TryReadRegionBaseFromDsdt("PECM"u8, out ulong address) || address != Base ||
-            !device.ReadPhysicalByte(Cpu, out byte cpu) || cpu > 100 ||
-            !device.ReadPhysicalByte(Gpu, out byte gpu) || gpu > 100 ||
-            !device.ReadPhysicalByte(Base + ClubmanFanReference.FanBehaviorCpuOffset, out byte cpuMode) ||
-            !device.ReadPhysicalByte(Base + ClubmanFanReference.FanBehaviorGpuOffset, out byte gpuMode) ||
-            (cpuMode & ClubmanFanReference.CpuBehaviorMask) == 0 ||
-            (gpuMode & ClubmanFanReference.GpuBehaviorMask) == 0) return false;
-        _variant08 = null;
-        if (Phn1672FanReference.Matches(identity))
+        if (!FanHardwareProfileRegistry.SupportsRomBoost(identity)) return false;
+        if (device is not { IsInitialized: true })
+            return Unavailable("driver unavailable");
+        if (!AcerEramRegion.TryReadRegionBaseFromDsdt("PECM"u8, out ulong address) || address != Base)
+            return Unavailable("PECM mapping not verified");
+        if (!TryReadProfile(device, Phn1672FanReference.Matches(identity), out _variant08, out string reason))
+            return Unavailable(reason);
+        _device = device;
+        return true;
+
+        static bool Unavailable(string reason)
+        {
+            AppLogger.Warn($"Compal software fan curves unavailable: {reason}.");
+            return false;
+        }
+    }
+
+    internal static bool TryReadProfile(IPhysicalMemoryByteAccess memory, bool neo, out bool? variant08, out string reason)
+    {
+        variant08 = null;
+        reason = "invalid or unreadable fan requests";
+        if (!memory.ReadPhysicalByte(Cpu, out byte cpu) || cpu > 100 ||
+            !memory.ReadPhysicalByte(Gpu, out byte gpu) || gpu > 100) return false;
+
+        // Zero mode bits also follow factory policy. Custom ownership is checked
+        // after the OEM mode transition, never inferred from the startup mode.
+        reason = "unreadable fan behavior";
+        if (!memory.ReadPhysicalByte(Base + ClubmanFanReference.FanBehaviorCpuOffset, out byte cpuMode) || cpuMode == 0xFF ||
+            !memory.ReadPhysicalByte(Base + ClubmanFanReference.FanBehaviorGpuOffset, out byte gpuMode) || gpuMode == 0xFF)
+            return false;
+        reason = "empty PECM window";
+        if ((cpu | gpu | cpuMode | gpuMode) == 0 &&
+            (!memory.ReadPhysicalByte(Base + ClubmanFanReference.PseeOffset, out byte flags) || flags is 0 or 0xFF))
+            return false;
+
+        if (neo)
         {
             const ulong selector = Base + (Phn1672FanReference.RomVariantSelectorXram - Phn1672FanReference.XramMappedBase);
-            if (!device.ReadPhysicalByte(selector, out byte variant) || variant == 0xFF) return false;
-            _variant08 = variant == 0x08;
+            reason = "invalid or unreadable cooling selector";
+            if (!memory.ReadPhysicalByte(selector, out byte variant) || variant == 0xFF) return false;
+            variant08 = variant == 0x08;
         }
-        _device = device;
+        reason = string.Empty;
         return true;
     }
 
@@ -57,11 +83,11 @@ public sealed class CompalFanBoost(IDirectEcFanBoostWmiAdapter wmi)
     {
         bool OwnsCustom() =>
             memory.ReadPhysicalByte(Base + ClubmanFanReference.PseeOffset, out byte psee) &&
-            (psee & ClubmanFanReference.PseeEnableBitMask) != 0 &&
+            psee != 0xFF && (psee & ClubmanFanReference.PseeEnableBitMask) != 0 &&
             memory.ReadPhysicalByte(Base + ClubmanFanReference.FanBehaviorCpuOffset, out byte cpuMode) &&
-            (cpuMode & ClubmanFanReference.CpuBehaviorMask) == ClubmanFanReference.CpuBehaviorCustomBoost &&
+            cpuMode != 0xFF && (cpuMode & ClubmanFanReference.CpuBehaviorMask) == ClubmanFanReference.CpuBehaviorCustomBoost &&
             memory.ReadPhysicalByte(Base + ClubmanFanReference.FanBehaviorGpuOffset, out byte gpuMode) &&
-            (gpuMode & ClubmanFanReference.GpuBehaviorMask) == ClubmanFanReference.GpuBehaviorCustomBoost;
+            gpuMode != 0xFF && (gpuMode & ClubmanFanReference.GpuBehaviorMask) == ClubmanFanReference.GpuBehaviorCustomBoost;
 
         return FactoryBoostWriter.TryUpdate(memory, Cpu, Gpu, cpu, gpu, OwnsCustom);
     }
