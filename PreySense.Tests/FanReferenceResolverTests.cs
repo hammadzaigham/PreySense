@@ -249,7 +249,7 @@ public class FanReferenceResolverTests
         string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
         string script = File.ReadAllText(Path.Combine(repoRoot, "tools", "hardware-research", "Collect-HardwareReport.ps1"));
 
-        Assert.Contains("0x820009", script);
+        Assert.DoesNotContain("0x820009", script);
         Assert.Contains("0x410009", script);
         Assert.DoesNotContain("-InputValue 0xC30009", script);
         Assert.Contains("0x00 = 'Quiet'", script);
