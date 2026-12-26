@@ -10,6 +10,22 @@ namespace PreySense.Tests;
 public class HardwareDiagnosticsTests
 {
     [TestMethod]
+    public void MissingPcfDriverIsDistinctFromGpuTelemetryAndFactoryProfiles()
+    {
+        var probe = new FakeDiagnosticsProbe { HasNvidia = true, NvidiaPowerState = 1 };
+        string reason = GpuPowerCap.DescribePcfUnavailable(-6, "Missing");
+        var report = new HardwareDiagnosticsService(probe).Collect(new DiagnosticHardwareContext
+        {
+            IsModeGpuPowerTuningAvailable = true,
+            GpuPowerCapUnavailableReason = reason
+        });
+        var cap = report.Capabilities.Single(c => c.Key == "GpuPowerLimit");
+        Assert.AreEqual(DiagnosticCapabilityStatus.Unavailable, cap.Status);
+        Assert.AreEqual(reason, cap.Details);
+        Assert.AreNotEqual(reason, report.GpuDisplay!.GpuPowerRange);
+    }
+
+    [TestMethod]
     public void AdapterCapabilityDoesNotOverrideFailedRuntimeRegisterQualification()
     {
         var report = new HardwareDiagnosticsService(new FakeDiagnosticsProbe()).Collect(

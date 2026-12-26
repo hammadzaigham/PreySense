@@ -1,5 +1,6 @@
 using PreySense.Core.Hardware;
 using PreySense.Mode;
+using Calibration = PreySense.Mode.CompalFanBoost.Calibration;
 
 namespace PreySense.Tests;
 
@@ -190,8 +191,8 @@ public sealed class FactoryBoostTests
         Assert.IsFalse(CompalFanBoost.TryReadProfile(memory, neo, out _, out _));
 
         bytes[address + 3] = 0x50;
-        Assert.IsTrue(CompalFanBoost.TryReadProfile(memory, neo, out bool? variant, out string reason), reason);
-        Assert.AreEqual(neo ? true : (bool?)null, variant);
+        Assert.IsTrue(CompalFanBoost.TryReadProfile(memory, neo, out var variant, out string reason), reason);
+        Assert.AreEqual(neo ? Calibration.Neo08 : Calibration.Clubman, variant);
         Assert.IsFalse(CompalFanBoost.TryUpdate(memory, 20, 30));
         bytes[address + 0x21] = 0x30;
         Assert.IsFalse(CompalFanBoost.TryUpdate(memory, 20, 30));
@@ -201,12 +202,64 @@ public sealed class FactoryBoostTests
         bytes[address + 0x22] = 0x04;
         bytes[address + 0x21] = 0x10;
         bytes[address + 0x350] = 0xFF;
-        Assert.AreEqual(!neo, CompalFanBoost.TryReadProfile(memory, neo, out _, out _));
+        Assert.IsTrue(CompalFanBoost.TryReadProfile(memory, neo, out variant, out _));
+        Assert.AreEqual(neo ? Calibration.NeoUnknown : Calibration.Clubman, variant);
         bytes[address + 0x350] = 0;
         Assert.IsTrue(CompalFanBoost.TryReadProfile(memory, neo, out variant, out _));
-        Assert.AreEqual(neo ? false : (bool?)null, variant);
+        Assert.AreEqual(neo ? Calibration.NeoDefault : Calibration.Clubman, variant);
         bytes[address + 0x37] = 101;
         Assert.IsFalse(CompalFanBoost.TryReadProfile(memory, neo, out _, out _));
+        Assert.IsEmpty(memory.Writes);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Phn1672MissingSelectorKeepsFactoryCoolingAndUsesBothRomProfiles(bool returnedFf)
+    {
+        const ulong address = Phn1672FanReference.PecmMmioBaseAddress;
+        using var memory = new Memory();
+        var bytes = memory.Bytes;
+        bytes[address + 0x37] = bytes[address + 0x3A] = 0;
+        bytes[address + 0x21] = 0x10;
+        bytes[address + 0x22] = 0x04;
+        bytes[address + 3] = 0x10;
+        if (returnedFf) bytes[address + 0x350] = 0xFF;
+        Assert.IsTrue(CompalFanBoost.TryReadProfile(memory, true, out var calibration, out string detail));
+        Assert.AreEqual(returnedFf ? "returned 0xFF" : "read failed", detail);
+        Assert.AreEqual(Calibration.NeoUnknown, calibration);
+        Assert.IsNull(CompalFanBoost.CurveFor(0xFE, calibration));
+        foreach (byte mode in new byte[] { 0, 1, 4, 5, 6 })
+        {
+            var curve = CompalFanBoost.CurveFor(mode, calibration)!;
+            var first = CompalFanCurve.ForNeo(mode, true)!;
+            var second = CompalFanCurve.ForNeo(mode, false)!;
+            Assert.IsTrue(curve.UsesCombinedEstimate);
+            var points = curve.CreateDefaultPoints();
+            Assert.IsTrue(FanCurveProfile.HasValidSoftwareCoolingPoints(points));
+            foreach (bool gpu in new[] { false, true })
+            {
+                var temperatures = curve.Temperatures(gpu);
+                var targets = curve.Targets(gpu);
+                Assert.AreEqual(Math.Max(first.MaxRpm(gpu), second.MaxRpm(gpu)), curve.MaxRpm(gpu));
+                for (int t = 0; t <= 105; t++)
+                {
+                    int index = Array.FindLastIndex(temperatures, rise => rise <= t);
+                    int floor = index < 0 ? 0 : targets[index];
+                    Assert.AreEqual(floor, FanCurveFollower.FactoryCurveTarget(points, curve, t, gpu));
+                    Assert.AreEqual(0, curve.EstimateBoostPercentAtTemperature(t, floor, gpu));
+                    for (int boost = 0; boost <= 100; boost += 10)
+                    {
+                        int rpm = Math.Max(first.EstimateTargetRpmAtTemperature(t, boost, gpu),
+                            second.EstimateTargetRpmAtTemperature(t, boost, gpu));
+                        Assert.AreEqual(rpm, curve.EstimateTargetRpmAtTemperature(t, boost, gpu));
+                        int applied = curve.EstimateBoostPercentAtTemperature(t, rpm, gpu);
+                        Assert.AreEqual(rpm, curve.EstimateTargetRpmAtTemperature(t, applied, gpu));
+                    }
+                }
+            }
+        }
+        Assert.IsFalse(CompalFanBoost.TryUpdate(memory, 20, 30));
         Assert.IsEmpty(memory.Writes);
     }
 

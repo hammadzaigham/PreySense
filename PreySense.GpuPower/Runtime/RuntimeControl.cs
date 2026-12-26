@@ -16,7 +16,7 @@ public sealed record RecoveryAssessment(RuntimeState State, string Details)
 }
 
 public sealed record RuntimeQualification(bool CanWrite, string Details,
-    bool WireContractKnown = false);
+    bool WireContractKnown = false, int? PcfInitializationStatus = null);
 
 public sealed record RuntimeObservation(
     string Identity, string GpuName, string Driver, string Vbios, decimal? MaximumWatts,

@@ -66,7 +66,7 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
                 : !authorizedExperiment
                     ? "Write access is disabled on this read-only session."
                     : "PCF V2 Type 4 Bank 5 Runtime control ready.";
-            qualification = new(canWrite, qualDetails, true);
+            qualification = new(canWrite, qualDetails, true, pcf.InitializationStatus);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

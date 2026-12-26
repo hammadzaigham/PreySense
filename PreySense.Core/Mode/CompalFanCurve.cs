@@ -41,27 +41,43 @@ public sealed class CompalFanCurve : IFanBoostReference
 
     private readonly Channel _cpu;
     private readonly Channel _gpu;
+    private readonly CompalFanCurve? _alternate;
 
-    private CompalFanCurve(Channel cpu, Channel gpu) => (_cpu, _gpu) = (cpu, gpu);
+    private CompalFanCurve(Channel cpu, Channel gpu, CompalFanCurve? alternate = null) =>
+        (_cpu, _gpu, _alternate) = (cpu, gpu, alternate);
+
+    // Keep each duty map paired with its own stages. Only the RPM projection is
+    // combined. Zero headroom still leaves both fans entirely on factory policy.
+    internal static CompalFanCurve? ForUnidentifiedNeo(byte mode) =>
+        ForNeo(mode, true) is { } first && ForNeo(mode, false) is { } second
+            ? new(first._cpu, first._gpu, second) : null;
+
+    public bool UsesCombinedEstimate => _alternate is not null;
     private Channel Fan(bool gpu) => gpu ? _gpu : _cpu;
     public List<SoftwareCoolingPoint> CreateDefaultPoints() =>
-        _cpu.Temperatures.Union(_gpu.Temperatures).Order()
+        Temperatures(false).Union(Temperatures(true)).Order()
             .Select(t => new SoftwareCoolingPoint { CpuTempC = t, GpuTempC = t }).ToList();
 
-    public int MaxRpm(bool gpu) => Fan(gpu).Maximum;
-    public int[] Temperatures(bool gpu) => (int[])Fan(gpu).Temperatures.Clone();
-    public int[] Targets(bool gpu) => (int[])Fan(gpu).Rpms.Clone();
-    public int EstimateTargetRpmAtTemperature(int temperatureC, int boostPercent, bool gpu) =>
-        Fan(gpu).Target(temperatureC, boostPercent);
+    public int MaxRpm(bool gpu) => Math.Max(Fan(gpu).Maximum, _alternate?.Fan(gpu).Maximum ?? 0);
+    public int[] Temperatures(bool gpu) => _alternate is null
+        ? (int[])Fan(gpu).Temperatures.Clone()
+        : Fan(gpu).Temperatures.Union(_alternate.Fan(gpu).Temperatures).Order().ToArray();
+    public int[] Targets(bool gpu) => _alternate is null
+        ? (int[])Fan(gpu).Rpms.Clone()
+        : Temperatures(gpu).Select(t => EstimateTargetRpmAtTemperature(t, 0, gpu)).ToArray();
+    public int EstimateTargetRpmAtTemperature(int temperatureC, int boostPercent, bool gpu)
+    {
+        int rpm = Fan(gpu).Target(temperatureC, boostPercent);
+        return _alternate is null ? rpm : Math.Max(rpm, _alternate.Fan(gpu).Target(temperatureC, boostPercent));
+    }
 
     public int EstimateBoostPercentAtTemperature(int temperatureC, int requestedRpm, bool gpu)
     {
-        var fan = Fan(gpu);
-        int previous = fan.Target(temperatureC, 0);
+        int previous = EstimateTargetRpmAtTemperature(temperatureC, 0, gpu);
         if (requestedRpm <= previous) return 0;
         for (int boost = 10; boost <= 100; boost += 10)
         {
-            int next = fan.Target(temperatureC, boost);
+            int next = EstimateTargetRpmAtTemperature(temperatureC, boost, gpu);
             if (requestedRpm <= next)
                 return next - requestedRpm < requestedRpm - previous ? boost : boost - 10;
             previous = next;

@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.ServiceProcess;
 using PreySense.GpuPower.Runtime;
 using PreySense.GpuPower.Runtime.Windows;
 using PreySense.GpuPower.Windows;
@@ -23,6 +25,7 @@ public sealed class GpuPowerCap
     private static readonly GpuPowerCap Instance = new();
 
     private readonly Func<bool, IRuntimeTransport> _transportFactory;
+    private readonly Func<string> _pcfDriverStatus;
     private readonly TimeProvider _timeProvider;
     private readonly object _contextGate = new();
     private SleepSafePcfContext? _qualifiedContext;
@@ -32,9 +35,11 @@ public sealed class GpuPowerCap
     {
     }
 
-    internal GpuPowerCap(Func<bool, IRuntimeTransport> transportFactory, TimeProvider? timeProvider = null)
+    internal GpuPowerCap(Func<bool, IRuntimeTransport> transportFactory, TimeProvider? timeProvider = null,
+        Func<string>? pcfDriverStatus = null)
     {
         _transportFactory = transportFactory;
+        _pcfDriverStatus = pcfDriverStatus ?? ReadPcfDriverStatus;
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
@@ -55,14 +60,49 @@ public sealed class GpuPowerCap
             _qualifiedContext = null;
     }
 
-    public GpuPowerCapState Read(bool allowWake = false)
+    public GpuPowerCapState Read(bool allowWake = false) =>
+        ReadForDiscovery(allowWake, out var reason) ?? throw new InvalidOperationException(reason);
+
+    public GpuPowerCapState? ReadForDiscovery(bool allowWake, out string? unavailableReason)
     {
+        unavailableReason = null;
         using var transport = _transportFactory(allowWake);
         using var timeout = new CancellationTokenSource(OperationTimeout);
         var observation = transport.ReadAsync(null, timeout.Token).GetAwaiter().GetResult();
         UpdateQualificationFromObservation(observation);
+        if (!observation.Qualification.CanWrite && observation.Qualification.PcfInitializationStatus is int rc)
+        {
+            unavailableReason = DescribePcfUnavailable(rc, _pcfDriverStatus());
+            return null;
+        }
         return ToState(observation, managedCap: false);
     }
+
+    // Check the driver only after a failed acquisition. Neither an ACPI device
+    // nor a readable NVML power range proves that the PCF driver is available.
+    private static string ReadPcfDriverStatus()
+    {
+        try
+        {
+            using var driver = new ServiceController("nvpcf");
+            return driver.Status.ToString();
+        }
+        catch (InvalidOperationException ex) when (ex.InnerException is Win32Exception { NativeErrorCode: 1060 })
+        {
+            return "Missing";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or UnauthorizedAccessException)
+        {
+            return $"Unknown (0x{ex.HResult:X8})";
+        }
+    }
+
+    internal static string DescribePcfUnavailable(int rc, string status) => status switch
+    {
+        "Missing" => $"NVIDIA Platform Controllers and Framework driver (nvpcf) is missing. Install the full NVIDIA laptop driver and restart Windows (PCF rc={rc}).",
+        "Stopped" => $"NVIDIA Platform Controllers and Framework driver (nvpcf) is stopped. Check that it is enabled in Device Manager (PCF rc={rc}).",
+        _ => $"NVIDIA GPU power control is unavailable (nvpcf: {status}, PCF rc={rc})."
+    };
 
     /// <summary>
     /// Clamps a requested GPU power-cap wattage to the driver-reported range without quantization.

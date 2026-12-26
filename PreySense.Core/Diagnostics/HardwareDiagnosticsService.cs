@@ -578,6 +578,10 @@ public sealed class HardwareDiagnosticsService
         int? nvidiaPowerState,
         DiagnosticHardwareContext? context)
     {
+        if (hasNvidia && context?.GpuPowerCapUnavailableReason is { Length: > 0 } reason &&
+            nvidiaPowerState is null or 1)
+            return new("GpuPowerLimit", DiagnosticCapabilityStatus.Unavailable, DiagnosticReportSanitizer.Sanitize(reason));
+
         if (context?.IsModeGpuPowerTuningAvailable == true)
         {
             string detail = !string.IsNullOrWhiteSpace(context.GpuPowerCapSummary)

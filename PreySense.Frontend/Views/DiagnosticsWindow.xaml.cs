@@ -338,6 +338,7 @@ public partial class DiagnosticsWindow : Window
             ConfiguredAdapterLimitWatts = cfg.Tuning.AdapterPowerLimitWatts,
             IsModeGpuPowerTuningAvailable = vm.IsModeGpuPowerTuningAvailable,
             GpuPowerCapSummary = gpuCapSummary,
+            GpuPowerCapUnavailableReason = vm.GpuPowerCapUnavailableReason,
             FactoryGpuPowerLimitWatts = cfg.Tuning.FactoryDefaults.GetValueOrDefault(activeModeName)?.GpuWatts,
             ConfiguredGpuPowerLimitWatts = savedGpuLimit,
             EnforcedGpuPowerLimitWatts = vm.GpuPowerCapState?.EnforcedMilliwatts is int enfMw ? enfMw / 1000 : null,

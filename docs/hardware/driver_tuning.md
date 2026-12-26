@@ -85,6 +85,12 @@ On ERM4 systems, the GPU Power Limit slider defaults to the captured Acer factor
 
 Apply a watt limit with its Acer mode already selected. Editing the watt limit does not switch modes. Saved limits are reapplied when you select a mode, and switching to a mode or game without a saved limit clears any active Bank 5 override. On supported laptops, the limit may affect Dynamic Boost and the shared CPU+GPU power budget. The enforced limit and actual power draw depend on the driver, firmware, and workload.
 
+### When the GPU power limit is unavailable
+
+If NVIDIA power control cannot initialize, check **Hardware Diagnostics** for the state of **NVIDIA Platform Controllers and Framework** (`nvpcf`). If the driver is missing, install the full NVIDIA notebook driver for the laptop and restart Windows. If it is stopped, check whether the device is enabled under **System devices** in Device Manager. If it is running, keep the reported status code for troubleshooting. A readable power range alone cannot confirm that the driver accepts power changes.
+
+The [PHN16-72 report](https://github.com/hammadzaigham/PreySense/issues/187#issuecomment-8102741657) showed a 20–140 W range and two PCF initialization failures (`rc=-6`). The earlier Probe capture listed the ACPI device but no driver service. The return code alone does not establish why the service was unavailable. Across NVIDIA laptops, a failed acquisition now clears stale write qualification and checks the service on the background discovery path. A later successful refresh restores control. The check leaves GPU telemetry, Acer profile offsets, adapter selection and the existing sleep-safe write rules intact.
+
 ## Command line
 
 Run one-shot hardware commands from an elevated PowerShell session with the PreySense desktop app closed.

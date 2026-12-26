@@ -15,6 +15,7 @@ public enum GpuPowerLimitAvailability
 public partial class MainViewModel
 {
     public GpuPowerCapState? GpuPowerCapState { get; private set; }
+    internal string? GpuPowerCapUnavailableReason { get; private set; }
     public bool IsModeGpuPowerTuningAvailable => GpuPowerCapState is not null || IsGpuProfileTuningAvailable;
     public bool IsGpuPowerLimitDetecting => _gpuPowerCapRefreshTask is { IsCompleted: false } && GpuPowerCapState is null;
     public RuntimeCapabilityDescriptor ActiveGpuPowerLimitCapability => GetGpuPowerLimitCapability(ActivePowerMode);
@@ -84,6 +85,10 @@ public partial class MainViewModel
                 reason: "Detecting GPU power limit capabilities...",
                 isDetecting: true);
 
+        if (GpuPowerCapUnavailableReason is { } reason)
+            return RuntimeCapabilityDescriptor.TemporarilyInaccessible(
+                isSupportedHardware: knownSupported, isWriteQualified: false, reason: reason);
+
         bool batteryRestricted = _currentPowerSource == PowerSourceKind.Battery || mode == 0x06;
         if (GpuPowerCapState is not null)
         {
@@ -149,6 +154,7 @@ public partial class MainViewModel
             int revision = Volatile.Read(ref _gpuDisplayRevision);
             bool nvidiaWasDisabled = IsGpuIgpuOnlyActive;
             bool deferred = false;
+            string? unavailableReason = null;
             var state = await Task.Run(async () =>
             {
                 using var lease = await HardwareOperationGate.EnterGpuBaselineCaptureAsync();
@@ -163,13 +169,18 @@ public partial class MainViewModel
                     }
                     if (_hw.ReadNvidiaDisplayDisabled() ?? nvidiaWasDisabled)
                         return null;
-                    return GetGpuPowerCapController().Read(allowWake);
+                    return GetGpuPowerCapController().ReadForDiscovery(allowWake, out unavailableReason);
                 }
                 catch (Exception ex) { AppLogger.Log($"[GPU Power Cap] {ex.Message}"); return null; }
             });
             if (deferred || _disposed || revision != Volatile.Read(ref _gpuDisplayRevision)) return;
-            if (state is not null || allowWake || IsGpuIgpuOnlyActive)
+            if (unavailableReason is not null || state is not null || allowWake || IsGpuIgpuOnlyActive)
+            {
+                if (unavailableReason is not null && GpuPowerCapUnavailableReason != unavailableReason)
+                    AppLogger.Info($"[GPU Power Cap] {unavailableReason}");
+                GpuPowerCapUnavailableReason = unavailableReason;
                 UpdateGpuPowerCapState(state);
+            }
             if (state is not null && _pendingD0Verification is { } pending && pending.DisplayRevision == revision)
             {
                 bool matches = pending.IsClear
@@ -211,6 +222,7 @@ public partial class MainViewModel
     {
         if (state is not null)
         {
+            GpuPowerCapUnavailableReason = null;
             _hasKnownGpuPowerCapSupport = true;
             if (GetGpuPowerCapController().QualifiedContext is not null)
                 Volatile.Write(ref _qualifiedGpuDisplayRevision, Volatile.Read(ref _gpuDisplayRevision));

@@ -9,10 +9,19 @@ public sealed class CompalFanBoost(IDirectEcFanBoostWmiAdapter wmi)
     private const ulong Cpu = Base + ClubmanFanReference.CpufOffset;
     private const ulong Gpu = Base + ClubmanFanReference.GpufOffset;
     private volatile PreySenseDriverBackend? _device;
-    private bool? _variant08;
+    internal enum Calibration { Clubman, Neo08, NeoDefault, NeoUnknown }
+    private Calibration _calibration;
 
-    public CompalFanCurve? GetCurve(byte mode) => !IsAvailable ? null :
-        _variant08 is bool variant ? CompalFanCurve.ForNeo(mode, variant) : CompalFanCurve.ForClubman(mode);
+    public CompalFanCurve? GetCurve(byte mode) => IsAvailable ? CurveFor(mode, _calibration) : null;
+
+    internal static CompalFanCurve? CurveFor(byte mode, Calibration calibration) => calibration switch
+    {
+        Calibration.Clubman => CompalFanCurve.ForClubman(mode),
+        Calibration.Neo08 => CompalFanCurve.ForNeo(mode, true),
+        Calibration.NeoDefault => CompalFanCurve.ForNeo(mode, false),
+        Calibration.NeoUnknown => CompalFanCurve.ForUnidentifiedNeo(mode),
+        _ => null
+    };
 
     public bool IsAvailable => _device is { IsInitialized: true } device &&
         ReferenceEquals(device, CpuDriverRuntime.InitializedBackend);
@@ -26,8 +35,10 @@ public sealed class CompalFanBoost(IDirectEcFanBoostWmiAdapter wmi)
             return Unavailable("driver unavailable");
         if (!AcerEramRegion.TryReadRegionBaseFromDsdt("PECM"u8, out ulong address) || address != Base)
             return Unavailable("PECM mapping not verified");
-        if (!TryReadProfile(device, Phn1672FanReference.Matches(identity), out _variant08, out string reason))
+        if (!TryReadProfile(device, Phn1672FanReference.Matches(identity), out _calibration, out string reason))
             return Unavailable(reason);
+        if (_calibration == Calibration.NeoUnknown)
+            AppLogger.Info($"PHN16-72 cooling selector {reason}. Using the higher RPM estimate from both factory profiles.");
         _device = device;
         return true;
 
@@ -38,9 +49,9 @@ public sealed class CompalFanBoost(IDirectEcFanBoostWmiAdapter wmi)
         }
     }
 
-    internal static bool TryReadProfile(IPhysicalMemoryByteAccess memory, bool neo, out bool? variant08, out string reason)
+    internal static bool TryReadProfile(IPhysicalMemoryByteAccess memory, bool neo, out Calibration calibration, out string reason)
     {
-        variant08 = null;
+        calibration = Calibration.Clubman;
         reason = "invalid or unreadable fan requests";
         if (!memory.ReadPhysicalByte(Cpu, out byte cpu) || cpu > 100 ||
             !memory.ReadPhysicalByte(Gpu, out byte gpu) || gpu > 100) return false;
@@ -56,14 +67,21 @@ public sealed class CompalFanBoost(IDirectEcFanBoostWmiAdapter wmi)
             (!memory.ReadPhysicalByte(Base + ClubmanFanReference.PseeOffset, out byte flags) || flags is 0 or 0xFF))
             return false;
 
+        reason = string.Empty;
         if (neo)
         {
+            // F750 selects the ROM calibration only. Both variants use the same
+            // verified headroom requests and require the same Custom ownership.
             const ulong selector = Base + (Phn1672FanReference.RomVariantSelectorXram - Phn1672FanReference.XramMappedBase);
-            reason = "invalid or unreadable cooling selector";
-            if (!memory.ReadPhysicalByte(selector, out byte variant) || variant == 0xFF) return false;
-            variant08 = variant == 0x08;
+            bool read = memory.ReadPhysicalByte(selector, out byte variant);
+            if (!read || variant == 0xFF)
+            {
+                calibration = Calibration.NeoUnknown;
+                reason = read ? "returned 0xFF" : "read failed";
+            }
+            else
+                calibration = variant == 0x08 ? Calibration.Neo08 : Calibration.NeoDefault;
         }
-        reason = string.Empty;
         return true;
     }
 

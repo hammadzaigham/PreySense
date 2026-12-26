@@ -264,7 +264,9 @@ public partial class MainViewModel
         if (_manualFanBoost) mechanisms.Add("Manual WMI Boost");
         if (_coolBoostSupported) mechanisms.Add("CoolBoost");
 
-        string variantDesc = MacanFanReference.Matches(identity) ? resolved.VariantDetail ?? "Cooling group unread"
+        var rom = _romBoost ? _hw.GetRomFanCurve(ActivePowerMode) : null;
+        string variantDesc = rom?.UsesCombinedEstimate == true ? "PHN16-72 selector unavailable (upper RPM estimate from both ROM profiles)"
+            : MacanFanReference.Matches(identity) ? resolved.VariantDetail ?? "Cooling group unread"
             : !resolved.HasVerifiedReference
             ? "N/A"
             : resolved.VariantSource switch
@@ -318,7 +320,7 @@ public partial class MainViewModel
                 MeasuredMaxCpuRpm = cal?.CpuMeasuredMaxRpm,
                 MeasuredMaxGpuRpm = cal?.GpuMeasuredMaxRpm,
                 CalibrationStatus = calStatus,
-                RpmEditorAvailable = resolved.HasVerifiedReference || (_romBoost && _hw.GetRomFanCurve(ActivePowerMode) is not null),
+                RpmEditorAvailable = resolved.HasVerifiedReference || rom is not null,
                 CoolBoostSupported = _coolBoostSupported,
                 CoolBoostEnabled = _coolBoostSupported ? _coolBoostEnabled : null,
                 NativeFanTableSupported = firmwareTableSupported,

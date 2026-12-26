@@ -19,7 +19,8 @@ public sealed record PcfTelemetryReadout(
     string Details = "",
     uint? Bank6OverrideMw = null,
     uint? Bank7OverrideMw = null,
-    PcfBank0Summary? UnoverriddenBank0 = null);
+    PcfBank0Summary? UnoverriddenBank0 = null,
+    int? InitializationStatus = null);
 
 public sealed record PcfWriteReport(
     uint? RequestedMw,
@@ -225,7 +226,7 @@ internal sealed class WindowsRawRmSession : IDisposable, IRawRmDispatcher
                     int rc = acquire(1);
                     if (rc != 0 || gate(1) == 0)
                         return new(false, null, null, null, null, null, null,
-                            $"Private PCF GET initialization failed (rc={rc}).");
+                            $"Private PCF GET initialization failed (rc={rc}).", InitializationStatus: rc);
                 }
 
                 byte[] buffer = new byte[RuntimePcfPacket.V2Bytes];

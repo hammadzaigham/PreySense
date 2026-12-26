@@ -969,14 +969,16 @@ public class FanModeRuntimeTests
     }
 
     [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public async Task NeoPerformanceEditorUsesQualifiedSoftwareCurveWithoutWritingFans(bool qualified)
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    [DataRow(false, false)]
+    public async Task NeoPerformanceEditorUsesQualifiedSoftwareCurveWithoutWritingFans(bool qualified, bool missingSelector)
     {
         var hardware = new RecordingFans
         {
             FanReferenceIdentity = new("Predator PHN16-72", "V1.20", "1.15") { BoardProduct = "EQE_RTX" },
             RomBoostQualified = qualified,
+            MissingSelector = missingSelector,
             IsDirectEcBoostSupported = qualified,
             TestMode = 4
         };
@@ -985,7 +987,14 @@ public class FanModeRuntimeTests
         var profile = vm.LoadFanProfile(4);
         Assert.AreEqual(qualified, profile.RomCurve is not null);
         Assert.AreEqual(qualified, vm.SupportsFanCurvesFor(4, profile));
-        Assert.AreEqual(qualified, vm.GetFanControlDiagnostics().RpmEditorAvailable);
+        Assert.AreEqual(qualified, vm.SupportsCustomFanModeFor(4, profile));
+        var diagnostics = vm.GetFanControlDiagnostics();
+        Assert.AreEqual(qualified, diagnostics.RpmEditorAvailable);
+        if (missingSelector)
+        {
+            Assert.IsTrue(profile.RomCurve!.UsesCombinedEstimate);
+            Assert.Contains("both ROM profiles", diagnostics.TableVariant!);
+        }
         Assert.IsFalse(vm.UsesFanSliders(4));
         Assert.IsFalse(vm.SupportsFirmwareFanCurve(4));
         Assert.IsEmpty(hardware.Calls);
@@ -994,8 +1003,10 @@ public class FanModeRuntimeTests
     private sealed class RecordingFans : MockHardwareService, IHardwareService
     {
         public bool RomBoostQualified { get; init; }
+        public bool MissingSelector { get; init; }
         public bool TryQualifyRomBoost() => RomBoostQualified;
-        public CompalFanCurve? GetRomFanCurve(byte mode) => RomBoostQualified ? CompalFanCurve.ForNeo(mode, false) : null;
+        public CompalFanCurve? GetRomFanCurve(byte mode) => !RomBoostQualified ? null :
+            CompalFanBoost.CurveFor(mode, MissingSelector ? CompalFanBoost.Calibration.NeoUnknown : CompalFanBoost.Calibration.NeoDefault);
         public bool IsDirectEcBoostSupported { get; set; } = true;
         public bool IsZpcFirmwareFanTableSupported { get; init; }
         public byte TestMode { get; init; } = 1;

@@ -107,6 +107,49 @@ public class GpuPowerCapTests
             .Invoke(vm, [state]);
 
     [TestMethod]
+    [DataRow("Missing", "is missing")]
+    [DataRow("Stopped", "is stopped")]
+    [DataRow("Running", "nvpcf: Running")]
+    public async Task PcfAcquisitionFailureRevokesStaleLimitsAndRecoversOnNextRefresh(string status, string detail)
+    {
+        var ready = new RuntimeObservation("gpu0", "RTX 4060 Laptop GPU", "617.42", "fixture",
+            140m, null, null, null, 80m, null, null, new RuntimeQualification(true, "qualified"),
+            PcfRuntimeMw: 0u, MinimumWatts: 20m, Bdf: "00000000:01:00.0", DriverBinding: "nvlddmkm");
+        var transport = new FakeSleepSafeRuntimeTransport(ready);
+        int serviceChecks = 0;
+        var controller = new GpuPowerCap(_ => transport, pcfDriverStatus: () => { serviceChecks++; return status; });
+        var vm = CreateSleepSafeViewModel(new FakeSleepSafeHardwareService(), controller);
+        await vm.RefreshGpuPowerCapAsync();
+        Assert.IsNotNull(controller.QualifiedContext);
+        Assert.AreEqual(0, serviceChecks);
+
+        transport.CurrentObservation = ready with
+        {
+            Qualification = new(false, "unavailable", true, PcfInitializationStatus: -6),
+            PcfRuntimeMw = null
+        };
+        await vm.RefreshGpuPowerCapAsync();
+        Assert.IsNull(vm.GpuPowerCapState);
+        Assert.IsNull(controller.QualifiedContext);
+        var capability = vm.GetGpuPowerLimitCapability(1);
+        Assert.IsTrue(capability.IsTemporarilyInaccessible);
+        Assert.IsFalse(capability.IsWriteQualified);
+        Assert.Contains(detail, capability.Reason!);
+        Assert.Contains("rc=-6", capability.Reason!);
+        Assert.AreEqual(1, serviceChecks);
+        Assert.ThrowsExactly<InvalidOperationException>(() => controller.Apply(100));
+        Assert.AreEqual(0, transport.D0SetCalls);
+        Assert.AreEqual(0, transport.SleepSafeSetCalls);
+
+        transport.CurrentObservation = ready;
+        await vm.RefreshGpuPowerCapAsync();
+        Assert.IsNull(vm.GpuPowerCapUnavailableReason);
+        Assert.IsTrue(vm.GetGpuPowerLimitCapability(1).CanWrite);
+        Assert.AreEqual(140, vm.GpuPowerCapState?.MaximumWatts);
+        Assert.AreEqual(1, serviceChecks);
+    }
+
+    [TestMethod]
     public void PcfBank5DiscoverySurvivesMissingLegacyQueries()
     {
         var reads = new List<string>();

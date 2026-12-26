@@ -210,6 +210,7 @@ public sealed class DiagnosticHardwareContext
     public int? ConfiguredAdapterLimitWatts { get; init; }
     public bool? IsModeGpuPowerTuningAvailable { get; init; }
     public string? GpuPowerCapSummary { get; init; }
+    public string? GpuPowerCapUnavailableReason { get; init; }
     public int? FactoryGpuPowerLimitWatts { get; init; }
     public int? ConfiguredGpuPowerLimitWatts { get; init; }
     public int? EnforcedGpuPowerLimitWatts { get; init; }
