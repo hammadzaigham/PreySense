@@ -205,12 +205,12 @@ public sealed class FanZeroRpmAnchorTests
                 Assert.AreEqual(initialCpuTemp, profile.SoftwareCoolingPoints[0].CpuTempC);
                 Assert.AreEqual(cpuDraggedRpm, curve.LeadInDuty, "CPU lead-in must match point 0's configured RPM.");
 
-                // 2. Switch to GPU tab: nonzero first-point RPM must be preserved.
+                // 2. Switch to GPU tab: the untouched GPU target must remain zero.
                 fanTabs.SelectedIndex = 1;
                 InvokePrivate(window, "FanTab_Changed", fanTabs, new RoutedEventArgs());
                 int gpuInitialAfterSwitch = curve.Values[0];
                 int initialGpuTemp = curve.Temperatures[0];
-                Assert.IsGreaterThan(0, gpuInitialAfterSwitch, "Switching to GPU view must preserve nonzero first-point RPM.");
+                Assert.AreEqual(0, gpuInitialAfterSwitch);
                 Assert.AreEqual(gpuInitialAfterSwitch, curve.LeadInDuty);
 
                 // 3. Drag point 0 vertically upward further on the GPU graph.
@@ -220,23 +220,24 @@ public sealed class FanZeroRpmAnchorTests
                 curve.EndPointEdit();
 
                 int gpuDraggedRpm = curve.Values[0];
-                int gpuDraggedPercent = profile.SoftwareCoolingPoints[0].CoolingPercent;
+                int gpuDraggedPercent = profile.SoftwareCoolingPoints[0].Demand(true);
                 Assert.IsGreaterThan(gpuInitialAfterSwitch, gpuDraggedRpm, "Dragging GPU point 0 upward must raise RPM further.");
-                Assert.IsGreaterThan(cpuDraggedPercent, gpuDraggedPercent, "Dragging GPU point 0 upward must raise CoolingPercent.");
+                Assert.IsGreaterThan(0, gpuDraggedPercent);
                 Assert.AreEqual(initialGpuTemp, profile.SoftwareCoolingPoints[0].GpuTempC);
                 Assert.AreEqual(gpuDraggedRpm, curve.LeadInDuty);
 
                 // 4. Switch back to CPU tab: updated nonzero RPM must be preserved.
                 fanTabs.SelectedIndex = 0;
                 InvokePrivate(window, "FanTab_Changed", fanTabs, new RoutedEventArgs());
-                Assert.IsGreaterThan(cpuDraggedRpm, curve.Values[0], "Switching back to CPU view must preserve updated GPU drag.");
+                Assert.AreEqual(cpuDraggedRpm, curve.Values[0]);
                 Assert.AreEqual(curve.Values[0], curve.LeadInDuty);
 
                 // 5. Save and reload through FanCurveStorage: nonzero first point survives persistence.
                 FanCurveStorage.Save(1, profile);
                 var reloaded = FanCurveStorage.Load(1, table);
                 Assert.IsNotNull(reloaded.SoftwareCoolingPoints);
-                Assert.AreEqual(gpuDraggedPercent, reloaded.SoftwareCoolingPoints[0].CoolingPercent);
+                Assert.AreEqual(cpuDraggedPercent, reloaded.SoftwareCoolingPoints[0].Demand(false));
+                Assert.AreEqual(gpuDraggedPercent, reloaded.SoftwareCoolingPoints[0].Demand(true));
                 Assert.AreEqual(initialCpuTemp, reloaded.SoftwareCoolingPoints[0].CpuTempC);
                 Assert.AreEqual(initialGpuTemp, reloaded.SoftwareCoolingPoints[0].GpuTempC);
 
@@ -382,7 +383,7 @@ public sealed class FanZeroRpmAnchorTests
                 cfg.Fans.Balanced.ControlMode = (int)FanControlMode.Custom;
                 cfg.Fans.Balanced.SoftwareCoolingPoints =
                 [
-                    new() { CpuTempC = 42, GpuTempC = 44, CoolingPercent = 40 },
+                    new() { CpuTempC = 42, GpuTempC = 44, CoolingPercent = 40, GpuCoolingPercent = 55 },
                     new() { CpuTempC = 75, GpuTempC = 75, CoolingPercent = 80 }
                 ];
                 cfg.Fans.Turbo.ControlMode = (int)FanControlMode.Custom;
@@ -395,6 +396,7 @@ public sealed class FanZeroRpmAnchorTests
 
             var reloaded = new ConfigurationService(path).GetCurrent();
             Assert.IsNotNull(reloaded.Fans.Balanced.SoftwareCoolingPoints);
+            Assert.AreEqual(55, reloaded.Fans.Balanced.SoftwareCoolingPoints[0].Demand(true));
             Assert.AreEqual(40, reloaded.Fans.Balanced.SoftwareCoolingPoints[0].CoolingPercent);
             Assert.AreEqual(42, reloaded.Fans.Balanced.SoftwareCoolingPoints[0].CpuTempC);
 

@@ -38,6 +38,8 @@ public partial class MainViewModel
 
     private FanReferenceResolution? _fanReferenceResolution;
     private FanReferenceIdentity? _cachedFanIdentity;
+    private bool _romBoost;
+    private bool _manualFanBoost;
     private FanReferenceResolution? _cachedHotPathResolution;
     private byte _cachedHotPathMode = 0xFF;
     private FactoryFanTable? _cachedHotPathFactoryTable;
@@ -101,6 +103,7 @@ public partial class MainViewModel
         {
             var identity = _hw.GetFanReferenceIdentity();
             _cachedFanIdentity = identity;
+            _romBoost = FanHardwareProfileRegistry.SupportsRomBoost(identity) && _hw.TryQualifyRomBoost();
             var calibration = GetValidFanCalibration(identity);
             int? directVariant = null;
             string? directDetail = null;
@@ -133,7 +136,14 @@ public partial class MainViewModel
                 : false;
 
             _fanReferenceResolution = resolved;
-            if (resolved.HasVerifiedReference &&
+            // Probe WMI metadata once off the UI thread. A driver failure on a known
+            // controller must never turn a saved curve into a WMI speed request.
+            _manualFanBoost = !_romBoost && !resolved.HasVerifiedReference &&
+                FanHardwareProfileRegistry.TryResolve(identity) is null &&
+                !FanHardwareProfileRegistry.SupportsRomBoost(identity) &&
+                !_hw.IsNativeFanTableSupported && !_hw.IsDirectEcBoostSupported &&
+                _hw.SupportsManualFanBoost;
+            if (resolved.HasVerifiedReference && resolved.Layout?.UsesFactoryBoost != true &&
                 _hw.TryGetPowerMode(out byte activeMode) &&
                 _hw.TryReadLiveEcFanTable(activeMode, resolved.VariantBit, out var liveTable, out string? liveDetail) &&
                 liveTable is not null)
@@ -240,7 +250,7 @@ public partial class MainViewModel
         var identity = resolved.Identity ?? _cachedFanIdentity ?? new FanReferenceIdentity(null, null, null);
         var cal = GetValidFanCalibration(identity);
         // Software diagnostics report the configured software backend; live Native EC ownership is applied below.
-        var backend = resolved.HasVerifiedReference
+        var backend = resolved.HasVerifiedReference || _romBoost
             ? FanControlBackend.FactoryReferenceHeadroom
             : FanControlBackend.PercentageBoost;
 
@@ -251,7 +261,7 @@ public partial class MainViewModel
         if (firmwareTableSupported) mechanisms.Add("Firmware Table");
         if (caps?.HybridAbsoluteSoftwareSupported == true) mechanisms.Add("Hybrid Absolute Software");
         if (resolved.HasVerifiedReference || resolved.HasReadOnlyPreview) mechanisms.Add("Factory Reference (display)");
-        mechanisms.Add("Percentage Boost");
+        if (_manualFanBoost) mechanisms.Add("Manual WMI Boost");
         if (_coolBoostSupported) mechanisms.Add("CoolBoost");
 
         string variantDesc = MacanFanReference.Matches(identity) ? resolved.VariantDetail ?? "Cooling group unread"
@@ -468,6 +478,11 @@ public partial class MainViewModel
         get { lock (_fanControlGate) return !_fanOverrideActive ? null : _sentMaxFanMode ? 100 : _sentGpuFan; }
     }
     public bool SupportsFanCurves => IsNativeFanTableSupported || IsDirectEcBoostSupported;
+    internal bool SupportsManualFanBoost => _manualFanBoost;
+
+    internal bool UsesFanSliders(byte mode) =>
+        _manualFanBoost || (!_romBoost && _fanReferenceResolution is { HasVerifiedReference: false }
+            && IsDirectEcBoostSupported && !SupportsFirmwareFanCurve(mode) && TryGetFactoryFanTable(mode) is null);
 
     internal bool SupportsZpcNativeSoftwareCurve(byte mode, FanCurveProfile? profile) =>
         _hw.IsZpcFirmwareFanTableSupported && _fanReferenceResolution?.Layout == NativeFanTableLayout.Emira &&
@@ -481,12 +496,14 @@ public partial class MainViewModel
         profile?.CustomMethod != CustomFanControlMethod.NativeEc && SupportsFirmwareFanCurve(mode);
 
     internal bool SupportsFanCurvesFor(byte mode, FanCurveProfile? profile) =>
-        SupportsDirectSoftwareCurve(profile) ||
+        SupportsDirectSoftwareCurve(mode, profile) ||
         (UseNativeCurve(profile) && SupportsFirmwareFanCurve(mode)) ||
         SupportsZpcNativeSoftwareCurve(mode, profile) || SupportsDiscoveryNativeSoftwareCurve(mode, profile);
 
-    private bool SupportsDirectSoftwareCurve(FanCurveProfile? profile) =>
-        IsDirectEcBoostSupported &&
+    private bool SupportsDirectSoftwareCurve(byte mode, FanCurveProfile? profile) =>
+        IsDirectEcBoostSupported && !UsesFanSliders(mode) && (!_romBoost || profile?.RomCurve is not null) &&
+        (_fanReferenceResolution?.Layout?.UsesFactoryBoost != true ||
+            (_fanReferenceResolution.HasVerifiedReference && mode is 0 or 1 or 4 or 5 or 6)) &&
         (_fanReferenceResolution?.Layout != NativeFanTableLayout.Emira ||
             (profile?.CustomMethod != CustomFanControlMethod.NativeEc &&
              profile?.SoftwareCoolingPoints is not [{ CpuTargetRpm: not null }, ..]));
@@ -496,7 +513,7 @@ public partial class MainViewModel
         profile?.CustomMethod == CustomFanControlMethod.NativeEc;
 
     internal bool SupportsCustomFanModeFor(byte mode, FanCurveProfile? profile) =>
-        SupportsFanCurvesFor(mode, profile);
+        SupportsFanCurvesFor(mode, profile) || UsesFanSliders(mode);
     public bool IsNativeFanTableSupported => _hw.IsNativeFanTableSupported;
     public bool IsDirectEcBoostSupported => _hw.IsDirectEcBoostSupported;
     /// <summary>Software Custom can use a zero-RPM EC baseline + Direct EC Boost for absolute 0..Max RPM curves.</summary>
@@ -510,7 +527,9 @@ public partial class MainViewModel
         && GetVerifiedFanHardwareCapabilities() is { Model: FanHardwareCapabilities.Phn1671Model, AbsoluteRpmSupported: true, NativeTableSoftwareSupported: true };
 
     public FanCurveProfile LoadFanProfile(byte mode) =>
-        FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode), GetVerifiedFanHardwareCapabilities());
+        FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode), GetVerifiedFanHardwareCapabilities(),
+            _romBoost ? _hw.GetRomFanCurve(mode) : null);
+
     public void SaveFanProfile(byte mode, FanCurveProfile profile)
     {
         FanCurveStorage.Save(mode, profile, TryGetFactoryFanTable(mode));
@@ -598,11 +617,18 @@ public partial class MainViewModel
                 _runningFanProfileMode = mode;
                 _hw.InvalidateFanTargets();
             }
-            bool directEcSupported = SupportsDirectSoftwareCurve(_runningFanProfile);
+            bool directEcSupported = SupportsDirectSoftwareCurve(mode, _runningFanProfile);
             bool nativeTableSupported = SupportsFirmwareFanCurve(mode);
             bool zpcSoftware = SupportsZpcNativeSoftwareCurve(mode, _runningFanProfile) || SupportsDiscoveryNativeSoftwareCurve(mode, _runningFanProfile);
             bool supportsCurves = (nativeTableSupported && UseNativeCurve(_runningFanProfile)) ||
                 directEcSupported || zpcSoftware;
+            if (_runningFanProfile.ControlMode == FanControlMode.Custom && !supportsCurves &&
+                UsesFanSliders(mode) && _runningFanProfile.WmiCpuBoostPercent is int fixedCpu &&
+                _runningFanProfile.WmiGpuBoostPercent is int fixedGpu)
+            {
+                ApplyFixedFanBoost(mode, (byte)Math.Clamp(fixedCpu, 0, 100), (byte)Math.Clamp(fixedGpu, 0, 100));
+                return;
+            }
             bool unavailableCurve = _runningFanProfile.ControlMode == FanControlMode.Custom && !supportsCurves;
             if (_runningFanProfile.ControlMode == FanControlMode.Auto || unavailableCurve)
             {
@@ -833,13 +859,29 @@ public partial class MainViewModel
             _fanControllerState = usedTempGrace
                 ? FanControllerState.WaitingForCpuTemperature
                 : FanControllerState.Following;
-            if (_sentCpuFan == cpu && _sentGpuFan == gpu) return;
+            bool factoryBoost = _romBoost || _cachedHotPathFactoryTable?.Layout.UsesFactoryBoost == true;
+            if (_romBoost)
+            {
+                // Compal consumes whole tens. Suppress requests within the same firmware step.
+                cpu = cpu / 10 * 10;
+                gpu = gpu / 10 * 10;
+            }
+            if (_sentCpuFan == cpu && _sentGpuFan == gpu &&
+                (!factoryBoost || nowMs - _lastFactoryBoostCheckMs < 4000)) return;
             _fanOverrideActive = true;
             bool applied;
-            try { applied = _hw.SetFanSpeeds((byte)cpu, (byte)gpu); }
-            catch (Exception ex) when (_nativeEcTableApplied)
+            try
             {
-                AppLogger.Error($"Owned fan table actuator failed: {ex.Message}");
+                if (factoryBoost)
+                {
+                    _lastFactoryBoostCheckMs = nowMs;
+                    applied = _hw.TrySetFactoryBoost(mode, _cachedHotPathFactoryTable?.VariantBit ?? 0, (byte)cpu, (byte)gpu);
+                }
+                else applied = _hw.SetFanSpeeds((byte)cpu, (byte)gpu);
+            }
+            catch (Exception ex) when (_nativeEcTableApplied || factoryBoost)
+            {
+                AppLogger.Error($"Fan actuator failed: {ex.Message}");
                 applied = false;
             }
             if (applied)
@@ -848,7 +890,7 @@ public partial class MainViewModel
                 _fanOverrideActive = true;
                 _autoFanModeApplied = _sentMaxFanMode = false;
             }
-            else if (_nativeEcTableApplied)
+            else if (_nativeEcTableApplied || factoryBoost)
             {
                 _fanRestoreRetries = 4;
                 RecoverFanActuatorFailure();
@@ -857,6 +899,29 @@ public partial class MainViewModel
         }
     }
 
+    private void ApplyFixedFanBoost(byte mode, byte cpu, byte gpu)
+    {
+        if (!TryRestoreFactoryFanTableIfOwned(mode)) { FanWriteFailed(); return; }
+        if (_sentCpuFan == cpu && _sentGpuFan == gpu) return;
+        _fanOverrideActive = true;
+        try
+        {
+            if (_manualFanBoost ? _hw.SetManualFanBoost(cpu, gpu) : _hw.SetFanSpeeds(cpu, gpu))
+            {
+                _autoFanModeApplied = _sentMaxFanMode = false;
+                _sentCpuFan = cpu;
+                _sentGpuFan = gpu;
+                _fanControllerState = FanControllerState.FixedBoost;
+                _lastFanWriteError = null;
+                return;
+            }
+        }
+        catch (Exception ex) { AppLogger.Error($"Manual fan boost failed: {ex.Message}"); }
+        _fanRestoreRetries = 4;
+        RecoverFanActuatorFailure();
+    }
+
+    private long _lastFactoryBoostCheckMs;
     private const long ZpcOwnershipCheckIntervalMs = 4000;
     private long _lastZpcOwnershipCheckMs;
 

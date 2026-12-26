@@ -9,7 +9,6 @@ public interface IDirectEcFanBoostWmiAdapter
     bool TryGetLastCustomSpeeds(out int cpuSpeed, out int gpuSpeed);
     void NoteDirectFanSpeeds(int cpuSpeed, int gpuSpeed);
     void InvalidateFanTargets();
-    bool SetFanControlCustom(byte cpuSpeed, byte gpuSpeed);
     FanReferenceIdentity GetSystemIdentity();
 }
 
@@ -17,7 +16,7 @@ public interface IDirectEcFanBoostWmiAdapter
 /// Low-latency Direct EC Boost hot-path controller.
 /// Caches hardware capability and verified Predator ERAM base per driver backend instance,
 /// verifies Custom ownership at ERAM + 0x64 (e.g. 0xFE800564 on PHN16S-71) via 1 MMIO read
-/// with automatic EC2I/WMI fallback, suppresses redundant writes, and recovers cleanly from
+/// with automatic EC2I read fallback, suppresses redundant writes, and recovers cleanly from
 /// external OEM Auto/Max takeover.
 /// </summary>
 public sealed class DirectEcFanBoostController
@@ -46,7 +45,7 @@ public sealed class DirectEcFanBoostController
     private bool? _cachedDirectEcSupport;
     private ulong? _cachedVerifiedEramBase;
     private bool _cachedUsesCachedCustomRegisters;
-    private string _activeTransport = "WMI Boost";
+    private string _activeTransport = "Inactive";
 
     public DirectEcFanBoostController(
         Func<PreySenseDriverBackend?> backendProvider,
@@ -156,14 +155,14 @@ public sealed class DirectEcFanBoostController
                         return true;
                     }
 
-                    // Direct EC path failed or firmware exited Custom bits; invalidate cached WMI state before fallback.
+                    // Direct EC path failed or firmware exited Custom bits; require a fresh ownership handoff.
                     _wmi.InvalidateFanTargets();
                 }
             }
         }
 
-        _activeTransport = "WMI Boost";
-        return _wmi.SetFanControlCustom(cpu, gpu);
+        _activeTransport = "Direct EC Boost unavailable";
+        return false;
     }
 
     private bool TrySetZbjDirectFanSpeeds(PreySenseDriverBackend backend, ulong eramBase, byte cpu, byte gpu)

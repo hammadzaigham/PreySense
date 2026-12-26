@@ -215,9 +215,6 @@ public partial class WmiController : IDirectEcFanBoostWmiAdapter
         }
     }
 
-    bool IDirectEcFanBoostWmiAdapter.SetFanControlCustom(byte cpuSpeed, byte gpuSpeed) =>
-        SetFanControl(2, cpuSpeed, gpuSpeed);
-
     public bool SetFanControlWmi(int mode, int cpuSpeed = 50, int gpuSpeed = 50)
     {
         lock (_lock)
@@ -298,7 +295,7 @@ public partial class WmiController : IDirectEcFanBoostWmiAdapter
 
         return _cachedSystemIdentity = new FanReferenceIdentity(model, bios, ec)
         {
-            BoardProduct = MacanFanReference.IsModel(model) || DiscoveryFanReference.IsModel(model) ||
+            BoardProduct = EtronFanReference.IsModel(model) || MacanFanReference.IsModel(model) || DiscoveryFanReference.IsModel(model) ||
                 ZpcFanReference.IsModel(model) || ZpdFanReference.IsModel(model) ||
                 ClubmanFanReference.IsModel(model) || Phn1672FanReference.IsModel(model) ? AcerModel.BoardProduct : null
         };

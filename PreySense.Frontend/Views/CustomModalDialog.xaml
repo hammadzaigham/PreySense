@@ -28,7 +28,7 @@
 
             <controls:WindowTitleBar x:Name="HeaderBar" Grid.Row="0" CloseClick="CloseButton_Click"/>
 
-            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="{StaticResource WindowContentMargin}">
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="{StaticResource WindowContentAboveFooterMargin}">
                 <StackPanel>
                     <TextBlock x:Name="MessageText"
                                TextWrapping="Wrap"

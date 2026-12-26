@@ -897,6 +897,7 @@
       "properties": {
         "CpuTempC": { "type": "integer", "minimum": 0, "maximum": 126 },
         "GpuTempC": { "type": "integer", "minimum": 0, "maximum": 126 },
+        "GpuCoolingPercent": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
         "CoolingPercent": { "type": "integer", "minimum": 0, "maximum": 100, "default": 0 }
       }
     },

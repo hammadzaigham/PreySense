@@ -5,9 +5,9 @@ namespace PreySense.Mode;
 /// (<c>EQE_RTX</c> / <c>JH63T</c>, <c>JH83T</c>, BIOS V1.20, EC 1.15).
 /// <para>
 /// Unlike Quanta ITE EC families (Neo16S/Macan/Compass/Discovery/Zpc), this firmware stores
-/// thermal fan curves exclusively in read-only EC ROM (<c>MOVC A, @A+DPTR</c>) and leaves the
-/// ACPI <c>FTBL</c> mailbox byte (<c>0xFE0B085C</c> / XRAM <c>0xF45C</c>) unwired. Native EC RPM
-/// fan curves therefore remain intentionally gated until/unless writable XRAM firmware exists.
+/// mode curves in the FAN_HEAD firmware block and duty maps in EC ROM. It leaves the
+/// ACPI <c>FTBL</c> mailbox byte (<c>0xFE0B085C</c> / XRAM <c>0xF45C</c>) unwired. Software curves adjust
+/// only the headroom request and leave the firmware table intact.
 /// </para>
 /// </summary>
 public static class Phn1672FanReference
@@ -199,7 +199,7 @@ public static class Phn1672FanReference
             Matches(identity),
             Model,
             $"{Model} ({BoardProduct} / {EcProjectCode} Compal-ENE EC {VerifiedEcVersion}): " +
-            "thermal fan tables are immutable ROM-only tables (no writable XRAM RPM table; Auto/Max WMI only)",
+            "thermal fan tables are immutable ROM-only tables (no writable XRAM RPM table; direct headroom boost requires verified PECM)",
             "native EC fan tables unavailable — Auto/Max WMI only");
 
     /// <summary>

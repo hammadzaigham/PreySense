@@ -203,6 +203,17 @@ public class FanHotPathLatencyTests
         Assert.AreEqual(0, ops.PhysWriteCount);
     }
 
+    [TestMethod]
+    [DataRow("Predator PH16-72")]
+    [DataRow("Predator PHN16-72")]
+    [DataRow("Predator PT314-51s")]
+    public void FactoryBoost_DriverLossNeverFallsBackToWmiSpeed(string model)
+    {
+        var wmi = new RecordingWmiAdapter { Identity = new(model, null, null) };
+        var controller = new DirectEcFanBoostController(() => null, wmi);
+        Assert.IsFalse(controller.SetFanSpeeds(30, 70));
+    }
+
     private sealed class RecordingWmiAdapter : IDirectEcFanBoostWmiAdapter
     {
         private readonly Action? _onEnterCustom;
@@ -212,7 +223,6 @@ public class FanHotPathLatencyTests
 
         public FanReferenceIdentity Identity { get; set; } = new("Predator PHN16S-71", "V1.28", "1.08");
         public int EnsureCustomCalls { get; private set; }
-        public int WmiCustomFallbackCalls { get; private set; }
         public int NoteDirectCalls { get; private set; }
         public int InvalidateCalls { get; private set; }
         public bool FailEnsureCustom { get; set; }
@@ -252,16 +262,6 @@ public class FanHotPathLatencyTests
         {
             InvalidateCalls++;
             _lastMode = -1;
-        }
-
-        public bool SetFanControlCustom(byte cpuSpeed, byte gpuSpeed)
-        {
-            WmiCustomFallbackCalls++;
-            _lastMode = 2;
-            _lastCpu = cpuSpeed;
-            _lastGpu = gpuSpeed;
-            _onEnterCustom?.Invoke();
-            return true;
         }
 
         public FanReferenceIdentity GetSystemIdentity() => Identity;
@@ -307,7 +307,6 @@ public class FanHotPathLatencyTests
         Assert.IsTrue(controller.SetFanSpeeds(30, 10));
         Assert.AreEqual("Direct EC Boost (ERAM)", controller.ActiveTransport);
         Assert.AreEqual(1, wmi.EnsureCustomCalls);
-        Assert.AreEqual(0, wmi.WmiCustomFallbackCalls);
         Assert.AreEqual(1, wmi.NoteDirectCalls);
         Assert.AreEqual(6, ops.PhysReadCount);
         Assert.AreEqual(6, ops.PhysWriteCount);
@@ -321,7 +320,6 @@ public class FanHotPathLatencyTests
         ops.ResetCounters();
         Assert.IsTrue(controller.SetFanSpeeds(45, 10));
         Assert.AreEqual(1, wmi.EnsureCustomCalls);
-        Assert.AreEqual(0, wmi.WmiCustomFallbackCalls);
         Assert.AreEqual(2, wmi.NoteDirectCalls);
         Assert.AreEqual(3, ops.PhysReadCount);
         Assert.AreEqual(2, ops.PhysWriteCount, "Unchanged GPU channel must not be rewritten.");
@@ -333,7 +331,6 @@ public class FanHotPathLatencyTests
         ops.ResetCounters();
         Assert.IsTrue(controller.SetFanSpeeds(45, 10));
         Assert.AreEqual(1, wmi.EnsureCustomCalls);
-        Assert.AreEqual(0, wmi.WmiCustomFallbackCalls);
         Assert.AreEqual(2, wmi.NoteDirectCalls, "Unchanged targets must not record a new write.");
         Assert.AreEqual(2, ops.PhysReadCount);
         Assert.AreEqual(0, ops.PhysWriteCount, "Unchanged targets must perform zero physical writes.");
@@ -343,7 +340,7 @@ public class FanHotPathLatencyTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public void ZbjAppliedEfnReadbackFailure_InvalidatesAndFallsBackWithoutRecordingDirectSuccess(bool failRead)
+    public void ZbjAppliedEfnReadbackFailure_InvalidatesWithoutRecordingDirectSuccess(bool failRead)
     {
         var ops = new CountingDriverDeviceOps();
         ulong eram = AcerEramRegion.Phn16s71Base;
@@ -363,15 +360,14 @@ public class FanHotPathLatencyTests
         else
             ops.IgnorePhysicalWriteAddresses.Add(gpuAddress);
 
-        Assert.IsTrue(controller.SetFanSpeeds(35, 20));
-        Assert.AreEqual("WMI Boost", controller.ActiveTransport);
+        Assert.IsFalse(controller.SetFanSpeeds(35, 20));
+        Assert.AreEqual("Direct EC Boost unavailable", controller.ActiveTransport);
         Assert.AreEqual(1, wmi.InvalidateCalls);
-        Assert.AreEqual(1, wmi.WmiCustomFallbackCalls);
         Assert.AreEqual(0, wmi.NoteDirectCalls);
     }
 
     [TestMethod]
-    public void UnverifiedEramSignature_NeverTouchesPhysicalEram_AndFallsBackToWmi()
+    public void UnverifiedEramSignature_NeverTouchesPhysicalEram_AndRejectsTheRequest()
     {
         var ops = new CountingDriverDeviceOps();
         // No Predator ERM4 signature seeded! Only ACTP byte present.
@@ -387,9 +383,8 @@ public class FanHotPathLatencyTests
         Assert.IsNull(controller.VerifiedEramBase, "ERAM base must stay null when Predator ERM4 signature is unverified.");
         ops.ResetCounters();
 
-        Assert.IsTrue(controller.SetFanSpeeds(50, 40));
-        Assert.AreEqual("WMI Boost", controller.ActiveTransport);
-        Assert.AreEqual(1, wmi.WmiCustomFallbackCalls);
+        Assert.IsFalse(controller.SetFanSpeeds(50, 40));
+        Assert.AreEqual("Direct EC Boost unavailable", controller.ActiveTransport);
         Assert.AreEqual(0, ops.PhysWriteCount, "Must never write to unverified physical ERAM addresses.");
         Assert.AreEqual(0, ops.PhysReadCount, "Must not read unverified physical ERAM 0x0564.");
     }
@@ -424,7 +419,6 @@ public class FanHotPathLatencyTests
         ops.ResetCounters();
         Assert.IsTrue(controller.SetFanSpeeds(35, 20));
         Assert.AreEqual("Direct EC Boost (ERAM)", controller.ActiveTransport);
-        Assert.AreEqual(0, wmi.WmiCustomFallbackCalls);
         Assert.AreEqual((byte)35, ops.PhysicalBytes[0xFE800549UL]);
         Assert.AreEqual((byte)20, ops.PhysicalBytes[0xFE80054AUL]);
     }
@@ -448,7 +442,6 @@ public class FanHotPathLatencyTests
 
         Assert.IsTrue(controller.SetFanSpeeds(40, 30));
         Assert.AreEqual(1, wmi.EnsureCustomCalls);
-        Assert.AreEqual(0, wmi.WmiCustomFallbackCalls);
 
         // Simulate external OEM Auto takeover clearing bits 4/5 (0x71 -> 0x41) and 0x0AF0 (0x0F -> 0x05)
         ops.PhysicalBytes[0xFE800564UL] = 0x41;
@@ -460,7 +453,6 @@ public class FanHotPathLatencyTests
         Assert.AreEqual("Direct EC Boost (ERAM)", controller.ActiveTransport);
         Assert.AreEqual(1, wmi.InvalidateCalls);
         Assert.AreEqual(2, wmi.EnsureCustomCalls, "Expected exactly 1 WMI Custom re-init call.");
-        Assert.AreEqual(0, wmi.WmiCustomFallbackCalls, "Should re-apply via ERAM after Custom re-init without WMI SetFanSpeed.");
         Assert.AreEqual(6, ops.PhysReadCount, "Initial 0x0564+0x0AF0, post-init 0x0564+0x0AF0, and staged 0x0549/0x054A verification.");
         Assert.AreEqual(2, ops.PhysWriteCount, "Auto-staged 0x0AF1/0x0AF2 already matched applied 0x0549/0x054A.");
 
@@ -471,15 +463,13 @@ public class FanHotPathLatencyTests
         Assert.AreEqual("Direct EC Boost (ERAM)", controller.ActiveTransport);
         Assert.AreEqual(2, wmi.InvalidateCalls);
         Assert.AreEqual(3, wmi.EnsureCustomCalls, "OEM Max takeover at 0x0AF0 must trigger Custom re-init even when 0x0564 stays 0x71.");
-        Assert.AreEqual(0, wmi.WmiCustomFallbackCalls);
 
-        // If EnsureCustom fails to restore 0x0564 bits 4/5, must fall back to full WMI SetFanControlCustom
+        // If EnsureCustom fails to restore 0x0564 bits 4/5, reject the request.
         var stuckWmi = new RecordingWmiAdapter(); // does NOT flip 0x0564 back to 0x71
         var stuckController = new DirectEcFanBoostController(() => backend, stuckWmi);
         ops.PhysicalBytes[0xFE800564UL] = 0x41;
-        Assert.IsTrue(stuckController.SetFanSpeeds(55, 45));
-        Assert.AreEqual("WMI Boost", stuckController.ActiveTransport);
-        Assert.AreEqual(1, stuckWmi.WmiCustomFallbackCalls);
+        Assert.IsFalse(stuckController.SetFanSpeeds(55, 45));
+        Assert.AreEqual("Direct EC Boost unavailable", stuckController.ActiveTransport);
     }
 
     [TestMethod]

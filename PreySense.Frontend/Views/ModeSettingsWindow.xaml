@@ -57,7 +57,7 @@
 
                 <!-- SCROLLABLE CONTENT -->
                 <ScrollViewer x:Name="TuningScroll" Grid.Row="1" VerticalAlignment="Stretch" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Margin="14,0,14,4">
+                    <StackPanel Margin="14,0,14,0">
 
                         <StackPanel x:Name="ModeTuningSections">
                         <StackPanel IsEnabled="{Binding IsHardwareTuningEnabled}">

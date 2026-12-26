@@ -40,7 +40,7 @@ public sealed class ClubmanFanReferenceTests
         Assert.IsFalse(gated.SupportsDirectEcVariantSelector);
         Assert.IsNull(gated.Layout);
         StringAssert.Contains(gated.ReferenceSource, "ROM-only");
-        StringAssert.Contains(gated.ReferenceSource, "Auto/Max WMI only");
+        StringAssert.Contains(gated.ReferenceSource, "direct headroom boost requires verified PECM");
 
         var resolved = FanReferenceResolver.Resolve(VerifiedIdentity);
         Assert.IsFalse(resolved.HasVerifiedReference);

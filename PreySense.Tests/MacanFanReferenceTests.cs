@@ -151,7 +151,6 @@ public sealed class MacanFanReferenceTests
         Assert.IsTrue(controller.SetFanSpeeds(78, 35));
         Assert.AreEqual("Direct EC Boost (ERAM)", controller.ActiveTransport);
         Assert.AreEqual(1, wmi.EnsureCustomCalls);
-        Assert.AreEqual(0, wmi.WmiCustomFallbackCalls);
         Assert.AreEqual((byte)78, ops.PhysicalBytes[eram + DirectEcFanBoostController.CpuBoostEramOffset]);
         Assert.AreEqual((byte)35, ops.PhysicalBytes[eram + DirectEcFanBoostController.GpuBoostEramOffset]);
         CollectionAssert.AreEqual(
@@ -177,14 +176,12 @@ public sealed class MacanFanReferenceTests
         Assert.IsTrue(controller.SetFanSpeeds(50, 44));
         Assert.AreEqual(1, wmi.InvalidateCalls);
         Assert.AreEqual(2, wmi.EnsureCustomCalls);
-        Assert.AreEqual(0, wmi.WmiCustomFallbackCalls);
 
-        // 4. Readback mismatch (firmware overwrites EFN1) invalidates cached WMI state and falls back to WMI SetFanControlCustom.
+        // 4. Readback mismatch (firmware overwrites EFN1) invalidates cached WMI state and rejects the request.
         ops.OverridePhysicalRead[eram + DirectEcFanBoostController.CpuBoostEramOffset] = 99;
-        Assert.IsTrue(controller.SetFanSpeeds(60, 44));
-        Assert.AreEqual("WMI Boost", controller.ActiveTransport);
+        Assert.IsFalse(controller.SetFanSpeeds(60, 44));
+        Assert.AreEqual("Direct EC Boost unavailable", controller.ActiveTransport);
         Assert.AreEqual(2, wmi.InvalidateCalls);
-        Assert.AreEqual(1, wmi.WmiCustomFallbackCalls);
     }
 
     [TestMethod]
@@ -423,7 +420,6 @@ public sealed class MacanFanReferenceTests
         private int _lastCpu = -1;
         private int _lastGpu = -1;
         public int EnsureCustomCalls { get; private set; }
-        public int WmiCustomFallbackCalls { get; private set; }
         public int InvalidateCalls { get; private set; }
 
         public bool EnsureCustomFanBehavior()
@@ -457,15 +453,6 @@ public sealed class MacanFanReferenceTests
             _lastMode = -1;
             _lastCpu = -1;
             _lastGpu = -1;
-        }
-
-        public bool SetFanControlCustom(byte cpuSpeed, byte gpuSpeed)
-        {
-            WmiCustomFallbackCalls++;
-            _lastMode = 2;
-            _lastCpu = cpuSpeed;
-            _lastGpu = gpuSpeed;
-            return true;
         }
 
         public FanReferenceIdentity GetSystemIdentity() => identity;

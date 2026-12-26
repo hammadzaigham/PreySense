@@ -8,7 +8,8 @@ public enum FanControllerState
     Settling,
     Following,
     WaitingForCpuTemperature,
-    WriteFailed
+    WriteFailed,
+    FixedBoost
 }
 
 /// <summary>

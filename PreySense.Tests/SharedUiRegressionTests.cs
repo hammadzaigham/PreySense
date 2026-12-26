@@ -13,6 +13,28 @@ namespace PreySense.Tests;
 public class SharedUiRegressionTests
 {
     [TestMethod]
+    public void SharedIconPathsFitTheThemedIconViewBox() => WpfTestApplication.Invoke(() =>
+    {
+        var icons = new ResourceDictionary
+        {
+            Source = new Uri("/PreySense;component/Styles/LucideIcons.xaml", UriKind.Relative)
+        };
+        var pen = new Pen(Brushes.Black, new PreySense.Frontend.Controls.ThemedIcon().StrokeThickness)
+        {
+            LineJoin = PenLineJoin.Round,
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round
+        };
+        var viewBox = new Rect(0, 0, 24, 24);
+        Assert.IsGreaterThan(0, icons.Count);
+        foreach (var key in icons.Keys)
+        {
+            var bounds = ((Geometry)icons[key]).GetRenderBounds(pen);
+            Assert.IsTrue(viewBox.Contains(bounds), $"{key} has bounds {bounds}");
+        }
+    });
+
+    [TestMethod]
     public void DashboardBatteryGeometryFollowsAcWhileStatusStillControlsThemeBrushes()
     {
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));

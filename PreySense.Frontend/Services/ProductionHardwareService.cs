@@ -18,6 +18,8 @@ namespace PreySense.Frontend.Services
     public sealed class ProductionHardwareService : IHardwareService, ITelemetrySources, IExtendedLightingHardware, IDisposable
     {
         private readonly WmiController _wmi;
+        private readonly EtronFanAdapter _etron;
+        private readonly CompalFanBoost _romBoost;
         private readonly DirectEcFanBoostController _directEcFanBoost;
         private readonly ZpcFirmwareFanController _zpcFirmwareFans;
         private readonly DiscoveryFirmwareFanController _discoveryFirmwareFans;
@@ -77,6 +79,8 @@ namespace PreySense.Frontend.Services
             _zpcAdapter = new ZpcFanAdapter(_zpcFirmwareFans);
             _discoveryAdapter = new DiscoveryFanAdapter(
                 _discoveryFirmwareFans, tryGetPowerModeTuple, () => _discoveryQualifiedBackend = CpuDriverRuntime.Backend);
+            _romBoost = new CompalFanBoost(_wmi);
+            _etron = new EtronFanAdapter(() => CpuDriverRuntime.InitializedBackend, _wmi, TryGetPowerMode);
             _directEcFanBoost = new DirectEcFanBoostController(
                 () => PreySense.Core.Hardware.CpuDriverRuntime.Backend,
                 _wmi);
@@ -493,15 +497,36 @@ namespace PreySense.Frontend.Services
 
         public bool SetFanMode(byte cpuMode, byte gpuMode)
         {
-            return _wmi.SetFanControl(cpuMode);
+            if (!_wmi.SetFanControl(cpuMode)) return false;
+            if (cpuMode != 0 || !(_etron.IsAvailable || _romBoost.IsAvailable) || _wmi.BothFansReadBackAuto()) return true;
+            _wmi.InvalidateFanTargets();
+            return false;
         }
 
         private readonly object _compassEcGate = new();
         private PreySense.Core.Hardware.PreySenseDriverBackend? _cachedCompassBackend;
         private bool? _cachedCompassSupport;
-        private string _activeFanBoostTransport = "WMI Boost";
+        private string _activeFanBoostTransport = "Inactive";
 
-        public bool IsDirectEcBoostSupported => _directEcFanBoost.IsDirectEcBoostSupported;
+        public bool SupportsManualFanBoost => _wmi.IsWmiFanBoostSupported;
+
+        public bool SetManualFanBoost(byte cpu, byte gpu)
+        {
+            if (cpu > 100 || gpu > 100 || !SupportsManualFanBoost) return false;
+            _activeFanBoostTransport = "Manual WMI Boost";
+            return _wmi.SetFanControlWmi(2, cpu, gpu);
+        }
+
+        public bool TryQualifyRomBoost() => _romBoost.TryQualify(CpuDriverRuntime.Backend);
+        public CompalFanCurve? GetRomFanCurve(byte mode) => _romBoost.GetCurve(mode);
+
+        public bool IsDirectEcBoostSupported => _etron.IsAvailable || _romBoost.IsAvailable || _directEcFanBoost.IsDirectEcBoostSupported;
+
+        public bool TrySetFactoryBoost(byte mode, int group, byte cpu, byte gpu)
+        {
+            _activeFanBoostTransport = "Direct EC Boost (ERAM)";
+            return _romBoost.IsAvailable ? _romBoost.TrySetBoost(cpu, gpu) : _etron.TrySetBoost(mode, group, cpu, gpu);
+        }
 
         public string ActiveFanBoostTransport => _activeFanBoostTransport;
         public long WmiFanSpeedCallCount => _wmi.WmiFanSpeedCallCount;
@@ -509,6 +534,7 @@ namespace PreySense.Frontend.Services
 
         public bool SetFanSpeeds(byte cpuPercentage, byte gpuPercentage)
         {
+            if (_etron.IsAvailable || _romBoost.IsAvailable) return false;
             bool ok = _directEcFanBoost.SetFanSpeeds(cpuPercentage, gpuPercentage);
             _activeFanBoostTransport = _directEcFanBoost.ActiveTransport;
             return ok;
@@ -544,9 +570,14 @@ namespace PreySense.Frontend.Services
         }
 
         public bool IsNativeFanTableSupported =>
-            FanHardwareProfileRegistry.TryResolve(_wmi.GetSystemIdentity())?.Family == FanFamilyId.Discovery
-                ? _discoveryQualifiedBackend is { IsInitialized: true } && ReferenceEquals(_discoveryQualifiedBackend, CpuDriverRuntime.InitializedBackend)
-                : IsDirectEcBoostSupported || IsCompassNativeFanTableSupported || _wmi.ProbeNativeFanTableSupport();
+            FanHardwareProfileRegistry.TryResolve(_wmi.GetSystemIdentity())?.Family switch
+            {
+                FanFamilyId.Etron => false,
+                FanFamilyId.Discovery => _discoveryQualifiedBackend is { IsInitialized: true } &&
+                    ReferenceEquals(_discoveryQualifiedBackend, CpuDriverRuntime.InitializedBackend),
+                _ when _romBoost.IsAvailable => false,
+                _ => IsDirectEcBoostSupported || IsCompassNativeFanTableSupported || _wmi.ProbeNativeFanTableSupport()
+            };
         public bool IsZpcFirmwareFanTableSupported =>
             FanHardwareProfileRegistry.TryResolve(_wmi.GetSystemIdentity())?.Family == FanFamilyId.Zpc;
         public bool CheckZpcSoftwareTableOwnership() => _zpcFirmwareFans.CheckSoftwareTableOwnership();
@@ -569,6 +600,7 @@ namespace PreySense.Frontend.Services
 
         private IFanHardwareAdapter GetFanAdapter(FanFamilyId? family) => family switch
         {
+            FanFamilyId.Etron => _etron,
             FanFamilyId.Discovery => _discoveryAdapter,
             FanFamilyId.Zpc => _zpcAdapter,
             FanFamilyId.Compass => _compassAdapter,
@@ -610,6 +642,8 @@ namespace PreySense.Frontend.Services
             var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
             if (backend is null || !backend.IsInitialized)
                 return false;
+            if (FanHardwareProfileRegistry.TryResolve(_wmi.GetSystemIdentity())?.Family == FanFamilyId.Etron)
+                return _etron.TryQualify(out variantBit, out sourceDetail);
             if (DiscoveryFanReference.Matches(_wmi.GetSystemIdentity()))
             {
                 if (TryGetPowerMode(out byte mode) && _discoveryFirmwareFans.TryGetFactory(mode, out var factory) && factory is not null)

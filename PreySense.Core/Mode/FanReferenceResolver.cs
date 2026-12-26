@@ -116,7 +116,8 @@ public sealed class FanReferenceResolution
           ?? FactoryFanReference.GetTable(1, VariantBit).MaxGpuRpm;
 
     public FactoryFanTable? TryGetTable(byte mode) =>
-        !HasVerifiedReference ? null : (ResolveProfile()?.GetFactoryTable?.Invoke(mode, VariantBit) ?? GetTable(mode, VariantBit));
+        !HasVerifiedReference ? null : ResolveProfile()?.GetFactoryTable is { } provider
+            ? provider(mode, VariantBit) : GetTable(mode, VariantBit);
 
     public FactoryFanTable GetTable(byte mode, int? variantBit = null)
     {

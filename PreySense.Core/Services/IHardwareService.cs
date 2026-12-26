@@ -66,6 +66,7 @@ namespace PreySense.Core.Services
         // Fan Control
         bool SetFanMode(byte cpuMode, byte gpuMode);
         bool SetFanSpeeds(byte cpuPercentage, byte gpuPercentage);
+        bool TrySetFactoryBoost(byte mode, int group, byte cpu, byte gpu) => false;
         void InvalidateFanTargets() { }
         FanReferenceIdentity GetFanReferenceIdentity() => new(null, null, null);
         bool IsCoolBoostSupported => false;
@@ -95,6 +96,10 @@ namespace PreySense.Core.Services
             return false;
         }
         bool IsDirectEcBoostSupported => false;
+        bool SupportsManualFanBoost => false;
+        bool SetManualFanBoost(byte cpu, byte gpu) => false;
+        bool TryQualifyRomBoost() => false;
+        CompalFanCurve? GetRomFanCurve(byte mode) => null;
         string ActiveFanBoostTransport => "WMI Boost";
         long WmiFanSpeedCallCount => 0;
         long DirectEcBoostCallCount => 0;

@@ -18,15 +18,26 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
             <controls:WindowTitleBar x:Name="TitleBar" Grid.Row="0" CloseClick="CloseButton_Click"/>
 
             <ScrollViewer x:Name="UpdateScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Margin="{StaticResource WindowContentMargin}">
+                <StackPanel>
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Setter Property="Margin" Value="{StaticResource WindowContentMargin}"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Visibility, ElementName=ButtonsPanel}" Value="Visible">
+                                    <Setter Property="Margin" Value="{StaticResource WindowContentAboveFooterMargin}"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
 
                     <!-- Status & Version Header Card -->
-                    <Border Style="{StaticResource OriginalSectionPanelStyle}">
+                    <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
                         <StackPanel>
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -67,7 +78,7 @@
                     </Border>
 
                     <!-- Release Notes Card -->
-                    <Border x:Name="PanelReleaseNotes" Style="{StaticResource OriginalSectionPanelStyle}" Visibility="Collapsed">
+                    <Border x:Name="PanelReleaseNotes" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,10,0,0" Visibility="Collapsed">
                         <StackPanel>
                             <Grid Margin="0,0,0,8">
                                 <TextBlock x:Name="TextWhatsNewHeader" Style="{StaticResource OriginalSectionTitleStyle}" VerticalAlignment="Center"/>
@@ -89,7 +100,7 @@
                     </Border>
 
                     <!-- Progress Card -->
-                    <Border x:Name="PanelProgress" Style="{StaticResource OriginalSectionPanelStyle}" Visibility="Collapsed">
+                    <Border x:Name="PanelProgress" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,10,0,0" Visibility="Collapsed">
                         <StackPanel>
                             <ProgressBar x:Name="DownloadProgressBar"
                                          Height="6"
@@ -104,20 +115,21 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Action Buttons -->
-                    <UniformGrid x:Name="ButtonsPanel" Columns="2" Rows="1" Margin="0,4,0,0" Style="{StaticResource WindowFooterPanelStyle}">
-                        <Button x:Name="BtnSecondary"
-                                Style="{StaticResource WindowFooterButtonStyle}"
-                                Click="SecondaryButton_Click"
-                                Margin="2,0" AutomationProperties.AutomationId="Update.SecondaryAction"/>
-                        <Button x:Name="BtnPrimary"
-                                Style="{DynamicResource PrimaryButtonStyle}"
-                                Click="PrimaryButton_Click"
-                                Margin="2,0" AutomationProperties.AutomationId="Update.PrimaryAction"/>
-                    </UniformGrid>
 
                 </StackPanel>
             </ScrollViewer>
+            <Border Grid.Row="2" Visibility="{Binding Visibility, ElementName=ButtonsPanel}" Style="{DynamicResource WindowFooterSurfaceStyle}">
+                <UniformGrid x:Name="ButtonsPanel" Columns="2" Rows="1" Style="{StaticResource WindowFooterPanelStyle}">
+                    <Button x:Name="BtnSecondary"
+                            Style="{StaticResource WindowFooterButtonStyle}"
+                            Click="SecondaryButton_Click"
+                            AutomationProperties.AutomationId="Update.SecondaryAction"/>
+                    <Button x:Name="BtnPrimary"
+                            Style="{DynamicResource PrimaryButtonStyle}"
+                            Click="PrimaryButton_Click"
+                            AutomationProperties.AutomationId="Update.PrimaryAction"/>
+                </UniformGrid>
+            </Border>
         </Grid>
     </Border>
 </Window>

@@ -9,8 +9,14 @@
     <Border Style="{DynamicResource AppWindowShellStyle}">
         <DockPanel>
             <controls:WindowTitleBar DockPanel.Dock="Top" Title="{loc:Translate Custom_Theme}"/>
+            <Border DockPanel.Dock="Bottom" Style="{DynamicResource WindowFooterSurfaceStyle}">
+                <UniformGrid Columns="2" Rows="1" Style="{StaticResource WindowFooterPanelStyle}">
+                    <Button Content="{loc:Translate Reset}" Style="{StaticResource WindowFooterButtonStyle}" Click="Reset_Click"/>
+                    <Button Content="{loc:Translate Apply}" Style="{StaticResource WindowFooterButtonStyle}" Click="Apply_Click"/>
+                </UniformGrid>
+            </Border>
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Margin="{StaticResource WindowContentMargin}">
+                <StackPanel Margin="{StaticResource WindowContentAboveFooterMargin}">
                     <Border Style="{StaticResource OriginalSectionPanelStyle}">
                         <StackPanel>
                             <Grid Margin="{DynamicResource StandardRowMargin}">
@@ -72,10 +78,6 @@
                             <TextBlock x:Name="ErrorText" Visibility="Collapsed" Foreground="{DynamicResource WarningTextBrush}" TextWrapping="Wrap"/>
                         </StackPanel>
                     </Border>
-                    <UniformGrid Columns="2">
-                        <Button Content="{loc:Translate Reset}" Style="{StaticResource WindowFooterButtonStyle}" Click="Reset_Click"/>
-                        <Button Content="{loc:Translate Apply}" Style="{StaticResource WindowFooterButtonStyle}" Click="Apply_Click"/>
-                    </UniformGrid>
                 </StackPanel>
             </ScrollViewer>
         </DockPanel>

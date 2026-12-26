@@ -17,7 +17,7 @@ public class FirmwareStageEditorTests
 {
     [TestMethod]
     [TestCategory("UI")]
-    public void SoftwareEditor_SharesSelectionAndCoolingWithoutAdoptingUntilEdited()
+    public void SoftwareEditor_PreservesSeparateDemandsButOnlyDisplaysRpmGraphs()
     {
         WpfTestApplication.Invoke(() =>
         {
@@ -44,20 +44,170 @@ public class FirmwareStageEditorTests
                 int level = graph.Values[1];
                 InvokePrivate(window, "OnCurveEdited");
                 Assert.IsNotNull(profile.SoftwareCoolingPoints);
-                Assert.AreEqual(level, profile.SoftwareCoolingPoints[1].CoolingPercent);
+                Assert.AreEqual(level, profile.SoftwareCoolingPoints[1].Demand(true));
+                Assert.AreNotEqual(level, profile.SoftwareCoolingPoints[1].Demand(false));
                 tabs.SelectedIndex = 0;
                 Assert.AreEqual(1, graph.SelectedIndex);
-                Assert.AreEqual(level, graph.Values[1]);
+                Assert.AreNotEqual(level, graph.Values[1]);
 
-                RenderEditor((FrameworkElement)window.FindName("CurveEditor"), "software");
+                Assert.AreEqual(Visibility.Collapsed, ((FrameworkElement)window.FindName("CurveEditor")).Visibility);
                 graph.UseRpmMode = true;
                 graph.RenderAbsoluteRpm = true;
                 graph.MaximumRpm = 6400;
                 graph.Temperatures = [20, 47, 80];
                 graph.Values = [1100, 1165, 4200];
+                InvokePrivate(window, "UpdateEditor");
                 RenderEditor((FrameworkElement)window.FindName("CurveEditor"), "software-absolute");
             }
             finally { window.Close(); }
+        });
+    }
+
+    [TestMethod]
+    [TestCategory("UI")]
+    [DoNotParallelize]
+    public void UnknownFanTable_UsesIndependentFixedSlidersAndCapturesFinalDraft()
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            WpfTestApplication.EnsureFrontendResources();
+            var vm = new MainViewModel(new MockHardwareService());
+            SetField(vm, "_manualFanBoost", true);
+            var window = new FanCurveWindow { DataContext = vm };
+            try
+            {
+                var profile = new FanCurveProfile { ControlMode = FanControlMode.Custom };
+                SetField(window, "_profile", profile);
+                SetField(window, "_loading", true);
+                ((RadioButton)window.FindName("CustomOption")).IsChecked = true;
+                ((SettingDropdownRow)window.FindName("ProfileRow")).SelectedItem = ProfileManager.ModeToProfileName(1);
+                SetField(window, "_loading", false);
+                InvokePrivate(window, "SyncCurve");
+                Assert.AreEqual(Visibility.Visible, ((FrameworkElement)window.FindName("ManualBoostEditor")).Visibility);
+                foreach (string name in new[] { "CurveEditor", "FanTabs", "SoftwareCurveSettingsPanel" })
+                    Assert.AreEqual(Visibility.Collapsed, ((FrameworkElement)window.FindName(name)).Visibility);
+
+                var cpu = (SettingSliderRow)window.FindName("CpuBoost");
+                var gpu = (SettingSliderRow)window.FindName("GpuBoost");
+                var inner = (Slider)cpu.FindName("InnerSlider");
+                foreach (var slider in new[] { inner, (Slider)gpu.FindName("InnerSlider") })
+                {
+                    Assert.AreSame(slider.FindResource(typeof(Slider)), slider.Style);
+                    Assert.IsTrue(SliderDebounce.GetEnabled(slider));
+                }
+                SetField(window, "_loading", true);
+                gpu.Value = 45;
+                SetField(window, "_loading", false);
+                foreach (int next in new[] { 5, 70, 30 })
+                {
+                    double previous = cpu.Value;
+                    inner.RaiseEvent(new RoutedPropertyChangedEventArgs<double>(previous, next, SliderDebounce.DraftValueChangedEvent));
+                    SliderDebounce.QueueChange(inner, previous, next);
+                    Assert.AreEqual($"{next}%", ((TextBlock)cpu.FindName("ValueTextBlock")).Text);
+                    Assert.AreEqual("45%", ((TextBlock)gpu.FindName("ValueTextBlock")).Text);
+                }
+                Assert.AreEqual(30d, cpu.Value);
+                Assert.IsNull(profile.WmiCpuBoostPercent);
+                SliderDebounce.Flush(inner);
+                Assert.AreEqual(30, profile.WmiCpuBoostPercent);
+                Assert.AreEqual(45, profile.WmiGpuBoostPercent);
+                Assert.AreEqual("30%", ((TextBlock)cpu.FindName("ValueTextBlock")).Text);
+                if (Environment.GetEnvironmentVariable("PREYSENSE_FAN_EDITOR_CAPTURE") is { Length: > 0 })
+                {
+                    var originalTheme = ThemeManager.CurrentTheme;
+                    try
+                    {
+                        ThemeManager.Apply(ApplicationTheme.Graphite, persist: false);
+                        RenderEditor((FrameworkElement)window.Content, "manual-boost", 560);
+                        Assert.AreEqual("30%", ((TextBlock)cpu.FindName("ValueTextBlock")).Text);
+                    }
+                    finally { ThemeManager.Apply(originalTheme, persist: false); }
+                }
+            }
+            finally { window.Close(); vm.Dispose(); }
+        });
+    }
+
+    private sealed class FactoryBoostHardware : MockHardwareService, IHardwareService
+    {
+        public bool IsDirectEcBoostSupported => true;
+    }
+
+    [TestMethod]
+    [TestCategory("UI")]
+    [DoNotParallelize]
+    [DataRow("factory-boost")]
+    [DataRow("rom-boost")]
+    [DataRow("clubman-boost")]
+    public void SoftwareFactoryBoost_RespectsFactoryFloorAndSeparateTargets(string capture)
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            WpfTestApplication.EnsureFrontendResources();
+            bool rom = capture != "factory-boost";
+            var identity = capture switch
+            {
+                "rom-boost" => new FanReferenceIdentity("Predator PHN16-72", "V1.20", "1.15") { BoardProduct = "EQE_RTX" },
+                "clubman-boost" => new FanReferenceIdentity("Predator PT314-51s", "V1.11", "1.08") { BoardProduct = "Clubman_TLM" },
+                _ => new FanReferenceIdentity("Predator PH16-72", "V1.11", "1.05") { BoardProduct = "eTron_RTX" }
+            };
+            var vm = new MainViewModel(new FactoryBoostHardware { FanReferenceIdentity = identity, DirectEcFanTableVariant = 0 });
+            SetField(vm, "_fanReferenceResolution", FanReferenceResolver.Resolve(identity, directEcVariantBit: 0));
+            SetField(vm, "_romBoost", rom);
+            var window = new FanCurveWindow { DataContext = vm };
+            try
+            {
+                var factory = vm.TryGetFactoryFanTable(1);
+                var profile = FanCurveProfile.CreateDefault(1, factory);
+                profile.RomCurve = capture switch
+                {
+                    "rom-boost" => CompalFanCurve.ForNeo(1, false),
+                    "clubman-boost" => CompalFanCurve.ForClubman(1),
+                    _ => null
+                };
+                IFanBoostReference reference = (IFanBoostReference?)profile.RomCurve ?? factory!;
+                profile.ControlMode = FanControlMode.Custom;
+                profile.SoftwareCoolingPoints = [.. new[] { 30, 45, 55, 65, 75, 85, 95 }
+                    .Select((temp, i) => new SoftwareCoolingPoint { CpuTempC = temp, GpuTempC = temp,
+                        CoolingPercent = new[] { 0, 20, 20, 30, 50, 80, 100 }[i] })];
+                SetField(window, "_mode", (byte)1);
+                SetField(window, "_profile", profile);
+                SetField(window, "_loading", true);
+                ((RadioButton)window.FindName("CustomOption")).IsChecked = true;
+                ((SettingDropdownRow)window.FindName("ProfileRow")).SelectedItem = ProfileManager.ModeToProfileName(1);
+                InvokePrivate(window, "SyncSoftwareCurveSettings");
+                SetField(window, "_loading", false);
+                InvokePrivate(window, "SyncCurve");
+                var graph = (WpfFanCurveControl)window.FindName("Curve");
+                Assert.AreEqual(Visibility.Visible, ((FrameworkElement)window.FindName("CurveEditor")).Visibility);
+                Assert.AreEqual(Visibility.Collapsed, ((FrameworkElement)window.FindName("CustomMethodRow")).Visibility);
+                Assert.IsTrue(graph.UseRpmMode);
+                Assert.IsTrue(graph.RestrictBelowFactory);
+                graph.SelectedIndex = 4;
+                graph.SetPointValue(4, -100);
+                InvokePrivate(window, "OnCurveEdited");
+                var point = profile.SoftwareCoolingPoints[4];
+                Assert.AreEqual(0, point.Demand(false));
+                Assert.AreEqual(50, point.Demand(true));
+                graph.SetPointValue(4, reference.EstimateTargetRpmAtTemperature(75, 60, false));
+                InvokePrivate(window, "OnCurveEdited");
+                Assert.AreEqual(60, point.Demand(false));
+                Assert.AreEqual(50, point.Demand(true));
+                for (int t = 0; t <= 100; t++)
+                    Assert.IsGreaterThanOrEqualTo(reference.EstimateTargetRpmAtTemperature(t, 0, false), graph.RpmEvaluator!(t));
+                if (Environment.GetEnvironmentVariable("PREYSENSE_FAN_EDITOR_CAPTURE") is { Length: > 0 })
+                {
+                    ((Expander)((Border)window.FindName("FanSettingsCard")).Child).IsExpanded = true;
+                    var originalTheme = ThemeManager.CurrentTheme;
+                    try
+                    {
+                        ThemeManager.Apply(ApplicationTheme.Graphite, persist: false);
+                        RenderEditor((FrameworkElement)window.Content, capture, 560);
+                    }
+                    finally { ThemeManager.Apply(originalTheme, persist: false); }
+                }
+            }
+            finally { window.Close(); vm.Dispose(); }
         });
     }
 

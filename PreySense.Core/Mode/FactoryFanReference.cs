@@ -178,7 +178,7 @@ public sealed record FactoryFanStage(int Index, int TransitionCounterRaw,
     int CpuRiseC, int CpuFallC, int GpuRiseC, int GpuFallC,
     int CpuTargetRpm, int GpuTargetRpm, int FilterFlagRaw, string RawHex);
 
-public sealed class FactoryFanTable
+public sealed class FactoryFanTable : IFanBoostReference
 {
     internal FactoryFanTable(string modeName, byte wmiMode, int variantBit, int ecModeCode,
         int ecImageOffset, IReadOnlyList<FactoryFanStage> stages, NativeFanTableLayout layout)
@@ -278,6 +278,8 @@ public sealed class FactoryFanTable
         if (percent is < 0 or > 100) throw new ArgumentOutOfRangeException(nameof(percent));
         int baseline = FactoryTargetRpm(stage, gpu);
         int maximum = MaxRpm(gpu);
+        // ZGWB-E divides before multiplying (8051 routines 0x77CB, 0x77B9).
+        if (Layout.UsesFactoryBoost) return baseline + (maximum - baseline) / 100 * percent;
         return baseline + (int)Math.Round((maximum - baseline) * percent / 100.0, MidpointRounding.AwayFromZero);
     }
 
@@ -297,6 +299,7 @@ public sealed class FactoryFanTable
         int baseline = FactoryTargetRpm(stage, gpu);
         int maximum = MaxRpm(gpu);
         int headroom = maximum - baseline;
+        if (Layout.UsesFactoryBoost) headroom = headroom / 100 * 100;
         if (headroom <= 0)
             return 0;
         int clampedRpm = Math.Clamp(requestedRpm, baseline, maximum);

@@ -280,26 +280,24 @@ public sealed class WpfFanCurveControl : FrameworkElement
         }
         else if (UseRpmMode && RpmEvaluator is { } eval)
         {
-            int prevT = MinCelsius;
-            int prevRpm = eval(prevT);
-            for (int t = MinCelsius + 1; t <= MaxCelsius; t++)
+            var geometry = new StreamGeometry();
+            using (var path = geometry.Open())
             {
-                int rpm = eval(t);
-                if (IsLinearCurve)
+                int prevRpm = Math.Max(eval(MinCelsius), FactoryRpmAtTemperature(MinCelsius));
+                path.BeginFigure(new(plot.Left, ValueToY(prevRpm)), isFilled: false, isClosed: false);
+                for (int t = MinCelsius + 1; t <= MaxCelsius; t++)
                 {
-                    dc.DrawLine(line, new(CelsiusToX(prevT), ValueToY(prevRpm)), new(CelsiusToX(t), ValueToY(rpm)));
+                    int floor = FactoryRpmAtTemperature(t);
+                    int rpm = Math.Max(eval(t), floor);
+                    double x = CelsiusToX(t);
+                    if (!IsLinearCurve || (rpm == floor && prevRpm < rpm))
+                        path.LineTo(new(x, ValueToY(prevRpm)), true, false);
+                    path.LineTo(new(x, ValueToY(rpm)), true, false);
+                    prevRpm = rpm;
                 }
-                else
-                {
-                    double x0 = CelsiusToX(prevT), x1 = CelsiusToX(t);
-                    double y0 = ValueToY(prevRpm), y1 = ValueToY(rpm);
-                    dc.DrawLine(line, new(x0, y0), new(x1, y0));
-                    if (Math.Abs(y0 - y1) > 0.5)
-                        dc.DrawLine(line, new(x1, y0), new(x1, y1));
-                }
-                prevT = t;
-                prevRpm = rpm;
             }
+            geometry.Freeze();
+            dc.DrawGeometry(null, line, geometry);
         }
         else if (IsLinearCurve)
         {
@@ -407,7 +405,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
                 dc.DrawEllipse(null, ringPen, pt, isSelected ? 8 : 6.5, isSelected ? 8 : 6.5);
             }
             double r = isSelected ? 5 : (isHovered ? 4 : 3.5);
-            dc.DrawEllipse(isSelected ? Accent : Surface, line, pt, r, r);
+            dc.DrawEllipse(Accent, line, pt, r, r);
         }
 
         dc.Pop();
@@ -560,6 +558,11 @@ public sealed class WpfFanCurveControl : FrameworkElement
             return;
         }
         int minFloor = index < Temperatures.Length ? FactoryRpmAtTemperature(Temperatures[index]) : 0;
+        if (RpmEvaluator is not null)
+        {
+            Values[index] = Math.Clamp(target, minFloor, editableMax);
+            return;
+        }
         SetBoundedValue(Values, index, target, minFloor, editableMax);
         for (int i = 0; i < Values.Length && i < Temperatures.Length; i++)
         {

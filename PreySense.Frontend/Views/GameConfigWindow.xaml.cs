@@ -149,7 +149,7 @@ public partial class GameConfigWindow : Window
             FanOverrideSwitch.IsChecked = _draft.ApplyFanOverride;
             FanAutoOption.IsChecked = _draft.FanMode == FanControlMode.Auto;
             FanMaxOption.IsChecked = _draft.FanMode == FanControlMode.Max;
-            FanCustomOption.Visibility = _viewModel.SupportsFanCurves
+            FanCustomOption.Visibility = _viewModel.SupportsFanCurves || _viewModel.SupportsManualFanBoost
                 ? Visibility.Visible : Visibility.Collapsed;
             FanCustomOption.IsChecked = _draft.FanMode == FanControlMode.Custom;
 

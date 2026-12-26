@@ -27,7 +27,7 @@
 
             <!-- Content Area with consistent margins and spacing -->
             <ScrollViewer x:Name="SettingsScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Margin="14,8,14,8">
+                <StackPanel Margin="{StaticResource WindowContentAboveFooterMargin}">
 
                     <!-- Section: Application -->
                     <Border Style="{StaticResource OriginalSectionPanelStyle}">

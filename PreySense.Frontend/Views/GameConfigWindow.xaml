@@ -33,7 +33,7 @@
             </UniformGrid>
 
             <ScrollViewer x:Name="ConfigScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Margin="{StaticResource WindowContentMargin}">
+                <StackPanel Margin="{StaticResource WindowContentAboveFooterMargin}">
 
                     <!-- TAB 1: GENERAL -->
                     <StackPanel x:Name="TabGeneralPanel" services:Motion.Reveal="True" Visibility="Visible">
@@ -389,7 +389,7 @@
             </ScrollViewer>
 
             <!-- Status message -->
-            <TextBlock x:Name="ConfigStatusText" Grid.Row="3" Margin="16,2,16,4" TextWrapping="Wrap"
+            <TextBlock x:Name="ConfigStatusText" Grid.Row="3" Margin="14,8,14,0" TextWrapping="Wrap"
                        Foreground="{DynamicResource WarningTextBrush}" Visibility="Collapsed"/>
 
             <!-- Footer -->

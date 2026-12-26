@@ -210,7 +210,10 @@ public static class AcerEramRegion
             && AdapterPowerLimitService.DecodePhn16s71ActpWatts(actp) is not null;
     }
 
-    internal static bool TryReadEramBaseFromDsdt(out ulong baseAddress)
+    internal static bool TryReadEramBaseFromDsdt(out ulong baseAddress) =>
+        TryReadRegionBaseFromDsdt("ERAM"u8, out baseAddress);
+
+    internal static bool TryReadRegionBaseFromDsdt(ReadOnlySpan<byte> name, out ulong baseAddress)
     {
         baseAddress = 0;
         byte[]? dsdt;
@@ -218,8 +221,11 @@ public static class AcerEramRegion
         catch { return false; }
         if (dsdt is null || dsdt.Length < 16) return false;
 
-        // DefOpRegion: ExtOp (5B) OpRegionOp (80) NameSeg "ERAM"
-        ReadOnlySpan<byte> needle = [0x5B, 0x80, 0x45, 0x52, 0x41, 0x4D];
+        if (name.Length != 4) return false;
+        Span<byte> needle = stackalloc byte[6];
+        needle[0] = 0x5B;
+        needle[1] = 0x80;
+        name.CopyTo(needle[2..]);
         for (int i = 0; i <= dsdt.Length - needle.Length - 2; i++)
         {
             if (!dsdt.AsSpan(i, needle.Length).SequenceEqual(needle)) continue;

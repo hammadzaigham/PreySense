@@ -450,7 +450,7 @@
           </StackPanel>
           </Border>
         </Button>
-      <Border x:Name="DashboardNavFooter" Grid.Row="3" Style="{DynamicResource WindowFooterSurfaceStyle}" Margin="14,10,14,14" Padding="8,12">
+      <Border x:Name="DashboardNavFooter" Grid.Row="3" Style="{DynamicResource WindowFooterSurfaceStyle}" Padding="8,12">
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/>

@@ -168,7 +168,7 @@
                           Grid.Row="1"
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Margin="{StaticResource WindowContentMargin}">
+                <StackPanel Margin="{StaticResource WindowContentAboveFooterMargin}">
 
                     <!-- 1. System Information (expanded by default) -->
                     <Border Style="{StaticResource OriginalSectionPanelStyle}">

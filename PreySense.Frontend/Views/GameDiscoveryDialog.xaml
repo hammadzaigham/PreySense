@@ -26,7 +26,7 @@
             <controls:WindowTitleBar x:Name="TitleBar" Grid.Row="0" Title="{loc:Translate Discover_Games}" CloseClick="CloseButton_Click"/>
 
             <!-- Folder Management Section (Folder Scan mode only) -->
-            <Border x:Name="FoldersPanel" Grid.Row="1" Margin="16,10,16,0" Padding="12" Visibility="Collapsed"
+            <Border x:Name="FoldersPanel" Grid.Row="1" Margin="14,10,14,0" Padding="12" Visibility="Collapsed"
                     Background="{DynamicResource ElevatedCardBgBrush}"
                     CornerRadius="8">
                 <Grid>
@@ -70,7 +70,7 @@
             </Border>
 
             <!-- Progress / Status Row -->
-            <Grid x:Name="StatusPanel" Grid.Row="2" Margin="16,10,16,6">
+            <Grid x:Name="StatusPanel" Grid.Row="2" Margin="14,10,14,6">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
@@ -86,13 +86,13 @@
             </Grid>
 
             <!-- Selection helpers (above results list) -->
-            <WrapPanel x:Name="SelectionPanel" Grid.Row="3" Orientation="Horizontal" Margin="16,0,16,6" Visibility="Collapsed">
+            <WrapPanel x:Name="SelectionPanel" Grid.Row="3" Orientation="Horizontal" Margin="14,0,14,6" Visibility="Collapsed">
                 <Button Content="{loc:Translate Select_New}" Height="28" Padding="10,0" Margin="0,0,8,0" Click="SelectNew_Click"/>
                 <Button Content="{loc:Translate Deselect_All}" Height="28" Padding="10,0" Click="DeselectAll_Click"/>
             </WrapPanel>
 
             <!-- Results List -->
-            <Border x:Name="ResultsPanel" Grid.Row="4" Margin="16,0,16,10" Visibility="Collapsed"
+            <Border x:Name="ResultsPanel" Grid.Row="4" Margin="14,0,14,0" Visibility="Collapsed"
                     Background="{DynamicResource CardBgBrush}"
                     CornerRadius="8">
                 <Grid>
@@ -141,7 +141,7 @@
                 </Grid>
             </Border>
 
-            <Border x:Name="EmptyPanel" Grid.Row="4" Margin="16,10,16,10" Padding="12" CornerRadius="8"
+            <Border x:Name="EmptyPanel" Grid.Row="4" Margin="14,10,14,0" Padding="12" CornerRadius="8"
                     Background="{DynamicResource CardBgBrush}" Visibility="Collapsed">
                 <StackPanel>
                     <TextBlock Text="{loc:Translate No_games_found}" Style="{DynamicResource OriginalSectionTitleStyle}"/>

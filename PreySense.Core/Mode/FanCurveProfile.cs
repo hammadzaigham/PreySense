@@ -51,6 +51,17 @@ public sealed class SoftwareCoolingPoint
     public int CpuTempC { get; set; }
     public int GpuTempC { get; set; }
     public int CoolingPercent { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? GpuCoolingPercent { get; set; }
+
+    public int Demand(bool gpu) => gpu ? GpuCoolingPercent ?? CoolingPercent : CoolingPercent;
+
+    public void SetDemand(bool gpu, int value)
+    {
+        int gpuValue = gpu ? value : Demand(true);
+        if (!gpu) CoolingPercent = value;
+        GpuCoolingPercent = gpuValue == CoolingPercent ? null : gpuValue;
+    }
 
     public int? CpuTargetRpm { get; set; }
     public int? GpuTargetRpm { get; set; }
@@ -101,6 +112,7 @@ public sealed class FanCurveProfile
     public int HysteresisCelsius { get; set; } = DefaultHysteresisCelsius;
     public int DecreaseDelaySeconds { get; set; } = DefaultDecreaseDelaySeconds;
     public SoftwareFanResponseMode SoftwareResponseMode { get; set; } = SoftwareFanResponseMode.Balanced;
+    public CompalFanCurve? RomCurve { get; set; }
     public int? WmiCpuBoostPercent { get; set; }
     public int? WmiGpuBoostPercent { get; set; }
     public List<SoftwareCoolingPoint>? SoftwareCoolingPoints { get; set; } = CreateGenericSoftwareCoolingPoints();
@@ -194,6 +206,12 @@ public sealed class FanCurveProfile
         FanHardwareCapabilities? capabilities = null)
     {
         if (factoryTable is null) return CreateGenericSoftwareCoolingPoints();
+        if (factoryTable.Layout.UsesFactoryBoost)
+        {
+            // Zero demand follows every factory step, including the lead-in and the last plateau.
+            return factoryTable.GetEditableControlTemperatures().Union(factoryTable.GetEditableControlTemperatures(true))
+                .Order().Select(t => new SoftwareCoolingPoint { CpuTempC = t, GpuTempC = t }).ToList();
+        }
 
         var cpuThresholds = factoryTable.GetEditableControlTemperatures(gpu: false);
         var gpuThresholds = factoryTable.GetEditableControlTemperatures(gpu: true);
@@ -306,6 +324,7 @@ public sealed class FanCurveProfile
         HysteresisCelsius = HysteresisCelsius,
         DecreaseDelaySeconds = DecreaseDelaySeconds,
         SoftwareResponseMode = SoftwareResponseMode,
+        RomCurve = RomCurve,
         WmiCpuBoostPercent = WmiCpuBoostPercent,
         WmiGpuBoostPercent = WmiGpuBoostPercent,
         SoftwareCoolingPoints = SoftwareCoolingPoints?.Select(point => point?.Copy()!).ToList(),
@@ -362,7 +381,7 @@ public sealed class FanCurveProfile
             if (point is null ||
                 point.CpuTempC <= previousCpu || point.CpuTempC >= FanStage.DisabledTripCelsius ||
                 point.GpuTempC <= previousGpu || point.GpuTempC >= FanStage.DisabledTripCelsius ||
-                point.CoolingPercent is < 0 or > 100 ||
+                point.CoolingPercent is < 0 or > 100 || point.GpuCoolingPercent is < 0 or > 100 ||
                 (absolute ? point.CpuTargetRpm is not (>= 0 and <= ushort.MaxValue) ||
                             point.GpuTargetRpm is not (>= 0 and <= ushort.MaxValue)
                           : point.CpuTargetRpm.HasValue || point.GpuTargetRpm.HasValue))
@@ -594,9 +613,15 @@ public static class FanCurveStorage
         _ => cfg.Fans.Balanced
     };
 
-    public static FanCurveProfile Load(byte mode, FactoryFanTable? factoryTable = null, FanHardwareCapabilities? capabilities = null)
+    public static FanCurveProfile Load(byte mode, FactoryFanTable? factoryTable = null, FanHardwareCapabilities? capabilities = null,
+        CompalFanCurve? romCurve = null)
     {
         var profile = FanCurveProfile.CreateDefault(mode, factoryTable, capabilities);
+        if (romCurve is not null)
+        {
+            profile.RomCurve = romCurve;
+            profile.SoftwareCoolingPoints = romCurve.CreateDefaultPoints();
+        }
         try
         {
             var cfg = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent();
@@ -641,6 +666,8 @@ public static class FanCurveStorage
         }
         if (factoryTable is { Layout: var layout } && layout == NativeFanTableLayout.Discovery)
             profile.NativeStages = profile.ResolveNativeStages(factoryTable);
+        if (romCurve is not null || factoryTable?.Layout.UsesFactoryBoost == true)
+            profile.CustomMethod = CustomFanControlMethod.Software;
         profile.Normalize(mode, factoryTable?.Layout == NativeFanTableLayout.Discovery ? DiscoveryFanReference.StageCount : null);
         return profile;
     }

@@ -111,7 +111,7 @@ public partial class FanCurveWindow : Window
                 CoolBoostSwitch.Visibility = vm.IsCoolBoostSupported ? Visibility.Visible : Visibility.Collapsed;
                 UpdateFanSettingsVisibility();
                 bool hasCompassPreview = UpdateReadOnlyReference(vm.GetFanReferenceResolution());
-                if (ActiveFactoryTable is null && !hasCompassPreview)
+                if (ActiveFactoryTable is null && !hasCompassPreview && _profile.RomCurve is null && !vm.UsesFanSliders(_mode))
                     ShowFactoryCurveUnavailable();
             }
             finally { SetApplying(false); }
@@ -223,7 +223,19 @@ public partial class FanCurveWindow : Window
     {
         _profile.ControlMode = MaxOption.IsChecked == true ? FanControlMode.Max
             : CustomOption.IsChecked == true ? FanControlMode.Custom : FanControlMode.Auto;
+        if (_profile.ControlMode == FanControlMode.Custom && Vm?.UsesFanSliders(_mode) == true)
+        {
+            // SettingSliderRow updates Value during drag, even if Save precedes debounce.
+            _profile.WmiCpuBoostPercent = (int)Math.Round(CpuBoost.Value);
+            _profile.WmiGpuBoostPercent = (int)Math.Round(GpuBoost.Value);
+        }
         _drafts[_mode] = _profile;
+    }
+
+    private void ManualBoost_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!_loading && !_applying && CustomOption.IsChecked == true && Vm?.UsesFanSliders(_mode) == true)
+            SaveDraft();
     }
 
     private void ApplyGlobalFanSettingsToDrafts()
@@ -272,6 +284,8 @@ public partial class FanCurveWindow : Window
             _profile.HysteresisCelsius = previousGlobal.HysteresisCelsius;
             _profile.SoftwareResponseMode = previousGlobal.SoftwareResponseMode;
         }
+        CpuBoost.Value = Math.Clamp(_profile.WmiCpuBoostPercent ?? 0, 0, 100);
+        GpuBoost.Value = Math.Clamp(_profile.WmiGpuBoostPercent ?? 0, 0, 100);
         AutoOption.IsChecked = _profile.ControlMode == FanControlMode.Auto;
         MaxOption.IsChecked = _profile.ControlMode == FanControlMode.Max;
         bool customAvailable = Vm is null || Vm.SupportsCustomFanModeFor(_mode, _profile);
@@ -388,7 +402,7 @@ public partial class FanCurveWindow : Window
 
     private int SoftwareGraphTarget(FactoryFanTable? table, int temperature, int cooling, bool gpu)
     {
-        if (table is null) return cooling;
+        if (table is null) return _profile.RomCurve?.EstimateTargetRpmAtTemperature(temperature, cooling, gpu) ?? cooling;
         if (!UseAbsoluteSoftwareRpm)
             return table.EstimateTargetRpmAtTemperature(temperature, cooling, gpu);
         var authority = VerifiedFanAuthority;
@@ -399,7 +413,7 @@ public partial class FanCurveWindow : Window
 
     private int SoftwareLevelFromGraph(FactoryFanTable? table, int temperature, int target)
     {
-        if (table is null) return Math.Clamp(target, 0, 100);
+        if (table is null) return _profile.RomCurve?.EstimateBoostPercentAtTemperature(temperature, target, _gpu) ?? Math.Clamp(target, 0, 100);
         if (!UseAbsoluteSoftwareRpm)
             return table.EstimateBoostPercentAtTemperature(temperature, target, _gpu);
         var authority = VerifiedFanAuthority;
@@ -417,7 +431,7 @@ public partial class FanCurveWindow : Window
     private int SoftwarePointTarget(SoftwareCoolingPoint point, FactoryFanTable? table, bool gpu) =>
         UseAbsoluteSoftwareRpm && table is not null && point.TargetRpm(gpu) is int rpm
             ? BoundSoftwareRpm(table, rpm, gpu)
-            : SoftwareGraphTarget(table, point.Temperature(gpu), point.CoolingPercent, gpu);
+            : SoftwareGraphTarget(table, point.Temperature(gpu), point.Demand(gpu), gpu);
 
     private void SyncCurve()
     {
@@ -430,9 +444,10 @@ public partial class FanCurveWindow : Window
             : FanCurveProfile.CreateDefaultSoftwareCoolingPoints(table, VerifiedFanCapabilities);
         _temperatureLabels = _softwarePoints.Select(point => SoftwareTemperature(point, _gpu)).ToArray();
         _graphValues = _softwarePoints.Select(point => SoftwarePointTarget(point, table, _gpu)).ToArray();
-        Curve.UseRpmMode = table is not null;
+        IFanBoostReference? reference = (IFanBoostReference?)table ?? _profile.RomCurve;
+        Curve.UseRpmMode = reference is not null;
         Curve.RenderAbsoluteRpm = absolute;
-        Curve.RestrictBelowFactory = false;
+        Curve.RestrictBelowFactory = reference is not null && !absolute;
         Curve.MinYValue = absolute ? authority.SelectableMinRpm(_gpu) : 0;
         Curve.IsLinearCurve = true;
         if (table is not null)
@@ -455,6 +470,13 @@ public partial class FanCurveWindow : Window
             Curve.FactoryTemperatures = factoryTemperatures.ToArray();
             Curve.FactoryRpms = factoryTargets.ToArray();
         }
+        else if (_profile.RomCurve is { } rom)
+        {
+            Curve.MaximumRpm = Curve.MaxEditableYValue = rom.MaxRpm(_gpu);
+            Curve.LeadInFactoryRpm = 0;
+            Curve.FactoryTemperatures = rom.Temperatures(_gpu);
+            Curve.FactoryRpms = rom.Targets(_gpu);
+        }
         else
         {
             Curve.FactoryTemperatures = [];
@@ -462,13 +484,12 @@ public partial class FanCurveWindow : Window
             Curve.LeadInFactoryRpm = null;
             Curve.MaxEditableYValue = 0;
         }
-        Curve.RpmEvaluator = table is not null && !absolute
-            ? temperature => table.EstimateTargetRpmAtTemperature(temperature,
-                FanCurveFollower.EvaluateCoolingDemandAtTemperature(_softwarePoints, temperature, _gpu), _gpu)
+        Curve.RpmEvaluator = reference is not null && !absolute
+            ? temperature => FanCurveFollower.FactoryCurveTarget(_softwarePoints, reference, temperature, _gpu)
             : null;
         Curve.Temperatures = _temperatureLabels;
         Curve.Values = _graphValues;
-        Curve.BoostValues = _softwarePoints.Select(point => point.CoolingPercent).ToArray();
+        Curve.BoostValues = _softwarePoints.Select(point => point.Demand(_gpu)).ToArray();
         Curve.LeadInDuty = _graphValues.Length > 0 ? _graphValues[0] : (int?)null;
         Curve.SelectedIndex = previousIndex >= 0 && previousIndex < _softwarePoints.Count
             ? previousIndex : (_softwarePoints.Count > 0 ? 0 : -1);
@@ -499,10 +520,16 @@ public partial class FanCurveWindow : Window
             return;
         }
         int nextLevel = _graphValues[index] != previousTarget
-            ? SoftwareLevelFromGraph(table, temperature, _graphValues[index]) : point.CoolingPercent;
-        if (temperature == previousTemperature && nextLevel == point.CoolingPercent) return;
+            ? SoftwareLevelFromGraph(table, temperature, _graphValues[index]) : point.Demand(_gpu);
+        if (temperature == previousTemperature && nextLevel == point.Demand(_gpu))
+        {
+            // The requested RPM may quantize to the same EC step. Keep the handle on its line.
+            _graphValues[index] = previousTarget;
+            return;
+        }
         SetSoftwareTemperature(point, _gpu, temperature);
-        point.CoolingPercent = nextLevel;
+        if (nextLevel != point.Demand(_gpu))
+            point.SetDemand(_gpu, nextLevel);
         FinishSoftwareEdit();
     }
 
@@ -546,7 +573,14 @@ public partial class FanCurveWindow : Window
             point.GpuTargetRpm = _gpu ? target : otherTarget;
         }
         if (!UseAbsoluteSoftwareRpm || !point.CpuTargetRpm.HasValue)
-            point.CoolingPercent = SoftwareLevelFromGraph(table, temperature, requestedValue);
+        {
+            IFanBoostReference? reference = (IFanBoostReference?)table ?? _profile.RomCurve;
+            point.CoolingPercent = reference is not null && !UseAbsoluteSoftwareRpm
+                ? reference.EstimateBoostPercentAtTemperature(other,
+                    FanCurveFollower.FactoryCurveTarget(_softwarePoints, reference, other, !_gpu), !_gpu)
+                : FanCurveFollower.EvaluateCoolingDemandAtTemperature(_softwarePoints, other, !_gpu);
+            point.SetDemand(_gpu, SoftwareLevelFromGraph(table, temperature, requestedValue));
+        }
         _softwarePoints.Insert(index, point);
         FinishSoftwareEdit();
         Curve.SelectedIndex = index;
@@ -629,8 +663,11 @@ public partial class FanCurveWindow : Window
         if (CurveEditor == null) return;
         bool isCustom = CustomOption.IsChecked == true;
         bool nativeSupported = Vm?.SupportsFirmwareFanCurve(_mode) == true;
-        bool curves = Vm is null || Vm.SupportsFanCurvesFor(_mode, _profile);
-        CustomOption.Visibility = curves ? Visibility.Visible : Visibility.Collapsed;
+        bool curves = (nativeSupported || Curve.UseRpmMode) && (Vm is null || Vm.SupportsFanCurvesFor(_mode, _profile));
+        bool sliders = !curves && Vm?.UsesFanSliders(_mode) == true;
+        CustomOption.Visibility = curves || sliders ? Visibility.Visible : Visibility.Collapsed;
+        ManualBoostEditor.Visibility = isCustom && sliders ? Visibility.Visible : Visibility.Collapsed;
+        ManualBoostEditor.IsEnabled = sliders && !_applying;
         bool isNative = nativeSupported && _profile.CustomMethod == CustomFanControlMethod.NativeEc;
         if (CustomContent != null)
             CustomContent.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
@@ -760,7 +797,8 @@ public partial class FanCurveWindow : Window
     {
         if (_applying) return;
         var factory = ActiveFactoryTable;
-        if (factory is null)
+        bool sliders = Vm?.UsesFanSliders(_mode) == true;
+        if (!sliders && factory is null && _profile.RomCurve is null)
         {
             ShowFactoryCurveUnavailable();
             return;
@@ -771,7 +809,11 @@ public partial class FanCurveWindow : Window
         var updated = _profile.Copy();
         updated.ControlMode = _profile.ControlMode;
         updated.CustomMethod = _profile.CustomMethod;
-        if (updated.CustomMethod == CustomFanControlMethod.NativeEc)
+        if (sliders)
+        {
+            updated.WmiCpuBoostPercent = updated.WmiGpuBoostPercent = 0;
+        }
+        else if (updated.CustomMethod == CustomFanControlMethod.NativeEc)
         {
             updated.NativeStages = defaultProfile.NativeStages;
             updated.UnifiedNativePoints = defaultProfile.UnifiedNativePoints;
@@ -784,7 +826,7 @@ public partial class FanCurveWindow : Window
         }
         else
         {
-            updated.SoftwareCoolingPoints = defaultProfile.SoftwareCoolingPoints;
+            updated.SoftwareCoolingPoints = updated.RomCurve?.CreateDefaultPoints() ?? defaultProfile.SoftwareCoolingPoints;
             updated.InterpolationMode = defaultProfile.InterpolationMode;
             updated.HysteresisCelsius = defaultProfile.HysteresisCelsius;
             updated.DecreaseDelaySeconds = 0;

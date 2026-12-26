@@ -1,37 +1,113 @@
 #!/usr/bin/env python3
-"""
-Convert downloaded official Lucide SVG icons in tools/lucide-svg/ into:
-  PreySense.Frontend/Styles/LucideIcons.xaml  (WPF ResourceDictionary of Geometry)
+"""Generate the shared WPF icon dictionary, keeping existing Lucide.* resource keys.
 
-Usage:
-  python tools/generate_lucide_icons.py
+Download https://registry.npmjs.org/@icons-d2/svg/-/svg-0.1.0.tgz and run
+uv run tools/generate_lucide_icons.py path/to/svg-0.1.0.tgz
+The application builds offline from the checked-in XAML.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
+import sys
+import tarfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from xml.sax.saxutils import escape
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SVG_DIR = REPO_ROOT / "tools" / "lucide-svg"
 WPF_OUT = REPO_ROOT / "PreySense.Frontend" / "Styles" / "LucideIcons.xaml"
+PACKAGE_SHA256 = "b37abd0bdede67442ed031fa9f9748b949fa15bcfa1dd92616628dacc44dc09b"
+KEYS = [
+    "Activity",
+    "AlertTriangle",
+    "Battery",
+    "BatteryCharging",
+    "BatteryWarning",
+    "Bookmark",
+    "Camera",
+    "Check",
+    "ChevronDown",
+    "ChevronLeft",
+    "ChevronRight",
+    "ChevronUp",
+    "CircleCheck",
+    "CircleX",
+    "CircuitBoard",
+    "ClipboardPaste",
+    "Copy",
+    "Cpu",
+    "Download",
+    "Ellipsis",
+    "EllipsisVertical",
+    "Eraser",
+    "Eye",
+    "EyeOff",
+    "Fan",
+    "FileText",
+    "FolderOpen",
+    "Gamepad2",
+    "Gauge",
+    "Info",
+    "Keyboard",
+    "Laptop",
+    "LayoutGrid",
+    "Leaf",
+    "Link",
+    "LogOut",
+    "Maximize",
+    "Minus",
+    "Monitor",
+    "Music",
+    "Paintbrush",
+    "Palette",
+    "Pause",
+    "Pin",
+    "Pipette",
+    "Play",
+    "Plus",
+    "Power",
+    "Redo2",
+    "RefreshCw",
+    "Rocket",
+    "RotateCcw",
+    "Save",
+    "Scale",
+    "Search",
+    "Settings",
+    "ShieldCheck",
+    "SlidersHorizontal",
+    "Sparkles",
+    "Square",
+    "Star",
+    "Sun",
+    "Thermometer",
+    "Timer",
+    "Trash2",
+    "TriangleAlert",
+    "Undo2",
+    "Unlink",
+    "WandSparkles",
+    "Wind",
+    "X",
+    "Zap",
+]
 
-
-def to_pascal_case(kebab_name: str) -> str:
-    return "".join(part.capitalize() for part in kebab_name.split("-"))
+LUCIDE = {"Battery", "BatteryCharging", "BatteryWarning", "Cpu", "CircuitBoard", "Fan"}
+ALIASES = {
+    "AlertTriangle": "triangle-exclamation-point",
+    "Music": "eighth-notes",
+    "Trash2": "trash",
+    "TriangleAlert": "triangle-exclamation-point",
+    "Unlink": "link-broken",
+}
 
 
 def fmt_num(val: float) -> str:
     if abs(val - round(val)) < 1e-6:
-        return str(int(round(val)))
+        return str(round(val))
     return f"{val:.4f}".rstrip("0").rstrip(".")
-
-
-def parse_points(points_str: str) -> list[tuple[float, float]]:
-    nums = [float(n) for n in re.findall(r"[-+]?(?:\d*\.\d+|\d+)", points_str)]
-    return [(nums[i], nums[i + 1]) for i in range(0, len(nums) - 1, 2)]
 
 
 def circle_to_path(el: ET.Element) -> str:
@@ -55,18 +131,8 @@ def rect_to_path(el: ET.Element) -> str:
     rx_attr = el.attrib.get("rx")
     ry_attr = el.attrib.get("ry")
 
-    if rx_attr is None and ry_attr is None:
-        rx = ry = 0.0
-    elif rx_attr is not None and ry_attr is None:
-        rx = ry = float(rx_attr)
-    elif ry_attr is not None and rx_attr is None:
-        rx = ry = float(ry_attr)
-    else:
-        rx = float(rx_attr)
-        ry = float(ry_attr)
-
-    rx = min(rx, w / 2.0)
-    ry = min(ry, h / 2.0)
+    rx = min(float(rx_attr or ry_attr or "0"), w / 2.0)
+    ry = min(float(ry_attr or rx_attr or "0"), h / 2.0)
 
     if rx <= 0 and ry <= 0:
         return f"M{fmt_num(x)},{fmt_num(y)} H{fmt_num(x + w)} V{fmt_num(y + h)} H{fmt_num(x)} Z"
@@ -84,26 +150,6 @@ def rect_to_path(el: ET.Element) -> str:
         f"V{fmt_num(y + ry)} "
         f"A{rx_s},{ry_s} 0 0 1 {fmt_num(x + rx)},{fmt_num(y)} Z"
     )
-
-
-def line_to_path(el: ET.Element) -> str:
-    x1 = fmt_num(float(el.attrib.get("x1", "0")))
-    y1 = fmt_num(float(el.attrib.get("y1", "0")))
-    x2 = fmt_num(float(el.attrib.get("x2", "0")))
-    y2 = fmt_num(float(el.attrib.get("y2", "0")))
-    return f"M{x1},{y1} L{x2},{y2}"
-
-
-def poly_to_path(el: ET.Element, closed: bool) -> str:
-    pts = parse_points(el.attrib.get("points", ""))
-    if not pts:
-        return ""
-    segs = [f"M{fmt_num(pts[0][0])},{fmt_num(pts[0][1])}"]
-    for px, py in pts[1:]:
-        segs.append(f"L{fmt_num(px)},{fmt_num(py)}")
-    if closed:
-        segs.append("Z")
-    return " ".join(segs)
 
 
 def normalize_leading_moveto(d: str) -> str:
@@ -126,66 +172,58 @@ def normalize_leading_moveto(d: str) -> str:
     return f"M{x} {y} {rest}"
 
 
-def svg_to_geometry_data(svg_path: Path) -> str:
-    tree = ET.parse(svg_path)
-    root = tree.getroot()
-    parts: list[str] = []
-
-    for el in root:
-        tag = el.tag.split("}")[-1]
+def geometry_data(svg: bytes) -> str:
+    root = ET.fromstring(svg)
+    if root.get("viewBox") != "0 0 24 24":
+        raise ValueError("Expected a 24x24 icon")
+    parts = []
+    for element in root.iter():
+        tag = element.tag.split("}")[-1]
+        if (
+            tag not in ("svg", "g", "path", "circle", "rect")
+            or "transform" in element.attrib
+            or element.get("fill", "none") != "none"
+        ):
+            raise ValueError(f"Unsupported element or styling on {tag}")
         if tag == "path":
-            d = re.sub(r"\s+", " ", el.attrib.get("d", "").strip())
-            if d:
-                parts.append(normalize_leading_moveto(d))
-        elif tag == "circle":
-            d = circle_to_path(el)
-            if d:
-                parts.append(d)
+            parts.append(normalize_leading_moveto(element.attrib["d"].strip()))
         elif tag == "rect":
-            d = rect_to_path(el)
-            if d:
-                parts.append(d)
-        elif tag == "line":
-            parts.append(line_to_path(el))
-        elif tag == "polyline":
-            d = poly_to_path(el, closed=False)
-            if d:
-                parts.append(d)
-        elif tag == "polygon":
-            d = poly_to_path(el, closed=True)
-            if d:
-                parts.append(d)
-        else:
-            raise ValueError(f"Unsupported SVG element <{tag}> in {svg_path.name}")
-
+            parts.append(rect_to_path(element))
+        elif tag == "circle":
+            parts.append(circle_to_path(element))
+    if not parts:
+        raise ValueError("Missing icon paths")
     return " ".join(parts)
 
 
-def generate() -> None:
-    svg_files = sorted(SVG_DIR.glob("*.svg"))
-    if not svg_files:
-        raise SystemExit(f"No SVG files found in {SVG_DIR}")
+def icon_svg(archive: tarfile.TarFile, key: str) -> bytes:
+    name = ALIASES.get(key) or re.sub(r"(?<=[a-z])(?=[A-Z0-9])", "-", key).lower()
+    if key in LUCIDE:
+        return (REPO_ROOT / "tools" / "lucide-svg" / f"{name}.svg").read_bytes()
+    stream = archive.extractfile(f"package/vadivam/svg/{name}.svg")
+    if stream is None:
+        raise ValueError(f"Missing SVG for {key}")
+    with stream:
+        return stream.read()
 
-    entries: list[tuple[str, str, str]] = []
-    for svg_file in svg_files:
-        name = svg_file.stem
-        key = f"Lucide.{to_pascal_case(name)}"
-        data = svg_to_geometry_data(svg_file)
-        entries.append((name, key, data))
 
-    wpf_lines = [
+def generate(package: Path) -> None:
+    if hashlib.sha256(package.read_bytes()).hexdigest() != PACKAGE_SHA256:
+        raise ValueError("Expected the @icons-d2/svg 0.1.0 archive")
+    lines = [
         '<?xml version="1.0" encoding="utf-8"?>',
-        "<!-- Auto-generated by tools/generate_lucide_icons.py from official Lucide SVGs (ISC License). -->",
-        "<!-- All geometries target a 24x24 viewBox with 1.85px stroke, round line caps, and round line joins. -->",
+        "<!-- Generated by tools/generate_lucide_icons.py. See THIRD_PARTY_NOTICES.md. -->",
+        "<!-- Vadivam by Praveen Juge (MIT) and Lucide (ISC). Lucide.* keys stay stable. -->",
         '<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"',
         '                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">',
     ]
-    for _, key, data in entries:
-        wpf_lines.append(f'  <Geometry x:Key="{escape(key)}">{escape(data)}</Geometry>')
-    wpf_lines.append("</ResourceDictionary>")
-    WPF_OUT.write_text("\n".join(wpf_lines) + "\n", encoding="utf-8")
-    print(f"Generated {len(entries)} Lucide icons -> {WPF_OUT.relative_to(REPO_ROOT)}")
+    with tarfile.open(package, "r:gz") as archive:
+        for key in KEYS:
+            data = geometry_data(icon_svg(archive, key))
+            lines.append(f'  <Geometry x:Key="Lucide.{key}">{escape(data)}</Geometry>')
+    lines.append("</ResourceDictionary>")
+    WPF_OUT.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\r\n")
 
 
 if __name__ == "__main__":
-    generate()
+    generate(Path(sys.argv[1]))

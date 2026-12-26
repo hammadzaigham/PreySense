@@ -10,7 +10,8 @@ public enum FanFamilyId
     Macan = 1,
     Compass = 2,
     Zpc = 3,
-    Discovery = 4
+    Discovery = 4,
+    Etron = 5
 }
 
 /// <summary>
@@ -125,6 +126,22 @@ public static class FanHardwareProfileRegistry
         resolveReference: (identity, _, _, directEcVariantBit, directEcDetail, observedFactoryTable) =>
             FanReferenceResolver.ResolveZpcLayoutPreview(identity, directEcVariantBit, directEcDetail, observedFactoryTable));
 
+    public static FanHardwareProfile Etron { get; } = new(
+        FanFamilyId.Etron, "Etron", EtronFanReference.Matches, NativeFanTableLayout.Etron,
+        new FanHardwareCapabilities
+        {
+            Model = "Predator PH16-72", EcVersion = "1.05", DirectEcBoostSupported = true,
+            FactoryCpuLeadInZero = true, FactoryGpuLeadInZero = true,
+            Notes = "Direct EFN boost over the active factory table. No table writes."
+        },
+        supportsDirectEcVariantSelector: true,
+        resolveReference: (identity, _, _, group, detail, _) => new(
+            group is >= 0 and < 4, "PH16-72 ZGWB-E EC 1.05", group ?? 0,
+            group is >= 0 and < 4 ? FanVariantSource.DirectEcXramSelector : FanVariantSource.None,
+            identity, detail, supportsDirectEcVariantSelector: true, layout: NativeFanTableLayout.Etron,
+            profile: Etron),
+        getFactoryTable: EtronFanReference.GetFactoryTable);
+
     public static IReadOnlyList<FanHardwareProfile> AllProfiles { get; } =
     [
         Neo16S,
@@ -132,8 +149,16 @@ public static class FanHardwareProfileRegistry
         Compass,
         Discovery,
         Zpc,
-        Zpd
+        Zpd,
+        Etron
     ];
+
+    // ROM-only systems have a separate headroom interface, never an editable stage table.
+    public static bool SupportsRomBoost(FanReferenceIdentity? identity) =>
+        !string.IsNullOrWhiteSpace(identity?.BoardProduct) &&
+        ((Phn1672FanReference.Matches(identity) && identity.BiosVersion == Phn1672FanReference.VerifiedBiosVersion) ||
+         (ClubmanFanReference.Matches(identity) &&
+            identity.BiosVersion is ClubmanFanReference.VerifiedBiosVersion or ClubmanFanReference.LegacyBiosVersion));
 
     internal static IReadOnlyList<GatedFanProfile> GatedProfiles { get; } =
     [

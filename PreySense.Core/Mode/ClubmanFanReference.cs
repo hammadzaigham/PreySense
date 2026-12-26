@@ -7,10 +7,10 @@ namespace PreySense.Mode;
 /// Both BIOS V1.10 and V1.11 carry the bit-identical 131,072-byte <c>$_IFLASH_EC_IMG_</c>
 /// payload. Thermal fan curves reside in immutable EC ROM (<c>0x5D5C</c> descriptors pointing to
 /// <c>0x583A..0x5D20</c>), and <c>FTBL</c> (<c>0xF45C</c> / <c>0xFE0B085C</c>) has 0 DPTR
-/// references (<c>GetGamingFanTable(0x1)</c> returns <c>0x0</c>). Unlike PHN16-72, WMI Custom
+/// references (<c>GetGamingFanTable(0x1)</c> returns <c>0x0</c>). Like PHN16-72, WMI Custom
 /// (<c>CPUF</c>/<c>GPUF</c>) is wired in EC <c>0xF421</c>/<c>0xF422</c>, but only as a
 /// <c>PSEE</c>-gated percentage headroom boost over ROM curves, not a writable native fan table.
-/// Native EC tables and percentage-boost Custom therefore remain intentionally gated (WMI Auto/Max only).
+/// The Software editor uses direct PECM headroom requests and leaves the ROM tables intact.
 /// </para>
 /// </summary>
 public static class ClubmanFanReference
@@ -93,7 +93,7 @@ public static class ClubmanFanReference
             Model,
             $"{Model} ({BoardProduct} / {EcProjectCode} Compal-8051 EC {VerifiedEcVersion}): " +
             "thermal fan tables are immutable ROM-only tables (0x5D5C -> 0x583A..0x5D20) with unwired FTBL (0xF45C); " +
-            "Auto/Max WMI only (percentage-boost Custom gated)",
+            "direct headroom boost requires verified PECM",
             "native EC fan tables unavailable — Auto/Max WMI only");
 
     /// <summary>

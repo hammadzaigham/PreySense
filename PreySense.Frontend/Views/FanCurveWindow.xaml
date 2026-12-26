@@ -16,9 +16,19 @@
             </Grid.RowDefinitions>
             <controls:WindowTitleBar Grid.Row="0" Title="{loc:Translate Fans}"/>
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Margin="{StaticResource WindowContentMargin}">
+            <StackPanel>
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Setter Property="Margin" Value="{StaticResource WindowContentMargin}"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Visibility, ElementName=FooterSurface}" Value="Visible">
+                                    <Setter Property="Margin" Value="{StaticResource WindowContentAboveFooterMargin}"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
                 <!-- Profile & Mode Card -->
-                <Border Style="{StaticResource OriginalSectionPanelStyle}">
+                <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
                     <StackPanel>
                         <controls:SettingDropdownRow x:Name="ProfileRow" Title="{loc:Translate Profile_Mode}"
                             DropdownWidth="NaN" DropdownMinWidth="180" Margin="0,0,0,8" InputAutomationId="Fans.ProfileRow"/>
@@ -52,7 +62,7 @@
                 </Border>
 
                 <!-- Custom Fan Editor Card -->
-                <Border x:Name="CustomContent" Style="{StaticResource OriginalSectionPanelStyle}">
+                <Border x:Name="CustomContent" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,10,0,0">
                     <StackPanel>
                         <controls:LabeledTabSwitcher x:Name="FanTabs" Margin="{StaticResource StandardSectionMargin}"
                             LeftText="{loc:Translate CPU_Fan}" RightText="{loc:Translate GPU_Fan}"
@@ -62,6 +72,17 @@
 
                         <StackPanel x:Name="CurveEditor">
                             <controls:WpfFanCurveControl x:Name="Curve" Height="360"/>
+                        </StackPanel>
+
+                        <StackPanel x:Name="ManualBoostEditor" Visibility="Collapsed">
+                            <controls:SettingSliderRow x:Name="CpuBoost" Title="{loc:Translate CPU_Fan_Boost}"
+                                Minimum="0" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
+                                ValueText="{Binding Value, RelativeSource={RelativeSource Self}, StringFormat='{}{0:0}%'}"
+                                ValueChanged="ManualBoost_ValueChanged" InputAutomationId="Fans.CpuBoost"/>
+                            <controls:SettingSliderRow x:Name="GpuBoost" Title="{loc:Translate GPU_Fan_Boost}"
+                                Minimum="0" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
+                                ValueText="{Binding Value, RelativeSource={RelativeSource Self}, StringFormat='{}{0:0}%'}"
+                                ValueChanged="ManualBoost_ValueChanged" InputAutomationId="Fans.GpuBoost"/>
                         </StackPanel>
 
                         <StackPanel x:Name="NativeEcEditor" Visibility="Collapsed">
@@ -86,7 +107,7 @@
                     </StackPanel>
                 </Border>
 
-                <Border x:Name="CompassReferenceCard" Style="{StaticResource OriginalSectionPanelStyle}" Visibility="Collapsed">
+                <Border x:Name="CompassReferenceCard" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,10,0,0" Visibility="Collapsed">
                     <Expander Header="{loc:Translate Fan_Compass_Reference}" AutomationProperties.AutomationId="Fans.FactoryReference">
                         <StackPanel>
                             <controls:SettingDropdownRow x:Name="CompassTableRow" Title="{loc:Translate Performance_Mode}"
@@ -105,7 +126,7 @@
                 </Border>
 
                 <!-- Fan Calibration & Control Method (Merged from FanSettingsWindow, collapsed by default) -->
-                <Border x:Name="FanSettingsCard" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
+                <Border x:Name="FanSettingsCard" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,10,0,0">
                     <Expander Header="{loc:Translate Fan_Settings}" IsExpanded="False"
                               AutomationProperties.AutomationId="Fans.ExpanderSettings">
                         <StackPanel>

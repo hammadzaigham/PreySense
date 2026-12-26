@@ -63,12 +63,14 @@ public class FanModeRuntimeTests
         var identity = new FanReferenceIdentity("Predator PH18-73", "V1.54", "1.09") { BoardProduct = "Vantage_ARX" };
         Set(vm, "_fanReferenceResolution", FanReferenceResolver.Resolve(identity));
         var profile = new FanCurveProfile { ControlMode = FanControlMode.Custom, CustomMethod = CustomFanControlMethod.NativeEc };
-        Assert.IsFalse(vm.SupportsCustomFanModeFor(4, profile));
+        Assert.IsFalse(vm.SupportsFanCurvesFor(4, profile));
+        Assert.IsTrue(vm.UsesFanSliders(4));
         profile.CustomMethod = CustomFanControlMethod.Software;
         profile.SoftwareCoolingPoints = [new() { CpuTempC = 40, GpuTempC = 40, CpuTargetRpm = 2000, GpuTargetRpm = 2000 }];
-        Assert.IsFalse(vm.SupportsCustomFanModeFor(4, profile));
+        Assert.IsFalse(vm.SupportsFanCurvesFor(4, profile));
         profile.SoftwareCoolingPoints = [new() { CpuTempC = 40, GpuTempC = 40, CoolingPercent = 25 }];
         Assert.IsTrue(vm.SupportsCustomFanModeFor(4, profile));
+        Assert.IsFalse(vm.SupportsFanCurvesFor(4, profile));
     }
 
     [TestMethod]
@@ -908,6 +910,64 @@ public class FanModeRuntimeTests
         finally { Run(vm, "DisposeFanTelemetry"); TelemetryCoordinator.Reset(); }
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void FactoryBoost_UsesDirectRequestsAndRecoversToAutoOnFailure(bool rom)
+    {
+        var hardware = new RecordingFans();
+        var vm = Create(hardware);
+        try
+        {
+            var identity = rom
+                ? new FanReferenceIdentity("Predator PHN16-72", "V1.20", "1.15") { BoardProduct = "EQE_RTX" }
+                : new FanReferenceIdentity("Predator PH16-72", "V1.11", "1.05") { BoardProduct = "eTron_RTX" };
+            Set(vm, "_fanReferenceResolution", FanReferenceResolver.Resolve(identity, directEcVariantBit: 0));
+            Set(vm, "_romBoost", rom);
+            var profile = new FanCurveProfile { ControlMode = FanControlMode.Custom, RomCurve = rom ? CompalFanCurve.ForNeo(1, false) : null,
+                SoftwareCoolingPoints = [new() { CpuTempC = 54, GpuTempC = 48, CoolingPercent = 43, GpuCoolingPercent = 72 }] };
+            Run(vm, "ApplyRunningFanProfile", (byte)1, profile);
+            Run(vm, "ProcessFanCurves", hardware.GetCurrentTelemetry());
+            Run(vm, "ProcessFanCurves", hardware.GetCurrentTelemetry());
+            CollectionAssert.AreEqual(new[] { rom ? "boost:40/70" : "boost:43/72" }, hardware.Calls.ToArray());
+            hardware.FailBoost = true;
+            profile.SoftwareCoolingPoints[0].CoolingPercent = 80;
+            Run(vm, "ProcessFanCurves", hardware.GetCurrentTelemetry());
+            Assert.AreEqual("mode:0", hardware.Calls[^1]);
+            Assert.IsEmpty(hardware.NativeTables);
+        }
+        finally { Run(vm, "DisposeFanTelemetry"); }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ManualBoostAppliesOnceWithoutCurveTicksAndRecoversPartialWrites(bool fail)
+    {
+        var hardware = new RecordingFans { IsDirectEcBoostSupported = false, FailBoost = fail };
+        var vm = Create(hardware);
+        Set(vm, "_manualFanBoost", true);
+        var profile = new FanCurveProfile { ControlMode = FanControlMode.Custom };
+        try
+        {
+            Assert.IsTrue(vm.SupportsCustomFanModeFor(1, profile));
+            Assert.IsFalse(vm.SupportsFanCurvesFor(1, profile));
+            Run(vm, "ApplyRunningFanProfile", (byte)1, profile);
+            CollectionAssert.AreEqual(new[] { "mode:0" }, hardware.Calls.ToArray());
+            hardware.Calls.Clear();
+            profile.WmiCpuBoostPercent = 24;
+            profile.WmiGpuBoostPercent = 37;
+            Run(vm, "ApplyRunningFanProfile", (byte)1, profile);
+            Run(vm, "ProcessFanCurves", hardware.GetCurrentTelemetry());
+            Run(vm, "ProcessFanCurves", hardware.GetCurrentTelemetry());
+            CollectionAssert.AreEqual(fail ? new[] { "manual:24/37", "mode:0" } : new[] { "manual:24/37" },
+                hardware.Calls.ToArray());
+            Assert.AreEqual(fail ? FanControllerState.WriteFailed : FanControllerState.FixedBoost,
+                vm.GetFanControlDiagnostics().State);
+        }
+        finally { Run(vm, "DisposeFanTelemetry"); }
+    }
+
     private sealed class RecordingFans : MockHardwareService, IHardwareService
     {
         public bool IsDirectEcBoostSupported { get; set; } = true;
@@ -946,6 +1006,18 @@ public class FanModeRuntimeTests
         }
         public bool FailWrites { get; set; }
         public bool FailCurveWrite { get; init; }
+        public bool FailBoost { get; set; }
+        public bool SetManualFanBoost(byte cpu, byte gpu)
+        {
+            Calls.Add($"manual:{cpu}/{gpu}");
+            return !FailBoost;
+        }
+
+        public bool TrySetFactoryBoost(byte mode, int group, byte cpu, byte gpu)
+        {
+            Calls.Add($"boost:{cpu}/{gpu}");
+            return !FailBoost;
+        }
         public bool ModeReadable { get; init; } = true;
         public int PowerModeReads { get; private set; }
         public bool TryGetPowerMode(out byte mode) { PowerModeReads++; mode = TestMode; return ModeReadable; }

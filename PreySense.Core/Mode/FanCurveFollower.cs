@@ -298,6 +298,9 @@ public sealed class FanCurveFollower
         int temp = Math.Clamp(temperatureC, 0, 125);
         if (profile?.SoftwareCoolingPoints is not { Count: > 0 } shared)
             return 0;
+        IFanBoostReference? reference = factoryTable?.Layout.UsesFactoryBoost == true ? factoryTable : profile.RomCurve;
+        if (!absoluteOfMaxRpm && reference is not null)
+            return reference.EstimateBoostPercentAtTemperature(temp, FactoryCurveTarget(shared, reference, temp, gpu), gpu);
         return absoluteOfMaxRpm && factoryTable is not null && shared[0].CpuTargetRpm.HasValue
             ? factoryTable.EstimateAbsoluteBoostPercent(EvaluateTargetRpmAtTemperature(profile, temp, gpu, factoryTable, true), gpu)
             : EvaluateCoolingDemandAtTemperature(shared, temp, gpu);
@@ -316,6 +319,8 @@ public sealed class FanCurveFollower
         if (absoluteOfMaxRpm && shared[0].CpuTargetRpm.HasValue)
             return EvaluateSharedTargetRpm(shared, EvaluateCoolingPosition(shared, temperatureC, gpu, out _), gpu, factoryTable.MaxRpm(gpu));
 
+        if (!absoluteOfMaxRpm && factoryTable.Layout.UsesFactoryBoost)
+            return FactoryCurveTarget(shared, factoryTable, temperatureC, gpu);
         int demand = EvaluateCoolingDemandAtTemperature(shared, temperatureC, gpu);
         return absoluteOfMaxRpm
             ? factoryTable.EstimateAbsoluteTargetRpm(demand, gpu)
@@ -355,7 +360,14 @@ public sealed class FanCurveFollower
 
         int cpuTempWithHysteresis = UpdateEffectiveTemp(actualCpu, ref _cpuEffectiveTemp, clampedHyst);
         int rawCpu, rawGpu, stage;
-        if (excludeGpu)
+        if (!shared[0].CpuTargetRpm.HasValue && HasSeparateDemand(shared))
+        {
+            var demands = EvaluatePairedDemand(shared, cpuTempWithHysteresis, actualGpu, excludeGpu, clampedHyst);
+            stage = demands.Stage;
+            rawCpu = Math.Clamp((safeMaxCpu * demands.Cpu + 50) / 100, safeMinCpu, safeMaxCpu);
+            rawGpu = Math.Clamp((safeMaxGpu * demands.Gpu + 50) / 100, safeMinGpu, safeMaxGpu);
+        }
+        else if (excludeGpu)
         {
             _gpuEffectiveTemp = null;
             if (shared[0].CpuTargetRpm.HasValue)
@@ -415,6 +427,17 @@ public sealed class FanCurveFollower
         var (excludeGpu, actualGpu) = ResolveGpuChannel(actualCpu, gpuTemp, gpuThermalPolicy);
 
         int cpuTempWithHysteresis = UpdateEffectiveTemp(actualCpu, ref _cpuEffectiveTemp, clampedHyst);
+        bool factoryBoost = !absoluteOfMaxRpm && factoryTable?.Layout.UsesFactoryBoost == true;
+        if (factoryBoost || profile.RomCurve is not null || (!shared[0].CpuTargetRpm.HasValue && HasSeparateDemand(shared)))
+        {
+            var (cpu, gpu, point) = EvaluatePairedDemand(shared, cpuTempWithHysteresis, actualGpu, excludeGpu,
+                clampedHyst, factoryBoost ? factoryTable : profile.RomCurve);
+            _cpuStage = _gpuStage = point;
+            return (
+                ApplyDecreaseDelay(cpu, delaySeconds, effectiveNow, ref _cpuLastAppliedBoost, ref _cpuDecreasePendingSinceMs),
+                ApplyDecreaseDelay(gpu, delaySeconds, effectiveNow, ref _gpuLastAppliedBoost, ref _gpuDecreasePendingSinceMs),
+                point);
+        }
         if (absoluteOfMaxRpm && factoryTable is not null && shared[0].CpuTargetRpm.HasValue)
         {
             double position;
@@ -463,6 +486,58 @@ public sealed class FanCurveFollower
         return (boost, boost, stage);
     }
 
+    private static bool HasSeparateDemand(IReadOnlyList<SoftwareCoolingPoint> points)
+    {
+        for (int i = 0; i < points.Count; i++)
+            if (points[i].GpuCoolingPercent.HasValue) return true;
+        return false;
+    }
+
+    private (int Cpu, int Gpu, int Stage) EvaluatePairedDemand(IReadOnlyList<SoftwareCoolingPoint> points,
+        int cpuTemperature, int gpuTemperature, bool excludeGpu, int hysteresis, IFanBoostReference? factory = null)
+    {
+        if (excludeGpu) _gpuEffectiveTemp = null;
+        int stage;
+        double position = excludeGpu
+            ? EvaluateCoolingPosition(points, cpuTemperature, false, out stage)
+            : SharedCoolingPosition(points, cpuTemperature,
+                UpdateEffectiveTemp(gpuTemperature, ref _gpuEffectiveTemp, hysteresis), out stage);
+        int left = (int)position;
+        int right = Math.Min(left + 1, points.Count - 1);
+        int Demand(bool gpu)
+        {
+            if (factory is null)
+                return (int)Math.Round(points[left].Demand(gpu) +
+                    (points[right].Demand(gpu) - points[left].Demand(gpu)) * (position - left), MidpointRounding.AwayFromZero);
+
+            int temperature = gpu ? _gpuEffectiveTemp ?? cpuTemperature : cpuTemperature;
+            int target = FactoryCurveTarget(points, factory, position, temperature, gpu);
+            return factory.EstimateBoostPercentAtTemperature(temperature, target, gpu);
+        }
+        return (Demand(false), Demand(true), stage);
+    }
+
+    // Interpolate RPM endpoints first. Interpolating headroom percentages would bend
+    // a straight line at every change of the underlying factory stage.
+    public static int FactoryCurveTarget(IReadOnlyList<SoftwareCoolingPoint> points, IFanBoostReference table,
+        int temperature, bool gpu) =>
+        FactoryCurveTarget(points, table, EvaluateCoolingPosition(points, temperature, gpu, out _), temperature, gpu);
+
+    private static int FactoryCurveTarget(IReadOnlyList<SoftwareCoolingPoint> points, IFanBoostReference table,
+        double position, int temperature, bool gpu)
+    {
+        int left = (int)position;
+        int right = Math.Min(left + 1, points.Count - 1);
+        int floor = table.EstimateTargetRpmAtTemperature(temperature, 0, gpu);
+        if (points[left].Demand(gpu) == 0 && (position == left || points[right].Demand(gpu) == 0))
+            return floor;
+
+        int Target(int i) => table.EstimateTargetRpmAtTemperature(points[i].Temperature(gpu), points[i].Demand(gpu), gpu);
+        int start = Target(left);
+        int rpm = (int)Math.Round(start + (Target(right) - start) * (position - left), MidpointRounding.AwayFromZero);
+        return Math.Max(floor, rpm);
+    }
+
     private static int EvaluateSharedTargetRpm(IReadOnlyList<SoftwareCoolingPoint> points,
         double position, bool gpu, int max, int min = 0)
     {
@@ -505,7 +580,7 @@ public sealed class FanCurveFollower
     {
         stage = 0;
         if (points.Count == 0) return 0;
-        if (temperature < points[0].Temperature(gpu)) return points[0].CoolingPercent;
+        if (temperature < points[0].Temperature(gpu)) return points[0].Demand(gpu);
 
         stage = 1;
         for (int i = 1; i < points.Count; i++)
@@ -519,10 +594,10 @@ public sealed class FanCurveFollower
             var left = points[i - 1];
             int offset = temperature - left.Temperature(gpu);
             int width = right.Temperature(gpu) - left.Temperature(gpu);
-            double demand = left.CoolingPercent + (right.CoolingPercent - left.CoolingPercent) * (double)offset / width;
+            double demand = left.Demand(gpu) + (right.Demand(gpu) - left.Demand(gpu)) * (double)offset / width;
             return (int)Math.Round(demand, MidpointRounding.AwayFromZero);
         }
-        return points[^1].CoolingPercent;
+        return points[^1].Demand(gpu);
     }
 
     /// <summary>

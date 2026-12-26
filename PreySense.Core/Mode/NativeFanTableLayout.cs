@@ -154,6 +154,8 @@ public sealed record NativeFanTableLayout
     public NativeFanControlMethods SupportedControlMethods { get; }
     public NativeWriteCapability WriteCapability { get; }
     public NativeRestorationCapability RestorationCapability { get; }
+    public bool UsesFactoryBoost => WriteCapability == NativeWriteCapability.OfflineReadOnly &&
+        (SupportedControlMethods & NativeFanControlMethods.DirectEcBoost) != 0;
     public bool IsLiveWriteSupported => WriteCapability is NativeWriteCapability.ProductionVerifiedWritable
         or NativeWriteCapability.FactoryQualifiedRpmTargets;
     public bool IsOfflineCompilationSupported =>
@@ -420,7 +422,21 @@ public sealed record NativeFanTableLayout
             Notes = "Stage 11 structural thresholds remain protected; CPU/GPU RPM ceiling words (0x087F..0x0882) may be overridden in Firmware Custom; Software Hybrid and Max retain factory ceilings."
         });
 
-    public static IReadOnlyList<NativeFanTableLayout> AllLayouts { get; } = [Neo16S, Macan, Compass, Discovery, Emira];
+    private static NativeStageFieldPermissions ReadOnlyStage(NativeStageRole role) =>
+        new(role, NativeFieldAccess.Protected, NativeFieldAccess.Protected, NativeFieldAccess.Protected,
+            NativeFieldAccess.Protected, NativeFieldAccess.Protected, NativeFieldAccess.Protected,
+            NativeFieldAccess.Protected, NativeFieldAccess.Unavailable, role == NativeStageRole.Terminal);
+
+    public static NativeFanTableLayout Etron { get; } = new(
+        "PH16-72-ZGWB-E", "Predator PH16-72 (ZGWB-E EC 1.05)", 12, 10, StandardSnapshotLength,
+        bigEndianRpm: true, stageCoupling: NativeStageCoupling.IndependentCpuGpu, hasFilterFlag: false,
+        hasTerminalCustomCeiling: true, writableRecordCount: 0, leadInTargetEditable: false,
+        customCeilingSource: "Factory stage 11 RPM words at 0x0874 and 0x0876.",
+        NativeFanControlMethods.DirectEcBoost, NativeWriteCapability.OfflineReadOnly,
+        NativeRestorationCapability.Unverified, ReadOnlyStage(NativeStageRole.LeadIn),
+        ReadOnlyStage(NativeStageRole.Normal), ReadOnlyStage(NativeStageRole.Terminal));
+
+    public static IReadOnlyList<NativeFanTableLayout> AllLayouts { get; } = [Neo16S, Macan, Compass, Discovery, Emira, Etron];
 
     public static NativeFanTableLayout? TryGetForIdentity(FanReferenceIdentity? identity) =>
         FanHardwareProfileRegistry.TryResolve(identity)?.Layout;
