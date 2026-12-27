@@ -132,30 +132,36 @@ impl FanControlCoordinator {
     where
         F: FnMut() -> bool,
     {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if !st.native_ec_table_applied && adapter.as_ref().is_none_or(|a| !a.has_owned_table()) {
-            return Ok(());
-        }
-        let Some(adapter) = adapter else {
-            return Err("No fan hardware adapter available for resume reconciliation.".into());
-        };
-        st.resume_requires_ownership_proof =
-            st.native_ec_table_applied && adapter.requires_resume_ownership_proof();
-
-        let target_mode = st.owned_mode.or(active_mode);
-        let table_res = match target_mode {
-            Some(mode) => {
-                if st.resume_requires_ownership_proof
-                    && !has_resume_ownership_proof(&st, adapter, mode, variant_bit)
-                {
-                    Err("Resume fan ownership proof failed; skipping factory table write.".into())
-                } else {
-                    adapter
-                        .try_restore_factory_table(mode, variant_bit)
-                        .inspect(|()| clear_state(&mut st))
-                }
+        let table_res = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !st.native_ec_table_applied && adapter.as_ref().is_none_or(|a| !a.has_owned_table())
+            {
+                return Ok(());
             }
-            None => Ok(()),
+            let Some(adapter) = adapter else {
+                return Err("No fan hardware adapter available for resume reconciliation.".into());
+            };
+            st.resume_requires_ownership_proof =
+                st.native_ec_table_applied && adapter.requires_resume_ownership_proof();
+
+            let target_mode = st.owned_mode.or(active_mode);
+            match target_mode {
+                Some(mode) => {
+                    if st.resume_requires_ownership_proof
+                        && !has_resume_ownership_proof(&st, adapter, mode, variant_bit)
+                    {
+                        Err(
+                            "Resume fan ownership proof failed; skipping factory table write."
+                                .into(),
+                        )
+                    } else {
+                        adapter
+                            .try_restore_factory_table(mode, variant_bit)
+                            .inspect(|()| clear_state(&mut st))
+                    }
+                }
+                None => Ok(()),
+            }
         };
         let auto_ok = restore_auto_mode();
         table_res?;
@@ -176,26 +182,30 @@ impl FanControlCoordinator {
         FM: FnMut() -> Option<u8>,
         FA: FnMut() -> bool,
     {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let mut table_res = Ok(());
-        if let Some(adapter) = adapter
-            && (st.native_ec_table_applied || adapter.has_owned_table())
-        {
-            match try_get_power_mode().or(st.owned_mode) {
-                Some(mode) => {
-                    if st.resume_requires_ownership_proof
-                        && !has_resume_ownership_proof(&st, adapter, mode, variant_bit)
-                    {
-                        table_res = Err("Resume fan ownership proof failed on shutdown.".into());
-                    } else {
-                        table_res = adapter
-                            .try_restore_factory_table(mode, variant_bit)
-                            .inspect(|()| clear_state(&mut st));
+        let table_res = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut table_res = Ok(());
+            if let Some(adapter) = adapter
+                && (st.native_ec_table_applied || adapter.has_owned_table())
+            {
+                match try_get_power_mode().or(st.owned_mode) {
+                    Some(mode) => {
+                        if st.resume_requires_ownership_proof
+                            && !has_resume_ownership_proof(&st, adapter, mode, variant_bit)
+                        {
+                            table_res =
+                                Err("Resume fan ownership proof failed on shutdown.".into());
+                        } else {
+                            table_res = adapter
+                                .try_restore_factory_table(mode, variant_bit)
+                                .inspect(|()| clear_state(&mut st));
+                        }
                     }
+                    None => table_res = Err("Active mode could not be read on shutdown.".into()),
                 }
-                None => table_res = Err("Active mode could not be read on shutdown.".into()),
             }
-        }
+            table_res
+        };
         let auto_ok = restore_auto_mode();
         table_res?;
         if !auto_ok {
@@ -1714,5 +1724,120 @@ mod tests {
             SoftwareGpuThermalPolicy::ExcludeAsleep,
         );
         assert_eq!((cpu_rpm, gpu_rpm, stage), (2400, 3750, 1));
+    }
+
+    #[test]
+    fn reconcile_and_shutdown_release_mutex_before_restore_auto_mode() {
+        let coord = FanControlCoordinator::new();
+        let mut adapter = Neo16SMacanFanAdapter::new(FanFamilyId::Neo16S).unwrap();
+        let factory = FactoryFanReference::get_table(0x05, 0).unwrap();
+        let custom132 = NativeEcFanTableController::build_absolute_hybrid_baseline(&factory);
+
+        // Resume reconciliation drops lock before calling `restore_auto_mode` and clears state first.
+        coord
+            .try_apply_native_table(&mut adapter, 0x05, &custom132)
+            .unwrap();
+        let mut reentered = false;
+        let res = coord.reconcile_after_resume(Some(&mut adapter), Some(0x05), 0, || {
+            reentered = true;
+            assert!(!coord.is_native_ec_table_applied());
+            assert_eq!(coord.owned_mode(), None);
+            assert!(!coord.resume_requires_ownership_proof());
+            true
+        });
+        assert!(res.is_ok());
+        assert!(reentered);
+
+        // Shutdown restoration drops lock before calling `restore_auto_mode` and preserves error precedence.
+        coord
+            .try_apply_native_table(&mut adapter, 0x05, &custom132)
+            .unwrap();
+        let mut shutdown_reentered = false;
+        let err = coord
+            .restore_on_shutdown(
+                Some(&mut adapter),
+                || Some(0x05),
+                0,
+                || {
+                    shutdown_reentered = true;
+                    assert!(!coord.is_native_ec_table_applied());
+                    assert_eq!(coord.owned_mode(), None);
+                    false
+                },
+            )
+            .unwrap_err();
+        assert!(shutdown_reentered);
+        assert!(err.contains("OEM Auto fan mode on shutdown"));
+
+        // Failing table restore still invokes `restore_auto_mode` unlocked and returns table error.
+        struct FailingRestoreAdapter {
+            owned: bool,
+        }
+        impl FanHardwareAdapter for FailingRestoreAdapter {
+            fn family(&self) -> FanFamilyId {
+                FanFamilyId::Neo16S
+            }
+            fn has_owned_table(&self) -> bool {
+                self.owned
+            }
+            fn requires_resume_ownership_proof(&self) -> bool {
+                false
+            }
+            fn try_read_live_factory_table(
+                &mut self,
+                _wmi_mode: u8,
+                _variant_bit: i32,
+            ) -> Result<FactoryFanTable, String> {
+                Err("unused".into())
+            }
+            fn try_verify_factory_table(
+                &mut self,
+                _wmi_mode: u8,
+                _variant_bit: i32,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+            fn try_apply_table(&mut self, _wmi_mode: u8, _table132: &[u8]) -> Result<(), String> {
+                self.owned = true;
+                Ok(())
+            }
+            fn try_restore_factory_table(
+                &mut self,
+                _wmi_mode: u8,
+                _variant_bit: i32,
+            ) -> Result<(), String> {
+                Err("restore table boom".into())
+            }
+            fn try_encode_firmware_profile(
+                &self,
+                _profile: &FanCurveProfile,
+                _factory: &FactoryFanTable,
+            ) -> Result<Vec<u8>, String> {
+                Err("unused".into())
+            }
+            fn verify_owned_table_after_resume(
+                &mut self,
+                _wmi_mode: u8,
+                _variant_bit: i32,
+                _expected_owned_table132: &[u8],
+            ) -> bool {
+                false
+            }
+        }
+        let mut failing = FailingRestoreAdapter { owned: false };
+        coord
+            .try_apply_native_table(&mut failing, 0x05, &custom132)
+            .unwrap();
+        let mut auto_called = false;
+        let resume_err = coord
+            .reconcile_after_resume(Some(&mut failing), Some(0x05), 0, || {
+                auto_called = true;
+                assert!(coord.is_native_ec_table_applied());
+                assert_eq!(coord.owned_mode(), Some(0x05));
+                false
+            })
+            .unwrap_err();
+        assert!(auto_called);
+        assert_eq!(resume_err, "restore table boom");
     }
 }

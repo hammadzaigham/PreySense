@@ -34,8 +34,8 @@ use preysense_core::fans::types::{
 use preysense_core::hardware_runtime::{
     BoxBatteryConfigStore, BoxBatterySleepGuard, BoxBatteryTelemetrySource, BoxBatteryWmiTransport,
     BoxDisplayOsAdapter, HardwareRuntime, HardwareRuntimeConfig, HardwareRuntimeFactory,
-    RuntimeSubsystems, SharedNvCplBackend, SharedNvapiThermalApi, SharedNvmlApi,
-    open_production_runtime_lazy,
+    RuntimeSubsystems, SendWmiSession, SharedNvCplBackend, SharedNvapiThermalApi, SharedNvmlApi,
+    ThreadedMtaWmiSession, open_production_runtime_lazy,
 };
 use preysense_driver::driver_abi::{
     CpuDriverBackend, DEFAULT_SERVICE_NAME, DriverBackend, DriverDeviceOps, DriverError,
@@ -2461,4 +2461,464 @@ fn display_internal_ambiguity_adapter_unverified_rollback_battery_and_cycle_prob
         cycled.verified_readback,
         Some(serde_json::to_value(PowerMode::Performance).unwrap())
     );
+}
+
+#[test]
+fn extended_commands_advance_coordinator_state_generation() {
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let mut inner = FakeDriverDeviceOps::new_running();
+    seed_phn16s71_eram(&mut inner);
+    inner
+        .msr_registers
+        .insert(MSR_RAPL_POWER_UNIT, (10 << 16) | 3);
+    inner
+        .msr_registers
+        .insert(MSR_PKG_POWER_LIMIT, 0x0000_8208_0000_8168);
+    inner
+        .msr_registers
+        .insert(MSR_PLATFORM_INFO, PLATFORM_INFO_PROGRAMMABLE_TCC_OFFSET_BIT);
+    inner
+        .msr_registers
+        .insert(MSR_TEMPERATURE_TARGET, (105u64 << 16) | (5u64 << 24));
+    let ops = Arc::new(Mutex::new(FakeDriverOps::new(inner)));
+    let driver = Arc::new(DriverBackend::new(DEFAULT_SERVICE_NAME, ops, None).unwrap());
+    driver.initialize(false).unwrap();
+
+    let nvpcf = Arc::new(CountingRuntimeTransport::new(0));
+    let m240 = DisplayMode {
+        width: 2560,
+        height: 1600,
+        bits_per_pel: 32,
+        display_orientation: 0,
+        display_fixed_output: 0,
+        display_flags: 0,
+        display_frequency: 240,
+    };
+    let m60 = DisplayMode {
+        display_frequency: 60,
+        ..m240
+    };
+    let mut os = FakeDisplayOs {
+        active_routes: vec![PanelRoute {
+            source: Some(r"\\.\DISPLAY1".into()),
+            technology: 11,
+            base_technology: 11,
+            device_path: Some(r"\\?\DISPLAY#INT#1#{g}".into()),
+            friendly_name: Some("Built-in".into()),
+            source_adapter: 1,
+            source_id: 0,
+            target_adapter: 1,
+            target_id: 10,
+            target_available: true,
+        }],
+        ..Default::default()
+    };
+    os.modes
+        .insert(r"\\.\DISPLAY1".into(), (m240, vec![m60, m240]));
+
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D0,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.driver = Some(driver);
+    sub.wmi_session = Some(Box::new(FakeWmi::new(PowerMode::Balanced)));
+    sub.direct_ec_fan_boost = Some(DirectEcFanBoostController::new(ERAM_PHN16S_71_BASE, false));
+    sub.direct_ec_wmi_adapter = Some(Box::new(FakeBoostWmiAdapter {
+        last: None,
+        identity: make_phn16s71_config(clock.clone()).fan_identity(),
+    }));
+    sub.gpu_power_cap = Some(GpuPowerCap::new(
+        nvpcf,
+        Arc::new(FakeRuntimeRecovery),
+        clock.clone(),
+        Box::new(|| "Running".into()),
+    ));
+    sub.display_manager = Some(DisplayManager::new(BoxDisplayOsAdapter(Box::new(os))));
+
+    let mut rt = make_runtime(make_phn16s71_config(clock), sub);
+    let mut expected_gen = StateGeneration(0);
+
+    let r_cpu = rt.handle_command(env(
+        1,
+        Some(expected_gen),
+        HardwareCommand::SetCpuPowerLimits {
+            pl1_watts: Some(85),
+            pl2_watts: Some(95),
+            tau_seconds: Some(28),
+        },
+    ));
+    assert_eq!(r_cpu.outcome, CommandOutcome::Applied);
+    expected_gen = StateGeneration(expected_gen.0 + 1);
+    assert_eq!(r_cpu.state_generation, expected_gen);
+    assert_eq!(rt.coordinator().state().generation, expected_gen);
+
+    // Rejected stale expected_generation matches the bumped generation.
+    let stale = rt.handle_command(env(
+        2,
+        Some(StateGeneration(0)),
+        HardwareCommand::SetLcdOverdrive(true),
+    ));
+    assert_eq!(stale.outcome, CommandOutcome::Rejected);
+    assert_eq!(rt.coordinator().state().generation, expected_gen);
+
+    let r_th = rt.handle_command(env(
+        3,
+        Some(expected_gen),
+        HardwareCommand::SetCpuThermalLimit {
+            enabled: true,
+            target_celsius: Some(90),
+        },
+    ));
+    assert_eq!(r_th.outcome, CommandOutcome::Applied);
+    expected_gen = StateGeneration(expected_gen.0 + 1);
+    assert_eq!(r_th.state_generation, expected_gen);
+    assert_eq!(rt.coordinator().state().generation, expected_gen);
+
+    let r_gpu = rt.handle_command(env(
+        4,
+        Some(expected_gen),
+        HardwareCommand::SetGpuPowerCapWatts(Some(90)),
+    ));
+    assert_eq!(r_gpu.outcome, CommandOutcome::Applied);
+    expected_gen = StateGeneration(expected_gen.0 + 1);
+    assert_eq!(r_gpu.state_generation, expected_gen);
+
+    let r_od = rt.handle_command(env(
+        5,
+        Some(expected_gen),
+        HardwareCommand::SetLcdOverdrive(true),
+    ));
+    assert_eq!(r_od.outcome, CommandOutcome::Applied);
+    expected_gen = StateGeneration(expected_gen.0 + 1);
+    assert_eq!(r_od.state_generation, expected_gen);
+
+    let r_od_noop = rt.handle_command(env(
+        6,
+        Some(expected_gen),
+        HardwareCommand::SetLcdOverdrive(true),
+    ));
+    assert_eq!(r_od_noop.outcome, CommandOutcome::NoOp);
+    assert_eq!(rt.coordinator().state().generation, expected_gen);
+
+    let r_hz = rt.handle_command(env(
+        7,
+        Some(expected_gen),
+        HardwareCommand::SetDisplayRefreshHz {
+            display_id: "internal".into(),
+            refresh_hz: 60,
+        },
+    ));
+    assert_eq!(r_hz.outcome, CommandOutcome::Applied);
+    expected_gen = StateGeneration(expected_gen.0 + 1);
+    assert_eq!(r_hz.state_generation, expected_gen);
+
+    let r_auto_hz = rt.set_auto_display_refresh_hz(
+        RequestId(8),
+        "internal",
+        240,
+        DisplayWritePurpose::AutoPowerSource,
+    );
+    assert_eq!(r_auto_hz.outcome, CommandOutcome::Applied);
+    expected_gen = StateGeneration(expected_gen.0 + 1);
+    assert_eq!(r_auto_hz.state_generation, expected_gen);
+
+    // Boost + SetMode(Auto) bypass arm also advances coordinator generation.
+    let r_boost = rt.handle_command(env(
+        9,
+        Some(expected_gen),
+        HardwareCommand::Fan(FanCommand::SetBoostPercent { cpu: 30, gpu: 30 }),
+    ));
+    assert_eq!(r_boost.outcome, CommandOutcome::Applied);
+    expected_gen = StateGeneration(expected_gen.0 + 1);
+    assert_eq!(r_boost.state_generation, expected_gen);
+
+    let r_auto = rt.handle_command(env(
+        10,
+        Some(expected_gen),
+        HardwareCommand::Fan(FanCommand::SetMode(
+            preysense_contracts::FanControlMode::Auto,
+        )),
+    ));
+    assert_eq!(r_auto.outcome, CommandOutcome::Applied);
+    expected_gen = StateGeneration(expected_gen.0 + 1);
+    assert_eq!(r_auto.state_generation, expected_gen);
+    assert_eq!(rt.coordinator().state().generation, expected_gen);
+}
+
+#[test]
+fn refresh_identity_requalifies_when_idle_and_is_blocked_while_fan_owned() {
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let mut inner = FakeDriverDeviceOps::new_running();
+    seed_phn16s71_eram(&mut inner);
+    let ops = Arc::new(Mutex::new(FakeDriverOps::new(inner)));
+    let driver = Arc::new(DriverBackend::new(DEFAULT_SERVICE_NAME, ops, None).unwrap());
+    driver.initialize(false).unwrap();
+
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.driver = Some(driver);
+    sub.wmi_session = Some(Box::new(FakeWmi::new(PowerMode::Balanced)));
+    sub.direct_ec_fan_boost = Some(DirectEcFanBoostController::new(ERAM_PHN16S_71_BASE, false));
+    sub.direct_ec_wmi_adapter = Some(Box::new(FakeBoostWmiAdapter {
+        last: None,
+        identity: FanReferenceIdentity::new("Predator PHN16S-71", None, None, None),
+    }));
+    sub.fan_adapter = Some(Box::new(
+        Neo16SMacanFanAdapter::new(FanFamilyId::Neo16S).unwrap(),
+    ));
+
+    // Start with missing EC/BIOS/board so Neo16S EC 1.08 qualification is initially unresolved.
+    let mut cfg = HardwareRuntimeConfig::new("Predator PHN16S-71", clock);
+    cfg.epo_config_path = None;
+    let mut rt = make_runtime(cfg, sub);
+    assert!(rt.coordinator().backend().fan_profile().is_none());
+
+    // Qualify identity lazily while idle.
+    rt.coordinator_mut().backend_mut().refresh_identity(
+        Some("FTYPE_ARX".into()),
+        Some("V1.28".into()),
+        Some("1.08".into()),
+    );
+    assert_eq!(
+        rt.coordinator().backend().fan_profile().map(|p| p.family),
+        Some(FanFamilyId::Neo16S)
+    );
+    assert_eq!(
+        rt.coordinator().backend().config().ec_version.as_deref(),
+        Some("1.08")
+    );
+
+    // Native table ownership blocks identity refresh.
+    let applied = rt.coordinator_mut().backend_mut().apply_native_fan_profile(
+        RequestId(1),
+        StateGeneration(0),
+        PowerMode::Balanced.to_wmi_byte(),
+        &FanCurveProfile::generic_default(),
+    );
+    assert_eq!(applied.outcome, CommandOutcome::Applied);
+    rt.coordinator_mut().backend_mut().refresh_identity(
+        Some("OTHER".into()),
+        Some("V9.99".into()),
+        Some("9.99".into()),
+    );
+    assert_eq!(
+        rt.coordinator().backend().config().ec_version.as_deref(),
+        Some("1.08")
+    );
+    assert_eq!(
+        rt.coordinator().backend().fan_profile().map(|p| p.family),
+        Some(FanFamilyId::Neo16S)
+    );
+
+    // Restore factory -> refresh_identity is allowed again.
+    let restored = rt.handle_command(env(
+        2,
+        None,
+        HardwareCommand::Fan(FanCommand::RestoreFactory),
+    ));
+    assert_eq!(restored.outcome, CommandOutcome::Applied);
+    rt.coordinator_mut().backend_mut().refresh_identity(
+        Some("OTHER".into()),
+        Some("V9.99".into()),
+        Some("9.99".into()),
+    );
+    assert_eq!(
+        rt.coordinator().backend().config().ec_version.as_deref(),
+        Some("9.99")
+    );
+    assert!(rt.coordinator().backend().fan_profile().is_none());
+
+    // Direct EC boost ownership also blocks identity refresh.
+    rt.coordinator_mut().backend_mut().refresh_identity(
+        Some("FTYPE_ARX".into()),
+        Some("V1.28".into()),
+        Some("1.08".into()),
+    );
+    assert_eq!(
+        rt.handle_command(env(
+            3,
+            None,
+            HardwareCommand::Fan(FanCommand::SetBoostPercent { cpu: 25, gpu: 25 }),
+        ))
+        .outcome,
+        CommandOutcome::Applied
+    );
+    rt.coordinator_mut().backend_mut().refresh_identity(
+        Some("OTHER".into()),
+        Some("V9.99".into()),
+        Some("9.99".into()),
+    );
+    assert_eq!(
+        rt.coordinator().backend().config().ec_version.as_deref(),
+        Some("1.08")
+    );
+    assert_eq!(
+        rt.coordinator().backend().fan_profile().map(|p| p.family),
+        Some(FanFamilyId::Neo16S)
+    );
+}
+
+#[test]
+fn threaded_mta_wmi_session_is_lazy_send_serialized_and_joins_on_drop() {
+    use std::cell::Cell;
+    use std::marker::PhantomData;
+    use std::thread::ThreadId;
+
+    // 1. Lazy constructors never spawn a worker thread or run COM until first query.
+    let lazy_acer = ThreadedMtaWmiSession::acer_wmi();
+    assert_eq!(lazy_acer.namespace(), preysense_defs::wmi::NAMESPACE);
+    assert!(!lazy_acer.is_worker_running());
+    drop(lazy_acer);
+
+    let lazy_named = ThreadedMtaWmiSession::new(r"root\cimv2");
+    assert_eq!(lazy_named.namespace(), r"root\cimv2");
+    assert!(!lazy_named.is_worker_running());
+    drop(lazy_named);
+
+    // 2. Non-Send fake session lives exclusively on one worker thread while proxy is Send.
+    #[derive(Default)]
+    struct Trace {
+        factory_calls: usize,
+        worker_threads: Vec<ThreadId>,
+        events: Vec<String>,
+        dropped_on: Option<ThreadId>,
+    }
+
+    struct NonSendFakeWmi {
+        trace: Arc<Mutex<Trace>>,
+        in_flight: Cell<bool>,
+        _not_send: PhantomData<*mut ()>,
+    }
+
+    impl NonSendFakeWmi {
+        fn record(&self, label: &str) {
+            assert!(!self.in_flight.replace(true), "calls must be serialized");
+            let mut tr = self.trace.lock().unwrap();
+            tr.worker_threads.push(std::thread::current().id());
+            tr.events.push(label.to_string());
+            self.in_flight.set(false);
+        }
+    }
+
+    impl WmiSession for NonSendFakeWmi {
+        fn namespace(&self) -> &str {
+            r"root\wmi"
+        }
+
+        fn get_object(&mut self, object_path: &str) -> Result<WmiObject, WmiError> {
+            self.record(&format!("get:{object_path}"));
+            let mut obj = WmiObject {
+                path: Some(object_path.to_string()),
+                ..Default::default()
+            };
+            obj.properties.insert("ok".into(), WmiValue::Bool(true));
+            Ok(obj)
+        }
+
+        fn exec_query(&mut self, wql: &str) -> Result<Vec<WmiObject>, WmiError> {
+            self.record(&format!("query:{wql}"));
+            Ok(vec![WmiObject::default()])
+        }
+
+        fn exec_method(
+            &mut self,
+            object_path: &str,
+            method_name: &str,
+            inputs: &[(&str, WmiValue)],
+        ) -> Result<WmiObject, WmiError> {
+            let input_val = inputs
+                .first()
+                .and_then(|(_, v)| v.as_u64())
+                .unwrap_or_default();
+            self.record(&format!("method:{object_path}.{method_name}:{input_val}"));
+            let mut obj = WmiObject::default();
+            obj.properties
+                .insert("gmOutput".into(), WmiValue::U64(input_val << 8));
+            Ok(obj)
+        }
+    }
+
+    impl Drop for NonSendFakeWmi {
+        fn drop(&mut self) {
+            self.trace.lock().unwrap().dropped_on = Some(std::thread::current().id());
+        }
+    }
+
+    let trace = Arc::new(Mutex::new(Trace::default()));
+    let trace_factory = trace.clone();
+    let proxy = ThreadedMtaWmiSession::with_factory(r"root\wmi", move || {
+        trace_factory.lock().unwrap().factory_calls += 1;
+        Ok(NonSendFakeWmi {
+            trace: trace_factory.clone(),
+            in_flight: Cell::new(false),
+            _not_send: PhantomData,
+        })
+    });
+    assert!(!proxy.is_worker_running());
+    assert_eq!(trace.lock().unwrap().factory_calls, 0);
+
+    // Move `Box<dyn SendWmiSession>` across threads to prove Send + SendWmiSession conformance.
+    let mut boxed: Box<dyn SendWmiSession> = Box::new(proxy);
+    let main_tid = std::thread::current().id();
+    let child_tid = std::thread::spawn(move || {
+        let tid = std::thread::current().id();
+        let obj = boxed.get_object("ObjA").unwrap();
+        assert_eq!(obj.get("ok"), Some(&WmiValue::Bool(true)));
+        let rows = boxed.exec_query("SELECT * FROM Win32_BIOS").unwrap();
+        assert_eq!(rows.len(), 1);
+        let out = boxed
+            .exec_method(
+                "AcerGamingFunction.InstanceName='ACPI\\PNP0C14\\0'",
+                "GetGamingMiscSetting",
+                &[("gmInput", WmiValue::U64(0x0B))],
+            )
+            .unwrap();
+        assert_eq!(out.get_u64("gmOutput"), Some(0x0B00));
+        // Dropping `boxed` must send Shutdown and join before returning.
+        drop(boxed);
+        tid
+    })
+    .join()
+    .unwrap();
+
+    let tr = trace.lock().unwrap();
+    assert_eq!(tr.factory_calls, 1);
+    assert_eq!(tr.worker_threads.len(), 3);
+    let worker_tid = tr.worker_threads[0];
+    assert_ne!(worker_tid, main_tid);
+    assert_ne!(worker_tid, child_tid);
+    assert!(tr.worker_threads.iter().all(|&id| id == worker_tid));
+    assert_eq!(tr.dropped_on, Some(worker_tid));
+    assert_eq!(
+        tr.events,
+        vec![
+            "get:ObjA",
+            "query:SELECT * FROM Win32_BIOS",
+            "method:AcerGamingFunction.InstanceName='ACPI\\PNP0C14\\0'.GetGamingMiscSetting:11",
+        ]
+    );
+    drop(tr);
+
+    // 3. Init failure returns exact error, joins worker, and fails cleanly on retry.
+    let mut failing =
+        ThreadedMtaWmiSession::with_factory(r"root\wmi", || -> Result<NonSendFakeWmi, WmiError> {
+            Err(WmiError::Connect {
+                namespace: r"root\wmi".into(),
+                message: "injected connect failure".into(),
+            })
+        });
+    let err1 = failing.get_object("ObjA").unwrap_err();
+    assert!(err1.to_string().contains("injected connect failure"));
+    assert!(!failing.is_worker_running());
+    let err2 = failing.get_object("ObjA").unwrap_err();
+    assert!(err2.to_string().contains("already failed"));
+    assert!(!failing.is_worker_running());
 }

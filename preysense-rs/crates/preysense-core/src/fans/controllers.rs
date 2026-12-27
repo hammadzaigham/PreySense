@@ -848,10 +848,19 @@ impl DirectEcFanBoostController {
         write_cpu: bool,
         write_gpu: bool,
     ) -> bool {
-        if write_cpu && !memory.write_physical_byte(self.eram_base + Self::CPU_BOOST_OFFSET, cpu) {
+        if !self.has_custom_ownership_flags(memory) {
             return false;
         }
-        if write_gpu && !memory.write_physical_byte(self.eram_base + Self::GPU_BOOST_OFFSET, gpu) {
+        if write_cpu
+            && (!memory.write_physical_byte(self.eram_base + Self::CPU_BOOST_OFFSET, cpu)
+                || !self.has_custom_ownership_flags(memory))
+        {
+            return false;
+        }
+        if write_gpu
+            && (!memory.write_physical_byte(self.eram_base + Self::GPU_BOOST_OFFSET, gpu)
+                || !self.has_custom_ownership_flags(memory))
+        {
             return false;
         }
         if write_cpu
@@ -864,8 +873,17 @@ impl DirectEcFanBoostController {
         {
             return false;
         }
+        if !self.has_custom_ownership_flags(memory) {
+            return false;
+        }
         wmi.note_direct_fan_speeds(cpu, gpu);
         true
+    }
+
+    fn has_custom_ownership_flags(&self, memory: &dyn PhysicalMemoryByteAccess) -> bool {
+        memory
+            .read_physical_byte(self.eram_base + Self::CUSTOM_FLAGS_OFFSET)
+            .is_some_and(|f| (f & Self::CUSTOM_OWNERSHIP_MASK) == Self::CUSTOM_OWNERSHIP_MASK)
     }
 
     fn read_custom_ownership(&self, memory: &dyn PhysicalMemoryByteAccess) -> Option<(bool, u8)> {
@@ -1172,4 +1190,152 @@ pub fn macan_expected_slot(selector: u8, wmi_mode: u8) -> Option<u8> {
     let group = MacanFanReference::decode_cooling_group(selector) as u8;
     let fanm = QuantaFanSlotMapping::standard().slot_for_mode(wmi_mode)?;
     Some(group * 5 + fanm)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::collections::HashMap;
+
+    const TEST_ERAM: u64 = 0xFE80_0500;
+
+    struct OwnershipDropMem {
+        bytes: HashMap<u64, u8>,
+        drop_on_write_addr: Option<u64>,
+        drop_on_read_addr: Option<u64>,
+        drop_after_reads: usize,
+        read_hits: Cell<usize>,
+        writes: Vec<(u64, u8)>,
+    }
+
+    impl OwnershipDropMem {
+        fn new() -> Self {
+            Self {
+                bytes: HashMap::from([
+                    (
+                        TEST_ERAM + DirectEcFanBoostController::CUSTOM_FLAGS_OFFSET,
+                        DirectEcFanBoostController::CUSTOM_OWNERSHIP_MASK,
+                    ),
+                    (TEST_ERAM + DirectEcFanBoostController::CPU_BOOST_OFFSET, 0),
+                    (TEST_ERAM + DirectEcFanBoostController::GPU_BOOST_OFFSET, 0),
+                ]),
+                drop_on_write_addr: None,
+                drop_on_read_addr: None,
+                drop_after_reads: 0,
+                read_hits: Cell::new(0),
+                writes: Vec::new(),
+            }
+        }
+    }
+
+    impl PhysicalMemoryByteAccess for OwnershipDropMem {
+        fn read_physical_byte(&self, address: u64) -> Option<u8> {
+            let val = self.bytes.get(&address).copied();
+            if self.drop_on_read_addr == Some(address) {
+                let hits = self.read_hits.get() + 1;
+                self.read_hits.set(hits);
+                if hits == self.drop_after_reads {
+                    return Some(0x00);
+                }
+            }
+            val
+        }
+
+        fn write_physical_byte(&mut self, address: u64, value: u8) -> bool {
+            self.writes.push((address, value));
+            self.bytes.insert(address, value);
+            if self.drop_on_write_addr == Some(address) {
+                self.bytes.insert(
+                    TEST_ERAM + DirectEcFanBoostController::CUSTOM_FLAGS_OFFSET,
+                    0x00,
+                );
+            }
+            true
+        }
+
+        fn read_ite_chip_id(&self) -> Option<u16> {
+            Some(0x5570)
+        }
+
+        fn read_ite_xram_byte(&self, _xram_addr: u16) -> Option<u8> {
+            None
+        }
+    }
+
+    struct RecordingBoostWmi {
+        last: Option<(u8, u8)>,
+        noted: bool,
+        invalidated: bool,
+    }
+
+    impl DirectEcBoostWmiAdapter for RecordingBoostWmi {
+        fn ensure_custom_fan_behavior(&mut self) -> bool {
+            true
+        }
+        fn last_custom_speeds(&self) -> Option<(u8, u8)> {
+            self.last
+        }
+        fn note_direct_fan_speeds(&mut self, cpu: u8, gpu: u8) {
+            self.noted = true;
+            self.last = Some((cpu, gpu));
+        }
+        fn invalidate_fan_targets(&mut self) {
+            self.invalidated = true;
+            self.last = None;
+        }
+        fn system_identity(&self) -> FanReferenceIdentity {
+            FanReferenceIdentity::new("Predator PHN16S-71", None, Some("1.08"), None)
+        }
+    }
+
+    #[test]
+    fn direct_ec_boost_aborts_if_ownership_lost_mid_write() {
+        let ctrl = DirectEcFanBoostController::new(TEST_ERAM, false);
+
+        // Losing CUSTOM_OWNERSHIP_MASK during the CPU byte write aborts before GPU write.
+        let mut mem_cpu = OwnershipDropMem::new();
+        mem_cpu.drop_on_write_addr = Some(TEST_ERAM + DirectEcFanBoostController::CPU_BOOST_OFFSET);
+        let mut wmi_cpu = RecordingBoostWmi {
+            last: None,
+            noted: false,
+            invalidated: false,
+        };
+        assert!(!ctrl.set_fan_speeds(&mut mem_cpu, &mut wmi_cpu, 40, 60));
+        assert_eq!(
+            mem_cpu.writes,
+            vec![(TEST_ERAM + DirectEcFanBoostController::CPU_BOOST_OFFSET, 40)]
+        );
+        assert!(!wmi_cpu.noted);
+        assert!(wmi_cpu.invalidated);
+        assert_eq!(wmi_cpu.last, None);
+
+        // Losing CUSTOM_OWNERSHIP_MASK during the GPU byte write fails cleanly without noting targets.
+        let mut mem_gpu = OwnershipDropMem::new();
+        mem_gpu.drop_on_write_addr = Some(TEST_ERAM + DirectEcFanBoostController::GPU_BOOST_OFFSET);
+        let mut wmi_gpu = RecordingBoostWmi {
+            last: None,
+            noted: false,
+            invalidated: false,
+        };
+        assert!(!ctrl.set_fan_speeds(&mut mem_gpu, &mut wmi_gpu, 40, 60));
+        assert!(!wmi_gpu.noted);
+        assert!(wmi_gpu.invalidated);
+        assert_eq!(wmi_gpu.last, None);
+
+        // Losing CUSTOM_OWNERSHIP_MASK after readback (final ownership check) also fails cleanly.
+        let mut mem_tail = OwnershipDropMem::new();
+        mem_tail.drop_on_read_addr =
+            Some(TEST_ERAM + DirectEcFanBoostController::CUSTOM_FLAGS_OFFSET);
+        // Reads: (1) set_zbj_speeds, (2) pre-write, (3) post-CPU, (4) post-GPU, (5) final check.
+        mem_tail.drop_after_reads = 5;
+        let mut wmi_tail = RecordingBoostWmi {
+            last: None,
+            noted: false,
+            invalidated: false,
+        };
+        assert!(!ctrl.set_fan_speeds(&mut mem_tail, &mut wmi_tail, 40, 60));
+        assert!(!wmi_tail.noted);
+        assert!(wmi_tail.invalidated);
+    }
 }

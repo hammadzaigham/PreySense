@@ -18,11 +18,13 @@
 //! - Explicit `ShutdownAndRestore` restores owned state in order and never stops an
 //!   `ExternalAttached` driver service.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::SyncSender;
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use preysense_contracts::{
@@ -67,9 +69,12 @@ use preysense_gpu::power_gate::{
 use preysense_gpu::raw_rm::{RuntimeRecovery, RuntimeTransport};
 use preysense_lighting::transports::transport_gate;
 use preysense_lighting::{EngineTickOutcome, UnifiedLightingEngine};
+use preysense_platform::com::ComGuard;
 use preysense_platform::hid::{CHICONY_SPECIAL_KEY_USAGE_PAGE, CHICONY_VENDOR_ID, HidFilter};
 use preysense_platform::power::{HardwareOperationGate, read_system_power_source};
-use preysense_platform::wmi::{LcdOverdriveControl, WmiSession, WmiValue};
+use preysense_platform::wmi::{
+    LcdOverdriveControl, NativeWmiClient, WmiError, WmiObject, WmiSession, WmiValue,
+};
 
 use crate::battery::{
     BatteryChargeLimitMode, BatteryConfigStore, BatteryDeviceHandle, BatteryHealthControlState,
@@ -123,6 +128,313 @@ const MAX_FAN_DUTY_PERCENT: u8 = 100;
 /// Marker trait combining `WmiSession` with `Send` for coordinator-thread ownership.
 pub trait SendWmiSession: WmiSession + Send {}
 impl<T: WmiSession + Send> SendWmiSession for T {}
+
+pub const DEFAULT_WMI_WORKER_QUEUE_CAPACITY: usize = 16;
+
+type WmiWorkerFactory = Box<dyn FnOnce() -> Result<Box<dyn WmiSession>, WmiError> + Send>;
+
+enum WmiWorkerFactorySource {
+    Native,
+    Custom(WmiWorkerFactory),
+}
+
+enum WmiWorkerRequest {
+    GetObject {
+        object_path: String,
+        reply: SyncSender<Result<WmiObject, WmiError>>,
+    },
+    ExecQuery {
+        wql: String,
+        reply: SyncSender<Result<Vec<WmiObject>, WmiError>>,
+    },
+    ExecMethod {
+        object_path: String,
+        method_name: String,
+        inputs: Vec<(String, WmiValue)>,
+        reply: SyncSender<Result<WmiObject, WmiError>>,
+    },
+    Shutdown,
+}
+
+struct WmiWorkerHandle {
+    tx: SyncSender<WmiWorkerRequest>,
+    join: JoinHandle<()>,
+}
+
+/// Lazy single-threaded MTA COM WMI session proxy implementing [`SendWmiSession`].
+///
+/// Defers all thread, channel, and COM allocations until the first query, executes every
+/// `WmiSession` operation serially on that dedicated MTA worker thread, and sends `Shutdown`
+/// and joins cleanly on [`Drop`].
+pub struct ThreadedMtaWmiSession {
+    namespace: Cow<'static, str>,
+    factory: Option<WmiWorkerFactorySource>,
+    worker: Option<WmiWorkerHandle>,
+    queue_capacity: usize,
+    init_failed_permanently: bool,
+}
+
+impl fmt::Debug for ThreadedMtaWmiSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ThreadedMtaWmiSession")
+            .field("namespace", &self.namespace)
+            .field("worker_running", &self.worker.is_some())
+            .field("queue_capacity", &self.queue_capacity)
+            .finish()
+    }
+}
+
+impl ThreadedMtaWmiSession {
+    /// Creates a lazy native WMI proxy for `namespace` with zero allocations for `&'static str`.
+    pub fn new(namespace: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            namespace: namespace.into(),
+            factory: Some(WmiWorkerFactorySource::Native),
+            worker: None,
+            queue_capacity: DEFAULT_WMI_WORKER_QUEUE_CAPACITY,
+            init_failed_permanently: false,
+        }
+    }
+
+    /// Creates a lazy native WMI proxy targeting Acer's `root\wmi` namespace with zero allocations.
+    pub const fn acer_wmi() -> Self {
+        Self {
+            namespace: Cow::Borrowed(wmi_defs::NAMESPACE),
+            factory: Some(WmiWorkerFactorySource::Native),
+            worker: None,
+            queue_capacity: DEFAULT_WMI_WORKER_QUEUE_CAPACITY,
+            init_failed_permanently: false,
+        }
+    }
+
+    /// Creates a lazy proxy backed by a caller-supplied `!Send` `WmiSession` factory executed
+    /// strictly inside the dedicated MTA worker thread.
+    pub fn with_factory<F, S>(namespace: impl Into<Cow<'static, str>>, factory: F) -> Self
+    where
+        F: FnOnce() -> Result<S, WmiError> + Send + 'static,
+        S: WmiSession + 'static,
+    {
+        Self {
+            namespace: namespace.into(),
+            factory: Some(WmiWorkerFactorySource::Custom(Box::new(move || {
+                factory().map(|s| Box::new(s) as Box<dyn WmiSession>)
+            }))),
+            worker: None,
+            queue_capacity: DEFAULT_WMI_WORKER_QUEUE_CAPACITY,
+            init_failed_permanently: false,
+        }
+    }
+
+    pub fn is_worker_running(&self) -> bool {
+        self.worker.is_some()
+    }
+
+    fn ensure_worker(&mut self) -> Result<(), WmiError> {
+        if self.worker.is_some() {
+            return Ok(());
+        }
+        if self.init_failed_permanently {
+            return Err(WmiError::Connect {
+                namespace: self.namespace.to_string(),
+                message: "WMI worker factory already failed.".to_string(),
+            });
+        }
+        let Some(source) = self.factory.take() else {
+            return Err(WmiError::Connect {
+                namespace: self.namespace.to_string(),
+                message: "WMI worker factory was already consumed.".to_string(),
+            });
+        };
+        let is_custom = matches!(source, WmiWorkerFactorySource::Custom(_));
+        if !is_custom {
+            self.factory = Some(WmiWorkerFactorySource::Native);
+        }
+
+        let (tx, rx) = mpsc::sync_channel::<WmiWorkerRequest>(self.queue_capacity.max(1));
+        let (init_tx, init_rx) = mpsc::sync_channel::<Result<(), WmiError>>(1);
+        let ns = self.namespace.to_string();
+        let join = thread::Builder::new()
+            .name("preysense-wmi-mta".into())
+            .spawn(move || {
+                run_wmi_mta_worker(ns, source, rx, init_tx);
+            })
+            .map_err(|e| {
+                if is_custom {
+                    self.init_failed_permanently = true;
+                }
+                WmiError::ComInit(format!("Failed to spawn WMI MTA worker thread: {e}"))
+            })?;
+
+        match init_rx.recv() {
+            Ok(Ok(())) => {
+                self.worker = Some(WmiWorkerHandle { tx, join });
+                Ok(())
+            }
+            Ok(Err(err)) => {
+                let _ = join.join();
+                if is_custom {
+                    self.init_failed_permanently = true;
+                }
+                Err(err)
+            }
+            Err(_) => {
+                let _ = join.join();
+                if is_custom {
+                    self.init_failed_permanently = true;
+                }
+                Err(WmiError::ComInit(
+                    "WMI MTA worker exited unexpectedly during initialization.".to_string(),
+                ))
+            }
+        }
+    }
+
+    fn call_worker<T>(
+        &mut self,
+        operation: &'static str,
+        build_req: impl FnOnce(SyncSender<Result<T, WmiError>>) -> WmiWorkerRequest,
+    ) -> Result<T, WmiError> {
+        self.ensure_worker()?;
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        let req = build_req(reply_tx);
+        let send_failed = match self.worker.as_ref() {
+            Some(worker) => worker.tx.send(req).is_err(),
+            None => true,
+        };
+        if send_failed {
+            self.shutdown_worker();
+            return Err(WmiError::Operation {
+                operation,
+                message: "WMI worker channel closed unexpectedly.".to_string(),
+            });
+        }
+        match reply_rx.recv() {
+            Ok(res) => res,
+            Err(_) => {
+                self.shutdown_worker();
+                Err(WmiError::Operation {
+                    operation,
+                    message: "WMI worker exited before replying.".to_string(),
+                })
+            }
+        }
+    }
+
+    fn shutdown_worker(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.tx.send(WmiWorkerRequest::Shutdown);
+            drop(worker.tx);
+            let _ = worker.join.join();
+        }
+    }
+}
+
+impl WmiSession for ThreadedMtaWmiSession {
+    fn namespace(&self) -> &str {
+        self.namespace.as_ref()
+    }
+
+    fn get_object(&mut self, object_path: &str) -> Result<WmiObject, WmiError> {
+        let path = object_path.to_string();
+        self.call_worker("GetObject", |reply| WmiWorkerRequest::GetObject {
+            object_path: path,
+            reply,
+        })
+    }
+
+    fn exec_query(&mut self, wql: &str) -> Result<Vec<WmiObject>, WmiError> {
+        let query = wql.to_string();
+        self.call_worker("ExecQuery", |reply| WmiWorkerRequest::ExecQuery {
+            wql: query,
+            reply,
+        })
+    }
+
+    fn exec_method(
+        &mut self,
+        object_path: &str,
+        method_name: &str,
+        inputs: &[(&str, WmiValue)],
+    ) -> Result<WmiObject, WmiError> {
+        let path = object_path.to_string();
+        let method = method_name.to_string();
+        let owned_inputs: Vec<(String, WmiValue)> = inputs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), v.clone()))
+            .collect();
+        self.call_worker("ExecMethod", |reply| WmiWorkerRequest::ExecMethod {
+            object_path: path,
+            method_name: method,
+            inputs: owned_inputs,
+            reply,
+        })
+    }
+}
+
+impl Drop for ThreadedMtaWmiSession {
+    fn drop(&mut self) {
+        self.shutdown_worker();
+    }
+}
+
+fn run_wmi_mta_worker(
+    namespace: String,
+    source: WmiWorkerFactorySource,
+    rx: Receiver<WmiWorkerRequest>,
+    init_tx: SyncSender<Result<(), WmiError>>,
+) {
+    let _com = match ComGuard::init_mta() {
+        Ok(guard) => guard,
+        Err(e) => {
+            let _ = init_tx.send(Err(WmiError::ComInit(e.to_string())));
+            return;
+        }
+    };
+    let mut session: Box<dyn WmiSession> = match source {
+        WmiWorkerFactorySource::Native => match NativeWmiClient::connect(&namespace) {
+            Ok(client) => Box::new(client),
+            Err(e) => {
+                let _ = init_tx.send(Err(e));
+                return;
+            }
+        },
+        WmiWorkerFactorySource::Custom(factory) => match factory() {
+            Ok(custom) => custom,
+            Err(e) => {
+                let _ = init_tx.send(Err(e));
+                return;
+            }
+        },
+    };
+    if init_tx.send(Ok(())).is_err() {
+        return;
+    }
+    while let Ok(req) = rx.recv() {
+        match req {
+            WmiWorkerRequest::GetObject { object_path, reply } => {
+                let _ = reply.send(session.get_object(&object_path));
+            }
+            WmiWorkerRequest::ExecQuery { wql, reply } => {
+                let _ = reply.send(session.exec_query(&wql));
+            }
+            WmiWorkerRequest::ExecMethod {
+                object_path,
+                method_name,
+                inputs,
+                reply,
+            } => {
+                let borrowed: Vec<(&str, WmiValue)> = inputs
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), v.clone()))
+                    .collect();
+                let _ = reply.send(session.exec_method(&object_path, &method_name, &borrowed));
+            }
+            WmiWorkerRequest::Shutdown => break,
+        }
+    }
+    // Drop the WMI session before `_com` runs `CoUninitialize`.
+    drop(session);
+}
 
 /// Shared thread-safe wrapper around a pluggable [`GpuPowerStateProvider`].
 #[derive(Clone)]
@@ -878,6 +1190,33 @@ impl ProductionHardwareBackend {
 
     pub fn config(&self) -> &HardwareRuntimeConfig {
         &self.config
+    }
+
+    /// Updates firmware identity fields and re-resolves model-gated profiles only when no
+    /// native EC fan table or Direct EC boost ownership is currently active.
+    pub fn refresh_identity(
+        &mut self,
+        board_product: Option<String>,
+        bios_version: Option<String>,
+        ec_version: Option<String>,
+    ) {
+        if self.subsystems.fan_coordinator.is_native_ec_table_applied()
+            || self
+                .subsystems
+                .fan_adapter
+                .as_ref()
+                .is_some_and(|a| a.has_owned_table())
+            || self.baselines.direct_ec_boost_applied
+        {
+            return;
+        }
+        self.config.board_product = board_product;
+        self.config.bios_version = bios_version;
+        self.config.ec_version = ec_version;
+        let fan_identity = self.config.fan_identity();
+        self.adapter_power_limit =
+            AdapterPowerLimitService::for_identity(&self.config.product_name, Some(&fan_identity));
+        self.fan_profile = FanHardwareProfileRegistry::try_resolve(Some(&fan_identity));
     }
 
     pub fn subsystems(&self) -> &RuntimeSubsystems {
@@ -3538,6 +3877,22 @@ impl HardwareRuntime {
         &mut self.coordinator
     }
 
+    fn finish_extended_result(
+        &mut self,
+        mut res: CommandResult<serde_json::Value>,
+    ) -> CommandResult<serde_json::Value> {
+        if matches!(
+            res.outcome,
+            CommandOutcome::Applied | CommandOutcome::PartialFailure
+        ) {
+            res.state_generation = self.coordinator.bump_generation();
+        }
+        let _ = self
+            .event_tx
+            .try_send(HardwareEvent::CommandFinished(res.clone()));
+        res
+    }
+
     /// Executes any [`HardwareCommand`] envelope end-to-end through the coordinator's
     /// authoritative generation check and Phase 1b subsystem handlers.
     pub fn handle_command(&mut self, env: CommandEnvelope) -> CommandResult<serde_json::Value> {
@@ -3594,10 +3949,7 @@ impl HardwareRuntime {
                     ),
                     Err(e) => backend_err_to_result(env.request_id, current_gen, e),
                 };
-                let _ = self
-                    .event_tx
-                    .try_send(HardwareEvent::CommandFinished(res.clone()));
-                res
+                self.finish_extended_result(res)
             }
             HardwareCommand::CyclePowerMode => {
                 if self
@@ -3636,10 +3988,7 @@ impl HardwareRuntime {
                     pl2_watts,
                     tau_seconds,
                 );
-                let _ = self
-                    .event_tx
-                    .try_send(HardwareEvent::CommandFinished(res.clone()));
-                res
+                self.finish_extended_result(res)
             }
             HardwareCommand::SetCpuThermalLimit {
                 enabled,
@@ -3651,20 +4000,14 @@ impl HardwareRuntime {
                     enabled,
                     target_celsius,
                 );
-                let _ = self
-                    .event_tx
-                    .try_send(HardwareEvent::CommandFinished(res.clone()));
-                res
+                self.finish_extended_result(res)
             }
             HardwareCommand::SetAdapterPowerLimitWatts(watts) => {
                 let res = self
                     .coordinator
                     .backend_mut()
                     .set_adapter_power_limit_watts(env.request_id, current_gen, watts);
-                let _ = self
-                    .event_tx
-                    .try_send(HardwareEvent::CommandFinished(res.clone()));
-                res
+                self.finish_extended_result(res)
             }
             HardwareCommand::SetGpuModeTile(tile) => {
                 let res = self.coordinator.backend_mut().set_gpu_mode_tile(
@@ -3672,10 +4015,7 @@ impl HardwareRuntime {
                     current_gen,
                     tile,
                 );
-                let _ = self
-                    .event_tx
-                    .try_send(HardwareEvent::CommandFinished(res.clone()));
-                res
+                self.finish_extended_result(res)
             }
             HardwareCommand::SetGpuPowerCapWatts(watts) => {
                 let res = self.coordinator.backend_mut().set_gpu_power_cap_watts(
@@ -3683,10 +4023,7 @@ impl HardwareRuntime {
                     current_gen,
                     watts,
                 );
-                let _ = self
-                    .event_tx
-                    .try_send(HardwareEvent::CommandFinished(res.clone()));
-                res
+                self.finish_extended_result(res)
             }
             HardwareCommand::SetLcdOverdrive(enabled) => {
                 let res = self.coordinator.backend_mut().set_lcd_overdrive(
@@ -3694,10 +4031,7 @@ impl HardwareRuntime {
                     current_gen,
                     enabled,
                 );
-                let _ = self
-                    .event_tx
-                    .try_send(HardwareEvent::CommandFinished(res.clone()));
-                res
+                self.finish_extended_result(res)
             }
             HardwareCommand::SetDisplayRefreshHz {
                 display_id,
@@ -3710,10 +4044,7 @@ impl HardwareRuntime {
                     refresh_hz,
                     DisplayWritePurpose::Manual,
                 );
-                let _ = self
-                    .event_tx
-                    .try_send(HardwareEvent::CommandFinished(res.clone()));
-                res
+                self.finish_extended_result(res)
             }
             _ => self.coordinator.handle_command(env),
         }
@@ -3733,10 +4064,7 @@ impl HardwareRuntime {
             .coordinator
             .backend_mut()
             .set_display_refresh_hz(request_id, generation, display_id, refresh_hz, purpose);
-        let _ = self
-            .event_tx
-            .try_send(HardwareEvent::CommandFinished(res.clone()));
-        res
+        self.finish_extended_result(res)
     }
 
     pub fn poll_telemetry_if_demanded(&mut self) -> Option<TelemetrySnapshot> {
