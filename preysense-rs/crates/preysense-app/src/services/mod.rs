@@ -3,12 +3,14 @@
 //! battery sleep guard/config, GOG registry/game launching), `SchemaVersion = 5`
 //! `ConfigurationStore`, and the deterministic hardware simulator.
 
+pub mod app_logger;
 pub mod artwork_http;
 pub mod battery_platform;
 pub mod cli_runner;
 pub mod config_sync;
 pub mod display_platform;
 pub mod game_launch_watcher;
+pub mod game_metadata_win32;
 pub mod game_platform;
 pub mod http_client;
 pub mod overlay_bridge;
