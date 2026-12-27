@@ -4,6 +4,7 @@
 //! compilers and 1 Hz simulator, Direct EC Boost / Compal PECM controllers,
 //! `FanControlCoordinator`, and all thin per-family adapters.
 
+pub mod compass_transition;
 pub mod controllers;
 pub mod coordinator;
 pub mod curve;
