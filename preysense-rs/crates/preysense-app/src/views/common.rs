@@ -925,6 +925,7 @@ impl<V: NativeView> NativeViewWindow<V> {
                     show_in_taskbar: spec.show_in_taskbar,
                     topmost: spec.id == WindowSurfaceId::ModeToast,
                 };
+                state.last_frame = Some(init_frame);
                 (cfg, spec.activates_on_show)
             };
             let handler = Box::new(NativeViewHandler {
@@ -942,10 +943,10 @@ impl<V: NativeView> NativeViewWindow<V> {
                         .as_ref()
                         .map(|f| f.window_size)
                         .unwrap_or_else(|| {
-                            DipSize::new(
-                                state.ctx.spec.width_dip as f32,
-                                state.ctx.spec.height_dip.unwrap_or(400) as f32,
-                            )
+                            state
+                                .view
+                                .build_frame(&state.ctx, state.ctx.max_work_height_dip)
+                                .window_size
                         }),
                 );
                 let pos = center_in_work_area(px, work);

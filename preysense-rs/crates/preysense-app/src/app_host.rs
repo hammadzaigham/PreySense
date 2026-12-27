@@ -16,7 +16,9 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use preysense_config::schema::ConfigurationStore;
+use preysense_config::schema::{
+    ConfigurationStore, OverlayOrientation as ConfigOverlayOrientation,
+};
 use preysense_contracts::{
     ApplicationTheme, CommandEnvelope, FanCommand, HardwareCommand, HardwareEvent, PowerMode,
     PowerSourceKind, RequestId, SystemClock,
@@ -36,20 +38,30 @@ use preysense_ui::window::is_glass_backdrop_supported;
 use crate::app_state::AppState;
 use crate::cli::SHOW_APP_EVENT_NAME;
 use crate::crash_report::format_startup_failure_report;
+use crate::game_library_view_state::{GameSortEntry, GameStoreKind};
 use crate::hotkey_codes::HotkeyAction;
 use crate::services::acer_model::read_live_identity;
 use crate::services::app_logger::AppLogSession;
 use crate::services::config_sync::{
     apply_config_to_app_state, portable_config_path_for_exe, sync_app_state_to_config,
 };
+use crate::services::http_client::ParsedHttpsUrl;
 use crate::services::overlay_bridge::OverlayServiceBridge;
 use crate::services::simulator::{HardwareSimulator, SimulatorScenario};
 use crate::tray_host::{
     SessionPowerEvent, SingleInstanceGuard, TrayEvent, TrayHost, TrayHostConfig,
 };
+use crate::views::battery_window::BatterySnapshot;
 use crate::views::common::{ViewAction, ViewContext};
 use crate::views::dashboard::{BatteryCardState, DashboardSnapshot};
-use crate::views_hw::common::{HwViewAction, HwViewContext};
+use crate::views::diagnostics_window::DiagnosticsSnapshot;
+use crate::views::personalization::PersonalizationSnapshot;
+use crate::views::settings::SettingsSnapshot;
+use crate::views::update_window::UpdateSnapshot;
+use crate::views_hw::common::{
+    HwViewAction, HwViewContext, OverlayHorizontalAnchor, OverlayOrientation, OverlayVerticalAnchor,
+};
+use crate::views_hw::games::LibraryGameEntry;
 use crate::window_host_manager::WindowHostManager;
 use crate::window_specs::WindowSurfaceId;
 
@@ -479,11 +491,206 @@ impl AppRuntimeCore {
     }
 
     fn sync_open_window_snapshots(&mut self, surface: WindowSurfaceId) {
-        if surface == WindowSurfaceId::Dashboard
-            && let Some(dash) = self.windows.dashboard.as_ref()
-        {
-            let snap = build_dashboard_snapshot(&self.state);
-            dash.with_view_mut(|v| v.snapshot = snap);
+        let cfg = self.store.snapshot();
+        match surface {
+            WindowSurfaceId::Dashboard => {
+                if let Some(dash) = self.windows.dashboard.as_ref() {
+                    let snap = build_dashboard_snapshot(&self.state);
+                    dash.with_view_mut(|v| v.snapshot = snap);
+                }
+            }
+            WindowSurfaceId::Settings => {
+                if let Some(win) = self.windows.settings.as_ref() {
+                    let snap = SettingsSnapshot {
+                        update_frequency: cfg.general.update_check_frequency,
+                        update_available: self.state.update_available,
+                        battery_charge_limit_enabled: cfg.battery.charge_limit_enabled,
+                        lcd_overdrive_available: matches!(
+                            cfg.display.lcd_overdrive_supported,
+                            preysense_config::schema::SparseField::Value(true)
+                        ),
+                        lcd_overdrive_enabled: cfg.display.lcd_overdrive_enabled,
+                        usb_charging_cutoff_percent: cfg
+                            .battery
+                            .usb_power_off_charging_cutoff_percent
+                            .min(100) as u8,
+                        debug_logging_enabled: cfg.general.debug_logging,
+                        ..SettingsSnapshot::default()
+                    };
+                    win.with_view_mut(|v| v.set_snapshot(snap));
+                }
+            }
+            WindowSurfaceId::Personalization => {
+                if let Some(win) = self.windows.personalization.as_ref() {
+                    let snap = PersonalizationSnapshot {
+                        theme: self.state.theme,
+                        custom_palette: cfg.general.custom_theme.clone(),
+                        temperature_unit: self.state.temperature_unit,
+                        glass_supported: is_glass_backdrop_supported(),
+                        ..PersonalizationSnapshot::default()
+                    };
+                    win.with_view_mut(|v| v.snapshot = snap);
+                }
+            }
+            WindowSurfaceId::Battery => {
+                if let Some(win) = self.windows.battery.as_ref() {
+                    let t = self.state.latest_telemetry.as_ref();
+                    let snap = BatterySnapshot {
+                        charge_percent: t
+                            .and_then(|s| s.battery.percent.value)
+                            .filter(|v| v.is_finite())
+                            .map(|v| v.clamp(0.0, 100.0).round() as u8),
+                        signed_power_watts: t
+                            .and_then(|s| s.battery.power_watts.value)
+                            .map(f64::from),
+                        power_source: self.state.power_source,
+                        charge_limit_enabled: cfg.battery.charge_limit_enabled,
+                        last_calibrated_text: match &cfg.battery.last_calibrated_utc {
+                            preysense_config::schema::SparseField::Value(s) => Some(s.clone()),
+                            _ => None,
+                        },
+                        ..BatterySnapshot::default()
+                    };
+                    win.with_view_mut(|v| v.snapshot = snap);
+                }
+            }
+            WindowSurfaceId::Diagnostics => {
+                if let Some(win) = self.windows.diagnostics.as_ref() {
+                    let log_bytes =
+                        std::fs::metadata(self.log.active_log_path()).map_or(0, |m| m.len());
+                    let snap = DiagnosticsSnapshot {
+                        debug_logging_enabled: cfg.general.debug_logging,
+                        log_size_text: format!("{} KB", log_bytes / 1024),
+                        ..DiagnosticsSnapshot::default()
+                    };
+                    win.with_view_mut(|v| v.apply_report_snapshot(snap));
+                }
+            }
+            WindowSurfaceId::Update => {
+                if let Some(win) = self.windows.update.as_ref() {
+                    let snap = UpdateSnapshot {
+                        current_version: preysense_defs::APP_VERSION.to_owned(),
+                        ..UpdateSnapshot::default()
+                    };
+                    win.with_view_mut(|v| v.set_snapshot(snap));
+                }
+            }
+            WindowSurfaceId::ModeSettings => {
+                let active_mode = self.state.active_mode;
+                let ctx = HwViewContext {
+                    locale: self.locale,
+                    theme: self.resolve_theme(),
+                    temperature_unit: self.state.temperature_unit,
+                    ..HwViewContext::default()
+                };
+                if let Some(win) = self.windows.mode_settings.as_ref() {
+                    win.with_view_mut(|v| {
+                        v.selected_mode = active_mode;
+                        v.sync_locale(&ctx);
+                    });
+                }
+            }
+            WindowSurfaceId::FanCurve => {
+                let active_mode = self.state.active_mode;
+                let ctx = HwViewContext {
+                    locale: self.locale,
+                    theme: self.resolve_theme(),
+                    temperature_unit: self.state.temperature_unit,
+                    ..HwViewContext::default()
+                };
+                if let Some(win) = self.windows.fan_curve.as_ref() {
+                    win.with_view_mut(|v| {
+                        v.selected_mode = active_mode;
+                        v.sync_locale(&ctx);
+                    });
+                }
+            }
+            WindowSurfaceId::Games => {
+                if let Some(win) = self.windows.games.as_ref() {
+                    let entries: Vec<LibraryGameEntry> = cfg
+                        .games
+                        .profiles
+                        .iter()
+                        .map(|g| LibraryGameEntry {
+                            sort: GameSortEntry {
+                                id: g.id.clone(),
+                                display_name: g.display_name.clone(),
+                                store: GameStoreKind::Standalone,
+                                favorite: g.is_favorite,
+                                last_played_unix_secs: 0,
+                                added_unix_secs: 0,
+                            },
+                            artwork_path: None,
+                            has_app_icon: false,
+                        })
+                        .collect();
+                    let sort = self.state.game_sort;
+                    win.with_view_mut(|v| {
+                        v.set_sort_order(sort);
+                        v.set_games(entries);
+                        v.set_visible(true);
+                    });
+                }
+            }
+            WindowSurfaceId::GameDiscovery => {
+                let ctx = HwViewContext {
+                    locale: self.locale,
+                    theme: self.resolve_theme(),
+                    temperature_unit: self.state.temperature_unit,
+                    ..HwViewContext::default()
+                };
+                if let Some(win) = self.windows.game_discovery.as_ref() {
+                    win.with_view_mut(|v| v.sync_locale(&ctx));
+                }
+            }
+            WindowSurfaceId::LightingSettings => {
+                let ctx = HwViewContext {
+                    locale: self.locale,
+                    theme: self.resolve_theme(),
+                    temperature_unit: self.state.temperature_unit,
+                    ..HwViewContext::default()
+                };
+                if let Some(win) = self.windows.lighting_settings.as_ref() {
+                    win.with_view_mut(|v| v.sync_locale(&ctx));
+                }
+            }
+            WindowSurfaceId::OverlaySettings => {
+                let ctx = HwViewContext {
+                    locale: self.locale,
+                    theme: self.resolve_theme(),
+                    temperature_unit: self.state.temperature_unit,
+                    ..HwViewContext::default()
+                };
+                let orient = match cfg.overlay.orientation {
+                    ConfigOverlayOrientation::Horizontal => OverlayOrientation::Horizontal,
+                    ConfigOverlayOrientation::Vertical => OverlayOrientation::Vertical,
+                };
+                let h = match cfg.overlay.position_horizontal.as_str() {
+                    "Center" => OverlayHorizontalAnchor::Center,
+                    "Right" => OverlayHorizontalAnchor::Right,
+                    _ => OverlayHorizontalAnchor::Left,
+                };
+                let v = match cfg.overlay.position_vertical.as_str() {
+                    "Center" => OverlayVerticalAnchor::Center,
+                    "Bottom" => OverlayVerticalAnchor::Bottom,
+                    _ => OverlayVerticalAnchor::Top,
+                };
+                if let Some(win) = self.windows.overlay_settings.as_ref() {
+                    win.with_view_mut(|view| {
+                        view.set_show_fps(cfg.overlay.show_fps);
+                        view.set_orientation(orient);
+                        view.set_position(h, v);
+                        view.sync_locale(&ctx);
+                    });
+                }
+            }
+            WindowSurfaceId::Metrics => {
+                let enabled = self.overlay.is_active();
+                if let Some(win) = self.windows.metrics.as_ref() {
+                    win.with_view_mut(|v| v.set_overlay_enabled(enabled));
+                }
+            }
+            _ => {}
         }
     }
 
@@ -629,12 +836,90 @@ impl AppRuntimeCore {
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     cfg.general.debug_logging = enabled;
                 });
+                self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+                self.sync_open_window_snapshots(WindowSurfaceId::Diagnostics);
+            }
+            ViewAction::SetBatteryChargeLimit(enabled) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.battery.charge_limit_enabled = enabled;
+                });
+                self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+                self.sync_open_window_snapshots(WindowSurfaceId::Battery);
+            }
+            ViewAction::SetUsbChargingCutoff(percent) => {
+                let clamped = u32::from(percent.min(100));
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.battery.usb_power_off_charging_cutoff_percent = clamped;
+                });
+                self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+            }
+            ViewAction::SetUpdateCheckFrequency(freq) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.general.update_check_frequency = freq;
+                });
+                self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+            }
+            ViewAction::SetAutoRefreshRate(enabled) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.display.auto_refresh_rate = enabled;
+                });
+            }
+            ViewAction::ApplyCustomTheme(palette) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.general.custom_theme = Some(palette);
+                    cfg.general.theme = ApplicationTheme::Custom;
+                });
+                self.state.theme = ApplicationTheme::Custom;
+                self.refresh_open_contexts();
+                self.sync_open_window_snapshots(WindowSurfaceId::Personalization);
+            }
+            ViewAction::ResetCustomTheme => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.general.custom_theme = None;
+                    if cfg.general.theme == ApplicationTheme::Custom {
+                        cfg.general.theme = ApplicationTheme::Graphite;
+                    }
+                });
+                if self.state.theme == ApplicationTheme::Custom {
+                    self.state.theme = ApplicationTheme::Graphite;
+                }
+                self.refresh_open_contexts();
+                self.sync_open_window_snapshots(WindowSurfaceId::Personalization);
+            }
+            ViewAction::ExportConfigV4 => {
+                let export_path = self.store.path().with_file_name("preysense.v4.export.json");
+                if let Err(err) = self.store.export_v4(&export_path) {
+                    self.log
+                        .logger()
+                        .warn(&format!("Failed to export v4 config: {err}"));
+                }
+            }
+            ViewAction::ResetConfigToDefaults => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    let calibration = std::mem::take(&mut cfg.calibration);
+                    *cfg = preysense_config::schema::PreySenseConfigV5::default();
+                    cfg.calibration = calibration;
+                });
+                let cfg = self.store.snapshot();
+                apply_config_to_app_state(&cfg, &mut self.state);
+                self.locale = parse_locale(&cfg.general.language);
+                self.refresh_open_contexts();
+                self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+                self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+            }
+            ViewAction::OpenTrustedHttpsUrl(url) => {
+                if ParsedHttpsUrl::parse(&url).is_err() {
+                    self.log
+                        .logger()
+                        .warn("Rejected non-HTTPS or unsafe release URL.");
+                }
             }
             ViewAction::OpenCustomThemeEditor => {
                 self.open_window(WindowSurfaceId::CustomTheme);
             }
             ViewAction::ClearLogs => {
                 self.log.logger().clear();
+                self.sync_open_window_snapshots(WindowSurfaceId::Diagnostics);
             }
             ViewAction::ToggleDiagnosticsSection(sec) => {
                 let next = !self.state.diagnostics_expansion.is_expanded(sec);
@@ -754,6 +1039,141 @@ impl AppRuntimeCore {
                 } else {
                     self.overlay.stop();
                 }
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.overlay.enabled = enabled;
+                });
+                self.sync_open_window_snapshots(WindowSurfaceId::Metrics);
+            }
+            HwViewAction::SetOverlayTheme(theme) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.overlay.theme = theme;
+                });
+                self.overlay.refresh_appearance();
+            }
+            HwViewAction::SetOverlayScale(scale) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.overlay.scale_percent = u32::from(scale.clamp(50, 300));
+                });
+                self.overlay.refresh_appearance();
+            }
+            HwViewAction::SetOverlayOpacity(opacity) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.overlay.background_opacity_percent = u32::from(opacity.min(100));
+                });
+                self.overlay.refresh_appearance();
+            }
+            HwViewAction::SetOverlayTextOpacity(opacity) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.overlay.text_opacity_percent = u32::from(opacity.min(100));
+                });
+                self.overlay.refresh_appearance();
+            }
+            HwViewAction::SetOverlayPosition {
+                horizontal,
+                vertical,
+            } => {
+                let h = match horizontal {
+                    OverlayHorizontalAnchor::Left => "Left",
+                    OverlayHorizontalAnchor::Center => "Center",
+                    OverlayHorizontalAnchor::Right => "Right",
+                };
+                let v = match vertical {
+                    OverlayVerticalAnchor::Top => "Top",
+                    OverlayVerticalAnchor::Center => "Center",
+                    OverlayVerticalAnchor::Bottom => "Bottom",
+                };
+                self.overlay.reposition(h, v, true);
+            }
+            HwViewAction::SetOverlayOrientation(orient) => {
+                let mapped = match orient {
+                    OverlayOrientation::Horizontal => ConfigOverlayOrientation::Horizontal,
+                    OverlayOrientation::Vertical => ConfigOverlayOrientation::Vertical,
+                };
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.overlay.orientation = mapped;
+                });
+                self.overlay.refresh_appearance();
+            }
+            HwViewAction::SetOverlayEntryGap(gap) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.overlay.entry_gap_pixels = u32::from(gap.min(64));
+                });
+                self.overlay.refresh_appearance();
+            }
+            HwViewAction::SetOverlayShowFps(show) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.overlay.show_fps = show;
+                });
+                self.overlay.refresh_appearance();
+            }
+            HwViewAction::SetOverlayShowCpu(show) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.overlay.show_cpu_metrics = show;
+                });
+                self.overlay.refresh_appearance();
+            }
+            HwViewAction::SetOverlayShowGpu(show) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.overlay.show_gpu_metrics = show;
+                });
+                self.overlay.refresh_appearance();
+            }
+            HwViewAction::SetOverlayShowHeaders(show) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.overlay.show_headers = show;
+                });
+                self.overlay.refresh_appearance();
+            }
+            HwViewAction::SetOverlayShowLabels(show) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.overlay.show_labels = show;
+                });
+                self.overlay.refresh_appearance();
+            }
+            HwViewAction::UpdateSteamGridDbApiKey(raw_key) => {
+                let trimmed = raw_key.trim();
+                let opt = if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed)
+                };
+                if let Err(err) = self.store.set_steam_grid_db_api_key(opt) {
+                    self.log
+                        .logger()
+                        .warn(&format!("Failed to seal API key: {err}"));
+                }
+            }
+            HwViewAction::ToggleFavorite(game_id) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    if let Some(g) = cfg.games.profiles.iter_mut().find(|g| g.id == game_id) {
+                        g.is_favorite = !g.is_favorite;
+                    }
+                });
+                self.sync_open_window_snapshots(WindowSurfaceId::Games);
+            }
+            HwViewAction::RemoveGame(game_id) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.games.profiles.retain(|g| g.id != game_id);
+                });
+                self.sync_open_window_snapshots(WindowSurfaceId::Games);
+            }
+            HwViewAction::SetLightingBrightness { percent, .. } => {
+                let clamped = u32::from(percent.min(100));
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.lighting.mode_brightness = clamped;
+                });
+            }
+            HwViewAction::SaveLightingModeColor { mode, color } => {
+                let key = format!("{mode:?}");
+                let hex = format!("#{:02X}{:02X}{:02X}", color.r, color.g, color.b);
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.lighting.power_mode_colors.insert(key, hex);
+                });
+            }
+            HwViewAction::ResetLightingModeColors => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.lighting.power_mode_colors.clear();
+                });
             }
             HwViewAction::TriggerOverlayHotkey => {
                 let _ = self.overlay.toggle();
@@ -983,9 +1403,32 @@ mod tests {
         core.handle_hw_view_action(HwViewAction::CloseWindow(WindowSurfaceId::FanCurve));
         assert_eq!(core.windows.open_count(), 0);
 
+        // Exercise secondary window persistence, DPAPI sealing, and v4 rollback export.
+        let _ = core.handle_view_action(ViewAction::SetUsbChargingCutoff(30));
+        let _ = core.handle_view_action(ViewAction::ExportConfigV4);
+        core.handle_hw_view_action(HwViewAction::UpdateSteamGridDbApiKey(
+            "  test-secret  ".into(),
+        ));
+        core.handle_hw_view_action(HwViewAction::SetOverlayScale(125));
+        core.handle_hw_view_action(HwViewAction::SetLightingBrightness {
+            device: crate::views_hw::common::LightingTargetDevice::Keyboard,
+            percent: 75,
+        });
+        assert!(dir.join("preysense.v4.export.json").exists());
+        assert_eq!(
+            core.store
+                .snapshot()
+                .battery
+                .usb_power_off_charging_cutoff_percent,
+            30
+        );
+        assert_eq!(core.store.snapshot().overlay.scale_percent, 125);
+        assert_eq!(core.store.snapshot().lighting.mode_brightness, 75);
+
         core.shutdown();
         let saved = fs::read_to_string(dir.join("preysense.json")).expect("saved config");
         assert!(saved.contains("\"SchemaVersion\": 5"));
+        assert!(!saved.contains("test-secret"));
         let _ = fs::remove_dir_all(&dir);
     }
 
