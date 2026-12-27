@@ -973,3 +973,68 @@ fn independent_d2d_renderer_keeps_rounded_corners_transparent_when_available() {
             > 0
     );
 }
+
+#[test]
+fn d2d_renderer_handles_shading_and_graph_layer_masks_repeatedly() {
+    let Some(mut renderer) = OverlayRenderer::new() else {
+        return;
+    };
+    let mut overlay = HardwareOverlay::new();
+    let prefs = OverlayPreferences {
+        enabled: true,
+        show_fps: false,
+        show_background_shading: true,
+        corner_radius_pixels: 6,
+        background_opacity_percent: 85,
+        text_opacity_percent: 100,
+        slots: vec![OverlaySlot {
+            row: Some(0),
+            column: Some(0),
+            cpu_metric: "Usage".to_owned(),
+            gpu_metric: "Usage".to_owned(),
+            show_graph: true,
+        }],
+        ..Default::default()
+    };
+    overlay.start_headless(
+        &prefs,
+        ApplicationTheme::Dark,
+        None,
+        RectI::new(0, 0, 1920, 1080),
+    );
+    overlay.on_telemetry_snapshot_at(
+        &OverlayTelemetrySnapshot {
+            is_valid: true,
+            gpu_in_use: true,
+            cpu_usage: Some(45),
+            gpu_usage: Some(72),
+            ..Default::default()
+        },
+        1000,
+    );
+    overlay.on_telemetry_snapshot_at(
+        &OverlayTelemetrySnapshot {
+            is_valid: true,
+            gpu_in_use: true,
+            cpu_usage: Some(65),
+            gpu_usage: Some(50),
+            ..Default::default()
+        },
+        2000,
+    );
+    let layout = overlay.compute_layout(2.0, 2000);
+    for _ in 0..5 {
+        let surface = renderer
+            .render_frame(
+                &layout,
+                overlay.appearance(),
+                false,
+                -1,
+                &["Usage".to_owned(), "None".to_owned()],
+                &["None".to_owned(), "Usage".to_owned()],
+                overlay.graph_store(),
+            )
+            .expect("D2D shaded graph frame rendered");
+        assert_eq!(surface.pixel_bgra(0, 0).unwrap().3, 0);
+    }
+}

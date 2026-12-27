@@ -1170,3 +1170,118 @@ fn logger_rate_limits_repeated_warnings_and_reports_suppressed_count() {
     );
     logger.shutdown();
 }
+
+#[test]
+fn sanitize_log_message_handles_turkish_dotted_capital_i_and_unicode_paths() {
+    let ctx = SanitizeContext {
+        user_profile: Some(r"C:\Users\Alice".to_owned()),
+        local_app_data: Some(r"C:\Users\İrem\AppData\Local".to_owned()),
+        app_data: None,
+        user_name: Some("Alice".to_owned()),
+        machine_name: None,
+    };
+    let input = r"İSTANBUL İİİ path1=C:\Users\Alice\foo path2=c:\users\i̇rem\appdata\local\bar";
+    let sanitized = sanitize_log_message(input, &ctx);
+    assert!(sanitized.contains("%USERPROFILE%\\foo"), "got: {sanitized}");
+    assert!(
+        sanitized.contains("%LOCALAPPDATA%\\bar"),
+        "got: {sanitized}"
+    );
+    assert!(!sanitized.contains("Alice"), "got: {sanitized}");
+}
+
+#[test]
+fn v5_plaintext_api_key_in_extra_is_stripped_and_sealed_never_persisted() {
+    let dir = TempDir::new("v5-extra-secret");
+    let cfg_path = dir.path().join(CONFIG_FILE_NAME);
+    let raw = r#"{
+  "SchemaVersion": 5,
+  "Games": {
+    "SteamGridDbApiKey": "v5-leak-test-key-xyz"
+  }
+}"#;
+    fs::write(&cfg_path, raw).expect("write v5 with leaked key");
+
+    let (cfg, report) = load_or_migrate_file(&cfg_path).expect("load v5");
+    assert!(report.is_none());
+    assert!(cfg.games.extra.is_empty());
+    assert!(cfg.games.steam_grid_db_api_key_protected.is_some());
+
+    let persisted = fs::read_to_string(&cfg_path).expect("read rewritten v5");
+    assert!(
+        !persisted.contains("v5-leak-test-key-xyz"),
+        "plaintext key must never survive in v5 file: {persisted}"
+    );
+
+    let (store, _) = ConfigurationStore::open(&cfg_path).expect("reopen v5");
+    assert_eq!(
+        store
+            .read_steam_grid_db_api_key()
+            .expect("decrypt")
+            .as_deref(),
+        Some("v5-leak-test-key-xyz")
+    );
+
+    // Even without normalize_and_validate(), export_to_v4_json must drop case-insensitive key in extra.
+    let mut unnormalized = PreySenseConfigV5::default();
+    unnormalized.games.extra.insert(
+        "steamGridDbApiKey".to_owned(),
+        Value::from("unnormalized-secret-abc"),
+    );
+    let exported = unnormalized.export_to_v4_json().expect("export v4");
+    assert!(!exported.contains("unnormalized-secret-abc"));
+}
+
+#[test]
+fn v4_rollback_export_preserves_all_factory_mode_fields() {
+    let mut v5 = PreySenseConfigV5::default();
+    let rec = preysense_config::schema::FactoryModeRecord {
+        apply_cpu_limits: true,
+        cpu_pl1_watts: Some(110),
+        cpu_pl2_watts: Some(280),
+        tau_seconds: Some(56),
+        cpu_boost_mode: Some(2),
+        legacy_cpu_boost: Some(true),
+        gpu_nominal_power_watts: Some(140),
+        gpu_power_cap_watts: Some(140),
+        apply_windows_power_mode: true,
+        windows_power_mode: Some(preysense_config::schema::WindowsPowerMode::Performance),
+        apply_cpu_boost: Some(true),
+        apply_cpu_processor_policy: Some(true),
+        cpu_p_core_max_frequency_mhz: Some(4800),
+        cpu_e_core_max_frequency_mhz: Some(3600),
+        apply_gpu_limits: Some(true),
+        extra: serde_json::Map::new(),
+    };
+    for core in ["Quiet", "Balanced", "Performance", "Turbo"] {
+        v5.calibration
+            .factory_defaults
+            .insert(core.to_owned(), rec.clone());
+    }
+    let exported = v5.export_to_v4_json().expect("export v4");
+    let (reimported, report) = parse_config_str(&exported).expect("reimport v4");
+    assert!(report.is_some());
+    assert_eq!(reimported.calibration.factory_defaults["Turbo"], rec);
+}
+
+#[test]
+fn logger_flush_does_not_hang_on_queue_overflow() {
+    let dir = TempDir::new("logger-overflow");
+    let logger = BoundedFileLogger::new(LoggerConfig {
+        primary_dir: dir.path().to_path_buf(),
+        fallback_dir: None,
+        max_file_bytes: 64 * 1024,
+        trim_target_bytes: 32 * 1024,
+        queue_capacity: 16,
+        rate_limit_window: Duration::ZERO,
+        sanitize_context: SanitizeContext::default(),
+    });
+    for i in 0..200 {
+        logger.info(&format!("overflow-msg-{i}"));
+    }
+    assert!(
+        logger.flush(Duration::from_secs(3)),
+        "flush must complete promptly even after queue overflow"
+    );
+    logger.shutdown();
+}

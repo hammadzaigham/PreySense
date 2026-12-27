@@ -890,6 +890,10 @@ impl HardwareOverlay {
             if let Some(ref win) = self.window {
                 win.hide();
             }
+            if let Some(fps) = self.fps_monitor.take() {
+                fps.stop();
+            }
+            self.fps_visibility.reset();
             self.sync_demand_state();
             return transition;
         }
@@ -907,6 +911,14 @@ impl HardwareOverlay {
             && let Some(ref mut win) = self.window
         {
             let _ = win.show();
+        }
+        if self.window.is_some() {
+            self.ensure_fps_monitor(true);
+            if let Some(target_pid) = transition.target_pid_update
+                && let Some(ref fps) = self.fps_monitor
+            {
+                fps.set_target_pid(target_pid);
+            }
         }
         self.sync_demand_state();
         transition
@@ -1004,6 +1016,7 @@ impl HardwareOverlay {
                 if self.active
                     && let Some(ref mut win) = self.window
                 {
+                    win.reset_handle();
                     let _ = win.show();
                 }
             }
@@ -1486,10 +1499,13 @@ mod tests {
         assert!(!overlay.has_renderer());
         assert!(!overlay.has_fps_monitor());
 
-        // Screenshot app hides overlay and drops demand.
+        // Attach an idle monitor to verify screenshot hide stops it immediately.
+        overlay.attach_idle_fps_monitor_for_test();
+        assert!(overlay.has_fps_monitor());
         let tr = overlay.handle_foreground_pid(4242, |_| Some("SnippingTool".to_owned()));
         assert!(tr.screenshot_hidden);
         assert!(!overlay.is_showing());
+        assert!(!overlay.has_fps_monitor());
         assert_eq!(overlay.demand_state(), OverlayDemandState::INACTIVE);
 
         // Returning to a non-screenshot process restores visibility and demand.
