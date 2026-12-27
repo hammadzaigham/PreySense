@@ -1,19 +1,19 @@
-# Display refresh rate and color
+# Display refresh rate and brightness keys
 
 ---
 
 ## Refresh rate
 
-Hybrid graphics expose the panel through a changing `\\.\DISPLAYn` name. PreySense finds the device with `DISPLAY_DEVICE_PRIMARY_DEVICE` and:
+Because hybrid graphics can change Windows' internal display name (`\\.\DISPLAYn`), PreySense finds the primary screen with `DISPLAY_DEVICE_PRIMARY_DEVICE` and:
 
-1. Enumerates modes with `EnumDisplaySettings`
-2. Applies the matching width/height/frequency with `ChangeDisplaySettingsEx(..., CDS_UPDATEREGISTRY)`
-3. Retries without `CDS_UPDATEREGISTRY` if the registry write is rejected
+1. Lists available modes with `EnumDisplaySettings`.
+2. Applies the chosen resolution and refresh rate with `ChangeDisplaySettingsEx(..., CDS_UPDATEREGISTRY)`.
+3. Retries without saving to the registry if Windows rejects the registry write.
 
-**Auto:** highest listed rate on AC, **60 Hz** on battery. Manual: any rate the panel reported. Preference persisted as `Display.AutoRefreshRate` in `preysense.json`.
+**Auto:** uses the highest supported refresh rate when plugged in and **60 Hz** on battery. You can also pick any rate manually. Your choice is saved as `Display.AutoRefreshRate` in `preysense.json`.
 
 ---
 
 ## Brightness keys
 
-Fn illumination keys adjust **keyboard RGB** by ±25%, not LCD backlight. HID reports `04 7D FF` / `04 7C FF` and related WMI events.
+The Fn illumination keys change **keyboard RGB brightness** by ±25% (not screen brightness) through HID reports `04 7D FF` / `04 7C FF` and related WMI events.

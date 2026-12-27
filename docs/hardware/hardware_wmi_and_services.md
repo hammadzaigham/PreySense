@@ -1,8 +1,8 @@
-# Acer WMI and OEM services
+# Acer WMI and background services
 
-Modes, fans, sensors, battery, USB charging, and overdrive use `root\WMI`. Verified EC lighting also uses Acer gaming WMI methods when firmware and method schemas confirm support.
+Modes, fans, sensors, battery settings, USB charging, and screen overdrive use Windows WMI (`root\WMI`). Supported EC lighting uses the same interface when firmware supports it.
 
-There is no AcerService TCP client in PreySense. Additional lighting controllers can use the local named pipe of an already-running Acer Lighting Service. Native HID/USB and EC transports work independently; discovery does not start or re-enable OEM services. See [lighting devices](lighting_devices.md).
+PreySense does not use `AcerService` TCP. Extra lighting controllers can talk to Acer Lighting Service over a local pipe only if that service is already running. Built-in HID/USB and EC lighting work without it, and PreySense never starts or re-enables Acer's services. See [lighting devices](lighting_devices.md).
 
 ---
 

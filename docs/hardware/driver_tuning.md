@@ -1,6 +1,6 @@
-# Driver tuning
+# Power and tuning
 
-PreySense applies per-mode CPU limits through **PreySenseDriver**. On supported adapters, PreySense applies absolute per-mode GPU caps through its built-in GPU power library.
+PreySense sets per-mode CPU limits through **PreySenseDriver**, and GPU power limits through its built-in NVIDIA library on supported laptops.
 
 ## Core Ultra 200HX register discovery
 
@@ -20,16 +20,16 @@ with the same message has this cause or that firmware permits writes.
 
 PreySense extracts `PreySenseDriver.sys` to `%ProgramData%\PreySense\Drivers` and registers the demand-start kernel service `PreySenseDriver`. If Windows returns **ERROR_FILE_NOT_FOUND (2)** on start, the SCM `ImagePath` is usually stale (upgrade, cleaned ProgramData, or a leftover service with a missing `.sys`). PreySense re-extracts the binary, recreates the service, and retries once. Run as Administrator if recreation is denied.
 
-## Enablement and persistence
+## Enabling and saving
 
-Enable Tuning is stored as `General.HardwareTuningEnabled` in `preysense.json`. When it is on, mode changes, AC/battery source profiles, startup, and resume apply that mode's saved CPU PL1/PL2/Tau and saved GPU power limit (`GpuPowerCapWatts`) from JSON. Unsaved editor values are not used for automatic restores.
+**Enable Tuning** is saved as `General.HardwareTuningEnabled` in `preysense.json`. When it's turned on, PreySense applies that mode's saved CPU limits (PL1, PL2, Tau) and saved GPU power limit (`GpuPowerCapWatts`) on startup, resume, power-source changes, and mode switches. Unsaved edits aren't applied automatically.
 
-- **Apply** writes the current editor values to hardware.
-- **Save** applies those values and persists the mode profile after a successful driver transaction.
-- **Reset** restores the mode to captured factory defaults.
-- Disabling tuning leaves Acer mode switching active without custom CPU/GPU writes.
+- **Apply** tests the current values on your laptop right away.
+- **Save** applies them and saves them to the selected mode if the write succeeds.
+- **Reset** returns the mode to its saved factory defaults.
+- Turning tuning off keeps normal Acer mode switching without changing CPU or GPU limits.
 
-Unset user tuning fields stay null in JSON. The editor shows captured factory defaults as display fallbacks. Calibration never writes user profiles; only explicit Save does. Incomplete user profiles are skipped by automatic application.
+Unset fields stay `null` in `preysense.json`, and the editor shows the captured factory defaults until you change them. Factory capture never overwrites your saved profiles — only clicking **Save** does. Incomplete profiles are skipped automatically.
 
 ## Factory calibration
 

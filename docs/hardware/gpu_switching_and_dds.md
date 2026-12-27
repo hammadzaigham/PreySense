@@ -1,18 +1,18 @@
 # GPU display switching
 
-The main window uses NVIDIA Dynamic Display Switching for live panel changes. The Acer firmware MUX switches between BIOS dGPU Only and Auto at restart.
+The Dashboard uses **NVIDIA Dynamic Display Switching** for live changes without restarting. The Acer BIOS switch (`dGPU Only` / `Auto`) takes effect after a restart.
 
 ---
 
-## Main-window modes
+## Modes in the Dashboard
 
-| UI | Code | Who drives the panel | Reboot |
+| Mode | Code | Active graphics | Restart needed? |
 | :--- | :---: | :--- | :---: |
-| Auto | 1 | Driver switches on 3D load | No |
-| Optimus | 0 | Intel iGPU; dGPU may RTD3 | No |
-| dGPU | 2 | NVIDIA dGPU via DDS | No |
-| iGPU Only | OS | iGPU; NVIDIA adapter disabled | No |
-| dGPU Only | BIOS | Firmware mux; iGPU absent after POST | Yes |
+| Auto | 1 | Driver switches automatically for 3D apps | No |
+| Optimus | 0 | Intel integrated graphics (NVIDIA can sleep) | No |
+| dGPU | 2 | NVIDIA GPU via Dynamic Display Switching | No |
+| iGPU Only | OS | Intel integrated graphics (NVIDIA disabled) | No |
+| dGPU Only | BIOS | NVIDIA GPU only (integrated graphics hidden) | Yes |
 
 ## NVIDIA DDS (`nvcpl.dll`)
 

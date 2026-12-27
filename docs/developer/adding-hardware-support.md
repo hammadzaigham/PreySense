@@ -6,9 +6,9 @@ PreySense never enables firmware writes or model-specific controls from a brand 
 
 ## 1. Gather Hardware & Firmware Evidence
 
-1. Collect a full report using [PreySense Probe](../../tools/hardware-research/USER-GUIDE.md) (`Collect-HardwareReport.ps1`).
-2. Extract and inspect the official BIOS/EC capsule using `tools/hardware-research/extract_sfx_firmware.py` / `analyze_ec_batch.py` / `tools/extract_factory_fans.py`.
-3. Consult [the compatibility inventory](../hardware/compatibility-inventory.json), [compatibility matrix](../hardware/compatibility-matrix.md), and [equivalence evidence](../hardware/equivalence-evidence.md) to verify whether the EC matches an existing firmware family (`ZBJ-KQ`, `Macan_ARX`, `ZGRJ`, `ZGRB-E`, `ZPC`, `ZPD`, or `Compal-8051`).
+1. Collect a full report using [PreySense Probe](../../tools/hardware-research/USER-GUIDE.md) (extract the ZIP and double-click **Create Report**).
+2. Extract and inspect the official BIOS/EC update using `tools/hardware-research/extract_sfx_firmware.py`, `analyze_ec_batch.py`, and `tools/extract_factory_fans.py`.
+3. Check [compatibility-inventory.json](../hardware/compatibility-inventory.json), [compatibility-matrix.md](../hardware/compatibility-matrix.md), and [equivalence-evidence.md](../hardware/equivalence-evidence.md) to see if the EC matches an existing family (`ZBJ-KQ`, `Macan_ARX`, `ZGRJ`, `ZGRB-E`, `ZPC`, `ZPD`, or `Compal-8051`).
 
 Required evidence for native fan-table support:
 - Exact SMBIOS identity (`Model`, `BoardProduct`, `BiosVersion`, `EcVersion`) and EC chip ID.

@@ -1,19 +1,10 @@
-# LCD overdrive backend
+# LCD overdrive
 
-The backend setting applies to the laptop's internal panel through Acer gaming
-firmware. It has no monitor identifier and does not control HDMI, DisplayPort,
-USB-C or other external displays. External-display overdrive remains a monitor
-feature; this protocol does not establish a way to change it.
+This setting applies only to your laptop's built-in screen through Acer firmware. It doesn't affect HDMI, DisplayPort, USB-C, or other external monitors.
 
-Settings provides an LCD Overdrive switch above USB Power-Off Charging. It starts
-disabled and is enabled only after a defined firmware state is read. A rejected
-write or mismatching readback disables the switch until Settings is reopened and
-support is checked again. Opening Settings never changes overdrive. There is no
-persisted preference or startup override. The backend now
-reads firmware instead of returning a false-initialized application cache.
-`TryGetLcdOverdrive` reports an unavailable state separately from disabled;
-`GetLcdOverdrive` throws when no defined state is available. Writes require a
-readable defined state and matching readback; an already selected state is a no-op.
+In **Settings**, the **LCD Overdrive** switch appears above **USB Power-Off Charging**. It stays disabled until PreySense reads a valid state from your laptop. If a change fails or doesn't stick, the switch disables itself until you reopen **Settings**. Opening **Settings** never changes overdrive, and PreySense doesn't save or force this setting at startup.
+
+Under the hood, `TryGetLcdOverdrive` keeps "unavailable" separate from "off", and `GetLcdOverdrive` throws when no valid state exists. Writes require a readable state and matching readback, and selecting the already-active state does nothing.
 
 In the inspected BIOS 1.26 firmware, `GetGamingProfile` (WMI method 3, input 0)
 places overdrive in output byte six, bits 48–55. Values 0 and 1 are accepted;

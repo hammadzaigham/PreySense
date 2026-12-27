@@ -1,10 +1,10 @@
 # PreySense settings (`preysense.json`)
 
-`ConfigurationService` reads and writes `preysense.json` next to the application binaries (`AppContext.BaseDirectory`), not under AppData. The file stores typed settings, custom tuning values and captured factory defaults. The SteamGridDB API key is stored in the same file as a Windows DPAPI-protected Base64 string (`Games.SteamGridDbApiKeyProtected`). Current application preferences use this JSON store rather than PreySense registry keys. Windows-owned state remains separate: Run on Startup is a scheduled task, and display/driver/service integrations still access operating-system settings.
+PreySense saves all settings in `preysense.json` beside `PreySense.exe` (not in AppData). It holds your preferences, tuning values, and captured factory defaults. Your SteamGridDB API key is stored in the same file, encrypted with Windows DPAPI (`Games.SteamGridDbApiKeyProtected`). PreySense doesn't store its own settings in the Windows registry (Windows-owned items like Run on Startup still use Windows Task Scheduler).
 
 ## Format and compatibility
 
-Files use `"SchemaVersion": 4`. Minimum supported upgrade baseline is public **v3.3.3** (`SchemaVersion` **4**). Older `SchemaVersion` **1**, **2**, and **3** files, unsupported future versions, and files without a version are rejected **without modifying** the original file; users on releases earlier than v3.3.3 should upgrade through **v3.3.3** first. A missing file starts with fresh version 4 defaults in memory; loading alone does not create the file.
+Settings files use `"SchemaVersion": 4` (first released in **v3.3.3**). Older versions (`1`, `2`, `3`), future versions, and files missing a version are rejected **without changing the file**. If you're upgrading from a version older than v3.3.3, update through **v3.3.3** first. When no file exists yet, PreySense starts with version 4 defaults in memory and waits until something changes before creating it.
 
 SchemaVersion **4** format details:
 
