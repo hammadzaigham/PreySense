@@ -310,6 +310,12 @@ impl<B: HardwareBackend + 'static> HardwareCoordinator<B> {
         self.state.active_policy = Some(policy);
     }
 
+    /// Advances the coordinator state generation monotonically and returns the new value.
+    pub fn bump_generation(&mut self) -> StateGeneration {
+        self.bump_gen();
+        self.state.generation
+    }
+
     /// Explicit transactional shutdown & factory restoration.
     pub fn shutdown_and_restore(&mut self) -> Result<(), HardwareBackendError> {
         let res = self.backend.shutdown_and_restore();
@@ -617,6 +623,7 @@ impl<B: HardwareBackend + 'static> HardwareCoordinator<B> {
                 match self.backend.set_fan_boost(cpu, gpu) {
                     Ok((actual_cpu, actual_gpu)) => {
                         self.bump_gen();
+                        self.state.fan_mode.confirmed = None;
                         let val = serde_json::json!({ "cpu": actual_cpu, "gpu": actual_gpu });
                         if actual_cpu == req_cpu && actual_gpu == req_gpu {
                             CommandResult::applied(request_id, self.state.generation, Some(val))
@@ -1373,5 +1380,55 @@ mod tests {
             events.first(),
             Some(HardwareEvent::CommandFinished(r)) if r.request_id == RequestId(1) && r.outcome == CommandOutcome::Failed
         ));
+    }
+
+    #[test]
+    fn bump_generation_advances_monotonically() {
+        let (mut coord, _rx, _clock) = make_coord(MockHardwareBackend::default());
+        assert_eq!(coord.state().generation, StateGeneration(0));
+        assert_eq!(coord.bump_generation(), StateGeneration(1));
+        assert_eq!(coord.state().generation, StateGeneration(1));
+        assert_eq!(coord.bump_generation(), StateGeneration(2));
+        assert_eq!(coord.state().generation, StateGeneration(2));
+    }
+
+    #[test]
+    fn fan_boost_clears_confirmed_fan_mode_preventing_stale_noop() {
+        let (mut coord, _rx, _clock) = make_coord(MockHardwareBackend::default());
+
+        for mode in [FanControlMode::Auto, FanControlMode::Max] {
+            let set_res = coord.handle_command(CommandEnvelope {
+                request_id: RequestId(1),
+                expected_generation: None,
+                supersede_key: None,
+                command: HardwareCommand::Fan(FanCommand::SetMode(mode)),
+            });
+            assert_eq!(set_res.outcome, CommandOutcome::Applied);
+            assert_eq!(coord.state().fan_mode.confirmed, Some(mode));
+
+            let boost_res = coord.handle_command(CommandEnvelope {
+                request_id: RequestId(2),
+                expected_generation: None,
+                supersede_key: None,
+                command: HardwareCommand::Fan(FanCommand::SetBoostPercent { cpu: 40, gpu: 50 }),
+            });
+            assert_eq!(boost_res.outcome, CommandOutcome::Applied);
+            assert_eq!(coord.state().fan_mode.confirmed, None);
+
+            let recorded_before = coord.backend().recorded.len();
+            let restore_mode_res = coord.handle_command(CommandEnvelope {
+                request_id: RequestId(3),
+                expected_generation: None,
+                supersede_key: None,
+                command: HardwareCommand::Fan(FanCommand::SetMode(mode)),
+            });
+            assert_eq!(restore_mode_res.outcome, CommandOutcome::Applied);
+            assert_eq!(coord.state().fan_mode.confirmed, Some(mode));
+            assert_eq!(coord.backend().recorded.len(), recorded_before + 1);
+            assert!(matches!(
+                coord.backend().recorded.last(),
+                Some(RecordedOp::SetFanMode(m)) if *m == mode
+            ));
+        }
     }
 }
