@@ -5,8 +5,9 @@
 //! - Active calibration switches action to `Cancel Calibration` without fake progress bars.
 //! - No editable charge-limit controls inside `BatteryWindow`.
 
-use crate::formatting::format_live_power_watts;
+use crate::formatting::format_signed_watts;
 use preysense_contracts::PowerSourceKind;
+use preysense_i18n::Locale;
 
 pub const BATTERY_CALIBRATION_FUNCTION_BIT: u32 = 0x02;
 
@@ -44,7 +45,7 @@ pub fn build_battery_window_model(input: BatteryWindowInputs) -> BatteryWindowMo
         .charge_percent
         .map(|p| format!("{}%", p.min(100)))
         .unwrap_or_else(|| "—".to_string());
-    let power_text = format_live_power_watts(input.signed_power_watts);
+    let power_text = format_signed_watts(Locale::EnUs, input.signed_power_watts);
     let health_text = match (input.design_mwh, input.full_charge_mwh) {
         (Some(d), Some(f)) if d > 0 && f > 0 => {
             let pct = (f as f64) * 100.0 / (d as f64);
@@ -113,7 +114,7 @@ mod tests {
             CalibrationActionState::StartDisabledNeedsAc
         );
         assert_eq!(on_batt.health_text.as_deref(), Some("95.0%"));
-        assert_eq!(on_batt.power_text, "-15.2 W");
+        assert_eq!(on_batt.power_text, "−15.2 W");
 
         let active = build_battery_window_model(BatteryWindowInputs {
             charge_percent: Some(99),
@@ -129,5 +130,18 @@ mod tests {
             active.calibration_action,
             CalibrationActionState::CancelActive
         );
+        assert_eq!(active.power_text, "0.0 W");
+
+        let charging = build_battery_window_model(BatteryWindowInputs {
+            charge_percent: Some(50),
+            signed_power_watts: Some(42.3),
+            power_source: PowerSourceKind::Ac,
+            design_mwh: None,
+            full_charge_mwh: None,
+            cycle_count: None,
+            function_list_flags: 0,
+            calibration_active: false,
+        });
+        assert_eq!(charging.power_text, "+42.3 W");
     }
 }

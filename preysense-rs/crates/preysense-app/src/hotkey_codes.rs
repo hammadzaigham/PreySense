@@ -222,12 +222,26 @@ impl DashboardActivationDeduplicator {
         }
     }
 
+    fn elapsed_within(then: Option<i64>, now: i64, max_ms: i64, inclusive: bool) -> bool {
+        let Some(t) = then else {
+            return false;
+        };
+        let Some(delta) = now.checked_sub(t) else {
+            return false;
+        };
+        if inclusive {
+            delta >= 0 && delta <= max_ms
+        } else {
+            delta >= 0 && delta < max_ms
+        }
+    }
+
     fn is_active_hold(ts: Option<i64>, now_ms: i64) -> bool {
-        matches!(ts, Some(down) if now_ms >= down && now_ms - down <= KEYBOARD_HOLD_TIMEOUT_MS)
+        Self::elapsed_within(ts, now_ms, KEYBOARD_HOLD_TIMEOUT_MS, true)
     }
 
     fn within_window(&self, ts: Option<i64>, now_ms: i64) -> bool {
-        matches!(ts, Some(then) if now_ms >= then && now_ms - then < self.window_ms)
+        Self::elapsed_within(ts, now_ms, self.window_ms, false)
     }
 
     pub fn keyboard_pressed(&self, now_ms: i64) {
@@ -392,8 +406,9 @@ impl HotkeyCoordinator {
     pub fn try_accept_mode_key(&self, _source: HotkeyTransportSource, now_ms: i64) -> bool {
         let mut c = self.cooldowns.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(last) = c.last_mode_tick_ms
-            && now_ms >= last
-            && now_ms - last < self.mode_cooldown_ms
+            && now_ms
+                .checked_sub(last)
+                .is_some_and(|d| d >= 0 && d < self.mode_cooldown_ms)
         {
             return false;
         }
@@ -410,8 +425,9 @@ impl HotkeyCoordinator {
         let mut c = self.cooldowns.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(last) = c.last_brightness_tick_ms
             && c.last_brightness_delta == delta
-            && now_ms >= last
-            && now_ms - last < self.brightness_cooldown_ms
+            && now_ms
+                .checked_sub(last)
+                .is_some_and(|d| d >= 0 && d < self.brightness_cooldown_ms)
         {
             return false;
         }
@@ -502,7 +518,11 @@ impl<'a> PredatorShortcutState<'a> {
         bindings: Option<&PredatorShortcutBindings>,
     ) -> ShortcutDecision {
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if s.owner.is_some() && now - s.pressed_at > KEYBOARD_HOLD_TIMEOUT_MS {
+        if s.owner.is_some()
+            && !now
+                .checked_sub(s.pressed_at)
+                .is_some_and(|d| (0..=KEYBOARD_HOLD_TIMEOUT_MS).contains(&d))
+        {
             s.owner = None;
             if let Some(d) = self.dashboard {
                 d.cancel_keyboard_press();
@@ -576,7 +596,9 @@ impl<'a> PredatorShortcutState<'a> {
         }
 
         if let Some(held) = existing
-            && now - held.last_down <= KEYBOARD_HOLD_TIMEOUT_MS
+            && now
+                .checked_sub(held.last_down)
+                .is_some_and(|d| (0..=KEYBOARD_HOLD_TIMEOUT_MS).contains(&d))
         {
             let updated = Some(KeyPress {
                 last_down: now,
@@ -602,7 +624,11 @@ impl<'a> PredatorShortcutState<'a> {
             };
             modifier = !matches!(
                 other,
-                Some(prev) if prev.consumed && now - prev.last_down <= KEYBOARD_HOLD_TIMEOUT_MS
+                Some(prev)
+                    if prev.consumed
+                        && now
+                            .checked_sub(prev.last_down)
+                            .is_some_and(|d| (0..=KEYBOARD_HOLD_TIMEOUT_MS).contains(&d))
             );
         }
 
@@ -718,5 +744,24 @@ mod tests {
         assert!(is_chassis_mode_scan_code(MODE_KEY_SCAN_CODE));
         assert!(!is_acpi_mode_key_event(0x01, 0x11, 0));
         assert!(is_acpi_mode_key_event(0x07, 0x05, 0));
+    }
+
+    #[test]
+    fn handles_non_monotonic_and_extreme_timestamps_without_overflow() {
+        let dedup = DashboardActivationDeduplicator::default();
+        let state = PredatorShortcutState::new(Some(&dedup));
+        let bindings = PredatorShortcutBindings::default();
+        let _ = state.transition(
+            0,
+            0xFF,
+            PREDATOR_SCAN_CODE,
+            true,
+            true,
+            i64::MAX,
+            Some(&bindings),
+        );
+        let d = state.transition(0, b'G' as u32, 0x22, false, true, i64::MIN, Some(&bindings));
+        assert_eq!(d.action, None);
+        assert!(!d.consumed);
     }
 }

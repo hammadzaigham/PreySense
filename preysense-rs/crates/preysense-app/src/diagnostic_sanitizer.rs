@@ -82,8 +82,9 @@ fn redact_word_ci(input: &str, word: &str) -> String {
             out.push_str(REDACTED);
             cursor = end;
         } else {
-            out.push_str(&input[cursor..start + 1]);
-            cursor = start + 1;
+            let step = input[start..].chars().next().map_or(1, char::len_utf8);
+            out.push_str(&input[cursor..start + step]);
+            cursor = start + step;
         }
     }
     out.push_str(&input[cursor..]);
@@ -157,6 +158,10 @@ fn redact_after_keys(input: &str, keys: &[&str], seps: &[char], min_val_len: usi
         };
         let mut v = pos + klen;
         let bytes = input.as_bytes();
+        let is_kv_sep = seps.contains(&':') || seps.contains(&'=');
+        if is_kv_sep && v < bytes.len() && matches!(bytes[v], b'"' | b'\'') {
+            v += 1;
+        }
         while v < bytes.len() && bytes[v].is_ascii_whitespace() {
             v += 1;
         }
@@ -235,9 +240,12 @@ fn redact_bearer_tokens(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut cursor = 0;
     while let Some(rel) = lower[cursor..].find("bearer ") {
-        let start = cursor + rel + 7;
-        let mut end = start;
+        let mut start = cursor + rel + 7;
         let bytes = input.as_bytes();
+        while start < bytes.len() && matches!(bytes[start], b' ' | b'\t') {
+            start += 1;
+        }
+        let mut end = start;
         while end < bytes.len()
             && (bytes[end].is_ascii_alphanumeric()
                 || matches!(bytes[end], b'-' | b'.' | b'_' | b'~' | b'+' | b'/' | b'='))
@@ -262,14 +270,20 @@ fn redact_serial_identifiers(input: &str) -> String {
         input,
         &[
             "serial number",
+            "serial_number",
+            "serial-number",
             "serialnumber",
             "machine guid",
+            "machine_guid",
             "machineguid",
             "machine id",
+            "machine_id",
             "machineid",
             "system uuid",
+            "system_uuid",
             "systemuuid",
             "bios uuid",
+            "bios_uuid",
             "biosuuid",
             "serial",
             "s/n",
@@ -344,5 +358,14 @@ Serial Number: NX1234567890 GUID={12345678-1234-1234-1234-123456789abc}"#;
         assert!(!clean.contains("NX1234567890"));
         assert!(!clean.contains("12345678-1234-1234-1234-123456789abc"));
         assert!(clean.contains("%LOCALAPPDATA%"));
+
+        // Non-ASCII username non-boundary match must not panic, and extra spaces/JSON/snake_case redact.
+        let edge =
+            r#"Éricsson {"api_key": "jsonsecret99"} Bearer   tok12345678 serial_number=SN99887766"#;
+        let clean_edge = sanitize_diagnostic_text(edge, Some("Éric"), None, None, None, None);
+        assert!(clean_edge.contains("Éricsson"));
+        assert!(!clean_edge.contains("jsonsecret99"));
+        assert!(!clean_edge.contains("tok12345678"));
+        assert!(!clean_edge.contains("SN99887766"));
     }
 }

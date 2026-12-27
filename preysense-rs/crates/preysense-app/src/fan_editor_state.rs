@@ -21,6 +21,9 @@ pub fn evaluate_software_curve(points: &[CurvePoint], temp_c: f64) -> i32 {
     if points.is_empty() {
         return 0;
     }
+    if !temp_c.is_finite() {
+        return points.last().map(|p| p.value.max(0)).unwrap_or(0);
+    }
     let t = temp_c.clamp(FAN_AXIS_MIN_C as f64, FAN_AXIS_MAX_C as f64);
     if t <= points[0].temp_c as f64 {
         return points[0].value.max(0);
@@ -29,12 +32,12 @@ pub fn evaluate_software_curve(points: &[CurvePoint], temp_c: f64) -> i32 {
         let a = pair[0];
         let b = pair[1];
         if t <= b.temp_c as f64 {
-            let span = (b.temp_c - a.temp_c) as f64;
+            let span = (b.temp_c as f64) - (a.temp_c as f64);
             if span <= 0.0 {
                 return b.value.max(0);
             }
             let frac = (t - a.temp_c as f64) / span;
-            return ((a.value as f64) + frac * ((b.value - a.value) as f64))
+            return ((a.value as f64) + frac * ((b.value as f64) - (a.value as f64)))
                 .round()
                 .max(0.0) as i32;
         }
@@ -196,6 +199,7 @@ mod tests {
         assert_eq!(evaluate_software_curve(&pts, 30.0), 0);
         assert_eq!(evaluate_software_curve(&pts, 50.0), 1000);
         assert_eq!(evaluate_software_curve(&pts, 95.0), 4000);
+        assert_eq!(evaluate_software_curve(&pts, f64::NAN), 4000);
         assert!(can_remove_software_point(2));
         assert!(!can_remove_software_point(1));
     }

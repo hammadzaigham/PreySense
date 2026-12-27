@@ -22,6 +22,9 @@ pub fn clamp_user_power_limit(watts: i32) -> i32 {
 }
 
 pub fn snap_user_power_limit_drag(watts: f64) -> i32 {
+    if watts.is_nan() {
+        return USER_PL_MIN_WATTS;
+    }
     let snapped =
         ((watts / USER_PL_DRAG_SNAP_WATTS as f64).round() * USER_PL_DRAG_SNAP_WATTS as f64) as i32;
     clamp_user_power_limit(snapped)
@@ -154,6 +157,8 @@ mod tests {
         assert_eq!(clamp_user_power_limit(300), 250);
         assert_eq!(snap_user_power_limit_drag(47.4), 45);
         assert_eq!(snap_user_power_limit_drag(47.6), 50);
+        assert_eq!(snap_user_power_limit_drag(f64::NAN), USER_PL_MIN_WATTS);
+        assert_eq!(snap_user_power_limit_drag(f64::INFINITY), USER_PL_MAX_WATTS);
         assert_eq!(format_nullable_watts(None), "—");
 
         let status = CpuThermalLimitStatus {

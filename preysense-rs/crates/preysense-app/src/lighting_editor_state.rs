@@ -179,6 +179,9 @@ impl LightingEditorState {
         self.redo_stack
             .push(std::mem::replace(&mut self.frames, prev));
         self.selected_frame = self.selected_frame.min(self.frames.len().saturating_sub(1));
+        if self.frames.is_empty() {
+            self.playing = false;
+        }
         true
     }
 
@@ -189,6 +192,9 @@ impl LightingEditorState {
         self.undo_stack
             .push(std::mem::replace(&mut self.frames, next));
         self.selected_frame = self.selected_frame.min(self.frames.len().saturating_sub(1));
+        if self.frames.is_empty() {
+            self.playing = false;
+        }
         true
     }
 }
@@ -226,5 +232,13 @@ mod tests {
         assert_eq!(e.frames[0].hold_ms, 200);
         assert!(e.redo());
         assert_eq!(e.frames[0].hold_ms, 300);
+
+        // Undoing back to an empty timeline stops active playback.
+        e.playing = true;
+        assert!(e.undo()); // revert apply_times_to_all_frames
+        assert!(e.undo()); // revert duplicate_selected_frame
+        assert!(e.undo()); // revert add_frame
+        assert!(e.frames.is_empty());
+        assert!(!e.playing);
     }
 }

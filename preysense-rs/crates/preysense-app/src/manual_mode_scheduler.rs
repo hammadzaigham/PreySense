@@ -68,10 +68,16 @@ impl ManualModeSchedulerState {
         }
         self.pending = Some(mode);
         if self.active {
-            if let Some(until) = self.cooldown_until_ms
-                && now_ms < until
-            {
-                return ModeSchedulerAction::WaitCooldown { until_ms: until };
+            if let Some(until) = self.cooldown_until_ms {
+                if now_ms < until {
+                    return ModeSchedulerAction::WaitCooldown { until_ms: until };
+                }
+                if self.in_flight.is_none() {
+                    self.cooldown_until_ms = None;
+                    return self.take_next_action(now_ms);
+                }
+            } else if self.in_flight.is_none() {
+                return self.take_next_action(now_ms);
             }
             return ModeSchedulerAction::Idle;
         }
@@ -126,6 +132,7 @@ impl ManualModeSchedulerState {
         }
 
         if self.pending.is_some() {
+            self.cooldown_until_ms = None;
             self.take_next_action(now_ms)
         } else {
             self.cooldown_until_ms = None;
@@ -199,5 +206,45 @@ mod tests {
         );
         assert_eq!(s.poll(5200), ModeSchedulerAction::Idle);
         assert!(!s.is_pending());
+    }
+
+    #[test]
+    fn request_after_expired_cooldown_dispatches_and_no_op_clears_stale_cooldown() {
+        let mut s = ManualModeSchedulerState::new();
+        assert!(matches!(
+            s.request(PowerMode::Balanced, 1000),
+            ModeSchedulerAction::ApplyNow {
+                mode: PowerMode::Balanced,
+                overlap_cooldown: true
+            }
+        ));
+        assert_eq!(
+            s.complete_apply(PowerMode::Balanced, true, true, 1200),
+            ModeSchedulerAction::WaitCooldown { until_ms: 3000 }
+        );
+        // Caller invokes request after cooldown elapsed without calling poll first.
+        assert_eq!(
+            s.request(PowerMode::Performance, 3500),
+            ModeSchedulerAction::ApplyNow {
+                mode: PowerMode::Performance,
+                overlap_cooldown: false
+            }
+        );
+
+        // No-op first apply clears its speculative overlap cooldown before follow-up apply.
+        let mut s2 = ManualModeSchedulerState::new();
+        let _ = s2.request(PowerMode::Balanced, 1000);
+        let _ = s2.request(PowerMode::Performance, 1100);
+        assert_eq!(
+            s2.complete_apply(PowerMode::Balanced, false, true, 1200),
+            ModeSchedulerAction::ApplyNow {
+                mode: PowerMode::Performance,
+                overlap_cooldown: false
+            }
+        );
+        assert_eq!(
+            s2.request(PowerMode::Turbo, 1300),
+            ModeSchedulerAction::Idle
+        );
     }
 }

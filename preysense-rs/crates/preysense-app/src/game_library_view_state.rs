@@ -112,8 +112,10 @@ pub fn sort_games(entries: &mut [GameSortEntry], order: GameSortOrder) {
     entries.sort_by(|a, b| {
         let name_cmp = a
             .display_name
-            .to_ascii_lowercase()
-            .cmp(&b.display_name.to_ascii_lowercase());
+            .to_lowercase()
+            .cmp(&b.display_name.to_lowercase())
+            .then_with(|| a.display_name.cmp(&b.display_name))
+            .then_with(|| a.id.cmp(&b.id));
         match order {
             GameSortOrder::LastPlayed => b
                 .last_played_unix_secs
@@ -171,5 +173,27 @@ mod tests {
         assert_eq!(items[0].id, "2");
         sort_games(&mut items, GameSortOrder::Store);
         assert_eq!(items[0].id, "2");
+
+        let mut unicode = vec![
+            GameSortEntry {
+                id: "1".into(),
+                display_name: "café".into(),
+                store: GameStoreKind::Standalone,
+                favorite: false,
+                last_played_unix_secs: 0,
+                added_unix_secs: 0,
+            },
+            GameSortEntry {
+                id: "2".into(),
+                display_name: "CAFÉ".into(),
+                store: GameStoreKind::Standalone,
+                favorite: false,
+                last_played_unix_secs: 0,
+                added_unix_secs: 0,
+            },
+        ];
+        sort_games(&mut unicode, GameSortOrder::NameAsc);
+        assert_eq!(unicode[0].id, "2");
+        assert_eq!(unicode[1].id, "1");
     }
 }

@@ -67,12 +67,23 @@ impl WindowCoordinator {
         self.quick_gaming_visible
     }
 
-    pub fn show_dashboard(&mut self) -> (bool, DashboardRestoreActions) {
-        let mut dismissed_quick = false;
+    fn dismiss_quick_gaming_if_needed(&mut self) -> bool {
+        let mut should_dismiss = false;
         self.groups.prepare_show_group_a(|| {
-            dismissed_quick = self.quick_gaming_visible;
-            self.quick_gaming_visible = false;
+            should_dismiss = true;
         });
+        if should_dismiss {
+            let dismissed = self.quick_gaming_visible;
+            self.quick_gaming_visible = false;
+            let _ = self.groups.quick_gaming.begin_hide();
+            dismissed
+        } else {
+            false
+        }
+    }
+
+    pub fn show_dashboard(&mut self) -> (bool, DashboardRestoreActions) {
+        let dismissed_quick = self.dismiss_quick_gaming_if_needed();
         let _ = self.groups.dashboard.begin_show();
         self.dashboard_visible = true;
 
@@ -87,14 +98,17 @@ impl WindowCoordinator {
         &mut self,
         open_owned_children: &[WindowSurfaceId],
     ) -> DashboardHideActions {
+        let was_visible = self.dashboard_visible;
         let _ = self.groups.dashboard.begin_hide();
         self.dashboard_visible = false;
         if let Some(primary) = self.active_primary {
             self.hidden_primary_with_dashboard = Some(primary);
-            self.hidden_children_with_dashboard = open_owned_children.to_vec();
+            if !open_owned_children.is_empty() || was_visible {
+                self.hidden_children_with_dashboard = open_owned_children.to_vec();
+            }
             DashboardHideActions {
                 hide_primary: Some(primary),
-                hide_children: open_owned_children.to_vec(),
+                hide_children: self.hidden_children_with_dashboard.clone(),
             }
         } else {
             self.hidden_primary_with_dashboard = None;
@@ -131,13 +145,8 @@ impl WindowCoordinator {
             spec_for(target).is_primary_subwindow,
             "{target:?} is not marked as a primary feature subwindow"
         );
-        let mut dismissed_quick_gaming = false;
-        self.groups.prepare_show_group_a(|| {
-            dismissed_quick_gaming = self.quick_gaming_visible;
-            self.quick_gaming_visible = false;
-        });
-
         if self.active_primary == Some(target) {
+            let dismissed_quick_gaming = self.dismiss_quick_gaming_if_needed();
             self.hidden_primary_with_dashboard = None;
             self.hidden_children_with_dashboard.clear();
             return OpenPrimaryOutcome::Opened {
@@ -155,6 +164,8 @@ impl WindowCoordinator {
             }
             closed_previous = Some(prev);
         }
+
+        let dismissed_quick_gaming = self.dismiss_quick_gaming_if_needed();
 
         self.hidden_primary_with_dashboard = None;
         self.hidden_children_with_dashboard.clear();
@@ -250,5 +261,45 @@ mod tests {
         let (dismissed_q2, _) = c.show_dashboard();
         assert!(dismissed_q2);
         assert!(!c.quick_gaming_visible());
+    }
+
+    #[test]
+    fn dismissing_quick_gaming_advances_session_and_veto_preserves_it() {
+        let mut c = WindowCoordinator::new();
+        let _ = c.show_dashboard();
+        let _ = c.open_primary_subwindow(WindowSurfaceId::FanCurve, |_| true);
+        let _ = c.show_quick_gaming();
+        let quick_rev = c.groups.quick_gaming.revision();
+        assert!(!c.groups.quick_gaming.is_hidden());
+
+        // Vetoing switch must not tear down QuickGaming.
+        let veto = c.open_primary_subwindow(WindowSurfaceId::Settings, |_| false);
+        assert_eq!(
+            veto,
+            OpenPrimaryOutcome::CancelledByPrevious {
+                keeper: WindowSurfaceId::FanCurve
+            }
+        );
+        assert!(c.quick_gaming_visible());
+        assert_eq!(c.groups.quick_gaming.revision(), quick_rev);
+
+        // Showing Dashboard dismisses QuickGaming and invalidates its old revision.
+        let (dismissed, _) = c.show_dashboard();
+        assert!(dismissed);
+        assert!(c.groups.quick_gaming.is_hidden());
+        assert_ne!(c.groups.quick_gaming.revision(), quick_rev);
+        assert!(!c.groups.quick_gaming.can_auto_hide(quick_rev));
+    }
+
+    #[test]
+    fn repeated_hide_while_hidden_does_not_drop_saved_children() {
+        let mut c = WindowCoordinator::new();
+        let _ = c.show_dashboard();
+        let _ = c.open_primary_subwindow(WindowSurfaceId::Games, |_| true);
+        let _ = c.hide_dashboard(&[WindowSurfaceId::GameConfig]);
+        let second = c.hide_dashboard(&[]);
+        assert_eq!(second.hide_children, vec![WindowSurfaceId::GameConfig]);
+        let (_, restored) = c.show_dashboard();
+        assert_eq!(restored.restore_children, vec![WindowSurfaceId::GameConfig]);
     }
 }
