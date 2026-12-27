@@ -5,21 +5,28 @@
 //! Protocol evidence (read-only inspection of `PredatorSense 5.2.109` —
 //! `AcerAgentService.exe` `1.2.2111.3`, `AcerHardwareService.exe` `1.2.2111.4`,
 //! and `app.asar` `main.cb15e3fa9bfd098f.js`):
-//! - SMBIOS Type 172 (`0xAC`): header >= 6 bytes followed by packed `(u8 id, u16_le value)`
-//!   records; `id == 0x0D && value == 1` enables `Customize_POST_Support`.
-//! - ESP volume discovery: `SELECT DeviceID FROM Win32_Volume WHERE Label='ESP'` (must be
-//!   unique and contain `\EFI\OEM`).
+//! - SMBIOS Type 172 (`0xAC`): header >= 6 bytes (header bytes `[4..6]` are `major.minor`;
+//!   `>= 2.96` / `minor >= 0x60` enables independent Boot Sound Mute / 4-state `0x06`) followed
+//!   by packed `(u8 id, u16_le value)` records; `id == 0x0D && value == 1` enables
+//!   `Customize_POST_Support`.
+//! - ESP volume discovery: Acer queries `Win32_Volume WHERE Label='ESP'`, but PreySense
+//!   hardens this by cross-checking `MSFT_Partition.GptType` against the GPT EFI System
+//!   Partition GUID `{C12A7328-F81F-11D2-BA4B-00A0C93EC93B}` (never trusting volume label
+//!   `'ESP'` alone) and requiring a unique match containing `\EFI\OEM`.
 //! - Prerequisite: firmware Boot Animation & Startup Sound (`0x06`) must be ON.
 //! - Validation: `.jpg` / `.jpeg` / `.gif`, `1..=35_000_000` bytes, dimensions
 //!   `<= floor(0.4 * screen.{width,height})`, JPEG `BitsPerSample` sum `< 32`.
 //! - Target filenames: `AcerLogo.gif` (GIF) or `AcerLogo.jpg` (JPEG) inside `\EFI\OEM`,
-//!   with optional mirror sync to existing Acer staging dirs
-//!   `C:\ProgramData\oem\AcerAgentService\BIOSLogo` and `C:\Recovery\OEM\BiosAnimation`.
+//!   with optional best-effort mirror sync to existing Acer staging dirs
+//!   `C:\ProgramData\oem\AcerAgentService\BIOSLogo` and `C:\Recovery\OEM\BiosAnimation`
+//!   (writing, verifying, and renaming the replacement before removing the alternate extension).
 //! - Safety hardening beyond Acer's service: strict bounds-checked Type 172 parsing,
-//!   4 MiB ESP free-space headroom check, in-memory pre-image backup, `.tmp` write +
-//!   `sync_all` + SHA-256 readback verification before deleting the alternate extension,
-//!   full rollback on failure, and never triggering an automatic reboot.
+//!   GPT ESP GUID verification, 4 MiB ESP free-space headroom check, in-memory pre-image
+//!   backup, `.tmp` write + `sync_all` + SHA-256 readback verification before deleting the
+//!   alternate extension, rollback with explicit error propagation on failure, and never
+//!   triggering an automatic reboot.
 
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -46,6 +53,9 @@ const SMBIOS_TYPE_ACER_FEATURE: u8 = 172;
 const SMBIOS_TYPE_END_OF_TABLE: u8 = 127;
 const SMBIOS_FUNC_CUSTOMIZE_POST: u8 = 0x0D;
 const SMBIOS_CUSTOMIZE_POST_SUPPORTED: u16 = 1;
+/// Normalized lowercase GPT partition type GUID for EFI System Partition:
+/// `{C12A7328-F81F-11D2-BA4B-00A0C93EC93B}`.
+const EFI_SYSTEM_PARTITION_GUID: &str = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b";
 
 /// Maximum accepted image size matching PredatorSense 5.2.109 (`s > 35e6`).
 pub const MAX_BOOT_LOGO_BYTES: usize = 35_000_000;
@@ -105,6 +115,10 @@ pub struct BootLogoProbeResult {
     pub max_width: u32,
     pub max_height: u32,
     pub esp_oem_dir: Option<PathBuf>,
+    /// True when SMBIOS Type 172 header version is `>= 2.96` (`major > 2 || (major == 2 && minor >= 0x60)`),
+    /// indicating firmware supports independent Boot Sound Mute (4-state `0x06` misc setting).
+    /// Informational only — custom boot logo support itself is gated by Type 172 `0x0D == 1`.
+    pub boot_sound_switch_supported: bool,
     pub reason: Option<String>,
 }
 
@@ -116,17 +130,16 @@ impl Default for BootLogoProbeResult {
             max_width: 0,
             max_height: 0,
             esp_oem_dir: None,
+            boot_sound_switch_supported: false,
             reason: None,
         }
     }
 }
 
-/// Parses raw SMBIOS (`RSMB`) bytes to check Acer Type 172 function `0x0D == 1`.
-/// Bounds-checked against malformed/truncated tables (avoids the off-by-one in
-/// `AcerHardwareService.exe`).
-pub fn parse_smbios_type172_customize_post(raw_rsmb: &[u8]) -> bool {
+/// Locates the first bounds-checked Acer SMBIOS Type 172 structure slice (`len >= 6`).
+fn find_smbios_type172_struct(raw_rsmb: &[u8]) -> Option<&[u8]> {
     if raw_rsmb.len() < RAW_SMBIOS_HEADER_LEN {
-        return false;
+        return None;
     }
     let table_len =
         u32::from_le_bytes([raw_rsmb[4], raw_rsmb[5], raw_rsmb[6], raw_rsmb[7]]) as usize;
@@ -143,14 +156,7 @@ pub fn parse_smbios_type172_customize_post(raw_rsmb: &[u8]) -> bool {
             break;
         }
         if struct_type == SMBIOS_TYPE_ACER_FEATURE && struct_len >= 6 {
-            let record_bytes = &data[offset + 6..offset + struct_len];
-            for chunk in record_bytes.as_chunks::<3>().0 {
-                let func_id = chunk[0];
-                let func_value = u16::from_le_bytes([chunk[1], chunk[2]]);
-                if func_id == SMBIOS_FUNC_CUSTOMIZE_POST {
-                    return func_value == SMBIOS_CUSTOMIZE_POST_SUPPORTED;
-                }
-            }
+            return Some(&data[offset..offset + struct_len]);
         }
         if struct_type == SMBIOS_TYPE_END_OF_TABLE {
             break;
@@ -172,7 +178,33 @@ pub fn parse_smbios_type172_customize_post(raw_rsmb: &[u8]) -> bool {
         }
         offset = next;
     }
+    None
+}
+
+/// Parses raw SMBIOS (`RSMB`) bytes to check Acer Type 172 function `0x0D == 1`.
+/// Bounds-checked against malformed/truncated tables (avoids the off-by-one in
+/// `AcerHardwareService.exe`).
+pub fn parse_smbios_type172_customize_post(raw_rsmb: &[u8]) -> bool {
+    let Some(struct_bytes) = find_smbios_type172_struct(raw_rsmb) else {
+        return false;
+    };
+    let record_bytes = &struct_bytes[6..];
+    for chunk in record_bytes.as_chunks::<3>().0 {
+        let func_id = chunk[0];
+        let func_value = u16::from_le_bytes([chunk[1], chunk[2]]);
+        if func_id == SMBIOS_FUNC_CUSTOMIZE_POST {
+            return func_value == SMBIOS_CUSTOMIZE_POST_SUPPORTED;
+        }
+    }
     false
+}
+
+/// Parses raw SMBIOS (`RSMB`) bytes to return `(customize_post_supported, boot_sound_switch_supported)`.
+fn probe_smbios_capabilities(raw_rsmb: &[u8]) -> (bool, bool) {
+    (
+        parse_smbios_type172_customize_post(raw_rsmb),
+        parse_smbios_type172_boot_sound_switch(raw_rsmb),
+    )
 }
 
 /// Computes maximum allowed dimensions (`0.4 * screen.{width,height}`).
@@ -378,10 +410,20 @@ impl BootLogoDirStorage for FsBootLogoStorage {
             }
             Ok(())
         })();
-        if write_res.is_err() {
-            let _ = fs::remove_file(&tmp_path);
+        match write_res {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                if let Err(cleanup_err) = fs::remove_file(&tmp_path)
+                    && cleanup_err.kind() != std::io::ErrorKind::NotFound
+                {
+                    Err(format!(
+                        "{err}; failed to remove temp file '{tmp_name}': {cleanup_err}"
+                    ))
+                } else {
+                    Err(err)
+                }
+            }
         }
-        write_res
     }
 
     fn remove_if_exists(&self, name: &str) -> Result<(), String> {
@@ -416,14 +458,48 @@ pub fn apply_boot_logo_transactional(
     let other = info.format.other_file_name();
 
     if let Err(err) = storage.write_atomic_and_verify(target, bytes, &info.sha256) {
-        let _ = restore_backup(storage, prev_gif.as_deref(), prev_jpg.as_deref());
-        return Err(err);
+        return Err(rollback_with_context(
+            storage,
+            prev_gif.as_deref(),
+            prev_jpg.as_deref(),
+            err,
+        ));
     }
     if let Err(err) = storage.remove_if_exists(other) {
-        let _ = restore_backup(storage, prev_gif.as_deref(), prev_jpg.as_deref());
-        return Err(err);
+        return Err(rollback_with_context(
+            storage,
+            prev_gif.as_deref(),
+            prev_jpg.as_deref(),
+            err,
+        ));
     }
     Ok(())
+}
+
+fn rollback_with_context(
+    storage: &dyn BootLogoDirStorage,
+    prev_gif: Option<&[u8]>,
+    prev_jpg: Option<&[u8]>,
+    primary_err: String,
+) -> String {
+    match restore_backup(storage, prev_gif, prev_jpg) {
+        Ok(()) => primary_err,
+        Err(rollback_err) => format!(
+            "{primary_err}; rollback also failed ({rollback_err}) — ESP boot logo state may be incomplete"
+        ),
+    }
+}
+
+/// Syncs a mirror directory safely: writes, verifies, and renames the replacement
+/// before removing the alternate extension so a failed write never deletes the
+/// previous working logo.
+fn sync_boot_logo_mirror(
+    storage: &dyn BootLogoDirStorage,
+    info: &ValidatedBootLogoInfo,
+    bytes: &[u8],
+) -> Result<(), String> {
+    storage.write_atomic_and_verify(info.format.target_file_name(), bytes, &info.sha256)?;
+    storage.remove_if_exists(info.format.other_file_name())
 }
 
 /// Removes both `AcerLogo.gif` and `AcerLogo.jpg` from `storage`.
@@ -478,7 +554,8 @@ fn restore_backup(
     }
 }
 
-/// Read-only probe checking SMBIOS Type 172 (`0x0D == 1`), unique ESP volume (`Label='ESP'`),
+/// Read-only probe checking SMBIOS Type 172 (`0x0D == 1` and header `>= 2.96` boot sound switch),
+/// unique genuine GPT EFI System Partition (`{C12A7328-F81F-11D2-BA4B-00A0C93EC93B}`),
 /// existing `\EFI\OEM` directory, and current `AcerLogo.{gif,jpg}` presence.
 pub fn probe_boot_logo_capability() -> BootLogoProbeResult {
     let (screen_w, screen_h) = current_screen_dimensions();
@@ -492,36 +569,40 @@ pub fn probe_boot_logo_capability() -> BootLogoProbeResult {
             ..BootLogoProbeResult::default()
         };
     };
-    if !parse_smbios_type172_customize_post(&raw_rsmb) {
+    let (customize_post_supported, boot_sound_switch_supported) =
+        probe_smbios_capabilities(&raw_rsmb);
+    if !customize_post_supported {
         return BootLogoProbeResult {
             max_width,
             max_height,
+            boot_sound_switch_supported,
             reason: Some("Firmware does not advertise custom boot logo support.".to_string()),
             ..BootLogoProbeResult::default()
         };
     }
 
-    let esp_root = match find_unique_esp_volume_root() {
-        Ok(root) => root,
-        Err(reason) => {
+    let oem_dir = match find_unique_esp_oem_dir() {
+        Ok(dir) => dir,
+        Err(EspLookupError::OemDirMissing) => {
+            return BootLogoProbeResult {
+                max_width,
+                max_height,
+                boot_sound_switch_supported,
+                reason: Some(r"ESP \EFI\OEM directory not present.".to_string()),
+                ..BootLogoProbeResult::default()
+            };
+        }
+        Err(EspLookupError::TemporarilyInaccessible(reason)) => {
             return BootLogoProbeResult {
                 capability: RuntimeCapabilityState::TemporarilyInaccessible,
                 max_width,
                 max_height,
+                boot_sound_switch_supported,
                 reason: Some(reason),
                 ..BootLogoProbeResult::default()
             };
         }
     };
-    let oem_dir = PathBuf::from(format!("{}\\EFI\\OEM", esp_root.trim_end_matches('\\')));
-    if !oem_dir.is_dir() {
-        return BootLogoProbeResult {
-            max_width,
-            max_height,
-            reason: Some(r"ESP \EFI\OEM directory not present.".to_string()),
-            ..BootLogoProbeResult::default()
-        };
-    }
     let active_format = if oem_dir.join(ACER_LOGO_GIF).is_file() {
         Some(BootLogoFormat::Gif)
     } else if oem_dir.join(ACER_LOGO_JPG).is_file() {
@@ -536,6 +617,7 @@ pub fn probe_boot_logo_capability() -> BootLogoProbeResult {
         max_width,
         max_height,
         esp_oem_dir: Some(oem_dir),
+        boot_sound_switch_supported,
         reason: None,
     }
 }
@@ -575,17 +657,14 @@ pub fn apply_custom_boot_logo_file(
     let storage = FsBootLogoStorage::new(oem_dir);
     apply_boot_logo_transactional(&storage, &info, &bytes)?;
 
-    // Keep Acer's own staging/recovery mirrors consistent when already present.
+    // Best-effort sync of Acer's existing staging/recovery mirrors after the ESP write
+    // commits; `sync_boot_logo_mirror` never deletes the old extension unless the new file
+    // writes and verifies cleanly first.
     for mirror in [OEM_STAGING_DIR, OEM_RECOVERY_DIR] {
         let dir = Path::new(mirror);
         if dir.is_dir() {
             let mirror_store = FsBootLogoStorage::new(dir.to_path_buf());
-            let _ = mirror_store.write_atomic_and_verify(
-                info.format.target_file_name(),
-                &bytes,
-                &info.sha256,
-            );
-            let _ = mirror_store.remove_if_exists(info.format.other_file_name());
+            let _ = sync_boot_logo_mirror(&mirror_store, &info, &bytes);
         }
     }
     Ok(info)
@@ -706,49 +785,14 @@ pub fn pick_boot_logo_file() -> Option<PathBuf> {
 /// Parses raw SMBIOS (`RSMB`) bytes to determine whether Acer Type 172 header version
 /// supports independent Boot Sound Mute (`version >= 2.96`, i.e. `major > 2 || (major == 2 && minor >= 0x60)`),
 /// matching `AcerHardwareService.exe` `0x1400113b0`.
+/// Exposed to callers through [`BootLogoProbeResult::boot_sound_switch_supported`].
 pub fn parse_smbios_type172_boot_sound_switch(raw_rsmb: &[u8]) -> bool {
-    if raw_rsmb.len() < RAW_SMBIOS_HEADER_LEN {
+    let Some(struct_bytes) = find_smbios_type172_struct(raw_rsmb) else {
         return false;
-    }
-    let table_len =
-        u32::from_le_bytes([raw_rsmb[4], raw_rsmb[5], raw_rsmb[6], raw_rsmb[7]]) as usize;
-    let table_end = RAW_SMBIOS_HEADER_LEN
-        .saturating_add(table_len)
-        .min(raw_rsmb.len());
-    let data = &raw_rsmb[RAW_SMBIOS_HEADER_LEN..table_end];
-    let mut offset = 0usize;
-
-    while offset + 4 <= data.len() {
-        let struct_type = data[offset];
-        let struct_len = data[offset + 1] as usize;
-        if struct_len < 4 || offset + struct_len > data.len() {
-            break;
-        }
-        if struct_type == SMBIOS_TYPE_ACER_FEATURE && struct_len >= 6 {
-            let major = data[offset + 4];
-            let minor = data[offset + 5];
-            return major > 2 || (major == 2 && minor >= 0x60);
-        }
-        if struct_type == SMBIOS_TYPE_END_OF_TABLE {
-            break;
-        }
-        let mut next = offset + struct_len;
-        if next + 2 > data.len() {
-            break;
-        }
-        while next + 1 < data.len() {
-            if data[next] == 0 && data[next + 1] == 0 {
-                next += 2;
-                break;
-            }
-            next += 1;
-        }
-        if next <= offset {
-            break;
-        }
-        offset = next;
-    }
-    false
+    };
+    let major = struct_bytes[4];
+    let minor = struct_bytes[5];
+    major > 2 || (major == 2 && minor >= 0x60)
 }
 
 fn current_screen_dimensions() -> (u32, u32) {
@@ -794,26 +838,152 @@ fn read_raw_smbios_table() -> Option<Vec<u8>> {
     Some(buf)
 }
 
-fn find_unique_esp_volume_root() -> Result<String, String> {
-    let mut wmi = NativeWmiClient::connect(r"root\cimv2")
-        .map_err(|e| format!("Could not connect to WMI for ESP lookup: {e}"))?;
-    let rows = wmi
-        .exec_query("SELECT DeviceID FROM Win32_Volume WHERE Label='ESP'")
-        .map_err(|e| format!("Could not query ESP volume: {e}"))?;
-    let mut matches: Vec<String> = Vec::new();
-    for obj in rows {
-        if let Some(id) = obj.get_str("DeviceID") {
-            let trimmed = id.trim();
-            if !trimmed.is_empty() {
-                matches.push(trimmed.to_string());
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct EspVolumeCandidate {
+    device_id: String,
+    gpt_type_guid: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum EspLookupError {
+    TemporarilyInaccessible(String),
+    OemDirMissing,
+}
+
+fn normalize_guid(raw: &str) -> Option<String> {
+    let inner = raw.trim().trim_start_matches('{').trim_end_matches('}');
+    if inner.len() != 36 {
+        return None;
+    }
+    for (idx, b) in inner.bytes().enumerate() {
+        let is_dash = matches!(idx, 8 | 13 | 18 | 23);
+        if is_dash {
+            if b != b'-' {
+                return None;
             }
+        } else if !b.is_ascii_hexdigit() {
+            return None;
         }
     }
-    match matches.len() {
-        0 => Err("ESP volume not found.".to_string()),
-        1 => Ok(matches.remove(0)),
-        _ => Err("Ambiguous ESP volumes detected; refusing write.".to_string()),
+    Some(inner.to_ascii_lowercase())
+}
+
+fn extract_volume_guid(device_id: &str) -> Option<String> {
+    let trimmed = device_id.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let start = lower.find("volume{")? + "volume{".len();
+    let end = trimmed[start..].find('}')? + start;
+    normalize_guid(&trimmed[start..end])
+}
+
+fn is_efi_system_partition_guid(raw: &str) -> bool {
+    normalize_guid(raw).as_deref() == Some(EFI_SYSTEM_PARTITION_GUID)
+}
+
+fn esp_oem_dir_for_volume(device_id: &str) -> PathBuf {
+    PathBuf::from(format!("{}\\EFI\\OEM", device_id.trim_end_matches('\\')))
+}
+
+fn select_unique_verified_esp_oem_dir<F>(
+    candidates: &[EspVolumeCandidate],
+    has_oem_dir: F,
+) -> Result<PathBuf, EspLookupError>
+where
+    F: Fn(&Path) -> bool,
+{
+    let mut genuine_esps: Vec<PathBuf> = Vec::new();
+    let mut with_oem: Vec<PathBuf> = Vec::new();
+    for candidate in candidates {
+        if extract_volume_guid(&candidate.device_id).is_none() {
+            continue;
+        }
+        let is_esp = candidate
+            .gpt_type_guid
+            .as_deref()
+            .is_some_and(is_efi_system_partition_guid);
+        if !is_esp {
+            continue;
+        }
+        let oem_dir = esp_oem_dir_for_volume(&candidate.device_id);
+        if has_oem_dir(&oem_dir) {
+            with_oem.push(oem_dir.clone());
+        }
+        genuine_esps.push(oem_dir);
     }
+
+    if genuine_esps.is_empty() {
+        return Err(EspLookupError::TemporarilyInaccessible(
+            "No genuine GPT EFI System Partition found.".to_string(),
+        ));
+    }
+    match with_oem.len() {
+        0 => Err(EspLookupError::OemDirMissing),
+        1 => Ok(with_oem.remove(0)),
+        _ => Err(EspLookupError::TemporarilyInaccessible(
+            "Ambiguous ESP volumes detected; refusing write.".to_string(),
+        )),
+    }
+}
+
+fn find_unique_esp_oem_dir() -> Result<PathBuf, EspLookupError> {
+    let mut storage_wmi =
+        NativeWmiClient::connect(r"root\Microsoft\Windows\Storage").map_err(|e| {
+            EspLookupError::TemporarilyInaccessible(format!(
+                "Could not connect to WMI storage namespace for ESP GUID verification: {e}"
+            ))
+        })?;
+    let part_rows = storage_wmi
+        .exec_query("SELECT GptType, Guid FROM MSFT_Partition")
+        .map_err(|e| {
+            EspLookupError::TemporarilyInaccessible(format!(
+                "Could not query GPT partitions for ESP verification: {e}"
+            ))
+        })?;
+    let mut esp_partition_guids: BTreeSet<String> = BTreeSet::new();
+    for row in part_rows {
+        let Some(gpt_type) = row.get_str("GptType") else {
+            continue;
+        };
+        if !is_efi_system_partition_guid(gpt_type) {
+            continue;
+        }
+        if let Some(guid) = row.get_str("Guid").and_then(normalize_guid) {
+            esp_partition_guids.insert(guid);
+        }
+    }
+    if esp_partition_guids.is_empty() {
+        return Err(EspLookupError::TemporarilyInaccessible(
+            "No genuine GPT EFI System Partition found.".to_string(),
+        ));
+    }
+
+    let mut cim_wmi = NativeWmiClient::connect(r"root\cimv2").map_err(|e| {
+        EspLookupError::TemporarilyInaccessible(format!(
+            "Could not connect to WMI for ESP lookup: {e}"
+        ))
+    })?;
+    let vol_rows = cim_wmi
+        .exec_query("SELECT DeviceID FROM Win32_Volume")
+        .map_err(|e| {
+            EspLookupError::TemporarilyInaccessible(format!("Could not query ESP volume: {e}"))
+        })?;
+    let mut candidates: Vec<EspVolumeCandidate> = Vec::new();
+    for obj in vol_rows {
+        let Some(id) = obj.get_str("DeviceID").map(str::trim) else {
+            continue;
+        };
+        if id.is_empty() {
+            continue;
+        }
+        let gpt_type_guid = extract_volume_guid(id)
+            .filter(|guid| esp_partition_guids.contains(guid))
+            .map(|_| format!("{{{}}}", EFI_SYSTEM_PARTITION_GUID.to_ascii_uppercase()));
+        candidates.push(EspVolumeCandidate {
+            device_id: id.to_string(),
+            gpt_type_guid,
+        });
+    }
+    select_unique_verified_esp_oem_dir(&candidates, |oem_dir| oem_dir.is_dir())
 }
 
 #[cfg(test)]
@@ -867,7 +1037,7 @@ mod tests {
         free: u64,
         files: RefCell<BTreeMap<String, Vec<u8>>>,
         fail_write_on: RefCell<Option<String>>,
-        fail_remove_on: RefCell<Option<String>>,
+        fail_remove_on: RefCell<BTreeSet<String>>,
     }
 
     impl MemStorage {
@@ -876,7 +1046,7 @@ mod tests {
                 free,
                 files: RefCell::new(BTreeMap::new()),
                 fail_write_on: RefCell::new(None),
-                fail_remove_on: RefCell::new(None),
+                fail_remove_on: RefCell::new(BTreeSet::new()),
             }
         }
     }
@@ -906,7 +1076,7 @@ mod tests {
             Ok(())
         }
         fn remove_if_exists(&self, name: &str) -> Result<(), String> {
-            if self.fail_remove_on.borrow().as_deref() == Some(name) {
+            if self.fail_remove_on.borrow().contains(name) {
                 return Err("injected remove failure".to_string());
             }
             self.files.borrow_mut().remove(name);
@@ -981,9 +1151,12 @@ mod tests {
         assert_eq!(store.read_file(ACER_LOGO_JPG).unwrap(), None);
 
         // Failure while removing old extension rolls back to the exact previous file.
-        *store.fail_remove_on.borrow_mut() = Some(ACER_LOGO_GIF.to_string());
+        store
+            .fail_remove_on
+            .borrow_mut()
+            .insert(ACER_LOGO_GIF.to_string());
         assert!(apply_boot_logo_transactional(&store, &jpg_info, &jpg).is_err());
-        *store.fail_remove_on.borrow_mut() = None;
+        store.fail_remove_on.borrow_mut().clear();
         assert_eq!(store.read_file(ACER_LOGO_GIF).unwrap(), Some(gif));
         assert_eq!(store.read_file(ACER_LOGO_JPG).unwrap(), None);
 
@@ -994,17 +1167,199 @@ mod tests {
     }
 
     #[test]
+    fn transactional_apply_surfaces_rollback_failures_honestly() {
+        let gif = sample_gif(320, 180);
+        let gif_info = validate_boot_logo_bytes("gif", &gif, 768, 432).unwrap();
+        let new_gif = sample_gif(200, 120);
+        let new_gif_info = validate_boot_logo_bytes("gif", &new_gif, 768, 432).unwrap();
+        let jpg = sample_jpeg(320, 180, 8, 3);
+        let jpg_info = validate_boot_logo_bytes("jpg", &jpg, 768, 432).unwrap();
+
+        // Primary write fails AND restoring previous same-extension file fails.
+        let store = MemStorage::new(64 * 1024 * 1024);
+        store
+            .files
+            .borrow_mut()
+            .insert(ACER_LOGO_GIF.to_string(), gif.clone());
+        *store.fail_write_on.borrow_mut() = Some(ACER_LOGO_GIF.to_string());
+        let err = apply_boot_logo_transactional(&store, &new_gif_info, &new_gif).unwrap_err();
+        assert!(err.contains("injected write failure"), "err={err}");
+        assert!(err.contains("rollback also failed"), "err={err}");
+        assert!(err.contains("incomplete"), "err={err}");
+
+        // Alternate removal fails AND rollback cannot remove the newly written target.
+        let store2 = MemStorage::new(64 * 1024 * 1024);
+        store2
+            .files
+            .borrow_mut()
+            .insert(ACER_LOGO_GIF.to_string(), gif.clone());
+        store2
+            .fail_remove_on
+            .borrow_mut()
+            .insert(ACER_LOGO_GIF.to_string());
+        store2
+            .fail_remove_on
+            .borrow_mut()
+            .insert(ACER_LOGO_JPG.to_string());
+        let err2 = apply_boot_logo_transactional(&store2, &jpg_info, &jpg).unwrap_err();
+        assert!(err2.contains("injected remove failure"), "err={err2}");
+        assert!(err2.contains("rollback also failed"), "err={err2}");
+
+        // When rollback succeeds, the primary error is returned without spurious rollback failure text.
+        let store3 = MemStorage::new(64 * 1024 * 1024);
+        store3
+            .files
+            .borrow_mut()
+            .insert(ACER_LOGO_JPG.to_string(), jpg);
+        *store3.fail_write_on.borrow_mut() = Some(ACER_LOGO_GIF.to_string());
+        let err3 = apply_boot_logo_transactional(&store3, &gif_info, &gif).unwrap_err();
+        assert!(err3.contains("injected write failure"), "err={err3}");
+        assert!(!err3.contains("rollback also failed"), "err={err3}");
+    }
+
+    #[test]
+    fn mirror_sync_preserves_old_file_on_write_failure() {
+        let gif = sample_gif(320, 180);
+        let jpg = sample_jpeg(320, 180, 8, 3);
+        let jpg_info = validate_boot_logo_bytes("jpg", &jpg, 768, 432).unwrap();
+
+        let mirror = MemStorage::new(64 * 1024 * 1024);
+        mirror
+            .files
+            .borrow_mut()
+            .insert(ACER_LOGO_GIF.to_string(), gif.clone());
+        *mirror.fail_write_on.borrow_mut() = Some(ACER_LOGO_JPG.to_string());
+
+        assert!(sync_boot_logo_mirror(&mirror, &jpg_info, &jpg).is_err());
+        assert_eq!(mirror.read_file(ACER_LOGO_GIF).unwrap(), Some(gif));
+        assert_eq!(mirror.read_file(ACER_LOGO_JPG).unwrap(), None);
+
+        // Once the replacement writes and verifies cleanly, the old extension is removed.
+        *mirror.fail_write_on.borrow_mut() = None;
+        sync_boot_logo_mirror(&mirror, &jpg_info, &jpg).expect("mirror sync succeeds");
+        assert_eq!(mirror.read_file(ACER_LOGO_JPG).unwrap(), Some(jpg.clone()));
+        assert_eq!(mirror.read_file(ACER_LOGO_GIF).unwrap(), None);
+
+        // If removing the stale alternate fails after verified write, the verified replacement remains.
+        mirror
+            .files
+            .borrow_mut()
+            .insert(ACER_LOGO_GIF.to_string(), sample_gif(100, 100));
+        mirror
+            .fail_remove_on
+            .borrow_mut()
+            .insert(ACER_LOGO_GIF.to_string());
+        assert!(sync_boot_logo_mirror(&mirror, &jpg_info, &jpg).is_err());
+        assert_eq!(mirror.read_file(ACER_LOGO_JPG).unwrap(), Some(jpg));
+    }
+
+    #[test]
+    fn esp_volume_selection_requires_genuine_gpt_esp_guid_and_unique_oem_dir() {
+        let fake_esp = r"\\?\Volume{11111111-1111-1111-1111-111111111111}\";
+        let real_esp_1 = r"\\?\Volume{22222222-2222-2222-2222-222222222222}\";
+        let real_esp_2 = r"\\?\Volume{33333333-3333-3333-3333-333333333333}\";
+        let data_guid = "{EBD0A0A2-B9E5-4433-87C0-68B6B72699C7}";
+        let esp_guid_upper = "{C12A7328-F81F-11D2-BA4B-00A0C93EC93B}";
+        let esp_guid_lower = "{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}";
+
+        // Non-ESP GPT GUID (e.g. Microsoft Basic Data partition even if labeled 'ESP') is rejected.
+        let fake_only = vec![EspVolumeCandidate {
+            device_id: fake_esp.to_string(),
+            gpt_type_guid: Some(data_guid.to_string()),
+        }];
+        assert!(matches!(
+            select_unique_verified_esp_oem_dir(&fake_only, |_| true),
+            Err(EspLookupError::TemporarilyInaccessible(_))
+        ));
+
+        // Missing GPT partition GUID (e.g. MBR or unmatched volume) is rejected.
+        let unmatched = vec![EspVolumeCandidate {
+            device_id: fake_esp.to_string(),
+            gpt_type_guid: None,
+        }];
+        assert!(matches!(
+            select_unique_verified_esp_oem_dir(&unmatched, |_| true),
+            Err(EspLookupError::TemporarilyInaccessible(_))
+        ));
+
+        // Unique genuine ESP GUID is accepted even alongside a fake volume with \EFI\OEM.
+        let mixed = vec![
+            EspVolumeCandidate {
+                device_id: fake_esp.to_string(),
+                gpt_type_guid: Some(data_guid.to_string()),
+            },
+            EspVolumeCandidate {
+                device_id: real_esp_1.to_string(),
+                gpt_type_guid: Some(esp_guid_lower.to_string()),
+            },
+        ];
+        let picked = select_unique_verified_esp_oem_dir(&mixed, |_| true).expect("unique esp");
+        assert_eq!(picked, esp_oem_dir_for_volume(real_esp_1));
+
+        // Dual genuine ESPs where only one has \EFI\OEM picks the unique match.
+        let dual = vec![
+            EspVolumeCandidate {
+                device_id: real_esp_1.to_string(),
+                gpt_type_guid: Some(esp_guid_upper.to_string()),
+            },
+            EspVolumeCandidate {
+                device_id: real_esp_2.to_string(),
+                gpt_type_guid: Some(esp_guid_lower.to_string()),
+            },
+        ];
+        let dual_picked =
+            select_unique_verified_esp_oem_dir(&dual, |p| p == esp_oem_dir_for_volume(real_esp_2))
+                .expect("unique esp with oem dir");
+        assert_eq!(dual_picked, esp_oem_dir_for_volume(real_esp_2));
+
+        // Dual genuine ESPs both having \EFI\OEM is rejected as ambiguous.
+        assert!(matches!(
+            select_unique_verified_esp_oem_dir(&dual, |_| true),
+            Err(EspLookupError::TemporarilyInaccessible(msg)) if msg.contains("Ambiguous")
+        ));
+
+        // Genuine ESP without \EFI\OEM reports OemDirMissing.
+        assert_eq!(
+            select_unique_verified_esp_oem_dir(&mixed, |_| false),
+            Err(EspLookupError::OemDirMissing)
+        );
+    }
+
+    #[test]
     fn parses_smbios_type172_boot_sound_switch_version_threshold() {
-        let build = |major: u8, minor: u8| {
-            let mut tbl = vec![0u8; 8];
-            let rec = [172u8, 6, 0, 0, major, minor, 0, 0];
-            tbl[4..8].copy_from_slice(&(rec.len() as u32).to_le_bytes());
-            tbl.extend_from_slice(&rec);
-            tbl
+        let build = |major: u8, minor: u8, entries: &[(u8, u16)]| {
+            let len = 6 + entries.len() * 3;
+            let mut rec = Vec::with_capacity(len + 2);
+            rec.extend_from_slice(&[172u8, len as u8, 0, 0, major, minor]);
+            for &(id, val) in entries {
+                rec.push(id);
+                rec.extend_from_slice(&val.to_le_bytes());
+            }
+            rec.extend_from_slice(&[0, 0]);
+            make_raw_smbios(&rec)
         };
-        assert!(!parse_smbios_type172_boot_sound_switch(&build(2, 0x5F)));
-        assert!(parse_smbios_type172_boot_sound_switch(&build(2, 0x60)));
-        assert!(parse_smbios_type172_boot_sound_switch(&build(3, 0x00)));
+        assert!(!parse_smbios_type172_boot_sound_switch(&build(
+            2,
+            0x5F,
+            &[]
+        )));
+        assert!(parse_smbios_type172_boot_sound_switch(&build(2, 0x60, &[])));
+        assert!(parse_smbios_type172_boot_sound_switch(&build(3, 0x00, &[])));
         assert!(!parse_smbios_type172_boot_sound_switch(&[]));
+
+        // Verify probe_smbios_capabilities wires both flags independently.
+        assert_eq!(
+            probe_smbios_capabilities(&build(2, 0x5F, &[(0x0D, 1)])),
+            (true, false)
+        );
+        assert_eq!(
+            probe_smbios_capabilities(&build(2, 0x60, &[(0x0D, 1)])),
+            (true, true)
+        );
+        assert_eq!(
+            probe_smbios_capabilities(&build(2, 0x60, &[(0x0D, 0)])),
+            (false, true)
+        );
+        assert_eq!(probe_smbios_capabilities(&[]), (false, false));
     }
 }
