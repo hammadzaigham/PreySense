@@ -146,6 +146,7 @@ Stored factory records on a Predator-signature-qualified ERM4 path are read and 
 
 ## Performance-mode readback and firmware Auto
 
+- The PredatorSense number shortcuts and Dashboard use the same mode selection path across the inventoried Quanta, Compal and ENE families. When the requested mode matches the Dashboard, both immediate and queued requests check the live Acer mode. A mismatch follows the existing confirmed switch path. An unavailable reading leaves hardware unchanged. Tests simulate stale state for all five modes and a firmware change during the settle window. The existing model, power source and game session restrictions still apply.
 - Session restores reuse the same confirmed mode and unowned Auto checks as a manual switch. Failed requests and driver transactions still trigger live readback, and the final check after the other hardware settings remains in place.
 - During display return, the shared GPU sampler checks the EC at most once per sample. If no qualified temperature is available and software fans need one, it requests only the native temperature on an awake GPU. A missing native value waits for the next scheduled sample. This applies to the Macan-specific and shared EC temperature paths. Unqualified backends remain gated. The passive power check, native driver lifetime and polling rate are unchanged.
 

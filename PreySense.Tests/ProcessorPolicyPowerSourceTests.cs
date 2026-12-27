@@ -38,6 +38,13 @@ public class ProcessorPolicyPowerSourceTests
         public PowerSourceKind PowerSource { get; set; } = PowerSourceKind.Ac;
         public List<byte> SetCalls { get; } = [];
         public Func<byte, bool>? SetPowerModeGate { get; set; }
+        public bool FailModeRead { get; set; }
+
+        public bool TryGetPowerMode(out byte mode)
+        {
+            mode = CurrentPowerMode;
+            return !FailModeRead;
+        }
 
         public override PowerSourceKind GetPowerSource() => PowerSource;
 
@@ -200,6 +207,69 @@ public class ProcessorPolicyPowerSourceTests
 
     private static void TriggerTransition(MainViewModel vm, PowerSourceKind source) =>
         WpfTestApplication.Invoke(() => TransitionMethod.Invoke(vm, [source]));
+
+    [TestMethod]
+    [DataRow(1, 6)]
+    [DataRow(2, 0)]
+    [DataRow(3, 1)]
+    [DataRow(4, 4)]
+    [DataRow(5, 5)]
+    public async Task PredatorNumber_ReconcilesStaleDashboardModeWithoutRepeatingWrites(int digit, int expected)
+    {
+        byte requested = (byte)expected;
+        var (vm, hw, _, _, original) = CreateFixture(acMode: requested == 1 ? (byte)0 : (byte)1);
+        try
+        {
+            // A firmware change can be missed while local mode notifications are suppressed.
+            WpfTestApplication.Invoke(() => vm.ActivePowerMode = requested);
+            var actions = new List<HotkeyAction>();
+            using var hook = new KeyboardHook(() => actions.Add(HotkeyAction.Dashboard), actions.Add);
+            uint key = (uint)('0' + digit), scan = (uint)(digit + 1);
+            Assert.IsTrue(hook.ProcessKeyEvent(0xFF, 0x75, true, false, 1, flags: 1));
+            Assert.IsTrue(hook.ProcessKeyEvent(key, scan, true, false, 2));
+            Assert.IsTrue(hook.ProcessKeyEvent(key, scan, true, false, 3));
+            Assert.IsTrue(hook.ProcessKeyEvent(key, scan, false, true, 4));
+            Assert.IsTrue(hook.ProcessKeyEvent(0xFF, 0x75, false, true, 5, flags: 1));
+            byte mode = HotkeyConfig.PowerMode(actions.Single())!.Value;
+            Assert.AreEqual(requested, mode);
+            hw.FailModeRead = true;
+            await vm.SetModeAsync(mode);
+            Assert.IsEmpty(hw.SetCalls);
+            Assert.IsFalse(vm.IsModeSelectionPending());
+            hw.FailModeRead = false;
+            await vm.SetModeAsync(mode);
+            Assert.AreEqual(requested, hw.CurrentPowerMode);
+            CollectionAssert.AreEqual(new[] { requested }, hw.SetCalls);
+        }
+        finally { DisposeFixture(vm, original); }
+    }
+
+    [TestMethod]
+    [DataRow(false, 0, false)]
+    [DataRow(true, 0, true)]
+    [DataRow(false, 6, true)]
+    public async Task QueuedMode_AppliesOnlyTheFinalSelectionIfNeeded(bool changedExternally, int target, bool expectWrite)
+    {
+        var (vm, hw, _, _, original) = CreateFixture();
+        try
+        {
+            await vm.SetModeAsync((byte)1);
+            Assert.IsEmpty(hw.SetCalls);
+            Assert.IsFalse(vm.IsModeSelectionPending());
+            await vm.SetModeAsync((byte)0);
+            if (changedExternally)
+                Assert.IsTrue(hw.SetPowerMode(1)); // External change during the two-second cooldown.
+            hw.SetCalls.Clear();
+            await vm.SetModeAsync((byte)4);
+            await vm.SetModeAsync((byte)target);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(7));
+            while (vm.IsModeSelectionPending())
+                await Task.Delay(25, timeout.Token);
+            CollectionAssert.AreEqual(expectWrite ? new[] { (byte)target } : Array.Empty<byte>(), hw.SetCalls);
+            Assert.AreEqual((byte)target, hw.CurrentPowerMode);
+        }
+        finally { DisposeFixture(vm, original); }
+    }
 
     [TestMethod]
     public async Task SameModePowerSourceTransition_AppliesWindowsOverlayBeforeProcessorPolicy()
