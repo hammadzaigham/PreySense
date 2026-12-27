@@ -21,7 +21,7 @@ use preysense_ui::window::MouseButton;
 
 use crate::automation_ids::dashboard as ids;
 use crate::dashboard_view_state::{DASHBOARD_GPU_TILE_ORDER, DASHBOARD_NAV_GRID};
-use crate::formatting::{format_live_power_watts_localized, format_rpm, format_temperature};
+use crate::formatting::{format_rpm, format_signed_watts, format_temperature};
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
@@ -595,8 +595,7 @@ impl NativeView for DashboardView {
         ));
         next_id += 1;
 
-        let power_text =
-            format_live_power_watts_localized(ctx.locale, self.snapshot.battery_power_watts);
+        let power_text = format_signed_watts(ctx.locale, self.snapshot.battery_power_watts);
         frame.controls.push(ControlRecord::text(
             next_id,
             ids::BATTERY_POWER_VALUE,
@@ -646,7 +645,7 @@ impl NativeView for DashboardView {
         frame: &ViewFrame,
         ctx: &ViewContext,
     ) -> Result<(), RenderError> {
-        let (_, layout) = self.compute_layout(ctx, frame.window_size.height + 100.0);
+        let (_, layout) = self.compute_layout(ctx, frame.window_size.height);
         let close_state = self.state_for("BtnClose", true);
         draw_title_bar(
             canvas,
@@ -898,8 +897,7 @@ impl NativeView for DashboardView {
             PowerSourceKind::Battery => ctx.tr(StringKey::Battery),
             PowerSourceKind::Unknown => EM_DASH,
         };
-        let watts_label =
-            format_live_power_watts_localized(ctx.locale, self.snapshot.battery_power_watts);
+        let watts_label = format_signed_watts(ctx.locale, self.snapshot.battery_power_watts);
         let pill_text = format!("{src_label}  •  {watts_label}");
         let pill_rect = DipRect::new(br.right() - 186.0, top_y, 150.0, 22.0);
         draw_telemetry_pill(canvas, pill_rect, &pill_text, Some(b_color), ctx)?;
@@ -957,7 +955,7 @@ impl NativeView for DashboardView {
     }
 
     fn handle_pointer_move(&mut self, pt: DipPoint, ctx: &ViewContext) -> bool {
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let next = frame.hit_control(pt).map(|c| c.automation_id.clone());
         if next != self.hovered_id {
             self.hovered_id = next;
@@ -976,7 +974,7 @@ impl NativeView for DashboardView {
         if button != MouseButton::Left {
             return Vec::new();
         }
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         self.pressed_id = frame.hit_control(pt).map(|c| c.automation_id.clone());
         Vec::new()
     }
@@ -991,7 +989,7 @@ impl NativeView for DashboardView {
         if button != MouseButton::Left {
             return Vec::new();
         }
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let Some(hit) = frame.hit_control(pt) else {
             return Vec::new();
         };
@@ -1060,7 +1058,7 @@ impl NativeView for DashboardView {
     }
 
     fn handle_mouse_wheel(&mut self, _pt: DipPoint, delta_notches: f32, ctx: &ViewContext) -> bool {
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         if let Some(vp) = frame.scroll_viewport {
             self.scroll.viewport_height = vp.height;
             self.scroll.content_height = frame.content_height;
@@ -1075,7 +1073,7 @@ impl NativeView for DashboardView {
         match key {
             vk::ESCAPE => vec![ViewAction::CloseWindow(WindowSurfaceId::Dashboard)],
             vk::TAB => {
-                let frame = self.build_frame(ctx, 900.0);
+                let frame = self.build_frame(ctx, ctx.max_work_height_dip);
                 let count = frame.controls.len();
                 if count > 0 {
                     self.focused_index = Some(match self.focused_index {
@@ -1169,6 +1167,24 @@ mod tests {
         assert_eq!(
             view.handle_pointer_up(cp, MouseButton::Left, &ctx),
             vec![ViewAction::CloseWindow(WindowSurfaceId::Dashboard)]
+        );
+
+        // Positive charging power must be explicitly signed (`+12.5 W`).
+        let charging = DashboardView::new(DashboardSnapshot {
+            battery_percent: Some(65),
+            battery_power_watts: Some(12.5),
+            power_source: PowerSourceKind::Ac,
+            battery_state: BatteryCardState::Charging,
+            ..Default::default()
+        });
+        assert_eq!(
+            charging
+                .build_frame(&ctx, 900.0)
+                .find_control(ids::BATTERY_POWER_VALUE)
+                .unwrap()
+                .value
+                .as_deref(),
+            Some("+12.5 W")
         );
     }
 

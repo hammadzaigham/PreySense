@@ -50,15 +50,24 @@ impl ParsedHttpsUrl {
             return Err("Only HTTPS URLs are permitted.".to_owned());
         }
         let rest = &trimmed[8..];
-        let path_idx = rest.find(['/', '?']).unwrap_or(rest.len());
+        let path_idx = rest.find(['/', '?', '#']).unwrap_or(rest.len());
         let authority = &rest[..path_idx];
-        if authority.is_empty() || authority.contains('@') {
-            return Err("URL authority is empty or contains userinfo.".to_owned());
+        if authority.is_empty()
+            || authority.contains('@')
+            || authority.contains('\\')
+            || authority
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err("URL authority is empty or contains invalid characters.".to_owned());
         }
         let (host, port) = if let Some((h, p)) = authority.rsplit_once(':') {
             let parsed_port = p
                 .parse::<u16>()
                 .map_err(|_| "URL contains an invalid port.".to_owned())?;
+            if parsed_port != 443 {
+                return Err("Only standard HTTPS port 443 is permitted.".to_owned());
+            }
             (h, parsed_port)
         } else {
             (authority, 443)
@@ -73,7 +82,9 @@ impl ParsedHttpsUrl {
         } else {
             "/".to_owned()
         };
-        if path_and_query.starts_with('?') {
+        if path_and_query.is_empty() {
+            path_and_query.push('/');
+        } else if path_and_query.starts_with('?') {
             path_and_query.insert(0, '/');
         }
         Ok(Self {
@@ -222,13 +233,15 @@ pub fn https_get_bytes_with_options(
 
         let policy_bytes = WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes();
         // SAFETY: `policy_bytes` holds the native-endian `u32` option value for `WINHTTP_OPTION_REDIRECT_POLICY`.
-        let _ = unsafe {
+        // Fail closed if WinHTTP cannot disable automatic redirects so allowlists and Bearer headers hold.
+        unsafe {
             WinHttpSetOption(
                 Some(req.0),
                 WINHTTP_OPTION_REDIRECT_POLICY,
                 Some(&policy_bytes),
             )
-        };
+        }
+        .map_err(|e| format!("WinHttpSetOption(REDIRECT_POLICY_NEVER) failed: {e}"))?;
 
         let mut header_text = format!("Accept: {accept_header}\r\n");
         if hop == 0
@@ -352,6 +365,16 @@ mod tests {
         assert!(ParsedHttpsUrl::parse("http://api.github.com/foo").is_err());
         assert!(ParsedHttpsUrl::parse("https://user@api.github.com/foo").is_err());
         assert!(ParsedHttpsUrl::parse("https://api.github.com:notaport/foo").is_err());
+        assert!(ParsedHttpsUrl::parse("https://api.github.com:8443/foo").is_err());
+        assert!(ParsedHttpsUrl::parse("https://api.github.com:0/foo").is_err());
+        assert!(ParsedHttpsUrl::parse(r"https://evil.example\@api.github.com/foo").is_err());
+        let with_frag = ParsedHttpsUrl::parse("https://api.github.com#frag")
+            .expect("parse valid https url with root fragment");
+        assert_eq!(with_frag.host, "api.github.com");
+        assert_eq!(with_frag.path_and_query, "/");
+        let explicit_443 = ParsedHttpsUrl::parse("https://api.github.com:443/ok")
+            .expect("parse valid https url on port 443");
+        assert_eq!(explicit_443.port, 443);
     }
 
     #[test]

@@ -274,7 +274,7 @@ impl DisplayOsAdapter for Win32DisplayOsAdapter {
         {
             return Err(-2);
         }
-        dm.dmFields |= DM_DISPLAYFREQUENCY;
+        dm.dmFields = DM_DISPLAYFREQUENCY;
         dm.dmDisplayFrequency = hz;
         // SAFETY: `name_w` and `dm` are valid; `CDS_UPDATEREGISTRY` persists refresh rate matching C#.
         let result =
@@ -341,6 +341,7 @@ impl DisplayOsAdapter for Win32DisplayOsAdapter {
             )
         }
         .is_err()
+            || !(128..=buf.len()).contains(&(byte_len as usize))
         {
             return None;
         }

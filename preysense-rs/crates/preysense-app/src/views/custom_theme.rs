@@ -407,7 +407,7 @@ impl NativeView for CustomThemeView {
         frame: &ViewFrame,
         ctx: &ViewContext,
     ) -> Result<(), RenderError> {
-        let (_, l) = self.compute_layout(ctx, frame.window_size.height + 100.0);
+        let (_, l) = self.compute_layout(ctx, frame.window_size.height);
         draw_title_bar(
             canvas,
             frame.title_bar_rect,
@@ -592,12 +592,12 @@ impl NativeView for CustomThemeView {
 
     fn handle_pointer_move(&mut self, pt: DipPoint, ctx: &ViewContext) -> bool {
         if self.dragging_wheel {
-            let (_, l) = self.compute_layout(ctx, 900.0);
+            let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
             let picked = self.wheel.pick_at(l.wheel_rect, pt, false);
             self.boxes[self.active_slot as usize].set_text(picked.to_rgb_hex());
             return true;
         }
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let next = frame.hit_control(pt).map(|c| c.automation_id.clone());
         if next != self.hovered_id {
             self.hovered_id = next;
@@ -616,7 +616,7 @@ impl NativeView for CustomThemeView {
         if button != MouseButton::Left {
             return Vec::new();
         }
-        let (_, l) = self.compute_layout(ctx, 900.0);
+        let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
         if l.wheel_rect.contains(pt) {
             self.dragging_wheel = true;
             self.wheel.dragging = true;
@@ -635,7 +635,7 @@ impl NativeView for CustomThemeView {
             }
             self.boxes[i].focused = l.hex_boxes[i].contains(pt);
         }
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         self.pressed_id = frame.hit_control(pt).map(|c| c.automation_id.clone());
         Vec::new()
     }
@@ -648,7 +648,7 @@ impl NativeView for CustomThemeView {
     ) -> Vec<ViewAction> {
         if self.dragging_wheel {
             self.dragging_wheel = false;
-            let (_, l) = self.compute_layout(ctx, 900.0);
+            let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
             let picked = self.wheel.pick_at(l.wheel_rect, pt, true);
             self.boxes[self.active_slot as usize].set_text(picked.to_rgb_hex());
             return Vec::new();
@@ -657,7 +657,7 @@ impl NativeView for CustomThemeView {
         if button != MouseButton::Left {
             return Vec::new();
         }
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let Some(hit) = frame.hit_control(pt) else {
             return Vec::new();
         };
@@ -685,22 +685,23 @@ impl NativeView for CustomThemeView {
     }
 
     fn handle_key_down(&mut self, key: u16, _ctx: &ViewContext) -> Vec<ViewAction> {
+        let active = &mut self.boxes[self.active_slot as usize];
         match key {
             vk::ESCAPE => vec![ViewAction::CloseWindow(WindowSurfaceId::CustomTheme)],
-            vk::BACK => {
-                self.boxes[self.active_slot as usize].backspace();
+            vk::BACK if active.focused => {
+                active.backspace();
                 Vec::new()
             }
-            vk::DELETE => {
-                self.boxes[self.active_slot as usize].delete_forward();
+            vk::DELETE if active.focused => {
+                active.delete_forward();
                 Vec::new()
             }
-            vk::LEFT => {
-                self.boxes[self.active_slot as usize].move_caret(-1);
+            vk::LEFT if active.focused => {
+                active.move_caret(-1);
                 Vec::new()
             }
-            vk::RIGHT => {
-                self.boxes[self.active_slot as usize].move_caret(1);
+            vk::RIGHT if active.focused => {
+                active.move_caret(1);
                 Vec::new()
             }
             _ => Vec::new(),
@@ -716,7 +717,7 @@ impl NativeView for CustomThemeView {
     }
 
     fn ime_caret_rect(&self, ctx: &ViewContext) -> Option<DipRect> {
-        let (_, l) = self.compute_layout(ctx, 900.0);
+        let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
         let idx = self.active_slot as usize;
         self.boxes[idx]
             .focused
@@ -782,5 +783,10 @@ mod tests {
             vec![ViewAction::ResetCustomTheme]
         );
         assert!(!view.effective_preview_palette().1);
+
+        // Unfocused Backspace must not mutate the active slot's hex string.
+        let before = view.current_palette().accent;
+        let _ = view.handle_key_down(vk::BACK, &ctx);
+        assert_eq!(view.current_palette().accent, before);
     }
 }

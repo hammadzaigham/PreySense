@@ -64,6 +64,7 @@ fn reg_query_string(hkey: HKEY, name: &str) -> Option<String> {
         )
     }
     .is_err()
+        || (byte_len as usize) > buf.len()
     {
         return None;
     }
@@ -118,7 +119,8 @@ fn read_gog_hive(view_flag: REG_SAM_FLAGS, out: &mut Vec<GogRegistryRecord>) {
         {
             break;
         }
-        let child_name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+        let child_len = (name_len as usize).min(name_buf.len());
+        let child_name = String::from_utf16_lossy(&name_buf[..child_len]);
         let child_w = HSTRING::from(child_name.as_str());
         let mut child_key = HKEY::default();
         // SAFETY: Read-only subkey query under `root_key`.

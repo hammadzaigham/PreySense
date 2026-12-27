@@ -857,12 +857,21 @@ impl KeyboardHookThread {
             *guard = Some(Arc::clone(&state));
         }
 
+        let clear_slot_if_current = |target: &Arc<HookSharedState>| {
+            if let Some(slot) = HOOK_STATE_SLOT.get()
+                && let Ok(mut guard) = slot.lock()
+                && guard.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, target))
+            {
+                *guard = None;
+            }
+        };
+
         let thread_id = Arc::new(AtomicU32::new(0));
         let (ready_tx, ready_rx) = mpsc::sync_channel::<bool>(1);
         let tid_bg = Arc::clone(&thread_id);
         let state_bg = Arc::clone(&state);
 
-        let join = thread::Builder::new()
+        let spawn_res = thread::Builder::new()
             .name("PreySenseKeyboardHook".to_string())
             .spawn(move || {
                 // SAFETY: Retrieves OS thread ID for clean `PostThreadMessageW(WM_QUIT)`.
@@ -918,10 +927,21 @@ impl KeyboardHookThread {
                         let _ = UnhookWindowsHookEx(HHOOK(raw as *mut c_void));
                     }
                 }
-            })
-            .ok()?;
+            });
 
-        let _ = ready_rx.recv();
+        let join = match spawn_res {
+            Ok(j) => j,
+            Err(_) => {
+                clear_slot_if_current(&state);
+                return None;
+            }
+        };
+
+        if !ready_rx.recv().unwrap_or(false) {
+            let _ = join.join();
+            clear_slot_if_current(&state);
+            return None;
+        }
         Some(Self {
             state,
             thread_id,
@@ -974,6 +994,9 @@ impl Drop for KeyboardHookThread {
         }
         if let Some(slot) = HOOK_STATE_SLOT.get()
             && let Ok(mut guard) = slot.lock()
+            && guard
+                .as_ref()
+                .is_some_and(|cur| Arc::ptr_eq(cur, &self.state))
         {
             *guard = None;
         }
@@ -1036,55 +1059,58 @@ impl TrayThunk {
             self.icon_added = false;
         }
     }
+}
 
-    fn show_context_menu(&self, hwnd: HWND) {
-        apply_uxtheme_menu_mode(self.is_light_theme);
-        let mut pt = POINT::default();
-        // SAFETY: Populates cursor screen coordinates into stack `pt`.
-        unsafe {
-            let _ = GetCursorPos(&mut pt);
-            let _ = SetForegroundWindow(hwnd);
-        }
+fn show_tray_context_menu(
+    hwnd: HWND,
+    tx: &SyncSender<TrayEvent>,
+    locale: Locale,
+    is_light_theme: bool,
+) {
+    apply_uxtheme_menu_mode(is_light_theme);
+    let mut pt = POINT::default();
+    // SAFETY: Populates cursor screen coordinates into stack `pt`.
+    unsafe {
+        let _ = GetCursorPos(&mut pt);
+        let _ = SetForegroundWindow(hwnd);
+    }
 
-        // SAFETY: Creates a temporary native popup menu destroyed before returning.
-        let Ok(hmenu) = (unsafe { CreatePopupMenu() }) else {
-            return;
+    // SAFETY: Creates a temporary native popup menu destroyed before returning.
+    let Ok(hmenu) = (unsafe { CreatePopupMenu() }) else {
+        return;
+    };
+    let entries = build_tray_menu_entries(locale);
+    let open_text = HSTRING::from(entries[0].label.as_str());
+    let quit_text = HSTRING::from(entries[1].label.as_str());
+    let empty = HSTRING::from("");
+
+    // SAFETY: Appends the exact 2 items (`PreySense`, separator, `Quit`) and tracks command synchronously.
+    let cmd = unsafe {
+        let ok = AppendMenuW(hmenu, MF_STRING, entries[0].command_id as usize, &open_text).is_ok()
+            && AppendMenuW(hmenu, MF_SEPARATOR, 0, &empty).is_ok()
+            && AppendMenuW(hmenu, MF_STRING, entries[1].command_id as usize, &quit_text).is_ok();
+        let chosen = if ok {
+            TrackPopupMenuEx(
+                hmenu,
+                (TPM_RETURNCMD | TPM_RIGHTBUTTON).0,
+                pt.x,
+                pt.y,
+                hwnd,
+                None,
+            )
+            .0 as u32
+        } else {
+            0
         };
-        let entries = build_tray_menu_entries(self.locale);
-        let open_text = HSTRING::from(entries[0].label.as_str());
-        let quit_text = HSTRING::from(entries[1].label.as_str());
-        let empty = HSTRING::from("");
+        let _ = DestroyMenu(hmenu);
+        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+        chosen
+    };
 
-        // SAFETY: Appends the exact 2 items (`PreySense`, separator, `Quit`) and tracks command synchronously.
-        let cmd = unsafe {
-            let ok = AppendMenuW(hmenu, MF_STRING, entries[0].command_id as usize, &open_text)
-                .is_ok()
-                && AppendMenuW(hmenu, MF_SEPARATOR, 0, &empty).is_ok()
-                && AppendMenuW(hmenu, MF_STRING, entries[1].command_id as usize, &quit_text)
-                    .is_ok();
-            let chosen = if ok {
-                TrackPopupMenuEx(
-                    hmenu,
-                    (TPM_RETURNCMD | TPM_RIGHTBUTTON).0,
-                    pt.x,
-                    pt.y,
-                    hwnd,
-                    None,
-                )
-                .0 as u32
-            } else {
-                0
-            };
-            let _ = DestroyMenu(hmenu);
-            let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-            chosen
-        };
-
-        if cmd == CMD_OPEN_DASHBOARD {
-            let _ = self.tx.try_send(TrayEvent::ShowDashboard);
-        } else if cmd == CMD_QUIT {
-            let _ = self.tx.try_send(TrayEvent::QuitRequested);
-        }
+    if cmd == CMD_OPEN_DASHBOARD {
+        let _ = tx.try_send(TrayEvent::ShowDashboard);
+    } else if cmd == CMD_QUIT {
+        let _ = tx.try_send(TrayEvent::QuitRequested);
     }
 }
 
@@ -1119,6 +1145,8 @@ unsafe extern "system" fn tray_wndproc(
     outcome.unwrap_or(LRESULT(0))
 }
 
+/// # Safety
+/// Must only be invoked by the Win32 window procedure for the tray host window.
 unsafe fn dispatch_tray_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_NCCREATE {
         // SAFETY: `lparam` points to `CREATESTRUCTW` during `WM_NCCREATE`.
@@ -1168,7 +1196,14 @@ unsafe fn dispatch_tray_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     let _ = thunk.tx.try_send(TrayEvent::ShowDashboard);
                 }
                 TrayCallbackAction::ShowContextMenu => {
-                    thunk.show_context_menu(hwnd);
+                    // Snapshot owned values and end the `&mut TrayThunk` borrow before
+                    // `TrackPopupMenuEx` enters a nested modal message loop where re-entrant
+                    // messages (including `WM_NCDESTROY`) may access or free `GWLP_USERDATA`.
+                    let tx = thunk.tx.clone();
+                    let locale = thunk.locale;
+                    let is_light = thunk.is_light_theme;
+                    let _ = thunk;
+                    show_tray_context_menu(hwnd, &tx, locale, is_light);
                 }
                 TrayCallbackAction::None => {}
             }
