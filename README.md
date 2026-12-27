@@ -4,33 +4,51 @@
 
 # PreySense
 
-**A lightweight, native alternative to Acer PredatorSense.**
+**A lightweight, native Rust alternative to Acer PredatorSense.**
 
-Performance tuning, cooling, lighting, game profiles, and hardware monitoring in one portable Windows application.
+Performance tuning, cooling, lighting, game profiles, and hardware monitoring in one standalone portable Windows application.
 
 [**Download PreySense**](https://github.com/hammadzaigham/PreySense/releases/latest) · [User Guide](docs/user-guide/README.md) · [Release Notes](https://github.com/hammadzaigham/PreySense/releases) · [Documentation](docs/README.md) · [简体中文](README.zh-CN.md)
 
 [![Latest release](https://img.shields.io/github/v/release/hammadzaigham/PreySense?label=Release)](https://github.com/hammadzaigham/PreySense/releases/latest)
 ![Windows x64](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4)
-![.NET](https://img.shields.io/badge/.NET-10-512BD4)
+![Native Rust](https://img.shields.io/badge/Built%20with-Native%20Rust-DEA584)
 [![License](https://img.shields.io/github/license/hammadzaigham/PreySense)](LICENSE)
 
-<img src="pics/v3.4.8.2/Dashboard-Graphite.png" alt="PreySense v3.4.8.2 dashboard in Graphite theme" width="460">
+<img src="pics/v4.0.0/Dashboard-Graphite.png" alt="PreySense v4.0.0 dashboard in Graphite theme" width="460">
 
 </div>
 
 ## Getting started
 
-PreySense is developed and tested primarily on the **Acer Predator Helios Neo 16S AI (PHN16S-71)**, with verified support across additional Predator and Nitro models. Controls appear automatically based on your detected hardware and firmware.
+PreySense **v4.0.0** is a native Rust rewrite distributed as a single standalone portable Windows x64 executable—**no .NET runtime or installer required**.
 
-1. Install the [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) on Windows 10 or 11 (x64).
-2. Download **[PreySense.exe](https://github.com/hammadzaigham/PreySense/releases/latest/download/PreySense.exe)** and place it in a permanent, writable local folder.
-3. Close PredatorSense or NitroSense before opening PreySense so the two apps don't fight over the same controls. Optional [helper scripts](docs/scripts/) can pause Acer's background services if needed.
-4. Run PreySense as administrator for tuning, fan control, and diagnostics.
+It is developed and tested primarily on the **Acer Predator Helios Neo 16S AI (PHN16S-71)**, with verified support across additional Predator and Nitro models. Controls appear automatically based on your detected hardware and firmware.
 
-No installer is required. Settings live in `preysense.json` beside `PreySense.exe`, and logs live in `preysense.log`. Closing the dashboard keeps PreySense running in the system tray; use **Quit** from the tray menu or **Quit PreySense** in Settings to exit cleanly.
+1. Download **[PreySense.exe](https://github.com/hammadzaigham/PreySense/releases/latest/download/PreySense.exe)** and place it in a permanent, writable local folder on Windows 10 or 11 (x64).
+2. Close PredatorSense or NitroSense before opening PreySense so the two apps don't fight over the same controls. Optional [helper scripts](docs/scripts/) can pause Acer's background services if needed.
+3. Run PreySense as administrator for tuning, fan control, and diagnostics.
+
+Settings live in a compact **`preysense.json` (v5)** beside `PreySense.exe`, and logs live in `preysense.log`. Existing v4 configs are migrated automatically with an untouched v4 backup kept alongside the file, and **Export Config (v4)** in Settings lets you roll back if needed. Closing the dashboard keeps PreySense running in the system tray; use **Quit** from the tray menu or **Quit PreySense** in Settings to exit cleanly.
 
 > See the [User Guide](docs/user-guide/README.md) for detailed feature instructions and the [latest release notes](https://github.com/hammadzaigham/PreySense/releases/latest) for what is included in the current downloadable build.
+
+## v3.4.8.5 vs v4.0.0
+
+Moving from .NET/WPF to native Rust cuts memory footprint, startup latency, binary size, and background overhead while keeping hardware controls and behavior intact.
+
+<p align="center">
+  <img src="pics/v4.0.0/benchmark-memory.svg" alt="Memory comparison: PreySense v3.4.8.5 vs v4.0.0" width="48%">
+  <img src="pics/v4.0.0/benchmark-runtime.svg" alt="Startup, threads, and binary size comparison: PreySense v3.4.8.5 vs v4.0.0" width="48%">
+</p>
+
+| Metric | v3.4.8.5 (.NET 10) | v4.0.0 (Native Rust) | Change |
+| --- | ---: | ---: | --- |
+| Executable size | 7.81 MB | 5.76 MB | 26.2% smaller |
+| Startup (first window) | 871.2 ms | 59.8 ms | 14.6× faster |
+| Tray idle memory (private / working set) | 105.54 / 184.08 MB | 2.65 / 14.12 MB | 39.8× / 13.0× lower |
+| Dashboard memory (private / working set) | 95.16 / 173.51 MB | 37.55 / 53.59 MB | 2.5× / 3.2× lower |
+| Tray idle threads / handles | 38.8 / 822.6 | 7 / 231 | 82.0% / 71.9% fewer |
 
 ## Features
 
@@ -38,10 +56,11 @@ No installer is required. Settings live in `preysense.json` beside `PreySense.ex
 - **Real power & thermal tuning:** PL1/PL2 (5–250 W), Tau, PROCHOT, absolute GPU watt caps, Intel EPO override, and charger presets.
 - **Live GPU switching:** Auto, Optimus, iGPU Only, dGPU, and BIOS dGPU Only.
 - **Unified Lighting Studio:** 120+ effects, audio and typing reactive, custom animations, and up to 60 FPS on supported keyboards/logos.
+- **Boot customization:** Toggle **Boot Animation & Startup Sound** and apply a **Custom Boot Logo** under `Personalization -> Boot` on supported models.
 - **Game Launcher & auto-tuning:** Scans Steam, Epic, GOG, and Xbox with controller support (`Predator + G`) and auto-restores settings on exit.
 - **Lightweight native overlay:** Live FPS, frame time, temps, clocks, power, RPM, VRAM, RAM, and battery stats.
 - **Display & battery care:** Refresh rate control, auto 60 Hz on battery, LCD Overdrive, 80% charge limit, USB charging cutoff, and calibration.
-- **Portable & clean:** Single 8 MB `.exe`, no Acer services, one `preysense.json`, 9 themes, and 7 languages.
+- **Portable & clean:** Single standalone ~5.8 MB `.exe` (no runtime required), no Acer services, compact `preysense.json` v5 (with automatic v4 backup and `Export Config (v4)` rollback), **14 themes + Custom Theme**, and **7 languages**.
 
 ## Screenshots
 
@@ -49,29 +68,35 @@ No installer is required. Settings live in `preysense.json` beside `PreySense.ex
 
 | Power &amp; Tuning | Metrics Overlay | Settings |
 | :---: | :---: | :---: |
-| <img src="pics/v3.4.8.2/Tuning.png" alt="Tuning" width="260"> | <img src="pics/v3.4.8.2/Overlay-Settings.png" alt="Metrics overlay settings" width="260"> | <img src="pics/v3.4.8.2/Settings.png" alt="Settings" width="260"> |
+| <img src="pics/v4.0.0/Tuning.png" alt="Tuning (v4.0.0)" width="260"> | <img src="pics/v4.0.0/Overlay-Settings.png" alt="Metrics overlay settings (v4.0.0)" width="260"> | <img src="pics/v4.0.0/Settings.png" alt="Settings (v4.0.0)" width="260"> |
+
+### Cooling
+
+| Fan Control (v4.0.0) | Software fan curve |
+| :---: | :---: |
+| <img src="pics/v4.0.0/Fans.png" alt="Fan Control (v4.0.0)" width="320"> | <img src="pics/v3.4.8.2/Fans-Software-Custom.png" alt="Software fan curve (v3.4.8.2)" width="320"> |
+
+| Firmware fan curve | Advanced Stage Editor |
+| :---: | :---: |
+| <img src="pics/v3.4.8.2/Fans-Firmware.png" alt="Firmware fan curve (v3.4.8.2)" width="320"> | <img src="pics/v3.4.8.2/Fans-Advanced-Stage-Editor.png" alt="Advanced Stage Editor (v3.4.8.2)" width="320"> |
+
+### Lighting, Personalization &amp; Themes
+
+| Lighting Studio (v4.0.0) | Personalization (v4.0.0) | Effect Gallery |
+| :---: | :---: | :---: |
+| <img src="pics/v4.0.0/Lighting.png" alt="Unified Lighting Studio (v4.0.0)" width="260"> | <img src="pics/v4.0.0/Personalization.png" alt="Personalization and Boot settings (v4.0.0)" width="260"> | <img src="pics/v3.4.5/Lighting-Gallery.png" alt="Lighting Effect Gallery (v3.4.5)" width="260"> |
+
+| Custom Animations | Cover Logo | Predator Theme |
+| :---: | :---: | :---: |
+| <img src="pics/v3.4.5/Lighting-Animations.png" alt="Custom Animation Timeline Editor (v3.4.5)" width="260"> | <img src="pics/v3.4.5/Lighting-Cover-Logo.png" alt="Cover Logo editor (v3.4.5)" width="260"> | <img src="pics/Theme-Predator.png" alt="Predator theme" width="260"> |
 
 ### Games
 
 | Games | Game Launcher | Game Tuning |
 | :---: | :---: | :---: |
-| <img src="pics/v3.4.8.2/Games.png" alt="Games library with 15 covers" width="260"> | <img src="pics/v3.4.8.2/Game-Launcher.png" alt="Game Launcher with six complete covers" width="260"> | <img src="pics/v3.4.8.2/Game-Tuning.png" alt="Per-game tuning for Cyberpunk 2077" width="260"> |
+| <img src="pics/v3.4.8.2/Games.png" alt="Games library with 15 covers (v3.4.8.2)" width="260"> | <img src="pics/v3.4.8.2/Game-Launcher.png" alt="Game Launcher with six complete covers (v3.4.8.2)" width="260"> | <img src="pics/v3.4.8.2/Game-Tuning.png" alt="Per-game tuning for Cyberpunk 2077 (v3.4.8.2)" width="260"> |
 
-### Cooling
-
-| Software fan curve | Firmware fan curve | Advanced Stage Editor |
-| :---: | :---: | :---: |
-| <img src="pics/v3.4.8.2/Fans-Software-Custom.png" alt="Software fan curve" width="260"> | <img src="pics/v3.4.8.2/Fans-Firmware.png" alt="Firmware fan curve" width="260"> | <img src="pics/v3.4.8.2/Fans-Advanced-Stage-Editor.png" alt="Advanced Stage Editor" width="260"> |
-
-### Lighting &amp; Themes
-
-| Lighting Studio | Effect Gallery | Custom Animations |
-| :---: | :---: | :---: |
-| <img src="pics/v3.4.5/Lighting.png" alt="Unified Lighting Studio" width="260"> | <img src="pics/v3.4.5/Lighting-Gallery.png" alt="Lighting Effect Gallery" width="260"> | <img src="pics/v3.4.5/Lighting-Animations.png" alt="Custom Animation Timeline Editor" width="260"> |
-
-| Static &amp; Zone Control | Cover Logo | Predator Theme |
-| :---: | :---: | :---: |
-| <img src="pics/v3.4.5/Lighting-Static.png" alt="Static color and zone painting" width="260"> | <img src="pics/v3.4.5/Lighting-Cover-Logo.png" alt="Cover Logo editor" width="260"> | <img src="pics/Theme-Predator.png" alt="Predator theme" width="260"> |
+> Captures without `(v4.0.0)` are preserved from previous `v3.4.x` releases until refreshed for v4.0.0.
 
 ## Hardware compatibility
 
@@ -97,13 +122,15 @@ Follow the form instructions and attach the requested files (use [PreySense Prob
 
 ## Build from source
 
-Requires Windows x64, [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), and Python 3.12+.
+Requires Windows x64, Rust (`x86_64-pc-windows-msvc`, pinned in `preysense-rs/rust-toolchain.toml`), and Visual Studio C++ build tools.
 
 ```powershell
 git clone https://github.com/hammadzaigham/PreySense.git; cd PreySense
-powershell -ExecutionPolicy Bypass -File .github\publish.ps1
-dotnet test PreySense.slnx -c Release
+cargo build --release --manifest-path preysense-rs/Cargo.toml --bin PreySense
+cargo test --manifest-path preysense-rs/Cargo.toml --workspace
 ```
+
+The standalone executable is written to `preysense-rs/target/release/PreySense.exe`. The legacy C#/.NET solution (`PreySense.slnx`) remains in the repository for reference.
 
 See [Contributing](CONTRIBUTING.md) and [Developer Docs](docs/developer/README.md).
 
