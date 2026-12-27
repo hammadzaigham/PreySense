@@ -5,8 +5,8 @@
 include!(concat!(env!("OUT_DIR"), "/generated_hardware_defs.rs"));
 
 /// Current native Rust application version (`PreySense v4.0.0 — The Native Rust Rewrite`).
-pub const APP_VERSION: &str = "4.0.0-alpha.1";
-/// 4-part numeric Win32 `FileVersion` / manifest `assemblyIdentity` matching `4.0.0-alpha.1`.
+pub const APP_VERSION: &str = "4.0.0";
+/// 4-part numeric Win32 `FileVersion` / manifest `assemblyIdentity` matching `4.0.0`.
 pub const APP_FILE_VERSION: &str = "4.0.0.0";
 /// Release version metadata matching the PreySense v3.4.8.5 C# baseline.
 pub const BASELINE_VERSION: &str = "3.4.8.5";

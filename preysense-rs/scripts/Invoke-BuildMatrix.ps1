@@ -24,16 +24,16 @@ New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
 $invokeCargo = Join-Path $PSScriptRoot 'Invoke-Cargo.ps1'
 
 $variants = @(
-    @{ Name = 'thin-lto-opt3'; CargoConfig = '--config profile.release.opt-level=3 --config profile.release.lto=\"thin\" --config profile.release.codegen-units=1 --config profile.release.strip=\"symbols\" --config profile.release.debug=2'; RustFlags = '' }
+    @{ Name = 'thin-lto-opt3'; OptLevel = '3'; Lto = 'thin'; CodegenUnits = '1'; Strip = 'symbols'; Debug = '2'; RustFlags = '' }
 )
 if ($IncludeFatLto) {
-    $variants += @{ Name = 'fat-lto-opt3'; CargoConfig = '--config profile.release.opt-level=3 --config profile.release.lto=\"fat\" --config profile.release.codegen-units=1 --config profile.release.strip=\"symbols\" --config profile.release.debug=2'; RustFlags = '' }
+    $variants += @{ Name = 'fat-lto-opt3'; OptLevel = '3'; Lto = 'fat'; CodegenUnits = '1'; Strip = 'symbols'; Debug = '2'; RustFlags = '' }
 }
 if ($IncludeOptSize) {
-    $variants += @{ Name = 'fat-lto-opts'; CargoConfig = '--config profile.release.opt-level=\"s\" --config profile.release.lto=\"fat\" --config profile.release.codegen-units=1 --config profile.release.strip=\"symbols\" --config profile.release.debug=2'; RustFlags = '' }
+    $variants += @{ Name = 'fat-lto-opts'; OptLevel = 's'; Lto = 'fat'; CodegenUnits = '1'; Strip = 'symbols'; Debug = '2'; RustFlags = '' }
 }
 if ($IncludeStaticCrt) {
-    $variants += @{ Name = 'thin-lto-opt3-static-crt'; CargoConfig = '--config profile.release.opt-level=3 --config profile.release.lto=\"thin\" --config profile.release.codegen-units=1 --config profile.release.strip=\"symbols\" --config profile.release.debug=2'; RustFlags = '-C target-feature=+crt-static' }
+    $variants += @{ Name = 'thin-lto-opt3-static-crt'; OptLevel = '3'; Lto = 'thin'; CodegenUnits = '1'; Strip = 'symbols'; Debug = '2'; RustFlags = '-C target-feature=+crt-static' }
 }
 
 $results = @()
@@ -42,13 +42,18 @@ try {
     foreach ($v in $variants) {
         $targetDir = Join-Path $OutputDir ("target-" + $v.Name)
         $env:CARGO_TARGET_DIR = $targetDir
+        $env:CARGO_PROFILE_RELEASE_OPT_LEVEL = $v.OptLevel
+        $env:CARGO_PROFILE_RELEASE_LTO = $v.Lto
+        $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = $v.CodegenUnits
+        $env:CARGO_PROFILE_RELEASE_STRIP = $v.Strip
+        $env:CARGO_PROFILE_RELEASE_DEBUG = $v.Debug
         if ([string]::IsNullOrEmpty($v.RustFlags)) {
             Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
         } else {
             $env:RUSTFLAGS = $v.RustFlags
         }
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
-        & powershell -NoProfile -ExecutionPolicy Bypass -File $invokeCargo -ArgsLine ("build --release --bin PreySense " + $v.CargoConfig)
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $invokeCargo -ArgsLine "build --release --bin PreySense"
         $sw.Stop()
         if ($LASTEXITCODE -ne 0) {
             throw "Build failed for variant $($v.Name) (exit $LASTEXITCODE)"
@@ -67,7 +72,8 @@ try {
         $sha = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash
         $results += [ordered]@{
             variant        = $v.Name
-            cargoConfig    = $v.CargoConfig
+            optLevel       = $v.OptLevel
+            lto            = $v.Lto
             rustFlags      = $v.RustFlags
             buildSeconds   = [Math]::Round($sw.Elapsed.TotalSeconds, 2)
             exeBytes       = $item.Length
@@ -79,6 +85,11 @@ try {
 }
 finally {
     Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+    Remove-Item Env:CARGO_PROFILE_RELEASE_OPT_LEVEL -ErrorAction SilentlyContinue
+    Remove-Item Env:CARGO_PROFILE_RELEASE_LTO -ErrorAction SilentlyContinue
+    Remove-Item Env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS -ErrorAction SilentlyContinue
+    Remove-Item Env:CARGO_PROFILE_RELEASE_STRIP -ErrorAction SilentlyContinue
+    Remove-Item Env:CARGO_PROFILE_RELEASE_DEBUG -ErrorAction SilentlyContinue
     Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
     Pop-Location
 }
