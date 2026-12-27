@@ -73,6 +73,8 @@ Reuse `LucideIcons.xaml` vector geometry and `ThemedIcon`. The shared `Lucide.*`
 
 Compose settings from `OriginalSectionPanelStyle` cards and the shared `SettingSwitchRow`, `SettingDropdownRow`, `SettingSliderRow`, `SettingActionRow` and `SettingValueRow` controls. Put reusable control styles and states in `Controls.xaml`. Do not fork styles per window to solve the same problem.
 
+Keep labels and descriptions minimal — most controls are self-explanatory. Omit helper subtitles, redundant status sentences, and prose paragraphs unless a control's behavior, capability limit, or hardware safety risk genuinely isn't clear from its label and live state.
+
 | Component | Contract |
 |---|---|
 | Standard actions and paired inputs | 34 high (`StandardActionHeight`); align controls sharing a row |

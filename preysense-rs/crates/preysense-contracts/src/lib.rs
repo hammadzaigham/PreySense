@@ -14,6 +14,7 @@ pub mod protocol;
 pub mod telemetry;
 pub mod traits;
 pub mod transaction;
+pub mod transport_health;
 
 pub use capability::{RuntimeCapabilityDescriptor, RuntimeCapabilityState};
 pub use clock::{Clock, FakeClock, SystemClock};
@@ -44,4 +45,8 @@ pub use traits::{
 pub use transaction::{
     HardwareTransactionPlan, HardwareTransactionReport, HardwareTransactionStep, StepRecoveryKind,
     TransactionStepOutcome,
+};
+pub use transport_health::{
+    TransportAcquireError, TransportDomain, TransportHealthState, TransportHealthThresholds,
+    TransportHealthTracker, TransportLaneSnapshot, TransportPermit,
 };
