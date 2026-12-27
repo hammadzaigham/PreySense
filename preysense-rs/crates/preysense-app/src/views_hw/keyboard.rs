@@ -113,6 +113,29 @@ enum ActiveDrag {
     SecondaryBrightness,
 }
 
+const QUICK_SWATCHES: [u32; 10] = [
+    0x00AEC7, 0xFF3B30, 0xFF9500, 0xFFD60A, 0x30D158, 0x0A84FF, 0x5E5CE6, 0xBF5AF2, 0xFF375F,
+    0xFFFFFF,
+];
+const QUICK_SWATCH_SIZE: f32 = 22.0;
+const QUICK_SWATCH_GAP: f32 = 8.0;
+const QUICK_SWATCH_COLS: usize = 5;
+
+fn quick_swatch_color(rgb: u32) -> Rgba {
+    Rgba::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
+fn quick_swatch_rect(origin: DipPoint, index: usize) -> DipRect {
+    let col = index % QUICK_SWATCH_COLS;
+    let row = index / QUICK_SWATCH_COLS;
+    DipRect::new(
+        origin.x + col as f32 * (QUICK_SWATCH_SIZE + QUICK_SWATCH_GAP),
+        origin.y + row as f32 * (QUICK_SWATCH_SIZE + QUICK_SWATCH_GAP),
+        QUICK_SWATCH_SIZE,
+        QUICK_SWATCH_SIZE,
+    )
+}
+
 #[derive(Debug, Clone, Copy)]
 struct LightingCardLayout {
     deck: DipRect,
@@ -132,6 +155,7 @@ struct LightingCardLayout {
     typing_row: DipRect,
     typing_combo: DipRect,
     wheel_rect: Option<DipRect>,
+    swatch_origin: Option<DipPoint>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -451,33 +475,23 @@ impl KeyboardLightingView {
             total_w
         };
         let row_y = deck.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
-        let left_base = standard_content_rect(bounds, row_y, 226.0);
+        let left_card_h = if vis.show_speed_slider { 216.0 } else { 156.0 };
+        let left_base = standard_content_rect(bounds, row_y, left_card_h);
         let left_card = DipRect::new(left_base.x, left_base.y, left_w, left_base.height);
         let rw = left_card.width - pad * 2.0;
 
         let effect_row = DipRect::new(left_card.x + pad, left_card.y + pad, rw, 30.0);
         let effect_combo = combo_rect_for_row(effect_row, 150.0);
-        let brightness_header = DipRect::new(left_card.x + pad, left_card.y + pad + 38.0, rw, 22.0);
-        let brightness_track = DipRect::new(left_card.x + pad, left_card.y + pad + 60.0, rw, 30.0);
-        let (speed_header, speed_track) = if vis.show_speed_slider {
-            (
-                Some(DipRect::new(
-                    left_card.x + pad,
-                    left_card.y + pad + 96.0,
-                    rw,
-                    22.0,
-                )),
-                Some(DipRect::new(
-                    left_card.x + pad,
-                    left_card.y + pad + 118.0,
-                    rw,
-                    30.0,
-                )),
-            )
+        let brightness_header = DipRect::new(left_card.x + pad, effect_row.bottom() + 10.0, rw, 22.0);
+        let brightness_track = DipRect::new(left_card.x + pad, brightness_header.bottom(), rw, 30.0);
+        let (speed_header, speed_track, last_slider_bottom) = if vis.show_speed_slider {
+            let sh = DipRect::new(left_card.x + pad, brightness_track.bottom() + 8.0, rw, 22.0);
+            let st = DipRect::new(left_card.x + pad, sh.bottom(), rw, 30.0);
+            (Some(sh), Some(st), st.bottom())
         } else {
-            (None, None)
+            (None, None, brightness_track.bottom())
         };
-        let typing_row = DipRect::new(left_card.x + pad, left_card.bottom() - pad - 30.0, rw, 30.0);
+        let typing_row = DipRect::new(left_card.x + pad, last_slider_bottom + 10.0, rw, 30.0);
         let typing_combo = combo_rect_for_row(typing_row, 150.0);
 
         let right_card = if vis.show_colors_section {
@@ -491,12 +505,13 @@ impl KeyboardLightingView {
             None
         };
         let wheel_rect = right_card.filter(|_| vis.show_color_wheel).map(|rc| {
-            DipRect::new(
-                rc.center_x() - ColorWheel::SIZE_DIP * 0.5,
-                rc.center_y() - ColorWheel::SIZE_DIP * 0.5,
-                ColorWheel::SIZE_DIP,
-                ColorWheel::SIZE_DIP,
-            )
+            let wsz = (rc.height - pad * 2.0).clamp(112.0, ColorWheel::SIZE_DIP);
+            DipRect::new(rc.x + pad + 10.0, rc.center_y() - wsz * 0.5, wsz, wsz)
+        });
+        let swatch_origin = right_card.zip(wheel_rect).map(|(rc, wr)| {
+            let sx = wr.right() + 24.0;
+            let sy = rc.center_y() + 6.0;
+            DipPoint::new(sx, sy)
         });
 
         LightingCardLayout {
@@ -517,6 +532,7 @@ impl KeyboardLightingView {
             typing_row,
             typing_combo,
             wheel_rect,
+            swatch_origin,
         }
     }
 
@@ -915,7 +931,12 @@ impl HwViewSurface for KeyboardLightingView {
                         .preferred_height((deck_w - 16.0).max(100.0))
                         .clamp(160.0, 292.0);
                     let deck_h = 8.0 + HEADER_HEIGHT + 6.0 + canvas_h + 8.0;
-                    deck_h + SpacingTokens::MAIN_SECTION_MARGIN + 226.0 + 18.0
+                    let controls_h = if self.visibility().show_speed_slider {
+                        216.0
+                    } else {
+                        156.0
+                    };
+                    deck_h + SpacingTokens::MAIN_SECTION_MARGIN + controls_h + 18.0
                 }
                 LightingWorkspaceTab::EffectGallery => 480.0,
                 LightingWorkspaceTab::Animations => 580.0,
@@ -1369,6 +1390,91 @@ impl HwViewSurface for KeyboardLightingView {
                                 2.0,
                             )?;
                             self.color_wheel.draw_thumb(canvas, wr)?;
+                        }
+                        if let Some(origin) = layout.swatch_origin {
+                            let panel_w = (right_card.right() - pad - 10.0 - origin.x).max(120.0);
+                            let selected = self.color_wheel.selected;
+                            let preview_rect = DipRect::new(origin.x, origin.y - 52.0, 28.0, 28.0);
+                            canvas.fill_rounded_rect(preview_rect, RadiiTokens::CONTROL, selected)?;
+                            canvas.stroke_rounded_rect(
+                                preview_rect,
+                                RadiiTokens::CONTROL,
+                                theme.border_main,
+                                1.0,
+                            )?;
+                            let hex_rect = DipRect::new(
+                                preview_rect.right() + 8.0,
+                                preview_rect.y,
+                                (panel_w - 36.0).max(88.0),
+                                28.0,
+                            );
+                            canvas.fill_rounded_rect(
+                                hex_rect,
+                                RadiiTokens::CONTROL,
+                                theme.elevated_card_bg,
+                            )?;
+                            canvas.stroke_rounded_rect(
+                                hex_rect,
+                                RadiiTokens::CONTROL,
+                                theme.border_subtle,
+                                1.0,
+                            )?;
+                            let hex_text = format!(
+                                "#{:02X}{:02X}{:02X}",
+                                selected.r, selected.g, selected.b
+                            );
+                            let hex_fmt = TextFormatKey::new(
+                                TypographyTokens::FONT_FAMILY,
+                                TypographyTokens::FONT_SIZE_CONTROL,
+                                TextWeight::Medium,
+                                loc,
+                            )
+                            .with_tabular(true)
+                            .with_align(TextAlign::Center, VerticalAlign::Center);
+                            canvas.draw_text(
+                                &hex_text,
+                                hex_rect,
+                                &hex_fmt,
+                                theme.text_primary,
+                                None,
+                            )?;
+
+                            let cap_fmt = TextFormatKey::new(
+                                TypographyTokens::FONT_FAMILY,
+                                TypographyTokens::FONT_SIZE_CAPTION,
+                                TextWeight::Medium,
+                                loc,
+                            )
+                            .with_align(TextAlign::Leading, VerticalAlign::Center);
+                            canvas.draw_text(
+                                "Swatches",
+                                DipRect::new(origin.x, origin.y - 19.0, panel_w, 16.0),
+                                &cap_fmt,
+                                theme.text_secondary,
+                                None,
+                            )?;
+                            for (idx, &hex) in QUICK_SWATCHES.iter().enumerate() {
+                                let c = quick_swatch_color(hex);
+                                let sr = quick_swatch_rect(origin, idx);
+                                let center = DipPoint::new(sr.center_x(), sr.center_y());
+                                let r = QUICK_SWATCH_SIZE * 0.5;
+                                canvas.fill_ellipse(center, r, r, c)?;
+                                let is_sel = selected.r == c.r
+                                    && selected.g == c.g
+                                    && selected.b == c.b;
+                                let ring = if is_sel {
+                                    theme.text_primary
+                                } else {
+                                    theme.border_main
+                                };
+                                canvas.stroke_ellipse(
+                                    center,
+                                    if is_sel { r + 1.5 } else { r },
+                                    if is_sel { r + 1.5 } else { r },
+                                    ring,
+                                    if is_sel { 2.0 } else { 1.0 },
+                                )?;
+                            }
                         }
                     }
 
@@ -2338,6 +2444,16 @@ impl HwViewSurface for KeyboardLightingView {
                         return true;
                     }
                 }
+                if let Some(origin) = layout.swatch_origin {
+                    for (idx, &hex) in QUICK_SWATCHES.iter().enumerate() {
+                        if quick_swatch_rect(origin, idx).contains(pt) {
+                            let c = quick_swatch_color(hex);
+                            self.color_wheel.selected = c;
+                            self.apply_color_to_selection(c, true);
+                            return true;
+                        }
+                    }
+                }
             }
             LightingWorkspaceTab::EffectGallery => {
                 let pad = SpacingTokens::CARD_PADDING;
@@ -2883,7 +2999,8 @@ mod tests {
             } if effect_id == "ripple"
         )));
 
-        // 6. Typing Effect Overlay dropdown popup open & select.
+        // 6. Typing Effect Overlay dropdown popup open & select (recompute layout after Ripple shows Speed).
+        let layout = view.lighting_card_layout(bounds, ws_rect.bottom() + 8.0);
         assert!(view.handle_pointer_down(
             DipPoint::new(
                 layout.typing_combo.center_x(),

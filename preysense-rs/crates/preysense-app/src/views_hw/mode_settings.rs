@@ -65,14 +65,13 @@ pub(super) fn combo_rect(row: DipRect, min_width: f32) -> DipRect {
 }
 
 pub(super) fn segment_at(row: DipRect, count: usize, pt: DipPoint) -> Option<usize> {
-    let rect = DipRect::new(
-        row.x,
-        row.y,
-        row.width,
-        SpacingTokens::COMPACT_SELECTION_HEIGHT,
-    );
-    rect.contains(pt)
-        .then(|| (((pt.x - rect.x) / rect.width * count as f32) as usize).min(count - 1))
+    if count == 0 || !row.contains(pt) {
+        return None;
+    }
+    let tabs = SegmentedTabs::new(vec![String::new(); count]);
+    tabs.segment_rects(row)
+        .into_iter()
+        .position(|seg| seg.contains(pt))
 }
 
 pub(super) struct DropdownPopup {
@@ -1719,20 +1718,17 @@ impl HwViewSurface for ModeSettingsView {
             wm_sw.draw(canvas, wsr, theme, loc)?;
             if self.apply_windows_power_mode {
                 draw_separator(canvas, wm_card.x + pad, wsr.bottom() + 6.0, rw, theme)?;
-                let wm_tabs = SegmentedTabs {
-                    labels: vec![
-                        ctx.tr(StringKey::Windows_Power_Efficiency).to_string(),
-                        ctx.tr(StringKey::Balanced).to_string(),
-                        ctx.tr(StringKey::Windows_Power_Performance).to_string(),
-                    ],
-                    selected_index: match self.windows_power_mode {
-                        WindowsPowerModeChoice::BestPowerEfficiency => 0,
-                        WindowsPowerModeChoice::Balanced => 1,
-                        WindowsPowerModeChoice::BestPerformance => 2,
-                    },
-                    gap_dip: 0.0,
-                    states: (0..3).map(|i| state(TuningHit::WindowsChoice(i))).collect(),
+                let mut wm_tabs = SegmentedTabs::new(vec![
+                    ctx.tr(StringKey::Windows_Power_Efficiency).to_string(),
+                    ctx.tr(StringKey::Balanced).to_string(),
+                    ctx.tr(StringKey::Windows_Power_Performance).to_string(),
+                ]);
+                wm_tabs.selected_index = match self.windows_power_mode {
+                    WindowsPowerModeChoice::BestPowerEfficiency => 0,
+                    WindowsPowerModeChoice::Balanced => 1,
+                    WindowsPowerModeChoice::BestPerformance => 2,
                 };
+                wm_tabs.states = (0..3).map(|i| state(TuningHit::WindowsChoice(i))).collect();
                 wm_tabs.draw(canvas, l.windows_choices, theme, loc)?;
             }
         }

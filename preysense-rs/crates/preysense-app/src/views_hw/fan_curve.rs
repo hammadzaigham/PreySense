@@ -1300,29 +1300,26 @@ impl HwViewSurface for FanCurveView {
             );
             canvas.draw_text(&text, pr, &pill_fmt, theme.text_primary, None)?;
         }
-        let tabs = SegmentedTabs {
-            labels: vec![
-                ctx.tr(StringKey::Auto).to_string(),
-                ctx.tr(StringKey::Max).to_string(),
-                ctx.tr(StringKey::Custom).to_string(),
-            ],
-            selected_index: match self.fan_mode {
-                FanControlMode::Auto => 0,
-                FanControlMode::Max => 1,
-                FanControlMode::Custom => 2,
-            },
-            gap_dip: 0.0,
-            states: [
-                FanControlMode::Auto,
-                FanControlMode::Max,
-                FanControlMode::Custom,
-            ]
-            .map(|mode| preysense_ui::controls::InteractionState {
-                disabled: !ctx.can_write_hardware,
-                ..state(FanHit::Mode(mode))
-            })
-            .to_vec(),
+        let mut tabs = SegmentedTabs::new(vec![
+            ctx.tr(StringKey::Auto).to_string(),
+            ctx.tr(StringKey::Max).to_string(),
+            ctx.tr(StringKey::Custom).to_string(),
+        ]);
+        tabs.selected_index = match self.fan_mode {
+            FanControlMode::Auto => 0,
+            FanControlMode::Max => 1,
+            FanControlMode::Custom => 2,
         };
+        tabs.states = [
+            FanControlMode::Auto,
+            FanControlMode::Max,
+            FanControlMode::Custom,
+        ]
+        .map(|mode| preysense_ui::controls::InteractionState {
+            disabled: !ctx.can_write_hardware,
+            ..state(FanHit::Mode(mode))
+        })
+        .to_vec();
         tabs.draw(canvas, l.modes, theme, loc)?;
 
         if self.fan_mode == FanControlMode::Custom {
@@ -1406,17 +1403,16 @@ impl HwViewSurface for FanCurveView {
                 None,
             )?;
             if self.factory_reference_expanded {
-                let mode_tabs = SegmentedTabs {
-                    labels: PowerMode::ALL
+                let mut mode_tabs = SegmentedTabs::new(
+                    PowerMode::ALL
                         .iter()
                         .map(|&m| power_mode_label(m, ctx).to_string())
                         .collect(),
-                    selected_index: power_mode_to_index(self.factory_reference_mode),
-                    gap_dip: 0.0,
-                    states: PowerMode::ALL
-                        .map(|mode| state(FanHit::ReferenceMode(mode)))
-                        .to_vec(),
-                };
+                );
+                mode_tabs.selected_index = power_mode_to_index(self.factory_reference_mode);
+                mode_tabs.states = PowerMode::ALL
+                    .map(|mode| state(FanHit::ReferenceMode(mode)))
+                    .to_vec();
                 mode_tabs.draw(canvas, l.reference_modes, theme, loc)?;
 
                 let ref_switch = LabeledTabSwitcher {
