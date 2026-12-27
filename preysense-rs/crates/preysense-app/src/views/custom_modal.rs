@@ -280,7 +280,7 @@ impl CustomModalView {
         match self.spec.kind {
             ModalKind::Info => ("Lucide.Info", ctx.theme.accent),
             ModalKind::Warning => ("Lucide.TriangleAlert", ctx.theme.warning_text),
-            ModalKind::Error => ("Lucide.CircleAlert", ctx.theme.danger),
+            ModalKind::Error => ("Lucide.CircleX", ctx.theme.danger),
             ModalKind::Confirm => ("Lucide.TriangleAlert", ctx.theme.warning_text),
         }
     }
