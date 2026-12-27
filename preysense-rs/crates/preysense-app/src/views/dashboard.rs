@@ -61,7 +61,6 @@ pub struct DashboardSnapshot {
     pub refresh_rates_hz: Vec<u32>,
     pub selected_refresh_rate_hz: Option<u32>,
     pub display_status: Option<String>,
-    pub has_pending_refresh_rate: bool,
 
     pub battery_percent: Option<u8>,
     pub battery_power_watts: Option<f64>,
@@ -92,7 +91,6 @@ impl Default for DashboardSnapshot {
             refresh_rates_hz: vec![60, 165, 240],
             selected_refresh_rate_hz: Some(240),
             display_status: None,
-            has_pending_refresh_rate: false,
             battery_percent: None,
             battery_power_watts: None,
             power_source: PowerSourceKind::Unknown,
@@ -116,8 +114,6 @@ struct DashboardLayout {
     display_selector_rect: Option<DipRect>,
     auto_refresh_rect: Option<DipRect>,
     refresh_combo_rect: DipRect,
-    refresh_confirm_revert: Option<DipRect>,
-    refresh_confirm_keep: Option<DipRect>,
     battery_rect: DipRect,
     nav_rect: DipRect,
     nav_cells: [DipRect; 6],
@@ -142,7 +138,81 @@ impl Default for DashboardView {
     }
 }
 
+const DROPDOWN_ITEM_HEIGHT: f32 = 30.0;
+const DROPDOWN_PAD: f32 = 4.0;
+
+fn dropdown_popup_rect(anchor: DipRect, item_count: usize, window_height: f32) -> DipRect {
+    let h = DROPDOWN_PAD * 2.0 + item_count as f32 * DROPDOWN_ITEM_HEIGHT;
+    let below_y = anchor.bottom() + 4.0;
+    let y = if below_y + h <= window_height - 8.0 {
+        below_y
+    } else {
+        (anchor.y - 4.0 - h).max(SpacingTokens::TITLE_BAR_HEIGHT + 4.0)
+    };
+    DipRect::new(anchor.x, y, anchor.width, h)
+}
+
+fn dropdown_item_rect(popup: DipRect, index: usize) -> DipRect {
+    DipRect::new(
+        popup.x + DROPDOWN_PAD,
+        popup.y + DROPDOWN_PAD + index as f32 * DROPDOWN_ITEM_HEIGHT,
+        (popup.width - DROPDOWN_PAD * 2.0).max(0.0),
+        DROPDOWN_ITEM_HEIGHT,
+    )
+}
+
 impl DashboardView {
+    fn draw_dropdown_popup(
+        &self,
+        canvas: &mut Canvas<'_>,
+        popup: DipRect,
+        items: &[(String, String, bool)],
+        ctx: &ViewContext,
+    ) -> Result<(), RenderError> {
+        canvas.fill_rounded_rect(popup, RadiiTokens::POPUP, ctx.theme.popup_bg)?;
+        canvas.stroke_rounded_rect(popup, RadiiTokens::POPUP, ctx.theme.popup_border, 1.0)?;
+        let fmt = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_TILE,
+            TextWeight::Medium,
+            ctx.locale.code(),
+        )
+        .with_tabular(true)
+        .with_align(TextAlign::Leading, VerticalAlign::Center)
+        .with_ellipsis(true);
+        for (i, (id, label, selected)) in items.iter().enumerate() {
+            let r = dropdown_item_rect(popup, i);
+            let hovered = self.hovered_id.as_deref() == Some(id.as_str());
+            if hovered || *selected {
+                let bg = if hovered {
+                    ctx.theme.button_hover
+                } else {
+                    ctx.theme.elevated_card_bg
+                };
+                canvas.fill_rounded_rect(r, RadiiTokens::CONTROL, bg)?;
+            }
+            if *selected {
+                canvas.fill_rounded_rect(
+                    DipRect::new(r.x + 4.0, r.y + 7.0, 3.0, r.height - 14.0),
+                    1.5,
+                    ctx.theme.accent,
+                )?;
+            }
+            canvas.draw_text(
+                label,
+                DipRect::new(r.x + 12.0, r.y, (r.width - 20.0).max(0.0), r.height),
+                &fmt,
+                if *selected {
+                    ctx.theme.text_primary
+                } else {
+                    ctx.theme.text_secondary
+                },
+                None,
+            )?;
+        }
+        Ok(())
+    }
+
     pub fn new(snapshot: DashboardSnapshot) -> Self {
         Self {
             snapshot,
@@ -157,6 +227,11 @@ impl DashboardView {
 
     pub fn set_snapshot(&mut self, snapshot: DashboardSnapshot) {
         self.snapshot = snapshot;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_refresh_dropdown_open(&mut self, open: bool) {
+        self.refresh_dropdown_open = open;
     }
 
     pub fn mode_automation_id(mode: PowerMode) -> &'static str {
@@ -262,9 +337,6 @@ impl DashboardView {
         }
         if self.snapshot.display_status.is_some() {
             disp_inner_h += 20.0;
-        }
-        if self.snapshot.has_pending_refresh_rate {
-            disp_inner_h += 8.0 + SpacingTokens::STANDARD_ACTION_HEIGHT;
         }
         let disp_h = card_pad * 2.0 + disp_inner_h;
         let display_card_rel = DipRect::new(pad_x, y, card_w, disp_h);
@@ -390,31 +462,6 @@ impl DashboardView {
                 ),
             )
         };
-        dy += SpacingTokens::COMPACT_SELECTION_HEIGHT;
-        if self.snapshot.display_status.is_some() {
-            dy += 20.0;
-        }
-        let (refresh_confirm_revert, refresh_confirm_keep) =
-            if self.snapshot.has_pending_refresh_rate {
-                let row_y = dy + 8.0;
-                let bw = 92.0_f32;
-                let keep = DipRect::new(
-                    display_card.right() - card_pad - bw,
-                    row_y,
-                    bw,
-                    SpacingTokens::STANDARD_ACTION_HEIGHT,
-                );
-                let rev = DipRect::new(
-                    keep.x - 6.0 - bw,
-                    row_y,
-                    bw,
-                    SpacingTokens::STANDARD_ACTION_HEIGHT,
-                );
-                (Some(rev), Some(keep))
-            } else {
-                (None, None)
-            };
-
         let battery_rect = DipRect::new(pad_x, scroll_viewport.bottom(), card_w, battery_h);
         let nav_rect = DipRect::new(pad_x, battery_rect.bottom() + footer_gap, card_w, nav_h);
         let nav_grid = DashboardNavigationGrid {
@@ -436,8 +483,6 @@ impl DashboardView {
                 display_selector_rect,
                 auto_refresh_rect,
                 refresh_combo_rect,
-                refresh_confirm_revert,
-                refresh_confirm_keep,
                 battery_rect,
                 nav_rect,
                 nav_cells,
@@ -565,27 +610,6 @@ impl NativeView for DashboardView {
         ));
         next_id += 1;
 
-        if let Some(rev) = layout.refresh_confirm_revert {
-            frame.controls.push(ControlRecord::button(
-                next_id,
-                "Dashboard.RevertRefresh",
-                ctx.tr(StringKey::Display_RevertRefreshRate),
-                rev,
-                true,
-            ));
-            next_id += 1;
-        }
-        if let Some(keep) = layout.refresh_confirm_keep {
-            frame.controls.push(ControlRecord::button(
-                next_id,
-                "Dashboard.KeepRefresh",
-                ctx.tr(StringKey::Display_KeepRefreshRate),
-                keep,
-                true,
-            ));
-            next_id += 1;
-        }
-
         frame.controls.push(ControlRecord::button(
             next_id,
             ids::BATTERY_DETAILS,
@@ -634,6 +658,39 @@ impl NativeView for DashboardView {
                 true,
             ));
             next_id += 1;
+        }
+
+        if self.refresh_dropdown_open && !self.snapshot.refresh_rates_hz.is_empty() {
+            let popup = dropdown_popup_rect(
+                layout.refresh_combo_rect,
+                self.snapshot.refresh_rates_hz.len(),
+                win_size.height,
+            );
+            for (i, &hz) in self.snapshot.refresh_rates_hz.iter().enumerate() {
+                frame.controls.push(ControlRecord::button(
+                    next_id,
+                    format!("Dashboard.RefreshRate.Item.{i}"),
+                    format!("{hz} Hz"),
+                    dropdown_item_rect(popup, i),
+                    true,
+                ));
+                next_id += 1;
+            }
+        } else if self.display_dropdown_open
+            && let Some(dsr) = layout.display_selector_rect
+            && self.snapshot.displays.len() > 1
+        {
+            let popup = dropdown_popup_rect(dsr, self.snapshot.displays.len(), win_size.height);
+            for (i, name) in self.snapshot.displays.iter().enumerate() {
+                frame.controls.push(ControlRecord::button(
+                    next_id,
+                    format!("Dashboard.DisplaySelector.Item.{i}"),
+                    name,
+                    dropdown_item_rect(popup, i),
+                    true,
+                ));
+                next_id += 1;
+            }
         }
 
         frame
@@ -822,35 +879,6 @@ impl NativeView for DashboardView {
                 ctx,
             )?;
         }
-        if let (Some(rev), Some(keep)) =
-            (layout.refresh_confirm_revert, layout.refresh_confirm_keep)
-        {
-            let msg_left = layout.display_card.x + SpacingTokens::CARD_PADDING;
-            let msg_r = DipRect::new(
-                msg_left,
-                rev.y,
-                (rev.x - 10.0 - msg_left).max(0.0),
-                rev.height,
-            );
-            draw_wrapped_text(
-                canvas,
-                msg_r,
-                ctx.tr(StringKey::Display_RefreshRateConfirmation),
-                TypographyTokens::FONT_SIZE_CAPTION,
-                TextWeight::Normal,
-                ctx.theme.text_muted,
-                ctx,
-            )?;
-            let mut b_rev = Button::new(
-                ctx.tr(StringKey::Display_RevertRefreshRate),
-                preysense_ui::controls::ButtonVariant::Standard,
-            );
-            b_rev.state = self.state_for("Dashboard.RevertRefresh", true);
-            b_rev.draw(canvas, rev, &ctx.theme, ctx.locale.code())?;
-            let mut b_keep = Button::primary(ctx.tr(StringKey::Display_KeepRefreshRate));
-            b_keep.state = self.state_for("Dashboard.KeepRefresh", true);
-            b_keep.draw(canvas, keep, &ctx.theme, ctx.locale.code())?;
-        }
 
         canvas.pop_clip();
         let mut scroll_state = self.scroll;
@@ -952,6 +980,48 @@ impl NativeView for DashboardView {
             )?;
         }
 
+        if self.refresh_dropdown_open && !self.snapshot.refresh_rates_hz.is_empty() {
+            let popup = dropdown_popup_rect(
+                layout.refresh_combo_rect,
+                self.snapshot.refresh_rates_hz.len(),
+                frame.window_size.height,
+            );
+            let items: Vec<(String, String, bool)> = self
+                .snapshot
+                .refresh_rates_hz
+                .iter()
+                .enumerate()
+                .map(|(i, &hz)| {
+                    (
+                        format!("Dashboard.RefreshRate.Item.{i}"),
+                        format!("{hz} Hz"),
+                        self.snapshot.selected_refresh_rate_hz == Some(hz),
+                    )
+                })
+                .collect();
+            self.draw_dropdown_popup(canvas, popup, &items, ctx)?;
+        } else if self.display_dropdown_open
+            && let Some(dsr) = layout.display_selector_rect
+            && self.snapshot.displays.len() > 1
+        {
+            let popup =
+                dropdown_popup_rect(dsr, self.snapshot.displays.len(), frame.window_size.height);
+            let items: Vec<(String, String, bool)> = self
+                .snapshot
+                .displays
+                .iter()
+                .enumerate()
+                .map(|(i, name)| {
+                    (
+                        format!("Dashboard.DisplaySelector.Item.{i}"),
+                        name.clone(),
+                        self.snapshot.selected_display_index == i,
+                    )
+                })
+                .collect();
+            self.draw_dropdown_popup(canvas, popup, &items, ctx)?;
+        }
+
         Ok(())
     }
 
@@ -992,13 +1062,58 @@ impl NativeView for DashboardView {
         }
         let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let Some(hit) = frame.hit_control(pt) else {
+            self.refresh_dropdown_open = false;
+            self.display_dropdown_open = false;
             return Vec::new();
         };
         if pressed.as_deref() != Some(hit.automation_id.as_str()) || !hit.is_enabled {
+            self.refresh_dropdown_open = false;
+            self.display_dropdown_open = false;
             return Vec::new();
         }
 
         let id = hit.automation_id.as_str();
+        if let Some(idx_str) = id.strip_prefix("Dashboard.RefreshRate.Item.") {
+            self.refresh_dropdown_open = false;
+            if let Ok(idx) = idx_str.parse::<usize>()
+                && let Some(&hz) = self.snapshot.refresh_rates_hz.get(idx)
+                && self.snapshot.selected_refresh_rate_hz != Some(hz)
+            {
+                return vec![ViewAction::SelectRefreshRateHz(hz)];
+            }
+            return Vec::new();
+        }
+        if let Some(idx_str) = id.strip_prefix("Dashboard.DisplaySelector.Item.") {
+            self.display_dropdown_open = false;
+            if let Ok(idx) = idx_str.parse::<usize>()
+                && let Some(name) = self.snapshot.displays.get(idx).cloned()
+                && self.snapshot.selected_display_index != idx
+            {
+                self.snapshot.selected_display_index = idx;
+                return vec![ViewAction::SelectDisplay(name)];
+            }
+            return Vec::new();
+        }
+        if id == "Dashboard.RefreshRate" {
+            self.display_dropdown_open = false;
+            if !self.snapshot.refresh_rates_hz.is_empty() {
+                self.refresh_dropdown_open = !self.refresh_dropdown_open;
+            }
+            return Vec::new();
+        }
+        if id == "Dashboard.DisplaySelector" {
+            self.refresh_dropdown_open = false;
+            if self.snapshot.displays.len() > 1 {
+                self.display_dropdown_open = !self.display_dropdown_open;
+            }
+            return Vec::new();
+        }
+        if self.refresh_dropdown_open || self.display_dropdown_open {
+            // Clicking outside an open dropdown dismisses it without activating underlying tiles.
+            self.refresh_dropdown_open = false;
+            self.display_dropdown_open = false;
+            return Vec::new();
+        }
         if id == "BtnClose" {
             return vec![ViewAction::CloseWindow(WindowSurfaceId::Dashboard)];
         }
@@ -1008,36 +1123,6 @@ impl NativeView for DashboardView {
         if id == "Dashboard.AutoRefresh" {
             return vec![ViewAction::SetAutoRefreshRate(
                 !self.snapshot.auto_refresh_enabled,
-            )];
-        }
-        if id == "Dashboard.KeepRefresh" {
-            return vec![ViewAction::KeepRefreshRate];
-        }
-        if id == "Dashboard.RevertRefresh" {
-            return vec![ViewAction::RevertRefreshRate];
-        }
-        if id == "Dashboard.RefreshRate" {
-            self.refresh_dropdown_open = !self.refresh_dropdown_open;
-            if let Some(cur) = self.snapshot.selected_refresh_rate_hz
-                && let Some(idx) = self
-                    .snapshot
-                    .refresh_rates_hz
-                    .iter()
-                    .position(|&r| r == cur)
-            {
-                let next_hz = self.snapshot.refresh_rates_hz
-                    [(idx + 1) % self.snapshot.refresh_rates_hz.len()];
-                return vec![ViewAction::SelectRefreshRateHz(next_hz)];
-            }
-            return Vec::new();
-        }
-        if id == "Dashboard.DisplaySelector" && !self.snapshot.displays.is_empty() {
-            self.display_dropdown_open = !self.display_dropdown_open;
-            let next_idx =
-                (self.snapshot.selected_display_index + 1) % self.snapshot.displays.len();
-            self.snapshot.selected_display_index = next_idx;
-            return vec![ViewAction::SelectDisplay(
-                self.snapshot.displays[next_idx].clone(),
             )];
         }
         for mode in PowerMode::ALL {
@@ -1072,7 +1157,15 @@ impl NativeView for DashboardView {
 
     fn handle_key_down(&mut self, key: u16, ctx: &ViewContext) -> Vec<ViewAction> {
         match key {
-            vk::ESCAPE => vec![ViewAction::CloseWindow(WindowSurfaceId::Dashboard)],
+            vk::ESCAPE => {
+                if self.refresh_dropdown_open || self.display_dropdown_open {
+                    self.refresh_dropdown_open = false;
+                    self.display_dropdown_open = false;
+                    Vec::new()
+                } else {
+                    vec![ViewAction::CloseWindow(WindowSurfaceId::Dashboard)]
+                }
+            }
             vk::TAB => {
                 let frame = self.build_frame(ctx, ctx.max_work_height_dip);
                 let count = frame.controls.len();
@@ -1190,32 +1283,49 @@ mod tests {
     }
 
     #[test]
-    fn refresh_rate_confirmation_shares_single_compact_row() {
+    fn refresh_rate_dropdown_opens_selects_and_closes_without_inline_confirm() {
         let ctx = ViewContext::new(
             WindowSurfaceId::Dashboard,
             ThemeTokens::default(),
             Locale::EnUs,
         );
-        let base = DashboardView::default();
-        let pending = DashboardView::new(DashboardSnapshot {
-            has_pending_refresh_rate: true,
-            display_status: Some("External display".to_owned()),
-            ..Default::default()
-        });
-        let (base_size, _) = base.compute_layout(&ctx, 900.0);
-        let (pending_size, layout) = pending.compute_layout(&ctx, 900.0);
-        let rev = layout.refresh_confirm_revert.expect("revert rect");
-        let keep = layout.refresh_confirm_keep.expect("keep rect");
-        assert_eq!(rev.y, keep.y);
-        assert_eq!(rev.height, SpacingTokens::STANDARD_ACTION_HEIGHT);
-        assert_eq!(keep.height, SpacingTokens::STANDARD_ACTION_HEIGHT);
-        assert!(rev.right() < keep.x);
-        assert!(rev.y >= layout.refresh_combo_rect.bottom());
-        assert!(keep.bottom() <= layout.display_card.bottom());
+        let mut view = DashboardView::default();
+        let frame = view.build_frame(&ctx, 900.0);
+        assert!(frame.find_control("Dashboard.KeepRefresh").is_none());
+        assert!(frame.find_control("Dashboard.RevertRefresh").is_none());
+
+        // Clicking RefreshRate opens the dropdown without changing the rate immediately.
+        let combo = frame.find_control("Dashboard.RefreshRate").unwrap().rect;
+        let cp = DipPoint::new(combo.center_x(), combo.center_y());
+        let _ = view.handle_pointer_down(cp, MouseButton::Left, &ctx);
         assert!(
-            pending_size.height - base_size.height <= 64.0,
-            "single confirm row should stay compact alongside status text"
+            view.handle_pointer_up(cp, MouseButton::Left, &ctx)
+                .is_empty()
         );
+        assert!(view.refresh_dropdown_open);
+
+        // Escape dismisses the dropdown instead of closing the Dashboard.
+        assert!(view.handle_key_down(vk::ESCAPE, &ctx).is_empty());
+        assert!(!view.refresh_dropdown_open);
+
+        // Reopen and pick 60 Hz (index 0).
+        let _ = view.handle_pointer_down(cp, MouseButton::Left, &ctx);
+        assert!(
+            view.handle_pointer_up(cp, MouseButton::Left, &ctx)
+                .is_empty()
+        );
+        let open_frame = view.build_frame(&ctx, 900.0);
+        let item0 = open_frame
+            .find_control("Dashboard.RefreshRate.Item.0")
+            .expect("60 Hz popup item")
+            .rect;
+        let ip = DipPoint::new(item0.center_x(), item0.center_y());
+        let _ = view.handle_pointer_down(ip, MouseButton::Left, &ctx);
+        assert_eq!(
+            view.handle_pointer_up(ip, MouseButton::Left, &ctx),
+            vec![ViewAction::SelectRefreshRateHz(60)]
+        );
+        assert!(!view.refresh_dropdown_open);
     }
 
     #[test]

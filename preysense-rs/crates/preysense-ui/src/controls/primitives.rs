@@ -400,14 +400,9 @@ impl Button {
                 );
                 ThemedIcon::stroke(icon_key).draw(canvas, ir, fg)?;
             } else {
-                let ir = DipRect::new(rect.x + 12.0, rect.center_y() - 7.0, 14.0, 14.0);
-                ThemedIcon::stroke(icon_key).draw(canvas, ir, fg)?;
-                let tr = DipRect::new(
-                    rect.x + 32.0,
-                    rect.y,
-                    (rect.width - 40.0).max(0.0),
-                    rect.height,
-                );
+                let icon_sz = 14.0_f32;
+                let gap = 6.0_f32;
+                let pad_x = 8.0_f32;
                 let fmt = TextFormatSpec::new(
                     TypographyTokens::FONT_FAMILY,
                     TypographyTokens::FONT_SIZE_BODY,
@@ -416,6 +411,23 @@ impl Button {
                 )
                 .with_align(TextAlign::Leading, VerticalAlign::Center)
                 .with_ellipsis(true);
+                let max_text_w = (rect.width - pad_x * 2.0 - icon_sz - gap).max(0.0);
+                let text_w = canvas
+                    .measure_text_spec(&self.label, fmt, max_text_w, rect.height, None)
+                    .map(|m| m.width)
+                    .unwrap_or(0.0)
+                    .min(max_text_w);
+                let group_w = icon_sz + gap + text_w;
+                let start_x = rect.x + ((rect.width - group_w) * 0.5).max(pad_x);
+                let ir = DipRect::new(start_x, rect.center_y() - icon_sz * 0.5, icon_sz, icon_sz);
+                ThemedIcon::stroke(icon_key).draw(canvas, ir, fg)?;
+                let text_x = ir.right() + gap;
+                let tr = DipRect::new(
+                    text_x,
+                    rect.y,
+                    (rect.right() - pad_x - text_x).max(0.0),
+                    rect.height,
+                );
                 canvas.draw_text_spec(&self.label, tr, fmt, fg, None)?;
             }
         } else {

@@ -38,16 +38,18 @@ use preysense_platform::windows::Win32::UI::Input::Ime::{
 use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW,
     DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetClientRect, GetMessageW,
-    GetWindowLongPtrW, GetWindowRect, HWND_MESSAGE, KillTimer, MINMAXINFO, MSG, PostQuitMessage,
-    RegisterClassExW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WINDOWPOS, WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_DESTROY,
-    WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_GETOBJECT,
-    WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE,
-    WM_NCDESTROY, WM_PAINT, WM_PRINT, WM_PRINTCLIENT, WM_RBUTTONUP, WM_SHOWWINDOW, WM_SIZE,
-    WM_THEMECHANGED, WM_TIMER, WM_WINDOWPOSCHANGING, WNDCLASSEXW, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+    GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, HICON, HTCLIENT, HWND_MESSAGE, IDC_ARROW,
+    IMAGE_ICON, KillTimer, LR_DEFAULTCOLOR, LR_SHARED, LoadCursorW, LoadImageW, MINMAXINFO, MSG,
+    PostQuitMessage, RegisterClassExW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_HIDE,
+    SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetCursor,
+    SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WINDOWPOS, WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
+    WM_DWMCOMPOSITIONCHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_GETOBJECT, WM_IME_COMPOSITION,
+    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT,
+    WM_PRINT, WM_PRINTCLIENT, WM_RBUTTONUP, WM_SETCURSOR, WM_SHOWWINDOW, WM_SIZE, WM_THEMECHANGED,
+    WM_TIMER, WM_WINDOWPOSCHANGING, WNDCLASSEXW, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
 };
 use preysense_platform::windows_core::{HSTRING, PCWSTR, w};
 
@@ -523,11 +525,36 @@ fn ensure_classes_registered() {
         // SAFETY: Registers process-wide window classes with `GetModuleHandleW(None)`.
         unsafe {
             let hinst = GetModuleHandleW(None).unwrap_or_default();
+            let arrow = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
+            let app_icon_id = PCWSTR(core::ptr::without_provenance::<u16>(1));
+            let big_icon = LoadImageW(
+                Some(hinst.into()),
+                app_icon_id,
+                IMAGE_ICON,
+                GetSystemMetrics(SM_CXICON),
+                GetSystemMetrics(SM_CYICON),
+                LR_DEFAULTCOLOR | LR_SHARED,
+            )
+            .map(|h| HICON(h.0))
+            .unwrap_or_default();
+            let small_icon = LoadImageW(
+                Some(hinst.into()),
+                app_icon_id,
+                IMAGE_ICON,
+                GetSystemMetrics(SM_CXSMICON),
+                GetSystemMetrics(SM_CYSMICON),
+                LR_DEFAULTCOLOR | LR_SHARED,
+            )
+            .map(|h| HICON(h.0))
+            .unwrap_or(big_icon);
             let wc = WNDCLASSEXW {
                 cbSize: core::mem::size_of::<WNDCLASSEXW>() as u32,
                 style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
                 lpfnWndProc: Some(native_wndproc),
                 hInstance: hinst.into(),
+                hIcon: big_icon,
+                hIconSm: small_icon,
+                hCursor: arrow,
                 lpszClassName: WINDOW_CLASS_NAME,
                 ..Default::default()
             };
@@ -1208,6 +1235,21 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     .handler
                     .on_event(&mut thunk.host, WindowEvent::MotionTick);
                 LRESULT(0)
+            }
+            WM_SETCURSOR => {
+                if (lparam.0 & 0xFFFF) as u32 == HTCLIENT {
+                    // SAFETY: Explicitly assigns standard arrow cursor inside the client area
+                    // so Windows clears the launch `IDC_APPSTARTING` busy pointer.
+                    unsafe {
+                        if let Ok(cursor) = LoadCursorW(None, IDC_ARROW) {
+                            let _ = SetCursor(Some(cursor));
+                        }
+                    }
+                    LRESULT(1)
+                } else {
+                    // SAFETY: Delegates non-client cursor regions to default Win32 handling.
+                    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+                }
             }
             WM_MOUSEMOVE => {
                 let dpi = thunk.host.dpi;

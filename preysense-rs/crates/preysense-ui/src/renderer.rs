@@ -1621,6 +1621,23 @@ impl<'a> Canvas<'a> {
         Ok(())
     }
 
+    pub(crate) fn measure_text_spec(
+        &mut self,
+        text: &str,
+        spec: TextFormatSpec<'_>,
+        max_width: f32,
+        max_height: f32,
+        line_height: Option<f32>,
+    ) -> Result<TextMeasurement, RenderError> {
+        self.text_cache.measure_text_spec(
+            text,
+            spec,
+            max_width.max(1.0),
+            max_height.max(1.0),
+            line_height,
+        )
+    }
+
     pub(crate) fn draw_text_spec(
         &mut self,
         text: &str,

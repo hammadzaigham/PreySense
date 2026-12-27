@@ -14,7 +14,7 @@ pub mod update_window;
 
 pub use battery_window::BatteryWindowView;
 pub use common::{ControlRecord, NativeView, NativeViewWindow, ViewAction, ViewContext, ViewFrame};
-pub use custom_modal::{CustomModalView, ModalKind};
+pub use custom_modal::{CustomModalSpec, CustomModalView, ModalKind};
 pub use custom_theme::CustomThemeView;
 pub use dashboard::DashboardView;
 pub use diagnostics_window::DiagnosticsWindowView;

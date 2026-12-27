@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use preysense_config::schema::{
     AccentColorMode, ConfigurationStore, GameProfile as ConfigGameProfile,
@@ -118,13 +118,14 @@ use crate::update_policy::{
     is_trusted_github_url,
 };
 use crate::views::battery_window::BatterySnapshot;
-use crate::views::common::{ViewAction, ViewContext};
+use crate::views::common::{NativeViewWindow, ViewAction, ViewContext};
 use crate::views::dashboard::{BatteryCardState, DashboardSnapshot};
 use crate::views::diagnostics_window::DiagnosticsSnapshot;
 use crate::views::hotkeys::{HOTKEY_ROW_ORDER, HotkeyRowData, HotkeysSnapshot};
 use crate::views::personalization::PersonalizationSnapshot;
 use crate::views::settings::SettingsSnapshot;
 use crate::views::update_window::UpdateSnapshot;
+use crate::views::{CustomModalSpec, CustomModalView, ModalKind};
 use crate::views_hw::common::{
     HwViewAction, HwViewContext, LightingTargetDevice, OverlayHorizontalAnchor, OverlayOrientation,
     OverlayVerticalAnchor,
@@ -395,7 +396,10 @@ fn next_power_mode(current: PowerMode, power_source: PowerSourceKind) -> PowerMo
     modes[(idx + 1) % modes.len()]
 }
 
-fn build_dashboard_snapshot(state: &AppState) -> DashboardSnapshot {
+fn build_dashboard_snapshot(
+    state: &AppState,
+    accepted_refresh_rate_hz: Option<u32>,
+) -> DashboardSnapshot {
     let snap = state.latest_telemetry.as_ref();
     let battery_state = match state.power_source {
         PowerSourceKind::Ac => {
@@ -439,8 +443,10 @@ fn build_dashboard_snapshot(state: &AppState) -> DashboardSnapshot {
         battery_state,
         temperature_unit: state.temperature_unit,
         update_available: state.update_available,
-        has_pending_refresh_rate: state.pending_refresh_rate_hz.is_some(),
-        selected_refresh_rate_hz: state.pending_refresh_rate_hz.or(Some(240)),
+        selected_refresh_rate_hz: state
+            .pending_refresh_rate_hz
+            .or(accepted_refresh_rate_hz)
+            .or(Some(240)),
         ..DashboardSnapshot::default()
     }
 }
@@ -632,6 +638,14 @@ impl HardwareBackendSlot {
 }
 
 /// Core runtime state shared by headless tests and the live Win32 message loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActiveModalKind {
+    Generic,
+    RefreshRateConfirm,
+}
+
+const REFRESH_CONFIRM_TIMEOUT: Duration = Duration::from_secs(15);
+
 pub struct AppRuntimeCore {
     pub store: Arc<ConfigurationStore>,
     pub log: AppLogSession,
@@ -650,7 +664,10 @@ pub struct AppRuntimeCore {
     game_hook: Option<ForegroundWinEventHook>,
     lighting_host: Option<LightingHost>,
     selected_display_id: String,
+    accepted_refresh_rate_hz: Option<u32>,
     previous_refresh_rate_hz: Option<u32>,
+    refresh_confirm_deadline: Option<Instant>,
+    active_modal: ActiveModalKind,
     run_on_startup: bool,
     preferred_backdrop: BackdropMode,
     reduced_motion: bool,
@@ -755,7 +772,10 @@ impl AppRuntimeCore {
             game_hook: None,
             lighting_host: None,
             selected_display_id: "internal".to_owned(),
+            accepted_refresh_rate_hz: None,
             previous_refresh_rate_hz: None,
+            refresh_confirm_deadline: None,
+            active_modal: ActiveModalKind::Generic,
             run_on_startup: false,
             preferred_backdrop: if is_glass_backdrop_supported() {
                 BackdropMode::GlassAcrylic
@@ -1622,7 +1642,7 @@ impl AppRuntimeCore {
         match surface {
             WindowSurfaceId::Dashboard => {
                 if let Some(dash) = self.windows.dashboard.as_ref() {
-                    let snap = build_dashboard_snapshot(&self.state);
+                    let snap = build_dashboard_snapshot(&self.state, self.accepted_refresh_rate_hz);
                     dash.with_view_mut(|v| v.snapshot = snap);
                 }
             }
@@ -2132,10 +2152,12 @@ impl AppRuntimeCore {
                         .dashboard
                         .as_ref()
                         .and_then(|w| w.with_view(|v| v.snapshot.selected_refresh_rate_hz))
+                        .or(self.accepted_refresh_rate_hz)
                         .unwrap_or(240);
                     self.previous_refresh_rate_hz = Some(prev);
                 }
                 self.state.pending_refresh_rate_hz = Some(hz);
+                self.refresh_confirm_deadline = Some(Instant::now() + REFRESH_CONFIRM_TIMEOUT);
                 let display_id = self.selected_display_id.clone();
                 self.send_command(
                     HardwareCommand::SetDisplayRefreshHz {
@@ -2145,26 +2167,13 @@ impl AppRuntimeCore {
                     Some("display_refresh"),
                 );
                 self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+                self.open_refresh_rate_confirm_dialog();
             }
             ViewAction::KeepRefreshRate => {
-                self.state.pending_refresh_rate_hz = None;
-                self.previous_refresh_rate_hz = None;
-                self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+                self.keep_pending_refresh_rate();
             }
             ViewAction::RevertRefreshRate => {
-                let target = self.previous_refresh_rate_hz.take();
-                self.state.pending_refresh_rate_hz = None;
-                if let Some(prev_hz) = target {
-                    let display_id = self.selected_display_id.clone();
-                    self.send_command(
-                        HardwareCommand::SetDisplayRefreshHz {
-                            display_id,
-                            refresh_hz: prev_hz,
-                        },
-                        Some("display_refresh"),
-                    );
-                }
-                self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+                self.revert_pending_refresh_rate();
             }
             ViewAction::SetRunOnStartup(enabled) => {
                 if !self.simulate_mode {
@@ -2515,14 +2524,32 @@ impl AppRuntimeCore {
                 self.hotkeys_dirty = true;
                 self.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
             }
-            ViewAction::ModalConfirm
-            | ViewAction::ModalSecondary
-            | ViewAction::ModalCancel
-            | ViewAction::ModalDismiss => {
+            ViewAction::ModalConfirm => {
+                if self.active_modal == ActiveModalKind::RefreshRateConfirm {
+                    self.keep_pending_refresh_rate();
+                } else {
+                    self.windows.close_surface(
+                        WindowSurfaceId::CustomModalDialog,
+                        &mut self.state.window_coordinator,
+                    );
+                }
+            }
+            ViewAction::ModalSecondary => {
+                self.active_modal = ActiveModalKind::Generic;
                 self.windows.close_surface(
                     WindowSurfaceId::CustomModalDialog,
                     &mut self.state.window_coordinator,
                 );
+            }
+            ViewAction::ModalCancel | ViewAction::ModalDismiss => {
+                if self.active_modal == ActiveModalKind::RefreshRateConfirm {
+                    self.revert_pending_refresh_rate();
+                } else {
+                    self.windows.close_surface(
+                        WindowSurfaceId::CustomModalDialog,
+                        &mut self.state.window_coordinator,
+                    );
+                }
             }
             ViewAction::ToastDismissed => {
                 self.windows.close_surface(
@@ -3670,6 +3697,77 @@ impl AppRuntimeCore {
         }
     }
 
+    fn open_refresh_rate_confirm_dialog(&mut self) {
+        let tr = |k| preysense_i18n::get(self.locale, k).to_owned();
+        let spec = CustomModalSpec {
+            kind: ModalKind::Confirm,
+            subtitle: tr(preysense_i18n::StringKey::Display),
+            message: tr(preysense_i18n::StringKey::Display_RefreshRateConfirmation),
+            confirm_label: Some(tr(preysense_i18n::StringKey::Display_KeepRefreshRate)),
+            cancel_label: Some(tr(preysense_i18n::StringKey::Display_RevertRefreshRate)),
+            show_cancel: true,
+            is_destructive: false,
+            ..CustomModalSpec::default()
+        };
+        self.active_modal = ActiveModalKind::RefreshRateConfirm;
+        self.windows.close_surface(
+            WindowSurfaceId::CustomModalDialog,
+            &mut self.state.window_coordinator,
+        );
+        let ctx = ViewContext::new(
+            WindowSurfaceId::CustomModalDialog,
+            self.resolve_theme(),
+            self.locale,
+        );
+        self.windows.custom_modal = Some(NativeViewWindow::new(CustomModalView::new(spec), ctx));
+        self.open_window(WindowSurfaceId::CustomModalDialog);
+    }
+
+    fn keep_pending_refresh_rate(&mut self) {
+        if let Some(hz) = self.state.pending_refresh_rate_hz.take() {
+            self.accepted_refresh_rate_hz = Some(hz);
+        }
+        self.previous_refresh_rate_hz = None;
+        self.refresh_confirm_deadline = None;
+        self.active_modal = ActiveModalKind::Generic;
+        self.windows.close_surface(
+            WindowSurfaceId::CustomModalDialog,
+            &mut self.state.window_coordinator,
+        );
+        self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+    }
+
+    fn revert_pending_refresh_rate(&mut self) {
+        let target = self.previous_refresh_rate_hz.take();
+        self.state.pending_refresh_rate_hz = None;
+        self.refresh_confirm_deadline = None;
+        self.active_modal = ActiveModalKind::Generic;
+        if let Some(prev_hz) = target {
+            self.accepted_refresh_rate_hz = Some(prev_hz);
+            let display_id = self.selected_display_id.clone();
+            self.send_command(
+                HardwareCommand::SetDisplayRefreshHz {
+                    display_id,
+                    refresh_hz: prev_hz,
+                },
+                Some("display_refresh"),
+            );
+        }
+        self.windows.close_surface(
+            WindowSurfaceId::CustomModalDialog,
+            &mut self.state.window_coordinator,
+        );
+        self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+    }
+
+    pub fn check_refresh_confirm_timeout(&mut self, now: Instant) {
+        if let Some(deadline) = self.refresh_confirm_deadline
+            && now >= deadline
+        {
+            self.revert_pending_refresh_rate();
+        }
+    }
+
     /// Explicit ordered shutdown: close all 23 windows -> tear down overlay ->
     /// restore simulator/backend state -> flush coalesced config -> stop logger.
     pub fn shutdown(&mut self) {
@@ -3796,8 +3894,16 @@ pub fn run_native_app(options: AppHostOptions) -> i32 {
     let mut msg = MSG::default();
     let mut quit = false;
     while !quit {
-        let timeout_ms = core.store.next_flush_deadline().map_or(INFINITE, |dl| {
-            dl.saturating_duration_since(Instant::now())
+        let now = Instant::now();
+        let next_deadline = match (
+            core.store.next_flush_deadline(),
+            core.refresh_confirm_deadline,
+        ) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let timeout_ms = next_deadline.map_or(INFINITE, |dl| {
+            dl.saturating_duration_since(now)
                 .as_millis()
                 .min(u32::MAX as u128) as u32
         });
@@ -3842,11 +3948,13 @@ pub fn run_native_app(options: AppHostOptions) -> i32 {
             }
         }
 
-        if let Err(err) = core.store.flush_if_due(Instant::now()) {
+        let now = Instant::now();
+        if let Err(err) = core.store.flush_if_due(now) {
             core.log
                 .logger()
                 .error(&format!("Failed to persist preysense.json: {err}"));
         }
+        core.check_refresh_confirm_timeout(now);
 
         for evt in tray.drain_events() {
             if matches!(evt, TrayEvent::HidDeviceChanged { arrived: true })
@@ -4134,15 +4242,22 @@ mod tests {
         };
         let mut core = AppRuntimeCore::open(&opts).expect("open core");
 
-        // Display Keep / Revert single-row confirmation state.
+        // Display Keep / Revert modal dialog state.
         let _ = core.handle_view_action(ViewAction::SelectDisplay("DISPLAY2".into()));
         let _ = core.handle_view_action(ViewAction::SelectRefreshRateHz(60));
         assert_eq!(core.state.pending_refresh_rate_hz, Some(60));
-        let _ = core.handle_view_action(ViewAction::RevertRefreshRate);
+        assert_eq!(core.active_modal, ActiveModalKind::RefreshRateConfirm);
+        assert!(core.windows.custom_modal.is_some());
+        let _ = core.handle_view_action(ViewAction::ModalCancel);
         assert_eq!(core.state.pending_refresh_rate_hz, None);
+        assert_eq!(core.accepted_refresh_rate_hz, Some(240));
+        assert!(core.windows.custom_modal.is_none());
         let _ = core.handle_view_action(ViewAction::SelectRefreshRateHz(165));
-        let _ = core.handle_view_action(ViewAction::KeepRefreshRate);
+        assert_eq!(core.active_modal, ActiveModalKind::RefreshRateConfirm);
+        let _ = core.handle_view_action(ViewAction::ModalConfirm);
         assert_eq!(core.state.pending_refresh_rate_hz, None);
+        assert_eq!(core.accepted_refresh_rate_hz, Some(165));
+        assert!(core.windows.custom_modal.is_none());
 
         // Hotkeys assignment marks dirty for live HotkeyHostSync re-registration.
         let sc = KeyboardShortcut::parse("Ctrl+Alt+F9").expect("shortcut");
@@ -4313,6 +4428,18 @@ mod tests {
         if let Some(h) = core.windows.dashboard.as_ref().and_then(|w| w.hwnd()) {
             dump_hwnd(h, "Dashboard-Graphite");
         }
+        if let Some(win) = core.windows.dashboard.as_ref() {
+            win.with_view_mut(|v| v.set_refresh_dropdown_open(true));
+            if let Some(h) = win.hwnd() {
+                dump_hwnd(h, "Dashboard-Refresh-Dropdown");
+            }
+            win.with_view_mut(|v| v.set_refresh_dropdown_open(false));
+        }
+        core.open_refresh_rate_confirm_dialog();
+        if let Some(h) = core.windows.custom_modal.as_ref().and_then(|w| w.hwnd()) {
+            dump_hwnd(h, "Refresh-Confirm-Dialog");
+        }
+        core.keep_pending_refresh_rate();
         core.open_window(WindowSurfaceId::ModeSettings);
         if let Some(h) = core.windows.mode_settings.as_ref().and_then(|w| w.hwnd()) {
             dump_hwnd(h, "Tuning");
