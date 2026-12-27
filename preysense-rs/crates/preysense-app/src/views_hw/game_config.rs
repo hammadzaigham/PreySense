@@ -24,9 +24,12 @@ use preysense_ui::renderer::{
 use preysense_ui::theme::{RadiiTokens, SpacingTokens, TypographyTokens};
 use preysense_ui::uia::{UiaControlKind, UiaTreeStore};
 
+use super::overlay_settings::PopupLayout;
 use crate::automation_ids;
 use crate::game_config_state::{GameConfigDraft, GameConfigEditor};
 use crate::window_specs::WindowSurfaceId;
+use preysense_ui::window::MouseButton;
+use std::time::Instant;
 
 use super::common::{
     EditorViewport, HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar,
@@ -40,6 +43,153 @@ pub enum GameConfigTab {
     #[default]
     General,
     Performance,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Tab(GameConfigTab),
+    Field(usize),
+    Folder,
+    Art(usize),
+    Expand,
+    Admin,
+    Profile,
+    Mode,
+    ModeItem(usize),
+    Boost,
+    Limits,
+    Slider(usize),
+    Gpu,
+    Fan(FanControlMode),
+    Remove,
+    Save,
+}
+
+pub(super) fn fan_at(rect: DipRect, pt: DipPoint) -> Option<FanControlMode> {
+    if !rect.contains(pt) {
+        return None;
+    }
+    let width = rect.width / 3.0;
+    [
+        FanControlMode::Auto,
+        FanControlMode::Max,
+        FanControlMode::Custom,
+    ]
+    .into_iter()
+    .enumerate()
+    .find_map(|(i, mode)| {
+        DipRect::new(rect.x + i as f32 * width, rect.y, width, rect.height)
+            .contains(pt)
+            .then_some(mode)
+    })
+}
+
+pub(super) fn drag_power(row: &mut CpuPowerLimitSliderRow, track: DipRect, x: f32, commit: bool) {
+    row.slider.state.pressed = !commit;
+    let watts = row.slider.drag_to_x(track, x, Instant::now());
+    if commit {
+        row.slider.end_drag();
+        row.set_watts(Some(watts as u32));
+    }
+}
+
+pub(super) fn cancel_power(row: &mut CpuPowerLimitSliderRow) {
+    row.slider.state.pressed = false;
+    row.slider.end_drag();
+    row.set_watts(row.watts);
+}
+
+struct Layout {
+    viewport: EditorViewport,
+    card: DipRect,
+    tabs: DipRect,
+    fields: [DipRect; 6],
+    folder: DipRect,
+    art: [DipRect; 3],
+    expand: DipRect,
+    admin: DipRect,
+    profile: DipRect,
+    mode: DipRect,
+    boost: DipRect,
+    limits: DipRect,
+    tracks: [DipRect; 2],
+    gpu: DipRect,
+    fan: DipRect,
+}
+
+impl Layout {
+    fn new(bounds: DipRect, viewport: EditorViewport) -> Self {
+        let card = standard_content_rect(
+            bounds,
+            viewport.rect.y - viewport.scroll.scroll_y,
+            viewport.scroll.content_height,
+        );
+        let pad = SpacingTokens::CARD_PADDING;
+        let x = card.x + pad;
+        let w = card.width - 2.0 * pad;
+        let y = card.y + pad;
+        let row = |dy, h| DipRect::new(x, y + dy, w, h);
+        let tabs = standard_content_rect(
+            bounds,
+            bounds.y + SpacingTokens::TITLE_BAR_HEIGHT + 8.0,
+            38.0,
+        );
+        let side_x = x + 102.0;
+        let side_w = (w - 102.0).max(100.0);
+        let art_w = ((side_w - 12.0) / 3.0).max(48.0);
+        let folder = DipRect::new(side_x + side_w - 34.0, y + 84.0, 34.0, 34.0);
+        let art = std::array::from_fn(|i| {
+            DipRect::new(side_x + i as f32 * (art_w + 6.0), y + 130.0, art_w, 32.0)
+        });
+        let expand = row(276.0, 26.0);
+        let half = (w - 12.0) * 0.4;
+        let input = |i: f32| {
+            DipRect::new(
+                x + half + 12.0,
+                expand.y + 54.0 + i * 38.0,
+                w - half - 12.0,
+                32.0,
+            )
+        };
+        let fields = [
+            row(18.0, 34.0),
+            DipRect::new(side_x, folder.y, (side_w - 40.0).max(40.0), 34.0),
+            row(224.0, 34.0),
+            input(0.0),
+            input(1.0),
+            input(2.0),
+        ];
+        Self {
+            viewport,
+            card,
+            tabs,
+            fields,
+            folder,
+            art,
+            expand,
+            admin: row(448.0, 28.0),
+            profile: row(0.0, 28.0),
+            mode: row(36.0, 34.0),
+            boost: row(76.0, 28.0),
+            limits: row(110.0, 28.0),
+            tracks: [row(162.0, 28.0), row(212.0, 28.0)],
+            gpu: row(266.0, 28.0),
+            fan: row(324.0, 38.0),
+        }
+    }
+
+    fn popup(&self, bounds: DipRect) -> PopupLayout {
+        PopupLayout::new(
+            bounds,
+            DipRect::new(
+                self.mode.right() - 180.0,
+                self.mode.y,
+                180.0,
+                self.mode.height,
+            ),
+            PowerMode::ALL.len(),
+        )
+    }
 }
 
 /// View state for `GameConfiguration.Window`.
@@ -60,6 +210,12 @@ pub struct GameConfigView {
     pub pl2_row: CpuPowerLimitSliderRow,
     pub artwork_status: Option<String>,
     pub status_text: Option<String>,
+    mode_open: bool,
+    pressed: Option<Target>,
+    hover: Option<Target>,
+    last_limits: [Option<u32>; 2],
+    last_boost: u8,
+    last_gpu: i32,
     scroll_y: f32,
     pending_actions: Vec<HwViewAction>,
 }
@@ -147,6 +303,13 @@ impl GameConfigView {
             pl2_row,
             artwork_status: None,
             status_text: None,
+            mode_open: false,
+            pressed: None,
+            hover: None,
+            // Keep previous overrides when toggled off. Fresh draft presets match Tuning.
+            last_limits: [Some(45), Some(90)],
+            last_boost: 1,
+            last_gpu: 115,
             scroll_y: 0.0,
             pending_actions: Vec::new(),
         }
@@ -189,7 +352,7 @@ impl GameConfigView {
         self.editor.add_additional_executable(path)
     }
 
-    pub fn click_save(&mut self) {
+    fn sync_fields(&mut self) {
         let non_empty = |text: &str| {
             let trimmed = text.trim();
             (!trimmed.is_empty()).then(|| trimmed.to_string())
@@ -202,6 +365,10 @@ impl GameConfigView {
         self.editor.draft.explicit_working_directory = non_empty(self.working_dir_box.text());
         self.editor.draft.cpu_pl1_watts = self.pl1_row.watts.map(|w| w as i32);
         self.editor.draft.cpu_pl2_watts = self.pl2_row.watts.map(|w| w as i32);
+    }
+
+    pub fn click_save(&mut self) {
+        self.sync_fields();
         if !self.editor.save_enabled() {
             return;
         }
@@ -236,6 +403,187 @@ impl GameConfigView {
     pub fn click_open_folder(&mut self) {
         self.pending_actions
             .push(HwViewAction::OpenGameFolder(self.game_id.clone()));
+    }
+
+    fn layout(&self, bounds: DipRect) -> Layout {
+        Layout::new(bounds, self.viewport(bounds))
+    }
+
+    fn hit(&self, pt: DipPoint, bounds: DipRect, ctx: &HwViewContext) -> Option<Target> {
+        let l = self.layout(bounds);
+        if self.mode_open {
+            return l.popup(bounds).hit(pt).map(Target::ModeItem);
+        }
+        if l.tabs.contains(pt) {
+            return Some(Target::Tab(if pt.x < l.tabs.center_x() {
+                GameConfigTab::General
+            } else {
+                GameConfigTab::Performance
+            }));
+        }
+        if l.viewport.footer.contains(pt) {
+            let buttons = self.footer(ctx).action_rects(l.viewport.footer);
+            if buttons[0].contains(pt) {
+                return Some(Target::Remove);
+            }
+            return (buttons[1].contains(pt) && self.editor.save_enabled()).then_some(Target::Save);
+        }
+        if !l.viewport.rect.contains(pt) {
+            return None;
+        }
+        match self.active_tab {
+            GameConfigTab::General => {
+                let expanded = self.editor.launch_detection_expanded;
+                if let Some(i) = l.fields[..if expanded { 6 } else { 3 }]
+                    .iter()
+                    .position(|r| r.contains(pt))
+                {
+                    return Some(Target::Field(i));
+                }
+                if l.folder.contains(pt) {
+                    return Some(Target::Folder);
+                }
+                if let Some(i) = l.art.iter().position(|r| r.contains(pt)) {
+                    return Some(Target::Art(i));
+                }
+                if l.expand.contains(pt) {
+                    return Some(Target::Expand);
+                }
+                (expanded && l.admin.contains(pt)).then_some(Target::Admin)
+            }
+            GameConfigTab::Performance => {
+                if l.profile.contains(pt) {
+                    return Some(Target::Profile);
+                }
+                if !self.editor.tuning_visible() {
+                    return None;
+                }
+                if let Some(i) = l.tracks.iter().position(|r| r.contains(pt)) {
+                    return Some(Target::Slider(i));
+                }
+                if let Some(mode) = fan_at(l.fan, pt) {
+                    return Some(Target::Fan(mode));
+                }
+                [
+                    (l.mode, Target::Mode),
+                    (l.boost, Target::Boost),
+                    (l.limits, Target::Limits),
+                    (l.gpu, Target::Gpu),
+                ]
+                .into_iter()
+                .find_map(|(r, t)| r.contains(pt).then_some(t))
+            }
+        }
+    }
+
+    fn focus(&mut self, target: Option<Target>) {
+        for (i, field) in [
+            &mut self.display_name_box,
+            &mut self.install_dir_box,
+            &mut self.exe_path_box,
+            &mut self.launch_target_box,
+            &mut self.launch_args_box,
+            &mut self.working_dir_box,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            field.focused = target == Some(Target::Field(i));
+        }
+    }
+
+    fn drag(&mut self, i: usize, x: f32, bounds: DipRect, commit: bool) {
+        let track = self.layout(bounds).tracks[i];
+        let (row, value) = if i == 0 {
+            (&mut self.pl1_row, &mut self.editor.draft.cpu_pl1_watts)
+        } else {
+            (&mut self.pl2_row, &mut self.editor.draft.cpu_pl2_watts)
+        };
+        drag_power(row, track, x, commit);
+        if commit {
+            *value = row.watts.map(|v| v as i32);
+        }
+    }
+
+    fn activate(&mut self, target: Target) {
+        let draft = &mut self.editor.draft;
+        match target {
+            Target::Tab(tab) => {
+                self.active_tab = tab;
+                self.scroll_y = 0.0;
+            }
+            Target::Field(_) => self.focus(Some(target)),
+            Target::Folder => self.click_open_folder(),
+            Target::Art(0) => self.click_browse_artwork(),
+            Target::Art(1) => self.click_refresh_artwork(),
+            Target::Art(_) => self.click_reset_artwork(),
+            Target::Expand => {
+                self.editor.launch_detection_expanded = !self.editor.launch_detection_expanded
+            }
+            Target::Admin => draft.run_as_admin = !draft.run_as_admin,
+            Target::Profile => {
+                draft.enable_game_profile = !draft.enable_game_profile;
+                self.scroll_y = 0.0;
+            }
+            Target::Mode => self.mode_open = true,
+            Target::ModeItem(i) => {
+                self.mode_open = false;
+                draft.power_mode = PowerMode::ALL[i];
+            }
+            Target::Boost => {
+                if let Some(v) = draft.cpu_boost_override.take() {
+                    self.last_boost = v;
+                } else {
+                    draft.cpu_boost_override = Some(self.last_boost);
+                }
+            }
+            Target::Limits => {
+                if draft.cpu_pl1_watts.is_some() || draft.cpu_pl2_watts.is_some() {
+                    self.last_limits = [self.pl1_row.watts.take(), self.pl2_row.watts.take()];
+                } else {
+                    self.pl1_row.set_watts(self.last_limits[0]);
+                    self.pl2_row.set_watts(self.last_limits[1]);
+                }
+                draft.cpu_pl1_watts = self.pl1_row.watts.map(|w| w as i32);
+                draft.cpu_pl2_watts = self.pl2_row.watts.map(|w| w as i32);
+            }
+            Target::Gpu => {
+                if let Some(v) = draft.gpu_power_limit_watts.take() {
+                    self.last_gpu = v;
+                } else {
+                    draft.gpu_power_limit_watts = Some(self.last_gpu);
+                }
+            }
+            Target::Fan(mode) => self.set_fan_override(Some(mode)),
+            Target::Remove => self.click_remove(),
+            Target::Save => self.click_save(),
+            Target::Slider(_) => {}
+        }
+    }
+
+    fn state(&self, target: Target) -> preysense_ui::controls::InteractionState {
+        preysense_ui::controls::InteractionState {
+            hovered: self.hover == Some(target),
+            pressed: self.pressed == Some(target),
+            ..Default::default()
+        }
+    }
+
+    fn footer(&self, ctx: &HwViewContext) -> WindowFooterSurface {
+        let mut remove = Button::subtle_danger(ctx.tr(StringKey::Remove_Game));
+        remove.automation_id = "GameConfiguration.RemoveButton".to_string();
+        let mut save = Button::primary(ctx.tr(StringKey::Save));
+        save.automation_id = "GameConfiguration.SaveButton".to_string();
+        save.icon_key = Some("Lucide.Save");
+        save.state.disabled = !self.editor.save_enabled();
+
+        remove.state.hovered = self.hover == Some(Target::Remove);
+        remove.state.pressed = self.pressed == Some(Target::Remove);
+        save.state.hovered = self.hover == Some(Target::Save);
+        save.state.pressed = self.pressed == Some(Target::Save);
+        WindowFooterSurface {
+            buttons: vec![remove, save],
+        }
     }
 
     const BODY_TOP: f32 = SpacingTokens::TITLE_BAR_HEIGHT + 8.0 + 38.0 + 10.0;
@@ -278,6 +626,88 @@ impl HwViewSurface for GameConfigView {
         EditorViewport::height(Self::BODY_TOP, self.body_height()).min(ctx.max_work_height_dip())
     }
 
+    fn handle_pointer_move(&mut self, pt: DipPoint, bounds: DipRect, ctx: &HwViewContext) -> bool {
+        if let Some(Target::Slider(i)) = self.pressed {
+            self.drag(i, pt.x, bounds, false);
+            return true;
+        }
+        let next = self.hit(pt, bounds, ctx);
+        std::mem::replace(&mut self.hover, next) != next
+    }
+
+    fn handle_pointer_down(
+        &mut self,
+        pt: DipPoint,
+        button: MouseButton,
+        bounds: DipRect,
+        ctx: &HwViewContext,
+    ) -> bool {
+        if button != MouseButton::Left {
+            return false;
+        }
+        if self.display_name_box.focused
+            || self.install_dir_box.focused
+            || self.exe_path_box.focused
+            || self.launch_target_box.focused
+            || self.launch_args_box.focused
+            || self.working_dir_box.focused
+        {
+            self.sync_fields();
+        }
+        self.focus(None);
+        self.pressed = self.hit(pt, bounds, ctx);
+        if self.pressed.is_none() && self.mode_open {
+            self.mode_open = false;
+            return true;
+        }
+        if let Some(Target::Slider(i)) = self.pressed {
+            self.drag(i, pt.x, bounds, false);
+        }
+        true
+    }
+
+    fn handle_pointer_up(
+        &mut self,
+        pt: DipPoint,
+        button: MouseButton,
+        bounds: DipRect,
+        ctx: &HwViewContext,
+    ) -> bool {
+        if button != MouseButton::Left {
+            return false;
+        }
+        let Some(target) = self.pressed.take() else {
+            return false;
+        };
+        if let Target::Slider(i) = target {
+            self.drag(i, pt.x, bounds, true);
+        } else if self.hit(pt, bounds, ctx) == Some(target) {
+            self.activate(target);
+        }
+        true
+    }
+
+    fn handle_key_down(&mut self, vk: u16, _ctx: &HwViewContext) -> bool {
+        if vk == 0x1b && self.mode_open {
+            self.mode_open = false;
+            return true;
+        }
+        false
+    }
+
+    fn on_hidden(&mut self) {
+        if let Some(Target::Slider(i)) = self.pressed.take() {
+            cancel_power(if i == 0 {
+                &mut self.pl1_row
+            } else {
+                &mut self.pl2_row
+            });
+        }
+        self.mode_open = false;
+        self.hover = None;
+        self.focus(None);
+    }
+
     fn handle_mouse_wheel(
         &mut self,
         pt: DipPoint,
@@ -285,6 +715,13 @@ impl HwViewSurface for GameConfigView {
         bounds: DipRect,
         _ctx: &HwViewContext,
     ) -> bool {
+        if self.pressed.is_some() {
+            return false;
+        }
+        if self.mode_open {
+            self.mode_open = false;
+            return true;
+        }
         self.viewport(bounds).wheel(pt, delta, &mut self.scroll_y)
     }
 
@@ -433,19 +870,14 @@ impl HwViewSurface for GameConfigView {
             left_icon: None,
             right_icon: None,
             selected_index: usize::from(self.active_tab == GameConfigTab::Performance),
-            left_state: Default::default(),
-            right_state: Default::default(),
+            left_state: self.state(Target::Tab(GameConfigTab::General)),
+            right_state: self.state(Target::Tab(GameConfigTab::Performance)),
         };
-        let tab_rect = standard_content_rect(bounds, bar.bottom() + 8.0, 38.0);
-        tab_bar.draw(canvas, tab_rect, theme, loc)?;
-
-        let viewport = self.viewport(bounds);
+        let l = self.layout(bounds);
+        tab_bar.draw(canvas, l.tabs, theme, loc)?;
+        let viewport = &l.viewport;
         canvas.push_clip(viewport.rect);
-        let card = standard_content_rect(
-            bounds,
-            viewport.rect.y - viewport.scroll.scroll_y,
-            viewport.scroll.content_height,
-        );
+        let card = l.card;
         canvas.fill_rounded_rect(card, RadiiTokens::CARD, theme.card_bg)?;
 
         match self.active_tab {
@@ -470,12 +902,8 @@ impl HwViewSurface for GameConfigView {
                     None,
                 )?;
                 gy += 18.0;
-                self.display_name_box.draw(
-                    canvas,
-                    DipRect::new(card.x + pad, gy, rw, 34.0),
-                    theme,
-                    loc,
-                )?;
+                self.display_name_box
+                    .draw(canvas, l.fields[0], theme, loc)?;
                 gy += 44.0;
 
                 // Artwork 2:3 preview + Install Directory & Open Folder + Browse/Refresh/Reset
@@ -494,22 +922,12 @@ impl HwViewSurface for GameConfigView {
                     theme.text_secondary,
                     None,
                 )?;
-                self.install_dir_box.draw(
-                    canvas,
-                    DipRect::new(side_x, gy + 22.0, (side_w - 40.0).max(40.0), 34.0),
-                    theme,
-                    loc,
-                )?;
+                self.install_dir_box.draw(canvas, l.fields[1], theme, loc)?;
                 let mut open_folder = Button::new("", ButtonVariant::IconOnly);
                 open_folder.icon_key = Some("Lucide.FolderOpen");
                 open_folder.tooltip = Some(ctx.tr(StringKey::Open_Game_Folder).to_string());
-                open_folder.draw(
-                    canvas,
-                    DipRect::new(side_x + side_w - 34.0, gy + 22.0, 34.0, 34.0),
-                    theme,
-                    loc,
-                )?;
-                let art_btn_w = ((side_w - 12.0) / 3.0).max(48.0);
+                open_folder.state = self.state(Target::Folder);
+                open_folder.draw(canvas, l.folder, theme, loc)?;
                 for (i, (key, icon)) in [
                     (StringKey::Browse, Some("Lucide.FolderOpen")),
                     (StringKey::Refresh, Some("Lucide.RefreshCw")),
@@ -520,17 +938,9 @@ impl HwViewSurface for GameConfigView {
                 {
                     let mut ab = Button::new(ctx.tr(key), ButtonVariant::Standard);
                     ab.icon_key = icon;
-                    ab.draw(
-                        canvas,
-                        DipRect::new(
-                            side_x + i as f32 * (art_btn_w + 6.0),
-                            gy + 68.0,
-                            art_btn_w,
-                            32.0,
-                        ),
-                        theme,
-                        loc,
-                    )?;
+                    ab.state.hovered = self.hover == Some(Target::Art(i));
+                    ab.state.pressed = self.pressed == Some(Target::Art(i));
+                    ab.draw(canvas, l.art[i], theme, loc)?;
                 }
                 if let Some(ref status) = self.artwork_status {
                     canvas.draw_text(
@@ -552,17 +962,12 @@ impl HwViewSurface for GameConfigView {
                     None,
                 )?;
                 gy += 18.0;
-                self.exe_path_box.draw(
-                    canvas,
-                    DipRect::new(card.x + pad, gy, rw, 34.0),
-                    theme,
-                    loc,
-                )?;
+                self.exe_path_box.draw(canvas, l.fields[2], theme, loc)?;
                 gy += 44.0;
 
                 // Launch & Detection collapsible expander
                 draw_separator(canvas, card.x + pad, gy, rw, theme)?;
-                gy += 8.0;
+                gy = l.expand.y;
                 let chevron = if self.editor.launch_detection_expanded {
                     "Lucide.ChevronDown"
                 } else {
@@ -609,7 +1014,7 @@ impl HwViewSurface for GameConfigView {
                     )?;
                     gy += 24.0;
 
-                    for (bx, label_key, placeholder_key) in [
+                    for (i, (bx, label_key, placeholder_key)) in [
                         (
                             &self.launch_target_box,
                             StringKey::Launch_Target,
@@ -625,7 +1030,10 @@ impl HwViewSurface for GameConfigView {
                             StringKey::Working_Directory,
                             StringKey::Automatic,
                         ),
-                    ] {
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
                         let half = (rw - 12.0) * 0.4;
                         canvas.draw_text(
                             ctx.tr(label_key),
@@ -636,12 +1044,7 @@ impl HwViewSurface for GameConfigView {
                         )?;
                         let mut input = bx.clone();
                         input.placeholder = ctx.tr(placeholder_key).to_string();
-                        input.draw(
-                            canvas,
-                            DipRect::new(card.x + pad + half + 12.0, gy, rw - half - 12.0, 32.0),
-                            theme,
-                            loc,
-                        )?;
+                        input.draw(canvas, l.fields[i + 3], theme, loc)?;
                         gy += 38.0;
                     }
 
@@ -653,21 +1056,15 @@ impl HwViewSurface for GameConfigView {
                             checked: self.editor.draft.run_as_admin,
                             on_text: None,
                             off_text: None,
-                            state: Default::default(),
+                            state: self.state(Target::Admin),
                             automation_id: "GameConfiguration.RunAsAdminSwitch".to_string(),
                         },
                     };
-                    admin.draw(
-                        canvas,
-                        DipRect::new(card.x + pad, gy + 4.0, rw, 28.0),
-                        theme,
-                        loc,
-                    )?;
+                    admin.draw(canvas, l.admin, theme, loc)?;
                 }
             }
             GameConfigTab::Performance => {
                 let rw = card.width - pad * 2.0;
-                let mut py = card.y + pad;
                 let en = SettingSwitchRow {
                     title: ctx.tr(StringKey::Enable_Game_Profile).to_string(),
                     icon_key: Some("Lucide.CircleCheck"),
@@ -676,15 +1073,14 @@ impl HwViewSurface for GameConfigView {
                         checked: self.editor.draft.enable_game_profile,
                         on_text: None,
                         off_text: None,
-                        state: Default::default(),
+                        state: self.state(Target::Profile),
                         automation_id: "GameConfiguration.EnabledSwitch".to_string(),
                     },
                 };
-                en.draw(canvas, DipRect::new(card.x + pad, py, rw, 28.0), theme, loc)?;
-                py += 36.0;
+                en.draw(canvas, l.profile, theme, loc)?;
 
                 if self.editor.tuning_visible() {
-                    draw_separator(canvas, card.x + pad, py - 4.0, rw, theme)?;
+                    draw_separator(canvas, card.x + pad, l.mode.y - 4.0, rw, theme)?;
                     let mode_dd = SettingDropdownRow {
                         title: ctx.tr(StringKey::Performance_Mode).to_string(),
                         state_text: String::new(),
@@ -695,28 +1091,45 @@ impl HwViewSurface for GameConfigView {
                             .collect(),
                         selected_index: power_mode_to_index(self.editor.draft.power_mode),
                         min_dropdown_width: 180.0,
-                        popup_open: false,
+                        popup_open: self.mode_open,
                         can_reset: false,
-                        state: Default::default(),
+                        state: self.state(Target::Mode),
                         automation_id: "GameConfiguration.PerformanceModeDropdown".to_string(),
                     };
-                    mode_dd.draw(canvas, DipRect::new(card.x + pad, py, rw, 34.0), theme, loc)?;
-                    py += 40.0;
+                    mode_dd.draw(canvas, l.mode, theme, loc)?;
 
                     let boost_sw = SettingSwitchRow {
-                        title: ctx.tr(StringKey::Game_Override_CPU_Boost).to_string(),
+                        title: match self.editor.draft.cpu_boost_override.and_then(|i| {
+                            [
+                                StringKey::Disabled,
+                                StringKey::Enabled,
+                                StringKey::Aggressive,
+                                StringKey::Efficient_Enabled,
+                                StringKey::Efficient_Aggressive,
+                                StringKey::Aggressive_At_Guaranteed,
+                                StringKey::Efficient_Aggressive_At_Guaranteed,
+                            ]
+                            .get(i as usize)
+                            .copied()
+                        }) {
+                            Some(key) => format!(
+                                "{} · {}",
+                                ctx.tr(StringKey::Game_Override_CPU_Boost),
+                                ctx.tr(key)
+                            ),
+                            None => ctx.tr(StringKey::Game_Override_CPU_Boost).to_string(),
+                        },
                         icon_key: Some("Lucide.Rocket"),
                         warning_tooltip: None,
                         switch: RectangularSwitch {
                             checked: self.editor.draft.cpu_boost_override.is_some(),
                             on_text: None,
                             off_text: None,
-                            state: Default::default(),
+                            state: self.state(Target::Boost),
                             automation_id: "GameConfiguration.OverrideCpuBoostSwitch".to_string(),
                         },
                     };
-                    boost_sw.draw(canvas, DipRect::new(card.x + pad, py, rw, 28.0), theme, loc)?;
-                    py += 34.0;
+                    boost_sw.draw(canvas, l.boost, theme, loc)?;
 
                     let cpu_limits_sw = SettingSwitchRow {
                         title: ctx.tr(StringKey::Game_Override_CPU_Limits).to_string(),
@@ -727,39 +1140,33 @@ impl HwViewSurface for GameConfigView {
                                 || self.editor.draft.cpu_pl2_watts.is_some(),
                             on_text: None,
                             off_text: None,
-                            state: Default::default(),
+                            state: self.state(Target::Limits),
                             automation_id: "GameConfiguration.OverrideCpuLimitsSwitch".to_string(),
                         },
                     };
-                    cpu_limits_sw.draw(
-                        canvas,
-                        DipRect::new(card.x + pad, py, rw, 28.0),
-                        theme,
-                        loc,
-                    )?;
-                    py += 32.0;
+                    cpu_limits_sw.draw(canvas, l.limits, theme, loc)?;
 
                     let mut pl1 = self.pl1_row.slider.clone();
+                    pl1.state.hovered = self.hover == Some(Target::Slider(0));
                     pl1.title = ctx.tr(StringKey::Sustained_Long_Power_PL1).to_string();
                     pl1.draw(
                         canvas,
-                        DipRect::new(card.x + pad, py, rw, 20.0),
-                        DipRect::new(card.x + pad, py + 20.0, rw, 28.0),
+                        DipRect::new(card.x + pad, l.tracks[0].y - 20.0, rw, 20.0),
+                        l.tracks[0],
                         theme,
                         loc,
                     )?;
-                    py += 50.0;
 
                     let mut pl2 = self.pl2_row.slider.clone();
+                    pl2.state.hovered = self.hover == Some(Target::Slider(1));
                     pl2.title = ctx.tr(StringKey::Burst_Peak_Power_PL2).to_string();
                     pl2.draw(
                         canvas,
-                        DipRect::new(card.x + pad, py, rw, 20.0),
-                        DipRect::new(card.x + pad, py + 20.0, rw, 28.0),
+                        DipRect::new(card.x + pad, l.tracks[1].y - 20.0, rw, 20.0),
+                        l.tracks[1],
                         theme,
                         loc,
                     )?;
-                    py += 52.0;
 
                     let tau_fmt = TextFormatKey::new(
                         TypographyTokens::FONT_FAMILY,
@@ -775,27 +1182,31 @@ impl HwViewSurface for GameConfigView {
                     };
                     canvas.draw_text(
                         &tau_text,
-                        DipRect::new(card.x + pad, py, rw, 18.0),
+                        DipRect::new(card.x + pad, l.gpu.y - 22.0, rw, 18.0),
                         &tau_fmt,
                         theme.text_secondary,
                         None,
                     )?;
-                    py += 22.0;
 
                     let gpu_sw = SettingSwitchRow {
-                        title: ctx.tr(StringKey::Game_Override_GPU_Limit).to_string(),
+                        title: match self.editor.draft.gpu_power_limit_watts {
+                            Some(watts) => format!(
+                                "{} · {watts} W",
+                                ctx.tr(StringKey::Game_Override_GPU_Limit)
+                            ),
+                            None => ctx.tr(StringKey::Game_Override_GPU_Limit).to_string(),
+                        },
                         icon_key: Some("Lucide.CircuitBoard"),
                         warning_tooltip: None,
                         switch: RectangularSwitch {
                             checked: self.editor.draft.gpu_power_limit_watts.is_some(),
                             on_text: None,
                             off_text: None,
-                            state: Default::default(),
+                            state: self.state(Target::Gpu),
                             automation_id: "GameConfiguration.OverrideGpuLimitSwitch".to_string(),
                         },
                     };
-                    gpu_sw.draw(canvas, DipRect::new(card.x + pad, py, rw, 28.0), theme, loc)?;
-                    py += 34.0;
+                    gpu_sw.draw(canvas, l.gpu, theme, loc)?;
 
                     let fan_hdr_fmt = TextFormatKey::new(
                         TypographyTokens::FONT_FAMILY,
@@ -806,12 +1217,11 @@ impl HwViewSurface for GameConfigView {
                     .with_align(TextAlign::Leading, VerticalAlign::Center);
                     canvas.draw_text(
                         ctx.tr(StringKey::Game_Override_Fan_Control),
-                        DipRect::new(card.x + pad, py, rw, 20.0),
+                        DipRect::new(card.x + pad, l.fan.y - 24.0, rw, 20.0),
                         &fan_hdr_fmt,
                         theme.text_primary,
                         None,
                     )?;
-                    py += 24.0;
 
                     let fan_tabs = SegmentedTabs {
                         labels: vec![
@@ -827,29 +1237,114 @@ impl HwViewSurface for GameConfigView {
                         gap_dip: 0.0,
                         states: vec![Default::default(); 3],
                     };
-                    fan_tabs.draw(canvas, DipRect::new(card.x + pad, py, rw, 38.0), theme, loc)?;
+                    fan_tabs.draw(canvas, l.fan, theme, loc)?;
                 }
             }
         }
 
         canvas.pop_clip();
         viewport.draw_scrollbar(canvas, theme)?;
-        let mut remove = Button::subtle_danger(ctx.tr(StringKey::Remove_Game));
-        remove.automation_id = "GameConfiguration.RemoveButton".to_string();
-        let mut save = Button::primary(ctx.tr(StringKey::Save));
-        save.automation_id = "GameConfiguration.SaveButton".to_string();
-        save.icon_key = Some("Lucide.Save");
-        save.state.disabled = !self.editor.save_enabled();
-        let footer = WindowFooterSurface {
-            buttons: vec![remove, save],
-        };
-        footer.draw(canvas, viewport.footer, theme, loc)
+        self.footer(ctx).draw(canvas, viewport.footer, theme, loc)?;
+        if self.mode_open {
+            let hovered = if let Some(Target::ModeItem(i)) = self.hover {
+                Some(i)
+            } else {
+                None
+            };
+            l.popup(bounds).draw(
+                canvas,
+                ctx,
+                Some(power_mode_to_index(self.editor.draft.power_mode)),
+                hovered,
+                |i| power_mode_label(PowerMode::ALL[i], ctx).to_string(),
+            )?;
+        }
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::overlay_settings::click;
     use super::*;
+
+    #[test]
+    fn general_actions_and_expanded_controls_use_scrolled_layout() {
+        let mut v = GameConfigView::new("a", GameConfigView::default_draft("Demo", "demo.exe"));
+        let ctx = HwViewContext::default();
+        let b = DipRect::new(0.0, 0.0, 600.0, 475.0);
+        let l = v.layout(b);
+        click(&mut v, b, l.fields[0]);
+        assert!(v.display_name_box.focused);
+        click(&mut v, b, l.folder);
+        for r in l.art {
+            click(&mut v, b, r);
+        }
+        click(&mut v, b, l.expand);
+        assert!(v.editor.launch_detection_expanded);
+        v.handle_mouse_wheel(DipPoint::new(100.0, 200.0), -10.0, b, &ctx);
+        let l = v.layout(b);
+        click(&mut v, b, l.admin);
+        assert!(v.editor.draft.run_as_admin);
+        let buttons = v.footer(&ctx).action_rects(l.viewport.footer);
+        click(&mut v, b, buttons[0]);
+        assert_eq!(
+            v.drain_actions(),
+            vec![
+                HwViewAction::OpenGameFolder("a".into()),
+                HwViewAction::BrowseArtwork("a".into()),
+                HwViewAction::RefreshArtwork("a".into()),
+                HwViewAction::ResetArtwork("a".into()),
+                HwViewAction::RemoveGame("a".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn tuning_drag_is_draft_until_release_then_saved_with_selected_mode() {
+        let mut v = GameConfigView::new("a", GameConfigView::default_draft("Demo", "demo.exe"));
+        let ctx = HwViewContext::default();
+        let b = DipRect::new(0.0, 0.0, 600.0, 655.0);
+        let l = v.layout(b);
+        click(
+            &mut v,
+            b,
+            DipRect::new(l.tabs.right() - 10.0, l.tabs.y, 6.0, 20.0),
+        );
+        assert_eq!(v.active_tab, GameConfigTab::Performance);
+        click(&mut v, b, l.mode);
+        click(&mut v, b, l.popup(b).row(0));
+        click(&mut v, b, l.boost);
+        click(&mut v, b, l.gpu);
+        click(&mut v, b, l.limits);
+        let r = l.tracks[0];
+        let pt = DipPoint::new(r.center_x(), r.center_y());
+        let end = DipPoint::new(r.right() + 5.0, r.bottom());
+        v.handle_pointer_down(pt, MouseButton::Left, b, &ctx);
+        v.handle_pointer_move(end, b, &ctx);
+        assert_eq!(v.pl1_row.slider.draft_value, 250.0);
+        assert_ne!(v.pl1_row.watts, Some(250));
+        v.handle_pointer_up(end, MouseButton::Left, b, &ctx);
+        click(&mut v, b, l.limits);
+        assert_eq!(v.editor.draft.cpu_pl1_watts, None);
+        click(&mut v, b, l.limits);
+        click(&mut v, b, l.fan);
+        click(&mut v, b, l.profile);
+        click(&mut v, b, r);
+        assert_eq!(v.editor.draft.cpu_pl1_watts, Some(250));
+        click(&mut v, b, l.profile);
+        assert!(v.drain_actions().is_empty());
+        let save = v.footer(&ctx).action_rects(l.viewport.footer)[1];
+        click(&mut v, b, save);
+        let HwViewAction::SaveGameConfig { draft, .. } = v.drain_actions().remove(0) else {
+            panic!("expected save");
+        };
+        assert_eq!(draft.cpu_pl1_watts, Some(250));
+        assert!(draft.cpu_pl2_watts.unwrap() < 250);
+        assert_eq!(draft.power_mode, PowerMode::ALL[0]);
+        assert!(draft.cpu_boost_override.is_some() && draft.gpu_power_limit_watts.is_some());
+        assert_eq!(draft.fan_mode_override, Some(FanControlMode::Max));
+    }
 
     #[test]
     fn defaults_run_as_admin_false_collapses_launch_detection_and_preview_has_no_overlays() {

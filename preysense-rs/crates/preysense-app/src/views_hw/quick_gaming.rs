@@ -15,7 +15,7 @@ use std::time::Instant;
 use preysense_contracts::FanControlMode;
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{
-    Button, ButtonVariant, CpuPowerLimitSliderRow, GameCardItem, PortraitGameCard,
+    Button, ButtonVariant, CardAction, CpuPowerLimitSliderRow, GameCardItem, PortraitGameCard,
     RectangularSwitch, SearchBox, SegmentedTabs, SettingSwitchRow, VirtualPortraitGrid,
     WindowTitleBar,
 };
@@ -24,6 +24,8 @@ use preysense_ui::renderer::{Canvas, RenderError};
 use preysense_ui::theme::{RadiiTokens, SpacingTokens};
 use preysense_ui::uia::{UiaControlKind, UiaTreeStore};
 
+use super::game_config::{cancel_power, drag_power, fan_at};
+use super::games::GridPointer;
 use crate::automation_ids;
 use crate::controller_input::ControllerNavAction;
 use crate::game_config_state::{GameConfigDraft, GameConfigEditor};
@@ -31,6 +33,7 @@ use crate::game_library_view_state::{
     LAUNCHER_COLUMNS, LAUNCHER_DEFAULT_ROWS, compute_portrait_grid_metrics,
 };
 use crate::window_specs::WindowSurfaceId;
+use preysense_ui::window::MouseButton;
 
 use super::artwork_cache::PortraitArtworkCache;
 use super::common::{
@@ -46,6 +49,126 @@ pub enum QuickGamingMode {
     #[default]
     Launcher,
     Tuning,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Search,
+    Profile,
+    Slider(usize),
+    Fan(FanControlMode),
+    Save,
+}
+
+struct LauncherLayout {
+    search: DipRect,
+    grid: DipRect,
+}
+struct TuningLayout {
+    viewport: EditorViewport,
+    card: DipRect,
+    profile: DipRect,
+    tracks: [DipRect; 2],
+    fan: DipRect,
+}
+
+impl QuickGamingView {
+    fn launcher_layout(&self, bounds: DipRect) -> LauncherLayout {
+        let search = standard_content_rect(
+            bounds,
+            bounds.y + SpacingTokens::TITLE_BAR_HEIGHT + 14.0,
+            34.0,
+        );
+        let w = self.grid.layout.grid_content_width();
+        let y = search.bottom() + 12.0;
+        let grid = DipRect::new(
+            bounds.center_x() - w * 0.5,
+            y,
+            w,
+            (bounds.bottom() - y).max(0.0),
+        );
+        LauncherLayout { search, grid }
+    }
+
+    fn tuning_layout(&self, bounds: DipRect) -> TuningLayout {
+        let viewport = self.tuning_viewport(bounds);
+        let card = standard_content_rect(
+            bounds,
+            viewport.rect.y - viewport.scroll.scroll_y,
+            Self::TUNING_CARD_HEIGHT,
+        );
+        let pad = SpacingTokens::CARD_PADDING;
+        let x = card.x + pad;
+        let y = card.y + pad;
+        let w = card.width - pad * 2.0;
+        let profile = DipRect::new(x + 50.0, y + 16.0, w - 50.0, 28.0);
+        let tracks = [100.0, 158.0].map(|dy| DipRect::new(x, y + dy, w, 30.0));
+        let fan = DipRect::new(x, y + 204.0, w, 38.0);
+        TuningLayout {
+            viewport,
+            card,
+            profile,
+            tracks,
+            fan,
+        }
+    }
+
+    fn hit(&self, pt: DipPoint, bounds: DipRect) -> Option<Target> {
+        if self.mode == QuickGamingMode::Launcher {
+            return self
+                .launcher_layout(bounds)
+                .search
+                .contains(pt)
+                .then_some(Target::Search);
+        }
+        let editor = self.tuning_editor.as_ref()?;
+        let l = self.tuning_layout(bounds);
+        if l.viewport.footer.contains(pt) && editor.is_dirty() {
+            return Some(Target::Save);
+        }
+        if !l.viewport.rect.contains(pt) {
+            return None;
+        }
+        if l.profile.contains(pt) {
+            return Some(Target::Profile);
+        }
+        if !editor.tuning_visible() {
+            return None;
+        }
+        if let Some(i) = l.tracks.iter().position(|r| r.contains(pt)) {
+            return Some(Target::Slider(i));
+        }
+        fan_at(l.fan, pt).map(Target::Fan)
+    }
+
+    fn drag(&mut self, i: usize, x: f32, bounds: DipRect, commit: bool) {
+        let track = self.tuning_layout(bounds).tracks[i];
+        let Some(ed) = self.tuning_editor.as_mut() else {
+            return;
+        };
+        let (row, value) = if i == 0 {
+            (&mut self.pl1_row, &mut ed.draft.cpu_pl1_watts)
+        } else {
+            (&mut self.pl2_row, &mut ed.draft.cpu_pl2_watts)
+        };
+        drag_power(row, track, x, commit);
+        if commit {
+            *value = row.watts.map(|v| v as i32);
+        }
+    }
+
+    fn reset_pointer(&mut self) {
+        if let Some(Target::Slider(i)) = self.pressed.take() {
+            cancel_power(if i == 0 {
+                &mut self.pl1_row
+            } else {
+                &mut self.pl2_row
+            });
+        }
+        self.hover = None;
+        self.pointer.reset(&mut self.grid);
+        self.search_box.inner.focused = false;
+    }
 }
 
 /// View state for `QuickGaming.Window`.
@@ -66,6 +189,9 @@ pub struct QuickGamingView {
     pub pl2_row: CpuPowerLimitSliderRow,
     pub status_text: Option<String>,
     pub show_retry: bool,
+    pointer: GridPointer,
+    pressed: Option<Target>,
+    hover: Option<Target>,
     tuning_scroll_y: f32,
     pending_actions: Vec<HwViewAction>,
 }
@@ -121,6 +247,9 @@ impl QuickGamingView {
             pl2_row,
             status_text: None,
             show_retry: false,
+            pointer: GridPointer::default(),
+            pressed: None,
+            hover: None,
             tuning_scroll_y: 0.0,
             pending_actions: Vec::new(),
         }
@@ -132,6 +261,9 @@ impl QuickGamingView {
         self.controller
             .set_active(active && self.mode == QuickGamingMode::Launcher, now);
         self.artwork_cache.set_active(active);
+        if !active {
+            self.reset_pointer();
+        }
         if active && self.mode == QuickGamingMode::Launcher && !self.grid.items.is_empty() {
             // Focus Search Games with caret ready for typing on Predator+G open.
             self.search_box.inner.focused = true;
@@ -140,6 +272,7 @@ impl QuickGamingView {
     }
 
     pub fn set_launcher_items(&mut self, items: Vec<GameCardItem>) {
+        self.pointer.reset(&mut self.grid);
         self.grid.items = items
             .into_iter()
             .map(|item| {
@@ -153,6 +286,7 @@ impl QuickGamingView {
     }
 
     pub fn enter_tuning_mode(&mut self, game_id: String, draft: GameConfigDraft, now: Instant) {
+        self.reset_pointer();
         self.mode = QuickGamingMode::Tuning;
         self.tuning_scroll_y = 0.0;
         self.controller.set_active(false, now);
@@ -317,6 +451,95 @@ impl HwViewSurface for QuickGamingView {
         }
     }
 
+    fn handle_pointer_move(&mut self, pt: DipPoint, bounds: DipRect, _ctx: &HwViewContext) -> bool {
+        if self.mode == QuickGamingMode::Launcher {
+            let grid = self.launcher_layout(bounds).grid;
+            return self.pointer.hover(&mut self.grid, grid, pt);
+        }
+        if let Some(Target::Slider(i)) = self.pressed {
+            self.drag(i, pt.x, bounds, false);
+            return true;
+        }
+        let next = self.hit(pt, bounds);
+        std::mem::replace(&mut self.hover, next) != next
+    }
+
+    fn handle_pointer_down(
+        &mut self,
+        pt: DipPoint,
+        button: MouseButton,
+        bounds: DipRect,
+        _ctx: &HwViewContext,
+    ) -> bool {
+        self.pressed = self.hit(pt, bounds).filter(|_| button == MouseButton::Left);
+        if self.mode == QuickGamingMode::Launcher {
+            let grid = self.launcher_layout(bounds).grid;
+            self.set_focus_index(None);
+            self.search_box.inner.focused = self.pressed == Some(Target::Search);
+            self.pointer.down(&mut self.grid, grid, pt, button);
+            return true;
+        }
+        if let Some(Target::Slider(i)) = self.pressed {
+            self.drag(i, pt.x, bounds, false);
+        }
+        self.pressed.is_some()
+    }
+
+    fn handle_pointer_up(
+        &mut self,
+        pt: DipPoint,
+        button: MouseButton,
+        bounds: DipRect,
+        _ctx: &HwViewContext,
+    ) -> bool {
+        if self.mode == QuickGamingMode::Launcher {
+            let l = self.launcher_layout(bounds);
+            if self.pressed.take() == Some(Target::Search)
+                && button == MouseButton::Left
+                && l.search.contains(pt)
+            {
+                self.search_box.handle_click(l.search, pt);
+                return true;
+            }
+            let Some((action, id)) = self.pointer.up(&mut self.grid, l.grid, pt, button) else {
+                return false;
+            };
+            self.pending_actions.push(match action {
+                CardAction::Launch => HwViewAction::LaunchGame(id),
+                CardAction::Configure => HwViewAction::OpenGameConfig(id),
+                CardAction::ToggleFavorite => {
+                    if let Some(card) = self.grid.items.iter_mut().find(|c| c.item.id == id) {
+                        card.item.is_favorite = !card.item.is_favorite;
+                    }
+                    HwViewAction::ToggleFavorite(id)
+                }
+            });
+            return true;
+        }
+        if button != MouseButton::Left {
+            return false;
+        }
+        let Some(target) = self.pressed.take() else {
+            return false;
+        };
+        if let Target::Slider(i) = target {
+            self.drag(i, pt.x, bounds, true);
+            return true;
+        }
+        if self.hit(pt, bounds) != Some(target) {
+            return true;
+        }
+        if let Some(ed) = &mut self.tuning_editor {
+            match target {
+                Target::Profile => ed.draft.enable_game_profile = !ed.draft.enable_game_profile,
+                Target::Fan(mode) => ed.draft.fan_mode_override = Some(mode),
+                Target::Save => self.save_tuning_profile(),
+                _ => {}
+            }
+        }
+        true
+    }
+
     fn handle_mouse_wheel(
         &mut self,
         pt: DipPoint,
@@ -324,7 +547,11 @@ impl HwViewSurface for QuickGamingView {
         bounds: DipRect,
         _ctx: &HwViewContext,
     ) -> bool {
-        self.mode == QuickGamingMode::Tuning
+        if self.mode == QuickGamingMode::Launcher {
+            let grid = self.launcher_layout(bounds).grid;
+            return self.pointer.wheel(&mut self.grid, grid, pt, delta);
+        }
+        self.pressed.is_none()
             && self
                 .tuning_viewport(bounds)
                 .wheel(pt, delta, &mut self.tuning_scroll_y)
@@ -452,24 +679,23 @@ impl HwViewSurface for QuickGamingView {
 
         match self.mode {
             QuickGamingMode::Launcher => {
-                let search = standard_content_rect(bounds, bar.bottom() + 14.0, 34.0);
-                ctx.draw_game_search(&self.search_box, canvas, search)?;
-                let origin = DipPoint::new(
-                    bounds.x + (bounds.width - self.grid.layout.grid_content_width()) * 0.5,
-                    search.bottom() + 12.0,
-                );
-                let avail_h = (bounds.bottom() - origin.y).max(0.0);
-                draw_clamped_portrait_grid(&self.grid, canvas, origin, avail_h, theme, loc)?;
+                let l = self.launcher_layout(bounds);
+                ctx.draw_game_search(&self.search_box, canvas, l.search)?;
+                draw_clamped_portrait_grid(
+                    &self.grid,
+                    canvas,
+                    DipPoint::new(l.grid.x, l.grid.y),
+                    l.grid.height,
+                    theme,
+                    loc,
+                )?;
             }
             QuickGamingMode::Tuning => {
                 let pad = SpacingTokens::CARD_PADDING;
-                let viewport = self.tuning_viewport(bounds);
+                let l = self.tuning_layout(bounds);
+                let viewport = &l.viewport;
                 canvas.push_clip(viewport.rect);
-                let card = standard_content_rect(
-                    bounds,
-                    viewport.rect.y - viewport.scroll.scroll_y,
-                    Self::TUNING_CARD_HEIGHT,
-                );
+                let card = l.card;
                 canvas.fill_rounded_rect(card, RadiiTokens::CARD, theme.card_bg)?;
                 self.active_preview_card.draw(
                     canvas,
@@ -488,31 +714,31 @@ impl HwViewSurface for QuickGamingView {
                             checked: enabled,
                             on_text: None,
                             off_text: None,
-                            state: Default::default(),
+                            state: preysense_ui::controls::InteractionState {
+                                hovered: self.hover == Some(Target::Profile),
+                                ..Default::default()
+                            },
                             automation_id: "QuickGaming.ProfileEnabled".to_string(),
                         },
                     };
-                    en.draw(
-                        canvas,
-                        DipRect::new(card.x + pad + 50.0, card.y + pad + 16.0, rw - 50.0, 28.0),
-                        theme,
-                        loc,
-                    )?;
+                    en.draw(canvas, l.profile, theme, loc)?;
                     let mut pl1 = self.pl1_row.slider.clone();
                     pl1.state.disabled = !enabled;
+                    pl1.state.hovered = self.hover == Some(Target::Slider(0));
                     pl1.draw(
                         canvas,
                         DipRect::new(card.x + pad, card.y + pad + 78.0, rw, 22.0),
-                        DipRect::new(card.x + pad, card.y + pad + 100.0, rw, 30.0),
+                        l.tracks[0],
                         theme,
                         loc,
                     )?;
                     let mut pl2 = self.pl2_row.slider.clone();
                     pl2.state.disabled = !enabled;
+                    pl2.state.hovered = self.hover == Some(Target::Slider(1));
                     pl2.draw(
                         canvas,
                         DipRect::new(card.x + pad, card.y + pad + 136.0, rw, 22.0),
-                        DipRect::new(card.x + pad, card.y + pad + 158.0, rw, 30.0),
+                        l.tracks[1],
                         theme,
                         loc,
                     )?;
@@ -534,12 +760,7 @@ impl HwViewSurface for QuickGamingView {
                         gap_dip: 0.0,
                         states: vec![disabled_state; 3],
                     };
-                    tabs.draw(
-                        canvas,
-                        DipRect::new(card.x + pad, card.y + pad + 204.0, rw, 38.0),
-                        theme,
-                        loc,
-                    )?;
+                    tabs.draw(canvas, l.fan, theme, loc)?;
                 }
                 canvas.pop_clip();
                 viewport.draw_scrollbar(canvas, theme)?;
@@ -549,6 +770,8 @@ impl HwViewSurface for QuickGamingView {
                 );
                 save.icon_key = Some("Lucide.Save");
                 save.state.disabled = !self.tuning_editor.as_ref().is_some_and(|e| e.is_dirty());
+                save.state.hovered = self.hover == Some(Target::Save);
+                save.state.pressed = self.pressed == Some(Target::Save);
                 save.draw(canvas, viewport.footer, theme, loc)?;
             }
         }
@@ -558,7 +781,73 @@ impl HwViewSurface for QuickGamingView {
 
 #[cfg(test)]
 mod tests {
+    use super::super::overlay_settings::click;
     use super::*;
+
+    #[test]
+    fn launcher_clicks_follow_centered_short_row_after_scroll() {
+        let mut v = QuickGamingView::new();
+        v.set_launcher_items(
+            (0..4)
+                .map(|i| GameCardItem {
+                    id: i.to_string(),
+                    display_name: "Demo".into(),
+                    is_favorite: false,
+                    has_artwork: false,
+                    has_app_icon: false,
+                })
+                .collect(),
+        );
+        let b = DipRect::new(0.0, 0.0, 576.0, 390.0);
+        let l = v.launcher_layout(b);
+        click(&mut v, b, l.search);
+        assert!(v.search_box.inner.focused);
+        let pt = DipPoint::new(l.grid.center_x(), l.grid.center_y());
+        assert!(v.handle_mouse_wheel(pt, -1.0, b, &HwViewContext::default()));
+        click(&mut v, b, l.grid);
+        assert_eq!(
+            v.drain_actions(),
+            vec![HwViewAction::LaunchGame("3".into())]
+        );
+    }
+
+    #[test]
+    fn tuning_enforces_disabled_state_then_commits_drag_and_saves() {
+        let mut v = QuickGamingView::new();
+        let draft = super::super::game_config::GameConfigView::default_draft("Demo", "demo.exe");
+        v.enter_tuning_mode("g".into(), draft, Instant::now());
+        let ctx = HwViewContext::default();
+        let b = DipRect::new(0.0, 0.0, 576.0, v.measure_height_dip(&ctx));
+        let l = v.tuning_layout(b);
+        click(&mut v, b, l.profile);
+        click(&mut v, b, l.tracks[1]);
+        assert_eq!(v.pl2_row.watts, None);
+        click(&mut v, b, l.profile);
+        let r = l.tracks[1];
+        let end = DipPoint::new(r.x - 12.0, r.y);
+        v.handle_pointer_down(
+            DipPoint::new(r.center_x(), r.center_y()),
+            MouseButton::Left,
+            b,
+            &ctx,
+        );
+        v.handle_pointer_move(end, b, &ctx);
+        assert_eq!(v.pl2_row.watts, None);
+        v.handle_pointer_up(end, MouseButton::Left, b, &ctx);
+        assert_eq!(v.pl2_row.watts, Some(5));
+        click(&mut v, b, l.fan);
+        assert!(v.drain_actions().is_empty());
+        click(&mut v, b, l.viewport.footer);
+        let HwViewAction::SaveQuickTuningProfile { draft, .. } = v.drain_actions().remove(0) else {
+            panic!("expected save");
+        };
+        assert_eq!(draft.cpu_pl1_watts, None);
+        assert_eq!(draft.cpu_pl2_watts, Some(5));
+        assert_eq!(draft.fan_mode_override, Some(FanControlMode::Max));
+        click(&mut v, b, l.viewport.footer);
+        assert!(v.drain_actions().is_empty());
+    }
+
     use crate::controller_input::{RawControllerSample, XINPUT_CONFIRM_A, XINPUT_DOWN};
 
     struct SeqReader {

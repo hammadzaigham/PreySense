@@ -11,8 +11,8 @@
 use preysense_core::games::GameStorePlatform;
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{
-    Button, ButtonVariant, GameCardItem, PasswordBox, PortraitGameCard, SearchBox, ThemedIcon,
-    VirtualPortraitGrid, WindowTitleBar,
+    Button, ButtonVariant, CardAction, GameCardItem, PasswordBox, PortraitGameCard, SearchBox,
+    ThemedIcon, VirtualPortraitGrid, WindowTitleBar,
 };
 use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
 use preysense_ui::renderer::{
@@ -21,12 +21,14 @@ use preysense_ui::renderer::{
 use preysense_ui::theme::{RadiiTokens, SpacingTokens, TypographyTokens};
 use preysense_ui::uia::{UiaControlKind, UiaTreeStore};
 
+use super::overlay_settings::PopupLayout;
 use crate::automation_ids;
 use crate::game_library_view_state::{
     GAMES_WINDOW_COLUMNS, GAMES_WINDOW_DEFAULT_ROWS, GameSortEntry, GameSortOrder, GameStoreKind,
     compute_portrait_grid_metrics, sort_games,
 };
 use crate::window_specs::WindowSurfaceId;
+use preysense_ui::window::MouseButton;
 
 use super::artwork_cache::PortraitArtworkCache;
 use super::common::{
@@ -34,6 +36,247 @@ use super::common::{
     draw_clamped_portrait_grid, draw_localized_title_bar, finish_uia_root, push_close_button_uia,
     push_uia_node, standard_content_rect,
 };
+
+/// Games and Quick Gaming use the same work-area clamping and slot_rect as
+/// draw_clamped_portrait_grid, including centered incomplete launcher rows.
+#[derive(Debug, Default)]
+pub(super) struct GridPointer {
+    hovered: Option<usize>,
+    pressed: Option<(MouseButton, CardAction, String)>,
+    wheel_remainder: f32,
+}
+
+impl GridPointer {
+    pub(super) fn reset(&mut self, grid: &mut VirtualPortraitGrid) {
+        if let Some(card) = self.hovered.take().and_then(|i| grid.items.get_mut(i)) {
+            card.is_hovered = false;
+            card.is_pressed = false;
+            card.configure_hovered = false;
+            card.favorite_hovered = false;
+        }
+        self.pressed = None;
+        self.wheel_remainder = 0.0;
+    }
+
+    fn slot(grid: &VirtualPortraitGrid, area: DipRect, pt: DipPoint) -> Option<(usize, DipRect)> {
+        if !area.contains(pt) {
+            return None;
+        }
+        let (rows, scroll) = clamped_portrait_grid_viewport(grid, area.height);
+        let cols = grid.layout.columns.max(1);
+        for i in scroll * cols..((scroll + rows) * cols).min(grid.items.len()) {
+            let r = grid.layout.slot_rect(i, grid.items.len(), scroll);
+            let rect = DipRect::new(area.x + r.x, area.y + r.y, r.width, r.height);
+            if rect.contains(pt) {
+                return Some((i, rect));
+            }
+        }
+        None
+    }
+
+    pub(super) fn hover(
+        &mut self,
+        grid: &mut VirtualPortraitGrid,
+        area: DipRect,
+        pt: DipPoint,
+    ) -> bool {
+        let slot = Self::slot(grid, area, pt);
+        let next = slot.map(|(i, _)| i);
+        let changed = self.hovered != next;
+        if changed && let Some(card) = self.hovered.and_then(|i| grid.items.get_mut(i)) {
+            card.is_hovered = false;
+            card.configure_hovered = false;
+            card.favorite_hovered = false;
+            card.is_pressed = false;
+        }
+        self.hovered = next;
+        let Some((i, r)) = slot else {
+            return changed;
+        };
+        let card = &mut grid.items[i];
+        card.is_hovered = true;
+        let action = card.hit_test_action(r, pt);
+        let configure = action == Some(CardAction::Configure);
+        let favorite = action == Some(CardAction::ToggleFavorite);
+        let repaint =
+            changed || card.configure_hovered != configure || card.favorite_hovered != favorite;
+        card.configure_hovered = configure;
+        card.favorite_hovered = favorite;
+        card.is_pressed = self
+            .pressed
+            .as_ref()
+            .is_some_and(|(_, _, id)| *id == card.item.id);
+        repaint
+    }
+
+    fn target(
+        &mut self,
+        grid: &mut VirtualPortraitGrid,
+        area: DipRect,
+        pt: DipPoint,
+        button: MouseButton,
+    ) -> Option<(MouseButton, CardAction, String)> {
+        self.hover(grid, area, pt);
+        let i = self.hovered?;
+        let card = &mut grid.items[i];
+        let action = if button == MouseButton::Right || card.configure_hovered {
+            CardAction::Configure
+        } else if card.favorite_hovered {
+            CardAction::ToggleFavorite
+        } else {
+            CardAction::Launch
+        };
+        Some((button, action, card.item.id.clone()))
+    }
+
+    pub(super) fn down(
+        &mut self,
+        grid: &mut VirtualPortraitGrid,
+        area: DipRect,
+        pt: DipPoint,
+        button: MouseButton,
+    ) -> bool {
+        self.pressed = self.target(grid, area, pt, button);
+        if let Some(i) = self.hovered {
+            grid.items[i].is_pressed = true;
+        }
+        self.pressed.is_some()
+    }
+
+    pub(super) fn up(
+        &mut self,
+        grid: &mut VirtualPortraitGrid,
+        area: DipRect,
+        pt: DipPoint,
+        button: MouseButton,
+    ) -> Option<(CardAction, String)> {
+        let pressed = self.pressed.take()?;
+        if self.target(grid, area, pt, button).as_ref() != Some(&pressed) {
+            return None;
+        }
+        Some((pressed.1, pressed.2))
+    }
+
+    pub(super) fn wheel(
+        &mut self,
+        grid: &mut VirtualPortraitGrid,
+        area: DipRect,
+        pt: DipPoint,
+        delta: f32,
+    ) -> bool {
+        if !area.contains(pt) || !delta.is_finite() {
+            return false;
+        }
+        self.wheel_remainder += delta;
+        let steps = self.wheel_remainder.trunc() as i32;
+        self.wheel_remainder -= steps as f32;
+        let (rows, scroll) = clamped_portrait_grid_viewport(grid, area.height);
+        let next = grid
+            .layout
+            .scroll_by_wheel(scroll, steps, rows, grid.total_rows());
+        if next == scroll {
+            return false;
+        }
+        self.pressed = None;
+        grid.scroll_row = next;
+        self.hover(grid, area, pt);
+        true
+    }
+}
+
+const SORTS: [(GameSortOrder, StringKey); 6] = [
+    (GameSortOrder::LastPlayed, StringKey::Last_Played),
+    (GameSortOrder::NameAsc, StringKey::Name_A_Z),
+    (GameSortOrder::NameDesc, StringKey::Name_Z_A),
+    (GameSortOrder::Store, StringKey::Store),
+    (GameSortOrder::Favorites, StringKey::Favorites),
+    (GameSortOrder::RecentlyAdded, StringKey::Recently_Added),
+];
+const IMPORTS: [(Option<GameStorePlatform>, StringKey); 6] = [
+    (None, StringKey::Import_All_Stores),
+    (Some(GameStorePlatform::Steam), StringKey::Store_Steam),
+    (Some(GameStorePlatform::Epic), StringKey::Store_Epic),
+    (Some(GameStorePlatform::Gog), StringKey::Store_Gog),
+    (Some(GameStorePlatform::Xbox), StringKey::Store_Xbox),
+    (Some(GameStorePlatform::Standalone), StringKey::Scan_Folder),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Menu {
+    Sort,
+    Import,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Search,
+    Menu(Menu),
+    Item(usize),
+    Add,
+    Gear,
+    Key,
+    Clear,
+}
+
+struct Layout {
+    toolbar: DipRect,
+    search: DipRect,
+    sort: DipRect,
+    import: DipRect,
+    add: DipRect,
+    gear: DipRect,
+    grid: DipRect,
+    pop: DipRect,
+    input: DipRect,
+    clear: DipRect,
+}
+impl Layout {
+    fn new(bounds: DipRect) -> Self {
+        let toolbar = standard_content_rect(
+            bounds,
+            bounds.y + SpacingTokens::TITLE_BAR_HEIGHT + 10.0,
+            56.0,
+        );
+        let y = toolbar.y + 12.0;
+        let search = DipRect::new(
+            toolbar.x + 12.0,
+            y - 1.0,
+            (toolbar.width - 430.0).max(120.0),
+            34.0,
+        );
+        let sort = DipRect::new(search.right() + 8.0, y, 150.0, 32.0);
+        let import = DipRect::new(sort.right() + 6.0, y, 92.0, 32.0);
+        let add = DipRect::new(import.right() + 6.0, y, 106.0, 32.0);
+        let gear = DipRect::new(add.right() + 6.0, y, 32.0, 32.0);
+        let top = toolbar.bottom() + 10.0;
+        let grid = DipRect::new(
+            bounds.x + 16.0,
+            top,
+            bounds.width - 32.0,
+            (bounds.bottom() - top).max(0.0),
+        );
+        let pop = DipRect::new(toolbar.right() - 280.0, toolbar.bottom() + 4.0, 280.0, 96.0);
+        let input = DipRect::new(pop.x + 12.0, pop.y + 12.0, pop.width - 24.0, 30.0);
+        let clear = DipRect::new(input.x, input.bottom() + 12.0, input.width, 30.0);
+        Self {
+            toolbar,
+            search,
+            sort,
+            import,
+            add,
+            gear,
+            grid,
+            pop,
+            input,
+            clear,
+        }
+    }
+    fn popup(&self, bounds: DipRect, menu: Menu) -> PopupLayout {
+        match menu {
+            Menu::Sort => PopupLayout::new(bounds, self.sort, SORTS.len()),
+            Menu::Import => PopupLayout::new(bounds, self.import, IMPORTS.len()),
+        }
+    }
+}
 
 /// Library entry metadata displayed inside `Games.Window`.
 #[derive(Debug, Clone)]
@@ -55,6 +298,10 @@ pub struct GamesLibraryView {
     pub artwork_cache: PortraitArtworkCache,
     pub all_games: Vec<LibraryGameEntry>,
     pub status_text: Option<String>,
+    pointer: GridPointer,
+    menu: Option<Menu>,
+    hover: Option<Target>,
+    pressed: Option<Target>,
     pending_actions: Vec<HwViewAction>,
 }
 
@@ -81,14 +328,51 @@ impl GamesLibraryView {
             artwork_cache: PortraitArtworkCache::default(),
             all_games: Vec::new(),
             status_text: None,
+            pointer: GridPointer::default(),
+            menu: None,
+            hover: None,
+            pressed: None,
             pending_actions: Vec::new(),
         }
+    }
+
+    fn hit(&self, pt: DipPoint, bounds: DipRect) -> Option<Target> {
+        let l = Layout::new(bounds);
+        if let Some(menu) = self.menu {
+            return l.popup(bounds, menu).hit(pt).map(Target::Item);
+        }
+        if l.gear.contains(pt) {
+            return Some(Target::Gear);
+        }
+        if self.settings_popover_open {
+            return if l.input.contains(pt) {
+                Some(Target::Key)
+            } else if l.clear.contains(pt) {
+                Some(Target::Clear)
+            } else {
+                None
+            };
+        }
+        [
+            (l.search, Target::Search),
+            (l.sort, Target::Menu(Menu::Sort)),
+            (l.import, Target::Menu(Menu::Import)),
+            (l.add, Target::Add),
+        ]
+        .into_iter()
+        .find_map(|(r, t)| r.contains(pt).then_some(t))
     }
 
     pub fn set_visible(&mut self, visible: bool) {
         self.artwork_cache.set_active(visible);
         if !visible {
+            self.pointer.reset(&mut self.grid);
             self.settings_popover_open = false;
+            self.search_box.inner.focused = false;
+            self.steam_grid_db_key_box.focused = false;
+            self.menu = None;
+            self.hover = None;
+            self.pressed = None;
         }
     }
 
@@ -108,6 +392,7 @@ impl GamesLibraryView {
     }
 
     pub fn rebuild_grid(&mut self) {
+        self.pointer.reset(&mut self.grid);
         let needle = self.search_box.inner.text().trim().to_ascii_lowercase();
         let mut sort_entries: Vec<GameSortEntry> = self
             .all_games
@@ -153,7 +438,9 @@ impl GamesLibraryView {
         if let Some(g) = self.all_games.iter_mut().find(|g| g.sort.id == game_id) {
             g.sort.favorite = !g.sort.favorite;
         }
+        let scroll = self.grid.scroll_row;
         self.rebuild_grid();
+        self.grid.scroll_row = scroll;
         self.pending_actions
             .push(HwViewAction::ToggleFavorite(game_id));
     }
@@ -168,6 +455,8 @@ impl GamesLibraryView {
     }
 
     pub fn toggle_settings_popover(&mut self) {
+        self.pointer.reset(&mut self.grid);
+        self.steam_grid_db_key_box.focused = false;
         self.settings_popover_open = !self.settings_popover_open;
     }
 
@@ -216,6 +505,116 @@ impl HwViewSurface for GamesLibraryView {
             metrics.viewport_height_dip as f32
         };
         (chrome_h + body_h).min(ctx.max_work_height_dip())
+    }
+
+    fn handle_pointer_move(&mut self, pt: DipPoint, bounds: DipRect, _ctx: &HwViewContext) -> bool {
+        let next = self.hit(pt, bounds);
+        let changed = std::mem::replace(&mut self.hover, next) != next;
+        if self.menu.is_some() || self.settings_popover_open {
+            return changed;
+        }
+        self.pointer
+            .hover(&mut self.grid, Layout::new(bounds).grid, pt)
+            || changed
+    }
+
+    fn handle_pointer_down(
+        &mut self,
+        pt: DipPoint,
+        button: MouseButton,
+        bounds: DipRect,
+        _ctx: &HwViewContext,
+    ) -> bool {
+        let l = Layout::new(bounds);
+        let target = self.hit(pt, bounds);
+        let was_focused = self.search_box.inner.focused || self.steam_grid_db_key_box.focused;
+        self.search_box.inner.focused = false;
+        self.steam_grid_db_key_box.focused = false;
+        self.pressed = target.filter(|_| button == MouseButton::Left);
+        if self.pressed.is_some() {
+            return true;
+        }
+        if self.menu.take().is_some() {
+            return true;
+        }
+        if self.settings_popover_open {
+            if !l.pop.contains(pt) {
+                self.toggle_settings_popover();
+            }
+            return true;
+        }
+        self.pointer.down(&mut self.grid, l.grid, pt, button) || was_focused
+    }
+
+    fn handle_pointer_up(
+        &mut self,
+        pt: DipPoint,
+        button: MouseButton,
+        bounds: DipRect,
+        _ctx: &HwViewContext,
+    ) -> bool {
+        let l = Layout::new(bounds);
+        if let Some(target) = self.pressed.take() {
+            if button != MouseButton::Left || self.hit(pt, bounds) != Some(target) {
+                return true;
+            }
+            match target {
+                Target::Search => {
+                    self.search_box.inner.focused = true;
+                    if self.search_box.handle_click(l.search, pt) {
+                        self.rebuild_grid();
+                    }
+                }
+                Target::Menu(menu) => {
+                    self.pointer.reset(&mut self.grid);
+                    self.menu = Some(menu);
+                }
+                Target::Item(i) => match self.menu.take() {
+                    Some(Menu::Sort) => self.set_sort_order(SORTS[i].0),
+                    Some(Menu::Import) => self.open_discovery(IMPORTS[i].0),
+                    None => {}
+                },
+                Target::Add => self.add_game_manual(),
+                Target::Gear => self.toggle_settings_popover(),
+                Target::Key => self.steam_grid_db_key_box.focused = true,
+                Target::Clear => self.clear_artwork_cache(),
+            }
+            return true;
+        }
+        if let Some((action, id)) = self.pointer.up(&mut self.grid, l.grid, pt, button) {
+            match action {
+                CardAction::Launch => self.launch_game(id),
+                CardAction::Configure => self.configure_game(id),
+                CardAction::ToggleFavorite => self.toggle_favorite(id),
+            }
+            return true;
+        }
+        false
+    }
+
+    fn handle_key_down(&mut self, vk: u16, _ctx: &HwViewContext) -> bool {
+        if vk != 0x1b {
+            return false;
+        }
+        if self.settings_popover_open {
+            self.toggle_settings_popover();
+            return true;
+        }
+        self.menu.take().is_some()
+    }
+
+    fn handle_mouse_wheel(
+        &mut self,
+        pt: DipPoint,
+        delta: f32,
+        bounds: DipRect,
+        _ctx: &HwViewContext,
+    ) -> bool {
+        if self.settings_popover_open || self.menu.is_some() {
+            return false;
+        }
+        self.pointer
+            .wheel(&mut self.grid, Layout::new(bounds).grid, pt, delta)
     }
 
     fn drain_actions(&mut self) -> Vec<HwViewAction> {
@@ -387,17 +786,19 @@ impl HwViewSurface for GamesLibraryView {
         )?;
 
         // Toolbar card: Search | Sort | Import | Add Game | Settings gear
-        let toolbar = standard_content_rect(bounds, bar.bottom() + 10.0, 56.0);
+        let l = Layout::new(bounds);
+        let toolbar = l.toolbar;
         canvas.fill_rounded_rect(toolbar, RadiiTokens::CARD, theme.card_bg)?;
-        let search_w = (toolbar.width - 24.0 - 150.0 - 92.0 - 106.0 - 32.0 - 26.0).max(120.0);
-        ctx.draw_game_search(
-            &self.search_box,
-            canvas,
-            DipRect::new(toolbar.x + 12.0, toolbar.y + 11.0, search_w, 34.0),
-        )?;
-        let mut bx = toolbar.x + 12.0 + search_w + 8.0;
-        let sort_rect = DipRect::new(bx, toolbar.y + 12.0, 150.0, 32.0);
-        canvas.fill_rounded_rect(sort_rect, RadiiTokens::CONTROL, theme.button_main)?;
+        ctx.draw_game_search(&self.search_box, canvas, l.search)?;
+        let sort_rect = l.sort;
+        let color = |m| {
+            if self.hover == Some(Target::Menu(m)) {
+                theme.button_hover
+            } else {
+                theme.button_main
+            }
+        };
+        canvas.fill_rounded_rect(sort_rect, RadiiTokens::CONTROL, color(Menu::Sort))?;
         let sort_fmt = TextFormatKey::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_CONTROL,
@@ -406,14 +807,11 @@ impl HwViewSurface for GamesLibraryView {
         )
         .with_align(TextAlign::Leading, VerticalAlign::Center)
         .with_ellipsis(true);
-        let sort_label = match self.sort_order {
-            GameSortOrder::LastPlayed => ctx.tr(StringKey::Last_Played),
-            GameSortOrder::NameAsc => ctx.tr(StringKey::Name_A_Z),
-            GameSortOrder::NameDesc => ctx.tr(StringKey::Name_Z_A),
-            GameSortOrder::Store => ctx.tr(StringKey::Store),
-            GameSortOrder::Favorites => ctx.tr(StringKey::Favorites),
-            GameSortOrder::RecentlyAdded => ctx.tr(StringKey::Recently_Added),
-        };
+        let selected = SORTS
+            .iter()
+            .position(|(s, _)| *s == self.sort_order)
+            .unwrap_or(0);
+        let sort_label = ctx.tr(SORTS[selected].1);
         canvas.draw_text(
             sort_label,
             DipRect::new(
@@ -436,9 +834,8 @@ impl HwViewSurface for GamesLibraryView {
             ),
             theme.text_secondary,
         )?;
-        bx += 156.0;
-        let import_rect = DipRect::new(bx, toolbar.y + 12.0, 92.0, 32.0);
-        canvas.fill_rounded_rect(import_rect, RadiiTokens::CONTROL, theme.button_main)?;
+        let import_rect = l.import;
+        canvas.fill_rounded_rect(import_rect, RadiiTokens::CONTROL, color(Menu::Import))?;
         canvas.draw_text(
             ctx.tr(StringKey::Import),
             DipRect::new(
@@ -461,27 +858,15 @@ impl HwViewSurface for GamesLibraryView {
             ),
             theme.text_secondary,
         )?;
-        bx += 98.0;
         let mut add_btn = Button::primary(ctx.tr(StringKey::Add_Game));
         add_btn.icon_key = Some("Lucide.Plus");
-        add_btn.draw(
-            canvas,
-            DipRect::new(bx, toolbar.y + 12.0, 106.0, 32.0),
-            theme,
-            loc,
-        )?;
-        bx += 112.0;
+        add_btn.state.hovered = self.hover == Some(Target::Add);
+        add_btn.draw(canvas, l.add, theme, loc)?;
         let mut gear = Button::new("", ButtonVariant::IconOnly);
         gear.icon_key = Some("Lucide.Settings");
-        gear.draw(
-            canvas,
-            DipRect::new(bx, toolbar.y + 12.0, 32.0, 32.0),
-            theme,
-            loc,
-        )?;
-
-        // Virtualized 5-column portrait grid (or compact centered empty state)
-        let grid_origin = DipPoint::new(bounds.x + 16.0, toolbar.bottom() + 10.0);
+        gear.state.hovered = self.hover == Some(Target::Gear);
+        gear.draw(canvas, l.gear, theme, loc)?;
+        let grid_origin = DipPoint::new(l.grid.x, l.grid.y);
         if self.grid.items.is_empty() {
             let avail_h = (bounds.bottom() - grid_origin.y - 16.0).max(120.0);
             let group_h = 64.0 + 14.0 + 26.0;
@@ -519,16 +904,16 @@ impl HwViewSurface for GamesLibraryView {
                 None,
             )?;
         } else {
-            let avail_h = (bounds.bottom() - grid_origin.y).max(0.0);
+            let avail_h = l.grid.height;
             draw_clamped_portrait_grid(&self.grid, canvas, grid_origin, avail_h, theme, loc)?;
         }
 
         // Anchored Library Settings popover
         if self.settings_popover_open {
-            let pop = DipRect::new(toolbar.right() - 280.0, toolbar.bottom() + 4.0, 280.0, 96.0);
+            let pop = l.pop;
             canvas.fill_rounded_rect(pop, RadiiTokens::POPUP, theme.popup_bg)?;
             canvas.stroke_rounded_rect(pop, RadiiTokens::POPUP, theme.popup_border, 1.0)?;
-            let input = DipRect::new(pop.x + 12.0, pop.y + 12.0, pop.width - 24.0, 30.0);
+            let input = l.input;
             let key_box = &self.steam_grid_db_key_box;
             if key_box.secret().is_empty() {
                 let mut empty = key_box.clone();
@@ -540,11 +925,27 @@ impl HwViewSurface for GamesLibraryView {
             let mut clear_btn =
                 Button::new(ctx.tr(StringKey::Clear_Cache), ButtonVariant::Standard);
             clear_btn.icon_key = Some("Lucide.RotateCcw");
-            clear_btn.draw(
+            clear_btn.state.hovered = self.hover == Some(Target::Clear);
+            clear_btn.draw(canvas, l.clear, theme, loc)?;
+        }
+        if let Some(menu) = self.menu {
+            let hovered = if let Some(Target::Item(i)) = self.hover {
+                Some(i)
+            } else {
+                None
+            };
+            l.popup(bounds, menu).draw(
                 canvas,
-                DipRect::new(pop.x + 12.0, input.bottom() + 12.0, pop.width - 24.0, 30.0),
-                theme,
-                loc,
+                ctx,
+                (menu == Menu::Sort).then_some(selected),
+                hovered,
+                |i| {
+                    ctx.tr(match menu {
+                        Menu::Sort => SORTS[i].1,
+                        Menu::Import => IMPORTS[i].1,
+                    })
+                    .to_string()
+                },
             )?;
         }
         Ok(())
@@ -553,7 +954,88 @@ impl HwViewSurface for GamesLibraryView {
 
 #[cfg(test)]
 mod tests {
+    use super::super::overlay_settings::click;
     use super::*;
+
+    #[test]
+    fn toolbar_popups_focus_clear_and_dispatch_expected_actions() {
+        let mut v = GamesLibraryView::new();
+        let b = DipRect::new(0.0, 0.0, 920.0, 666.0);
+        let l = Layout::new(b);
+        click(&mut v, b, l.search);
+        assert!(v.search_box.inner.focused);
+        v.set_search_query("Title");
+        let clear = v.search_box.clear_button_rect(l.search).unwrap();
+        click(&mut v, b, clear);
+        assert!(v.search_box.inner.text().is_empty());
+        for (i, (sort, _)) in SORTS.iter().enumerate() {
+            click(&mut v, b, l.sort);
+            click(&mut v, b, l.popup(b, Menu::Sort).row(i));
+            assert_eq!(v.sort_order, *sort);
+            assert_eq!(v.menu, None);
+        }
+        for (i, (store, _)) in IMPORTS.iter().enumerate() {
+            click(&mut v, b, l.import);
+            click(&mut v, b, l.popup(b, Menu::Import).row(i));
+            assert_eq!(
+                v.drain_actions(),
+                vec![HwViewAction::OpenGameDiscovery(*store)]
+            );
+        }
+        click(&mut v, b, l.add);
+        click(&mut v, b, l.gear);
+        click(&mut v, b, l.input);
+        assert!(v.steam_grid_db_key_box.focused);
+        assert!(!v.search_box.inner.focused);
+        click(&mut v, b, l.clear);
+        click(&mut v, b, l.gear);
+        assert!(!v.settings_popover_open);
+        assert_eq!(
+            v.drain_actions(),
+            vec![HwViewAction::AddGameManual, HwViewAction::ClearArtworkCache]
+        );
+    }
+
+    #[test]
+    fn scrolled_cards_route_overlays_and_cancel_mismatched_releases() {
+        let mut v = GamesLibraryView::new();
+        v.set_games(sample_games(20));
+        let ctx = HwViewContext::default();
+        let b = DipRect::new(0.0, 0.0, 920.0, 410.0);
+        let l = Layout::new(b);
+        let pt = DipPoint::new(l.grid.x + 70.0, l.grid.y + 100.0);
+        assert!(v.handle_mouse_wheel(pt, -2.0, b, &ctx));
+        assert_eq!(v.grid.scroll_row, 2);
+        let (i, r) = GridPointer::slot(&v.grid, l.grid, pt).unwrap();
+        assert_eq!(i, 10);
+        let configure = v.grid.items[i].configure_button_rect(r);
+        let favorite = v.grid.items[i].favorite_button_rect(r);
+        click(&mut v, b, r);
+        click(&mut v, b, configure);
+        click(&mut v, b, favorite);
+        assert!(v.grid.items[i].item.is_favorite);
+        v.handle_pointer_down(pt, MouseButton::Right, b, &ctx);
+        v.handle_pointer_up(pt, MouseButton::Right, b, &ctx);
+        v.handle_pointer_down(pt, MouseButton::Left, b, &ctx);
+        v.handle_pointer_up(
+            DipPoint::new(l.grid.x + 220.0, pt.y),
+            MouseButton::Left,
+            b,
+            &ctx,
+        );
+        click(&mut v, b, l.gear);
+        click(&mut v, b, r);
+        assert!(!v.settings_popover_open);
+        assert_eq!(
+            v.drain_actions(),
+            vec![
+                HwViewAction::LaunchGame("id-10".into()),
+                HwViewAction::OpenGameConfig("id-10".into()),
+                HwViewAction::ToggleFavorite("id-10".into()),
+                HwViewAction::OpenGameConfig("id-10".into()),
+            ]
+        );
+    }
 
     fn sample_games(count: usize) -> Vec<LibraryGameEntry> {
         (0..count)
