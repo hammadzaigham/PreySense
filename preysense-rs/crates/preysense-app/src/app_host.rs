@@ -20,8 +20,9 @@ use preysense_config::schema::{
     ConfigurationStore, OverlayOrientation as ConfigOverlayOrientation,
 };
 use preysense_contracts::{
-    ApplicationTheme, CommandEnvelope, FanCommand, HardwareCommand, HardwareEvent, PowerMode,
-    PowerSourceKind, RequestId, SystemClock,
+    ApplicationTheme, CommandEnvelope, FanCommand, HardwareBackendError, HardwareCommand,
+    HardwareEvent, PowerMode, PowerSourceKind, RequestId, RuntimeCapabilityState, SystemClock,
+    TransportHealthState,
 };
 use preysense_core::hardware_runtime::{
     HardwareRuntime, HardwareRuntimeConfig, HardwareRuntimeFactory, RuntimeSubsystems,
@@ -524,12 +525,37 @@ impl AppRuntimeCore {
                 }
             }
             WindowSurfaceId::Personalization => {
+                let (boot_enabled, boot_cap) = match &mut self.backend {
+                    HardwareBackendSlot::Production {
+                        runtime,
+                        events,
+                        identity_loaded,
+                    } => {
+                        HardwareBackendSlot::ensure_production_identity(
+                            runtime,
+                            events,
+                            identity_loaded,
+                        );
+                        match runtime.read_boot_animation_and_sound() {
+                            Ok(v) => (Some(v), RuntimeCapabilityState::Available),
+                            Err(HardwareBackendError::TemporarilyUnavailable(_)) => {
+                                (None, RuntimeCapabilityState::TemporarilyInaccessible)
+                            }
+                            Err(_) => (None, RuntimeCapabilityState::Unavailable),
+                        }
+                    }
+                    HardwareBackendSlot::Simulator(_) => {
+                        (None, RuntimeCapabilityState::Unavailable)
+                    }
+                };
                 if let Some(win) = self.windows.personalization.as_ref() {
                     let snap = PersonalizationSnapshot {
                         theme: self.state.theme,
                         custom_palette: cfg.general.custom_theme.clone(),
                         temperature_unit: self.state.temperature_unit,
                         glass_supported: is_glass_backdrop_supported(),
+                        boot_animation_enabled: boot_enabled,
+                        boot_animation_capability: boot_cap,
                         ..PersonalizationSnapshot::default()
                     };
                     win.with_view_mut(|v| v.snapshot = snap);
@@ -558,10 +584,36 @@ impl AppRuntimeCore {
                 }
             }
             WindowSurfaceId::Diagnostics => {
+                let stalled_summary = match &self.backend {
+                    HardwareBackendSlot::Production { runtime, .. } => {
+                        let now_ms = runtime
+                            .coordinator()
+                            .backend()
+                            .config()
+                            .clock
+                            .monotonic_nanos()
+                            / 1_000_000;
+                        let lanes = runtime.transport_health().snapshot_all(now_ms);
+                        let mut parts = Vec::new();
+                        for lane in lanes {
+                            if lane.state == TransportHealthState::Stalled {
+                                parts.push(format!(
+                                    "{} ({} ms)",
+                                    lane.domain.as_str(),
+                                    lane.in_flight_elapsed_ms
+                                ));
+                            }
+                        }
+                        (!parts.is_empty())
+                            .then(|| format!("Transport stalled: {}", parts.join(", ")))
+                    }
+                    HardwareBackendSlot::Simulator(_) => None,
+                };
                 if let Some(win) = self.windows.diagnostics.as_ref() {
                     let log_bytes =
                         std::fs::metadata(self.log.active_log_path()).map_or(0, |m| m.len());
                     let snap = DiagnosticsSnapshot {
+                        error_message: stalled_summary,
                         debug_logging_enabled: cfg.general.debug_logging,
                         log_size_text: format!("{} KB", log_bytes / 1024),
                         ..DiagnosticsSnapshot::default()
@@ -919,6 +971,46 @@ impl AppRuntimeCore {
             }
             ViewAction::OpenCustomThemeEditor => {
                 self.open_window(WindowSurfaceId::CustomTheme);
+            }
+            ViewAction::SetBootAnimationAndSound(enabled) => {
+                // Firmware readback is authoritative: never duplicate in preysense.json.
+                let (state, cap) = match &mut self.backend {
+                    HardwareBackendSlot::Production {
+                        runtime,
+                        events,
+                        identity_loaded,
+                    } => {
+                        HardwareBackendSlot::ensure_production_identity(
+                            runtime,
+                            events,
+                            identity_loaded,
+                        );
+                        match runtime.set_boot_animation_and_sound(enabled) {
+                            Ok(actual) => (Some(actual), RuntimeCapabilityState::Available),
+                            Err(HardwareBackendError::TemporarilyUnavailable(msg)) => {
+                                self.log.logger().warn(&format!(
+                                    "Boot Animation & Startup Sound temporarily unavailable: {msg}"
+                                ));
+                                (None, RuntimeCapabilityState::TemporarilyInaccessible)
+                            }
+                            Err(err) => {
+                                self.log.logger().warn(&format!(
+                                    "Boot Animation & Startup Sound update failed: {err}"
+                                ));
+                                (None, RuntimeCapabilityState::Unavailable)
+                            }
+                        }
+                    }
+                    HardwareBackendSlot::Simulator(_) => {
+                        (None, RuntimeCapabilityState::Unavailable)
+                    }
+                };
+                if let Some(win) = self.windows.personalization.as_ref() {
+                    win.with_view_mut(|v| {
+                        v.snapshot.boot_animation_enabled = state;
+                        v.snapshot.boot_animation_capability = cap;
+                    });
+                }
             }
             ViewAction::ClearLogs => {
                 self.log.logger().clear();
