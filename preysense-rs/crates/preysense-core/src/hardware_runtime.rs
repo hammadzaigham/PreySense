@@ -36,7 +36,7 @@ use preysense_contracts::{
     ResolvedHardwarePolicy, RuntimeCapabilityDescriptor, StateGeneration, StepRecoveryKind,
     SubsystemLifecycleState, TelemetryDemand, TelemetrySample, TelemetrySnapshot,
 };
-use preysense_defs::wmi as wmi_defs;
+use preysense_defs::{registers, wmi as wmi_defs};
 use preysense_driver::driver_abi::{
     CpuDriverBackend, DEFAULT_SERVICE_NAME, DriverBackend, DriverError,
     PhysicalMemoryByteAccess as DriverPhysMemAccess, Win32DriverDeviceOps,
@@ -44,7 +44,7 @@ use preysense_driver::driver_abi::{
 use preysense_driver::epo::{DEFAULT_DRIVER_DATA_PATH, DTT_HEADER_SIZE, DTT_MAGIC, fnv1a32_seed0};
 use preysense_driver::eram::{
     AcerEramRegion, AcerErm4Table, AcpiTableProvider, EcDiagnosticsReader, EcDiagnosticsSnapshot,
-    NoopAcpiTableProvider, Win32AcpiTableProvider, read_it5570_xram_bytes,
+    NoopAcpiTableProvider, Win32AcpiTableProvider, read_it5570_xram_bytes, try_read_eram_u16_be,
 };
 use preysense_driver::mchbar;
 use preysense_driver::msr::{
@@ -98,7 +98,7 @@ use crate::fans::registry::{FanHardwareProfile, FanHardwareProfileRegistry};
 use crate::fans::types::{EcFanPolicy, FanCurveProfile, FanReferenceIdentity};
 use crate::orchestrator::{
     DEFAULT_EVENT_QUEUE_CAPACITY, HardwareCoordinator, TransactionStepHandler, execute_transaction,
-    transaction_step,
+    map_backend_err as backend_err_to_result, transaction_step,
 };
 use crate::policy::{PolicyResolutionInput, PolicyResolutionOutput, ProfileResolver};
 use crate::scheduler::DemandScheduler;
@@ -1116,6 +1116,7 @@ struct SessionBaselines {
     last_power_mode: Option<PowerMode>,
     cached_supported_modes: Option<Vec<PowerMode>>,
     cached_mchbar: Option<u64>,
+    verified_eram_base: Option<u64>,
     last_lighting_tick_ms: Option<u64>,
     lighting_was_active_before_suspend: bool,
     suspended: bool,
@@ -1213,6 +1214,8 @@ impl ProductionHardwareBackend {
         self.config.board_product = board_product;
         self.config.bios_version = bios_version;
         self.config.ec_version = ec_version;
+        self.baselines.verified_eram_base = None;
+        self.eram_region.reset();
         let fan_identity = self.config.fan_identity();
         self.adapter_power_limit =
             AdapterPowerLimitService::for_identity(&self.config.product_name, Some(&fan_identity));
@@ -1261,12 +1264,12 @@ impl ProductionHardwareBackend {
     /// Panther Lake ERAM power bytes as valid wattage).
     pub fn sample_ec_diagnostics(&mut self) -> Option<EcDiagnosticsSnapshot> {
         let driver = self.active_driver()?;
-        let model_hint = self.config.resolved_eram_model().to_string();
+        let model_hint = self.config.resolved_eram_model();
         Some(EcDiagnosticsReader::read_snapshot(
             driver.as_ref(),
             self.subsystems.acpi_provider.as_ref(),
             &mut self.eram_region,
-            Some(&model_hint),
+            Some(model_hint),
         ))
     }
 
@@ -1345,77 +1348,56 @@ impl ProductionHardwareBackend {
             .cloned()
     }
 
-    fn ensure_wmi(&mut self) -> Result<&mut Box<dyn SendWmiSession>, HardwareBackendError> {
-        if self.subsystems.wmi_session.is_none() {
-            let Some(factory) = self.subsystems.wmi_session_factory.as_mut() else {
-                return Err(HardwareBackendError::Unsupported(
-                    "WMI session backend is not configured.".to_string(),
-                ));
-            };
-            let session = factory().map_err(HardwareBackendError::TemporarilyUnavailable)?;
-            self.subsystems.wmi_session = Some(session);
-        }
-        self.subsystems
-            .wmi_session
-            .as_mut()
-            .ok_or_else(|| HardwareBackendError::Unsupported("WMI session unavailable.".into()))
-    }
-
     fn exec_gaming_wmi(
         &mut self,
         method: &str,
         gm_input: u64,
     ) -> Result<u64, HardwareBackendError> {
-        let path = self.config.wmi_gaming_object_path.clone();
-        let wmi = self.ensure_wmi()?;
-        let out = wmi
-            .exec_method(&path, method, &[("gmInput", WmiValue::U64(gm_input))])
-            .map_err(|e| HardwareBackendError::Failed(format!("WMI {method} failed: {e}")))?;
-        let val = out.get_u64("gmOutput").ok_or_else(|| {
-            HardwareBackendError::Failed(format!("WMI {method} returned no gmOutput."))
-        })?;
-        if (val & 0xFF) != 0 {
-            return Err(HardwareBackendError::Failed(format!(
-                "WMI {method}(0x{gm_input:X}) returned non-zero status 0x{:02X}.",
-                val & 0xFF
-            )));
-        }
-        Ok(val)
+        exec_wmi_checked(
+            &mut self.subsystems,
+            &self.config.wmi_gaming_object_path,
+            method,
+            "gmInput",
+            gm_input,
+            "gmOutput",
+            "WMI",
+        )
     }
 
     fn exec_apge_wmi(&mut self, method: &str, ui_input: u64) -> Result<u64, HardwareBackendError> {
         let path = self
             .config
             .wmi_apge_object_path
-            .clone()
+            .as_deref()
             .ok_or_else(|| HardwareBackendError::Unsupported("APGE WMI path absent.".into()))?;
-        let wmi = self.ensure_wmi()?;
-        let out = wmi
-            .exec_method(&path, method, &[("uiInput", WmiValue::U64(ui_input))])
-            .map_err(|e| HardwareBackendError::Failed(format!("APGE {method} failed: {e}")))?;
-        let val = out.get_u64("uiOutput").ok_or_else(|| {
-            HardwareBackendError::Failed(format!("APGE {method} returned no uiOutput."))
-        })?;
-        if (val & 0xFF) != 0 {
-            return Err(HardwareBackendError::Failed(format!(
-                "APGE {method}(0x{ui_input:X}) returned non-zero status 0x{:02X}.",
-                val & 0xFF
-            )));
-        }
-        Ok(val)
+        exec_wmi_checked(
+            &mut self.subsystems,
+            path,
+            method,
+            "uiInput",
+            ui_input,
+            "uiOutput",
+            "APGE",
+        )
     }
 
-    fn query_supported_modes(&mut self) -> Vec<PowerMode> {
-        if let Some(cached) = &self.baselines.cached_supported_modes {
-            return cached.clone();
-        }
-        let parsed = if let Ok(out) =
-            self.exec_gaming_wmi(wmi_defs::METHOD_GET_MISC_SETTING, WMI_MISC_SUPPORTED_MODES)
-        {
-            let mask = ((out >> 8) & 0xFF) as u8;
-            let modes = parse_supported_profiles_mask(mask);
-            if !modes.is_empty() {
-                modes
+    fn query_supported_modes_slice(&mut self) -> &[PowerMode] {
+        if self.baselines.cached_supported_modes.is_none() {
+            let parsed = if let Ok(out) =
+                self.exec_gaming_wmi(wmi_defs::METHOD_GET_MISC_SETTING, WMI_MISC_SUPPORTED_MODES)
+            {
+                let mask = ((out >> 8) & 0xFF) as u8;
+                let modes = parse_supported_profiles_mask(mask);
+                if !modes.is_empty() {
+                    modes
+                } else if self
+                    .exec_gaming_wmi(wmi_defs::METHOD_GET_MISC_SETTING, WMI_MISC_POWER_MODE)
+                    .is_ok()
+                {
+                    PowerMode::ALL.to_vec()
+                } else {
+                    Vec::new()
+                }
             } else if self
                 .exec_gaming_wmi(wmi_defs::METHOD_GET_MISC_SETTING, WMI_MISC_POWER_MODE)
                 .is_ok()
@@ -1423,19 +1405,19 @@ impl ProductionHardwareBackend {
                 PowerMode::ALL.to_vec()
             } else {
                 Vec::new()
+            };
+            if !parsed.is_empty() {
+                self.baselines.cached_supported_modes = Some(parsed);
             }
-        } else if self
-            .exec_gaming_wmi(wmi_defs::METHOD_GET_MISC_SETTING, WMI_MISC_POWER_MODE)
-            .is_ok()
-        {
-            PowerMode::ALL.to_vec()
-        } else {
-            Vec::new()
-        };
-        if !parsed.is_empty() {
-            self.baselines.cached_supported_modes = Some(parsed.clone());
         }
-        parsed
+        self.baselines
+            .cached_supported_modes
+            .as_deref()
+            .unwrap_or(&[])
+    }
+
+    fn query_supported_modes(&mut self) -> Vec<PowerMode> {
+        self.query_supported_modes_slice().to_vec()
     }
 
     fn resolve_mchbar_base(&mut self, driver: &DriverBackend) -> Option<u64> {
@@ -1459,10 +1441,20 @@ impl ProductionHardwareBackend {
     }
 
     fn resolve_eram_base(&mut self, driver: &DriverBackend) -> Option<u64> {
-        let model = self.config.resolved_eram_model().to_string();
-        self.eram_region
-            .try_resolve_verified(driver, self.subsystems.acpi_provider.as_ref(), Some(&model))
-            .map(|r| r.base_address)
+        let model = self.config.resolved_eram_model();
+        let resolved = self
+            .eram_region
+            .try_resolve_verified(driver, self.subsystems.acpi_provider.as_ref(), Some(model))
+            .map(|r| r.base_address);
+        self.baselines.verified_eram_base = resolved;
+        resolved
+    }
+
+    fn cached_or_resolve_eram_base(&mut self, driver: &DriverBackend) -> Option<u64> {
+        if let Some(base) = self.baselines.verified_eram_base {
+            return Some(base);
+        }
+        self.resolve_eram_base(driver)
     }
 
     fn ensure_gpu_power_cap(&mut self) -> Result<&GpuPowerCap, HardwareBackendError> {
@@ -1613,14 +1605,14 @@ impl ProductionHardwareBackend {
         let pl2_enable = pl2_watts.is_some() || current.pl2_enabled;
 
         let mchbar_base = self.resolve_mchbar_base(driver.as_ref()).unwrap_or(0);
+        let mmio_before = (mchbar_base != 0)
+            .then(|| CpuPowerLimitController::read_mmio_power_limits(driver.as_ref(), mchbar_base));
         let already_applied = current.pl1_enabled
             && current.pl1_watts == target_pl1
             && current.pl2_watts == target_pl2
             && current.pl1_tau_raw == target_tau_raw
             && current.pl2_enabled == pl2_enable
-            && (mchbar_base == 0 || {
-                let mmio =
-                    CpuPowerLimitController::read_mmio_power_limits(driver.as_ref(), mchbar_base);
+            && mmio_before.as_ref().is_none_or(|mmio| {
                 mmio.success
                     && mmio.pl1_enabled
                     && mmio.pl1_watts == target_pl1
@@ -1647,15 +1639,13 @@ impl ProductionHardwareBackend {
         } else {
             false
         };
-        let captured_mmio_here = if mchbar_base != 0 && self.baselines.cpu_mmio_regs.is_none() {
-            let mmio =
-                CpuPowerLimitController::read_mmio_power_limits(driver.as_ref(), mchbar_base);
-            if mmio.success {
-                self.baselines.cpu_mmio_regs = Some((mchbar_base, mmio.raw_reg1, mmio.raw_reg2));
-                true
-            } else {
-                false
-            }
+        let captured_mmio_here = if mchbar_base != 0
+            && self.baselines.cpu_mmio_regs.is_none()
+            && let Some(mmio) = mmio_before.as_ref()
+            && mmio.success
+        {
+            self.baselines.cpu_mmio_regs = Some((mchbar_base, mmio.raw_reg1, mmio.raw_reg2));
+            true
         } else {
             false
         };
@@ -1683,8 +1673,8 @@ impl ProductionHardwareBackend {
             }
         }
 
-        let after = CpuPowerLimitController::read_msr_power_limits(driver.as_ref());
         if tx_res.success {
+            let after = CpuPowerLimitController::read_msr_power_limits(driver.as_ref());
             self.record_single_tx(
                 request_id,
                 generation,
@@ -1945,12 +1935,12 @@ impl ProductionHardwareBackend {
             Ok(d) => d,
             Err(e) => return backend_err_to_result(request_id, generation, e),
         };
-        let model_hint = self.config.resolved_eram_model().to_string();
+        let model_hint = self.config.resolved_eram_model();
         let inlet = EcDiagnosticsReader::try_read_power_inlet_telemetry(
             driver.as_ref(),
             self.subsystems.acpi_provider.as_ref(),
             &mut self.eram_region,
-            Some(&model_hint),
+            Some(model_hint),
         )
         .ok()
         .map(map_driver_inlet_to_core_inlet);
@@ -2093,7 +2083,7 @@ impl ProductionHardwareBackend {
                                     generation,
                                     Some(serde_json::json!({
                                         "tile": "Auto",
-                                        "mux": format!("{actual:?}"),
+                                        "mux": gpu_mux_mode_name(actual),
                                         "requires_reboot": true,
                                     })),
                                 )
@@ -2139,7 +2129,7 @@ impl ProductionHardwareBackend {
                     return CommandResult::no_op(
                         request_id,
                         generation,
-                        Some(serde_json::json!({ "tile": format!("{tile:?}") })),
+                        Some(serde_json::json!({ "tile": gpu_mode_tile_name(tile) })),
                     );
                 }
                 let res = dds.switch_mode(
@@ -2166,7 +2156,7 @@ impl ProductionHardwareBackend {
                         request_id,
                         generation,
                         Some(serde_json::json!({
-                            "tile": format!("{tile:?}"),
+                            "tile": gpu_mode_tile_name(tile),
                             "message": res.message,
                         })),
                     )
@@ -2252,7 +2242,7 @@ impl ProductionHardwareBackend {
                             generation,
                             Some(serde_json::json!({
                                 "tile": "DgpuOnly",
-                                "mux": format!("{actual:?}"),
+                                "mux": gpu_mux_mode_name(actual),
                                 "requires_reboot": true,
                             })),
                         )
@@ -2449,8 +2439,8 @@ impl ProductionHardwareBackend {
         generation: StateGeneration,
         enabled: bool,
     ) -> CommandResult<serde_json::Value> {
-        let gaming_path = self.config.wmi_gaming_object_path.clone();
-        let wmi = match self.ensure_wmi() {
+        let gaming_path = self.config.wmi_gaming_object_path.as_str();
+        let wmi = match ensure_wmi_in(&mut self.subsystems) {
             Ok(w) => w,
             Err(e) => return backend_err_to_result(request_id, generation, e),
         };
@@ -2459,7 +2449,7 @@ impl ProductionHardwareBackend {
         let mut wrote = false;
         let applied = {
             let mut ctrl = LcdOverdriveControl::new(|method, arg| {
-                let res = wmi.exec_method(&gaming_path, method, &[("gmInput", WmiValue::U64(arg))]);
+                let res = wmi.exec_method(gaming_path, method, &[("gmInput", WmiValue::U64(arg))]);
                 let output = res.ok().and_then(|o| o.get_u64("gmOutput"))?;
                 if (output & 0xFF) != 0 {
                     return None;
@@ -2733,6 +2723,26 @@ impl ProductionHardwareBackend {
             Ok(t) => t,
             Err(e) => return CommandResult::rejected(request_id, generation, e),
         };
+        if adapter.has_owned_table()
+            && !self.baselines.direct_ec_boost_applied
+            && self.baselines.last_fan_mode == Some(FanControlMode::Custom)
+            && self
+                .subsystems
+                .fan_coordinator
+                .matches_owned_table(wmi_mode, &table132)
+        {
+            return CommandResult::no_op(
+                request_id,
+                generation,
+                Some(serde_json::json!({
+                    "wmi_mode": wmi_mode,
+                    "bytes": table132.len(),
+                    "profile_id": hw_profile.profile_id,
+                    "stage11_ceiling_enabled": hw_profile.layout.has_terminal_custom_ceiling,
+                    "native_table_size": NativeEcFanTableController::TABLE_SIZE_BYTES,
+                })),
+            );
+        }
         if let Err(e) = self.subsystems.fan_coordinator.try_apply_native_table(
             adapter.as_mut(),
             wmi_mode,
@@ -2786,6 +2796,7 @@ impl ProductionHardwareBackend {
     /// Suspends lighting lazy resources, resets GPU handles, and invalidates display caches.
     pub fn notify_suspend(&mut self) {
         self.baselines.suspended = true;
+        self.baselines.verified_eram_base = None;
         self.baselines.lighting_was_active_before_suspend =
             self.subsystems.lighting.lifecycle_state() == SubsystemLifecycleState::Active;
         self.subsystems.lighting.suspend();
@@ -2795,6 +2806,7 @@ impl ProductionHardwareBackend {
     /// Reconciles fan ownership proof, battery live state, and lighting after system resume.
     pub fn notify_resume(&mut self) -> Result<(), String> {
         self.baselines.suspended = false;
+        self.baselines.verified_eram_base = None;
         self.subsystems.power_gate.invalidate_cache();
         if let Some(mgr) = self.subsystems.display_manager.as_mut() {
             mgr.invalidate_primary_display_gpu_name_cache();
@@ -3004,7 +3016,7 @@ impl HardwareBackend for ProductionHardwareBackend {
     }
 
     fn write_power_mode(&mut self, mode: PowerMode) -> Result<PowerMode, HardwareBackendError> {
-        let supported = self.query_supported_modes();
+        let supported = self.query_supported_modes_slice();
         if supported.is_empty() {
             return Err(HardwareBackendError::Unsupported(
                 "No supported firmware performance modes.".to_string(),
@@ -3324,54 +3336,91 @@ impl HardwareBackend for ProductionHardwareBackend {
             native_stage: TelemetrySample::unavailable(now_ns),
         };
 
-        let need_cpu_or_fans = metrics.contains(TelemetryMetrics::CPU_TEMPERATURE)
-            || metrics.contains(TelemetryMetrics::CPU_POWER)
-            || metrics.contains(TelemetryMetrics::CPU_THROTTLE_REASONS)
-            || metrics.contains(TelemetryMetrics::CPU_FAN_RPM)
-            || metrics.contains(TelemetryMetrics::GPU_FAN_RPM);
+        let need_cpu_thermal = metrics.contains(TelemetryMetrics::CPU_TEMPERATURE)
+            || metrics.contains(TelemetryMetrics::CPU_THROTTLE_REASONS);
+        let need_cpu_power = metrics.contains(TelemetryMetrics::CPU_POWER);
+        let need_cpu_rpm = metrics.contains(TelemetryMetrics::CPU_FAN_RPM);
+        let need_gpu_rpm = metrics.contains(TelemetryMetrics::GPU_FAN_RPM);
+        let need_cpu_temp = metrics.contains(TelemetryMetrics::CPU_TEMPERATURE);
 
-        if need_cpu_or_fans && let Some(driver) = self.active_driver() {
-            let thermal = self
-                .cpu_telemetry
-                .read_package_thermal_status(driver.as_ref());
-            if let Some(t) = thermal.temperature_c {
-                cpu.temp_celsius = TelemetrySample::fresh(t, now_ns);
+        if (need_cpu_thermal || need_cpu_power || need_cpu_rpm || need_gpu_rpm)
+            && let Some(driver) = self.active_driver()
+        {
+            if need_cpu_thermal {
+                let thermal = self
+                    .cpu_telemetry
+                    .read_package_thermal_status(driver.as_ref());
+                if let Some(t) = thermal.temperature_c {
+                    cpu.temp_celsius = TelemetrySample::fresh(t, now_ns);
+                }
+                if let Some(tj) = thermal.tj_max_c {
+                    cpu.tj_max_celsius = TelemetrySample::fresh(tj, now_ns);
+                }
+                if let Some(lim) = thermal.effective_thermal_limit_c {
+                    cpu.effective_thermal_limit_celsius = TelemetrySample::fresh(lim, now_ns);
+                }
+                if let Some(r) = thermal.throttle_reasons {
+                    cpu.throttle_reasons = TelemetrySample::fresh(r, now_ns);
+                }
             }
-            if let Some(tj) = thermal.tj_max_c {
-                cpu.tj_max_celsius = TelemetrySample::fresh(tj, now_ns);
-            }
-            if let Some(lim) = thermal.effective_thermal_limit_c {
-                cpu.effective_thermal_limit_celsius = TelemetrySample::fresh(lim, now_ns);
-            }
-            if let Some(r) = thermal.throttle_reasons {
-                cpu.throttle_reasons = TelemetrySample::fresh(r, now_ns);
-            }
-            if metrics.contains(TelemetryMetrics::CPU_POWER)
+            if need_cpu_power
                 && let Some(watts) = self.cpu_telemetry.read_package_power_watts(driver.as_ref())
             {
                 cpu.package_power_watts = TelemetrySample::fresh(watts, now_ns);
             }
 
-            let model_hint = self.config.resolved_eram_model().to_string();
-            if let Some(ec) = EcDiagnosticsReader::try_read_thermal_telemetry_eram(
-                driver.as_ref(),
-                self.subsystems.acpi_provider.as_ref(),
-                &mut self.eram_region,
-                Some(&model_hint),
-            ) {
-                if cpu.temp_celsius.value.is_none()
-                    && let Some(t) = ec.cpu_temp_c
-                {
-                    cpu.temp_celsius = TelemetrySample::fresh(t, now_ns);
-                }
-                if let Some(rpm) = ec.cpu_rpm {
-                    fans.cpu_rpm = TelemetrySample::fresh(rpm, now_ns);
-                }
-                if let Some(rpm) = ec.gpu_rpm {
-                    fans.gpu_rpm = TelemetrySample::fresh(rpm, now_ns);
-                }
-                if let Some(stage) = ec.fan_stage {
-                    fans.native_stage = TelemetrySample::fresh(stage, now_ns);
+            let need_eram_cpu_temp = need_cpu_temp && cpu.temp_celsius.value.is_none();
+            if (need_eram_cpu_temp || need_cpu_rpm || need_gpu_rpm)
+                && let Some(base) = self.cached_or_resolve_eram_base(driver.as_ref())
+            {
+                let ec_cpu_temp = need_eram_cpu_temp
+                    .then(|| {
+                        DriverPhysMemAccess::read_physical_byte(
+                            driver.as_ref(),
+                            base + registers::eram::CPU_TEMP_OFFSET as u64,
+                        )
+                        .filter(|&v| v > 0 && v <= 125)
+                        .map(i32::from)
+                    })
+                    .flatten();
+                let ec_cpu_rpm = need_cpu_rpm
+                    .then(|| {
+                        try_read_eram_u16_be(
+                            driver.as_ref(),
+                            base + registers::eram::CPU_FAN_RPM_OFFSET as u64,
+                        )
+                        .filter(|&v| v <= 15_000)
+                        .map(u32::from)
+                    })
+                    .flatten();
+                let ec_gpu_rpm = need_gpu_rpm
+                    .then(|| {
+                        try_read_eram_u16_be(
+                            driver.as_ref(),
+                            base + registers::eram::GPU_FAN_RPM_OFFSET as u64,
+                        )
+                        .filter(|&v| v <= 15_000)
+                        .map(u32::from)
+                    })
+                    .flatten();
+                if ec_cpu_temp.is_some() || ec_cpu_rpm.is_some() || ec_gpu_rpm.is_some() {
+                    if let Some(t) = ec_cpu_temp {
+                        cpu.temp_celsius = TelemetrySample::fresh(t, now_ns);
+                    }
+                    if let Some(rpm) = ec_cpu_rpm {
+                        fans.cpu_rpm = TelemetrySample::fresh(rpm, now_ns);
+                    }
+                    if let Some(rpm) = ec_gpu_rpm {
+                        fans.gpu_rpm = TelemetrySample::fresh(rpm, now_ns);
+                    }
+                    if let Some(stage) = DriverPhysMemAccess::read_physical_byte(
+                        driver.as_ref(),
+                        base + registers::eram::FAN_STAGE_OFFSET as u64,
+                    )
+                    .filter(|&v| v <= 11)
+                    {
+                        fans.native_stage = TelemetrySample::fresh(stage, now_ns);
+                    }
                 }
             }
         }
@@ -3572,6 +3621,7 @@ impl HardwareBackend for ProductionHardwareBackend {
         self.subsystems.scheduler.request_shutdown();
 
         // 5. Close driver handle and stop SCM service ONLY if PreySenseOwned (never ExternalAttached).
+        self.baselines.verified_eram_base = None;
         if let Some(driver) = self.subsystems.driver.take()
             && let Err(e) = driver.shutdown()
         {
@@ -3822,23 +3872,68 @@ fn map_driver_inlet_to_core_inlet(
     }
 }
 
-fn backend_err_to_result(
-    request_id: RequestId,
-    generation: StateGeneration,
-    err: HardwareBackendError,
-) -> CommandResult<serde_json::Value> {
-    match err {
-        HardwareBackendError::Unsupported(d) => {
-            CommandResult::unsupported(request_id, generation, d)
-        }
-        HardwareBackendError::TemporarilyUnavailable(d) => {
-            CommandResult::temp_unavailable(request_id, generation, d)
-        }
-        HardwareBackendError::Rejected(d) => CommandResult::rejected(request_id, generation, d),
-        HardwareBackendError::Failed(d) => CommandResult::failed(request_id, generation, d),
-        HardwareBackendError::PartialFailure(d) => {
-            CommandResult::partial_failure(request_id, generation, None, d)
-        }
+fn ensure_wmi_in(
+    subsystems: &mut RuntimeSubsystems,
+) -> Result<&mut Box<dyn SendWmiSession>, HardwareBackendError> {
+    if subsystems.wmi_session.is_none() {
+        let Some(factory) = subsystems.wmi_session_factory.as_mut() else {
+            return Err(HardwareBackendError::Unsupported(
+                "WMI session backend is not configured.".to_string(),
+            ));
+        };
+        let session = factory().map_err(HardwareBackendError::TemporarilyUnavailable)?;
+        subsystems.wmi_session = Some(session);
+    }
+    subsystems
+        .wmi_session
+        .as_mut()
+        .ok_or_else(|| HardwareBackendError::Unsupported("WMI session unavailable.".into()))
+}
+
+fn exec_wmi_checked(
+    subsystems: &mut RuntimeSubsystems,
+    object_path: &str,
+    method: &str,
+    input_name: &str,
+    input_val: u64,
+    output_name: &str,
+    label: &str,
+) -> Result<u64, HardwareBackendError> {
+    let wmi = ensure_wmi_in(subsystems)?;
+    let out = wmi
+        .exec_method(
+            object_path,
+            method,
+            &[(input_name, WmiValue::U64(input_val))],
+        )
+        .map_err(|e| HardwareBackendError::Failed(format!("{label} {method} failed: {e}")))?;
+    let val = out.get_u64(output_name).ok_or_else(|| {
+        HardwareBackendError::Failed(format!("{label} {method} returned no {output_name}."))
+    })?;
+    if (val & 0xFF) != 0 {
+        return Err(HardwareBackendError::Failed(format!(
+            "{label} {method}(0x{input_val:X}) returned non-zero status 0x{:02X}.",
+            val & 0xFF
+        )));
+    }
+    Ok(val)
+}
+
+const fn gpu_mode_tile_name(tile: GpuModeTile) -> &'static str {
+    match tile {
+        GpuModeTile::Auto => "Auto",
+        GpuModeTile::Optimus => "Optimus",
+        GpuModeTile::Dgpu => "Dgpu",
+        GpuModeTile::IgpuOnly => "IgpuOnly",
+        GpuModeTile::DgpuOnly => "DgpuOnly",
+    }
+}
+
+const fn gpu_mux_mode_name(mux: GpuMuxMode) -> &'static str {
+    match mux {
+        GpuMuxMode::Optimus => "Optimus",
+        GpuMuxMode::Discrete => "Discrete",
+        GpuMuxMode::Automatic => "Automatic",
     }
 }
 

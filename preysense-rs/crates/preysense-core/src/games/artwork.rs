@@ -20,10 +20,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
-use super::importers::find_local_steam_portrait_artwork;
+use super::importers::{find_local_steam_portrait_artwork, uri_encode_component};
 use super::profile::{
     GameProfile, GameStorePlatform, file_name_any_sep, file_stem_any_sep, normalize_executable_path,
 };
+use crate::updater::sha256::{bytes_to_hex_lower, sha256_bytes};
 
 const RETRY_INTERVAL_MS: i64 = 10 * 60 * 1000;
 const RETRY_MAP_MAX: usize = 512;
@@ -33,20 +34,67 @@ const SEQUEL_TOKENS: &[&str] = &[
 ];
 
 const NON_GAME_EXTRA_TOKENS: &[&str] = &[
-    "soundtrack", "ost", "artbook", "demo", "beta", "dlc", "pack", "bundle", "bonus", "redmod",
-    "season", "pass", "upgrade", "trial", "server", "prologue", "tool", "sdk", "dedicated",
-    "wallpaper", "companion",
+    "soundtrack",
+    "ost",
+    "artbook",
+    "demo",
+    "beta",
+    "dlc",
+    "pack",
+    "bundle",
+    "bonus",
+    "redmod",
+    "season",
+    "pass",
+    "upgrade",
+    "trial",
+    "server",
+    "prologue",
+    "tool",
+    "sdk",
+    "dedicated",
+    "wallpaper",
+    "companion",
 ];
 
 const EDITION_QUALIFIER_TOKENS: &[&str] = &[
-    "edition", "definitive", "goty", "deluxe", "complete", "ultimate", "enhanced", "remastered",
-    "remake", "standard", "gold", "collectors", "anniversary", "special", "hd", "directors", "cut",
-    "game", "of", "the", "year",
+    "edition",
+    "definitive",
+    "goty",
+    "deluxe",
+    "complete",
+    "ultimate",
+    "enhanced",
+    "remastered",
+    "remake",
+    "standard",
+    "gold",
+    "collectors",
+    "anniversary",
+    "special",
+    "hd",
+    "directors",
+    "cut",
+    "game",
+    "of",
+    "the",
+    "year",
 ];
 
 const IGNORABLE_SEARCH_SUFFIXES: &[&str] = &[
-    "Single Player", "Singleplayer", "Single-Player", " SP", " MP", "Multiplayer", "Multi-Player",
-    "Co-op", "Launcher", "Win64-Shipping", "Win64", "x64", "Game",
+    "Single Player",
+    "Singleplayer",
+    "Single-Player",
+    " SP",
+    " MP",
+    "Multiplayer",
+    "Multi-Player",
+    "Co-op",
+    "Launcher",
+    "Win64-Shipping",
+    "Win64",
+    "x64",
+    "Game",
 ];
 
 /// Artwork configuration subset consumed by `GameArtworkService`.
@@ -161,9 +209,7 @@ impl<P: ArtworkProvider> GameArtworkService<P> {
     }
 
     fn lock_provider(&self) -> MutexGuard<'_, P> {
-        self.provider
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
+        self.provider.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// Resolves on-disk artwork without invoking any remote provider.
@@ -464,7 +510,9 @@ impl<P: ArtworkProvider> GameArtworkService<P> {
         if let (Some(icon_app_id), Some(sp)) = (app_id, steam_path.as_deref())
             && let Some(steam_icon) = find_local_steam_icon(Path::new(sp), icon_app_id)
         {
-            let target = self.cache_directory.join(format!("{stable_id}_steam_icon.jpg"));
+            let target = self
+                .cache_directory
+                .join(format!("{stable_id}_steam_icon.jpg"));
             if let Ok(bytes) = fs::read(&steam_icon)
                 && self.atomic_write_if_valid(&target, &bytes)
             {
@@ -490,7 +538,9 @@ impl<P: ArtworkProvider> GameArtworkService<P> {
         }
 
         if !profile.executable_path.trim().is_empty() {
-            let ico_path = self.cache_directory.join(format!("{stable_id}_exe_icon.ico"));
+            let ico_path = self
+                .cache_directory
+                .join(format!("{stable_id}_exe_icon.ico"));
             let ico_str = ico_path.to_string_lossy().into_owned();
             if is_valid_image_file(&ico_str) {
                 return ArtworkResolution {
@@ -499,7 +549,9 @@ impl<P: ArtworkProvider> GameArtworkService<P> {
                     replaced_existing: false,
                 };
             }
-            let extracted = self.lock_provider().extract_exe_icon(&profile.executable_path);
+            let extracted = self
+                .lock_provider()
+                .extract_exe_icon(&profile.executable_path);
             if let Some(bytes) = extracted
                 && is_valid_image_bytes(&bytes)
                 && self.atomic_write_if_valid(&ico_path, &bytes)
@@ -547,14 +599,7 @@ impl<P: ArtworkProvider> GameArtworkService<P> {
             for candidate in urls {
                 let ext = image_extension_for_url(&candidate, icon);
                 let target = self.cache_directory.join(format!("{stable_id}{ext}"));
-                if self.try_download_and_save(
-                    &candidate,
-                    &target,
-                    stable_id,
-                    !icon,
-                    min_w,
-                    min_h,
-                ) {
+                if self.try_download_and_save(&candidate, &target, stable_id, !icon, min_w, min_h) {
                     return Some(target.to_string_lossy().into_owned());
                 }
             }
@@ -571,7 +616,7 @@ impl<P: ArtworkProvider> GameArtworkService<P> {
         if !title.is_empty() {
             let search_url = format!(
                 "https://www.steamgriddb.com/api/v2/search/autocomplete/{}",
-                uri_encode(title)
+                uri_encode_component(title)
             );
             if is_steam_grid_db_api_url(&search_url)
                 && let Some(doc) = self
@@ -588,11 +633,11 @@ impl<P: ArtworkProvider> GameArtworkService<P> {
     fn try_find_steam_app_id(&self, display_name: &str) -> Option<i32> {
         let url = format!(
             "https://store.steampowered.com/api/storesearch/?term={}&cc=us&l=en",
-            uri_encode(display_name.trim())
+            uri_encode_component(display_name.trim())
         );
         let doc = self.lock_provider().steam_store_search(&url)?;
         let items = doc.get("items")?.as_array()?;
-        let mut candidates = Vec::new();
+        let mut candidates: Vec<(i32, &str)> = Vec::new();
         for item in items {
             let Some(obj) = item.as_object() else {
                 continue;
@@ -602,18 +647,26 @@ impl<P: ArtworkProvider> GameArtworkService<P> {
             {
                 continue;
             }
-            let Some(name) = obj.get("name").and_then(Value::as_str).filter(|s| !s.trim().is_empty())
+            let Some(name) = obj
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
             else {
                 continue;
             };
-            let Some(id) = obj.get("id").and_then(Value::as_i64).filter(|&id| id > 0 && id <= i64::from(i32::MAX))
+            let Some(id) = obj
+                .get("id")
+                .and_then(Value::as_i64)
+                .filter(|&id| id > 0 && id <= i64::from(i32::MAX))
             else {
                 continue;
             };
-            candidates.push((id as i32, name.to_string()));
+            candidates.push((id as i32, name));
         }
-        let names: Vec<String> = candidates.iter().map(|(_, n)| n.clone()).collect();
-        let idx = select_best_title_match_index(display_name, &names)?;
+        let idx = select_best_title_match_index_iter(
+            display_name,
+            candidates.iter().map(|&(_, name)| name),
+        )?;
         Some(candidates[idx].0)
     }
 
@@ -626,10 +679,18 @@ impl<P: ArtworkProvider> GameArtworkService<P> {
     ) -> Option<(String, ArtworkSourceKind)> {
         let target = self.cache_directory.join(format!("{stable_id}.jpg"));
         let cdn_urls = [
-            format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app_id}/library_600x900_2x.jpg"),
-            format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app_id}/library_600x900.jpg"),
-            format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app_id}/library_capsule_2x.jpg"),
-            format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app_id}/library_capsule.jpg"),
+            format!(
+                "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app_id}/library_600x900_2x.jpg"
+            ),
+            format!(
+                "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app_id}/library_600x900.jpg"
+            ),
+            format!(
+                "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app_id}/library_capsule_2x.jpg"
+            ),
+            format!(
+                "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app_id}/library_capsule.jpg"
+            ),
         ];
         for url in cdn_urls {
             if self.try_download_and_save(&url, &target, stable_id, true, min_w, min_h) {
@@ -645,7 +706,7 @@ impl<P: ArtworkProvider> GameArtworkService<P> {
         );
         let browse_url = format!(
             "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json={}",
-            uri_encode(&input_json)
+            uri_encode_component(&input_json)
         );
         let doc = self.lock_provider().steam_store_browse_items(&browse_url)?;
         for url in parse_steam_store_portrait_urls(&doc, app_id) {
@@ -713,10 +774,7 @@ impl<P: ArtworkProvider> GameArtworkService<P> {
         }
         let tmp = target.with_extension(format!(
             "{}.tmp",
-            target
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("bin")
+            target.extension().and_then(|e| e.to_str()).unwrap_or("bin")
         ));
         if fs::write(&tmp, bytes).is_err() {
             let _ = fs::remove_file(&tmp);
@@ -809,12 +867,10 @@ pub fn parse_steam_store_portrait_urls(doc: &Value, app_id: i32) -> Vec<String> 
             let Some(rel) = assets.get(key).and_then(Value::as_str) else {
                 continue;
             };
-            let parts: Vec<&str> = rel.split('/').collect();
-            let expected_file = format!("{key}.jpg");
-            if parts.len() == 2
-                && parts[0].len() == 40
-                && parts[0].bytes().all(|b| b.is_ascii_hexdigit())
-                && parts[1] == expected_file
+            if let Some((hash, file)) = rel.split_once('/')
+                && hash.len() == 40
+                && hash.bytes().all(|b| b.is_ascii_hexdigit())
+                && file.strip_suffix(".jpg") == Some(key)
             {
                 urls.push(format!(
                     "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app_id}/{rel}"
@@ -831,20 +887,26 @@ fn select_sgdb_game_id(doc: &Value, display_name: &str) -> Option<i32> {
         return None;
     }
     let data = doc.get("data")?.as_array()?;
-    let mut candidates = Vec::new();
+    let mut candidates: Vec<(i32, &str)> = Vec::new();
     for entry in data {
-        let Some(name) = entry.get("name").and_then(Value::as_str).filter(|s| !s.trim().is_empty())
+        let Some(name) = entry
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
         else {
             continue;
         };
-        let Some(id) = entry.get("id").and_then(Value::as_i64).filter(|&id| id > 0 && id <= i64::from(i32::MAX))
+        let Some(id) = entry
+            .get("id")
+            .and_then(Value::as_i64)
+            .filter(|&id| id > 0 && id <= i64::from(i32::MAX))
         else {
             continue;
         };
-        candidates.push((id as i32, name.to_string()));
+        candidates.push((id as i32, name));
     }
-    let names: Vec<String> = candidates.iter().map(|(_, n)| n.clone()).collect();
-    let idx = select_best_title_match_index(display_name, &names)?;
+    let idx =
+        select_best_title_match_index_iter(display_name, candidates.iter().map(|&(_, name)| name))?;
     Some(candidates[idx].0)
 }
 
@@ -864,8 +926,16 @@ fn select_sgdb_image_urls(doc: &Value, icon: bool) -> Vec<String> {
             continue;
         }
         let community = item.get("score").and_then(Value::as_i64).unwrap_or(0);
-        let width = item.get("width").and_then(Value::as_i64).unwrap_or(0).max(0) as i32;
-        let height = item.get("height").and_then(Value::as_i64).unwrap_or(0).max(0) as i32;
+        let width = item
+            .get("width")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            .max(0) as i32;
+        let height = item
+            .get("height")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            .max(0) as i32;
         if !icon && width > 0 && height > 0 && height <= width {
             continue;
         }
@@ -969,16 +1039,26 @@ pub fn select_best_title_match_index(
     display_name: &str,
     candidate_names: &[String],
 ) -> Option<usize> {
+    select_best_title_match_index_iter(display_name, candidate_names.iter().map(String::as_str))
+}
+
+fn select_best_title_match_index_iter<'a, I>(
+    display_name: &str,
+    candidate_names: I,
+) -> Option<usize>
+where
+    I: Iterator<Item = &'a str> + Clone,
+{
     let wanted = normalize_title_for_match(display_name);
-    if wanted.is_empty() || candidate_names.is_empty() {
+    if wanted.is_empty() {
         return None;
     }
-    for (i, candidate) in candidate_names.iter().enumerate() {
+    for (i, candidate) in candidate_names.clone().enumerate() {
         if wanted == normalize_title_for_match(candidate) {
             return Some(i);
         }
     }
-    for (i, candidate) in candidate_names.iter().enumerate() {
+    for (i, candidate) in candidate_names.enumerate() {
         if is_conservative_prefix_match(&wanted, &normalize_title_for_match(candidate)) {
             return Some(i);
         }
@@ -996,10 +1076,15 @@ pub fn is_confident_title_match(display_name: &str, candidate_name: &str) -> boo
 }
 
 fn is_conservative_prefix_match(wanted: &str, candidate: &str) -> bool {
-    let suffix = if let Some(rest) = candidate.strip_prefix(wanted).and_then(|r| r.strip_prefix(' '))
+    let suffix = if let Some(rest) = candidate
+        .strip_prefix(wanted)
+        .and_then(|r| r.strip_prefix(' '))
     {
         rest
-    } else if let Some(rest) = wanted.strip_prefix(candidate).and_then(|r| r.strip_prefix(' ')) {
+    } else if let Some(rest) = wanted
+        .strip_prefix(candidate)
+        .and_then(|r| r.strip_prefix(' '))
+    {
         rest
     } else {
         return false;
@@ -1040,9 +1125,7 @@ pub fn build_search_title_candidates(profile: &GameProfile) -> Vec<String> {
                     .to_string();
             }
         }
-        if cleaned.len() >= 2
-            && !results.iter().any(|r| r.eq_ignore_ascii_case(&cleaned))
-        {
+        if cleaned.len() >= 2 && !results.iter().any(|r| r.eq_ignore_ascii_case(&cleaned)) {
             results.push(cleaned);
         }
     };
@@ -1073,13 +1156,12 @@ pub fn get_stable_profile_id(profile: &GameProfile) -> String {
     } else {
         "game".to_string()
     };
-    let digest = sha256(key.to_ascii_lowercase().as_bytes());
-    let mut hex = String::with_capacity(16);
-    for byte in &digest[..8] {
-        use std::fmt::Write as _;
-        let _ = write!(&mut hex, "{byte:02x}");
-    }
-    format!("game_{hex}")
+    let digest = if key.bytes().any(|b| b.is_ascii_uppercase()) {
+        sha256_bytes(key.to_ascii_lowercase().as_bytes())
+    } else {
+        sha256_bytes(key.as_bytes())
+    };
+    format!("game_{}", bytes_to_hex_lower(&digest[..8]))
 }
 
 /// Returns true for fallback icon paths (`.ico`, `steam_*_icon.*`, `game_*_icon.*`, or Steam hash icon).
@@ -1134,7 +1216,10 @@ pub fn is_high_resolution_cover(path: &str) -> bool {
     try_get_file_dimensions(path).is_some_and(|(w, h)| w >= 600 && h >= 900)
 }
 
-pub(crate) fn better_portrait_path(first: Option<String>, second: Option<String>) -> Option<String> {
+pub(crate) fn better_portrait_path(
+    first: Option<String>,
+    second: Option<String>,
+) -> Option<String> {
     let (fw, fh) = first
         .as_deref()
         .and_then(try_get_file_dimensions)
@@ -1145,7 +1230,9 @@ pub(crate) fn better_portrait_path(first: Option<String>, second: Option<String>
         .unwrap_or((0, 0));
     let fa = u64::from(fw) * u64::from(fh);
     let sa = u64::from(sw) * u64::from(sh);
-    if fa == sa && let (Some(f), Some(s)) = (&first, &second) {
+    if fa == sa
+        && let (Some(f), Some(s)) = (&first, &second)
+    {
         let ft = fs::metadata(f).and_then(|m| m.modified()).ok();
         let st = fs::metadata(s).and_then(|m| m.modified()).ok();
         return if st > ft { second } else { first };
@@ -1204,8 +1291,14 @@ pub fn try_get_image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
             if (bytes[20] & 2) != 0 {
                 return None; // Animated WebP rejected.
             }
-            let w = 1 + (u32::from(bytes[24]) | (u32::from(bytes[25]) << 8) | (u32::from(bytes[26]) << 16));
-            let h = 1 + (u32::from(bytes[27]) | (u32::from(bytes[28]) << 8) | (u32::from(bytes[29]) << 16));
+            let w = 1
+                + (u32::from(bytes[24])
+                    | (u32::from(bytes[25]) << 8)
+                    | (u32::from(bytes[26]) << 16));
+            let h = 1
+                + (u32::from(bytes[27])
+                    | (u32::from(bytes[28]) << 8)
+                    | (u32::from(bytes[29]) << 16));
             return (w > 0 && h > 0).then_some((w, h));
         }
         if chunk == b"VP8L" && bytes[20] == 0x2F {
@@ -1214,7 +1307,12 @@ pub fn try_get_image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
             let h = 1 + ((bits >> 14) & 0x3FFF);
             return (w > 0 && h > 0).then_some((w, h));
         }
-        if bytes.len() >= 30 && chunk == b"VP8 " && bytes[23] == 0x9D && bytes[24] == 0x01 && bytes[25] == 0x2A {
+        if bytes.len() >= 30
+            && chunk == b"VP8 "
+            && bytes[23] == 0x9D
+            && bytes[24] == 0x01
+            && bytes[25] == 0x2A
+        {
             let w = u32::from(u16::from_le_bytes([bytes[26], bytes[27]]) & 0x3FFF);
             let h = u32::from(u16::from_le_bytes([bytes[28], bytes[29]]) & 0x3FFF);
             return (w > 0 && h > 0).then_some((w, h));
@@ -1260,7 +1358,18 @@ pub fn try_get_image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
             }
             if matches!(
                 marker,
-                0xC0 | 0xC1 | 0xC2 | 0xC3 | 0xC5 | 0xC6 | 0xC7 | 0xC9 | 0xCA | 0xCB | 0xCD | 0xCE | 0xCF
+                0xC0 | 0xC1
+                    | 0xC2
+                    | 0xC3
+                    | 0xC5
+                    | 0xC6
+                    | 0xC7
+                    | 0xC9
+                    | 0xCA
+                    | 0xCB
+                    | 0xCD
+                    | 0xCE
+                    | 0xCF
             ) {
                 if seg_len < 7 {
                     return None;
@@ -1348,105 +1457,11 @@ fn image_extension_for_url(url: &str, icon: bool) -> &'static str {
     }
 }
 
-fn uri_encode(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for byte in input.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            out.push(byte as char);
-        } else {
-            use std::fmt::Write as _;
-            let _ = write!(&mut out, "%{byte:02X}");
-        }
-    }
-    out
-}
-
 fn current_unix_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
-}
-
-// Compact FIPS 180-4 SHA-256 (zero external crate dependency).
-fn sha256(data: &[u8]) -> [u8; 32] {
-    const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
-        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
-        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
-        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
-        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
-        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
-        0xc67178f2,
-    ];
-    let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
-    let mut msg = data.to_vec();
-    let bit_len = (data.len() as u64) * 8;
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
-
-    for chunk in msg.as_chunks::<64>().0 {
-        let mut w = [0u32; 64];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes([
-                chunk[i * 4],
-                chunk[i * 4 + 1],
-                chunk[i * 4 + 2],
-                chunk[i * 4 + 3],
-            ]);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let temp1 = hh
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let temp2 = s0.wrapping_add(maj);
-            hh = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(temp1);
-            d = c;
-            c = b;
-            b = a;
-            a = temp1.wrapping_add(temp2);
-        }
-        h[0] = h[0].wrapping_add(a);
-        h[1] = h[1].wrapping_add(b);
-        h[2] = h[2].wrapping_add(c);
-        h[3] = h[3].wrapping_add(d);
-        h[4] = h[4].wrapping_add(e);
-        h[5] = h[5].wrapping_add(f);
-        h[6] = h[6].wrapping_add(g);
-        h[7] = h[7].wrapping_add(hh);
-    }
-    let mut out = [0u8; 32];
-    for (i, word) in h.iter().enumerate() {
-        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
-    }
-    out
 }
 
 #[cfg(test)]
@@ -1514,10 +1529,18 @@ mod tests {
         assert!(!is_confident_title_match("Hades", "Hades II"));
         assert!(!is_confident_title_match("Hades", "Hades Soundtrack"));
 
-        assert!(is_steam_grid_db_api_url("https://www.steamgriddb.com/api/v2/grids/steam/620?types=static"));
-        assert!(!is_steam_grid_db_api_url("http://www.steamgriddb.com/api/v2/grids/steam/620"));
-        assert!(is_trusted_steam_grid_db_image_url("https://cdn2.steamgriddb.com/grid/abc.png"));
-        assert!(!is_trusted_steam_grid_db_image_url("https://evil.example/abc.png"));
+        assert!(is_steam_grid_db_api_url(
+            "https://www.steamgriddb.com/api/v2/grids/steam/620?types=static"
+        ));
+        assert!(!is_steam_grid_db_api_url(
+            "http://www.steamgriddb.com/api/v2/grids/steam/620"
+        ));
+        assert!(is_trusted_steam_grid_db_image_url(
+            "https://cdn2.steamgriddb.com/grid/abc.png"
+        ));
+        assert!(!is_trusted_steam_grid_db_image_url(
+            "https://evil.example/abc.png"
+        ));
 
         let hash = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
         let browse: Value = serde_json::from_str(&format!(
@@ -1529,11 +1552,14 @@ mod tests {
         assert!(urls[0].contains(hash));
 
         // Known FIPS 180-4 vector check via empty key stability.
-        assert_eq!(get_stable_profile_id(&GameProfile {
-            steam_app_id: Some(620),
-            store: Some(GameStorePlatform::Steam),
-            ..GameProfile::default()
-        }), "steam_620");
+        assert_eq!(
+            get_stable_profile_id(&GameProfile {
+                steam_app_id: Some(620),
+                store: Some(GameStorePlatform::Steam),
+                ..GameProfile::default()
+            }),
+            "steam_620"
+        );
     }
 
     #[test]
@@ -1627,12 +1653,39 @@ mod tests {
 
     #[test]
     fn non_ascii_titles_and_urls_do_not_panic() {
-        assert!(!is_steam_grid_db_api_url("https://www.steamgriddb.com/ééééé"));
+        assert!(!is_steam_grid_db_api_url(
+            "https://www.steamgriddb.com/ééééé"
+        ));
         let profile = GameProfile {
             display_name: "Pokémon Café 日本語".into(),
             ..GameProfile::default()
         };
         let candidates = build_search_title_candidates(&profile);
         assert_eq!(candidates, vec!["Pokémon Café 日本語"]);
+    }
+
+    #[test]
+    fn stable_profile_id_uses_shared_sha256_and_handles_casing() {
+        // SHA-256("abc") starts with ba7816bf8f01cfea (FIPS 180-4 vector).
+        let lower = GameProfile {
+            id: "abc".into(),
+            ..GameProfile::default()
+        };
+        let upper = GameProfile {
+            id: "ABC".into(),
+            ..GameProfile::default()
+        };
+        assert_eq!(get_stable_profile_id(&lower), "game_ba7816bf8f01cfea");
+        assert_eq!(get_stable_profile_id(&upper), "game_ba7816bf8f01cfea");
+    }
+
+    #[test]
+    fn storefront_url_parser_rejects_extra_segments_and_wrong_filename() {
+        let hash = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+        let browse: Value = serde_json::from_str(&format!(
+            r#"{{"response":{{"store_items":[{{"appid":620,"assets":{{"library_capsule_2x":"{hash}/extra/library_capsule_2x.jpg","library_capsule":"{hash}/library_capsule.png"}}}}]}}}}"#
+        ))
+        .unwrap();
+        assert!(parse_steam_store_portrait_urls(&browse, 620).is_empty());
     }
 }

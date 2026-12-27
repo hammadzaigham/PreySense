@@ -286,7 +286,8 @@ impl CpuUsageMonitor {
             }
         }
         if self.last_cores.len() != cores.len() {
-            self.last_cores = cores.to_vec();
+            self.last_cores.clear();
+            self.last_cores.extend_from_slice(cores);
             self.last_timestamp_ns = Some(now_ns);
             return None;
         }
@@ -328,7 +329,7 @@ impl CpuUsageMonitor {
             }
         }
 
-        self.last_cores = cores.to_vec();
+        self.last_cores.copy_from_slice(cores);
         self.last_timestamp_ns = Some(now_ns);
         if total_all <= 0 {
             return self.cached;
@@ -541,5 +542,41 @@ mod tests {
             dt.requested_metrics()
                 .contains(TelemetryMetrics::FRAME_RATE)
         );
+    }
+
+    #[test]
+    fn cpu_usage_monitor_reuses_last_cores_buffer() {
+        let mut mon = CpuUsageMonitor::new(vec![false, true]);
+        let s1 = [
+            CoreTimeSample {
+                idle_time: 100,
+                kernel_time: 200,
+                user_time: 0,
+            },
+            CoreTimeSample {
+                idle_time: 100,
+                kernel_time: 200,
+                user_time: 0,
+            },
+        ];
+        assert!(mon.sample_per_core(0, &s1).is_none());
+        let ptr_before = mon.last_cores.as_ptr();
+        let cap_before = mon.last_cores.capacity();
+
+        let s2 = [
+            CoreTimeSample {
+                idle_time: 150,
+                kernel_time: 300,
+                user_time: 0,
+            },
+            CoreTimeSample {
+                idle_time: 150,
+                kernel_time: 300,
+                user_time: 0,
+            },
+        ];
+        assert!(mon.sample_per_core(1_000_000_000, &s2).is_some());
+        assert_eq!(mon.last_cores.as_ptr(), ptr_before);
+        assert_eq!(mon.last_cores.capacity(), cap_before);
     }
 }

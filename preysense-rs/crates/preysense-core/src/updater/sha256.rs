@@ -180,7 +180,7 @@ pub fn is_valid_sha256_hex(digest: &str) -> bool {
     digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn bytes_to_hex_lower(bytes: &[u8]) -> String {
+pub(crate) fn bytes_to_hex_lower(bytes: &[u8]) -> String {
     const LUT: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
     for &b in bytes {

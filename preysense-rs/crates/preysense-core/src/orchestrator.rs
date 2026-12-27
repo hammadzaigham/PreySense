@@ -714,7 +714,7 @@ fn next_mode(
     }
 }
 
-fn map_backend_err(
+pub(crate) fn map_backend_err(
     request_id: RequestId,
     generation: StateGeneration,
     err: HardwareBackendError,

@@ -87,6 +87,14 @@ impl FanControlCoordinator {
             .resume_requires_ownership_proof
     }
 
+    pub fn matches_owned_table(&self, wmi_mode: u8, table132: &[u8]) -> bool {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.native_ec_table_applied
+            && !st.resume_requires_ownership_proof
+            && st.owned_mode == Some(wmi_mode)
+            && st.owned_table132.as_deref() == Some(table132)
+    }
+
     pub fn try_apply_native_table(
         &self,
         adapter: &mut dyn FanHardwareAdapter,

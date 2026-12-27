@@ -914,13 +914,7 @@ pub(crate) fn decode_hex(hex: &str) -> Option<Vec<u8>> {
 }
 
 pub(crate) fn encode_hex_lower(bytes: &[u8]) -> String {
-    const LUT: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(LUT[(b >> 4) as usize] as char);
-        out.push(LUT[(b & 0x0F) as usize] as char);
-    }
-    out
+    crate::updater::sha256::bytes_to_hex_lower(bytes)
 }
 
 pub(crate) fn encode_hex_upper(bytes: &[u8]) -> String {

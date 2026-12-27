@@ -2922,3 +2922,414 @@ fn threaded_mta_wmi_session_is_lazy_send_serialized_and_joins_on_drop() {
     assert!(err2.to_string().contains("already failed"));
     assert!(!failing.is_worker_running());
 }
+
+#[test]
+fn telemetry_hot_path_gates_reads_and_caches_verified_eram_base() {
+    use preysense_driver::driver_abi::{IOCTL_MSR_READ, IOCTL_PHYS_READ};
+    use preysense_driver::msr::MSR_PACKAGE_THERM_STAT;
+
+    #[derive(Debug)]
+    struct CountingDriverOps {
+        inner: FakeDriverDeviceOps,
+        phys_reads: Vec<u64>,
+        msr_reads: Vec<u32>,
+    }
+
+    impl DriverDeviceOps for CountingDriverOps {
+        fn is_open(&self) -> bool {
+            self.inner.is_open()
+        }
+        fn open_device(&mut self, device_path: &str) -> Result<(), DriverError> {
+            self.inner.open_device(device_path)
+        }
+        fn close_device(&mut self) {
+            self.inner.close_device();
+        }
+        fn device_io_control(
+            &mut self,
+            ioctl_code: u32,
+            in_buffer: &[u8],
+            out_buffer: &mut [u8],
+        ) -> Result<u32, DriverError> {
+            if ioctl_code == IOCTL_PHYS_READ && in_buffer.len() >= 8 {
+                let addr = u64::from_le_bytes(in_buffer[..8].try_into().unwrap());
+                self.phys_reads.push(addr);
+            } else if ioctl_code == IOCTL_MSR_READ && in_buffer.len() >= 4 {
+                let msr = u32::from_le_bytes(in_buffer[..4].try_into().unwrap());
+                self.msr_reads.push(msr);
+            }
+            self.inner
+                .device_io_control(ioctl_code, in_buffer, out_buffer)
+        }
+        fn service_exists(&self, service_name: &str) -> bool {
+            self.inner.service_exists(service_name)
+        }
+        fn is_service_running(&self, service_name: &str) -> (bool, Option<String>) {
+            self.inner.is_service_running(service_name)
+        }
+        fn try_create_service(
+            &mut self,
+            service_name: &str,
+            display_name: &str,
+            binary_path: &str,
+        ) -> Result<(), String> {
+            self.inner
+                .try_create_service(service_name, display_name, binary_path)
+        }
+        fn try_change_service_binary_path(
+            &mut self,
+            service_name: &str,
+            binary_path: &str,
+        ) -> Result<(), String> {
+            self.inner
+                .try_change_service_binary_path(service_name, binary_path)
+        }
+        fn try_start_service(&mut self, service_name: &str) -> Result<(), String> {
+            self.inner.try_start_service(service_name)
+        }
+        fn try_stop_service(&mut self, service_name: &str) -> Result<(), String> {
+            self.inner.try_stop_service(service_name)
+        }
+        fn try_delete_service(&mut self, service_name: &str) -> Result<(), String> {
+            self.inner.try_delete_service(service_name)
+        }
+        fn query_service_binary_path(&self, service_name: &str) -> Option<String> {
+            self.inner.query_service_binary_path(service_name)
+        }
+    }
+
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let mut inner = FakeDriverDeviceOps::new_running();
+    seed_phn16s71_eram(&mut inner);
+    inner
+        .msr_registers
+        .insert(MSR_RAPL_POWER_UNIT, (10 << 16) | 3);
+    inner.msr_registers.insert(MSR_PKG_ENERGY_STATUS, 100);
+    // TjMax = 100°C, DTS readout = 40°C (bit 31 valid) -> CPU temp = 60°C.
+    inner
+        .msr_registers
+        .insert(MSR_TEMPERATURE_TARGET, 100u64 << 16);
+    inner
+        .msr_registers
+        .insert(MSR_PACKAGE_THERM_STAT, (1u64 << 31) | (40u64 << 16));
+
+    let ops = Arc::new(Mutex::new(CountingDriverOps {
+        inner,
+        phys_reads: Vec::new(),
+        msr_reads: Vec::new(),
+    }));
+    let driver = Arc::new(DriverBackend::new(DEFAULT_SERVICE_NAME, ops.clone(), None).unwrap());
+    driver.initialize(false).unwrap();
+
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.driver = Some(driver);
+    let mut rt = make_runtime(make_phn16s71_config(clock), sub);
+
+    // 1. METRICS_WINDOW only demands CPU_POWER / CPU_THROTTLE_REASONS -> zero ERAM reads.
+    let _ = rt
+        .coordinator_mut()
+        .backend_mut()
+        .sample_telemetry(TelemetryDemand::METRICS_WINDOW, 1_000);
+    assert!(ops.lock().unwrap().phys_reads.is_empty());
+    assert!(
+        ops.lock()
+            .unwrap()
+            .msr_reads
+            .contains(&MSR_PACKAGE_THERM_STAT)
+    );
+
+    // 2. First MAIN_WINDOW tick verifies ERAM base once and reads RPM + stage (skipping ERAM CPU temp since MSR succeeded).
+    ops.lock().unwrap().phys_reads.clear();
+    let snap1 = rt
+        .coordinator_mut()
+        .backend_mut()
+        .sample_telemetry(TelemetryDemand::MAIN_WINDOW, 2_000);
+    assert_eq!(snap1.cpu.temp_celsius.value, Some(60));
+    assert_eq!(snap1.fans.cpu_rpm.value, Some(2400));
+    assert_eq!(snap1.fans.gpu_rpm.value, Some(2200));
+    assert_eq!(snap1.fans.native_stage.value, Some(3));
+    let first_phys = ops.lock().unwrap().phys_reads.clone();
+    assert!(
+        first_phys
+            .iter()
+            .any(|&a| (ERM4_PHN16S_71_BASE..ERM4_PHN16S_71_BASE + 8).contains(&a)),
+        "expected initial ERM4 signature verification"
+    );
+
+    // 3. Steady-state MAIN_WINDOW tick reuses cached verified ERAM base: zero ERM4, FLAGS, GPU_TEMP, or CPU_TEMP reads.
+    ops.lock().unwrap().phys_reads.clear();
+    ops.lock().unwrap().msr_reads.clear();
+    let snap2 = rt
+        .coordinator_mut()
+        .backend_mut()
+        .sample_telemetry(TelemetryDemand::MAIN_WINDOW, 3_000);
+    assert_eq!(snap2.cpu.temp_celsius.value, Some(60));
+    assert_eq!(snap2.fans.cpu_rpm.value, Some(2400));
+    assert_eq!(snap2.fans.gpu_rpm.value, Some(2200));
+    assert_eq!(snap2.fans.native_stage.value, Some(3));
+    let steady_phys = ops.lock().unwrap().phys_reads.clone();
+    // `try_read_eram_u16_be` performs a torn-read-safe double-read of each RPM byte pair.
+    assert_eq!(
+        steady_phys,
+        vec![
+            ERAM_PHN16S_71_BASE + 0x5C,
+            ERAM_PHN16S_71_BASE + 0x5D,
+            ERAM_PHN16S_71_BASE + 0x5C,
+            ERAM_PHN16S_71_BASE + 0x5D,
+            ERAM_PHN16S_71_BASE + 0x6A,
+            ERAM_PHN16S_71_BASE + 0x6B,
+            ERAM_PHN16S_71_BASE + 0x6A,
+            ERAM_PHN16S_71_BASE + 0x6B,
+            ERAM_PHN16S_71_BASE + 0x55,
+        ]
+    );
+    assert!(steady_phys.len() < first_phys.len());
+
+    // 4. Suspend/resume invalidates cached ERAM base so ERM4 signature is re-verified on next read.
+    rt.notify_suspend();
+    let _ = rt.notify_resume();
+    ops.lock().unwrap().phys_reads.clear();
+    let _ = rt
+        .coordinator_mut()
+        .backend_mut()
+        .sample_telemetry(TelemetryDemand::MAIN_WINDOW, 4_000);
+    assert!(
+        ops.lock()
+            .unwrap()
+            .phys_reads
+            .iter()
+            .any(|&a| (ERM4_PHN16S_71_BASE..ERM4_PHN16S_71_BASE + 8).contains(&a)),
+        "expected ERM4 re-verification after resume"
+    );
+}
+
+#[test]
+fn native_fan_profile_skips_identical_reapply_and_cpu_limits_skip_double_mmio_read() {
+    use preysense_driver::driver_abi::IOCTL_PHYS_READ;
+
+    struct CountingFanApplyAdapter {
+        owned: bool,
+        applies: Arc<AtomicUsize>,
+    }
+    impl FanHardwareAdapter for CountingFanApplyAdapter {
+        fn family(&self) -> FanFamilyId {
+            FanFamilyId::Neo16S
+        }
+        fn has_owned_table(&self) -> bool {
+            self.owned
+        }
+        fn requires_resume_ownership_proof(&self) -> bool {
+            false
+        }
+        fn try_read_live_factory_table(
+            &mut self,
+            wmi_mode: u8,
+            variant_bit: i32,
+        ) -> Result<FactoryFanTable, String> {
+            Neo16SMacanFanAdapter::new(FanFamilyId::Neo16S)?
+                .try_read_live_factory_table(wmi_mode, variant_bit)
+        }
+        fn try_verify_factory_table(
+            &mut self,
+            _wmi_mode: u8,
+            _variant_bit: i32,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn try_apply_table(&mut self, _wmi_mode: u8, _table132: &[u8]) -> Result<(), String> {
+            self.applies.fetch_add(1, Ordering::SeqCst);
+            self.owned = true;
+            Ok(())
+        }
+        fn try_restore_factory_table(
+            &mut self,
+            _wmi_mode: u8,
+            _variant_bit: i32,
+        ) -> Result<(), String> {
+            self.owned = false;
+            Ok(())
+        }
+        fn try_encode_firmware_profile(
+            &self,
+            profile: &FanCurveProfile,
+            factory: &FactoryFanTable,
+        ) -> Result<Vec<u8>, String> {
+            Neo16SMacanFanAdapter::new(FanFamilyId::Neo16S)?
+                .try_encode_firmware_profile(profile, factory)
+        }
+        fn verify_owned_table_after_resume(
+            &mut self,
+            _wmi_mode: u8,
+            _variant_bit: i32,
+            _expected_owned_table132: &[u8],
+        ) -> bool {
+            self.owned
+        }
+    }
+
+    #[derive(Debug)]
+    struct CountingMmioOps {
+        inner: FakeDriverDeviceOps,
+        mmio_reads: Vec<u64>,
+    }
+    impl DriverDeviceOps for CountingMmioOps {
+        fn is_open(&self) -> bool {
+            self.inner.is_open()
+        }
+        fn open_device(&mut self, device_path: &str) -> Result<(), DriverError> {
+            self.inner.open_device(device_path)
+        }
+        fn close_device(&mut self) {
+            self.inner.close_device();
+        }
+        fn device_io_control(
+            &mut self,
+            ioctl_code: u32,
+            in_buffer: &[u8],
+            out_buffer: &mut [u8],
+        ) -> Result<u32, DriverError> {
+            if ioctl_code == IOCTL_PHYS_READ && in_buffer.len() >= 8 {
+                let addr = u64::from_le_bytes(in_buffer[..8].try_into().unwrap());
+                if matches!(addr, 0xFED0_59A0 | 0xFED0_59A4) {
+                    self.mmio_reads.push(addr);
+                }
+            }
+            self.inner
+                .device_io_control(ioctl_code, in_buffer, out_buffer)
+        }
+        fn service_exists(&self, service_name: &str) -> bool {
+            self.inner.service_exists(service_name)
+        }
+        fn is_service_running(&self, service_name: &str) -> (bool, Option<String>) {
+            self.inner.is_service_running(service_name)
+        }
+        fn try_create_service(
+            &mut self,
+            service_name: &str,
+            display_name: &str,
+            binary_path: &str,
+        ) -> Result<(), String> {
+            self.inner
+                .try_create_service(service_name, display_name, binary_path)
+        }
+        fn try_change_service_binary_path(
+            &mut self,
+            service_name: &str,
+            binary_path: &str,
+        ) -> Result<(), String> {
+            self.inner
+                .try_change_service_binary_path(service_name, binary_path)
+        }
+        fn try_start_service(&mut self, service_name: &str) -> Result<(), String> {
+            self.inner.try_start_service(service_name)
+        }
+        fn try_stop_service(&mut self, service_name: &str) -> Result<(), String> {
+            self.inner.try_stop_service(service_name)
+        }
+        fn try_delete_service(&mut self, service_name: &str) -> Result<(), String> {
+            self.inner.try_delete_service(service_name)
+        }
+        fn query_service_binary_path(&self, service_name: &str) -> Option<String> {
+            self.inner.query_service_binary_path(service_name)
+        }
+    }
+
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let mut inner = FakeDriverDeviceOps::new_running();
+    inner
+        .msr_registers
+        .insert(MSR_RAPL_POWER_UNIT, (10 << 16) | 3);
+    inner
+        .msr_registers
+        .insert(MSR_PKG_POWER_LIMIT, 0x0000_8208_0000_8168);
+    inner.pci_registers.insert(0, 0x7D14_8086);
+    inner.pci_registers.insert(0x48u64 << 32, 0xFED0_0001);
+    inner.pci_registers.insert(0x4Cu64 << 32, 0);
+    inner.physical_dwords.insert(0xFED0_59A0, 0x0000_8168);
+    inner.physical_dwords.insert(0xFED0_59A4, 0x0000_8208);
+
+    let ops = Arc::new(Mutex::new(CountingMmioOps {
+        inner,
+        mmio_reads: Vec::new(),
+    }));
+    let driver = Arc::new(DriverBackend::new(DEFAULT_SERVICE_NAME, ops.clone(), None).unwrap());
+    driver.initialize(false).unwrap();
+    let applies = Arc::new(AtomicUsize::new(0));
+
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.driver = Some(driver);
+    sub.wmi_session = Some(Box::new(FakeWmi::new(PowerMode::Balanced)));
+    sub.fan_adapter = Some(Box::new(CountingFanApplyAdapter {
+        owned: false,
+        applies: applies.clone(),
+    }));
+    let mut rt = make_runtime(make_phn16s71_config(clock), sub);
+
+    // 1. Re-applying identical owned native fan profile returns NoOp without calling try_apply_table twice.
+    let profile = FanCurveProfile::generic_default();
+    let first = rt.coordinator_mut().backend_mut().apply_native_fan_profile(
+        RequestId(1),
+        StateGeneration(0),
+        PowerMode::Balanced.to_wmi_byte(),
+        &profile,
+    );
+    assert_eq!(first.outcome, CommandOutcome::Applied);
+    let second = rt.coordinator_mut().backend_mut().apply_native_fan_profile(
+        RequestId(2),
+        StateGeneration(0),
+        PowerMode::Balanced.to_wmi_byte(),
+        &profile,
+    );
+    assert_eq!(second.outcome, CommandOutcome::NoOp);
+    assert_eq!(applies.load(Ordering::SeqCst), 1);
+
+    // After RestoreFactory, re-applying must write again.
+    assert_eq!(
+        rt.handle_command(env(
+            3,
+            None,
+            HardwareCommand::Fan(FanCommand::RestoreFactory),
+        ))
+        .outcome,
+        CommandOutcome::Applied
+    );
+    let third = rt.coordinator_mut().backend_mut().apply_native_fan_profile(
+        RequestId(4),
+        StateGeneration(0),
+        PowerMode::Balanced.to_wmi_byte(),
+        &profile,
+    );
+    assert_eq!(third.outcome, CommandOutcome::Applied);
+    assert_eq!(applies.load(Ordering::SeqCst), 2);
+
+    // 2. set_cpu_power_limits reads MMIO only once in backend before execute_combined_transaction
+    //    (reusing the already-applied check read for baseline capture).
+    ops.lock().unwrap().mmio_reads.clear();
+    let res = rt.handle_command(env(
+        5,
+        None,
+        HardwareCommand::SetCpuPowerLimits {
+            pl1_watts: Some(60),
+            pl2_watts: Some(80),
+            tau_seconds: Some(28),
+        },
+    ));
+    assert_eq!(res.outcome, CommandOutcome::Applied, "{res:?}");
+    let reads = ops.lock().unwrap().mmio_reads.clone();
+    // Pre-transaction read (1 pair: 59A0, 59A4) + transaction internal read + write verification read:
+    // specifically, 0xFED0_59A0 must NOT have the extra redundant pre-transaction baseline read.
+    let reg1_reads = reads.iter().filter(|&&a| a == 0xFED0_59A0).count();
+    assert_eq!(reg1_reads, 3, "unexpected MMIO reads: {reads:?}");
+}

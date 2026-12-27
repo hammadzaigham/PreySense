@@ -264,13 +264,20 @@ impl ProfileResolver {
     /// Resolves effective policy following strict precedence:
     /// `FactoryBaseline -> PerformanceMode -> PowerSource -> GameProfile -> SessionOverride`.
     pub fn resolve(input: &PolicyResolutionInput) -> ResolvedHardwarePolicy {
-        Self::resolve_with_diagnostics(input).policy
+        Self::resolve_inner(input, None)
     }
 
     /// Resolves effective policy together with fallback/clamping diagnostic notes.
     pub fn resolve_with_diagnostics(input: &PolicyResolutionInput) -> PolicyResolutionOutput {
         let mut warnings = Vec::new();
+        let policy = Self::resolve_inner(input, Some(&mut warnings));
+        PolicyResolutionOutput { policy, warnings }
+    }
 
+    fn resolve_inner(
+        input: &PolicyResolutionInput,
+        mut warnings: Option<&mut Vec<String>>,
+    ) -> ResolvedHardwarePolicy {
         // 1. Determine target PowerMode across PerformanceMode -> GameProfile -> SessionOverride,
         //    then validate/fallback through PowerSource availability.
         let mut raw_mode = input.requested_mode;
@@ -291,8 +298,10 @@ impl ProfileResolver {
             &input.power_source.supported_modes,
             input.power_source.power_source,
         );
-        if effective_mode != raw_mode {
-            warnings.push(format!(
+        if effective_mode != raw_mode
+            && let Some(w) = warnings.as_deref_mut()
+        {
+            w.push(format!(
                 "Mode {:?} unavailable on {:?}; fell back to {:?}.",
                 raw_mode, input.power_source.power_source, effective_mode
             ));
@@ -335,13 +344,13 @@ impl ProfileResolver {
                     &mut cpu.pl1_watts,
                     mode_cfg.cpu_pl1_watts,
                     "PL1",
-                    &mut warnings,
+                    warnings.as_deref_mut(),
                 );
                 apply_user_watts(
                     &mut cpu.pl2_watts,
                     mode_cfg.cpu_pl2_watts,
                     "PL2",
-                    &mut warnings,
+                    warnings.as_deref_mut(),
                 );
                 apply_override_u32(&mut cpu.tau_seconds, mode_cfg.cpu_tau_seconds);
                 cpu.source_layer = Some(PolicyLayer::PerformanceMode);
@@ -385,11 +394,13 @@ impl ProfileResolver {
         if (gpu_blocked_by_battery || gpu_blocked_by_eco) && gpu.apply_limits {
             gpu.apply_limits = false;
             gpu.source_layer = Some(PolicyLayer::PowerSource);
-            warnings.push(if gpu_blocked_by_battery {
-                "GPU power cap disabled while running on battery.".into()
-            } else {
-                "GPU power cap disabled in Eco mode.".into()
-            });
+            if let Some(w) = warnings.as_deref_mut() {
+                w.push(if gpu_blocked_by_battery {
+                    "GPU power cap disabled while running on battery.".into()
+                } else {
+                    "GPU power cap disabled in Eco mode.".into()
+                });
+            }
         }
 
         // 5. Layer 3: GameProfile (only enabled override flags override mode defaults!).
@@ -400,13 +411,13 @@ impl ProfileResolver {
                     &mut cpu.pl1_watts,
                     game.cpu_pl1_watts,
                     "game PL1",
-                    &mut warnings,
+                    warnings.as_deref_mut(),
                 );
                 apply_user_watts(
                     &mut cpu.pl2_watts,
                     game.cpu_pl2_watts,
                     "game PL2",
-                    &mut warnings,
+                    warnings.as_deref_mut(),
                 );
                 apply_override_u32(&mut cpu.tau_seconds, game.cpu_tau_seconds);
                 cpu.source_layer = Some(PolicyLayer::GameProfile);
@@ -425,9 +436,11 @@ impl ProfileResolver {
 
             if game.apply_gpu_limits {
                 if gpu_blocked_by_battery || gpu_blocked_by_eco {
-                    warnings.push(
-                        "Game GPU power cap override suppressed by power-source rule.".into(),
-                    );
+                    if let Some(w) = warnings.as_deref_mut() {
+                        w.push(
+                            "Game GPU power cap override suppressed by power-source rule.".into(),
+                        );
+                    }
                 } else {
                     gpu.apply_limits = true;
                     apply_override_u32(&mut gpu.power_cap_watts, game.gpu_power_cap_watts);
@@ -463,7 +476,7 @@ impl ProfileResolver {
                     &mut cpu.pl1_watts,
                     session.cpu_pl1_watts,
                     "session PL1",
-                    &mut warnings,
+                    warnings.as_deref_mut(),
                 );
                 cpu_touched = true;
             }
@@ -472,7 +485,7 @@ impl ProfileResolver {
                     &mut cpu.pl2_watts,
                     session.cpu_pl2_watts,
                     "session PL2",
-                    &mut warnings,
+                    warnings.as_deref_mut(),
                 );
                 cpu_touched = true;
             }
@@ -509,9 +522,8 @@ impl ProfileResolver {
                     if !gpu_blocked_by_battery && !gpu_blocked_by_eco {
                         gpu.apply_limits = true;
                         gpu_touched = true;
-                    } else {
-                        warnings
-                            .push("Session GPU power cap suppressed by power-source rule.".into());
+                    } else if let Some(w) = warnings {
+                        w.push("Session GPU power cap suppressed by power-source rule.".into());
                     }
                 }
                 PolicyOverride::Value(false) | PolicyOverride::Disabled => {
@@ -551,18 +563,15 @@ impl ProfileResolver {
             apply_override_u32(&mut adapter_limit, session.adapter_power_limit_watts);
         }
 
-        PolicyResolutionOutput {
-            policy: ResolvedHardwarePolicy {
-                generation: input.generation,
-                power_source: input.power_source.power_source,
-                power_mode: effective_mode,
-                active_game_id,
-                cpu,
-                gpu,
-                fan,
-                adapter_power_limit_watts: adapter_limit,
-            },
-            warnings,
+        ResolvedHardwarePolicy {
+            generation: input.generation,
+            power_source: input.power_source.power_source,
+            power_mode: effective_mode,
+            active_game_id,
+            cpu,
+            gpu,
+            fan,
+            adapter_power_limit_watts: adapter_limit,
         }
     }
 }
@@ -571,15 +580,17 @@ fn apply_user_watts(
     target: &mut Option<u32>,
     ov: PolicyOverride<u32>,
     label: &str,
-    warnings: &mut Vec<String>,
+    warnings: Option<&mut Vec<String>>,
 ) {
     match ov {
         PolicyOverride::Inherit => {}
         PolicyOverride::Disabled => *target = None,
         PolicyOverride::Value(raw) => {
             let clamped = clamp_user_power_limit_watts(raw);
-            if clamped != raw {
-                warnings.push(format!(
+            if clamped != raw
+                && let Some(w) = warnings
+            {
+                w.push(format!(
                     "{label} value {raw} W clamped to {clamped} W (user bounds {USER_POWER_LIMIT_MIN_WATTS}–{USER_POWER_LIMIT_MAX_WATTS} W)."
                 ));
             }
@@ -812,5 +823,30 @@ mod tests {
             resolved.cpu.windows_power_mode.as_deref(),
             Some("Unchanged")
         );
+        assert_eq!(
+            resolved,
+            ProfileResolver::resolve_with_diagnostics(&input).policy
+        );
+    }
+
+    #[test]
+    fn resolve_without_diagnostics_matches_diagnostics_policy_on_clamping_and_fallback() {
+        let mut input = base_input();
+        input.power_source.power_source = PowerSourceKind::Battery;
+        input.requested_mode = PowerMode::Turbo;
+        input.mode_policies.insert(
+            PowerMode::Eco.to_wmi_byte(),
+            ModePolicyInput {
+                apply_cpu_limits: true,
+                cpu_pl1_watts: PolicyOverride::Value(1),
+                cpu_pl2_watts: PolicyOverride::Value(500),
+                apply_gpu_limits: true,
+                gpu_power_cap_watts: PolicyOverride::Value(90),
+                ..Default::default()
+            },
+        );
+        let with_diag = ProfileResolver::resolve_with_diagnostics(&input);
+        assert!(with_diag.warnings.len() >= 4);
+        assert_eq!(ProfileResolver::resolve(&input), with_diag.policy);
     }
 }

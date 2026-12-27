@@ -273,13 +273,7 @@ fn hex_nibble(b: u8) -> Result<u8, String> {
 
 /// Encodes bytes as lowercase hexadecimal.
 pub fn hex_encode_lower(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(DIGITS[(b >> 4) as usize] as char);
-        out.push(DIGITS[(b & 0x0F) as usize] as char);
-    }
-    out
+    crate::updater::sha256::bytes_to_hex_lower(bytes)
 }
 
 #[cfg(test)]

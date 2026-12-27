@@ -93,7 +93,11 @@ impl ExistingLookups {
                         .or_insert_with(|| p.id.clone());
                 }
             }
-            if let Some(target) = p.launch_target.as_deref().map(str::trim).filter(|s| !s.is_empty())
+            if let Some(target) = p
+                .launch_target
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
             {
                 by_target
                     .entry(target.to_ascii_lowercase())
@@ -396,7 +400,10 @@ pub fn parse_library_folders_vdf(content: &str) -> Vec<String> {
 }
 
 /// Parses a Steam `appmanifest_*.acf` manifest.
-pub fn parse_app_manifest_acf(content: &str, library_root: Option<&str>) -> Option<SteamAppManifest> {
+pub fn parse_app_manifest_acf(
+    content: &str,
+    library_root: Option<&str>,
+) -> Option<SteamAppManifest> {
     if content.trim().is_empty() {
         return None;
     }
@@ -931,7 +938,8 @@ pub fn import_gog_from_directories(
         let Some(info) = find_and_parse_gog_info(dir, None) else {
             continue;
         };
-        let resolved_exe = resolve_gog_exe_path(dir, None, info.relative_executable_path.as_deref());
+        let resolved_exe =
+            resolve_gog_exe_path(dir, None, info.relative_executable_path.as_deref());
         let candidates = discover_executables_in_dir(dir, resolved_exe.as_deref(), cancel);
         let primary_exe = resolved_exe.or_else(|| candidates.first().cloned());
         let icon_path = find_gog_icon(dir, Some(&info.game_id));
@@ -982,7 +990,11 @@ pub fn import_gog_from_registry(
         if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
             break;
         }
-        let Some(install_raw) = rec.install_path.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        let Some(install_raw) = rec
+            .install_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
         else {
             continue;
         };
@@ -1014,7 +1026,8 @@ pub fn import_gog_from_registry(
         let resolved_exe = resolve_gog_exe_path(
             install_path,
             rec.exe_path.as_deref(),
-            info.as_ref().and_then(|i| i.relative_executable_path.as_deref()),
+            info.as_ref()
+                .and_then(|i| i.relative_executable_path.as_deref()),
         );
         let args = rec
             .launch_param
@@ -1037,8 +1050,7 @@ pub fn import_gog_from_registry(
             .or_else(|| resolved_exe.as_deref().and_then(get_working_directory))
             .or_else(|| Some(norm_dir.clone()));
 
-        let candidates =
-            discover_executables_in_dir(install_path, resolved_exe.as_deref(), cancel);
+        let candidates = discover_executables_in_dir(install_path, resolved_exe.as_deref(), cancel);
         let primary_exe = resolved_exe.or_else(|| candidates.first().cloned());
         let icon_path = find_gog_icon(install_path, Some(&game_id));
         let launch_target = primary_exe.clone().unwrap_or_default();
@@ -1077,7 +1089,10 @@ pub fn recover_legacy_gog_store_identity(profile: &mut GameProfile) {
     let Some(install_dir) = profile.install_directory.as_deref() else {
         return;
     };
-    let Some(launch_target) = profile.launch_target.as_deref().filter(|s| !s.trim().is_empty())
+    let Some(launch_target) = profile
+        .launch_target
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
     else {
         return;
     };
@@ -1199,9 +1214,7 @@ fn find_gog_icon(install_dir: &Path, game_id: Option<&str>) -> Option<String> {
         let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if has_ascii_prefix_and_suffix(fname, "goggame-", ".ico")
-            && path.is_file()
-        {
+        if has_ascii_prefix_and_suffix(fname, "goggame-", ".ico") && path.is_file() {
             return Some(normalize_executable_path(&path.to_string_lossy()));
         }
     }
@@ -1274,7 +1287,9 @@ pub fn parse_microsoft_game_config(xml_content: &str) -> Option<XboxGameConfig> 
         return None;
     }
 
-    let identity = tags.iter().find(|t| t.depth == 1 && t.local_name == "Identity");
+    let identity = tags
+        .iter()
+        .find(|t| t.depth == 1 && t.local_name == "Identity");
     let identity_name = identity.and_then(|t| t.attr("Name"));
 
     let visuals = tags
@@ -1527,11 +1542,7 @@ fn scan_xml_start_tags(xml: &str) -> Vec<XmlTagInfo> {
             .find(|c: char| c.is_whitespace())
             .unwrap_or(inner.len());
         let raw_name = &inner[..name_end];
-        let local_name = raw_name
-            .rsplit(':')
-            .next()
-            .unwrap_or(raw_name)
-            .to_string();
+        let local_name = raw_name.rsplit(':').next().unwrap_or(raw_name).to_string();
         let attrs = parse_xml_attributes(&inner[name_end..]);
         let depth = stack.len();
         let parent_is_exe_list = stack.last().is_some_and(|p| p == "ExecutableList");
@@ -1622,7 +1633,7 @@ fn json_non_empty_str(val: Option<&Value>) -> Option<String> {
         .map(str::to_string)
 }
 
-fn uri_encode_component(input: &str) -> String {
+pub(crate) fn uri_encode_component(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for byte in input.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
@@ -1696,7 +1707,11 @@ mod tests {
         }"#;
         let parsed_epic = parse_epic_manifest_item(epic).unwrap();
         assert_eq!(parsed_epic.app_name, "Sugar");
-        assert!(parsed_epic.launch_uri.contains("%3ASugar?action=launch&silent=true"));
+        assert!(
+            parsed_epic
+                .launch_uri
+                .contains("%3ASugar?action=launch&silent=true")
+        );
 
         let gog = r#"{
             "gameId": "1207658924",
@@ -1708,14 +1723,20 @@ mod tests {
         }"#;
         let parsed_gog = parse_gog_info_json(gog).unwrap();
         assert_eq!(parsed_gog.game_id, "1207658924");
-        assert_eq!(parsed_gog.relative_executable_path.as_deref(), Some(r"bin\x64\witcher3.exe"));
+        assert_eq!(
+            parsed_gog.relative_executable_path.as_deref(),
+            Some(r"bin\x64\witcher3.exe")
+        );
         assert_eq!(parsed_gog.launch_arguments.as_deref(), Some("-dx12"));
 
         let mut gaming_root = b"RGBX\x01\x00\x00\x00".to_vec();
         for ch in "XboxGames\\\0".encode_utf16() {
             gaming_root.extend_from_slice(&ch.to_le_bytes());
         }
-        assert_eq!(parse_gaming_root(&gaming_root).as_deref(), Some("XboxGames\\"));
+        assert_eq!(
+            parse_gaming_root(&gaming_root).as_deref(),
+            Some("XboxGames\\")
+        );
 
         let xbox_xml = r#"<?xml version="1.0" encoding="utf-8"?>
         <Game configVersion="1">
@@ -1728,7 +1749,10 @@ mod tests {
         let parsed_xbox = parse_microsoft_game_config(xbox_xml).unwrap();
         assert_eq!(parsed_xbox.display_name, "Halo & Friends");
         assert_eq!(parsed_xbox.application_id, "Game");
-        assert_eq!(parsed_xbox.executable_name.as_deref(), Some(r"game\HaloInfinite.exe"));
+        assert_eq!(
+            parsed_xbox.executable_name.as_deref(),
+            Some(r"game\HaloInfinite.exe")
+        );
         assert_eq!(
             extract_package_family_name_from_full_name("Microsoft.Halo_1.0.0.0_x64__8wekyb3d8bbwe")
                 .as_deref(),
@@ -1738,8 +1762,20 @@ mod tests {
 
     #[test]
     fn filename_prefix_suffix_check_handles_non_ascii_without_panicking() {
-        assert!(!has_ascii_prefix_and_suffix("éééééééééé", "appmanifest_", ".acf"));
-        assert!(!has_ascii_prefix_and_suffix("goggame-éééé", "goggame-", ".info"));
-        assert!(has_ascii_prefix_and_suffix("AppManifest_12345.ACF", "appmanifest_", ".acf"));
+        assert!(!has_ascii_prefix_and_suffix(
+            "éééééééééé",
+            "appmanifest_",
+            ".acf"
+        ));
+        assert!(!has_ascii_prefix_and_suffix(
+            "goggame-éééé",
+            "goggame-",
+            ".info"
+        ));
+        assert!(has_ascii_prefix_and_suffix(
+            "AppManifest_12345.ACF",
+            "appmanifest_",
+            ".acf"
+        ));
     }
 }
