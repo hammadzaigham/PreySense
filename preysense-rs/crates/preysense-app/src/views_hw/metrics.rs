@@ -10,21 +10,22 @@
 //!   are present instead of claiming `None` or `Other`.
 //! - Click-through, always-on-top, non-activating HUD overlay flags.
 
+use super::overlay_settings::{OverlaySettingsView, PopupLayout};
 use preysense_contracts::OverlayTheme;
 use preysense_i18n::{EM_DASH, StringKey, format_key, format_watts};
 use preysense_ui::controls::{
     BatteryMeter, Button, ButtonVariant, LabeledTabSwitcher, RectangularSwitch, SettingSwitchRow,
     ThemedIcon, WindowTitleBar,
 };
-use preysense_ui::dpi::{DipRect, PxRect};
+use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
 use preysense_ui::renderer::{
     Canvas, DashboardRenderer, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign,
 };
 use preysense_ui::theme::{RadiiTokens, SpacingTokens, TypographyTokens};
 use preysense_ui::uia::{UiaControlKind, UiaTreeStore};
+use preysense_ui::window::MouseButton;
 
 use crate::automation_ids;
-use crate::overlay_settings_state::OverlayAppearanceState;
 use crate::throttle_reasons::{
     format_cpu_throttle_reason, format_gpu_throttle_reason, has_unknown_cpu_throttle_bits,
     has_unknown_gpu_throttle_bits,
@@ -32,9 +33,9 @@ use crate::throttle_reasons::{
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, OverlayHorizontalAnchor, OverlayMetricSlot,
-    OverlayOrientation, OverlayVerticalAnchor, create_dormant_renderer, draw_localized_title_bar,
-    finish_uia_root, push_close_button_uia, push_uia_node, standard_content_rect,
+    EditorViewport, HwViewAction, HwViewContext, HwViewSurface, OverlayMetricSlot,
+    create_dormant_renderer, draw_localized_title_bar, finish_uia_root, push_close_button_uia,
+    push_uia_node, standard_content_rect,
 };
 
 pub const MAX_OVERLAY_METRIC_SLOTS: usize = 8;
@@ -171,6 +172,127 @@ pub fn format_live_power(snap: LivePowerSnapshot, ctx: &HwViewContext) -> Format
     }
 }
 
+const METRICS: [&str; 11] = [
+    "None",
+    "Usage",
+    "Temperature",
+    "Clock",
+    "Voltage",
+    "Power",
+    "Power Limit",
+    "PerfCap Reason", // canonical GPU key couples to CPU Throttle Reason
+    "Memory",
+    "Memory Speed",
+    "Fan Speed",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Master,
+    Tab(MetricsTab),
+    Add,
+    Combo(usize),
+    Graph(usize),
+    Remove(usize),
+    Item(usize),
+}
+
+struct SlotLayout {
+    label: DipRect,
+    combo: DipRect,
+    graph: DipRect,
+    remove: Option<DipRect>,
+}
+struct Layout {
+    power: DipRect,
+    toggle_card: DipRect,
+    master: DipRect,
+    tabs: DipRect,
+    panel: DipRect,
+    add: DipRect,
+    viewport: EditorViewport,
+    settings: DipRect,
+    removable: bool,
+}
+impl Layout {
+    fn new(bounds: DipRect, count: usize, scroll: f32) -> Self {
+        let pad = SpacingTokens::CARD_PADDING;
+        let power = standard_content_rect(
+            bounds,
+            bounds.y + SpacingTokens::TITLE_BAR_HEIGHT + 8.0,
+            128.0,
+        );
+        let toggle_card = standard_content_rect(bounds, power.bottom() + 10.0, 48.0);
+        let master = DipRect::new(
+            toggle_card.x + pad,
+            toggle_card.y + 10.0,
+            toggle_card.width - pad * 2.0,
+            28.0,
+        );
+        let tabs = standard_content_rect(bounds, toggle_card.bottom() + 10.0, 38.0);
+        let top = tabs.bottom() + 10.0;
+        let viewport = EditorViewport::with_footer_height(
+            bounds,
+            top - bounds.y,
+            56.0 + count as f32 * 44.0,
+            scroll,
+            0.0,
+        );
+        let panel = standard_content_rect(
+            bounds,
+            top - viewport.scroll.scroll_y,
+            viewport.scroll.content_height,
+        );
+        let add = DipRect::new(panel.right() - pad - 116.0, panel.y + 10.0, 116.0, 32.0);
+        // Reuse the standalone settings body below the fixed tabs.
+        let origin =
+            top - SpacingTokens::TITLE_BAR_HEIGHT - SpacingTokens::WINDOW_CONTENT_MARGIN.top;
+        let settings = DipRect::new(
+            bounds.x,
+            origin,
+            bounds.width,
+            (bounds.bottom() - origin).max(0.0),
+        );
+        Self {
+            power,
+            toggle_card,
+            master,
+            tabs,
+            panel,
+            add,
+            viewport,
+            settings,
+            removable: count > 1,
+        }
+    }
+
+    fn slot(&self, i: usize) -> SlotLayout {
+        let pad = SpacingTokens::CARD_PADDING;
+        let y = self.panel.y + 59.0 + i as f32 * 44.0;
+        let label = DipRect::new(self.panel.x + pad, y, 56.0, 30.0);
+        let right = self.panel.right() - pad;
+        let remove = self
+            .removable
+            .then(|| DipRect::new(right - 30.0, y, 30.0, 30.0));
+        let graph = DipRect::new(
+            remove.map_or(right, |r| r.x - 8.0) - SpacingTokens::SWITCH_WIDTH,
+            y + 3.0,
+            SpacingTokens::SWITCH_WIDTH,
+            SpacingTokens::SWITCH_HEIGHT,
+        );
+        let combo = DipRect::new(label.right() + 8.0, y, graph.x - label.right() - 16.0, 30.0);
+        SlotLayout {
+            label,
+            combo,
+            graph,
+            remove,
+        }
+    }
+    fn popup(&self, bounds: DipRect, idx: usize) -> PopupLayout {
+        PopupLayout::new(bounds, self.slot(idx).combo, METRICS.len())
+    }
+}
+
 /// View state for `Overlay.Window` (`MetricsWindow`).
 pub struct MetricsView {
     pub title_bar: WindowTitleBar,
@@ -178,10 +300,11 @@ pub struct MetricsView {
     pub overlay_enabled: bool,
     pub active_tab: MetricsTab,
     pub live_power: LivePowerSnapshot,
-    pub appearance: OverlayAppearanceState,
-    pub orientation: OverlayOrientation,
-    pub horizontal_anchor: OverlayHorizontalAnchor,
-    pub vertical_anchor: OverlayVerticalAnchor,
+    pub settings: OverlaySettingsView,
+    popup: Option<usize>,
+    hover: Option<Target>,
+    pressed: Option<Target>,
+    scroll_y: f32,
     pub slots: Vec<OverlayMetricSlot>,
     pub live_demand_active: bool,
     /// Separate Direct2D renderer dedicated to the independent Metrics/HUD surface
@@ -216,10 +339,11 @@ impl MetricsView {
             overlay_enabled: false,
             active_tab: MetricsTab::MetricSlots,
             live_power: LivePowerSnapshot::default(),
-            appearance: OverlayAppearanceState::default(),
-            orientation: OverlayOrientation::Horizontal,
-            horizontal_anchor: OverlayHorizontalAnchor::Left,
-            vertical_anchor: OverlayVerticalAnchor::Top,
+            settings: OverlaySettingsView::new(),
+            popup: None,
+            hover: None,
+            pressed: None,
+            scroll_y: 0.0,
             slots: vec![
                 ("Usage", 1),
                 ("Temperature", 2),
@@ -242,11 +366,86 @@ impl MetricsView {
         }
     }
 
+    fn layout(&self, bounds: DipRect) -> Layout {
+        Layout::new(bounds, self.slots.len(), self.scroll_y)
+    }
+
+    fn hit(&self, pt: DipPoint, bounds: DipRect) -> Option<Target> {
+        let l = self.layout(bounds);
+        if let Some(i) = self.popup {
+            return l.popup(bounds, i).hit(pt).map(Target::Item);
+        }
+        if l.master.contains(pt) {
+            return Some(Target::Master);
+        }
+        if l.tabs.contains(pt) {
+            return Some(Target::Tab(if pt.x < l.tabs.center_x() {
+                MetricsTab::MetricSlots
+            } else {
+                MetricsTab::AppearanceAndLayout
+            }));
+        }
+        if self.active_tab != MetricsTab::MetricSlots || !l.viewport.rect.contains(pt) {
+            return None;
+        }
+        if l.add.contains(pt) && self.slots.len() < MAX_OVERLAY_METRIC_SLOTS {
+            return Some(Target::Add);
+        }
+        for (i, slot) in self.slots.iter().enumerate() {
+            let row = l.slot(i);
+            if row.combo.contains(pt) {
+                return Some(Target::Combo(i));
+            }
+            if row.graph.contains(pt) && metric_supports_graph(&slot.metric_key) {
+                return Some(Target::Graph(i));
+            }
+            if row.remove.is_some_and(|r| r.contains(pt)) {
+                return Some(Target::Remove(i));
+            }
+        }
+        None
+    }
+
+    fn activate(&mut self, target: Target) {
+        match target {
+            Target::Master => self.set_overlay_enabled(!self.overlay_enabled),
+            Target::Tab(tab) => {
+                self.active_tab = tab;
+                self.settings.on_hidden();
+            }
+            Target::Add => {
+                self.add_metric_slot("None", false);
+            }
+            Target::Remove(i) => {
+                self.remove_metric_slot(self.slots[i].slot_id);
+            }
+            Target::Graph(i) => {
+                self.slots[i].show_graph = !self.slots[i].show_graph;
+                self.pending_actions
+                    .push(HwViewAction::SetOverlaySlots(self.slots.clone()));
+            }
+            Target::Combo(i) => self.popup = Some(i),
+            Target::Item(i) => {
+                if let Some(slot) = self.popup.take().and_then(|idx| self.slots.get_mut(idx))
+                    && slot.metric_key != METRICS[i]
+                {
+                    slot.metric_key = METRICS[i].to_string();
+                    slot.show_graph &= metric_supports_graph(METRICS[i]);
+                    self.pending_actions
+                        .push(HwViewAction::SetOverlaySlots(self.slots.clone()));
+                }
+            }
+        }
+    }
+
     pub fn has_dedicated_surface(&self) -> bool {
         self.overlay_renderer.has_surface()
     }
 
     pub fn set_overlay_enabled(&mut self, enabled: bool) {
+        if self.overlay_enabled == enabled {
+            return;
+        }
         self.overlay_enabled = enabled;
         self.pending_actions
             .push(HwViewAction::SetOverlayEnabled(enabled));
@@ -257,10 +456,11 @@ impl MetricsView {
             return false;
         }
         let next_id = self.slots.iter().map(|s| s.slot_id).max().unwrap_or(0) + 1;
+        let metric_key = metric_key.into();
         self.slots.push(OverlayMetricSlot {
             slot_id: next_id,
-            metric_key: metric_key.into(),
-            show_graph,
+            show_graph: show_graph && metric_supports_graph(&metric_key),
+            metric_key,
             enabled: true,
         });
         self.pending_actions
@@ -269,6 +469,9 @@ impl MetricsView {
     }
 
     pub fn remove_metric_slot(&mut self, slot_id: u32) -> bool {
+        if self.slots.len() <= 1 {
+            return false;
+        }
         let before = self.slots.len();
         self.slots.retain(|s| s.slot_id != slot_id);
         let removed = self.slots.len() != before;
@@ -280,16 +483,15 @@ impl MetricsView {
     }
 
     pub fn set_theme_by_name(&mut self, theme_name: &str) -> OverlayTheme {
-        let theme = OverlayAppearanceState::resolve_theme_name(theme_name);
-        self.appearance.set_theme(theme);
-        self.pending_actions
-            .push(HwViewAction::SetOverlayTheme(theme));
-        theme
+        self.settings.select_theme_name(theme_name)
     }
 }
 
 fn metric_supports_graph(metric_key: &str) -> bool {
-    !matches!(metric_key, "None" | "PerfCap")
+    !matches!(
+        metric_key,
+        "None" | "PerfCap" | "PerfCap Reason" | "Throttle Reason"
+    )
 }
 
 fn metric_slot_display_label(metric_key: &str, ctx: &HwViewContext) -> String {
@@ -301,7 +503,7 @@ fn metric_slot_display_label(metric_key: &str, ctx: &HwViewContext) -> String {
         "Voltage" => Some(StringKey::Voltage),
         "Power" => Some(StringKey::Power),
         "Power Limit" => Some(StringKey::Power_Limit),
-        "PerfCap" => Some(StringKey::PerfCap),
+        "PerfCap" | "PerfCap Reason" | "Throttle Reason" => Some(StringKey::PerfCap),
         "Memory" | "MEM" => Some(StringKey::Memory),
         "Memory Speed" => Some(StringKey::Memory_Speed),
         "Fan Speed" => Some(StringKey::Fan_Speed),
@@ -320,23 +522,100 @@ impl HwViewSurface for MetricsView {
     }
 
     fn measure_height_dip(&self, ctx: &HwViewContext) -> f32 {
-        let mut h = SpacingTokens::TITLE_BAR_HEIGHT + 8.0;
-        h += 128.0 + 10.0; // Live Power card + gap
-        h += 48.0 + 10.0; // master toggle card + gap
-        h += 38.0 + 10.0; // 2-tab switcher + gap
-        h += match self.active_tab {
-            MetricsTab::MetricSlots => 52.0 + self.slots.len() as f32 * 44.0 + 4.0,
-            MetricsTab::AppearanceAndLayout => 280.0,
+        let l = self.layout(DipRect::ZERO);
+        let h = match self.active_tab {
+            MetricsTab::MetricSlots => {
+                l.viewport.rect.y
+                    + l.viewport.scroll.content_height
+                    + SpacingTokens::WINDOW_CONTENT_MARGIN.bottom
+            }
+            MetricsTab::AppearanceAndLayout => l.settings.y + self.settings.measure_height_dip(ctx),
         };
-        h += 12.0; // bottom margin
         h.min(ctx.max_work_height_dip())
     }
 
+    fn handle_pointer_move(&mut self, pt: DipPoint, bounds: DipRect, ctx: &HwViewContext) -> bool {
+        let next = self.hit(pt, bounds);
+        let changed = std::mem::replace(&mut self.hover, next) != next;
+        (self.active_tab == MetricsTab::AppearanceAndLayout
+            && self
+                .settings
+                .handle_pointer_move(pt, self.layout(bounds).settings, ctx))
+            || changed
+    }
+
+    fn handle_pointer_down(
+        &mut self,
+        pt: DipPoint,
+        button: MouseButton,
+        bounds: DipRect,
+        ctx: &HwViewContext,
+    ) -> bool {
+        if button != MouseButton::Left {
+            return false;
+        }
+        if self.active_tab == MetricsTab::AppearanceAndLayout
+            && self
+                .settings
+                .handle_pointer_down(pt, button, self.layout(bounds).settings, ctx)
+        {
+            return true;
+        }
+        self.pressed = self.hit(pt, bounds);
+        self.pressed.is_some() || self.popup.take().is_some()
+    }
+
+    fn handle_pointer_up(
+        &mut self,
+        pt: DipPoint,
+        button: MouseButton,
+        bounds: DipRect,
+        ctx: &HwViewContext,
+    ) -> bool {
+        if button != MouseButton::Left {
+            return false;
+        }
+        if let Some(target) = self.pressed.take() {
+            if self.hit(pt, bounds) == Some(target) {
+                self.activate(target);
+            }
+            return true;
+        }
+        self.active_tab == MetricsTab::AppearanceAndLayout
+            && self
+                .settings
+                .handle_pointer_up(pt, button, self.layout(bounds).settings, ctx)
+    }
+
+    fn handle_mouse_wheel(
+        &mut self,
+        pt: DipPoint,
+        delta: f32,
+        bounds: DipRect,
+        ctx: &HwViewContext,
+    ) -> bool {
+        let l = self.layout(bounds);
+        if self.active_tab == MetricsTab::AppearanceAndLayout {
+            return self.settings.handle_mouse_wheel(pt, delta, l.settings, ctx);
+        }
+        self.pressed = None;
+        self.popup.take().is_some() || l.viewport.wheel(pt, delta, &mut self.scroll_y)
+    }
+
+    fn handle_key_down(&mut self, vk: u16, ctx: &HwViewContext) -> bool {
+        (vk == 0x1b && self.popup.take().is_some()) || self.settings.handle_key_down(vk, ctx)
+    }
+
     fn drain_actions(&mut self) -> Vec<HwViewAction> {
+        self.pending_actions.extend(self.settings.drain_actions());
         std::mem::take(&mut self.pending_actions)
     }
 
     fn on_hidden(&mut self) {
+        self.settings.on_hidden();
+        self.hover = None;
+        self.pressed = None;
+        self.popup = None;
         self.live_demand_active = false;
         self.overlay_renderer.release_all();
     }
@@ -432,7 +711,8 @@ impl HwViewSurface for MetricsView {
         )?;
 
         let formatted = format_live_power(self.live_power, ctx);
-        let power_card = standard_content_rect(bounds, bar.bottom() + 8.0, 128.0);
+        let layout = self.layout(bounds);
+        let power_card = layout.power;
         canvas.fill_rounded_rect(power_card, RadiiTokens::CARD, theme.card_bg)?;
         let col_w = (power_card.width - pad * 2.0 - 14.0) * 0.5;
         let sec_fmt = TextFormatKey::new(
@@ -593,7 +873,7 @@ impl HwViewSurface for MetricsView {
         )?;
 
         // Master toggle card
-        let toggle_card = standard_content_rect(bounds, power_card.bottom() + 10.0, 48.0);
+        let toggle_card = layout.toggle_card;
         canvas.fill_rounded_rect(toggle_card, RadiiTokens::CARD, theme.card_bg)?;
         let sw = SettingSwitchRow {
             title: ctx.tr(StringKey::Enable_Metrics_Overlay).to_string(),
@@ -603,21 +883,15 @@ impl HwViewSurface for MetricsView {
                 checked: self.overlay_enabled,
                 on_text: None,
                 off_text: None,
-                state: Default::default(),
+                state: preysense_ui::controls::InteractionState {
+                    hovered: self.hover == Some(Target::Master),
+                    pressed: self.pressed == Some(Target::Master),
+                    ..Default::default()
+                },
                 automation_id: "Overlay.CheckEnableOverlay".to_string(),
             },
         };
-        sw.draw(
-            canvas,
-            DipRect::new(
-                toggle_card.x + pad,
-                toggle_card.y + 10.0,
-                toggle_card.width - pad * 2.0,
-                28.0,
-            ),
-            theme,
-            loc,
-        )?;
+        sw.draw(canvas, layout.master, theme, loc)?;
 
         // Tab switcher
         let tabs = LabeledTabSwitcher {
@@ -629,146 +903,142 @@ impl HwViewSurface for MetricsView {
             left_state: Default::default(),
             right_state: Default::default(),
         };
-        let tr = standard_content_rect(bounds, toggle_card.bottom() + 10.0, 38.0);
-        tabs.draw(canvas, tr, theme, loc)?;
+        tabs.draw(canvas, layout.tabs, theme, loc)?;
 
-        // Slots / HUD preview panel
-        let panel_h = match self.active_tab {
-            MetricsTab::MetricSlots => 52.0 + self.slots.len() as f32 * 44.0 + 4.0,
-            MetricsTab::AppearanceAndLayout => 280.0,
-        };
-        let panel = standard_content_rect(bounds, tr.bottom() + 10.0, panel_h);
+        if self.active_tab == MetricsTab::AppearanceAndLayout {
+            return self.settings.draw_content(canvas, layout.settings, ctx);
+        }
+        layout.viewport.draw_scrollbar(canvas, theme)?;
+        canvas.push_clip(layout.viewport.rect);
+        let panel = layout.panel;
         canvas.fill_rounded_rect(panel, RadiiTokens::CARD, theme.card_bg)?;
-        if self.active_tab == MetricsTab::MetricSlots {
-            let inner_x = panel.x + pad;
-            let inner_w = panel.width - pad * 2.0;
+        let inner_x = panel.x + pad;
+        let inner_w = panel.width - pad * 2.0;
+        canvas.draw_text(
+            ctx.tr(StringKey::Overlay_Metric_Slots),
+            DipRect::new(inner_x, panel.y + 10.0, (inner_w - 128.0).max(0.0), 32.0),
+            &sec_fmt,
+            theme.text_primary,
+            None,
+        )?;
+        let mut add = Button::new(ctx.tr(StringKey::Add_Slot), ButtonVariant::Standard);
+        add.icon_key = Some("Lucide.Plus");
+        add.state.disabled = self.slots.len() >= MAX_OVERLAY_METRIC_SLOTS;
+        add.state.hovered = self.hover == Some(Target::Add);
+        add.state.pressed = self.pressed == Some(Target::Add);
+        add.draw(canvas, layout.add, theme, loc)?;
+
+        let slot_lbl_fmt = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_CONTROL,
+            TextWeight::SemiBold,
+            loc,
+        )
+        .with_align(TextAlign::Leading, VerticalAlign::Center)
+        .with_ellipsis(true);
+        let combo_txt_fmt = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_CONTROL,
+            TextWeight::Normal,
+            loc,
+        )
+        .with_align(TextAlign::Leading, VerticalAlign::Center)
+        .with_ellipsis(true);
+
+        for (idx, slot) in self.slots.iter().enumerate() {
+            let row = layout.slot(idx);
+            let slot_num = (idx + 1).to_string();
+            let slot_label = format_key(ctx.locale, StringKey::Slot_0_2, &[&slot_num]);
+            let label_color = if slot.metric_key == "None" {
+                theme.text_muted
+            } else {
+                theme.text_secondary
+            };
+            canvas.draw_text(&slot_label, row.label, &slot_lbl_fmt, label_color, None)?;
+
+            let combo_rect = row.combo;
+            let bg = if self.hover == Some(Target::Combo(idx)) {
+                theme.button_hover
+            } else {
+                theme.button_main
+            };
+            canvas.fill_rounded_rect(combo_rect, RadiiTokens::CONTROL, bg)?;
+            let metric_text = metric_slot_display_label(&slot.metric_key, ctx);
             canvas.draw_text(
-                ctx.tr(StringKey::Overlay_Metric_Slots),
-                DipRect::new(inner_x, panel.y + 10.0, (inner_w - 128.0).max(0.0), 32.0),
-                &sec_fmt,
+                &metric_text,
+                DipRect::new(
+                    combo_rect.x + 10.0,
+                    combo_rect.y,
+                    (combo_rect.width - 34.0).max(0.0),
+                    combo_rect.height,
+                ),
+                &combo_txt_fmt,
                 theme.text_primary,
                 None,
             )?;
-            let mut add = Button::new(ctx.tr(StringKey::Add_Slot), ButtonVariant::Standard);
-            add.icon_key = Some("Lucide.Plus");
-            add.state.disabled = self.slots.len() >= MAX_OVERLAY_METRIC_SLOTS;
-            add.draw(
+            ThemedIcon::stroke(if self.popup == Some(idx) {
+                "Lucide.ChevronUp"
+            } else {
+                "Lucide.ChevronDown"
+            })
+            .draw(
                 canvas,
-                DipRect::new(panel.right() - pad - 116.0, panel.y + 10.0, 116.0, 32.0),
-                theme,
-                loc,
+                DipRect::new(
+                    combo_rect.right() - 20.0,
+                    combo_rect.center_y() - 6.0,
+                    12.0,
+                    12.0,
+                ),
+                theme.text_secondary,
             )?;
 
-            let slot_lbl_fmt = TextFormatKey::new(
-                TypographyTokens::FONT_FAMILY,
-                TypographyTokens::FONT_SIZE_CONTROL,
-                TextWeight::SemiBold,
-                loc,
-            )
-            .with_align(TextAlign::Leading, VerticalAlign::Center)
-            .with_ellipsis(true);
-            let combo_txt_fmt = TextFormatKey::new(
-                TypographyTokens::FONT_FAMILY,
-                TypographyTokens::FONT_SIZE_CONTROL,
-                TextWeight::Normal,
-                loc,
-            )
-            .with_align(TextAlign::Leading, VerticalAlign::Center)
-            .with_ellipsis(true);
+            let supports_graph = metric_supports_graph(&slot.metric_key);
+            let graph_switch = RectangularSwitch {
+                checked: slot.show_graph && supports_graph,
+                on_text: None,
+                off_text: None,
+                state: preysense_ui::controls::InteractionState {
+                    disabled: !supports_graph,
+                    hovered: self.hover == Some(Target::Graph(idx)),
+                    pressed: self.pressed == Some(Target::Graph(idx)),
+                    ..Default::default()
+                },
+                automation_id: format!("Overlay.SlotGraph.{idx}"),
+            };
+            graph_switch.draw(canvas, row.graph, theme, loc)?;
 
-            let can_remove = self.slots.len() > 1;
-            let label_w = 56.0;
-            let switch_w = 40.0;
-            let remove_w = if can_remove { 30.0 } else { 0.0 };
-            let gap = 8.0;
-            let combo_w = (inner_w
-                - label_w
-                - gap
-                - gap
-                - switch_w
-                - if can_remove { gap + remove_w } else { 0.0 })
-            .max(120.0);
-
-            for (idx, slot) in self.slots.iter().enumerate() {
-                let row_top = panel.y + 52.0 + idx as f32 * 44.0;
-                let row_mid_y = row_top + 7.0;
-                let slot_num = (idx + 1).to_string();
-                let slot_label = format_key(ctx.locale, StringKey::Slot_0_2, &[&slot_num]);
-                let label_color = if slot.metric_key == "None" {
-                    theme.text_muted
-                } else {
-                    theme.text_secondary
-                };
-                canvas.draw_text(
-                    &slot_label,
-                    DipRect::new(inner_x, row_mid_y, label_w, 30.0),
-                    &slot_lbl_fmt,
-                    label_color,
-                    None,
-                )?;
-
-                let combo_x = inner_x + label_w + gap;
-                let combo_rect = DipRect::new(combo_x, row_mid_y, combo_w, 30.0);
-                canvas.fill_rounded_rect(combo_rect, RadiiTokens::CONTROL, theme.button_main)?;
-                let metric_text = metric_slot_display_label(&slot.metric_key, ctx);
-                canvas.draw_text(
-                    &metric_text,
-                    DipRect::new(
-                        combo_rect.x + 10.0,
-                        combo_rect.y,
-                        (combo_rect.width - 34.0).max(0.0),
-                        combo_rect.height,
-                    ),
-                    &combo_txt_fmt,
-                    theme.text_primary,
-                    None,
-                )?;
-                ThemedIcon::stroke("Lucide.ChevronDown").draw(
-                    canvas,
-                    DipRect::new(
-                        combo_rect.right() - 20.0,
-                        combo_rect.center_y() - 6.0,
-                        12.0,
-                        12.0,
-                    ),
-                    theme.text_secondary,
-                )?;
-
-                let supports_graph = metric_supports_graph(&slot.metric_key);
-                let sw_x = combo_rect.right() + gap;
-                let graph_switch = RectangularSwitch {
-                    checked: slot.show_graph && supports_graph,
-                    on_text: None,
-                    off_text: None,
-                    state: preysense_ui::controls::InteractionState {
-                        disabled: !supports_graph,
-                        ..Default::default()
-                    },
-                    automation_id: format!("Overlay.SlotGraph.{idx}"),
-                };
-                graph_switch.draw(
-                    canvas,
-                    DipRect::new(sw_x, row_mid_y + 3.0, switch_w, 24.0),
-                    theme,
-                    loc,
-                )?;
-
-                if can_remove {
-                    let rem_x = sw_x + switch_w + gap;
-                    let mut remove_btn = Button::new("", ButtonVariant::IconOnly);
-                    remove_btn.icon_key = Some("Lucide.Minus");
-                    remove_btn.draw(
-                        canvas,
-                        DipRect::new(rem_x, row_mid_y, remove_w, 30.0),
-                        theme,
-                        loc,
-                    )?;
-                }
-
-                if idx + 1 < self.slots.len() {
-                    super::common::draw_separator(canvas, inner_x, row_top + 43.0, inner_w, theme)?;
-                }
+            if let Some(remove) = row.remove {
+                let mut remove_btn = Button::new("", ButtonVariant::IconOnly);
+                remove_btn.icon_key = Some("Lucide.Minus");
+                remove_btn.state.hovered = self.hover == Some(Target::Remove(idx));
+                remove_btn.state.pressed = self.pressed == Some(Target::Remove(idx));
+                remove_btn.draw(canvas, remove, theme, loc)?;
             }
+            if idx + 1 < self.slots.len() {
+                super::common::draw_separator(
+                    canvas,
+                    inner_x,
+                    row.label.bottom() + 6.0,
+                    inner_w,
+                    theme,
+                )?;
+            }
+        }
+        canvas.pop_clip();
+        if let Some(i) = self.popup
+            && let Some(slot) = self.slots.get(i)
+        {
+            let selected = METRICS.iter().position(|&m| m == slot.metric_key);
+            let hovered = if let Some(Target::Item(j)) = self.hover {
+                Some(j)
+            } else {
+                None
+            };
+            layout
+                .popup(bounds, i)
+                .draw(canvas, ctx, selected, hovered, |j| {
+                    metric_slot_display_label(METRICS[j], ctx)
+                })?;
         }
         Ok(())
     }
@@ -776,7 +1046,106 @@ impl HwViewSurface for MetricsView {
 
 #[cfg(test)]
 mod tests {
+    use super::super::overlay_settings::click;
     use super::*;
+
+    #[test]
+    fn pointer_edits_slots_disables_unsupported_graphs_and_uses_settings_tab() {
+        let mut v = MetricsView::new();
+        let ctx = HwViewContext::default();
+        let b = DipRect::new(0.0, 0.0, 520.0, v.measure_height_dip(&ctx));
+        let l = v.layout(b);
+        click(&mut v, b, l.master);
+        assert_eq!(
+            v.drain_actions(),
+            vec![HwViewAction::SetOverlayEnabled(true)]
+        );
+        click(&mut v, b, l.add);
+        assert_eq!(v.slots.len(), 7);
+        assert_eq!(
+            v.drain_actions(),
+            vec![HwViewAction::SetOverlaySlots(v.slots.clone())]
+        );
+        let row = l.slot(0);
+        click(&mut v, b, row.graph);
+        assert!(v.slots[0].show_graph);
+        assert_eq!(
+            v.drain_actions(),
+            vec![HwViewAction::SetOverlaySlots(v.slots.clone())]
+        );
+        for (i, metric) in METRICS.iter().enumerate() {
+            click(&mut v, b, row.combo);
+            assert_eq!(v.popup, Some(0));
+            click(&mut v, b, l.popup(b, 0).row(i));
+            assert_eq!(v.popup, None);
+            assert_eq!(v.slots[0].metric_key, *metric);
+            assert_eq!(
+                v.drain_actions(),
+                vec![HwViewAction::SetOverlaySlots(v.slots.clone())]
+            );
+            if matches!(*metric, "None" | "PerfCap Reason") {
+                click(&mut v, b, row.graph);
+                assert!(!v.slots[0].show_graph);
+                assert!(v.drain_actions().is_empty());
+            }
+        }
+        click(&mut v, b, row.remove.unwrap());
+        assert_eq!(v.slots.len(), 6);
+        assert_eq!(
+            v.drain_actions(),
+            vec![HwViewAction::SetOverlaySlots(v.slots.clone())]
+        );
+        click(
+            &mut v,
+            b,
+            DipRect::new(l.tabs.right() - 15.0, l.tabs.y, 10.0, 20.0),
+        );
+        assert_eq!(v.active_tab, MetricsTab::AppearanceAndLayout);
+        click(&mut v, b, DipRect::new(l.tabs.x, l.tabs.y, 10.0, 20.0));
+        assert_eq!(v.active_tab, MetricsTab::MetricSlots);
+    }
+
+    #[test]
+    fn perfcap_selection_survives_config_normalization() {
+        use preysense_config::schema::{OverlayPreferences, OverlaySlot};
+        let mut v = MetricsView::new();
+        let b = DipRect::new(0.0, 0.0, 520.0, 620.0);
+        let l = v.layout(b);
+        click(&mut v, b, l.slot(0).combo);
+        click(&mut v, b, l.popup(b, 0).row(7));
+        let HwViewAction::SetOverlaySlots(slots) = v.drain_actions().remove(0) else {
+            panic!("expected slots");
+        };
+        let key = slots[0].metric_key.clone();
+        assert_eq!(
+            metric_slot_display_label(&key, &HwViewContext::default()),
+            "PerfCap"
+        );
+        let mut prefs = OverlayPreferences {
+            slots: vec![OverlaySlot {
+                row: Some(0),
+                column: Some(0),
+                cpu_metric: key.clone(),
+                gpu_metric: key,
+                show_graph: false,
+            }],
+            ..Default::default()
+        };
+        prefs.normalize_slots();
+        assert_eq!(prefs.slots[0].cpu_metric, "Throttle Reason");
+        assert_eq!(prefs.slots[0].gpu_metric, "PerfCap Reason");
+    }
+
+    #[test]
+    fn popup_dismissal_cannot_activate_underlying_remove() {
+        let mut v = MetricsView::new();
+        let b = DipRect::new(0.0, 0.0, 460.0, 470.0);
+        let row = v.layout(b).slot(1);
+        click(&mut v, b, row.combo);
+        click(&mut v, b, row.remove.unwrap());
+        assert!(v.popup.is_none());
+        assert!(v.drain_actions().is_empty());
+    }
 
     #[test]
     fn metrics_is_distinct_from_overlay_settings_and_collapses_unknown_throttle_bits() {
