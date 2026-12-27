@@ -1,6 +1,13 @@
-# Acer Predator & Nitro Hardware Compatibility Matrix
+# Acer Predator & Nitro Hardware Compatibility
 
-Generated from offline capsule extraction, SHA-256 EC deduplication, 8051 XRAM register-signature analysis, and physical hardware validation. See [compatibility-inventory.json](compatibility-inventory.json), [equivalence-evidence.md](equivalence-evidence.md), and [decoded-tables/ec-batch-dedup-summary.json](decoded-tables/ec-batch-dedup-summary.json).
+This list shows what works on each Predator and Nitro laptop we've checked, based on Acer firmware images and real laptop reports. For the raw structured data and detailed proof notes, see [compatibility-inventory.json](compatibility-inventory.json), [equivalence-evidence.md](equivalence-evidence.md), and [decoded-tables/ec-batch-dedup-summary.json](decoded-tables/ec-batch-dedup-summary.json).
+
+**Quick guide to statuses:**
+- **Production Verified / Physical:** Tested on a real laptop and working.
+- **Firmware Qualified:** Verified from the laptop's official firmware, waiting for real-laptop confirmation on some or all writes.
+- **Above-factory Software RPM:** Software custom curves work above the laptop's default curve, without editing its built-in fan table.
+- **WMI Fallback Only:** Only standard Auto/Max/power modes are available; custom fan tables aren't supported.
+- **Blocked:** Acer's firmware installer is encrypted or unavailable, so we can't inspect it yet.
 
 ## Summary Counts
 

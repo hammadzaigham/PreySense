@@ -1,83 +1,83 @@
 # PreySense User Guide
 
-PreySense is a lightweight, native Windows control center for supported Acer Predator and Nitro laptops. Features and controls appear automatically based on what your laptop's firmware and drivers support.
+PreySense is a lightweight Windows app for supported Acer Predator and Nitro laptops. You only see the controls your laptop actually supports.
 
 ---
 
-## 1. Installation & First Run
+## 1. Install and start
 
 1. Install the [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) on Windows 10 or 11 (x64).
-2. Download **[PreySense.exe](https://github.com/hammadzaigham/PreySense/releases/latest/download/PreySense.exe)** and place it in a permanent, writable local folder (avoid `Downloads` or read-only `Program Files` paths).
-3. Close PredatorSense or NitroSense before launching PreySense so they do not compete over hardware controls. Optional OEM service helper scripts live in [`docs/scripts/`](../scripts/).
-4. Run **PreySense.exe** as **Administrator** for kernel-driver and EC-backed controls (power limits, custom fan curves, and hardware diagnostics).
+2. Download **[PreySense.exe](https://github.com/hammadzaigham/PreySense/releases/latest/download/PreySense.exe)** and put it in a permanent folder you can write to (not `Downloads` or `Program Files`).
+3. Close PredatorSense or NitroSense before opening PreySense so the two apps don't fight over the same controls. Optional helper scripts for pausing Acer's background services are in [`docs/scripts/`](../scripts/).
+4. Run **PreySense.exe** as **Administrator** to use power limits, custom fan curves, and hardware diagnostics.
 
-Settings are saved in `preysense.json` beside `PreySense.exe`, and logs are written to `preysense.log` in the same folder (or `%LOCALAPPDATA%\PreySense\` if the executable folder is read-only).
+Your settings are saved in `preysense.json` beside `PreySense.exe`, and logs are saved in `preysense.log` in the same folder (or `%LOCALAPPDATA%\PreySense\` if that folder isn't writable).
 
-Closing the Dashboard hides it to the system tray while background features (custom fan curves, hotkeys, overlay, and game detection) remain active. Use the tray menu (**Quit**) or **Settings → Quit PreySense** to exit cleanly and restore factory fan tables.
-
----
-
-## 2. Performance Modes & Power Tuning
-
-PreySense supports up to five Acer operating modes depending on your model and active power source:
-
-- **AC Power:** Eco, Quiet, Balanced, Performance, Turbo (where supported by firmware)
-- **Battery Power:** Eco, Quiet, Balanced (Performance and Turbo are unavailable on battery)
-
-In **Tuning**, you can configure per-mode:
-- **CPU Power Limits (PL1 / PL2, 5–250 W)** and **Turbo Time Limit (Tau)**, plus optional **CPU Thermal Limit (TCC)** and **Processor Frequency / Boost** policies.
-- **GPU Power Cap** (on supported NVIDIA GPUs) and **GPU Switching / MUX / NVIDIA Advanced Optimus** where supported.
-- **AC Adapter Power Limit** presets on qualified models.
-
-Click **Apply** to test settings on the current mode or **Save** to store them for that mode. **Factory Reset** restores the captured factory defaults.
+Closing the Dashboard hides it to the system tray while fan curves, hotkeys, the overlay, and game detection keep running. To exit completely and restore your laptop's default fan behavior, choose **Quit** in the tray menu or **Settings → Quit PreySense**.
 
 ---
 
-## 3. Cooling & Fan Control
+## 2. Performance modes and power limits
 
-Each performance mode stores its own cooling configuration (**Auto**, **Max**, or **Custom**):
+Depending on your laptop and whether you're plugged in, PreySense offers up to five modes:
 
-- **Auto:** Uses the laptop's stock embedded controller (EC) fan curve.
-- **Max:** Commands maximum fan speed.
-- **Software Custom:** Evaluates a linear temperature-to-RPM (or boost %) curve with configurable **Hysteresis** and **Decrease Delay**, holding the higher cooling demand across CPU and GPU temperatures.
-- **Firmware Custom & Advanced Stage Editor:** On qualified Quanta EC models, writes your custom curve directly into the EC fan table so the firmware manages fan speeds autonomously without polling.
-- **Zero-RPM & Coupled Fans:** CPU and GPU fans progress through shared cooling stages; zero-RPM targets are supported wherever the underlying EC supports fan stop.
+- **Plugged in:** Eco, Quiet, Balanced, Performance, and Turbo
+- **On battery:** Eco, Quiet, and Balanced (Performance and Turbo are plugged-in only)
 
-For technical details on model-specific EC fan tables, see [Hardware Compatibility](../hardware/compatibility-matrix.md) and [Fan Control Reference](../hardware/fan_control.md).
+Under **Tuning**, you can set per-mode limits:
+- **CPU power limits (PL1 / PL2, 5–250 W)**, **Turbo time limit (Tau)**, and optional **CPU temperature limit (TCC)** and **Processor boost** settings.
+- **GPU power limit** and **GPU mode / MUX / NVIDIA Advanced Optimus** switching when your laptop supports them.
+- **Charger power presets** on supported models.
 
----
-
-## 4. Lighting, Display & Battery
-
-- **Lighting:** Configure RGB keyboards (per-key, 4-zone, or 3-zone depending on hardware), light bars, cover logos, and mode keys, including dynamic effects, audio-reactive modes, and per-mode palette synchronization.
-- **Display:** Switch refresh rates on the active display and optionally enable automatic 60 Hz switching on battery for the built-in panel. **LCD Overdrive** is exposed when supported.
-- **Battery:** Enable the 80% **Battery Charge Limit**, configure **USB Power-Off Charging** cutoffs, and run **Battery Calibration** on AC power when supported by firmware.
+Use **Apply** to test a change right away or **Save** to keep it for that mode. **Factory Reset** restores your laptop's saved defaults.
 
 ---
 
-## 5. Games, Game Launcher & Performance Overlay
+## 3. Fans and cooling
 
-- **Games & Game Launcher:** Import games automatically from **Steam**, **Epic Games**, **GOG**, and **Xbox**, scan folders, or add standalone executables. Browse with a keyboard or Xbox/XInput controller (`D-pad` / left stick to move, `A` to launch, `Y` to favorite, `B` to close, `Ctrl+F` to search).
-- **Per-Game Profiles:** Assign a performance mode, CPU/GPU tuning limits, and fan override to a game. PreySense detects active game sessions and restores your previous settings when the game exits.
-- **Performance Overlay:** Toggle an always-on-top native overlay showing live FPS, frame time, CPU/GPU temperatures, clocks, power draw, fan RPM, VRAM, RAM, and battery metrics.
+Each performance mode keeps its own fan setting (**Auto**, **Max**, or **Custom**):
 
-### Default Keyboard Shortcuts
+- **Auto:** Lets your laptop control the fans normally.
+- **Max:** Runs the fans at full speed.
+- **Software Custom:** Adjusts fan speed along your curve as temperatures change, using the higher demand from the CPU or GPU. You can tune **Hysteresis** and **Decrease Delay** to avoid rapid speed changes.
+- **Firmware Custom & Advanced Stage Editor:** On supported laptops, saves your curve straight to the laptop itself so the fans follow it automatically without background updates.
+- **Zero-RPM & linked fans:** CPU and GPU fans move up and down together with temperature. Setting a point to 0 RPM is supported wherever your laptop allows the fans to stop.
+
+To check what your model supports, see [Hardware Compatibility](../hardware/compatibility-matrix.md) and [Fan Control Reference](../hardware/fan_control.md).
+
+---
+
+## 4. Lighting, display, and battery
+
+- **Lighting:** Control per-key, 4-zone, or 3-zone RGB keyboards, light bars, lid/base logos, and mode keys. Choose dynamic effects, music-reactive modes, typing effects, or match colors to your performance mode.
+- **Display:** Change the refresh rate of your active screen and optionally switch the built-in screen to 60 Hz on battery. **LCD Overdrive** appears when supported.
+- **Battery:** Turn on the 80% **Battery Charge Limit**, choose **USB Power-Off Charging** limits, and run **Battery Calibration** while plugged in when supported.
+
+---
+
+## 5. Games, Game Launcher, and Performance Overlay
+
+- **Games & Game Launcher:** Import games from **Steam**, **Epic Games**, **GOG**, and **Xbox**, scan folders, or add individual `.exe` files. Navigate with a keyboard or Xbox controller (`D-pad` / left stick to move, `A` to launch, `Y` to favorite, `B` to close, `Ctrl+F` to search).
+- **Per-game profiles:** Give any game its own performance mode, power limits, and fan setting. PreySense applies them when the game starts and restores your previous settings when you close it.
+- **Performance Overlay:** Show a customizable overlay on top of games with live FPS, frame time, CPU/GPU temperatures, clocks, power draw, fan RPM, VRAM, RAM, and battery info.
+
+### Default shortcuts
 
 | Shortcut | Action |
 | --- | --- |
 | **Predator Key** | Show or hide the Dashboard |
 | **Predator Key + 1–5** | Switch to Eco, Quiet, Balanced, Performance, or Turbo |
-| **Predator Key + G** | Open Game Launcher (idle) or Game Tuning (in-game) |
+| **Predator Key + G** | Open Game Launcher (or Game Tuning while in a game) |
 | **Predator Key + R** | Toggle the Performance Overlay |
-| **Chassis Mode / Turbo Key** | Cycle available performance modes |
-| **Esc** | Close the focused PreySense window |
+| **Mode / Turbo Key** | Cycle through available performance modes |
+| **Esc** | Close the active PreySense window |
 
-You can customize `Predator +` bindings and alternative global hotkeys in **Settings → Hotkeys**.
+You can change these shortcuts in **Settings → Hotkeys**.
 
 ---
 
-## 6. Diagnostics & Hardware Support
+## 6. Diagnostics and getting help
 
-Open **Settings → Hardware Diagnostics** to inspect live driver, EC, WMI, power, fan, display, battery, and lighting capabilities, or export a sanitized Markdown diagnostic report.
+Open **Settings → Hardware Diagnostics** to see what PreySense detects on your laptop and export a summary report with personal details removed.
 
-If a feature is unavailable on your laptop model, run the read-only [Hardware Probe](../../tools/hardware-research/USER-GUIDE.md) and open a [Hardware Support Request](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml) with the reviewed ZIP archive.
+If a control is missing or doesn't work on your laptop, create a report with [PreySense Probe](../../tools/hardware-research/USER-GUIDE.md) and attach both the report ZIP and `preysense.log` to a [Hardware Support Request](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml).

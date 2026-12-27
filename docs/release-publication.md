@@ -1,20 +1,20 @@
 # Publishing PreySense
 
-Prefer local publication of the verified production `PreySense.exe`. It is the sole application release asset and the updater's only download. PreySense Probe is distributed separately through Acer-Firmware-Archive.
+Build and publish the verified `PreySense.exe` locally whenever possible. It is the **only** file uploaded to PreySense releases and the only file the built-in updater downloads. PreySense Probe is hosted separately in [Acer-Firmware-Archive](https://github.com/hammadzaigham/Acer-Firmware-Archive).
 
-Regular release tags use three components (e.g. `v3.3.4`). Maintenance hotfixes use a nonzero fourth component (e.g. `v3.3.4.1`). Assembly and file versions always have four components. The updater treats omitted and explicit zero revisions equally.
+Use three-part tags for regular releases (for example, `v3.4.8`) and add a nonzero fourth number for hotfixes (for example, `v3.4.8.2`). Assembly and file versions always have four parts. The updater treats omitted and `.0` revisions as equal.
 
-## Choose validation for the change
+## Match testing to the change
 
-| Change | Validation |
+| Change | Required checks |
 | --- | --- |
-| Cosmetic | Successful production build |
-| Functional | Targeted tests covering the affected behavior |
-| Hardware | Relevant hardware validation |
-| Major | Full regression testing and appropriate smoke testing |
-| Documentation only | Review the documentation without rebuilding the application |
+| Visual / wording only | Production build succeeds |
+| Behavior change | Targeted tests for the changed code |
+| Hardware change | Relevant laptop / hardware validation |
+| Major release | Full test suite and smoke test of the built `.exe` |
+| Docs only | Review the docs (no rebuild needed) |
 
-Reuse evidence for unchanged functionality. Cosmetic releases require no elevation, application shutdown, UAC approval or screenshots. Refresh screenshots when they help explain a change.
+Reuse results for code that didn't change. Cosmetic releases don't need elevation, closing the app, UAC approval, or new screenshots. Refresh screenshots only when they help explain a change.
 
 ## Local publication
 

@@ -83,15 +83,20 @@ PreySense 会先检测您的笔记本型号、BIOS/EC 版本与固件接口，�
 | **Predator PHN16-71** | 固件与软件风扇曲线、高级阶段编辑器、功耗调校与诊断。 |
 | **Predator PH16-71 / PH18-71** | 共享固件与软件风扇曲线、高级阶段编辑器、功耗调校与适配器预设（`PH18-71` 实机写入验证待完成）。 |
 | **Predator PH16-73** | Turbo/AC 固件与软件风扇控制、零转速停转及适配器预设；其余模式在完成验证前保持安全锁定。 |
-| **Predator PT314-51s** | 自动/最大风扇控制、三分区 EC RGB、Turbo 热键、四档性能调校、电池校准与显示刷新率切换（仅支持只读 ROM 曲线，自定义曲线保持安全锁定）。 |
-| **其他 Predator 与 Nitro 机型** | 基于能力检测提供兼容的 WMI 模式、灯光、功耗上限、电池控制与屏幕刷新率调节。 |
+| **Predator PT314-51s** | 自动/最大/软件风扇控制、三分区 RGB 键盘、Turbo 键、四档性能调校、电池校准与刷新率切换。 |
+| **其他 Predator 与 Nitro 机型** | 根据检测到的硬件支持情况，自动启用兼容的性能模式、灯光、功耗上限、电池控制与刷新率调节。 |
 
-完整固件哈希、已验证变体与已知限制请参阅 [硬件兼容性矩阵](docs/hardware/compatibility-matrix.md)。
+完整机型列表、固件版本与当前限制请参阅 [硬件兼容性列表](docs/hardware/compatibility-matrix.md)。
 
 ## 问题反馈与硬件适配提交
 
-- **Bug 反馈与功能建议：** 请先查看 [现有 Issue](https://github.com/hammadzaigham/PreySense/issues)，提交时请附上您的笔记本型号、PreySense 版本、BIOS/EC 版本以及复现步骤。
-- **未支持机型适配请求：** 请下载 [PreySense-Probe.zip](https://github.com/hammadzaigham/Acer-Firmware-Archive/releases/latest/download/PreySense-Probe.zip)，以管理员身份运行 `Collect-HardwareReport.ps1`，检查 `SUMMARY.md` 与压缩包中是否包含个人隐私信息后，将报告附在 [硬件支持申请](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml) 中。详情请参阅 [Hardware Probe 用户指南](tools/hardware-research/USER-GUIDE.md)。
+请先查看 [现有 Issue](https://github.com/hammadzaigham/PreySense/issues)。**缺少必需文件或复现步骤的反馈将不会收到回复。**
+
+- [反馈应用 Bug](https://github.com/hammadzaigham/PreySense/issues/new?template=bug_report.yml)：说明机型、PreySense 版本、操作步骤和结果，并附上 `preysense.log`（位于 `PreySense.exe` 同目录或 `%LOCALAPPDATA%\PreySense`）。
+- [反馈硬件问题或请求适配新机型](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml)：附上 `preysense.log` 以及由 [PreySense Probe](https://github.com/hammadzaigham/Acer-Firmware-Archive/releases/latest/download/PreySense-Probe.zip) 生成的 ZIP 报告（解压后双击 **Create Report**，见 [快速开始](tools/hardware-research/USER-GUIDE.md#quick-start)）。仅粘贴应用内摘要不足以排查问题。
+- [提交功能建议](https://github.com/hammadzaigham/PreySense/issues/new?template=feature_request.yml)：描述你想改进的功能。
+
+上传前请检查文件是否包含个人信息，请直接拖拽附件上传，切勿上传 `preysense.json` 或任何密钥。
 
 ## 从源码编译
 

@@ -1,18 +1,18 @@
 # PreySense Developer Documentation
 
-Guides for contributors, maintainers, and hardware researchers working on PreySense.
+Guides for anyone building, testing, or adding laptop support to PreySense.
 
-| Document | Contents |
+| Document | What's inside |
 | --- | --- |
-| [Architecture Overview](architecture.md) | Solution structure, capability model, fan orchestration, lighting engine, and telemetry |
-| [Adding Hardware Support](adding-hardware-support.md) | Step-by-step guide to adding a new Predator/Nitro model via declarative profiles |
-| [Build, Test & Release](build-test-release.md) | Local builds, MSTest/Python test suites, UI automation, and release packaging |
-| [App Map](../../App%20map.md) | View-by-view map of WPF windows, services, and UI tests |
-| [Configuration Schema](../configuration_json.md) | `preysense.json` SchemaVersion 4 specification and persistence rules |
-| [Engineering References](../engineering-references.md) | Upstream prior art, hardware findings, and architectural decision log |
-| [Consolidation Ledger](../architecture/consolidation-ledger.md) | Architecture consolidation status across core subsystems |
-| [Production Footprint](../architecture/production-footprint.md) | Single-file release binary breakdown and size trade-offs |
-| [Telemetry Architecture](telemetry.md) | Shared `TelemetryCoordinator` demand flags, clocks, graphs, and stale expiry |
-| [Telemetry Benchmarks](telemetry-provider-benchmarks-elevated.md) | Elevated provider latency benchmarks and source evaluation |
-| [Performance Benchmarks](performance.md) | Reproducible startup, memory, and UI responsiveness benchmarks |
-| [Localization Guide](../../PreySense.Frontend/Localization/README.md) | RESX workflow across all supported languages |
+| [Architecture Overview](architecture.md) | Solution projects, hardware profiles, fan control, lighting, and sensor readings |
+| [Adding Hardware Support](adding-hardware-support.md) | Step-by-step guide to adding a new Predator or Nitro model |
+| [Build, Test & Release](build-test-release.md) | Building locally, running tests, and preparing releases |
+| [App Map](../../App%20map.md) | Window-by-window overview of the UI, services, and UI tests |
+| [Settings File Format](../configuration_json.md) | How `preysense.json` is structured and saved |
+| [Engineering References](../engineering-references.md) | Past research, prior art, and design decisions |
+| [Consolidation Status](../architecture/consolidation-ledger.md) | Cleanup status across the main subsystems |
+| [Executable Size](../architecture/production-footprint.md) | Breakdown of what's inside the single-file `PreySense.exe` |
+| [Telemetry](telemetry.md) | Shared sensor polling, clocks, graphs, and stale-value handling |
+| [Telemetry Benchmarks](telemetry-provider-benchmarks-elevated.md) | Latency tests comparing sensor sources |
+| [Performance Benchmarks](performance.md) | Startup, memory, and UI responsiveness measurements |
+| [Localization Guide](../../PreySense.Frontend/Localization/README.md) | Adding and updating translations across all supported languages |

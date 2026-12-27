@@ -62,4 +62,4 @@ For live window and UI workflow verification on a running build, see [`test_tool
 
 - Versioning uses three components (`X.Y.Z`) for regular releases and four components (`X.Y.Z.W`) for maintenance hotfixes in `Directory.Build.props`.
 - Release notes live in `docs/releases/v{version}.md` and start with `# PreySense v{version} - {Key Improvements}`.
-- See [Release Publication Notes](../release-publication.md) (if present) and `.github/workflows/release.yml` / `tools/Publish-Release.ps1` for staging and verifying draft releases.
+- See [Publishing PreySense](../release-publication.md), `.github/workflows/release.yml`, and `tools/Publish-Release.ps1` for staging and verifying draft releases.

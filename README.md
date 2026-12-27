@@ -25,8 +25,8 @@ PreySense is developed and tested primarily on the **Acer Predator Helios Neo 16
 
 1. Install the [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) on Windows 10 or 11 (x64).
 2. Download **[PreySense.exe](https://github.com/hammadzaigham/PreySense/releases/latest/download/PreySense.exe)** and place it in a permanent, writable local folder.
-3. Close PredatorSense or NitroSense before launching PreySense so they do not compete over hardware controls. Optional [OEM service helpers](docs/scripts/) are included if needed.
-4. Run PreySense as administrator for driver- and firmware-backed tuning, fan control, and diagnostics.
+3. Close PredatorSense or NitroSense before opening PreySense so the two apps don't fight over the same controls. Optional [helper scripts](docs/scripts/) can pause Acer's background services if needed.
+4. Run PreySense as administrator for tuning, fan control, and diagnostics.
 
 No installer is required. Settings live in `preysense.json` beside `PreySense.exe`, and logs live in `preysense.log`. Closing the dashboard keeps PreySense running in the system tray; use **Quit** from the tray menu or **Quit PreySense** in Settings to exit cleanly.
 
@@ -34,12 +34,12 @@ No installer is required. Settings live in `preysense.json` beside `PreySense.ex
 
 ## Features
 
-- **Performance & Power:** Eco, Quiet, Balanced, Performance, and Turbo modes (as supported by power source and firmware), per-mode CPU PL1/PL2/Tau and thermal limits, GPU power cap, GPU MUX / NVIDIA Advanced Optimus switching, and verified AC adapter power presets.
-- **Cooling:** Per-mode **Auto**, **Max**, and **Custom** fan control with Software linear curves (configurable hysteresis and decrease delay), native Firmware EC curves + Advanced Stage Editor on verified hardware, and zero-RPM support where supported.
-- **Lighting & Personalization:** Per-key, 4-zone, and 3-zone RGB keyboards, light bars, cover logos, and mode keys with dynamic effects, audio-reactive modes, reactive typing, and per-mode palettes; nine application themes (Graphite default) and seven UI languages.
+- **Performance & Power:** Eco, Quiet, Balanced, Performance, and Turbo modes (as supported by your laptop and power source), per-mode CPU power limits (PL1/PL2/Tau) and temperature limits, GPU power limit, graphics switching (MUX / NVIDIA Advanced Optimus), and charger power presets.
+- **Cooling:** Per-mode **Auto**, **Max**, and **Custom** fan control with Software curves (with hysteresis and decrease delay), native Firmware curves with the Advanced Stage Editor on supported laptops, and zero-RPM stops where supported.
+- **Lighting & Personalization:** Per-key, 4-zone, and 3-zone RGB keyboards, light bars, lid/base logos, and mode keys with dynamic effects, music-reactive modes, typing effects, and per-mode color schemes; nine app themes (Graphite by default) and seven languages.
 - **Display & Battery:** Display refresh-rate switching with optional automatic 60 Hz on battery for the built-in panel, LCD Overdrive, 80% battery charge limit, USB power-off charging cutoffs, and firmware battery calibration.
 - **Games & Overlay:** Automatic game discovery (Steam, Epic, GOG, Xbox, and custom folders), controller-friendly Game Launcher, automatic per-game performance/fan profiles with session-exit restoration, and a customizable always-on-top performance overlay.
-- **Diagnostics:** Built-in Hardware Diagnostics window with sanitized Markdown report export.
+- **Diagnostics:** Built-in Hardware Diagnostics window that can export a summary report with personal details removed.
 
 ## Screenshots
 
@@ -74,19 +74,19 @@ No installer is required. Settings live in `preysense.json` beside `PreySense.ex
 
 ## Hardware compatibility
 
-PreySense detects your laptop model, BIOS/EC versions, and firmware interfaces before enabling low-level controls. Read-only diagnostics are often available even when firmware writes remain safely gated.
+PreySense checks your laptop model, BIOS version, and supported controls before turning on low-level settings. Even when custom fan curves aren't available yet, diagnostics usually still work.
 
-| Model | Verified Capabilities |
+| Model | What works |
 | --- | --- |
-| **Predator PHN16S-71** | Primary reference platform: Firmware & Software fan curves, zero-RPM, Advanced Stage Editor, power/thermal tuning, AC adapter presets, lighting, display, and diagnostics. |
-| **Predator PHN16-73** | Firmware & Software fan curves, zero-RPM, Advanced Stage Editor, power/thermal tuning, lighting, and read-only adapter diagnostics. |
+| **Predator PHN16S-71** | Main test laptop: Firmware & Software fan curves, zero-RPM, Advanced Stage Editor, power/temperature tuning, charger presets, lighting, display, and diagnostics. |
+| **Predator PHN16-73** | Firmware & Software fan curves, zero-RPM, Advanced Stage Editor, power/temperature tuning, lighting, and read-only charger info. |
 | **Predator PHN16-71** | Firmware & Software fan curves, Advanced Stage Editor, power tuning, and diagnostics. |
-| **Predator PH16-71 / PH18-71** | Shared Firmware & Software fan curves, Advanced Stage Editor, power tuning, and AC adapter presets (`PH18-71` physical write validation pending). |
-| **Predator PH16-73** | Turbo/AC Firmware & Software fan control, zero-RPM, and adapter presets; remaining modes stay safely gated until validated. |
-| **Predator PT314-51s** | Auto/Max fan control, 3-zone EC RGB, Turbo hotkey, 4-mode tuning, battery calibration, and display switching (ROM-only curves; custom curves stay gated). |
-| **Other Predator & Nitro models** | Capability-based support for compatible WMI modes, lighting, power limits, battery controls, and display refresh rates. |
+| **Predator PH16-71 / PH18-71** | Firmware & Software fan curves, Advanced Stage Editor, power tuning, and charger presets (`PH18-71` write testing pending). |
+| **Predator PH16-73** | Turbo/plugged-in Firmware & Software fan control, zero-RPM, and charger presets; other modes stay locked until verified. |
+| **Predator PT314-51s** | Auto/Max/Software fan control, 3-zone RGB keyboard, Turbo key, 4-mode tuning, battery calibration, and refresh rate switching. |
+| **Other Predator & Nitro models** | Supported modes, lighting, power limits, battery controls, and refresh rates are enabled automatically based on what your laptop reports. |
 
-See the [Hardware Compatibility Matrix](docs/hardware/compatibility-matrix.md) for exact firmware hashes, supported variants, and open blockers.
+See [Hardware Compatibility](docs/hardware/compatibility-matrix.md) for the full list of tested models, versions, and open limitations.
 
 ## Reporting issues
 
