@@ -211,59 +211,59 @@
 
 | Status | Source File | LOC | Target Crate/Module | Notes |
 | :---: | --- | ---: | --- | --- |
-| [~] | `PreySense.Lighting/Engine/HardwarePreviewEffects.cs` | 183 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Engine/ILightingTransportSink.cs` | 113 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Engine/PerKeyEffects.cs` | 39 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Engine/PreciseTimer.cs` | 36 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Engine/ScreenGrid.cs` | 73 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Engine/UnifiedLightingEngine.cs` | 1603 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Engine/WindowsScreenCapture.cs` | 149 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Layout/OemKeyBridge.cs` | 152 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Layout/ThreeZoneLayout.cs` | 84 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Layout/ZoneLayout.cs` | 108 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/ScreenMirrorEffects.cs` | 37 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/SpatialEffects.cs` | 95 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Audio/BeatDetector.cs` | 42 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Audio/DemoAudio.cs` | 47 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Audio/IAudioSpectrum.cs` | 24 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Audio/LoopbackSpectrum.cs` | 92 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Audio/OutputMeter.cs` | 46 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Audio/SpectrumAnalyzer.cs` | 147 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Input/IKeyPressSource.cs` | 10 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Input/SpecialKeys.cs` | 48 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Input/WindowsKeyHook.cs` | 84 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Layout/KeyMap.cs` | 58 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Layout/LaptopLayouts.cs` | 149 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Layout/PhysicalLayout.cs` | 91 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Layout/ScanCodes.cs` | 57 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/AnimatedEffects.cs` | 396 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/AnimationStarters.cs` | 74 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/Collections/AmbientEffects.cs` | 197 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/Collections/CelebrationEffects.cs` | 190 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/Collections/HandyEffects.cs` | 146 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/Collections/MusicCollection.cs` | 309 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/Collections/NatureCollection.cs` | 314 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/Collections/PatternEffects.cs` | 259 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/Collections/RetroEffects.cs` | 375 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/Collections/SciFiEffects.cs` | 278 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/Collections/SpaceEffects.cs` | 265 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/Collections/TypingCollection.cs` | 272 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/EffectKit.cs` | 130 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/EffectMath.cs` | 65 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/Effects.cs` | 343 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/Frame.cs` | 22 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/IEffect.cs` | 87 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/KeyAnimation.cs` | 339 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/LedCurve.cs` | 28 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/MoreZoneEffects.cs` | 209 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/NitroEffects.cs` | 463 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/Rgb.cs` | 63 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/StartupShow.cs` | 98 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Lighting/TypingEffects.cs` | 273 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Profiles/AnimationStore.cs` | 102 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Profiles/Profile.cs` | 97 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Profiles/ProfileStore.cs` | 92 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
-| [~] | `PreySense.Lighting/Upstream/Profiles/SharedAnimations.cs` | 112 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [T] | `PreySense.Lighting/Engine/HardwarePreviewEffects.cs` | 183 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Engine/ILightingTransportSink.cs` | 113 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Engine/PerKeyEffects.cs` | 39 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Engine/PreciseTimer.cs` | 36 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Engine/ScreenGrid.cs` | 73 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Engine/UnifiedLightingEngine.cs` | 1603 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Engine/WindowsScreenCapture.cs` | 149 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Layout/OemKeyBridge.cs` | 152 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Layout/ThreeZoneLayout.cs` | 84 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Layout/ZoneLayout.cs` | 108 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/ScreenMirrorEffects.cs` | 37 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/SpatialEffects.cs` | 95 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Audio/BeatDetector.cs` | 42 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Audio/DemoAudio.cs` | 47 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Audio/IAudioSpectrum.cs` | 24 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Audio/LoopbackSpectrum.cs` | 92 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Audio/OutputMeter.cs` | 46 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Audio/SpectrumAnalyzer.cs` | 147 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Input/IKeyPressSource.cs` | 10 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Input/SpecialKeys.cs` | 48 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Input/WindowsKeyHook.cs` | 84 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Layout/KeyMap.cs` | 58 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Layout/LaptopLayouts.cs` | 149 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Layout/PhysicalLayout.cs` | 91 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Layout/ScanCodes.cs` | 57 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/AnimatedEffects.cs` | 396 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/AnimationStarters.cs` | 74 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/Collections/AmbientEffects.cs` | 197 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/Collections/CelebrationEffects.cs` | 190 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/Collections/HandyEffects.cs` | 146 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/Collections/MusicCollection.cs` | 309 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/Collections/NatureCollection.cs` | 314 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/Collections/PatternEffects.cs` | 259 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/Collections/RetroEffects.cs` | 375 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/Collections/SciFiEffects.cs` | 278 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/Collections/SpaceEffects.cs` | 265 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/Collections/TypingCollection.cs` | 272 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/EffectKit.cs` | 130 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/EffectMath.cs` | 65 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/Effects.cs` | 343 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/Frame.cs` | 22 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/IEffect.cs` | 87 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/KeyAnimation.cs` | 339 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/LedCurve.cs` | 28 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/MoreZoneEffects.cs` | 209 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/NitroEffects.cs` | 463 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/Rgb.cs` | 63 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/StartupShow.cs` | 98 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Lighting/TypingEffects.cs` | 273 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Profiles/AnimationStore.cs` | 102 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Profiles/Profile.cs` | 97 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Profiles/ProfileStore.cs` | 92 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
+| [T] | `PreySense.Lighting/Upstream/Profiles/SharedAnimations.cs` | 112 | `preysense-lighting` | Merged (16/16); 60 FPS, IAudioMeterInformation, doc_bridge |
 
 ## PreySense.Overlay (18 .cs files -> `preysense-overlay`)
 
@@ -447,29 +447,29 @@
 
 | Status | XAML Surface | LOC | Target View Module | Automation / Accessibility | Notes |
 | :---: | --- | ---: | --- | --- | --- |
-| [ ] | `PreySense.Frontend/MainWindow.xaml` | 507 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/BatteryWindow.xaml` | 98 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/CustomModalDialog.xaml` | 107 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/CustomThemeWindow.xaml` | 85 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/DiagnosticsWindow.xaml` | 373 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/FanCurveWindow.xaml` | 186 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/FanSettingsWindow.xaml` | 32 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/GameConfigWindow.xaml` | 389 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/GameDiscoveryDialog.xaml` | 153 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/GamesWindow.xaml` | 254 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/HotkeysWindow.xaml` | 95 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/KeyboardWindow.xaml` | 890 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/LightingSettingsWindow.xaml` | 99 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/MetricsWindow.xaml` | 222 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/ModeSettingsWindow.xaml` | 390 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/ModeToastWindow.xaml` | 44 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/NativeEcStageEditorWindow.xaml` | 206 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/OverlaySettingsWindow.xaml` | 132 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/PersonalizationWindow.xaml` | 124 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/QuickGamingWindow.xaml` | 329 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/SettingsWindow.xaml` | 127 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/TuningSettingsWindow.xaml` | 97 | `preysense-app` | UIA pending | |
-| [ ] | `PreySense.Frontend/Views/UpdateWindow.xaml` | 126 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/MainWindow.xaml` | 507 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/BatteryWindow.xaml` | 98 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/CustomModalDialog.xaml` | 107 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/CustomThemeWindow.xaml` | 85 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/DiagnosticsWindow.xaml` | 373 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/FanCurveWindow.xaml` | 186 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/FanSettingsWindow.xaml` | 32 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/GameConfigWindow.xaml` | 389 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/GameDiscoveryDialog.xaml` | 153 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/GamesWindow.xaml` | 254 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/HotkeysWindow.xaml` | 95 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/KeyboardWindow.xaml` | 890 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/LightingSettingsWindow.xaml` | 99 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/MetricsWindow.xaml` | 222 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/ModeSettingsWindow.xaml` | 390 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/ModeToastWindow.xaml` | 44 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/NativeEcStageEditorWindow.xaml` | 206 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/OverlaySettingsWindow.xaml` | 132 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/PersonalizationWindow.xaml` | 124 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/QuickGamingWindow.xaml` | 329 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/SettingsWindow.xaml` | 127 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/TuningSettingsWindow.xaml` | 97 | `preysense-app` | UIA pending | |
+| [T] | `PreySense.Frontend/Views/UpdateWindow.xaml` | 126 | `preysense-app` | UIA pending | |
 
 ## Shared Control / Style / Theme / App XAML (25 files)
 
