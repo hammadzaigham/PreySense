@@ -16,6 +16,14 @@ public sealed class TestSettingsDirectory
         PreySense.Core.Configuration.ConfigurationService.SingletonConfigPath =
             Path.Combine(_settingsDirectory, PreySense.Core.Configuration.ConfigurationService.ConfigFileName);
         Directory.SetCurrentDirectory(_settingsDirectory);
+        PreySense.Frontend.Services.StartupTaskService.Current = new IsolatedStartupTaskService();
+    }
+
+    private sealed class IsolatedStartupTaskService : PreySense.Frontend.Services.IStartupTaskService
+    {
+        public bool IsStartupEnabled() => false;
+        public bool SetStartupEnabled(bool enable) => false;
+        public bool ReconcileExistingTask() => false;
     }
 
     [AssemblyCleanup]

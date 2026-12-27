@@ -210,7 +210,93 @@ public class StartupTaskRegistrationTests
         }
     }
 
-    private StartupTaskRegistration Create(Scheduler fake) => new(fake.Run, () => _exe, () => User);
+        [TestMethod]
+        [DataRow("testhost.exe")]
+        [DataRow("testhost.x86.exe")]
+        [DataRow("dotnet.exe")]
+        [DataRow("vstest.console.exe")]
+        [DataRow("OtherApp.exe")]
+        public void DisallowedExecutable_IsRejectedByCreateAndReconcile(string fileName)
+        {
+            string badExe = Path.Combine(_directory, fileName);
+            File.WriteAllText(badExe, "test fixture; never executed");
+            string original = BuildLogonTaskXml(_exe, User);
+            var fake = new Scheduler { Xml = original };
+            var registration = new StartupTaskRegistration(fake.Run, () => badExe, () => User);
+
+            Assert.IsFalse(IsAllowedStartupExecutable(badExe));
+            Assert.IsFalse(registration.SetEnabled(true));
+            Assert.IsTrue(registration.ReconcileExisting(), "Existing valid PreySense task must stay reported enabled without being overwritten.");
+            Assert.AreEqual(original, fake.Xml);
+            Assert.AreEqual(0, fake.Creates);
+            Assert.AreEqual(0, fake.Deletes);
+        }
+
+        [TestMethod]
+        public void MissingOrRelativePreySenseExecutable_IsRejected()
+        {
+            Assert.IsFalse(IsAllowedStartupExecutable(null));
+            Assert.IsFalse(IsAllowedStartupExecutable(""));
+            Assert.IsFalse(IsAllowedStartupExecutable("PreySense.exe"));
+            Assert.IsFalse(IsAllowedStartupExecutable(Path.Combine(_directory, "missing", "PreySense.exe")));
+            Assert.IsTrue(IsAllowedStartupExecutable(_exe));
+        }
+
+        [TestMethod]
+        public void TestHostProcess_IsRejectedAndGlobalServiceIsIsolated()
+        {
+            Assert.IsFalse(IsAllowedStartupExecutable(Environment.ProcessPath),
+                $"Test host process ({Environment.ProcessPath}) must never be allowed to register the live startup task.");
+            Assert.IsFalse(IsStartupEnabled());
+            Assert.IsFalse(ReconcileExistingTask());
+            Assert.IsFalse(SetStartupEnabled(true));
+            Assert.IsFalse(SetStartupEnabled(false));
+        }
+
+        [TestMethod]
+        public async Task MainViewModel_UsesInjectedStartupTaskService_ForReconcileAndToggle()
+        {
+            var fakeService = new FakeStartupTaskService();
+            using var vm = new PreySense.Frontend.ViewModels.MainViewModel(new PreySense.Core.Services.MockHardwareService(), fakeService);
+            await vm.RefreshStartupPreferenceAsync();
+
+            Assert.IsGreaterThanOrEqualTo(1, fakeService.Reconciles);
+            Assert.IsFalse(vm.IsRunOnStartupEnabled);
+
+            vm.IsRunOnStartupEnabled = true;
+            await vm.ToggleRunOnStartupAsync();
+            Assert.AreEqual(1, fakeService.EnableCalls);
+            Assert.IsTrue(vm.IsRunOnStartupEnabled);
+
+            vm.IsRunOnStartupEnabled = false;
+            await vm.ToggleRunOnStartupAsync();
+            Assert.AreEqual(1, fakeService.DisableCalls);
+            Assert.IsFalse(vm.IsRunOnStartupEnabled);
+        }
+
+        private sealed class FakeStartupTaskService : IStartupTaskService
+        {
+            private bool _enabled;
+            public int Reconciles, EnableCalls, DisableCalls;
+
+            public bool IsStartupEnabled() => _enabled;
+
+            public bool SetStartupEnabled(bool enable)
+            {
+                if (enable) EnableCalls++;
+                else DisableCalls++;
+                _enabled = enable;
+                return true;
+            }
+
+            public bool ReconcileExistingTask()
+            {
+                Reconciles++;
+                return _enabled;
+            }
+        }
+
+        private StartupTaskRegistration Create(Scheduler fake) => new(fake.Run, () => _exe, () => User);
 
     private sealed class Scheduler
     {

@@ -186,9 +186,10 @@ namespace PreySense.Frontend.ViewModels
             ApplyPowerProfileForSource(source);
         }
 
-        public MainViewModel(IHardwareService hw)
+        public MainViewModel(IHardwareService hw, IStartupTaskService? startupTaskService = null)
         {
             _hw = hw;
+            _startupTaskService = startupTaskService ?? StartupTaskService.Current;
             if (hw is ProductionHardwareService production)
                 production.DeferNvidiaTelemetry = ShouldDeferBackgroundNvidiaAccessDuringGameExit;
             _lightingWorker = new(ApplyLightingRequest,

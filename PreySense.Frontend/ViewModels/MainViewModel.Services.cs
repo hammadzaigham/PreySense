@@ -20,6 +20,7 @@ namespace PreySense.Frontend.ViewModels
         private bool _startupPreferenceWriteInProgress;
         public bool CanChangeRunOnStartup => !ExperimentalBuild.IsEnabled && _startupPreferenceReads == 0 && !_startupPreferenceWriteInProgress;
 
+        private readonly IStartupTaskService? _startupTaskService;
         private Task? _startupPreferenceRefresh;
         internal Func<bool>? StartupPreferenceReader { get; set; }
 
@@ -38,7 +39,8 @@ namespace PreySense.Frontend.ViewModels
             try
             {
                 int revision = _startupPreferenceRevision;
-                var read = StartupPreferenceReader ?? StartupTaskService.ReconcileExistingTask;
+                var startupTasks = _startupTaskService ?? StartupTaskService.Current;
+                var read = StartupPreferenceReader ?? startupTasks.ReconcileExistingTask;
                 bool enabled = await Task.Run(read);
                 if (!_disposed && revision == _startupPreferenceRevision) IsRunOnStartupEnabled = enabled;
             }
@@ -60,11 +62,12 @@ namespace PreySense.Frontend.ViewModels
             try
             {
                 bool enable = IsRunOnStartupEnabled;
+                var startupTasks = _startupTaskService ?? StartupTaskService.Current;
                 var result = await Task.Run(() =>
                 {
-                    bool success = StartupTaskService.SetStartupEnabled(enable);
+                    bool success = startupTasks.SetStartupEnabled(enable);
                     // Create already verifies XML readback; a successful delete is serialized with repair.
-                    return (success, enabled: success ? enable : StartupTaskService.IsStartupEnabled());
+                    return (success, enabled: success ? enable : startupTasks.IsStartupEnabled());
                 });
                 if (_disposed) return;
                 IsRunOnStartupEnabled = result.enabled;

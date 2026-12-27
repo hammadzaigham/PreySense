@@ -7,17 +7,47 @@ using System.Text;
 using System.Xml.Linq;
 namespace PreySense.Frontend.Services
 {
+    public interface IStartupTaskService
+    {
+        bool IsStartupEnabled();
+        bool SetStartupEnabled(bool enable);
+        bool ReconcileExistingTask();
+    }
+
     public static class StartupTaskService
     {
         public const string TaskName = "PreySense";
+        private const string ExpectedExecutableName = "PreySense.exe";
         private const string TaskNamespace = "http://schemas.microsoft.com/windows/2004/02/mit/task";
 
+        private static readonly IStartupTaskService DefaultService = new SystemStartupTaskService();
         private static readonly StartupTaskRegistration Registration = new(RunSchtasks,
             () => Environment.ProcessPath, () => WindowsIdentity.GetCurrent().User?.Value);
 
-        public static bool IsStartupEnabled() => Registration.IsEnabled();
-        public static bool SetStartupEnabled(bool enable) => Registration.SetEnabled(enable);
-        public static bool ReconcileExistingTask() => Registration.ReconcileExisting();
+        internal static IStartupTaskService Current { get; set; } = DefaultService;
+
+        public static bool IsStartupEnabled() => Current.IsStartupEnabled();
+        public static bool SetStartupEnabled(bool enable) => Current.SetStartupEnabled(enable);
+        public static bool ReconcileExistingTask() => Current.ReconcileExistingTask();
+
+        internal static bool IsAllowedStartupExecutable(string? exePath)
+        {
+            if (string.IsNullOrWhiteSpace(exePath) || !Path.IsPathFullyQualified(exePath))
+                return false;
+
+            string fileName = Path.GetFileName(exePath);
+            if (!string.Equals(fileName, ExpectedExecutableName, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            return File.Exists(exePath);
+        }
+
+        private sealed class SystemStartupTaskService : IStartupTaskService
+        {
+            public bool IsStartupEnabled() => Registration.IsEnabled();
+            public bool SetStartupEnabled(bool enable) => Registration.SetEnabled(enable);
+            public bool ReconcileExistingTask() => Registration.ReconcileExisting();
+        }
 
         public static string BuildLogonTaskXml(string exePath, string userId)
         {
@@ -95,6 +125,11 @@ namespace PreySense.Frontend.Services
                     if (!string.IsNullOrWhiteSpace(exe) && !string.IsNullOrWhiteSpace(user) &&
                         !MatchesTaskXml(xml, exe, user))
                     {
+                        if (!IsAllowedStartupExecutable(exe))
+                        {
+                            AppLogger.Error($"Refusing to reconcile startup task to disallowed executable: {exe}");
+                            return CanLaunch(xml);
+                        }
                         if (Register(exe, user)) return true;
                     }
                     return CanLaunch(xml);
@@ -129,7 +164,11 @@ namespace PreySense.Frontend.Services
 
             private bool Register(string exe, string user)
             {
-                if (!Path.IsPathFullyQualified(exe) || !File.Exists(exe)) return false;
+                if (!IsAllowedStartupExecutable(exe))
+                {
+                    AppLogger.Error($"Refusing to register startup task for disallowed executable: {exe}");
+                    return false;
+                }
                 string path = Path.Combine(Path.GetTempPath(), $"PreySense-startup-{Guid.NewGuid():N}.xml");
                 try
                 {
@@ -251,6 +290,15 @@ namespace PreySense.Frontend.Services
 
         private static SchtasksResult RunSchtasks(string arguments)
         {
+            if ((arguments.StartsWith("/Create", StringComparison.OrdinalIgnoreCase) ||
+                 arguments.StartsWith("/Delete", StringComparison.OrdinalIgnoreCase) ||
+                 arguments.StartsWith("/Change", StringComparison.OrdinalIgnoreCase)) &&
+                !IsAllowedStartupExecutable(Environment.ProcessPath))
+            {
+                AppLogger.Error($"Refusing to modify live startup task from disallowed host process: {Environment.ProcessPath}");
+                return new SchtasksResult(-1, "Disallowed host process.");
+            }
+
             try
             {
                 using var proc = Process.Start(new ProcessStartInfo
