@@ -1,1 +1,1418 @@
-﻿//! Module placeholder owned by assigned Phase 1 worker.
+//! Direct2D 1.1 + DirectWrite renderer with software-capable safe baseline,
+//! positively qualified integrated-GPU selection only (zero silent dGPU fallback),
+//! cached formats/layouts/brushes/SVG icon geometries, device-loss recovery,
+//! dirty-rect invalidation, and zero graphics device allocation in tray-only mode.
+
+use std::collections::{HashMap, VecDeque};
+
+use preysense_platform::windows::Foundation::Numerics::{Matrix3x2, Vector2 as D2D_POINT_2F};
+use preysense_platform::windows::Win32::Foundation::{E_FAIL, HWND, RECT};
+use preysense_platform::windows::Win32::Graphics::Direct2D::Common::{
+    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F,
+    D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
+    D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE_ALTERNATE, D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP,
+    D2D1_PIXEL_FORMAT,
+};
+use preysense_platform::windows::Win32::Graphics::Direct2D::{
+    D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_DASH, D2D1_DASH_STYLE_SOLID,
+    D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT,
+    D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LINE_JOIN_ROUND,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
+    D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
+    D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1Factory, ID2D1Factory1,
+    ID2D1HwndRenderTarget, ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1SolidColorBrush,
+    ID2D1StrokeStyle,
+};
+use preysense_platform::windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_LINE_SPACING_METHOD_UNIFORM,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_FAR,
+    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_TRIMMING,
+    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_TRIMMING_GRANULARITY_NONE,
+    DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP, DWriteCreateFactory, IDWriteFactory,
+    IDWriteTextFormat, IDWriteTextLayout,
+};
+use preysense_platform::windows::Win32::Graphics::Dxgi::{
+    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_DEVICE_REMOVED,
+    DXGI_ERROR_DEVICE_RESET, IDXGIFactory1,
+};
+use preysense_platform::windows::Win32::Graphics::Gdi::InvalidateRect;
+use preysense_platform::windows_core::{HRESULT, HSTRING, PCWSTR};
+
+use crate::dpi::{DipPoint, DipRect, DipSize, DpiScale, PxRect, PxSize};
+use crate::icons::{self, IconDef};
+use crate::svg_path::{FillRule, PathCommand};
+use crate::theme::Rgba;
+
+/// Direct2D `D2DERR_RECREATE_TARGET` HRESULT (`0x8899000C`).
+pub const D2DERR_RECREATE_TARGET: HRESULT = HRESULT(0x8899000Cu32 as i32);
+
+/// PCI vendor IDs used for positive integrated-adapter qualification.
+pub const VENDOR_INTEL: u16 = preysense_defs::pci::INTEL_VENDOR_ID;
+pub const VENDOR_AMD: u16 = 0x1002;
+pub const VENDOR_NVIDIA: u16 = 0x10DE;
+pub const VENDOR_MICROSOFT_WARP: u16 = 0x1414;
+
+/// Maximum cached `IDWriteTextLayout` entries before LRU eviction.
+const MAX_TEXT_LAYOUT_CACHE: usize = 256;
+/// Maximum cached color-wheel BGRA bitmaps (matches `ColorWheelControl.MaxCachedBitmaps`).
+const MAX_COLOR_WHEEL_CACHE: usize = 8;
+
+/// Enumerated DXGI adapter metadata used for integrated-GPU qualification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GpuAdapterInfo {
+    pub adapter_index: u32,
+    pub vendor_id: u16,
+    pub device_id: u16,
+    pub luid: i64,
+    pub dedicated_video_memory_bytes: u64,
+    pub dedicated_system_memory_bytes: u64,
+    pub shared_system_memory_bytes: u64,
+    pub description: String,
+    pub is_software: bool,
+}
+
+impl GpuAdapterInfo {
+    /// Positive integrated-adapter qualification rule:
+    /// - Rejects software/WARP adapters (`VENDOR_MICROSOFT_WARP` / `DXGI_ADAPTER_FLAG_SOFTWARE`).
+    /// - Rejects NVIDIA discrete GPUs (`VENDOR_NVIDIA`).
+    /// - Requires known integrated vendor (`VENDOR_INTEL` or `VENDOR_AMD`) AND low dedicated
+    ///   VRAM (< 1 GiB — integrated Intel/AMD APUs report tiny carve-out VRAM, whereas discrete
+    ///   Intel Arc / AMD Radeon dGPUs report multi-GiB dedicated VRAM!).
+    /// - Never relies on `DXGI_GPU_PREFERENCE_MINIMUM_POWER` alone!
+    pub fn is_qualified_integrated(&self) -> bool {
+        if self.is_software
+            || self.vendor_id == VENDOR_MICROSOFT_WARP
+            || self.vendor_id == VENDOR_NVIDIA
+        {
+            return false;
+        }
+        const MAX_IGPU_DEDICATED_VRAM: u64 = 1024 * 1024 * 1024; // 1 GiB carve-out ceiling
+        let known_igpu_vendor = matches!(self.vendor_id, VENDOR_INTEL | VENDOR_AMD);
+        if !known_igpu_vendor {
+            return false;
+        }
+        if self.dedicated_video_memory_bytes >= MAX_IGPU_DEDICATED_VRAM {
+            return false;
+        }
+        let lower = self.description.to_ascii_lowercase();
+        !(lower.contains("nvidia")
+            || lower.contains("geforce")
+            || lower.contains("rtx")
+            || lower.contains("arc a"))
+    }
+}
+
+/// Positively selects a qualified integrated adapter, or `None` to stay on software Direct2D.
+/// Never falls back silently to a discrete GPU.
+pub fn qualify_integrated_adapter(adapters: &[GpuAdapterInfo]) -> Option<&GpuAdapterInfo> {
+    adapters.iter().find(|a| a.is_qualified_integrated())
+}
+
+/// Passive DXGI adapter enumeration (used only when user/policy opts into accelerated mode).
+pub fn enumerate_dxgi_adapters() -> Vec<GpuAdapterInfo> {
+    let mut out = Vec::new();
+    // SAFETY: `CreateDXGIFactory1` creates a standard read-only DXGI enumerator factory.
+    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+        return out;
+    };
+    let mut index = 0u32;
+    loop {
+        // SAFETY: Iterates valid adapter indices until DXGI returns `DXGI_ERROR_NOT_FOUND`.
+        let Ok(adapter) = (unsafe { factory.EnumAdapters1(index) }) else {
+            break;
+        };
+        // SAFETY: `GetDesc1` reads static metadata without powering up a sleeping dGPU.
+        if let Ok(desc) = unsafe { adapter.GetDesc1() } {
+            let len = desc
+                .Description
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(desc.Description.len());
+            let description = String::from_utf16_lossy(&desc.Description[..len]);
+            let luid =
+                ((desc.AdapterLuid.HighPart as i64) << 32) | (desc.AdapterLuid.LowPart as i64);
+            let is_software = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0;
+            out.push(GpuAdapterInfo {
+                adapter_index: index,
+                vendor_id: desc.VendorId as u16,
+                device_id: desc.DeviceId as u16,
+                luid,
+                dedicated_video_memory_bytes: desc.DedicatedVideoMemory as u64,
+                dedicated_system_memory_bytes: desc.DedicatedSystemMemory as u64,
+                shared_system_memory_bytes: desc.SharedSystemMemory as u64,
+                description,
+                is_software,
+            });
+        }
+        index += 1;
+    }
+    out
+}
+
+/// Active rendering backend selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RendererBackendMode {
+    /// Safe baseline: software Direct2D (`D2D1_RENDER_TARGET_TYPE_SOFTWARE`).
+    /// Zero D3D11/DXGI device created; zero dGPU wakes.
+    #[default]
+    Software,
+    /// Opt-in hardware acceleration allowed ONLY when a qualified integrated adapter exists.
+    QualifiedIntegrated,
+}
+
+/// Returns `true` for recoverable Direct2D/DXGI surface or device-loss errors.
+pub fn is_device_lost_error(hr: HRESULT) -> bool {
+    hr == D2DERR_RECREATE_TARGET || hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET
+}
+
+/// Errors produced by `preysense-ui` rendering operations.
+#[derive(Debug, thiserror::Error)]
+pub enum RenderError {
+    #[error("Direct2D/DirectWrite COM error: {0}")]
+    Com(#[from] preysense_platform::windows_core::Error),
+    #[error("Renderer surface is not attached")]
+    NotAttached,
+    #[error("Invalid geometry or icon key: {0}")]
+    InvalidIcon(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TextWeight {
+    Normal,
+    Medium,
+    SemiBold,
+    Bold,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TextAlign {
+    Leading,
+    Center,
+    Trailing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VerticalAlign {
+    Top,
+    Center,
+    Bottom,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TextFormatKey {
+    pub family: String,
+    pub size_dip_bits: u32,
+    pub weight: TextWeight,
+    pub italic: bool,
+    pub locale: String,
+    pub tabular_numerals: bool,
+    pub wrap: bool,
+    pub h_align: TextAlign,
+    pub v_align: VerticalAlign,
+    pub ellipsis: bool,
+}
+
+impl TextFormatKey {
+    pub fn new(family: &str, size_dip: f32, weight: TextWeight, locale: &str) -> Self {
+        Self {
+            family: family.to_string(),
+            size_dip_bits: size_dip.to_bits(),
+            weight,
+            italic: false,
+            locale: locale.to_string(),
+            tabular_numerals: false,
+            wrap: false,
+            h_align: TextAlign::Leading,
+            v_align: VerticalAlign::Center,
+            ellipsis: false,
+        }
+    }
+
+    pub fn with_tabular(mut self, enabled: bool) -> Self {
+        self.tabular_numerals = enabled;
+        self
+    }
+
+    pub fn with_wrap(mut self, wrap: bool) -> Self {
+        self.wrap = wrap;
+        self
+    }
+
+    pub fn with_align(mut self, h_align: TextAlign, v_align: VerticalAlign) -> Self {
+        self.h_align = h_align;
+        self.v_align = v_align;
+        self
+    }
+
+    pub fn with_ellipsis(mut self, ellipsis: bool) -> Self {
+        self.ellipsis = ellipsis;
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct TextLayoutKey {
+    text: String,
+    format: TextFormatKey,
+    max_w_bits: u32,
+    max_h_bits: u32,
+}
+
+/// Measured text bounds returned by `DirectWriteTextMeasurer`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextMeasurement {
+    pub width: f32,
+    pub height: f32,
+    pub line_count: u32,
+}
+
+/// Factory-only DirectWrite helper (creates NO GPU device / HWND surface).
+/// Safe for single-pass `SizeToContent="Height"` layout measurement and headless tests.
+#[derive(Debug)]
+pub struct DirectWriteTextCache {
+    factory: IDWriteFactory,
+    formats: HashMap<TextFormatKey, IDWriteTextFormat>,
+    layouts: HashMap<TextLayoutKey, IDWriteTextLayout>,
+    layout_order: VecDeque<TextLayoutKey>,
+}
+
+impl DirectWriteTextCache {
+    pub fn new() -> Result<Self, RenderError> {
+        // SAFETY: `DWriteCreateFactory` with `DWRITE_FACTORY_TYPE_SHARED` returns a safe COM factory.
+        let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+        Ok(Self {
+            factory,
+            formats: HashMap::new(),
+            layouts: HashMap::new(),
+            layout_order: VecDeque::new(),
+        })
+    }
+
+    pub fn cached_format_count(&self) -> usize {
+        self.formats.len()
+    }
+
+    pub fn cached_layout_count(&self) -> usize {
+        self.layouts.len()
+    }
+
+    pub fn clear_layouts(&mut self) {
+        self.layouts.clear();
+        self.layout_order.clear();
+    }
+
+    pub fn get_or_create_format(
+        &mut self,
+        key: &TextFormatKey,
+    ) -> Result<IDWriteTextFormat, RenderError> {
+        if let Some(existing) = self.formats.get(key) {
+            return Ok(existing.clone());
+        }
+        let family = HSTRING::from(key.family.as_str());
+        let locale = HSTRING::from(key.locale.as_str());
+        let weight = match key.weight {
+            TextWeight::Normal => DWRITE_FONT_WEIGHT_NORMAL,
+            TextWeight::Medium => DWRITE_FONT_WEIGHT_MEDIUM,
+            TextWeight::SemiBold => DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            TextWeight::Bold => DWRITE_FONT_WEIGHT_BOLD,
+        };
+        let style = if key.italic {
+            DWRITE_FONT_STYLE_ITALIC
+        } else {
+            DWRITE_FONT_STYLE_NORMAL
+        };
+        let size = f32::from_bits(key.size_dip_bits).max(1.0);
+        // SAFETY: Valid HSTRING pointers live across the call; `None` selects system font collection.
+        let format = unsafe {
+            self.factory.CreateTextFormat(
+                &family,
+                None,
+                weight,
+                style,
+                DWRITE_FONT_STRETCH_NORMAL,
+                size,
+                &locale,
+            )?
+        };
+        // SAFETY: Setting alignment/wrapping/trimming flags on a freshly created format is safe.
+        unsafe {
+            format.SetWordWrapping(if key.wrap {
+                DWRITE_WORD_WRAPPING_WRAP
+            } else {
+                DWRITE_WORD_WRAPPING_NO_WRAP
+            })?;
+            format.SetTextAlignment(match key.h_align {
+                TextAlign::Leading => DWRITE_TEXT_ALIGNMENT_LEADING,
+                TextAlign::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+                TextAlign::Trailing => DWRITE_TEXT_ALIGNMENT_TRAILING,
+            })?;
+            format.SetParagraphAlignment(match key.v_align {
+                VerticalAlign::Top => DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+                VerticalAlign::Center => DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                VerticalAlign::Bottom => DWRITE_PARAGRAPH_ALIGNMENT_FAR,
+            })?;
+            if key.ellipsis {
+                let sign = self.factory.CreateEllipsisTrimmingSign(&format)?;
+                let trim = DWRITE_TRIMMING {
+                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    delimiter: 0,
+                    delimiterCount: 0,
+                };
+                format.SetTrimming(&trim, &sign)?;
+            } else {
+                let trim = DWRITE_TRIMMING {
+                    granularity: DWRITE_TRIMMING_GRANULARITY_NONE,
+                    delimiter: 0,
+                    delimiterCount: 0,
+                };
+                format.SetTrimming(&trim, None)?;
+            }
+        }
+        self.formats.insert(key.clone(), format.clone());
+        Ok(format)
+    }
+
+    pub fn get_or_create_layout(
+        &mut self,
+        text: &str,
+        key: &TextFormatKey,
+        max_width: f32,
+        max_height: f32,
+    ) -> Result<IDWriteTextLayout, RenderError> {
+        let layout_key = TextLayoutKey {
+            text: text.to_string(),
+            format: key.clone(),
+            max_w_bits: max_width.to_bits(),
+            max_h_bits: max_height.to_bits(),
+        };
+        if let Some(existing) = self.layouts.get(&layout_key) {
+            return Ok(existing.clone());
+        }
+        let format = self.get_or_create_format(key)?;
+        let utf16: Vec<u16> = text.encode_utf16().collect();
+        // SAFETY: `utf16` slice is valid for the duration of `CreateTextLayout`; DirectWrite copies it.
+        let layout = unsafe {
+            self.factory.CreateTextLayout(
+                &utf16,
+                &format,
+                max_width.max(0.0),
+                max_height.max(0.0),
+            )?
+        };
+        if key.tabular_numerals && !utf16.is_empty() {
+            // SAFETY: Creates a typography block with `tnum` OpenType feature and applies it to the full string.
+            unsafe {
+                let typo = self.factory.CreateTypography()?;
+                typo.AddFontFeature(DWRITE_FONT_FEATURE {
+                    nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
+                    parameter: 1,
+                })?;
+                layout.SetTypography(
+                    &typo,
+                    DWRITE_TEXT_RANGE {
+                        startPosition: 0,
+                        length: utf16.len() as u32,
+                    },
+                )?;
+            }
+        }
+        if self.layouts.len() >= MAX_TEXT_LAYOUT_CACHE
+            && let Some(oldest) = self.layout_order.pop_front()
+        {
+            self.layouts.remove(&oldest);
+        }
+        self.layout_order.push_back(layout_key.clone());
+        self.layouts.insert(layout_key, layout.clone());
+        Ok(layout)
+    }
+
+    /// Measures text with optional uniform line height (e.g., 20 DIP for `PortraitGameCard`).
+    pub fn measure_text(
+        &mut self,
+        text: &str,
+        key: &TextFormatKey,
+        max_width: f32,
+        max_height: f32,
+        line_height: Option<f32>,
+    ) -> Result<TextMeasurement, RenderError> {
+        let layout = self.get_or_create_layout(text, key, max_width, max_height)?;
+        if let Some(lh) = line_height {
+            let baseline = lh * 0.8;
+            // SAFETY: Valid line-spacing parameters on a live `IDWriteTextLayout`.
+            unsafe {
+                layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, lh, baseline)?;
+            }
+        }
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        // SAFETY: `metrics` is a valid mutable stack struct receiving layout metrics.
+        unsafe {
+            layout.GetMetrics(&mut metrics)?;
+        }
+        Ok(TextMeasurement {
+            width: metrics.widthIncludingTrailingWhitespace.max(metrics.width),
+            height: metrics.height,
+            line_count: metrics.lineCount,
+        })
+    }
+}
+
+/// Bounded 8-entry BGRA32 HSV color-wheel bitmap cache (matches `ColorWheelControl.cs`).
+#[derive(Debug, Default)]
+pub struct ColorWheelBitmapCache {
+    entries: HashMap<(u32, u32, u32), Vec<u8>>,
+    order: VecDeque<(u32, u32, u32)>,
+}
+
+impl ColorWheelBitmapCache {
+    pub fn get_or_render(&mut self, width_px: u32, height_px: u32, radius_px: f32) -> &[u8] {
+        let key = (width_px, height_px, (radius_px * 100.0).round() as u32);
+        if !self.entries.contains_key(&key) {
+            let w = width_px.max(1) as usize;
+            let h = height_px.max(1) as usize;
+            let cx = w as f64 * 0.5;
+            let cy = h as f64 * 0.5;
+            let rad = radius_px.max(1.0) as f64;
+            let rad_sq = rad * rad;
+            let mut pixels = vec![0u8; w * h * 4];
+            for y in 0..h {
+                let dy = y as f64 - cy;
+                let dy_sq = dy * dy;
+                for x in 0..w {
+                    let dx = x as f64 - cx;
+                    let dist_sq = dx * dx + dy_sq;
+                    if dist_sq > rad_sq {
+                        continue;
+                    }
+                    let dist = dist_sq.sqrt();
+                    let mut angle = dy.atan2(dx);
+                    if angle < 0.0 {
+                        angle += core::f64::consts::TAU;
+                    }
+                    let hue = angle * 180.0 / core::f64::consts::PI;
+                    let sat = (dist / rad).clamp(0.0, 1.0);
+                    let rgb = Rgba::from_hsv(hue, sat, 1.0);
+                    let alpha = if dist > rad - 1.5 {
+                        (((rad - dist) / 1.5) * 255.0).clamp(0.0, 255.0).round() as u8
+                    } else {
+                        255
+                    };
+                    let idx = (y * w + x) * 4;
+                    // Premultiplied BGRA for Direct2D bitmap upload.
+                    let af = alpha as f32 / 255.0;
+                    pixels[idx] = (rgb.b as f32 * af).round() as u8;
+                    pixels[idx + 1] = (rgb.g as f32 * af).round() as u8;
+                    pixels[idx + 2] = (rgb.r as f32 * af).round() as u8;
+                    pixels[idx + 3] = alpha;
+                }
+            }
+            if self.entries.len() >= MAX_COLOR_WHEEL_CACHE
+                && let Some(oldest) = self.order.pop_front()
+            {
+                self.entries.remove(&oldest);
+            }
+            self.order.push_back(key);
+            self.entries.insert(key, pixels);
+        }
+        self.entries.get(&key).map(Vec::as_slice).unwrap_or(&[])
+    }
+}
+
+/// Active Direct2D surface attached to a visible HWND.
+/// Dropped completely when the window hides/closes so tray mode holds ZERO GPU surfaces.
+struct AttachedSurface {
+    hwnd: HWND,
+    target: ID2D1HwndRenderTarget,
+    transparent: bool,
+    brushes: HashMap<Rgba, ID2D1SolidColorBrush>,
+    geometries: HashMap<&'static str, ID2D1PathGeometry>,
+    round_stroke: ID2D1StrokeStyle,
+    dashed_stroke: ID2D1StrokeStyle,
+}
+
+/// Lazy Direct2D 1.1 + DirectWrite dashboard renderer.
+///
+/// Constructing `DashboardRenderer::new` allocates NO graphics device, NO render target,
+/// NO texture cache, and NO DirectWrite factory — safe during tray-only mode!
+pub struct DashboardRenderer {
+    backend_mode: RendererBackendMode,
+    qualified_adapter: Option<GpuAdapterInfo>,
+    d2d_factory: Option<ID2D1Factory1>,
+    text_cache: Option<DirectWriteTextCache>,
+    surface: Option<AttachedSurface>,
+    wheel_cache: ColorWheelBitmapCache,
+    transform_stack: Vec<Matrix3x2>,
+}
+
+impl core::fmt::Debug for DashboardRenderer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("DashboardRenderer")
+            .field("backend_mode", &self.backend_mode)
+            .field("has_surface", &self.surface.is_some())
+            .field("has_d2d_factory", &self.d2d_factory.is_some())
+            .field("has_text_cache", &self.text_cache.is_some())
+            .finish()
+    }
+}
+
+impl DashboardRenderer {
+    /// Creates a completely dormant renderer (zero GPU/COM allocations until first attach).
+    pub fn new(requested_mode: RendererBackendMode) -> Self {
+        Self {
+            backend_mode: requested_mode,
+            qualified_adapter: None,
+            d2d_factory: None,
+            text_cache: None,
+            surface: None,
+            wheel_cache: ColorWheelBitmapCache::default(),
+            transform_stack: Vec::new(),
+        }
+    }
+
+    pub fn backend_mode(&self) -> RendererBackendMode {
+        self.backend_mode
+    }
+
+    pub fn has_surface(&self) -> bool {
+        self.surface.is_some()
+    }
+
+    pub fn qualified_adapter(&self) -> Option<&GpuAdapterInfo> {
+        self.qualified_adapter.as_ref()
+    }
+
+    pub fn wheel_cache_mut(&mut self) -> &mut ColorWheelBitmapCache {
+        &mut self.wheel_cache
+    }
+
+    /// Lazily initializes the DirectWrite text cache without creating a render target.
+    pub fn text_cache_mut(&mut self) -> Result<&mut DirectWriteTextCache, RenderError> {
+        if self.text_cache.is_none() {
+            self.text_cache = Some(DirectWriteTextCache::new()?);
+        }
+        Ok(self.text_cache.as_mut().unwrap())
+    }
+
+    /// Releases the HWND render target and all device-dependent brushes/geometries.
+    /// Call on window hide/close so tray-only mode retains zero graphics surfaces.
+    pub fn release_surface(&mut self) {
+        self.surface = None;
+        self.transform_stack.clear();
+    }
+
+    /// Full teardown releasing factories and caches as well.
+    pub fn release_all(&mut self) {
+        self.surface = None;
+        self.text_cache = None;
+        self.d2d_factory = None;
+        self.transform_stack.clear();
+    }
+
+    /// Ensures factories + HWND render target exist for `hwnd`.
+    pub fn attach_window(
+        &mut self,
+        hwnd: HWND,
+        size_px: PxSize,
+        dpi: DpiScale,
+        transparent: bool,
+    ) -> Result<(), RenderError> {
+        if self.d2d_factory.is_none() {
+            // SAFETY: Creates a standard single-threaded Direct2D 1.1 factory.
+            let factory: ID2D1Factory1 =
+                unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
+            self.d2d_factory = Some(factory);
+        }
+        let _ = self.text_cache_mut()?;
+
+        let rt_type = match self.backend_mode {
+            RendererBackendMode::Software => D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            RendererBackendMode::QualifiedIntegrated => {
+                if self.qualified_adapter.is_none() {
+                    let adapters = enumerate_dxgi_adapters();
+                    self.qualified_adapter = qualify_integrated_adapter(&adapters).cloned();
+                }
+                if self.qualified_adapter.is_some() {
+                    D2D1_RENDER_TARGET_TYPE_DEFAULT
+                } else {
+                    // Never fall back silently to a discrete GPU — stay on software baseline.
+                    self.backend_mode = RendererBackendMode::Software;
+                    D2D1_RENDER_TARGET_TYPE_SOFTWARE
+                }
+            }
+        };
+
+        let factory = self.d2d_factory.as_ref().unwrap();
+        let props = D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: rt_type,
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: preysense_platform::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: if transparent {
+                    D2D1_ALPHA_MODE_PREMULTIPLIED
+                } else {
+                    D2D1_ALPHA_MODE_IGNORE
+                },
+            },
+            dpiX: dpi.dpi_x as f32,
+            dpiY: dpi.dpi_y as f32,
+            usage: D2D1_RENDER_TARGET_USAGE_NONE,
+            minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+        };
+        let hwnd_props = D2D1_HWND_RENDER_TARGET_PROPERTIES {
+            hwnd,
+            pixelSize: D2D_SIZE_U {
+                width: size_px.width.max(1) as u32,
+                height: size_px.height.max(1) as u32,
+            },
+            presentOptions: D2D1_PRESENT_OPTIONS_NONE,
+        };
+        // SAFETY: `hwnd` is a live window handle owned by the caller; props are valid stack structs.
+        let target = unsafe { factory.CreateHwndRenderTarget(&props, &hwnd_props)? };
+        // SAFETY: ClearType for opaque targets; Grayscale for transparent Glass acrylic surfaces.
+        unsafe {
+            target.SetTextAntialiasMode(if transparent {
+                D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE
+            } else {
+                D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE
+            });
+        }
+
+        let round_props = D2D1_STROKE_STYLE_PROPERTIES {
+            startCap: D2D1_CAP_STYLE_ROUND,
+            endCap: D2D1_CAP_STYLE_ROUND,
+            dashCap: D2D1_CAP_STYLE_ROUND,
+            lineJoin: D2D1_LINE_JOIN_ROUND,
+            miterLimit: 10.0,
+            dashStyle: D2D1_DASH_STYLE_SOLID,
+            dashOffset: 0.0,
+        };
+        let dash_props = D2D1_STROKE_STYLE_PROPERTIES {
+            startCap: D2D1_CAP_STYLE_FLAT,
+            endCap: D2D1_CAP_STYLE_FLAT,
+            dashCap: D2D1_CAP_STYLE_FLAT,
+            lineJoin: D2D1_LINE_JOIN_ROUND,
+            miterLimit: 10.0,
+            dashStyle: D2D1_DASH_STYLE_DASH,
+            dashOffset: 0.0,
+        };
+        // SAFETY: Creating stroke styles on the live Direct2D factory is safe.
+        let round_stroke = unsafe { ID2D1Factory::CreateStrokeStyle(factory, &round_props, None)? };
+        // SAFETY: Same as above for dashed fan-curve factory reference pen.
+        let dashed_stroke = unsafe { ID2D1Factory::CreateStrokeStyle(factory, &dash_props, None)? };
+
+        self.surface = Some(AttachedSurface {
+            hwnd,
+            target,
+            transparent,
+            brushes: HashMap::new(),
+            geometries: HashMap::new(),
+            round_stroke,
+            dashed_stroke,
+        });
+        Ok(())
+    }
+
+    pub fn resize(&mut self, size_px: PxSize, dpi: DpiScale) -> Result<(), RenderError> {
+        let Some(surf) = &mut self.surface else {
+            return Ok(());
+        };
+        let sz = D2D_SIZE_U {
+            width: size_px.width.max(1) as u32,
+            height: size_px.height.max(1) as u32,
+        };
+        // SAFETY: Updates DPI and target pixel size on the active `ID2D1HwndRenderTarget`.
+        unsafe {
+            surf.target.SetDpi(dpi.dpi_x as f32, dpi.dpi_y as f32);
+            surf.target.Resize(&sz)?;
+        }
+        Ok(())
+    }
+
+    /// Executes a frame draw closure with automatic `D2DERR_RECREATE_TARGET` /
+    /// `DXGI_ERROR_DEVICE_REMOVED` recovery.
+    pub fn render_frame<F>(
+        &mut self,
+        hwnd: HWND,
+        size_px: PxSize,
+        dpi: DpiScale,
+        transparent: bool,
+        clear_color: Rgba,
+        mut draw: F,
+    ) -> Result<(), RenderError>
+    where
+        F: FnMut(&mut Canvas<'_>) -> Result<(), RenderError>,
+    {
+        if self.surface.is_none()
+            || self
+                .surface
+                .as_ref()
+                .is_some_and(|s| s.transparent != transparent || s.hwnd != hwnd)
+        {
+            self.attach_window(hwnd, size_px, dpi, transparent)?;
+        }
+
+        let hr = self.try_draw_once(clear_color, &mut draw);
+        match hr {
+            Ok(()) => Ok(()),
+            Err(RenderError::Com(err)) if is_device_lost_error(err.code()) => {
+                // Device/surface loss recovery: drop brushes/target and recreate once.
+                self.release_surface();
+                self.attach_window(hwnd, size_px, dpi, transparent)?;
+                self.try_draw_once(clear_color, &mut draw)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn try_draw_once<F>(&mut self, clear_color: Rgba, draw: &mut F) -> Result<(), RenderError>
+    where
+        F: FnMut(&mut Canvas<'_>) -> Result<(), RenderError>,
+    {
+        let factory = self
+            .d2d_factory
+            .as_ref()
+            .ok_or(RenderError::NotAttached)?
+            .clone();
+        let surf = self.surface.as_mut().ok_or(RenderError::NotAttached)?;
+        let text_cache = self.text_cache.as_mut().ok_or(RenderError::NotAttached)?;
+        self.transform_stack.clear();
+
+        // SAFETY: Paired `BeginDraw` / `EndDraw` on the single-threaded render target.
+        unsafe {
+            surf.target.BeginDraw();
+            surf.target.SetTransform(&Matrix3x2::identity());
+            let c = d2d_color(clear_color);
+            surf.target.Clear(Some(&c));
+        }
+
+        let mut canvas = Canvas {
+            factory: &factory,
+            surface: surf,
+            text_cache,
+            transform_stack: &mut self.transform_stack,
+        };
+        let draw_res = draw(&mut canvas);
+
+        // SAFETY: Always call `EndDraw` to balance `BeginDraw`, even if `draw` returned an error.
+        let end_res = unsafe { surf.target.EndDraw(None, None) };
+        if let Err(err) = end_res {
+            return Err(RenderError::Com(err));
+        }
+        draw_res
+    }
+}
+
+/// Immediate frame drawing surface scoped inside `DashboardRenderer::render_frame`.
+pub struct Canvas<'a> {
+    factory: &'a ID2D1Factory1,
+    surface: &'a mut AttachedSurface,
+    text_cache: &'a mut DirectWriteTextCache,
+    transform_stack: &'a mut Vec<Matrix3x2>,
+}
+
+impl core::fmt::Debug for Canvas<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Canvas").finish_non_exhaustive()
+    }
+}
+
+impl<'a> Canvas<'a> {
+    fn brush(&mut self, color: Rgba) -> Result<ID2D1SolidColorBrush, RenderError> {
+        if let Some(existing) = self.surface.brushes.get(&color) {
+            return Ok(existing.clone());
+        }
+        if self.surface.brushes.len() > 512 {
+            self.surface.brushes.clear();
+        }
+        let c = d2d_color(color);
+        // SAFETY: Creates a solid-color brush on the live render target.
+        let brush = unsafe { self.surface.target.CreateSolidColorBrush(&c, None)? };
+        self.surface.brushes.insert(color, brush.clone());
+        Ok(brush)
+    }
+
+    pub fn text_cache_mut(&mut self) -> &mut DirectWriteTextCache {
+        self.text_cache
+    }
+
+    pub fn fill_rect(&mut self, rect: DipRect, color: Rgba) -> Result<(), RenderError> {
+        if color.a == 0 || rect.is_empty() {
+            return Ok(());
+        }
+        let brush = self.brush(color)?;
+        let r = d2d_rect(rect);
+        // SAFETY: Valid rect and live cached brush inside `BeginDraw`/`EndDraw`.
+        unsafe { self.surface.target.FillRectangle(&r, &brush) };
+        Ok(())
+    }
+
+    pub fn fill_rounded_rect(
+        &mut self,
+        rect: DipRect,
+        radius: f32,
+        color: Rgba,
+    ) -> Result<(), RenderError> {
+        if color.a == 0 || rect.is_empty() {
+            return Ok(());
+        }
+        let brush = self.brush(color)?;
+        let rr = D2D1_ROUNDED_RECT {
+            rect: d2d_rect(rect),
+            radiusX: radius,
+            radiusY: radius,
+        };
+        // SAFETY: Valid rounded rect and brush inside `BeginDraw`/`EndDraw`.
+        unsafe { self.surface.target.FillRoundedRectangle(&rr, &brush) };
+        Ok(())
+    }
+
+    pub fn stroke_rounded_rect(
+        &mut self,
+        rect: DipRect,
+        radius: f32,
+        color: Rgba,
+        thickness: f32,
+    ) -> Result<(), RenderError> {
+        if color.a == 0 || thickness <= 0.0 || rect.is_empty() {
+            return Ok(());
+        }
+        let brush = self.brush(color)?;
+        let rr = D2D1_ROUNDED_RECT {
+            rect: d2d_rect(rect),
+            radiusX: radius,
+            radiusY: radius,
+        };
+        // SAFETY: Valid rounded rect, brush, and stroke thickness inside `BeginDraw`/`EndDraw`.
+        unsafe {
+            self.surface
+                .target
+                .DrawRoundedRectangle(&rr, &brush, thickness, None)
+        };
+        Ok(())
+    }
+
+    pub fn fill_ellipse(
+        &mut self,
+        center: DipPoint,
+        rx: f32,
+        ry: f32,
+        color: Rgba,
+    ) -> Result<(), RenderError> {
+        if color.a == 0 || rx <= 0.0 || ry <= 0.0 {
+            return Ok(());
+        }
+        let brush = self.brush(color)?;
+        let el = D2D1_ELLIPSE {
+            point: D2D_POINT_2F {
+                x: center.x,
+                y: center.y,
+            },
+            radiusX: rx,
+            radiusY: ry,
+        };
+        // SAFETY: Valid ellipse and cached brush inside `BeginDraw`/`EndDraw`.
+        unsafe { self.surface.target.FillEllipse(&el, &brush) };
+        Ok(())
+    }
+
+    pub fn stroke_ellipse(
+        &mut self,
+        center: DipPoint,
+        rx: f32,
+        ry: f32,
+        color: Rgba,
+        thickness: f32,
+    ) -> Result<(), RenderError> {
+        if color.a == 0 || rx <= 0.0 || ry <= 0.0 || thickness <= 0.0 {
+            return Ok(());
+        }
+        let brush = self.brush(color)?;
+        let el = D2D1_ELLIPSE {
+            point: D2D_POINT_2F {
+                x: center.x,
+                y: center.y,
+            },
+            radiusX: rx,
+            radiusY: ry,
+        };
+        // SAFETY: Valid ellipse and brush inside `BeginDraw`/`EndDraw`.
+        unsafe {
+            self.surface
+                .target
+                .DrawEllipse(&el, &brush, thickness, None)
+        };
+        Ok(())
+    }
+
+    pub fn draw_line(
+        &mut self,
+        p0: DipPoint,
+        p1: DipPoint,
+        color: Rgba,
+        thickness: f32,
+        dashed: bool,
+    ) -> Result<(), RenderError> {
+        if color.a == 0 || thickness <= 0.0 {
+            return Ok(());
+        }
+        let brush = self.brush(color)?;
+        let style = if dashed {
+            self.surface.dashed_stroke.clone()
+        } else {
+            self.surface.round_stroke.clone()
+        };
+        // SAFETY: Valid endpoints, brush, and stroke style inside `BeginDraw`/`EndDraw`.
+        unsafe {
+            self.surface.target.DrawLine(
+                D2D_POINT_2F { x: p0.x, y: p0.y },
+                D2D_POINT_2F { x: p1.x, y: p1.y },
+                &brush,
+                thickness,
+                &style,
+            );
+        }
+        Ok(())
+    }
+
+    pub fn draw_polyline(
+        &mut self,
+        points: &[DipPoint],
+        color: Rgba,
+        thickness: f32,
+        dashed: bool,
+    ) -> Result<(), RenderError> {
+        if points.len() < 2 || color.a == 0 || thickness <= 0.0 {
+            return Ok(());
+        }
+        let brush = self.brush(color)?;
+        let style = if dashed {
+            self.surface.dashed_stroke.clone()
+        } else {
+            self.surface.round_stroke.clone()
+        };
+        // SAFETY: Builds a transient path geometry from valid points and draws it immediately.
+        unsafe {
+            let geo = ID2D1Factory::CreatePathGeometry(self.factory)?;
+            let sink = geo.Open()?;
+            sink.BeginFigure(
+                D2D_POINT_2F {
+                    x: points[0].x,
+                    y: points[0].y,
+                },
+                D2D1_FIGURE_BEGIN_HOLLOW,
+            );
+            for pt in &points[1..] {
+                sink.AddLine(D2D_POINT_2F { x: pt.x, y: pt.y });
+            }
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            sink.Close()?;
+            self.surface
+                .target
+                .DrawGeometry(&geo, &brush, thickness, &style);
+        }
+        Ok(())
+    }
+
+    /// Draws a vertical linear gradient (used for `PortraitGameCard` lower 44% contrast scrim).
+    pub fn fill_vertical_gradient_rounded_rect(
+        &mut self,
+        rect: DipRect,
+        radius: f32,
+        stops: &[(f32, Rgba)],
+    ) -> Result<(), RenderError> {
+        if stops.is_empty() || rect.is_empty() {
+            return Ok(());
+        }
+        let d2d_stops: Vec<D2D1_GRADIENT_STOP> = stops
+            .iter()
+            .map(|(pos, c)| D2D1_GRADIENT_STOP {
+                position: *pos,
+                color: d2d_color(*c),
+            })
+            .collect();
+        let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+            startPoint: D2D_POINT_2F {
+                x: rect.x,
+                y: rect.y,
+            },
+            endPoint: D2D_POINT_2F {
+                x: rect.x,
+                y: rect.bottom(),
+            },
+        };
+        // SAFETY: `d2d_stops` is valid for the duration of `CreateGradientStopCollection`.
+        let brush: ID2D1LinearGradientBrush = unsafe {
+            let collection = self.surface.target.CreateGradientStopCollection(
+                &d2d_stops,
+                preysense_platform::windows::Win32::Graphics::Direct2D::D2D1_GAMMA_2_2,
+                preysense_platform::windows::Win32::Graphics::Direct2D::D2D1_EXTEND_MODE_CLAMP,
+            )?;
+            self.surface
+                .target
+                .CreateLinearGradientBrush(&props, None, &collection)?
+        };
+        let rr = D2D1_ROUNDED_RECT {
+            rect: d2d_rect(rect),
+            radiusX: radius,
+            radiusY: radius,
+        };
+        // SAFETY: Valid rounded rect and gradient brush inside `BeginDraw`/`EndDraw`.
+        unsafe { self.surface.target.FillRoundedRectangle(&rr, &brush) };
+        Ok(())
+    }
+
+    pub fn draw_text(
+        &mut self,
+        text: &str,
+        rect: DipRect,
+        format_key: &TextFormatKey,
+        color: Rgba,
+        line_height: Option<f32>,
+    ) -> Result<(), RenderError> {
+        if text.is_empty() || color.a == 0 {
+            return Ok(());
+        }
+        let layout = self.text_cache.get_or_create_layout(
+            text,
+            format_key,
+            rect.width.max(1.0),
+            rect.height.max(1.0),
+        )?;
+        if let Some(lh) = line_height {
+            // SAFETY: Uniform line spacing matching WPF `LineStackingStrategy="BlockLineHeight"`.
+            unsafe {
+                layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, lh, lh * 0.8)?;
+            }
+        }
+        let brush = self.brush(color)?;
+        // SAFETY: Valid origin, layout, and brush inside `BeginDraw`/`EndDraw`.
+        unsafe {
+            self.surface.target.DrawTextLayout(
+                D2D_POINT_2F {
+                    x: rect.x,
+                    y: rect.y,
+                },
+                &layout,
+                &brush,
+                preysense_platform::windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            );
+        }
+        Ok(())
+    }
+
+    /// Draws a build-time compiled Lucide or emblem icon scaled uniformly into `rect`.
+    pub fn draw_icon(
+        &mut self,
+        icon_key: &str,
+        rect: DipRect,
+        color: Rgba,
+        stroke_thickness: f32,
+        filled: bool,
+    ) -> Result<(), RenderError> {
+        let icon = icons::lookup(icon_key)
+            .ok_or_else(|| RenderError::InvalidIcon(icon_key.to_string()))?;
+        let geo = self.get_or_create_icon_geometry(icon)?;
+        let brush = self.brush(color)?;
+        let vb = icons::LUCIDE_VIEWBOX_SIZE;
+        let scale = (rect.width / vb).min(rect.height / vb).max(0.001);
+        let ox = rect.x + (rect.width - vb * scale) * 0.5;
+        let oy = rect.y + (rect.height - vb * scale) * 0.5;
+        let m = Matrix3x2 {
+            m11: scale,
+            m12: 0.0,
+            m21: 0.0,
+            m22: scale,
+            m31: ox,
+            m32: oy,
+        };
+        let stroke = self.surface.round_stroke.clone();
+        self.push_transform(m);
+        // SAFETY: Cached `ID2D1PathGeometry` and brush are valid inside `BeginDraw`/`EndDraw`.
+        unsafe {
+            if filled {
+                self.surface.target.FillGeometry(&geo, &brush, None);
+            }
+            if stroke_thickness > 0.0 {
+                self.surface
+                    .target
+                    .DrawGeometry(&geo, &brush, stroke_thickness, &stroke);
+            }
+        }
+        self.pop_transform();
+        Ok(())
+    }
+
+    fn get_or_create_icon_geometry(
+        &mut self,
+        icon: &IconDef,
+    ) -> Result<ID2D1PathGeometry, RenderError> {
+        if let Some(cached) = self.surface.geometries.get(icon.key) {
+            return Ok(cached.clone());
+        }
+        // SAFETY: Emits pre-validated static path commands into a Direct2D path sink.
+        let geo = unsafe {
+            let geo = ID2D1Factory::CreatePathGeometry(self.factory)?;
+            let sink = geo.Open()?;
+            sink.SetFillMode(match icon.fill_rule {
+                FillRule::EvenOdd => D2D1_FILL_MODE_ALTERNATE,
+                FillRule::NonZero => D2D1_FILL_MODE_WINDING,
+            });
+            let mut figure_open = false;
+            for cmd in icon.commands {
+                match *cmd {
+                    PathCommand::MoveTo(x, y) => {
+                        if figure_open {
+                            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                        }
+                        sink.BeginFigure(D2D_POINT_2F { x, y }, D2D1_FIGURE_BEGIN_FILLED);
+                        figure_open = true;
+                    }
+                    PathCommand::LineTo(x, y) => {
+                        if figure_open {
+                            sink.AddLine(D2D_POINT_2F { x, y });
+                        }
+                    }
+                    PathCommand::CubicTo {
+                        c1x,
+                        c1y,
+                        c2x,
+                        c2y,
+                        x,
+                        y,
+                    } => {
+                        if figure_open {
+                            sink.AddBezier(
+                                &preysense_platform::windows::Win32::Graphics::Direct2D::Common::D2D1_BEZIER_SEGMENT {
+                                    point1: D2D_POINT_2F { x: c1x, y: c1y },
+                                    point2: D2D_POINT_2F { x: c2x, y: c2y },
+                                    point3: D2D_POINT_2F { x, y },
+                                },
+                            );
+                        }
+                    }
+                    PathCommand::Close => {
+                        if figure_open {
+                            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                            figure_open = false;
+                        }
+                    }
+                }
+            }
+            if figure_open {
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            }
+            sink.Close()?;
+            geo
+        };
+        self.surface.geometries.insert(icon.key, geo.clone());
+        Ok(geo)
+    }
+
+    pub fn push_clip(&mut self, rect: DipRect) {
+        let r = d2d_rect(rect);
+        // SAFETY: Paired with `pop_clip`; caller guarantees balanced push/pop.
+        unsafe {
+            self.surface.target.PushAxisAlignedClip(
+                &r,
+                preysense_platform::windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            );
+        }
+    }
+
+    pub fn pop_clip(&mut self) {
+        // SAFETY: Balances a matching `push_clip`.
+        unsafe { self.surface.target.PopAxisAlignedClip() };
+    }
+
+    pub fn push_transform(&mut self, local: Matrix3x2) {
+        let prev = self
+            .transform_stack
+            .last()
+            .copied()
+            .unwrap_or_else(Matrix3x2::identity);
+        let combined = prev * local;
+        self.transform_stack.push(prev);
+        // SAFETY: Updates transform matrix on active render target.
+        unsafe { self.surface.target.SetTransform(&combined) };
+    }
+
+    pub fn pop_transform(&mut self) {
+        let prev = self
+            .transform_stack
+            .pop()
+            .unwrap_or_else(Matrix3x2::identity);
+        // SAFETY: Restores previous transform matrix on active render target.
+        unsafe { self.surface.target.SetTransform(&prev) };
+    }
+
+    /// Unused helper guard so `DipSize` / `E_FAIL` remain referenced cleanly if needed.
+    #[allow(dead_code)]
+    fn _check_size(_sz: DipSize) -> HRESULT {
+        E_FAIL
+    }
+}
+
+fn d2d_color(c: Rgba) -> D2D1_COLOR_F {
+    let (r, g, b, a) = c.to_f32_rgba();
+    D2D1_COLOR_F { r, g, b, a }
+}
+
+fn d2d_rect(r: DipRect) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: r.x,
+        top: r.y,
+        right: r.right(),
+        bottom: r.bottom(),
+    }
+}
+
+/// Invalidates only a dirty pixel rectangle (no full-window erase flicker).
+pub fn invalidate_dirty_rect(hwnd: HWND, rect_px: PxRect) {
+    if hwnd.is_invalid() {
+        return;
+    }
+    let native: RECT = rect_px.to_win32();
+    // SAFETY: `hwnd` is checked valid; `native` is a valid stack `RECT` pointer.
+    let _ = unsafe { InvalidateRect(Some(hwnd), Some(&native), false) };
+}
+
+/// Invalidates the full client area without erasing background.
+pub fn invalidate_all(hwnd: HWND) {
+    if hwnd.is_invalid() {
+        return;
+    }
+    // SAFETY: `hwnd` is checked valid; `None` requests full client-area repaint.
+    let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
+}
+
+/// Helper to build a `PCWSTR` from a null-terminated slice (utility for Win32 interop tests).
+#[allow(dead_code)]
+pub(crate) fn pcwstr_from_slice(buf: &[u16]) -> PCWSTR {
+    PCWSTR(buf.as_ptr())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renderer_starts_dormant_with_zero_graphics_objects() {
+        let r = DashboardRenderer::new(RendererBackendMode::Software);
+        assert!(!r.has_surface());
+        assert!(r.d2d_factory.is_none());
+        assert!(r.text_cache.is_none());
+        assert_eq!(r.backend_mode(), RendererBackendMode::Software);
+    }
+
+    #[test]
+    fn integrated_adapter_qualification_rejects_dgpu_and_warp() {
+        let nvidia = GpuAdapterInfo {
+            adapter_index: 0,
+            vendor_id: VENDOR_NVIDIA,
+            device_id: 0x2860,
+            luid: 1,
+            dedicated_video_memory_bytes: 8 * 1024 * 1024 * 1024,
+            dedicated_system_memory_bytes: 0,
+            shared_system_memory_bytes: 8 * 1024 * 1024 * 1024,
+            description: "NVIDIA GeForce RTX 4070 Laptop GPU".into(),
+            is_software: false,
+        };
+        let warp = GpuAdapterInfo {
+            adapter_index: 1,
+            vendor_id: VENDOR_MICROSOFT_WARP,
+            device_id: 0x008C,
+            luid: 2,
+            dedicated_video_memory_bytes: 0,
+            dedicated_system_memory_bytes: 0,
+            shared_system_memory_bytes: 8 * 1024 * 1024 * 1024,
+            description: "Microsoft Basic Render Driver".into(),
+            is_software: true,
+        };
+        let intel_igpu = GpuAdapterInfo {
+            adapter_index: 2,
+            vendor_id: VENDOR_INTEL,
+            device_id: 0xA7A0,
+            luid: 3,
+            dedicated_video_memory_bytes: 128 * 1024 * 1024,
+            dedicated_system_memory_bytes: 0,
+            shared_system_memory_bytes: 16 * 1024 * 1024 * 1024,
+            description: "Intel(R) Iris(R) Xe Graphics".into(),
+            is_software: false,
+        };
+        let intel_arc_dgpu = GpuAdapterInfo {
+            adapter_index: 3,
+            vendor_id: VENDOR_INTEL,
+            device_id: 0x56A0,
+            luid: 4,
+            dedicated_video_memory_bytes: 8 * 1024 * 1024 * 1024,
+            dedicated_system_memory_bytes: 0,
+            shared_system_memory_bytes: 16 * 1024 * 1024 * 1024,
+            description: "Intel(R) Arc(TM) A770 Graphics".into(),
+            is_software: false,
+        };
+
+        assert!(qualify_integrated_adapter(&[nvidia.clone(), warp.clone()]).is_none());
+        assert!(qualify_integrated_adapter(&[intel_arc_dgpu]).is_none());
+        let candidates = [nvidia, warp, intel_igpu.clone()];
+        let chosen = qualify_integrated_adapter(&candidates).unwrap();
+        assert_eq!(chosen.luid, intel_igpu.luid);
+    }
+
+    #[test]
+    fn device_lost_error_detection() {
+        assert!(is_device_lost_error(D2DERR_RECREATE_TARGET));
+        assert!(is_device_lost_error(DXGI_ERROR_DEVICE_REMOVED));
+        assert!(is_device_lost_error(DXGI_ERROR_DEVICE_RESET));
+        assert!(!is_device_lost_error(HRESULT(0)));
+    }
+
+    #[test]
+    fn directwrite_layouts_all_7_supported_locales_succeed_with_nonzero_size() {
+        let mut cache = DirectWriteTextCache::new().expect("DirectWrite factory must initialize");
+        let samples = [
+            ("en-US", "PreySense — Live Power 45.3 W"),
+            ("zh-CN", "性能模式 · 实时功耗 45.3 W"),
+            ("zh-TW", "效能模式 · 即時功耗 45.3 W"),
+            ("hi-IN", "प्रदर्शन मोड · लाइव पावर 45.3 W"),
+            ("es-ES", "Modo de rendimiento · 45,3 W"),
+            ("fr-FR", "Mode performances · 45,3 W"),
+            ("tr-TR", "Performans modu · 45,3 W"),
+        ];
+        assert_eq!(samples.len(), preysense_i18n::SUPPORTED_LOCALES.len());
+        for (locale, text) in samples {
+            assert!(preysense_i18n::SUPPORTED_LOCALES.contains(&locale));
+            let fmt = TextFormatKey::new("Segoe UI", 13.0, TextWeight::Medium, locale)
+                .with_tabular(true)
+                .with_wrap(true);
+            let m = cache
+                .measure_text(text, &fmt, 400.0, 200.0, None)
+                .unwrap_or_else(|e| panic!("measure failed for {locale}: {e}"));
+            assert!(
+                m.width > 0.0 && m.height > 0.0 && m.line_count >= 1,
+                "{locale}: {m:?}"
+            );
+        }
+        assert_eq!(cache.cached_format_count(), samples.len());
+        assert_eq!(cache.cached_layout_count(), samples.len());
+    }
+
+    #[test]
+    fn color_wheel_cache_generates_premultiplied_bgra_and_bounds_entries() {
+        let mut cache = ColorWheelBitmapCache::default();
+        let px = cache.get_or_render(164, 164, 70.0);
+        assert_eq!(px.len(), 164 * 164 * 4);
+        // Center pixel should be opaque white (saturation = 0, value = 1).
+        let center_idx = (82 * 164 + 82) * 4;
+        assert_eq!(&px[center_idx..center_idx + 4], &[255, 255, 255, 255]);
+        // Corner pixel outside radius should be fully transparent.
+        assert_eq!(&px[0..4], &[0, 0, 0, 0]);
+        for i in 0..12 {
+            let _ = cache.get_or_render(100 + i, 100 + i, 40.0);
+        }
+        assert!(cache.entries.len() <= MAX_COLOR_WHEEL_CACHE);
+    }
+}
