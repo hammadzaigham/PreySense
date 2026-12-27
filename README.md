@@ -32,14 +32,16 @@ No installer is required. Settings live in `preysense.json` beside `PreySense.ex
 
 > See the [User Guide](docs/user-guide/README.md) for detailed feature instructions and the [latest release notes](https://github.com/hammadzaigham/PreySense/releases/latest) for what is included in the current downloadable build.
 
-## Features
+## Why PreySense?
 
-- **Performance & Power:** Eco, Quiet, Balanced, Performance, and Turbo modes (as supported by your laptop and power source), per-mode CPU power limits (PL1/PL2/Tau) and temperature limits, GPU power limit, graphics switching (MUX / NVIDIA Advanced Optimus), and charger power presets.
-- **Cooling:** Per-mode **Auto**, **Max**, and **Custom** fan control with Software curves (with hysteresis and decrease delay), native Firmware curves with the Advanced Stage Editor on supported laptops, and zero-RPM stops where supported.
-- **Lighting & Personalization:** Per-key, 4-zone, and 3-zone RGB keyboards, light bars, lid/base logos, and mode keys with dynamic effects, music-reactive modes, typing effects, and per-mode color schemes; nine app themes (Graphite by default) and seven languages.
-- **Display & Battery:** Display refresh-rate switching with optional automatic 60 Hz on battery for the built-in panel, LCD Overdrive, 80% battery charge limit, USB power-off charging cutoffs, and firmware battery calibration.
-- **Games & Overlay:** Automatic game discovery (Steam, Epic, GOG, Xbox, and custom folders), controller-friendly Game Launcher, automatic per-game performance/fan profiles with session-exit restoration, and a customizable always-on-top performance overlay.
-- **Diagnostics:** Built-in Hardware Diagnostics window that can export a summary report with personal details removed.
+Everything PredatorSense and NitroSense lock away, in **one portable 8 MB app** with zero background bloat.
+
+| | |
+| :--- | :--- |
+| **True Fan Control**<br>Write custom curves straight into your laptop's built-in fan table so they run with zero background polling, or use real-time Software curves with hysteresis, decrease delay, and full 0 RPM fan stop on supported laptops. Includes a 12-stage **Advanced Stage Editor**. | **Real Power & Thermal Tuning**<br>Set per-mode CPU power limits (PL1/PL2 from 5 to 250 W, Tau), global CPU temperature limit (PROCHOT/TCC), **absolute GPU watt caps**, Intel EPO frequency overrides, live GPU switching (MUX / Advanced Optimus / iGPU Only), and charger power presets. |
+| **Unified Lighting Studio**<br>120+ effects, music-reactive modes, typing effects, and a custom animation timeline across per-key, 4-zone, and 3-zone keyboards, light bars, lid/base logos, and Mode keys. Runs at up to 60 FPS on supported USB/HID hardware and syncs with your performance mode. | **Game Launcher & Auto-Tuning**<br>Automatically finds games from Steam, Epic, GOG, and Xbox with crisp 2:3 cover art and full controller support (`Predator + G`). Launches each game with its own mode, power limits, and fan curve, then restores your normal settings on exit. |
+| **Native Performance Overlay**<br>Customizable always-on-top overlay showing live FPS, frame time, CPU/GPU temperatures, clocks, power draw, fan RPM, VRAM, RAM, and battery stats with zero web-view overhead. | **Display & Battery Care**<br>Refresh-rate switching for built-in and external displays, automatic 60 Hz on battery for the laptop screen, LCD Overdrive, 80% charge limit, USB power-off charging cutoffs, and firmware battery calibration. |
+| **Fast, Portable & Private**<br>Single `PreySense.exe` with no installer and no Acer services required. One plain `preysense.json` beside the app (with Windows-encrypted API keys), 9 built-in themes plus a custom color editor, and 7 languages. | **Honest Diagnostics**<br>Built-in Hardware Diagnostics shows exactly what your laptop supports, separates live readings from saved requests, and exports a clean summary report with personal details removed. |
 
 ## Screenshots
 
