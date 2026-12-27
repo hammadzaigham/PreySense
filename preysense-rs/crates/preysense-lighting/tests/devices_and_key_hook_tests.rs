@@ -32,7 +32,7 @@ use preysense_lighting::key_hook::{
 use preysense_lighting::layouts::{FRAME_CELL_COUNT, KeyMap};
 use preysense_lighting::transports::{
     AcerEcLightingCapabilities, AcerEcLightingProtocol, AcerHidLightingBaseInfo,
-    AcerLightingPipeProtocol, DarfonCoverLogoProtocol, EnekRgbProtocol,
+    AcerLightingPipeProtocol, DarfonCoverLogoProtocol, EnekRgbProtocol, OemUsbKeyboardFamily,
 };
 use preysense_platform::wmi::{MockWmiSession, WmiObject, WmiValue};
 
@@ -83,6 +83,7 @@ struct FakeHidLog {
     fail_next_get: bool,
     fail_next_output: bool,
     short_output: Option<usize>,
+    stall_next_output: Option<Arc<FakeTiming>>,
     last_get_query_id: HashMap<String, u8>,
 }
 
@@ -150,6 +151,12 @@ impl HidReportTransport for FakeHidTransport {
             return Err(LightingDeviceError::Io("injected output error".into()));
         }
         log.outputs.push((self.path.clone(), report.to_vec()));
+        if let Some(clock) = log.stall_next_output.take() {
+            clock.advance(
+                preysense_contracts::transport_health::TransportHealthThresholds::default()
+                    .stall_after_ms,
+            );
+        }
         Ok(log.short_output.take().unwrap_or(report.len()))
     }
 
@@ -649,6 +656,8 @@ fn acer_ec_device_psee_recovery_replay_and_lightbar_commits() {
 
     // Black frame during recovery must NOT trigger visible-frame replay yet.
     kb.apply_frame_colors(&[0, 0, 0, 0], 100).unwrap();
+    assert_eq!(timing.sleep_ms_list(), [30; 6]); // mask, brightness, four zones
+    timing.sleeps.lock().unwrap().clear();
     let calls_after_black = ec_tx.calls.lock().unwrap().len();
     assert!(calls_after_black > 0);
 
@@ -656,6 +665,7 @@ fn acer_ec_device_psee_recovery_replay_and_lightbar_commits() {
     ec_tx.drop_psee_once.store(true, Ordering::Relaxed);
     let red = 0x00_00_00_FF;
     kb.apply_frame_colors(&[red, 0, 0, 0], 100).unwrap();
+    assert_eq!(timing.sleep_ms_list(), [30; 12]); // replay is paced too
     let total_calls = ec_tx.calls.lock().unwrap().len();
     assert!(
         total_calls - calls_after_black >= 12,
@@ -820,6 +830,7 @@ fn acer_hid_batches_matching_zones_and_bakes_hotkey_static_brightness() {
 #[test]
 fn darfon_cover_logo_caches_header_recovers_on_error_and_resets_on_resume() {
     let opener = Arc::new(FakeHidOpener::default());
+    let timing = Arc::new(FakeTiming::default());
     let path = r"\\?\hid#vid_0d62&pid_ba51&col02".to_string();
     opener.paths.lock().unwrap().push(path.clone());
     opener.meta.lock().unwrap().insert(
@@ -834,29 +845,57 @@ fn darfon_cover_logo_caches_header_recovers_on_error_and_resets_on_resume() {
         },
     );
 
-    let logos =
-        DarfonCoverLogoDevice::discover_with_opener(opener.as_ref(), std::slice::from_ref(&path));
+    let paths = std::slice::from_ref(&path);
+    assert!(DarfonCoverLogoDevice::discover_with_opener(opener.as_ref(), paths).is_empty());
+    opener
+        .meta
+        .lock()
+        .unwrap()
+        .get_mut(&path)
+        .unwrap()
+        .output_report_len = 65;
+    let logos = DarfonCoverLogoDevice::discover_with_timing(opener.as_ref(), paths, timing.clone());
     assert_eq!(logos.len(), 1);
     let logo = Arc::new(logos.into_iter().next().unwrap());
+    assert!(opener.log.lock().unwrap().outputs.is_empty());
+    assert!(opener.log.lock().unwrap().set_features.is_empty());
+    assert!(timing.sleep_ms_list().is_empty());
 
-    // First write sends header + 3 segments (4 reports).
+    // First write initializes the collection, then sends header + 3 segments.
     logo.apply_uniform_color(10, 20, 30, 80, false).unwrap();
+    let mut init = vec![0; 65];
+    init[..3].copy_from_slice(&[0, 0x41, 1]);
+    assert_eq!(opener.log.lock().unwrap().outputs, [(path.clone(), init)]);
+    assert_eq!(timing.sleep_ms_list(), [2, 50, 50, 50, 50]);
     assert_eq!(opener.log.lock().unwrap().set_features.len(), 4);
 
     // Same brightness with force_header=false skips brightness header (3 reports).
+    timing.sleeps.lock().unwrap().clear();
     opener.log.lock().unwrap().set_features.clear();
     logo.apply_uniform_color(40, 50, 60, 80, false).unwrap();
+    assert_eq!(timing.sleep_ms_list(), [50; 3]);
+    assert_eq!(opener.log.lock().unwrap().outputs.len(), 1);
     assert_eq!(opener.log.lock().unwrap().set_features.len(), 3);
 
     // Resume reset forces header resend on next write.
     logo.reset_session_state();
+    timing.sleeps.lock().unwrap().clear();
+    assert_eq!(opener.log.lock().unwrap().outputs.len(), 1);
     opener.log.lock().unwrap().set_features.clear();
+    opener.log.lock().unwrap().short_output = Some(64);
+    assert!(logo.apply_uniform_color(40, 50, 60, 80, false).is_err());
+    assert!(opener.log.lock().unwrap().set_features.is_empty());
+    assert!(timing.sleep_ms_list().is_empty());
     logo.apply_uniform_color(40, 50, 60, 80, false).unwrap();
+    assert_eq!(timing.sleep_ms_list(), [2, 50, 50, 50, 50]);
+    assert_eq!(opener.log.lock().unwrap().outputs.len(), 3);
     assert_eq!(opener.log.lock().unwrap().set_features.len(), 4);
 
     // Error clears cached header so next call resends it.
+    timing.sleeps.lock().unwrap().clear();
     opener.log.lock().unwrap().fail_next_set = true;
     assert!(logo.apply_uniform_color(1, 2, 3, 80, false).is_err());
+    assert!(timing.sleep_ms_list().is_empty());
     opener.log.lock().unwrap().set_features.clear();
     logo.apply_uniform_color(1, 2, 3, 80, false).unwrap();
     assert_eq!(opener.log.lock().unwrap().set_features.len(), 4);
@@ -878,6 +917,8 @@ fn darfon_cover_logo_caches_header_recovers_on_error_and_resets_on_resume() {
         DarfonCoverLogoDevice::discover_with_opener(opener.as_ref(), &[path, kb_path]).is_empty()
     );
 
+    logo.reset_session_state();
+    timing.sleeps.lock().unwrap().clear();
     let mut sink = DarfonCoverLogoSink::new(logo);
     assert!(sink.apply_hardware_effect(
         DarfonCoverLogoProtocol::MODE_NEON as i32,
@@ -887,6 +928,8 @@ fn darfon_cover_logo_caches_header_recovers_on_error_and_resets_on_resume() {
         0,
         false
     ));
+    assert_eq!(timing.sleep_ms_list(), [2]);
+    assert_eq!(opener.log.lock().unwrap().outputs.len(), 4);
 }
 
 #[test]
@@ -927,14 +970,21 @@ fn oem_usb_device_handles_init_batch_mutex_backoff_and_resume() {
     assert_eq!(devs.len(), 1);
     let dev = Arc::new(devs.into_iter().next().unwrap());
     assert_eq!(dev.try_read_brightness(), Some(50));
+    assert_eq!(timing.sleep_ms_list(), [20]);
+    timing.sleeps.lock().unwrap().clear();
 
     // Missing vendor mutex applies 2000 ms retry backoff.
     assert_eq!(opener.mutex_lookups.load(Ordering::Relaxed), 1);
-    let _ = dev.apply_colors(&[LightingRgb::PREDATOR_TEAL], 100);
+    dev.apply_colors(&[LightingRgb::PREDATOR_TEAL], 100)
+        .unwrap();
+    assert_eq!(timing.sleep_ms_list(), [2, 20, 2, 2, 2, 2, 2, 2, 2, 2, 20]);
     assert_eq!(opener.mutex_lookups.load(Ordering::Relaxed), 1);
     // First apply sent 1 init output + 8 body output chunks = 9 outputs, plus begin + commit features = 2 features.
     assert_eq!(opener.log.lock().unwrap().outputs.len(), 9);
     assert_eq!(opener.log.lock().unwrap().set_features.len(), 3); // 0x88 query + begin + commit
+    timing.sleeps.lock().unwrap().clear();
+    dev.apply_packed_rgb_colors(&[0x123456], 80).unwrap();
+    assert_eq!(timing.sleep_ms_list(), [20, 2, 2, 2, 2, 2, 2, 2, 2, 20]);
 
     // Resume reset re-sends initialization output report on next frame.
     opener.log.lock().unwrap().outputs.clear();
@@ -945,8 +995,10 @@ fn oem_usb_device_handles_init_batch_mutex_backoff_and_resume() {
     assert_eq!(opener.log.lock().unwrap().outputs.len(), 9);
 
     // Short output write surfaces as I/O error.
+    timing.sleeps.lock().unwrap().clear();
     opener.log.lock().unwrap().short_output = Some(10);
     assert!(dev.apply_colors(&[LightingRgb::BLACK], 0).is_err());
+    assert_eq!(timing.sleep_ms_list(), [20]);
 
     // A denied mutex must not silently disable coordination on later frames.
     timing.advance(2500);
@@ -970,6 +1022,76 @@ fn oem_usb_device_handles_init_batch_mutex_backoff_and_resume() {
         dev.apply_colors(&[LightingRgb::BLACK], 0),
         Err(LightingDeviceError::Busy(_))
     ));
+
+    timing.advance(2000);
+    *opener.mutex_result.lock().unwrap() = Some(Ok(true));
+    dev.apply_colors(&[LightingRgb::BLACK], 0).unwrap();
+    timing.sleeps.lock().unwrap().clear();
+    opener.log.lock().unwrap().fail_next_get = true;
+    assert_eq!(dev.try_read_brightness(), None);
+    assert_eq!(timing.sleep_ms_list(), [20]);
+    assert_eq!(opener.log.lock().unwrap().closes, 1);
+    assert_eq!(opener.log.lock().unwrap().opens.len(), 1);
+    opener.log.lock().unwrap().outputs.clear();
+    assert_eq!(dev.try_read_brightness(), Some(50));
+    assert_eq!(opener.log.lock().unwrap().opens.len(), 2);
+    assert!(opener.log.lock().unwrap().outputs.is_empty());
+    dev.apply_colors(&[LightingRgb::BLACK], 0).unwrap();
+    assert_eq!(opener.log.lock().unwrap().outputs.len(), 9);
+    assert_eq!(opener.log.lock().unwrap().opens.len(), 2);
+}
+
+#[test]
+fn stalled_0117_chunk_stops_before_delay_next_chunk_or_commit() {
+    let opener = FakeHidOpener::default();
+    let timing = Arc::new(FakeTiming::default());
+    let dev = OemUsbLightingDevice::new(
+        "0117",
+        opener.open_collection("0117", true).unwrap(),
+        OemUsbKeyboardFamily::Acer,
+        0x0117,
+        None,
+        Some(timing.clone()),
+    )
+    .unwrap();
+    dev.apply_colors(&[], 0).unwrap();
+    {
+        let mut log = opener.log.lock().unwrap();
+        log.outputs.clear();
+        log.set_features.clear();
+        log.stall_next_output = Some(timing.clone());
+    }
+    timing.sleeps.lock().unwrap().clear();
+    assert!(matches!(
+        dev.apply_colors(&[], 0),
+        Err(LightingDeviceError::Busy(_))
+    ));
+    let log = opener.log.lock().unwrap();
+    assert_eq!(log.outputs.len(), 1);
+    assert_eq!(log.set_features.len(), 1);
+    assert_eq!(log.set_features[0].1[1], 0x12);
+    assert_eq!(timing.sleep_ms_list(), [20]);
+}
+
+#[test]
+fn other_acer_layouts_keep_only_the_existing_initialization_delay() {
+    for pid in [0x0119, 0x011A] {
+        let opener = FakeHidOpener::default();
+        let timing = Arc::new(FakeTiming::default());
+        let dev = OemUsbLightingDevice::new(
+            "other",
+            opener.open_collection("other", true).unwrap(),
+            OemUsbKeyboardFamily::Acer,
+            pid,
+            None,
+            Some(timing.clone()),
+        )
+        .unwrap();
+        dev.apply_colors(&[], 0).unwrap();
+        assert_eq!(dev.try_read_brightness(), None);
+        assert_eq!(timing.sleep_ms_list(), [2]);
+        assert_eq!(opener.log.lock().unwrap().closes, 0);
+    }
 }
 
 #[test]
@@ -1404,6 +1526,7 @@ fn acer_ec_logo_verifies_readback_and_restores_psee_on_failure() {
         lightbars: false,
         keyboard_zone_count: 0,
     };
+    let timing = Arc::new(FakeTiming::default());
     let logo = AcerEcLightingDevice::new(
         caps,
         AcerEcLightingDevice::COVER_LOGO_SIDE_SELECTOR,
@@ -1413,10 +1536,12 @@ fn acer_ec_logo_verifies_readback_and_restores_psee_on_failure() {
         Some(mem.clone()),
         true,
         true,
-        Some(Arc::new(FakeTiming::default())),
+        Some(timing.clone()),
     )
     .unwrap();
     assert!(logo.apply_mode(1, 0, 100, 0, 10, 20, 30).is_err());
+    assert_eq!(timing.sleep_ms_list(), [30; 4]); // color + behavior, twice
+    timing.sleeps.lock().unwrap().clear();
     // PSEE must have been restored to 0x00 since we owned it before failure.
     assert_eq!(
         mem.read_physical_byte(AcerEcLightingProtocol::CLUBMAN_PSEE_PHYSICAL_ADDRESS),
@@ -1433,6 +1558,7 @@ fn acer_ec_logo_verifies_readback_and_restores_psee_on_failure() {
     *ec_tx.logo_behavior.lock().unwrap() = Some(4); // Neon zeroes RGB
     *ec_tx.logo_color.lock().unwrap() = Some(expected);
     logo.apply_mode(4, 5, 80, 0, 255, 255, 255).unwrap();
+    assert_eq!(timing.sleep_ms_list(), [30, 30]);
     assert_eq!(
         mem.read_physical_byte(AcerEcLightingProtocol::CLUBMAN_PSEE_PHYSICAL_ADDRESS),
         Some(AcerEcLightingProtocol::CLUBMAN_PSEE_BIT_MASK)
@@ -1476,6 +1602,7 @@ fn acer_ec_keyboard_rolls_back_psee_on_partial_write_failure() {
         lightbars: false,
         keyboard_zone_count: 4,
     };
+    let timing = Arc::new(FakeTiming::default());
     let kb = AcerEcLightingDevice::new(
         caps,
         0,
@@ -1485,7 +1612,7 @@ fn acer_ec_keyboard_rolls_back_psee_on_partial_write_failure() {
         Some(mem.clone()),
         true,
         false,
-        Some(Arc::new(FakeTiming::default())),
+        Some(timing.clone()),
     )
     .unwrap();
     kb.reset_platform_enablement_verification();
@@ -1495,6 +1622,7 @@ fn acer_ec_keyboard_rolls_back_psee_on_partial_write_failure() {
         kb.apply_colors(&[0xFF, 0, 0, 0], 100),
         Err(LightingDeviceError::Rejected(_))
     ));
+    assert_eq!(timing.sleep_ms_list(), [30, 30]); // no delay on the rejected zone
     assert_eq!(
         mem.read_physical_byte(AcerEcLightingProtocol::CLUBMAN_PSEE_PHYSICAL_ADDRESS),
         Some(0x00)
