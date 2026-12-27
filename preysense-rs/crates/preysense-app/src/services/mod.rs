@@ -1,9 +1,14 @@
 //! Production application services bridging `preysense-app` state and views to
-//! native Windows APIs (`WinHTTP`, `schtasks.exe`, `SetWinEventHook`),
-//! `SchemaVersion = 5` `ConfigurationStore`, and the deterministic hardware simulator.
+//! native Windows APIs (`WinHTTP`, `schtasks.exe`, `SetWinEventHook`, CCD display,
+//! battery sleep guard/config, GOG registry/game launching), `SchemaVersion = 5`
+//! `ConfigurationStore`, and the deterministic hardware simulator.
 
+pub mod artwork_http;
+pub mod battery_platform;
 pub mod config_sync;
+pub mod display_platform;
 pub mod game_launch_watcher;
+pub mod game_platform;
 pub mod http_client;
 pub mod simulator;
 pub mod startup_service;

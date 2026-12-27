@@ -150,10 +150,15 @@ fn query_location_header(request: *mut c_void) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-/// Performs a bounded HTTPS GET with manual redirect validation.
-pub fn https_get_bytes(
+/// Performs a bounded HTTPS GET with manual redirect validation and explicit headers.
+/// `authorization_bearer` is sent ONLY on the initial request and is NEVER forwarded
+/// across redirects; callers querying authenticated APIs should pass `max_redirects = 0`.
+pub fn https_get_bytes_with_options(
     initial_url: &str,
     max_bytes: usize,
+    max_redirects: u32,
+    accept_header: &str,
+    authorization_bearer: Option<&str>,
     allow_url: impl Fn(&str) -> bool,
 ) -> Result<Vec<u8>, String> {
     if !allow_url(initial_url) {
@@ -186,7 +191,7 @@ pub fn https_get_bytes(
     };
 
     let mut current_url = initial_url.to_owned();
-    for _hop in 0..=MAX_REDIRECT_HOPS {
+    for hop in 0..=max_redirects {
         let parsed = ParsedHttpsUrl::parse(&current_url)?;
         let host_w = HSTRING::from(parsed.host.as_str());
         // SAFETY: `session.0` is valid and `host_w` is null-terminated UTF-16.
@@ -225,7 +230,17 @@ pub fn https_get_bytes(
             )
         };
 
-        let headers = HSTRING::from("Accept: application/vnd.github+json, */*\r\n");
+        let mut header_text = format!("Accept: {accept_header}\r\n");
+        if hop == 0
+            && let Some(token) = authorization_bearer
+            && !token.trim().is_empty()
+            && !token.contains(['\r', '\n'])
+        {
+            header_text.push_str("Authorization: Bearer ");
+            header_text.push_str(token.trim());
+            header_text.push_str("\r\n");
+        }
+        let headers = HSTRING::from(header_text.as_str());
         // SAFETY: `req.0` is valid and `headers` is valid UTF-16.
         unsafe { WinHttpSendRequest(req.0, Some(&headers), None, 0, 0, 0) }
             .map_err(|e| format!("WinHttpSendRequest failed: {e}"))?;
@@ -235,6 +250,9 @@ pub fn https_get_bytes(
 
         let status = query_status_code(req.0)?;
         if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            if hop >= max_redirects {
+                return Err("Redirect refused or exceeded maximum HTTPS redirect hops.".to_owned());
+            }
             let next = query_location_header(req.0)
                 .ok_or_else(|| "Redirect response missing Location header.".to_owned())?;
             if !allow_url(&next) {
@@ -274,6 +292,22 @@ pub fn https_get_bytes(
     }
 
     Err("Exceeded maximum HTTPS redirect hops.".to_owned())
+}
+
+/// Performs a bounded HTTPS GET with manual redirect validation.
+pub fn https_get_bytes(
+    initial_url: &str,
+    max_bytes: usize,
+    allow_url: impl Fn(&str) -> bool,
+) -> Result<Vec<u8>, String> {
+    https_get_bytes_with_options(
+        initial_url,
+        max_bytes,
+        MAX_REDIRECT_HOPS,
+        "application/vnd.github+json, */*",
+        None,
+        allow_url,
+    )
 }
 
 /// Native WinHTTP implementation of `UpdateTransport` restricted to trusted GitHub HTTPS hosts.
