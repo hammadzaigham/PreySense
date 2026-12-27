@@ -299,18 +299,22 @@ impl GameSessionCoordinator {
     /// - If `restore` succeeds without end requested (switch/revert), returns to `Active`.
     /// - If `restore` fails, enters `RecoveryRequired` and preserves the captured snapshot!
     pub fn restore_with(&self, end_session: bool, restore: impl FnOnce() -> bool) -> bool {
-        if !self.is_active() {
-            return true;
-        }
-        {
+        let restore_generation = {
             let mut s = self.lock_state();
+            if s.active_profile.is_none() {
+                return true;
+            }
             s.end_requested |= end_session;
             s.phase = GameSessionPhase::Restoring;
-        }
+            s.generation
+        };
 
         let restored = restore();
         let should_end = {
             let mut s = self.lock_state();
+            if s.active_profile.is_none() || s.generation != restore_generation {
+                return restored;
+            }
             let finish = restored && s.end_requested;
             if !finish {
                 s.phase = if restored {
@@ -421,5 +425,28 @@ mod tests {
         assert_eq!(coord.restore_mode(0x05), Some(0x01));
         assert_eq!(coord.restore_mode(0x00), None);
         assert_eq!(coord.end_mode(0x05), Some(0x01));
+
+        // Concurrent end() during restore_with failure must not leave Idle session in RecoveryRequired.
+        assert!(coord.try_begin(&profile, 300, Some(3000), Some(&profile.executable_path), None));
+        coord.complete_activation();
+        assert!(!coord.restore_with(true, || {
+            let _ = coord.end();
+            false
+        }));
+        assert_eq!(coord.phase(), GameSessionPhase::Idle);
+        assert!(!coord.is_active());
+
+        // Concurrent end() + new try_begin() during restore_with must not corrupt the new session.
+        assert!(coord.try_begin(&profile, 400, Some(4000), Some(&profile.executable_path), None));
+        coord.complete_activation();
+        assert!(!coord.restore_with(true, || {
+            let _ = coord.end();
+            assert!(coord.try_begin(&profile, 500, Some(5000), Some(&profile.executable_path), None));
+            coord.complete_activation();
+            false
+        }));
+        assert_eq!(coord.phase(), GameSessionPhase::Active);
+        assert_eq!(coord.process_id(), 500);
+        let _ = coord.end();
     }
 }

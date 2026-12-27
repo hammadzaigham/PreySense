@@ -15,7 +15,7 @@ use windows::Win32::System::Com::{
 const RPC_C_AUTHN_WINNT: u32 = 10;
 const RPC_C_AUTHZ_NONE: u32 = 0;
 use windows::Win32::System::Variant::{
-    VT_ARRAY, VT_BOOL, VT_BSTR, VT_I4, VT_NULL, VT_UI1, VT_UI4, VT_UI8,
+    VT_ARRAY, VT_BOOL, VT_BSTR, VT_I4, VT_I8, VT_NULL, VT_UI1, VT_UI4, VT_UI8,
 };
 use windows::Win32::System::Wmi::{
     IWbemClassObject, IWbemLocator, IWbemServices, WBEM_FLAG_FORWARD_ONLY,
@@ -98,7 +98,7 @@ impl WmiValue {
             Self::U8(v) => Ok(OwnedVariant::from_u32(*v as u32)),
             Self::I32(v) => Ok(OwnedVariant::from_i32(*v)),
             Self::U32(v) => Ok(OwnedVariant::from_u32(*v)),
-            Self::I64(v) => Ok(OwnedVariant::from_u64(*v as u64)),
+            Self::I64(v) => Ok(OwnedVariant::from_i64(*v)),
             Self::U64(v) => Ok(OwnedVariant::from_u64(*v)),
             Self::String(s) => Ok(OwnedVariant::from_bstr(s)),
             Self::ByteArray(bytes) => OwnedVariant::from_bytes(bytes).map_err(|e| {
@@ -115,6 +115,8 @@ impl WmiValue {
             variant.to_bool().map_or(Self::Null, Self::Bool)
         } else if vt == VT_I4.0 {
             variant.to_i32().map_or(Self::Null, Self::I32)
+        } else if vt == VT_I8.0 {
+            variant.to_i64().map_or(Self::Null, Self::I64)
         } else if vt == VT_UI4.0 {
             variant.to_u32().map_or(Self::Null, Self::U32)
         } else if vt == VT_UI8.0 {
@@ -172,9 +174,10 @@ pub trait WmiSession {
 /// Native COM WMI client holding a reusable `IWbemServices` proxy.
 /// Intended to live on a single dedicated MTA worker thread.
 pub struct NativeWmiClient {
-    _com: ComGuard,
     namespace: String,
     services: IWbemServices,
+    // Declared last so `services` is released before `CoUninitialize` runs on drop.
+    _com: ComGuard,
 }
 
 impl std::fmt::Debug for NativeWmiClient {
@@ -622,5 +625,14 @@ mod tests {
             .expect("mock method");
         assert_eq!(res.get_u64("gmOutput"), Some(0x0001_0000));
         assert_eq!(session.recorded_calls.len(), 1);
+    }
+
+    #[test]
+    fn wmi_value_i64_preserves_signed_variant_type() {
+        let v = WmiValue::I64(-123_456_789_012)
+            .to_variant()
+            .expect("i64 variant");
+        assert_eq!(v.vt(), VT_I8.0);
+        assert_eq!(WmiValue::from_variant(&v), WmiValue::I64(-123_456_789_012));
     }
 }

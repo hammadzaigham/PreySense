@@ -617,10 +617,7 @@ pub fn import_steam_games(
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            if !(name.len() > 16
-                && name[..12].eq_ignore_ascii_case("appmanifest_")
-                && name[name.len() - 4..].eq_ignore_ascii_case(".acf"))
-            {
+            if !has_ascii_prefix_and_suffix(name, "appmanifest_", ".acf") {
                 continue;
             }
             let Ok(acf) = fs::read_to_string(&path) else {
@@ -1107,10 +1104,7 @@ pub fn recover_legacy_gog_store_identity(profile: &mut GameProfile) {
         let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if !(fname.len() > 13
-            && fname[..8].eq_ignore_ascii_case("goggame-")
-            && fname[fname.len() - 5..].eq_ignore_ascii_case(".info"))
-        {
+        if !has_ascii_prefix_and_suffix(fname, "goggame-", ".info") {
             continue;
         }
         let Ok(json) = fs::read_to_string(&path) else {
@@ -1182,9 +1176,7 @@ fn find_and_parse_gog_info(install_dir: &Path, game_id: Option<&str>) -> Option<
         let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if fname.len() > 13
-            && fname[..8].eq_ignore_ascii_case("goggame-")
-            && fname[fname.len() - 5..].eq_ignore_ascii_case(".info")
+        if has_ascii_prefix_and_suffix(fname, "goggame-", ".info")
             && let Ok(json) = fs::read_to_string(&path)
             && let Some(parsed) = parse_gog_info_json(&json)
         {
@@ -1207,9 +1199,7 @@ fn find_gog_icon(install_dir: &Path, game_id: Option<&str>) -> Option<String> {
         let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if fname.len() > 12
-            && fname[..8].eq_ignore_ascii_case("goggame-")
-            && fname[fname.len() - 4..].eq_ignore_ascii_case(".ico")
+        if has_ascii_prefix_and_suffix(fname, "goggame-", ".ico")
             && path.is_file()
         {
             return Some(normalize_executable_path(&path.to_string_lossy()));
@@ -1597,6 +1587,18 @@ fn parse_xml_attributes(src: &str) -> Vec<(String, String)> {
     attrs
 }
 
+fn has_ascii_prefix_and_suffix(name: &str, prefix: &str, suffix: &str) -> bool {
+    name.len() > prefix.len() + suffix.len()
+        && name
+            .get(..prefix.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(prefix))
+        && name
+            .len()
+            .checked_sub(suffix.len())
+            .and_then(|start| name.get(start..))
+            .is_some_and(|s| s.eq_ignore_ascii_case(suffix))
+}
+
 fn decode_xml_entities(input: &str) -> String {
     if !input.contains('&') {
         return input.to_string();
@@ -1732,5 +1734,12 @@ mod tests {
                 .as_deref(),
             Some("Microsoft.Halo_8wekyb3d8bbwe")
         );
+    }
+
+    #[test]
+    fn filename_prefix_suffix_check_handles_non_ascii_without_panicking() {
+        assert!(!has_ascii_prefix_and_suffix("éééééééééé", "appmanifest_", ".acf"));
+        assert!(!has_ascii_prefix_and_suffix("goggame-éééé", "goggame-", ".info"));
+        assert!(has_ascii_prefix_and_suffix("AppManifest_12345.ACF", "appmanifest_", ".acf"));
     }
 }

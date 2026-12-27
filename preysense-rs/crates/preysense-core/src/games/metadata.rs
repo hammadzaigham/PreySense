@@ -133,7 +133,10 @@ pub fn extract_display_name(executable_path: &str) -> String {
 }
 
 fn is_lnk_path(path: &str) -> bool {
-    path.len() >= 4 && path[path.len() - 4..].eq_ignore_ascii_case(".lnk")
+    path.len()
+        .checked_sub(4)
+        .and_then(|start| path.get(start..))
+        .is_some_and(|s| s.eq_ignore_ascii_case(".lnk"))
 }
 
 fn clean_opt(value: Option<String>) -> Option<String> {

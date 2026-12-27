@@ -230,8 +230,9 @@ pub fn edid_base_fingerprint_hex(edid: &[u8]) -> Option<String> {
 /// Extracts `DISPLAY\<hardware>\<instance>` from a `\\?\DISPLAY#...#{guid}` path.
 pub fn extract_monitor_enum_instance(device_path: &str) -> Option<String> {
     let prefix = r"\\?\DISPLAY#";
-    if device_path.len() <= prefix.len()
-        || !device_path[..prefix.len()].eq_ignore_ascii_case(prefix)
+    if device_path
+        .get(..prefix.len())
+        .is_none_or(|p| !p.eq_ignore_ascii_case(prefix))
     {
         return None;
     }
@@ -879,6 +880,9 @@ impl<A: DisplayOsAdapter> DisplayManager<A> {
         hz: u32,
         validate_source: impl FnOnce(&mut Self, &str) -> bool,
     ) -> bool {
+        if hz <= 1 {
+            return false;
+        }
         let Some(current) = self.adapter.current_display_mode(device_name) else {
             return false;
         };
@@ -1088,6 +1092,7 @@ mod tests {
             r"\\?\DISPLAY#BOE0A1F#4&1234&0&UID256#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}"
         ));
         assert_eq!(read_panel_id(r"DISPLAY\BOE0A1F\4&1234_0").as_deref(), Some("BOE0A1F"));
+        assert_eq!(extract_monitor_enum_instance("ééééééé"), None);
         assert!(is_same_display_mode(&mode(1920, 1080, 60), &mode(1920, 1080, 165)));
         let mut rotated = mode(1920, 1080, 165);
         rotated.display_orientation = 1;

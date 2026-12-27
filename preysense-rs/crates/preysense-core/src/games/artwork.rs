@@ -909,8 +909,9 @@ pub fn is_steam_grid_db_api_url(url: &str) -> bool {
     };
     scheme.eq_ignore_ascii_case("https")
         && host.eq_ignore_ascii_case("www.steamgriddb.com")
-        && path.len() >= 8
-        && path[..8].eq_ignore_ascii_case("/api/v2/")
+        && path
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("/api/v2/"))
 }
 
 /// True only for HTTPS URLs hosted on `steamgriddb.com` or `*.steamgriddb.com`.
@@ -1029,9 +1030,12 @@ pub fn build_search_title_candidates(profile: &GameProfile) -> Vec<String> {
         }
         for suffix in IGNORABLE_SEARCH_SUFFIXES {
             if cleaned.len() > suffix.len() + 2
-                && cleaned[cleaned.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+                && let Some(start) = cleaned.len().checked_sub(suffix.len())
+                && cleaned
+                    .get(start..)
+                    .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix))
             {
-                cleaned = cleaned[..cleaned.len() - suffix.len()]
+                cleaned = cleaned[..start]
                     .trim_end_matches([' ', '-', '_', ':'])
                     .to_string();
             }
@@ -1619,5 +1623,16 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&dir_icon);
         let _ = fs::remove_dir_all(&dir_none);
+    }
+
+    #[test]
+    fn non_ascii_titles_and_urls_do_not_panic() {
+        assert!(!is_steam_grid_db_api_url("https://www.steamgriddb.com/ééééé"));
+        let profile = GameProfile {
+            display_name: "Pokémon Café 日本語".into(),
+            ..GameProfile::default()
+        };
+        let candidates = build_search_title_candidates(&profile);
+        assert_eq!(candidates, vec!["Pokémon Café 日本語"]);
     }
 }

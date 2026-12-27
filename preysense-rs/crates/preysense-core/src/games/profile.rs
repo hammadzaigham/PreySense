@@ -117,7 +117,8 @@ impl GameProfile {
         }
         let target = self.launch_target.as_deref().map(str::trim);
         if target.is_some_and(|t| {
-            t.len() >= 23 && t[..23].eq_ignore_ascii_case("com.epicgames.launcher:")
+            t.get(..23)
+                .is_some_and(|p| p.eq_ignore_ascii_case("com.epicgames.launcher:"))
         }) {
             return GameStorePlatform::Epic;
         }
@@ -125,7 +126,7 @@ impl GameProfile {
             return GameStorePlatform::Xbox;
         }
         if self.steam_app_id.is_some_and(|id| id > 0)
-            || target.is_some_and(|t| t.len() >= 6 && t[..6].eq_ignore_ascii_case("steam:"))
+            || target.is_some_and(|t| t.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("steam:")))
         {
             return GameStorePlatform::Steam;
         }
