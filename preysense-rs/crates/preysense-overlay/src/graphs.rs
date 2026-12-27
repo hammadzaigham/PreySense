@@ -6,6 +6,7 @@
 //! `PreySense.Overlay/HardwareOverlay.Graphs.cs`.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use preysense_config::schema::OverlaySlot;
 
@@ -261,6 +262,177 @@ pub struct GraphPlotStyle {
     pub scale: f32,
 }
 
+/// Reusable scratch arena for zero-allocation per-frame graph plotting in `OverlayRenderer`.
+#[derive(Debug, Default)]
+pub(crate) struct PlotScratch {
+    pub bounds: RectI,
+    pub corner_radius: f32,
+    pub panel_fill: RgbaColor,
+    matched_slots: Vec<usize>,
+    pub traces: Vec<ScratchTrace>,
+    pub segments: Vec<(Range<usize>, f32)>,
+    pub points: Vec<TracePoint>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ScratchTrace {
+    pub stroke_color: RgbaColor,
+    pub fill_color: RgbaColor,
+    pub stroke_width: f32,
+    pub dash_style: TraceDashStyle,
+    pub segment_start: usize,
+    pub segment_end: usize,
+}
+
+impl PlotScratch {
+    pub(crate) fn clear(&mut self) {
+        self.matched_slots.clear();
+        self.traces.clear();
+        self.segments.clear();
+        self.points.clear();
+    }
+
+    /// Populates reusable buffers for a graph plot without allocating per frame
+    /// once capacities have warmed up.
+    pub(crate) fn build(
+        &mut self,
+        store: &GraphStore,
+        bounds: RectI,
+        cells: &[GridCell],
+        row_filter: Option<i32>,
+        style: GraphPlotStyle,
+    ) -> bool {
+        self.clear();
+        if bounds.width < 2 || bounds.height < 2 {
+            return false;
+        }
+
+        let mut peak = 0.0_f32;
+        for cell in cells {
+            if let Some(target_row) = row_filter
+                && cell.row != target_row
+            {
+                continue;
+            }
+            let Some(key) = store.slot_key(cell.slot) else {
+                continue;
+            };
+            let Some(history) = store.history(key) else {
+                continue;
+            };
+            peak = accumulate_peak(peak, key, history);
+            self.matched_slots.push(cell.slot);
+        }
+
+        let series_count = self.matched_slots.len();
+        if series_count == 0 {
+            return false;
+        }
+
+        let stroke_width = (style.scale * 0.75).max(1.0);
+        let corner_radius =
+            effective_corner_radius(bounds.width, bounds.height, scale_px(style.scale, 3));
+        let baseline = bounds.bottom() as f32;
+        let height_span = (bounds.height - 1) as f32;
+        let width_f = bounds.width as f32;
+        let left_f = bounds.x as f32;
+        let denom = (GRAPH_SAMPLE_COUNT - 1) as f32;
+
+        self.bounds = bounds;
+        self.corner_radius = corner_radius;
+        self.panel_fill = style.panel_fill;
+
+        for &slot in &self.matched_slots {
+            let Some(key) = store.slot_key(slot) else {
+                continue;
+            };
+            let Some(history) = store.history(key) else {
+                continue;
+            };
+            let (stroke_color, fill_color, dash_style) =
+                trace_style_for(key.is_gpu, series_count, style);
+            let segment_start = self.segments.len();
+            let mut active_seg: Option<(usize, f32)> = None;
+
+            for (index, value) in (GRAPH_SAMPLE_COUNT - history.len()..).zip(history.iter()) {
+                let x = left_f + (index as f32) * width_f / denom;
+                if !value.is_finite() {
+                    if let Some((pt_start, first_x)) = active_seg.take() {
+                        self.segments.push((pt_start..self.points.len(), first_x));
+                    }
+                    continue;
+                }
+                let y = trace_y(baseline, height_span, peak, value);
+                let point = TracePoint { x, y };
+                if active_seg.is_some() {
+                    self.points.push(point);
+                } else {
+                    let pt_start = self.points.len();
+                    let first_x = (x - 0.5).max(left_f);
+                    self.points.push(TracePoint { x: first_x, y });
+                    self.points.push(point);
+                    active_seg = Some((pt_start, first_x));
+                }
+            }
+            if let Some((pt_start, first_x)) = active_seg.take() {
+                self.segments.push((pt_start..self.points.len(), first_x));
+            }
+            let segment_end = self.segments.len();
+
+            self.traces.push(ScratchTrace {
+                stroke_color,
+                fill_color,
+                stroke_width,
+                dash_style,
+                segment_start,
+                segment_end,
+            });
+        }
+
+        true
+    }
+}
+
+fn accumulate_peak(mut peak: f32, key: &GraphKey, history: &GraphRingBuffer) -> f32 {
+    if key.metric == "Usage" {
+        peak = peak.max(100.0);
+    }
+    for value in history.iter() {
+        if value.is_finite() {
+            peak = peak.max(value);
+        }
+    }
+    peak
+}
+
+fn trace_style_for(
+    is_gpu: bool,
+    series_count: usize,
+    style: GraphPlotStyle,
+) -> (RgbaColor, RgbaColor, TraceDashStyle) {
+    let stroke_color = if is_gpu {
+        style.gpu_color
+    } else {
+        style.cpu_color
+    };
+    let fill_color = stroke_color.with_alpha(stroke_color.a / 5);
+    let dash_style = if is_gpu && series_count > 1 {
+        TraceDashStyle::Dashed
+    } else {
+        TraceDashStyle::Solid
+    };
+    (stroke_color, fill_color, dash_style)
+}
+
+fn trace_y(baseline: f32, height_span: f32, peak: f32, value: f32) -> f32 {
+    let ratio = if peak > 0.0 {
+        (value / peak).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    baseline - ratio * height_span
+}
+
 /// Builds a render-ready graph plot spec matching `HardwareOverlay.Graphs.DrawGraphTraces`.
 ///
 /// - Shared plots (`traces.len() > 1`) render GPU traces with `TraceDashStyle::Dashed`
@@ -278,7 +450,7 @@ pub fn build_graph_plot(
         return None;
     }
 
-    let mut matched_keys = Vec::new();
+    let mut matched_keys = Vec::with_capacity(cells.len());
     let mut peak = 0.0_f32;
 
     for cell in cells {
@@ -293,14 +465,7 @@ pub fn build_graph_plot(
         let Some(history) = store.history(key) else {
             continue;
         };
-        if key.metric == "Usage" {
-            peak = peak.max(100.0);
-        }
-        for value in history.iter() {
-            if value.is_finite() {
-                peak = peak.max(value);
-            }
-        }
+        peak = accumulate_peak(peak, key, history);
         matched_keys.push(key);
     }
 
@@ -323,17 +488,8 @@ pub fn build_graph_plot(
         let Some(history) = store.history(key) else {
             continue;
         };
-        let stroke_color = if key.is_gpu {
-            style.gpu_color
-        } else {
-            style.cpu_color
-        };
-        let fill_color = stroke_color.with_alpha(stroke_color.a / 5);
-        let dash_style = if key.is_gpu && series_count > 1 {
-            TraceDashStyle::Dashed
-        } else {
-            TraceDashStyle::Solid
-        };
+        let (stroke_color, fill_color, dash_style) =
+            trace_style_for(key.is_gpu, series_count, style);
 
         let mut segments = Vec::new();
         let mut current: Option<TraceSegment> = None;
@@ -348,12 +504,7 @@ pub fn build_graph_plot(
                 continue;
             }
 
-            let ratio = if peak > 0.0 {
-                (value / peak).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let y = baseline - ratio * height_span;
+            let y = trace_y(baseline, height_span, peak, value);
             let point = TracePoint { x, y };
 
             if let Some(ref mut seg) = current {

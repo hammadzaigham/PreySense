@@ -208,16 +208,22 @@ pub struct WindowFooterSurface {
 }
 
 impl WindowFooterSurface {
-    pub fn action_rects(&self, footer_rect: DipRect) -> Vec<DipRect> {
+    fn action_metrics(&self, footer_rect: DipRect) -> (usize, f32, f32, f32) {
         let count = self.buttons.len();
         if count == 0 {
-            return Vec::new();
+            return (0, 0.0, 0.0, 0.0);
         }
         let inner_x = footer_rect.x + SpacingTokens::FOOTER_PADDING;
         let inner_y = footer_rect.y + SpacingTokens::FOOTER_PADDING;
         let inner_w = (footer_rect.width - SpacingTokens::FOOTER_PADDING * 2.0).max(0.0);
         let gap = 4.0_f32;
         let btn_w = ((inner_w - gap * (count - 1) as f32) / count as f32).max(0.0);
+        (count, inner_x, inner_y, btn_w)
+    }
+
+    pub fn action_rects(&self, footer_rect: DipRect) -> Vec<DipRect> {
+        let (count, inner_x, inner_y, btn_w) = self.action_metrics(footer_rect);
+        let gap = 4.0_f32;
         (0..count)
             .map(|i| {
                 DipRect::new(
@@ -242,7 +248,15 @@ impl WindowFooterSurface {
         locale: &str,
     ) -> Result<(), RenderError> {
         canvas.fill_rounded_rect(footer_rect, RadiiTokens::CARD, theme.card_bg)?;
-        for (btn, rect) in self.buttons.iter().zip(self.action_rects(footer_rect)) {
+        let (_, inner_x, inner_y, btn_w) = self.action_metrics(footer_rect);
+        let gap = 4.0_f32;
+        for (i, btn) in self.buttons.iter().enumerate() {
+            let rect = DipRect::new(
+                inner_x + i as f32 * (btn_w + gap),
+                inner_y,
+                btn_w,
+                SpacingTokens::STANDARD_ACTION_HEIGHT,
+            );
             btn.draw(canvas, rect, theme, locale)?;
         }
         Ok(())

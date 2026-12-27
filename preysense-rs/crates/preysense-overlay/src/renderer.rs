@@ -26,7 +26,8 @@ use preysense_platform::windows::Win32::Graphics::Direct2D::{
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_LAYER_PARAMETERS,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
     D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
-    D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1Geometry, ID2D1SolidColorBrush,
+    ID2D1StrokeStyle,
 };
 use preysense_platform::windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
@@ -39,18 +40,21 @@ use preysense_platform::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8
 use preysense_platform::windows_core::w;
 
 use crate::graphs::{
-    GRAPH_HEIGHT, GRAPH_WIDTH, GraphPlotSpec, GraphPlotStyle, GraphStore, INLINE_GRAPH_HEIGHT,
-    TraceDashStyle, build_graph_plot, effective_corner_radius,
+    GRAPH_HEIGHT, GRAPH_WIDTH, GraphPlotStyle, GraphStore, INLINE_GRAPH_HEIGHT, PlotScratch,
+    TraceDashStyle, effective_corner_radius,
 };
 use crate::layout::{
     BASE_FONT_SIZE, BASE_LINE_HEIGHT, BASE_LINE_SPACING, BASE_PAD_X, BASE_RPM_FONT_SIZE, CROSS_GAP,
     OverlayFontKind, OverlayLayoutMetrics, RectI, TextMeasurer, descriptive_label,
-    resolve_slot_metric, scale_px,
+    format_nonneg_i32, resolve_slot_metric, scale_px,
 };
 use crate::native::DibSurface;
 use crate::themes::{
     OVERLAY_BOTTOM_GLOW_COLOR, OVERLAY_TOP_GLOW_COLOR, ResolvedOverlayAppearance, RgbaColor,
 };
+
+const MAX_TEXT_LAYOUTS_PER_KIND: usize = 64;
+const MAX_CACHED_MASK_GEOMS: usize = 32;
 
 struct FontSet {
     scale_bits: u32,
@@ -58,6 +62,24 @@ struct FontSet {
     unit: IDWriteTextFormat,
     rpm_unit: IDWriteTextFormat,
     fps: IDWriteTextFormat,
+}
+
+#[derive(Clone)]
+struct CachedTextLayout {
+    layout: IDWriteTextLayout,
+    left: f32,
+    top: f32,
+    width: f32,
+    height: f32,
+}
+
+const fn font_kind_index(kind: OverlayFontKind) -> usize {
+    match kind {
+        OverlayFontKind::Value => 0,
+        OverlayFontKind::Unit => 1,
+        OverlayFontKind::RpmUnit => 2,
+        OverlayFontKind::Fps => 3,
+    }
 }
 
 /// Independent Direct2D + DirectWrite renderer dedicated strictly to the native HUD overlay.
@@ -70,10 +92,13 @@ pub struct OverlayRenderer {
     solid_brush: ID2D1SolidColorBrush,
     surface: Option<DibSurface>,
     fonts: Option<FontSet>,
-    width_cache: HashMap<(OverlayFontKind, u32, String), f32>,
+    layout_caches: [HashMap<String, CachedTextLayout>; 4],
+    mask_geom_cache: HashMap<([i32; 4], u32), ID2D1Geometry>,
+    col_x_offsets: Vec<i32>,
+    plot_scratch: PlotScratch,
     cached_fps_value: i32,
     cached_fps_scale_bits: u32,
-    cached_fps_layout: Option<(IDWriteTextLayout, f32, f32, f32, f32)>,
+    cached_fps_layout: Option<CachedTextLayout>,
 }
 
 impl std::fmt::Debug for OverlayRenderer {
@@ -147,7 +172,10 @@ impl OverlayRenderer {
                 solid_brush,
                 surface: None,
                 fonts: None,
-                width_cache: HashMap::new(),
+                layout_caches: std::array::from_fn(|_| HashMap::new()),
+                mask_geom_cache: HashMap::new(),
+                col_x_offsets: Vec::new(),
+                plot_scratch: PlotScratch::default(),
                 cached_fps_value: i32::MIN,
                 cached_fps_scale_bits: 0,
                 cached_fps_layout: None,
@@ -160,11 +188,24 @@ impl OverlayRenderer {
     }
 
     pub fn clear_caches(&mut self) {
-        self.width_cache.clear();
+        for cache in &mut self.layout_caches {
+            cache.clear();
+        }
+        self.mask_geom_cache.clear();
+        self.col_x_offsets.clear();
+        self.plot_scratch.clear();
         self.cached_fps_layout = None;
         self.cached_fps_value = i32::MIN;
         self.cached_fps_scale_bits = 0;
         self.fonts = None;
+    }
+
+    fn clear_layout_caches(&mut self) {
+        for cache in &mut self.layout_caches {
+            cache.clear();
+        }
+        self.cached_fps_layout = None;
+        self.cached_fps_value = i32::MIN;
     }
 
     fn ensure_surface(&mut self, width: i32, height: i32) -> Option<&mut DibSurface> {
@@ -181,9 +222,7 @@ impl OverlayRenderer {
     fn ensure_fonts(&mut self, scale: f32) -> Option<&FontSet> {
         let bits = scale.to_bits();
         if self.fonts.as_ref().is_none_or(|f| f.scale_bits != bits) {
-            self.width_cache.clear();
-            self.cached_fps_layout = None;
-            self.cached_fps_value = i32::MIN;
+            self.clear_layout_caches();
             let value = create_text_format(
                 &self.dwrite_factory,
                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
@@ -212,27 +251,29 @@ impl OverlayRenderer {
         self.fonts.as_ref()
     }
 
-    fn format_for(&self, kind: OverlayFontKind) -> Option<&IDWriteTextFormat> {
-        let fonts = self.fonts.as_ref()?;
-        Some(match kind {
-            OverlayFontKind::Value => &fonts.value,
-            OverlayFontKind::Unit => &fonts.unit,
-            OverlayFontKind::RpmUnit => &fonts.rpm_unit,
-            OverlayFontKind::Fps => &fonts.fps,
-        })
-    }
-
     fn make_tabular_layout(
         &self,
         text: &str,
         format: &IDWriteTextFormat,
-    ) -> Option<(IDWriteTextLayout, DWRITE_TEXT_METRICS)> {
-        let wide: Vec<u16> = text.encode_utf16().collect();
+    ) -> Option<CachedTextLayout> {
+        let mut stack_wide = [0u16; 64];
+        let mut heap_wide = Vec::new();
+        let wide: &[u16] = if text.len() <= stack_wide.len() {
+            let mut n = 0usize;
+            for code in text.encode_utf16() {
+                stack_wide[n] = code;
+                n += 1;
+            }
+            &stack_wide[..n]
+        } else {
+            heap_wide.extend(text.encode_utf16());
+            &heap_wide
+        };
         // SAFETY: Creates a DirectWrite text layout with tabular numerals applied over the full range.
         unsafe {
             let layout = self
                 .dwrite_factory
-                .CreateTextLayout(&wide, format, 4096.0, 1024.0)
+                .CreateTextLayout(wide, format, 4096.0, 1024.0)
                 .ok()?;
             if !wide.is_empty() {
                 let _ = layout.SetTypography(
@@ -245,15 +286,42 @@ impl OverlayRenderer {
             }
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics).ok()?;
-            Some((layout, metrics))
+            Some(CachedTextLayout {
+                layout,
+                left: metrics.left,
+                top: metrics.top,
+                width: metrics.widthIncludingTrailingWhitespace,
+                height: metrics.height,
+            })
         }
     }
 
-    fn ensure_fps_layout(
+    fn get_or_create_text_layout(
         &mut self,
-        fps_value: i32,
+        text: &str,
+        kind: OverlayFontKind,
         scale: f32,
-    ) -> Option<&(IDWriteTextLayout, f32, f32, f32, f32)> {
+    ) -> Option<CachedTextLayout> {
+        let _ = self.ensure_fonts(scale)?;
+        let bucket = font_kind_index(kind);
+        if let Some(cached) = self.layout_caches[bucket].get(text) {
+            return Some(cached.clone());
+        }
+        let format = match kind {
+            OverlayFontKind::Value => &self.fonts.as_ref()?.value,
+            OverlayFontKind::Unit => &self.fonts.as_ref()?.unit,
+            OverlayFontKind::RpmUnit => &self.fonts.as_ref()?.rpm_unit,
+            OverlayFontKind::Fps => &self.fonts.as_ref()?.fps,
+        };
+        let created = self.make_tabular_layout(text, format)?;
+        if self.layout_caches[bucket].len() >= MAX_TEXT_LAYOUTS_PER_KIND {
+            self.layout_caches[bucket].clear();
+        }
+        self.layout_caches[bucket].insert(text.to_owned(), created.clone());
+        Some(created)
+    }
+
+    fn ensure_fps_layout(&mut self, fps_value: i32, scale: f32) -> Option<&CachedTextLayout> {
         let bits = scale.to_bits();
         if self.cached_fps_layout.is_some()
             && self.cached_fps_value == fps_value
@@ -262,19 +330,44 @@ impl OverlayRenderer {
             return self.cached_fps_layout.as_ref();
         }
         let _ = self.ensure_fonts(scale)?;
-        let format = self.fonts.as_ref()?.fps.clone();
-        let text = fps_value.max(0).to_string();
-        let (layout, metrics) = self.make_tabular_layout(&text, &format)?;
+        let mut num_buf = [0u8; 16];
+        let text = format_nonneg_i32(fps_value, &mut num_buf);
+        let format = &self.fonts.as_ref()?.fps;
+        let cached = self.make_tabular_layout(text, format)?;
         self.cached_fps_value = fps_value;
         self.cached_fps_scale_bits = bits;
-        self.cached_fps_layout = Some((
-            layout,
-            metrics.left,
-            metrics.top,
-            metrics.widthIncludingTrailingWhitespace,
-            metrics.height,
-        ));
+        self.cached_fps_layout = Some(cached);
         self.cached_fps_layout.as_ref()
+    }
+
+    fn get_or_create_mask_geometry(
+        &mut self,
+        rect: RectI,
+        radius: f32,
+        d2d_rect: &D2D_RECT_F,
+    ) -> Option<ID2D1Geometry> {
+        let key = ([rect.x, rect.y, rect.width, rect.height], radius.to_bits());
+        if let Some(cached) = self.mask_geom_cache.get(&key) {
+            return Some(cached.clone());
+        }
+        let rr = D2D1_ROUNDED_RECT {
+            rect: *d2d_rect,
+            radiusX: radius,
+            radiusY: radius,
+        };
+        // SAFETY: `CreateRoundedRectangleGeometry` creates a device-independent geometry
+        // on this renderer's single-threaded D2D factory.
+        let geom: ID2D1Geometry = unsafe {
+            self.d2d_factory
+                .CreateRoundedRectangleGeometry(&rr)
+                .ok()?
+                .into()
+        };
+        if self.mask_geom_cache.len() >= MAX_CACHED_MASK_GEOMS {
+            self.mask_geom_cache.clear();
+        }
+        self.mask_geom_cache.insert(key, geom.clone());
+        Some(geom)
     }
 
     /// Renders one complete overlay frame into the owned premultiplied DIB surface.
@@ -350,13 +443,15 @@ impl OverlayRenderer {
 
             // 2. FPS readout centered in its panel.
             if layout.show_fps
-                && let Some((ref fps_layout, left, top, gw, gh)) = self.cached_fps_layout
+                && let Some(ref fps_cached) = self.cached_fps_layout
             {
                 let panel = layout.fps_panel_rect;
-                let dx = panel.x as f32 + (panel.width as f32 - gw) / 2.0 - left;
-                let dy = panel.y as f32 + (panel.height as f32 - gh) / 2.0 - top;
+                let dx = panel.x as f32 + (panel.width as f32 - fps_cached.width) / 2.0
+                    - fps_cached.left;
+                let dy = panel.y as f32 + (panel.height as f32 - fps_cached.height) / 2.0
+                    - fps_cached.top;
                 self.draw_text_layout(
-                    fps_layout,
+                    &fps_cached.layout,
                     dx,
                     dy,
                     appearance.text,
@@ -365,11 +460,11 @@ impl OverlayRenderer {
                 );
             }
 
-            // 3. Column X offsets.
-            let mut col_x_offsets = vec![0i32; layout.col_widths.len()];
+            // 3. Column X offsets (reused scratch buffer).
+            self.col_x_offsets.clear();
             let mut cur_x = layout.columns_start_x;
-            for (c, &cw) in layout.col_widths.iter().enumerate() {
-                col_x_offsets[c] = cur_x;
+            for &cw in &layout.col_widths {
+                self.col_x_offsets.push(cur_x);
                 cur_x += cw;
             }
 
@@ -378,21 +473,22 @@ impl OverlayRenderer {
 
             // 4. Device headers (vertical header chips).
             if layout.show_headers && layout.vertical_layout {
-                for (c, &col_x) in col_x_offsets.iter().enumerate() {
+                for c in 0..self.col_x_offsets.len() {
+                    let col_x = self.col_x_offsets[c];
                     let (has_cpu, has_gpu) =
-                        device_presence_for_col(layout, column_cpu, column_gpu, c as i32);
+                        device_presence(layout, column_cpu, column_gpu, true, c as i32);
                     let header = match (has_cpu, has_gpu) {
                         (true, false) => "CPU",
                         (false, true) => "GPU",
                         _ => continue,
                     };
-                    if let Some((tl, metrics)) = self.make_value_layout(header) {
-                        let header_x = col_x as f32
-                            + (layout.value_widths[c] as f32
-                                - metrics.widthIncludingTrailingWhitespace)
-                                / 2.0;
+                    if let Some(tl) =
+                        self.get_or_create_text_layout(header, OverlayFontKind::Value, sc)
+                    {
+                        let header_x =
+                            col_x as f32 + (layout.value_widths[c] as f32 - tl.width) / 2.0;
                         self.draw_text_layout(
-                            &tl,
+                            &tl.layout,
                             header_x,
                             text_y as f32,
                             appearance.text,
@@ -423,9 +519,11 @@ impl OverlayRenderer {
                         continue;
                     }
                     let band_y = text_y + layout.row_offsets[r];
-                    if let Some((tl, metrics)) = self.make_value_layout(label) {
+                    if let Some(tl) =
+                        self.get_or_create_text_layout(label, OverlayFontKind::Value, sc)
+                    {
                         let pads_x = scale_px(sc, BASE_PAD_X) + layout.inner_pad_x;
-                        let label_w = metrics.widthIncludingTrailingWhitespace;
+                        let label_w = tl.width;
                         let content_w = label_w.max(
                             (layout.columns_start_x
                                 - layout.left_x
@@ -434,7 +532,7 @@ impl OverlayRenderer {
                         );
                         let label_x = layout.left_x as f32 + (content_w - label_w) / 2.0;
                         self.draw_text_layout(
-                            &tl,
+                            &tl.layout,
                             label_x,
                             band_y as f32,
                             appearance.text,
@@ -446,16 +544,18 @@ impl OverlayRenderer {
             } else if layout.show_headers && !layout.vertical_layout {
                 for r in 0..layout.row_count {
                     let (has_cpu, has_gpu) =
-                        device_presence_for_row(layout, column_cpu, column_gpu, r as i32);
+                        device_presence(layout, column_cpu, column_gpu, false, r as i32);
                     let header = match (has_cpu, has_gpu) {
                         (true, false) => "CPU",
                         (false, true) => "GPU",
                         _ => continue,
                     };
                     let band_y = text_y + layout.row_offsets[r];
-                    if let Some((tl, _)) = self.make_value_layout(header) {
+                    if let Some(tl) =
+                        self.get_or_create_text_layout(header, OverlayFontKind::Value, sc)
+                    {
                         self.draw_text_layout(
-                            &tl,
+                            &tl.layout,
                             layout.left_x as f32,
                             band_y as f32,
                             appearance.text,
@@ -467,10 +567,16 @@ impl OverlayRenderer {
             }
 
             // 6. Metric values + inline horizontal graphs.
+            let plot_style = GraphPlotStyle {
+                panel_fill,
+                cpu_color: appearance.cpu_graph,
+                gpu_color: appearance.gpu_graph,
+                scale: sc,
+            };
             for (i, cell) in layout.cells.iter().enumerate() {
                 let band_offset_y = layout.row_offsets[cell.row as usize];
                 let band_y = text_y + band_offset_y;
-                let cell_x = col_x_offsets[cell.col as usize];
+                let cell_x = self.col_x_offsets[cell.col as usize];
                 let metric_text = &layout.cell_texts[i];
                 let draw_x = if layout.vertical_layout {
                     cell_x as f32
@@ -480,9 +586,11 @@ impl OverlayRenderer {
                     cell_x as f32
                 };
 
-                if let Some((tl, _)) = self.make_value_layout(&metric_text.value) {
+                if let Some(tl) =
+                    self.get_or_create_text_layout(&metric_text.value, OverlayFontKind::Value, sc)
+                {
                     self.draw_text_layout(
-                        &tl,
+                        &tl.layout,
                         draw_x,
                         band_y as f32,
                         appearance.text,
@@ -496,11 +604,11 @@ impl OverlayRenderer {
                     } else {
                         OverlayFontKind::Unit
                     };
-                    if let Some(fmt) = self.format_for(unit_kind).cloned()
-                        && let Some((tl, _)) = self.make_tabular_layout(metric_text.unit, &fmt)
+                    if let Some(tl) =
+                        self.get_or_create_text_layout(metric_text.unit, unit_kind, sc)
                     {
                         self.draw_text_layout(
-                            &tl,
+                            &tl.layout,
                             draw_x + metric_text.unit_offset,
                             band_y as f32,
                             appearance.text,
@@ -519,19 +627,11 @@ impl OverlayRenderer {
                         + layout.pad_y
                         + (scale_px(sc, BASE_LINE_HEIGHT) - graph_h) / 2;
                     let bounds = RectI::new(graph_x, graph_y, scale_px(sc, GRAPH_WIDTH), graph_h);
-                    if let Some(plot) = build_graph_plot(
-                        graphs,
-                        bounds,
-                        &[*cell],
-                        None,
-                        GraphPlotStyle {
-                            panel_fill,
-                            cpu_color: appearance.cpu_graph,
-                            gpu_color: appearance.gpu_graph,
-                            scale: sc,
-                        },
-                    ) {
-                        self.draw_graph_plot(&plot);
+                    if self
+                        .plot_scratch
+                        .build(graphs, bounds, &[*cell], None, plot_style)
+                    {
+                        self.draw_graph_plot_scratch();
                     }
                 }
             }
@@ -553,19 +653,14 @@ impl OverlayRenderer {
                         layout.text_panel_rect.width,
                         scale_px(sc, GRAPH_HEIGHT),
                     );
-                    if let Some(plot) = build_graph_plot(
+                    if self.plot_scratch.build(
                         graphs,
                         bounds,
                         &layout.cells,
                         Some(r as i32),
-                        GraphPlotStyle {
-                            panel_fill,
-                            cpu_color: appearance.cpu_graph,
-                            gpu_color: appearance.gpu_graph,
-                            scale: sc,
-                        },
+                        plot_style,
                     ) {
-                        self.draw_graph_plot(&plot);
+                        self.draw_graph_plot_scratch();
                     }
                 }
             }
@@ -576,11 +671,6 @@ impl OverlayRenderer {
         self.surface.as_ref()
     }
 
-    fn make_value_layout(&self, text: &str) -> Option<(IDWriteTextLayout, DWRITE_TEXT_METRICS)> {
-        let fmt = self.fonts.as_ref()?.value.clone();
-        self.make_tabular_layout(text, &fmt)
-    }
-
     unsafe fn set_brush(&self, color: RgbaColor) {
         // SAFETY: Updates the reusable D2D solid color brush owned by this renderer.
         unsafe {
@@ -589,7 +679,7 @@ impl OverlayRenderer {
     }
 
     unsafe fn fill_rounded_panel(
-        &self,
+        &mut self,
         rect: RectI,
         fill: RgbaColor,
         corner_radius: f32,
@@ -617,9 +707,9 @@ impl OverlayRenderer {
                 self.render_target
                     .FillRoundedRectangle(&rr, &self.solid_brush);
             }
-            if shading && let Ok(geom) = self.d2d_factory.CreateRoundedRectangleGeometry(&rr) {
-                let mask_geom: preysense_platform::windows::Win32::Graphics::Direct2D::ID2D1Geometry =
-                    geom.into();
+            if shading
+                && let Some(mask_geom) = self.get_or_create_mask_geometry(rect, radius, &d2d_rect)
+            {
                 let layer_params = D2D1_LAYER_PARAMETERS {
                     contentBounds: d2d_rect,
                     geometricMask: std::mem::ManuallyDrop::new(Some(mask_geom)),
@@ -691,33 +781,36 @@ impl OverlayRenderer {
         }
     }
 
-    unsafe fn draw_graph_plot(&self, plot: &GraphPlotSpec) {
+    unsafe fn draw_graph_plot_scratch(&mut self) {
+        let bounds = self.plot_scratch.bounds;
+        let corner_radius = self.plot_scratch.corner_radius;
+        let panel_fill = self.plot_scratch.panel_fill;
         let d2d_rect = D2D_RECT_F {
-            left: plot.bounds.x as f32,
-            top: plot.bounds.y as f32,
-            right: plot.bounds.right() as f32,
-            bottom: plot.bounds.bottom() as f32,
+            left: bounds.x as f32,
+            top: bounds.y as f32,
+            right: bounds.right() as f32,
+            bottom: bounds.bottom() as f32,
         };
         let rr = D2D1_ROUNDED_RECT {
             rect: d2d_rect,
-            radiusX: plot.corner_radius,
-            radiusY: plot.corner_radius,
+            radiusX: corner_radius,
+            radiusY: corner_radius,
         };
-        let baseline = plot.bounds.bottom() as f32;
+        let baseline = bounds.bottom() as f32;
 
         // SAFETY: Draws rounded plot clipped strictly to its border geometry inside `BeginDraw`.
         unsafe {
-            let Ok(clip_geom) = self.d2d_factory.CreateRoundedRectangleGeometry(&rr) else {
+            let Some(mask_geom) =
+                self.get_or_create_mask_geometry(bounds, corner_radius, &d2d_rect)
+            else {
                 return;
             };
-            if plot.panel_fill.a > 0 {
-                self.set_brush(plot.panel_fill);
+            if panel_fill.a > 0 {
+                self.set_brush(panel_fill);
                 self.render_target
                     .FillRoundedRectangle(&rr, &self.solid_brush);
             }
 
-            let mask_geom: preysense_platform::windows::Win32::Graphics::Direct2D::ID2D1Geometry =
-                clip_geom.into();
             let layer_params = D2D1_LAYER_PARAMETERS {
                 contentBounds: d2d_rect,
                 geometricMask: std::mem::ManuallyDrop::new(Some(mask_geom)),
@@ -726,8 +819,8 @@ impl OverlayRenderer {
             };
             self.render_target.PushLayer(&layer_params, None);
 
-            for trace in &plot.traces {
-                if trace.segments.is_empty() {
+            for trace in &self.plot_scratch.traces {
+                if trace.segment_start >= trace.segment_end {
                     continue;
                 }
                 if let (Ok(outline_geom), Ok(area_geom)) = (
@@ -737,11 +830,14 @@ impl OverlayRenderer {
                     (outline_geom.Open(), area_geom.Open())
                 {
                     area_sink.SetFillMode(D2D1_FILL_MODE_WINDING);
-                    for seg in &trace.segments {
-                        let Some(&first) = seg.points.first() else {
+                    for (pt_range, first_x) in
+                        &self.plot_scratch.segments[trace.segment_start..trace.segment_end]
+                    {
+                        let pts = &self.plot_scratch.points[pt_range.clone()];
+                        let Some(&first) = pts.first() else {
                             continue;
                         };
-                        let Some(&last) = seg.points.last() else {
+                        let Some(&last) = pts.last() else {
                             continue;
                         };
                         let start = Vector2 {
@@ -750,7 +846,7 @@ impl OverlayRenderer {
                         };
                         outline_sink.BeginFigure(start, D2D1_FIGURE_BEGIN_HOLLOW);
                         area_sink.BeginFigure(start, D2D1_FIGURE_BEGIN_FILLED);
-                        for pt in &seg.points[1..] {
+                        for pt in &pts[1..] {
                             let v = Vector2 { x: pt.x, y: pt.y };
                             outline_sink.AddLine(v);
                             area_sink.AddLine(v);
@@ -761,7 +857,7 @@ impl OverlayRenderer {
                             y: baseline,
                         });
                         area_sink.AddLine(Vector2 {
-                            x: seg.first_x,
+                            x: *first_x,
                             y: baseline,
                         });
                         area_sink.EndFigure(D2D1_FIGURE_END_CLOSED);
@@ -800,29 +896,13 @@ impl TextMeasurer for OverlayRenderer {
         if text.is_empty() {
             return 0.0;
         }
-        let key = (kind, scale.to_bits(), text.to_owned());
-        if let Some(&cached) = self.width_cache.get(&key) {
-            return cached;
-        }
-        if self.width_cache.len() >= 128 {
-            self.width_cache.clear();
-        }
-        let Some(_) = self.ensure_fonts(scale) else {
-            return 0.0;
-        };
-        let Some(fmt) = self.format_for(kind).cloned() else {
-            return 0.0;
-        };
-        let width = self
-            .make_tabular_layout(text, &fmt)
-            .map_or(0.0, |(_, m)| m.widthIncludingTrailingWhitespace);
-        self.width_cache.insert(key, width);
-        width
+        self.get_or_create_text_layout(text, kind, scale)
+            .map_or(0.0, |tl| tl.width)
     }
 
     fn measure_fps_bounds(&mut self, fps_value: i32, scale: f32) -> (f32, f32) {
         self.ensure_fps_layout(fps_value, scale)
-            .map_or((0.0, 0.0), |(_, _, _, w, h)| (*w, *h))
+            .map_or((0.0, 0.0), |tl| (tl.width, tl.height))
     }
 }
 
@@ -847,41 +927,18 @@ fn create_text_format(
     }
 }
 
-fn device_presence_for_col(
+fn device_presence(
     layout: &OverlayLayoutMetrics,
     column_cpu: &[String],
     column_gpu: &[String],
-    col: i32,
+    by_col: bool,
+    index: i32,
 ) -> (bool, bool) {
     let mut has_cpu = false;
     let mut has_gpu = false;
     for cell in &layout.cells {
-        if cell.col != col {
-            continue;
-        }
-        let (m, is_gpu) = resolve_slot_metric(column_cpu, column_gpu, cell.slot);
-        if m == "None" {
-            continue;
-        }
-        if is_gpu {
-            has_gpu = true;
-        } else {
-            has_cpu = true;
-        }
-    }
-    (has_cpu, has_gpu)
-}
-
-fn device_presence_for_row(
-    layout: &OverlayLayoutMetrics,
-    column_cpu: &[String],
-    column_gpu: &[String],
-    row: i32,
-) -> (bool, bool) {
-    let mut has_cpu = false;
-    let mut has_gpu = false;
-    for cell in &layout.cells {
-        if cell.row != row {
+        let cell_idx = if by_col { cell.col } else { cell.row };
+        if cell_idx != index {
             continue;
         }
         let (m, is_gpu) = resolve_slot_metric(column_cpu, column_gpu, cell.slot);

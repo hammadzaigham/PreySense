@@ -157,7 +157,8 @@ impl FrameTimestampBuffer {
         let cutoff = newest.saturating_sub(qpc_frequency);
         let mut count = 1usize;
         let mut oldest = newest;
-        let mut deltas_ms = Vec::with_capacity(self.filled.saturating_sub(1));
+        let mut deltas_ms = [0.0_f64; ROLLING_WINDOW_SIZE];
+        let mut delta_count = 0usize;
         let mut prev = newest;
         let freq_f = qpc_frequency as f64;
 
@@ -168,7 +169,8 @@ impl FrameTimestampBuffer {
                 break;
             }
             if prev > t {
-                deltas_ms.push(((prev - t) as f64 * 1000.0) / freq_f);
+                deltas_ms[delta_count] = ((prev - t) as f64 * 1000.0) / freq_f;
+                delta_count += 1;
             }
             prev = t;
             oldest = t;
@@ -188,16 +190,17 @@ impl FrameTimestampBuffer {
             return None;
         }
         let frame_time_ms = 1000.0 / fps;
-        let avg_frame_time_ms = if !deltas_ms.is_empty() {
-            deltas_ms.iter().sum::<f64>() / deltas_ms.len() as f64
+        let deltas = &mut deltas_ms[..delta_count];
+        let avg_frame_time_ms = if !deltas.is_empty() {
+            deltas.iter().sum::<f64>() / deltas.len() as f64
         } else {
             frame_time_ms
         };
 
-        let one_percent_low_fps = if deltas_ms.len() >= 2 {
-            deltas_ms.sort_by(|a, b| a.total_cmp(b));
-            let idx = (((deltas_ms.len() - 1) as f64) * 0.99).ceil() as usize;
-            let p99_ms = deltas_ms[idx.min(deltas_ms.len() - 1)];
+        let one_percent_low_fps = if deltas.len() >= 2 {
+            deltas.sort_unstable_by(f64::total_cmp);
+            let idx = (((deltas.len() - 1) as f64) * 0.99).ceil() as usize;
+            let p99_ms = deltas[idx.min(deltas.len() - 1)];
             if p99_ms.is_finite() && p99_ms > 0.0 {
                 Some(1000.0 / p99_ms)
             } else {
@@ -355,6 +358,7 @@ struct SessionHandles {
     session_handle: CONTROLTRACE_HANDLE,
     trace_handle: PROCESSTRACE_HANDLE,
     worker: Option<JoinHandle<()>>,
+    flush_props: Option<Box<SessionPropertiesBuffer>>,
 }
 
 impl Default for SessionHandles {
@@ -363,6 +367,7 @@ impl Default for SessionHandles {
             session_handle: CONTROLTRACE_HANDLE { Value: 0 },
             trace_handle: PROCESSTRACE_HANDLE { Value: 0 },
             worker: None,
+            flush_props: None,
         }
     }
 }
@@ -474,7 +479,6 @@ impl EtwFpsMonitor {
 
             force_stop_stale_session();
 
-            let session_name_w = encode_wide_null(SESSION_NAME);
             let mut props_buf = build_session_properties_buffer();
             let mut session_handle = CONTROLTRACE_HANDLE { Value: 0 };
 
@@ -483,7 +487,7 @@ impl EtwFpsMonitor {
             let mut status = unsafe {
                 StartTraceW(
                     &mut session_handle,
-                    PCWSTR(session_name_w.as_ptr()),
+                    SESSION_NAME_PCWSTR,
                     &mut props_buf.props,
                 )
             };
@@ -494,7 +498,7 @@ impl EtwFpsMonitor {
                 let query_status = unsafe {
                     ControlTraceW(
                         CONTROLTRACE_HANDLE { Value: 0 },
-                        PCWSTR(session_name_w.as_ptr()),
+                        SESSION_NAME_PCWSTR,
                         &mut query_buf.props,
                         EVENT_TRACE_CONTROL_QUERY,
                     )
@@ -522,7 +526,7 @@ impl EtwFpsMonitor {
                 apply_kernel_filters(session_handle, active_pid);
             }
 
-            let mut logger_name_w = encode_wide_null(SESSION_NAME);
+            let mut logger_name_w = SESSION_NAME_WIDE;
             let raw_ctx = Arc::into_raw(Arc::clone(&self.shared)) as *mut c_void;
             // SAFETY: `RawEventTraceLogfileW` is POD with zeroed unused fields and
             // exact Windows x64 ABI layout verified by compile-time assertions.
@@ -545,11 +549,7 @@ impl EtwFpsMonitor {
                 let mut stop_buf = build_session_properties_buffer();
                 // SAFETY: Stops the session we just acquired so nothing leaks.
                 unsafe {
-                    let _ = StopTraceW(
-                        session_handle,
-                        PCWSTR(session_name_w.as_ptr()),
-                        &mut stop_buf.props,
-                    );
+                    let _ = StopTraceW(session_handle, SESSION_NAME_PCWSTR, &mut stop_buf.props);
                 }
                 return Err(ERROR_WMI_INSTANCE_NOT_FOUND.0);
             }
@@ -574,6 +574,7 @@ impl EtwFpsMonitor {
                     handles.session_handle = session_handle;
                     handles.trace_handle = trace_handle;
                     handles.worker = Some(join);
+                    handles.flush_props = Some(props_buf);
                     self.running.store(true, Ordering::Release);
                 }
                 Err(_) => {
@@ -585,11 +586,8 @@ impl EtwFpsMonitor {
                     let mut stop_buf = build_session_properties_buffer();
                     // SAFETY: Clean up the orphaned session handle.
                     unsafe {
-                        let _ = StopTraceW(
-                            session_handle,
-                            PCWSTR(session_name_w.as_ptr()),
-                            &mut stop_buf.props,
-                        );
+                        let _ =
+                            StopTraceW(session_handle, SESSION_NAME_PCWSTR, &mut stop_buf.props);
                     }
                     return Err(ERROR_WMI_INSTANCE_NOT_FOUND.0);
                 }
@@ -609,15 +607,19 @@ impl EtwFpsMonitor {
     /// Flushes pending real-time buffers. Called only by the shared 1 s telemetry
     /// producer — no independent flush timer exists.
     pub fn flush_pending_frames(&self) {
-        let handles = self.session_gate.lock().unwrap_or_else(|e| e.into_inner());
-        if self.shared.stopped.load(Ordering::Acquire) || handles.session_handle.Value == 0 {
+        let mut handles = self.session_gate.lock().unwrap_or_else(|e| e.into_inner());
+        let session_handle = handles.session_handle;
+        if self.shared.stopped.load(Ordering::Acquire) || session_handle.Value == 0 {
             return;
         }
-        let mut props_buf = build_session_properties_buffer();
+        let props_buf = handles
+            .flush_props
+            .get_or_insert_with(build_session_properties_buffer);
+        reset_session_properties_buffer(props_buf);
         // SAFETY: `props_buf` is a valid, 8-byte-aligned `EVENT_TRACE_PROPERTIES` buffer.
         unsafe {
             let _ = ControlTraceW(
-                handles.session_handle,
+                session_handle,
                 PCWSTR::null(),
                 &mut props_buf.props,
                 EVENT_TRACE_CONTROL_FLUSH,
@@ -646,7 +648,7 @@ impl EtwFpsMonitor {
     /// Cleanly tears down the trace handle, stops the ETW session, and joins the
     /// worker thread. Safe to call multiple times or on an unstarted monitor.
     pub fn stop(&self) {
-        let (trace_handle, session_handle, worker) = {
+        let (trace_handle, session_handle, worker, flush_props) = {
             let mut handles = self.session_gate.lock().unwrap_or_else(|e| e.into_inner());
             if self.shared.stopped.swap(true, Ordering::AcqRel) {
                 return;
@@ -656,7 +658,8 @@ impl EtwFpsMonitor {
             let sh = handles.session_handle;
             handles.session_handle = CONTROLTRACE_HANDLE { Value: 0 };
             let w = handles.worker.take();
-            (th, sh, w)
+            let fp = handles.flush_props.take();
+            (th, sh, w, fp)
         };
 
         if trace_handle.Value != 0 && trace_handle.Value != INVALID_PROCESSTRACE_HANDLE {
@@ -666,15 +669,11 @@ impl EtwFpsMonitor {
             }
         }
         if session_handle.Value != 0 {
-            let session_name_w = encode_wide_null(SESSION_NAME);
-            let mut props_buf = build_session_properties_buffer();
+            let mut props_buf = flush_props.unwrap_or_else(build_session_properties_buffer);
+            reset_session_properties_buffer(&mut props_buf);
             // SAFETY: Stops the ETW session owned by this monitor.
             unsafe {
-                let _ = StopTraceW(
-                    session_handle,
-                    PCWSTR(session_name_w.as_ptr()),
-                    &mut props_buf.props,
-                );
+                let _ = StopTraceW(session_handle, SESSION_NAME_PCWSTR, &mut props_buf.props);
             }
         }
         if let Some(join) = worker {
@@ -825,25 +824,24 @@ fn enable_provider_with_filters(
 }
 
 fn force_stop_stale_session() {
-    let session_name_w = encode_wide_null(SESSION_NAME);
     let mut ctrl_buf = build_session_properties_buffer();
     // SAFETY: Attempts to stop any orphaned session with the same name before starting.
     let status: WIN32_ERROR = unsafe {
         ControlTraceW(
             CONTROLTRACE_HANDLE { Value: 0 },
-            PCWSTR(session_name_w.as_ptr()),
+            SESSION_NAME_PCWSTR,
             &mut ctrl_buf.props,
             EVENT_TRACE_CONTROL_STOP,
         )
     };
     if status != ERROR_SUCCESS && status != ERROR_WMI_INSTANCE_NOT_FOUND {
-        let mut stop_buf = build_session_properties_buffer();
+        reset_session_properties_buffer(&mut ctrl_buf);
         // SAFETY: Fallback StopTraceW call for stale session cleanup.
         unsafe {
             let _ = StopTraceW(
                 CONTROLTRACE_HANDLE { Value: 0 },
-                PCWSTR(session_name_w.as_ptr()),
-                &mut stop_buf.props,
+                SESSION_NAME_PCWSTR,
+                &mut ctrl_buf.props,
             );
         }
     }
@@ -867,32 +865,50 @@ const _: () = {
 };
 
 fn build_session_properties_buffer() -> Box<SessionPropertiesBuffer> {
-    let total_size = size_of::<SessionPropertiesBuffer>();
-    let logger_offset = offset_of!(SessionPropertiesBuffer, logger_name);
-    Box::new(SessionPropertiesBuffer {
-        props: EVENT_TRACE_PROPERTIES {
-            Wnode: WNODE_HEADER {
-                BufferSize: total_size as u32,
-                Flags: WNODE_FLAG_TRACED_GUID,
-                ClientContext: 0,
-                ..Default::default()
-            },
-            LogFileMode: EVENT_TRACE_REAL_TIME_MODE,
-            LogFileNameOffset: 0,
-            LoggerNameOffset: logger_offset as u32,
-            BufferSize: 8,
-            MinimumBuffers: 8,
-            MaximumBuffers: 16,
-            ..Default::default()
-        },
+    let mut buf = Box::new(SessionPropertiesBuffer {
+        props: EVENT_TRACE_PROPERTIES::default(),
         logger_name: [0; MAX_SESSION_NAME_CHARS],
         log_file_name: [0; MAX_SESSION_NAME_CHARS],
-    })
+    });
+    reset_session_properties_buffer(&mut buf);
+    buf
 }
 
-fn encode_wide_null(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
+fn reset_session_properties_buffer(buf: &mut SessionPropertiesBuffer) {
+    let total_size = size_of::<SessionPropertiesBuffer>();
+    let logger_offset = offset_of!(SessionPropertiesBuffer, logger_name);
+    buf.props = EVENT_TRACE_PROPERTIES {
+        Wnode: WNODE_HEADER {
+            BufferSize: total_size as u32,
+            Flags: WNODE_FLAG_TRACED_GUID,
+            ClientContext: 0,
+            ..Default::default()
+        },
+        LogFileMode: EVENT_TRACE_REAL_TIME_MODE,
+        LogFileNameOffset: 0,
+        LoggerNameOffset: logger_offset as u32,
+        BufferSize: 8,
+        MinimumBuffers: 8,
+        MaximumBuffers: 16,
+        ..Default::default()
+    };
+    buf.logger_name[0] = 0;
+    buf.log_file_name[0] = 0;
 }
+
+const SESSION_NAME_WIDE: [u16; SESSION_NAME.len() + 1] = {
+    let bytes = SESSION_NAME.as_bytes();
+    let mut out = [0u16; SESSION_NAME.len() + 1];
+    let mut i = 0;
+    while i < bytes.len() {
+        assert!(bytes[i] < 0x80, "SESSION_NAME must be ASCII");
+        out[i] = bytes[i] as u16;
+        i += 1;
+    }
+    out
+};
+
+const SESSION_NAME_PCWSTR: PCWSTR = PCWSTR(SESSION_NAME_WIDE.as_ptr());
 
 #[link(name = "kernel32")]
 unsafe extern "system" {

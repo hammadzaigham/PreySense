@@ -140,30 +140,22 @@ impl RgbKeyboardCanvas {
                 self.selected_cell = Some(cell);
                 self.selected_zone = target_zone;
             }
-            KeyboardEditTool::Paint => {
+            KeyboardEditTool::Paint | KeyboardEditTool::Erase => {
+                let color = if self.tool == KeyboardEditTool::Paint {
+                    paint_color
+                } else {
+                    LightingRgb::BLACK
+                };
                 if let Some(z) = target_zone {
                     for p in &self.placements {
                         if self.zone_for_raw_x(p.bounds.center_x() / PH1671_SCALE) == Some(z)
                             && p.cell < CELL_COUNT
                         {
-                            self.live_frame[p.cell] = paint_color;
+                            self.live_frame[p.cell] = color;
                         }
                     }
                 } else if cell < CELL_COUNT {
-                    self.live_frame[cell] = paint_color;
-                }
-            }
-            KeyboardEditTool::Erase => {
-                if let Some(z) = target_zone {
-                    for p in &self.placements {
-                        if self.zone_for_raw_x(p.bounds.center_x() / PH1671_SCALE) == Some(z)
-                            && p.cell < CELL_COUNT
-                        {
-                            self.live_frame[p.cell] = LightingRgb::BLACK;
-                        }
-                    }
-                } else if cell < CELL_COUNT {
-                    self.live_frame[cell] = LightingRgb::BLACK;
+                    self.live_frame[cell] = color;
                 }
             }
             KeyboardEditTool::Eyedropper => {}

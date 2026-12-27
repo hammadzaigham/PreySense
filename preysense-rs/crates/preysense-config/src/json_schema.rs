@@ -1461,45 +1461,92 @@ fn nullable_ref(def_name: &str) -> Value {
     Value::Object(m)
 }
 
-fn bool_schema(default: Option<bool>) -> Value {
+fn type_map(ty: &str, nullable: bool) -> Map<String, Value> {
     let mut m = Map::new();
-    m.insert("type".to_owned(), Value::from("boolean"));
+    let ty_val = if nullable {
+        Value::Array(vec![Value::from(ty), Value::from("null")])
+    } else {
+        Value::from(ty)
+    };
+    m.insert("type".to_owned(), ty_val);
+    m
+}
+
+fn insert_default<T: Into<Value>>(m: &mut Map<String, Value>, default: Option<T>) {
     if let Some(d) = default {
-        m.insert("default".to_owned(), Value::Bool(d));
+        m.insert("default".to_owned(), d.into());
     }
+}
+
+fn int_schema(nullable: bool, min: Option<i64>, max: Option<i64>, default: Option<i64>) -> Value {
+    let mut m = type_map("integer", nullable);
+    if let Some(lo) = min {
+        m.insert("minimum".to_owned(), Value::from(lo));
+    }
+    if let Some(hi) = max {
+        m.insert("maximum".to_owned(), Value::from(hi));
+    }
+    insert_default(&mut m, default);
     Value::Object(m)
 }
 
-fn nullable_bool() -> Value {
+fn enum_schema<T: Copy + Into<Value>>(
+    ty: &str,
+    nullable: bool,
+    values: &[T],
+    default: Option<T>,
+) -> Value {
+    let mut m = type_map(ty, nullable);
+    let mut vals: Vec<Value> = values.iter().map(|v| (*v).into()).collect();
+    if nullable {
+        vals.push(Value::Null);
+    }
+    m.insert("enum".to_owned(), Value::Array(vals));
+    insert_default(&mut m, default);
+    Value::Object(m)
+}
+
+fn sparse_override_schema(inner: Value) -> Value {
+    let mut disabled = Map::new();
+    disabled.insert("const".to_owned(), Value::from("disabled"));
+    let mut null_schema = Map::new();
+    null_schema.insert("type".to_owned(), Value::from("null"));
     let mut m = Map::new();
     m.insert(
-        "type".to_owned(),
-        Value::Array(vec![Value::from("boolean"), Value::from("null")]),
+        "oneOf".to_owned(),
+        Value::Array(vec![
+            inner,
+            Value::Object(disabled),
+            Value::Object(null_schema),
+        ]),
     );
     Value::Object(m)
 }
 
+fn bool_schema(default: Option<bool>) -> Value {
+    let mut m = type_map("boolean", false);
+    insert_default(&mut m, default);
+    Value::Object(m)
+}
+
+fn nullable_bool() -> Value {
+    Value::Object(type_map("boolean", true))
+}
+
 fn string_schema(default: Option<&str>, format: Option<&str>, min_len: Option<usize>) -> Value {
-    let mut m = Map::new();
-    m.insert("type".to_owned(), Value::from("string"));
+    let mut m = type_map("string", false);
     if let Some(f) = format {
         m.insert("format".to_owned(), Value::from(f));
     }
     if let Some(n) = min_len {
         m.insert("minLength".to_owned(), Value::from(n));
     }
-    if let Some(d) = default {
-        m.insert("default".to_owned(), Value::from(d));
-    }
+    insert_default(&mut m, default);
     Value::Object(m)
 }
 
 fn nullable_string(format: Option<&str>) -> Value {
-    let mut m = Map::new();
-    m.insert(
-        "type".to_owned(),
-        Value::Array(vec![Value::from("string"), Value::from("null")]),
-    );
+    let mut m = type_map("string", true);
     if let Some(f) = format {
         m.insert("format".to_owned(), Value::from(f));
     }
@@ -1507,157 +1554,58 @@ fn nullable_string(format: Option<&str>) -> Value {
 }
 
 fn hex_color_schema(default: Option<&str>) -> Value {
-    let mut m = Map::new();
-    m.insert("type".to_owned(), Value::from("string"));
+    let mut m = type_map("string", false);
     m.insert("pattern".to_owned(), Value::from(HEX_COLOR_PATTERN));
-    if let Some(d) = default {
-        m.insert("default".to_owned(), Value::from(d));
-    }
+    insert_default(&mut m, default);
     Value::Object(m)
 }
 
 fn enum_str_schema(values: &[&str], default: Option<&str>) -> Value {
-    let mut m = Map::new();
-    m.insert("type".to_owned(), Value::from("string"));
-    m.insert(
-        "enum".to_owned(),
-        Value::Array(values.iter().map(|s| Value::from(*s)).collect()),
-    );
-    if let Some(d) = default {
-        m.insert("default".to_owned(), Value::from(d));
-    }
-    Value::Object(m)
+    enum_schema("string", false, values, default)
 }
 
 fn nullable_enum_str_schema(values: &[&str]) -> Value {
-    let mut vals: Vec<Value> = values.iter().map(|s| Value::from(*s)).collect();
-    vals.push(Value::Null);
-    let mut m = Map::new();
-    m.insert(
-        "type".to_owned(),
-        Value::Array(vec![Value::from("string"), Value::from("null")]),
-    );
-    m.insert("enum".to_owned(), Value::Array(vals));
-    Value::Object(m)
+    enum_schema("string", true, values, None)
 }
 
 fn int_unbounded(default: Option<i64>) -> Value {
-    let mut m = Map::new();
-    m.insert("type".to_owned(), Value::from("integer"));
-    if let Some(d) = default {
-        m.insert("default".to_owned(), Value::from(d));
-    }
-    Value::Object(m)
+    int_schema(false, None, None, default)
 }
 
 fn nullable_int_unbounded() -> Value {
-    let mut m = Map::new();
-    m.insert(
-        "type".to_owned(),
-        Value::Array(vec![Value::from("integer"), Value::from("null")]),
-    );
-    Value::Object(m)
+    int_schema(true, None, None, None)
 }
 
 fn int_min(min: i64, default: Option<i64>) -> Value {
-    let mut m = Map::new();
-    m.insert("type".to_owned(), Value::from("integer"));
-    m.insert("minimum".to_owned(), Value::from(min));
-    if let Some(d) = default {
-        m.insert("default".to_owned(), Value::from(d));
-    }
-    Value::Object(m)
+    int_schema(false, Some(min), None, default)
 }
 
 fn nullable_int_min(min: i64) -> Value {
-    let mut m = Map::new();
-    m.insert(
-        "type".to_owned(),
-        Value::Array(vec![Value::from("integer"), Value::from("null")]),
-    );
-    m.insert("minimum".to_owned(), Value::from(min));
-    Value::Object(m)
+    int_schema(true, Some(min), None, None)
 }
 
 fn int_range(min: i64, max: i64, default: Option<i64>) -> Value {
-    let mut m = Map::new();
-    m.insert("type".to_owned(), Value::from("integer"));
-    m.insert("minimum".to_owned(), Value::from(min));
-    m.insert("maximum".to_owned(), Value::from(max));
-    if let Some(d) = default {
-        m.insert("default".to_owned(), Value::from(d));
-    }
-    Value::Object(m)
+    int_schema(false, Some(min), Some(max), default)
 }
 
 fn nullable_int_range(min: i64, max: i64) -> Value {
-    let mut m = Map::new();
-    m.insert(
-        "type".to_owned(),
-        Value::Array(vec![Value::from("integer"), Value::from("null")]),
-    );
-    m.insert("minimum".to_owned(), Value::from(min));
-    m.insert("maximum".to_owned(), Value::from(max));
-    Value::Object(m)
+    int_schema(true, Some(min), Some(max), None)
 }
 
 fn int_enum_schema(values: &[i64], default: Option<i64>) -> Value {
-    let mut m = Map::new();
-    m.insert("type".to_owned(), Value::from("integer"));
-    m.insert(
-        "enum".to_owned(),
-        Value::Array(values.iter().map(|n| Value::from(*n)).collect()),
-    );
-    if let Some(d) = default {
-        m.insert("default".to_owned(), Value::from(d));
-    }
-    Value::Object(m)
+    enum_schema("integer", false, values, default)
 }
 
 fn nullable_int_enum_schema(values: &[i64]) -> Value {
-    let mut vals: Vec<Value> = values.iter().map(|n| Value::from(*n)).collect();
-    vals.push(Value::Null);
-    let mut m = Map::new();
-    m.insert(
-        "type".to_owned(),
-        Value::Array(vec![Value::from("integer"), Value::from("null")]),
-    );
-    m.insert("enum".to_owned(), Value::Array(vals));
-    Value::Object(m)
+    enum_schema("integer", true, values, None)
 }
 
 fn sparse_override_int(min: i64, max: i64) -> Value {
-    let mut disabled = Map::new();
-    disabled.insert("const".to_owned(), Value::from("disabled"));
-    let mut null_schema = Map::new();
-    null_schema.insert("type".to_owned(), Value::from("null"));
-    let mut m = Map::new();
-    m.insert(
-        "oneOf".to_owned(),
-        Value::Array(vec![
-            int_range(min, max, None),
-            Value::Object(disabled),
-            Value::Object(null_schema),
-        ]),
-    );
-    Value::Object(m)
+    sparse_override_schema(int_range(min, max, None))
 }
 
 fn sparse_override_enum(values: &[&str]) -> Value {
-    let mut disabled = Map::new();
-    disabled.insert("const".to_owned(), Value::from("disabled"));
-    let mut null_schema = Map::new();
-    null_schema.insert("type".to_owned(), Value::from("null"));
-    let mut m = Map::new();
-    m.insert(
-        "oneOf".to_owned(),
-        Value::Array(vec![
-            enum_str_schema(values, None),
-            Value::Object(disabled),
-            Value::Object(null_schema),
-        ]),
-    );
-    Value::Object(m)
+    sparse_override_schema(enum_str_schema(values, None))
 }
 
 // ---------------------------------------------------------------------------
@@ -3443,12 +3391,45 @@ fn reject_unknown_keys(
     }
 }
 
-fn check_opt_bool(obj: &Map<String, Value>, key: &str, path: &str, errors: &mut Vec<String>) {
+fn check_opt_type(
+    obj: &Map<String, Value>,
+    key: &str,
+    nullable: bool,
+    is_valid: fn(&Value) -> bool,
+    expected: &str,
+    path: &str,
+    errors: &mut Vec<String>,
+) {
     if let Some(v) = obj.get(key)
-        && !v.is_boolean()
+        && !(nullable && v.is_null())
+        && !is_valid(v)
     {
-        errors.push(format!("{path}: must be a boolean"));
+        errors.push(format!("{path}: must be {expected}"));
     }
+}
+
+fn check_opt_non_null(
+    obj: &Map<String, Value>,
+    key: &str,
+    check: impl FnOnce(&Map<String, Value>, &str),
+) {
+    if let Some(v) = obj.get(key)
+        && !v.is_null()
+    {
+        check(obj, key);
+    }
+}
+
+fn check_opt_bool(obj: &Map<String, Value>, key: &str, path: &str, errors: &mut Vec<String>) {
+    check_opt_type(
+        obj,
+        key,
+        false,
+        Value::is_boolean,
+        "a boolean",
+        path,
+        errors,
+    );
 }
 
 fn check_opt_nullable_bool(
@@ -3457,20 +3438,19 @@ fn check_opt_nullable_bool(
     path: &str,
     errors: &mut Vec<String>,
 ) {
-    if let Some(v) = obj.get(key)
-        && !v.is_null()
-        && !v.is_boolean()
-    {
-        errors.push(format!("{path}: must be a boolean or null"));
-    }
+    check_opt_type(
+        obj,
+        key,
+        true,
+        Value::is_boolean,
+        "a boolean or null",
+        path,
+        errors,
+    );
 }
 
 fn check_opt_string(obj: &Map<String, Value>, key: &str, path: &str, errors: &mut Vec<String>) {
-    if let Some(v) = obj.get(key)
-        && !v.is_string()
-    {
-        errors.push(format!("{path}: must be a string"));
-    }
+    check_opt_type(obj, key, false, Value::is_string, "a string", path, errors);
 }
 
 fn check_opt_nullable_string(
@@ -3479,12 +3459,15 @@ fn check_opt_nullable_string(
     path: &str,
     errors: &mut Vec<String>,
 ) {
-    if let Some(v) = obj.get(key)
-        && !v.is_null()
-        && !v.is_string()
-    {
-        errors.push(format!("{path}: must be a string or null"));
-    }
+    check_opt_type(
+        obj,
+        key,
+        true,
+        Value::is_string,
+        "a string or null",
+        path,
+        errors,
+    );
 }
 
 fn check_opt_hex(obj: &Map<String, Value>, key: &str, path: &str, errors: &mut Vec<String>) {
@@ -3520,19 +3503,15 @@ fn check_opt_nullable_enum(
     path: &str,
     errors: &mut Vec<String>,
 ) {
-    if let Some(v) = obj.get(key)
-        && !v.is_null()
-    {
-        check_opt_enum(obj, key, allowed, path, errors);
-    }
+    check_opt_non_null(obj, key, |o, k| check_opt_enum(o, k, allowed, path, errors));
+}
+
+fn is_exact_i64(v: &Value) -> bool {
+    exact_i64(v).is_some()
 }
 
 fn check_opt_int(obj: &Map<String, Value>, key: &str, path: &str, errors: &mut Vec<String>) {
-    if let Some(v) = obj.get(key)
-        && exact_i64(v).is_none()
-    {
-        errors.push(format!("{path}: must be an integer"));
-    }
+    check_opt_type(obj, key, false, is_exact_i64, "an integer", path, errors);
 }
 
 fn check_opt_nullable_int(
@@ -3541,11 +3520,33 @@ fn check_opt_nullable_int(
     path: &str,
     errors: &mut Vec<String>,
 ) {
-    if let Some(v) = obj.get(key)
-        && !v.is_null()
-        && exact_i64(v).is_none()
-    {
-        errors.push(format!("{path}: must be an integer or null"));
+    check_opt_type(
+        obj,
+        key,
+        true,
+        is_exact_i64,
+        "an integer or null",
+        path,
+        errors,
+    );
+}
+
+fn check_opt_int_pred(
+    obj: &Map<String, Value>,
+    key: &str,
+    path: &str,
+    errors: &mut Vec<String>,
+    predicate: impl FnOnce(i64) -> Result<(), String>,
+) {
+    if let Some(v) = obj.get(key) {
+        match exact_i64(v) {
+            Some(n) => {
+                if let Err(msg) = predicate(n) {
+                    errors.push(format!("{path}: {msg}"));
+                }
+            }
+            None => errors.push(format!("{path}: must be an integer")),
+        }
     }
 }
 
@@ -3556,13 +3557,13 @@ fn check_opt_int_min(
     path: &str,
     errors: &mut Vec<String>,
 ) {
-    if let Some(v) = obj.get(key) {
-        match exact_i64(v) {
-            Some(n) if n >= min => {}
-            Some(n) => errors.push(format!("{path}: expected >= {min}, got {n}")),
-            None => errors.push(format!("{path}: must be an integer")),
+    check_opt_int_pred(obj, key, path, errors, |n| {
+        if n >= min {
+            Ok(())
+        } else {
+            Err(format!("expected >= {min}, got {n}"))
         }
-    }
+    });
 }
 
 fn check_opt_nullable_int_min(
@@ -3572,11 +3573,7 @@ fn check_opt_nullable_int_min(
     path: &str,
     errors: &mut Vec<String>,
 ) {
-    if let Some(v) = obj.get(key)
-        && !v.is_null()
-    {
-        check_opt_int_min(obj, key, min, path, errors);
-    }
+    check_opt_non_null(obj, key, |o, k| check_opt_int_min(o, k, min, path, errors));
 }
 
 fn check_opt_int_range(
@@ -3587,13 +3584,13 @@ fn check_opt_int_range(
     path: &str,
     errors: &mut Vec<String>,
 ) {
-    if let Some(v) = obj.get(key) {
-        match exact_i64(v) {
-            Some(n) if (min..=max).contains(&n) => {}
-            Some(n) => errors.push(format!("{path}: expected {min}..={max}, got {n}")),
-            None => errors.push(format!("{path}: must be an integer")),
+    check_opt_int_pred(obj, key, path, errors, |n| {
+        if (min..=max).contains(&n) {
+            Ok(())
+        } else {
+            Err(format!("expected {min}..={max}, got {n}"))
         }
-    }
+    });
 }
 
 fn check_opt_nullable_int_range(
@@ -3604,11 +3601,9 @@ fn check_opt_nullable_int_range(
     path: &str,
     errors: &mut Vec<String>,
 ) {
-    if let Some(v) = obj.get(key)
-        && !v.is_null()
-    {
-        check_opt_int_range(obj, key, min, max, path, errors);
-    }
+    check_opt_non_null(obj, key, |o, k| {
+        check_opt_int_range(o, k, min, max, path, errors);
+    });
 }
 
 fn check_opt_int_enum(
@@ -3618,13 +3613,13 @@ fn check_opt_int_enum(
     path: &str,
     errors: &mut Vec<String>,
 ) {
-    if let Some(v) = obj.get(key) {
-        match exact_i64(v) {
-            Some(n) if allowed.contains(&n) => {}
-            Some(n) => errors.push(format!("{path}: invalid value {n} (allowed: {allowed:?})")),
-            None => errors.push(format!("{path}: must be an integer")),
+    check_opt_int_pred(obj, key, path, errors, |n| {
+        if allowed.contains(&n) {
+            Ok(())
+        } else {
+            Err(format!("invalid value {n} (allowed: {allowed:?})"))
         }
-    }
+    });
 }
 
 fn check_opt_nullable_int_enum(
@@ -3634,11 +3629,9 @@ fn check_opt_nullable_int_enum(
     path: &str,
     errors: &mut Vec<String>,
 ) {
-    if let Some(v) = obj.get(key)
-        && !v.is_null()
-    {
-        check_opt_int_enum(obj, key, allowed, path, errors);
-    }
+    check_opt_non_null(obj, key, |o, k| {
+        check_opt_int_enum(o, k, allowed, path, errors);
+    });
 }
 
 fn check_sparse_override_int(

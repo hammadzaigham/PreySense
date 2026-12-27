@@ -171,6 +171,23 @@ impl EstimatedTextMeasurer {
     }
 }
 
+pub(crate) fn format_nonneg_i32(value: i32, buf: &mut [u8; 16]) -> &str {
+    let mut n = value.max(0) as u32;
+    let mut i = buf.len();
+    if n == 0 {
+        i -= 1;
+        buf[i] = b'0';
+    } else {
+        while n > 0 {
+            i -= 1;
+            buf[i] = b'0' + (n % 10) as u8;
+            n /= 10;
+        }
+    }
+    // SAFETY: Buffer contains only ASCII digits `b'0'..=b'9'`.
+    std::str::from_utf8(&buf[i..]).expect("ASCII digits")
+}
+
 impl TextMeasurer for EstimatedTextMeasurer {
     fn measure_text(&mut self, text: &str, kind: OverlayFontKind, scale: f32) -> f32 {
         let px = Self::font_px(kind, scale);
@@ -191,8 +208,9 @@ impl TextMeasurer for EstimatedTextMeasurer {
     }
 
     fn measure_fps_bounds(&mut self, fps_value: i32, scale: f32) -> (f32, f32) {
-        let text = fps_value.max(0).to_string();
-        let w = self.measure_text(&text, OverlayFontKind::Fps, scale);
+        let mut buf = [0u8; 16];
+        let text = format_nonneg_i32(fps_value, &mut buf);
+        let w = self.measure_text(text, OverlayFontKind::Fps, scale);
         let h = Self::font_px(OverlayFontKind::Fps, scale) * 0.74;
         (w, h)
     }
@@ -474,7 +492,9 @@ impl LayoutWidthCache {
         let Some((val_tmpl, unit)) = metric_width_template(metric, temp_unit) else {
             return 0;
         };
-        let replaced = val_tmpl.replace('0', &self.widest_digit.to_string());
+        let mut digit_buf = [0u8; 4];
+        let digit = self.widest_digit.encode_utf8(&mut digit_buf);
+        let replaced = val_tmpl.replace('0', digit);
         let (total, _) = measure_metric_width(measurer, &replaced, unit, scale);
         let width = total.ceil() as i32;
         self.metric_floors.insert(metric.to_owned(), width);
@@ -1057,7 +1077,7 @@ impl FpsVisibilityState {
         }
     }
 
-    pub fn is_visible(&mut self, now_ms: u64) -> bool {
+    pub fn is_visible_at(&self, now_ms: u64) -> bool {
         if self.current_fps > 0 {
             return self
                 .positive_since_ms
@@ -1066,14 +1086,17 @@ impl FpsVisibilityState {
         if self.current_fps < 0 {
             return false;
         }
-        let linger = self
-            .zero_since_ms
+        self.zero_since_ms
             .is_some_and(|since| now_ms.saturating_sub(since) < FPS_SHOW_DELAY_MS)
-            && self.was_visible;
-        if !linger {
+            && self.was_visible
+    }
+
+    pub fn is_visible(&mut self, now_ms: u64) -> bool {
+        let visible = self.is_visible_at(now_ms);
+        if self.current_fps == 0 && !visible {
             self.was_visible = false;
         }
-        linger
+        visible
     }
 
     #[cfg(test)]

@@ -200,11 +200,25 @@ fn is_file_byte_identical(target: &Path, expected: &[u8]) -> bool {
     let Ok(mut file) = File::open(target) else {
         return false;
     };
-    let mut existing = Vec::with_capacity(expected.len());
-    if file.read_to_end(&mut existing).is_err() {
-        return false;
+    let mut buf = [0u8; 8192];
+    let mut offset = 0usize;
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => return offset == expected.len(),
+            Ok(n) => {
+                let end = match offset.checked_add(n) {
+                    Some(e) if e <= expected.len() => e,
+                    _ => return false,
+                };
+                if buf[..n] != expected[offset..end] {
+                    return false;
+                }
+                offset = end;
+            }
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return false,
+        }
     }
-    existing == expected
 }
 
 fn write_and_flush_durable(temp_path: &Path, bytes: &[u8]) -> Result<(), AtomicWriteError> {

@@ -1,11 +1,31 @@
 //! Shared text inputs matching `RoundedTextBoxStyle`, `SearchTextBoxStyle`,
 //! and `RoundedPasswordBoxStyle` (`DESIGN.md` + `SearchBoxBehavior.cs`).
 
+use std::borrow::Cow;
+
 use crate::dpi::{DipPoint, DipRect};
 use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign};
-use crate::theme::{RadiiTokens, SpacingTokens, ThemeTokens, TypographyTokens};
+use crate::theme::{RadiiTokens, Rgba, SpacingTokens, ThemeTokens, TypographyTokens};
 
 use super::primitives::{InteractionState, ThemedIcon};
+
+fn resolve_input_surface(
+    focused: bool,
+    state: InteractionState,
+    theme: &ThemeTokens,
+) -> (Rgba, Rgba) {
+    if state.disabled {
+        (theme.disabled_control, Rgba::TRANSPARENT)
+    } else if focused && state.keyboard_focused {
+        (theme.input_focus_bg, theme.accent_muted)
+    } else if focused {
+        (theme.input_focus_bg, theme.border_main)
+    } else if state.hovered {
+        (theme.button_hover, theme.border_main)
+    } else {
+        (theme.input_bg, theme.border_subtle)
+    }
+}
 
 /// Shared editable text input with 6 DIP corner radius, caret, IME composition
 /// preview, pointer vs keyboard-only focus border, and disabled surface.
@@ -106,18 +126,8 @@ impl TextBox {
         )
     }
 
-    fn resolve_surface(&self, theme: &ThemeTokens) -> (crate::theme::Rgba, crate::theme::Rgba) {
-        if self.state.disabled {
-            (theme.disabled_control, crate::theme::Rgba::TRANSPARENT)
-        } else if self.focused && self.state.keyboard_focused {
-            (theme.input_focus_bg, theme.accent_muted)
-        } else if self.focused {
-            (theme.input_focus_bg, theme.border_main)
-        } else if self.state.hovered {
-            (theme.button_hover, theme.border_main)
-        } else {
-            (theme.input_bg, theme.border_subtle)
-        }
+    fn resolve_surface(&self, theme: &ThemeTokens) -> (Rgba, Rgba) {
+        resolve_input_surface(self.focused, self.state, theme)
     }
 
     pub fn draw(
@@ -303,17 +313,7 @@ impl PasswordBox {
         theme: &ThemeTokens,
         locale: &str,
     ) -> Result<(), RenderError> {
-        let (bg, border) = if self.state.disabled {
-            (theme.disabled_control, crate::theme::Rgba::TRANSPARENT)
-        } else if self.focused && self.state.keyboard_focused {
-            (theme.input_focus_bg, theme.accent_muted)
-        } else if self.focused {
-            (theme.input_focus_bg, theme.border_main)
-        } else if self.state.hovered {
-            (theme.button_hover, theme.border_main)
-        } else {
-            (theme.input_bg, theme.border_subtle)
-        };
+        let (bg, border) = resolve_input_surface(self.focused, self.state, theme);
         canvas.fill_rounded_rect(rect, RadiiTokens::CONTROL, bg)?;
         if border.a > 0 {
             canvas.stroke_rounded_rect(rect, RadiiTokens::CONTROL, border, 1.0)?;
@@ -368,15 +368,15 @@ fn draw_text_content(
             canvas.fill_rect(caret, theme.accent)?;
         }
     } else {
-        let displayed = if ime_comp.is_empty() {
-            text.to_string()
+        let displayed: Cow<'_, str> = if ime_comp.is_empty() {
+            Cow::Borrowed(text)
         } else {
             let byte = char_to_byte(text, caret_idx);
             let mut combined = String::with_capacity(text.len() + ime_comp.len());
             combined.push_str(&text[..byte]);
             combined.push_str(ime_comp);
             combined.push_str(&text[byte..]);
-            combined
+            Cow::Owned(combined)
         };
         let fg = if disabled {
             theme.text_muted

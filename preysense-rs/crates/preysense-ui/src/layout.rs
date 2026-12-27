@@ -371,47 +371,45 @@ impl LayoutTree {
     where
         F: FnMut(NodeId, LayoutConstraints) -> DipSize,
     {
-        let Some(snapshot) = self.nodes.get(&id).cloned() else {
-            return DipSize::ZERO;
-        };
-
-        if !snapshot.dirty.needs_measure() && snapshot.cached_constraint == Some(constraints) {
-            self.stats.measure_skips += 1;
-            return snapshot.desired_size;
-        }
-        self.stats.measure_visits += 1;
-
-        if snapshot.style.collapsed {
-            if let Some(n) = self.nodes.get_mut(&id) {
+        let (kind, style, children) = {
+            let Some(node) = self.nodes.get(&id) else {
+                return DipSize::ZERO;
+            };
+            if !node.dirty.needs_measure() && node.cached_constraint == Some(constraints) {
+                self.stats.measure_skips += 1;
+                return node.desired_size;
+            }
+            self.stats.measure_visits += 1;
+            if node.style.collapsed {
+                let n = self.nodes.get_mut(&id).expect("node exists");
                 n.desired_size = DipSize::ZERO;
                 n.cached_constraint = Some(constraints);
                 n.dirty = n
                     .dirty
                     .without(DirtyFlags::MEASURE.union(DirtyFlags::SUBTREE_MEASURE));
+                return DipSize::ZERO;
             }
-            return DipSize::ZERO;
-        }
+            (node.kind, node.style, node.children.clone())
+        };
 
-        let m = snapshot.style.margin;
-        let p = snapshot.style.padding;
+        let m = style.margin;
+        let p = style.padding;
         let avail_w = (constraints.max_width - m.horizontal()).max(0.0);
         let avail_h = (constraints.max_height - m.vertical()).max(0.0);
-        let outer_w_max = snapshot
-            .style
+        let outer_w_max = style
             .width
             .unwrap_or(avail_w)
-            .min(snapshot.style.max_width)
-            .max(snapshot.style.min_width);
-        let outer_h_max = snapshot
-            .style
+            .min(style.max_width)
+            .max(style.min_width);
+        let outer_h_max = style
             .height
             .unwrap_or(avail_h)
-            .min(snapshot.style.max_height)
-            .max(snapshot.style.min_height);
+            .min(style.max_height)
+            .max(style.min_height);
         let inner_max_w = (outer_w_max - p.horizontal()).max(0.0);
         let inner_max_h = (outer_h_max - p.vertical()).max(0.0);
 
-        let content_size = match snapshot.kind {
+        let content_size = match kind {
             LayoutKind::Leaf => {
                 let lc = LayoutConstraints::loose(inner_max_w, inner_max_h);
                 measure_leaf(id, lc)
@@ -420,7 +418,7 @@ impl LayoutTree {
                 let mut main = 0.0_f32;
                 let mut cross = 0.0_f32;
                 let mut visible_count = 0usize;
-                for cid in &snapshot.children {
+                for cid in &children {
                     if self.nodes.get(cid).is_some_and(|c| c.style.collapsed) {
                         continue;
                     }
@@ -454,7 +452,7 @@ impl LayoutTree {
                 let mut total_grow = 0.0_f32;
                 let mut cross = 0.0_f32;
                 let mut visible = Vec::new();
-                for &cid in &snapshot.children {
+                for &cid in &children {
                     let Some(c) = self.nodes.get(&cid) else {
                         continue;
                     };
@@ -538,7 +536,7 @@ impl LayoutTree {
                 let mut total_h = 0.0_f32;
                 let mut col_idx = 0usize;
                 let mut row_count = 0usize;
-                for &cid in &snapshot.children {
+                for &cid in &children {
                     if self.nodes.get(&cid).is_some_and(|c| c.style.collapsed) {
                         continue;
                     }
@@ -565,7 +563,7 @@ impl LayoutTree {
             LayoutKind::Overlay => {
                 let mut max_w = 0.0_f32;
                 let mut max_h = 0.0_f32;
-                for &cid in &snapshot.children {
+                for &cid in &children {
                     if self.nodes.get(&cid).is_some_and(|c| c.style.collapsed) {
                         continue;
                     }
@@ -582,7 +580,7 @@ impl LayoutTree {
             LayoutKind::ScrollViewport { scroll_y, .. } => {
                 let mut content_h = 0.0_f32;
                 let mut max_w = 0.0_f32;
-                for &cid in &snapshot.children {
+                for &cid in &children {
                     if self.nodes.get(&cid).is_some_and(|c| c.style.collapsed) {
                         continue;
                     }
@@ -604,16 +602,14 @@ impl LayoutTree {
             }
         };
 
-        let box_w = snapshot
-            .style
+        let box_w = style
             .width
             .unwrap_or(content_size.width + p.horizontal())
-            .clamp(snapshot.style.min_width, snapshot.style.max_width);
-        let box_h = snapshot
-            .style
+            .clamp(style.min_width, style.max_width);
+        let box_h = style
             .height
             .unwrap_or(content_size.height + p.vertical())
-            .clamp(snapshot.style.min_height, snapshot.style.max_height);
+            .clamp(style.min_height, style.max_height);
 
         let desired =
             constraints.constrain(DipSize::new(box_w + m.horizontal(), box_h + m.vertical()));
@@ -631,28 +627,28 @@ impl LayoutTree {
 
     /// Runs arrange pass starting at `id`, skipping unchanged subtrees.
     pub fn arrange(&mut self, id: NodeId, rect: DipRect) {
-        let Some(snapshot) = self.nodes.get(&id).cloned() else {
-            return;
-        };
-
-        if !snapshot.dirty.needs_arrange() && snapshot.arranged_rect == rect {
-            self.stats.arrange_skips += 1;
-            return;
-        }
-        self.stats.arrange_visits += 1;
-
-        if snapshot.style.collapsed {
-            if let Some(n) = self.nodes.get_mut(&id) {
+        let (kind, style, children) = {
+            let Some(node) = self.nodes.get(&id) else {
+                return;
+            };
+            if !node.dirty.needs_arrange() && node.arranged_rect == rect {
+                self.stats.arrange_skips += 1;
+                return;
+            }
+            self.stats.arrange_visits += 1;
+            if node.style.collapsed {
+                let n = self.nodes.get_mut(&id).expect("node exists");
                 n.arranged_rect = DipRect::ZERO;
                 n.dirty = n
                     .dirty
                     .without(DirtyFlags::ARRANGE.union(DirtyFlags::SUBTREE_ARRANGE));
+                return;
             }
-            return;
-        }
+            (node.kind, node.style, node.children.clone())
+        };
 
-        let border_rect = rect.inset(snapshot.style.margin);
-        let inner = border_rect.inset(snapshot.style.padding);
+        let border_rect = rect.inset(style.margin);
+        let inner = border_rect.inset(style.padding);
 
         if let Some(n) = self.nodes.get_mut(&id) {
             n.arranged_rect = border_rect;
@@ -662,11 +658,11 @@ impl LayoutTree {
                 .union(DirtyFlags::PAINT);
         }
 
-        match snapshot.kind {
+        match kind {
             LayoutKind::Leaf => {}
             LayoutKind::Stack { axis, gap } => {
                 let mut offset = 0.0_f32;
-                for &cid in &snapshot.children {
+                for &cid in &children {
                     let Some(c) = self.nodes.get(&cid) else {
                         continue;
                     };
@@ -700,7 +696,7 @@ impl LayoutTree {
                 let mut fixed_main = 0.0_f32;
                 let mut total_grow = 0.0_f32;
                 let mut visible = Vec::new();
-                for &cid in &snapshot.children {
+                for &cid in &children {
                     let Some(c) = self.nodes.get(&cid) else {
                         continue;
                     };
@@ -775,7 +771,7 @@ impl LayoutTree {
                         *y_pos += row_h + row_gap;
                         items.clear();
                     };
-                for &cid in &snapshot.children {
+                for &cid in &children {
                     let Some(c) = self.nodes.get(&cid) else {
                         continue;
                     };
@@ -791,7 +787,7 @@ impl LayoutTree {
                 flush_row(self, &mut row_items, &mut y);
             }
             LayoutKind::Overlay => {
-                for &cid in &snapshot.children {
+                for &cid in &children {
                     let Some(c) = self.nodes.get(&cid) else {
                         continue;
                     };
@@ -814,7 +810,7 @@ impl LayoutTree {
                 scroll_y,
                 content_height,
             } => {
-                for &cid in &snapshot.children {
+                for &cid in &children {
                     let Some(c) = self.nodes.get(&cid) else {
                         continue;
                     };
@@ -939,11 +935,25 @@ impl LayoutTree {
         }
 
         // Check children in reverse draw order (highest z_index / last child wins).
-        let mut order: Vec<NodeId> = node.children.clone();
-        order.sort_by_key(|cid| self.nodes.get(cid).map_or(0, |c| c.z_index));
-        for cid in order.into_iter().rev() {
-            if let Some(hit) = self.hit_test_node(cid, pt, next_clip) {
-                return Some(hit);
+        // Avoid allocating/sorting when children are already ordered by z_index (common case).
+        let already_sorted = node.children.windows(2).all(|pair| {
+            let z0 = self.nodes.get(&pair[0]).map_or(0, |c| c.z_index);
+            let z1 = self.nodes.get(&pair[1]).map_or(0, |c| c.z_index);
+            z0 <= z1
+        });
+        if already_sorted {
+            for &cid in node.children.iter().rev() {
+                if let Some(hit) = self.hit_test_node(cid, pt, next_clip) {
+                    return Some(hit);
+                }
+            }
+        } else {
+            let mut order: Vec<NodeId> = node.children.clone();
+            order.sort_by_key(|cid| self.nodes.get(cid).map_or(0, |c| c.z_index));
+            for cid in order.into_iter().rev() {
+                if let Some(hit) = self.hit_test_node(cid, pt, next_clip) {
+                    return Some(hit);
+                }
             }
         }
 

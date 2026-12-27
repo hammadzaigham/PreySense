@@ -1119,50 +1119,16 @@ impl OverlayPreferences {
 }
 
 pub fn default_overlay_slots() -> Vec<OverlaySlot> {
-    vec![
-        OverlaySlot {
+    DEFAULT_OVERLAY_SLOTS
+        .iter()
+        .map(|&(col, cpu, gpu)| OverlaySlot {
             row: Some(0),
-            column: Some(0),
-            cpu_metric: "Usage".to_owned(),
-            gpu_metric: "Usage".to_owned(),
+            column: Some(col),
+            cpu_metric: cpu.to_owned(),
+            gpu_metric: gpu.to_owned(),
             show_graph: false,
-        },
-        OverlaySlot {
-            row: Some(0),
-            column: Some(1),
-            cpu_metric: "Temperature".to_owned(),
-            gpu_metric: "Temperature".to_owned(),
-            show_graph: false,
-        },
-        OverlaySlot {
-            row: Some(0),
-            column: Some(2),
-            cpu_metric: "Effective Clock".to_owned(),
-            gpu_metric: "Clock".to_owned(),
-            show_graph: false,
-        },
-        OverlaySlot {
-            row: Some(0),
-            column: Some(3),
-            cpu_metric: "Voltage".to_owned(),
-            gpu_metric: "Voltage".to_owned(),
-            show_graph: false,
-        },
-        OverlaySlot {
-            row: Some(0),
-            column: Some(4),
-            cpu_metric: "Power".to_owned(),
-            gpu_metric: "Power".to_owned(),
-            show_graph: false,
-        },
-        OverlaySlot {
-            row: Some(0),
-            column: Some(5),
-            cpu_metric: "Fan Speed".to_owned(),
-            gpu_metric: "Fan Speed".to_owned(),
-            show_graph: false,
-        },
-    ]
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -2856,13 +2822,15 @@ fn import_v4_mode_tuning(obj: &Map<String, Value>, unknown_count: &mut usize) ->
     if let Some(b) = get_ci_bool(obj, "ApplyCpuLimits") {
         out.apply_cpu_limits = b;
     }
-    assign_sparse_override_u32(&mut out.cpu_pl1_watts, obj, "CpuPl1Watts");
-    assign_sparse_override_u32(&mut out.cpu_pl2_watts, obj, "CpuPl2Watts");
-    assign_sparse_override_u32(&mut out.tau_seconds, obj, "CpuTurboTimeLimitSeconds");
+    assign_sparse_override(&mut out.cpu_pl1_watts, obj, "CpuPl1Watts", |v| v as u32);
+    assign_sparse_override(&mut out.cpu_pl2_watts, obj, "CpuPl2Watts", |v| v as u32);
+    assign_sparse_override(&mut out.tau_seconds, obj, "CpuTurboTimeLimitSeconds", |v| {
+        v as u32
+    });
     if let Some(b) = get_ci_bool(obj, "ApplyCpuBoost") {
         out.apply_cpu_boost = b;
     }
-    assign_sparse_override_u8(&mut out.cpu_boost_mode, obj, "CpuBoostMode");
+    assign_sparse_override(&mut out.cpu_boost_mode, obj, "CpuBoostMode", |v| v as u8);
     if let Some(val) = get_ci(obj, "CpuBoost") {
         out.legacy_cpu_boost = match val {
             Value::Null => SparseField::Null,
@@ -2873,20 +2841,24 @@ fn import_v4_mode_tuning(obj: &Map<String, Value>, unknown_count: &mut usize) ->
     if let Some(b) = get_ci_bool(obj, "ApplyCpuProcessorPolicy") {
         out.apply_cpu_processor_policy = b;
     }
-    assign_sparse_override_u32(
+    assign_sparse_override(
         &mut out.cpu_p_core_max_frequency_mhz,
         obj,
         "CpuPCoreMaxFrequencyMhz",
+        |v| v as u32,
     );
-    assign_sparse_override_u32(
+    assign_sparse_override(
         &mut out.cpu_e_core_max_frequency_mhz,
         obj,
         "CpuECoreMaxFrequencyMhz",
+        |v| v as u32,
     );
     if let Some(b) = get_ci_bool(obj, "ApplyGpuLimits") {
         out.apply_gpu_limits = b;
     }
-    assign_sparse_override_u32(&mut out.gpu_power_cap_watts, obj, "GpuPowerCapWatts");
+    assign_sparse_override(&mut out.gpu_power_cap_watts, obj, "GpuPowerCapWatts", |v| {
+        v as u32
+    });
     if let Some(val) = get_ci(obj, "GpuNominalPowerWatts") {
         out.gpu_nominal_power_watts = match val {
             Value::Null => SparseField::Null,
@@ -3005,8 +2977,18 @@ fn import_v4_mode_fan(
             _ => FanControlMode::Auto,
         };
     }
-    assign_sparse_override_u32(&mut fan.wmi_cpu_boost_percent, obj, "WmiCpuBoostPercent");
-    assign_sparse_override_u32(&mut fan.wmi_gpu_boost_percent, obj, "WmiGpuBoostPercent");
+    assign_sparse_override(
+        &mut fan.wmi_cpu_boost_percent,
+        obj,
+        "WmiCpuBoostPercent",
+        |v| v as u32,
+    );
+    assign_sparse_override(
+        &mut fan.wmi_gpu_boost_percent,
+        obj,
+        "WmiGpuBoostPercent",
+        |v| v as u32,
+    );
 
     if let Some(arr) = get_ci(obj, "SoftwareCoolingPoints").and_then(Value::as_array) {
         let mut pts = Vec::with_capacity(arr.len());
@@ -3651,7 +3633,7 @@ impl PreySenseConfigV5 {
         }
         tuning.insert(
             "GpuBasePowerWatts".to_owned(),
-            opt_u32_to_json(self.calibration.gpu_base_power_watts),
+            opt_num_to_json(self.calibration.gpu_base_power_watts),
         );
         tuning.insert(
             "Erm4GpuProfilesSupported".to_owned(),
@@ -3662,11 +3644,11 @@ impl PreySenseConfigV5 {
         );
         tuning.insert(
             "FactoryStaticCpuPl1Watts".to_owned(),
-            opt_u32_to_json(self.calibration.factory_static_cpu_pl1_watts),
+            opt_num_to_json(self.calibration.factory_static_cpu_pl1_watts),
         );
         tuning.insert(
             "FactoryStaticCpuPl2Watts".to_owned(),
-            opt_u32_to_json(self.calibration.factory_static_cpu_pl2_watts),
+            opt_num_to_json(self.calibration.factory_static_cpu_pl2_watts),
         );
         let mut factory_map = Map::new();
         for mode_name in CANONICAL_MODE_ORDER {
@@ -3744,11 +3726,11 @@ impl PreySenseConfigV5 {
             let mut c = Map::new();
             c.insert(
                 "CpuMeasuredMaxRpm".to_owned(),
-                opt_u32_to_json(cal.cpu_measured_max_rpm),
+                opt_num_to_json(cal.cpu_measured_max_rpm),
             );
             c.insert(
                 "GpuMeasuredMaxRpm".to_owned(),
-                opt_u32_to_json(cal.gpu_measured_max_rpm),
+                opt_num_to_json(cal.gpu_measured_max_rpm),
             );
             c.insert("Model".to_owned(), opt_str_to_json(&cal.model));
             c.insert("BiosVersion".to_owned(), opt_str_to_json(&cal.bios_version));
@@ -3853,8 +3835,8 @@ impl PreySenseConfigV5 {
             .iter()
             .map(|s| {
                 let mut m = Map::new();
-                m.insert("Row".to_owned(), opt_i32_to_json(s.row));
-                m.insert("Column".to_owned(), opt_i32_to_json(s.column));
+                m.insert("Row".to_owned(), opt_num_to_json(s.row));
+                m.insert("Column".to_owned(), opt_num_to_json(s.column));
                 m.insert("CpuMetric".to_owned(), Value::from(s.cpu_metric.clone()));
                 m.insert("GpuMetric".to_owned(), Value::from(s.gpu_metric.clone()));
                 m.insert("ShowGraph".to_owned(), Value::from(s.show_graph));
@@ -3965,21 +3947,15 @@ fn export_v4_hotkeys(hk: &HotkeyPreferences) -> Value {
 fn export_v4_mode_tuning(t: &ModeTuningProfile) -> Value {
     let mut m = Map::new();
     m.insert("ApplyCpuLimits".to_owned(), Value::from(t.apply_cpu_limits));
-    m.insert(
-        "CpuPl1Watts".to_owned(),
-        override_u32_to_json(t.cpu_pl1_watts),
-    );
-    m.insert(
-        "CpuPl2Watts".to_owned(),
-        override_u32_to_json(t.cpu_pl2_watts),
-    );
+    m.insert("CpuPl1Watts".to_owned(), override_to_json(t.cpu_pl1_watts));
+    m.insert("CpuPl2Watts".to_owned(), override_to_json(t.cpu_pl2_watts));
     m.insert(
         "CpuTurboTimeLimitSeconds".to_owned(),
-        override_u32_to_json(t.tau_seconds),
+        override_to_json(t.tau_seconds),
     );
     m.insert(
         "CpuBoostMode".to_owned(),
-        override_u8_to_json(t.cpu_boost_mode),
+        override_to_json(t.cpu_boost_mode),
     );
     let legacy_boost = match t.cpu_boost_mode {
         SparseOverride::Value(v) => Value::from(v > 0),
@@ -4010,11 +3986,11 @@ fn export_v4_mode_tuning(t: &ModeTuningProfile) -> Value {
     );
     m.insert(
         "CpuPCoreMaxFrequencyMhz".to_owned(),
-        override_u32_to_json(t.cpu_p_core_max_frequency_mhz),
+        override_to_json(t.cpu_p_core_max_frequency_mhz),
     );
     m.insert(
         "CpuECoreMaxFrequencyMhz".to_owned(),
-        override_u32_to_json(t.cpu_e_core_max_frequency_mhz),
+        override_to_json(t.cpu_e_core_max_frequency_mhz),
     );
     m.insert("ApplyGpuLimits".to_owned(), Value::from(t.apply_gpu_limits));
     m.insert(
@@ -4023,7 +3999,7 @@ fn export_v4_mode_tuning(t: &ModeTuningProfile) -> Value {
     );
     m.insert(
         "GpuPowerCapWatts".to_owned(),
-        override_u32_to_json(t.gpu_power_cap_watts),
+        override_to_json(t.gpu_power_cap_watts),
     );
     merge_extra(&mut m, &t.extra);
     Value::Object(m)
@@ -4032,13 +4008,13 @@ fn export_v4_mode_tuning(t: &ModeTuningProfile) -> Value {
 fn export_v4_factory_mode(f: &FactoryModeRecord) -> Value {
     let mut m = Map::new();
     m.insert("ApplyCpuLimits".to_owned(), Value::from(f.apply_cpu_limits));
-    m.insert("CpuPl1Watts".to_owned(), opt_u32_to_json(f.cpu_pl1_watts));
-    m.insert("CpuPl2Watts".to_owned(), opt_u32_to_json(f.cpu_pl2_watts));
+    m.insert("CpuPl1Watts".to_owned(), opt_num_to_json(f.cpu_pl1_watts));
+    m.insert("CpuPl2Watts".to_owned(), opt_num_to_json(f.cpu_pl2_watts));
     m.insert(
         "CpuTurboTimeLimitSeconds".to_owned(),
-        opt_u32_to_json(f.tau_seconds),
+        opt_num_to_json(f.tau_seconds),
     );
-    m.insert("CpuBoostMode".to_owned(), opt_u8_to_json(f.cpu_boost_mode));
+    m.insert("CpuBoostMode".to_owned(), opt_num_to_json(f.cpu_boost_mode));
     m.insert(
         "CpuBoost".to_owned(),
         match f.cpu_boost_mode {
@@ -4051,7 +4027,7 @@ fn export_v4_factory_mode(f: &FactoryModeRecord) -> Value {
     );
     m.insert(
         "GpuNominalPowerWatts".to_owned(),
-        opt_u32_to_json(f.gpu_nominal_power_watts),
+        opt_num_to_json(f.gpu_nominal_power_watts),
     );
     m.insert(
         "WindowsPowerMode".to_owned(),
@@ -4066,7 +4042,7 @@ fn export_v4_factory_mode(f: &FactoryModeRecord) -> Value {
     );
     m.insert(
         "GpuPowerCapWatts".to_owned(),
-        opt_u32_to_json(f.gpu_power_cap_watts),
+        opt_num_to_json(f.gpu_power_cap_watts),
     );
     if let Some(b) = f.apply_cpu_boost {
         m.insert("ApplyCpuBoost".to_owned(), Value::from(b));
@@ -4095,11 +4071,11 @@ fn export_v4_mode_fan(fan: &ModeFanProfile) -> Result<Value, ConfigError> {
     );
     m.insert(
         "WmiCpuBoostPercent".to_owned(),
-        override_u32_to_json(fan.wmi_cpu_boost_percent),
+        override_to_json(fan.wmi_cpu_boost_percent),
     );
     m.insert(
         "WmiGpuBoostPercent".to_owned(),
-        override_u32_to_json(fan.wmi_gpu_boost_percent),
+        override_to_json(fan.wmi_gpu_boost_percent),
     );
 
     if let Some(ref table) = fan.software_curve {
@@ -4116,11 +4092,11 @@ fn export_v4_mode_fan(fan: &ModeFanProfile) -> Result<Value, ConfigError> {
                 }
                 pm.insert(
                     "CpuTargetRpm".to_owned(),
-                    opt_u16_to_json(pt.cpu_target_rpm),
+                    opt_num_to_json(pt.cpu_target_rpm),
                 );
                 pm.insert(
                     "GpuTargetRpm".to_owned(),
-                    opt_u16_to_json(pt.gpu_target_rpm),
+                    opt_num_to_json(pt.gpu_target_rpm),
                 );
                 Value::Object(pm)
             })
@@ -4528,34 +4504,34 @@ fn skip_json_value(json: &str, start: usize) -> Result<usize, ConfigError> {
 // ---------------------------------------------------------------------------
 
 fn format_value_with_compact_tables(root: &Value) -> String {
-    let mut out = String::with_capacity(4096);
+    let mut out = Vec::with_capacity(4096);
     write_json_value(&mut out, root, 0, false);
-    out.push('\n');
-    out
+    out.push(b'\n');
+    String::from_utf8(out).expect("serde_json emits valid UTF-8")
 }
 
-fn write_json_value(out: &mut String, value: &Value, indent: usize, compact_row: bool) {
+fn write_json_value(out: &mut Vec<u8>, value: &Value, indent: usize, compact_row: bool) {
     match value {
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {
-            out.push_str(&serde_json::to_string(value).expect("serialize scalar"));
+            serde_json::to_writer(&mut *out, value).expect("serialize scalar");
         }
         Value::Array(items) => {
             if items.is_empty() {
-                out.push_str("[]");
+                out.extend_from_slice(b"[]");
                 return;
             }
             if compact_row || items.iter().all(is_scalar_number) {
-                out.push('[');
+                out.push(b'[');
                 for (i, item) in items.iter().enumerate() {
                     if i > 0 {
-                        out.push_str(", ");
+                        out.extend_from_slice(b", ");
                     }
                     write_json_value(out, item, 0, true);
                 }
-                out.push(']');
+                out.push(b']');
                 return;
             }
-            out.push_str("[\n");
+            out.extend_from_slice(b"[\n");
             for (i, item) in items.iter().enumerate() {
                 write_indent(out, indent + 1);
                 let is_numeric_row = item
@@ -4563,40 +4539,40 @@ fn write_json_value(out: &mut String, value: &Value, indent: usize, compact_row:
                     .is_some_and(|a| a.iter().all(is_scalar_number));
                 write_json_value(out, item, indent + 1, is_numeric_row);
                 if i + 1 < items.len() {
-                    out.push(',');
+                    out.push(b',');
                 }
-                out.push('\n');
+                out.push(b'\n');
             }
             write_indent(out, indent);
-            out.push(']');
+            out.push(b']');
         }
         Value::Object(map) => {
             if map.is_empty() {
-                out.push_str("{}");
+                out.extend_from_slice(b"{}");
                 return;
             }
-            out.push_str("{\n");
+            out.extend_from_slice(b"{\n");
             for (i, (k, v)) in map.iter().enumerate() {
                 write_indent(out, indent + 1);
-                out.push_str(&serde_json::to_string(k).expect("serialize key"));
-                out.push_str(": ");
+                serde_json::to_writer(&mut *out, k).expect("serialize key");
+                out.extend_from_slice(b": ");
                 let inline_columns = k.eq_ignore_ascii_case("Columns")
                     && v.as_array().is_some_and(|a| a.iter().all(Value::is_string));
                 write_json_value(out, v, indent + 1, inline_columns);
                 if i + 1 < map.len() {
-                    out.push(',');
+                    out.push(b',');
                 }
-                out.push('\n');
+                out.push(b'\n');
             }
             write_indent(out, indent);
-            out.push('}');
+            out.push(b'}');
         }
     }
 }
 
-fn write_indent(out: &mut String, depth: usize) {
+fn write_indent(out: &mut Vec<u8>, depth: usize) {
     for _ in 0..depth {
-        out.push_str("  ");
+        out.extend_from_slice(b"  ");
     }
 }
 
@@ -4933,10 +4909,11 @@ fn assign_sparse_string(target: &mut SparseField<String>, map: &Map<String, Valu
     }
 }
 
-fn assign_sparse_override_u32(
-    target: &mut SparseOverride<u32>,
+fn assign_sparse_override<T>(
+    target: &mut SparseOverride<T>,
     map: &Map<String, Value>,
     key: &str,
+    cast: impl FnOnce(u64) -> T,
 ) {
     if let Some(val) = get_ci(map, key) {
         *target = match val {
@@ -4944,20 +4921,7 @@ fn assign_sparse_override_u32(
             Value::String(s) if s.eq_ignore_ascii_case("disabled") => SparseOverride::Disabled,
             Value::Number(n) => n
                 .as_u64()
-                .map_or(SparseOverride::Inherit, |v| SparseOverride::Value(v as u32)),
-            _ => SparseOverride::Inherit,
-        };
-    }
-}
-
-fn assign_sparse_override_u8(target: &mut SparseOverride<u8>, map: &Map<String, Value>, key: &str) {
-    if let Some(val) = get_ci(map, key) {
-        *target = match val {
-            Value::Null => SparseOverride::ExplicitNull,
-            Value::String(s) if s.eq_ignore_ascii_case("disabled") => SparseOverride::Disabled,
-            Value::Number(n) => n
-                .as_u64()
-                .map_or(SparseOverride::Inherit, |v| SparseOverride::Value(v as u8)),
+                .map_or(SparseOverride::Inherit, |v| SparseOverride::Value(cast(v))),
             _ => SparseOverride::Inherit,
         };
     }
@@ -4970,242 +4934,230 @@ fn sparse_string_to_json(field: &SparseField<String>) -> Value {
     }
 }
 
-fn override_u32_to_json(field: SparseOverride<u32>) -> Value {
+fn override_to_json<T: Into<Value>>(field: SparseOverride<T>) -> Value {
     match field {
-        SparseOverride::Value(v) => Value::from(v),
+        SparseOverride::Value(v) => v.into(),
         _ => Value::Null,
     }
 }
 
-fn override_u8_to_json(field: SparseOverride<u8>) -> Value {
-    match field {
-        SparseOverride::Value(v) => Value::from(v),
-        _ => Value::Null,
-    }
-}
-
-fn opt_u32_to_json(v: Option<u32>) -> Value {
-    v.map_or(Value::Null, |n| Value::Number(Number::from(n)))
-}
-
-fn opt_u16_to_json(v: Option<u16>) -> Value {
-    v.map_or(Value::Null, |n| Value::Number(Number::from(n)))
-}
-
-fn opt_u8_to_json(v: Option<u8>) -> Value {
-    v.map_or(Value::Null, |n| Value::Number(Number::from(n)))
-}
-
-fn opt_i32_to_json(v: Option<i32>) -> Value {
-    v.map_or(Value::Null, |n| Value::Number(Number::from(n)))
+fn opt_num_to_json<T: Into<Number>>(v: Option<T>) -> Value {
+    v.map_or(Value::Null, |n| Value::Number(n.into()))
 }
 
 fn opt_str_to_json(v: &Option<String>) -> Value {
     v.as_ref().map_or(Value::Null, |s| Value::from(s.clone()))
 }
 
-fn parse_app_theme_value(val: &Value, warnings: &mut Vec<String>) -> ApplicationTheme {
-    const ALL: [ApplicationTheme; 15] = [
-        ApplicationTheme::Dark,
-        ApplicationTheme::Light,
-        ApplicationTheme::Glass,
-        ApplicationTheme::Charcoal,
-        ApplicationTheme::Graphite,
-        ApplicationTheme::Midnight,
-        ApplicationTheme::Predator,
-        ApplicationTheme::Nord,
-        ApplicationTheme::Mocha,
-        ApplicationTheme::OledBlack,
-        ApplicationTheme::Obsidian,
-        ApplicationTheme::Ember,
-        ApplicationTheme::Forest,
-        ApplicationTheme::Paper,
-        ApplicationTheme::Custom,
-    ];
+fn parse_named_enum_with_warnings<T: Copy>(
+    val: &Value,
+    table: &[(&str, T)],
+    fallback: T,
+    reject_comma: bool,
+    field: &str,
+    fallback_label: &str,
+    warnings: &mut Vec<String>,
+) -> T {
     match val {
         Value::Number(n) => {
             if let Some(idx) = n.as_u64()
-                && let Some(&theme) = ALL.get(idx as usize)
+                && let Some(&(_, item)) = table.get(idx as usize)
             {
-                return theme;
+                return item;
             }
-            warnings.push("Unknown numeric General.Theme fell back to Dark.".to_owned());
-            ApplicationTheme::Dark
+            warnings.push(format!(
+                "Unknown numeric {field} fell back to {fallback_label}."
+            ));
+            fallback
         }
-        Value::String(s) => {
-            for theme in ALL {
-                if format!("{theme:?}").eq_ignore_ascii_case(s.trim()) {
-                    return theme;
-                }
-            }
-            warnings.push(format!("Unknown General.Theme '{s}' fell back to Dark."));
-            ApplicationTheme::Dark
-        }
-        _ => {
-            warnings.push("Invalid General.Theme fell back to Dark.".to_owned());
-            ApplicationTheme::Dark
-        }
-    }
-}
-
-fn parse_overlay_theme(val: &Value, warnings: &mut Vec<String>) -> OverlayTheme {
-    const ALL: [OverlayTheme; 12] = [
-        OverlayTheme::MatchApplication,
-        OverlayTheme::Dark,
-        OverlayTheme::Light,
-        OverlayTheme::Grey,
-        OverlayTheme::Predator,
-        OverlayTheme::Cyberpunk,
-        OverlayTheme::Terminal,
-        OverlayTheme::Nord,
-        OverlayTheme::Mocha,
-        OverlayTheme::Amber,
-        OverlayTheme::Ice,
-        OverlayTheme::Minimal,
-    ];
-    match val {
-        Value::Number(n) => {
-            if let Some(idx) = n.as_u64()
-                && let Some(&theme) = ALL.get(idx as usize)
-            {
-                return theme;
-            }
-            warnings
-                .push("Unknown numeric Overlay.Theme fell back to MatchApplication.".to_owned());
-            OverlayTheme::MatchApplication
-        }
-        Value::String(s) if !s.contains(',') => {
-            for theme in ALL {
-                if format!("{theme:?}").eq_ignore_ascii_case(s.trim()) {
-                    return theme;
+        Value::String(s) if !(reject_comma && s.contains(',')) => {
+            let trimmed = s.trim();
+            for &(name, item) in table {
+                if name.eq_ignore_ascii_case(trimmed) {
+                    return item;
                 }
             }
             warnings.push(format!(
-                "Unknown Overlay.Theme '{s}' fell back to MatchApplication."
+                "Unknown {field} '{s}' fell back to {fallback_label}."
             ));
-            OverlayTheme::MatchApplication
+            fallback
         }
         _ => {
-            warnings.push("Invalid Overlay.Theme fell back to MatchApplication.".to_owned());
-            OverlayTheme::MatchApplication
+            warnings.push(format!("Invalid {field} fell back to {fallback_label}."));
+            fallback
         }
     }
+}
+
+fn parse_enum_or_default<T: Copy>(
+    val: &Value,
+    table: &[(&str, T)],
+    fallback: T,
+    invalid_msg: &str,
+    warnings: &mut Vec<String>,
+) -> T {
+    match val {
+        Value::Number(n) => n
+            .as_u64()
+            .and_then(|idx| table.get(idx as usize).map(|&(_, item)| item))
+            .unwrap_or_else(|| {
+                warnings.push(invalid_msg.to_owned());
+                fallback
+            }),
+        Value::String(s) => {
+            let trimmed = s.trim();
+            table
+                .iter()
+                .find(|&&(name, _)| name.eq_ignore_ascii_case(trimmed))
+                .map(|&(_, item)| item)
+                .unwrap_or_else(|| {
+                    warnings.push(invalid_msg.to_owned());
+                    fallback
+                })
+        }
+        _ => fallback,
+    }
+}
+
+fn parse_enum_opt<T: Copy>(val: &Value, table: &[(&str, T)]) -> Option<T> {
+    match val {
+        Value::Number(n) => n
+            .as_u64()
+            .and_then(|idx| table.get(idx as usize).map(|&(_, item)| item)),
+        Value::String(s) => {
+            let trimmed = s.trim();
+            table
+                .iter()
+                .find(|&&(name, _)| name.eq_ignore_ascii_case(trimmed))
+                .map(|&(_, item)| item)
+        }
+        _ => None,
+    }
+}
+
+fn parse_app_theme_value(val: &Value, warnings: &mut Vec<String>) -> ApplicationTheme {
+    const ALL: [(&str, ApplicationTheme); 15] = [
+        ("Dark", ApplicationTheme::Dark),
+        ("Light", ApplicationTheme::Light),
+        ("Glass", ApplicationTheme::Glass),
+        ("Charcoal", ApplicationTheme::Charcoal),
+        ("Graphite", ApplicationTheme::Graphite),
+        ("Midnight", ApplicationTheme::Midnight),
+        ("Predator", ApplicationTheme::Predator),
+        ("Nord", ApplicationTheme::Nord),
+        ("Mocha", ApplicationTheme::Mocha),
+        ("OledBlack", ApplicationTheme::OledBlack),
+        ("Obsidian", ApplicationTheme::Obsidian),
+        ("Ember", ApplicationTheme::Ember),
+        ("Forest", ApplicationTheme::Forest),
+        ("Paper", ApplicationTheme::Paper),
+        ("Custom", ApplicationTheme::Custom),
+    ];
+    parse_named_enum_with_warnings(
+        val,
+        &ALL,
+        ApplicationTheme::Dark,
+        false,
+        "General.Theme",
+        "Dark",
+        warnings,
+    )
+}
+
+fn parse_overlay_theme(val: &Value, warnings: &mut Vec<String>) -> OverlayTheme {
+    const ALL: [(&str, OverlayTheme); 12] = [
+        ("MatchApplication", OverlayTheme::MatchApplication),
+        ("Dark", OverlayTheme::Dark),
+        ("Light", OverlayTheme::Light),
+        ("Grey", OverlayTheme::Grey),
+        ("Predator", OverlayTheme::Predator),
+        ("Cyberpunk", OverlayTheme::Cyberpunk),
+        ("Terminal", OverlayTheme::Terminal),
+        ("Nord", OverlayTheme::Nord),
+        ("Mocha", OverlayTheme::Mocha),
+        ("Amber", OverlayTheme::Amber),
+        ("Ice", OverlayTheme::Ice),
+        ("Minimal", OverlayTheme::Minimal),
+    ];
+    parse_named_enum_with_warnings(
+        val,
+        &ALL,
+        OverlayTheme::MatchApplication,
+        true,
+        "Overlay.Theme",
+        "MatchApplication",
+        warnings,
+    )
 }
 
 fn parse_accent_mode_value(val: &Value, warnings: &mut Vec<String>) -> AccentColorMode {
-    match val {
-        Value::Number(n) => match n.as_u64() {
-            Some(0) => AccentColorMode::ThemeDefault,
-            Some(1) => AccentColorMode::Windows,
-            Some(2) => AccentColorMode::Custom,
-            _ => {
-                warnings.push("Invalid AccentMode fell back to ThemeDefault.".to_owned());
-                AccentColorMode::ThemeDefault
-            }
-        },
-        Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
-            "themedefault" => AccentColorMode::ThemeDefault,
-            "windows" => AccentColorMode::Windows,
-            "custom" => AccentColorMode::Custom,
-            _ => {
-                warnings.push("Invalid AccentMode fell back to ThemeDefault.".to_owned());
-                AccentColorMode::ThemeDefault
-            }
-        },
-        _ => AccentColorMode::ThemeDefault,
-    }
+    const ALL: [(&str, AccentColorMode); 3] = [
+        ("themedefault", AccentColorMode::ThemeDefault),
+        ("windows", AccentColorMode::Windows),
+        ("custom", AccentColorMode::Custom),
+    ];
+    parse_enum_or_default(
+        val,
+        &ALL,
+        AccentColorMode::ThemeDefault,
+        "Invalid AccentMode fell back to ThemeDefault.",
+        warnings,
+    )
 }
 
 fn parse_mode_key_behavior(val: &Value, warnings: &mut Vec<String>) -> ModeKeyBehaviorConfig {
-    match val {
-        Value::Number(n) => match n.as_u64() {
-            Some(0) => ModeKeyBehaviorConfig::Cycle,
-            Some(1) => ModeKeyBehaviorConfig::ToggleTurbo,
-            Some(2) => ModeKeyBehaviorConfig::TogglePerformance,
-            _ => {
-                warnings.push("Invalid ModeKeyBehavior fell back to Cycle.".to_owned());
-                ModeKeyBehaviorConfig::Cycle
-            }
-        },
-        Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
-            "cycle" => ModeKeyBehaviorConfig::Cycle,
-            "toggleturbo" => ModeKeyBehaviorConfig::ToggleTurbo,
-            "toggleperformance" => ModeKeyBehaviorConfig::TogglePerformance,
-            _ => {
-                warnings.push("Invalid ModeKeyBehavior fell back to Cycle.".to_owned());
-                ModeKeyBehaviorConfig::Cycle
-            }
-        },
-        _ => ModeKeyBehaviorConfig::Cycle,
-    }
+    const ALL: [(&str, ModeKeyBehaviorConfig); 3] = [
+        ("cycle", ModeKeyBehaviorConfig::Cycle),
+        ("toggleturbo", ModeKeyBehaviorConfig::ToggleTurbo),
+        (
+            "toggleperformance",
+            ModeKeyBehaviorConfig::TogglePerformance,
+        ),
+    ];
+    parse_enum_or_default(
+        val,
+        &ALL,
+        ModeKeyBehaviorConfig::Cycle,
+        "Invalid ModeKeyBehavior fell back to Cycle.",
+        warnings,
+    )
 }
 
 fn parse_update_freq(val: &Value, warnings: &mut Vec<String>) -> UpdateCheckFrequency {
-    match val {
-        Value::Number(n) => match n.as_u64() {
-            Some(0) => UpdateCheckFrequency::OnStartup,
-            Some(1) => UpdateCheckFrequency::Daily,
-            Some(2) => UpdateCheckFrequency::Weekly,
-            Some(3) => UpdateCheckFrequency::Never,
-            _ => {
-                warnings.push("Invalid UpdateCheckFrequency fell back to Daily.".to_owned());
-                UpdateCheckFrequency::Daily
-            }
-        },
-        Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
-            "onstartup" => UpdateCheckFrequency::OnStartup,
-            "daily" => UpdateCheckFrequency::Daily,
-            "weekly" => UpdateCheckFrequency::Weekly,
-            "never" => UpdateCheckFrequency::Never,
-            _ => {
-                warnings.push("Invalid UpdateCheckFrequency fell back to Daily.".to_owned());
-                UpdateCheckFrequency::Daily
-            }
-        },
-        _ => UpdateCheckFrequency::Daily,
-    }
+    const ALL: [(&str, UpdateCheckFrequency); 4] = [
+        ("onstartup", UpdateCheckFrequency::OnStartup),
+        ("daily", UpdateCheckFrequency::Daily),
+        ("weekly", UpdateCheckFrequency::Weekly),
+        ("never", UpdateCheckFrequency::Never),
+    ];
+    parse_enum_or_default(
+        val,
+        &ALL,
+        UpdateCheckFrequency::Daily,
+        "Invalid UpdateCheckFrequency fell back to Daily.",
+        warnings,
+    )
 }
 
 fn parse_windows_power_mode(val: &Value) -> Option<WindowsPowerMode> {
-    match val {
-        Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
-            "efficiency" => Some(WindowsPowerMode::Efficiency),
-            "balanced" => Some(WindowsPowerMode::Balanced),
-            "performance" => Some(WindowsPowerMode::Performance),
-            "unchanged" => Some(WindowsPowerMode::Unchanged),
-            _ => None,
-        },
-        Value::Number(n) => match n.as_u64() {
-            Some(0) => Some(WindowsPowerMode::Efficiency),
-            Some(1) => Some(WindowsPowerMode::Balanced),
-            Some(2) => Some(WindowsPowerMode::Performance),
-            Some(3) => Some(WindowsPowerMode::Unchanged),
-            _ => None,
-        },
-        _ => None,
-    }
+    const ALL: [(&str, WindowsPowerMode); 4] = [
+        ("efficiency", WindowsPowerMode::Efficiency),
+        ("balanced", WindowsPowerMode::Balanced),
+        ("performance", WindowsPowerMode::Performance),
+        ("unchanged", WindowsPowerMode::Unchanged),
+    ];
+    parse_enum_opt(val, &ALL)
 }
 
 fn parse_store_platform(val: &Value) -> Option<GameStorePlatform> {
-    match val {
-        Value::Number(n) => match n.as_u64() {
-            Some(0) => Some(GameStorePlatform::Epic),
-            Some(1) => Some(GameStorePlatform::Gog),
-            Some(2) => Some(GameStorePlatform::Xbox),
-            Some(3) => Some(GameStorePlatform::Steam),
-            Some(4) => Some(GameStorePlatform::Standalone),
-            _ => None,
-        },
-        Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
-            "epic" => Some(GameStorePlatform::Epic),
-            "gog" => Some(GameStorePlatform::Gog),
-            "xbox" => Some(GameStorePlatform::Xbox),
-            "steam" => Some(GameStorePlatform::Steam),
-            "standalone" => Some(GameStorePlatform::Standalone),
-            _ => None,
-        },
-        _ => None,
-    }
+    const ALL: [(&str, GameStorePlatform); 5] = [
+        ("epic", GameStorePlatform::Epic),
+        ("gog", GameStorePlatform::Gog),
+        ("xbox", GameStorePlatform::Xbox),
+        ("steam", GameStorePlatform::Steam),
+        ("standalone", GameStorePlatform::Standalone),
+    ];
+    parse_enum_opt(val, &ALL)
 }
 
 fn merge_power_mode_colors(target: &mut BTreeMap<String, String>, src: &Map<String, Value>) {
@@ -5562,6 +5514,41 @@ fn generate_profile_id() -> String {
 // Serde default/skip predicates
 // ---------------------------------------------------------------------------
 
+macro_rules! num_default_pred {
+    ($($def_fn:ident, $pred_fn:ident : $ty:ty = $val:expr;)+) => {
+        $(
+            fn $def_fn() -> $ty { $val }
+            fn $pred_fn(v: &$ty) -> bool { *v == $val }
+        )+
+    };
+}
+
+macro_rules! str_default_pred {
+    ($($def_fn:ident, $pred_fn:ident = $val:expr;)+) => {
+        $(
+            fn $def_fn() -> String { $val.to_owned() }
+            fn $pred_fn(s: &str) -> bool { s == $val }
+        )+
+    };
+}
+
+macro_rules! hex_default_pred {
+    ($($def_fn:ident, $pred_fn:ident = $val:expr;)+) => {
+        $(
+            fn $def_fn() -> String { $val.to_owned() }
+            fn $pred_fn(s: &str) -> bool { s.eq_ignore_ascii_case($val) }
+        )+
+    };
+}
+
+macro_rules! is_default_pred {
+    ($($pred_fn:ident : $ty:ty = $val:expr;)+) => {
+        $(
+            fn $pred_fn(v: &$ty) -> bool { *v == $val }
+        )+
+    };
+}
+
 fn default_true() -> bool {
     true
 }
@@ -5574,206 +5561,83 @@ fn is_false(v: &bool) -> bool {
 fn is_zero_u32(v: &u32) -> bool {
     *v == 0
 }
-fn default_1() -> u8 {
-    1
-}
-fn is_1_u8(v: &u8) -> bool {
-    *v == 1
-}
-fn default_1_u32() -> u32 {
-    1
-}
-fn is_1_u32(v: &u32) -> bool {
-    *v == 1
-}
-fn default_2() -> u32 {
-    2
-}
-fn is_2(v: &u32) -> bool {
-    *v == 2
-}
-fn default_3() -> u32 {
-    3
-}
-fn is_3(v: &u32) -> bool {
-    *v == 3
-}
-fn default_4() -> i32 {
-    4
-}
-fn is_4(v: &i32) -> bool {
-    *v == 4
-}
-fn default_5_u8() -> u8 {
-    5
-}
-fn is_5_u8(v: &u8) -> bool {
-    *v == 5
-}
-fn default_6() -> u32 {
-    6
-}
-fn is_6(v: &u32) -> bool {
-    *v == 6
-}
-fn default_6_u8() -> u8 {
-    6
-}
-fn is_6_u8(v: &u8) -> bool {
-    *v == 6
-}
-fn default_10() -> i32 {
-    10
-}
-fn is_10(v: &i32) -> bool {
-    *v == 10
-}
-fn default_30() -> u32 {
-    30
-}
-fn is_30(v: &u32) -> bool {
-    *v == 30
-}
-fn default_50() -> u32 {
-    50
-}
-fn is_50(v: &u32) -> bool {
-    *v == 50
-}
-fn default_100() -> u32 {
-    100
-}
-fn is_100(v: &u32) -> bool {
-    *v == 100
-}
-fn default_neg1() -> i32 {
-    -1
-}
-fn is_neg1(v: &i32) -> bool {
-    *v == -1
-}
-fn default_0xff() -> u32 {
-    0xFF
-}
-fn is_0xff(v: &u32) -> bool {
-    *v == 0xFF
-}
-fn default_follow_mode() -> i32 {
-    -2
-}
-fn is_follow_mode(v: &i32) -> bool {
-    *v == -2
-}
-fn default_language() -> String {
-    "en-US".to_owned()
-}
-fn is_default_language(s: &str) -> bool {
-    s == "en-US"
-}
 fn default_app_theme() -> ApplicationTheme {
     DEFAULT_APPLICATION_THEME
-}
-fn is_default_app_theme(t: &ApplicationTheme) -> bool {
-    *t == DEFAULT_APPLICATION_THEME
-}
-fn is_default_temp_unit(u: &TemperatureUnit) -> bool {
-    *u == TemperatureUnit::Celsius
-}
-fn is_default_accent_mode(m: &AccentColorMode) -> bool {
-    *m == AccentColorMode::ThemeDefault
-}
-fn is_default_mode_key_behavior(b: &ModeKeyBehaviorConfig) -> bool {
-    *b == ModeKeyBehaviorConfig::Cycle
-}
-fn is_default_update_freq(f: &UpdateCheckFrequency) -> bool {
-    *f == UpdateCheckFrequency::Daily
-}
-fn is_default_overlay_theme(t: &OverlayTheme) -> bool {
-    *t == OverlayTheme::MatchApplication
-}
-fn is_default_orientation(o: &OverlayOrientation) -> bool {
-    *o == OverlayOrientation::Horizontal
-}
-fn is_default_fan_method(m: &FanControlMethod) -> bool {
-    *m == FanControlMethod::Software
-}
-fn is_default_fan_mode(m: &FanControlMode) -> bool {
-    *m == FanControlMode::Auto
-}
-fn is_default_response_mode(m: &SoftwareFanResponseMode) -> bool {
-    *m == SoftwareFanResponseMode::Balanced
-}
-fn default_accent_hex() -> String {
-    DEFAULT_ACCENT_HEX.to_owned()
-}
-fn is_default_accent_hex(s: &str) -> bool {
-    s.eq_ignore_ascii_case(DEFAULT_ACCENT_HEX)
-}
-fn default_black_hex() -> String {
-    "#000000".to_owned()
-}
-fn is_black_hex(s: &str) -> bool {
-    s.eq_ignore_ascii_case("#000000")
-}
-fn default_overlay_text_hex() -> String {
-    "#F5F5F7".to_owned()
-}
-fn is_overlay_text_hex(s: &str) -> bool {
-    s.eq_ignore_ascii_case("#F5F5F7")
-}
-fn default_cyan_hex() -> String {
-    "#00E5FF".to_owned()
-}
-fn is_cyan_hex(s: &str) -> bool {
-    s.eq_ignore_ascii_case("#00E5FF")
-}
-fn default_secondary_hex() -> String {
-    "#FF0080".to_owned()
-}
-fn is_secondary_hex(s: &str) -> bool {
-    s.eq_ignore_ascii_case("#FF0080")
-}
-fn default_third_hex() -> String {
-    "#8C00FF".to_owned()
-}
-fn is_third_hex(s: &str) -> bool {
-    s.eq_ignore_ascii_case("#8C00FF")
-}
-fn default_fourth_hex() -> String {
-    "#00FF3C".to_owned()
-}
-fn is_fourth_hex(s: &str) -> bool {
-    s.eq_ignore_ascii_case("#00FF3C")
-}
-fn default_effect_tag() -> String {
-    "MODE".to_owned()
-}
-fn is_default_effect_tag(s: &str) -> bool {
-    s == "MODE"
-}
-fn default_preset_theme() -> String {
-    "Mode".to_owned()
-}
-fn is_default_preset_theme(s: &str) -> bool {
-    s == "Mode"
-}
-fn default_left() -> String {
-    "Left".to_owned()
-}
-fn is_left(s: &str) -> bool {
-    s == "Left"
-}
-fn default_top() -> String {
-    "Top".to_owned()
-}
-fn is_top(s: &str) -> bool {
-    s == "Top"
 }
 fn default_none_metric() -> String {
     "None".to_owned()
 }
+
+num_default_pred! {
+    default_1, is_1_u8: u8 = 1;
+    default_1_u32, is_1_u32: u32 = 1;
+    default_2, is_2: u32 = 2;
+    default_3, is_3: u32 = 3;
+    default_4, is_4: i32 = 4;
+    default_5_u8, is_5_u8: u8 = 5;
+    default_6, is_6: u32 = 6;
+    default_6_u8, is_6_u8: u8 = 6;
+    default_10, is_10: i32 = 10;
+    default_30, is_30: u32 = 30;
+    default_50, is_50: u32 = 50;
+    default_100, is_100: u32 = 100;
+    default_neg1, is_neg1: i32 = -1;
+    default_0xff, is_0xff: u32 = 0xFF;
+    default_follow_mode, is_follow_mode: i32 = -2;
+}
+
+is_default_pred! {
+    is_default_app_theme: ApplicationTheme = DEFAULT_APPLICATION_THEME;
+    is_default_temp_unit: TemperatureUnit = TemperatureUnit::Celsius;
+    is_default_accent_mode: AccentColorMode = AccentColorMode::ThemeDefault;
+    is_default_mode_key_behavior: ModeKeyBehaviorConfig = ModeKeyBehaviorConfig::Cycle;
+    is_default_update_freq: UpdateCheckFrequency = UpdateCheckFrequency::Daily;
+    is_default_overlay_theme: OverlayTheme = OverlayTheme::MatchApplication;
+    is_default_orientation: OverlayOrientation = OverlayOrientation::Horizontal;
+    is_default_fan_method: FanControlMethod = FanControlMethod::Software;
+    is_default_fan_mode: FanControlMode = FanControlMode::Auto;
+    is_default_response_mode: SoftwareFanResponseMode = SoftwareFanResponseMode::Balanced;
+}
+
+str_default_pred! {
+    default_language, is_default_language = "en-US";
+    default_effect_tag, is_default_effect_tag = "MODE";
+    default_preset_theme, is_default_preset_theme = "Mode";
+    default_left, is_left = "Left";
+    default_top, is_top = "Top";
+}
+
+hex_default_pred! {
+    default_accent_hex, is_default_accent_hex = DEFAULT_ACCENT_HEX;
+    default_black_hex, is_black_hex = "#000000";
+    default_overlay_text_hex, is_overlay_text_hex = "#F5F5F7";
+    default_cyan_hex, is_cyan_hex = "#00E5FF";
+    default_secondary_hex, is_secondary_hex = "#FF0080";
+    default_third_hex, is_third_hex = "#8C00FF";
+    default_fourth_hex, is_fourth_hex = "#00FF3C";
+}
+
+const DEFAULT_OVERLAY_SLOTS: [(i32, &str, &str); 6] = [
+    (0, "Usage", "Usage"),
+    (1, "Temperature", "Temperature"),
+    (2, "Effective Clock", "Clock"),
+    (3, "Voltage", "Voltage"),
+    (4, "Power", "Power"),
+    (5, "Fan Speed", "Fan Speed"),
+];
+
 fn is_default_overlay_slots(slots: &[OverlaySlot]) -> bool {
-    slots == default_overlay_slots().as_slice()
+    slots.len() == DEFAULT_OVERLAY_SLOTS.len()
+        && slots
+            .iter()
+            .zip(DEFAULT_OVERLAY_SLOTS)
+            .all(|(s, (col, cpu, gpu))| {
+                s.row == Some(0)
+                    && s.column == Some(col)
+                    && s.cpu_metric == cpu
+                    && s.gpu_metric == gpu
+                    && !s.show_graph
+            })
 }
 fn pk_games() -> u32 {
     u32::from(b'G')
