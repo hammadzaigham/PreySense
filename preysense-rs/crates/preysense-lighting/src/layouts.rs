@@ -1158,7 +1158,7 @@ impl OemKeyBridge {
             "backspace" | "014" => Some("Bksp"),
             "left enter" => Some("Enter"),
             "\\ (ansi)" | "042" | "045" => Some("\\"),
-            "print screen" | "pause/break" => Some("PrtSc"),
+            "print screen" | "pause/break" | "my key" => Some("PrtSc"),
             "insert" | "home" | "page up" => Some("Ins"),
             "delete" | "page down" => Some("Del"),
             "left arrow" => Some("Left"),
@@ -1187,7 +1187,7 @@ impl OemKeyBridge {
             "media play/pause" | "volume up" => Some("Play"),
             "media next track" | "mute" => Some("Next"),
             "056" => Some("/"),
-            "131" => Some("Space"),
+            "130" | "131" => Some("Space"),
             _ => None,
         }
     }
@@ -1564,5 +1564,34 @@ pub(crate) mod mini_json {
             return Err(format!("trailing bytes at offset {}", p.pos));
         }
         Ok(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oem_key_bridge_maps_sunrex_2026_aliases_130_and_my_key() {
+        assert_eq!(OemKeyBridge::to_keymap_label(Some("130")), Some("Space"));
+        assert_eq!(OemKeyBridge::to_keymap_label(Some(" 130 ")), Some("Space"));
+        assert_eq!(OemKeyBridge::to_keymap_label(Some("131")), Some("Space"));
+        assert_eq!(OemKeyBridge::to_keymap_label(Some("My Key")), Some("PrtSc"));
+        assert_eq!(
+            OemKeyBridge::to_keymap_label(Some("  my key  ")),
+            Some("PrtSc")
+        );
+        assert_eq!(OemKeyBridge::to_keymap_label(Some("MY KEY")), Some("PrtSc"));
+
+        assert_eq!(OemKeyBridge::cell_for_oem_key_name(Some("130"), -1), 24);
+        assert_eq!(OemKeyBridge::cell_for_oem_key_name(Some("My Key"), -1), 83);
+
+        let map = OemKeyBridge::build_oem_index_to_frame_cell_map(
+            [(24, "131"), (48, "130"), (83, "My Key")],
+            126,
+        );
+        assert_eq!(map[24], 24);
+        assert_eq!(map[48], 24);
+        assert_eq!(map[83], 83);
     }
 }

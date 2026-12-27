@@ -149,6 +149,50 @@ impl AcerEcLightingCapabilities {
     }
 }
 
+/// Models explicitly excluded from RGB lighting controller discovery in
+/// `AcerLightingService.exe` (`0x14000eca0`) even when SMBIOS Type 172 `0x0A == 2`.
+pub const RGB_BLOCKLISTED_MODELS: &[&str] = &["ANV15-41", "ANV15-51"];
+
+/// 2025/2026 models whose PredatorSense 5.2.109 UWP topology declares `DynamicLighting: true`,
+/// requiring Windows 11 Dynamic Lighting (`AmbientLightingEnabled`) ownership checks.
+pub const DYNAMIC_LIGHTING_MODELS: &[&str] =
+    &["PH16-73", "PH18-73", "PH18-I71", "PH18-I72", "PT14-52T"];
+
+fn contains_model_token(product_name: Option<&str>, tokens: &[&str]) -> bool {
+    let Some(name) = product_name else {
+        return false;
+    };
+    let upper = name.to_ascii_uppercase();
+    tokens.iter().any(|token| {
+        let mut search_from = 0usize;
+        while let Some(rel) = upper[search_from..].find(token) {
+            let start = search_from + rel;
+            let end = start + token.len();
+            let before_ok = start == 0 || !upper.as_bytes()[start - 1].is_ascii_alphanumeric();
+            let after_ok = end == upper.len() || !upper.as_bytes()[end].is_ascii_alphanumeric();
+            if before_ok && after_ok {
+                return true;
+            }
+            search_from = start + 1;
+        }
+        false
+    })
+}
+
+/// Returns `true` when `product_name` matches a verified Windows 11 Dynamic Lighting model
+/// (`PH16-73`, `PH18-73`, `PH18-I71`, `PH18-I72`, `PT14-52T`).
+pub fn is_dynamic_lighting_model(product_name: Option<&str>) -> bool {
+    contains_model_token(product_name, DYNAMIC_LIGHTING_MODELS)
+}
+
+/// Returns `true` when Windows 11 Dynamic Lighting owns lighting on `product_name`.
+pub fn should_defer_to_windows_dynamic_lighting(
+    product_name: Option<&str>,
+    ambient_lighting_enabled: bool,
+) -> bool {
+    ambient_lighting_enabled && is_dynamic_lighting_model(product_name)
+}
+
 /// Pure packet builders recovered from Acer EC lighting controllers.
 #[derive(Debug)]
 pub struct AcerEcLightingProtocol;
@@ -160,6 +204,12 @@ impl AcerEcLightingProtocol {
     pub const CLUBMAN_PSEE_BIT_MASK: u8 = 0x10;
     pub const LIGHTBAR_COMMIT_ROUNDS: usize = 3;
     pub const LIGHTBAR_COMMIT_GAP_MS: u64 = 65;
+
+    /// Returns `true` for Acer models blocklisted from RGB lighting controller discovery
+    /// (`Nitro ANV15-41`, `Nitro ANV15-51`, matching `AcerLightingService.exe:0x14000eca0`).
+    pub fn is_rgb_blocklisted_model(product_name: Option<&str>) -> bool {
+        contains_model_token(product_name, RGB_BLOCKLISTED_MODELS)
+    }
 
     pub fn requires_psee_ec_enable(
         product_name: Option<&str>,
@@ -643,6 +693,13 @@ impl AcerHidLightingProtocol {
         Ok(())
     }
 
+    /// Returns `true` for KYD100 logo and hotkey targets (`0x64`, `0x65`, `0x80`, `0x83`, `0x84`)
+    /// whose firmware may report `led_count == 0` and must be clamped to `max(1, reported)`
+    /// (matching `AcerECLightbarController.dll`).
+    pub const fn is_logo_or_hotkey_target(target: u8) -> bool {
+        matches!(target, 0x64 | 0x65 | 0x80 | 0x83 | 0x84)
+    }
+
     pub fn parse_base_info(
         report: &[u8],
         target: u8,
@@ -678,20 +735,63 @@ impl AcerHidLightingProtocol {
                 _ => {}
             }
         }
-        if version > 255 || speed > 255 || count == 0 || count > 16 {
+        if version > 255 || speed > 255 || count > 16 {
             return None;
         }
+        let led_count = if Self::is_logo_or_hotkey_target(target) {
+            (count as usize).max(1)
+        } else if count == 0 {
+            return None;
+        } else {
+            count as usize
+        };
         Some(AcerHidLightingBaseInfo {
             target,
             version: version as u8,
             maximum_speed: speed as u8,
-            led_count: count as usize,
+            led_count,
             effect_mask: effects,
         })
     }
 }
 
-// ── Darfon USB Cover Logo Protocol (0D62:BA51) ────────────────────────────────
+// ── Darfon USB Cover Logo, MilkyWay Lightbar & InfiniteRing Protocols ─────────
+
+/// Auxiliary 2-LED Darfon USB lightbar variants on UsagePage `0xFF01`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DarfonLightbarKind {
+    /// MilkyWay Lightbar (`0D62:A00A, A01A, A54A, A56A`), addressed via target byte `0x05`.
+    MilkyWay,
+    /// InfiniteRing (`0D62:A20A, A21A, A55A`), addressed via target byte `0x00`.
+    InfiniteRing,
+}
+
+impl DarfonLightbarKind {
+    pub const fn target_byte(self) -> u8 {
+        match self {
+            Self::MilkyWay => DarfonCoverLogoProtocol::TARGET_MILKYWAY_LIGHTBAR,
+            Self::InfiniteRing => DarfonCoverLogoProtocol::TARGET_INFINITE_RING,
+        }
+    }
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::MilkyWay => "MilkyWay Lightbar",
+            Self::InfiniteRing => "InfiniteRing",
+        }
+    }
+
+    pub const fn id_prefix(self) -> &'static str {
+        match self {
+            Self::MilkyWay => "usb-darfon-milkyway",
+            Self::InfiniteRing => "usb-darfon-infinitering",
+        }
+    }
+
+    pub const fn led_count(self) -> usize {
+        2
+    }
+}
 
 #[derive(Debug)]
 pub struct DarfonCoverLogoProtocol;
@@ -699,12 +799,109 @@ pub struct DarfonCoverLogoProtocol;
 impl DarfonCoverLogoProtocol {
     pub const VENDOR_ID: u16 = 0x0D62;
     pub const PRODUCT_ID: u16 = 0xBA51;
+    pub const COVER_LOGO_PRODUCT_IDS: &'static [u16] = &[0xBA51, 0xA00A, 0xA01A, 0xA54A, 0xA56A];
+    pub const MILKYWAY_PRODUCT_IDS: &'static [u16] = &[0xA00A, 0xA01A, 0xA54A, 0xA56A];
+    pub const INFINITE_RING_PRODUCT_IDS: &'static [u16] = &[0xA20A, 0xA21A, 0xA55A];
     pub const USAGE_PAGE: u16 = 0xFF01;
     pub const FEATURE_REPORT_LENGTH: usize = 9;
     pub const SEGMENT_COUNT: usize = 3;
+
+    pub const TARGET_LOGO: u8 = 0x00;
+    pub const TARGET_MILKYWAY_LIGHTBAR: u8 = 0x05;
+    pub const TARGET_INFINITE_RING: u8 = 0x00;
+
+    pub const MODE_OFF: u8 = 0;
     pub const MODE_STATIC: u8 = 1;
+    pub const MODE_BREATHING: u8 = 2;
     pub const MODE_WAVE: u8 = 3;
     pub const MODE_NEON: u8 = 5;
+
+    pub const WIRE_MODE_OFF: u8 = 0x00;
+    pub const WIRE_MODE_STATIC: u8 = 0x01;
+    pub const WIRE_MODE_BREATHING: u8 = 0x02;
+    pub const WIRE_MODE_WAVE: u8 = 0x03;
+    pub const WIRE_MODE_SNAKE: u8 = 0x05;
+    pub const WIRE_MODE_NEON: u8 = 0x08;
+    pub const WIRE_MODE_SWIPING: u8 = 0x07;
+    pub const WIRE_MODE_OPMODE: u8 = 0x22;
+    pub const WIRE_MODE_LIGHTSHOW: u8 = 0xEE;
+    pub const WIRE_MODE_DIRECT: u8 = 0xFF;
+
+    pub const RANDOM_COLOR_FLAG: u8 = 0x08;
+    pub const STATIC_REPORT_DELAY_MS: u64 = 50;
+    pub const MODE_INTER_REPORT_DELAY_MS: u64 = 50;
+    pub const OFF_INTER_REPORT_DELAY_MS: u64 = 15;
+
+    pub const fn is_cover_logo_product(product_id: u16) -> bool {
+        matches!(product_id, 0xBA51 | 0xA00A | 0xA01A | 0xA54A | 0xA56A)
+    }
+
+    pub const fn is_milkyway_product(product_id: u16) -> bool {
+        matches!(product_id, 0xA00A | 0xA01A | 0xA54A | 0xA56A)
+    }
+
+    pub const fn is_infinite_ring_product(product_id: u16) -> bool {
+        matches!(product_id, 0xA20A | 0xA21A | 0xA55A)
+    }
+
+    pub const fn lightbar_kind_for_product(product_id: u16) -> Option<DarfonLightbarKind> {
+        if Self::is_milkyway_product(product_id) {
+            Some(DarfonLightbarKind::MilkyWay)
+        } else if Self::is_infinite_ring_product(product_id) {
+            Some(DarfonLightbarKind::InfiniteRing)
+        } else {
+            None
+        }
+    }
+
+    /// Maps logical Darfon cover logo mode ID to OEM `DarfonUSBController.dll` wire mode byte.
+    /// Notably `MODE_NEON (5)` maps to wire byte `0x08` (not `0x05`, which is Snake).
+    pub const fn wire_mode_id(mode: u8) -> Option<u8> {
+        match mode {
+            Self::MODE_OFF => Some(Self::WIRE_MODE_OFF),
+            Self::MODE_STATIC => Some(Self::WIRE_MODE_STATIC),
+            Self::MODE_BREATHING => Some(Self::WIRE_MODE_BREATHING),
+            Self::MODE_WAVE => Some(Self::WIRE_MODE_WAVE),
+            Self::MODE_NEON => Some(Self::WIRE_MODE_NEON),
+            _ => None,
+        }
+    }
+
+    /// Encodes speed `1..=5` into OEM Darfon wire byte `11 - 2 * speed` (`1 -> 9`, `3 -> 5`, `5 -> 1`).
+    pub const fn encode_speed(speed: u8) -> u8 {
+        let clamped = if speed < 1 {
+            1
+        } else if speed > 5 {
+            5
+        } else {
+            speed
+        };
+        11 - 2 * clamped
+    }
+
+    /// Encodes zero-based direction into OEM Darfon wire byte `dir + 1`.
+    pub const fn encode_direction(direction: u8) -> u8 {
+        direction.saturating_add(1)
+    }
+
+    /// Encodes random-color flag (`0x08` when random colors enabled, else `0x00`).
+    pub const fn encode_random_flag(random_colors: bool) -> u8 {
+        if random_colors {
+            Self::RANDOM_COLOR_FLAG
+        } else {
+            0x00
+        }
+    }
+
+    /// OEM inter-report settle delay between `0x14` color report and `0x08` mode report
+    /// (`15 ms` for `MODE_OFF`, `50 ms` for active hardware modes).
+    pub const fn mode_inter_report_delay_ms(mode: u8) -> u64 {
+        if mode == Self::MODE_OFF {
+            Self::OFF_INTER_REPORT_DELAY_MS
+        } else {
+            Self::MODE_INTER_REPORT_DELAY_MS
+        }
+    }
 
     #[allow(clippy::too_many_arguments)]
     pub fn write_checksummed_report(
@@ -768,6 +965,64 @@ impl DarfonCoverLogoProtocol {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn write_mode_reports_with_params(
+        mode: u8,
+        brightness: u8,
+        speed: u8,
+        direction: u8,
+        random_colors: bool,
+        red: u8,
+        green: u8,
+        blue: u8,
+        first: &mut [u8],
+        second: &mut [u8],
+    ) -> Result<(), String> {
+        if mode == Self::MODE_STATIC {
+            return Err("Darfon cover logo Static mode uses brightness + segment reports".into());
+        }
+        let wire_mode = Self::wire_mode_id(mode)
+            .ok_or_else(|| format!("unsupported Darfon cover logo mode {mode}"))?;
+        let clamped = if mode == Self::MODE_OFF {
+            0
+        } else {
+            brightness.min(100)
+        };
+        let wire_speed = Self::encode_speed(speed);
+        let wire_random = if mode == Self::MODE_OFF {
+            0x00
+        } else {
+            Self::encode_random_flag(random_colors)
+        };
+        let wire_dir = Self::encode_direction(direction);
+        let color_flag = if mode == Self::MODE_OFF { 0x00 } else { 0x02 };
+        let (r, g, b) = if mode == Self::MODE_OFF || random_colors {
+            (0, 0, 0)
+        } else {
+            (red, green, blue)
+        };
+        Self::write_checksummed_report(
+            first,
+            0x14,
+            wire_mode,
+            Self::TARGET_LOGO,
+            r,
+            g,
+            b,
+            color_flag,
+        )?;
+        Self::write_checksummed_report(
+            second,
+            0x08,
+            Self::TARGET_LOGO,
+            wire_mode,
+            wire_speed,
+            clamped,
+            wire_random,
+            wire_dir,
+        )
+    }
+
     pub fn write_mode_reports(
         mode: u8,
         brightness: u8,
@@ -776,16 +1031,214 @@ impl DarfonCoverLogoProtocol {
     ) -> Result<(), String> {
         let clamped = brightness.min(100);
         match mode {
-            Self::MODE_WAVE => {
-                Self::write_checksummed_report(first, 0x14, 0x03, 0x00, 0x00, 0x00, 0x00, 0x02)?;
-                Self::write_checksummed_report(second, 0x08, 0x00, 0x03, 0x05, clamped, 0x08, 0x04)
-            }
-            Self::MODE_NEON => {
-                Self::write_checksummed_report(first, 0x14, 0x05, 0x00, 0x00, 0xAE, 0xC7, 0x02)?;
-                Self::write_checksummed_report(second, 0x08, 0x00, 0x05, 0x05, clamped, 0x00, 0x02)
-            }
+            Self::MODE_OFF => Self::write_mode_reports_with_params(
+                Self::MODE_OFF,
+                0,
+                3,
+                0,
+                false,
+                0,
+                0,
+                0,
+                first,
+                second,
+            ),
+            Self::MODE_WAVE => Self::write_mode_reports_with_params(
+                Self::MODE_WAVE,
+                clamped,
+                3,
+                3,
+                true,
+                0,
+                0,
+                0,
+                first,
+                second,
+            ),
+            Self::MODE_NEON => Self::write_mode_reports_with_params(
+                Self::MODE_NEON,
+                clamped,
+                3,
+                0,
+                true,
+                0,
+                0,
+                0,
+                first,
+                second,
+            ),
             _ => Err(format!("unsupported Darfon cover logo mode {mode}")),
         }
+    }
+}
+
+/// Pure packet builders for Darfon MilkyWay Lightbar (`target = 0x05`) and InfiniteRing (`target = 0x00`)
+/// recovered from `DarfonUSBController.dll` (`1.0.2.4`).
+#[derive(Debug)]
+pub struct DarfonLightbarProtocol;
+
+impl DarfonLightbarProtocol {
+    pub const SEND_COLORS_STEP_DELAY_MS: u64 = 20;
+    pub const SET_MODE_INTER_REPORT_DELAY_MS: u64 = 15;
+
+    pub const MODE_OFF: u8 = 0x00;
+    pub const MODE_STATIC: u8 = 0x01;
+    pub const MODE_BREATHING: u8 = 0x02;
+    pub const MODE_DAZZLING: u8 = 0x0A;
+    pub const MODE_OPMODE: u8 = 0x22;
+    pub const MODE_SNAKE: u8 = 0x57;
+    pub const MODE_RIPPLE: u8 = 0x58;
+    pub const MODE_RAINDROP: u8 = 0x59;
+    pub const MODE_FIREBALL: u8 = 0x5B;
+    pub const MODE_ROWWAVE: u8 = 0x5D;
+    pub const MODE_RACING: u8 = 0x5E;
+    pub const MODE_PINGPONG: u8 = 0x5F;
+    pub const MODE_SWIPING: u8 = 0x61;
+    pub const MODE_SPROUTING: u8 = 0x62;
+    pub const MODE_DISCO: u8 = 0x63;
+    pub const MODE_LIGHTSHOW: u8 = 0xEE;
+    pub const MODE_DIRECT: u8 = 0xFF;
+
+    pub const fn is_supported_mode(wire_mode: u8) -> bool {
+        matches!(
+            wire_mode,
+            Self::MODE_OFF
+                | Self::MODE_STATIC
+                | Self::MODE_BREATHING
+                | Self::MODE_DAZZLING
+                | Self::MODE_OPMODE
+                | Self::MODE_SNAKE
+                | Self::MODE_RIPPLE
+                | Self::MODE_RAINDROP
+                | Self::MODE_FIREBALL
+                | Self::MODE_ROWWAVE
+                | Self::MODE_RACING
+                | Self::MODE_PINGPONG
+                | Self::MODE_SWIPING
+                | Self::MODE_SPROUTING
+                | Self::MODE_DISCO
+                | Self::MODE_LIGHTSHOW
+                | Self::MODE_DIRECT
+        )
+    }
+
+    /// Builds the 4 checksummed feature reports for `AcerUSBLightBar::SendColors` / `AcerUSBInfiniteRing::SendColors`.
+    /// Callers must sleep `20 ms` after report `[1]` and `20 ms` after report `[2]`.
+    pub fn build_color_reports(
+        kind: DarfonLightbarKind,
+        brightness: u8,
+        red: u8,
+        green: u8,
+        blue: u8,
+    ) -> [[u8; DarfonCoverLogoProtocol::FEATURE_REPORT_LENGTH]; 4] {
+        let clamped = brightness.min(100);
+        let (r, g, b) = if clamped == 0 {
+            (0, 0, 0)
+        } else {
+            (red, green, blue)
+        };
+        let target = kind.target_byte();
+        let mut reports = [[0u8; DarfonCoverLogoProtocol::FEATURE_REPORT_LENGTH]; 4];
+        let _ = DarfonCoverLogoProtocol::write_checksummed_report(
+            &mut reports[0],
+            0x08,
+            0x02,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+        );
+        let _ = DarfonCoverLogoProtocol::write_checksummed_report(
+            &mut reports[1],
+            0x08,
+            0x00,
+            0x01,
+            0x05,
+            clamped,
+            0x01,
+            0x00,
+        );
+        let _ = DarfonCoverLogoProtocol::write_checksummed_report(
+            &mut reports[2],
+            0x3A,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+        );
+        let _ = DarfonCoverLogoProtocol::write_checksummed_report(
+            &mut reports[3],
+            0x14,
+            0x00,
+            target,
+            r,
+            g,
+            b,
+            0x00,
+        );
+        reports
+    }
+
+    /// Builds the 2 checksummed feature reports for `AcerUSBLightBar::SetMode` / `AcerUSBInfiniteRing::SetMode`.
+    /// Callers must sleep `15 ms` between `first` and `second`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn write_mode_reports(
+        kind: DarfonLightbarKind,
+        wire_mode: u8,
+        brightness: u8,
+        speed: u8,
+        direction: u8,
+        random_colors: bool,
+        red: u8,
+        green: u8,
+        blue: u8,
+        first: &mut [u8],
+        second: &mut [u8],
+    ) -> Result<(), String> {
+        if !Self::is_supported_mode(wire_mode) {
+            return Err(format!(
+                "unsupported Darfon lightbar mode 0x{wire_mode:02X}"
+            ));
+        }
+        let target = kind.target_byte();
+        let clamped = if wire_mode == Self::MODE_OFF {
+            0
+        } else {
+            brightness.min(100)
+        };
+        let wire_speed = DarfonCoverLogoProtocol::encode_speed(speed);
+        let wire_random = if wire_mode == Self::MODE_OFF {
+            0x00
+        } else {
+            DarfonCoverLogoProtocol::encode_random_flag(random_colors)
+        };
+        let wire_dir = DarfonCoverLogoProtocol::encode_direction(direction);
+        let (r, g, b) = if wire_mode == Self::MODE_OFF || random_colors {
+            (0, 0, 0)
+        } else {
+            (red, green, blue)
+        };
+        let flag = if wire_mode == Self::MODE_OFF {
+            0x00
+        } else {
+            0x02
+        };
+        DarfonCoverLogoProtocol::write_checksummed_report(
+            first, 0x14, wire_mode, target, r, g, b, flag,
+        )?;
+        DarfonCoverLogoProtocol::write_checksummed_report(
+            second,
+            0x08,
+            target,
+            wire_mode,
+            wire_speed,
+            clamped,
+            wire_random,
+            wire_dir,
+        )
     }
 }
 
@@ -1483,6 +1936,18 @@ impl OemUsbLightingProtocol {
         Ok(length)
     }
 
+    /// OEM `SendColors` inter-report pacing `(before_body_ms, between_writes_ms, before_commit_ms)`
+    /// verified against PredatorSense 5.2.109 controller DLLs:
+    /// - Chicony (`04F2:0117/0119/011A`): `20 ms / 2 ms x8 / 20 ms`
+    /// - Sunrex (`05AF:*`): `15 ms / 2 ms x8 / 15 ms`
+    /// - Darfon keyboards (`0D62:*`): `20 ms / 2 ms x8 / 20 ms`
+    pub const fn frame_pacing_ms(family: OemUsbKeyboardFamily) -> (u32, u32, u32) {
+        match family {
+            OemUsbKeyboardFamily::Acer | OemUsbKeyboardFamily::Darfon => (20, 2, 20),
+            OemUsbKeyboardFamily::Sunrex => (15, 2, 15),
+        }
+    }
+
     pub fn build_transfer(
         family: OemUsbKeyboardFamily,
         product_id: u16,
@@ -1501,13 +1966,15 @@ impl OemUsbLightingProtocol {
             writes.push(report);
             offset += 64;
         }
+        let (before_body_delay_ms, between_writes_delay_ms, before_commit_delay_ms) =
+            Self::frame_pacing_ms(family);
         Ok(OemUsbLightingTransfer {
             begin_feature_report: Self::BEGIN_FEATURE_REPORT,
             body_write_reports: writes,
             commit_feature_report: commit,
-            before_body_delay_ms: 0,
-            between_writes_delay_ms: 0,
-            before_commit_delay_ms: 0,
+            before_body_delay_ms,
+            between_writes_delay_ms,
+            before_commit_delay_ms,
         })
     }
 
@@ -1908,6 +2375,10 @@ impl LightingDeviceInfo {
             || n.contains("lightbar")
             || k.contains("dynamicbar")
             || n.contains("dynamicbar")
+            || k.contains("milkyway")
+            || n.contains("milkyway")
+            || k.contains("infinitering")
+            || n.contains("infinitering")
     }
 
     pub fn editor_kind(&self) -> LightingEditorKind {
@@ -1965,8 +2436,16 @@ impl LightingDeviceInfo {
             return "turbo-key".into();
         }
         if self.is_light_bar() {
+            let lower = self.name.to_ascii_lowercase();
+            let compact_name = lower.replace([' ', '-'], "");
+            if compact_name.contains("infinitering") {
+                return "bar-infinitering".into();
+            }
+            if compact_name.contains("milkyway") {
+                return "bar-milkyway".into();
+            }
             for side in ["front", "left", "right", "rear"] {
-                if self.name.to_ascii_lowercase().contains(side) {
+                if lower.contains(side) {
                     return format!("bar-{side}");
                 }
             }
@@ -2390,4 +2869,294 @@ impl LightingTransportSink for NamedRecordingSink {
 #[allow(dead_code)]
 fn _check_set() -> HashSet<u8> {
     HashSet::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn darfon_cover_logo_neon_uses_wire_0x08_speed_random_and_direction_encoding() {
+        assert_eq!(
+            DarfonCoverLogoProtocol::wire_mode_id(DarfonCoverLogoProtocol::MODE_NEON),
+            Some(0x08)
+        );
+        assert_eq!(
+            DarfonCoverLogoProtocol::wire_mode_id(DarfonCoverLogoProtocol::MODE_WAVE),
+            Some(0x03)
+        );
+        assert_eq!(
+            DarfonCoverLogoProtocol::wire_mode_id(DarfonCoverLogoProtocol::MODE_OFF),
+            Some(0x00)
+        );
+        assert_eq!(DarfonCoverLogoProtocol::encode_speed(1), 9);
+        assert_eq!(DarfonCoverLogoProtocol::encode_speed(2), 7);
+        assert_eq!(DarfonCoverLogoProtocol::encode_speed(3), 5);
+        assert_eq!(DarfonCoverLogoProtocol::encode_speed(4), 3);
+        assert_eq!(DarfonCoverLogoProtocol::encode_speed(5), 1);
+        assert_eq!(DarfonCoverLogoProtocol::encode_speed(0), 9);
+        assert_eq!(DarfonCoverLogoProtocol::encode_speed(99), 1);
+        assert_eq!(DarfonCoverLogoProtocol::encode_random_flag(true), 0x08);
+        assert_eq!(DarfonCoverLogoProtocol::encode_random_flag(false), 0x00);
+        assert_eq!(DarfonCoverLogoProtocol::encode_direction(0), 1);
+        assert_eq!(DarfonCoverLogoProtocol::encode_direction(3), 4);
+        assert_eq!(
+            DarfonCoverLogoProtocol::mode_inter_report_delay_ms(DarfonCoverLogoProtocol::MODE_NEON),
+            50
+        );
+        assert_eq!(
+            DarfonCoverLogoProtocol::mode_inter_report_delay_ms(DarfonCoverLogoProtocol::MODE_WAVE),
+            50
+        );
+        assert_eq!(
+            DarfonCoverLogoProtocol::mode_inter_report_delay_ms(DarfonCoverLogoProtocol::MODE_OFF),
+            15
+        );
+
+        let (mut first, mut second) = ([0u8; 9], [0u8; 9]);
+        DarfonCoverLogoProtocol::write_mode_reports(
+            DarfonCoverLogoProtocol::MODE_NEON,
+            100,
+            &mut first,
+            &mut second,
+        )
+        .unwrap();
+        assert_eq!(
+            first,
+            [0x00, 0x14, 0x08, 0x00, 0x00, 0x00, 0x00, 0x02, 0xE1]
+        );
+        assert_eq!(
+            second,
+            [0x00, 0x08, 0x00, 0x08, 0x05, 100, 0x08, 0x01, 0x7D]
+        );
+
+        DarfonCoverLogoProtocol::write_mode_reports_with_params(
+            DarfonCoverLogoProtocol::MODE_NEON,
+            80,
+            5,
+            2,
+            true,
+            0,
+            0,
+            0,
+            &mut first,
+            &mut second,
+        )
+        .unwrap();
+        assert_eq!(second[1..8], [0x08, 0x00, 0x08, 0x01, 80, 0x08, 0x03]);
+
+        DarfonCoverLogoProtocol::write_mode_reports(
+            DarfonCoverLogoProtocol::MODE_OFF,
+            100,
+            &mut first,
+            &mut second,
+        )
+        .unwrap();
+        assert_eq!(first[1..8], [0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+        assert_eq!(second[1..8], [0x08, 0x00, 0x00, 0x05, 0x00, 0x00, 0x01]);
+    }
+
+    #[test]
+    fn darfon_verified_milkyway_and_infinitering_pids_and_packets() {
+        for pid in [0xBA51, 0xA00A, 0xA01A, 0xA54A, 0xA56A] {
+            assert!(DarfonCoverLogoProtocol::is_cover_logo_product(pid));
+        }
+        for pid in [0xA00A, 0xA01A, 0xA54A, 0xA56A] {
+            assert!(DarfonCoverLogoProtocol::is_milkyway_product(pid));
+            assert_eq!(
+                DarfonCoverLogoProtocol::lightbar_kind_for_product(pid),
+                Some(DarfonLightbarKind::MilkyWay)
+            );
+        }
+        assert!(!DarfonCoverLogoProtocol::is_milkyway_product(0xBA51));
+        for pid in [0xA20A, 0xA21A, 0xA55A] {
+            assert!(DarfonCoverLogoProtocol::is_infinite_ring_product(pid));
+            assert!(!DarfonCoverLogoProtocol::is_cover_logo_product(pid));
+            assert_eq!(
+                DarfonCoverLogoProtocol::lightbar_kind_for_product(pid),
+                Some(DarfonLightbarKind::InfiniteRing)
+            );
+        }
+
+        let mw_colors = DarfonLightbarProtocol::build_color_reports(
+            DarfonLightbarKind::MilkyWay,
+            80,
+            0x10,
+            0x20,
+            0x30,
+        );
+        assert_eq!(mw_colors[0], [0x00, 0x08, 0x02, 0, 0, 0, 0, 0, 0xF5]);
+        assert_eq!(mw_colors[1][1..8], [0x08, 0x00, 0x01, 0x05, 80, 0x01, 0x00]);
+        assert_eq!(mw_colors[2], [0x00, 0x3A, 0, 0, 0, 0, 0, 0, 0xC5]);
+        assert_eq!(
+            mw_colors[3][1..8],
+            [0x14, 0x00, 0x05, 0x10, 0x20, 0x30, 0x00]
+        );
+
+        let ring_colors = DarfonLightbarProtocol::build_color_reports(
+            DarfonLightbarKind::InfiniteRing,
+            80,
+            0x10,
+            0x20,
+            0x30,
+        );
+        assert_eq!(
+            ring_colors[3][1..8],
+            [0x14, 0x00, 0x00, 0x10, 0x20, 0x30, 0x00]
+        );
+
+        let (mut m1, mut m2) = ([0u8; 9], [0u8; 9]);
+        DarfonLightbarProtocol::write_mode_reports(
+            DarfonLightbarKind::MilkyWay,
+            DarfonLightbarProtocol::MODE_ROWWAVE,
+            90,
+            4,
+            1,
+            true,
+            0xAA,
+            0xBB,
+            0xCC,
+            &mut m1,
+            &mut m2,
+        )
+        .unwrap();
+        assert_eq!(m1[1..8], [0x14, 0x5D, 0x05, 0x00, 0x00, 0x00, 0x02]);
+        assert_eq!(m2[1..8], [0x08, 0x05, 0x5D, 0x03, 90, 0x08, 0x02]);
+
+        DarfonLightbarProtocol::write_mode_reports(
+            DarfonLightbarKind::InfiniteRing,
+            DarfonLightbarProtocol::MODE_BREATHING,
+            75,
+            2,
+            0,
+            false,
+            0xAA,
+            0xBB,
+            0xCC,
+            &mut m1,
+            &mut m2,
+        )
+        .unwrap();
+        assert_eq!(m1[1..8], [0x14, 0x02, 0x00, 0xAA, 0xBB, 0xCC, 0x02]);
+        assert_eq!(m2[1..8], [0x08, 0x00, 0x02, 0x07, 75, 0x00, 0x01]);
+    }
+
+    #[test]
+    fn kyd100_parse_base_info_clamps_logo_and_hotkey_zero_count_to_one() {
+        let mut widths = HashMap::new();
+        widths.insert(0x34, 1);
+        widths.insert(0x32, 1);
+        widths.insert(0x35, 1);
+        widths.insert(0x31, 4);
+
+        for target in [0x64u8, 0x65, 0x80, 0x83, 0x84] {
+            let parsed = AcerHidLightingProtocol::parse_base_info(
+                &[0xA3, target, 1, 5, 0, 0x02, 0, 0, 0],
+                target,
+                &widths,
+            )
+            .expect("logo/hotkey target with reported count=0 must clamp to 1");
+            assert_eq!(parsed.led_count, 1);
+        }
+
+        // Keyboard / lightbar targets still reject reported count == 0.
+        for target in [0x20u8, 0x21, 0x22, 0x23, 0x24, 0x25] {
+            assert!(
+                AcerHidLightingProtocol::parse_base_info(
+                    &[0xA3, target, 1, 5, 0, 0x02, 0, 0, 0],
+                    target,
+                    &widths,
+                )
+                .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn oem_usb_frame_pacing_matches_predatorsense_52109_families() {
+        assert_eq!(
+            OemUsbLightingProtocol::frame_pacing_ms(OemUsbKeyboardFamily::Acer),
+            (20, 2, 20)
+        );
+        assert_eq!(
+            OemUsbLightingProtocol::frame_pacing_ms(OemUsbKeyboardFamily::Sunrex),
+            (15, 2, 15)
+        );
+        assert_eq!(
+            OemUsbLightingProtocol::frame_pacing_ms(OemUsbKeyboardFamily::Darfon),
+            (20, 2, 20)
+        );
+
+        let sunrex =
+            OemUsbLightingProtocol::build_transfer(OemUsbKeyboardFamily::Sunrex, 0x667B, &[], 25)
+                .unwrap();
+        assert_eq!(sunrex.before_body_delay_ms, 15);
+        assert_eq!(sunrex.between_writes_delay_ms, 2);
+        assert_eq!(sunrex.before_commit_delay_ms, 15);
+        assert_eq!(sunrex.body_write_reports.len(), 8);
+
+        let darfon =
+            OemUsbLightingProtocol::build_transfer(OemUsbKeyboardFamily::Darfon, 0xBA51, &[], 25)
+                .unwrap();
+        assert_eq!(darfon.before_body_delay_ms, 20);
+        assert_eq!(darfon.between_writes_delay_ms, 2);
+        assert_eq!(darfon.before_commit_delay_ms, 20);
+    }
+
+    #[test]
+    fn rgb_blocklist_and_dynamic_lighting_model_predicates_preserve_psee_guards() {
+        assert!(AcerEcLightingProtocol::is_rgb_blocklisted_model(Some(
+            "Nitro ANV15-41"
+        )));
+        assert!(AcerEcLightingProtocol::is_rgb_blocklisted_model(Some(
+            "Nitro ANV15-51"
+        )));
+        assert!(AcerEcLightingProtocol::is_rgb_blocklisted_model(Some(
+            "Acer Nitro V 15 ANV15-41"
+        )));
+        assert!(!AcerEcLightingProtocol::is_rgb_blocklisted_model(Some(
+            "Nitro ANV15-42"
+        )));
+        assert!(!AcerEcLightingProtocol::is_rgb_blocklisted_model(Some(
+            "Predator PHN16-72"
+        )));
+        assert!(!AcerEcLightingProtocol::is_rgb_blocklisted_model(Some(
+            "Predator PT314-51s"
+        )));
+        assert!(!AcerEcLightingProtocol::is_rgb_blocklisted_model(None));
+
+        // Existing PHN16-72 and PT314-51s PSEE/legacy guards stay intact.
+        assert!(AcerEcLightingProtocol::requires_psee_ec_enable(
+            Some("Predator PT314-51s"),
+            Some("Clubman_TLM")
+        ));
+        assert!(AcerEcLightingProtocol::requires_logo_psee(
+            Some("Predator PHN16-72"),
+            Some("EQE_RTX")
+        ));
+        assert!(AcerEcLightingProtocol::uses_legacy_lightbar_state(Some(
+            "Predator PHN16-72"
+        )));
+
+        // Windows 11 Dynamic Lighting model matching.
+        for model in [
+            "Predator PH16-73",
+            "Predator PH18-73",
+            "Predator PH18-I71",
+            "Predator PH18-I72",
+            "Predator Triton PT14-52T",
+        ] {
+            assert!(is_dynamic_lighting_model(Some(model)));
+            assert!(should_defer_to_windows_dynamic_lighting(Some(model), true));
+            assert!(!should_defer_to_windows_dynamic_lighting(
+                Some(model),
+                false
+            ));
+        }
+        assert!(!is_dynamic_lighting_model(Some("Predator PH16-72")));
+        assert!(!should_defer_to_windows_dynamic_lighting(
+            Some("Predator PHN16S-71"),
+            true
+        ));
+    }
 }

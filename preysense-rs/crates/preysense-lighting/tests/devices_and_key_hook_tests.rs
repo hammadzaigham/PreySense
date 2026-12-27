@@ -681,7 +681,8 @@ fn acer_ec_device_psee_recovery_replay_and_lightbar_commits() {
         Some(0x00)
     );
 
-    // Lightbar multi-round commit performs 3 rounds with two 65 ms gaps; frame update skips sleeps.
+    // Lightbar multi-round commit performs 3 rounds with 30 ms per-write settle and two 65 ms gaps;
+    // frame update performs 1 round with 30 ms per-write settle and no multi-round gaps.
     let bar_tx = Arc::new(FakeEcTransport::default());
     let bar_timing = Arc::new(FakeTiming::default());
     let bar = Arc::new(
@@ -700,14 +701,17 @@ fn acer_ec_device_psee_recovery_replay_and_lightbar_commits() {
     );
     bar.apply_colors(&[0x00_11_22_33, 0x00_44_55_66], 80)
         .unwrap();
-    assert_eq!(bar_timing.sleep_ms_list(), vec![65, 65]);
+    assert_eq!(
+        bar_timing.sleep_ms_list(),
+        vec![30, 30, 30, 30, 65, 30, 30, 30, 30, 65, 30, 30, 30, 30]
+    );
     assert_eq!(bar_tx.calls.lock().unwrap().len(), 12); // 3 * (mask + bri + 2 colors)
 
     let mut sink = AcerEcTransportSink::new(Arc::clone(&bar), None);
     bar_timing.sleeps.lock().unwrap().clear();
     let frame = [LightingRgb::PREDATOR_TEAL; FRAME_CELL_COUNT];
     assert!(sink.apply_frame(&frame, 70));
-    assert!(bar_timing.sleep_ms_list().is_empty());
+    assert_eq!(bar_timing.sleep_ms_list(), vec![30, 30, 30, 30]);
 
     // Rejection from EC surfaces as Rejected error.
     *bar_tx.reject_method.lock().unwrap() = Some("SetGamingLED".into());
@@ -928,7 +932,7 @@ fn darfon_cover_logo_caches_header_recovers_on_error_and_resets_on_resume() {
         0,
         false
     ));
-    assert_eq!(timing.sleep_ms_list(), [2]);
+    assert_eq!(timing.sleep_ms_list(), [2, 50]);
     assert_eq!(opener.log.lock().unwrap().outputs.len(), 4);
 }
 
@@ -1074,7 +1078,7 @@ fn stalled_0117_chunk_stops_before_delay_next_chunk_or_commit() {
 }
 
 #[test]
-fn other_acer_layouts_keep_only_the_existing_initialization_delay() {
+fn other_acer_layouts_use_oem_chicony_pacing_and_brightness_recovery() {
     for pid in [0x0119, 0x011A] {
         let opener = FakeHidOpener::default();
         let timing = Arc::new(FakeTiming::default());
@@ -1089,8 +1093,11 @@ fn other_acer_layouts_keep_only_the_existing_initialization_delay() {
         .unwrap();
         dev.apply_colors(&[], 0).unwrap();
         assert_eq!(dev.try_read_brightness(), None);
-        assert_eq!(timing.sleep_ms_list(), [2]);
-        assert_eq!(opener.log.lock().unwrap().closes, 0);
+        assert_eq!(
+            timing.sleep_ms_list(),
+            [2, 20, 2, 2, 2, 2, 2, 2, 2, 2, 20, 20]
+        );
+        assert_eq!(opener.log.lock().unwrap().closes, 1);
     }
 }
 
