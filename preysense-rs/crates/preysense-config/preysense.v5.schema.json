@@ -1,0 +1,2304 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:preysense:config:schema:v5",
+  "title": "PreySense Settings (SchemaVersion 5)",
+  "description": "Sparse SchemaVersion 5 configuration schema for preysense.json. Default values are omitted, SparseOverride fields distinguish absent (Inherit), null, \"disabled\", and explicit values (including 0), user PL1/PL2 limits are 5-250 W while Calibration factory measurements permit 5-1000 W without clamping, live runtime telemetry is never serialized, and plaintext Games.SteamGridDbApiKey is forbidden (use DPAPI-protected SteamGridDbApiKeyProtected).",
+  "type": "object",
+  "required": [
+    "SchemaVersion"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "SchemaVersion": {
+      "type": "integer",
+      "const": 5,
+      "title": "Settings Format Version",
+      "description": "Must be 5 for native sparse documents. SchemaVersion 4 imports with an untouched backup; older (<4), future (>5), missing, or duplicate SchemaVersion keys are rejected without modifying the file."
+    },
+    "General": {
+      "$ref": "#/$defs/GeneralPreferences"
+    },
+    "Display": {
+      "$ref": "#/$defs/DisplayPreferences"
+    },
+    "Battery": {
+      "$ref": "#/$defs/BatteryPreferences"
+    },
+    "Hotkeys": {
+      "$ref": "#/$defs/HotkeyPreferences"
+    },
+    "Overlay": {
+      "$ref": "#/$defs/OverlayPreferences"
+    },
+    "Profiles": {
+      "$ref": "#/$defs/ProfilesSection"
+    },
+    "Calibration": {
+      "$ref": "#/$defs/CalibrationSection"
+    },
+    "Session": {
+      "$ref": "#/$defs/SessionSection"
+    },
+    "Games": {
+      "$ref": "#/$defs/GamesSection"
+    },
+    "Lighting": {
+      "$ref": "#/$defs/LightingSection"
+    }
+  },
+  "$defs": {
+    "ApplicationPalette": {
+      "type": "object",
+      "required": [
+        "Background",
+        "Surface",
+        "Control",
+        "Text",
+        "Secondary",
+        "Border",
+        "Accent"
+      ],
+      "properties": {
+        "Background": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "Surface": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "Control": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "Text": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "Secondary": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "Border": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "Accent": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "GeneralPreferences": {
+      "type": "object",
+      "properties": {
+        "Language": {
+          "type": "string",
+          "default": "en-US"
+        },
+        "TemperatureUnit": {
+          "type": "string",
+          "enum": [
+            "Celsius",
+            "Fahrenheit"
+          ],
+          "default": "Celsius"
+        },
+        "Theme": {
+          "type": "string",
+          "enum": [
+            "Dark",
+            "Light",
+            "Glass",
+            "Charcoal",
+            "Graphite",
+            "Midnight",
+            "Predator",
+            "Nord",
+            "Mocha",
+            "OledBlack",
+            "Obsidian",
+            "Ember",
+            "Forest",
+            "Paper",
+            "Custom"
+          ],
+          "default": "Graphite"
+        },
+        "AccentMode": {
+          "type": "string",
+          "enum": [
+            "ThemeDefault",
+            "Windows",
+            "Custom"
+          ],
+          "default": "ThemeDefault"
+        },
+        "CustomAccentColor": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#00AEC7"
+        },
+        "CustomTheme": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ApplicationPalette"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ModeKeyBehavior": {
+          "type": "string",
+          "enum": [
+            "Cycle",
+            "ToggleTurbo",
+            "TogglePerformance"
+          ],
+          "default": "Cycle"
+        },
+        "UpdateCheckFrequency": {
+          "type": "string",
+          "enum": [
+            "OnStartup",
+            "Daily",
+            "Weekly",
+            "Never"
+          ],
+          "default": "Daily"
+        },
+        "HardwareTuningEnabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "DebugLogging": {
+          "type": "boolean",
+          "default": false
+        },
+        "LastUpdateCheckUtc": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "LastUpdateCheckVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "SkippedUpdateVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "DisplayPreferences": {
+      "type": "object",
+      "properties": {
+        "AutoRefreshRate": {
+          "type": "boolean",
+          "default": false
+        },
+        "LcdOverdriveSupported": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "LcdOverdriveEnabled": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": true
+    },
+    "BatteryPreferences": {
+      "type": "object",
+      "properties": {
+        "UsbPowerOffChargingCutoffPercent": {
+          "type": "integer",
+          "enum": [
+            0,
+            10,
+            20,
+            30
+          ],
+          "default": 0
+        },
+        "ChargeLimitEnabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "LastCalibratedUtc": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "CalibrationInProgress": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": true
+    },
+    "PredatorShortcutKeys": {
+      "type": "object",
+      "properties": {
+        "Games": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 226,
+          "default": 71
+        },
+        "Overlay": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 226,
+          "default": 82
+        },
+        "Eco": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 226,
+          "default": 49
+        },
+        "Quiet": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 226,
+          "default": 50
+        },
+        "Balanced": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 226,
+          "default": 51
+        },
+        "Performance": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 226,
+          "default": 52
+        },
+        "Turbo": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 226,
+          "default": 53
+        }
+      },
+      "additionalProperties": false
+    },
+    "HotkeyPreferences": {
+      "type": "object",
+      "properties": {
+        "Dashboard": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "Games": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "Overlay": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "Eco": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "Quiet": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "Balanced": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "Performance": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "Turbo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ModeKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "PredatorKeys": {
+          "$ref": "#/$defs/PredatorShortcutKeys"
+        }
+      },
+      "additionalProperties": true
+    },
+    "OverlaySlot": {
+      "type": "object",
+      "properties": {
+        "Row": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "Column": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "CpuMetric": {
+          "type": "string",
+          "enum": [
+            "None",
+            "Temperature",
+            "Fan Speed",
+            "Usage",
+            "Effective Clock",
+            "Voltage",
+            "Power",
+            "Power Limit",
+            "PerfCap Reason",
+            "Throttle Reason",
+            "Memory",
+            "Memory Speed"
+          ],
+          "default": "None"
+        },
+        "GpuMetric": {
+          "type": "string",
+          "enum": [
+            "None",
+            "Temperature",
+            "Fan Speed",
+            "Usage",
+            "Clock",
+            "Voltage",
+            "Power",
+            "Power Limit",
+            "PerfCap Reason",
+            "Memory",
+            "Memory Speed"
+          ],
+          "default": "None"
+        },
+        "ShowGraph": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "OverlayPreferences": {
+      "type": "object",
+      "properties": {
+        "Theme": {
+          "type": "string",
+          "enum": [
+            "MatchApplication",
+            "Dark",
+            "Light",
+            "Grey",
+            "Predator",
+            "Cyberpunk",
+            "Terminal",
+            "Nord",
+            "Mocha",
+            "Amber",
+            "Ice",
+            "Minimal"
+          ],
+          "default": "MatchApplication"
+        },
+        "Enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "ShowFps": {
+          "type": "boolean",
+          "default": true
+        },
+        "ScalePercent": {
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 200,
+          "default": 100
+        },
+        "BackgroundOpacityPercent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 100
+        },
+        "TextOpacityPercent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 100
+        },
+        "BackgroundColorHex": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#000000"
+        },
+        "CpuTextColorHex": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#F5F5F7"
+        },
+        "GpuTextColorHex": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#F5F5F7"
+        },
+        "CornerRadiusPixels": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16,
+          "default": 6
+        },
+        "ShowBackgroundShading": {
+          "type": "boolean",
+          "default": false
+        },
+        "PositionHorizontal": {
+          "type": "string",
+          "enum": [
+            "Left",
+            "Center",
+            "Right"
+          ],
+          "default": "Left"
+        },
+        "PositionVertical": {
+          "type": "string",
+          "enum": [
+            "Top",
+            "Center",
+            "Bottom"
+          ],
+          "default": "Top"
+        },
+        "Anchor": {
+          "type": "integer",
+          "default": -1
+        },
+        "OffsetX": {
+          "type": "integer",
+          "default": 10
+        },
+        "OffsetY": {
+          "type": "integer",
+          "default": 10
+        },
+        "Orientation": {
+          "type": "string",
+          "enum": [
+            "Horizontal",
+            "Vertical"
+          ],
+          "default": "Horizontal"
+        },
+        "Columns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8,
+          "default": 6
+        },
+        "Rows": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 2,
+          "default": 2
+        },
+        "ShowHeaders": {
+          "type": "boolean",
+          "default": true
+        },
+        "ShowLabels": {
+          "type": "boolean",
+          "default": true
+        },
+        "ShowCpuMetrics": {
+          "type": "boolean",
+          "default": true
+        },
+        "ShowGpuMetrics": {
+          "type": "boolean",
+          "default": true
+        },
+        "EntryGapPixels": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 24,
+          "default": 6
+        },
+        "Slots": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/OverlaySlot"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "CpuThermalLimitBaseline": {
+      "type": "object",
+      "required": [
+        "HardwareKey",
+        "TjMaxCelsius",
+        "OffsetCelsius"
+      ],
+      "properties": {
+        "HardwareKey": {
+          "type": "string"
+        },
+        "TjMaxCelsius": {
+          "type": "integer"
+        },
+        "OffsetCelsius": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "CpuThermalLimitSettings": {
+      "type": "object",
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "TargetCelsius": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "Baseline": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/CpuThermalLimitBaseline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "RestorePending": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "CompactFanCurveTable": {
+      "type": "object",
+      "required": [
+        "columns",
+        "unit",
+        "rows"
+      ],
+      "properties": {
+        "columns": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "string"
+          }
+        },
+        "unit": {
+          "type": "string",
+          "enum": [
+            "Rpm",
+            "BoostPercent"
+          ],
+          "default": "Rpm"
+        },
+        "rows": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "prefixItems": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 126
+              },
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 126
+              },
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              }
+            ],
+            "items": false
+          }
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "unit": {
+            "const": "BoostPercent"
+          }
+        },
+        "required": [
+          "unit"
+        ]
+      },
+      "then": {
+        "properties": {
+          "rows": {
+            "items": {
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 126
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 126
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "CompactFanPointTable": {
+      "type": "object",
+      "required": [
+        "Columns",
+        "Rows"
+      ],
+      "properties": {
+        "Columns": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "string"
+          }
+        },
+        "Rows": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "prefixItems": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 126
+              },
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              {
+                "type": "integer",
+                "minimum": -1,
+                "maximum": 65535
+              }
+            ],
+            "items": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "CompactNativeStageTable": {
+      "type": "object",
+      "required": [
+        "layout_id",
+        "columns",
+        "rows",
+        "cpu_ceiling_rpm",
+        "gpu_ceiling_rpm"
+      ],
+      "properties": {
+        "layout_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "columns": {
+          "type": "array",
+          "minItems": 8,
+          "maxItems": 8,
+          "items": {
+            "type": "string"
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 8,
+            "maxItems": 8,
+            "prefixItems": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 127
+              },
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 127
+              },
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 127
+              },
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 127
+              },
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1
+              }
+            ],
+            "items": false
+          }
+        },
+        "cpu_ceiling_rpm": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "gpu_ceiling_rpm": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "additionalProperties": false
+    },
+    "ModeTuningProfile": {
+      "type": "object",
+      "properties": {
+        "ApplyCpuLimits": {
+          "type": "boolean",
+          "default": false
+        },
+        "CpuPl1Watts": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 250
+            },
+            {
+              "const": "disabled"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "CpuPl2Watts": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 250
+            },
+            {
+              "const": "disabled"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "TauSeconds": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 449
+            },
+            {
+              "const": "disabled"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ApplyCpuBoost": {
+          "type": "boolean",
+          "default": false
+        },
+        "CpuBoostMode": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 6
+            },
+            {
+              "const": "disabled"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "LegacyCpuBoost": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ApplyCpuProcessorPolicy": {
+          "type": "boolean",
+          "default": false
+        },
+        "CpuPCoreMaxFrequencyMhz": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            {
+              "const": "disabled"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "CpuECoreMaxFrequencyMhz": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            {
+              "const": "disabled"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ApplyGpuLimits": {
+          "type": "boolean",
+          "default": false
+        },
+        "GpuPowerCapWatts": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 999
+            },
+            {
+              "const": "disabled"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "GpuNominalPowerWatts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 999
+        },
+        "ApplyWindowsPowerMode": {
+          "type": "boolean",
+          "default": true
+        },
+        "WindowsPowerMode": {
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "Efficiency",
+                "Balanced",
+                "Performance",
+                "Unchanged"
+              ]
+            },
+            {
+              "const": "disabled"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "ModeFanProfile": {
+      "type": "object",
+      "properties": {
+        "ControlMode": {
+          "type": "string",
+          "enum": [
+            "Auto",
+            "Max",
+            "Custom"
+          ],
+          "default": "Auto"
+        },
+        "WmiCpuBoostPercent": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "const": "disabled"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "WmiGpuBoostPercent": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "const": "disabled"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "SoftwareCurve": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/CompactFanCurveTable"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "UnifiedNativePoints": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/CompactFanPointTable"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "NativeLeadInPercent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 0
+        },
+        "NativeHysteresisCelsius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 126,
+          "default": 3
+        },
+        "NativeTransitionCounter": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 255
+        },
+        "NativeFilterEnabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "NativeStages": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/CompactNativeStageTable"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "ModeProfile": {
+      "type": "object",
+      "properties": {
+        "Tuning": {
+          "$ref": "#/$defs/ModeTuningProfile"
+        },
+        "Fan": {
+          "$ref": "#/$defs/ModeFanProfile"
+        }
+      },
+      "additionalProperties": true
+    },
+    "ProfilesSection": {
+      "type": "object",
+      "properties": {
+        "CustomMethod": {
+          "type": "string",
+          "enum": [
+            "Software",
+            "NativeEc"
+          ],
+          "default": "Software"
+        },
+        "InterpolationMode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "enum": [
+            0,
+            1,
+            null
+          ]
+        },
+        "HysteresisCelsius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 126,
+          "default": 3
+        },
+        "DecreaseDelaySeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30,
+          "default": 0
+        },
+        "SoftwareResponseMode": {
+          "type": "string",
+          "enum": [
+            "Fast",
+            "Balanced",
+            "Smooth"
+          ],
+          "default": "Balanced"
+        },
+        "CoolBoostEnabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "FirmwareLinkedTargets": {
+          "type": "boolean",
+          "default": false
+        },
+        "AdapterPowerLimitWatts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "enum": [
+            180,
+            230,
+            330,
+            null
+          ]
+        },
+        "AdapterPowerPresetVersion": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "AdapterPowerLimitConfirmedWatts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "enum": [
+            180,
+            230,
+            330,
+            null
+          ]
+        },
+        "CpuThermalLimit": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/CpuThermalLimitSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Quiet": {
+          "$ref": "#/$defs/ModeProfile"
+        },
+        "Eco": {
+          "$ref": "#/$defs/ModeProfile"
+        },
+        "Balanced": {
+          "$ref": "#/$defs/ModeProfile"
+        },
+        "Performance": {
+          "$ref": "#/$defs/ModeProfile"
+        },
+        "Turbo": {
+          "$ref": "#/$defs/ModeProfile"
+        }
+      },
+      "additionalProperties": true
+    },
+    "CalibrationProvenance": {
+      "type": "object",
+      "required": [
+        "model",
+        "board_product",
+        "bios_version",
+        "ec_version",
+        "measured_at_utc"
+      ],
+      "properties": {
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "board_product": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bios_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ec_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "measured_at_utc": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false
+    },
+    "FanCalibrationRecord": {
+      "type": "object",
+      "properties": {
+        "CpuMeasuredMaxRpm": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "GpuMeasuredMaxRpm": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "Model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "BiosVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "EcVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "MeasuredAtUtc": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false
+    },
+    "FactoryModeRecord": {
+      "type": "object",
+      "properties": {
+        "ApplyCpuLimits": {
+          "type": "boolean",
+          "default": false
+        },
+        "CpuPl1Watts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 5,
+          "maximum": 1000
+        },
+        "CpuPl2Watts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 5,
+          "maximum": 1000
+        },
+        "TauSeconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 449
+        },
+        "CpuBoostMode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 6
+        },
+        "LegacyCpuBoost": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "GpuNominalPowerWatts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 999
+        },
+        "GpuPowerCapWatts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 5,
+          "maximum": 999
+        },
+        "ApplyWindowsPowerMode": {
+          "type": "boolean",
+          "default": true
+        },
+        "WindowsPowerMode": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "Efficiency",
+            "Balanced",
+            "Performance",
+            "Unchanged",
+            null
+          ]
+        },
+        "ApplyCpuBoost": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ApplyCpuProcessorPolicy": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "CpuPCoreMaxFrequencyMhz": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "CpuECoreMaxFrequencyMhz": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "ApplyGpuLimits": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "CalibrationSection": {
+      "type": "object",
+      "properties": {
+        "Provenance": {
+          "$ref": "#/$defs/CalibrationProvenance"
+        },
+        "FanMaxRpm": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/FanCalibrationRecord"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "GpuBasePowerWatts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 999
+        },
+        "Erm4GpuProfilesSupported": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "FactoryStaticCpuPl1Watts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 5,
+          "maximum": 1000
+        },
+        "FactoryStaticCpuPl2Watts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 5,
+          "maximum": 1000
+        },
+        "FactoryDefaults": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/FactoryModeRecord"
+          },
+          "if": {
+            "minProperties": 1
+          },
+          "then": {
+            "required": [
+              "Quiet",
+              "Balanced",
+              "Performance",
+              "Turbo"
+            ]
+          }
+        }
+      },
+      "additionalProperties": true,
+      "dependentRequired": {
+        "FactoryStaticCpuPl1Watts": [
+          "FactoryStaticCpuPl2Watts"
+        ],
+        "FactoryStaticCpuPl2Watts": [
+          "FactoryStaticCpuPl1Watts"
+        ]
+      }
+    },
+    "ProcessorPolicyOwnedValueState": {
+      "type": "object",
+      "required": [
+        "Original",
+        "Applied"
+      ],
+      "properties": {
+        "Original": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "Applied": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "PriorApplied": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "ProcessorPolicySnapshotEntryState": {
+      "type": "object",
+      "required": [
+        "Scheme",
+        "Setting"
+      ],
+      "properties": {
+        "Scheme": {
+          "type": "string"
+        },
+        "Setting": {
+          "type": "string"
+        },
+        "Ac": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ProcessorPolicyOwnedValueState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Dc": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ProcessorPolicyOwnedValueState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ProcessorPolicySnapshotState": {
+      "type": "object",
+      "properties": {
+        "Entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProcessorPolicySnapshotEntryState"
+          }
+        },
+        "RefreshPending": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "IntelEpoOverrideState": {
+      "type": "object",
+      "properties": {
+        "SourceDriverStorePath": {
+          "type": "string"
+        },
+        "SourceOemSha256": {
+          "type": "string"
+        },
+        "GeneratedOverrideSha256": {
+          "type": "string"
+        },
+        "HadPreExistingExternalOverride": {
+          "type": "boolean",
+          "default": false
+        },
+        "PreExistingExternalOverrideBase64": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "PendingApply": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "SessionSection": {
+      "type": "object",
+      "properties": {
+        "ActivePowerMode": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            4,
+            5,
+            6
+          ],
+          "default": 1
+        },
+        "AcPowerMode": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            4,
+            5,
+            6
+          ],
+          "default": 1
+        },
+        "BatteryPowerMode": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            4,
+            5,
+            6
+          ],
+          "default": 6
+        },
+        "GpuModePreference": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2
+          ],
+          "default": 1
+        },
+        "ProcessorPolicySnapshot": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ProcessorPolicySnapshotState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "IntelEpoOverride": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/IntelEpoOverrideState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "GameProfile": {
+      "type": "object",
+      "properties": {
+        "Id": {
+          "type": "string"
+        },
+        "ExecutablePath": {
+          "type": "string"
+        },
+        "DisplayName": {
+          "type": "string"
+        },
+        "PowerMode": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            4,
+            5,
+            6
+          ],
+          "default": 5
+        },
+        "Enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "IsFavorite": {
+          "type": "boolean",
+          "default": false
+        },
+        "DateAddedUtc": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "LastPlayedUtc": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "ApplyFanOverride": {
+          "type": "boolean",
+          "default": false
+        },
+        "FanMode": {
+          "type": "string",
+          "enum": [
+            "Auto",
+            "Max",
+            "Custom"
+          ],
+          "default": "Auto"
+        },
+        "ApplyCpuLimits": {
+          "type": "boolean",
+          "default": false
+        },
+        "CpuPl1Watts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 5,
+          "maximum": 250
+        },
+        "CpuPl2Watts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 5,
+          "maximum": 250
+        },
+        "TauSeconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 449
+        },
+        "ApplyGpuLimits": {
+          "type": "boolean",
+          "default": false
+        },
+        "GpuPowerCapWatts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 5,
+          "maximum": 999
+        },
+        "ApplyCpuBoost": {
+          "type": "boolean",
+          "default": false
+        },
+        "CpuBoostMode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 6
+        },
+        "ApplyCpuProcessorPolicy": {
+          "type": "boolean",
+          "default": false
+        },
+        "CpuPCoreMaxFrequencyMhz": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "CpuECoreMaxFrequencyMhz": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "RuntimeExecutables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "LaunchTarget": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "LaunchArguments": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "WorkingDirectory": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "RunAsAdministrator": {
+          "type": "boolean",
+          "default": false
+        },
+        "SteamAppId": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "Store": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "Epic",
+            "Gog",
+            "Xbox",
+            "Steam",
+            "Standalone",
+            null
+          ]
+        },
+        "StoreId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "InstallDirectory": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "CustomArtworkPath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "CachedArtworkPath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "CachedLandscapeArtworkPath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "GamesSection": {
+      "type": "object",
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "ShowPerformanceModeControl": {
+          "type": "boolean",
+          "default": true
+        },
+        "ShowCpuBoostControl": {
+          "type": "boolean",
+          "default": true
+        },
+        "ShowCpuPowerLimitControl": {
+          "type": "boolean",
+          "default": true
+        },
+        "ShowGpuPowerLimitControl": {
+          "type": "boolean",
+          "default": true
+        },
+        "ScanDirectories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ArtworkCacheEnabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "SteamGridDbApiKey": {
+          "not": {},
+          "description": "Forbidden in SchemaVersion 5. Plaintext SteamGridDB API keys must never be persisted; use SteamGridDbApiKeyProtected (Windows DPAPI CurrentUser Base64)."
+        },
+        "SteamGridDbApiKeyProtected": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "Profiles": {
+          "type": "array",
+          "maxItems": 2048,
+          "items": {
+            "$ref": "#/$defs/GameProfile"
+          }
+        }
+      },
+      "additionalProperties": true,
+      "patternProperties": {
+        "^[Ss][Tt][Ee][Aa][Mm][Gg][Rr][Ii][Dd][Dd][Bb][Aa][Pp][Ii][Kk][Ee][Yy]$": false
+      }
+    },
+    "KeyboardLightingConfig": {
+      "type": "object",
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "Direction": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 5
+        },
+        "Brightness": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 100
+        },
+        "Speed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 50
+        },
+        "BacklightTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "default": 30
+        },
+        "SelectedColorHex": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#00AEC7"
+        },
+        "SelectedZone": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4,
+          "default": 1
+        },
+        "SyncZones": {
+          "type": "boolean",
+          "default": false
+        },
+        "Zone1ColorHex": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#00AEC7"
+        },
+        "Zone2ColorHex": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#00AEC7"
+        },
+        "Zone3ColorHex": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#00E5FF"
+        },
+        "Zone4ColorHex": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#00E5FF"
+        },
+        "ZoneBrightness": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "ZoneBaseColors": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          }
+        },
+        "EffectTag": {
+          "type": "string",
+          "default": "MODE"
+        },
+        "PresetTheme": {
+          "type": "string",
+          "default": "Mode"
+        },
+        "SecondaryColorHex": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#FF0080"
+        },
+        "ThirdColorHex": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#8C00FF"
+        },
+        "FourthColorHex": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#00FF3C"
+        },
+        "AutoColor": {
+          "type": "boolean",
+          "default": false
+        },
+        "OverlayEffectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "OverlayColorHex": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#FF0080"
+        },
+        "OverlaySecondaryColorHex": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#00AEC7"
+        },
+        "OverlayThirdColorHex": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#8C00FF"
+        },
+        "OverlayFourthColorHex": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#00FF3C"
+        },
+        "OverlayAutoColor": {
+          "type": "boolean",
+          "default": false
+        },
+        "AnimationName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "PaintedKeys": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "CoverLightingConfig": {
+      "type": "object",
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "Mode": {
+          "type": "integer",
+          "default": 4
+        },
+        "ColorHex": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#00AEC7"
+        },
+        "Brightness": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 100
+        },
+        "Speed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 50
+        },
+        "SyncWithKeyboard": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": true
+    },
+    "DeviceLightingConfig": {
+      "type": "object",
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "Mode": {
+          "type": "integer",
+          "default": -2
+        },
+        "Brightness": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 100
+        },
+        "Speed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 50
+        },
+        "AnimationSpeedLevel": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "Direction": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 5
+        },
+        "ColorHex": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#00AEC7"
+        },
+        "SecondaryColorHex": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#FF0080"
+        },
+        "ThirdColorHex": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#8C00FF"
+        },
+        "FourthColorHex": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#00FF3C"
+        },
+        "AutoColor": {
+          "type": "boolean",
+          "default": false
+        },
+        "SoftwareEffectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "IndividualColors": {
+          "type": "boolean",
+          "default": false
+        },
+        "SyncLeds": {
+          "type": "boolean",
+          "default": false
+        },
+        "RandomColors": {
+          "type": "boolean",
+          "default": false
+        },
+        "LedColors": {
+          "type": "object",
+          "maxProperties": 1024,
+          "propertyNames": {
+            "pattern": "^([0-9]|[1-9][0-9]{1,2}|[1-3][0-9]{3}|40([0-8][0-9]|9[0-5]))$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          }
+        },
+        "SyncWithKeyboard": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": true
+    },
+    "LightingSection": {
+      "type": "object",
+      "properties": {
+        "ModeBrightness": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 100
+        },
+        "PowerModeColors": {
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": {
+            "minLength": 1,
+            "maxLength": 8
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          }
+        },
+        "Keyboard": {
+          "$ref": "#/$defs/KeyboardLightingConfig"
+        },
+        "Cover": {
+          "$ref": "#/$defs/CoverLightingConfig"
+        },
+        "Devices": {
+          "type": "object",
+          "maxProperties": 128,
+          "additionalProperties": {
+            "$ref": "#/$defs/DeviceLightingConfig"
+          }
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}
