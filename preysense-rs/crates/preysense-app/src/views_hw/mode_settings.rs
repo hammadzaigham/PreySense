@@ -5,7 +5,6 @@
 //!   NO `PL2 >= PL1` UI clamp; nullable inheritance displays `—`).
 //! - Never clamps measured/factory readouts.
 //! - GPU power cap uses 1 W precision stepper/entry.
-//! - GPU Mux / DDS selector (`Auto`, `Optimus`, `dGPU`, `iGPU Only`, `dGPU Only`).
 //! - PROCHOT CPU Thermal Limit Save is accented/enabled only while edits are pending;
 //!   toggling off a saved override immediately emits factory restore and collapses rows.
 //! - Top-right `X` close only; persistent 3-action footer (Reset / Apply / Save).
@@ -15,7 +14,7 @@ use std::time::Instant;
 use preysense_contracts::{GpuModeTile, PowerMode};
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{
-    Button, ButtonVariant, CpuPowerLimitSliderRow, ModeTile, RectangularSwitch, SegmentedTabs,
+    Button, ButtonVariant, CpuPowerLimitSliderRow, RectangularSwitch, SegmentedTabs,
     SettingDropdownRow, SettingSliderRow, SettingSwitchRow, ThemedIcon, WindowFooterSurface,
     WindowTitleBar,
 };
@@ -521,49 +520,6 @@ impl ModeSettingsView {
         h
     }
 
-    fn build_gpu_tiles(&self, ctx: &HwViewContext) -> [ModeTile; 5] {
-        let entries = [
-            (
-                GpuModeTile::Auto,
-                ctx.tr(StringKey::Auto),
-                "Lucide.Sparkles",
-                "Tuning.GpuTile.Auto",
-            ),
-            (
-                GpuModeTile::Optimus,
-                ctx.tr(StringKey::Optimus),
-                "Lucide.Monitor",
-                "Tuning.GpuTile.Optimus",
-            ),
-            (
-                GpuModeTile::Dgpu,
-                ctx.tr(StringKey::Advanced_Optimus),
-                "Lucide.CircuitBoard",
-                "Tuning.GpuTile.Dgpu",
-            ),
-            (
-                GpuModeTile::IgpuOnly,
-                ctx.tr(StringKey::iGPU_Only),
-                "Lucide.Cpu",
-                "Tuning.GpuTile.IgpuOnly",
-            ),
-            (
-                GpuModeTile::DgpuOnly,
-                ctx.tr(StringKey::dGPU_Only),
-                "Lucide.Zap",
-                "Tuning.GpuTile.DgpuOnly",
-            ),
-        ];
-        entries.map(|(tile, label, icon, id)| ModeTile {
-            label: label.to_string(),
-            icon_key: icon,
-            selected: self.selected_gpu_tile == tile,
-            state: Default::default(),
-            automation_id: id.to_string(),
-            tooltip: None,
-        })
-    }
-
     const BODY_TOP: f32 = SpacingTokens::TITLE_BAR_HEIGHT + 8.0;
 
     fn verification(&self) -> Option<(&str, f32)> {
@@ -585,9 +541,6 @@ impl ModeSettingsView {
         h += self.cpu_card_height() + SpacingTokens::MAIN_SECTION_MARGIN;
         if self.gpu_limits_supported {
             h += self.gpu_card_height() + SpacingTokens::MAIN_SECTION_MARGIN;
-        }
-        if self.gpu_mux_supported {
-            h += 108.0 + SpacingTokens::MAIN_SECTION_MARGIN;
         }
         h += self.global_tuning_card_height();
         if let Some((_, height)) = self.verification() {
@@ -1274,37 +1227,6 @@ impl HwViewSurface for ModeSettingsView {
             y = gpu_card.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
         }
 
-        // GPU Mux / DDS selector card
-        if self.gpu_mux_supported {
-            let mux_card = standard_content_rect(bounds, y, 108.0);
-            canvas.fill_rounded_rect(mux_card, RadiiTokens::CARD, theme.card_bg)?;
-            draw_section_heading(
-                canvas,
-                DipRect::new(
-                    mux_card.x + pad,
-                    mux_card.y + 8.0,
-                    mux_card.width - pad * 2.0,
-                    20.0,
-                ),
-                ctx.tr(StringKey::GPU_Mode),
-                theme,
-                loc,
-            )?;
-            let tiles = self.build_gpu_tiles(ctx);
-            let gap = 6.0_f32;
-            let tw = ((mux_card.width - pad * 2.0 - gap * 4.0) / 5.0).max(0.0);
-            for (i, tile) in tiles.iter().enumerate() {
-                let tr = DipRect::new(
-                    mux_card.x + pad + i as f32 * (tw + gap),
-                    mux_card.y + 32.0,
-                    tw,
-                    SpacingTokens::MODE_TILE_HEIGHT,
-                );
-                tile.draw(canvas, tr, theme, loc)?;
-            }
-            y = mux_card.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
-        }
-
         // Collapsible Global Tuning Settings expander
         let global_card = standard_content_rect(bounds, y, self.global_tuning_card_height());
         canvas.fill_rounded_rect(global_card, RadiiTokens::CARD, theme.card_bg)?;
@@ -1676,9 +1598,6 @@ mod tests {
                 ..Default::default()
             };
             assert!(!view.title(&ctx).is_empty());
-            let tiles = view.build_gpu_tiles(&ctx);
-            assert_eq!(tiles[2].automation_id, "Tuning.GpuTile.Dgpu");
-            assert_eq!(tiles[2].label, ctx.tr(StringKey::Advanced_Optimus));
             let mut store = UiaTreeStore::new(Default::default(), 1);
             view.register_uia(&mut store, &ctx, PxRect::new(0, 0, 540, 600));
             assert_eq!(

@@ -256,7 +256,11 @@ impl RgbKeyboardCanvas {
                 theme.text_primary
             };
             if let Some(emblem) = p.emblem_key {
-                let esz = (kr.width.min(kr.height) * 0.58).max(8.0);
+                let ratio = match emblem {
+                    "Key.Windows" | "Key.Menu" => 0.40,
+                    _ => 0.58,
+                };
+                let esz = (kr.width.min(kr.height) * ratio).max(8.0);
                 let er = DipRect::new(
                     kr.center_x() - esz * 0.5,
                     kr.center_y() - esz * 0.5,
