@@ -129,7 +129,10 @@ const WMI_APGE_COOL_BOOST_ENABLE: u64 = 0x10007;
 const WMI_APGE_COOL_BOOST_DISABLE: u64 = 0x0007;
 const WMI_APGE_KIND_COOL_BOOST: u8 = 1;
 const DEFAULT_WMI_GAMING_PATH: &str = "AcerGamingFunction.InstanceName='ACPI\\PNP0C14\\0'";
-const DEFAULT_WMI_APGE_PATH: &str = "AcerApgeAction.InstanceName='ACPI\\PNP0C14\\0'";
+const DEFAULT_WMI_APGE_PATH: &str = "APGeAction.InstanceName='ACPI\\PNP0C14\\0'";
+const WMI_APGE_USB_CHARGING_QUERY: u64 = 0x04;
+const WMI_APGE_USB_STATE_ON: u64 = 0x0F;
+const WMI_APGE_USB_STATE_OFF: u64 = 0x1F;
 const DEFAULT_GPU_SWITCH_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_FAN_DUTY_PERCENT: u8 = 100;
 
@@ -1703,36 +1706,53 @@ impl ProductionHardwareBackend {
             .unwrap_or_default()
     }
 
-    /// Reads the authoritative firmware Boot Animation & Startup Sound flag (`0x06`).
+    /// Reads the raw `0x06` Boot Animation & Startup Sound state byte (`0x00..=0x03`).
     ///
-    /// Verified against Acer OEM binaries (`AcerAgentService.exe` `1.2.2107.9` and
-    /// `AcerHardwareService.exe` `1.2.2107.5`): status byte `(gmOutput & 0xFF) == 0`,
-    /// state `((gmOutput >> 8) & 0xFF)` must be strictly `0` or `1` (higher bits ignored).
-    pub fn read_boot_animation_and_sound(&mut self) -> Result<bool, HardwareBackendError> {
+    /// Verified against `PredatorSense 5.2.109` (`AcerAgentService.exe` `1.2.2111.3`
+    /// table `0x14007f540 = [3, 0, 1, 2]` indexed by `animation_on * 2 + sound_muted`):
+    /// - `0x00`: Animation OFF + Sound Muted
+    /// - `0x01`: Animation ON  + Sound ON
+    /// - `0x02`: Animation ON  + Sound Muted (SMBIOS Type 172 >= 2.96)
+    /// - `0x03`: Animation OFF + Sound ON    (SMBIOS Type 172 >= 2.96)
+    fn read_boot_animation_raw_state(&mut self) -> Result<u8, HardwareBackendError> {
         let out = self.exec_gaming_wmi(
             wmi_defs::METHOD_GET_MISC_SETTING,
             WMI_MISC_BOOT_ANIMATION_AND_SOUND,
         )?;
-        match (out >> 8) & 0xFF {
-            0 => Ok(false),
-            1 => Ok(true),
+        match ((out >> 8) & 0xFF) as u8 {
+            raw @ 0..=3 => Ok(raw),
             other => Err(HardwareBackendError::Unsupported(format!(
                 "Boot Animation & Startup Sound readback returned unsupported byte 0x{other:02X}."
             ))),
         }
     }
 
-    /// Sets the firmware Boot Animation & Startup Sound flag (`0x106` ON / `0x006` OFF),
-    /// skipping redundant writes and confirming via authoritative getter readback.
+    /// Reads the authoritative firmware Boot Animation enabled flag (`0x06`).
+    pub fn read_boot_animation_and_sound(&mut self) -> Result<bool, HardwareBackendError> {
+        let raw = self.read_boot_animation_raw_state()?;
+        Ok(matches!(raw, 1 | 2))
+    }
+
+    /// Sets the firmware Boot Animation & Startup Sound flag (`0x06`), skipping
+    /// redundant writes, preserving independent mute on SMBIOS Type 172 `>= 2.96`,
+    /// and confirming via authoritative getter readback.
     pub fn set_boot_animation_and_sound(
         &mut self,
         enabled: bool,
     ) -> Result<bool, HardwareBackendError> {
-        let current = self.read_boot_animation_and_sound()?;
-        if current == enabled {
-            return Ok(current);
+        let current_raw = self.read_boot_animation_raw_state()?;
+        let current_enabled = matches!(current_raw, 1 | 2);
+        if current_enabled == enabled {
+            return Ok(current_enabled);
         }
-        let payload = WMI_MISC_BOOT_ANIMATION_AND_SOUND | ((u64::from(enabled)) << 8);
+        let target_byte: u64 = if current_raw <= 1 {
+            u64::from(enabled)
+        } else {
+            let muted = matches!(current_raw, 0 | 2);
+            const TABLE: [u64; 4] = [3, 0, 1, 2];
+            TABLE[usize::from(enabled) * 2 + usize::from(muted)]
+        };
+        let payload = WMI_MISC_BOOT_ANIMATION_AND_SOUND | (target_byte << 8);
         self.exec_gaming_wmi(wmi_defs::METHOD_SET_MISC_SETTING, payload)?;
         let after = self.read_boot_animation_and_sound()?;
         if after != enabled {
@@ -1741,6 +1761,93 @@ impl ProductionHardwareBackend {
             )));
         }
         Ok(after)
+    }
+
+    /// Reads the USB Power-Off Charging cutoff percentage (`0`, `10`, `20`, or `30`)
+    /// from `APGeAction.GetFunction(0x04)` (`AcerCCAgent.exe` `0x140364a10`).
+    pub fn read_usb_power_off_charging_cutoff(&mut self) -> Result<u8, HardwareBackendError> {
+        let out = self.exec_apge_wmi("GetFunction", WMI_APGE_USB_CHARGING_QUERY)?;
+        let state = (out >> 8) & 0xFF;
+        let limit = ((out >> 16) & 0xFF) as u8;
+        match state {
+            WMI_APGE_USB_STATE_OFF => Ok(0),
+            WMI_APGE_USB_STATE_ON if matches!(limit, 10 | 20 | 30) => Ok(limit),
+            other => Err(HardwareBackendError::Unsupported(format!(
+                "USB Power-Off Charging returned unsupported state=0x{other:02X}, limit={limit}."
+            ))),
+        }
+    }
+
+    /// Sets USB Power-Off Charging cutoff (`0` = OFF, or `10`/`20`/`30` %) via
+    /// `APGeAction.SetFunction` (`0x0A1F04` / `0x0A0F04` / `0x140F04` / `0x1E0F04`),
+    /// skipping redundant writes and confirming via readback.
+    pub fn set_usb_power_off_charging_cutoff(
+        &mut self,
+        percent: u8,
+    ) -> Result<u8, HardwareBackendError> {
+        let normalized = match percent {
+            0 => 0u8,
+            10 => 10u8,
+            20 => 20u8,
+            30 => 30u8,
+            other => {
+                return Err(HardwareBackendError::Rejected(format!(
+                    "USB Power-Off Charging cutoff must be 0, 10, 20, or 30 (got {other})."
+                )));
+            }
+        };
+        if let Ok(current) = self.read_usb_power_off_charging_cutoff()
+            && current == normalized
+        {
+            return Ok(current);
+        }
+        let payload: u64 = match normalized {
+            0 => 0x0A_1F_04,
+            10 => 0x0A_0F_04,
+            20 => 0x14_0F_04,
+            30 => 0x1E_0F_04,
+            _ => unreachable!(),
+        };
+        self.exec_apge_wmi("SetFunction", payload)?;
+        let after = self.read_usb_power_off_charging_cutoff()?;
+        if after != normalized {
+            return Err(HardwareBackendError::Failed(format!(
+                "USB Power-Off Charging readback mismatch: expected {normalized}%, got {after}%."
+            )));
+        }
+        Ok(after)
+    }
+
+    /// Applies the Acer 80% / 100% Battery Charge Limit through `BatteryService`
+    /// (`root\WMI:BatteryControl.SetBatteryHealthControl(1, 1, enabled ? 1 : 0, [0; 5])`),
+    /// serialized with calibration and gated behind `#188`'s WMI lane.
+    pub fn set_battery_charge_limit(
+        &mut self,
+        enabled: bool,
+    ) -> Result<bool, HardwareBackendError> {
+        let permit = self.acquire_transport(TransportDomain::Wmi)?;
+        let Some(svc) = self.subsystems.battery_service.as_ref() else {
+            permit.complete_ok(self.monotonic_ms());
+            return Err(HardwareBackendError::Unsupported(
+                "BatteryControl WMI service unavailable.".to_owned(),
+            ));
+        };
+        let mode = if enabled {
+            BatteryChargeLimitMode::Optimized
+        } else {
+            BatteryChargeLimitMode::Full
+        };
+        let ok = svc.set_battery_limit(mode);
+        let now_ms = self.monotonic_ms();
+        if ok {
+            permit.complete_ok(now_ms);
+            Ok(enabled)
+        } else {
+            permit.complete_err(now_ms);
+            Err(HardwareBackendError::Failed(
+                "BatteryControl rejected charge-limit update.".to_owned(),
+            ))
+        }
     }
 
     fn resolve_mchbar_base(&mut self, driver: &DriverBackend) -> Option<u64> {
@@ -4876,6 +4983,30 @@ impl HardwareRuntime {
         self.coordinator
             .backend_mut()
             .set_boot_animation_and_sound(enabled)
+    }
+
+    pub fn read_usb_power_off_charging_cutoff(&mut self) -> Result<u8, HardwareBackendError> {
+        self.coordinator
+            .backend_mut()
+            .read_usb_power_off_charging_cutoff()
+    }
+
+    pub fn set_usb_power_off_charging_cutoff(
+        &mut self,
+        percent: u8,
+    ) -> Result<u8, HardwareBackendError> {
+        self.coordinator
+            .backend_mut()
+            .set_usb_power_off_charging_cutoff(percent)
+    }
+
+    pub fn set_battery_charge_limit(
+        &mut self,
+        enabled: bool,
+    ) -> Result<bool, HardwareBackendError> {
+        self.coordinator
+            .backend_mut()
+            .set_battery_charge_limit(enabled)
     }
 
     pub fn shutdown_and_restore(&mut self) -> Result<(), HardwareBackendError> {

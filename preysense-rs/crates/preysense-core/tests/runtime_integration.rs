@@ -3542,7 +3542,30 @@ fn boot_animation_and_sound_protocol_validates_status_values_and_readback() {
     assert!(matches!(rt.set_boot_animation_and_sound(true), Ok(true)));
     assert_eq!(*writes.lock().unwrap(), vec![0x006, 0x106]);
 
-    // Invalid value byte (0x02) -> Unsupported.
+    // SMBIOS Type 172 >= 2.96 states 0x02 (ON+Muted) and 0x03 (OFF+SoundON) are valid
+    // and preserve independent sound mute when toggled; >= 0x04 is Unsupported.
+    let muted_writes = Arc::new(Mutex::new(Vec::new()));
+    let mut sub_muted = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub_muted.wmi_session = Some(Box::new(BootWmi {
+        raw_output: 0x0200,
+        ignore_writes: false,
+        writes: muted_writes.clone(),
+    }));
+    let mut rt_muted = make_runtime(make_phn16s71_config(clock.clone()), sub_muted);
+    assert!(matches!(rt_muted.read_boot_animation_and_sound(), Ok(true)));
+    assert!(matches!(
+        rt_muted.set_boot_animation_and_sound(false),
+        Ok(false)
+    ));
+    assert_eq!(*muted_writes.lock().unwrap(), vec![0x006]);
+
+    // Invalid value byte (0x04) -> Unsupported.
     let mut sub_bad = RuntimeSubsystems::with_providers(
         clock.clone(),
         Arc::new(FakePowerStateProvider::with_power_state(Some(
@@ -3551,7 +3574,7 @@ fn boot_animation_and_sound_protocol_validates_status_values_and_readback() {
         Arc::new(|| PowerSourceKind::Ac),
     );
     sub_bad.wmi_session = Some(Box::new(BootWmi {
-        raw_output: 0x0200,
+        raw_output: 0x0400,
         ignore_writes: false,
         writes: Arc::new(Mutex::new(Vec::new())),
     }));
@@ -3606,5 +3629,98 @@ fn boot_animation_and_sound_protocol_validates_status_values_and_readback() {
     assert!(matches!(
         rt_mismatch.read_boot_animation_and_sound(),
         Err(HardwareBackendError::TemporarilyUnavailable(_))
+    ));
+}
+
+#[test]
+fn apge_usb_power_off_charging_uses_exact_apgeaction_class_and_payloads() {
+    use preysense_contracts::HardwareBackendError;
+
+    struct ApgeUsbWmi {
+        raw_output: u64,
+        paths: Arc<Mutex<Vec<String>>>,
+        writes: Arc<Mutex<Vec<u64>>>,
+    }
+    impl WmiSession for ApgeUsbWmi {
+        fn namespace(&self) -> &str {
+            r"root\wmi"
+        }
+        fn get_object(&mut self, object_path: &str) -> Result<WmiObject, WmiError> {
+            Err(WmiError::NotFound(object_path.to_string()))
+        }
+        fn exec_query(&mut self, _wql: &str) -> Result<Vec<WmiObject>, WmiError> {
+            Ok(Vec::new())
+        }
+        fn exec_method(
+            &mut self,
+            object_path: &str,
+            method: &str,
+            args: &[(&str, WmiValue)],
+        ) -> Result<WmiObject, WmiError> {
+            self.paths.lock().unwrap().push(object_path.to_owned());
+            let input = args
+                .iter()
+                .find(|(k, _)| *k == "uiInput")
+                .and_then(|(_, v)| v.as_u64())
+                .unwrap_or(0);
+            let mut out = WmiObject::default();
+            match method {
+                "GetFunction" => {
+                    assert_eq!(input, 0x04);
+                    out.properties
+                        .insert("uiOutput".into(), WmiValue::U64(self.raw_output));
+                }
+                "SetFunction" => {
+                    self.writes.lock().unwrap().push(input);
+                    let state = (input >> 8) & 0xFF;
+                    let limit = (input >> 16) & 0xFF;
+                    self.raw_output = (limit << 16) | (state << 8);
+                    out.properties.insert("uiOutput".into(), WmiValue::U64(0));
+                }
+                other => return Err(WmiError::NotFound(other.to_string())),
+            }
+            Ok(out)
+        }
+    }
+
+    let clock = Arc::new(FakeClock::new(100_000_000, 100));
+    let paths = Arc::new(Mutex::new(Vec::new()));
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.wmi_session = Some(Box::new(ApgeUsbWmi {
+        raw_output: 0x0A_1F_00, // OFF
+        paths: paths.clone(),
+        writes: writes.clone(),
+    }));
+    let mut rt = make_runtime(make_phn16s71_config(clock), sub);
+
+    assert_eq!(rt.read_usb_power_off_charging_cutoff().unwrap(), 0);
+    assert_eq!(rt.set_usb_power_off_charging_cutoff(0).unwrap(), 0);
+    assert!(writes.lock().unwrap().is_empty());
+
+    assert_eq!(rt.set_usb_power_off_charging_cutoff(10).unwrap(), 10);
+    assert_eq!(rt.set_usb_power_off_charging_cutoff(20).unwrap(), 20);
+    assert_eq!(rt.set_usb_power_off_charging_cutoff(30).unwrap(), 30);
+    assert_eq!(rt.set_usb_power_off_charging_cutoff(0).unwrap(), 0);
+    assert_eq!(
+        *writes.lock().unwrap(),
+        vec![0x0A_0F_04, 0x14_0F_04, 0x1E_0F_04, 0x0A_1F_04]
+    );
+    assert!(
+        paths
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|p| p.starts_with("APGeAction."))
+    );
+    assert!(matches!(
+        rt.set_usb_power_off_charging_cutoff(15),
+        Err(HardwareBackendError::Rejected(_))
     ));
 }

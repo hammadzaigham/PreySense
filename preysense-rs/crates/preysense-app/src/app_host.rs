@@ -1103,9 +1103,18 @@ impl AppRuntimeCore {
             return None;
         }
         if self.lighting_host.is_none() {
+            let phys_mem_factory = match &self.backend {
+                HardwareBackendSlot::Production { runtime, .. } => {
+                    let phys: Arc<dyn preysense_lighting::devices::PhysicalMemoryByteAccess> =
+                        runtime.coordinator().backend().lighting_physical_memory();
+                    Some(Arc::new(move || Some(Arc::clone(&phys)))
+                        as preysense_lighting::win32_adapters::PhysicalMemoryFactory)
+                }
+                HardwareBackendSlot::Simulator(_) => None,
+            };
             let wmi_factory: WmiSessionFactory =
                 Arc::new(|| Ok(Box::new(ThreadedMtaWmiSession::acer_wmi())));
-            let ec_source = Arc::new(WmiEcDiscoverySource::new(wmi_factory, None));
+            let ec_source = Arc::new(WmiEcDiscoverySource::new(wmi_factory, phys_mem_factory));
             let controller = Arc::new(OemLightingController::new(LightingControllerBackends {
                 hid_opener: Some(Arc::new(Win32HidTransportOpener)),
                 ec_source: Some(ec_source),
@@ -2296,6 +2305,24 @@ impl AppRuntimeCore {
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     cfg.battery.charge_limit_enabled = enabled;
                 });
+                if let HardwareBackendSlot::Production {
+                    runtime,
+                    events,
+                    identity_loaded,
+                } = &mut self.backend
+                {
+                    HardwareBackendSlot::ensure_production_identity(
+                        &self.store,
+                        runtime,
+                        events,
+                        identity_loaded,
+                    );
+                    if let Err(err) = runtime.set_battery_charge_limit(enabled) {
+                        self.log.logger().warn(&format!(
+                            "Battery charge limit hardware write failed: {err}"
+                        ));
+                    }
+                }
                 self.sync_open_window_snapshots(WindowSurfaceId::Settings);
                 self.sync_open_window_snapshots(WindowSurfaceId::Battery);
             }
@@ -2304,6 +2331,24 @@ impl AppRuntimeCore {
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     cfg.battery.usb_power_off_charging_cutoff_percent = snapped;
                 });
+                if let HardwareBackendSlot::Production {
+                    runtime,
+                    events,
+                    identity_loaded,
+                } = &mut self.backend
+                {
+                    HardwareBackendSlot::ensure_production_identity(
+                        &self.store,
+                        runtime,
+                        events,
+                        identity_loaded,
+                    );
+                    if let Err(err) = runtime.set_usb_power_off_charging_cutoff(snapped as u8) {
+                        self.log.logger().warn(&format!(
+                            "USB Power-Off Charging hardware write failed: {err}"
+                        ));
+                    }
+                }
                 self.sync_open_window_snapshots(WindowSurfaceId::Settings);
             }
             ViewAction::SetUpdateCheckFrequency(freq) => {
