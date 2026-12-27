@@ -132,8 +132,6 @@ struct LightingCardLayout {
     typing_row: DipRect,
     typing_combo: DipRect,
     wheel_rect: Option<DipRect>,
-    fill_btn: Option<DipRect>,
-    clear_btn: Option<DipRect>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -495,26 +493,11 @@ impl KeyboardLightingView {
         let wheel_rect = right_card.filter(|_| vis.show_color_wheel).map(|rc| {
             DipRect::new(
                 rc.center_x() - ColorWheel::SIZE_DIP * 0.5,
-                rc.y + pad,
+                rc.center_y() - ColorWheel::SIZE_DIP * 0.5,
                 ColorWheel::SIZE_DIP,
                 ColorWheel::SIZE_DIP,
             )
         });
-        let (fill_btn, clear_btn) = match right_card.filter(|_| vis.show_fill_and_clear) {
-            Some(rc) => {
-                let btn_w = (rc.width - pad * 2.0 - 8.0) * 0.5;
-                (
-                    Some(DipRect::new(rc.x + pad, rc.bottom() - 42.0, btn_w, 30.0)),
-                    Some(DipRect::new(
-                        rc.x + pad + btn_w + 8.0,
-                        rc.bottom() - 42.0,
-                        btn_w,
-                        30.0,
-                    )),
-                )
-            }
-            None => (None, None),
-        };
 
         LightingCardLayout {
             deck,
@@ -534,8 +517,6 @@ impl KeyboardLightingView {
             typing_row,
             typing_combo,
             wheel_rect,
-            fill_btn,
-            clear_btn,
         }
     }
 
@@ -1304,7 +1285,6 @@ impl HwViewSurface for KeyboardLightingView {
                     self.keyboard_canvas
                         .draw(canvas, layout.canvas_rect, theme, loc)?;
 
-                    let vis = self.visibility();
                     let left_card = layout.left_card;
                     canvas.fill_rounded_rect(left_card, RadiiTokens::CARD, theme.card_bg)?;
                     let effect_items: Vec<String> = EFFECT_CHOICES
@@ -1389,27 +1369,6 @@ impl HwViewSurface for KeyboardLightingView {
                                 2.0,
                             )?;
                             self.color_wheel.draw_thumb(canvas, wr)?;
-                        }
-                        if vis.show_fill_and_clear
-                            && let (Some(fill_rect), Some(clear_rect)) =
-                                (layout.fill_btn, layout.clear_btn)
-                        {
-                            let mut fill_btn = Button::new(
-                                ctx.tr(StringKey::Lighting_Fill_All),
-                                ButtonVariant::Standard,
-                            );
-                            fill_btn.state.hovered = self.hovered_id == Some("Lighting.BtnFillAll");
-                            fill_btn.state.pressed = self.pressed_id == Some("Lighting.BtnFillAll");
-                            fill_btn.draw(canvas, fill_rect, theme, loc)?;
-                            let mut clear_btn = Button::new(
-                                ctx.tr(StringKey::Lighting_Clear_All),
-                                ButtonVariant::Standard,
-                            );
-                            clear_btn.state.hovered =
-                                self.hovered_id == Some("Lighting.BtnClearAll");
-                            clear_btn.state.pressed =
-                                self.pressed_id == Some("Lighting.BtnClearAll");
-                            clear_btn.draw(canvas, clear_rect, theme, loc)?;
                         }
                     }
 
@@ -2147,10 +2106,6 @@ impl HwViewSurface for KeyboardLightingView {
                                 next_hover = Some("Lighting.SliderKbdAnimSpeed");
                             } else if layout.typing_combo.contains(pt) {
                                 next_hover = Some("Lighting.ComboTypingOverlay");
-                            } else if layout.fill_btn.is_some_and(|r| r.contains(pt)) {
-                                next_hover = Some("Lighting.BtnFillAll");
-                            } else if layout.clear_btn.is_some_and(|r| r.contains(pt)) {
-                                next_hover = Some("Lighting.BtnClearAll");
                             }
                         }
                         LightingWorkspaceTab::EffectGallery => {
@@ -2383,14 +2338,6 @@ impl HwViewSurface for KeyboardLightingView {
                         return true;
                     }
                 }
-                if layout.fill_btn.is_some_and(|r| r.contains(pt)) {
-                    self.pressed_id = Some("Lighting.BtnFillAll");
-                    return true;
-                }
-                if layout.clear_btn.is_some_and(|r| r.contains(pt)) {
-                    self.pressed_id = Some("Lighting.BtnClearAll");
-                    return true;
-                }
             }
             LightingWorkspaceTab::EffectGallery => {
                 let pad = SpacingTokens::CARD_PADDING;
@@ -2613,20 +2560,6 @@ impl HwViewSurface for KeyboardLightingView {
             return false;
         };
         match pressed {
-            "Lighting.BtnFillAll" => {
-                let layout = self.lighting_card_layout(bounds, content_top);
-                if layout.fill_btn.is_some_and(|r| r.contains(pt)) {
-                    self.fill_all_keys();
-                }
-                true
-            }
-            "Lighting.BtnClearAll" => {
-                let layout = self.lighting_card_layout(bounds, content_top);
-                if layout.clear_btn.is_some_and(|r| r.contains(pt)) {
-                    self.clear_all_keys();
-                }
-                true
-            }
             "Lighting.BtnGradient" => {
                 let sec = self.secondary_layout(bounds, content_top);
                 if sec.gradient_btn.is_some_and(|r| r.contains(pt)) {
@@ -2914,35 +2847,6 @@ mod tests {
         assert!(wheel_actions.iter().any(
             |a| matches!(a, HwViewAction::PaintCell { cell, color: Some(_) } if *cell == cell0)
         ));
-
-        // Clear button clears only selected keys when selection is active.
-        let clear_rect = layout.clear_btn.expect("clear button visible");
-        let clear_pt = DipPoint::new(clear_rect.center_x(), clear_rect.center_y());
-        assert!(view.handle_pointer_down(clear_pt, MouseButton::Left, bounds, &ctx));
-        assert!(view.handle_pointer_up(clear_pt, MouseButton::Left, bounds, &ctx));
-        assert_eq!(view.keyboard_canvas.cell_color(cell0), LightingRgb::BLACK);
-        let clear_sel_actions = view.drain_actions();
-        assert!(
-            clear_sel_actions.iter().any(
-                |a| matches!(a, HwViewAction::PaintCell { cell, color: None } if *cell == cell0)
-            )
-        );
-
-        // Fill All & Clear All on empty selection emit FillAllKeys / ClearAllKeys.
-        view.keyboard_canvas.clear_selection();
-        let fill_rect = layout.fill_btn.expect("fill button visible");
-        let fill_pt = DipPoint::new(fill_rect.center_x(), fill_rect.center_y());
-        assert!(view.handle_pointer_down(fill_pt, MouseButton::Left, bounds, &ctx));
-        assert!(view.handle_pointer_up(fill_pt, MouseButton::Left, bounds, &ctx));
-        assert!(
-            view.drain_actions()
-                .iter()
-                .any(|a| matches!(a, HwViewAction::FillAllKeys(_)))
-        );
-
-        assert!(view.handle_pointer_down(clear_pt, MouseButton::Left, bounds, &ctx));
-        assert!(view.handle_pointer_up(clear_pt, MouseButton::Left, bounds, &ctx));
-        assert!(view.drain_actions().contains(&HwViewAction::ClearAllKeys));
 
         // 5. Effect dropdown popup open, hover, select.
         assert!(view.handle_pointer_down(

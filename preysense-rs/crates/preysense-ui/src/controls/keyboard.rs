@@ -477,6 +477,13 @@ impl RgbKeyboardCanvas {
             locale,
         )
         .with_align(TextAlign::Center, VerticalAlign::Center);
+        let compact_fmt = TextFormatSpec::new(
+            TypographyTokens::FONT_FAMILY,
+            (8.2 * scale).clamp(6.0, 9.0),
+            TextWeight::Medium,
+            locale,
+        )
+        .with_align(TextAlign::Center, VerticalAlign::Center);
 
         for p in &self.placements {
             let kr = self.key_screen_rect(rect, p);
@@ -526,6 +533,7 @@ impl RgbKeyboardCanvas {
             if let Some(emblem) = p.emblem_key {
                 let ratio = match emblem {
                     "Key.Windows" | "Key.Menu" => 0.40,
+                    "Key.Copilot" => 0.38,
                     _ => 0.58,
                 };
                 let esz = (kr.width.min(kr.height) * ratio).max(8.0);
@@ -551,7 +559,12 @@ impl RgbKeyboardCanvas {
                 }
                 .draw(canvas, er, fg)?;
             } else {
-                canvas.draw_text_spec(p.label, kr, key_fmt, fg, None)?;
+                let fmt = if p.label.len() >= 5 && kr.width < 48.0 {
+                    compact_fmt
+                } else {
+                    key_fmt
+                };
+                canvas.draw_text_spec(p.label, kr, fmt, fg, None)?;
             }
         }
 
