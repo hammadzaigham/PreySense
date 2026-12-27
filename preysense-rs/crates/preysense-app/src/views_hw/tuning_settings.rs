@@ -5,12 +5,13 @@ use std::time::Instant;
 
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{SettingSliderRow, WindowTitleBar};
-use preysense_ui::dpi::{DipRect, PxRect};
+use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
 use preysense_ui::renderer::{
     Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign,
 };
 use preysense_ui::theme::{RadiiTokens, SpacingTokens, TypographyTokens};
 use preysense_ui::uia::{UiaControlKind, UiaRangeState, UiaTreeStore};
+use preysense_ui::window::MouseButton;
 
 use crate::automation_ids;
 use crate::window_specs::WindowSurfaceId;
@@ -19,6 +20,54 @@ use super::common::{
     HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar, finish_uia_root,
     push_close_button_uia, push_uia_node, standard_content_rect,
 };
+
+pub(super) const ADAPTER_WATTS: [u32; 4] = [135, 180, 230, 330];
+
+// A drag can finish back at its initial value. Always release capture but
+// avoid sending a redundant hardware command in that case.
+pub(super) fn finish_slider(slider: &mut SettingSliderRow) -> Option<f64> {
+    let initial = slider.committed_value;
+    slider.end_drag().filter(|value| *value != initial)
+}
+
+pub(super) fn cancel_slider(slider: &mut SettingSliderRow) {
+    slider.debounce.set_drag_active(false);
+    slider.set_value_from_code(slider.committed_value);
+}
+
+// Preset and Tau sliders store an index, while their readouts show physical units.
+pub(super) fn draw_index_slider(
+    canvas: &mut Canvas<'_>,
+    ctx: &HwViewContext,
+    slider: &SettingSliderRow,
+    header: DipRect,
+    track: DipRect,
+    value: &str,
+) -> Result<(), RenderError> {
+    let color = if slider.state.disabled {
+        ctx.theme.text_muted
+    } else {
+        ctx.theme.text_primary
+    };
+    let label = TextFormatKey::new(
+        TypographyTokens::FONT_FAMILY,
+        TypographyTokens::FONT_SIZE_BODY,
+        TextWeight::Medium,
+        ctx.locale_code(),
+    )
+    .with_align(TextAlign::Leading, VerticalAlign::Center);
+    let number = TextFormatKey::new(
+        TypographyTokens::FONT_FAMILY,
+        TypographyTokens::FONT_SIZE_BODY,
+        TextWeight::SemiBold,
+        ctx.locale_code(),
+    )
+    .with_tabular(true)
+    .with_align(TextAlign::Trailing, VerticalAlign::Center);
+    canvas.draw_text(&slider.title, header, &label, color, None)?;
+    canvas.draw_text(value, header, &number, color, None)?;
+    slider.draw(canvas, DipRect::ZERO, track, &ctx.theme, ctx.locale_code())
+}
 
 /// View state for `TuningSettings.Window`.
 #[derive(Debug, Clone)]
@@ -42,7 +91,7 @@ impl Default for TuningSettingsView {
 impl TuningSettingsView {
     pub fn new() -> Self {
         let title_bar = super::common::title_bar_for(automation_ids::tuning::SETTINGS_WINDOW);
-        let presets = vec![135, 180, 230, 330];
+        let presets = ADAPTER_WATTS.to_vec();
         let max_idx = presets.len().saturating_sub(1) as f64;
         let mut slider = SettingSliderRow::new("", 0.0, max_idx, 0.0);
         slider.small_change = 1.0;
@@ -63,6 +112,29 @@ impl TuningSettingsView {
         }
     }
 
+    fn layout(bounds: DipRect) -> (DipRect, DipRect, DipRect) {
+        let margin = SpacingTokens::WINDOW_CONTENT_MARGIN;
+        let pad = SpacingTokens::CARD_PADDING;
+        let card = standard_content_rect(
+            bounds,
+            bounds.y + SpacingTokens::TITLE_BAR_HEIGHT + margin.top,
+            (bounds.height - SpacingTokens::TITLE_BAR_HEIGHT - margin.vertical()).max(0.0),
+        );
+        let inner = card.inset(preysense_ui::dpi::Thickness::uniform(pad));
+        let header = DipRect::new(inner.x, inner.y, inner.width, 22.0);
+        let track = DipRect::new(inner.x, header.bottom(), inner.width, 30.0);
+        (card, header, track)
+    }
+
+    fn editable(&self, ctx: &HwViewContext) -> bool {
+        ctx.can_write_hardware
+            && self.can_change_adapter_limit
+            && !self.usb_c_pd_active
+            && !self.adapter_limit_presets_watts.is_empty()
+            && !self.adapter_limit_slider.state.disabled
+    }
+
+    // The coordinator reserves command index zero for the default preset.
     pub fn select_preset_index(&mut self, idx: usize) {
         if self.adapter_limit_presets_watts.is_empty() {
             return;
@@ -74,7 +146,7 @@ impl TuningSettingsView {
             .set_value_from_code(clamped as f64);
         if self.can_change_adapter_limit && !self.usb_c_pd_active {
             self.pending_actions
-                .push(HwViewAction::SetAdapterPowerLimitPreset(clamped));
+                .push(HwViewAction::SetAdapterPowerLimitPreset(clamped + 1));
         }
     }
 
@@ -94,7 +166,7 @@ impl TuningSettingsView {
         let next = self.adapter_limit_slider.step_by(delta, now, true)?.round() as usize;
         let clamped = next.min(max_idx);
         self.pending_actions
-            .push(HwViewAction::SetAdapterPowerLimitPreset(clamped));
+            .push(HwViewAction::SetAdapterPowerLimitPreset(clamped + 1));
         Some(clamped)
     }
 
@@ -123,6 +195,86 @@ impl HwViewSurface for TuningSettingsView {
             + SpacingTokens::CARD_PADDING * 2.0
             + body;
         total.min(ctx.max_work_height_dip())
+    }
+
+    fn handle_pointer_move(&mut self, pt: DipPoint, bounds: DipRect, ctx: &HwViewContext) -> bool {
+        let track = Self::layout(bounds).2;
+        let enabled = self.editable(ctx);
+        let slider = &mut self.adapter_limit_slider;
+        let hovered = enabled && track.contains(pt);
+        let mut changed = std::mem::replace(&mut slider.state.hovered, hovered) != hovered;
+        if slider.state.pressed && enabled {
+            let old = slider.draft_value;
+            changed |= slider.drag_to_x(track, pt.x, Instant::now()) != old;
+        }
+        changed
+    }
+
+    fn handle_pointer_down(
+        &mut self,
+        pt: DipPoint,
+        button: MouseButton,
+        bounds: DipRect,
+        ctx: &HwViewContext,
+    ) -> bool {
+        if button != MouseButton::Left
+            || !self.editable(ctx)
+            || !Self::layout(bounds).2.contains(pt)
+        {
+            return false;
+        }
+        self.adapter_limit_slider.max = (self.adapter_limit_presets_watts.len() - 1) as f64;
+        self.adapter_limit_slider.state.pressed = true;
+        self.handle_pointer_move(pt, bounds, ctx);
+        true
+    }
+
+    fn handle_pointer_up(
+        &mut self,
+        pt: DipPoint,
+        button: MouseButton,
+        bounds: DipRect,
+        ctx: &HwViewContext,
+    ) -> bool {
+        if button != MouseButton::Left || !self.adapter_limit_slider.state.pressed {
+            return false;
+        }
+        if !self.editable(ctx) {
+            self.on_hidden();
+            return true;
+        }
+        self.handle_pointer_move(pt, bounds, ctx);
+        self.adapter_limit_slider.state.pressed = false;
+        if let Some(idx) = finish_slider(&mut self.adapter_limit_slider) {
+            self.select_preset_index(idx as usize);
+        }
+        true
+    }
+
+    fn handle_key_down(&mut self, vk: u16, ctx: &HwViewContext) -> bool {
+        match vk {
+            0x1b => {
+                self.on_hidden();
+                self.pending_actions
+                    .push(HwViewAction::CloseWindow(self.surface_id()));
+                true
+            }
+            0x25..=0x28 if self.editable(ctx) && !self.adapter_limit_slider.state.pressed => self
+                .step_preset(
+                    if matches!(vk, 0x25 | 0x28) { -1 } else { 1 },
+                    Instant::now(),
+                )
+                .is_some(),
+            _ => false,
+        }
+    }
+
+    fn on_hidden(&mut self) {
+        let slider = &mut self.adapter_limit_slider;
+        if std::mem::take(&mut slider.state.pressed) {
+            cancel_slider(slider);
+        }
+        slider.state.hovered = false;
     }
 
     fn drain_actions(&mut self) -> Vec<HwViewAction> {
@@ -196,17 +348,8 @@ impl HwViewSurface for TuningSettingsView {
             ctx.tr(StringKey::Tuning_Settings),
         )?;
 
-        let card_h =
-            (bounds.bottom() - bar.bottom() - SpacingTokens::WINDOW_CONTENT_MARGIN.vertical())
-                .max(0.0);
-        let card = standard_content_rect(
-            bounds,
-            bar.bottom() + SpacingTokens::WINDOW_CONTENT_MARGIN.top,
-            card_h,
-        );
+        let (card, header, track) = Self::layout(bounds);
         canvas.fill_rounded_rect(card, RadiiTokens::CARD, theme.card_bg)?;
-        let pad = SpacingTokens::CARD_PADDING;
-        let rw = (card.width - pad * 2.0).max(0.0);
         if self.usb_c_pd_active {
             let fmt = TextFormatKey::new(
                 TypographyTokens::FONT_FAMILY,
@@ -217,7 +360,7 @@ impl HwViewSurface for TuningSettingsView {
             .with_align(TextAlign::Leading, VerticalAlign::Center);
             canvas.draw_text(
                 &format!("USB-C PD · {}", self.usb_c_pd_watts_text),
-                DipRect::new(card.x + pad, card.y + pad, rw, 34.0),
+                DipRect::new(header.x, header.y, header.width, 34.0),
                 &fmt,
                 theme.text_primary,
                 None,
@@ -225,12 +368,15 @@ impl HwViewSurface for TuningSettingsView {
         } else {
             let mut slider = self.adapter_limit_slider.clone();
             slider.title = ctx.tr(StringKey::AC_Adapter_Power_Limit).to_string();
-            slider.draw(
+            slider.state.disabled = !self.editable(ctx);
+            slider.max = self.adapter_limit_presets_watts.len().saturating_sub(1) as f64;
+            draw_index_slider(
                 canvas,
-                DipRect::new(card.x + pad, card.y + pad, rw, 22.0),
-                DipRect::new(card.x + pad, card.y + pad + 22.0, rw, 30.0),
-                theme,
-                loc,
+                ctx,
+                &slider,
+                header,
+                track,
+                &self.active_preset_label(),
             )?;
         }
         Ok(())
@@ -240,6 +386,27 @@ impl HwViewSurface for TuningSettingsView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adapter_drag_is_draft_until_release_and_blocked_on_usb_pd() {
+        let ctx = HwViewContext::default();
+        let mut v = TuningSettingsView::new();
+        let bounds = DipRect::new(0.0, 0.0, 460.0, v.measure_height_dip(&ctx));
+        let track = TuningSettingsView::layout(bounds).2;
+        let start = DipPoint::new(track.x, track.center_y());
+        let end = DipPoint::new(track.right() + 10.0, track.center_y());
+        assert!(v.handle_pointer_down(start, MouseButton::Left, bounds, &ctx));
+        assert!(v.handle_pointer_move(end, bounds, &ctx));
+        assert_eq!(v.active_preset_label(), "330 W");
+        assert!(v.drain_actions().is_empty());
+        v.handle_pointer_up(end, MouseButton::Left, bounds, &ctx);
+        assert_eq!(
+            v.drain_actions(),
+            [HwViewAction::SetAdapterPowerLimitPreset(4)]
+        );
+        v.usb_c_pd_active = true;
+        assert!(!v.handle_pointer_down(start, MouseButton::Left, bounds, &ctx));
+    }
 
     #[test]
     fn tuning_settings_spec_and_usbc_pd_hide_slider() {
@@ -254,7 +421,7 @@ mod tests {
         assert_eq!(view.active_preset_label(), "230 W");
         assert_eq!(
             view.drain_actions(),
-            vec![HwViewAction::SetAdapterPowerLimitPreset(2)]
+            vec![HwViewAction::SetAdapterPowerLimitPreset(3)]
         );
 
         for locale in preysense_i18n::Locale::ALL {
