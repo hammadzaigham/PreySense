@@ -1,6 +1,10 @@
-//! Authoritative hardware coordinator running on a dedicated blocking worker
-//! with bounded command queues, superseding keys, optimistic generation checks,
-//! demand-driven coalesced telemetry, and explicit transactional shutdown.
+//! Authoritative hardware coordinator and centralized transaction engine.
+//!
+//! Enforces `plan -> validate -> capture baseline -> apply in qualified order
+//! (skipping NoOp) -> verify readback -> commit or firmware-specific recovery /
+//! PartialFailure` while preserving `RequestId`, `StateGeneration`, `supersede_key`,
+//! bounded queues, demand-driven coalesced telemetry, explicit `shutdown_and_restore()`,
+//! and strict honesty around non-reversible operations.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -9,9 +13,12 @@ use std::thread::{self, JoinHandle};
 
 use preysense_contracts::{
     Clock, CommandEnvelope, CommandOutcome, CommandResult, FanCommand, FanControlMode,
-    HardwareBackend, HardwareBackendError, HardwareCommand, HardwareEvent, PowerMode, RequestId,
-    SettingState, StateGeneration, TelemetryDemand, TelemetrySnapshot,
+    HardwareBackend, HardwareBackendError, HardwareCommand, HardwareEvent, HardwareTransactionPlan,
+    HardwareTransactionReport, HardwareTransactionStep, PowerMode, RequestId,
+    ResolvedHardwarePolicy, SettingState, StateGeneration, StepRecoveryKind, TelemetryDemand,
+    TelemetrySnapshot, TransactionStepOutcome,
 };
+use preysense_defs::{USER_POWER_LIMIT_MAX_WATTS, USER_POWER_LIMIT_MIN_WATTS};
 
 pub const DEFAULT_COMMAND_QUEUE_CAPACITY: usize = 64;
 pub const DEFAULT_EVENT_QUEUE_CAPACITY: usize = 128;
@@ -23,6 +30,8 @@ pub struct CoordinatorRuntimeState {
     pub fan_mode: SettingState<FanControlMode>,
     pub telemetry_demand: TelemetryDemand,
     pub latest_telemetry: Option<TelemetrySnapshot>,
+    pub active_policy: Option<ResolvedHardwarePolicy>,
+    pub last_transaction: Option<HardwareTransactionReport>,
     pub shutdown_completed: bool,
 }
 
@@ -35,6 +44,168 @@ impl CoordinatorHandle {
     pub fn try_send(&self, env: CommandEnvelope) -> Result<(), TrySendError<CommandEnvelope>> {
         self.tx.try_send(env)
     }
+}
+
+/// Action hooks for a single step inside a centralized hardware transaction.
+pub trait TransactionStepHandler {
+    /// Checks capabilities, ownership, and preconditions before any write occurs.
+    fn validate(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    /// Captures recovery baseline prior to mutation (if reversible).
+    fn capture_baseline(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    /// True when the requested target state is already active on hardware.
+    fn is_already_applied(&mut self) -> bool {
+        false
+    }
+    /// Writes the target state in qualified order.
+    fn apply(&mut self) -> Result<(), String>;
+    /// Reads back hardware state to confirm the write actually took effect.
+    fn verify_readback(&mut self) -> Result<Option<String>, String>;
+    /// Attempts rollback/recovery matching `StepRecoveryKind`.
+    fn recover(&mut self, _kind: StepRecoveryKind) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// Executes a validated multi-step hardware transaction honestly:
+/// 1. Validates every step before ANY write occurs.
+/// 2. Captures baselines for every reversible step.
+/// 3. Applies in qualified order, skipping steps already applied as `SkippedNoOp`.
+/// 4. Verifies readback after every applied step.
+/// 5. On failure or readback mismatch, attempts reverse-order recovery for previously
+///    applied steps (never pretending `NonReversible` steps rolled back!).
+pub fn execute_transaction(
+    plan: &HardwareTransactionPlan,
+    handlers: &mut [Box<dyn TransactionStepHandler + '_>],
+) -> (CommandOutcome, HardwareTransactionReport) {
+    let mut report = HardwareTransactionReport {
+        request_id: plan.request_id,
+        generation: plan.generation,
+        step_outcomes: Vec::with_capacity(plan.steps.len()),
+        recovery_attempted: false,
+        recovery_succeeded: true,
+    };
+
+    if plan.steps.len() != handlers.len() {
+        report.recovery_succeeded = false;
+        report.step_outcomes.push((
+            "plan".into(),
+            TransactionStepOutcome::Failed {
+                error: "transaction plan/handler count mismatch".into(),
+                rolled_back: false,
+            },
+        ));
+        return (CommandOutcome::Rejected, report);
+    }
+
+    // Phase 1: Validate all steps before touching hardware.
+    for (step, handler) in plan.steps.iter().zip(handlers.iter_mut()) {
+        if let Err(err) = handler.validate() {
+            report.step_outcomes.push((
+                step.step_id.clone(),
+                TransactionStepOutcome::Failed {
+                    error: format!("validation failed: {err}"),
+                    rolled_back: false,
+                },
+            ));
+            return (CommandOutcome::Rejected, report);
+        }
+    }
+
+    // Phase 2: Capture baselines before any mutation.
+    for (step, handler) in plan.steps.iter().zip(handlers.iter_mut()) {
+        if step.recovery != StepRecoveryKind::NonReversible
+            && let Err(err) = handler.capture_baseline()
+        {
+            report.step_outcomes.push((
+                step.step_id.clone(),
+                TransactionStepOutcome::Failed {
+                    error: format!("baseline capture failed: {err}"),
+                    rolled_back: false,
+                },
+            ));
+            return (CommandOutcome::Failed, report);
+        }
+    }
+
+    // Phase 3 & 4: Apply in order (skipping NoOps) and verify readback.
+    let mut applied_indices: Vec<usize> = Vec::new();
+    let mut any_applied = false;
+    let mut failed_at: Option<(usize, String)> = None;
+
+    for (idx, (step, handler)) in plan.steps.iter().zip(handlers.iter_mut()).enumerate() {
+        if step.skip_if_already_applied && handler.is_already_applied() {
+            report
+                .step_outcomes
+                .push((step.step_id.clone(), TransactionStepOutcome::SkippedNoOp));
+            continue;
+        }
+
+        if let Err(err) = handler.apply() {
+            failed_at = Some((idx, format!("apply failed: {err}")));
+            break;
+        }
+
+        match handler.verify_readback() {
+            Ok(detail) => {
+                any_applied = true;
+                applied_indices.push(idx);
+                report.step_outcomes.push((
+                    step.step_id.clone(),
+                    TransactionStepOutcome::AppliedAndVerified { detail },
+                ));
+            }
+            Err(err) => {
+                // Attempt recovery on the step that may have mutated hardware before verification failed.
+                applied_indices.push(idx);
+                failed_at = Some((idx, format!("readback verification failed: {err}")));
+                break;
+            }
+        }
+    }
+
+    // Phase 5: Commit or reverse-order recovery with honest PartialFailure reporting.
+    if let Some((fail_idx, error)) = failed_at {
+        let mut all_recovered = true;
+        if !applied_indices.is_empty() {
+            report.recovery_attempted = true;
+            for &idx in applied_indices.iter().rev() {
+                let kind = plan.steps[idx].recovery;
+                if kind == StepRecoveryKind::NonReversible {
+                    all_recovered = false;
+                    continue;
+                }
+                if handlers[idx].recover(kind).is_err() {
+                    all_recovered = false;
+                }
+            }
+        }
+        report.recovery_succeeded = all_recovered;
+        let failed_step_id = plan.steps[fail_idx].step_id.clone();
+        report.step_outcomes.push((
+            failed_step_id,
+            TransactionStepOutcome::Failed {
+                error,
+                rolled_back: report.recovery_attempted && all_recovered,
+            },
+        ));
+        let outcome = if report.recovery_attempted && !all_recovered {
+            CommandOutcome::PartialFailure
+        } else {
+            CommandOutcome::Failed
+        };
+        return (outcome, report);
+    }
+
+    let outcome = if any_applied {
+        CommandOutcome::Applied
+    } else {
+        CommandOutcome::NoOp
+    };
+    (outcome, report)
 }
 
 /// Owns the authoritative hardware backend state machine.
@@ -70,6 +241,23 @@ impl<B: HardwareBackend + 'static> HardwareCoordinator<B> {
 
     pub fn backend(&self) -> &B {
         &self.backend
+    }
+
+    pub fn backend_mut(&mut self) -> &mut B {
+        &mut self.backend
+    }
+
+    pub fn set_active_policy(&mut self, policy: ResolvedHardwarePolicy) {
+        self.state.active_policy = Some(policy);
+    }
+
+    /// Explicit transactional shutdown & factory restoration.
+    pub fn shutdown_and_restore(&mut self) -> Result<(), HardwareBackendError> {
+        let res = self.backend.shutdown_and_restore();
+        self.state.shutdown_completed = true;
+        self.bump_gen();
+        let _ = self.event_tx.try_send(HardwareEvent::ShutdownComplete);
+        res
     }
 
     /// Processes a single command envelope immediately (useful for deterministic unit tests).
@@ -134,6 +322,41 @@ impl<B: HardwareBackend + 'static> HardwareCoordinator<B> {
                     Err(e) => map_backend_err(env.request_id, self.state.generation, e),
                 }
             }
+            HardwareCommand::SetCpuPowerLimits {
+                pl1_watts,
+                pl2_watts,
+                tau_seconds,
+            } => {
+                if let Some(pl1) = pl1_watts
+                    && !(USER_POWER_LIMIT_MIN_WATTS..=USER_POWER_LIMIT_MAX_WATTS).contains(&pl1)
+                {
+                    return self.finish_and_emit(CommandResult::rejected(
+                        env.request_id,
+                        self.state.generation,
+                        format!(
+                            "PL1 {pl1} W outside user bounds {USER_POWER_LIMIT_MIN_WATTS}–{USER_POWER_LIMIT_MAX_WATTS} W"
+                        ),
+                    ));
+                }
+                if let Some(pl2) = pl2_watts
+                    && !(USER_POWER_LIMIT_MIN_WATTS..=USER_POWER_LIMIT_MAX_WATTS).contains(&pl2)
+                {
+                    return self.finish_and_emit(CommandResult::rejected(
+                        env.request_id,
+                        self.state.generation,
+                        format!(
+                            "PL2 {pl2} W outside user bounds {USER_POWER_LIMIT_MIN_WATTS}–{USER_POWER_LIMIT_MAX_WATTS} W"
+                        ),
+                    ));
+                }
+                CommandResult::unsupported(
+                    env.request_id,
+                    self.state.generation,
+                    format!(
+                        "CPU power limit backend pending driver wiring (validated PL1={pl1_watts:?}, PL2={pl2_watts:?}, Tau={tau_seconds:?})."
+                    ),
+                )
+            }
             HardwareCommand::ShutdownAndRestore => {
                 let result = match self.backend.shutdown_and_restore() {
                     Ok(()) => {
@@ -152,17 +375,24 @@ impl<B: HardwareBackend + 'static> HardwareCoordinator<B> {
             }
             HardwareCommand::SetGpuModeTile(_)
             | HardwareCommand::SetGpuPowerCapWatts(_)
-            | HardwareCommand::SetCpuPowerLimits { .. }
             | HardwareCommand::SetCpuThermalLimit { .. }
             | HardwareCommand::SetAdapterPowerLimitWatts(_)
             | HardwareCommand::SetLcdOverdrive(_)
             | HardwareCommand::SetDisplayRefreshHz { .. } => CommandResult::unsupported(
                 env.request_id,
                 self.state.generation,
-                "Command handler pending Phase 1 subsystem integration.",
+                "Command handler pending Phase 1b subsystem wiring.",
             ),
         };
 
+        self.emit_command_finished(&res);
+        res
+    }
+
+    fn finish_and_emit(
+        &self,
+        res: CommandResult<serde_json::Value>,
+    ) -> CommandResult<serde_json::Value> {
         self.emit_command_finished(&res);
         res
     }
@@ -414,11 +644,29 @@ pub fn is_applied_or_noop(outcome: CommandOutcome) -> bool {
     matches!(outcome, CommandOutcome::Applied | CommandOutcome::NoOp)
 }
 
+/// Convenience builder for a single step in a `HardwareTransactionPlan`.
+pub fn transaction_step(
+    step_id: impl Into<String>,
+    subsystem: impl Into<String>,
+    description: impl Into<String>,
+    recovery: StepRecoveryKind,
+) -> HardwareTransactionStep {
+    HardwareTransactionStep {
+        step_id: step_id.into(),
+        subsystem: subsystem.into(),
+        description: description.into(),
+        recovery,
+        skip_if_already_applied: true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::mock::{MockFault, MockHardwareBackend, RecordedOp};
     use preysense_contracts::{FakeClock, PowerSourceKind};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     fn make_coord(
         backend: MockHardwareBackend,
@@ -431,6 +679,166 @@ mod tests {
         let (tx, rx) = mpsc::sync_channel(DEFAULT_EVENT_QUEUE_CAPACITY);
         let coord = HardwareCoordinator::new(backend, clock.clone(), tx);
         (coord, rx, clock)
+    }
+
+    struct FakeStep {
+        log: Rc<RefCell<Vec<String>>>,
+        name: &'static str,
+        already_applied: bool,
+        fail_apply: bool,
+        fail_verify: bool,
+        fail_recover: bool,
+    }
+
+    impl TransactionStepHandler for FakeStep {
+        fn capture_baseline(&mut self) -> Result<(), String> {
+            self.log.borrow_mut().push(format!("capture:{}", self.name));
+            Ok(())
+        }
+        fn is_already_applied(&mut self) -> bool {
+            self.already_applied
+        }
+        fn apply(&mut self) -> Result<(), String> {
+            self.log.borrow_mut().push(format!("apply:{}", self.name));
+            if self.fail_apply {
+                Err("write error".into())
+            } else {
+                Ok(())
+            }
+        }
+        fn verify_readback(&mut self) -> Result<Option<String>, String> {
+            self.log.borrow_mut().push(format!("verify:{}", self.name));
+            if self.fail_verify {
+                Err("mismatch".into())
+            } else {
+                Ok(Some("ok".into()))
+            }
+        }
+        fn recover(&mut self, kind: StepRecoveryKind) -> Result<(), String> {
+            self.log
+                .borrow_mut()
+                .push(format!("recover:{}:{kind:?}", self.name));
+            if self.fail_recover {
+                Err("rollback failed".into())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn transaction_skips_noop_and_rolls_back_in_reverse_order() {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let plan = HardwareTransactionPlan {
+            request_id: RequestId(10),
+            generation: StateGeneration(2),
+            steps: vec![
+                transaction_step("s1", "mode", "noop", StepRecoveryKind::RestoreCapturedValue),
+                transaction_step(
+                    "s2",
+                    "fan",
+                    "apply ok",
+                    StepRecoveryKind::RestoreFactoryState,
+                ),
+                transaction_step(
+                    "s3",
+                    "ec",
+                    "verify fail",
+                    StepRecoveryKind::RestoreCapturedValue,
+                ),
+            ],
+        };
+        let mut handlers: Vec<Box<dyn TransactionStepHandler>> = vec![
+            Box::new(FakeStep {
+                log: log.clone(),
+                name: "s1",
+                already_applied: true,
+                fail_apply: false,
+                fail_verify: false,
+                fail_recover: false,
+            }),
+            Box::new(FakeStep {
+                log: log.clone(),
+                name: "s2",
+                already_applied: false,
+                fail_apply: false,
+                fail_verify: false,
+                fail_recover: false,
+            }),
+            Box::new(FakeStep {
+                log: log.clone(),
+                name: "s3",
+                already_applied: false,
+                fail_apply: false,
+                fail_verify: true,
+                fail_recover: false,
+            }),
+        ];
+
+        let (outcome, report) = execute_transaction(&plan, &mut handlers);
+        assert_eq!(outcome, CommandOutcome::Failed);
+        assert!(report.recovery_attempted);
+        assert!(report.recovery_succeeded);
+        assert_eq!(
+            *log.borrow(),
+            vec![
+                "capture:s1",
+                "capture:s2",
+                "capture:s3",
+                "apply:s2",
+                "verify:s2",
+                "apply:s3",
+                "verify:s3",
+                "recover:s3:RestoreCapturedValue",
+                "recover:s2:RestoreFactoryState",
+            ]
+        );
+    }
+
+    #[test]
+    fn transaction_reports_partial_failure_for_non_reversible_step() {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let plan = HardwareTransactionPlan {
+            request_id: RequestId(11),
+            generation: StateGeneration(3),
+            steps: vec![
+                transaction_step(
+                    "mux",
+                    "gpu",
+                    "irreversible",
+                    StepRecoveryKind::NonReversible,
+                ),
+                transaction_step(
+                    "post",
+                    "fan",
+                    "fails",
+                    StepRecoveryKind::RestoreFactoryState,
+                ),
+            ],
+        };
+        let mut handlers: Vec<Box<dyn TransactionStepHandler>> = vec![
+            Box::new(FakeStep {
+                log: log.clone(),
+                name: "mux",
+                already_applied: false,
+                fail_apply: false,
+                fail_verify: false,
+                fail_recover: false,
+            }),
+            Box::new(FakeStep {
+                log: log.clone(),
+                name: "post",
+                already_applied: false,
+                fail_apply: true,
+                fail_verify: false,
+                fail_recover: false,
+            }),
+        ];
+
+        let (outcome, report) = execute_transaction(&plan, &mut handlers);
+        assert_eq!(outcome, CommandOutcome::PartialFailure);
+        assert!(report.recovery_attempted);
+        assert!(!report.recovery_succeeded);
     }
 
     #[test]
@@ -446,7 +854,6 @@ mod tests {
         assert_eq!(r1.outcome, CommandOutcome::Applied);
         assert_eq!(coord.state().power_mode.confirmed, Some(PowerMode::Turbo));
 
-        // Redundant write skipped cleanly as NoOp.
         let r2 = coord.handle_command(CommandEnvelope {
             request_id: RequestId(2),
             expected_generation: None,
@@ -456,7 +863,6 @@ mod tests {
         assert_eq!(r2.outcome, CommandOutcome::NoOp);
         assert_eq!(coord.backend().recorded.len(), 1);
 
-        // Stale generation rejected.
         let r3 = coord.handle_command(CommandEnvelope {
             request_id: RequestId(3),
             expected_generation: Some(StateGeneration(0)),
@@ -464,6 +870,22 @@ mod tests {
             command: HardwareCommand::SetPowerMode(PowerMode::Quiet),
         });
         assert_eq!(r3.outcome, CommandOutcome::Rejected);
+    }
+
+    #[test]
+    fn cpu_power_limits_reject_out_of_bounds_values() {
+        let (mut coord, _rx, _clock) = make_coord(MockHardwareBackend::default());
+        let r = coord.handle_command(CommandEnvelope {
+            request_id: RequestId(5),
+            expected_generation: None,
+            supersede_key: None,
+            command: HardwareCommand::SetCpuPowerLimits {
+                pl1_watts: Some(300),
+                pl2_watts: Some(90),
+                tau_seconds: None,
+            },
+        });
+        assert_eq!(r.outcome, CommandOutcome::Rejected);
     }
 
     #[test]
