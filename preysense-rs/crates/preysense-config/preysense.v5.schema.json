@@ -1336,32 +1336,28 @@
     },
     "FactoryModeRecord": {
       "type": "object",
+      "required": [
+        "CpuPl1Watts",
+        "CpuPl2Watts",
+        "TauSeconds"
+      ],
       "properties": {
         "ApplyCpuLimits": {
           "type": "boolean",
           "default": false
         },
         "CpuPl1Watts": {
-          "type": [
-            "integer",
-            "null"
-          ],
+          "type": "integer",
           "minimum": 5,
           "maximum": 1000
         },
         "CpuPl2Watts": {
-          "type": [
-            "integer",
-            "null"
-          ],
+          "type": "integer",
           "minimum": 5,
           "maximum": 1000
         },
         "TauSeconds": {
-          "type": [
-            "integer",
-            "null"
-          ],
+          "type": "integer",
           "minimum": 0,
           "maximum": 449
         },
@@ -1514,14 +1510,52 @@
         }
       },
       "additionalProperties": true,
-      "dependentRequired": {
-        "FactoryStaticCpuPl1Watts": [
-          "FactoryStaticCpuPl2Watts"
-        ],
-        "FactoryStaticCpuPl2Watts": [
-          "FactoryStaticCpuPl1Watts"
-        ]
-      }
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "FactoryStaticCpuPl1Watts": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "FactoryStaticCpuPl1Watts"
+            ]
+          },
+          "then": {
+            "properties": {
+              "FactoryStaticCpuPl2Watts": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "FactoryStaticCpuPl2Watts"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "FactoryStaticCpuPl2Watts": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "FactoryStaticCpuPl2Watts"
+            ]
+          },
+          "then": {
+            "properties": {
+              "FactoryStaticCpuPl1Watts": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "FactoryStaticCpuPl1Watts"
+            ]
+          }
+        }
+      ]
     },
     "ProcessorPolicyOwnedValueState": {
       "type": "object",

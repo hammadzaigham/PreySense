@@ -308,7 +308,7 @@ impl TurboKeyWatcher {
     pub fn start(self: &Arc<Self>) -> Result<(), String> {
         let stop_flag = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if st.disposed || st.subscription.is_some() {
+            if st.disposed || st.subscription.is_some() || st.stop_flag.is_some() {
                 return Ok(());
             }
             let flag = Arc::new(AtomicBool::new(false));
@@ -327,7 +327,12 @@ impl TurboKeyWatcher {
         match self.backend.start(Arc::clone(&stop_flag), on_event) {
             Ok(mut sub) => {
                 let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                if st.disposed {
+                let still_active = !st.disposed
+                    && st
+                        .stop_flag
+                        .as_ref()
+                        .is_some_and(|f| Arc::ptr_eq(f, &stop_flag));
+                if !still_active {
                     stop_flag.store(true, Ordering::Release);
                     drop(st);
                     sub.stop();
@@ -338,7 +343,13 @@ impl TurboKeyWatcher {
             }
             Err(err) => {
                 let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                st.stop_flag = None;
+                if st
+                    .stop_flag
+                    .as_ref()
+                    .is_some_and(|f| Arc::ptr_eq(f, &stop_flag))
+                {
+                    st.stop_flag = None;
+                }
                 Err(err)
             }
         }
@@ -522,7 +533,9 @@ struct WmiThreadSubscription {
 impl TurboKeySubscription for WmiThreadSubscription {
     fn stop(&mut self) {
         self.stop_flag.store(true, Ordering::Release);
-        if let Some(join) = self.join.take() {
+        if let Some(join) = self.join.take()
+            && join.thread().id() != thread::current().id()
+        {
             let _ = join.join();
         }
     }
@@ -976,5 +989,106 @@ mod tests {
         assert_eq!(state.starts.load(Ordering::Acquire), 2);
         drop(watcher);
         assert_eq!(state.stops.load(Ordering::Acquire), 2);
+    }
+
+    #[test]
+    fn concurrent_stop_and_restart_during_start_never_leak_or_leave_zombie() {
+        use std::sync::mpsc;
+
+        struct GatedBackend {
+            state: Arc<FakeBackendState>,
+            entered_tx: Mutex<Option<mpsc::Sender<()>>>,
+            release_rx: Mutex<Option<mpsc::Receiver<()>>>,
+        }
+
+        impl TurboKeyEventBackend for GatedBackend {
+            fn start(
+                &self,
+                _stop_flag: Arc<AtomicBool>,
+                on_event: RawHotKeyCallback,
+            ) -> Result<Box<dyn TurboKeySubscription>, String> {
+                let call = self.state.starts.fetch_add(1, Ordering::AcqRel);
+                if call == 0 {
+                    if let Some(tx) = self.entered_tx.lock().unwrap().take() {
+                        let _ = tx.send(());
+                    }
+                    if let Some(rx) = self.release_rx.lock().unwrap().take() {
+                        let _ = rx.recv();
+                    }
+                } else {
+                    *self.state.callback.lock().unwrap() = Some(on_event);
+                }
+                Ok(Box::new(FakeSubscription {
+                    state: Arc::clone(&self.state),
+                    stopped: false,
+                }))
+            }
+        }
+
+        let state = Arc::new(FakeBackendState::default());
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let watcher = Arc::new(TurboKeyWatcher::with_backend(
+            Arc::new(GatedBackend {
+                state: Arc::clone(&state),
+                entered_tx: Mutex::new(Some(entered_tx)),
+                release_rx: Mutex::new(Some(release_rx)),
+            }),
+            Arc::new(HotkeyCoordinator::default()),
+        ));
+
+        let w_bg = Arc::clone(&watcher);
+        let starter = thread::spawn(move || w_bg.start());
+        entered_rx.recv().expect("first start entered backend");
+
+        // Concurrent duplicate start while first is in flight is a no-op.
+        watcher.start().expect("concurrent duplicate start");
+        assert_eq!(state.starts.load(Ordering::Acquire), 1);
+
+        // Stop while first start is in flight, then immediately start a fresh session.
+        watcher.stop();
+        assert!(!watcher.is_running());
+        watcher.start().expect("restart while first in flight");
+        assert!(watcher.is_running());
+        assert_eq!(state.starts.load(Ordering::Acquire), 2);
+
+        // Unblock the stale first start: it must stop its own subscription and keep #2 running.
+        release_tx.send(()).expect("release first start");
+        starter.join().expect("join starter").expect("start ok");
+        assert!(watcher.is_running());
+        assert_eq!(state.stops.load(Ordering::Acquire), 1);
+
+        drop(watcher);
+        assert_eq!(state.stops.load(Ordering::Acquire), 2);
+    }
+
+    #[test]
+    fn wmi_thread_subscription_stop_skips_self_join_on_worker_thread() {
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let slot: Arc<Mutex<Option<WmiThreadSubscription>>> = Arc::new(Mutex::new(None));
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+
+        let flag_bg = Arc::clone(&stop_flag);
+        let slot_bg = Arc::clone(&slot);
+        let join = thread::spawn(move || {
+            ready_rx.recv().expect("subscription installed");
+            if let Some(mut sub) = slot_bg.lock().unwrap().take() {
+                sub.stop();
+                assert!(flag_bg.load(Ordering::Acquire));
+            } else {
+                panic!("subscription missing on worker thread");
+            }
+            let _ = done_tx.send(());
+        });
+
+        *slot.lock().unwrap() = Some(WmiThreadSubscription {
+            stop_flag,
+            join: Some(join),
+        });
+        ready_tx.send(()).expect("signal worker");
+        done_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("self-stop on worker thread must return cleanly");
     }
 }
