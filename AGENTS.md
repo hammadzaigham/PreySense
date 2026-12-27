@@ -127,5 +127,5 @@
 - Require a descriptive first heading `# PreySense v{version} - {Key Improvements}`; use it as the GitHub release name, without duplicating it in the body. Use reviewed Markdown and verify image links and literal formatting.
 - Prefer local publication of the verified production executable. Keep CI independent and the manual build-and-draft path available with optional full testing. Never create a tag while a competing tag-triggered publication path is active.
 - Verify the exact source SHA, version, production identity and checksums before publication. Supply test or smoke evidence when obtained and distinguish source-equivalent builds from identical bytes. Verify draft assets before publication. Preserve updater asset names and keep published assets and stable tags intact. Refresh screenshots only when useful.
-- Community diagnostics belong in PreySense-Diagnostics; follow docs/diagnostic-distribution.md, preserve existing packages and avoid duplicate comments. Unverified hardware stays gated.
+- Community diagnostics belong in Acer-Firmware-Archive; follow docs/diagnostic-distribution.md, preserve existing packages and avoid duplicate comments. Unverified hardware stays gated.
 - Do not publish without explicit authorization.

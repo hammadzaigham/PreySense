@@ -10,7 +10,7 @@ Check [existing issues](https://github.com/hammadzaigham/PreySense/issues) first
 
 - **App bug** ([use the bug form](https://github.com/hammadzaigham/PreySense/issues/new?template=bug_report.yml)): Include your exact PreySense version, laptop model, Windows version/build, steps to reproduce, and attach `preysense.log` (beside `PreySense.exe`, or in `%LOCALAPPDATA%\PreySense`). If the app won't start at all, attach a screenshot of the error instead.
 - **Hardware issue or new laptop support** ([use the hardware form](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml)): Describe what you tried and whether it works in PredatorSense or NitroSense. Attach both:
-  1. The ZIP created by [PreySense Probe](https://github.com/hammadzaigham/PreySense-Diagnostics/releases/latest/download/PreySense-Probe.zip) (extract it, double-click **Create Report**, approve the Windows prompt, and attach the newest `PreySense-HardwareReport-*.zip` from **Reports**; see the [quick start](tools/hardware-research/USER-GUIDE.md#quick-start)).
+  1. The ZIP created by [PreySense Probe](https://github.com/hammadzaigham/Acer-Firmware-Archive/releases/latest/download/PreySense-Probe.zip) (extract it, double-click **Create Report**, approve the Windows prompt, and attach the newest `PreySense-HardwareReport-*.zip` from **Reports**; see the [quick start](tools/hardware-research/USER-GUIDE.md#quick-start)).
   2. Your `preysense.log` file.
 - **Feature idea** ([use the feature form](https://github.com/hammadzaigham/PreySense/issues/new?template=feature_request.yml)): Explain what you're trying to do and how the change would help. Screenshots are optional.
 

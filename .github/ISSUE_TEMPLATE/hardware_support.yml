@@ -39,7 +39,7 @@ body:
     attributes:
       label: Attach your hardware report ZIP
       description: |
-        1. Download the [latest PreySense Probe](https://github.com/hammadzaigham/PreySense-Diagnostics/releases/latest/download/PreySense-Probe.zip) and choose **Extract All**.
+        1. Download the [latest PreySense Probe](https://github.com/hammadzaigham/Acer-Firmware-Archive/releases/latest/download/PreySense-Probe.zip) and choose **Extract All**.
         2. Open the extracted folder, double-click **Create Report** and select **Yes** when Windows asks.
         3. Attach the newest ZIP in **Reports**. Its name starts with `PreySense-HardwareReport-`.
     validations:

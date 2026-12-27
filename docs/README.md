@@ -48,4 +48,4 @@ Product overview: [README](../README.md).
 | [Upcoming / Baseline](releases/upcoming.md) | Current published baseline and active maintenance priorities |
 | [Source Release Notes](releases/) | Versioned release notes (`v3.0.0` – `v3.4.3`) |
 | [Release Publication](release-publication.md) | Release verification and publication checklist |
-| [Diagnostic Distribution](diagnostic-distribution.md) | PreySense-Diagnostics Probe packaging and issue workflow |
+| [Diagnostic Distribution](diagnostic-distribution.md) | Acer-Firmware-Archive Probe packaging and issue workflow |

@@ -91,7 +91,7 @@ PreySense 会先检测您的笔记本型号、BIOS/EC 版本与固件接口，�
 ## 问题反馈与硬件适配提交
 
 - **Bug 反馈与功能建议：** 请先查看 [现有 Issue](https://github.com/hammadzaigham/PreySense/issues)，提交时请附上您的笔记本型号、PreySense 版本、BIOS/EC 版本以及复现步骤。
-- **未支持机型适配请求：** 请下载 [PreySense-Probe.zip](https://github.com/hammadzaigham/PreySense-Diagnostics/releases/latest/download/PreySense-Probe.zip)，以管理员身份运行 `Collect-HardwareReport.ps1`，检查 `SUMMARY.md` 与压缩包中是否包含个人隐私信息后，将报告附在 [硬件支持申请](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml) 中。详情请参阅 [Hardware Probe 用户指南](tools/hardware-research/USER-GUIDE.md)。
+- **未支持机型适配请求：** 请下载 [PreySense-Probe.zip](https://github.com/hammadzaigham/Acer-Firmware-Archive/releases/latest/download/PreySense-Probe.zip)，以管理员身份运行 `Collect-HardwareReport.ps1`，检查 `SUMMARY.md` 与压缩包中是否包含个人隐私信息后，将报告附在 [硬件支持申请](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml) 中。详情请参阅 [Hardware Probe 用户指南](tools/hardware-research/USER-GUIDE.md)。
 
 ## 从源码编译
 

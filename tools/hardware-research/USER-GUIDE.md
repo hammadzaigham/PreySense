@@ -4,7 +4,7 @@ PreySense Probe collects details about your laptop so I can check which controls
 
 ## Quick start
 
-1. Download the [latest PreySense Probe](https://github.com/hammadzaigham/PreySense-Diagnostics/releases/latest/download/PreySense-Probe.zip). Right-click the ZIP and select **Extract All**.
+1. Download the [latest PreySense Probe](https://github.com/hammadzaigham/Acer-Firmware-Archive/releases/latest/download/PreySense-Probe.zip). Right-click the ZIP and select **Extract All**.
 2. Open the extracted folder and double-click **Create Report**. Windows may show the name as **Create Report.cmd**.
 3. Select **Yes** when Windows asks for permission. Wait for the **Reports** folder to open.
 4. Find the newest ZIP whose name starts with **PreySense-HardwareReport-**. This is the file to attach.

@@ -1,6 +1,6 @@
 # Publishing PreySense
 
-Prefer local publication of the verified production `PreySense.exe`. It is the sole application release asset and the updater's only download. PreySense Probe is distributed separately through PreySense-Diagnostics.
+Prefer local publication of the verified production `PreySense.exe`. It is the sole application release asset and the updater's only download. PreySense Probe is distributed separately through Acer-Firmware-Archive.
 
 Regular release tags use three components (e.g. `v3.3.4`). Maintenance hotfixes use a nonzero fourth component (e.g. `v3.3.4.1`). Assembly and file versions always have four components. The updater treats omitted and explicit zero revisions equally.
 
