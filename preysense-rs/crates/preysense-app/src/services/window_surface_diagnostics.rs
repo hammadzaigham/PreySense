@@ -5,6 +5,8 @@
 //! All formatted strings pass through [`sanitize_diagnostic_text`] so personal
 //! paths, usernames, machine names, serial numbers, GUIDs, and secrets never leak.
 
+use std::sync::OnceLock;
+
 use preysense_config::logger::BoundedFileLogger;
 use preysense_ui::dpi::DpiScale;
 use preysense_ui::theme::Rgba;
@@ -15,9 +17,12 @@ use crate::diagnostic_sanitizer::sanitize_diagnostic_text;
 /// Environment variable controlling opt-in window surface diagnostics.
 pub const WINDOW_DIAG_ENV_VAR: &str = "PREYSENSE_WINDOW_DIAG";
 
-/// Returns `true` only when `PREYSENSE_WINDOW_DIAG` is set to exact `"1"`.
+/// Returns `true` only when `PREYSENSE_WINDOW_DIAG` was set to exact `"1"` at startup.
+/// Cached once per process (matching `WindowSurfaceDiagnostics.cs`) so disabled checks
+/// allocate nothing and perform zero environment lookups.
 pub fn is_enabled_from_env() -> bool {
-    is_enabled_value(std::env::var(WINDOW_DIAG_ENV_VAR).ok().as_deref())
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os(WINDOW_DIAG_ENV_VAR).is_some_and(|v| v == "1"))
 }
 
 /// Pure helper evaluating whether an env-var value enables surface diagnostics.
@@ -332,6 +337,14 @@ mod tests {
         assert!(sanitized.contains("opacity=NaN clear=n/a"));
         assert!(sanitized.contains("size=0x0"));
         assert!(sanitized.contains("material=n/a"));
+
+        let err = format_window_surface_error(
+            r"Init C:\Users\Bob\app",
+            "Serial Number: SN55443322 {87654321-4321-4321-4321-210987654321}",
+        );
+        assert!(!err.contains("Bob"));
+        assert!(!err.contains("SN55443322"));
+        assert!(!err.contains("87654321-4321-4321-4321-210987654321"));
     }
 
     #[test]

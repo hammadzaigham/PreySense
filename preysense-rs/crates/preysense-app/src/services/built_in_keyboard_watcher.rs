@@ -21,7 +21,9 @@ use preysense_platform::windows::Win32::Devices::Properties::{
     DEVPKEY_Device_RemovalPolicy, DEVPROP_TYPE_BOOLEAN, DEVPROP_TYPE_STRING, DEVPROP_TYPE_UINT32,
     DEVPROPTYPE,
 };
-use preysense_platform::windows::Win32::Foundation::{DEVPROPKEY, HANDLE, HWND};
+use preysense_platform::windows::Win32::Foundation::{
+    DEVPROPKEY, ERROR_INSUFFICIENT_BUFFER, HANDLE, HWND,
+};
 use preysense_platform::windows::Win32::UI::Input::{
     GetRawInputData, GetRawInputDeviceInfoW, GetRawInputDeviceList, HRAWINPUT, RAWINPUT,
     RAWINPUTDEVICE, RAWINPUTDEVICELIST, RAWINPUTHEADER, RAWKEYBOARD, RID_INPUT, RIDEV_DEVNOTIFY,
@@ -44,6 +46,8 @@ pub const REMOVAL_POLICY_EXPECT_SURPRISE_REMOVAL: u32 = 3;
 pub const MAX_DEVICE_CACHE_ENTRIES: usize = 64;
 const MAX_PNP_PROPERTY_BYTES: u32 = 4096;
 const MAX_DEVICE_NAME_CHARS: u32 = 4096;
+const MAX_RAW_INPUT_DEVICES: u32 = 4096;
+const MAX_DEVICE_LIST_RETRIES: usize = 3;
 
 /// PnP metadata queried for non-ACPI keyboard device classification.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,29 +164,42 @@ impl RawInputTransport for Win32RawInputTransport {
     }
 
     fn list_devices(&self) -> Option<Vec<RawKeyboardDevice>> {
-        let mut count = 0u32;
         let struct_size = core::mem::size_of::<RAWINPUTDEVICELIST>() as u32;
+        let mut count = 0u32;
         // SAFETY: Querying required element count with `None` buffer.
-        if unsafe { GetRawInputDeviceList(None, &mut count, struct_size) } != 0 || count == 0 {
+        if unsafe { GetRawInputDeviceList(None, &mut count, struct_size) } != 0
+            || count == 0
+            || count > MAX_RAW_INPUT_DEVICES
+        {
             return None;
         }
-        let mut list = vec![RAWINPUTDEVICELIST::default(); count as usize];
-        // SAFETY: `list` has room for `count` `RAWINPUTDEVICELIST` entries of size `struct_size`.
-        let filled =
-            unsafe { GetRawInputDeviceList(Some(list.as_mut_ptr()), &mut count, struct_size) };
-        if filled == u32::MAX {
-            return None;
+        for _ in 0..MAX_DEVICE_LIST_RETRIES {
+            if count == 0 || count > MAX_RAW_INPUT_DEVICES {
+                return None;
+            }
+            let mut list = vec![RAWINPUTDEVICELIST::default(); count as usize];
+            // SAFETY: `list` has room for `count` `RAWINPUTDEVICELIST` entries of size `struct_size`.
+            let filled =
+                unsafe { GetRawInputDeviceList(Some(list.as_mut_ptr()), &mut count, struct_size) };
+            if filled != u32::MAX {
+                let valid = (filled as usize).min(list.len());
+                return Some(
+                    list[..valid]
+                        .iter()
+                        .map(|entry| RawKeyboardDevice {
+                            handle: entry.hDevice.0 as isize,
+                            is_keyboard: entry.dwType == RIM_TYPEKEYBOARD,
+                        })
+                        .collect(),
+                );
+            }
+            if std::io::Error::last_os_error().raw_os_error()
+                != Some(ERROR_INSUFFICIENT_BUFFER.0 as i32)
+            {
+                return None;
+            }
         }
-        let valid = (filled as usize).min(list.len());
-        Some(
-            list[..valid]
-                .iter()
-                .map(|entry| RawKeyboardDevice {
-                    handle: entry.hDevice.0 as isize,
-                    is_keyboard: entry.dwType == RIM_TYPEKEYBOARD,
-                })
-                .collect(),
-        )
+        None
     }
 
     fn device_name(&self, h_device: isize) -> Option<String> {
@@ -388,7 +405,9 @@ pub fn try_parse_vid_pid(device_name: &str) -> Option<(u16, u16)> {
     let pid_idx = upper.find("PID_")?;
     let vid_hex = upper.get(vid_idx + 4..vid_idx + 8)?;
     let pid_hex = upper.get(pid_idx + 4..pid_idx + 8)?;
-    if !vid_hex.is_ascii() || !pid_hex.is_ascii() {
+    if !vid_hex.bytes().all(|b| b.is_ascii_hexdigit())
+        || !pid_hex.bytes().all(|b| b.is_ascii_hexdigit())
+    {
         return None;
     }
     let vid = u16::from_str_radix(vid_hex, 16).ok()?;
@@ -493,6 +512,7 @@ type ResetCallback = Arc<dyn Fn() + Send + Sync>;
 struct WatcherState {
     disposed: bool,
     registered: bool,
+    cache_generation: u64,
     device_built_in_cache: HashMap<isize, bool>,
     on_built_in_transition: Option<TransitionCallback>,
     on_devices_reset: Option<ResetCallback>,
@@ -598,16 +618,15 @@ impl<C: InputClock, T: RawInputTransport> BuiltInKeyboardWatcher<C, T> {
             return Ok(false);
         }
         if let Err(err) = self.transport.register_keyboard_sink(hwnd) {
-            self.state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .registered = false;
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.registered = false;
             self.monitor.set_built_in_wake_isolation_active(false);
             return Err(err);
         }
         {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if st.disposed {
+                self.monitor.set_built_in_wake_isolation_active(false);
                 return Ok(false);
             }
             st.registered = true;
@@ -624,6 +643,10 @@ impl<C: InputClock, T: RawInputTransport> BuiltInKeyboardWatcher<C, T> {
         self.monitor.reset_held_scan_keys();
         let on_reset = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if st.disposed {
+                return Ok(false);
+            }
+            st.cache_generation = st.cache_generation.wrapping_add(1);
             st.device_built_in_cache.clear();
             st.on_devices_reset.clone()
         };
@@ -663,6 +686,9 @@ impl<C: InputClock, T: RawInputTransport> BuiltInKeyboardWatcher<C, T> {
         let is_key_down = (raw.flags as u32 & RI_KEY_BREAK) == 0;
         let extended = (raw.flags as u32 & RI_KEY_E0) != 0;
         let built_in = self.is_built_in_keyboard_device(raw.device_handle);
+        if self.is_disposed() {
+            return None;
+        }
         self.monitor.note_keyboard_transition(
             raw.make_code as u32,
             extended,
@@ -702,6 +728,7 @@ impl<C: InputClock, T: RawInputTransport> BuiltInKeyboardWatcher<C, T> {
             if st.disposed || !st.registered {
                 return false;
             }
+            st.cache_generation = st.cache_generation.wrapping_add(1);
             st.device_built_in_cache.clear();
             st.on_devices_reset.clone()
         };
@@ -713,55 +740,57 @@ impl<C: InputClock, T: RawInputTransport> BuiltInKeyboardWatcher<C, T> {
 
     /// Enumerates attached keyboards and updates [`KeyboardActivityMonitor`] isolation state.
     pub fn refresh_isolation_state(&self) -> bool {
-        let (disposed, registered) = {
+        {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            (st.disposed, st.registered)
-        };
-        if disposed || !registered {
+            if st.disposed || !st.registered {
+                self.monitor.set_built_in_wake_isolation_active(false);
+                return false;
+            }
+        }
+        let found = self.has_built_in_keyboard();
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.disposed || !st.registered {
             self.monitor.set_built_in_wake_isolation_active(false);
             return false;
         }
-        let found = self.has_built_in_keyboard();
         self.monitor.set_built_in_wake_isolation_active(found);
         found
     }
 
     /// Disposes watcher state idempotently and disables built-in wake isolation.
     pub fn dispose(&self) {
-        {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if st.disposed {
-                return;
-            }
-            st.disposed = true;
-            st.registered = false;
-            st.device_built_in_cache.clear();
-            st.on_built_in_transition = None;
-            st.on_devices_reset = None;
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.disposed {
+            return;
         }
+        st.disposed = true;
+        st.registered = false;
+        st.cache_generation = st.cache_generation.wrapping_add(1);
+        st.device_built_in_cache.clear();
+        st.on_built_in_transition = None;
+        st.on_devices_reset = None;
         self.monitor.set_built_in_wake_isolation_active(false);
     }
 
     fn is_built_in_keyboard_device(&self, h_device: isize) -> bool {
-        if let Some(cached) = self
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .device_built_in_cache
-            .get(&h_device)
-            .copied()
-        {
-            return cached;
-        }
+        let cache_generation = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(cached) = st.device_built_in_cache.get(&h_device).copied() {
+                return cached;
+            }
+            st.cache_generation
+        };
         let name = self.transport.device_name(h_device);
         let probe = |path: &str| self.transport.query_pnp_metadata(path);
         let is_built_in = classify_keyboard_device(name.as_deref(), Some(&probe));
 
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if st.device_built_in_cache.len() > MAX_DEVICE_CACHE_ENTRIES {
-            st.device_built_in_cache.clear();
+        if !st.disposed && st.cache_generation == cache_generation {
+            if st.device_built_in_cache.len() >= MAX_DEVICE_CACHE_ENTRIES {
+                st.device_built_in_cache.clear();
+            }
+            st.device_built_in_cache.insert(h_device, is_built_in);
         }
-        st.device_built_in_cache.insert(h_device, is_built_in);
         is_built_in
     }
 
@@ -864,6 +893,7 @@ mod tests {
         );
         assert_eq!(try_parse_vid_pid("VID_04F2&PID_01"), None);
         assert_eq!(try_parse_vid_pid("VID_éééé&PID_0117"), None);
+        assert_eq!(try_parse_vid_pid("VID_+4F2&PID_0117"), None);
         assert_eq!(try_parse_vid_pid("no ids here"), None);
 
         assert_eq!(
@@ -1094,10 +1124,11 @@ mod tests {
         }
         for handle in 10..=(10 + MAX_DEVICE_CACHE_ENTRIES as isize + 2) {
             let _ = watcher.process_raw_input(1000 + handle);
+            assert!(
+                watcher.state.lock().unwrap().device_built_in_cache.len()
+                    <= MAX_DEVICE_CACHE_ENTRIES
+            );
         }
-        assert!(
-            watcher.state.lock().unwrap().device_built_in_cache.len() <= MAX_DEVICE_CACHE_ENTRIES
-        );
 
         // Panicking callbacks are isolated and never break watcher state.
         watcher.set_on_built_in_transition(|_| panic!("isolated transition panic"));
@@ -1114,5 +1145,102 @@ mod tests {
         watcher.dispose();
         assert!(watcher.is_disposed());
         assert!(!watcher.handle_window_message(WM_INPUT, 100));
+    }
+
+    #[test]
+    fn dispose_during_refresh_never_re_enables_isolation_or_repopulates_cache() {
+        use std::sync::Barrier;
+
+        #[derive(Clone)]
+        struct HookedTransport {
+            entered: Arc<Barrier>,
+            proceed: Arc<Barrier>,
+            gate_enabled: Arc<std::sync::atomic::AtomicBool>,
+        }
+
+        impl RawInputTransport for HookedTransport {
+            fn register_keyboard_sink(&self, _hwnd: isize) -> Result<(), String> {
+                Ok(())
+            }
+
+            fn read_keyboard_input(&self, _h_raw_input: isize) -> Option<RawKeyboardInput> {
+                None
+            }
+
+            fn list_devices(&self) -> Option<Vec<RawKeyboardDevice>> {
+                if self.gate_enabled.swap(false, Ordering::AcqRel) {
+                    self.entered.wait();
+                    self.proceed.wait();
+                }
+                Some(vec![RawKeyboardDevice {
+                    handle: 7,
+                    is_keyboard: true,
+                }])
+            }
+
+            fn device_name(&self, _h_device: isize) -> Option<String> {
+                if self.gate_enabled.swap(false, Ordering::AcqRel) {
+                    self.entered.wait();
+                    self.proceed.wait();
+                }
+                Some(r"\\?\ACPI#PNP0303#0#{guid}".to_owned())
+            }
+
+            fn query_pnp_metadata(&self, _path: &str) -> Option<KeyboardPnpMetadata> {
+                None
+            }
+        }
+
+        // Case 1: dispose() while refresh_isolation_state() is enumerating devices.
+        let clock = Arc::new(FakeClock(AtomicU64::new(1)));
+        let monitor = Arc::new(KeyboardActivityMonitor::new(Arc::clone(&clock)));
+        let entered = Arc::new(Barrier::new(2));
+        let proceed = Arc::new(Barrier::new(2));
+        let gate_enabled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let watcher = Arc::new(BuiltInKeyboardWatcher::with_transport(
+            Arc::clone(&monitor),
+            HookedTransport {
+                entered: Arc::clone(&entered),
+                proceed: Arc::clone(&proceed),
+                gate_enabled: Arc::clone(&gate_enabled),
+            },
+        ));
+        assert!(watcher.initialize(1).expect("init"));
+        gate_enabled.store(true, Ordering::Release);
+
+        let w = Arc::clone(&watcher);
+        let t = std::thread::spawn(move || w.refresh_isolation_state());
+        entered.wait();
+        watcher.dispose();
+        proceed.wait();
+        assert!(!t.join().unwrap());
+        assert!(!monitor.is_built_in_wake_isolation_active());
+
+        // Case 2: device_name() resolves after cache clear must not insert stale classification.
+        let entered2 = Arc::new(Barrier::new(2));
+        let proceed2 = Arc::new(Barrier::new(2));
+        let gate2 = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let watcher2 = Arc::new(BuiltInKeyboardWatcher::with_transport(
+            Arc::clone(&monitor),
+            HookedTransport {
+                entered: Arc::clone(&entered2),
+                proceed: Arc::clone(&proceed2),
+                gate_enabled: Arc::clone(&gate2),
+            },
+        ));
+        assert!(watcher2.initialize(1).expect("init"));
+        gate2.store(true, Ordering::Release);
+
+        let w2 = Arc::clone(&watcher2);
+        let t2 = std::thread::spawn(move || w2.is_built_in_keyboard_device(99));
+        entered2.wait();
+        {
+            let mut st = watcher2.state.lock().unwrap();
+            st.cache_generation = st.cache_generation.wrapping_add(1);
+            st.device_built_in_cache.clear();
+        }
+        proceed2.wait();
+        let _ = t2.join().unwrap();
+        assert_eq!(watcher2.is_built_in_cached(99), None);
     }
 }

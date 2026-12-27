@@ -102,6 +102,7 @@ type SnapshotCallback = Arc<dyn Fn(&TelemetrySnapshot) + Send + Sync>;
 struct InnerState {
     visible: bool,
     disposed: bool,
+    last_notified_demand: bool,
     min_interval_ns: Option<u64>,
     last_emitted_ns: Option<u64>,
     latest: Option<TelemetrySnapshot>,
@@ -111,6 +112,7 @@ struct InnerState {
 /// Demand-gated, optionally throttled telemetry adapter for the fan curve window.
 pub struct FanWindowTelemetry {
     demand_sink: Option<Arc<dyn TelemetryDemandSink>>,
+    demand_lock: Mutex<()>,
     state: Mutex<InnerState>,
 }
 
@@ -135,9 +137,11 @@ impl FanWindowTelemetry {
     pub fn new(demand_sink: Arc<dyn TelemetryDemandSink>) -> Self {
         Self {
             demand_sink: Some(demand_sink),
+            demand_lock: Mutex::new(()),
             state: Mutex::new(InnerState {
                 visible: false,
                 disposed: false,
+                last_notified_demand: false,
                 min_interval_ns: None,
                 last_emitted_ns: None,
                 latest: None,
@@ -150,9 +154,11 @@ impl FanWindowTelemetry {
     pub fn standalone() -> Self {
         Self {
             demand_sink: None,
+            demand_lock: Mutex::new(()),
             state: Mutex::new(InnerState {
                 visible: false,
                 disposed: false,
+                last_notified_demand: false,
                 min_interval_ns: None,
                 last_emitted_ns: None,
                 latest: None,
@@ -212,23 +218,44 @@ impl FanWindowTelemetry {
     /// Updates fan-window visibility and asserts/releases `TelemetryDemand::FAN_WINDOW`.
     /// Returns `true` if the visibility state changed.
     pub fn set_visible(&self, visible: bool) -> bool {
-        let changed_to = {
+        let (changed, needs_sync) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let effective = visible && !st.disposed;
-            if st.visible == effective {
-                return false;
+            let changed = st.visible != effective;
+            if changed {
+                st.visible = effective;
+                if !effective {
+                    st.last_emitted_ns = None;
+                    st.latest = None;
+                }
             }
-            st.visible = effective;
-            if !effective {
-                st.last_emitted_ns = None;
-                st.latest = None;
-            }
-            effective
+            (changed, st.last_notified_demand != st.visible)
         };
-        if let Some(sink) = &self.demand_sink {
-            sink.set_demand(TelemetryDemand::FAN_WINDOW, changed_to);
+        if needs_sync {
+            self.sync_demand();
         }
-        true
+        changed
+    }
+
+    fn sync_demand(&self) {
+        let Some(sink) = &self.demand_sink else {
+            return;
+        };
+        let _notify_guard = self.demand_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let target = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if st.last_notified_demand == st.visible {
+                return;
+            }
+            st.visible
+        };
+        let mut guard = DemandUnwindGuard {
+            state: &self.state,
+            target,
+            completed: false,
+        };
+        sink.set_demand(TelemetryDemand::FAN_WINDOW, target);
+        guard.completed = true;
     }
 
     pub fn set_on_snapshot<F>(&self, callback: F)
@@ -288,17 +315,40 @@ impl FanWindowTelemetry {
 
     /// Releases demand, clears cached snapshot and callback, and prevents future activation.
     pub fn dispose(&self) {
-        {
+        let needs_sync = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if st.disposed {
-                return;
+            if !st.disposed {
+                st.disposed = true;
+                st.visible = false;
+                st.callback = None;
+                st.latest = None;
+                st.last_emitted_ns = None;
             }
-            st.disposed = true;
-            st.callback = None;
-            st.latest = None;
-            st.last_emitted_ns = None;
+            st.last_notified_demand
+        };
+        if needs_sync {
+            self.sync_demand();
         }
-        let _ = self.set_visible(false);
+    }
+}
+
+struct DemandUnwindGuard<'a> {
+    state: &'a Mutex<InnerState>,
+    target: bool,
+    completed: bool,
+}
+
+impl Drop for DemandUnwindGuard<'_> {
+    fn drop(&mut self) {
+        // On unwind during acquire (`target == true`), record `true` so `dispose()`
+        // still attempts an idempotent release; on unwind during release, leave `true`
+        // so `dispose()` retries.
+        if self.completed || self.target {
+            self.state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .last_notified_demand = self.target;
+        }
     }
 }
 
@@ -443,5 +493,60 @@ mod tests {
         assert_eq!(unavail.cpu_fan, EM_DASH);
         assert_eq!(unavail.gpu_temperature, EM_DASH);
         assert_eq!(unavail.gpu_fan, EM_DASH);
+    }
+
+    #[test]
+    fn demand_acquire_release_stays_balanced_under_double_dispose_and_concurrency() {
+        #[derive(Default)]
+        struct CountingSink {
+            acquires: AtomicUsize,
+            releases: AtomicUsize,
+            active: std::sync::atomic::AtomicBool,
+        }
+
+        impl TelemetryDemandSink for CountingSink {
+            fn set_demand(&self, flag: TelemetryDemand, active: bool) {
+                assert_eq!(flag, TelemetryDemand::FAN_WINDOW);
+                if active {
+                    self.acquires.fetch_add(1, Ordering::AcqRel);
+                } else {
+                    self.releases.fetch_add(1, Ordering::AcqRel);
+                }
+                self.active.store(active, Ordering::Release);
+            }
+        }
+
+        // Disposing a never-shown adapter issues zero sink calls.
+        let idle_sink = Arc::new(CountingSink::default());
+        let idle = FanWindowTelemetry::new(idle_sink.clone());
+        idle.dispose();
+        idle.dispose();
+        drop(idle);
+        assert_eq!(idle_sink.acquires.load(Ordering::Acquire), 0);
+        assert_eq!(idle_sink.releases.load(Ordering::Acquire), 0);
+
+        // Concurrent set_visible(true) vs dispose() never leaks FAN_WINDOW demand.
+        for _ in 0..64 {
+            let sink = Arc::new(CountingSink::default());
+            let adapter = Arc::new(FanWindowTelemetry::new(sink.clone()));
+            let a1 = Arc::clone(&adapter);
+            let a2 = Arc::clone(&adapter);
+            let t1 = std::thread::spawn(move || {
+                a1.set_visible(true);
+            });
+            let t2 = std::thread::spawn(move || {
+                a2.dispose();
+                a2.dispose();
+            });
+            t1.join().unwrap();
+            t2.join().unwrap();
+            drop(adapter);
+
+            assert!(!sink.active.load(Ordering::Acquire));
+            assert_eq!(
+                sink.acquires.load(Ordering::Acquire),
+                sink.releases.load(Ordering::Acquire)
+            );
+        }
     }
 }

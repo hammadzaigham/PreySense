@@ -126,13 +126,20 @@ pub fn compute_clamped_window_position(
         return None;
     }
 
-    let proposed = PxRect::new(
-        left,
-        top,
-        left.saturating_add(width),
-        top.saturating_add(height),
-    );
-    let clamped = clamp_rect_to_work_area(proposed, work);
+    let clamped = match (left.checked_add(width), top.checked_add(height)) {
+        (Some(right), Some(bottom)) => {
+            clamp_rect_to_work_area(PxRect::new(left, top, right, bottom), work)
+        }
+        _ => {
+            let eff_w = width.min(work.width().max(1));
+            let eff_h = height.min(work.height().max(1));
+            let max_left = work.left.max(work.right.saturating_sub(eff_w));
+            let max_top = work.top.max(work.bottom.saturating_sub(eff_h));
+            let cx = left.clamp(work.left, max_left);
+            let cy = top.clamp(work.top, max_top);
+            PxRect::new(cx, cy, cx.saturating_add(eff_w), cy.saturating_add(eff_h))
+        }
+    };
     if clamped.left == left && clamped.top == top {
         return None;
     }
@@ -173,6 +180,11 @@ pub fn clamp_live_window_position(hwnd: HWND, pos: &mut WINDOWPOS) -> Option<Win
     if hwnd.is_invalid() {
         return None;
     }
+    let showing = (pos.flags & SWP_SHOWWINDOW) != Default::default();
+    let sizing = (pos.flags & SWP_NOSIZE) == Default::default();
+    if !showing && !sizing {
+        return None;
+    }
     let mut rect = RECT::default();
     // SAFETY: `hwnd` is checked non-invalid and `rect` is initialized stack storage.
     if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err() {
@@ -180,6 +192,9 @@ pub fn clamp_live_window_position(hwnd: HWND, pos: &mut WINDOWPOS) -> Option<Win
     }
     // SAFETY: `hwnd` is checked non-invalid.
     let is_visible = unsafe { IsWindowVisible(hwnd) }.as_bool();
+    if !showing && !is_visible {
+        return None;
+    }
     let current = PxRect::from_win32(rect);
     let moving = (pos.flags & SWP_NOMOVE) == Default::default();
     let sizing = (pos.flags & SWP_NOSIZE) == Default::default();
@@ -397,6 +412,8 @@ impl WindowSystemShadowController {
         self.applied_surface = Some(next);
         if next.backdrop != BackdropMode::Solid && is_visible {
             self.pending_glass_refresh = true;
+        } else if next.backdrop == BackdropMode::Solid {
+            self.pending_glass_refresh = false;
         }
         Some(report)
     }
@@ -525,6 +542,21 @@ mod tests {
             ),
             None
         );
+
+        // Extreme coordinates near i32::MAX must not truncate width via saturating_add.
+        let extreme = compute_clamped_window_position(
+            i32::MAX - 10,
+            i32::MAX - 10,
+            500,
+            400,
+            SWP_SHOWWINDOW.0,
+            PxRect::new(0, 0, 500, 400),
+            true,
+            PxRect::new(0, 0, 1920, 1080),
+        )
+        .expect("extreme coords clamp");
+        assert_eq!(extreme.x, 1420);
+        assert_eq!(extreme.y, 680);
     }
 
     #[test]
@@ -626,6 +658,27 @@ mod tests {
         assert!(ctrl.has_pending_glass_refresh());
         assert!(ctrl.take_pending_glass_refresh());
         assert!(!ctrl.take_pending_glass_refresh());
-        assert_eq!(calls, 2);
+        // Re-applying Glass queues refresh; switching back to Solid cancels it.
+        assert!(
+            ctrl.apply_with(glass, true, Some(Rgba::TRANSPARENT), |_, _| {
+                calls += 1;
+                BackdropApplyReport {
+                    material_applied: true,
+                    ..report
+                }
+            })
+            .is_some()
+        );
+        assert!(ctrl.has_pending_glass_refresh());
+        assert!(
+            ctrl.apply_with(solid, true, Some(bg), |_, _| {
+                calls += 1;
+                report
+            })
+            .is_some()
+        );
+        assert!(!ctrl.has_pending_glass_refresh());
+        assert!(!ctrl.take_pending_glass_refresh());
+        assert_eq!(calls, 4);
     }
 }
