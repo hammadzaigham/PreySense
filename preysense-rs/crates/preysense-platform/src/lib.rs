@@ -12,6 +12,7 @@ pub mod com;
 pub mod hid;
 pub mod overlapped;
 pub mod power;
+pub mod sha256;
 pub mod win32;
 pub mod wmi;
 
