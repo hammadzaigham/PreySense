@@ -69,19 +69,15 @@ pub(super) fn fan_at(rect: DipRect, pt: DipPoint) -> Option<FanControlMode> {
     if !rect.contains(pt) {
         return None;
     }
-    let width = rect.width / 3.0;
+    let tabs = SegmentedTabs::new(vec![String::new(); 3]);
     [
         FanControlMode::Auto,
         FanControlMode::Max,
         FanControlMode::Custom,
     ]
     .into_iter()
-    .enumerate()
-    .find_map(|(i, mode)| {
-        DipRect::new(rect.x + i as f32 * width, rect.y, width, rect.height)
-            .contains(pt)
-            .then_some(mode)
-    })
+    .zip(tabs.segment_rects(rect))
+    .find_map(|(mode, seg)| seg.contains(pt).then_some(mode))
 }
 
 pub(super) fn drag_power(row: &mut CpuPowerLimitSliderRow, track: DipRect, x: f32, commit: bool) {
@@ -1223,19 +1219,15 @@ impl HwViewSurface for GameConfigView {
                         None,
                     )?;
 
-                    let fan_tabs = SegmentedTabs {
-                        labels: vec![
-                            ctx.tr(StringKey::Auto).to_string(),
-                            ctx.tr(StringKey::Max).to_string(),
-                            ctx.tr(StringKey::Custom).to_string(),
-                        ],
-                        selected_index: match self.editor.draft.fan_mode_override {
-                            Some(FanControlMode::Max) => 1,
-                            Some(FanControlMode::Custom) => 2,
-                            _ => 0,
-                        },
-                        gap_dip: 0.0,
-                        states: vec![Default::default(); 3],
+                    let mut fan_tabs = SegmentedTabs::new(vec![
+                        ctx.tr(StringKey::Auto).to_string(),
+                        ctx.tr(StringKey::Max).to_string(),
+                        ctx.tr(StringKey::Custom).to_string(),
+                    ]);
+                    fan_tabs.selected_index = match self.editor.draft.fan_mode_override {
+                        Some(FanControlMode::Max) => 1,
+                        Some(FanControlMode::Custom) => 2,
+                        _ => 0,
                     };
                     fan_tabs.draw(canvas, l.fan, theme, loc)?;
                 }

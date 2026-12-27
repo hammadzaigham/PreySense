@@ -509,7 +509,7 @@ impl DashboardView {
             .into_iter()
             .filter(|m| self.snapshot.supported_modes.contains(m))
             .collect();
-        let mode_gap = 4.0_f32;
+        let mode_gap = SpacingTokens::CONTROL_GAP;
         let mode_count = modes.len().max(1);
         let mode_w = ((inner_w - mode_gap * (mode_count - 1) as f32) / mode_count as f32).max(0.0);
         let mode_y = perf_header.bottom() + 8.0;

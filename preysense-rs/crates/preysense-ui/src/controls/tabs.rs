@@ -181,14 +181,18 @@ pub struct SegmentedTabs {
 }
 
 impl SegmentedTabs {
-    pub fn lighting_device_tabs(labels: Vec<String>) -> Self {
+    pub fn new(labels: Vec<String>) -> Self {
         let len = labels.len();
         Self {
             labels,
             selected_index: 0,
-            gap_dip: SpacingTokens::LIGHTING_DEVICE_TAB_GAP,
+            gap_dip: SpacingTokens::SEGMENTED_TAB_GAP,
             states: vec![InteractionState::default(); len],
         }
+    }
+
+    pub fn lighting_device_tabs(labels: Vec<String>) -> Self {
+        Self::new(labels)
     }
 
     fn segment_metrics(&self, rect: DipRect) -> (usize, f32) {

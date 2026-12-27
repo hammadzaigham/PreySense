@@ -235,7 +235,7 @@ pub struct WindowFooterSurface {
 }
 
 impl WindowFooterSurface {
-    pub const ACTION_GAP: f32 = 8.0;
+    pub const ACTION_GAP: f32 = SpacingTokens::FOOTER_ACTION_GAP;
 
     fn action_metrics(&self, footer_rect: DipRect) -> (usize, f32, f32, f32) {
         let count = self.buttons.len();

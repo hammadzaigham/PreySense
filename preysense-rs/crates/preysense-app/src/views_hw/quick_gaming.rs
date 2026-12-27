@@ -746,20 +746,17 @@ impl HwViewSurface for QuickGamingView {
                         disabled: !enabled,
                         ..Default::default()
                     };
-                    let tabs = SegmentedTabs {
-                        labels: vec![
-                            ctx.tr(StringKey::Auto).to_string(),
-                            ctx.tr(StringKey::Max).to_string(),
-                            ctx.tr(StringKey::Custom).to_string(),
-                        ],
-                        selected_index: match ed.draft.fan_mode_override {
-                            Some(FanControlMode::Max) => 1,
-                            Some(FanControlMode::Custom) => 2,
-                            _ => 0,
-                        },
-                        gap_dip: 0.0,
-                        states: vec![disabled_state; 3],
+                    let mut tabs = SegmentedTabs::new(vec![
+                        ctx.tr(StringKey::Auto).to_string(),
+                        ctx.tr(StringKey::Max).to_string(),
+                        ctx.tr(StringKey::Custom).to_string(),
+                    ]);
+                    tabs.selected_index = match ed.draft.fan_mode_override {
+                        Some(FanControlMode::Max) => 1,
+                        Some(FanControlMode::Custom) => 2,
+                        _ => 0,
                     };
+                    tabs.states = vec![disabled_state; 3];
                     tabs.draw(canvas, l.fan, theme, loc)?;
                 }
                 canvas.pop_clip();

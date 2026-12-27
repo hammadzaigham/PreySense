@@ -215,7 +215,7 @@ impl SettingsWindowView {
         y += auto_h + gap;
 
         // Card 4: Secondary links
-        let link_gap = 6.0_f32;
+        let link_gap = SpacingTokens::CONTROL_GAP;
         let links_h = cp * 2.0 + row_h * 3.0 + link_gap * 2.0;
         let links_rel = DipRect::new(pad_x, y, card_w, links_h);
         y += links_h;

@@ -16,8 +16,8 @@ use preysense_contracts::LightingRgb;
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{
     Button, ButtonVariant, ColorSwatch, ColorSwatchPicker, ColorWheel, KeyboardEditTool,
-    RectangularSwitch, RgbKeyboardCanvas, SearchBox, SegmentedTabs, SettingDropdownRow,
-    SettingSliderRow, SettingSwitchRow, ThemedIcon, WindowTitleBar,
+    RgbKeyboardCanvas, SearchBox, SegmentedTabs, SettingDropdownRow, SettingSliderRow, ThemedIcon,
+    WindowTitleBar,
 };
 use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
 use preysense_ui::renderer::{
@@ -48,6 +48,7 @@ const DROPDOWN_PAD: f32 = 4.0;
 const HEADER_HEIGHT: f32 = 28.0;
 const HEADER_TOOL_BTN_W: f32 = 30.0;
 const HEADER_TOOL_BTN_H: f32 = 28.0;
+const HEADER_OFF_BTN_W: f32 = 68.0;
 
 const EFFECT_CHOICES: &[(&str, &str, KeyboardEffectKind)] = &[
     ("static", "Static Color", KeyboardEffectKind::StaticColor),
@@ -118,6 +119,7 @@ struct LightingCardLayout {
     header_row: DipRect,
     paint_btn: DipRect,
     erase_btn: DipRect,
+    off_btn: DipRect,
     canvas_rect: DipRect,
     left_card: DipRect,
     right_card: Option<DipRect>,
@@ -129,7 +131,6 @@ struct LightingCardLayout {
     speed_track: Option<DipRect>,
     typing_row: DipRect,
     typing_combo: DipRect,
-    off_row: DipRect,
     wheel_rect: Option<DipRect>,
     fill_btn: Option<DipRect>,
     clear_btn: Option<DipRect>,
@@ -137,9 +138,9 @@ struct LightingCardLayout {
 
 #[derive(Debug, Clone, Copy)]
 struct SecondaryLayout {
+    off_btn: DipRect,
     brightness_header: DipRect,
     brightness_track: DipRect,
-    off_row: DipRect,
     gradient_btn: Option<DipRect>,
 }
 
@@ -429,9 +430,15 @@ impl KeyboardLightingView {
             HEADER_TOOL_BTN_H,
         );
         let paint_btn = DipRect::new(
-            erase_btn.x - 4.0 - HEADER_TOOL_BTN_W,
+            erase_btn.x - SpacingTokens::CONTROL_GAP - HEADER_TOOL_BTN_W,
             header_row.y,
             HEADER_TOOL_BTN_W,
+            HEADER_TOOL_BTN_H,
+        );
+        let off_btn = DipRect::new(
+            paint_btn.x - SpacingTokens::CONTROL_GAP - HEADER_OFF_BTN_W,
+            header_row.y,
+            HEADER_OFF_BTN_W,
             HEADER_TOOL_BTN_H,
         );
         let canvas_top = header_row.bottom() + 6.0;
@@ -446,7 +453,7 @@ impl KeyboardLightingView {
             total_w
         };
         let row_y = deck.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
-        let left_base = standard_content_rect(bounds, row_y, 260.0);
+        let left_base = standard_content_rect(bounds, row_y, 226.0);
         let left_card = DipRect::new(left_base.x, left_base.y, left_w, left_base.height);
         let rw = left_card.width - pad * 2.0;
 
@@ -472,9 +479,8 @@ impl KeyboardLightingView {
         } else {
             (None, None)
         };
-        let typing_row = DipRect::new(left_card.x + pad, left_card.bottom() - pad - 68.0, rw, 30.0);
+        let typing_row = DipRect::new(left_card.x + pad, left_card.bottom() - pad - 30.0, rw, 30.0);
         let typing_combo = combo_rect_for_row(typing_row, 150.0);
-        let off_row = DipRect::new(left_card.x + pad, left_card.bottom() - pad - 30.0, rw, 30.0);
 
         let right_card = if vis.show_colors_section {
             Some(DipRect::new(
@@ -515,6 +521,7 @@ impl KeyboardLightingView {
             header_row,
             paint_btn,
             erase_btn,
+            off_btn,
             canvas_rect,
             left_card,
             right_card,
@@ -526,7 +533,6 @@ impl KeyboardLightingView {
             speed_track,
             typing_row,
             typing_combo,
-            off_row,
             wheel_rect,
             fill_btn,
             clear_btn,
@@ -535,15 +541,21 @@ impl KeyboardLightingView {
 
     fn secondary_layout(&self, bounds: DipRect, top_y: f32) -> SecondaryLayout {
         let pad = SpacingTokens::CARD_PADDING;
+        let preview_card = standard_content_rect(bounds, top_y, SECONDARY_PREVIEW_HEIGHT_DIP);
+        let off_btn = DipRect::new(
+            preview_card.right() - 8.0 - HEADER_OFF_BTN_W,
+            preview_card.y + 8.0,
+            HEADER_OFF_BTN_W,
+            HEADER_TOOL_BTN_H,
+        );
         let card = standard_content_rect(
             bounds,
             top_y + SECONDARY_PREVIEW_HEIGHT_DIP + SpacingTokens::MAIN_SECTION_MARGIN,
-            196.0,
+            156.0,
         );
         let rw = card.width - pad * 2.0;
         let brightness_header = DipRect::new(card.x + pad, card.y + pad + 34.0, rw, 22.0);
         let brightness_track = DipRect::new(card.x + pad, card.y + pad + 56.0, rw, 30.0);
-        let off_row = DipRect::new(card.x + pad, card.y + pad + 96.0, rw, 30.0);
         let gradient_btn = if self.editor.device_tab == LightingDeviceTab::LightBar
             && self.has_lightbar_gradient
         {
@@ -552,9 +564,9 @@ impl KeyboardLightingView {
             None
         };
         SecondaryLayout {
+            off_btn,
             brightness_header,
             brightness_track,
-            off_row,
             gradient_btn,
         }
     }
@@ -922,13 +934,13 @@ impl HwViewSurface for KeyboardLightingView {
                         .preferred_height((deck_w - 16.0).max(100.0))
                         .clamp(160.0, 292.0);
                     let deck_h = 8.0 + HEADER_HEIGHT + 6.0 + canvas_h + 8.0;
-                    deck_h + SpacingTokens::MAIN_SECTION_MARGIN + 260.0 + 18.0
+                    deck_h + SpacingTokens::MAIN_SECTION_MARGIN + 226.0 + 18.0
                 }
                 LightingWorkspaceTab::EffectGallery => 480.0,
                 LightingWorkspaceTab::Animations => 580.0,
             };
         } else {
-            h += 390.0; // secondary device editor
+            h += 350.0; // secondary device editor
         }
         h.min(ctx.max_work_height_dip())
     }
@@ -1171,7 +1183,7 @@ impl HwViewSurface for KeyboardLightingView {
                     LightingWorkspaceTab::EffectGallery => 1,
                     LightingWorkspaceTab::Animations => 2,
                 },
-                gap_dip: SpacingTokens::LIGHTING_DEVICE_TAB_GAP,
+                gap_dip: SpacingTokens::SEGMENTED_TAB_GAP,
                 states: vec![Default::default(); 3],
             };
             for (i, id) in [
@@ -1263,6 +1275,15 @@ impl HwViewSurface for KeyboardLightingView {
 
                     let paint_active = self.keyboard_canvas.tool == KeyboardEditTool::Paint;
                     let erase_active = self.keyboard_canvas.tool == KeyboardEditTool::Erase;
+                    draw_header_off_button(
+                        canvas,
+                        layout.off_btn,
+                        ctx.tr(StringKey::Lighting_Keyboard_Off),
+                        self.keyboard_off,
+                        self.hovered_id == Some("Lighting.BtnKeyboardOff"),
+                        theme,
+                        loc,
+                    )?;
                     draw_tool_toggle_button(
                         canvas,
                         layout.paint_btn,
@@ -1356,22 +1377,6 @@ impl HwViewSurface for KeyboardLightingView {
                         self.hovered_id == Some("Lighting.ComboTypingOverlay");
                     typing_dd.draw(canvas, layout.typing_row, theme, loc)?;
 
-                    let mut off_row = SettingSwitchRow {
-                        title: ctx.tr(StringKey::Lighting_Keyboard_Off).to_string(),
-                        icon_key: Some("Lucide.Power"),
-                        warning_tooltip: None,
-                        switch: RectangularSwitch {
-                            checked: self.keyboard_off,
-                            on_text: None,
-                            off_text: None,
-                            state: Default::default(),
-                            automation_id: "Lighting.BtnKeyboardOff".to_string(),
-                        },
-                    };
-                    off_row.switch.state.hovered =
-                        self.hovered_id == Some("Lighting.BtnKeyboardOff");
-                    off_row.draw(canvas, layout.off_row, theme, loc)?;
-
                     if let Some(right_card) = layout.right_card {
                         canvas.fill_rounded_rect(right_card, RadiiTokens::CARD, theme.card_bg)?;
                         if let Some(wr) = layout.wheel_rect {
@@ -1458,7 +1463,7 @@ impl HwViewSurface for KeyboardLightingView {
                             ctx.tr(StringKey::Favorites).to_string(),
                         ],
                         selected_index: self.gallery_category_index,
-                        gap_dip: SpacingTokens::LIGHTING_DEVICE_TAB_GAP,
+                        gap_dip: SpacingTokens::SEGMENTED_TAB_GAP,
                         states: vec![Default::default(); 2],
                     };
                     cat_tabs.draw(
@@ -1932,12 +1937,22 @@ impl HwViewSurface for KeyboardLightingView {
                 }
             }
         } else {
+            let sec_layout = self.secondary_layout(bounds, y);
             let preview_card = standard_content_rect(bounds, y, SECONDARY_PREVIEW_HEIGHT_DIP);
             canvas.fill_rounded_rect(preview_card, RadiiTokens::CARD, theme.card_bg)?;
             self.secondary_preview.draw(canvas, preview_card, loc)?;
+            draw_header_off_button(
+                canvas,
+                sec_layout.off_btn,
+                ctx.tr(StringKey::Lighting_Keyboard_Off),
+                self.is_current_device_off(),
+                self.hovered_id == Some("Lighting.BtnSecondaryOff"),
+                theme,
+                loc,
+            )?;
             y = preview_card.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
 
-            let card = standard_content_rect(bounds, y, 196.0);
+            let card = standard_content_rect(bounds, y, 156.0);
             canvas.fill_rounded_rect(card, RadiiTokens::CARD, theme.card_bg)?;
             let fmt = TextFormatKey::new(
                 TypographyTokens::FONT_FAMILY,
@@ -1959,7 +1974,6 @@ impl HwViewSurface for KeyboardLightingView {
                 theme.text_primary,
                 None,
             )?;
-            let sec_layout = self.secondary_layout(bounds, y);
             let mut sec_slider = self.secondary_brightness_slider.clone();
             sec_slider.title = ctx.tr(StringKey::Brightness).to_string();
             sec_slider.state.hovered =
@@ -1972,20 +1986,6 @@ impl HwViewSurface for KeyboardLightingView {
                 theme,
                 loc,
             )?;
-            let mut sec_off = SettingSwitchRow {
-                title: ctx.tr(StringKey::Lighting_Keyboard_Off).to_string(),
-                icon_key: Some("Lucide.Power"),
-                warning_tooltip: None,
-                switch: RectangularSwitch {
-                    checked: self.is_current_device_off(),
-                    on_text: None,
-                    off_text: None,
-                    state: Default::default(),
-                    automation_id: "Lighting.BtnSecondaryOff".to_string(),
-                },
-            };
-            sec_off.switch.state.hovered = self.hovered_id == Some("Lighting.BtnSecondaryOff");
-            sec_off.draw(canvas, sec_layout.off_row, theme, loc)?;
             if let Some(grect) = sec_layout.gradient_btn {
                 let mut gbtn = Button::new(
                     ctx.tr(StringKey::Lighting_Fill_Gradient),
@@ -2114,7 +2114,7 @@ impl HwViewSurface for KeyboardLightingView {
                 let ws_tabs = SegmentedTabs {
                     labels: vec![String::new(), String::new(), String::new()],
                     selected_index: 0,
-                    gap_dip: SpacingTokens::LIGHTING_DEVICE_TAB_GAP,
+                    gap_dip: SpacingTokens::SEGMENTED_TAB_GAP,
                     states: vec![Default::default(); 3],
                 };
                 let ws_ids = [
@@ -2131,7 +2131,9 @@ impl HwViewSurface for KeyboardLightingView {
                     match self.editor.workspace_tab {
                         LightingWorkspaceTab::Lighting => {
                             let layout = self.lighting_card_layout(bounds, content_top);
-                            if layout.paint_btn.contains(pt) {
+                            if layout.off_btn.contains(pt) {
+                                next_hover = Some("Lighting.BtnKeyboardOff");
+                            } else if layout.paint_btn.contains(pt) {
                                 next_hover = Some("Lighting.BtnPaint");
                             } else if layout.erase_btn.contains(pt) {
                                 next_hover = Some("Lighting.BtnErase");
@@ -2145,8 +2147,6 @@ impl HwViewSurface for KeyboardLightingView {
                                 next_hover = Some("Lighting.SliderKbdAnimSpeed");
                             } else if layout.typing_combo.contains(pt) {
                                 next_hover = Some("Lighting.ComboTypingOverlay");
-                            } else if layout.off_row.contains(pt) {
-                                next_hover = Some("Lighting.BtnKeyboardOff");
                             } else if layout.fill_btn.is_some_and(|r| r.contains(pt)) {
                                 next_hover = Some("Lighting.BtnFillAll");
                             } else if layout.clear_btn.is_some_and(|r| r.contains(pt)) {
@@ -2186,10 +2186,10 @@ impl HwViewSurface for KeyboardLightingView {
                 }
             } else if next_hover.is_none() {
                 let sec = self.secondary_layout(bounds, content_top);
-                if sec.brightness_track.contains(pt) {
-                    next_hover = Some("Lighting.SliderSecondaryBrightness");
-                } else if sec.off_row.contains(pt) {
+                if sec.off_btn.contains(pt) {
                     next_hover = Some("Lighting.BtnSecondaryOff");
+                } else if sec.brightness_track.contains(pt) {
+                    next_hover = Some("Lighting.SliderSecondaryBrightness");
                 } else if sec.gradient_btn.is_some_and(|r| r.contains(pt)) {
                     next_hover = Some("Lighting.BtnGradient");
                 }
@@ -2293,7 +2293,7 @@ impl HwViewSurface for KeyboardLightingView {
                 self.drag_secondary_brightness_to(sec.brightness_track, pt.x, Instant::now());
                 return true;
             }
-            if sec.off_row.contains(pt) {
+            if sec.off_btn.contains(pt) {
                 let next = !self.is_current_device_off();
                 self.set_device_off(next);
                 return true;
@@ -2309,7 +2309,7 @@ impl HwViewSurface for KeyboardLightingView {
         let ws_tabs = SegmentedTabs {
             labels: vec![String::new(), String::new(), String::new()],
             selected_index: 0,
-            gap_dip: SpacingTokens::LIGHTING_DEVICE_TAB_GAP,
+            gap_dip: SpacingTokens::SEGMENTED_TAB_GAP,
             states: vec![Default::default(); 3],
         };
         let ws_targets = [
@@ -2365,7 +2365,7 @@ impl HwViewSurface for KeyboardLightingView {
                     self.hovered_popup_index = None;
                     return true;
                 }
-                if layout.off_row.contains(pt) {
+                if layout.off_btn.contains(pt) {
                     self.set_device_off(!self.keyboard_off);
                     return true;
                 }
@@ -2405,7 +2405,7 @@ impl HwViewSurface for KeyboardLightingView {
                 let cat_tabs = SegmentedTabs {
                     labels: vec![String::new(), String::new()],
                     selected_index: self.gallery_category_index,
-                    gap_dip: SpacingTokens::LIGHTING_DEVICE_TAB_GAP,
+                    gap_dip: SpacingTokens::SEGMENTED_TAB_GAP,
                     states: vec![Default::default(); 2],
                 };
                 for (i, seg) in cat_tabs.segment_rects(cat_rect).into_iter().enumerate() {
@@ -2638,6 +2638,66 @@ impl HwViewSurface for KeyboardLightingView {
             _ => false,
         }
     }
+}
+
+fn draw_header_off_button(
+    canvas: &mut Canvas<'_>,
+    rect: DipRect,
+    label: &str,
+    active: bool,
+    hovered: bool,
+    theme: &preysense_ui::theme::ThemeTokens,
+    locale: &str,
+) -> Result<(), RenderError> {
+    let bg = if active {
+        theme.accent.with_alpha(0x28)
+    } else if hovered {
+        theme.button_hover
+    } else {
+        theme.button_main
+    };
+    canvas.fill_rounded_rect(rect, RadiiTokens::CONTROL, bg)?;
+    if active {
+        canvas.stroke_rounded_rect(rect, RadiiTokens::CONTROL, theme.accent, 1.2)?;
+    } else if hovered {
+        canvas.stroke_rounded_rect(rect, RadiiTokens::CONTROL, theme.border_main, 1.0)?;
+    }
+    let fg = if active {
+        theme.accent
+    } else if hovered {
+        theme.text_primary
+    } else {
+        theme.text_secondary
+    };
+    let fmt = TextFormatKey::new(
+        TypographyTokens::FONT_FAMILY,
+        TypographyTokens::FONT_SIZE_CONTROL,
+        TextWeight::Medium,
+        locale,
+    )
+    .with_align(TextAlign::Leading, VerticalAlign::Center)
+    .with_ellipsis(true);
+    let max_text_w = (rect.width - 14.0 - 6.0 - 14.0).max(16.0);
+    let text_w = canvas
+        .text_cache_mut()
+        .measure_text(label, &fmt, max_text_w, rect.height, None)
+        .map(|m| m.width)
+        .unwrap_or(18.0)
+        .min(max_text_w);
+    let group_w = 14.0 + 5.0 + text_w;
+    let start_x = rect.center_x() - group_w * 0.5;
+    ThemedIcon::stroke("Lucide.Power").draw(
+        canvas,
+        DipRect::new(start_x, rect.center_y() - 7.0, 14.0, 14.0),
+        fg,
+    )?;
+    canvas.draw_text(
+        label,
+        DipRect::new(start_x + 19.0, rect.y, text_w + 2.0, rect.height),
+        &fmt,
+        fg,
+        None,
+    )
 }
 
 fn draw_tool_toggle_button(
@@ -2976,7 +3036,7 @@ mod tests {
 
         // 8. Off switch toggle.
         assert!(view.handle_pointer_down(
-            DipPoint::new(layout.off_row.center_x(), layout.off_row.center_y()),
+            DipPoint::new(layout.off_btn.center_x(), layout.off_btn.center_y()),
             MouseButton::Left,
             bounds,
             &ctx,
@@ -3007,7 +3067,7 @@ mod tests {
         assert_eq!(view.editor.device_tab, LightingDeviceTab::LightBar);
         let sec = view.secondary_layout(bounds, dt_rect.bottom() + 8.0);
         assert!(view.handle_pointer_down(
-            DipPoint::new(sec.off_row.center_x(), sec.off_row.center_y()),
+            DipPoint::new(sec.off_btn.center_x(), sec.off_btn.center_y()),
             MouseButton::Left,
             bounds,
             &ctx,

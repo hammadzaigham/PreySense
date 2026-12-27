@@ -283,6 +283,9 @@ impl SpacingTokens {
     pub const WINDOW_FOOTER_MARGIN: Thickness = Thickness::new(14.0, 10.0, 14.0, 14.0);
     pub const MAIN_SECTION_MARGIN: f32 = 10.0;
     pub const STANDARD_ROW_MARGIN_V: f32 = 5.0;
+    pub const CONTROL_GAP: f32 = 6.0;
+    pub const FOOTER_ACTION_GAP: f32 = 8.0;
+    pub const SEGMENTED_TAB_GAP: f32 = 6.0;
     pub const CARD_PADDING: f32 = 12.0;
     pub const FOOTER_PADDING: f32 = 8.0;
     pub const DASHBOARD_NAV_PADDING: Thickness = Thickness::xy(12.0, 8.0);
