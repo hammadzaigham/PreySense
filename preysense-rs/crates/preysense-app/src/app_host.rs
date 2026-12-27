@@ -22,7 +22,7 @@ use preysense_config::schema::{
 use preysense_contracts::{
     ApplicationTheme, CommandEnvelope, FanCommand, HardwareBackendError, HardwareCommand,
     HardwareEvent, PowerMode, PowerSourceKind, RequestId, RuntimeCapabilityState, SystemClock,
-    TransportDomain, TransportHealthState,
+    TelemetryDemand, TransportDomain, TransportHealthState,
 };
 use preysense_core::battery::{BatteryPowerReader, BatteryService};
 use preysense_core::display::DisplayManager;
@@ -367,6 +367,7 @@ pub struct AppRuntimeCore {
     pub hid_hub: Arc<HidArrivalHub>,
     pub hid_arrival: HidDeviceArrivalWatcher,
     game_hook: Option<ForegroundWinEventHook>,
+    last_telemetry_demand: TelemetryDemand,
     simulate_mode: bool,
     next_request_id: u64,
     shut_down: bool,
@@ -451,13 +452,82 @@ impl AppRuntimeCore {
             hid_hub,
             hid_arrival,
             game_hook: None,
+            last_telemetry_demand: TelemetryDemand::NONE,
             simulate_mode,
             next_request_id: 1,
             shut_down: false,
         })
     }
 
-    fn sync_fan_window_demand(&self) {
+    fn compute_telemetry_demand(&self) -> TelemetryDemand {
+        let mut demand = TelemetryDemand::NONE;
+        if self.windows.dashboard.as_ref().is_some_and(|w| w.is_visible()) {
+            demand = demand.union(TelemetryDemand::MAIN_WINDOW);
+        }
+        if self.windows.battery.as_ref().is_some_and(|w| w.is_visible()) {
+            demand = demand.union(TelemetryDemand::BATTERY_WINDOW);
+        }
+        if self.windows.fan_curve.as_ref().is_some_and(|w| w.is_visible())
+            || self
+                .windows
+                .native_ec_stage_editor
+                .as_ref()
+                .is_some_and(|w| w.is_visible())
+        {
+            demand = demand.union(TelemetryDemand::FAN_WINDOW);
+        }
+        if self.windows.metrics.as_ref().is_some_and(|w| w.is_visible()) {
+            demand = demand.union(TelemetryDemand::METRICS_WINDOW);
+        }
+        if self.overlay.is_active() {
+            demand = demand.union(TelemetryDemand::OVERLAY);
+        }
+        demand
+    }
+
+    fn sync_telemetry_demand(&mut self) -> TelemetryDemand {
+        let demand = self.compute_telemetry_demand();
+        if demand == self.last_telemetry_demand {
+            return demand;
+        }
+        self.last_telemetry_demand = demand;
+        {
+            let mut tracker = self.demand_tracker.lock().unwrap_or_else(|e| e.into_inner());
+            tracker.set_consumer(
+                TelemetryDemand::MAIN_WINDOW,
+                demand.contains(TelemetryDemand::MAIN_WINDOW),
+            );
+            tracker.set_consumer(
+                TelemetryDemand::BATTERY_WINDOW,
+                demand.contains(TelemetryDemand::BATTERY_WINDOW),
+            );
+            tracker.set_consumer(
+                TelemetryDemand::FAN_WINDOW,
+                demand.contains(TelemetryDemand::FAN_WINDOW),
+            );
+            tracker.set_consumer(
+                TelemetryDemand::METRICS_WINDOW,
+                demand.contains(TelemetryDemand::METRICS_WINDOW),
+            );
+            tracker.set_consumer(
+                TelemetryDemand::OVERLAY,
+                demand.contains(TelemetryDemand::OVERLAY),
+            );
+        }
+        if let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend {
+            let expected = runtime.coordinator().state().generation;
+            let _ = runtime.handle_command(CommandEnvelope {
+                request_id: RequestId(self.next_request_id),
+                expected_generation: Some(expected),
+                supersede_key: Some("telemetry_demand".to_owned()),
+                command: HardwareCommand::UpdateTelemetryDemand(demand),
+            });
+            self.next_request_id = self.next_request_id.wrapping_add(1);
+        }
+        demand
+    }
+
+    fn sync_fan_window_demand(&mut self) {
         let visible = self
             .windows
             .fan_curve
@@ -469,6 +539,7 @@ impl AppRuntimeCore {
                 .as_ref()
                 .is_some_and(|w| w.is_visible());
         self.fan_window_telemetry.set_visible(visible);
+        let _ = self.sync_telemetry_demand();
     }
 
     fn sync_game_watcher_lifecycle(&mut self) {
@@ -525,10 +596,26 @@ impl AppRuntimeCore {
         });
     }
 
-    fn refresh_telemetry_if_simulated(&mut self) {
-        if let Some(sim) = self.backend.simulator_mut() {
-            let snap = sim.snapshot(now_ns());
-            self.state.apply_telemetry(snap);
+    fn refresh_telemetry_for_demand(&mut self, demand: TelemetryDemand) {
+        let now_ms = now_ns() / 1_000_000;
+        match &mut self.backend {
+            HardwareBackendSlot::Simulator(sim) => {
+                let snap = sim.snapshot(now_ns());
+                self.state.apply_telemetry(snap);
+            }
+            HardwareBackendSlot::Production {
+                runtime, events, ..
+            } => {
+                if demand.is_empty() {
+                    return;
+                }
+                if let Some(snap) = runtime.poll_telemetry_if_demanded() {
+                    self.state.apply_telemetry(snap);
+                }
+                while let Ok(ev) = events.try_recv() {
+                    self.state.apply_hardware_event(ev, now_ms);
+                }
+            }
         }
     }
 
@@ -574,7 +661,6 @@ impl AppRuntimeCore {
 
     /// Opens any of the 23 lazy native windows through `WindowCoordinator`.
     pub fn open_window(&mut self, surface: WindowSurfaceId) {
-        self.refresh_telemetry_if_simulated();
         let theme = self.resolve_theme();
         let locale = self.locale;
         let temp_unit = self.state.temperature_unit;
@@ -589,6 +675,17 @@ impl AppRuntimeCore {
                 ..HwViewContext::default()
             },
         );
+        let demand = self.sync_telemetry_demand();
+        if matches!(
+            surface,
+            WindowSurfaceId::Dashboard
+                | WindowSurfaceId::Battery
+                | WindowSurfaceId::FanCurve
+                | WindowSurfaceId::NativeEcStageEditor
+                | WindowSurfaceId::Metrics
+        ) {
+            self.refresh_telemetry_for_demand(demand);
+        }
         self.sync_open_window_snapshots(surface);
         if matches!(
             surface,
@@ -918,8 +1015,25 @@ impl AppRuntimeCore {
                 self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
             }
             TrayEvent::PowerStatusChanged => {
-                self.refresh_telemetry_if_simulated();
-                self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+                let live_source = preysense_platform::power::read_system_power_source();
+                if let HardwareBackendSlot::Production {
+                    runtime, events, ..
+                } = &mut self.backend
+                {
+                    let now_ms = now_ns() / 1_000_000;
+                    let _ = runtime.notify_power_source(live_source);
+                    while let Ok(ev) = events.try_recv() {
+                        self.state.apply_hardware_event(ev, now_ms);
+                    }
+                }
+                let demand = self.sync_telemetry_demand();
+                self.refresh_telemetry_for_demand(demand);
+                if self.windows.dashboard.as_ref().is_some_and(|w| w.is_visible()) {
+                    self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+                }
+                if self.windows.battery.as_ref().is_some_and(|w| w.is_visible()) {
+                    self.sync_open_window_snapshots(WindowSurfaceId::Battery);
+                }
             }
             TrayEvent::HidDeviceChanged { arrived } => {
                 let kind = if arrived {
@@ -956,6 +1070,8 @@ impl AppRuntimeCore {
                     WindowSurfaceId::FanCurve | WindowSurfaceId::NativeEcStageEditor
                 ) {
                     self.sync_fan_window_demand();
+                } else {
+                    let _ = self.sync_telemetry_demand();
                 }
             }
             ViewAction::OpenWindow(id) => {
@@ -1227,6 +1343,8 @@ impl AppRuntimeCore {
                     WindowSurfaceId::FanCurve | WindowSurfaceId::NativeEcStageEditor
                 ) {
                     self.sync_fan_window_demand();
+                } else {
+                    let _ = self.sync_telemetry_demand();
                 }
             }
             HwViewAction::OpenWindow(id) => {
@@ -1334,6 +1452,7 @@ impl AppRuntimeCore {
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     cfg.overlay.enabled = enabled;
                 });
+                let _ = self.sync_telemetry_demand();
                 self.sync_open_window_snapshots(WindowSurfaceId::Metrics);
             }
             HwViewAction::SetOverlayTheme(theme) => {
@@ -1775,9 +1894,13 @@ mod tests {
             HardwareBackendSlot::Production { .. }
         ));
         assert_eq!(core.windows.open_count(), 0);
+        assert_eq!(core.last_telemetry_demand, TelemetryDemand::NONE);
         assert!(!core.has_any_graphics_surface());
         assert!(!core.overlay.is_allocated());
         assert!(!core.log.logger().is_worker_started());
+        // Zero-demand refresh must be a no-op with zero hardware probes.
+        core.refresh_telemetry_for_demand(TelemetryDemand::NONE);
+        assert!(core.state.latest_telemetry.is_none());
         core.shutdown();
         let _ = fs::remove_dir_all(&dir);
     }
