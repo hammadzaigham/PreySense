@@ -2,7 +2,7 @@
 //! `ColorWheelControl.cs`, `ColorSwatchPicker.xaml`, and `DESIGN.md`.
 
 use crate::dpi::{DipPoint, DipRect};
-use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign};
+use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatSpec, TextWeight, VerticalAlign};
 use crate::theme::{RadiiTokens, Rgba, SpacingTokens, ThemeTokens, TypographyTokens};
 
 use super::primitives::{InteractionState, draw_focus_ring};
@@ -126,7 +126,7 @@ impl ColorSwatchPicker {
         let cols = self.columns.max(1);
         let cell_w = rect.width / cols as f32;
         let cell_h = 54.0_f32;
-        let fmt = TextFormatKey::new(
+        let fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_CAPTION,
             TextWeight::Medium,
@@ -160,7 +160,7 @@ impl ColorSwatchPicker {
                 (cell.width - 4.0).max(0.0),
                 16.0,
             );
-            canvas.draw_text(&swatch.name, lr, &fmt, theme.text_primary, None)?;
+            canvas.draw_text_spec(&swatch.name, lr, fmt, theme.text_primary, None)?;
             if i == self.selected_index {
                 let ul = DipRect::new(
                     cell.center_x() - SpacingTokens::UNDERLINE_WIDTH * 0.5,

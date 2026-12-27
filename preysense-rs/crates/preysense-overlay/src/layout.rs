@@ -4,8 +4,6 @@
 //! Mirrors `PreySense.Overlay/HardwareOverlay.Layout.cs` and the placement/FPS
 //! visibility logic in `HardwareOverlay.PositionAndStyle.cs`.
 
-use std::collections::HashMap;
-
 use preysense_config::schema::OverlayOrientation;
 use preysense_contracts::TemperatureUnit;
 
@@ -298,15 +296,21 @@ pub fn place_configured_position(
     horizontal: &str,
     vertical: &str,
 ) -> PointI {
-    let x = match horizontal.trim().to_ascii_lowercase().as_str() {
-        "center" => screen_bounds.left() + (screen_bounds.width - size.width) / 2,
-        "right" => screen_bounds.right() - size.width - PRESET_EDGE_MARGIN,
-        _ => screen_bounds.left() + PRESET_EDGE_MARGIN,
+    let h = horizontal.trim();
+    let x = if h.eq_ignore_ascii_case("center") {
+        screen_bounds.left() + (screen_bounds.width - size.width) / 2
+    } else if h.eq_ignore_ascii_case("right") {
+        screen_bounds.right() - size.width - PRESET_EDGE_MARGIN
+    } else {
+        screen_bounds.left() + PRESET_EDGE_MARGIN
     };
-    let y = match vertical.trim().to_ascii_lowercase().as_str() {
-        "center" => screen_bounds.top() + (screen_bounds.height - size.height) / 2,
-        "bottom" => screen_bounds.bottom() - size.height - PRESET_EDGE_MARGIN,
-        _ => screen_bounds.top() + PRESET_EDGE_MARGIN,
+    let v = vertical.trim();
+    let y = if v.eq_ignore_ascii_case("center") {
+        screen_bounds.top() + (screen_bounds.height - size.height) / 2
+    } else if v.eq_ignore_ascii_case("bottom") {
+        screen_bounds.bottom() - size.height - PRESET_EDGE_MARGIN
+    } else {
+        screen_bounds.top() + PRESET_EDGE_MARGIN
     };
     PointI::new(
         clamp_to_display(x, screen_bounds.left(), screen_bounds.right(), size.width),
@@ -435,25 +439,56 @@ pub fn reposition_for_resize(
     )
 }
 
-/// Cached widest-digit metrics per `(scale_bits, temp_unit)` preventing jitter.
-#[derive(Debug, Default)]
+const METRIC_FLOOR_SLOTS: usize = 10;
+
+fn metric_floor_index(metric: &str) -> Option<usize> {
+    match metric {
+        "Usage" => Some(0),
+        "Temperature" => Some(1),
+        "Clock" => Some(2),
+        "Effective Clock" => Some(3),
+        "Memory Speed" => Some(4),
+        "Voltage" => Some(5),
+        "Power" => Some(6),
+        "Power Limit" => Some(7),
+        "Memory" => Some(8),
+        "Fan Speed" => Some(9),
+        _ => None,
+    }
+}
+
+/// Cached widest-digit metrics per `(scale_bits, temp_unit)` preventing jitter
+/// with zero heap allocations.
+#[derive(Debug)]
 pub struct LayoutWidthCache {
     scale_bits: u32,
     temp_unit: Option<TemperatureUnit>,
-    widest_digit: char,
+    widest_digit: u8,
     fps_width_floor: i32,
-    metric_floors: HashMap<String, i32>,
+    metric_floors: [i32; METRIC_FLOOR_SLOTS],
+}
+
+impl Default for LayoutWidthCache {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl LayoutWidthCache {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            scale_bits: 0,
+            temp_unit: None,
+            widest_digit: b'0',
+            fps_width_floor: 0,
+            metric_floors: [-1; METRIC_FLOOR_SLOTS],
+        }
     }
 
     pub fn clear(&mut self) {
         self.scale_bits = 0;
         self.temp_unit = None;
-        self.metric_floors.clear();
+        self.metric_floors.fill(-1);
         self.fps_width_floor = 0;
     }
 
@@ -469,13 +504,13 @@ impl LayoutWidthCache {
         }
         self.scale_bits = bits;
         self.temp_unit = Some(temp_unit);
-        self.metric_floors.clear();
+        self.metric_floors.fill(-1);
         self.widest_digit = find_widest_digit(measurer, OverlayFontKind::Value, scale);
         let widest_fps_digit = find_widest_digit(measurer, OverlayFontKind::Fps, scale);
-        let fps_template = [widest_fps_digit; 3];
-        let fps_str: String = fps_template.into_iter().collect();
+        let fps_buf = [widest_fps_digit; 3];
+        let fps_str = std::str::from_utf8(&fps_buf).unwrap_or("000");
         self.fps_width_floor = measurer
-            .measure_text(&fps_str, OverlayFontKind::Fps, scale)
+            .measure_text(fps_str, OverlayFontKind::Fps, scale)
             .ceil() as i32;
     }
 
@@ -486,24 +521,35 @@ impl LayoutWidthCache {
         scale: f32,
         temp_unit: TemperatureUnit,
     ) -> i32 {
-        if let Some(&cached) = self.metric_floors.get(metric) {
-            return cached;
+        let Some(idx) = metric_floor_index(metric) else {
+            return 0;
+        };
+        if self.metric_floors[idx] >= 0 {
+            return self.metric_floors[idx];
         }
         let Some((val_tmpl, unit)) = metric_width_template(metric, temp_unit) else {
             return 0;
         };
-        let mut digit_buf = [0u8; 4];
-        let digit = self.widest_digit.encode_utf8(&mut digit_buf);
-        let replaced = val_tmpl.replace('0', digit);
-        let (total, _) = measure_metric_width(measurer, &replaced, unit, scale);
+        let mut replaced_buf = [0u8; 16];
+        let tmpl_bytes = val_tmpl.as_bytes();
+        let len = tmpl_bytes.len().min(replaced_buf.len());
+        for i in 0..len {
+            replaced_buf[i] = if tmpl_bytes[i] == b'0' {
+                self.widest_digit
+            } else {
+                tmpl_bytes[i]
+            };
+        }
+        let replaced = std::str::from_utf8(&replaced_buf[..len]).unwrap_or(val_tmpl);
+        let (total, _) = measure_metric_width(measurer, replaced, unit, scale);
         let width = total.ceil() as i32;
-        self.metric_floors.insert(metric.to_owned(), width);
+        self.metric_floors[idx] = width;
         width
     }
 }
 
-fn find_widest_digit(measurer: &mut dyn TextMeasurer, kind: OverlayFontKind, scale: f32) -> char {
-    let mut widest = '0';
+fn find_widest_digit(measurer: &mut dyn TextMeasurer, kind: OverlayFontKind, scale: f32) -> u8 {
+    let mut widest = b'0';
     let mut max_w = 0.0_f32;
     let mut buf = [0u8; 1];
     for digit in b'0'..=b'9' {
@@ -512,7 +558,7 @@ fn find_widest_digit(measurer: &mut dyn TextMeasurer, kind: OverlayFontKind, sca
         let w = measurer.measure_text(s, kind, scale);
         if w > max_w {
             max_w = w;
-            widest = digit as char;
+            widest = digit;
         }
     }
     widest
@@ -545,7 +591,7 @@ pub fn measure_metric_width(
 }
 
 /// Complete layout geometry produced for one frame of overlay rendering.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct OverlayLayoutMetrics {
     pub scale: f32,
     pub pad_x: i32,
@@ -630,6 +676,21 @@ pub fn compute_overlay_layout(
     measurer: &mut dyn TextMeasurer,
     width_cache: &mut LayoutWidthCache,
 ) -> OverlayLayoutMetrics {
+    let mut out = OverlayLayoutMetrics::default();
+    compute_overlay_layout_into(inputs, measurer, width_cache, &mut out);
+    out
+}
+
+/// Computes overlay geometry into a reusable `OverlayLayoutMetrics` buffer,
+/// eliminating per-frame `Vec` and `String` heap allocations in steady state.
+pub(crate) fn compute_overlay_layout_into(
+    inputs: &LayoutInputs<'_>,
+    measurer: &mut dyn TextMeasurer,
+    width_cache: &mut LayoutWidthCache,
+    out: &mut OverlayLayoutMetrics,
+) {
+    const STACK_CAP: usize = MAX_METRIC_SLOTS * 4;
+
     let sc = inputs.scale.max(0.1);
     let pad_x = scale_px(sc, BASE_PAD_X);
     let pad_y = scale_px(sc, BASE_PAD_Y);
@@ -649,12 +710,29 @@ pub fn compute_overlay_layout(
     let cross_gap = scale_px(sc, CROSS_GAP);
 
     let slot_count = inputs.column_cpu.len().min(inputs.column_gpu.len());
-    let mut active = Vec::with_capacity(slot_count);
-    for i in 0..slot_count {
-        if resolve_slot_metric(inputs.column_cpu, inputs.column_gpu, i).0 != "None" {
-            active.push(i);
+    let mut active_stack = [0usize; STACK_CAP];
+    let mut active_heap = Vec::new();
+    let mut active_len = 0usize;
+    if slot_count <= STACK_CAP {
+        for i in 0..slot_count {
+            if resolve_slot_metric(inputs.column_cpu, inputs.column_gpu, i).0 != "None" {
+                active_stack[active_len] = i;
+                active_len += 1;
+            }
+        }
+    } else {
+        active_heap.reserve(slot_count);
+        for i in 0..slot_count {
+            if resolve_slot_metric(inputs.column_cpu, inputs.column_gpu, i).0 != "None" {
+                active_heap.push(i);
+            }
         }
     }
+    let active: &[usize] = if slot_count <= STACK_CAP {
+        &active_stack[..active_len]
+    } else {
+        &active_heap
+    };
 
     let use_explicit_grid = !active.is_empty()
         && inputs.slot_rows.len() == slot_count
@@ -671,7 +749,9 @@ pub fn compute_overlay_layout(
         inputs.columns.clamp(1, MAX_METRIC_SLOTS)
     };
 
-    let mut cells = Vec::with_capacity(active.len());
+    out.cells.clear();
+    out.cells
+        .reserve(active.len().saturating_sub(out.cells.capacity()));
     let mut max_row = 0_i32;
     let mut max_col = 0_i32;
     for (pos, &slot) in active.iter().enumerate() {
@@ -685,7 +765,7 @@ pub fn compute_overlay_layout(
         } else {
             (pos % slots_per_row) as i32
         };
-        cells.push(GridCell {
+        out.cells.push(GridCell {
             slot,
             row: r,
             col: c,
@@ -720,39 +800,44 @@ pub fn compute_overlay_layout(
 
     let row_panel_h = pad_y * 2 + line_h;
     let show_metric_labels = vertical_layout && inputs.show_labels;
-    let device_header_h = if vertical_layout && inputs.show_headers && !cells.is_empty() {
+    let device_header_h = if vertical_layout && inputs.show_headers && !out.cells.is_empty() {
         row_panel_h + band_gap
     } else {
         0
     };
     let graph_row_height = scale_px(sc, GRAPH_HEIGHT) + entry_gap;
 
-    let mut row_has_graph = vec![false; row_count];
+    let mut row_has_graph_stack = [false; STACK_CAP];
+    let mut row_has_graph_heap = Vec::new();
+    let row_has_graph: &mut [bool] = if row_count <= STACK_CAP {
+        &mut row_has_graph_stack[..row_count]
+    } else {
+        row_has_graph_heap.resize(row_count, false);
+        &mut row_has_graph_heap
+    };
     if vertical_layout {
-        for cell in &cells {
+        for cell in &out.cells {
             if inputs.graphs.has_graph(cell.slot) {
                 row_has_graph[cell.row as usize] = true;
             }
         }
     }
 
-    let mut row_offsets = vec![0_i32; row_count];
+    out.row_offsets.clear();
+    out.row_offsets.resize(row_count, 0);
     let mut text_panel_h = device_header_h;
-    for r in 0..row_count {
-        row_offsets[r] = text_panel_h;
-        text_panel_h += row_panel_h
-            + if row_has_graph[r] {
-                graph_row_height
-            } else {
-                0
-            };
+    for (r, &has_graph) in row_has_graph.iter().enumerate() {
+        out.row_offsets[r] = text_panel_h;
+        text_panel_h += row_panel_h + if has_graph { graph_row_height } else { 0 };
         if r + 1 < row_count {
             text_panel_h += band_gap;
         }
     }
 
-    let mut col_widths = vec![0_i32; grid_cols];
-    let mut value_widths = vec![0_i32; grid_cols];
+    out.col_widths.clear();
+    out.col_widths.resize(grid_cols, 0);
+    out.value_widths.clear();
+    out.value_widths.resize(grid_cols, 0);
     let cell_gap = if vertical_layout {
         cross_gap
     } else {
@@ -771,12 +856,23 @@ pub fn compute_overlay_layout(
     } else {
         0
     };
-    if inputs.show_headers && !vertical_layout && !cells.is_empty() {
+    if inputs.show_headers && !vertical_layout && !out.cells.is_empty() {
         label_col_w = device_width;
     }
 
-    let mut cell_texts = Vec::with_capacity(cells.len());
-    for cell in &cells {
+    let cell_len = out.cells.len();
+    if out.cell_texts.len() < cell_len {
+        out.cell_texts.resize_with(cell_len, || CellTextMetrics {
+            value: String::new(),
+            unit: "",
+            total_width: 0.0,
+            unit_offset: 0.0,
+        });
+    } else {
+        out.cell_texts.truncate(cell_len);
+    }
+
+    for (idx, cell) in out.cells.iter().enumerate() {
         let (metric, is_gpu) = resolve_slot_metric(inputs.column_cpu, inputs.column_gpu, cell.slot);
         if show_metric_labels {
             let label = descriptive_label(metric, is_gpu);
@@ -786,10 +882,14 @@ pub fn compute_overlay_layout(
             label_col_w = label_col_w.max(label_w);
         }
 
-        let (val, unit) = inputs
-            .hardware
-            .metric_text_parts(metric, is_gpu, inputs.temp_unit);
-        let (total_width, unit_offset) = measure_metric_width(measurer, &val, unit, sc);
+        let entry = &mut out.cell_texts[idx];
+        let unit = inputs.hardware.write_metric_text_parts(
+            metric,
+            is_gpu,
+            inputs.temp_unit,
+            &mut entry.value,
+        );
+        let (total_width, unit_offset) = measure_metric_width(measurer, &entry.value, unit, sc);
         let floor_w = width_cache.metric_floor(measurer, metric, sc, inputs.temp_unit);
         let val_w = floor_w.max(total_width.ceil() as i32);
         let content_w = val_w.max(if vertical_layout && inputs.show_headers {
@@ -797,19 +897,23 @@ pub fn compute_overlay_layout(
         } else {
             0
         });
-        value_widths[cell.col as usize] = value_widths[cell.col as usize].max(content_w);
+        out.value_widths[cell.col as usize] = out.value_widths[cell.col as usize].max(content_w);
 
-        cell_texts.push(CellTextMetrics {
-            value: val,
-            unit,
-            total_width,
-            unit_offset,
-        });
+        entry.unit = unit;
+        entry.total_width = total_width;
+        entry.unit_offset = unit_offset;
     }
 
-    let mut inline_graph_columns = vec![false; grid_cols];
+    let mut inline_graph_stack = [false; STACK_CAP];
+    let mut inline_graph_heap = Vec::new();
+    let inline_graph_columns: &mut [bool] = if grid_cols <= STACK_CAP {
+        &mut inline_graph_stack[..grid_cols]
+    } else {
+        inline_graph_heap.resize(grid_cols, false);
+        &mut inline_graph_heap
+    };
     if !vertical_layout {
-        for cell in &cells {
+        for cell in &out.cells {
             if inputs.graphs.has_graph(cell.slot) {
                 inline_graph_columns[cell.col as usize] = true;
             }
@@ -848,27 +952,27 @@ pub fn compute_overlay_layout(
         };
         for c in 0..grid_cols {
             let tail_gap = if c + 1 < grid_cols { cross_gap } else { 0 };
-            col_widths[c] = value_widths[c] + 2 * pads_x + tail_gap;
-            metrics_content_w += col_widths[c];
+            out.col_widths[c] = out.value_widths[c] + 2 * pads_x + tail_gap;
+            metrics_content_w += out.col_widths[c];
         }
     } else {
         if label_col_w > 0 {
             label_col_w += entry_gap;
         }
         let mut total_cols_w = 0_i32;
-        for c in 0..grid_cols {
-            let tail_gap = if c + 1 < grid_cols && value_widths[c] > 0 {
+        for (c, &has_inline_graph) in inline_graph_columns.iter().enumerate() {
+            let tail_gap = if c + 1 < grid_cols && out.value_widths[c] > 0 {
                 cell_gap
             } else {
                 0
             };
-            let graph_w = if inline_graph_columns[c] {
+            let graph_w = if has_inline_graph {
                 scale_px(sc, GRAPH_WIDTH) + entry_gap
             } else {
                 0
             };
-            col_widths[c] = value_widths[c] + tail_gap + graph_w;
-            total_cols_w += col_widths[c];
+            out.col_widths[c] = out.value_widths[c] + tail_gap + graph_w;
+            total_cols_w += out.col_widths[c];
         }
         left_x = metrics_origin_x + pads_x;
         columns_start_x = left_x + label_col_w;
@@ -912,13 +1016,18 @@ pub fn compute_overlay_layout(
         RectI::EMPTY
     };
 
-    let mut text_panel_rects = Vec::new();
+    out.text_panel_rects.clear();
     if vertical_layout {
         let label_panel_w = if label_col_w > 0 {
             label_col_w + 2 * pads_x
         } else {
             0
         };
+        let estimated = usize::from(device_header_h > 0) * grid_cols
+            + usize::from(label_panel_w > 0) * row_count
+            + out.cells.len();
+        out.text_panel_rects
+            .reserve(estimated.saturating_sub(out.text_panel_rects.capacity()));
         if device_header_h > 0 {
             let mut hx = metrics_origin_x
                 + if label_panel_w > 0 {
@@ -926,16 +1035,17 @@ pub fn compute_overlay_layout(
                 } else {
                     0
                 };
-            for &vw in &value_widths {
+            for &vw in &out.value_widths {
                 let panel_w = vw + 2 * pads_x;
-                text_panel_rects.push(RectI::new(hx, metrics_top, panel_w, row_panel_h));
+                out.text_panel_rects
+                    .push(RectI::new(hx, metrics_top, panel_w, row_panel_h));
                 hx += panel_w + cross_gap;
             }
         }
-        for (r, &offset) in row_offsets.iter().enumerate() {
+        for (r, &offset) in out.row_offsets.iter().enumerate() {
             let row_y = metrics_top + offset;
             if label_panel_w > 0 {
-                text_panel_rects.push(RectI::new(
+                out.text_panel_rects.push(RectI::new(
                     metrics_origin_x,
                     row_y,
                     label_panel_w,
@@ -948,34 +1058,39 @@ pub fn compute_overlay_layout(
                 } else {
                     0
                 };
-            for (c, &vw) in value_widths.iter().enumerate() {
+            for (c, &vw) in out.value_widths.iter().enumerate() {
                 let panel_w = vw + 2 * pads_x;
-                if cells
+                if out
+                    .cells
                     .iter()
                     .any(|cell| cell.row == r as i32 && cell.col == c as i32)
                 {
-                    text_panel_rects.push(RectI::new(mx, row_y, panel_w, row_panel_h));
+                    out.text_panel_rects
+                        .push(RectI::new(mx, row_y, panel_w, row_panel_h));
                 }
                 mx += panel_w + cross_gap;
             }
         }
     } else {
+        let estimated = usize::from(device_header_h > 0) + row_count;
+        out.text_panel_rects
+            .reserve(estimated.saturating_sub(out.text_panel_rects.capacity()));
         if device_header_h > 0 {
-            text_panel_rects.push(RectI::new(
+            out.text_panel_rects.push(RectI::new(
                 metrics_origin_x,
                 metrics_top,
                 metrics_content_w,
                 row_panel_h,
             ));
         }
-        for (r, &offset) in row_offsets.iter().enumerate() {
+        for (r, &offset) in out.row_offsets.iter().enumerate() {
             let h = row_panel_h
                 + if row_has_graph[r] {
                     graph_row_height
                 } else {
                     0
                 };
-            text_panel_rects.push(RectI::new(
+            out.text_panel_rects.push(RectI::new(
                 metrics_origin_x,
                 metrics_top + offset,
                 metrics_content_w,
@@ -989,35 +1104,27 @@ pub fn compute_overlay_layout(
         .max(fps_panel_rect.bottom())
         .max(1);
 
-    OverlayLayoutMetrics {
-        scale: sc,
-        pad_x,
-        pad_y,
-        inner_pad_x,
-        inner_pad_y,
-        entry_gap,
-        row_offsets,
-        value_widths,
-        col_widths,
-        show_fps,
-        show_headers: inputs.show_headers,
-        show_labels: show_metric_labels,
-        vertical_layout,
-        separate_fps_column: show_fps,
-        cells,
-        cell_texts,
-        slots_per_row,
-        row_count,
-        left_x,
-        columns_start_x,
-        device_header_height: device_header_h,
-        metrics_origin_y: metrics_top,
-        fps_panel_rect,
-        text_panel_rect,
-        text_panel_rects,
-        width,
-        height,
-    }
+    out.scale = sc;
+    out.pad_x = pad_x;
+    out.pad_y = pad_y;
+    out.inner_pad_x = inner_pad_x;
+    out.inner_pad_y = inner_pad_y;
+    out.entry_gap = entry_gap;
+    out.show_fps = show_fps;
+    out.show_headers = inputs.show_headers;
+    out.show_labels = show_metric_labels;
+    out.vertical_layout = vertical_layout;
+    out.separate_fps_column = show_fps;
+    out.slots_per_row = slots_per_row;
+    out.row_count = row_count;
+    out.left_x = left_x;
+    out.columns_start_x = columns_start_x;
+    out.device_header_height = device_header_h;
+    out.metrics_origin_y = metrics_top;
+    out.fps_panel_rect = fps_panel_rect;
+    out.text_panel_rect = text_panel_rect;
+    out.width = width;
+    out.height = height;
 }
 
 /// Hysteresis state machine for showing/lingering the FPS counter only when real

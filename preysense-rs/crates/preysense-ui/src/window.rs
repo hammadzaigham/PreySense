@@ -8,7 +8,7 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use preysense_platform::windows::Win32::Foundation::{
     COLORREF, GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
@@ -48,7 +48,7 @@ use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
     WM_WINDOWPOSCHANGING, WNDCLASSEXW, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
 };
-use preysense_platform::windows_core::{HSTRING, PCWSTR};
+use preysense_platform::windows_core::{HSTRING, PCWSTR, w};
 
 use crate::dpi::{
     DipPoint, DipRect, DipSize, DpiScale, PxRect, PxSize, clamp_rect_to_work_area, dpi_for_window,
@@ -58,8 +58,8 @@ use crate::renderer::{DashboardRenderer, RendererBackendMode};
 use crate::theme::Rgba;
 use crate::uia::{self, UiaTreeStore};
 
-const WINDOW_CLASS_NAME: &str = "PreySense.NativeWindow";
-const MESSAGE_CLASS_NAME: &str = "PreySense.MessageWindow";
+const WINDOW_CLASS_NAME: PCWSTR = w!("PreySense.NativeWindow");
+const MESSAGE_CLASS_NAME: PCWSTR = w!("PreySense.MessageWindow");
 const DWM_COLOR_NONE: u32 = 0xFFFF_FFFE;
 const CF_UNICODETEXT_FMT: u32 = 13;
 const WM_TIMER_MOTION_ID: usize = 0x5053_0001;
@@ -87,33 +87,36 @@ pub struct BackdropApplyReport {
 
 /// Native Windows 11 22H2+ check (build >= 22621) for `DWMWA_SYSTEMBACKDROP_TYPE`.
 pub fn is_glass_backdrop_supported() -> bool {
-    // Query via `RtlGetVersion` directly from `ntdll.dll` so we never depend on
-    // compatibility-shimmed `GetVersionExW`.
-    #[repr(C)]
-    struct OsVersionInfoW {
-        os_version_info_size: u32,
-        major_version: u32,
-        minor_version: u32,
-        build_number: u32,
-        platform_id: u32,
-        sz_csd_version: [u16; 128],
-    }
-    #[link(name = "ntdll")]
-    unsafe extern "system" {
-        fn RtlGetVersion(lp_version_information: *mut OsVersionInfoW) -> i32;
-    }
-    let mut info = OsVersionInfoW {
-        os_version_info_size: core::mem::size_of::<OsVersionInfoW>() as u32,
-        major_version: 0,
-        minor_version: 0,
-        build_number: 0,
-        platform_id: 0,
-        sz_csd_version: [0; 128],
-    };
-    // SAFETY: `info.os_version_info_size` is initialized to the exact struct size.
-    let status = unsafe { RtlGetVersion(&mut info) };
-    status == 0
-        && (info.major_version > 10 || (info.major_version == 10 && info.build_number >= 22621))
+    static SUPPORTED: OnceLock<bool> = OnceLock::new();
+    *SUPPORTED.get_or_init(|| {
+        // Query via `RtlGetVersion` directly from `ntdll.dll` so we never depend on
+        // compatibility-shimmed `GetVersionExW`.
+        #[repr(C)]
+        struct OsVersionInfoW {
+            os_version_info_size: u32,
+            major_version: u32,
+            minor_version: u32,
+            build_number: u32,
+            platform_id: u32,
+            sz_csd_version: [u16; 128],
+        }
+        #[link(name = "ntdll")]
+        unsafe extern "system" {
+            fn RtlGetVersion(lp_version_information: *mut OsVersionInfoW) -> i32;
+        }
+        let mut info = OsVersionInfoW {
+            os_version_info_size: core::mem::size_of::<OsVersionInfoW>() as u32,
+            major_version: 0,
+            minor_version: 0,
+            build_number: 0,
+            platform_id: 0,
+            sz_csd_version: [0; 128],
+        };
+        // SAFETY: `info.os_version_info_size` is initialized to the exact struct size.
+        let status = unsafe { RtlGetVersion(&mut info) };
+        status == 0
+            && (info.major_version > 10 || (info.major_version == 10 && info.build_number >= 22621))
+    })
 }
 
 /// Applies Win11 rounded corners, immersive dark mode, no border outline,
@@ -354,6 +357,7 @@ pub struct WindowHost {
     renderer: DashboardRenderer,
     uia_store: Arc<Mutex<UiaTreeStore>>,
     timer_armed: bool,
+    dwm_applied: bool,
     backdrop_report: BackdropApplyReport,
 }
 
@@ -394,10 +398,18 @@ impl WindowHost {
     }
 
     pub fn set_theme(&mut self, solid_bg: Rgba, is_light: bool, backdrop: BackdropMode) {
+        if self.dwm_applied
+            && self.config.solid_background == solid_bg
+            && self.config.is_light_theme == is_light
+            && self.config.backdrop == backdrop
+        {
+            return;
+        }
         self.config.solid_background = solid_bg;
         self.config.is_light_theme = is_light;
         self.config.backdrop = backdrop;
         self.backdrop_report = apply_dwm_attributes(self.hwnd, backdrop, is_light);
+        self.dwm_applied = true;
         crate::renderer::invalidate_all(self.hwnd);
     }
 
@@ -510,23 +522,21 @@ fn ensure_classes_registered() {
         // SAFETY: Registers process-wide window classes with `GetModuleHandleW(None)`.
         unsafe {
             let hinst = GetModuleHandleW(None).unwrap_or_default();
-            let class_name = HSTRING::from(WINDOW_CLASS_NAME);
             let wc = WNDCLASSEXW {
                 cbSize: core::mem::size_of::<WNDCLASSEXW>() as u32,
                 style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
                 lpfnWndProc: Some(native_wndproc),
                 hInstance: hinst.into(),
-                lpszClassName: PCWSTR(class_name.as_ptr()),
+                lpszClassName: WINDOW_CLASS_NAME,
                 ..Default::default()
             };
             RegisterClassExW(&wc);
 
-            let msg_name = HSTRING::from(MESSAGE_CLASS_NAME);
             let msg_wc = WNDCLASSEXW {
                 cbSize: core::mem::size_of::<WNDCLASSEXW>() as u32,
                 lpfnWndProc: Some(message_only_wndproc),
                 hInstance: hinst.into(),
-                lpszClassName: PCWSTR(msg_name.as_ptr()),
+                lpszClassName: MESSAGE_CLASS_NAME,
                 ..Default::default()
             };
             RegisterClassExW(&msg_wc);
@@ -550,6 +560,7 @@ pub fn create_window(
         renderer: DashboardRenderer::new(backend_mode),
         uia_store,
         timer_armed: false,
+        dwm_applied: false,
         backdrop_report: BackdropApplyReport {
             rounded_corners: false,
             dark_mode: false,
@@ -573,7 +584,6 @@ pub fn create_window(
     if config.topmost {
         ex_style |= WS_EX_TOPMOST;
     }
-    let class_name = HSTRING::from(WINDOW_CLASS_NAME);
     let title = HSTRING::from(config.title.as_str());
     let init_px =
         DpiScale::STANDARD.dip_to_px_size(DipSize::new(config.width_dip, config.height_dip));
@@ -584,7 +594,7 @@ pub fn create_window(
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         CreateWindowExW(
             ex_style,
-            &class_name,
+            WINDOW_CLASS_NAME,
             &title,
             style,
             CW_USEDEFAULT,
@@ -640,14 +650,13 @@ pub struct MessageOnlyWindow {
 impl MessageOnlyWindow {
     pub fn create(title: &str) -> Option<Self> {
         ensure_classes_registered();
-        let class_name = HSTRING::from(MESSAGE_CLASS_NAME);
         let title_h = HSTRING::from(title);
         // SAFETY: Creates a hidden `HWND_MESSAGE` window with zero GPU surface.
         let hwnd = unsafe {
             let hinst = GetModuleHandleW(None).unwrap_or_default();
             CreateWindowExW(
                 WINDOW_EX_STYLE(0),
-                &class_name,
+                MESSAGE_CLASS_NAME,
                 &title_h,
                 WINDOW_STYLE(0),
                 0,
@@ -746,30 +755,26 @@ fn read_ime_string(
     flag: preysense_platform::windows::Win32::UI::Input::Ime::IME_COMPOSITION_STRING,
 ) -> Option<String> {
     let imm = ImmContextGuard::acquire(hwnd)?;
-    // SAFETY: First call queries required byte length; second copies UTF-16 bytes into exact buffer.
+    // SAFETY: First call queries required byte length; second copies UTF-16 code units directly
+    // into an aligned `Vec<u16>` buffer.
     unsafe {
         let byte_len = ImmGetCompositionStringW(imm.himc, flag, None, 0);
         if byte_len <= 0 {
             return None;
         }
-        let mut buf = vec![0u8; byte_len as usize];
+        let u16_cap = (byte_len as usize).div_ceil(2);
+        let mut words = vec![0u16; u16_cap];
         let written = ImmGetCompositionStringW(
             imm.himc,
             flag,
-            Some(buf.as_mut_ptr().cast::<c_void>()),
-            byte_len as u32,
+            Some(words.as_mut_ptr().cast::<c_void>()),
+            (u16_cap * 2) as u32,
         );
         if written <= 0 {
             return None;
         }
-        let safe_bytes = (written as usize).min(buf.len());
-        let u16_count = safe_bytes / 2;
-        let mut words = Vec::with_capacity(u16_count);
-        let (chunks, _) = buf[..u16_count * 2].as_chunks::<2>();
-        for chunk in chunks {
-            words.push(u16::from_le_bytes(*chunk));
-        }
-        Some(String::from_utf16_lossy(&words))
+        let u16_count = ((written as usize) / 2).min(words.len());
+        Some(String::from_utf16_lossy(&words[..u16_count]))
     }
 }
 
@@ -1128,6 +1133,7 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         thunk.host.config.backdrop,
                         thunk.host.config.is_light_theme,
                     );
+                    thunk.host.dwm_applied = true;
                 }
                 LRESULT(0)
             }
@@ -1158,6 +1164,7 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     thunk.host.config.backdrop,
                     thunk.host.config.is_light_theme,
                 );
+                thunk.host.dwm_applied = true;
                 thunk
                     .handler
                     .on_event(&mut thunk.host, WindowEvent::ThemeChanged);

@@ -102,11 +102,11 @@ pub fn write_atomic(
         })?;
     }
 
-    cleanup_orphan_temps(dir, temp_prefix);
-
     if is_file_byte_identical(target, bytes) {
         return Ok(AtomicWriteOutcome::SkippedUnchanged);
     }
+
+    cleanup_orphan_temps(dir, temp_prefix);
 
     let temp_path = unique_temp_path(dir, temp_prefix);
     let mut guard = TempFileGuard::new(temp_path.clone());

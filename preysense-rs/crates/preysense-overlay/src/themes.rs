@@ -100,20 +100,32 @@ pub fn resolve_overlay_theme(name: &str) -> OverlayTheme {
     if let Ok(numeric) = trimmed.parse::<i64>() {
         return resolve_overlay_theme_numeric(numeric);
     }
-    match trimmed.to_ascii_lowercase().as_str() {
-        "matchapplication" => OverlayTheme::MatchApplication,
-        "dark" => OverlayTheme::Dark,
-        "light" => OverlayTheme::Light,
-        "grey" => OverlayTheme::Grey,
-        "predator" => OverlayTheme::Predator,
-        "cyberpunk" => OverlayTheme::Cyberpunk,
-        "terminal" => OverlayTheme::Terminal,
-        "nord" => OverlayTheme::Nord,
-        "mocha" => OverlayTheme::Mocha,
-        "amber" => OverlayTheme::Amber,
-        "ice" => OverlayTheme::Ice,
-        "minimal" => OverlayTheme::Minimal,
-        _ => OverlayTheme::MatchApplication,
+    if trimmed.eq_ignore_ascii_case("matchapplication") {
+        OverlayTheme::MatchApplication
+    } else if trimmed.eq_ignore_ascii_case("dark") {
+        OverlayTheme::Dark
+    } else if trimmed.eq_ignore_ascii_case("light") {
+        OverlayTheme::Light
+    } else if trimmed.eq_ignore_ascii_case("grey") {
+        OverlayTheme::Grey
+    } else if trimmed.eq_ignore_ascii_case("predator") {
+        OverlayTheme::Predator
+    } else if trimmed.eq_ignore_ascii_case("cyberpunk") {
+        OverlayTheme::Cyberpunk
+    } else if trimmed.eq_ignore_ascii_case("terminal") {
+        OverlayTheme::Terminal
+    } else if trimmed.eq_ignore_ascii_case("nord") {
+        OverlayTheme::Nord
+    } else if trimmed.eq_ignore_ascii_case("mocha") {
+        OverlayTheme::Mocha
+    } else if trimmed.eq_ignore_ascii_case("amber") {
+        OverlayTheme::Amber
+    } else if trimmed.eq_ignore_ascii_case("ice") {
+        OverlayTheme::Ice
+    } else if trimmed.eq_ignore_ascii_case("minimal") {
+        OverlayTheme::Minimal
+    } else {
+        OverlayTheme::MatchApplication
     }
 }
 

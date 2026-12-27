@@ -10,8 +10,11 @@
 //!   drawn at 0°C (never alters temperature threshold); Stages 1–10 editable; **Stage 11
 //!   excluded from main graph** (Advanced Stage Editor only).
 
+use core::fmt::Write as _;
+
+use crate::controls::StackText;
 use crate::dpi::{DipPoint, DipRect};
-use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign};
+use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatSpec, TextWeight, VerticalAlign};
 use crate::theme::{ThemeTokens, TypographyTokens};
 
 pub const MIN_CELSIUS: i32 = 0;
@@ -162,23 +165,37 @@ impl FanCurveCanvas {
     }
 
     pub fn value_to_y(&self, plot: DipRect, val: i32) -> f32 {
-        let max_y = self.max_y() as f32;
-        plot.bottom() - plot.height * (val.clamp(0, self.max_y()) as f32) / max_y
+        self.value_to_y_with_max(plot, val, self.max_y())
+    }
+
+    #[inline]
+    fn value_to_y_with_max(&self, plot: DipRect, val: i32, max_y: i32) -> f32 {
+        let max_y_f = max_y.max(1) as f32;
+        plot.bottom() - plot.height * (val.clamp(0, max_y) as f32) / max_y_f
     }
 
     pub fn point_position(&self, plot: DipRect, pt: &FanGraphPoint) -> DipPoint {
+        self.point_position_with_max(plot, pt, self.max_y())
+    }
+
+    #[inline]
+    fn point_position_with_max(&self, plot: DipRect, pt: &FanGraphPoint, max_y: i32) -> DipPoint {
         let x = if pt.is_lead_in {
             plot.x
         } else {
             self.temp_to_x(plot, pt.temperature_c)
         };
-        DipPoint::new(x, self.value_to_y(plot, pt.value))
+        DipPoint::new(x, self.value_to_y_with_max(plot, pt.value, max_y))
     }
 
     /// Separates overlapping Firmware Stage 0 lead-in and Stage 1@0°C handles by ±5 DIP
     /// while leaving curve coordinates exact (matching `NativeFanStageGraph.HandlePosition`).
     pub fn handle_position(&self, plot: DipRect, pt: &FanGraphPoint) -> DipPoint {
-        let mut pos = self.point_position(plot, pt);
+        self.handle_position_with_max(plot, pt, self.max_y())
+    }
+
+    fn handle_position_with_max(&self, plot: DipRect, pt: &FanGraphPoint, max_y: i32) -> DipPoint {
+        let mut pos = self.point_position_with_max(plot, pt, max_y);
         if self.mode == FanCurveMode::Firmware
             && (pt.is_lead_in || (pt.stage == 1 && pt.temperature_c == MIN_CELSIUS))
         {
@@ -365,8 +382,13 @@ impl FanCurveCanvas {
         theme: &ThemeTokens,
         locale: &str,
     ) -> Result<(), RenderError> {
+        const TEMP_LABELS: [&str; 11] = [
+            "0°C", "10°C", "20°C", "30°C", "40°C", "50°C", "60°C", "70°C", "80°C", "90°C", "100°C",
+        ];
+        const PCT_LABELS: [&str; 6] = ["0%", "20%", "40%", "60%", "80%", "100%"];
+
         let plot = self.plot_rect(bounds);
-        let label_fmt = TextFormatKey::new(
+        let label_fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_CHART_LABEL,
             TextWeight::Normal,
@@ -374,7 +396,7 @@ impl FanCurveCanvas {
         )
         .with_tabular(true)
         .with_align(TextAlign::Trailing, VerticalAlign::Center);
-        let x_fmt = TextFormatKey::new(
+        let x_fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_CHART_LABEL,
             TextWeight::Normal,
@@ -397,8 +419,20 @@ impl FanCurveCanvas {
                 1.0,
                 false,
             )?;
-            let label = match self.mode {
-                FanCurveMode::Software { use_rpm: false, .. } => format!("{}%", i * 20),
+            let label_rect =
+                DipRect::new(bounds.x, y - 7.0, (plot.x - bounds.x - 6.0).max(0.0), 14.0);
+            match self.mode {
+                FanCurveMode::Software { use_rpm: false, .. } => {
+                    if let Some(&pct_label) = PCT_LABELS.get(i) {
+                        canvas.draw_text_spec(
+                            pct_label,
+                            label_rect,
+                            label_fmt,
+                            theme.text_secondary,
+                            None,
+                        )?;
+                    }
+                }
                 _ => {
                     let rpm = if i == 0 {
                         0
@@ -407,20 +441,21 @@ impl FanCurveCanvas {
                     } else {
                         ((max_y as f32 * i as f32 / y_steps as f32 / 50.0).round() as i32) * 50
                     };
-                    format!("{rpm}")
+                    let mut rpm_buf = StackText::<24>::new();
+                    let _ = write!(rpm_buf, "{rpm}");
+                    canvas.draw_text_spec(
+                        rpm_buf.as_str(),
+                        label_rect,
+                        label_fmt,
+                        theme.text_secondary,
+                        None,
+                    )?;
                 }
-            };
-            canvas.draw_text(
-                &label,
-                DipRect::new(bounds.x, y - 7.0, (plot.x - bounds.x - 6.0).max(0.0), 14.0),
-                &label_fmt,
-                theme.text_secondary,
-                None,
-            )?;
+            }
         }
 
-        let mut temp = MIN_CELSIUS;
-        while temp <= MAX_CELSIUS {
+        for (step_idx, &temp_label) in TEMP_LABELS.iter().enumerate() {
+            let temp = MIN_CELSIUS + (step_idx as i32) * TEMP_GRID_STEP_CELSIUS;
             let x = self.temp_to_x(plot, temp);
             canvas.draw_line(
                 DipPoint::new(x, plot.y),
@@ -429,14 +464,13 @@ impl FanCurveCanvas {
                 1.0,
                 false,
             )?;
-            canvas.draw_text(
-                &format!("{temp}°C"),
+            canvas.draw_text_spec(
+                temp_label,
                 DipRect::new(x - 18.0, plot.bottom() + 6.0, 36.0, 14.0),
-                &x_fmt,
+                x_fmt,
                 theme.text_secondary,
                 None,
             )?;
-            temp += TEMP_GRID_STEP_CELSIUS;
         }
 
         let clip = DipRect::new(
@@ -447,21 +481,39 @@ impl FanCurveCanvas {
         );
         canvas.push_clip(clip);
 
-        // Dashed factory reference curve.
-        let factory_line = self.build_polyline(plot, &self.factory_points);
-        if factory_line.len() >= 2 {
-            canvas.draw_polyline(
-                &factory_line,
-                theme.text_secondary.with_alpha(0x8C),
-                1.5,
-                true,
-            )?;
+        // Dashed factory reference curve (stack buffer avoids per-frame Vec allocation).
+        let mut poly_stack = [DipPoint::default(); 64];
+        let mut poly_heap = Vec::new();
+        {
+            let factory_line = self.fill_polyline_slice(
+                plot,
+                &self.factory_points,
+                max_y,
+                &mut poly_stack,
+                &mut poly_heap,
+            );
+            if factory_line.len() >= 2 {
+                canvas.draw_polyline(
+                    factory_line,
+                    theme.text_secondary.with_alpha(0x8C),
+                    1.5,
+                    true,
+                )?;
+            }
         }
 
         // Active user curve (with visual lead-in from 0°C for Software curves; no "Initial" marker).
-        let active_line = self.build_polyline(plot, &self.points);
-        if active_line.len() >= 2 {
-            canvas.draw_polyline(&active_line, theme.accent, 2.25, false)?;
+        {
+            let active_line = self.fill_polyline_slice(
+                plot,
+                &self.points,
+                max_y,
+                &mut poly_stack,
+                &mut poly_heap,
+            );
+            if active_line.len() >= 2 {
+                canvas.draw_polyline(active_line, theme.accent, 2.25, false)?;
+            }
         }
 
         // Handles.
@@ -469,7 +521,7 @@ impl FanCurveCanvas {
             if !self.is_plottable(p) {
                 continue;
             }
-            let pos = self.handle_position(plot, p);
+            let pos = self.handle_position_with_max(plot, p, max_y);
             let selected = self.selected_stage == Some(p.stage);
             let hovered = self.hover_stage == Some(p.stage);
             let active = self.active_stage == Some(p.stage);
@@ -528,8 +580,22 @@ impl FanCurveCanvas {
                 .iter()
                 .find(|p| p.stage == sel_stage && self.is_plottable(p))
         {
-            let text = self.format_point_readout(sel_pt);
-            let badge_fmt = TextFormatKey::new(
+            let mut text_buf = StackText::<48>::new();
+            let display_temp = if sel_pt.is_lead_in {
+                MIN_CELSIUS
+            } else {
+                sel_pt.temperature_c
+            };
+            match self.mode {
+                FanCurveMode::Software { use_rpm: false, .. } => {
+                    let _ = write!(text_buf, "{display_temp}°C · {}%", sel_pt.value);
+                }
+                _ => {
+                    let _ = write!(text_buf, "{display_temp}°C · {} RPM", sel_pt.value);
+                }
+            }
+            let text = text_buf.as_str();
+            let badge_fmt = TextFormatSpec::new(
                 TypographyTokens::FONT_FAMILY,
                 TypographyTokens::FONT_SIZE_CHART_LABEL,
                 TextWeight::Medium,
@@ -539,10 +605,10 @@ impl FanCurveCanvas {
             .with_align(TextAlign::Center, VerticalAlign::Center);
             let m = canvas
                 .text_cache_mut()
-                .measure_text(&text, &badge_fmt, 200.0, 20.0, None)?;
+                .measure_text_spec(text, badge_fmt, 200.0, 20.0, None)?;
             let bw = m.width + 12.0;
             let bh = m.height + 4.0;
-            let anchor = self.handle_position(plot, sel_pt);
+            let anchor = self.handle_position_with_max(plot, sel_pt, max_y);
             let bx = (anchor.x - bw * 0.5)
                 .clamp(plot.x + 2.0, (plot.right() - bw - 2.0).max(plot.x + 2.0));
             let by = if anchor.y - bh - 12.0 >= plot.y {
@@ -553,24 +619,91 @@ impl FanCurveCanvas {
             let br = DipRect::new(bx, by, bw, bh);
             canvas.fill_rounded_rect(br, 4.0, theme.elevated_card_bg)?;
             canvas.stroke_rounded_rect(br, 4.0, theme.separator, 1.0)?;
-            canvas.draw_text(&text, br, &badge_fmt, theme.text_primary, None)?;
+            canvas.draw_text_spec(text, br, badge_fmt, theme.text_primary, None)?;
         }
         Ok(())
     }
 
-    fn build_polyline(&self, plot: DipRect, pts: &[FanGraphPoint]) -> Vec<DipPoint> {
+    fn fill_polyline_slice<'a>(
+        &self,
+        plot: DipRect,
+        pts: &[FanGraphPoint],
+        max_y: i32,
+        stack: &'a mut [DipPoint; 64],
+        heap: &'a mut Vec<DipPoint>,
+    ) -> &'a [DipPoint] {
         let mut visible = pts.iter().filter(|p| self.is_plottable(p));
         let Some(first_pt) = visible.next() else {
-            return Vec::new();
+            return &[];
         };
-        let mut out = Vec::with_capacity(pts.len() * 2 + 2);
-        let first = self.point_position(plot, first_pt);
+        if pts.len() * 2 + 2 <= stack.len() {
+            let mut len = 0usize;
+            let first = self.point_position_with_max(plot, first_pt, max_y);
+            match self.mode {
+                FanCurveMode::Firmware => {
+                    stack[len] = first;
+                    len += 1;
+                    let mut prev = first;
+                    for p in visible {
+                        let cur = self.point_position_with_max(plot, p, max_y);
+                        stack[len] = DipPoint::new(cur.x, prev.y);
+                        len += 1;
+                        stack[len] = cur;
+                        len += 1;
+                        prev = cur;
+                    }
+                    stack[len] = DipPoint::new(plot.right(), prev.y);
+                    len += 1;
+                }
+                FanCurveMode::Software { linear, .. } => {
+                    stack[len] = DipPoint::new(plot.x, first.y);
+                    len += 1;
+                    stack[len] = first;
+                    len += 1;
+                    let mut prev = first;
+                    for p in visible {
+                        let cur = self.point_position_with_max(plot, p, max_y);
+                        if !linear {
+                            stack[len] = DipPoint::new(cur.x, prev.y);
+                            len += 1;
+                        }
+                        stack[len] = cur;
+                        len += 1;
+                        prev = cur;
+                    }
+                    if prev.x < plot.right() {
+                        stack[len] = DipPoint::new(plot.right(), prev.y);
+                        len += 1;
+                    }
+                }
+            }
+            &stack[..len]
+        } else {
+            heap.clear();
+            self.build_polyline_into(plot, pts, max_y, heap);
+            heap.as_slice()
+        }
+    }
+
+    fn build_polyline_into(
+        &self,
+        plot: DipRect,
+        pts: &[FanGraphPoint],
+        max_y: i32,
+        out: &mut Vec<DipPoint>,
+    ) {
+        let mut visible = pts.iter().filter(|p| self.is_plottable(p));
+        let Some(first_pt) = visible.next() else {
+            return;
+        };
+        out.reserve(pts.len() * 2 + 2);
+        let first = self.point_position_with_max(plot, first_pt, max_y);
         match self.mode {
             FanCurveMode::Firmware => {
                 out.push(first);
                 let mut prev = first;
                 for p in visible {
-                    let cur = self.point_position(plot, p);
+                    let cur = self.point_position_with_max(plot, p, max_y);
                     out.push(DipPoint::new(cur.x, prev.y));
                     out.push(cur);
                     prev = cur;
@@ -583,7 +716,7 @@ impl FanCurveCanvas {
                 out.push(first);
                 let mut prev = first;
                 for p in visible {
-                    let cur = self.point_position(plot, p);
+                    let cur = self.point_position_with_max(plot, p, max_y);
                     if !linear {
                         out.push(DipPoint::new(cur.x, prev.y));
                     }
@@ -595,6 +728,12 @@ impl FanCurveCanvas {
                 }
             }
         }
+    }
+
+    #[cfg(test)]
+    fn build_polyline(&self, plot: DipRect, pts: &[FanGraphPoint]) -> Vec<DipPoint> {
+        let mut out = Vec::new();
+        self.build_polyline_into(plot, pts, self.max_y(), &mut out);
         out
     }
 }

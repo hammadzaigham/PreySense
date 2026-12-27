@@ -403,10 +403,10 @@ impl AppConfig {
     }
 
     pub fn load_slots_from_store(store: &ConfigurationStore) -> Vec<OverlaySlot> {
-        store.snapshot().overlay.slots
+        store.read(|cfg| cfg.overlay.slots.clone())
     }
 
     pub fn is_overlay_enabled(store: &ConfigurationStore) -> bool {
-        store.snapshot().overlay.enabled
+        store.read(|cfg| cfg.overlay.enabled)
     }
 }

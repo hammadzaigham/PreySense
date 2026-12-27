@@ -3,7 +3,7 @@
 
 use crate::dpi::{DipPoint, DipRect};
 use crate::layout::VirtualGridLayout;
-use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign};
+use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatSpec, TextWeight, VerticalAlign};
 use crate::theme::{RadiiTokens, Rgba, SpacingTokens, ThemeTokens, TypographyTokens};
 
 use super::primitives::ThemedIcon;
@@ -145,7 +145,7 @@ impl PortraitGameCard {
                 (rect.width - 24.0).max(0.0),
                 40.0,
             );
-            let title_fmt = TextFormatKey::new(
+            let title_fmt = TextFormatSpec::new(
                 TypographyTokens::DISPLAY_FONT_FAMILY,
                 TypographyTokens::FONT_SIZE_GAME_TITLE,
                 TextWeight::SemiBold,
@@ -154,10 +154,10 @@ impl PortraitGameCard {
             .with_wrap(true)
             .with_ellipsis(true)
             .with_align(TextAlign::Leading, VerticalAlign::Bottom);
-            canvas.draw_text(
+            canvas.draw_text_spec(
                 &self.item.display_name,
                 title_rect,
-                &title_fmt,
+                title_fmt,
                 Rgba::WHITE,
                 Some(20.0),
             )?;

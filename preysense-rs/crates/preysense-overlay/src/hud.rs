@@ -24,7 +24,7 @@ use crate::graphs::GraphStore;
 use crate::layout::{
     EstimatedTextMeasurer, FpsVisibilityState, LayoutInputs, LayoutWidthCache, MAX_SCALE_PERCENT,
     MIN_SCALE_PERCENT, OverlayLayoutMetrics, PointI, RectI, SCALE_STEP_PERCENT, SizeI,
-    clamp_to_display, compute_anchor_from_position, compute_overlay_layout, effective_scale,
+    clamp_to_display, compute_anchor_from_position, compute_overlay_layout_into, effective_scale,
     reposition_for_resize, resolve_restore_position, snap_scale_percent,
 };
 use crate::native::{
@@ -571,13 +571,22 @@ impl HardwareOverlay {
     /// Computes overlay pixel size for `scale_percent` without creating any Win32 window.
     pub fn calculate_size(&mut self, scale_percent: i32) -> SizeI {
         let sc = effective_scale(scale_percent, self.dpi_scale);
-        let layout = self.compute_layout(sc, self.now_ms());
-        layout.size()
+        let mut layout = self.pending_layout.take().unwrap_or_default();
+        self.compute_layout_into(sc, self.now_ms(), &mut layout);
+        let size = layout.size();
+        self.pending_layout = Some(layout);
+        size
     }
 
     /// Computes complete layout geometry using the active DirectWrite renderer when
     /// available, or the deterministic headless `EstimatedTextMeasurer` otherwise.
     pub fn compute_layout(&mut self, scale: f32, now_ms: u64) -> OverlayLayoutMetrics {
+        let mut layout = OverlayLayoutMetrics::default();
+        self.compute_layout_into(scale, now_ms, &mut layout);
+        layout
+    }
+
+    fn compute_layout_into(&mut self, scale: f32, now_ms: u64, out: &mut OverlayLayoutMetrics) {
         let show_fps = self.show_fps && self.fps_visibility.is_visible(now_ms);
         let inputs = LayoutInputs {
             scale,
@@ -597,10 +606,10 @@ impl HardwareOverlay {
             graphs: &self.graphs,
         };
         if let Some(ref mut renderer) = self.renderer {
-            compute_overlay_layout(&inputs, renderer, &mut self.width_cache)
+            compute_overlay_layout_into(&inputs, renderer, &mut self.width_cache, out);
         } else {
             let mut estimated = EstimatedTextMeasurer;
-            compute_overlay_layout(&inputs, &mut estimated, &mut self.width_cache)
+            compute_overlay_layout_into(&inputs, &mut estimated, &mut self.width_cache, out);
         }
     }
 
@@ -866,7 +875,10 @@ impl HardwareOverlay {
             let prev_hw = (!has_graphs && self.has_painted).then_some(self.hardware);
             self.hardware.apply_snapshot(snapshot);
             self.graphs.record(snapshot);
-            hw_changed = prev_hw.is_some_and(|prev| prev != self.hardware);
+            hw_changed = prev_hw.is_some_and(|prev| {
+                self.hardware
+                    .differs_in_selection(&prev, self.selected_metrics)
+            });
         }
 
         !self.has_painted || has_graphs || fps_changed || hw_changed
@@ -1159,7 +1171,8 @@ impl HardwareOverlay {
             return false;
         }
         let sc = effective_scale(self.scale_percent, self.dpi_scale);
-        let layout = self.compute_layout(sc, self.now_ms());
+        let mut layout = self.pending_layout.take().unwrap_or_default();
+        self.compute_layout_into(sc, self.now_ms(), &mut layout);
         let new_size = layout.size();
         if new_size != self.size {
             let bounds = monitor_bounds_at(PointI::new(
@@ -1177,38 +1190,35 @@ impl HardwareOverlay {
                 );
             }
         }
-        self.pending_layout = Some(layout);
-        let Some(layout_ref) = self.pending_layout.take() else {
-            return false;
-        };
-        let Some(ref mut renderer) = self.renderer else {
-            return false;
-        };
         let fps_value = self.fps_visibility.current_fps();
-        let painted_fps = layout_ref.show_fps.then_some(fps_value);
-        let Some(surface) = renderer.render_frame(
-            &layout_ref,
-            &self.appearance,
-            self.drag.drag_mode_active,
-            fps_value,
-            &self.column_cpu,
-            &self.column_gpu,
-            &self.graphs,
-        ) else {
-            return false;
-        };
-        let ok = if let Some(ref win) = self.window
-            && win.has_handle()
-        {
-            surface.present_to_layered_window(
-                win.hwnd(),
-                self.location.x,
-                self.location.y,
-                win.alpha(),
-            )
+        let painted_fps = layout.show_fps.then_some(fps_value);
+        let ok = if let Some(ref mut renderer) = self.renderer
+            && let Some(surface) = renderer.render_frame(
+                &layout,
+                &self.appearance,
+                self.drag.drag_mode_active,
+                fps_value,
+                &self.column_cpu,
+                &self.column_gpu,
+                &self.graphs,
+            ) {
+            if let Some(ref win) = self.window
+                && win.has_handle()
+            {
+                surface.present_to_layered_window(
+                    win.hwnd(),
+                    self.location.x,
+                    self.location.y,
+                    win.alpha(),
+                )
+            } else {
+                true
+            }
         } else {
-            true
+            false
         };
+        // Retain the layout buffer so steady-state frames reuse its Vec/String capacities.
+        self.pending_layout = Some(layout);
         if ok {
             self.has_painted = true;
             self.last_painted_hw = self.hardware;
@@ -1419,7 +1429,7 @@ impl HardwareOverlayManager {
             let _ = AppConfig::set_in_store(store, "overlay", 0);
         }
         let mut guard = self.overlay.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(ref mut overlay) = *guard {
+        if let Some(mut overlay) = guard.take() {
             overlay.stop();
         }
     }
@@ -1428,22 +1438,25 @@ impl HardwareOverlayManager {
         let Some(ref store) = self.store else {
             return OverlayDemandState::INACTIVE;
         };
-        let cfg = store.snapshot();
-        if cfg.overlay.enabled {
+        let active_cfg = store.read(|cfg| {
+            cfg.overlay.enabled.then(|| {
+                (
+                    cfg.overlay.clone(),
+                    cfg.general.theme,
+                    cfg.general.custom_theme.clone(),
+                )
+            })
+        });
+        if let Some((overlay_prefs, app_theme, custom_theme)) = active_cfg {
             let mut guard = self.overlay.lock().unwrap_or_else(|e| e.into_inner());
             let overlay = guard.get_or_insert_with(HardwareOverlay::new);
-            let custom = cfg.general.custom_theme.as_ref();
+            let custom = custom_theme.as_ref();
             if !overlay.is_active() {
-                overlay.start(&cfg.overlay, cfg.general.theme, custom)
+                overlay.start(&overlay_prefs, app_theme, custom)
             } else {
                 let bounds = primary_monitor_bounds();
-                let update = overlay.refresh_display_flags(
-                    &cfg.overlay,
-                    cfg.general.theme,
-                    custom,
-                    bounds,
-                    true,
-                );
+                let update =
+                    overlay.refresh_display_flags(&overlay_prefs, app_theme, custom, bounds, true);
                 if let Some(u) = update {
                     let _ = store.update(|doc| u.apply_to(&mut doc.overlay));
                 }
@@ -1451,7 +1464,7 @@ impl HardwareOverlayManager {
             }
         } else {
             let mut guard = self.overlay.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(ref mut overlay) = *guard {
+            if let Some(mut overlay) = guard.take() {
                 overlay.stop();
             }
             OverlayDemandState::INACTIVE
@@ -1462,16 +1475,18 @@ impl HardwareOverlayManager {
         let Some(ref store) = self.store else {
             return;
         };
-        let cfg = store.snapshot();
         let mut guard = self.overlay.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ref mut overlay) = *guard
             && overlay.is_active()
         {
-            overlay.refresh_appearance(
-                &cfg.overlay,
-                cfg.general.theme,
-                cfg.general.custom_theme.as_ref(),
-            );
+            let (overlay_prefs, app_theme, custom_theme) = store.read(|cfg| {
+                (
+                    cfg.overlay.clone(),
+                    cfg.general.theme,
+                    cfg.general.custom_theme.clone(),
+                )
+            });
+            overlay.refresh_appearance(&overlay_prefs, app_theme, custom_theme.as_ref());
         }
     }
 
@@ -1718,6 +1733,16 @@ mod tests {
         assert!(overlay.apply_snapshot_needs_repaint_for_test(&warmer, 5200));
         overlay.mark_painted_for_test(Some(60));
 
+        // Unselected sensor changes (e.g., CPU power / GPU temp when only CPU temp is displayed)
+        // must skip redundant repaints.
+        let unrelated_sensor_change = OverlayTelemetrySnapshot {
+            cpu_pkg_power_watts: Some(42.5),
+            gpu_in_use: true,
+            gpu_temp: Some(74.0),
+            ..warmer.clone()
+        };
+        assert!(!overlay.apply_snapshot_needs_repaint_for_test(&unrelated_sensor_change, 5700));
+
         // Active graphs always trigger repaint because the rolling window advances.
         let graph_prefs = OverlayPreferences {
             slots: vec![OverlaySlot {
@@ -1732,5 +1757,80 @@ mod tests {
         overlay.load_display_configuration(&graph_prefs);
         overlay.mark_painted_for_test(Some(60));
         assert!(overlay.apply_snapshot_needs_repaint_for_test(&warmer, 6200));
+    }
+
+    #[test]
+    fn etw_fast_sample_fps_matches_full_sample_metrics() {
+        let freq = 10_000_000_i64;
+        let mut buf = crate::etw_fps::FrameTimestampBuffer::new();
+        let mut cursor = 1_000_000_i64;
+        buf.record_present(77, true, cursor);
+        for i in 0..75 {
+            cursor += if i == 30 { freq / 25 } else { freq / 90 };
+            buf.record_present(77, true, cursor);
+        }
+        let fast = buf.sample_fps(cursor + freq / 4, freq);
+        let full = buf.sample_metrics(cursor + freq / 4, freq).map(|m| m.fps);
+        assert_eq!(fast, full);
+        assert!(fast.is_some());
+    }
+
+    #[test]
+    fn overlay_paint_reuses_layout_scratch_and_clears_corners_on_repeated_frames() {
+        let Some(renderer) = OverlayRenderer::new() else {
+            return;
+        };
+        let mut overlay = HardwareOverlay::new();
+        let prefs = OverlayPreferences {
+            enabled: true,
+            show_fps: false,
+            corner_radius_pixels: 8,
+            background_opacity_percent: 90,
+            slots: vec![OverlaySlot {
+                row: Some(0),
+                column: Some(0),
+                cpu_metric: "Temperature".to_owned(),
+                gpu_metric: "Usage".to_owned(),
+                show_graph: false,
+            }],
+            ..Default::default()
+        };
+        overlay.start_headless(
+            &prefs,
+            ApplicationTheme::Dark,
+            None,
+            RectI::new(0, 0, 1920, 1080),
+        );
+        overlay.renderer = Some(renderer);
+        assert!(overlay.paint_now());
+        let first_cap = overlay
+            .pending_layout
+            .as_ref()
+            .expect("pending_layout retained")
+            .cell_texts
+            .capacity();
+        assert!(first_cap >= 2);
+
+        overlay.on_telemetry_snapshot_at(
+            &OverlayTelemetrySnapshot {
+                is_valid: true,
+                gpu_in_use: true,
+                cpu_temp: Some(71.0),
+                gpu_usage: Some(88),
+                ..Default::default()
+            },
+            1000,
+        );
+        assert!(overlay.paint_now());
+        let surf = overlay
+            .renderer
+            .as_ref()
+            .and_then(OverlayRenderer::surface)
+            .expect("rendered surface");
+        assert_eq!(surf.pixel_bgra(0, 0).unwrap().3, 0);
+        assert_eq!(surf.pixel_bgra(surf.width() - 1, 0).unwrap().3, 0);
+        overlay.stop();
+        assert!(!overlay.has_renderer());
+        assert!(overlay.pending_layout.is_none());
     }
 }

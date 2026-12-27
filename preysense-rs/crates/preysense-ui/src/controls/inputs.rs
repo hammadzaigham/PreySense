@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use crate::dpi::{DipPoint, DipRect};
-use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign};
+use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatSpec, TextWeight, VerticalAlign};
 use crate::theme::{RadiiTokens, Rgba, SpacingTokens, ThemeTokens, TypographyTokens};
 
 use super::primitives::{InteractionState, ThemedIcon};
@@ -318,7 +318,16 @@ impl PasswordBox {
         if border.a > 0 {
             canvas.stroke_rounded_rect(rect, RadiiTokens::CONTROL, border, 1.0)?;
         }
-        let masked = self.masked_display();
+        const STATIC_BULLETS: &str =
+            "••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••";
+        let char_count = self.secret.chars().count();
+        let masked_owned;
+        let masked: &str = if char_count <= 64 {
+            &STATIC_BULLETS[..char_count * '•'.len_utf8()]
+        } else {
+            masked_owned = "•".repeat(char_count);
+            &masked_owned
+        };
         let inner = DipRect::new(
             rect.x + 8.0,
             rect.y,
@@ -328,10 +337,10 @@ impl PasswordBox {
         draw_text_content(
             canvas,
             inner,
-            &masked,
+            masked,
             "",
             &self.placeholder,
-            masked.chars().count(),
+            char_count,
             self.focused,
             self.state.disabled,
             theme,
@@ -353,7 +362,7 @@ fn draw_text_content(
     theme: &ThemeTokens,
     locale: &str,
 ) -> Result<(), RenderError> {
-    let fmt = TextFormatKey::new(
+    let fmt = TextFormatSpec::new(
         TypographyTokens::FONT_FAMILY,
         TypographyTokens::FONT_SIZE_BODY,
         TextWeight::Normal,
@@ -362,7 +371,7 @@ fn draw_text_content(
     .with_align(TextAlign::Leading, VerticalAlign::Center);
     canvas.push_clip(inner);
     if text.is_empty() && ime_comp.is_empty() {
-        canvas.draw_text(placeholder, inner, &fmt, theme.text_muted, None)?;
+        canvas.draw_text_spec(placeholder, inner, fmt, theme.text_muted, None)?;
         if focused && !disabled {
             let caret = DipRect::new(inner.x, inner.center_y() - 8.0, 1.5, 16.0);
             canvas.fill_rect(caret, theme.accent)?;
@@ -383,15 +392,18 @@ fn draw_text_content(
         } else {
             theme.text_primary
         };
-        canvas.draw_text(&displayed, inner, &fmt, fg, None)?;
+        canvas.draw_text_spec(&displayed, inner, fmt, fg, None)?;
         if focused && !disabled {
             let prefix_chars = caret_idx + ime_comp.chars().count();
             let prefix_end = char_to_byte(&displayed, prefix_chars);
             let prefix = &displayed[..prefix_end];
-            let m =
-                canvas
-                    .text_cache_mut()
-                    .measure_text(prefix, &fmt, 2000.0, inner.height, None)?;
+            let m = canvas.text_cache_mut().measure_text_spec(
+                prefix,
+                fmt,
+                2000.0,
+                inner.height,
+                None,
+            )?;
             let cx = (inner.x + m.width).min(inner.right() - 1.5);
             canvas.fill_rect(
                 DipRect::new(cx, inner.center_y() - 8.0, 1.5, 16.0),

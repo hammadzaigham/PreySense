@@ -101,15 +101,20 @@ impl Rgba {
 
     /// WCAG 2.1 relative luminance (0.0 black .. 1.0 white).
     pub fn relative_luminance(self) -> f64 {
-        fn linear(c: u8) -> f64 {
-            let v = c as f64 / 255.0;
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        }
-        0.2126 * linear(self.r) + 0.7152 * linear(self.g) + 0.0722 * linear(self.b)
+        static LUT: std::sync::OnceLock<[f64; 256]> = std::sync::OnceLock::new();
+        let lut = LUT.get_or_init(|| {
+            core::array::from_fn(|i| {
+                let v = i as f64 / 255.0;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            })
+        });
+        0.2126 * lut[usize::from(self.r)]
+            + 0.7152 * lut[usize::from(self.g)]
+            + 0.0722 * lut[usize::from(self.b)]
     }
 
     /// WCAG 2.1 contrast ratio between two colors (1.0 .. 21.0).
@@ -893,7 +898,9 @@ pub fn format_live_power_watts(watts: Option<f64>, decimal_separator: char) -> S
             if decimal_separator == '.' {
                 formatted
             } else {
-                formatted.replacen('.', &decimal_separator.to_string(), 1)
+                let mut sep_buf = [0u8; 4];
+                let sep = decimal_separator.encode_utf8(&mut sep_buf);
+                formatted.replacen('.', sep, 1)
             }
         }
         _ => "—".to_string(),
