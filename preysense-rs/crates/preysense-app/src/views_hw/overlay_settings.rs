@@ -12,7 +12,7 @@
 use std::time::Instant;
 
 use preysense_contracts::OverlayTheme;
-use preysense_i18n::StringKey;
+use preysense_i18n::{Locale, StringKey};
 use preysense_ui::controls::{
     RectangularSwitch, SettingDropdownRow, SettingSliderRow, SettingSwitchRow, WindowTitleBar,
 };
@@ -48,6 +48,36 @@ pub const ALL_OVERLAY_THEMES: [OverlayTheme; 12] = [
     OverlayTheme::Minimal,
 ];
 
+/// Maps an `OverlayTheme` to its canonical localized `StringKey`.
+pub const fn overlay_theme_label_key(theme: OverlayTheme) -> StringKey {
+    match theme {
+        OverlayTheme::MatchApplication => StringKey::Match_Application,
+        OverlayTheme::Dark => StringKey::Dark,
+        OverlayTheme::Light => StringKey::Light,
+        OverlayTheme::Grey => StringKey::Grey,
+        OverlayTheme::Predator => StringKey::Predator,
+        OverlayTheme::Cyberpunk => StringKey::Cyberpunk,
+        OverlayTheme::Terminal => StringKey::Terminal,
+        OverlayTheme::Nord => StringKey::Nord,
+        OverlayTheme::Mocha => StringKey::Mocha,
+        OverlayTheme::Amber => StringKey::Amber,
+        OverlayTheme::Ice => StringKey::Ice,
+        OverlayTheme::Minimal => StringKey::Minimal,
+    }
+}
+
+/// Returns the localized display label for an `OverlayTheme`.
+pub fn overlay_theme_label(theme: OverlayTheme, ctx: &HwViewContext) -> &'static str {
+    ctx.tr(overlay_theme_label_key(theme))
+}
+
+fn localized_theme_items(locale: Locale) -> Vec<String> {
+    ALL_OVERLAY_THEMES
+        .iter()
+        .map(|&t| preysense_i18n::get(locale, overlay_theme_label_key(t)).to_string())
+        .collect()
+}
+
 /// View state for `OverlaySettings.Window`.
 #[derive(Debug, Clone)]
 pub struct OverlaySettingsView {
@@ -81,13 +111,10 @@ impl OverlaySettingsView {
         let title_bar = super::common::title_bar_for(automation_ids::overlay::SETTINGS_WINDOW);
 
         let theme_dropdown = SettingDropdownRow {
-            title: "Theme".to_string(),
+            title: preysense_i18n::get(Locale::EnUs, StringKey::Theme).to_string(),
             state_text: String::new(),
             is_overridden: false,
-            items: ALL_OVERLAY_THEMES
-                .iter()
-                .map(|t| format!("{t:?}"))
-                .collect(),
+            items: localized_theme_items(Locale::EnUs),
             selected_index: 0,
             min_dropdown_width: OVERLAY_THEME_DROPDOWN_MIN_WIDTH_DIP as f32,
             popup_open: false,
@@ -96,7 +123,12 @@ impl OverlaySettingsView {
             automation_id: "OverlaySettings.DropdownOverlayTheme".to_string(),
         };
 
-        let mut hud_scale_slider = SettingSliderRow::new("HUD Scale", 50.0, 200.0, 100.0);
+        let mut hud_scale_slider = SettingSliderRow::new(
+            preysense_i18n::get(Locale::EnUs, StringKey::HUD_Scale),
+            50.0,
+            200.0,
+            100.0,
+        );
         hud_scale_slider.small_change = 5.0;
         hud_scale_slider.large_change = 5.0;
         hud_scale_slider.drag_snap_step = 5.0;
@@ -104,7 +136,12 @@ impl OverlaySettingsView {
         hud_scale_slider.unit = "%".to_string();
         hud_scale_slider.automation_id = "OverlaySettings.SliderHudScale".to_string();
 
-        let mut opacity_slider = SettingSliderRow::new("Background Opacity", 0.0, 100.0, 88.0);
+        let mut opacity_slider = SettingSliderRow::new(
+            preysense_i18n::get(Locale::EnUs, StringKey::Background_Opacity),
+            0.0,
+            100.0,
+            88.0,
+        );
         opacity_slider.small_change = 10.0;
         opacity_slider.large_change = 10.0;
         opacity_slider.drag_snap_step = 10.0;
@@ -112,7 +149,12 @@ impl OverlaySettingsView {
         opacity_slider.unit = "%".to_string();
         opacity_slider.automation_id = "OverlaySettings.SliderOpacity".to_string();
 
-        let mut text_opacity_slider = SettingSliderRow::new("Text Opacity", 0.0, 100.0, 100.0);
+        let mut text_opacity_slider = SettingSliderRow::new(
+            preysense_i18n::get(Locale::EnUs, StringKey::Text_Opacity),
+            0.0,
+            100.0,
+            100.0,
+        );
         text_opacity_slider.small_change = 10.0;
         text_opacity_slider.large_change = 10.0;
         text_opacity_slider.drag_snap_step = 10.0;
@@ -120,7 +162,12 @@ impl OverlaySettingsView {
         text_opacity_slider.unit = "%".to_string();
         text_opacity_slider.automation_id = "OverlaySettings.SliderTextOpacity".to_string();
 
-        let mut entry_gap_slider = SettingSliderRow::new("Gap", 0.0, 24.0, 8.0);
+        let mut entry_gap_slider = SettingSliderRow::new(
+            preysense_i18n::get(Locale::EnUs, StringKey::Gap),
+            0.0,
+            24.0,
+            8.0,
+        );
         entry_gap_slider.small_change = 1.0;
         entry_gap_slider.large_change = 2.0;
         entry_gap_slider.drag_snap_step = 1.0;
@@ -208,6 +255,16 @@ impl OverlaySettingsView {
         self.pending_actions
             .push(HwViewAction::TriggerOverlayHotkey);
     }
+
+    pub fn sync_locale(&mut self, ctx: &HwViewContext) {
+        self.title_bar.title = ctx.tr(StringKey::Overlay_Settings).to_string();
+        self.theme_dropdown.title = ctx.tr(StringKey::Theme).to_string();
+        self.theme_dropdown.items = localized_theme_items(ctx.locale);
+        self.hud_scale_slider.title = ctx.tr(StringKey::HUD_Scale).to_string();
+        self.opacity_slider.title = ctx.tr(StringKey::Background_Opacity).to_string();
+        self.text_opacity_slider.title = ctx.tr(StringKey::Text_Opacity).to_string();
+        self.entry_gap_slider.title = ctx.tr(StringKey::Gap).to_string();
+    }
 }
 
 impl HwViewSurface for OverlaySettingsView {
@@ -243,7 +300,7 @@ impl HwViewSurface for OverlaySettingsView {
             UiaControlKind::ComboBox,
             origin_px,
             true,
-            Some(format!("{:?}", self.appearance.theme)),
+            Some(overlay_theme_label(self.appearance.theme, ctx).to_string()),
             None,
             None,
             None,
@@ -389,16 +446,20 @@ impl HwViewSurface for OverlaySettingsView {
         let rw = card.width - pad * 2.0;
         let mut y = card.y + pad;
 
-        self.theme_dropdown
-            .draw(canvas, DipRect::new(card.x + pad, y, rw, 34.0), theme, loc)?;
+        let mut theme_dropdown = self.theme_dropdown.clone();
+        theme_dropdown.title = ctx.tr(StringKey::Theme).to_string();
+        theme_dropdown.items = localized_theme_items(ctx.locale);
+        theme_dropdown.draw(canvas, DipRect::new(card.x + pad, y, rw, 34.0), theme, loc)?;
         y += 42.0;
 
-        for slider in [
-            &self.hud_scale_slider,
-            &self.opacity_slider,
-            &self.text_opacity_slider,
+        for (slider, title_key) in [
+            (&self.hud_scale_slider, StringKey::HUD_Scale),
+            (&self.opacity_slider, StringKey::Background_Opacity),
+            (&self.text_opacity_slider, StringKey::Text_Opacity),
         ] {
-            slider.draw(
+            let mut localized_slider = slider.clone();
+            localized_slider.title = ctx.tr(title_key).to_string();
+            localized_slider.draw(
                 canvas,
                 DipRect::new(card.x + pad, y, rw, 22.0),
                 DipRect::new(card.x + pad, y + 22.0, rw, 30.0),
@@ -452,7 +513,9 @@ impl HwViewSurface for OverlaySettingsView {
             sw.draw(canvas, DipRect::new(card.x + pad, y, rw, 28.0), theme, loc)?;
             y += 32.0;
         }
-        self.entry_gap_slider.draw(
+        let mut gap_slider = self.entry_gap_slider.clone();
+        gap_slider.title = ctx.tr(StringKey::Gap).to_string();
+        gap_slider.draw(
             canvas,
             DipRect::new(card.x + pad, y, rw, 22.0),
             DipRect::new(card.x + pad, y + 22.0, rw, 30.0),
@@ -488,5 +551,43 @@ mod tests {
         );
         assert_eq!(view.appearance.theme, OverlayTheme::MatchApplication);
         assert_eq!(view.appearance.effective_panel_opacity(), 0.72);
+    }
+
+    #[test]
+    fn overlay_theme_dropdown_labels_are_localized_across_all_7_locales() {
+        let mut view = OverlaySettingsView::new();
+        assert_eq!(
+            view.theme_dropdown.items[0],
+            preysense_i18n::get(Locale::EnUs, StringKey::Match_Application)
+        );
+        assert!(
+            !view
+                .theme_dropdown
+                .items
+                .iter()
+                .any(|s| s == "MatchApplication")
+        );
+
+        for locale in Locale::ALL {
+            let ctx = HwViewContext {
+                locale,
+                ..Default::default()
+            };
+            view.sync_locale(&ctx);
+            assert_eq!(view.theme_dropdown.items.len(), ALL_OVERLAY_THEMES.len());
+            for (idx, &theme) in ALL_OVERLAY_THEMES.iter().enumerate() {
+                assert_eq!(
+                    view.theme_dropdown.items[idx],
+                    overlay_theme_label(theme, &ctx)
+                );
+                assert!(!view.theme_dropdown.items[idx].is_empty());
+            }
+            let mut store = UiaTreeStore::new(Default::default(), 1);
+            view.register_uia(&mut store, &ctx, PxRect::new(0, 0, 520, 600));
+            assert_eq!(
+                store.get(2202).and_then(|n| n.value.as_deref()),
+                Some(overlay_theme_label(OverlayTheme::MatchApplication, &ctx))
+            );
+        }
     }
 }

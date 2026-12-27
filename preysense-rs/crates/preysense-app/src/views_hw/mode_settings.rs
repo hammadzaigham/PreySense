@@ -15,8 +15,9 @@ use std::time::Instant;
 use preysense_contracts::{GpuModeTile, PowerMode};
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{
-    Button, ButtonVariant, CpuPowerLimitSliderRow, ModeTile, RectangularSwitch, SettingDropdownRow,
-    SettingSliderRow, SettingSwitchRow, WindowFooterSurface, WindowTitleBar,
+    Button, ButtonVariant, CpuPowerLimitSliderRow, ModeTile, RectangularSwitch, SegmentedTabs,
+    SettingDropdownRow, SettingSliderRow, SettingSwitchRow, ThemedIcon, WindowFooterSurface,
+    WindowTitleBar,
 };
 use preysense_ui::dpi::{DipRect, PxRect};
 use preysense_ui::renderer::{
@@ -458,6 +459,64 @@ impl ModeSettingsView {
         self.gpu_power_cap.title = ctx.tr(StringKey::Power_Limit).to_string();
     }
 
+    fn windows_power_mode_card_height(&self) -> f32 {
+        if self.windows_power_mode_supported {
+            48.0 + if self.apply_windows_power_mode {
+                44.0
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        }
+    }
+
+    fn cpu_card_height(&self) -> f32 {
+        let mut cpu_h = 24.0;
+        if self.cpu_boost_supported {
+            cpu_h += 38.0 + if self.apply_cpu_boost { 42.0 } else { 0.0 };
+        }
+        if self.cpu_limits_supported {
+            cpu_h += 38.0 + if self.apply_cpu_limits { 188.0 } else { 0.0 };
+        }
+        if self.cpu_policy_supported {
+            cpu_h += 38.0
+                + if self.apply_cpu_policy {
+                    if self.hybrid_cpu { 124.0 } else { 64.0 }
+                } else {
+                    0.0
+                };
+        }
+        cpu_h
+    }
+
+    fn gpu_card_height(&self) -> f32 {
+        if self.gpu_limits_supported {
+            48.0 + if self.apply_gpu_limits { 72.0 } else { 0.0 }
+        } else {
+            0.0
+        }
+    }
+
+    fn global_tuning_card_height(&self) -> f32 {
+        let mut h = 44.0;
+        if self.tuning_settings_expanded {
+            if self.intel_epo_supported {
+                h += 52.0;
+            }
+            if self.thermal_limit_supported {
+                h += 38.0
+                    + if self.thermal_limit_editor.ui_state().details_expanded {
+                        68.0
+                    } else {
+                        0.0
+                    };
+            }
+            h += 60.0;
+        }
+        h
+    }
+
     fn build_gpu_tiles(&self, ctx: &HwViewContext) -> [ModeTile; 5] {
         let entries = [
             (
@@ -469,7 +528,7 @@ impl ModeSettingsView {
             (
                 GpuModeTile::Optimus,
                 ctx.tr(StringKey::Optimus),
-                "Lucide.Layers",
+                "Lucide.Monitor",
                 "Tuning.GpuTile.Optimus",
             ),
             (
@@ -515,55 +574,16 @@ impl HwViewSurface for ModeSettingsView {
         let mut h = SpacingTokens::TITLE_BAR_HEIGHT + 8.0;
         h += 54.0 + SpacingTokens::MAIN_SECTION_MARGIN; // mode selector card
         if self.windows_power_mode_supported {
-            h +=
-                48.0 + if self.apply_windows_power_mode {
-                    44.0
-                } else {
-                    0.0
-                } + 10.0;
+            h += self.windows_power_mode_card_height() + SpacingTokens::MAIN_SECTION_MARGIN;
         }
-        // Unified CPU card
-        let mut cpu_h = 24.0;
-        if self.cpu_boost_supported {
-            cpu_h += 38.0 + if self.apply_cpu_boost { 42.0 } else { 0.0 };
-        }
-        if self.cpu_limits_supported {
-            cpu_h += 38.0 + if self.apply_cpu_limits { 188.0 } else { 0.0 };
-        }
-        if self.cpu_policy_supported {
-            cpu_h += 38.0
-                + if self.apply_cpu_policy {
-                    if self.hybrid_cpu { 124.0 } else { 64.0 }
-                } else {
-                    0.0
-                };
-        }
-        h += cpu_h + SpacingTokens::MAIN_SECTION_MARGIN;
-
+        h += self.cpu_card_height() + SpacingTokens::MAIN_SECTION_MARGIN;
         if self.gpu_limits_supported {
-            h += 48.0 + if self.apply_gpu_limits { 72.0 } else { 0.0 } + 10.0;
+            h += self.gpu_card_height() + SpacingTokens::MAIN_SECTION_MARGIN;
         }
         if self.gpu_mux_supported {
             h += 108.0 + SpacingTokens::MAIN_SECTION_MARGIN;
         }
-
-        // Global Tuning Settings expander
-        h += 44.0;
-        if self.tuning_settings_expanded {
-            if self.intel_epo_supported {
-                h += 52.0;
-            }
-            if self.thermal_limit_supported {
-                h += 38.0
-                    + if self.thermal_limit_editor.ui_state().details_expanded {
-                        68.0
-                    } else {
-                        0.0
-                    };
-            }
-            h += 60.0;
-        }
-
+        h += self.global_tuning_card_height();
         h += SpacingTokens::WINDOW_FOOTER_MARGIN.vertical() + WindowFooterSurface::desired_height();
         h.min(ctx.max_work_height_dip())
     }
@@ -796,6 +816,92 @@ impl HwViewSurface for ModeSettingsView {
             None,
             None,
         );
+        if self.cpu_policy_supported {
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1015,
+                "Tuning.RowPCoreMaxFrequency",
+                ctx.tr(StringKey::PCore_Max_Frequency),
+                UiaControlKind::Slider,
+                origin_px,
+                self.apply_cpu_policy,
+                Some(self.p_core_max_freq.format_display_value()),
+                None,
+                Some(UiaRangeState {
+                    value: self.p_core_max_freq.draft_value,
+                    min: self.p_core_max_freq.min,
+                    max: self.p_core_max_freq.max,
+                    small_change: self.p_core_max_freq.small_change,
+                    large_change: self.p_core_max_freq.large_change,
+                }),
+                None,
+            );
+            if self.hybrid_cpu {
+                push_uia_node(
+                    store,
+                    root_id,
+                    &mut children,
+                    1016,
+                    "Tuning.RowECoreMaxFrequency",
+                    ctx.tr(StringKey::ECore_Max_Frequency),
+                    UiaControlKind::Slider,
+                    origin_px,
+                    self.apply_cpu_policy,
+                    Some(self.e_core_max_freq.format_display_value()),
+                    None,
+                    Some(UiaRangeState {
+                        value: self.e_core_max_freq.draft_value,
+                        min: self.e_core_max_freq.min,
+                        max: self.e_core_max_freq.max,
+                        small_change: self.e_core_max_freq.small_change,
+                        large_change: self.e_core_max_freq.large_change,
+                    }),
+                    None,
+                );
+            }
+        }
+        if self.intel_epo_supported && self.tuning_settings_expanded {
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1017,
+                "Tuning.IntelEpoToggle",
+                ctx.tr(StringKey::Intel_EPO_Ownership),
+                UiaControlKind::CheckBox,
+                origin_px,
+                self.hardware_tuning_enabled,
+                None,
+                Some(self.intel_epo_ownership_enabled),
+                None,
+                None,
+            );
+        }
+        if self.tuning_settings_expanded {
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1018,
+                "Tuning.AdapterPowerLimitSlider",
+                ctx.tr(StringKey::AC_Adapter_Power_Limit),
+                UiaControlKind::Slider,
+                origin_px,
+                self.hardware_tuning_enabled,
+                Some(self.adapter_power_limit_slider.format_display_value()),
+                None,
+                Some(UiaRangeState {
+                    value: self.adapter_power_limit_slider.draft_value,
+                    min: self.adapter_power_limit_slider.min,
+                    max: self.adapter_power_limit_slider.max,
+                    small_change: 1.0,
+                    large_change: 1.0,
+                }),
+                None,
+            );
+        }
         for (idx, (id, key)) in [
             ("Tuning.BtnReset", StringKey::Reset),
             ("Tuning.BtnApply", StringKey::Apply),
@@ -867,7 +973,13 @@ impl HwViewSurface for ModeSettingsView {
         // Mode selector card
         let mode_card = standard_content_rect(bounds, y, 54.0);
         canvas.fill_rounded_rect(mode_card, RadiiTokens::CARD, theme.card_bg)?;
-        self.mode_dropdown.draw(
+        let mut mode_dd = self.mode_dropdown.clone();
+        mode_dd.title = ctx.tr(StringKey::Performance_Mode).to_string();
+        mode_dd.items = PowerMode::ALL
+            .iter()
+            .map(|&m| power_mode_label(m, ctx).to_string())
+            .collect();
+        mode_dd.draw(
             canvas,
             mode_card.inset(preysense_ui::dpi::Thickness::uniform(pad)),
             theme,
@@ -875,74 +987,225 @@ impl HwViewSurface for ModeSettingsView {
         )?;
         y = mode_card.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
 
-        // Unified CPU card
-        let cpu_body_h = if self.apply_cpu_limits { 188.0 } else { 0.0 };
-        let cpu_card = standard_content_rect(bounds, y, 48.0 + cpu_body_h);
+        // Windows Power Mode card
+        if self.windows_power_mode_supported {
+            let wm_card = standard_content_rect(bounds, y, self.windows_power_mode_card_height());
+            canvas.fill_rounded_rect(wm_card, RadiiTokens::CARD, theme.card_bg)?;
+            let rw = wm_card.width - pad * 2.0;
+            let wm_sw = SettingSwitchRow {
+                title: ctx.tr(StringKey::Windows_Power_Mode).to_string(),
+                icon_key: Some("Lucide.Zap"),
+                warning_tooltip: None,
+                switch: RectangularSwitch {
+                    checked: self.apply_windows_power_mode,
+                    on_text: None,
+                    off_text: None,
+                    state: Default::default(),
+                    automation_id: "EnableWindowsPowerMode".to_string(),
+                },
+            };
+            let wsr = DipRect::new(wm_card.x + pad, wm_card.y + pad, rw, 24.0);
+            wm_sw.draw(canvas, wsr, theme, loc)?;
+            if self.apply_windows_power_mode {
+                draw_separator(canvas, wm_card.x + pad, wsr.bottom() + 6.0, rw, theme)?;
+                let wm_tabs = SegmentedTabs {
+                    labels: vec![
+                        ctx.tr(StringKey::Windows_Power_Efficiency).to_string(),
+                        ctx.tr(StringKey::Balanced).to_string(),
+                        ctx.tr(StringKey::Windows_Power_Performance).to_string(),
+                    ],
+                    selected_index: match self.windows_power_mode {
+                        WindowsPowerModeChoice::BestPowerEfficiency => 0,
+                        WindowsPowerModeChoice::Balanced => 1,
+                        WindowsPowerModeChoice::BestPerformance => 2,
+                    },
+                    gap_dip: 0.0,
+                    states: vec![Default::default(); 3],
+                };
+                wm_tabs.draw(
+                    canvas,
+                    DipRect::new(wm_card.x + pad, wsr.bottom() + 12.0, rw, 38.0),
+                    theme,
+                    loc,
+                )?;
+            }
+            y = wm_card.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
+        }
+
+        // Unified CPU card (Boost / Power Limits / Frequency & Scheduling)
+        let cpu_card = standard_content_rect(bounds, y, self.cpu_card_height());
         canvas.fill_rounded_rect(cpu_card, RadiiTokens::CARD, theme.card_bg)?;
-        let cpu_sw = SettingSwitchRow {
-            title: ctx.tr(StringKey::CPU_Power_Limits).to_string(),
-            icon_key: Some("Lucide.Cpu"),
-            warning_tooltip: self.intel_epo_conflict_warning.clone(),
-            switch: RectangularSwitch {
-                checked: self.apply_cpu_limits,
-                on_text: None,
-                off_text: None,
-                state: Default::default(),
-                automation_id: "EnableCpuPowerLimits".to_string(),
-            },
-        };
-        let sw_rect = DipRect::new(
-            cpu_card.x + pad,
-            cpu_card.y + pad,
-            cpu_card.width - pad * 2.0,
-            24.0,
-        );
-        cpu_sw.draw(canvas, sw_rect, theme, loc)?;
-        if self.apply_cpu_limits {
-            draw_separator(
+        let cpu_rw = cpu_card.width - pad * 2.0;
+        let mut cy = cpu_card.y + pad;
+        let mut drew_cpu_section = false;
+
+        if self.cpu_boost_supported {
+            let boost_sw = SettingSwitchRow {
+                title: ctx.tr(StringKey::CPU_Boost_Tuning).to_string(),
+                icon_key: Some("Lucide.Rocket"),
+                warning_tooltip: None,
+                switch: RectangularSwitch {
+                    checked: self.apply_cpu_boost,
+                    on_text: None,
+                    off_text: None,
+                    state: Default::default(),
+                    automation_id: "EnableCpuBoost".to_string(),
+                },
+            };
+            boost_sw.draw(
                 canvas,
-                cpu_card.x + pad,
-                sw_rect.bottom() + 8.0,
-                cpu_card.width - pad * 2.0,
-                theme,
-            )?;
-            let mut ry = sw_rect.bottom() + 14.0;
-            let rw = cpu_card.width - pad * 2.0;
-            self.pl1_row.slider.draw(
-                canvas,
-                DipRect::new(cpu_card.x + pad, ry, rw, 22.0),
-                DipRect::new(cpu_card.x + pad, ry + 22.0, rw, 30.0),
+                DipRect::new(cpu_card.x + pad, cy, cpu_rw, 24.0),
                 theme,
                 loc,
             )?;
-            ry += 56.0;
-            self.pl2_row.slider.draw(
+            cy += 38.0;
+            if self.apply_cpu_boost {
+                let boost_dd = SettingDropdownRow {
+                    title: ctx.tr(StringKey::CPU_Boost).to_string(),
+                    state_text: String::new(),
+                    is_overridden: false,
+                    items: vec![
+                        ctx.tr(StringKey::Disabled).to_string(),
+                        ctx.tr(StringKey::Enabled).to_string(),
+                        ctx.tr(StringKey::Aggressive).to_string(),
+                    ],
+                    selected_index: self.cpu_boost_mode.unwrap_or(1).min(2) as usize,
+                    min_dropdown_width: 160.0,
+                    popup_open: false,
+                    can_reset: false,
+                    state: Default::default(),
+                    automation_id: "Tuning.ComboCpuBoost".to_string(),
+                };
+                boost_dd.draw(
+                    canvas,
+                    DipRect::new(cpu_card.x + pad, cy, cpu_rw, 34.0),
+                    theme,
+                    loc,
+                )?;
+                cy += 42.0;
+            }
+            drew_cpu_section = true;
+        }
+
+        if self.cpu_limits_supported {
+            if drew_cpu_section {
+                draw_separator(canvas, cpu_card.x + pad, cy - 6.0, cpu_rw, theme)?;
+            }
+            let cpu_sw = SettingSwitchRow {
+                title: ctx.tr(StringKey::CPU_Power_Limits).to_string(),
+                icon_key: Some("Lucide.Cpu"),
+                warning_tooltip: self.intel_epo_conflict_warning.clone(),
+                switch: RectangularSwitch {
+                    checked: self.apply_cpu_limits,
+                    on_text: None,
+                    off_text: None,
+                    state: Default::default(),
+                    automation_id: "EnableCpuPowerLimits".to_string(),
+                },
+            };
+            cpu_sw.draw(
                 canvas,
-                DipRect::new(cpu_card.x + pad, ry, rw, 22.0),
-                DipRect::new(cpu_card.x + pad, ry + 22.0, rw, 30.0),
+                DipRect::new(cpu_card.x + pad, cy, cpu_rw, 24.0),
                 theme,
                 loc,
             )?;
-            ry += 56.0;
-            self.tau_slider.draw(
+            cy += 38.0;
+            if self.apply_cpu_limits {
+                draw_separator(canvas, cpu_card.x + pad, cy - 6.0, cpu_rw, theme)?;
+                let mut pl1 = self.pl1_row.slider.clone();
+                pl1.title = ctx.tr(StringKey::Sustained_Long_Power_PL1).to_string();
+                pl1.draw(
+                    canvas,
+                    DipRect::new(cpu_card.x + pad, cy, cpu_rw, 22.0),
+                    DipRect::new(cpu_card.x + pad, cy + 22.0, cpu_rw, 30.0),
+                    theme,
+                    loc,
+                )?;
+                cy += 56.0;
+                let mut pl2 = self.pl2_row.slider.clone();
+                pl2.title = ctx.tr(StringKey::Burst_Peak_Power_PL2).to_string();
+                pl2.draw(
+                    canvas,
+                    DipRect::new(cpu_card.x + pad, cy, cpu_rw, 22.0),
+                    DipRect::new(cpu_card.x + pad, cy + 22.0, cpu_rw, 30.0),
+                    theme,
+                    loc,
+                )?;
+                cy += 56.0;
+                let mut tau = self.tau_slider.clone();
+                tau.title = ctx.tr(StringKey::Turbo_Time_Limit_Tau).to_string();
+                tau.draw(
+                    canvas,
+                    DipRect::new(cpu_card.x + pad, cy, cpu_rw, 22.0),
+                    DipRect::new(cpu_card.x + pad, cy + 22.0, cpu_rw, 30.0),
+                    theme,
+                    loc,
+                )?;
+                cy += 76.0;
+            }
+            drew_cpu_section = true;
+        }
+
+        if self.cpu_policy_supported {
+            if drew_cpu_section {
+                draw_separator(canvas, cpu_card.x + pad, cy - 6.0, cpu_rw, theme)?;
+            }
+            let freq_sw = SettingSwitchRow {
+                title: ctx.tr(StringKey::CPU_Frequency_And_Scheduling).to_string(),
+                icon_key: Some("Lucide.Activity"),
+                warning_tooltip: None,
+                switch: RectangularSwitch {
+                    checked: self.apply_cpu_policy,
+                    on_text: None,
+                    off_text: None,
+                    state: Default::default(),
+                    automation_id: "EnableCpuFrequency".to_string(),
+                },
+            };
+            freq_sw.draw(
                 canvas,
-                DipRect::new(cpu_card.x + pad, ry, rw, 22.0),
-                DipRect::new(cpu_card.x + pad, ry + 22.0, rw, 30.0),
+                DipRect::new(cpu_card.x + pad, cy, cpu_rw, 24.0),
                 theme,
                 loc,
             )?;
+            cy += 38.0;
+            if self.apply_cpu_policy {
+                let mut p_core = self.p_core_max_freq.clone();
+                p_core.title = ctx.tr(StringKey::PCore_Max_Frequency).to_string();
+                p_core.zero_value_text = Some(ctx.tr(StringKey::Frequency_Unlimited).to_string());
+                p_core.draw(
+                    canvas,
+                    DipRect::new(cpu_card.x + pad, cy, cpu_rw, 22.0),
+                    DipRect::new(cpu_card.x + pad, cy + 22.0, cpu_rw, 30.0),
+                    theme,
+                    loc,
+                )?;
+                cy += 58.0;
+                if self.hybrid_cpu {
+                    let mut e_core = self.e_core_max_freq.clone();
+                    e_core.title = ctx.tr(StringKey::ECore_Max_Frequency).to_string();
+                    e_core.zero_value_text =
+                        Some(ctx.tr(StringKey::Frequency_Unlimited).to_string());
+                    e_core.draw(
+                        canvas,
+                        DipRect::new(cpu_card.x + pad, cy, cpu_rw, 22.0),
+                        DipRect::new(cpu_card.x + pad, cy + 22.0, cpu_rw, 30.0),
+                        theme,
+                        loc,
+                    )?;
+                }
+            }
         }
         y = cpu_card.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
 
         // GPU Power Limit card
         if self.gpu_limits_supported {
-            let gpu_body_h = if self.apply_gpu_limits { 64.0 } else { 0.0 };
-            let gpu_card = standard_content_rect(bounds, y, 48.0 + gpu_body_h);
+            let gpu_card = standard_content_rect(bounds, y, self.gpu_card_height());
             canvas.fill_rounded_rect(gpu_card, RadiiTokens::CARD, theme.card_bg)?;
             let gpu_sw = SettingSwitchRow {
                 title: ctx.tr(StringKey::GPU_Power_Limit).to_string(),
                 icon_key: Some("Lucide.CircuitBoard"),
-                warning_tooltip: None,
+                warning_tooltip: self.gpu_override_warning.clone(),
                 switch: RectangularSwitch {
                     checked: self.apply_gpu_limits,
                     on_text: None,
@@ -960,10 +1223,12 @@ impl HwViewSurface for ModeSettingsView {
             gpu_sw.draw(canvas, gsr, theme, loc)?;
             if self.apply_gpu_limits {
                 let rw = gpu_card.width - pad * 2.0;
-                self.gpu_power_cap.draw(
+                let mut gpu_cap = self.gpu_power_cap.clone();
+                gpu_cap.title = ctx.tr(StringKey::Power_Limit).to_string();
+                gpu_cap.draw(
                     canvas,
-                    DipRect::new(gpu_card.x + pad, gsr.bottom() + 8.0, rw, 22.0),
-                    DipRect::new(gpu_card.x + pad, gsr.bottom() + 30.0, rw, 30.0),
+                    DipRect::new(gpu_card.x + pad, gsr.bottom() + 10.0, rw, 22.0),
+                    DipRect::new(gpu_card.x + pad, gsr.bottom() + 32.0, rw, 30.0),
                     theme,
                     loc,
                 )?;
@@ -1001,6 +1266,209 @@ impl HwViewSurface for ModeSettingsView {
             }
             y = mux_card.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
         }
+
+        // Collapsible Global Tuning Settings expander
+        let global_card = standard_content_rect(bounds, y, self.global_tuning_card_height());
+        canvas.fill_rounded_rect(global_card, RadiiTokens::CARD, theme.card_bg)?;
+        let grw = global_card.width - pad * 2.0;
+        let chevron = if self.tuning_settings_expanded {
+            "Lucide.ChevronDown"
+        } else {
+            "Lucide.ChevronRight"
+        };
+        ThemedIcon::stroke(chevron).draw(
+            canvas,
+            DipRect::new(global_card.x + pad, global_card.y + 15.0, 14.0, 14.0),
+            theme.text_muted,
+        )?;
+        draw_section_heading(
+            canvas,
+            DipRect::new(
+                global_card.x + pad + 20.0,
+                global_card.y + 10.0,
+                grw - 20.0,
+                24.0,
+            ),
+            ctx.tr(StringKey::Tuning_Settings),
+            theme,
+            loc,
+        )?;
+        if self.tuning_settings_expanded {
+            let mut gy = global_card.y + 44.0;
+            if self.intel_epo_supported {
+                draw_separator(canvas, global_card.x + pad, gy, grw, theme)?;
+                gy += 6.0;
+                let epo_sw = SettingSwitchRow {
+                    title: ctx.tr(StringKey::Intel_EPO_Ownership).to_string(),
+                    icon_key: Some("Lucide.ShieldCheck"),
+                    warning_tooltip: self.intel_epo_override_stale.then(|| {
+                        ctx.tr(StringKey::Intel_EPO_Override_Stale_Warning)
+                            .to_string()
+                    }),
+                    switch: RectangularSwitch {
+                        checked: self.intel_epo_ownership_enabled,
+                        on_text: None,
+                        off_text: None,
+                        state: preysense_ui::controls::InteractionState {
+                            disabled: !self.hardware_tuning_enabled,
+                            ..Default::default()
+                        },
+                        automation_id: "Tuning.IntelEpoToggle".to_string(),
+                    },
+                };
+                epo_sw.draw(
+                    canvas,
+                    DipRect::new(global_card.x + pad, gy, grw, 26.0),
+                    theme,
+                    loc,
+                )?;
+                if !self.intel_epo_status_text.is_empty() {
+                    let cap_fmt = TextFormatKey::new(
+                        TypographyTokens::FONT_FAMILY,
+                        TypographyTokens::FONT_SIZE_CAPTION,
+                        TextWeight::Normal,
+                        loc,
+                    )
+                    .with_align(TextAlign::Leading, VerticalAlign::Center)
+                    .with_ellipsis(true);
+                    canvas.draw_text(
+                        &self.intel_epo_status_text,
+                        DipRect::new(global_card.x + pad, gy + 26.0, grw, 16.0),
+                        &cap_fmt,
+                        theme.text_secondary,
+                        None,
+                    )?;
+                }
+                gy += 46.0;
+            }
+            if self.thermal_limit_supported {
+                draw_separator(canvas, global_card.x + pad, gy, grw, theme)?;
+                gy += 6.0;
+                let prochot_ui = self.thermal_limit_editor.ui_state();
+                let prochot_sw = SettingSwitchRow {
+                    title: ctx.tr(StringKey::CPU_Thermal_Limit).to_string(),
+                    icon_key: Some("Lucide.Thermometer"),
+                    warning_tooltip: None,
+                    switch: RectangularSwitch {
+                        checked: prochot_ui.toggle_checked,
+                        on_text: None,
+                        off_text: None,
+                        state: preysense_ui::controls::InteractionState {
+                            disabled: !self.thermal_limit_editor.can_set(),
+                            ..Default::default()
+                        },
+                        automation_id: "Tuning.CpuThermalLimitToggle".to_string(),
+                    },
+                };
+                prochot_sw.draw(
+                    canvas,
+                    DipRect::new(global_card.x + pad, gy, grw, 26.0),
+                    theme,
+                    loc,
+                )?;
+                gy += 32.0;
+                if prochot_ui.details_expanded {
+                    let left_fmt = TextFormatKey::new(
+                        TypographyTokens::FONT_FAMILY,
+                        TypographyTokens::FONT_SIZE_CAPTION,
+                        TextWeight::Normal,
+                        loc,
+                    )
+                    .with_align(TextAlign::Leading, VerticalAlign::Center)
+                    .with_ellipsis(true);
+                    let right_fmt = TextFormatKey::new(
+                        TypographyTokens::FONT_FAMILY,
+                        TypographyTokens::FONT_SIZE_CONTROL,
+                        TextWeight::SemiBold,
+                        loc,
+                    )
+                    .with_tabular(true)
+                    .with_align(TextAlign::Trailing, VerticalAlign::Center);
+                    let info = format!(
+                        "{} · {}",
+                        preysense_i18n::format_key(
+                            ctx.locale,
+                            StringKey::CPU_Thermal_Limit_Prochot_0,
+                            &[preysense_i18n::EM_DASH],
+                        ),
+                        preysense_i18n::format_key(
+                            ctx.locale,
+                            StringKey::CPU_Thermal_Limit_Tj_Max_0,
+                            &[preysense_i18n::EM_DASH],
+                        ),
+                    );
+                    canvas.draw_text(
+                        &info,
+                        DipRect::new(global_card.x + pad, gy, (grw - 64.0).max(0.0), 20.0),
+                        &left_fmt,
+                        theme.text_secondary,
+                        None,
+                    )?;
+                    canvas.draw_text(
+                        &format!("{} °C", prochot_ui.draft_target_c),
+                        DipRect::new(global_card.x + pad + grw - 64.0, gy, 64.0, 20.0),
+                        &right_fmt,
+                        theme.text_primary,
+                        None,
+                    )?;
+                    gy += 24.0;
+                    let slider_w = (grw - 72.0).max(40.0);
+                    let mut p_slider =
+                        SettingSliderRow::new("", 70.0, 105.0, prochot_ui.draft_target_c as f64);
+                    p_slider.unit = "°C".to_string();
+                    p_slider.state.disabled = !self.thermal_limit_editor.can_set();
+                    p_slider.draw(
+                        canvas,
+                        DipRect::new(global_card.x + pad, gy, 0.0, 0.0),
+                        DipRect::new(global_card.x + pad, gy + 2.0, slider_w, 30.0),
+                        theme,
+                        loc,
+                    )?;
+                    let mut reset_btn = Button::new("", ButtonVariant::IconOnly);
+                    reset_btn.icon_key = Some("Lucide.RotateCcw");
+                    reset_btn.tooltip =
+                        Some(ctx.tr(StringKey::CPU_Thermal_Limit_Reset).to_string());
+                    reset_btn.state.disabled = !prochot_ui.reset_enabled;
+                    reset_btn.draw(
+                        canvas,
+                        DipRect::new(global_card.x + pad + slider_w + 8.0, gy + 3.0, 28.0, 28.0),
+                        theme,
+                        loc,
+                    )?;
+                    let mut save_btn = Button::new(
+                        "",
+                        if prochot_ui.save_enabled {
+                            ButtonVariant::Primary
+                        } else {
+                            ButtonVariant::IconOnly
+                        },
+                    );
+                    save_btn.icon_key = Some("Lucide.Save");
+                    save_btn.tooltip = Some(ctx.tr(StringKey::CPU_Thermal_Limit_Save).to_string());
+                    save_btn.state.disabled = !prochot_ui.save_enabled;
+                    save_btn.draw(
+                        canvas,
+                        DipRect::new(global_card.x + pad + slider_w + 42.0, gy + 3.0, 28.0, 28.0),
+                        theme,
+                        loc,
+                    )?;
+                    gy += 44.0;
+                }
+            }
+            draw_separator(canvas, global_card.x + pad, gy, grw, theme)?;
+            gy += 4.0;
+            let mut adapter_slider = self.adapter_power_limit_slider.clone();
+            adapter_slider.title = ctx.tr(StringKey::AC_Adapter_Power_Limit).to_string();
+            adapter_slider.state.disabled = !self.hardware_tuning_enabled;
+            adapter_slider.draw(
+                canvas,
+                DipRect::new(global_card.x + pad, gy, grw, 22.0),
+                DipRect::new(global_card.x + pad, gy + 22.0, grw, 30.0),
+                theme,
+                loc,
+            )?;
+        }
+        y = global_card.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
 
         // Footer verification text
         if let Some(ref msg) = self.verification_text {
