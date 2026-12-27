@@ -857,38 +857,21 @@ impl EnekRgbProtocol {
 
     /// Encodes 4-zone static colors, collapsing uniform colors to a single `0x0F` report.
     pub fn encode_static_zones(colors: &[LightingRgb; 4], brightness: u8) -> Vec<[u8; 11]> {
+        Self::static_zone_reports(colors, brightness).collect()
+    }
+
+    pub(crate) fn static_zone_reports(
+        colors: &[LightingRgb; 4],
+        brightness: u8,
+    ) -> impl Iterator<Item = [u8; 11]> {
         let bri = brightness.min(100);
-        if bri == 0 {
-            return vec![Self::encode_feature_report(
-                Self::TARGET_KEYBOARD,
-                Self::EFFECT_STATIC,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0x0F,
-            )];
-        }
-        let first = colors[0];
-        if colors.iter().all(|&c| c == first) {
-            return vec![Self::encode_feature_report(
-                Self::TARGET_KEYBOARD,
-                Self::EFFECT_STATIC,
-                bri,
-                0,
-                0,
-                first.r,
-                first.g,
-                first.b,
-                0x0F,
-            )];
-        }
+        let uniform = bri == 0 || colors.iter().all(|&c| c == colors[0]);
         colors
             .iter()
+            .take(if uniform { 1 } else { 4 })
             .enumerate()
-            .map(|(i, c)| {
+            .map(move |(i, &color)| {
+                let c = if bri == 0 { LightingRgb::BLACK } else { color };
                 Self::encode_feature_report(
                     Self::TARGET_KEYBOARD,
                     Self::EFFECT_STATIC,
@@ -898,10 +881,9 @@ impl EnekRgbProtocol {
                     c.r,
                     c.g,
                     c.b,
-                    Self::ZONE_MASKS[i],
+                    if uniform { 0x0F } else { Self::ZONE_MASKS[i] },
                 )
             })
-            .collect()
     }
 
     pub fn encode_dynamic_effect(
@@ -1156,7 +1138,7 @@ struct LayoutEntry {
 }
 
 struct OemCatalog {
-    layouts: HashMap<String, LayoutEntry>,
+    layouts: HashMap<(OemUsbKeyboardFamily, u16), LayoutEntry>,
     modes: HashMap<OemUsbKeyboardFamily, Vec<OemUsbHardwareMode>>,
 }
 
@@ -1205,9 +1187,9 @@ fn load_oem_catalog() -> &'static OemCatalog {
                 .and_then(|v| v.as_array())
                 .expect("Acer keys array"),
         );
-        for pid in ["0117", "011a", "0119"] {
+        for pid in [0x0117, 0x011A, 0x0119] {
             layouts.insert(
-                format!("Acer:{pid}"),
+                (OemUsbKeyboardFamily::Acer, pid),
                 build_entry(OemUsbKeyboardFamily::Acer, acer_keys.clone()),
             );
         }
@@ -1218,14 +1200,17 @@ fn load_oem_catalog() -> &'static OemCatalog {
                 .expect("Darfon keys array"),
         );
         layouts.insert(
-            "Darfon:ba51".into(),
+            (OemUsbKeyboardFamily::Darfon, 0xBA51),
             build_entry(OemUsbKeyboardFamily::Darfon, darfon_keys),
         );
         if let Some(sunrex) = root.get("Sunrex").and_then(|v| v.as_object()) {
             for (pid, arr) in sunrex {
                 if let Some(items) = arr.as_array() {
                     layouts.insert(
-                        format!("Sunrex:{pid}"),
+                        (
+                            OemUsbKeyboardFamily::Sunrex,
+                            u16::from_str_radix(pid, 16).expect("embedded Sunrex PID"),
+                        ),
                         build_entry(OemUsbKeyboardFamily::Sunrex, read_keys(items)),
                     );
                 }
@@ -1300,14 +1285,10 @@ impl OemUsbLightingProtocol {
         }
     }
 
-    fn layout_id(family: OemUsbKeyboardFamily, product_id: u16) -> String {
-        format!("{}:{product_id:04x}", family.as_str())
-    }
-
     pub fn is_known_product(family: OemUsbKeyboardFamily, product_id: u16) -> bool {
         load_oem_catalog()
             .layouts
-            .contains_key(&Self::layout_id(family, product_id))
+            .contains_key(&(family, product_id))
     }
 
     fn layout_entry(
@@ -1316,7 +1297,7 @@ impl OemUsbLightingProtocol {
     ) -> Result<&'static LayoutEntry, String> {
         load_oem_catalog()
             .layouts
-            .get(&Self::layout_id(family, product_id))
+            .get(&(family, product_id))
             .ok_or_else(|| {
                 format!(
                     "No verified {} layout for product {product_id:04X}",
@@ -1849,7 +1830,9 @@ pub struct LightingModeInfo {
 impl LightingModeInfo {
     pub fn native_speed(percent: i32, min: i32, max: i32) -> i32 {
         if max > min {
-            min + (((max - min) as f64) * percent.clamp(0, 100) as f64 / 100.0).round() as i32
+            (min as f64
+                + ((max as f64 - min as f64) * percent.clamp(0, 100) as f64 / 100.0).round())
+                as i32
         } else {
             min
         }

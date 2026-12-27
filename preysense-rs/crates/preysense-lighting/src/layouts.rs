@@ -1247,6 +1247,7 @@ impl OemKeyBridge {
         oem_colors: &mut [LightingRgb],
     ) {
         let count = oem_colors.len().min(oem_index_to_frame_cell.len());
+        oem_colors[count..].fill(LightingRgb::BLACK);
         for i in 0..count {
             let cell = oem_index_to_frame_cell[i];
             oem_colors[i] = if cell >= 0 && (cell as usize) < frame_cells.len() {
