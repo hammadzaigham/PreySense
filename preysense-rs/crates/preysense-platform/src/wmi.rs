@@ -35,6 +35,8 @@ pub enum WmiError {
     ComInit(String),
     #[error("WMI connection to '{namespace}' failed: {message}")]
     Connect { namespace: String, message: String },
+    #[error("WMI operation '{operation}' timed out and may still be in flight")]
+    Stalled { operation: &'static str },
     #[error("WMI operation '{operation}' failed: {message}")]
     Operation {
         operation: &'static str,
@@ -68,6 +70,14 @@ impl WmiValue {
             Self::U64(v) => Some(v),
             Self::I32(v) if v >= 0 => Some(v as u64),
             Self::I64(v) if v >= 0 => Some(v as u64),
+            // CIM_UINT64 commonly arrives as VT_BSTR, including on Acer providers.
+            Self::String(ref s) => {
+                let s = s.trim();
+                match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+                    Some(hex) => u64::from_str_radix(hex, 16).ok(),
+                    None => s.parse().ok(),
+                }
+            }
             _ => None,
         }
     }
@@ -173,14 +183,23 @@ pub trait WmiSession {
     ) -> Result<WmiObject, WmiError>;
 }
 
-const WMI_TIMEOUT: Duration = Duration::from_secs(5);
+/// Build a relative object path from a trusted class and a raw provider key.
+pub fn instance_path(class: &str, instance_name: &str) -> Result<String, WmiError> {
+    if instance_name.trim().is_empty() || instance_name.chars().any(char::is_control) {
+        return Err(WmiError::InvalidArgument("Invalid WMI InstanceName".into()));
+    }
+    let escaped = instance_name
+        .replace('\\', "\\\\")
+        .replace('\'', "\\'")
+        .replace('"', "\\\"");
+    Ok(format!("{class}.InstanceName='{escaped}'"))
+}
+
+pub const WMI_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn check_status(operation: &'static str, hr: HRESULT) -> Result<(), WmiError> {
     if hr.0 == WBEM_S_TIMEDOUT.0 {
-        return Err(WmiError::Operation {
-            operation,
-            message: "WMI wait timed out".into(),
-        });
+        return Err(WmiError::Stalled { operation });
     }
     hr.ok().map_err(|e| WmiError::Operation {
         operation,
@@ -410,9 +429,8 @@ impl WmiSession for NativeWmiClient {
             let mut returned = 0u32;
             let wait = WMI_TIMEOUT.saturating_sub(started.elapsed()).as_millis() as i32;
             if wait == 0 {
-                return Err(WmiError::Operation {
+                return Err(WmiError::Stalled {
                     operation: "ExecQuery",
-                    message: "WMI query timed out".into(),
                 });
             }
             // SAFETY: Single-element output slice, bounded by the remaining query budget.
@@ -733,6 +751,35 @@ impl WmiSession for MockWmiSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bstr_uint64_accepts_decimal_and_hex_without_truncating_invalid_values() {
+        for (text, expected) in [
+            (" 18446744073709551615 ", Some(u64::MAX)),
+            (" 0x0f04\t", Some(0xf04)),
+            ("0XFF", Some(255)),
+            ("0x", None),
+            ("", None),
+            ("-1", None),
+            ("not a number", None),
+            ("18446744073709551616", None),
+            ("0x10000000000000000", None),
+        ] {
+            let value = WmiValue::from_variant(&OwnedVariant::from_bstr(text));
+            assert_eq!(value.as_u64(), expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn instance_keys_are_escaped_once_and_empty_or_control_keys_are_rejected() {
+        assert_eq!(
+            instance_path("AcerGamingFunction", r#"ACPI\A'B"C\1_0"#).unwrap(),
+            r#"AcerGamingFunction.InstanceName='ACPI\\A\'B\"C\\1_0'"#
+        );
+        for key in ["", "  ", "A\0B", "A\nB"] {
+            assert!(instance_path("APGeAction", key).is_err());
+        }
+    }
 
     #[test]
     fn query_timeout_and_failure_cannot_masquerade_as_end_of_data() {

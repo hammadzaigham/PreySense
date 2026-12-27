@@ -23,8 +23,8 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread;
 use std::time::Duration;
 
 use preysense_contracts::{
@@ -70,13 +70,15 @@ use preysense_gpu::power_gate::{
 };
 use preysense_gpu::raw_rm::{RuntimeRecovery, RuntimeTransport};
 use preysense_lighting::devices::OemLightingController;
-use preysense_lighting::transports::transport_gate;
+use preysense_lighting::transports::{AcerEcLightingCapabilities, transport_gate};
+use preysense_lighting::win32_adapters::WMI_SMBIOS_QUERY;
 use preysense_lighting::{EngineTickOutcome, UnifiedLightingEngine};
 use preysense_platform::com::ComGuard;
 use preysense_platform::hid::{CHICONY_SPECIAL_KEY_USAGE_PAGE, CHICONY_VENDOR_ID, HidFilter};
 use preysense_platform::power::{HardwareOperationGate, read_system_power_source};
 use preysense_platform::wmi::{
-    LcdOverdriveControl, NativeWmiClient, WmiError, WmiObject, WmiSession, WmiValue,
+    LcdOverdriveControl, NativeWmiClient, WMI_TIMEOUT, WmiError, WmiObject, WmiSession, WmiValue,
+    instance_path,
 };
 
 use crate::battery::{
@@ -128,8 +130,7 @@ const WMI_APGE_COOL_BOOST_STATE_QUERY: u64 = 0x0207;
 const WMI_APGE_COOL_BOOST_ENABLE: u64 = 0x10007;
 const WMI_APGE_COOL_BOOST_DISABLE: u64 = 0x0007;
 const WMI_APGE_KIND_COOL_BOOST: u8 = 1;
-const DEFAULT_WMI_GAMING_PATH: &str = "AcerGamingFunction.InstanceName='ACPI\\PNP0C14\\0'";
-const DEFAULT_WMI_APGE_PATH: &str = "APGeAction.InstanceName='ACPI\\PNP0C14\\0'";
+const DRIVER_RETRY_DELAY_MS: u64 = 5_000;
 const WMI_APGE_USB_CHARGING_QUERY: u64 = 0x04;
 const WMI_APGE_USB_STATE_ON: u64 = 0x0F;
 const WMI_APGE_USB_STATE_OFF: u64 = 0x1F;
@@ -145,6 +146,12 @@ pub trait SendWmiSession: WmiSession + Send {}
 impl<T: WmiSession + Send> SendWmiSession for T {}
 
 pub const DEFAULT_WMI_WORKER_QUEUE_CAPACITY: usize = 16;
+const WMI_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(250);
+
+// Battery and lighting can own separate MTA sessions. Serialize native Acer
+// requests across them, including connection, and fail closed after a timeout.
+static ACER_WMI_GATE: Mutex<()> = Mutex::new(());
+static ACER_WMI_STALLED: OnceLock<()> = OnceLock::new();
 
 type WmiWorkerFactory = Box<dyn FnOnce() -> Result<Box<dyn WmiSession>, WmiError> + Send>;
 
@@ -168,25 +175,27 @@ enum WmiWorkerRequest {
         inputs: Vec<(String, WmiValue)>,
         reply: SyncSender<Result<WmiObject, WmiError>>,
     },
-    Shutdown,
 }
 
 struct WmiWorkerHandle {
     tx: SyncSender<WmiWorkerRequest>,
-    join: JoinHandle<()>,
+    stopped: Receiver<()>,
 }
 
 /// Lazy single-threaded MTA COM WMI session proxy implementing [`SendWmiSession`].
 ///
 /// Defers all thread, channel, and COM allocations until the first query, executes every
-/// `WmiSession` operation serially on that dedicated MTA worker thread, and sends `Shutdown`
-/// and joins cleanly on [`Drop`].
+/// operation serially there, and bounds shutdown even if COM never returns.
 pub struct ThreadedMtaWmiSession {
     namespace: Cow<'static, str>,
     factory: Option<WmiWorkerFactorySource>,
     worker: Option<WmiWorkerHandle>,
     queue_capacity: usize,
     init_failed_permanently: bool,
+    stalled: bool,
+    timeout: Duration,
+    gaming_path: Option<String>,
+    apge_path: Option<String>,
 }
 
 impl fmt::Debug for ThreadedMtaWmiSession {
@@ -202,13 +211,9 @@ impl fmt::Debug for ThreadedMtaWmiSession {
 impl ThreadedMtaWmiSession {
     /// Creates a lazy native WMI proxy for `namespace` with zero allocations for `&'static str`.
     pub fn new(namespace: impl Into<Cow<'static, str>>) -> Self {
-        Self {
-            namespace: namespace.into(),
-            factory: Some(WmiWorkerFactorySource::Native),
-            worker: None,
-            queue_capacity: DEFAULT_WMI_WORKER_QUEUE_CAPACITY,
-            init_failed_permanently: false,
-        }
+        let mut proxy = Self::acer_wmi();
+        proxy.namespace = namespace.into();
+        proxy
     }
 
     /// Creates a lazy native WMI proxy targeting Acer's `root\wmi` namespace with zero allocations.
@@ -219,6 +224,10 @@ impl ThreadedMtaWmiSession {
             worker: None,
             queue_capacity: DEFAULT_WMI_WORKER_QUEUE_CAPACITY,
             init_failed_permanently: false,
+            stalled: false,
+            timeout: WMI_TIMEOUT,
+            gaming_path: None,
+            apge_path: None,
         }
     }
 
@@ -229,15 +238,11 @@ impl ThreadedMtaWmiSession {
         F: FnOnce() -> Result<S, WmiError> + Send + 'static,
         S: WmiSession + 'static,
     {
-        Self {
-            namespace: namespace.into(),
-            factory: Some(WmiWorkerFactorySource::Custom(Box::new(move || {
-                factory().map(|s| Box::new(s) as Box<dyn WmiSession>)
-            }))),
-            worker: None,
-            queue_capacity: DEFAULT_WMI_WORKER_QUEUE_CAPACITY,
-            init_failed_permanently: false,
-        }
+        let mut proxy = Self::new(namespace);
+        proxy.factory = Some(WmiWorkerFactorySource::Custom(Box::new(move || {
+            factory().map(|s| Box::new(s) as Box<dyn WmiSession>)
+        })));
+        proxy
     }
 
     pub fn is_worker_running(&self) -> bool {
@@ -268,10 +273,12 @@ impl ThreadedMtaWmiSession {
         let (tx, rx) = mpsc::sync_channel::<WmiWorkerRequest>(self.queue_capacity.max(1));
         let (init_tx, init_rx) = mpsc::sync_channel::<Result<(), WmiError>>(1);
         let ns = self.namespace.to_string();
-        let join = thread::Builder::new()
+        let (stopped_tx, stopped) = mpsc::sync_channel(1);
+        thread::Builder::new()
             .name("preysense-wmi-mta".into())
             .spawn(move || {
                 run_wmi_mta_worker(ns, source, rx, init_tx);
+                let _ = stopped_tx.try_send(());
             })
             .map_err(|e| {
                 if is_custom {
@@ -280,20 +287,21 @@ impl ThreadedMtaWmiSession {
                 WmiError::ComInit(format!("Failed to spawn WMI MTA worker thread: {e}"))
             })?;
 
-        match init_rx.recv() {
+        match init_rx.recv_timeout(self.timeout) {
             Ok(Ok(())) => {
-                self.worker = Some(WmiWorkerHandle { tx, join });
+                self.worker = Some(WmiWorkerHandle { tx, stopped });
                 Ok(())
             }
             Ok(Err(err)) => {
-                let _ = join.join();
                 if is_custom {
                     self.init_failed_permanently = true;
                 }
                 Err(err)
             }
-            Err(_) => {
-                let _ = join.join();
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(WmiError::Stalled {
+                operation: "Connect",
+            }),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
                 if is_custom {
                     self.init_failed_permanently = true;
                 }
@@ -309,11 +317,48 @@ impl ThreadedMtaWmiSession {
         operation: &'static str,
         build_req: impl FnOnce(SyncSender<Result<T, WmiError>>) -> WmiWorkerRequest,
     ) -> Result<T, WmiError> {
+        if self.stalled {
+            return Err(WmiError::Stalled { operation });
+        }
+        let native_acer = matches!(self.factory, Some(WmiWorkerFactorySource::Native))
+            && self.namespace.eq_ignore_ascii_case(wmi_defs::NAMESPACE);
+        let _gate = if native_acer {
+            let guard =
+                preysense_platform::try_lock_unpoisoned(&ACER_WMI_GATE).ok_or_else(|| {
+                    WmiError::Operation {
+                        operation,
+                        message: "Acer WMI is busy.".into(),
+                    }
+                })?;
+            if ACER_WMI_STALLED.get().is_some() {
+                return Err(WmiError::Stalled { operation });
+            }
+            Some(guard)
+        } else {
+            None
+        };
+        let result = self.dispatch(operation, build_req);
+        if matches!(result, Err(WmiError::Stalled { .. })) {
+            self.stalled = true;
+            if native_acer {
+                let _ = ACER_WMI_STALLED.set(());
+            }
+            // Disconnect immediately. The worker owns its COM objects until it unwinds.
+            self.worker = None;
+        }
+        result
+    }
+
+    fn dispatch<T>(
+        &mut self,
+        operation: &'static str,
+        build_req: impl FnOnce(SyncSender<Result<T, WmiError>>) -> WmiWorkerRequest,
+    ) -> Result<T, WmiError> {
         self.ensure_worker()?;
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         let req = build_req(reply_tx);
         let send_failed = match self.worker.as_ref() {
-            Some(worker) => worker.tx.send(req).is_err(),
+            Some(worker) => worker.tx.try_send(req).is_err(),
             None => true,
         };
         if send_failed {
@@ -323,9 +368,10 @@ impl ThreadedMtaWmiSession {
                 message: "WMI worker channel closed unexpectedly.".to_string(),
             });
         }
-        match reply_rx.recv() {
+        match reply_rx.recv_timeout(self.timeout) {
             Ok(res) => res,
-            Err(_) => {
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(WmiError::Stalled { operation }),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
                 self.shutdown_worker();
                 Err(WmiError::Operation {
                     operation,
@@ -337,10 +383,40 @@ impl ThreadedMtaWmiSession {
 
     fn shutdown_worker(&mut self) {
         if let Some(worker) = self.worker.take() {
-            let _ = worker.tx.send(WmiWorkerRequest::Shutdown);
             drop(worker.tx);
-            let _ = worker.join.join();
+            let _ = worker.stopped.recv_timeout(WMI_SHUTDOWN_TIMEOUT);
         }
+    }
+
+    fn resolve_method_path(&mut self, path: &str) -> Result<String, WmiError> {
+        let cached = match path {
+            wmi_defs::CLASS_GAMING_FUNCTION => &self.gaming_path,
+            wmi_defs::CLASS_APGE_ACTION => &self.apge_path,
+            _ => return Ok(path.to_owned()), // Already bound by the caller.
+        };
+        if let Some(bound) = cached {
+            return Ok(bound.clone());
+        }
+        let rows = self.exec_query(&format!("SELECT InstanceName FROM {path}"))?;
+        let [row] = rows.as_slice() else {
+            return Err(WmiError::Operation {
+                operation: "DiscoverInstance",
+                message: format!("Expected one {path} instance, found {}.", rows.len()),
+            });
+        };
+        let name = row
+            .properties
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("InstanceName"))
+            .and_then(|(_, value)| value.as_str())
+            .ok_or_else(|| WmiError::NotFound(format!("{path}.InstanceName")))?;
+        let bound = instance_path(path, name)?;
+        if path == wmi_defs::CLASS_GAMING_FUNCTION {
+            self.gaming_path = Some(bound.clone());
+        } else {
+            self.apge_path = Some(bound.clone());
+        }
+        Ok(bound)
     }
 }
 
@@ -371,7 +447,7 @@ impl WmiSession for ThreadedMtaWmiSession {
         method_name: &str,
         inputs: &[(&str, WmiValue)],
     ) -> Result<WmiObject, WmiError> {
-        let path = object_path.to_string();
+        let path = self.resolve_method_path(object_path)?;
         let method = method_name.to_string();
         let owned_inputs: Vec<(String, WmiValue)> = inputs
             .iter()
@@ -424,7 +500,8 @@ fn run_wmi_mta_worker(
     if init_tx.send(Ok(())).is_err() {
         return;
     }
-    while let Ok(req) = rx.recv() {
+    // Idle until the next request or sender disconnect. Only the caller waits on a deadline.
+    for req in rx {
         match req {
             WmiWorkerRequest::GetObject { object_path, reply } => {
                 let _ = reply.send(session.get_object(&object_path));
@@ -444,7 +521,6 @@ fn run_wmi_mta_worker(
                     .collect();
                 let _ = reply.send(session.exec_method(&object_path, &method_name, &borrowed));
             }
-            WmiWorkerRequest::Shutdown => break,
         }
     }
     // Drop the WMI session before `_com` runs `CoUninitialize`.
@@ -766,7 +842,7 @@ pub type RuntimeBatteryService =
     BatteryService<BoxBatteryWmiTransport, BoxBatteryConfigStore, BoxBatterySleepGuard>;
 
 /// Lazy factory creating a [`DriverBackend`] only when first needed.
-pub type DriverFactory = Box<dyn FnOnce() -> Result<Arc<DriverBackend>, DriverError> + Send>;
+pub type DriverFactory = Box<dyn FnMut() -> Result<Arc<DriverBackend>, DriverError> + Send>;
 
 /// Lazy factory creating a coordinator-owned [`SendWmiSession`] only when first needed.
 pub type WmiSessionFactory = Box<dyn FnMut() -> Result<Box<dyn SendWmiSession>, String> + Send>;
@@ -913,8 +989,8 @@ impl HardwareRuntimeConfig {
             bios_version: None,
             ec_version: None,
             driver_service_name: DEFAULT_SERVICE_NAME.to_string(),
-            wmi_gaming_object_path: DEFAULT_WMI_GAMING_PATH.to_string(),
-            wmi_apge_object_path: Some(DEFAULT_WMI_APGE_PATH.to_string()),
+            wmi_gaming_object_path: wmi_defs::CLASS_GAMING_FUNCTION.to_string(),
+            wmi_apge_object_path: Some(wmi_defs::CLASS_APGE_ACTION.to_string()),
             intel_cpu_family_model: None,
             has_known_tcc_offset_width: false,
             allow_driver_service_start: false,
@@ -974,6 +1050,7 @@ impl HardwareRuntimeConfig {
 /// real hardware during tray-only startup.
 pub struct RuntimeSubsystems {
     // preysense-driver
+    production_driver_start: bool,
     pub driver: Option<Arc<DriverBackend>>,
     pub driver_factory: Option<DriverFactory>,
     pub acpi_provider: Arc<dyn AcpiTableProvider>,
@@ -1035,13 +1112,13 @@ impl RuntimeSubsystems {
         let service_name = config.driver_service_name.clone();
         let driver_factory: DriverFactory = Box::new(move || {
             let ops = Arc::new(Mutex::new(Win32DriverDeviceOps::new()));
-            let service = EmbeddedDriverExtractor::default_location()
-                .ok()
-                .and_then(|ext| {
-                    PreySenseDriverService::new(&service_name, ops.clone(), Arc::new(ext)).ok()
-                })
-                .map(|svc| Arc::new(svc) as Arc<dyn preysense_driver::driver_abi::DriverService>);
-            DriverBackend::new(&service_name, ops, service).map(Arc::new)
+            // Never fall back to raw SCM startup without the verified extractor.
+            let extractor =
+                EmbeddedDriverExtractor::default_location().map_err(DriverError::ServiceError)?;
+            let service =
+                PreySenseDriverService::new(&service_name, ops.clone(), Arc::new(extractor))
+                    .map_err(DriverError::ServiceError)?;
+            DriverBackend::new(&service_name, ops, Some(Arc::new(service))).map(Arc::new)
         });
 
         let power_gate = Arc::new(PowerGate::new(SharedPowerStateProvider(Arc::new(
@@ -1063,6 +1140,7 @@ impl RuntimeSubsystems {
 
         Self {
             driver: None,
+            production_driver_start: true,
             driver_factory: Some(driver_factory),
             acpi_provider: Arc::new(Win32AcpiTableProvider),
             direct_ec_fan_boost: None,
@@ -1076,7 +1154,7 @@ impl RuntimeSubsystems {
             lighting: UnifiedLightingEngine::new(),
             oem_lighting: None,
             wmi_session: None,
-            wmi_session_factory: None,
+            wmi_session_factory: Some(Box::new(|| Ok(Box::new(ThreadedMtaWmiSession::acer_wmi())))),
             power_source_reader: Arc::new(read_system_power_source),
             hardware_gate: Arc::new(HardwareOperationGate::new()),
             hid_filter: special_key_hid_filter(),
@@ -1098,6 +1176,7 @@ impl RuntimeSubsystems {
     ) -> Self {
         Self {
             driver: None,
+            production_driver_start: false,
             driver_factory: None,
             acpi_provider: Arc::new(NoopAcpiTableProvider),
             direct_ec_fan_boost: None,
@@ -1130,6 +1209,8 @@ impl RuntimeSubsystems {
 /// Optional captured baselines persisted in memory strictly to restore owned mutations on shutdown.
 #[derive(Debug, Clone, Default)]
 struct SessionBaselines {
+    driver_retry_after_ms: u64,
+    independent_boot_sound: Option<bool>,
     cpu_msr_610: Option<u64>,
     cpu_mmio_regs: Option<(u64, u32, u32)>,
     cpu_prochot_msr_1a2: Option<u64>,
@@ -1244,17 +1325,75 @@ impl WmiSession for SharedWmiHandle {
     }
 }
 
+/// A timeout only ends the caller's wait. Keep the original permit until teardown
+/// so even a later availability reset cannot admit a competing native call.
+struct WmiLane {
+    tracker: TransportHealthTracker,
+    stalled: OnceLock<TransportPermit>,
+}
+
+impl WmiLane {
+    fn acquire(&self, clock: &dyn Clock) -> Result<WmiPermit<'_>, HardwareBackendError> {
+        if self.stalled.get().is_some() || ACER_WMI_STALLED.get().is_some() {
+            self.tracker.mark_unavailable(TransportDomain::Wmi);
+            return Err(HardwareBackendError::TemporarilyUnavailable(
+                "WMI is stalled.".into(),
+            ));
+        }
+        Ok(WmiPermit {
+            lane: self,
+            permit: acquire_transport_in(&self.tracker, clock, TransportDomain::Wmi)?,
+        })
+    }
+}
+
+struct WmiPermit<'a> {
+    lane: &'a WmiLane,
+    permit: TransportPermit,
+}
+
+impl WmiPermit<'_> {
+    fn stall(self) {
+        self.lane.tracker.mark_unavailable(TransportDomain::Wmi);
+        let _ = self.lane.stalled.set(self.permit);
+    }
+
+    fn complete_ok(self, now_ms: u64) {
+        // Battery adapters can translate a native error into a capability result.
+        if ACER_WMI_STALLED.get().is_some() {
+            self.stall();
+        } else {
+            self.permit.complete_ok(now_ms);
+        }
+    }
+
+    fn complete_err(self, now_ms: u64) {
+        if ACER_WMI_STALLED.get().is_some() {
+            self.stall();
+        } else {
+            self.permit.complete_err(now_ms);
+        }
+    }
+
+    fn failed(self, error: WmiError, now_ms: u64) -> HardwareBackendError {
+        if matches!(error, WmiError::Stalled { .. }) {
+            self.stall();
+            HardwareBackendError::TemporarilyUnavailable(error.to_string())
+        } else {
+            self.complete_err(now_ms);
+            HardwareBackendError::Failed(error.to_string())
+        }
+    }
+}
+
 fn make_gaming_wmi_invoker(
     shared_wmi: Arc<Mutex<SharedWmiSlot>>,
-    transport_health: TransportHealthTracker,
+    wmi_lane: Arc<WmiLane>,
     clock: Arc<dyn Clock>,
     gaming_object_path: String,
 ) -> GamingWmiInvoker {
     Arc::new(move |method: &str, gm_input: u64| -> Option<u64> {
-        let now_ms = clock.monotonic_nanos() / 1_000_000;
-        let permit = transport_health
-            .try_acquire(TransportDomain::Wmi, now_ms)
-            .ok()?;
+        let permit = wmi_lane.acquire(clock.as_ref()).ok()?;
         let Some(mut guard) = preysense_platform::try_lock_unpoisoned(&shared_wmi) else {
             permit.complete_err(clock.monotonic_nanos() / 1_000_000);
             return None;
@@ -1263,13 +1402,16 @@ fn make_gaming_wmi_invoker(
             permit.complete_err(clock.monotonic_nanos() / 1_000_000);
             return None;
         };
-        let Ok(out) = session.exec_method(
+        let out = match session.exec_method(
             &gaming_object_path,
             method,
             &[("gmInput", WmiValue::U64(gm_input))],
-        ) else {
-            permit.complete_err(clock.monotonic_nanos() / 1_000_000);
-            return None;
+        ) {
+            Ok(out) => out,
+            Err(e) => {
+                permit.failed(e, clock.monotonic_nanos() / 1_000_000);
+                return None;
+            }
         };
         let Some(val) = out.get_u64("gmOutput") else {
             permit.complete_err(clock.monotonic_nanos() / 1_000_000);
@@ -1295,6 +1437,7 @@ pub struct ProductionHardwareBackend {
     adapter_power_limit: AdapterPowerLimitService,
     demand_tracker: TelemetryDemandTracker,
     transport_health: TransportHealthTracker,
+    wmi_lane: Arc<WmiLane>,
     fan_profile: Option<FanHardwareProfile>,
     baselines: SessionBaselines,
     shared_driver: Arc<Mutex<Option<Arc<DriverBackend>>>>,
@@ -1320,7 +1463,13 @@ impl fmt::Debug for ProductionHardwareBackend {
 
 impl ProductionHardwareBackend {
     /// Creates a strictly lazy backend. Performs zero hardware/WMI/driver/GPU/HID/lighting probes.
-    pub fn new(config: HardwareRuntimeConfig, mut subsystems: RuntimeSubsystems) -> Self {
+    pub fn new(mut config: HardwareRuntimeConfig, mut subsystems: RuntimeSubsystems) -> Self {
+        if subsystems.production_driver_start
+            && subsystems.driver_factory.is_some()
+            && subsystems.driver.is_none()
+        {
+            config.allow_driver_service_start = true;
+        }
         let masks = config.resolved_tcc_masks();
         let cpu_telemetry = CpuTelemetryReader::new(
             Arc::clone(&config.clock),
@@ -1370,6 +1519,7 @@ impl ProductionHardwareBackend {
             }))
         };
 
+        let transport_health = TransportHealthTracker::default();
         let mut backend = Self {
             config,
             subsystems,
@@ -1379,7 +1529,11 @@ impl ProductionHardwareBackend {
             erm4_table: AcerErm4Table::new(),
             adapter_power_limit,
             demand_tracker: TelemetryDemandTracker::new(),
-            transport_health: TransportHealthTracker::default(),
+            wmi_lane: Arc::new(WmiLane {
+                tracker: transport_health.clone(),
+                stalled: OnceLock::new(),
+            }),
+            transport_health,
             fan_profile,
             baselines: SessionBaselines::default(),
             shared_driver,
@@ -1401,7 +1555,7 @@ impl ProductionHardwareBackend {
         let identity = self.config.fan_identity();
         let invoker = make_gaming_wmi_invoker(
             Arc::clone(&self.shared_wmi),
-            self.transport_health.clone(),
+            Arc::clone(&self.wmi_lane),
             Arc::clone(&self.config.clock),
             self.config.wmi_gaming_object_path.clone(),
         );
@@ -1582,30 +1736,38 @@ impl ProductionHardwareBackend {
 
     /// Lazily resolves and initializes `DriverBackend` on first demand.
     fn ensure_driver(&mut self) -> Result<Arc<DriverBackend>, HardwareBackendError> {
-        if let Some(driver) = &self.subsystems.driver {
-            if !driver.is_initialized() {
-                driver
-                    .initialize(self.config.allow_driver_service_start)
-                    .map_err(HardwareBackendError::TemporarilyUnavailable)?;
-            }
-            let driver = Arc::clone(driver);
-            self.sync_shared_driver();
+        if let Some(driver) = self.active_driver() {
             return Ok(driver);
         }
-        let Some(factory) = self.subsystems.driver_factory.take() else {
+        if self.baselines.shutdown_done
+            || self.monotonic_ms() < self.baselines.driver_retry_after_ms
+        {
             return Err(HardwareBackendError::TemporarilyUnavailable(
-                "Driver backend is unavailable.".to_string(),
+                "Driver startup is deferred.".into(),
             ));
-        };
-        let driver = factory().map_err(|e| {
-            HardwareBackendError::TemporarilyUnavailable(format!("Driver unavailable: {e}"))
-        })?;
-        if !driver.is_initialized() {
-            driver
-                .initialize(self.config.allow_driver_service_start)
-                .map_err(HardwareBackendError::TemporarilyUnavailable)?;
         }
-        self.subsystems.driver = Some(Arc::clone(&driver));
+        if self.subsystems.driver.is_none() {
+            let factory = self.subsystems.driver_factory.as_mut().ok_or_else(|| {
+                HardwareBackendError::TemporarilyUnavailable(
+                    "Driver backend is unavailable.".into(),
+                )
+            })?;
+            let driver = factory().map_err(|e| {
+                self.baselines.driver_retry_after_ms =
+                    self.monotonic_ms().saturating_add(DRIVER_RETRY_DELAY_MS);
+                HardwareBackendError::TemporarilyUnavailable(format!("Driver unavailable: {e}"))
+            })?;
+            // Retain ownership even if opening the device fails after service startup.
+            self.subsystems.driver = Some(driver);
+        }
+        let driver = Arc::clone(self.subsystems.driver.as_ref().expect("driver populated"));
+        driver
+            .initialize(self.config.allow_driver_service_start)
+            .map_err(|e| {
+                self.baselines.driver_retry_after_ms =
+                    self.monotonic_ms().saturating_add(DRIVER_RETRY_DELAY_MS);
+                HardwareBackendError::TemporarilyUnavailable(e)
+            })?;
         self.sync_shared_driver();
         Ok(driver)
     }
@@ -1626,7 +1788,7 @@ impl ProductionHardwareBackend {
     ) -> Result<u64, HardwareBackendError> {
         exec_wmi_checked(
             &mut self.subsystems,
-            &self.transport_health,
+            &self.wmi_lane,
             self.config.clock.as_ref(),
             &self.config.wmi_gaming_object_path,
             method,
@@ -1645,7 +1807,7 @@ impl ProductionHardwareBackend {
             .ok_or_else(|| HardwareBackendError::Unsupported("APGE WMI path absent.".into()))?;
         exec_wmi_checked(
             &mut self.subsystems,
-            &self.transport_health,
+            &self.wmi_lane,
             self.config.clock.as_ref(),
             path,
             method,
@@ -1720,11 +1882,56 @@ impl ProductionHardwareBackend {
             WMI_MISC_BOOT_ANIMATION_AND_SOUND,
         )?;
         match ((out >> 8) & 0xFF) as u8 {
-            raw @ 0..=3 => Ok(raw),
+            raw @ 0..=3 => {
+                if raw >= 2 {
+                    self.baselines.independent_boot_sound = Some(true);
+                }
+                Ok(raw)
+            }
             other => Err(HardwareBackendError::Unsupported(format!(
                 "Boot Animation & Startup Sound readback returned unsupported byte 0x{other:02X}."
             ))),
         }
+    }
+
+    // Bytes 0 and 1 occur in both protocols. Remember four-state evidence across
+    // transitions, and check Type 172 on a cold start before choosing a payload.
+    fn has_independent_boot_sound(&mut self) -> Result<bool, HardwareBackendError> {
+        if let Some(supported) = self.baselines.independent_boot_sound {
+            return Ok(supported);
+        }
+        let permit = self.wmi_lane.acquire(self.config.clock.as_ref())?;
+        let session = match ensure_wmi_in(&mut self.subsystems) {
+            Ok(session) => session,
+            Err(e) => {
+                permit.complete_err(self.monotonic_ms());
+                return Err(e);
+            }
+        };
+        let rows = match session.exec_query(WMI_SMBIOS_QUERY) {
+            Ok(rows) => rows,
+            Err(e) => return Err(permit.failed(e, self.monotonic_ms())),
+        };
+        permit.complete_ok(self.monotonic_ms());
+        let version = rows
+            .iter()
+            .find_map(|row| {
+                let bytes = row
+                    .properties
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case("SMBiosData"))?
+                    .1
+                    .as_bytes()?;
+                AcerEcLightingCapabilities::from_smbios(bytes)
+            })
+            .ok_or_else(|| {
+                HardwareBackendError::TemporarilyUnavailable(
+                    "Cannot determine boot sound support from SMBIOS Type 172.".into(),
+                )
+            })?;
+        let supported = (version.major, version.minor) >= (2, 0x60);
+        self.baselines.independent_boot_sound = Some(supported);
+        Ok(supported)
     }
 
     /// Reads the authoritative firmware Boot Animation enabled flag (`0x06`).
@@ -1745,22 +1952,22 @@ impl ProductionHardwareBackend {
         if current_enabled == enabled {
             return Ok(current_enabled);
         }
-        let target_byte: u64 = if current_raw <= 1 {
-            u64::from(enabled)
-        } else {
+        let target_byte = if self.has_independent_boot_sound()? {
             let muted = matches!(current_raw, 0 | 2);
-            const TABLE: [u64; 4] = [3, 0, 1, 2];
+            const TABLE: [u8; 4] = [3, 0, 1, 2];
             TABLE[usize::from(enabled) * 2 + usize::from(muted)]
+        } else {
+            u8::from(enabled)
         };
-        let payload = WMI_MISC_BOOT_ANIMATION_AND_SOUND | (target_byte << 8);
+        let payload = WMI_MISC_BOOT_ANIMATION_AND_SOUND | (u64::from(target_byte) << 8);
         self.exec_gaming_wmi(wmi_defs::METHOD_SET_MISC_SETTING, payload)?;
-        let after = self.read_boot_animation_and_sound()?;
-        if after != enabled {
+        let after = self.read_boot_animation_raw_state()?;
+        if after != target_byte {
             return Err(HardwareBackendError::Failed(format!(
-                "Boot Animation & Startup Sound readback mismatch: expected {enabled}, got {after}."
+                "Boot Animation & Startup Sound readback mismatch: expected {target_byte}, got {after}."
             )));
         }
-        Ok(after)
+        Ok(enabled)
     }
 
     /// Reads the USB Power-Off Charging cutoff percentage (`0`, `10`, `20`, or `30`)
@@ -1796,9 +2003,8 @@ impl ProductionHardwareBackend {
                 )));
             }
         };
-        if let Ok(current) = self.read_usb_power_off_charging_cutoff()
-            && current == normalized
-        {
+        let current = self.read_usb_power_off_charging_cutoff()?;
+        if current == normalized {
             return Ok(current);
         }
         let payload: u64 = match normalized {
@@ -1825,7 +2031,7 @@ impl ProductionHardwareBackend {
         &mut self,
         enabled: bool,
     ) -> Result<bool, HardwareBackendError> {
-        let permit = self.acquire_transport(TransportDomain::Wmi)?;
+        let permit = self.wmi_lane.acquire(self.config.clock.as_ref())?;
         let Some(svc) = self.subsystems.battery_service.as_ref() else {
             permit.complete_ok(self.monotonic_ms());
             return Err(HardwareBackendError::Unsupported(
@@ -2941,7 +3147,7 @@ impl ProductionHardwareBackend {
         generation: StateGeneration,
         enabled: bool,
     ) -> CommandResult<serde_json::Value> {
-        let wmi_permit = match self.acquire_transport(TransportDomain::Wmi) {
+        let wmi_permit = match self.wmi_lane.acquire(self.config.clock.as_ref()) {
             Ok(p) => p,
             Err(e) => return backend_err_to_result(request_id, generation, e),
         };
@@ -2954,12 +3160,19 @@ impl ProductionHardwareBackend {
             }
         };
         let mut current_state: Option<bool> = None;
+        let mut failure = None;
         let mut supported = true;
         let mut wrote = false;
         let applied = {
             let mut ctrl = LcdOverdriveControl::new(|method, arg| {
                 let res = wmi.exec_method(gaming_path, method, &[("gmInput", WmiValue::U64(arg))]);
-                let output = res.ok().and_then(|o| o.get_u64("gmOutput"))?;
+                let output = match res {
+                    Ok(out) => out.get_u64("gmOutput")?,
+                    Err(e) => {
+                        failure = Some(e);
+                        return None;
+                    }
+                };
                 if (output & 0xFF) != 0 {
                     return None;
                 }
@@ -2978,6 +3191,13 @@ impl ProductionHardwareBackend {
             });
             ctrl.set(enabled)
         };
+        if let Some(e) = failure {
+            return backend_err_to_result(
+                request_id,
+                generation,
+                wmi_permit.failed(e, self.monotonic_ms()),
+            );
+        }
         if !supported || current_state.is_none() {
             wmi_permit.complete_ok(self.monotonic_ms());
             return CommandResult::unsupported(
@@ -3943,10 +4163,17 @@ impl HardwareBackend for ProductionHardwareBackend {
             cpu.usage_percent = TelemetrySample::fresh(f32::from(usage.total_usage), now_ns);
         }
 
-        if (need_cpu_thermal || need_cpu_power || need_cpu_rpm || need_gpu_rpm)
-            && let Some(driver) = self.active_driver()
-        {
-            if let Ok(driver_permit) = self.acquire_transport(TransportDomain::Driver) {
+        if need_cpu_thermal || need_cpu_power || need_cpu_rpm || need_gpu_rpm {
+            let driver = self
+                .acquire_transport(TransportDomain::Driver)
+                .and_then(|permit| match self.ensure_driver() {
+                    Ok(driver) => Ok((permit, driver)),
+                    Err(e) => {
+                        permit.complete_err(self.monotonic_ms());
+                        Err(e)
+                    }
+                });
+            if let Ok((driver_permit, driver)) = driver {
                 if need_cpu_thermal {
                     let thermal = self
                         .cpu_telemetry
@@ -4124,7 +4351,7 @@ impl HardwareBackend for ProductionHardwareBackend {
                 requires_ac: true,
             };
         }
-        let wmi_permit = match self.acquire_transport(TransportDomain::Wmi) {
+        let wmi_permit = match self.wmi_lane.acquire(self.config.clock.as_ref()) {
             Ok(permit) => permit,
             Err(err) => {
                 return ContractBatteryCalibrationCapability {
@@ -4177,7 +4404,7 @@ impl HardwareBackend for ProductionHardwareBackend {
                     "Connect AC power before starting battery calibration.".to_string(),
                 ));
             }
-            let wmi_permit = self.acquire_transport(TransportDomain::Wmi)?;
+            let wmi_permit = self.wmi_lane.acquire(self.config.clock.as_ref())?;
             let power_reading = self
                 .subsystems
                 .battery_power_reader
@@ -4224,7 +4451,7 @@ impl HardwareBackend for ProductionHardwareBackend {
             wmi_permit.complete_err(self.monotonic_ms());
             Err(HardwareBackendError::Failed(res.message))
         } else {
-            let wmi_permit = self.acquire_transport(TransportDomain::Wmi)?;
+            let wmi_permit = self.wmi_lane.acquire(self.config.clock.as_ref())?;
             let res = svc.try_stop_calibration();
             if res.started {
                 wmi_permit.complete_ok(self.monotonic_ms());
@@ -4314,6 +4541,7 @@ impl HardwareBackend for ProductionHardwareBackend {
 
         // 5. Close driver handle and stop SCM service ONLY if PreySenseOwned (never ExternalAttached).
         self.baselines.verified_eram_base = None;
+        self.subsystems.driver_factory = None;
         let driver_to_shutdown = self.subsystems.driver.take();
         self.sync_shared_driver();
         if let Some(driver) = driver_to_shutdown
@@ -4653,7 +4881,7 @@ fn stale_or_unavailable<T: Copy>(
 #[allow(clippy::too_many_arguments)]
 fn exec_wmi_checked(
     subsystems: &mut RuntimeSubsystems,
-    transport_health: &TransportHealthTracker,
+    wmi_lane: &WmiLane,
     clock: &dyn Clock,
     object_path: &str,
     method: &str,
@@ -4662,7 +4890,7 @@ fn exec_wmi_checked(
     output_name: &str,
     label: &str,
 ) -> Result<u64, HardwareBackendError> {
-    let permit = acquire_transport_in(transport_health, clock, TransportDomain::Wmi)?;
+    let permit = wmi_lane.acquire(clock)?;
     let wmi = match ensure_wmi_in(subsystems) {
         Ok(w) => w,
         Err(e) => {
@@ -4677,10 +4905,7 @@ fn exec_wmi_checked(
     ) {
         Ok(o) => o,
         Err(e) => {
-            permit.complete_err(clock.monotonic_nanos() / 1_000_000);
-            return Err(HardwareBackendError::Failed(format!(
-                "{label} {method} failed: {e}"
-            )));
+            return Err(permit.failed(e, clock.monotonic_nanos() / 1_000_000));
         }
     };
     let Some(val) = out.get_u64(output_name) else {
@@ -5071,4 +5296,130 @@ pub fn build_gpu_power_cap(
     pcf_driver_status: Box<dyn Fn() -> String + Send + Sync>,
 ) -> GpuPowerCap {
     GpuPowerCap::new(transport, recovery, clock, pcf_driver_status)
+}
+
+#[cfg(test)]
+mod wmi_worker_tests {
+    use super::*;
+    use preysense_contracts::{FakeClock, TransportHealthState};
+    use preysense_gpu::power_gate::{FakePowerStateProvider, POWER_DEVICE_D3};
+    use preysense_platform::wmi::MockWmiSession;
+    use std::time::Instant;
+
+    #[test]
+    fn blocked_initialization_is_bounded_and_does_not_spawn_a_replacement() {
+        let (release, blocked) = mpsc::channel::<()>();
+        let mut proxy = ThreadedMtaWmiSession::with_factory(wmi_defs::NAMESPACE, move || {
+            let _ = blocked.recv_timeout(Duration::from_secs(3));
+            Ok(MockWmiSession::default())
+        });
+        proxy.timeout = Duration::from_millis(50);
+        let start = Instant::now();
+        for _ in 0..2 {
+            assert!(matches!(
+                proxy.get_object("a"),
+                Err(WmiError::Stalled { .. })
+            ));
+        }
+        drop(proxy);
+        assert!(start.elapsed() < Duration::from_secs(1));
+        drop(release);
+    }
+
+    struct BlockedProvider {
+        requests: SyncSender<()>,
+        blocked: Receiver<()>,
+    }
+
+    impl Drop for BlockedProvider {
+        fn drop(&mut self) {
+            let _ = self.blocked.recv_timeout(Duration::from_secs(3));
+        }
+    }
+
+    impl WmiSession for BlockedProvider {
+        fn namespace(&self) -> &str {
+            wmi_defs::NAMESPACE
+        }
+
+        fn get_object(&mut self, _: &str) -> Result<WmiObject, WmiError> {
+            Ok(WmiObject::default())
+        }
+
+        fn exec_query(&mut self, _: &str) -> Result<Vec<WmiObject>, WmiError> {
+            unreachable!("test uses an explicitly bound path")
+        }
+
+        fn exec_method(
+            &mut self,
+            _: &str,
+            _: &str,
+            _: &[(&str, WmiValue)],
+        ) -> Result<WmiObject, WmiError> {
+            self.requests.try_send(()).unwrap();
+            let _ = self.blocked.recv_timeout(Duration::from_secs(3));
+            Ok(WmiObject::default())
+        }
+    }
+
+    #[test]
+    fn blocked_provider_teardown_cannot_hold_up_shutdown() {
+        let (release, blocked) = mpsc::channel();
+        let (requests, _) = mpsc::sync_channel(1);
+        let mut proxy = ThreadedMtaWmiSession::with_factory(wmi_defs::NAMESPACE, move || {
+            Ok(BlockedProvider { requests, blocked })
+        });
+        proxy.get_object("warmup").unwrap();
+        let start = Instant::now();
+        drop(proxy);
+        assert!(start.elapsed() < Duration::from_secs(1));
+        drop(release);
+    }
+
+    #[test]
+    fn blocked_method_retains_wmi_permit_rejects_competitors_and_detaches_on_drop() {
+        let (release, blocked) = mpsc::channel();
+        let (requests, seen) = mpsc::sync_channel(2);
+        let mut proxy = ThreadedMtaWmiSession::with_factory(wmi_defs::NAMESPACE, move || {
+            Ok(BlockedProvider { requests, blocked })
+        });
+        proxy.get_object("warmup").unwrap();
+        proxy.timeout = Duration::from_millis(100);
+        let clock = Arc::new(FakeClock::default());
+        let mut cfg = HardwareRuntimeConfig::new("test", clock.clone());
+        cfg.wmi_gaming_object_path = "AcerGamingFunction.InstanceName='test'".into();
+        let mut sub = RuntimeSubsystems::with_providers(
+            clock,
+            Arc::new(FakePowerStateProvider::with_power_state(Some(
+                POWER_DEVICE_D3,
+            ))),
+            Arc::new(|| PowerSourceKind::Ac),
+        );
+        sub.wmi_session = Some(Box::new(proxy));
+        let mut backend = ProductionHardwareBackend::new(cfg, sub);
+        let tracker = backend.transport_health().clone();
+        let start = Instant::now();
+        assert!(matches!(
+            backend.read_boot_animation_and_sound(),
+            Err(HardwareBackendError::TemporarilyUnavailable(_))
+        ));
+        seen.recv_timeout(Duration::from_millis(500)).unwrap();
+        let snap = tracker.snapshot(TransportDomain::Wmi, 5_000);
+        assert_eq!(snap.state, TransportHealthState::Unavailable);
+        assert!(snap.in_flight);
+        assert_eq!(snap.last_completed_ms, None);
+        assert!(tracker.try_acquire(TransportDomain::Wmi, 5_001).is_err());
+        assert!(tracker.try_acquire(TransportDomain::Driver, 5_001).is_ok());
+        assert!(backend.read_usb_power_off_charging_cutoff().is_err());
+        let session = backend.subsystems_mut().wmi_session.as_mut().unwrap();
+        assert!(matches!(
+            session.get_object("retry"),
+            Err(WmiError::Stalled { .. })
+        ));
+        assert!(seen.try_recv().is_err());
+        drop(backend);
+        assert!(tracker.try_acquire(TransportDomain::Wmi, 5_002).is_err());
+        assert!(start.elapsed() < Duration::from_secs(1));
+        drop(release);
+    }
 }

@@ -850,6 +850,79 @@ fn tray_idle_startup_and_zero_demand_cause_zero_probes_and_zero_dgpu_wakes() {
 }
 
 #[test]
+fn production_driver_starts_only_on_demand_and_retries_creation_and_start_with_backoff() {
+    let clock = Arc::new(FakeClock::default());
+    let cfg = make_phn16s71_config(clock.clone());
+    assert!(!cfg.allow_driver_service_start);
+    let mut sub = RuntimeSubsystems::production_lazy(&cfg);
+    // Replace all providers used by this command before the backend is constructed.
+    let mut ops = FakeDriverDeviceOps::new_stopped();
+    ops.start_service_error = Some("temporarily busy".into());
+    let ops = Arc::new(Mutex::new(ops));
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let calls = attempts.clone();
+    let devices = ops.clone();
+    sub.driver_factory = Some(Box::new(move || {
+        if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Err(DriverError::DeviceNotFound("temporarily missing".into()));
+        }
+        let service = PreySenseDriverService::with_test_hooks(
+            DEFAULT_SERVICE_NAME,
+            devices.clone(),
+            Arc::new(MockDriverExtractor(PathBuf::from(
+                r"C:\Fake\PreySenseDriver.sys",
+            ))),
+            Arc::new(|_| true),
+        )
+        .unwrap();
+        DriverBackend::new(
+            DEFAULT_SERVICE_NAME,
+            devices.clone(),
+            Some(Arc::new(service)),
+        )
+        .map(Arc::new)
+    }));
+    sub.power_source_reader = Arc::new(|| PowerSourceKind::Ac);
+    sub.nvml = None;
+    sub.nvapi_thermal = None;
+    sub.wmi_session_factory = None;
+    sub.acpi_provider = Arc::new(preysense_driver::eram::NoopAcpiTableProvider);
+    sub.power_gate = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    )
+    .power_gate;
+    let mut rt = make_runtime(cfg, sub);
+    let backend = rt.coordinator_mut().backend_mut();
+    assert!(backend.config().allow_driver_service_start);
+    backend.sample_telemetry(TelemetryDemand::NONE, 0);
+    assert_eq!(attempts.load(Ordering::SeqCst), 0);
+    for _ in 0..2 {
+        backend.sample_telemetry(TelemetryDemand::MAIN_WINDOW, 0);
+    }
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    clock.advance_ms(5_000);
+    backend.sample_telemetry(TelemetryDemand::MAIN_WINDOW, 5_000_000_000);
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    assert_eq!(ops.lock().unwrap().start_service_call_count, 1);
+    assert!(!backend.is_driver_initialized());
+    ops.lock().unwrap().start_service_error = None;
+    backend.sample_telemetry(TelemetryDemand::MAIN_WINDOW, 5_000_000_000);
+    assert!(!backend.is_driver_initialized());
+    clock.advance_ms(5_000);
+    backend.sample_telemetry(TelemetryDemand::MAIN_WINDOW, 10_000_000_000);
+    assert!(backend.is_driver_initialized());
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    rt.shutdown_and_restore().unwrap();
+    let ops = ops.lock().unwrap();
+    assert_eq!(ops.start_service_call_count, 2);
+    assert_eq!(ops.stop_service_call_count, 1);
+}
+
+#[test]
 fn sleeping_dgpu_d3_blocks_telemetry_and_power_cap_with_zero_vendor_calls() {
     let clock = Arc::new(FakeClock::new(1_000, 0));
     let power_provider = Arc::new(FakePowerStateProvider::with_power_state(Some(
@@ -2772,7 +2845,7 @@ fn refresh_identity_requalifies_when_idle_and_is_blocked_while_fan_owned() {
 }
 
 #[test]
-fn threaded_mta_wmi_session_is_lazy_send_serialized_and_joins_on_drop() {
+fn threaded_mta_wmi_session_is_lazy_send_serialized_and_shuts_down_on_drop() {
     use std::cell::Cell;
     use std::marker::PhantomData;
     use std::thread::ThreadId;
@@ -2887,7 +2960,7 @@ fn threaded_mta_wmi_session_is_lazy_send_serialized_and_joins_on_drop() {
             )
             .unwrap();
         assert_eq!(out.get_u64("gmOutput"), Some(0x0B00));
-        // Dropping `boxed` must send Shutdown and join before returning.
+        // A responsive provider is dropped on the worker before shutdown returns.
         drop(boxed);
         tid
     })
@@ -2912,7 +2985,7 @@ fn threaded_mta_wmi_session_is_lazy_send_serialized_and_joins_on_drop() {
     );
     drop(tr);
 
-    // 3. Init failure returns exact error, joins worker, and fails cleanly on retry.
+    // 3. Init failure returns the exact error and fails cleanly on retry.
     let mut failing =
         ThreadedMtaWmiSession::with_factory(r"root\wmi", || -> Result<NonSendFakeWmi, WmiError> {
             Err(WmiError::Connect {
@@ -3465,12 +3538,118 @@ fn stalled_transport_lanes_isolate_failures_block_competing_calls_and_report_sta
 }
 
 #[test]
+fn acer_wmi_binds_each_class_once_and_refuses_missing_or_ambiguous_instances() {
+    use preysense_platform::wmi::MockWmiSession;
+
+    let row = |name: &str| {
+        let mut result = WmiObject::default();
+        result
+            .properties
+            .insert("InstanceName".into(), WmiValue::String(name.into()));
+        result
+    };
+    let mut mock = MockWmiSession::new(r"root\wmi");
+    mock.query_results.insert(
+        "SELECT InstanceName FROM AcerGamingFunction".into(),
+        vec![row(r#"ACPI\VEN"X\1_0"#)],
+    );
+    mock.query_results.insert(
+        "SELECT InstanceName FROM APGeAction".into(),
+        vec![row(r"ACPI\OTHER\2_0")],
+    );
+    for (path, method, key, output) in [
+        (
+            r#"AcerGamingFunction.InstanceName='ACPI\\VEN\"X\\1_0'"#,
+            "GetGamingMiscSetting",
+            "gmOutput",
+            " 512 ",
+        ),
+        (
+            r"APGeAction.InstanceName='ACPI\\OTHER\\2_0'",
+            "GetFunction",
+            "uiOutput",
+            "0X140F00",
+        ),
+    ] {
+        let mut result = WmiObject::default();
+        result
+            .properties
+            .insert(key.into(), WmiValue::String(output.into()));
+        mock.method_responses
+            .insert((path.into(), method.into()), result);
+    }
+    let clock = Arc::new(FakeClock::default());
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.wmi_session = Some(Box::new(ThreadedMtaWmiSession::with_factory(
+        r"root\wmi",
+        move || Ok(mock),
+    )));
+    let mut rt = make_runtime(make_phn16s71_config(clock), sub);
+    for _ in 0..2 {
+        assert!(rt.read_boot_animation_and_sound().unwrap());
+        assert_eq!(rt.read_usb_power_off_charging_cutoff().unwrap(), 20);
+    }
+
+    for rows in [
+        vec![],
+        vec![row("a"), row("b")],
+        vec![row(" ")],
+        vec![WmiObject::default()],
+    ] {
+        let mut mock = MockWmiSession::new(r"root\wmi");
+        mock.query_results
+            .insert("SELECT InstanceName FROM AcerGamingFunction".into(), rows);
+        let mut proxy = ThreadedMtaWmiSession::with_factory(r"root\wmi", move || Ok(mock));
+        let err = proxy
+            .exec_method("AcerGamingFunction", "SetGamingMiscSetting", &[])
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                WmiError::Operation {
+                    operation: "DiscoverInstance",
+                    ..
+                } | WmiError::InvalidArgument(_)
+            ) || matches!(err, WmiError::NotFound(ref name) if name == "AcerGamingFunction.InstanceName")
+        );
+    }
+}
+
+#[test]
+fn boot_toggle_skips_ambiguous_writes_without_firmware_version_evidence() {
+    let clock = Arc::new(FakeClock::default());
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    let provider = FakeWmi::new(PowerMode::Balanced);
+    let calls = provider.total_calls.clone();
+    sub.wmi_session = Some(Box::new(provider));
+    let mut rt = make_runtime(make_phn16s71_config(clock), sub);
+    assert!(matches!(
+        rt.set_boot_animation_and_sound(true),
+        Err(preysense_contracts::HardwareBackendError::TemporarilyUnavailable(_))
+    ));
+    assert_eq!(calls.load(Ordering::SeqCst), 2); // Getter and SMBIOS query only.
+}
+
+#[test]
 fn boot_animation_and_sound_protocol_validates_status_values_and_readback() {
     use preysense_contracts::HardwareBackendError;
 
     struct BootWmi {
         raw_output: u64,
-        ignore_writes: bool,
+        forced_readback: Option<u64>,
+        smbios_minor: u8,
         writes: Arc<Mutex<Vec<u64>>>,
     }
     impl WmiSession for BootWmi {
@@ -3480,8 +3659,14 @@ fn boot_animation_and_sound_protocol_validates_status_values_and_readback() {
         fn get_object(&mut self, object_path: &str) -> Result<WmiObject, WmiError> {
             Err(WmiError::NotFound(object_path.to_string()))
         }
-        fn exec_query(&mut self, _wql: &str) -> Result<Vec<WmiObject>, WmiError> {
-            Ok(Vec::new())
+        fn exec_query(&mut self, wql: &str) -> Result<Vec<WmiObject>, WmiError> {
+            assert_eq!(wql, preysense_lighting::win32_adapters::WMI_SMBIOS_QUERY);
+            let mut row = WmiObject::default();
+            row.properties.insert(
+                "SMBiosData".into(),
+                WmiValue::ByteArray(vec![172, 6, 0, 0, 2, self.smbios_minor, 0, 0]),
+            );
+            Ok(vec![row])
         }
         fn exec_method(
             &mut self,
@@ -3503,10 +3688,9 @@ fn boot_animation_and_sound_protocol_validates_status_values_and_readback() {
                 }
                 "SetGamingMiscSetting" => {
                     self.writes.lock().unwrap().push(input);
-                    if !self.ignore_writes {
-                        let enabled = (input >> 8) & 0xFF;
-                        self.raw_output = 0xDEAD_0000 | (enabled << 8);
-                    }
+                    self.raw_output = self
+                        .forced_readback
+                        .unwrap_or(0xDEAD_0000 | (input & 0xFF00));
                     out.properties.insert("gmOutput".into(), WmiValue::U64(0));
                 }
                 other => return Err(WmiError::NotFound(other.to_string())),
@@ -3527,7 +3711,8 @@ fn boot_animation_and_sound_protocol_validates_status_values_and_readback() {
     // Higher bits (0xABCD_0000) must be ignored when low status == 0 and byte 1 is 0 or 1.
     sub.wmi_session = Some(Box::new(BootWmi {
         raw_output: 0xABCD_0100,
-        ignore_writes: false,
+        forced_readback: None,
+        smbios_minor: 0x5F,
         writes: writes.clone(),
     }));
     let mut rt = make_runtime(make_phn16s71_config(clock.clone()), sub);
@@ -3554,7 +3739,8 @@ fn boot_animation_and_sound_protocol_validates_status_values_and_readback() {
     );
     sub_muted.wmi_session = Some(Box::new(BootWmi {
         raw_output: 0x0200,
-        ignore_writes: false,
+        forced_readback: None,
+        smbios_minor: 0x5F,
         writes: muted_writes.clone(),
     }));
     let mut rt_muted = make_runtime(make_phn16s71_config(clock.clone()), sub_muted);
@@ -3563,7 +3749,35 @@ fn boot_animation_and_sound_protocol_validates_status_values_and_readback() {
         rt_muted.set_boot_animation_and_sound(false),
         Ok(false)
     ));
-    assert_eq!(*muted_writes.lock().unwrap(), vec![0x006]);
+    assert!(rt_muted.set_boot_animation_and_sound(true).unwrap());
+    assert_eq!(*muted_writes.lock().unwrap(), vec![0x006, 0x206]);
+
+    // On a cold start Type 172 disambiguates 0 and 1. Both directions preserve
+    // sound, even when the result byte first appears to be a legacy state.
+    for (raw, enable, targets) in [
+        (0, true, [0x206, 0x006]),
+        (1, false, [0x306, 0x106]),
+        (3, true, [0x106, 0x306]),
+    ] {
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let mut sub = RuntimeSubsystems::with_providers(
+            clock.clone(),
+            Arc::new(FakePowerStateProvider::with_power_state(Some(
+                POWER_DEVICE_D3,
+            ))),
+            Arc::new(|| PowerSourceKind::Ac),
+        );
+        sub.wmi_session = Some(Box::new(BootWmi {
+            raw_output: raw << 8,
+            forced_readback: None,
+            smbios_minor: 0x60,
+            writes: writes.clone(),
+        }));
+        let mut rt = make_runtime(make_phn16s71_config(clock.clone()), sub);
+        assert_eq!(rt.set_boot_animation_and_sound(enable).unwrap(), enable);
+        assert_eq!(rt.set_boot_animation_and_sound(!enable).unwrap(), !enable);
+        assert_eq!(*writes.lock().unwrap(), targets);
+    }
 
     // Invalid value byte (0x04) -> Unsupported.
     let mut sub_bad = RuntimeSubsystems::with_providers(
@@ -3575,7 +3789,8 @@ fn boot_animation_and_sound_protocol_validates_status_values_and_readback() {
     );
     sub_bad.wmi_session = Some(Box::new(BootWmi {
         raw_output: 0x0400,
-        ignore_writes: false,
+        forced_readback: None,
+        smbios_minor: 0x60,
         writes: Arc::new(Mutex::new(Vec::new())),
     }));
     let mut rt_bad = make_runtime(make_phn16s71_config(clock.clone()), sub_bad);
@@ -3594,7 +3809,8 @@ fn boot_animation_and_sound_protocol_validates_status_values_and_readback() {
     );
     sub_err.wmi_session = Some(Box::new(BootWmi {
         raw_output: 0x0001,
-        ignore_writes: false,
+        forced_readback: None,
+        smbios_minor: 0x60,
         writes: Arc::new(Mutex::new(Vec::new())),
     }));
     let mut rt_err = make_runtime(make_phn16s71_config(clock.clone()), sub_err);
@@ -3612,7 +3828,9 @@ fn boot_animation_and_sound_protocol_validates_status_values_and_readback() {
     );
     sub_mismatch.wmi_session = Some(Box::new(BootWmi {
         raw_output: 0x0000,
-        ignore_writes: true,
+        // Animation matches, but firmware unexpectedly unmuted the sound.
+        forced_readback: Some(0x0100),
+        smbios_minor: 0x60,
         writes: Arc::new(Mutex::new(Vec::new())),
     }));
     let mut rt_mismatch = make_runtime(make_phn16s71_config(clock), sub_mismatch);
@@ -3638,6 +3856,7 @@ fn apge_usb_power_off_charging_uses_exact_apgeaction_class_and_payloads() {
 
     struct ApgeUsbWmi {
         raw_output: u64,
+        queries: Arc<AtomicUsize>,
         paths: Arc<Mutex<Vec<String>>>,
         writes: Arc<Mutex<Vec<u64>>>,
     }
@@ -3648,8 +3867,15 @@ fn apge_usb_power_off_charging_uses_exact_apgeaction_class_and_payloads() {
         fn get_object(&mut self, object_path: &str) -> Result<WmiObject, WmiError> {
             Err(WmiError::NotFound(object_path.to_string()))
         }
-        fn exec_query(&mut self, _wql: &str) -> Result<Vec<WmiObject>, WmiError> {
-            Ok(Vec::new())
+        fn exec_query(&mut self, wql: &str) -> Result<Vec<WmiObject>, WmiError> {
+            self.queries.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(wql, "SELECT InstanceName FROM APGeAction");
+            let mut row = WmiObject::default();
+            row.properties.insert(
+                "InstanceName".into(),
+                WmiValue::String(r"ACPI\USB'B\3_0".into()),
+            );
+            Ok(vec![row])
         }
         fn exec_method(
             &mut self,
@@ -3693,12 +3919,18 @@ fn apge_usb_power_off_charging_uses_exact_apgeaction_class_and_payloads() {
         ))),
         Arc::new(|| PowerSourceKind::Ac),
     );
-    sub.wmi_session = Some(Box::new(ApgeUsbWmi {
+    let queries = Arc::new(AtomicUsize::new(0));
+    let provider = ApgeUsbWmi {
         raw_output: 0x0A_1F_00, // OFF
+        queries: queries.clone(),
         paths: paths.clone(),
         writes: writes.clone(),
-    }));
-    let mut rt = make_runtime(make_phn16s71_config(clock), sub);
+    };
+    sub.wmi_session = Some(Box::new(ThreadedMtaWmiSession::with_factory(
+        r"root\wmi",
+        move || Ok(provider),
+    )));
+    let mut rt = make_runtime(make_phn16s71_config(clock.clone()), sub);
 
     assert_eq!(rt.read_usb_power_off_charging_cutoff().unwrap(), 0);
     assert_eq!(rt.set_usb_power_off_charging_cutoff(0).unwrap(), 0);
@@ -3717,10 +3949,31 @@ fn apge_usb_power_off_charging_uses_exact_apgeaction_class_and_payloads() {
             .lock()
             .unwrap()
             .iter()
-            .all(|p| p.starts_with("APGeAction."))
+            .all(|p| p == r"APGeAction.InstanceName='ACPI\\USB\'B\\3_0'")
     );
+    assert_eq!(queries.load(Ordering::SeqCst), 1);
     assert!(matches!(
         rt.set_usb_power_off_charging_cutoff(15),
         Err(HardwareBackendError::Rejected(_))
     ));
+
+    for raw_output in [0x0A_1F_01, 0xFF_0F_00] {
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let mut sub = RuntimeSubsystems::with_providers(
+            clock.clone(),
+            Arc::new(FakePowerStateProvider::with_power_state(Some(
+                POWER_DEVICE_D3,
+            ))),
+            Arc::new(|| PowerSourceKind::Ac),
+        );
+        sub.wmi_session = Some(Box::new(ApgeUsbWmi {
+            raw_output,
+            queries: queries.clone(),
+            paths: paths.clone(),
+            writes: writes.clone(),
+        }));
+        let mut rt = make_runtime(make_phn16s71_config(clock.clone()), sub);
+        assert!(rt.set_usb_power_off_charging_cutoff(20).is_err());
+        assert!(writes.lock().unwrap().is_empty());
+    }
 }
