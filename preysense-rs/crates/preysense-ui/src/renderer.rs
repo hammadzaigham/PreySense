@@ -265,12 +265,42 @@ impl TextFormatKey {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, PartialEq, Eq)]
 struct TextLayoutKey {
     text: String,
     format: TextFormatKey,
     max_w_bits: u32,
     max_h_bits: u32,
+}
+
+impl TextLayoutKey {
+    fn matches(
+        &self,
+        text: &str,
+        format: &TextFormatKey,
+        max_w_bits: u32,
+        max_h_bits: u32,
+    ) -> bool {
+        self.max_w_bits == max_w_bits
+            && self.max_h_bits == max_h_bits
+            && self.text == text
+            && self.format == *format
+    }
+}
+
+fn hash_text_layout_key(
+    text: &str,
+    format: &TextFormatKey,
+    max_w_bits: u32,
+    max_h_bits: u32,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    format.hash(&mut hasher);
+    max_w_bits.hash(&mut hasher);
+    max_h_bits.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Measured text bounds returned by `DirectWriteTextMeasurer`.
@@ -287,8 +317,9 @@ pub struct TextMeasurement {
 pub struct DirectWriteTextCache {
     factory: IDWriteFactory,
     formats: HashMap<TextFormatKey, IDWriteTextFormat>,
-    layouts: HashMap<TextLayoutKey, IDWriteTextLayout>,
-    layout_order: VecDeque<TextLayoutKey>,
+    layouts: HashMap<u64, Vec<(TextLayoutKey, IDWriteTextLayout)>>,
+    layout_order: VecDeque<u64>,
+    layout_count: usize,
 }
 
 impl DirectWriteTextCache {
@@ -300,6 +331,7 @@ impl DirectWriteTextCache {
             formats: HashMap::new(),
             layouts: HashMap::new(),
             layout_order: VecDeque::new(),
+            layout_count: 0,
         })
     }
 
@@ -308,12 +340,13 @@ impl DirectWriteTextCache {
     }
 
     pub fn cached_layout_count(&self) -> usize {
-        self.layouts.len()
+        self.layout_count
     }
 
     pub fn clear_layouts(&mut self) {
         self.layouts.clear();
         self.layout_order.clear();
+        self.layout_count = 0;
     }
 
     pub fn get_or_create_format(
@@ -394,13 +427,14 @@ impl DirectWriteTextCache {
         max_width: f32,
         max_height: f32,
     ) -> Result<IDWriteTextLayout, RenderError> {
-        let layout_key = TextLayoutKey {
-            text: text.to_string(),
-            format: key.clone(),
-            max_w_bits: max_width.to_bits(),
-            max_h_bits: max_height.to_bits(),
-        };
-        if let Some(existing) = self.layouts.get(&layout_key) {
+        let max_w_bits = max_width.to_bits();
+        let max_h_bits = max_height.to_bits();
+        let hash = hash_text_layout_key(text, key, max_w_bits, max_h_bits);
+        if let Some(bucket) = self.layouts.get(&hash)
+            && let Some((_, existing)) = bucket
+                .iter()
+                .find(|(k, _)| k.matches(text, key, max_w_bits, max_h_bits))
+        {
             return Ok(existing.clone());
         }
         let format = self.get_or_create_format(key)?;
@@ -431,13 +465,29 @@ impl DirectWriteTextCache {
                 )?;
             }
         }
-        if self.layouts.len() >= MAX_TEXT_LAYOUT_CACHE
-            && let Some(oldest) = self.layout_order.pop_front()
+        if self.layout_count >= MAX_TEXT_LAYOUT_CACHE
+            && let Some(oldest_hash) = self.layout_order.pop_front()
+            && let Some(bucket) = self.layouts.get_mut(&oldest_hash)
+            && !bucket.is_empty()
         {
-            self.layouts.remove(&oldest);
+            bucket.remove(0);
+            self.layout_count -= 1;
+            if bucket.is_empty() {
+                self.layouts.remove(&oldest_hash);
+            }
         }
-        self.layout_order.push_back(layout_key.clone());
-        self.layouts.insert(layout_key, layout.clone());
+        let layout_key = TextLayoutKey {
+            text: text.to_string(),
+            format: key.clone(),
+            max_w_bits,
+            max_h_bits,
+        };
+        self.layout_order.push_back(hash);
+        self.layouts
+            .entry(hash)
+            .or_default()
+            .push((layout_key, layout.clone()));
+        self.layout_count += 1;
         Ok(layout)
     }
 

@@ -28,8 +28,11 @@ use preysense_core::hardware_runtime::{
     ThreadedMtaWmiSession,
 };
 use preysense_i18n::Locale;
+use preysense_platform::windows::Win32::Foundation::WAIT_OBJECT_0;
+use preysense_platform::windows::Win32::System::Threading::INFINITE;
 use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, MSG, TranslateMessage,
+    DispatchMessageW, GetMessageW, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx,
+    PM_REMOVE, PeekMessageW, QS_ALLINPUT, TranslateMessage, WM_QUIT,
 };
 use preysense_ui::dpi::enable_per_monitor_v2_dpi_awareness;
 use preysense_ui::theme::ThemeTokens;
@@ -1299,26 +1302,55 @@ pub fn run_native_app(options: AppHostOptions) -> i32 {
         core.shutdown();
         return 1;
     };
-    let _wake = instance_guard.spawn_wake_listener(tray.event_sender());
+    let wake_handle = instance_guard.wake_event_handle();
 
     if !options.start_minimized {
         core.show_dashboard();
     }
 
     let mut msg = MSG::default();
-    loop {
-        // SAFETY: Blocking `GetMessageW` sleeps with 0% CPU and zero polling timers.
-        let status = unsafe { GetMessageW(&mut msg, None, 0, 0) };
-        if status.0 <= 0 {
-            break;
-        }
-        // SAFETY: Standard Win32 message translation and dispatch on the UI thread.
-        unsafe {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+    let mut quit = false;
+    while !quit {
+        if let Some(h) = wake_handle {
+            let handles = [h];
+            // SAFETY: Valid owned auto-reset kernel event handle kept alive by `instance_guard`;
+            // blocks with 0% CPU and zero polling timers, eliminating the dedicated wake thread.
+            let wait = unsafe {
+                MsgWaitForMultipleObjectsEx(
+                    Some(&handles),
+                    INFINITE,
+                    QS_ALLINPUT,
+                    MWMO_INPUTAVAILABLE,
+                )
+            };
+            if wait == WAIT_OBJECT_0 {
+                core.show_dashboard();
+            }
+            // SAFETY: Standard Win32 message drain loop on the UI thread.
+            while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() } {
+                if msg.message == WM_QUIT {
+                    quit = true;
+                    break;
+                }
+                // SAFETY: Standard Win32 message translation and dispatch on the UI thread.
+                unsafe {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+        } else {
+            // SAFETY: Blocking `GetMessageW` sleeps with 0% CPU and zero polling timers.
+            let status = unsafe { GetMessageW(&mut msg, None, 0, 0) };
+            if status.0 <= 0 {
+                break;
+            }
+            // SAFETY: Standard Win32 message translation and dispatch on the UI thread.
+            unsafe {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
         }
 
-        let mut quit = false;
         for evt in tray.drain_events() {
             if core.handle_tray_event(evt) {
                 quit = true;
@@ -1327,12 +1359,8 @@ pub fn run_native_app(options: AppHostOptions) -> i32 {
         if core.drain_window_actions() {
             quit = true;
         }
-        if quit {
-            break;
-        }
     }
 
-    drop(_wake);
     drop(tray);
     core.shutdown();
     0

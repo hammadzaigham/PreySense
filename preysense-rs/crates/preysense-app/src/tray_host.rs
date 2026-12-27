@@ -320,6 +320,12 @@ impl SingleInstanceGuard {
         unsafe { SetEvent(owned.0).is_ok() }
     }
 
+    /// Returns the raw auto-reset wake event handle so the UI message loop can wait
+    /// on it directly via `MsgWaitForMultipleObjectsEx` without spawning a dedicated thread.
+    pub fn wake_event_handle(&self) -> Option<HANDLE> {
+        self.wake_event.as_ref().map(|h| h.0)
+    }
+
     /// Starts a lightweight wait thread that forwards wake signals into `tx`.
     /// Uses blocking `WaitForSingleObject(INFINITE)` — zero polling!
     pub fn spawn_wake_listener(&self, tx: SyncSender<TrayEvent>) -> Option<WakeListenerHandle> {
