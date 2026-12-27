@@ -58,14 +58,14 @@ fn main() {
     let action = cli::parse_startup_args(&args, cfg!(feature = "experimental"));
     match action {
         cli::StartupAction::Version => {
-            println!("PreySense {}", preysense_defs::BASELINE_VERSION);
+            println!("PreySense {}", preysense_defs::APP_VERSION);
         }
         cli::StartupAction::Help => {
             println!(
                 "PreySense {} — native Windows hardware and gaming utility\n\
                  Usage: PreySense.exe [--minimized] [--simulate=<scenario>] [--version] [--help]\n\
                  \x20      PreySense.exe --tune [--simulate=<scenario>] [--pl1 W] [--pl2 W] [--tau S] [--gpu-power-limit W | --clear-gpu-power-limit]",
-                preysense_defs::BASELINE_VERSION
+                preysense_defs::APP_VERSION
             );
         }
         cli::StartupAction::InvalidTune => {

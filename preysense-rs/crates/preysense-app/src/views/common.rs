@@ -172,7 +172,7 @@ impl ViewContext {
             spec: spec_for(surface),
             glass_supported,
             reduced_motion: false,
-            app_version: preysense_defs::BASELINE_VERSION,
+            app_version: preysense_defs::APP_VERSION,
             max_work_height_dip: 900.0,
         }
     }

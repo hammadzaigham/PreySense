@@ -338,7 +338,7 @@ impl AppRuntimeCore {
             ConfigurationStore::open(&options.config_path).map_err(|err| {
                 let log_path = log.active_log_path();
                 let (entry, dialog) = format_startup_failure_report(
-                    preysense_defs::BASELINE_VERSION,
+                    preysense_defs::APP_VERSION,
                     "ConfigError",
                     &err.to_string(),
                     std::env::consts::OS,
@@ -866,7 +866,7 @@ pub fn run_native_app(options: AppHostOptions) -> i32 {
         ApplicationTheme::Light | ApplicationTheme::Paper
     );
     let tray_cfg = TrayHostConfig {
-        tooltip: format!("PreySense {}", preysense_defs::BASELINE_VERSION),
+        tooltip: format!("PreySense {}", preysense_defs::APP_VERSION),
         locale: core.locale,
         is_light_theme,
         icon_path: None,

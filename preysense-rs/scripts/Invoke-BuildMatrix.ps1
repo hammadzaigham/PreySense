@@ -24,16 +24,16 @@ New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
 $invokeCargo = Join-Path $PSScriptRoot 'Invoke-Cargo.ps1'
 
 $variants = @(
-    @{ Name = 'thin-lto-opt3'; RustFlags = '-C opt-level=3 -C lto=thin -C codegen-units=1 -C strip=symbols -C debuginfo=2' }
+    @{ Name = 'thin-lto-opt3'; CargoConfig = '--config profile.release.opt-level=3 --config profile.release.lto=\"thin\" --config profile.release.codegen-units=1 --config profile.release.strip=\"symbols\" --config profile.release.debug=2'; RustFlags = '' }
 )
 if ($IncludeFatLto) {
-    $variants += @{ Name = 'fat-lto-opt3'; RustFlags = '-C opt-level=3 -C lto=fat -C codegen-units=1 -C strip=symbols -C debuginfo=2' }
+    $variants += @{ Name = 'fat-lto-opt3'; CargoConfig = '--config profile.release.opt-level=3 --config profile.release.lto=\"fat\" --config profile.release.codegen-units=1 --config profile.release.strip=\"symbols\" --config profile.release.debug=2'; RustFlags = '' }
 }
 if ($IncludeOptSize) {
-    $variants += @{ Name = 'fat-lto-opts'; RustFlags = '-C opt-level=s -C lto=fat -C codegen-units=1 -C strip=symbols -C debuginfo=2' }
+    $variants += @{ Name = 'fat-lto-opts'; CargoConfig = '--config profile.release.opt-level=\"s\" --config profile.release.lto=\"fat\" --config profile.release.codegen-units=1 --config profile.release.strip=\"symbols\" --config profile.release.debug=2'; RustFlags = '' }
 }
 if ($IncludeStaticCrt) {
-    $variants += @{ Name = 'thin-lto-opt3-static-crt'; RustFlags = '-C opt-level=3 -C lto=thin -C codegen-units=1 -C strip=symbols -C debuginfo=2 -C target-feature=+crt-static' }
+    $variants += @{ Name = 'thin-lto-opt3-static-crt'; CargoConfig = '--config profile.release.opt-level=3 --config profile.release.lto=\"thin\" --config profile.release.codegen-units=1 --config profile.release.strip=\"symbols\" --config profile.release.debug=2'; RustFlags = '-C target-feature=+crt-static' }
 }
 
 $results = @()
@@ -42,9 +42,13 @@ try {
     foreach ($v in $variants) {
         $targetDir = Join-Path $OutputDir ("target-" + $v.Name)
         $env:CARGO_TARGET_DIR = $targetDir
-        $env:RUSTFLAGS = $v.RustFlags
+        if ([string]::IsNullOrEmpty($v.RustFlags)) {
+            Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
+        } else {
+            $env:RUSTFLAGS = $v.RustFlags
+        }
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
-        & powershell -NoProfile -ExecutionPolicy Bypass -File $invokeCargo -ArgsLine 'build --release --bin PreySense'
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $invokeCargo -ArgsLine ("build --release --bin PreySense " + $v.CargoConfig)
         $sw.Stop()
         if ($LASTEXITCODE -ne 0) {
             throw "Build failed for variant $($v.Name) (exit $LASTEXITCODE)"
@@ -63,6 +67,7 @@ try {
         $sha = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash
         $results += [ordered]@{
             variant        = $v.Name
+            cargoConfig    = $v.CargoConfig
             rustFlags      = $v.RustFlags
             buildSeconds   = [Math]::Round($sw.Elapsed.TotalSeconds, 2)
             exeBytes       = $item.Length

@@ -28,7 +28,7 @@ use preysense_platform::windows_core::{HSTRING, PCWSTR};
 
 use crate::update_policy::{LATEST_RELEASE_API, is_trusted_github_url};
 
-const USER_AGENT: &str = "PreySense-Native/3.4.8";
+const USER_AGENT: &str = "PreySense/4.0.0-alpha.1";
 const MAX_REDIRECT_HOPS: u32 = 5;
 const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
 const MAX_BINARY_BYTES: usize = 128 * 1024 * 1024;

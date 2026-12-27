@@ -1042,7 +1042,7 @@ pub struct TrayHostConfig {
 impl Default for TrayHostConfig {
     fn default() -> Self {
         Self {
-            tooltip: format!("PreySense {}", preysense_defs::BASELINE_VERSION),
+            tooltip: format!("PreySense {}", preysense_defs::APP_VERSION),
             locale: Locale::EnUs,
             is_light_theme: false,
             icon_path: None,

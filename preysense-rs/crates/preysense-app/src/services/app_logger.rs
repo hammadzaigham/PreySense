@@ -59,7 +59,7 @@ impl AppLogSession {
     pub fn record_crash(&self, source: &str, detail: &str) {
         let log_path = self.active_log_path();
         let (entry, _) = format_startup_failure_report(
-            preysense_defs::BASELINE_VERSION,
+            preysense_defs::APP_VERSION,
             source,
             detail,
             std::env::consts::OS,
@@ -88,7 +88,7 @@ impl AppLogSession {
                     .unwrap_or("non-string panic payload");
                 let log_path = logger.active_log_path();
                 let (entry, _) = format_startup_failure_report(
-                    preysense_defs::BASELINE_VERSION,
+                    preysense_defs::APP_VERSION,
                     "rust-panic",
                     &format!("{location}: {payload}"),
                     std::env::consts::OS,

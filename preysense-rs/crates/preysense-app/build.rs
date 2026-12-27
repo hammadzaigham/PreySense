@@ -62,8 +62,8 @@ fn main() {
         r#"1 ICON "{icon}"
 1 24 "{manifest}"
 1 VERSIONINFO
-FILEVERSION 3,4,8,5
-PRODUCTVERSION 3,4,8,5
+FILEVERSION 4,0,0,0
+PRODUCTVERSION 4,0,0,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -76,12 +76,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "PreySense contributors"
             VALUE "FileDescription", "PreySense native hardware and gaming utility"
-            VALUE "FileVersion", "3.4.8.5"
+            VALUE "FileVersion", "4.0.0.0"
             VALUE "InternalName", "PreySense.exe"
             VALUE "LegalCopyright", "GPL-3.0-or-later"
             VALUE "OriginalFilename", "PreySense.exe"
             VALUE "ProductName", "PreySense"
-            VALUE "ProductVersion", "3.4.8.5"
+            VALUE "ProductVersion", "4.0.0-alpha.1"
         END
     END
     BLOCK "VarFileInfo"

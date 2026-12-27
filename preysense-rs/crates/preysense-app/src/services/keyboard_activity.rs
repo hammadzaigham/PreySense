@@ -176,7 +176,7 @@ impl<C: InputClock> KeyboardActivityMonitor<C> {
     pub fn unregister_scan_hook(&self) {
         let _ = self
             .active_scan_hooks
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
                 Some(count.saturating_sub(1))
             });
     }

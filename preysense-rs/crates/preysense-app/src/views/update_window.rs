@@ -51,7 +51,7 @@ impl Default for UpdateSnapshot {
     fn default() -> Self {
         Self {
             state: UpdateState::Idle,
-            current_version: preysense_defs::BASELINE_VERSION.to_string(),
+            current_version: preysense_defs::APP_VERSION.to_string(),
             release: None,
             bytes_received: 0,
             total_bytes: None,
