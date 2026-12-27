@@ -55,6 +55,9 @@ use preysense_i18n::Locale;
 use preysense_lighting::devices::{
     LightingControllerBackends, OemLightingController, Win32HidTransportOpener,
 };
+use preysense_lighting::win32_adapters::{
+    Win32NamedPipeTransport, WmiEcDiscoverySource, WmiSessionFactory,
+};
 use preysense_platform::hid::{DeviceChangeKind, HidArrivalHub};
 use preysense_platform::windows::Win32::Foundation::{HWND, WAIT_OBJECT_0};
 use preysense_platform::windows::Win32::System::Threading::INFINITE;
@@ -1100,8 +1103,13 @@ impl AppRuntimeCore {
             return None;
         }
         if self.lighting_host.is_none() {
+            let wmi_factory: WmiSessionFactory =
+                Arc::new(|| Ok(Box::new(ThreadedMtaWmiSession::acer_wmi())));
+            let ec_source = Arc::new(WmiEcDiscoverySource::new(wmi_factory, None));
             let controller = Arc::new(OemLightingController::new(LightingControllerBackends {
                 hid_opener: Some(Arc::new(Win32HidTransportOpener)),
+                ec_source: Some(ec_source),
+                pipe_transport: Some(Arc::new(Win32NamedPipeTransport::new())),
                 ..Default::default()
             }));
             self.lighting_host = Some(LightingHost::new(controller));
