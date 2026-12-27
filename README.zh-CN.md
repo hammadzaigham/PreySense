@@ -43,22 +43,25 @@ PreySense 主要基于 **Acer Predator Helios Neo 16S AI (PHN16S-71)** 开发与
 
 ## 界面预览
 
-<p align="center">
-  <img src="pics/v3.4.8.2/Games.png" alt="游戏库" width="380" valign="top">&nbsp;&nbsp;
-  <img src="pics/v3.4.8.2/Game-Launcher.png" alt="游戏启动器" width="242" valign="top">&nbsp;&nbsp;
-  <img src="pics/v3.4.8.2/Game-Tuning.png" alt="游戏独立调校" width="194" valign="top">
-</p>
-
-<details>
-<summary><strong>查看更多截图</strong> — 风扇、调校、性能浮窗、设置、灯光与主题</summary>
+### 散热与风扇
 
 | 软件风扇曲线 | 固件原生风扇曲线 | 高级阶段编辑器 |
 | :---: | :---: | :---: |
-| <img src="pics/v3.4.8.2/Fans-Software-Custom.png" alt="软件风扇曲线" width="250"> | <img src="pics/v3.4.8.2/Fans-Firmware.png" alt="固件原生风扇曲线" width="250"> | <img src="pics/v3.4.8.2/Fans-Advanced-Stage-Editor.png" alt="高级阶段编辑器" width="280"> |
+| <img src="pics/v3.4.8.2/Fans-Software-Custom.png" alt="软件风扇曲线" width="260"> | <img src="pics/v3.4.8.2/Fans-Firmware.png" alt="固件原生风扇曲线" width="260"> | <img src="pics/v3.4.8.2/Fans-Advanced-Stage-Editor.png" alt="高级阶段编辑器" width="260"> |
+
+### 游戏
+
+| 游戏库 | 游戏启动器 | 游戏独立调校 |
+| :---: | :---: | :---: |
+| <img src="pics/v3.4.8.2/Games.png" alt="游戏库" width="260"> | <img src="pics/v3.4.8.2/Game-Launcher.png" alt="游戏启动器" width="260"> | <img src="pics/v3.4.8.2/Game-Tuning.png" alt="游戏独立调校" width="260"> |
+
+### 性能与系统
 
 | 性能调校 | 监控浮窗设置 | 设置 |
 | :---: | :---: | :---: |
-| <img src="pics/v3.4.8.2/Tuning.png" alt="性能调校" width="260"> | <img src="pics/v3.4.8.2/Overlay-Settings.png" alt="监控浮窗设置" width="260"> | <img src="pics/v3.4.8.2/Settings.png" alt="设置" width="250"> |
+| <img src="pics/v3.4.8.2/Tuning.png" alt="性能调校" width="260"> | <img src="pics/v3.4.8.2/Overlay-Settings.png" alt="监控浮窗设置" width="260"> | <img src="pics/v3.4.8.2/Settings.png" alt="设置" width="260"> |
+
+### 灯光与主题
 
 | 灯光工作室 | 效果库 | 自定义动画 |
 | :---: | :---: | :---: |
@@ -67,8 +70,6 @@ PreySense 主要基于 **Acer Predator Helios Neo 16S AI (PHN16S-71)** 开发与
 | 纯色与分区控制 | 顶盖 Logo | 掠夺者主题 |
 | :---: | :---: | :---: |
 | <img src="pics/v3.4.5/Lighting-Static.png" alt="静态纯色与分区涂色" width="260"> | <img src="pics/v3.4.5/Lighting-Cover-Logo.png" alt="顶盖 Logo 编辑器" width="260"> | <img src="pics/Theme-Predator.png" alt="Predator 主题" width="260"> |
-
-</details>
 
 ## 硬件兼容性
 

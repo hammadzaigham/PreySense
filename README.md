@@ -43,22 +43,25 @@ No installer is required. Settings live in `preysense.json` beside `PreySense.ex
 
 ## Screenshots
 
-<p align="center">
-  <img src="pics/v3.4.8.2/Games.png" alt="Games library with 15 covers" width="380" valign="top">&nbsp;&nbsp;
-  <img src="pics/v3.4.8.2/Game-Launcher.png" alt="Game Launcher with six complete covers" width="242" valign="top">&nbsp;&nbsp;
-  <img src="pics/v3.4.8.2/Game-Tuning.png" alt="Per-game tuning for Cyberpunk 2077" width="194" valign="top">
-</p>
-
-<details>
-<summary><strong>More screenshots</strong> — Fans, Tuning, Overlay, Settings, Lighting &amp; Themes</summary>
+### Cooling
 
 | Software fan curve | Firmware fan curve | Advanced Stage Editor |
 | :---: | :---: | :---: |
-| <img src="pics/v3.4.8.2/Fans-Software-Custom.png" alt="Software fan curve" width="250"> | <img src="pics/v3.4.8.2/Fans-Firmware.png" alt="Firmware fan curve" width="250"> | <img src="pics/v3.4.8.2/Fans-Advanced-Stage-Editor.png" alt="Advanced Stage Editor" width="280"> |
+| <img src="pics/v3.4.8.2/Fans-Software-Custom.png" alt="Software fan curve" width="260"> | <img src="pics/v3.4.8.2/Fans-Firmware.png" alt="Firmware fan curve" width="260"> | <img src="pics/v3.4.8.2/Fans-Advanced-Stage-Editor.png" alt="Advanced Stage Editor" width="260"> |
+
+### Games
+
+| Games | Game Launcher | Game Tuning |
+| :---: | :---: | :---: |
+| <img src="pics/v3.4.8.2/Games.png" alt="Games library with 15 covers" width="260"> | <img src="pics/v3.4.8.2/Game-Launcher.png" alt="Game Launcher with six complete covers" width="260"> | <img src="pics/v3.4.8.2/Game-Tuning.png" alt="Per-game tuning for Cyberpunk 2077" width="260"> |
+
+### Performance & System
 
 | Power &amp; Tuning | Metrics Overlay | Settings |
 | :---: | :---: | :---: |
-| <img src="pics/v3.4.8.2/Tuning.png" alt="Tuning" width="260"> | <img src="pics/v3.4.8.2/Overlay-Settings.png" alt="Metrics overlay settings" width="260"> | <img src="pics/v3.4.8.2/Settings.png" alt="Settings" width="250"> |
+| <img src="pics/v3.4.8.2/Tuning.png" alt="Tuning" width="260"> | <img src="pics/v3.4.8.2/Overlay-Settings.png" alt="Metrics overlay settings" width="260"> | <img src="pics/v3.4.8.2/Settings.png" alt="Settings" width="260"> |
+
+### Lighting &amp; Themes
 
 | Lighting Studio | Effect Gallery | Custom Animations |
 | :---: | :---: | :---: |
@@ -67,8 +70,6 @@ No installer is required. Settings live in `preysense.json` beside `PreySense.ex
 | Static &amp; Zone Control | Cover Logo | Predator Theme |
 | :---: | :---: | :---: |
 | <img src="pics/v3.4.5/Lighting-Static.png" alt="Static color and zone painting" width="260"> | <img src="pics/v3.4.5/Lighting-Cover-Logo.png" alt="Cover Logo editor" width="260"> | <img src="pics/Theme-Predator.png" alt="Predator theme" width="260"> |
-
-</details>
 
 ## Hardware compatibility
 
