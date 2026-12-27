@@ -19,10 +19,11 @@ use preysense_platform::windows::Win32::Graphics::Direct2D::{
     D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LINE_JOIN_ROUND,
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
-    D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
-    D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE,
-    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1Factory, ID2D1Factory1,
-    ID2D1HwndRenderTarget, ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1SolidColorBrush,
+    D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE,
+    D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
+    D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory,
+    ID2D1DCRenderTarget, ID2D1Factory, ID2D1Factory1, ID2D1HwndRenderTarget,
+    ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1RenderTarget, ID2D1SolidColorBrush,
     ID2D1StrokeStyle,
 };
 use preysense_platform::windows::Win32::Graphics::DirectWrite::{
@@ -41,7 +42,7 @@ use preysense_platform::windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_DEVICE_REMOVED,
     DXGI_ERROR_DEVICE_RESET, IDXGIFactory1,
 };
-use preysense_platform::windows::Win32::Graphics::Gdi::InvalidateRect;
+use preysense_platform::windows::Win32::Graphics::Gdi::{HDC, InvalidateRect};
 use preysense_platform::windows_core::{HRESULT, HSTRING, PCWSTR};
 
 use crate::dpi::{DipPoint, DipRect, DipSize, DpiScale, PxRect, PxSize};
@@ -805,7 +806,8 @@ impl ColorWheelBitmapCache {
 /// Dropped completely when the window hides/closes so tray mode holds ZERO GPU surfaces.
 struct AttachedSurface {
     hwnd: HWND,
-    target: ID2D1HwndRenderTarget,
+    target: ID2D1RenderTarget,
+    hwnd_target: Option<ID2D1HwndRenderTarget>,
     transparent: bool,
     pixel_size: PxSize,
     dpi: DpiScale,
@@ -841,6 +843,7 @@ pub struct DashboardRenderer {
     surface: Option<AttachedSurface>,
     wheel_cache: ColorWheelBitmapCache,
     transform_stack: Vec<Matrix3x2>,
+    print_dc: Option<HDC>,
 }
 
 impl core::fmt::Debug for DashboardRenderer {
@@ -865,7 +868,13 @@ impl DashboardRenderer {
             surface: None,
             wheel_cache: ColorWheelBitmapCache::default(),
             transform_stack: Vec::new(),
+            print_dc: None,
         }
+    }
+
+    /// Scopes a transient `WM_PRINTCLIENT` GDI DC override for `PrintWindow` captures.
+    pub(crate) fn set_print_dc(&mut self, hdc: Option<HDC>) {
+        self.print_dc = hdc;
     }
 
     pub fn backend_mode(&self) -> RendererBackendMode {
@@ -1014,9 +1023,11 @@ impl DashboardRenderer {
             height: size_px.height.max(1),
         };
 
+        let base_target: ID2D1RenderTarget = target.clone().into();
         self.surface = Some(AttachedSurface {
             hwnd,
-            target,
+            target: base_target,
+            hwnd_target: Some(target),
             transparent,
             pixel_size: clamped_px,
             dpi,
@@ -1050,13 +1061,127 @@ impl DashboardRenderer {
             if surf.dpi != dpi {
                 surf.target.SetDpi(dpi.dpi_x as f32, dpi.dpi_y as f32);
             }
-            if surf.pixel_size != clamped_px {
-                surf.target.Resize(&sz)?;
+            if surf.pixel_size != clamped_px
+                && let Some(hwnd_rt) = surf.hwnd_target.as_ref()
+            {
+                hwnd_rt.Resize(&sz)?;
             }
         }
         surf.pixel_size = clamped_px;
         surf.dpi = dpi;
         Ok(())
+    }
+
+    fn render_frame_to_dc<F>(
+        &mut self,
+        hwnd: HWND,
+        hdc: HDC,
+        size_px: PxSize,
+        dpi: DpiScale,
+        clear_color: Rgba,
+        draw: &mut F,
+    ) -> Result<(), RenderError>
+    where
+        F: FnMut(&mut Canvas<'_>) -> Result<(), RenderError>,
+    {
+        if self.d2d_factory.is_none() {
+            // SAFETY: Creates a standard single-threaded Direct2D 1.1 factory.
+            let factory: ID2D1Factory1 =
+                unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
+            self.d2d_factory = Some(factory);
+        }
+        let _ = self.text_cache_mut()?;
+        let factory = self.d2d_factory.as_ref().ok_or(RenderError::NotAttached)?;
+        let props = D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: preysense_platform::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_IGNORE,
+            },
+            dpiX: dpi.dpi_x as f32,
+            dpiY: dpi.dpi_y as f32,
+            usage: D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE,
+            minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+        };
+        // SAFETY: Creates a transient DC render target bound to the `WM_PRINTCLIENT` HDC.
+        let dc_target: ID2D1DCRenderTarget = unsafe { factory.CreateDCRenderTarget(&props)? };
+        let rc = RECT {
+            left: 0,
+            top: 0,
+            right: size_px.width.max(1),
+            bottom: size_px.height.max(1),
+        };
+        // SAFETY: `hdc` is a valid GDI DC supplied by `WM_PRINTCLIENT` with client rect `rc`.
+        unsafe {
+            dc_target.BindDC(hdc, &rc)?;
+            dc_target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+        }
+        let round_props = D2D1_STROKE_STYLE_PROPERTIES {
+            startCap: D2D1_CAP_STYLE_ROUND,
+            endCap: D2D1_CAP_STYLE_ROUND,
+            dashCap: D2D1_CAP_STYLE_ROUND,
+            lineJoin: D2D1_LINE_JOIN_ROUND,
+            miterLimit: 10.0,
+            dashStyle: D2D1_DASH_STYLE_SOLID,
+            dashOffset: 0.0,
+        };
+        let dash_props = D2D1_STROKE_STYLE_PROPERTIES {
+            startCap: D2D1_CAP_STYLE_FLAT,
+            endCap: D2D1_CAP_STYLE_FLAT,
+            dashCap: D2D1_CAP_STYLE_FLAT,
+            lineJoin: D2D1_LINE_JOIN_ROUND,
+            miterLimit: 10.0,
+            dashStyle: D2D1_DASH_STYLE_DASH,
+            dashOffset: 0.0,
+        };
+        // SAFETY: Creates stroke styles and reusable brush on the live DC target.
+        let round_stroke = unsafe { ID2D1Factory::CreateStrokeStyle(factory, &round_props, None)? };
+        // SAFETY: Creates dashed stroke style on the live Direct2D factory.
+        let dashed_stroke = unsafe { ID2D1Factory::CreateStrokeStyle(factory, &dash_props, None)? };
+        let init_color = Rgba::WHITE;
+        let init_d2d = d2d_color(init_color);
+        // SAFETY: Creates a reusable solid-color brush on the live DC render target.
+        let solid_brush = unsafe { dc_target.CreateSolidColorBrush(&init_d2d, None)? };
+        let base_target: ID2D1RenderTarget = dc_target.into();
+        let mut temp_surface = AttachedSurface {
+            hwnd,
+            target: base_target,
+            hwnd_target: None,
+            transparent: false,
+            pixel_size: PxSize {
+                width: size_px.width.max(1),
+                height: size_px.height.max(1),
+            },
+            dpi,
+            solid_brush,
+            last_brush_color: init_color,
+            gradient_brushes: Vec::new(),
+            geometries: HashMap::new(),
+            round_stroke,
+            dashed_stroke,
+        };
+        let text_cache = self.text_cache.as_mut().ok_or(RenderError::NotAttached)?;
+        self.transform_stack.clear();
+        // SAFETY: Paired `BeginDraw` / `EndDraw` on the transient DC render target.
+        unsafe {
+            temp_surface.target.BeginDraw();
+            temp_surface.target.SetTransform(&Matrix3x2::identity());
+            let c = d2d_color(clear_color.with_alpha(255));
+            temp_surface.target.Clear(Some(&c));
+        }
+        let mut canvas = Canvas {
+            factory,
+            surface: &mut temp_surface,
+            text_cache,
+            transform_stack: &mut self.transform_stack,
+        };
+        let draw_res = draw(&mut canvas);
+        // SAFETY: Always balance `BeginDraw` with `EndDraw`.
+        let end_res = unsafe { temp_surface.target.EndDraw(None, None) };
+        if let Err(err) = end_res {
+            return Err(RenderError::Com(err));
+        }
+        draw_res
     }
 
     /// Executes a frame draw closure with automatic `D2DERR_RECREATE_TARGET` /
@@ -1073,6 +1198,9 @@ impl DashboardRenderer {
     where
         F: FnMut(&mut Canvas<'_>) -> Result<(), RenderError>,
     {
+        if let Some(hdc) = self.print_dc {
+            return self.render_frame_to_dc(hwnd, hdc, size_px, dpi, clear_color, &mut draw);
+        }
         if self.surface.is_none()
             || self
                 .surface

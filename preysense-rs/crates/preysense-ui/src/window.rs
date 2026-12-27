@@ -19,7 +19,8 @@ use preysense_platform::windows::Win32::Graphics::Dwm::{
     DWMWCP_ROUND, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
 };
 use preysense_platform::windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, PAINTSTRUCT, ScreenToClient,
+    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, HDC, PAINTSTRUCT,
+    ScreenToClient,
 };
 use preysense_platform::windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
@@ -44,8 +45,8 @@ use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
     WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_GETOBJECT,
     WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE,
-    WM_NCDESTROY, WM_PAINT, WM_RBUTTONUP, WM_SHOWWINDOW, WM_SIZE, WM_THEMECHANGED, WM_TIMER,
-    WM_WINDOWPOSCHANGING, WNDCLASSEXW, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW,
+    WM_NCDESTROY, WM_PAINT, WM_PRINTCLIENT, WM_RBUTTONUP, WM_SHOWWINDOW, WM_SIZE, WM_THEMECHANGED,
+    WM_TIMER, WM_WINDOWPOSCHANGING, WNDCLASSEXW, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
 };
 use preysense_platform::windows_core::{HSTRING, PCWSTR, w};
@@ -1119,6 +1120,19 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 // SAFETY: Balances `BeginPaint`.
                 unsafe {
                     let _ = EndPaint(hwnd, &ps);
+                }
+                LRESULT(0)
+            }
+            WM_PRINTCLIENT => {
+                let hdc = HDC(wparam.0 as *mut c_void);
+                if !hdc.is_invalid() {
+                    let size_px = thunk.host.client_size_px();
+                    let dpi = thunk.host.dpi;
+                    thunk.host.renderer.set_print_dc(Some(hdc));
+                    thunk
+                        .handler
+                        .on_event(&mut thunk.host, WindowEvent::Paint { size_px, dpi });
+                    thunk.host.renderer.set_print_dc(None);
                 }
                 LRESULT(0)
             }
