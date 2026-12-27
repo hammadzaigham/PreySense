@@ -7,6 +7,7 @@
 //! - Redacts secrets, API keys, Bearer tokens, serial/UUID identifiers, GUIDs, and user paths.
 //! - Gates debug formatting behind `is_debug_enabled()` / `debug_lazy`.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::env;
 use std::fs::{self, File, OpenOptions};
@@ -173,7 +174,7 @@ pub struct BoundedFileLogger {
     enqueued_seq: AtomicU64,
     queue_capacity: usize,
     rate_limit_window: Duration,
-    rate_limits: Mutex<HashMap<String, RateLimitState>>,
+    rate_limits: Mutex<[HashMap<String, RateLimitState>; 5]>,
     worker: Mutex<Option<WorkerHandle>>,
 }
 
@@ -215,7 +216,7 @@ impl BoundedFileLogger {
             enqueued_seq: AtomicU64::new(0),
             queue_capacity: config.queue_capacity.max(16),
             rate_limit_window: config.rate_limit_window,
-            rate_limits: Mutex::new(HashMap::new()),
+            rate_limits: Mutex::new(std::array::from_fn(|_| HashMap::new())),
             worker: Mutex::new(None),
         }
     }
@@ -508,11 +509,11 @@ impl BoundedFileLogger {
     }
 
     fn check_rate_limit(&self, level: LogLevel, message: &str) -> Option<u32> {
-        let prefix: String = message.chars().take(160).collect();
-        let key = format!("{}:{prefix}", level as u8);
+        let prefix = truncate_utf8_prefix(message, 160);
         let now = Instant::now();
-        let mut map = self.rate_limits.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(state) = map.get_mut(&key) {
+        let mut buckets = self.rate_limits.lock().unwrap_or_else(|e| e.into_inner());
+        let map = &mut buckets[level as usize];
+        if let Some(state) = map.get_mut(prefix) {
             if now.duration_since(state.last_logged) < self.rate_limit_window {
                 state.suppressed = state.suppressed.saturating_add(1);
                 return None;
@@ -526,13 +527,20 @@ impl BoundedFileLogger {
             map.clear();
         }
         map.insert(
-            key,
+            prefix.to_owned(),
             RateLimitState {
                 last_logged: now,
                 suppressed: 0,
             },
         );
         Some(0)
+    }
+}
+
+fn truncate_utf8_prefix(s: &str, max_chars: usize) -> &str {
+    match s.char_indices().nth(max_chars) {
+        Some((byte_idx, _)) => &s[..byte_idx],
+        None => s,
     }
 }
 
@@ -579,7 +587,7 @@ impl FileSink {
     }
 
     fn write_entry(&mut self, timestamp: &str, level: LogLevel, message: &str) {
-        let sanitized = sanitize_log_message(message, &self.shared.sanitize_context);
+        let sanitized = sanitize_log_message_cow(message, &self.shared.sanitize_context);
         let line = format!("[{timestamp}] [{}] {sanitized}\r\n", level.tag());
 
         if level >= LogLevel::Warning {
@@ -793,45 +801,62 @@ fn format_local_timestamp() -> String {
 /// Redacts personal paths, API keys, secrets, Bearer tokens, serial/UUID identifiers,
 /// GUIDs, usernames, and machine names from diagnostic/log text.
 pub fn sanitize_log_message(input: &str, ctx: &SanitizeContext) -> String {
+    sanitize_log_message_cow(input, ctx).into_owned()
+}
+
+fn sanitize_log_message_cow<'a>(input: &'a str, ctx: &SanitizeContext) -> Cow<'a, str> {
     if input.is_empty() {
-        return String::new();
+        return Cow::Borrowed("");
     }
 
-    let mut text = input.to_owned();
+    let mut text = Cow::Borrowed(input);
     if let Some(ref p) = ctx.local_app_data {
-        text = replace_ascii_ci(&text, p, "%LOCALAPPDATA%");
+        text = apply_pass(text, |s| replace_ascii_ci(s, p, "%LOCALAPPDATA%"));
     }
     if let Some(ref p) = ctx.app_data {
-        text = replace_ascii_ci(&text, p, "%APPDATA%");
+        text = apply_pass(text, |s| replace_ascii_ci(s, p, "%APPDATA%"));
     }
     if let Some(ref p) = ctx.user_profile {
-        text = replace_ascii_ci(&text, p, "%USERPROFILE%");
+        text = apply_pass(text, |s| replace_ascii_ci(s, p, "%USERPROFILE%"));
     }
 
-    text = redact_windows_user_paths(&text);
-    text = redact_key_value_secrets(&text);
-    text = redact_cli_secrets(&text);
-    text = redact_bearer_tokens(&text);
-    text = redact_serial_identifiers(&text);
-    text = redact_guids(&text);
+    text = apply_pass(text, redact_windows_user_paths);
+    text = apply_pass(text, redact_key_value_secrets);
+    text = apply_pass(text, redact_cli_secrets);
+    text = apply_pass(text, redact_bearer_tokens);
+    text = apply_pass(text, redact_serial_identifiers);
+    text = apply_pass(text, redact_guids);
 
     if let Some(ref user) = ctx.user_name
         && user.len() >= 3
     {
-        text = replace_word_ci(&text, user, REDACTED);
+        text = apply_pass(text, |s| replace_word_ci(s, user, REDACTED));
     }
     if let Some(ref machine) = ctx.machine_name
         && machine.len() >= 3
     {
-        text = replace_word_ci(&text, machine, REDACTED);
+        text = apply_pass(text, |s| replace_word_ci(s, machine, REDACTED));
     }
 
     text
 }
 
-fn replace_ascii_ci(haystack: &str, needle: &str, replacement: &str) -> String {
+fn apply_pass<'a>(current: Cow<'a, str>, pass: impl FnOnce(&str) -> Cow<'_, str>) -> Cow<'a, str> {
+    match current {
+        Cow::Borrowed(s) => match pass(s) {
+            Cow::Borrowed(_) => Cow::Borrowed(s),
+            Cow::Owned(next) => Cow::Owned(next),
+        },
+        Cow::Owned(s) => match pass(&s) {
+            Cow::Borrowed(_) => Cow::Owned(s),
+            Cow::Owned(next) => Cow::Owned(next),
+        },
+    }
+}
+
+fn replace_ascii_ci<'a>(haystack: &'a str, needle: &str, replacement: &str) -> Cow<'a, str> {
     if needle.len() < 4 || haystack.len() < needle.len() {
-        return haystack.to_owned();
+        return Cow::Borrowed(haystack);
     }
     if needle.is_ascii() {
         let h_bytes = haystack.as_bytes();
@@ -854,9 +879,9 @@ fn replace_ascii_ci(haystack: &str, needle: &str, replacement: &str) -> String {
         return match out {
             Some(mut buf) => {
                 buf.push_str(&haystack[last_copied..]);
-                buf
+                Cow::Owned(buf)
             }
-            None => haystack.to_owned(),
+            None => Cow::Borrowed(haystack),
         };
     }
 
@@ -882,9 +907,9 @@ fn replace_ascii_ci(haystack: &str, needle: &str, replacement: &str) -> String {
     match out {
         Some(mut buf) => {
             buf.push_str(&haystack[last_copied..]);
-            buf
+            Cow::Owned(buf)
         }
-        None => haystack.to_owned(),
+        None => Cow::Borrowed(haystack),
     }
 }
 
@@ -904,11 +929,29 @@ fn match_lower_prefix(slice: &str, needle_lower: &[char]) -> Option<usize> {
     None
 }
 
-fn replace_word_ci(haystack: &str, word: &str, replacement: &str) -> String {
-    if word.is_empty() || haystack.len() < word.len() {
-        return haystack.to_owned();
+fn finish_cow<'a>(input: &'a str, out: Option<String>, last_copied: usize) -> Cow<'a, str> {
+    match out {
+        Some(mut buf) => {
+            buf.push_str(&input[last_copied..]);
+            Cow::Owned(buf)
+        }
+        None => Cow::Borrowed(input),
     }
-    let mut out = String::with_capacity(haystack.len());
+}
+
+fn push_redacted(out: &mut Option<String>, input: &str, last_copied: &mut usize, val_start: usize) {
+    let buf = out.get_or_insert_with(|| String::with_capacity(input.len()));
+    buf.push_str(&input[*last_copied..val_start]);
+    buf.push_str(REDACTED);
+    *last_copied = val_start;
+}
+
+fn replace_word_ci<'a>(haystack: &'a str, word: &str, replacement: &str) -> Cow<'a, str> {
+    if word.is_empty() || haystack.len() < word.len() {
+        return Cow::Borrowed(haystack);
+    }
+    let mut out = None::<String>;
+    let mut last_copied = 0;
     let bytes = haystack.as_bytes();
     let w_bytes = word.as_bytes();
     let mut i = 0;
@@ -918,24 +961,27 @@ fn replace_word_ci(haystack: &str, word: &str, replacement: &str) -> String {
             && (i == 0 || !is_word_byte(bytes[i - 1]))
             && (i + w_bytes.len() == bytes.len() || !is_word_byte(bytes[i + w_bytes.len()]))
         {
-            out.push_str(replacement);
+            let buf = out.get_or_insert_with(|| String::with_capacity(haystack.len()));
+            buf.push_str(&haystack[last_copied..i]);
+            buf.push_str(replacement);
             i += w_bytes.len();
+            last_copied = i;
         } else {
             let ch = haystack[i..].chars().next().unwrap();
-            out.push(ch);
             i += ch.len_utf8();
         }
     }
-    out
+    finish_cow(haystack, out, last_copied)
 }
 
 fn is_word_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-fn redact_windows_user_paths(input: &str) -> String {
+fn redact_windows_user_paths(input: &str) -> Cow<'_, str> {
     let bytes = input.as_bytes();
-    let mut out = String::with_capacity(input.len());
+    let mut out = None::<String>;
+    let mut last_copied = 0;
     let mut i = 0;
     while i < bytes.len() {
         if i + 9 <= bytes.len()
@@ -956,28 +1002,27 @@ fn redact_windows_user_paths(input: &str) -> String {
                     k += 1;
                 }
                 if k < bytes.len() && !is_path_stop(bytes[k]) {
-                    out.push_str(&input[i..k]);
-                    out.push_str(REDACTED);
+                    push_redacted(&mut out, input, &mut last_copied, k);
                     while k < bytes.len() && !is_path_stop(bytes[k]) {
                         k += 1;
                     }
+                    last_copied = k;
                     i = k;
                     continue;
                 }
             }
         }
         let ch = input[i..].chars().next().unwrap();
-        out.push(ch);
         i += ch.len_utf8();
     }
-    out
+    finish_cow(input, out, last_copied)
 }
 
 fn is_path_stop(b: u8) -> bool {
     matches!(b, b'\\' | b'/' | b'"' | b'\'') || b.is_ascii_whitespace()
 }
 
-fn redact_key_value_secrets(input: &str) -> String {
+fn redact_key_value_secrets(input: &str) -> Cow<'_, str> {
     const KEYS: &[&str] = &[
         "steamgriddb_api_key",
         "steamgriddbapikey",
@@ -995,7 +1040,7 @@ fn redact_key_value_secrets(input: &str) -> String {
     redact_named_values(input, KEYS, true)
 }
 
-fn redact_serial_identifiers(input: &str) -> String {
+fn redact_serial_identifiers(input: &str) -> Cow<'_, str> {
     const KEYS: &[&str] = &[
         "serial number",
         "serialnumber",
@@ -1010,9 +1055,14 @@ fn redact_serial_identifiers(input: &str) -> String {
     redact_named_values(input, KEYS, false)
 }
 
-fn redact_named_values(input: &str, keys: &[&str], allow_any_value_char: bool) -> String {
+fn redact_named_values<'a>(
+    input: &'a str,
+    keys: &[&str],
+    allow_any_value_char: bool,
+) -> Cow<'a, str> {
     let bytes = input.as_bytes();
-    let mut out = String::with_capacity(input.len());
+    let mut out = None::<String>;
+    let mut last_copied = 0;
     let mut i = 0;
 
     while i < bytes.len() {
@@ -1045,22 +1095,21 @@ fn redact_named_values(input: &str, keys: &[&str], allow_any_value_char: bool) -
                 }
                 let min_len = if allow_any_value_char { 1 } else { 4 };
                 if j - val_start >= min_len {
-                    out.push_str(&input[i..val_start]);
-                    out.push_str(REDACTED);
+                    push_redacted(&mut out, input, &mut last_copied, val_start);
+                    last_copied = j;
                     i = j;
                     continue;
                 }
             }
         }
         let ch = input[i..].chars().next().unwrap();
-        out.push(ch);
         i += ch.len_utf8();
     }
 
-    out
+    finish_cow(input, out, last_copied)
 }
 
-fn redact_cli_secrets(input: &str) -> String {
+fn redact_cli_secrets(input: &str) -> Cow<'_, str> {
     const FLAGS: &[&str] = &[
         "--steamgriddb-key",
         "--steamgriddb_key",
@@ -1079,7 +1128,8 @@ fn redact_cli_secrets(input: &str) -> String {
         "-token",
     ];
     let bytes = input.as_bytes();
-    let mut out = String::with_capacity(input.len());
+    let mut out = None::<String>;
+    let mut last_copied = 0;
     let mut i = 0;
 
     while i < bytes.len() {
@@ -1101,23 +1151,23 @@ fn redact_cli_secrets(input: &str) -> String {
                     j += 1;
                 }
                 if j > val_start {
-                    out.push_str(&input[i..val_start]);
-                    out.push_str(REDACTED);
+                    push_redacted(&mut out, input, &mut last_copied, val_start);
+                    last_copied = j;
                     i = j;
                     continue;
                 }
             }
         }
         let ch = input[i..].chars().next().unwrap();
-        out.push(ch);
         i += ch.len_utf8();
     }
-    out
+    finish_cow(input, out, last_copied)
 }
 
-fn redact_bearer_tokens(input: &str) -> String {
+fn redact_bearer_tokens(input: &str) -> Cow<'_, str> {
     let bytes = input.as_bytes();
-    let mut out = String::with_capacity(input.len());
+    let mut out = None::<String>;
+    let mut last_copied = 0;
     let mut i = 0;
 
     while i < bytes.len() {
@@ -1138,35 +1188,35 @@ fn redact_bearer_tokens(input: &str) -> String {
                 j += 1;
             }
             if j - val_start >= 6 {
-                out.push_str(&input[i..val_start]);
-                out.push_str(REDACTED);
+                push_redacted(&mut out, input, &mut last_copied, val_start);
+                last_copied = j;
                 i = j;
                 continue;
             }
         }
         let ch = input[i..].chars().next().unwrap();
-        out.push(ch);
         i += ch.len_utf8();
     }
-    out
+    finish_cow(input, out, last_copied)
 }
 
-fn redact_guids(input: &str) -> String {
+fn redact_guids(input: &str) -> Cow<'_, str> {
     let bytes = input.as_bytes();
-    let mut out = String::with_capacity(input.len());
+    let mut out = None::<String>;
+    let mut last_copied = 0;
     let mut i = 0;
 
     while i < bytes.len() {
         if let Some(len) = guid_len_at(&bytes[i..]) {
-            out.push_str(REDACTED);
+            push_redacted(&mut out, input, &mut last_copied, i);
+            last_copied = i + len;
             i += len;
             continue;
         }
         let ch = input[i..].chars().next().unwrap();
-        out.push(ch);
         i += ch.len_utf8();
     }
-    out
+    finish_cow(input, out, last_copied)
 }
 
 fn guid_len_at(s: &[u8]) -> Option<usize> {

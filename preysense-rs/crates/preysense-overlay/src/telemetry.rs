@@ -72,17 +72,23 @@ fn format_bitmask(
             "None".to_owned()
         } else {
             let mut remaining = bits;
-            let mut labels = Vec::new();
+            let mut out = String::new();
             for &(reason_mask, label) in table {
                 if (remaining & reason_mask) != 0 {
-                    labels.push(label);
+                    if !out.is_empty() {
+                        out.push('/');
+                    }
+                    out.push_str(label);
                     remaining &= !reason_mask;
                 }
             }
             if remaining != 0 {
-                labels.push("Other");
+                if !out.is_empty() {
+                    out.push('/');
+                }
+                out.push_str("Other");
             }
-            labels.join("/")
+            out
         };
         guard.last_mask = Some(bits);
         guard.last_text = Some(text.clone());
@@ -390,7 +396,7 @@ pub fn read_graph_value(snapshot: &OverlayTelemetrySnapshot, metric: &str, gpu: 
 }
 
 /// Overlay-owned sensor cache mirroring `PreySense.Overlay/HardwareControl.cs`.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct OverlayHardwareState {
     pub cpu_temp: Option<f32>,
     pub gpu_temp: Option<f32>,

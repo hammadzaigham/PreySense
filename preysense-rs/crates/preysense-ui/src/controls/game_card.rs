@@ -288,6 +288,23 @@ impl VirtualPortraitGrid {
             .visible_row_range(self.scroll_row, self.viewport_rows, total_rows);
         let cols = self.layout.columns.max(1);
         let mut out = Vec::with_capacity(range.len() * cols);
+        self.for_each_realized_slot(origin, |idx, rect| {
+            out.push((idx, rect));
+            Ok(())
+        })
+        .expect("infallible push");
+        out
+    }
+
+    fn for_each_realized_slot<F>(&self, origin: DipPoint, mut f: F) -> Result<(), RenderError>
+    where
+        F: FnMut(usize, DipRect) -> Result<(), RenderError>,
+    {
+        let total_rows = self.total_rows();
+        let range = self
+            .layout
+            .visible_row_range(self.scroll_row, self.viewport_rows, total_rows);
+        let cols = self.layout.columns.max(1);
         for row in range {
             for col in 0..cols {
                 let idx = row * cols + col;
@@ -297,7 +314,7 @@ impl VirtualPortraitGrid {
                 let local = self
                     .layout
                     .slot_rect(idx, self.items.len(), self.scroll_row);
-                out.push((
+                f(
                     idx,
                     DipRect::new(
                         origin.x + local.x,
@@ -305,10 +322,10 @@ impl VirtualPortraitGrid {
                         local.width,
                         local.height,
                     ),
-                ));
+                )?;
             }
         }
-        out
+        Ok(())
     }
 
     /// Renders only realized visible cards inside the exact whole-row viewport.
@@ -322,11 +339,11 @@ impl VirtualPortraitGrid {
         let clip_h = self.layout.viewport_height_for_rows(self.viewport_rows);
         let clip = DipRect::new(origin.x, origin.y, self.layout.grid_content_width(), clip_h);
         canvas.push_clip(clip);
-        for (idx, rect) in self.realized_slots(origin) {
-            self.items[idx].draw(canvas, rect, theme, locale)?;
-        }
+        let res = self.for_each_realized_slot(origin, |idx, rect| {
+            self.items[idx].draw(canvas, rect, theme, locale)
+        });
         canvas.pop_clip();
-        Ok(())
+        res
     }
 
     pub fn default_window_width(&self) -> f32 {

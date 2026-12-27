@@ -331,9 +331,7 @@ impl MotionEngine {
             return Vec::new();
         }
         let mut updates = Vec::with_capacity(self.tracks.len());
-        let mut finished = Vec::new();
-
-        for (&key, track) in self.tracks.iter_mut() {
+        self.tracks.retain(|&key, track| {
             let (value, completed) = track.sample(now);
             track.current = value;
             updates.push(AnimationUpdate {
@@ -342,13 +340,8 @@ impl MotionEngine {
                 completed,
                 generation: track.generation,
             });
-            if completed {
-                finished.push(key);
-            }
-        }
-        for key in finished {
-            self.tracks.remove(&key);
-        }
+            !completed
+        });
         updates
     }
 

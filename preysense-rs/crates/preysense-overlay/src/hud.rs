@@ -370,6 +370,9 @@ pub struct HardwareOverlay {
     renderer: Option<OverlayRenderer>,
     pending_layout: Option<OverlayLayoutMetrics>,
     last_demand: OverlayDemandState,
+    has_painted: bool,
+    last_painted_hw: OverlayHardwareState,
+    last_painted_fps: Option<i32>,
 }
 
 impl std::fmt::Debug for HardwareOverlay {
@@ -436,6 +439,9 @@ impl HardwareOverlay {
             renderer: None,
             pending_layout: None,
             last_demand: OverlayDemandState::INACTIVE,
+            has_painted: false,
+            last_painted_hw: OverlayHardwareState::default(),
+            last_painted_fps: None,
         }
     }
 
@@ -508,7 +514,10 @@ impl HardwareOverlay {
     }
 
     pub fn set_temperature_unit(&mut self, unit: TemperatureUnit) {
-        self.temp_unit = unit;
+        if self.temp_unit != unit {
+            self.temp_unit = unit;
+            self.has_painted = false;
+        }
     }
 
     fn now_ms(&self) -> u64 {
@@ -543,6 +552,7 @@ impl HardwareOverlay {
         } else {
             device_bands.max(1)
         };
+        self.has_painted = false;
     }
 
     /// Applies appearance settings without altering metrics, layout, or polling.
@@ -555,6 +565,7 @@ impl HardwareOverlay {
         self.app_theme = app_theme;
         self.custom_app_palette = custom_app_palette.cloned();
         self.appearance = ResolvedOverlayAppearance::resolve(prefs, app_theme, custom_app_palette);
+        self.has_painted = false;
     }
 
     /// Computes overlay pixel size for `scale_percent` without creating any Win32 window.
@@ -725,6 +736,9 @@ impl HardwareOverlay {
             win.hide();
             win.destroy();
         }
+        self.has_painted = false;
+        self.last_painted_hw = OverlayHardwareState::default();
+        self.last_painted_fps = None;
         self.last_demand = OverlayDemandState::INACTIVE;
     }
 
@@ -813,27 +827,49 @@ impl HardwareOverlay {
     }
 
     pub fn on_telemetry_snapshot_at(&mut self, snapshot: &OverlayTelemetrySnapshot, now_ms: u64) {
-        if !self.active || !self.is_showing() || snapshot.is_fan_only {
+        if !self.apply_telemetry_snapshot_at(snapshot, now_ms) {
             return;
         }
-        if self.selected_metrics.is_empty() && !self.show_fps {
-            return;
-        }
-
-        if self.show_fps {
-            self.fps_visibility
-                .update(snapshot.frames_per_second.unwrap_or(f64::NAN), now_ms);
-        }
-        if !self.selected_metrics.is_empty() {
-            self.hardware.apply_snapshot(snapshot);
-            self.graphs.record(snapshot);
-        }
-
         if let Some(ref win) = self.window
             && win.has_handle()
         {
             let _ = win.post_message(WM_OVERLAY_REPAINT);
         }
+    }
+
+    fn apply_telemetry_snapshot_at(
+        &mut self,
+        snapshot: &OverlayTelemetrySnapshot,
+        now_ms: u64,
+    ) -> bool {
+        if !self.active || !self.is_showing() || snapshot.is_fan_only {
+            return false;
+        }
+        if self.selected_metrics.is_empty() && !self.show_fps {
+            return false;
+        }
+
+        let mut fps_changed = false;
+        if self.show_fps {
+            self.fps_visibility
+                .update(snapshot.frames_per_second.unwrap_or(f64::NAN), now_ms);
+            let next_fps_shown = self
+                .fps_visibility
+                .is_visible_at(now_ms)
+                .then_some(self.fps_visibility.current_fps());
+            fps_changed = next_fps_shown != self.last_painted_fps;
+        }
+
+        let has_graphs = self.graphs.active_series_count() > 0;
+        let mut hw_changed = false;
+        if !self.selected_metrics.is_empty() {
+            let prev_hw = (!has_graphs && self.has_painted).then_some(self.hardware);
+            self.hardware.apply_snapshot(snapshot);
+            self.graphs.record(snapshot);
+            hw_changed = prev_hw.is_some_and(|prev| prev != self.hardware);
+        }
+
+        !self.has_painted || has_graphs || fps_changed || hw_changed
     }
 
     /// Samples frame telemetry for the shared 1 s telemetry producer (no independent flush timer).
@@ -1148,28 +1184,37 @@ impl HardwareOverlay {
         let Some(ref mut renderer) = self.renderer else {
             return false;
         };
+        let fps_value = self.fps_visibility.current_fps();
+        let painted_fps = layout_ref.show_fps.then_some(fps_value);
         let Some(surface) = renderer.render_frame(
             &layout_ref,
             &self.appearance,
             self.drag.drag_mode_active,
-            self.fps_visibility.current_fps(),
+            fps_value,
             &self.column_cpu,
             &self.column_gpu,
             &self.graphs,
         ) else {
             return false;
         };
-        if let Some(ref win) = self.window
+        let ok = if let Some(ref win) = self.window
             && win.has_handle()
         {
-            return surface.present_to_layered_window(
+            surface.present_to_layered_window(
                 win.hwnd(),
                 self.location.x,
                 self.location.y,
                 win.alpha(),
-            );
+            )
+        } else {
+            true
+        };
+        if ok {
+            self.has_painted = true;
+            self.last_painted_hw = self.hardware;
+            self.last_painted_fps = painted_fps;
         }
-        true
+        ok
     }
 
     fn ensure_fps_monitor(&mut self, spawn_native: bool) {
@@ -1264,6 +1309,22 @@ impl HardwareOverlay {
     #[cfg(test)]
     pub(crate) fn attach_idle_fps_monitor_for_test(&mut self) {
         self.fps_monitor = Some(EtwFpsMonitor::new());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn apply_snapshot_needs_repaint_for_test(
+        &mut self,
+        snapshot: &OverlayTelemetrySnapshot,
+        now_ms: u64,
+    ) -> bool {
+        self.apply_telemetry_snapshot_at(snapshot, now_ms)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mark_painted_for_test(&mut self, fps_shown: Option<i32>) {
+        self.has_painted = true;
+        self.last_painted_hw = self.hardware;
+        self.last_painted_fps = fps_shown;
     }
 }
 
@@ -1602,5 +1663,74 @@ mod tests {
         assert!(h_layout.fps_panel_rect.right() < h_layout.text_panel_rect.left());
         assert!(h_layout.fps_panel_rect.height >= h_layout.text_panel_rect.height);
         assert_eq!(prefs.theme, OverlayTheme::MatchApplication);
+    }
+
+    #[test]
+    fn unchanged_telemetry_snapshot_skips_redundant_repaint_without_graphs() {
+        let mut overlay = HardwareOverlay::new();
+        let prefs = OverlayPreferences {
+            enabled: true,
+            show_fps: true,
+            show_cpu_metrics: true,
+            show_gpu_metrics: false,
+            slots: vec![OverlaySlot {
+                row: Some(0),
+                column: Some(0),
+                cpu_metric: "Temperature".to_owned(),
+                gpu_metric: "None".to_owned(),
+                show_graph: false,
+            }],
+            ..Default::default()
+        };
+        overlay.start_headless(
+            &prefs,
+            ApplicationTheme::Dark,
+            None,
+            RectI::new(0, 0, 1920, 1080),
+        );
+        assert_eq!(overlay.graph_store().active_series_count(), 0);
+
+        let snap = OverlayTelemetrySnapshot {
+            is_valid: true,
+            cpu_temp: Some(65.0),
+            frames_per_second: Some(60.0),
+            ..Default::default()
+        };
+        // First snapshot always paints.
+        assert!(overlay.apply_snapshot_needs_repaint_for_test(&snap, 100));
+        overlay.mark_painted_for_test(None);
+
+        // Identical readings before 3s FPS delay skip redundant repaint.
+        assert!(!overlay.apply_snapshot_needs_repaint_for_test(&snap, 1000));
+
+        // Once the 3s FPS visibility delay elapses, repaint triggers to show FPS.
+        assert!(overlay.apply_snapshot_needs_repaint_for_test(&snap, 3200));
+        overlay.mark_painted_for_test(Some(60));
+
+        // Identical readings while FPS is visible skip redundant repaint.
+        assert!(!overlay.apply_snapshot_needs_repaint_for_test(&snap, 4200));
+
+        // Hardware reading change triggers repaint.
+        let warmer = OverlayTelemetrySnapshot {
+            cpu_temp: Some(66.0),
+            ..snap.clone()
+        };
+        assert!(overlay.apply_snapshot_needs_repaint_for_test(&warmer, 5200));
+        overlay.mark_painted_for_test(Some(60));
+
+        // Active graphs always trigger repaint because the rolling window advances.
+        let graph_prefs = OverlayPreferences {
+            slots: vec![OverlaySlot {
+                row: Some(0),
+                column: Some(0),
+                cpu_metric: "Temperature".to_owned(),
+                gpu_metric: "None".to_owned(),
+                show_graph: true,
+            }],
+            ..prefs
+        };
+        overlay.load_display_configuration(&graph_prefs);
+        overlay.mark_painted_for_test(Some(60));
+        assert!(overlay.apply_snapshot_needs_repaint_for_test(&warmer, 6200));
     }
 }

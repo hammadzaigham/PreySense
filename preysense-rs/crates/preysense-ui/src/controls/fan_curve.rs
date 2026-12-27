@@ -559,16 +559,17 @@ impl FanCurveCanvas {
     }
 
     fn build_polyline(&self, plot: DipRect, pts: &[FanGraphPoint]) -> Vec<DipPoint> {
-        let visible: Vec<&FanGraphPoint> = pts.iter().filter(|p| self.is_plottable(p)).collect();
-        if visible.is_empty() {
+        let mut visible = pts.iter().filter(|p| self.is_plottable(p));
+        let Some(first_pt) = visible.next() else {
             return Vec::new();
-        }
-        let mut out = Vec::with_capacity(visible.len() * 2 + 2);
+        };
+        let mut out = Vec::with_capacity(pts.len() * 2 + 2);
+        let first = self.point_position(plot, first_pt);
         match self.mode {
             FanCurveMode::Firmware => {
-                let mut prev = self.point_position(plot, visible[0]);
-                out.push(prev);
-                for p in &visible[1..] {
+                out.push(first);
+                let mut prev = first;
+                for p in visible {
                     let cur = self.point_position(plot, p);
                     out.push(DipPoint::new(cur.x, prev.y));
                     out.push(cur);
@@ -578,11 +579,10 @@ impl FanCurveCanvas {
             }
             FanCurveMode::Software { linear, .. } => {
                 // Visual flat lead-in from 0°C to the first point at first point's value.
-                let first = self.point_position(plot, visible[0]);
                 out.push(DipPoint::new(plot.x, first.y));
                 out.push(first);
                 let mut prev = first;
-                for p in &visible[1..] {
+                for p in visible {
                     let cur = self.point_position(plot, p);
                     if !linear {
                         out.push(DipPoint::new(cur.x, prev.y));

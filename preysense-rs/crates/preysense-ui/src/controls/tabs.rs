@@ -3,9 +3,52 @@
 
 use crate::dpi::DipRect;
 use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign};
-use crate::theme::{RadiiTokens, SpacingTokens, ThemeTokens, TypographyTokens};
+use crate::theme::{RadiiTokens, Rgba, SpacingTokens, ThemeTokens, TypographyTokens};
 
 use super::primitives::{InteractionState, ThemedIcon, draw_focus_ring};
+
+fn tab_colors(
+    st: InteractionState,
+    selected: bool,
+    idle_bg: Rgba,
+    theme: &ThemeTokens,
+) -> (Rgba, Rgba) {
+    let bg = if st.disabled {
+        theme.disabled_control
+    } else if st.pressed && !selected {
+        theme.button_second
+    } else if st.hovered {
+        theme.button_hover
+    } else {
+        idle_bg
+    };
+    let fg = if st.disabled {
+        theme.text_muted
+    } else if selected || st.hovered {
+        theme.text_primary
+    } else {
+        theme.text_secondary
+    };
+    (bg, fg)
+}
+
+fn tile_colors(st: InteractionState, theme: &ThemeTokens) -> (Rgba, Rgba) {
+    let bg = if st.disabled {
+        theme.disabled_control
+    } else if st.pressed {
+        theme.button_second
+    } else if st.hovered {
+        theme.button_hover
+    } else {
+        theme.button_main
+    };
+    let fg = if st.disabled {
+        theme.text_muted
+    } else {
+        theme.text_primary
+    };
+    (bg, fg)
+}
 
 fn draw_selection_underline(
     canvas: &mut Canvas<'_>,
@@ -87,25 +130,10 @@ impl LabeledTabSwitcher {
             ),
         ];
         for (seg, (label, icon, st, selected)) in segs.into_iter().zip(items) {
-            let bg = if st.disabled {
-                theme.disabled_control
-            } else if st.pressed && !selected {
-                theme.button_second
-            } else if st.hovered {
-                theme.button_hover
-            } else {
-                crate::theme::Rgba::TRANSPARENT
-            };
+            let (bg, fg) = tab_colors(st, selected, Rgba::TRANSPARENT, theme);
             if bg.a > 0 {
                 canvas.fill_rounded_rect(seg, RadiiTokens::CONTROL, bg)?;
             }
-            let fg = if st.disabled {
-                theme.text_muted
-            } else if selected || st.hovered {
-                theme.text_primary
-            } else {
-                theme.text_secondary
-            };
             let fmt = TextFormatKey::new(
                 TypographyTokens::FONT_FAMILY,
                 TypographyTokens::FONT_SIZE_BODY,
@@ -163,13 +191,18 @@ impl SegmentedTabs {
         }
     }
 
-    pub fn segment_rects(&self, rect: DipRect) -> Vec<DipRect> {
+    fn segment_metrics(&self, rect: DipRect) -> (usize, f32) {
         let count = self.labels.len();
         if count == 0 {
-            return Vec::new();
+            return (0, 0.0);
         }
         let total_gap = self.gap_dip * (count - 1) as f32;
         let w = ((rect.width - total_gap) / count as f32).max(0.0);
+        (count, w)
+    }
+
+    pub fn segment_rects(&self, rect: DipRect) -> Vec<DipRect> {
+        let (count, w) = self.segment_metrics(rect);
         (0..count)
             .map(|i| {
                 DipRect::new(
@@ -189,27 +222,18 @@ impl SegmentedTabs {
         theme: &ThemeTokens,
         locale: &str,
     ) -> Result<(), RenderError> {
-        let rects = self.segment_rects(rect);
-        for (i, seg) in rects.into_iter().enumerate() {
+        let (count, w) = self.segment_metrics(rect);
+        for i in 0..count {
+            let seg = DipRect::new(
+                rect.x + i as f32 * (w + self.gap_dip),
+                rect.y,
+                w,
+                SpacingTokens::COMPACT_SELECTION_HEIGHT,
+            );
             let st = self.states.get(i).copied().unwrap_or_default();
             let selected = i == self.selected_index;
-            let bg = if st.disabled {
-                theme.disabled_control
-            } else if st.pressed && !selected {
-                theme.button_second
-            } else if st.hovered {
-                theme.button_hover
-            } else {
-                theme.button_main
-            };
+            let (bg, fg) = tab_colors(st, selected, theme.button_main, theme);
             canvas.fill_rounded_rect(seg, RadiiTokens::CONTROL, bg)?;
-            let fg = if st.disabled {
-                theme.text_muted
-            } else if selected || st.hovered {
-                theme.text_primary
-            } else {
-                theme.text_secondary
-            };
             let fmt = TextFormatKey::new(
                 TypographyTokens::FONT_FAMILY,
                 TypographyTokens::FONT_SIZE_CONTROL,
@@ -252,21 +276,8 @@ impl ModeTile {
         locale: &str,
     ) -> Result<(), RenderError> {
         let tile = DipRect::new(rect.x, rect.y, rect.width, SpacingTokens::MODE_TILE_HEIGHT);
-        let bg = if self.state.disabled {
-            theme.disabled_control
-        } else if self.state.pressed {
-            theme.button_second
-        } else if self.state.hovered {
-            theme.button_hover
-        } else {
-            theme.button_main
-        };
+        let (bg, fg) = tile_colors(self.state, theme);
         canvas.fill_rounded_rect(tile, RadiiTokens::CONTROL, bg)?;
-        let fg = if self.state.disabled {
-            theme.text_muted
-        } else {
-            theme.text_primary
-        };
         // Center icon (18), gap (4), label (16), gap (5), underline (3) as a group.
         let group_h = 18.0 + 4.0 + 16.0 + 5.0 + SpacingTokens::UNDERLINE_HEIGHT;
         let top = tile.center_y() - group_h * 0.5;
@@ -333,21 +344,8 @@ impl CompactModeTile {
             rect.width,
             SpacingTokens::COMPACT_SELECTION_HEIGHT,
         );
-        let bg = if self.state.disabled {
-            theme.disabled_control
-        } else if self.state.pressed {
-            theme.button_second
-        } else if self.state.hovered {
-            theme.button_hover
-        } else {
-            theme.button_main
-        };
+        let (bg, fg) = tile_colors(self.state, theme);
         canvas.fill_rounded_rect(tile, RadiiTokens::CONTROL, bg)?;
-        let fg = if self.state.disabled {
-            theme.text_muted
-        } else {
-            theme.text_primary
-        };
         let fmt = TextFormatKey::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_TILE,
