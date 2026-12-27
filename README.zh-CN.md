@@ -32,16 +32,16 @@ PreySense 主要基于 **Acer Predator Helios Neo 16S AI (PHN16S-71)** 开发与
 
 > 详细使用说明请参阅 [用户指南](docs/user-guide/README.md)，当前可下载版本的改动详情请参阅 [最新发布说明](https://github.com/hammadzaigham/PreySense/releases/latest)。
 
-## 为什么选择 PreySense？
+## 主要功能
 
-把 PredatorSense 和 NitroSense 隐藏或阉割的功能，装进 **一个仅 8 MB 的绿色单文件应用**，零后台全家桶。
-
-| | |
-| :--- | :--- |
-| **真正的风扇控制**<br>在支持机型上可将自定义曲线直接写入笔记本固件风扇表（无需后台轮询），或使用带滞后、降速延迟与零转速停转（0 RPM）的软件实时曲线，并提供 12 阶段 **高级阶段编辑器**。 | **硬核功耗与温度调校**<br>分模式设置 CPU PL1/PL2（5–250 W）与 Tau、全局 CPU 温度墙（PROCHOT/TCC）、**精确 GPU 瓦数上限**、Intel EPO 频率覆盖、显卡模式切换（MUX / Advanced Optimus / 仅核显）以及适配器功耗预设。 |
-| **统一灯光工作室**<br>内置 120+ 动态特效、音乐律动、按键响应与自定义动画时间轴，支持单键/四区/三区键盘、灯条、顶盖/机身 Logo 与模式键。在支持的 USB/HID 设备上可达 60 FPS，并可随性能模式自动同步配色。 | **游戏启动器与自动调校**<br>自动识别 Steam、Epic、GOG、Xbox 游戏库，配齐 2:3 竖版封面并支持手柄操控（`Predator + G`）。启动游戏自动切换性能、功耗与风扇方案，退出自动恢复原设置。 |
-| **原生性能监控浮窗**<br>轻量级置顶监控浮窗，实时显示 FPS、帧时间、CPU/GPU 温度、频率、功耗、风扇转速、显存、内存与电池状态，零网页内核开销。 | **屏幕与电池养护**<br>支持内外屏刷新率切换、内置屏幕离电自动 60 Hz、LCD Overdrive 过驱、80% 充电上限、关机 USB 供电截止电量与固件电池校准。 |
-| **轻量、便携与安全**<br>单个 `PreySense.exe` 免安装运行，无需任何官方后台服务。所有配置存于同目录 `preysense.json`（API 密钥经 Windows 加密保护），内置 9 套主题与自定义配色编辑器，支持 7 种语言。 | **透明硬件诊断**<br>内置硬件诊断窗口清晰展示机型支持情况，区分实时读数与已下发请求，并可导出已去除个人信息的诊断摘要。 |
+- **固件与软件风扇曲线：** 原生风扇表写入（零轮询）、0 RPM 停转与 12 阶段编辑器。
+- **硬核功耗与温度调校：** PL1/PL2（5–250 W）、Tau、PROCHOT、精确 GPU 瓦数上限、Intel EPO 频率覆盖与适配器预设。
+- **实时显卡切换：** Auto、Optimus、仅核显、dGPU 与 BIOS dGPU Only。
+- **统一灯光工作室：** 120+ 特效、音乐与按键律动、自定义动画，支持设备可达 60 FPS。
+- **游戏启动器与自动调校：** 识别 Steam/Epic/GOG/Xbox，支持手柄（`Predator + G`），退出自动恢复设置。
+- **轻量原生浮窗：** 实时 FPS、帧时间、温度、频率、功耗、转速、显存、内存与电池状态。
+- **屏幕与电池养护：** 刷新率切换、离电自动 60 Hz、LCD Overdrive、80% 充电上限、USB 关机供电截止与电池校准。
+- **便携纯净：** 单个 8 MB `.exe`，无需 Acer 服务，单文件 `preysense.json`，9 套主题与 7 种语言。
 
 ## 界面预览
 
@@ -89,15 +89,11 @@ PreySense 会先检测您的笔记本型号、BIOS/EC 版本与固件接口，�
 
 完整机型列表、固件版本与当前限制请参阅 [硬件兼容性列表](docs/hardware/compatibility-matrix.md)。
 
-## 问题反馈与硬件适配提交
+## 问题反馈
 
-请先查看 [现有 Issue](https://github.com/hammadzaigham/PreySense/issues)。**缺少必需文件或复现步骤的反馈将不会收到回复。**
+[应用 Bug](https://github.com/hammadzaigham/PreySense/issues/new?template=bug_report.yml) · [硬件问题或新机型](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml) · [功能建议](https://github.com/hammadzaigham/PreySense/issues/new?template=feature_request.yml)
 
-- [反馈应用 Bug](https://github.com/hammadzaigham/PreySense/issues/new?template=bug_report.yml)：说明机型、PreySense 版本、操作步骤和结果，并附上 `preysense.log`（位于 `PreySense.exe` 同目录或 `%LOCALAPPDATA%\PreySense`）。
-- [反馈硬件问题或请求适配新机型](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml)：附上 `preysense.log` 以及由 [PreySense Probe](https://github.com/hammadzaigham/Acer-Firmware-Archive/releases/latest/download/PreySense-Probe.zip) 生成的 ZIP 报告（解压后双击 **Create Report**，见 [快速开始](tools/hardware-research/USER-GUIDE.md#quick-start)）。仅粘贴应用内摘要不足以排查问题。
-- [提交功能建议](https://github.com/hammadzaigham/PreySense/issues/new?template=feature_request.yml)：描述你想改进的功能。
-
-上传前请检查文件是否包含个人信息，请直接拖拽附件上传，切勿上传 `preysense.json` 或任何密钥。
+按表单提示附上所需文件（硬件问题请用 [PreySense Probe](https://github.com/hammadzaigham/Acer-Firmware-Archive/releases/latest/download/PreySense-Probe.zip)）。**缺少必需文件的反馈将不会回复。** 切勿上传 `preysense.json` 或密钥。
 
 ## 从源码编译
 

@@ -32,16 +32,16 @@ No installer is required. Settings live in `preysense.json` beside `PreySense.ex
 
 > See the [User Guide](docs/user-guide/README.md) for detailed feature instructions and the [latest release notes](https://github.com/hammadzaigham/PreySense/releases/latest) for what is included in the current downloadable build.
 
-## Why PreySense?
+## Features
 
-Everything PredatorSense and NitroSense lock away, in **one portable 8 MB app** with zero background bloat.
-
-| | |
-| :--- | :--- |
-| **True Fan Control**<br>Write custom curves straight into your laptop's built-in fan table so they run with zero background polling, or use real-time Software curves with hysteresis, decrease delay, and full 0 RPM fan stop on supported laptops. Includes a 12-stage **Advanced Stage Editor**. | **Real Power & Thermal Tuning**<br>Set per-mode CPU power limits (PL1/PL2 from 5 to 250 W, Tau), global CPU temperature limit (PROCHOT/TCC), **absolute GPU watt caps**, Intel EPO frequency overrides, live GPU switching (MUX / Advanced Optimus / iGPU Only), and charger power presets. |
-| **Unified Lighting Studio**<br>120+ effects, music-reactive modes, typing effects, and a custom animation timeline across per-key, 4-zone, and 3-zone keyboards, light bars, lid/base logos, and Mode keys. Runs at up to 60 FPS on supported USB/HID hardware and syncs with your performance mode. | **Game Launcher & Auto-Tuning**<br>Automatically finds games from Steam, Epic, GOG, and Xbox with crisp 2:3 cover art and full controller support (`Predator + G`). Launches each game with its own mode, power limits, and fan curve, then restores your normal settings on exit. |
-| **Native Performance Overlay**<br>Customizable always-on-top overlay showing live FPS, frame time, CPU/GPU temperatures, clocks, power draw, fan RPM, VRAM, RAM, and battery stats with zero web-view overhead. | **Display & Battery Care**<br>Refresh-rate switching for built-in and external displays, automatic 60 Hz on battery for the laptop screen, LCD Overdrive, 80% charge limit, USB power-off charging cutoffs, and firmware battery calibration. |
-| **Fast, Portable & Private**<br>Single `PreySense.exe` with no installer and no Acer services required. One plain `preysense.json` beside the app (with Windows-encrypted API keys), 9 built-in themes plus a custom color editor, and 7 languages. | **Honest Diagnostics**<br>Built-in Hardware Diagnostics shows exactly what your laptop supports, separates live readings from saved requests, and exports a clean summary report with personal details removed. |
+- **Firmware & Software fan curves:** Native fan table writes (zero polling), 0 RPM stop, and a 12-stage editor.
+- **Real power & thermal tuning:** PL1/PL2 (5–250 W), Tau, PROCHOT, absolute GPU watt caps, Intel EPO override, and charger presets.
+- **Live GPU switching:** Auto, Optimus, iGPU Only, dGPU, and BIOS dGPU Only.
+- **Unified Lighting Studio:** 120+ effects, audio and typing reactive, custom animations, and up to 60 FPS on supported keyboards/logos.
+- **Game Launcher & auto-tuning:** Scans Steam, Epic, GOG, and Xbox with controller support (`Predator + G`) and auto-restores settings on exit.
+- **Lightweight native overlay:** Live FPS, frame time, temps, clocks, power, RPM, VRAM, RAM, and battery stats.
+- **Display & battery care:** Refresh rate control, auto 60 Hz on battery, LCD Overdrive, 80% charge limit, USB charging cutoff, and calibration.
+- **Portable & clean:** Single 8 MB `.exe`, no Acer services, one `preysense.json`, 9 themes, and 7 languages.
 
 ## Screenshots
 
@@ -91,13 +91,9 @@ See [Hardware Compatibility](docs/hardware/compatibility-matrix.md) for the full
 
 ## Reporting issues
 
-Check [existing issues](https://github.com/hammadzaigham/PreySense/issues) first. **Reports missing the required files or steps won’t get a reply.** I need enough detail to reproduce the problem or check whether your laptop supports the feature.
+[App bug](https://github.com/hammadzaigham/PreySense/issues/new?template=bug_report.yml) · [Hardware problem or new laptop](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml) · [Feature idea](https://github.com/hammadzaigham/PreySense/issues/new?template=feature_request.yml)
 
-- [Report an app bug](https://github.com/hammadzaigham/PreySense/issues/new?template=bug_report.yml) with your model, exact PreySense version, steps and what happened. Attach `preysense.log` from beside `PreySense.exe` or `%LOCALAPPDATA%\PreySense`. If startup fails before a log is created, include the error instead.
-- For [hardware problems and new model requests](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml), attach the log and the ZIP created by [PreySense Probe](https://github.com/hammadzaigham/Acer-Firmware-Archive/releases/latest/download/PreySense-Probe.zip). Follow the [quick start](tools/hardware-research/USER-GUIDE.md#quick-start) to generate it. The in-app summary alone isn’t enough.
-- [Suggest a feature](https://github.com/hammadzaigham/PreySense/issues/new?template=feature_request.yml) for general improvements to the app.
-
-Review files for personal information before uploading. Attach files instead of pasting their contents. Never share `preysense.json` or API keys.
+Follow the form instructions and attach the requested files (use [PreySense Probe](https://github.com/hammadzaigham/Acer-Firmware-Archive/releases/latest/download/PreySense-Probe.zip) for hardware issues). **Incomplete reports won't get a reply.** Never upload `preysense.json` or API keys.
 
 ## Build from source
 
