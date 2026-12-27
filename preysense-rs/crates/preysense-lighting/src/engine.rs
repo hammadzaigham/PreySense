@@ -21,11 +21,11 @@ use crate::effects::{
 use crate::layouts::{FRAME_CELL_COUNT, KeyGeometry, ZoneLayout};
 use crate::screen_mirror::{ScreenCapture, ScreenGrid};
 
-/// Canonical per-sink frame-rate limits matching the transport contract.
+/// Canonical per-sink frame-rate limits matching `PreySense.Core/Rgb/LightingTransportSinks.cs`.
 pub const USB_PER_KEY_MAX_FPS: u32 = 60;
-pub const ENE_MAX_FPS: u32 = 15;
+pub const ENE_MAX_FPS: u32 = 60;
 pub const EC_WMI_MAX_FPS: u32 = 10;
-pub const HID_BAR_LOGO_MAX_FPS: u32 = 30;
+pub const HID_BAR_LOGO_MAX_FPS: u32 = 60;
 
 /// Zero-allocation projection helpers from 128-cell `Frame` to sink LED buffers.
 #[derive(Debug)]
@@ -387,7 +387,7 @@ type ScreenFactory = Box<dyn FnMut() -> Result<Box<dyn ScreenCapture>, String> +
 /// - Reusable frame buffers (`latest_frame`, `working_frame`, `overlay_frame`, `sink_working_frame`)
 /// - Zero hot-path allocations during steady-state ticks
 /// - Frame change detection skips redundant transport writes
-/// - Per-sink FPS rate limiting (e.g., 60 USB per-key / 15 ENE / 10 EC-WMI / 30 HID bars/logos)
+/// - Per-sink FPS rate limiting (60 USB per-key / 60 ENE / 10 EC-WMI / 60 HID bars/logos)
 /// - Strict demand-driven lifecycle: zero threads, timers, WASAPI, screen capture, or key hooks when idle/Off/Stopped
 pub struct UnifiedLightingEngine {
     lifecycle: SubsystemLifecycleState,

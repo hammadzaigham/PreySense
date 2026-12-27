@@ -278,10 +278,16 @@ impl EffectCaptureRecorder {
 }
 
 /// Bounded custom color swatches (`#RRGGBB` uppercase normalized, deduplicated).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CustomSwatches {
     swatches: Vec<String>,
     max_len: usize,
+}
+
+impl Default for CustomSwatches {
+    fn default() -> Self {
+        Self::new(Self::DEFAULT_MAX)
+    }
 }
 
 impl CustomSwatches {

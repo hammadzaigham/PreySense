@@ -677,10 +677,7 @@ impl NvCplBackend for Win32NvCplBackend {
             unsafe { fn_init() }
         });
         if init_rc != 0 {
-            let _ = guard_ffi_call(-1, || {
-                // SAFETY: Valid `NvCplApiClose` export cleaning up failed init before FreeLibrary.
-                unsafe { fn_close() }
-            });
+            // Match NvidiaDdsService.cs: never call NvCplApiClose when NvCplApiInit failed.
             return Err(format!("NvCplApiInit returned {init_rc}."));
         }
 

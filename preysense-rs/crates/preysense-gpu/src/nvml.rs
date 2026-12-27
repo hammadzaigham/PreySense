@@ -166,6 +166,7 @@ struct NvmlUtilizationRaw {
 /// Production Windows NVML backend loading `nvml.dll` strictly via `LOAD_LIBRARY_SEARCH_SYSTEM32`.
 pub struct WindowsNvmlApi {
     lib: Option<SafeLibrary>,
+    initialized: bool,
     fn_init: Option<unsafe extern "C" fn() -> i32>,
     fn_shutdown: Option<unsafe extern "C" fn() -> i32>,
     fn_handle_by_index: Option<unsafe extern "C" fn(u32, *mut usize) -> i32>,
@@ -199,6 +200,7 @@ impl WindowsNvmlApi {
     pub fn new() -> Self {
         Self {
             lib: None,
+            initialized: false,
             fn_init: None,
             fn_shutdown: None,
             fn_handle_by_index: None,
@@ -263,16 +265,28 @@ impl Drop for WindowsNvmlApi {
 
 impl NvmlApi for WindowsNvmlApi {
     fn init(&mut self) -> Result<(), i32> {
+        if self.initialized {
+            return Ok(());
+        }
         self.ensure_loaded()?;
         let func = self.fn_init.ok_or(-1)?;
         // SAFETY: Valid `nvmlInit_v2` function pointer inside pinned `self.lib`.
         let rc = guard_ffi_call(-1, || unsafe { func() });
-        if rc == NVML_SUCCESS { Ok(()) } else { Err(rc) }
+        if rc == NVML_SUCCESS {
+            self.initialized = true;
+            Ok(())
+        } else {
+            Err(rc)
+        }
     }
 
     fn shutdown(&mut self) {
+        if !self.initialized {
+            return;
+        }
+        self.initialized = false;
         if let Some(func) = self.fn_shutdown {
-            // SAFETY: Valid `nvmlShutdown` export; errors intentionally swallowed on teardown.
+            // SAFETY: Paired with a successful `nvmlInit_v2`; errors intentionally swallowed on teardown.
             let _ = guard_ffi_call(-1, || unsafe { func() });
         }
     }
@@ -722,6 +736,16 @@ mod tests {
         let st = mgr.inner.lock().unwrap();
         assert_eq!(st.api.init_calls, 1);
         assert_eq!(st.api.shutdown_calls, 1);
+    }
+
+    #[test]
+    fn windows_nvml_api_tracks_init_state_to_prevent_unpaired_shutdown() {
+        let mut api = WindowsNvmlApi::new();
+        assert!(!api.initialized);
+        // Calling shutdown without a prior successful init must be a no-op.
+        api.shutdown();
+        assert!(!api.initialized);
+        drop(api);
     }
 
     #[test]

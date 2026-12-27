@@ -705,6 +705,18 @@ impl CpuTelemetryReader {
                         ..PackageThermalStatus::default()
                     };
                 };
+                // Re-check generation after reading 0x1A2 so a concurrent cache invalidation
+                // cannot be overwritten by a stale target sample.
+                let latest_gen = *self
+                    .target_generation
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if latest_gen != generation {
+                    return PackageThermalStatus {
+                        throttle_reasons,
+                        ..PackageThermalStatus::default()
+                    };
+                }
                 *cache = Some((fresh, now_ns, generation));
                 fresh
             }

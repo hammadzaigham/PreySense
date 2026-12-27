@@ -218,21 +218,28 @@ pub mod lzma_alone {
         }
 
         fn reverse_decode(&mut self, rc: &mut RangeDecoder<'_>) -> Result<u32, String> {
-            reverse_decode_slice(&mut self.probs, 0, rc, self.num_bits)
+            reverse_decode_signed(&mut self.probs, 0, rc, self.num_bits)
         }
     }
 
-    fn reverse_decode_slice(
+    fn reverse_decode_signed(
         probs: &mut [u16],
-        start: usize,
+        start: isize,
         rc: &mut RangeDecoder<'_>,
         num_bits: usize,
     ) -> Result<u32, String> {
-        let mut m = 1usize;
+        let mut m = 1isize;
         let mut symbol = 0u32;
         for bit_idx in 0..num_bits {
-            let bit = rc.decode_bit(&mut probs[start + m])?;
-            m = (m << 1) + bit as usize;
+            let idx = start
+                .checked_add(m)
+                .and_then(|i| usize::try_from(i).ok())
+                .ok_or_else(|| "LZMA-Alone distance decoder index out of range.".to_string())?;
+            let prob = probs
+                .get_mut(idx)
+                .ok_or_else(|| "LZMA-Alone distance decoder index out of bounds.".to_string())?;
+            let bit = rc.decode_bit(prob)?;
+            m = (m << 1) + bit as isize;
             symbol |= bit << bit_idx;
         }
         Ok(symbol)
@@ -446,16 +453,25 @@ pub mod lzma_alone {
                         let num_direct = (pos_slot >> 1) - 1;
                         rep0 = ((2 | (pos_slot & 1)) << num_direct) as u32;
                         if pos_slot < END_POS_MODEL_INDEX {
-                            let start = rep0 as usize - pos_slot - 1;
-                            rep0 += reverse_decode_slice(
+                            // pos_slot=4 yields rep0=4, so start = 4 - 4 - 1 = -1 (m starts at 1 -> index 0).
+                            let start = rep0 as isize - pos_slot as isize - 1;
+                            let extra = reverse_decode_signed(
                                 &mut pos_decoders,
                                 start,
                                 &mut rc,
                                 num_direct,
                             )?;
+                            rep0 = rep0
+                                .checked_add(extra)
+                                .ok_or_else(|| "LZMA-Alone distance overflow.".to_string())?;
                         } else {
-                            rep0 += rc.decode_direct_bits(num_direct - ALIGN_BITS)? << ALIGN_BITS;
-                            rep0 += align_decoder.reverse_decode(&mut rc)?;
+                            let direct =
+                                rc.decode_direct_bits(num_direct - ALIGN_BITS)? << ALIGN_BITS;
+                            let aligned = align_decoder.reverse_decode(&mut rc)?;
+                            rep0 = rep0
+                                .checked_add(direct)
+                                .and_then(|v| v.checked_add(aligned))
+                                .ok_or_else(|| "LZMA-Alone distance overflow.".to_string())?;
                         }
                     } else {
                         rep0 = pos_slot as u32;
@@ -2472,6 +2488,16 @@ mod tests {
         );
         assert!(lzma_alone::decompress(&bytes[..bytes.len() - 1]).is_err());
         assert!(lzma_alone::decompress(&multi_kb[..multi_kb.len() - 1]).is_err());
+    }
+
+    #[test]
+    fn lzma_alone_decodes_pos_slot_4_distance_back_reference_without_underflow() {
+        // Real liblzma FORMAT_ALONE streams encoding b"ABCDE" * 8 (distance=5, rep0=4) and
+        // b"ABCDEF" * 8 (distance=6, rep0=5); both use pos_slot=4 -> start = 4 - 4 - 1 = -1.
+        let dist5 = base64_decode("XQAAgAD//////////wAgkIR2upTTgiRXe///cwgAAA==");
+        let dist6 = base64_decode("XQAAgAD//////////wAgkIR2uop+kjtT26///4gEAAA=");
+        assert_eq!(lzma_alone::decompress(&dist5).unwrap(), b"ABCDE".repeat(8));
+        assert_eq!(lzma_alone::decompress(&dist6).unwrap(), b"ABCDEF".repeat(8));
     }
 
     #[test]

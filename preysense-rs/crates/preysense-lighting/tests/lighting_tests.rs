@@ -11,6 +11,10 @@ use preysense_lighting::audio::{
     AudioSpectrum, BeatDetector, DemoAudio, LoopbackSpectrum, OutputMeter, SpectrumAnalyzer,
     fft_in_place,
 };
+use preysense_lighting::doc_bridge::{
+    LightingLibrary, animation_from_doc, animation_to_doc, import_animation_json_to_store,
+    profile_from_doc, profile_to_doc, save_animation_to_store,
+};
 use preysense_lighting::effects::{
     AnimationFrame, BuiltInEffect, EffectCategory, EffectContext, EffectRegistry, EffectSettings,
     Frame, LedCurve, PaintedEffect, rgb_format_hex, rgb_from_hsv, rgb_parse_hex, rgb_to_hsv,
@@ -458,10 +462,11 @@ fn beat_detector_triggers_and_obeys_rearm_and_min_gap() {
         let _ = bd.update(0.0, 0.05);
     }
     assert!(bd.update(0.85, 0.05), "rearmed kick should trigger beat");
-    // Inactive loopback & output meter construct safely without threads.
+    // Inactive loopback & output meter construct safely without threads or COM activation.
     let inactive = LoopbackSpectrum::new_inactive();
     assert_eq!(inactive.state(), SubsystemLifecycleState::Uninitialized);
-    let _meter = OutputMeter::new();
+    let mut meter = OutputMeter::new();
+    meter.release();
 }
 
 // ── 4. Screen Mirror Grid & Math ─────────────────────────────────────────────
@@ -566,9 +571,10 @@ fn screen_grid_rate_limits_stills_and_recovers_after_cooldown() {
 #[test]
 fn engine_skips_redundant_writes_rate_limits_and_manages_lazy_resources() {
     assert_eq!(USB_PER_KEY_MAX_FPS, 60);
-    assert_eq!(ENE_MAX_FPS, 15);
+    assert_eq!(ENE_MAX_FPS, 60);
     assert_eq!(EC_WMI_MAX_FPS, 10);
-    assert_eq!(HID_BAR_LOGO_MAX_FPS, 30);
+    assert_eq!(HID_BAR_LOGO_MAX_FPS, 60);
+    assert_eq!(ScreenGrid::MAX_FPS, 15);
 
     let audio_creates = Arc::new(AtomicUsize::new(0));
     let key_creates = Arc::new(AtomicUsize::new(0));
@@ -1096,4 +1102,135 @@ fn profiles_capture_swatches_favorites_and_slugs() {
     assert_eq!(safe_json_filename("a/b:c"), "a_b_c.json");
     let used = HashSet::from(["Profile".to_string(), "Profile 2".to_string()]);
     assert_eq!(unique_name("Profile", |n| used.contains(n)), "Profile 3");
+}
+
+// ── 8. Lighting Document Bridge & Lazy Persistence ──────────────────────────
+
+#[test]
+fn doc_bridge_roundtrips_lazily_sanitizes_and_enforces_5mb_cap() {
+    use preysense_config::atomic::AtomicWriteOutcome;
+    use preysense_config::lighting_doc::{
+        LightingDocError, LightingDocumentStore, MAX_IMPORT_BYTES,
+    };
+    use preysense_lighting::effects::KeyAnimation;
+
+    // Profile + LightBarRequest lossless round-trip (including None -> -1 brightness).
+    let profile = LightingProfile {
+        name: "Studio".into(),
+        effect: "animation".into(),
+        color: "#00aec7".into(),
+        color2: "ff0080".into(),
+        speed: 1.5,
+        auto_color: true,
+        overlay: Some("ripple".into()),
+        brightness: None,
+        keys: HashMap::from([
+            ("Esc".into(), "#ff1122".into()),
+            ("A".into(), "00FF00".into()),
+        ]),
+        animation: Some("Intro".into()),
+        light_bar: Some(LightBarRequest {
+            mode: Some(LightBarMode::Scanner),
+            color: "#112233".into(),
+            zones: vec!["#aabbcc".into(), "001122".into()],
+            brightness: 80,
+            speed: 7,
+        }),
+    };
+    let doc_profile = profile_to_doc(&profile);
+    assert_eq!(doc_profile.brightness, -1);
+    assert_eq!(doc_profile.color, "00AEC7");
+    let rt_profile = profile_from_doc(&doc_profile);
+    assert_eq!(rt_profile.name, "Studio");
+    assert_eq!(rt_profile.brightness, None);
+    assert_eq!(
+        rt_profile.keys.get("Esc").map(String::as_str),
+        Some("FF1122")
+    );
+    assert_eq!(
+        rt_profile.light_bar.as_ref().and_then(|b| b.mode),
+        Some(LightBarMode::Scanner)
+    );
+    assert_eq!(
+        rt_profile.light_bar.as_ref().unwrap().zones,
+        vec!["AABBCC", "001122"]
+    );
+
+    // Animation sanitization (hold/fade clamps, music normalization, invalid hex dropped).
+    let anim = KeyAnimation {
+        name: "ClampTest".into(),
+        music: Some("BEAT".into()),
+        frames: vec![AnimationFrame {
+            hold: 999.0,
+            fade: f64::NAN,
+            keys: HashMap::from([
+                ("W".into(), "#00ffaa".into()),
+                ("BAD".into(), "not-hex".into()),
+                ("   ".into(), "FFFFFF".into()),
+            ]),
+        }],
+    };
+    let doc_anim = animation_to_doc(&anim);
+    assert_eq!(doc_anim.music.as_deref(), Some("beat"));
+    assert_eq!(doc_anim.frames[0].hold, AnimationFrame::MAX_HOLD);
+    assert_eq!(doc_anim.frames[0].fade, 0.0);
+    assert_eq!(doc_anim.frames[0].keys.len(), 1);
+    let rt_anim = animation_from_doc(&doc_anim);
+    assert_eq!(rt_anim.music.as_deref(), Some("beat"));
+    assert_eq!(
+        rt_anim.frames[0].keys.get("W").map(String::as_str),
+        Some("00FFAA")
+    );
+
+    // Lazy persistence: empty library must NOT create lighting.json or its parent dir.
+    let root = std::env::temp_dir().join(format!(
+        "preysense_lighting_bridge_test_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let nested = root.join("nested").join("lighting.json");
+    let store = LightingDocumentStore::open(&nested);
+    let empty = LightingLibrary::default();
+    assert!(empty.is_empty());
+    assert_eq!(
+        empty.save_to_store(&store).unwrap(),
+        AtomicWriteOutcome::SkippedUnchanged
+    );
+    assert!(!nested.exists());
+    assert!(!nested.parent().unwrap().exists());
+
+    // Saving non-empty library writes atomically and round-trips through load_from_store.
+    let mut lib = LightingLibrary::default();
+    lib.favorites.toggle("Rainbow");
+    lib.swatches.add("#123456");
+    lib.animations.push(rt_anim.clone());
+    lib.save_to_store(&store).unwrap();
+    assert!(nested.is_file());
+    let loaded = LightingLibrary::load_from_store(&store).unwrap();
+    assert!(loaded.favorites.contains("rainbow"));
+    assert_eq!(loaded.swatches.items(), &["123456"]);
+    assert_eq!(loaded.animations.len(), 1);
+    assert_eq!(loaded.animations[0].name, "ClampTest");
+
+    // Save + import assigns collision-free unique names.
+    let saved = save_animation_to_store(&store, &rt_anim).unwrap();
+    assert_eq!(saved.name, "ClampTest");
+    let import_payload =
+        r##"{"Name":"ClampTest","Frames":[{"Hold":0.5,"Fade":0.0,"Keys":{"Esc":"#112233"}}]}"##;
+    let imported1 = import_animation_json_to_store(&store, import_payload, "Fallback").unwrap();
+    let imported2 = import_animation_json_to_store(&store, import_payload, "Fallback").unwrap();
+    assert_eq!(imported1.name, "ClampTest 2");
+    assert_eq!(imported2.name, "ClampTest 3");
+
+    // 5 MB import cap enforced.
+    let huge = " ".repeat(MAX_IMPORT_BYTES as usize + 1);
+    assert!(matches!(
+        import_animation_json_to_store(&store, &huge, "Huge"),
+        Err(LightingDocError::ImportTooLarge)
+    ));
+
+    let _ = std::fs::remove_dir_all(root);
 }

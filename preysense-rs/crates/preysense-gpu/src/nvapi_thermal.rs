@@ -188,6 +188,10 @@ impl NvapiThermalApi for WindowsNvapiThermalApi {
             self.fn_sensors = (!s_ptr.is_null()).then(|| std::mem::transmute(s_ptr));
             self.fn_channels = (!c_ptr.is_null()).then(|| std::mem::transmute(c_ptr));
         }
+        // Match NvapiThermal.cs: do not mark initialized if neither thermal interface exists.
+        if self.fn_sensors.is_none() && self.fn_channels.is_none() {
+            return Ok(None);
+        }
         Ok((handles[0] != 0).then_some(handles[0]))
     }
 

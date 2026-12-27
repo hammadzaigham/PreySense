@@ -700,7 +700,7 @@ impl DriverDeviceOps for Win32DriverDeviceOps {
                     Some(&mut byte_len),
                 )
             };
-            if q2.is_err() {
+            if q2.is_err() || (byte_len as usize) > buf.len() {
                 return None;
             }
 

@@ -823,11 +823,19 @@ fn run_wasapi_loopback(
 }
 
 /// Demand-driven peak level meter for Windows' default render endpoint (no audio capture).
+///
+/// Zero COM calls or endpoint handles are created until `peak()` is invoked, and all COM
+/// interfaces are released deterministically by `release()` or `Drop` (before `CoUninitialize`).
 pub struct OutputMeter {
+    #[cfg(windows)]
+    meter:
+        Option<preysense_platform::windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation>,
     #[cfg(windows)]
     device: Option<preysense_platform::windows::Win32::Media::Audio::IMMDevice>,
     #[cfg(windows)]
     enumerator: Option<preysense_platform::windows::Win32::Media::Audio::IMMDeviceEnumerator>,
+    #[cfg(windows)]
+    com_initialized: bool,
     reads: u32,
 }
 
@@ -851,26 +859,130 @@ impl OutputMeter {
     pub const fn new() -> Self {
         Self {
             #[cfg(windows)]
+            meter: None,
+            #[cfg(windows)]
             device: None,
             #[cfg(windows)]
             enumerator: None,
+            #[cfg(windows)]
+            com_initialized: false,
             reads: 0,
         }
     }
 
+    /// Releases cached COM endpoint interfaces and uninitializes COM if this meter initialized it.
+    pub fn release(&mut self) {
+        #[cfg(windows)]
+        {
+            self.meter = None;
+            self.device = None;
+            self.enumerator = None;
+            if self.com_initialized {
+                self.com_initialized = false;
+                // SAFETY: Paired with successful CoInitializeEx on this thread; all COM interfaces
+                // owned by this meter were already dropped above.
+                unsafe {
+                    preysense_platform::windows::Win32::System::Com::CoUninitialize();
+                }
+            }
+        }
+        self.reads = 0;
+    }
+
     /// Returns the loudest sample of the last ~10 ms in `0..=1`, or `0.0` if unavailable.
     ///
-    /// NOTE: Reading `IAudioMeterInformation` requires enabling the `Win32_Media_Audio_Endpoints`
-    /// feature on `windows` in `preysense-platform/Cargo.toml`. Until that feature is enabled,
-    /// this returns `0.0` without touching COM endpoints.
+    /// Lazily initializes COM and queries `IAudioMeterInformation::GetPeakValue` on the default
+    /// multimedia render endpoint. Re-resolves the default endpoint periodically so plugging or
+    /// unplugging headphones takes effect automatically.
     #[cfg(windows)]
     pub fn peak(&mut self) -> f32 {
-        let _ = (Self::READS_PER_LOOKUP, &self.device, &self.enumerator);
-        0.0
+        use preysense_platform::windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+        use preysense_platform::windows::Win32::Media::Audio::{
+            IMMDeviceEnumerator, MMDeviceEnumerator, eMultimedia, eRender,
+        };
+        use preysense_platform::windows::Win32::System::Com::{
+            CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+        };
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> f32 {
+            if self.enumerator.is_none() {
+                // SAFETY: Demand-driven COM initialization on the calling thread; RPC_E_CHANGED_MODE
+                // returns Err so com_initialized stays false and we never over-uninitialize.
+                let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+                if hr.is_ok() {
+                    self.com_initialized = true;
+                }
+                // SAFETY: Standard COM activation of MMDeviceEnumerator.
+                let enumerator: IMMDeviceEnumerator =
+                    match unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) } {
+                        Ok(e) => e,
+                        Err(_) => return 0.0,
+                    };
+                self.enumerator = Some(enumerator);
+            }
+
+            let needs_lookup = self.device.is_none()
+                || self.meter.is_none()
+                || self.reads >= Self::READS_PER_LOOKUP;
+            if needs_lookup {
+                self.meter = None;
+                self.device = None;
+                let Some(enumerator) = self.enumerator.as_ref() else {
+                    return 0.0;
+                };
+                // SAFETY: Query default multimedia render endpoint without opening any audio stream.
+                let device =
+                    match unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) } {
+                        Ok(d) => d,
+                        Err(_) => return 0.0,
+                    };
+                // SAFETY: Activate passive peak meter interface on the render endpoint.
+                let meter: IAudioMeterInformation =
+                    match unsafe { device.Activate(CLSCTX_ALL, None) } {
+                        Ok(m) => m,
+                        Err(_) => return 0.0,
+                    };
+                self.device = Some(device);
+                self.meter = Some(meter);
+                self.reads = 0;
+            } else {
+                self.reads = self.reads.saturating_add(1);
+            }
+
+            let Some(meter) = self.meter.as_ref() else {
+                return 0.0;
+            };
+            // SAFETY: Valid IAudioMeterInformation interface activated on the current render endpoint.
+            match unsafe { meter.GetPeakValue() } {
+                Ok(v) if v.is_finite() => v.clamp(0.0, 1.0),
+                _ => {
+                    self.meter = None;
+                    self.device = None;
+                    self.reads = 0;
+                    0.0
+                }
+            }
+        }));
+
+        match result {
+            Ok(peak) => peak,
+            Err(_) => {
+                self.meter = None;
+                self.device = None;
+                self.reads = 0;
+                0.0
+            }
+        }
     }
 
     #[cfg(not(windows))]
     pub fn peak(&mut self) -> f32 {
         0.0
+    }
+}
+
+impl Drop for OutputMeter {
+    fn drop(&mut self) {
+        self.release();
     }
 }
