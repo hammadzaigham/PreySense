@@ -1,11 +1,13 @@
 //! `FanSettings.Window` — standalone Fan Settings dialog (width 460, `ShowInTaskbar = false`).
 
+use super::mode_settings::switch_rect;
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{RectangularSwitch, SettingSwitchRow, WindowTitleBar};
-use preysense_ui::dpi::{DipRect, PxRect};
+use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
 use preysense_ui::renderer::{Canvas, RenderError};
 use preysense_ui::theme::{RadiiTokens, SpacingTokens};
 use preysense_ui::uia::{UiaControlKind, UiaTreeStore};
+use preysense_ui::window::MouseButton;
 
 use crate::automation_ids;
 use crate::window_specs::WindowSurfaceId;
@@ -21,6 +23,8 @@ pub struct FanSettingsView {
     pub title_bar: WindowTitleBar,
     pub supports_coolboost: bool,
     pub coolboost_enabled: bool,
+    hovered: bool,
+    pressed: bool,
     pending_actions: Vec<HwViewAction>,
 }
 
@@ -37,8 +41,26 @@ impl FanSettingsView {
             title_bar,
             supports_coolboost: false,
             coolboost_enabled: false,
+            hovered: false,
+            pressed: false,
             pending_actions: Vec::new(),
         }
+    }
+
+    fn layout(bounds: DipRect) -> (DipRect, DipRect) {
+        let pad = SpacingTokens::CARD_PADDING;
+        let card = standard_content_rect(
+            bounds,
+            bounds.y + SpacingTokens::TITLE_BAR_HEIGHT + SpacingTokens::WINDOW_CONTENT_MARGIN.top,
+            2.0 * pad + 34.0,
+        );
+        (card, card.inset(preysense_ui::dpi::Thickness::uniform(pad)))
+    }
+
+    fn hit(&self, pt: DipPoint, bounds: DipRect, ctx: &HwViewContext) -> bool {
+        ctx.can_write_hardware
+            && self.supports_coolboost
+            && switch_rect(Self::layout(bounds).1).contains(pt)
     }
 
     pub fn set_coolboost(&mut self, enabled: bool) {
@@ -65,6 +87,55 @@ impl HwViewSurface for FanSettingsView {
             + SpacingTokens::CARD_PADDING * 2.0
             + 34.0;
         total.min(ctx.max_work_height_dip())
+    }
+
+    fn handle_pointer_move(&mut self, pt: DipPoint, bounds: DipRect, ctx: &HwViewContext) -> bool {
+        let hit = self.hit(pt, bounds, ctx);
+        std::mem::replace(&mut self.hovered, hit) != hit
+    }
+
+    fn handle_pointer_down(
+        &mut self,
+        pt: DipPoint,
+        button: MouseButton,
+        bounds: DipRect,
+        ctx: &HwViewContext,
+    ) -> bool {
+        if button != MouseButton::Left {
+            return false;
+        }
+        self.pressed = self.hit(pt, bounds, ctx);
+        self.pressed
+    }
+
+    fn handle_pointer_up(
+        &mut self,
+        pt: DipPoint,
+        button: MouseButton,
+        bounds: DipRect,
+        ctx: &HwViewContext,
+    ) -> bool {
+        if button != MouseButton::Left || !std::mem::take(&mut self.pressed) {
+            return false;
+        }
+        if self.hit(pt, bounds, ctx) {
+            self.set_coolboost(!self.coolboost_enabled);
+        }
+        true
+    }
+
+    fn handle_key_down(&mut self, vk: u16, _: &HwViewContext) -> bool {
+        if vk != 0x1b {
+            return false;
+        }
+        self.pending_actions
+            .push(HwViewAction::CloseWindow(self.surface_id()));
+        true
+    }
+
+    fn on_hidden(&mut self) {
+        self.hovered = false;
+        self.pressed = false;
     }
 
     fn drain_actions(&mut self) -> Vec<HwViewAction> {
@@ -131,11 +202,7 @@ impl HwViewSurface for FanSettingsView {
             loc,
             ctx.tr(StringKey::Fan_Settings),
         )?;
-        let card = standard_content_rect(
-            bounds,
-            bar.bottom() + SpacingTokens::WINDOW_CONTENT_MARGIN.top,
-            58.0,
-        );
+        let (card, row) = Self::layout(bounds);
         canvas.fill_rounded_rect(card, RadiiTokens::CARD, theme.card_bg)?;
         if self.supports_coolboost {
             let sw = SettingSwitchRow {
@@ -146,17 +213,16 @@ impl HwViewSurface for FanSettingsView {
                     checked: self.coolboost_enabled,
                     on_text: None,
                     off_text: None,
-                    state: Default::default(),
+                    state: preysense_ui::controls::InteractionState {
+                        hovered: self.hovered,
+                        pressed: self.pressed,
+                        disabled: !ctx.can_write_hardware,
+                        ..Default::default()
+                    },
                     automation_id: "FanSettings.CoolBoostSwitch".to_string(),
                 },
             };
-            let pad = SpacingTokens::CARD_PADDING;
-            sw.draw(
-                canvas,
-                DipRect::new(card.x + pad, card.y + pad, card.width - pad * 2.0, 34.0),
-                theme,
-                loc,
-            )?;
+            sw.draw(canvas, row, theme, loc)?;
         }
         Ok(())
     }
@@ -165,6 +231,24 @@ impl HwViewSurface for FanSettingsView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switch_requires_supported_press_and_release_inside_track() {
+        let mut view = FanSettingsView::new();
+        let ctx = HwViewContext::default();
+        let bounds = DipRect::new(0.0, 0.0, 460.0, view.measure_height_dip(&ctx));
+        let switch = switch_rect(FanSettingsView::layout(bounds).1);
+        let pt = DipPoint::new(switch.center_x(), switch.center_y());
+        assert!(!view.handle_pointer_down(pt, MouseButton::Left, bounds, &ctx));
+        view.supports_coolboost = true;
+        assert!(view.handle_pointer_move(pt, bounds, &ctx));
+        assert!(view.handle_pointer_down(pt, MouseButton::Left, bounds, &ctx));
+        view.handle_pointer_up(DipPoint::new(0.0, 0.0), MouseButton::Left, bounds, &ctx);
+        assert!(view.drain_actions().is_empty());
+        view.handle_pointer_down(pt, MouseButton::Left, bounds, &ctx);
+        view.handle_pointer_up(pt, MouseButton::Left, bounds, &ctx);
+        assert_eq!(view.drain_actions(), [HwViewAction::SetCoolBoost(true)]);
+    }
 
     #[test]
     fn fan_settings_spec_and_capability_gate() {
