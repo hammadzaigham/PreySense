@@ -16,7 +16,8 @@ use preysense_contracts::LightingRgb;
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{
     Button, ButtonVariant, ColorSwatch, ColorSwatchPicker, ColorWheel, KeyboardEditTool,
-    RgbKeyboardCanvas, SearchBox, SegmentedTabs, SettingSliderRow, ThemedIcon, WindowTitleBar,
+    RectangularSwitch, RgbKeyboardCanvas, SearchBox, SegmentedTabs, SettingSliderRow,
+    SettingSwitchRow, ThemedIcon, WindowTitleBar,
 };
 use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
 use preysense_ui::renderer::{
@@ -62,6 +63,7 @@ pub struct KeyboardLightingView {
     pub selected_effect_id: String,
     pub keyboard_off: bool,
     pub secondary_off: bool,
+    pub secondary_off_by_device: [bool; 3],
     pub sync_all_zones: bool,
     pub sync_all_bar_leds: bool,
     pub auto_color: bool,
@@ -160,6 +162,7 @@ impl KeyboardLightingView {
             selected_effect_id: "static".to_string(),
             keyboard_off: false,
             secondary_off: false,
+            secondary_off_by_device: [false; 3],
             sync_all_zones: true,
             sync_all_bar_leds: true,
             auto_color: false,
@@ -250,8 +253,27 @@ impl KeyboardLightingView {
         snapped
     }
 
+    fn secondary_device_index(tab: LightingDeviceTab) -> Option<usize> {
+        match tab {
+            LightingDeviceTab::Keyboard => None,
+            LightingDeviceTab::TurboKey => Some(0),
+            LightingDeviceTab::CoverLogo => Some(1),
+            LightingDeviceTab::LightBar => Some(2),
+        }
+    }
+
+    pub fn is_current_device_off(&self) -> bool {
+        match Self::secondary_device_index(self.editor.device_tab) {
+            None => self.keyboard_off,
+            Some(idx) => self.secondary_off_by_device[idx],
+        }
+    }
+
     pub fn select_device_tab(&mut self, tab: LightingDeviceTab) {
         self.editor.device_tab = tab;
+        if let Some(idx) = Self::secondary_device_index(tab) {
+            self.secondary_off = self.secondary_off_by_device[idx];
+        }
         match tab {
             LightingDeviceTab::Keyboard => {
                 self.secondary_preview.release_preview_state();
@@ -329,10 +351,11 @@ impl KeyboardLightingView {
 
     pub fn set_device_off(&mut self, off: bool) {
         let device = to_lighting_target(self.editor.device_tab);
-        if device == LightingTargetDevice::Keyboard {
-            self.keyboard_off = off;
-        } else {
+        if let Some(idx) = Self::secondary_device_index(self.editor.device_tab) {
+            self.secondary_off_by_device[idx] = off;
             self.secondary_off = off;
+        } else {
+            self.keyboard_off = off;
         }
         self.pending_actions
             .push(HwViewAction::SetLightingOff { device, off });
@@ -475,18 +498,23 @@ impl HwViewSurface for KeyboardLightingView {
             None,
             None,
         );
+        let (off_id, off_checked) = if self.editor.device_tab == LightingDeviceTab::Keyboard {
+            ("Lighting.BtnKeyboardOff", self.keyboard_off)
+        } else {
+            ("Lighting.BtnSecondaryOff", self.is_current_device_off())
+        };
         push_uia_node(
             store,
             root_id,
             &mut children,
             1522,
-            "Lighting.BtnKeyboardOff",
+            off_id,
             ctx.tr(StringKey::Lighting_Keyboard_Off),
             UiaControlKind::CheckBox,
             origin_px,
             true,
             None,
-            Some(self.keyboard_off),
+            Some(off_checked),
             None,
             None,
         );
@@ -636,6 +664,24 @@ impl HwViewSurface for KeyboardLightingView {
                             loc,
                         )?;
                     }
+                    SettingSwitchRow {
+                        title: ctx.tr(StringKey::Lighting_Keyboard_Off).to_string(),
+                        icon_key: Some("Lucide.Power"),
+                        warning_tooltip: None,
+                        switch: RectangularSwitch {
+                            checked: self.keyboard_off,
+                            on_text: None,
+                            off_text: None,
+                            state: Default::default(),
+                            automation_id: "Lighting.BtnKeyboardOff".to_string(),
+                        },
+                    }
+                    .draw(
+                        canvas,
+                        DipRect::new(left_card.x + pad, left_card.bottom() - pad - 30.0, rw, 30.0),
+                        theme,
+                        loc,
+                    )?;
 
                     if vis.show_colors_section {
                         let right_card = DipRect::new(
@@ -1233,7 +1279,7 @@ impl HwViewSurface for KeyboardLightingView {
             self.secondary_preview.draw(canvas, preview_card, loc)?;
             y = preview_card.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
 
-            let card = standard_content_rect(bounds, y, 180.0);
+            let card = standard_content_rect(bounds, y, 196.0);
             canvas.fill_rounded_rect(card, RadiiTokens::CARD, theme.card_bg)?;
             let fmt = TextFormatKey::new(
                 TypographyTokens::FONT_FAMILY,
@@ -1262,6 +1308,24 @@ impl HwViewSurface for KeyboardLightingView {
                 canvas,
                 DipRect::new(card.x + pad, card.y + pad + 34.0, rw, 22.0),
                 DipRect::new(card.x + pad, card.y + pad + 56.0, rw, 30.0),
+                theme,
+                loc,
+            )?;
+            SettingSwitchRow {
+                title: ctx.tr(StringKey::Lighting_Keyboard_Off).to_string(),
+                icon_key: Some("Lucide.Power"),
+                warning_tooltip: None,
+                switch: RectangularSwitch {
+                    checked: self.is_current_device_off(),
+                    on_text: None,
+                    off_text: None,
+                    state: Default::default(),
+                    automation_id: "Lighting.BtnSecondaryOff".to_string(),
+                },
+            }
+            .draw(
+                canvas,
+                DipRect::new(card.x + pad, card.y + pad + 96.0, rw, 30.0),
                 theme,
                 loc,
             )?;

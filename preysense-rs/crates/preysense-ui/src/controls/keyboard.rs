@@ -287,22 +287,6 @@ impl RgbKeyboardCanvas {
             }
         }
 
-        // Draw subtle diffuser boundary markers for 3/4-zone hardware.
-        let starts: &[f32] = match self.zone_count {
-            3 => &THREE_ZONE_STARTS,
-            4 => &FOUR_ZONE_STARTS,
-            _ => &[],
-        };
-        for &edge in starts {
-            let x = ox + edge * PH1671_SCALE * scale;
-            canvas.draw_line(
-                DipPoint::new(x, oy - 3.0),
-                DipPoint::new(x, oy + self.layout_height * scale + 3.0),
-                theme.accent.with_alpha(0x66),
-                1.0,
-                true,
-            )?;
-        }
         Ok(())
     }
 }
