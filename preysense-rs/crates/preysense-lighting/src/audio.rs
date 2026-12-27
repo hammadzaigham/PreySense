@@ -403,14 +403,14 @@ impl SpectrumAnalyzer {
         self.peak = (self.peak * 0.997).max(loudest);
 
         let mut sum = 0.0_f64;
-        for band in 0..count {
+        for (&raw_band, smoothed) in raw.iter().zip(self.smoothed.iter_mut()).take(count) {
             let target = if self.peak < 1e-4 {
                 0.0_f32
             } else {
-                (raw[band] / self.peak).clamp(0.0, 1.0).sqrt() as f32
+                (raw_band / self.peak).clamp(0.0, 1.0).sqrt() as f32
             };
-            let next = Self::follow(self.smoothed[band], target);
-            self.smoothed[band] = next;
+            let next = Self::follow(*smoothed, target);
+            *smoothed = next;
             sum += next as f64;
         }
         self.level = if count > 0 {

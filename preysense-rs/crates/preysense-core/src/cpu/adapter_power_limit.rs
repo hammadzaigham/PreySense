@@ -1,6 +1,12 @@
 //! Port of `AdapterPowerLimitService.cs` — per-family ACTP / ProjectHook validation,
 //! inlet independence rules, charger staging verification, and ZPC downshift recovery journal.
 
+use crate::fans::references::{
+    CompassFanReference, DiscoveryFanReference, MacanFanReference, ZpcFanReference, ZpdFanReference,
+};
+use crate::fans::registry::FanReferenceResolver;
+use crate::fans::types::FanReferenceIdentity;
+
 /// ACPI DSDT ERAM SystemMemory address for Predator PHN16S-71 ACTP (`0xFE800500 + 0x6D`).
 pub const ACTP_PHYSICAL_ADDRESS: u64 = 0xFE80_056D;
 /// Quanta 8051 EC MMIO address for Nitro / ZGRJ / Discovery ACTP (`0xFE708500 + 0x6D`).
@@ -657,6 +663,8 @@ pub struct AdapterPowerLimitService {
 }
 
 impl AdapterPowerLimitService {
+    /// Resolves by model token alone (matches `AdapterPowerLimitService.TryGetProfile`).
+    /// For live hardware writes, prefer [`Self::for_identity`] so board/BIOS/EC gating is enforced.
     pub fn for_product(product_name: impl Into<String>) -> Self {
         let name = product_name.into();
         let profile = ALL_PROFILES
@@ -666,6 +674,36 @@ impl AdapterPowerLimitService {
             product_name: name,
             profile,
         }
+    }
+
+    /// Resolves with full board/BIOS/EC identity gating matching C# `CurrentProfile`.
+    /// Predator families (`PHN16S-71`, `PHN16-73`, `PH16-73`, `PH18-73`, `PHN16-71`,
+    /// `PH16-71`, `PH18-71`) fail closed when `identity` does not match their qualified
+    /// firmware-reference identity.
+    pub fn for_identity(
+        product_name: impl Into<String>,
+        identity: Option<&FanReferenceIdentity>,
+    ) -> Self {
+        let name = product_name.into();
+        let profile = ALL_PROFILES
+            .iter()
+            .find(|p| matches_model_token(&name, p.model_id))
+            .filter(|p| matches_identity_gate(p.model_id, identity));
+        Self {
+            product_name: name,
+            profile,
+        }
+    }
+
+    /// True when `product_name` matches any known ACTP/ProjectHook family token,
+    /// even if fan-reference identity has not yet qualified [`Self::for_identity`].
+    pub fn is_known_actp_model_candidate(product_name: &str) -> bool {
+        if product_name.trim().is_empty() {
+            return false;
+        }
+        ALL_PROFILES
+            .iter()
+            .any(|p| matches_model_token(product_name, p.model_id))
     }
 
     pub fn product_name(&self) -> &str {
@@ -1053,6 +1091,29 @@ where
     }
 }
 
+fn matches_identity_gate(model_id: &str, identity: Option<&FanReferenceIdentity>) -> bool {
+    match model_id {
+        "PHN16S-71" => FanReferenceResolver::matches_phn16s71(identity),
+        "PHN16-73" => MacanFanReference::matches(identity),
+        "PH16-73" => ZpcFanReference::matches(identity),
+        "PH18-73" => ZpdFanReference::matches(identity),
+        "PHN16-71" => CompassFanReference::matches(identity),
+        "PH16-71" => {
+            DiscoveryFanReference::matches(identity)
+                && identity
+                    .and_then(|id| id.model.as_deref())
+                    .is_some_and(|m| matches_model_token(m, "PH16-71"))
+        }
+        "PH18-71" => {
+            DiscoveryFanReference::matches(identity)
+                && identity
+                    .and_then(|id| id.model.as_deref())
+                    .is_some_and(|m| matches_model_token(m, "PH18-71"))
+        }
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1283,5 +1344,63 @@ mod tests {
             mem.read_physical_byte(ACTP_PHYSICAL_ADDRESS),
             Some(PRESET_330W_CODE)
         );
+    }
+
+    #[test]
+    fn for_identity_gates_all_predator_actp_families_and_allows_nitro_tokens() {
+        for model in [
+            "Predator PHN16S-71",
+            "Predator PHN16-73",
+            "Predator PH16-73",
+            "Predator PH18-73",
+            "Predator PHN16-71",
+            "Predator PH16-71",
+            "Predator PH18-71",
+        ] {
+            assert!(AdapterPowerLimitService::is_known_actp_model_candidate(
+                model
+            ));
+            assert!(
+                AdapterPowerLimitService::for_identity(model, None)
+                    .profile()
+                    .is_none(),
+                "{model} must fail closed when identity is missing"
+            );
+            let wrong = FanReferenceIdentity::new(model, Some("9.99"), Some("9.99"), Some("WRONG"));
+            assert!(
+                AdapterPowerLimitService::for_identity(model, Some(&wrong))
+                    .profile()
+                    .is_none(),
+                "{model} must fail closed when board/BIOS/EC do not match"
+            );
+        }
+
+        // PHN16S-71 verified identity passes.
+        let phn16s71 = FanReferenceIdentity::new(
+            "Predator PHN16S-71",
+            Some("V1.08"),
+            Some("1.08"),
+            Some("FTYPE_ARX"),
+        );
+        assert!(
+            AdapterPowerLimitService::for_identity("Predator PHN16S-71", Some(&phn16s71))
+                .profile()
+                .is_some()
+        );
+
+        // Non-Predator Nitro Quanta ACTP matches by model token without fan-ref identity.
+        assert!(
+            AdapterPowerLimitService::for_identity("Nitro ANV15-51", None)
+                .profile()
+                .is_some()
+        );
+        assert!(
+            AdapterPowerLimitService::for_identity("Unsupported Laptop", None)
+                .profile()
+                .is_none()
+        );
+        assert!(!AdapterPowerLimitService::is_known_actp_model_candidate(
+            "   "
+        ));
     }
 }

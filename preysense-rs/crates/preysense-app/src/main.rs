@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+pub mod app_host;
 pub mod app_state;
 pub mod automation_ids;
 pub mod battery_view_state;
@@ -51,7 +52,8 @@ pub const PREDATOR_NEO_LOGO_SVG: &str =
 pub const APP_ICON_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/appicon.ico"));
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let (args, simulate) = app_host::extract_simulate_flag(&raw_args);
     let action = cli::parse_startup_args(&args, cfg!(feature = "experimental"));
     match action {
         cli::StartupAction::Version => {
@@ -60,8 +62,8 @@ fn main() {
         cli::StartupAction::Help => {
             println!(
                 "PreySense {} — native Windows hardware and gaming utility\n\
-                 Usage: PreySense.exe [--minimized] [--version] [--help]\n\
-                 \x20      PreySense.exe --tune [--pl1 W] [--pl2 W] [--tau S] [--gpu-power-limit W | --clear-gpu-power-limit]",
+                 Usage: PreySense.exe [--minimized] [--simulate=<scenario>] [--version] [--help]\n\
+                 \x20      PreySense.exe --tune [--simulate=<scenario>] [--pl1 W] [--pl2 W] [--tau S] [--gpu-power-limit W | --clear-gpu-power-limit]",
                 preysense_defs::BASELINE_VERSION
             );
         }
@@ -73,15 +75,27 @@ fn main() {
             eprintln!("Use the experimental executable for diagnostic command {flag}.");
             std::process::exit(64);
         }
-        cli::StartupAction::Tune(_) | cli::StartupAction::Diagnostic(_) => {
-            // Wired in Phase 2/3 once driver/GPU/core integration merges.
-            eprintln!("Command not yet wired in Phase 0/1 shell.");
+        cli::StartupAction::Tune(cmd) => {
+            let scenario = simulate.unwrap_or(services::simulator::SimulatorScenario::Phn16s71);
+            let mut sim = services::simulator::HardwareSimulator::new(scenario);
+            let report = services::cli_runner::run_tuning_on_simulator(&cmd, &mut sim);
+            for line in report.messages {
+                println!("{line}");
+            }
+            if report.exit_code != 0 {
+                std::process::exit(report.exit_code);
+            }
+        }
+        cli::StartupAction::Diagnostic(_) => {
+            eprintln!("Diagnostic CLI runner awaits ProductionHardwareBackend integration.");
             std::process::exit(2);
         }
-        cli::StartupAction::RunApp { start_minimized: _ } => {
-            // Phase 2 wires the tray-only Win32 message loop (zero graphics devices initialized),
-            // single-instance guard, hooks, HID watchers, coordinator thread, and Dashboard.
-            let _version = preysense_defs::BASELINE_VERSION;
+        cli::StartupAction::RunApp { start_minimized } => {
+            let opts = app_host::AppHostOptions::for_current_exe(start_minimized, simulate);
+            let code = app_host::run_native_app(opts);
+            if code != 0 {
+                std::process::exit(code);
+            }
         }
     }
 }

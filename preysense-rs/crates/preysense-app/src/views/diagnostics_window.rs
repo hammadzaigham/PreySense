@@ -1032,6 +1032,11 @@ mod tests {
             fans_thermal: Default::default(),
             battery_ac: Default::default(),
             lighting_ec: Default::default(),
+            commit_revision: String::new(),
+            supported_performance_modes: Vec::new(),
+            generated_at_utc: String::new(),
+            telemetry_backend: None,
+            ec_compatibility_profile: None,
         };
         view.apply_report_snapshot(DiagnosticsSnapshot {
             report: Some(report_with_failure),
