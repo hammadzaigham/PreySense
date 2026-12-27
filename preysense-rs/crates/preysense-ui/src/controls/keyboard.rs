@@ -2,6 +2,8 @@
 //! 3/4-zone diffuser boundaries, hover/click zone highlights, per-key Paint/Erase,
 //! and zero-allocation 128-cell live frame buffer.
 
+use std::collections::BTreeSet;
+
 use preysense_contracts::LightingRgb;
 
 use crate::dpi::{DipPoint, DipRect};
@@ -31,10 +33,9 @@ pub struct KeyCapPlacement {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum KeyboardEditTool {
     #[default]
-    Select,
     Paint,
     Erase,
-    Eyedropper,
+    Select,
 }
 
 /// Interactive keyboard preview supporting per-key, 3-zone, and 4-zone topologies.
@@ -49,6 +50,11 @@ pub struct RgbKeyboardCanvas {
     pub selected_zone: Option<u8>,
     pub hovered_cell: Option<usize>,
     pub selected_cell: Option<usize>,
+    selected_cells: BTreeSet<usize>,
+    marquee_rect: Option<DipRect>,
+    drag_anchor: Option<DipPoint>,
+    drag_current: Option<DipPoint>,
+    drag_mode: Option<KeyboardEditTool>,
     live_frame: [LightingRgb; CELL_COUNT],
     placements: Vec<KeyCapPlacement>,
     layout_width: f32,
@@ -70,11 +76,16 @@ impl RgbKeyboardCanvas {
             zone_count,
             include_numpad,
             interactive: true,
-            tool: KeyboardEditTool::Select,
+            tool: KeyboardEditTool::Paint,
             hovered_zone: None,
             selected_zone: None,
             hovered_cell: None,
             selected_cell: None,
+            selected_cells: BTreeSet::new(),
+            marquee_rect: None,
+            drag_anchor: None,
+            drag_current: None,
+            drag_mode: None,
             live_frame: [LightingRgb::BLACK; CELL_COUNT],
             placements,
             layout_width,
@@ -84,6 +95,89 @@ impl RgbKeyboardCanvas {
 
     pub fn placements(&self) -> &[KeyCapPlacement] {
         &self.placements
+    }
+
+    /// Currently selected key cells (populated by Select / Shift+drag marquee).
+    pub fn selected_keys(&self) -> &BTreeSet<usize> {
+        &self.selected_cells
+    }
+
+    /// Active marquee rectangle in canvas DIP space while drag-selecting.
+    pub fn marquee_rect(&self) -> Option<DipRect> {
+        self.marquee_rect
+    }
+
+    pub fn is_dragging(&self) -> bool {
+        self.drag_mode.is_some()
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selected_cells.clear();
+        self.selected_cell = None;
+        self.selected_zone = None;
+        self.marquee_rect = None;
+    }
+
+    /// Maps a placement's bounds into exact drawn screen DIP coordinates.
+    pub fn key_screen_rect(&self, canvas_rect: DipRect, placement: &KeyCapPlacement) -> DipRect {
+        let (scale, ox, oy) = self.fit_transform(canvas_rect);
+        DipRect::new(
+            ox + placement.bounds.x * scale,
+            oy + placement.bounds.y * scale,
+            placement.bounds.width * scale,
+            placement.bounds.height * scale,
+        )
+    }
+
+    /// Returns all key cells belonging to the given zone on 3- or 4-zone hardware.
+    pub fn affected_cells_for_zone(&self, zone: u8) -> Vec<usize> {
+        self.placements
+            .iter()
+            .filter(|p| {
+                self.zone_for_raw_x(p.bounds.center_x() / PH1671_SCALE) == Some(zone)
+                    && p.cell < CELL_COUNT
+            })
+            .map(|p| p.cell)
+            .collect()
+    }
+
+    /// Returns the cells affected when interacting with the placement at `hit_idx`
+    /// (entire zone on 3/4-zone hardware, or just the single key on per-key).
+    pub fn affected_cells_for_index(&self, hit_idx: usize) -> Vec<usize> {
+        let Some(p) = self.placements.get(hit_idx) else {
+            return Vec::new();
+        };
+        if let Some(zone) = self.zone_for_raw_x(p.bounds.center_x() / PH1671_SCALE) {
+            self.affected_cells_for_zone(zone)
+        } else if p.cell < CELL_COUNT {
+            vec![p.cell]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Returns all unique cells whose drawn key rect intersects `selection`
+    /// (expanded to whole zones on 3/4-zone hardware).
+    pub fn keys_in_rect(&self, canvas_rect: DipRect, selection: DipRect) -> Vec<usize> {
+        let mut out = BTreeSet::new();
+        for (idx, p) in self.placements.iter().enumerate() {
+            let kr = self.key_screen_rect(canvas_rect, p);
+            if rects_intersect(kr, selection) {
+                for cell in self.affected_cells_for_index(idx) {
+                    out.insert(cell);
+                }
+            }
+        }
+        out.into_iter().collect()
+    }
+
+    /// Writes `color` to each valid cell in `cells`.
+    pub fn fill_cells(&mut self, cells: &[usize], color: LightingRgb) {
+        for &cell in cells {
+            if cell < CELL_COUNT {
+                self.live_frame[cell] = color;
+            }
+        }
     }
 
     pub fn update_live_frame(&mut self, cells: &[LightingRgb]) -> bool {
@@ -125,7 +219,164 @@ impl RgbKeyboardCanvas {
         Some(z)
     }
 
-    /// Applies Paint or Erase to a key (or whole zone when `zone_count` is 3 or 4).
+    /// Starts a click/drag interaction at `pt`.
+    /// When `shift_held` is `true`, forces marquee `Select` regardless of `self.tool`.
+    /// Returns the cells whose colors were modified by an immediate Paint/Erase hit.
+    pub fn begin_drag(
+        &mut self,
+        canvas_rect: DipRect,
+        pt: DipPoint,
+        shift_held: bool,
+        paint_color: LightingRgb,
+    ) -> Vec<usize> {
+        if !self.interactive {
+            return Vec::new();
+        }
+        let mode = if shift_held {
+            KeyboardEditTool::Select
+        } else {
+            self.tool
+        };
+        self.drag_mode = Some(mode);
+        self.drag_anchor = Some(pt);
+        self.drag_current = Some(pt);
+        self.update_hover(canvas_rect, pt);
+
+        match mode {
+            KeyboardEditTool::Select => {
+                self.marquee_rect = Some(DipRect::new(pt.x, pt.y, 0.0, 0.0));
+                self.selected_cells.clear();
+                self.selected_cell = None;
+                self.selected_zone = None;
+                if let Some(hit_idx) = self.hit_test_key(canvas_rect, pt) {
+                    let p = &self.placements[hit_idx];
+                    self.selected_cell = Some(p.cell);
+                    self.selected_zone = self.zone_for_raw_x(p.bounds.center_x() / PH1671_SCALE);
+                    for cell in self.affected_cells_for_index(hit_idx) {
+                        self.selected_cells.insert(cell);
+                    }
+                }
+                Vec::new()
+            }
+            KeyboardEditTool::Paint | KeyboardEditTool::Erase => {
+                self.clear_selection();
+                let color = if mode == KeyboardEditTool::Paint {
+                    paint_color
+                } else {
+                    LightingRgb::BLACK
+                };
+                self.paint_hit_at(canvas_rect, pt, color)
+            }
+        }
+    }
+
+    /// Continues an active drag interaction to `pt`.
+    /// Returns any newly modified cells during Paint/Erase drags.
+    pub fn update_drag(
+        &mut self,
+        canvas_rect: DipRect,
+        pt: DipPoint,
+        paint_color: LightingRgb,
+    ) -> Vec<usize> {
+        if !self.interactive {
+            return Vec::new();
+        }
+        let Some(mode) = self.drag_mode else {
+            self.update_hover(canvas_rect, pt);
+            return Vec::new();
+        };
+        let prev = self.drag_current.unwrap_or(pt);
+        let anchor = self.drag_anchor.unwrap_or(pt);
+        self.drag_current = Some(pt);
+        self.update_hover(canvas_rect, pt);
+
+        match mode {
+            KeyboardEditTool::Select => {
+                let mr = normalized_rect(anchor, pt);
+                self.marquee_rect = Some(mr);
+                let cells = self.keys_in_rect(canvas_rect, mr);
+                self.selected_cells = cells.iter().copied().collect();
+                if cells.len() == 1 {
+                    self.selected_cell = Some(cells[0]);
+                    self.selected_zone = None;
+                } else {
+                    self.selected_cell = None;
+                    self.selected_zone = self.uniform_selected_zone();
+                }
+                Vec::new()
+            }
+            KeyboardEditTool::Paint | KeyboardEditTool::Erase => {
+                let color = if mode == KeyboardEditTool::Paint {
+                    paint_color
+                } else {
+                    LightingRgb::BLACK
+                };
+                let dx = pt.x - prev.x;
+                let dy = pt.y - prev.y;
+                let dist = (dx * dx + dy * dy).sqrt();
+                let steps = (dist / 10.0).ceil().max(1.0) as usize;
+                let mut changed = Vec::new();
+                let mut seen = BTreeSet::new();
+                for s in 0..=steps {
+                    let t = s as f32 / steps as f32;
+                    let sample = DipPoint::new(prev.x + dx * t, prev.y + dy * t);
+                    for cell in self.paint_hit_at(canvas_rect, sample, color) {
+                        if seen.insert(cell) {
+                            changed.push(cell);
+                        }
+                    }
+                }
+                changed
+            }
+        }
+    }
+
+    /// Ends the current drag interaction, clearing the marquee while preserving `selected_keys`.
+    pub fn end_drag(&mut self) -> Option<KeyboardEditTool> {
+        self.drag_anchor = None;
+        self.drag_current = None;
+        self.marquee_rect = None;
+        self.drag_mode.take()
+    }
+
+    fn uniform_selected_zone(&self) -> Option<u8> {
+        if self.zone_count != 3 && self.zone_count != 4 {
+            return None;
+        }
+        let mut found: Option<u8> = None;
+        for &cell in &self.selected_cells {
+            let p = self.placements.iter().find(|pl| pl.cell == cell)?;
+            let z = self.zone_for_raw_x(p.bounds.center_x() / PH1671_SCALE)?;
+            match found {
+                None => found = Some(z),
+                Some(prev) if prev == z => {}
+                Some(_) => return None,
+            }
+        }
+        found
+    }
+
+    fn paint_hit_at(
+        &mut self,
+        canvas_rect: DipRect,
+        pt: DipPoint,
+        color: LightingRgb,
+    ) -> Vec<usize> {
+        let Some(hit_idx) = self.hit_test_key(canvas_rect, pt) else {
+            return Vec::new();
+        };
+        let cells = self.affected_cells_for_index(hit_idx);
+        let mut changed = Vec::new();
+        for cell in cells {
+            if self.live_frame[cell] != color {
+                self.live_frame[cell] = color;
+                changed.push(cell);
+            }
+        }
+        changed
+    }
+
+    /// Applies Paint, Erase, or Select to a single key (or whole zone when `zone_count` is 3 or 4).
     pub fn apply_tool_at(
         &mut self,
         canvas_rect: DipRect,
@@ -139,10 +390,12 @@ impl RgbKeyboardCanvas {
         let cell = self.placements[hit_idx].cell;
         let target_zone =
             self.zone_for_raw_x(self.placements[hit_idx].bounds.center_x() / PH1671_SCALE);
+        let cells = self.affected_cells_for_index(hit_idx);
         match self.tool {
             KeyboardEditTool::Select => {
                 self.selected_cell = Some(cell);
                 self.selected_zone = target_zone;
+                self.selected_cells = cells.into_iter().collect();
             }
             KeyboardEditTool::Paint | KeyboardEditTool::Erase => {
                 let color = if self.tool == KeyboardEditTool::Paint {
@@ -150,30 +403,16 @@ impl RgbKeyboardCanvas {
                 } else {
                     LightingRgb::BLACK
                 };
-                if let Some(z) = target_zone {
-                    for p in &self.placements {
-                        if self.zone_for_raw_x(p.bounds.center_x() / PH1671_SCALE) == Some(z)
-                            && p.cell < CELL_COUNT
-                        {
-                            self.live_frame[p.cell] = color;
-                        }
-                    }
-                } else if cell < CELL_COUNT {
-                    self.live_frame[cell] = color;
-                }
+                self.fill_cells(&cells, color);
             }
-            KeyboardEditTool::Eyedropper => {}
         }
         Some(cell)
     }
 
     pub fn hit_test_key(&self, canvas_rect: DipRect, pt: DipPoint) -> Option<usize> {
-        let (scale, ox, oy) = self.fit_transform(canvas_rect);
-        let lx = (pt.x - ox) / scale;
-        let ly = (pt.y - oy) / scale;
         self.placements
             .iter()
-            .position(|p| p.bounds.contains(DipPoint::new(lx, ly)))
+            .position(|p| self.key_screen_rect(canvas_rect, p).contains(pt))
     }
 
     pub fn update_hover(&mut self, canvas_rect: DipRect, pt: DipPoint) {
@@ -211,7 +450,7 @@ impl RgbKeyboardCanvas {
         theme: &ThemeTokens,
         locale: &str,
     ) -> Result<(), RenderError> {
-        let (scale, ox, oy) = self.fit_transform(rect);
+        let (scale, _, _) = self.fit_transform(rect);
         let key_fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             (10.0 * scale).clamp(6.5, 11.0),
@@ -221,12 +460,7 @@ impl RgbKeyboardCanvas {
         .with_align(TextAlign::Center, VerticalAlign::Center);
 
         for p in &self.placements {
-            let kr = DipRect::new(
-                ox + p.bounds.x * scale,
-                oy + p.bounds.y * scale,
-                p.bounds.width * scale,
-                p.bounds.height * scale,
-            );
+            let kr = self.key_screen_rect(rect, p);
             let rgb = self.cell_color(p.cell);
             let lit = rgb.r != 0 || rgb.g != 0 || rgb.b != 0;
             let fill = if lit {
@@ -238,9 +472,13 @@ impl RgbKeyboardCanvas {
             let hovered =
                 (zone.is_some() && zone == self.hovered_zone) || self.hovered_cell == Some(p.cell);
             let selected = (zone.is_some() && zone == self.selected_zone)
-                || self.selected_cell == Some(p.cell);
+                || self.selected_cell == Some(p.cell)
+                || self.selected_cells.contains(&p.cell);
 
             canvas.fill_rounded_rect(kr, 4.0 * scale, fill)?;
+            if selected {
+                canvas.fill_rounded_rect(kr, 4.0 * scale, theme.accent.with_alpha(0x2E))?;
+            }
             let rim = if selected {
                 theme.accent
             } else if hovered {
@@ -248,7 +486,18 @@ impl RgbKeyboardCanvas {
             } else {
                 Rgba::from_rgb(0x31, 0x35, 0x3E)
             };
-            canvas.stroke_rounded_rect(kr, 4.0 * scale, rim, if selected { 1.8 } else { 1.0 })?;
+            canvas.stroke_rounded_rect(
+                kr,
+                4.0 * scale,
+                rim,
+                if selected {
+                    1.8
+                } else if hovered {
+                    1.2
+                } else {
+                    1.0
+                },
+            )?;
 
             let fg = if lit && fill.relative_luminance() > 0.35 {
                 Rgba::BLACK
@@ -287,8 +536,36 @@ impl RgbKeyboardCanvas {
             }
         }
 
+        if let Some(mr) = self.marquee_rect
+            && (mr.width > 1.0 || mr.height > 1.0)
+        {
+            let clipped = clamp_rect_to(mr, rect);
+            if clipped.width > 0.0 && clipped.height > 0.0 {
+                canvas.fill_rounded_rect(clipped, 3.0, theme.accent.with_alpha(0x28))?;
+                canvas.stroke_rounded_rect(clipped, 3.0, theme.accent.with_alpha(0xCC), 1.25)?;
+            }
+        }
+
         Ok(())
     }
+}
+
+fn normalized_rect(a: DipPoint, b: DipPoint) -> DipRect {
+    let x = a.x.min(b.x);
+    let y = a.y.min(b.y);
+    DipRect::new(x, y, (a.x - b.x).abs(), (a.y - b.y).abs())
+}
+
+fn rects_intersect(a: DipRect, b: DipRect) -> bool {
+    a.x <= b.right() && a.right() >= b.x && a.y <= b.bottom() && a.bottom() >= b.y
+}
+
+fn clamp_rect_to(inner: DipRect, outer: DipRect) -> DipRect {
+    let left = inner.x.max(outer.x);
+    let top = inner.y.max(outer.y);
+    let right = inner.right().min(outer.right());
+    let bottom = inner.bottom().min(outer.bottom());
+    DipRect::new(left, top, (right - left).max(0.0), (bottom - top).max(0.0))
 }
 
 const PH1671_SCALE: f32 = 36.0 / 52.0;
@@ -814,14 +1091,11 @@ mod tests {
     #[test]
     fn per_key_paint_and_erase_update_live_buffer() {
         let mut kb = RgbKeyboardCanvas::new(0, true);
-        kb.tool = KeyboardEditTool::Paint;
+        assert_eq!(kb.tool, KeyboardEditTool::Paint);
         let rect = DipRect::new(0.0, 0.0, 900.0, 300.0);
         let first = kb.placements()[0].clone();
-        let (scale, ox, oy) = kb.fit_transform(rect);
-        let pt = DipPoint::new(
-            ox + first.bounds.center_x() * scale,
-            oy + first.bounds.center_y() * scale,
-        );
+        let kr = kb.key_screen_rect(rect, &first);
+        let pt = DipPoint::new(kr.center_x(), kr.center_y());
         let teal = LightingRgb::PREDATOR_TEAL;
         assert_eq!(kb.apply_tool_at(rect, pt, teal), Some(first.cell));
         assert_eq!(kb.cell_color(first.cell), teal);
@@ -829,5 +1103,80 @@ mod tests {
         kb.tool = KeyboardEditTool::Erase;
         assert_eq!(kb.apply_tool_at(rect, pt, teal), Some(first.cell));
         assert_eq!(kb.cell_color(first.cell), LightingRgb::BLACK);
+    }
+
+    #[test]
+    fn drag_paint_and_erase_work_across_per_key_and_zones() {
+        let mut kb = RgbKeyboardCanvas::new(0, true);
+        let rect = DipRect::new(0.0, 0.0, 900.0, 300.0);
+        let k0 = kb.placements()[0].clone();
+        let k2 = kb.placements()[2].clone();
+        let p0 = kb.key_screen_rect(rect, &k0);
+        let p2 = kb.key_screen_rect(rect, &k2);
+        let start = DipPoint::new(p0.center_x(), p0.center_y());
+        let end = DipPoint::new(p2.center_x(), p2.center_y());
+        let teal = LightingRgb::PREDATOR_TEAL;
+
+        let changed = kb.begin_drag(rect, start, false, teal);
+        assert_eq!(changed, vec![k0.cell]);
+        let dragged = kb.update_drag(rect, end, teal);
+        assert!(dragged.contains(&k2.cell));
+        assert_eq!(kb.end_drag(), Some(KeyboardEditTool::Paint));
+        assert_eq!(kb.cell_color(k0.cell), teal);
+        assert_eq!(kb.cell_color(k2.cell), teal);
+
+        kb.tool = KeyboardEditTool::Erase;
+        let erased_start = kb.begin_drag(rect, start, false, teal);
+        assert_eq!(erased_start, vec![k0.cell]);
+        let erased_drag = kb.update_drag(rect, end, teal);
+        assert!(erased_drag.contains(&k2.cell));
+        assert_eq!(kb.end_drag(), Some(KeyboardEditTool::Erase));
+        assert_eq!(kb.cell_color(k0.cell), LightingRgb::BLACK);
+        assert_eq!(kb.cell_color(k2.cell), LightingRgb::BLACK);
+
+        // 4-zone drag paints the whole touched zone.
+        let mut kb4 = RgbKeyboardCanvas::new(4, true);
+        let z0_cells = kb4.affected_cells_for_zone(0);
+        let hit = kb4.begin_drag(rect, start, false, teal);
+        assert_eq!(hit.len(), z0_cells.len());
+        assert!(z0_cells.iter().all(|&c| kb4.cell_color(c) == teal));
+        kb4.end_drag();
+    }
+
+    #[test]
+    fn select_tool_and_shift_drag_create_marquee_and_select_keys() {
+        let mut kb = RgbKeyboardCanvas::new(0, true);
+        let rect = DipRect::new(0.0, 0.0, 900.0, 300.0);
+        let k0 = kb.key_screen_rect(rect, &kb.placements()[0]);
+        let k3 = kb.key_screen_rect(rect, &kb.placements()[3]);
+        let start = DipPoint::new(k0.x, k0.y);
+        let end = DipPoint::new(k3.right(), k3.bottom());
+
+        // Shift+drag forces marquee select even while Paint tool is active.
+        assert_eq!(kb.tool, KeyboardEditTool::Paint);
+        assert!(
+            kb.begin_drag(rect, start, true, LightingRgb::PREDATOR_TEAL)
+                .is_empty()
+        );
+        assert!(
+            kb.update_drag(rect, end, LightingRgb::PREDATOR_TEAL)
+                .is_empty()
+        );
+        let mr = kb.marquee_rect().expect("marquee active");
+        assert!(mr.width > 10.0 && mr.height > 10.0);
+        assert!(kb.selected_keys().contains(&kb.placements()[0].cell));
+        assert!(kb.selected_keys().contains(&kb.placements()[3].cell));
+        assert_eq!(kb.cell_color(kb.placements()[0].cell), LightingRgb::BLACK);
+        assert_eq!(kb.end_drag(), Some(KeyboardEditTool::Select));
+        assert!(kb.marquee_rect().is_none());
+        assert!(kb.selected_keys().contains(&kb.placements()[0].cell));
+
+        // Explicit Select tool works without shift.
+        kb.clear_selection();
+        kb.tool = KeyboardEditTool::Select;
+        kb.begin_drag(rect, start, false, LightingRgb::PREDATOR_TEAL);
+        kb.update_drag(rect, end, LightingRgb::PREDATOR_TEAL);
+        assert!(kb.selected_keys().contains(&kb.placements()[1].cell));
+        assert_eq!(kb.end_drag(), Some(KeyboardEditTool::Select));
     }
 }
