@@ -9,6 +9,7 @@ pub mod diagnostics;
 pub mod display;
 pub mod fans;
 pub mod games;
+pub mod hardware_runtime;
 pub mod mock;
 pub mod orchestrator;
 pub mod policy;
