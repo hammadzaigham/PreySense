@@ -12,8 +12,11 @@ pub mod markdown_notes;
 pub mod navigation_focus;
 pub mod slider_debounce;
 pub mod startup_task;
+pub mod theme_choices;
+pub mod throttle_reasons;
 pub mod update_policy;
 pub mod visibility;
+pub mod window_coordinator;
 pub mod window_specs;
 
 /// Embedded canonical Predator Neo logo SVG (`PreySense.Frontend/Assets/predator_neo_logo.svg`).
