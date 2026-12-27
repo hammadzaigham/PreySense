@@ -5,6 +5,7 @@
 
 pub mod battery_view_state;
 pub mod cli;
+pub mod controller_input;
 pub mod dashboard_view_state;
 pub mod diagnostic_sanitizer;
 pub mod diagnostics_view_state;
@@ -13,12 +14,14 @@ pub mod formatting;
 pub mod game_config_state;
 pub mod game_library_view_state;
 pub mod hotkey_codes;
+pub mod lighting_device_state;
 pub mod lighting_editor_state;
 pub mod manual_mode_scheduler;
 pub mod markdown_notes;
 pub mod mode_toast_state;
 pub mod navigation_focus;
 pub mod overlay_settings_state;
+pub mod personalization_state;
 pub mod slider_debounce;
 pub mod startup_task;
 pub mod theme_choices;
