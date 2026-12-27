@@ -27,9 +27,10 @@ use preysense_ui::svg_path::{FillRule, PathCommand, parse_svg_path};
 use preysense_ui::theme::{Rgba, TypographyTokens};
 
 use super::light_bar_artwork::{
-    ContinuousHeliosLightBarArtwork, LIGHT_BAR_HEIGHT, LIGHT_BAR_WIDTH, LightBarTransform, SvgSpan,
-    build_path_spans, contours_to_spans, draw_span_with_gradient, mix_rgb, parse_svg_contours,
-    sample_stop_color,
+    ContinuousHeliosLightBarArtwork, LIGHT_BAR_HEIGHT, LIGHT_BAR_LED_LEFT, LIGHT_BAR_LED_RIGHT,
+    LIGHT_BAR_WIDTH, LightBarTransform, SvgSpan, build_path_spans, clamp_unit, contours_to_spans,
+    draw_span_with_gradient, is_finite_rect, mix_rgb, parse_svg_contours, sample_stop_color,
+    scale_byte, scale_rgb, span_to_dip,
 };
 
 pub const SECONDARY_PREVIEW_DEFAULT_WIDTH_DIP: f32 = 600.0;
@@ -38,6 +39,9 @@ pub const SECONDARY_PREVIEW_HEIGHT_DIP: f32 = 168.0;
 const PH1671_SVG_W: f32 = 1200.0;
 const PH1671_SVG_H: f32 = 100.0;
 const PH1671_SCANLINE_STEP: f32 = 1.0;
+const NEO_BLADE_REF_W: f32 = 1000.0;
+const STACK_LED_CAPACITY: usize = 16;
+const STACK_POLY_CAPACITY: usize = 16;
 
 const SELECTED_SEGMENT_COLOR: Rgba = Rgba::WHITE;
 const HOVERED_SEGMENT_COLOR: Rgba = Rgba::from_rgba(255, 255, 255, 180);
@@ -272,6 +276,7 @@ pub struct SecondaryDevicePreview {
     has_live_synced_frame: bool,
 
     segment_hit_rects: Vec<DipRect>,
+    last_hit_bounds: Option<DipRect>,
     continuous_artwork: ContinuousHeliosLightBarArtwork,
 }
 
@@ -334,6 +339,7 @@ impl SecondaryDevicePreview {
             live_synced_cells: [RGB_BLACK; FRAME_CELL_COUNT],
             has_live_synced_frame: false,
             segment_hit_rects: Vec::new(),
+            last_hit_bounds: None,
             continuous_artwork: ContinuousHeliosLightBarArtwork::new(),
         }
     }
@@ -348,6 +354,7 @@ impl SecondaryDevicePreview {
             self.cached_effect_id = None;
             self.cached_effect = None;
             self.preview_audio = None;
+            self.last_frame_time = 0.0;
             self.has_cached_frame_state = false;
         }
     }
@@ -376,14 +383,16 @@ impl SecondaryDevicePreview {
         self.cached_effect_id = None;
         self.cached_effect = None;
         self.preview_frame = None;
-        self.preview_zones.clear();
-        self.live_projected_leds.clear();
+        self.preview_zones = Vec::new();
+        self.live_projected_leds = Vec::new();
         self.preview_audio = None;
         self.last_frame_time = 0.0;
-        self.last_segment_colors.clear();
-        self.segment_hit_rects.clear();
+        self.last_segment_colors = Vec::new();
+        self.segment_hit_rects = Vec::new();
+        self.last_hit_bounds = None;
         self.has_cached_frame_state = false;
         self.hovered_segment = None;
+        self.continuous_artwork.release();
     }
 
     pub fn update_live_synced_frame(&mut self, frame_cells: &[LightingRgb]) {
@@ -437,46 +446,59 @@ impl SecondaryDevicePreview {
         }
     }
 
-    /// Computes exact hit-test rects for `LightBar` segments inside `bounds`.
-    pub fn compute_segment_hit_rects(&self, bounds: DipRect) -> Vec<DipRect> {
-        if self.device_kind != SecondaryDevicePreviewKind::LightBar {
-            return Vec::new();
+    fn light_bar_led_strip(&self, bounds: DipRect) -> Option<(DipRect, usize)> {
+        if self.device_kind != SecondaryDevicePreviewKind::LightBar
+            || !is_finite_rect(bounds)
+            || bounds.is_empty()
+        {
+            return None;
         }
         let count = self.led_count();
-        if !self.is_neo_logo && self.is_continuous_light_bar {
-            ContinuousHeliosLightBarArtwork::segment_hit_rects(bounds, count)
+        let strip = if !self.is_neo_logo && self.is_continuous_light_bar {
+            LightBarTransform::fit_svg(bounds, LIGHT_BAR_WIDTH, LIGHT_BAR_HEIGHT)
+                .led_strip_rect(LIGHT_BAR_LED_LEFT, LIGHT_BAR_LED_RIGHT)?
         } else if !self.is_neo_logo {
-            let transform = LightBarTransform::fit_svg(bounds, PH1671_SVG_W, PH1671_SVG_H);
-            let seg_w = transform.draw_width / count as f32;
-            (0..count)
-                .map(|i| {
-                    DipRect::new(
-                        transform.origin_x + i as f32 * seg_w,
-                        transform.origin_y,
-                        seg_w,
-                        transform.draw_height,
-                    )
-                })
-                .collect()
+            LightBarTransform::fit_svg(bounds, PH1671_SVG_W, PH1671_SVG_H)
+                .led_strip_rect(0.0, PH1671_SVG_W)?
         } else {
-            let cx = bounds.center_x();
-            let cy = bounds.center_y() + 10.0;
-            let housing_w = 560.0_f32.min((bounds.width - 44.0).max(1.0));
-            let housing_h = 54.0_f32;
-            let glass_left = cx - housing_w * 0.5 + 6.0;
-            let glass_top = cy - housing_h * 0.5 + 6.0;
-            let glass_w = (housing_w - 12.0).max(1.0);
-            let glass_h = housing_h - 12.0;
-            let seg_w = glass_w / count as f32;
-            (0..count)
-                .map(|i| DipRect::new(glass_left + i as f32 * seg_w, glass_top, seg_w, glass_h))
-                .collect()
+            neo_light_bar_geometry(bounds)?.1
+        };
+        Some((strip, count))
+    }
+
+    fn fill_segment_hit_rects(&self, bounds: DipRect, out: &mut Vec<DipRect>) {
+        out.clear();
+        let Some((strip, count)) = self.light_bar_led_strip(bounds) else {
+            return;
+        };
+        let seg_w = strip.width / count as f32;
+        out.reserve(count);
+        for i in 0..count {
+            out.push(DipRect::new(
+                strip.x + i as f32 * seg_w,
+                strip.y,
+                seg_w,
+                strip.height,
+            ));
         }
     }
 
+    /// Computes exact hit-test rects for `LightBar` segments inside `bounds`.
+    pub fn compute_segment_hit_rects(&self, bounds: DipRect) -> Vec<DipRect> {
+        let mut rects = Vec::new();
+        self.fill_segment_hit_rects(bounds, &mut rects);
+        rects
+    }
+
     pub fn hit_test_segment(&self, bounds: DipRect, pt: DipPoint) -> Option<usize> {
-        let rects = self.compute_segment_hit_rects(bounds);
-        rects.iter().position(|r| r.contains(pt))
+        if !pt.x.is_finite() || !pt.y.is_finite() {
+            return None;
+        }
+        let (strip, count) = self.light_bar_led_strip(bounds)?;
+        let seg_w = strip.width / count as f32;
+        (0..count).find(|&i| {
+            DipRect::new(strip.x + i as f32 * seg_w, strip.y, seg_w, strip.height).contains(pt)
+        })
     }
 
     pub fn on_mouse_move(&mut self, bounds: DipRect, pt: DipPoint) -> bool {
@@ -515,51 +537,20 @@ impl SecondaryDevicePreview {
     /// Evaluates display color and normalized `[0, 1]` level at `elapsed_seconds`
     /// matching C# `ResolveDisplayColorAndLevelAt`.
     pub fn resolve_display_color_and_level_at(&mut self, elapsed_seconds: f64) -> (Rgba, f64) {
-        self.last_elapsed_seconds = elapsed_seconds.max(0.0);
+        self.last_elapsed_seconds = sanitize_time(elapsed_seconds);
         let bri = (self.brightness.clamp(0, 100) as f64) / 100.0;
         if self.effect_mode == SecondaryPreviewEffectKind::Off || bri <= 0.0 {
             return (Rgba::BLACK, 0.0);
         }
-        let parsed = parse_hex_or_default(&self.color_hex, LightingRgb::PREDATOR_TEAL);
-        let t = self.last_elapsed_seconds * self.speed.clamp(0.25, 3.0);
-
-        match self.effect_mode {
-            SecondaryPreviewEffectKind::Breathing
-                if self.device_kind == SecondaryDevicePreviewKind::CoverLogo =>
-            {
-                resolve_cycling_breath(t, bri)
-            }
-            SecondaryPreviewEffectKind::Breathing => (
-                rgba_from_lighting(parsed),
-                bri * (0.14 + 0.86 * (0.5 - 0.5 * (t * 2.2).cos())),
-            ),
-            SecondaryPreviewEffectKind::Neon => (
-                rgba_from_lighting(rgb_from_hsv((t * 72.0) % 360.0, 1.0, 1.0)),
-                bri,
-            ),
-            SecondaryPreviewEffectKind::Animated => {
-                if self.has_live_synced_frame {
-                    let avg = FrameProjection::average_active_color(&self.live_synced_cells);
-                    return (rgba_from_lighting(avg), bri);
-                }
-                if self.try_render_cached_software_effect(self.last_elapsed_seconds, 4)
-                    && let Some(frame) = &self.preview_frame
-                {
-                    let avg = FrameProjection::average_active_color(frame.cells());
-                    return (rgba_from_lighting(avg), bri);
-                }
-                if self.uses_color {
-                    let wave = 0.25 + 0.75 * (0.5 - 0.5 * (t * 2.2).cos());
-                    (rgba_from_lighting(parsed), bri * wave)
-                } else {
-                    (
-                        rgba_from_lighting(rgb_from_hsv((t * 72.0) % 360.0, 1.0, 1.0)),
-                        bri,
-                    )
-                }
-            }
-            _ => (rgba_from_lighting(parsed), bri),
+        if self.effect_mode == SecondaryPreviewEffectKind::Animated
+            && !self.has_live_synced_frame
+            && self.try_render_cached_software_effect(self.last_elapsed_seconds, 4)
+            && let Some(frame) = &self.preview_frame
+        {
+            let avg = FrameProjection::average_active_color(frame.cells());
+            return (rgba_from_lighting(avg), bri);
         }
+        self.resolve_fallback_display_color_and_level(self.last_elapsed_seconds, bri)
     }
 
     /// Advances software effect state, updates cached hit-rects, and draws inside `bounds`.
@@ -570,34 +561,82 @@ impl SecondaryDevicePreview {
         elapsed_seconds: f64,
         locale: &str,
     ) -> Result<(), RenderError> {
-        let (color, level) = self.resolve_display_color_and_level_at(elapsed_seconds);
-        self.last_display_color = color;
-        self.last_display_level = level;
-        self.segment_hit_rects = self.compute_segment_hit_rects(bounds);
+        let now = sanitize_time(elapsed_seconds);
+        self.last_elapsed_seconds = now;
+        let bri = (self.brightness.clamp(0, 100) as f64) / 100.0;
 
-        if self.device_kind == SecondaryDevicePreviewKind::LightBar {
+        let (color, level) = if self.device_kind == SecondaryDevicePreviewKind::LightBar {
             let count = self.led_count();
-            let mut seg_colors = Vec::with_capacity(count);
-            self.fill_segment_colors(elapsed_seconds, color, level, count, &mut seg_colors);
+            let mut seg_colors = std::mem::take(&mut self.last_segment_colors);
+            let mut resolved = None;
+            if self.effect_mode == SecondaryPreviewEffectKind::Animated && bri > 0.0 {
+                if self.has_live_synced_frame {
+                    self.live_projected_leds.resize(count, RGB_BLACK);
+                    FrameProjection::project_to_leds(
+                        &self.live_synced_cells,
+                        LightingSinkKind::LightBar,
+                        &mut self.live_projected_leds,
+                    );
+                    seg_colors.clear();
+                    seg_colors.extend(
+                        self.live_projected_leds
+                            .iter()
+                            .copied()
+                            .map(rgba_from_lighting),
+                    );
+                    let avg = FrameProjection::average_active_color(&self.live_synced_cells);
+                    resolved = Some((rgba_from_lighting(avg), bri));
+                } else if self.try_render_cached_software_effect(now, count)
+                    && let Some(frame) = &self.preview_frame
+                {
+                    self.preview_zones.resize(count, RGB_BLACK);
+                    ZoneLayout::average_into(frame.cells(), count, &mut self.preview_zones);
+                    seg_colors.clear();
+                    seg_colors.extend(self.preview_zones.iter().copied().map(rgba_from_lighting));
+                    let avg = FrameProjection::average_active_color(frame.cells());
+                    resolved = Some((rgba_from_lighting(avg), bri));
+                }
+            }
+            let (color, level) =
+                resolved.unwrap_or_else(|| self.resolve_fallback_display_color_and_level(now, bri));
+            if resolved.is_none() {
+                self.compute_stateless_segment_colors(now, color, level, count, &mut seg_colors);
+            }
             self.last_segment_colors = seg_colors;
+            let mut hit_rects = std::mem::take(&mut self.segment_hit_rects);
+            self.fill_segment_hit_rects(bounds, &mut hit_rects);
+            self.segment_hit_rects = hit_rects;
+            self.last_hit_bounds = is_finite_rect(bounds).then_some(bounds);
+            (color, level)
         } else {
             self.last_segment_colors.clear();
-        }
+            self.segment_hit_rects.clear();
+            self.last_hit_bounds = None;
+            self.resolve_display_color_and_level_at(now)
+        };
+
+        self.last_display_color = color;
+        self.last_display_level = level;
         self.has_cached_frame_state = true;
         self.draw(canvas, bounds, locale)
     }
 
     /// Stateless `&self` draw path compatible with `HwViewSurface::draw(&self, ...)`.
+    /// Zero heap allocations when `led_count <= 16` (excluding `preysense-ui` gradient stop buffers).
     pub fn draw(
         &self,
         canvas: &mut Canvas<'_>,
         bounds: DipRect,
         locale: &str,
     ) -> Result<(), RenderError> {
+        if !is_finite_rect(bounds) || bounds.is_empty() {
+            return Ok(());
+        }
         let (color, level) = if self.has_cached_frame_state {
-            (self.last_display_color, self.last_display_level)
+            (self.last_display_color, clamp_unit(self.last_display_level))
         } else {
-            self.resolve_static_display_color_and_level()
+            let bri = (self.brightness.clamp(0, 100) as f64) / 100.0;
+            self.resolve_fallback_display_color_and_level(self.last_elapsed_seconds, bri)
         };
 
         match self.device_kind {
@@ -608,20 +647,59 @@ impl SecondaryDevicePreview {
             SecondaryDevicePreviewKind::BaseLogo => render_base_logo(canvas, bounds, color, level),
             SecondaryDevicePreviewKind::LightBar => {
                 let count = self.led_count();
-                let seg_rects = self.compute_segment_hit_rects(bounds);
-                let mut fallback_colors = Vec::new();
+                let need_rects =
+                    self.is_neo_logo || (self.show_interactive_leds && !self.led_colors.is_empty());
+                let mut stack_rects = [DipRect::ZERO; STACK_LED_CAPACITY];
+                let mut heap_rects = Vec::new();
+                let seg_rects: &[DipRect] = if !need_rects {
+                    &[]
+                } else if self.has_cached_frame_state
+                    && self.last_hit_bounds == Some(bounds)
+                    && self.segment_hit_rects.len() == count
+                {
+                    &self.segment_hit_rects
+                } else if let Some((strip, n)) = self.light_bar_led_strip(bounds) {
+                    let seg_w = strip.width / n as f32;
+                    if n <= STACK_LED_CAPACITY {
+                        for (i, dst) in stack_rects[..n].iter_mut().enumerate() {
+                            *dst = DipRect::new(
+                                strip.x + i as f32 * seg_w,
+                                strip.y,
+                                seg_w,
+                                strip.height,
+                            );
+                        }
+                        &stack_rects[..n]
+                    } else {
+                        self.fill_segment_hit_rects(bounds, &mut heap_rects);
+                        &heap_rects
+                    }
+                } else {
+                    &[]
+                };
+
+                let mut stack_colors = [Rgba::TRANSPARENT; STACK_LED_CAPACITY];
+                let mut heap_colors = Vec::new();
                 let seg_colors: &[Rgba] =
                     if self.has_cached_frame_state && self.last_segment_colors.len() == count {
                         &self.last_segment_colors
+                    } else if count <= STACK_LED_CAPACITY {
+                        self.write_stateless_segment_colors(
+                            self.last_elapsed_seconds,
+                            color,
+                            level,
+                            &mut stack_colors[..count],
+                        );
+                        &stack_colors[..count]
                     } else {
                         self.compute_stateless_segment_colors(
                             self.last_elapsed_seconds,
                             color,
                             level,
                             count,
-                            &mut fallback_colors,
+                            &mut heap_colors,
                         );
-                        &fallback_colors
+                        &heap_colors
                     };
 
                 if !self.is_neo_logo && self.is_continuous_light_bar {
@@ -634,26 +712,29 @@ impl SecondaryDevicePreview {
                         count,
                         |u| sample_stop_color(seg_colors, u),
                     )?;
-                    self.draw_interactive_segment_outlines(canvas, &seg_rects)?;
+                    self.draw_interactive_segment_outlines(canvas, seg_rects)?;
                 } else if !self.is_neo_logo {
                     render_ph1671_top_down_light_bar(canvas, bounds, level, seg_colors)?;
-                    self.draw_interactive_segment_outlines(canvas, &seg_rects)?;
+                    self.draw_interactive_segment_outlines(canvas, seg_rects)?;
                 } else {
-                    render_neo_light_bar(canvas, bounds, level, seg_colors, &seg_rects, locale)?;
-                    self.draw_interactive_segment_outlines(canvas, &seg_rects)?;
+                    render_neo_light_bar(canvas, bounds, level, seg_colors, seg_rects, locale)?;
+                    self.draw_interactive_segment_outlines(canvas, seg_rects)?;
                 }
                 Ok(())
             }
         }
     }
 
-    fn resolve_static_display_color_and_level(&self) -> (Rgba, f64) {
-        let bri = (self.brightness.clamp(0, 100) as f64) / 100.0;
+    fn resolve_fallback_display_color_and_level(
+        &self,
+        elapsed_seconds: f64,
+        bri: f64,
+    ) -> (Rgba, f64) {
         if self.effect_mode == SecondaryPreviewEffectKind::Off || bri <= 0.0 {
             return (Rgba::BLACK, 0.0);
         }
         let parsed = parse_hex_or_default(&self.color_hex, LightingRgb::PREDATOR_TEAL);
-        let t = self.last_elapsed_seconds.max(0.0) * self.speed.clamp(0.25, 3.0);
+        let t = sanitize_time(elapsed_seconds) * sanitize_speed(self.speed);
         match self.effect_mode {
             SecondaryPreviewEffectKind::Breathing
                 if self.device_kind == SecondaryDevicePreviewKind::CoverLogo =>
@@ -686,44 +767,6 @@ impl SecondaryDevicePreview {
         }
     }
 
-    fn fill_segment_colors(
-        &mut self,
-        elapsed_seconds: f64,
-        color: Rgba,
-        level: f64,
-        count: usize,
-        out: &mut Vec<Rgba>,
-    ) {
-        out.clear();
-        let mut rendered_software = false;
-        if level > 0.01 && self.effect_mode == SecondaryPreviewEffectKind::Animated {
-            if self.has_live_synced_frame {
-                self.live_projected_leds.resize(count, RGB_BLACK);
-                FrameProjection::project_to_leds(
-                    &self.live_synced_cells,
-                    LightingSinkKind::LightBar,
-                    &mut self.live_projected_leds,
-                );
-                for &z in &self.live_projected_leds {
-                    out.push(rgba_from_lighting(z));
-                }
-                rendered_software = true;
-            } else if self.try_render_cached_software_effect(elapsed_seconds, count)
-                && let Some(frame) = &self.preview_frame
-            {
-                self.preview_zones.resize(count, RGB_BLACK);
-                ZoneLayout::average_into(frame.cells(), count, &mut self.preview_zones);
-                for &z in &self.preview_zones {
-                    out.push(rgba_from_lighting(z));
-                }
-                rendered_software = true;
-            }
-        }
-        if !rendered_software {
-            self.compute_stateless_segment_colors(elapsed_seconds, color, level, count, out);
-        }
-    }
-
     fn compute_stateless_segment_colors(
         &self,
         elapsed_seconds: f64,
@@ -732,44 +775,58 @@ impl SecondaryDevicePreview {
         count: usize,
         out: &mut Vec<Rgba>,
     ) {
-        out.clear();
+        out.resize(count, Rgba::TRANSPARENT);
+        self.write_stateless_segment_colors(elapsed_seconds, color, level, out);
+    }
+
+    fn write_stateless_segment_colors(
+        &self,
+        elapsed_seconds: f64,
+        color: Rgba,
+        level: f64,
+        out: &mut [Rgba],
+    ) {
+        let count = out.len();
+        if count == 0 {
+            return;
+        }
         if level > 0.01
             && self.effect_mode == SecondaryPreviewEffectKind::Animated
             && self.has_live_synced_frame
         {
-            let mut proj = vec![RGB_BLACK; count];
+            let mut proj_stack = [RGB_BLACK; STACK_LED_CAPACITY];
+            let mut proj_heap = Vec::new();
+            let proj: &mut [LightingRgb] = if count <= STACK_LED_CAPACITY {
+                &mut proj_stack[..count]
+            } else {
+                proj_heap.resize(count, RGB_BLACK);
+                &mut proj_heap
+            };
             FrameProjection::project_to_leds(
                 &self.live_synced_cells,
                 LightingSinkKind::LightBar,
-                &mut proj,
+                proj,
             );
-            for z in proj {
-                out.push(rgba_from_lighting(z));
+            for (dst, &z) in out.iter_mut().zip(proj.iter()) {
+                *dst = rgba_from_lighting(z);
             }
             return;
         }
-        let base_color = parse_hex_or_default(&self.color_hex, LightingRgb::PREDATOR_TEAL);
-        let t = elapsed_seconds.max(0.0) * self.speed.clamp(0.25, 3.0);
-        for i in 0..count {
+        let base_color = rgba_from_lighting(parse_hex_or_default(
+            &self.color_hex,
+            LightingRgb::PREDATOR_TEAL,
+        ));
+        let t = sanitize_time(elapsed_seconds) * sanitize_speed(self.speed);
+        for (i, dst) in out.iter_mut().enumerate() {
             let mut seg = color;
             if level > 0.01 {
                 if self.effect_mode == SecondaryPreviewEffectKind::Animated {
                     if self.uses_color {
-                        let phase = (t * 0.8 + i as f64 / count.max(1) as f64) % 1.0;
+                        let phase = (t * 0.8 + i as f64 / count as f64) % 1.0;
                         let wave = 0.25 + 0.75 * (0.5 - 0.5 * (phase * 2.0 * PI).cos());
-                        seg = Rgba::from_rgb(
-                            (base_color.r as f64 * wave)
-                                .round_ties_even()
-                                .clamp(0.0, 255.0) as u8,
-                            (base_color.g as f64 * wave)
-                                .round_ties_even()
-                                .clamp(0.0, 255.0) as u8,
-                            (base_color.b as f64 * wave)
-                                .round_ties_even()
-                                .clamp(0.0, 255.0) as u8,
-                        );
+                        seg = scale_rgb(base_color, wave);
                     } else {
-                        let hue = (t * 72.0 + (i as f64 / count.max(1) as f64) * 180.0) % 360.0;
+                        let hue = (t * 72.0 + (i as f64 / count as f64) * 180.0) % 360.0;
                         seg = rgba_from_lighting(rgb_from_hsv(hue, 1.0, 1.0));
                     }
                 } else if self.effect_mode == SecondaryPreviewEffectKind::Static
@@ -780,7 +837,7 @@ impl SecondaryDevicePreview {
                     seg = rgba_from_lighting(parse_hex_or_default(hex, LightingRgb::PREDATOR_TEAL));
                 }
             }
-            out.push(seg);
+            *dst = seg;
         }
     }
 
@@ -807,16 +864,16 @@ impl SecondaryDevicePreview {
             return false;
         };
 
-        let zones = zone_count.clamp(1, 16);
+        let zones = zone_count.clamp(1, STACK_LED_CAPACITY);
         let frame = self.preview_frame.get_or_insert_with(Frame::new);
         if self.preview_zones.len() != zones {
             self.preview_zones.resize(zones, RGB_BLACK);
         }
 
-        let now = elapsed_seconds.max(0.0);
+        let now = sanitize_time(elapsed_seconds);
         let dt = (now - self.last_frame_time).clamp(0.0, 0.1);
         self.last_frame_time = now;
-        let speed = self.speed.clamp(0.25, 3.0);
+        let speed = sanitize_speed(self.speed);
         let settings = EffectSettings {
             color: parse_hex_or_default(&self.color_hex, LightingRgb::PREDATOR_TEAL),
             color2: parse_hex_or_default(&self.color2_hex, LightingRgb::new(255, 0, 128)),
@@ -871,6 +928,71 @@ impl SecondaryDevicePreview {
         }
         Ok(())
     }
+}
+
+fn sanitize_time(seconds: f64) -> f64 {
+    if seconds.is_finite() {
+        seconds.max(0.0)
+    } else {
+        0.0
+    }
+}
+
+fn sanitize_speed(speed: f64) -> f64 {
+    if speed.is_finite() {
+        speed.clamp(0.25, 3.0)
+    } else {
+        1.0
+    }
+}
+
+fn compensated_stroke_width(desired_dip: f32, scale: f32) -> f32 {
+    if !desired_dip.is_finite() || desired_dip <= 0.0 || !scale.is_finite() || scale <= 0.0 {
+        return 0.0;
+    }
+    let width = desired_dip / scale;
+    if width.is_finite() {
+        width.min(desired_dip / 0.001)
+    } else {
+        0.0
+    }
+}
+
+fn neo_light_bar_geometry(bounds: DipRect) -> Option<(DipRect, DipRect)> {
+    if !is_finite_rect(bounds) || bounds.is_empty() {
+        return None;
+    }
+    let cx = bounds.center_x();
+    let cy = bounds.center_y() + 10.0;
+    let housing_w = 560.0_f32.min((bounds.width - 44.0).max(1.0));
+    let housing_h = 54.0_f32;
+    let housing = DipRect::new(
+        cx - housing_w * 0.5,
+        cy - housing_h * 0.5,
+        housing_w,
+        housing_h,
+    );
+    let glass = DipRect::new(
+        housing.x + 6.0,
+        housing.y + 6.0,
+        (housing_w - 12.0).max(1.0),
+        housing_h - 12.0,
+    );
+    (is_finite_rect(housing) && is_finite_rect(glass)).then_some((housing, glass))
+}
+
+fn neo_wing_blade_spans() -> &'static [SvgSpan] {
+    static SPANS: OnceLock<Vec<SvgSpan>> = OnceLock::new();
+    SPANS.get_or_init(|| {
+        let contour = vec![
+            DipPoint::new(0.016 * NEO_BLADE_REF_W, 6.0),
+            DipPoint::new(0.325 * NEO_BLADE_REF_W, 6.0),
+            DipPoint::new(0.392 * NEO_BLADE_REF_W, 17.0),
+            DipPoint::new(0.285 * NEO_BLADE_REF_W, 14.0),
+            DipPoint::new(0.016 * NEO_BLADE_REF_W, 13.0),
+        ];
+        contours_to_spans(FillRule::EvenOdd, std::slice::from_ref(&contour), 1.0, true)
+    })
 }
 
 fn resolve_cycling_breath(t: f64, bri: f64) -> (Rgba, f64) {
@@ -1015,13 +1137,27 @@ fn render_emblem(
     color: Rgba,
     level: f64,
 ) -> Result<(), RenderError> {
+    if !center.x.is_finite()
+        || !center.y.is_finite()
+        || !target_size.is_finite()
+        || target_size <= 0.0
+    {
+        return Ok(());
+    }
     let Some(icon) = icons::lookup(icon_key) else {
         return Ok(());
     };
     let (min_x, min_y, max_x, max_y) = icon.bounds();
+    if !min_x.is_finite() || !min_y.is_finite() || !max_x.is_finite() || !max_y.is_finite() {
+        return Ok(());
+    }
     let bw = (max_x - min_x).max(0.001);
     let bh = (max_y - min_y).max(0.001);
-    let scale = (target_size / bw.max(bh)).max(0.001);
+    let raw_scale = target_size / bw.max(bh);
+    if !raw_scale.is_finite() || raw_scale <= 0.0 {
+        return Ok(());
+    }
+    let scale = raw_scale.max(0.001);
     let bcx = (min_x + max_x) * 0.5;
     let bcy = (min_y + max_y) * 0.5;
     let draw_dim = icons::LUCIDE_VIEWBOX_SIZE * scale;
@@ -1031,6 +1167,9 @@ fn render_emblem(
         draw_dim,
         draw_dim,
     );
+    if !is_finite_rect(icon_rect) || icon_rect.is_empty() {
+        return Ok(());
+    }
 
     let is_lit = level > 0.01 && (color.r > 0 || color.g > 0 || color.b > 0);
     let fill = if is_lit {
@@ -1048,8 +1187,40 @@ fn render_emblem(
         Rgba::from_rgb(64, 71, 84)
     };
     canvas.draw_icon(icon_key, icon_rect, fill, 0.0, true)?;
-    canvas.draw_icon(icon_key, icon_rect, rim, 0.5 / scale, false)?;
+    let stroke_w = compensated_stroke_width(0.5, scale);
+    if stroke_w > 0.0 {
+        canvas.draw_icon(icon_key, icon_rect, rim, stroke_w, false)?;
+    }
     Ok(())
+}
+
+fn draw_mapped_polyline(
+    canvas: &mut Canvas<'_>,
+    transform: LightBarTransform,
+    points: &[DipPoint],
+    color: Rgba,
+    thickness: f32,
+    line_buf: &mut Vec<DipPoint>,
+) -> Result<(), RenderError> {
+    if points.len() <= STACK_POLY_CAPACITY {
+        let mut stack = [DipPoint::new(0.0, 0.0); STACK_POLY_CAPACITY];
+        for (dst, &pt) in stack.iter_mut().zip(points.iter()) {
+            *dst = DipPoint::new(
+                transform.origin_x + pt.x * transform.scale,
+                transform.origin_y + pt.y * transform.scale,
+            );
+        }
+        canvas.draw_polyline(&stack[..points.len()], color, thickness, false)
+    } else {
+        line_buf.clear();
+        line_buf.extend(points.iter().map(|&pt| {
+            DipPoint::new(
+                transform.origin_x + pt.x * transform.scale,
+                transform.origin_y + pt.y * transform.scale,
+            )
+        }));
+        canvas.draw_polyline(line_buf, color, thickness, false)
+    }
 }
 
 fn render_ph1671_top_down_light_bar(
@@ -1059,6 +1230,9 @@ fn render_ph1671_top_down_light_bar(
     seg_colors: &[Rgba],
 ) -> Result<(), RenderError> {
     let transform = LightBarTransform::fit_svg(bounds, PH1671_SVG_W, PH1671_SVG_H);
+    if !transform.is_valid() {
+        return Ok(());
+    }
     let geo = ph1671_geometry();
     let map_pt = |pt: DipPoint| -> DipPoint {
         DipPoint::new(
@@ -1079,12 +1253,14 @@ fn render_ph1671_top_down_light_bar(
         &geo.bezel_spans,
         Rgba::from_rgb(0x20, 0x25, 0x2E),
     )?;
-    let bezel_pts: Vec<DipPoint> = geo.bezel_outline.iter().copied().map(map_pt).collect();
-    canvas.draw_polyline(
-        &bezel_pts,
+    let mut line_buf = Vec::new();
+    draw_mapped_polyline(
+        canvas,
+        transform,
+        &geo.bezel_outline,
         Rgba::from_rgb(0x43, 0x4A, 0x54),
         (1.5 * transform.scale).max(0.6),
-        false,
+        &mut line_buf,
     )?;
 
     fill_svg_spans(
@@ -1100,15 +1276,14 @@ fn render_ph1671_top_down_light_bar(
         Rgba::from_rgb(0x22, 0x28, 0x32),
     )?;
     let recess_stroke = (1.5 * transform.scale).max(0.5);
-    let mut line_buf = Vec::new();
     for outline in &geo.recess_outlines {
-        line_buf.clear();
-        line_buf.extend(outline.iter().copied().map(map_pt));
-        canvas.draw_polyline(
-            &line_buf,
+        draw_mapped_polyline(
+            canvas,
+            transform,
+            outline,
             Rgba::from_rgb(0x36, 0x3E, 0x49),
             recess_stroke,
-            false,
+            &mut line_buf,
         )?;
     }
 
@@ -1120,12 +1295,20 @@ fn render_ph1671_top_down_light_bar(
         false,
     )?;
 
-    if level > 0.01 {
+    if level > 0.01 && !seg_colors.is_empty() {
         let stop_count = (seg_colors.len() * 2).max(8);
-        let mut core_stops = Vec::with_capacity(stop_count + 1);
-        for s in 0..=stop_count {
+        let total_stops = stop_count + 1;
+        let mut core_stack = [Rgba::TRANSPARENT; 33];
+        let mut core_heap = Vec::new();
+        let core_stops: &mut [Rgba] = if total_stops <= core_stack.len() {
+            &mut core_stack[..total_stops]
+        } else {
+            core_heap.resize(total_stops, Rgba::TRANSPARENT);
+            &mut core_heap
+        };
+        for (s, dst) in core_stops.iter_mut().enumerate() {
             let u = s as f64 / stop_count as f64;
-            core_stops.push(brighten(sample_stop_color(seg_colors, u), level));
+            *dst = brighten(sample_stop_color(seg_colors, u), level);
         }
         let mut scratch = Vec::new();
         for &span in &geo.motif_spans {
@@ -1135,7 +1318,7 @@ fn render_ph1671_top_down_light_bar(
                 span,
                 0.0,
                 PH1671_SVG_W,
-                &core_stops,
+                core_stops,
                 &mut scratch,
             )?;
         }
@@ -1155,9 +1338,14 @@ fn render_ph1671_top_down_light_bar(
     };
     let helios_stroke = (1.15 * transform.scale).max(0.5);
     for poly in &geo.helios_polylines {
-        line_buf.clear();
-        line_buf.extend(poly.iter().copied().map(map_pt));
-        canvas.draw_polyline(&line_buf, helios_color, helios_stroke, false)?;
+        draw_mapped_polyline(
+            canvas,
+            transform,
+            poly,
+            helios_color,
+            helios_stroke,
+            &mut line_buf,
+        )?;
     }
     Ok(())
 }
@@ -1170,18 +1358,18 @@ fn render_neo_light_bar(
     seg_rects: &[DipRect],
     locale: &str,
 ) -> Result<(), RenderError> {
-    let cx = bounds.center_x();
+    let Some((housing, glass)) = neo_light_bar_geometry(bounds) else {
+        return Ok(());
+    };
     let cy = bounds.center_y() + 10.0;
-    let housing_w = 560.0_f32.min((bounds.width - 44.0).max(1.0));
-    let housing_h = 54.0_f32;
-    let housing = DipRect::new(
-        cx - housing_w * 0.5,
-        cy - housing_h * 0.5,
-        housing_w,
-        housing_h,
-    );
+    let housing_w = housing.width;
 
-    let lid_backdrop = DipRect::new(housing.x + 18.0, housing.y - 32.0, housing_w - 36.0, 34.0);
+    let lid_backdrop = DipRect::new(
+        housing.x + 18.0,
+        housing.y - 32.0,
+        (housing_w - 36.0).max(0.0),
+        34.0,
+    );
     canvas.fill_vertical_gradient_rounded_rect(
         lid_backdrop,
         4.0,
@@ -1200,14 +1388,24 @@ fn render_neo_light_bar(
     }
 
     if level > 0.01 && !seg_colors.is_empty() {
-        let spill_step = (housing_w - 40.0) / seg_colors.len() as f32;
-        let spill_alpha = (level * 62.0).round_ties_even().clamp(0.0, 75.0) as u8;
-        for (i, &sc) in seg_colors.iter().enumerate() {
-            let center = DipPoint::new(
-                housing.x + 20.0 + (i as f32 + 0.5) * spill_step,
-                housing.y - 2.0,
-            );
-            draw_layered_glow_ellipse(canvas, center, spill_step * 0.95, 24.0, sc, spill_alpha)?;
+        let spill_span = (housing_w - 40.0).max(0.0);
+        let spill_step = spill_span / seg_colors.len() as f32;
+        let spill_alpha = scale_byte((level * 62.0).min(75.0));
+        if spill_step > 0.0 {
+            for (i, &sc) in seg_colors.iter().enumerate() {
+                let center = DipPoint::new(
+                    housing.x + 20.0 + (i as f32 + 0.5) * spill_step,
+                    housing.y - 2.0,
+                );
+                draw_layered_glow_ellipse(
+                    canvas,
+                    center,
+                    spill_step * 0.95,
+                    24.0,
+                    sc,
+                    spill_alpha,
+                )?;
+            }
         }
     }
 
@@ -1221,12 +1419,6 @@ fn render_neo_light_bar(
     )?;
     canvas.stroke_rounded_rect(housing, 7.0, Rgba::from_rgb(50, 56, 68), 1.1)?;
 
-    let glass = DipRect::new(
-        housing.x + 6.0,
-        housing.y + 6.0,
-        (housing_w - 12.0).max(1.0),
-        housing_h - 12.0,
-    );
     canvas.fill_vertical_gradient_rounded_rect(
         glass,
         4.0,
@@ -1239,7 +1431,7 @@ fn render_neo_light_bar(
 
     canvas.push_clip(glass);
     if level > 0.01 {
-        let under_alpha = (level * 75.0).round_ties_even().clamp(0.0, 110.0) as u8;
+        let under_alpha = scale_byte((level * 75.0).min(110.0));
         for (i, &seg) in seg_rects.iter().enumerate() {
             if let Some(&sc) = seg_colors.get(i) {
                 draw_layered_glow_ellipse(
@@ -1254,6 +1446,7 @@ fn render_neo_light_bar(
         }
     }
 
+    let blade_spans = neo_wing_blade_spans();
     let draw_wing = |canvas: &mut Canvas<'_>, right_side: bool| -> Result<(), RenderError> {
         let x_at = |u: f32| -> f32 {
             if right_side {
@@ -1269,30 +1462,31 @@ fn render_neo_light_bar(
         } else {
             Rgba::from_rgb(44, 50, 62)
         };
-        let halo_alpha = (level * 120.0).round_ties_even().clamp(0.0, 140.0) as u8;
+        let halo_alpha = scale_byte((level * 120.0).min(140.0));
         let halo = (level > 0.01).then_some(c.with_alpha(halo_alpha));
 
-        let blade_contour = vec![
-            DipPoint::new(x_at(0.016), glass.y + 6.0),
-            DipPoint::new(x_at(0.325), glass.y + 6.0),
-            DipPoint::new(x_at(0.392), glass.y + 17.0),
-            DipPoint::new(x_at(0.285), glass.y + 14.0),
-            DipPoint::new(x_at(0.016), glass.y + 13.0),
-        ];
-        let blade_spans = contours_to_spans(
-            FillRule::EvenOdd,
-            std::slice::from_ref(&blade_contour),
-            1.0,
-            true,
-        );
         if let Some(h) = halo {
-            let mut closed = blade_contour;
-            closed.push(closed[0]);
+            let closed = [
+                DipPoint::new(x_at(0.016), glass.y + 6.0),
+                DipPoint::new(x_at(0.325), glass.y + 6.0),
+                DipPoint::new(x_at(0.392), glass.y + 17.0),
+                DipPoint::new(x_at(0.285), glass.y + 14.0),
+                DipPoint::new(x_at(0.016), glass.y + 13.0),
+                DipPoint::new(x_at(0.016), glass.y + 6.0),
+            ];
             canvas.draw_polyline(&closed, h, 4.5, false)?;
         }
         for span in blade_spans {
+            let u0 = span.x0 / NEO_BLADE_REF_W;
+            let u1 = span.x1 / NEO_BLADE_REF_W;
+            let w = (u1 - u0) * glass.width;
+            let x = if right_side {
+                glass.right() - u1 * glass.width
+            } else {
+                glass.x + u0 * glass.width
+            };
             canvas.fill_rect(
-                DipRect::new(span.x0, span.y0, span.x1 - span.x0, span.y1 - span.y0 + 0.2),
+                DipRect::new(x, glass.y + span.y0, w, span.y1 - span.y0 + 0.2),
                 core,
             )?;
         }
@@ -1357,21 +1551,8 @@ fn fill_svg_spans(
     spans: &[SvgSpan],
     color: Rgba,
 ) -> Result<(), RenderError> {
-    for span in spans {
-        let y1 = if span.extend_bottom {
-            span.y1 + 0.25
-        } else {
-            span.y1
-        };
-        canvas.fill_rect(
-            DipRect::new(
-                transform.origin_x + span.x0 * transform.scale,
-                transform.origin_y + span.y0 * transform.scale,
-                (span.x1 - span.x0).max(0.0) * transform.scale,
-                (y1 - span.y0).max(0.0) * transform.scale,
-            ),
-            color,
-        )?;
+    for &span in spans {
+        canvas.fill_rect(span_to_dip(span, transform), color)?;
     }
     Ok(())
 }
@@ -1389,21 +1570,14 @@ fn draw_layered_glow_ellipse(
     }
     // 3 concentric translucent layers approximating a soft radial falloff on `Canvas`.
     for (scale, weight) in [(1.0_f32, 0.28_f32), (0.68, 0.40), (0.38, 0.52)] {
-        let a = (peak_alpha as f32 * weight)
-            .round_ties_even()
-            .clamp(0.0, 255.0) as u8;
+        let a = scale_byte((peak_alpha as f32 * weight) as f64);
         canvas.fill_ellipse(center, rx * scale, ry * scale, color.with_alpha(a))?;
     }
     Ok(())
 }
 
 fn brighten(c: Rgba, level: f64) -> Rgba {
-    let f = (0.35 + level * 0.65).clamp(0.0, 1.0);
-    Rgba::from_rgb(
-        (c.r as f64 * f).round_ties_even().clamp(0.0, 255.0) as u8,
-        (c.g as f64 * f).round_ties_even().clamp(0.0, 255.0) as u8,
-        (c.b as f64 * f).round_ties_even().clamp(0.0, 255.0) as u8,
-    )
+    scale_rgb(c, clamp_unit(0.35 + clamp_unit(level) * 0.65))
 }
 
 fn parse_hex_or_default(hex: &str, fallback: LightingRgb) -> LightingRgb {
@@ -1673,8 +1847,146 @@ mod tests {
             assert!(res.is_ok(), "secondary tab {tab:?} draw failed: {res:?}");
             view.on_hidden();
             assert!(!view.secondary_preview.holds_preview_state());
+            assert!(view.secondary_preview.segment_hit_rects().is_empty());
         }
 
+        // Switching secondary tabs and switching back to Keyboard release stale preview state.
+        view.select_device_tab(LightingDeviceTab::LightBar);
+        view.secondary_preview.hovered_segment = Some(2);
+        view.secondary_preview.effect_mode = SecondaryPreviewEffectKind::Animated;
+        view.secondary_preview
+            .set_software_effect_id(Some("rainbow".into()));
+        let _ = view
+            .secondary_preview
+            .resolve_display_color_and_level_at(0.25);
+        assert!(view.secondary_preview.holds_preview_state());
+
+        view.select_device_tab(LightingDeviceTab::CoverLogo);
+        assert!(!view.secondary_preview.holds_preview_state());
+        assert_eq!(view.secondary_preview.hovered_segment, None);
+
+        let _ = view
+            .secondary_preview
+            .resolve_display_color_and_level_at(0.5);
+        assert!(view.secondary_preview.holds_preview_state());
+        view.select_device_tab(LightingDeviceTab::Keyboard);
+        assert!(!view.secondary_preview.holds_preview_state());
+
+        renderer.release_all();
+        // SAFETY: Destroys the test-owned hidden window handle created above.
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn non_finite_inputs_and_compensated_stroke_width_stay_safe() {
+        assert_eq!(compensated_stroke_width(0.5, 0.0), 0.0);
+        assert_eq!(compensated_stroke_width(0.5, -1.0), 0.0);
+        assert_eq!(compensated_stroke_width(0.5, f32::NAN), 0.0);
+        assert_eq!(compensated_stroke_width(0.5, f32::INFINITY), 0.0);
+        assert!((compensated_stroke_width(0.5, 0.0001) - 500.0).abs() < 1e-4);
+        assert!((compensated_stroke_width(0.5, 0.5) - 1.0).abs() < 1e-6);
+
+        let mut preview = SecondaryDevicePreview::new();
+        preview.device_kind = SecondaryDevicePreviewKind::LightBar;
+        preview.effect_mode = SecondaryPreviewEffectKind::Animated;
+        preview.speed = f64::NAN;
+        preview.set_software_effect_id(Some("rainbow".into()));
+
+        let nan_bounds = DipRect::new(f32::NAN, 0.0, 600.0, SECONDARY_PREVIEW_HEIGHT_DIP);
+        assert!(preview.compute_segment_hit_rects(nan_bounds).is_empty());
+        assert_eq!(
+            preview.hit_test_segment(nan_bounds, DipPoint::new(10.0, 10.0)),
+            None
+        );
+        assert!(neo_light_bar_geometry(nan_bounds).is_none());
+
+        let (_, level) = preview.resolve_display_color_and_level_at(f64::INFINITY);
+        assert!((level - 1.0).abs() < 1e-6);
+        assert_eq!(preview.last_frame_time, 0.0);
+
+        preview.release_preview_state();
+        assert!(!preview.holds_preview_state());
+        assert!(preview.last_segment_colors.is_empty());
+        assert!(preview.segment_hit_rects.is_empty());
+        assert!(
+            preview
+                .continuous_light_bar_artwork()
+                .core_stops()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn light_bar_advance_and_draw_renders_software_effect_once_per_frame() {
+        use preysense_platform::windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+        use preysense_ui::dpi::{DpiScale, PxSize};
+        use preysense_ui::renderer::{DashboardRenderer, RendererBackendMode};
+        use preysense_ui::window::{
+            WindowConfig, WindowEvent, WindowEventHandler, WindowHost, create_window,
+        };
+
+        struct NoopHandler;
+        impl WindowEventHandler for NoopHandler {
+            fn on_event(&mut self, _host: &mut WindowHost, _event: WindowEvent) {}
+        }
+
+        let hwnd = create_window(
+            WindowConfig {
+                width_dip: 600.0,
+                height_dip: SECONDARY_PREVIEW_HEIGHT_DIP,
+                show_in_taskbar: false,
+                ..Default::default()
+            },
+            RendererBackendMode::Software,
+            Box::new(NoopHandler),
+        )
+        .expect("create hidden software test HWND");
+        let mut renderer = DashboardRenderer::new(RendererBackendMode::Software);
+        let mut preview = SecondaryDevicePreview::new();
+        preview.device_kind = SecondaryDevicePreviewKind::LightBar;
+        preview.effect_mode = SecondaryPreviewEffectKind::Animated;
+        preview.led_colors = (0..8).map(|_| "#00AEC7".to_string()).collect();
+        preview.set_software_effect_id(Some("rainbow".into()));
+
+        let bounds = DipRect::new(0.0, 0.0, 600.0, SECONDARY_PREVIEW_HEIGHT_DIP);
+        let res = renderer.render_frame(
+            hwnd,
+            PxSize {
+                width: 600,
+                height: SECONDARY_PREVIEW_HEIGHT_DIP as i32,
+            },
+            DpiScale::STANDARD,
+            false,
+            Rgba::from_rgb(0x10, 0x12, 0x18),
+            |canvas| preview.advance_and_draw(canvas, bounds, 0.42, "en-US"),
+        );
+        assert!(res.is_ok(), "{res:?}");
+        assert_eq!(preview.preview_zones.len(), 8);
+        assert_eq!(preview.last_segment_colors.len(), 8);
+        assert_eq!(preview.segment_hit_rects().len(), 8);
+        assert_eq!(preview.last_hit_bounds, Some(bounds));
+        assert!((preview.last_frame_time - 0.42).abs() < 1e-9);
+
+        // Narrow bounds (housing_w < 40) must not panic or produce negative spill widths.
+        preview.is_neo_logo = true;
+        preview.is_continuous_light_bar = false;
+        let narrow = DipRect::new(0.0, 0.0, 60.0, SECONDARY_PREVIEW_HEIGHT_DIP);
+        let res_narrow = renderer.render_frame(
+            hwnd,
+            PxSize {
+                width: 600,
+                height: SECONDARY_PREVIEW_HEIGHT_DIP as i32,
+            },
+            DpiScale::STANDARD,
+            false,
+            Rgba::from_rgb(0x10, 0x12, 0x18),
+            |canvas| preview.advance_and_draw(canvas, narrow, 0.50, "en-US"),
+        );
+        assert!(res_narrow.is_ok(), "{res_narrow:?}");
+
+        preview.release_preview_state();
         renderer.release_all();
         // SAFETY: Destroys the test-owned hidden window handle created above.
         unsafe {

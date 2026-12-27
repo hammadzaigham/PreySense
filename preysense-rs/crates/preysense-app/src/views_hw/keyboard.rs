@@ -247,15 +247,22 @@ impl KeyboardLightingView {
     pub fn select_device_tab(&mut self, tab: LightingDeviceTab) {
         self.editor.device_tab = tab;
         match tab {
-            LightingDeviceTab::Keyboard => {}
-            LightingDeviceTab::TurboKey => {
-                self.secondary_preview.device_kind = SecondaryDevicePreviewKind::TurboKey;
+            LightingDeviceTab::Keyboard => {
+                self.secondary_preview.release_preview_state();
             }
-            LightingDeviceTab::CoverLogo => {
-                self.secondary_preview.device_kind = SecondaryDevicePreviewKind::CoverLogo;
-            }
-            LightingDeviceTab::LightBar => {
-                self.secondary_preview.device_kind = SecondaryDevicePreviewKind::LightBar;
+            LightingDeviceTab::TurboKey
+            | LightingDeviceTab::CoverLogo
+            | LightingDeviceTab::LightBar => {
+                let next_kind = match tab {
+                    LightingDeviceTab::TurboKey => SecondaryDevicePreviewKind::TurboKey,
+                    LightingDeviceTab::CoverLogo => SecondaryDevicePreviewKind::CoverLogo,
+                    LightingDeviceTab::LightBar => SecondaryDevicePreviewKind::LightBar,
+                    LightingDeviceTab::Keyboard => unreachable!(),
+                };
+                if self.secondary_preview.device_kind != next_kind {
+                    self.secondary_preview.release_preview_state();
+                    self.secondary_preview.device_kind = next_kind;
+                }
             }
         }
         if tab != LightingDeviceTab::Keyboard {

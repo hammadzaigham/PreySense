@@ -35,10 +35,11 @@ pub const DECK_STROKE_COLOR: Rgba = Rgba::from_rgb(0x3B, 0x42, 0x4C);
 pub const DECK_STROKE_WIDTH: f32 = 1.4;
 pub const CENTER_OPACITY: f64 = 0.76;
 pub const MIRROR_REFLECTION_OPACITY: f64 = 0.46;
-const STACK_STOP_CAPACITY: usize = 18;
+const STACK_STOP_CAPACITY: usize = 35;
 const SCANLINE_STEP_MIRROR: f32 = 1.0;
 const SCANLINE_STEP_SOLID: f32 = 0.5;
 const SEAM_OVERLAP_SVG: f32 = 0.25;
+const MAX_SCANLINE_BANDS: f64 = 16_384.0;
 
 const MIRROR_GRADIENT_STOPS: [(f32, Rgba); 4] = [
     (0.0, Rgba::from_rgb(0x65, 0x73, 0x7E)),
@@ -96,18 +97,61 @@ pub struct LightBarTransform {
 impl LightBarTransform {
     /// Computes the centered fit transform matching `SecondaryDevicePreview`.
     pub fn fit_svg(bounds: DipRect, svg_width: f32, svg_height: f32) -> Self {
-        let target_w =
-            LIGHT_BAR_MAX_TARGET_WIDTH.min((bounds.width - LIGHT_BAR_HORIZONTAL_PADDING).max(1.0));
-        let scale = (target_w / svg_width.max(1.0)).max(0.001);
-        let draw_width = svg_width * scale;
-        let draw_height = svg_height * scale;
+        let bx = finite_or(bounds.x, 0.0);
+        let by = finite_or(bounds.y, 0.0);
+        let bw = finite_or(bounds.width, 0.0).max(0.0);
+        let bh = finite_or(bounds.height, 0.0).max(0.0);
+        let svg_w = if svg_width.is_finite() {
+            svg_width.max(1.0)
+        } else {
+            1.0
+        };
+        let svg_h = if svg_height.is_finite() {
+            svg_height.max(0.0)
+        } else {
+            0.0
+        };
+        let target_w = LIGHT_BAR_MAX_TARGET_WIDTH.min((bw - LIGHT_BAR_HORIZONTAL_PADDING).max(1.0));
+        let scale = (target_w / svg_w).max(0.001);
+        let draw_width = svg_w * scale;
+        let draw_height = svg_h * scale;
         Self {
-            origin_x: bounds.x + (bounds.width - draw_width) * 0.5,
-            origin_y: bounds.y + (bounds.height - draw_height) * 0.5 + LIGHT_BAR_VERTICAL_OFFSET,
+            origin_x: bx + (bw - draw_width) * 0.5,
+            origin_y: by + (bh - draw_height) * 0.5 + LIGHT_BAR_VERTICAL_OFFSET,
             scale,
             draw_width,
             draw_height,
         }
+    }
+
+    pub(crate) fn is_valid(self) -> bool {
+        self.origin_x.is_finite()
+            && self.origin_y.is_finite()
+            && self.scale.is_finite()
+            && self.scale > 0.0
+            && self.draw_width.is_finite()
+            && self.draw_width > 0.0
+            && self.draw_height.is_finite()
+            && self.draw_height > 0.0
+    }
+
+    /// Computes the outer LED strip bounds inside `[led_left_svg, led_right_svg]`.
+    pub(crate) fn led_strip_rect(self, led_left_svg: f32, led_right_svg: f32) -> Option<DipRect> {
+        if !self.origin_x.is_finite()
+            || !self.origin_y.is_finite()
+            || !self.scale.is_finite()
+            || self.scale <= 0.0
+            || !self.draw_height.is_finite()
+            || !led_left_svg.is_finite()
+            || !led_right_svg.is_finite()
+        {
+            return None;
+        }
+        let left = self.origin_x + led_left_svg * self.scale;
+        let width = ((led_right_svg - led_left_svg) * self.scale).max(0.0);
+        let height = self.draw_height.max(0.0);
+        let rect = DipRect::new(left, self.origin_y, width, height);
+        is_finite_rect(rect).then_some(rect)
     }
 
     /// Computes LED segment hit-test rectangles inside `[led_left, led_right]`.
@@ -117,19 +161,13 @@ impl LightBarTransform {
         led_right_svg: f32,
         led_count: usize,
     ) -> Vec<DipRect> {
+        let Some(strip) = self.led_strip_rect(led_left_svg, led_right_svg) else {
+            return Vec::new();
+        };
         let count = led_count.max(1);
-        let left = self.origin_x + led_left_svg * self.scale;
-        let width = ((led_right_svg - led_left_svg) * self.scale).max(0.0);
-        let seg_w = width / count as f32;
+        let seg_w = strip.width / count as f32;
         (0..count)
-            .map(|i| {
-                DipRect::new(
-                    left + i as f32 * seg_w,
-                    self.origin_y,
-                    seg_w,
-                    self.draw_height,
-                )
-            })
+            .map(|i| DipRect::new(strip.x + i as f32 * seg_w, strip.y, seg_w, strip.height))
             .collect()
     }
 }
@@ -198,6 +236,14 @@ impl ContinuousHeliosLightBarArtwork {
         &self.mirror_tint_stops
     }
 
+    /// Releases cached stop and scratch buffers completely.
+    pub fn release(&mut self) {
+        self.core_stops = Vec::new();
+        self.mirror_tint_stops = Vec::new();
+        self.scratch_row_stops = Vec::new();
+        self.scratch_row_colors = Vec::new();
+    }
+
     /// Updates reusable stop buffers matching `ContinuousHeliosLightBarArtwork.UpdateColors`.
     pub fn update_colors(
         &mut self,
@@ -205,7 +251,7 @@ impl ContinuousHeliosLightBarArtwork {
         led_count: usize,
         mut sample_at: impl FnMut(f64) -> Rgba,
     ) {
-        let level = level.clamp(0.0, 1.0);
+        let level = clamp_unit(level);
         let count = led_count.max(2);
         if self.core_stops.len() != count {
             self.core_stops.resize(count, Rgba::TRANSPARENT);
@@ -244,7 +290,10 @@ impl ContinuousHeliosLightBarArtwork {
         led_count: usize,
         sample_at: impl FnMut(f64) -> Rgba,
     ) -> Result<(), RenderError> {
-        let level = level.clamp(0.0, 1.0);
+        if !transform.is_valid() {
+            return Ok(());
+        }
+        let level = clamp_unit(level);
         if level > 0.01 {
             self.update_colors(level, led_count, sample_at);
         }
@@ -326,7 +375,10 @@ impl ContinuousHeliosLightBarArtwork {
         led_count: usize,
         mut sample_at: impl FnMut(f64) -> Rgba,
     ) -> Result<(), RenderError> {
-        let level = level.clamp(0.0, 1.0);
+        if !transform.is_valid() {
+            return Ok(());
+        }
+        let level = clamp_unit(level);
         let geo = cached_geometry();
         draw_housing_and_deck(canvas, transform)?;
         if level <= 0.01 {
@@ -379,7 +431,7 @@ impl ContinuousHeliosLightBarArtwork {
             for (dst, &t) in row_colors.iter_mut().zip(tint.iter()) {
                 *dst = composite_over(mirror_bg, t);
             }
-            draw_span_with_gradient_stack(
+            draw_span_with_gradient(
                 canvas,
                 transform,
                 *span,
@@ -391,7 +443,7 @@ impl ContinuousHeliosLightBarArtwork {
         }
 
         for span in &geo.center {
-            draw_span_with_gradient_stack(
+            draw_span_with_gradient(
                 canvas,
                 transform,
                 *span,
@@ -404,7 +456,7 @@ impl ContinuousHeliosLightBarArtwork {
 
         for group in [&geo.outline, &geo.accents, &geo.wordmark] {
             for span in group {
-                draw_span_with_gradient_stack(
+                draw_span_with_gradient(
                     canvas,
                     transform,
                     *span,
@@ -428,24 +480,64 @@ impl ContinuousHeliosLightBarArtwork {
     }
 }
 
+#[inline]
+pub(crate) fn finite_or(v: f32, fallback: f32) -> f32 {
+    if v.is_finite() { v } else { fallback }
+}
+
+#[inline]
+pub(crate) fn is_finite_rect(rect: DipRect) -> bool {
+    rect.x.is_finite() && rect.y.is_finite() && rect.width.is_finite() && rect.height.is_finite()
+}
+
+#[inline]
+pub(crate) fn clamp_unit(v: f64) -> f64 {
+    if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+#[inline]
+pub(crate) fn scale_byte(v: f64) -> u8 {
+    if v.is_finite() {
+        v.round_ties_even().clamp(0.0, 255.0) as u8
+    } else {
+        0
+    }
+}
+
+#[inline]
+pub(crate) fn scale_rgb(c: Rgba, factor: f64) -> Rgba {
+    let f = if factor.is_finite() {
+        factor.max(0.0)
+    } else {
+        0.0
+    };
+    Rgba::from_rgb(
+        scale_byte(c.r as f64 * f),
+        scale_byte(c.g as f64 * f),
+        scale_byte(c.b as f64 * f),
+    )
+}
+
 /// Computes the emissive direct color matching `ContinuousHeliosLightBarArtwork.UpdateColors`.
 pub fn direct_stop_color(c: Rgba, level: f64) -> Rgba {
-    mix_rgb(UNLIT_COLOR, c, level.clamp(0.0, 1.0))
+    mix_rgb(UNLIT_COLOR, c, clamp_unit(level))
 }
 
 /// Computes the intensity-weighted mirror reflection tint matching C# `UpdateColors`.
 pub fn mirror_tint_stop_color(c: Rgba, level: f64) -> Rgba {
-    let level = level.clamp(0.0, 1.0);
+    let level = clamp_unit(level);
     let intensity = c.r.max(c.g).max(c.b) as f64 / 255.0;
-    let alpha = (255.0 * MIRROR_REFLECTION_OPACITY * level * intensity)
-        .round_ties_even()
-        .clamp(0.0, 255.0) as u8;
+    let alpha = scale_byte(255.0 * MIRROR_REFLECTION_OPACITY * level * intensity);
     Rgba::from_rgba(c.r, c.g, c.b, alpha)
 }
 
 /// Evaluates the neutral brushed mirror linear gradient at SVG coordinate `y` (`17..=42`).
 pub fn mirror_material_at_y(y: f32) -> Rgba {
-    let t = ((y - 17.0) / (42.0 - 17.0)).clamp(0.0, 1.0);
+    let t = clamp_unit(((y - 17.0) / (42.0 - 17.0)) as f64) as f32;
     sample_positioned_stops(&MIRROR_GRADIENT_STOPS, t)
 }
 
@@ -457,7 +549,7 @@ pub fn sample_stop_color(stops: &[Rgba], u: f64) -> Rgba {
     if stops.len() == 1 {
         return stops[0];
     }
-    let scaled = u.clamp(0.0, 1.0) * (stops.len() - 1) as f64;
+    let scaled = clamp_unit(u) * (stops.len() - 1) as f64;
     let idx0 = scaled.floor() as usize;
     let idx1 = (stops.len() - 1).min(idx0 + 1);
     let frac = scaled - idx0 as f64;
@@ -466,7 +558,7 @@ pub fn sample_stop_color(stops: &[Rgba], u: f64) -> Rgba {
 
 /// Linear channel mix using banker's rounding (`Math.Round` parity).
 pub fn mix_rgb(a: Rgba, b: Rgba, t: f64) -> Rgba {
-    let t = t.clamp(0.0, 1.0);
+    let t = clamp_unit(t);
     Rgba::from_rgb(
         mix_byte(a.r, b.r, t),
         mix_byte(a.g, b.g, t),
@@ -480,7 +572,7 @@ pub fn composite_over(dst: Rgba, src: Rgba) -> Rgba {
 }
 
 fn mix_rgba(a: Rgba, b: Rgba, t: f64) -> Rgba {
-    let t = t.clamp(0.0, 1.0);
+    let t = clamp_unit(t);
     Rgba::from_rgba(
         mix_byte(a.r, b.r, t),
         mix_byte(a.g, b.g, t),
@@ -490,13 +582,11 @@ fn mix_rgba(a: Rgba, b: Rgba, t: f64) -> Rgba {
 }
 
 fn mix_byte(a: u8, b: u8, t: f64) -> u8 {
-    (a as f64 + (b as f64 - a as f64) * t)
-        .round_ties_even()
-        .clamp(0.0, 255.0) as u8
+    scale_byte(a as f64 + (b as f64 - a as f64) * t)
 }
 
 fn sample_positioned_stops(stops: &[(f32, Rgba)], t: f32) -> Rgba {
-    let t = t.clamp(0.0, 1.0);
+    let t = clamp_unit(t as f64) as f32;
     for pair in stops.windows(2) {
         let (p0, c0) = pair[0];
         let (p1, c1) = pair[1];
@@ -555,7 +645,7 @@ fn svg_rect_to_dip(r: DipRect, t: LightBarTransform) -> DipRect {
     )
 }
 
-fn span_to_dip(span: SvgSpan, t: LightBarTransform) -> DipRect {
+pub(crate) fn span_to_dip(span: SvgSpan, t: LightBarTransform) -> DipRect {
     let y1 = if span.extend_bottom {
         span.y1 + SEAM_OVERLAP_SVG
     } else {
@@ -578,58 +668,33 @@ pub(crate) fn draw_span_with_gradient(
     stops: &[Rgba],
     scratch: &mut Vec<(f32, Rgba)>,
 ) -> Result<(), RenderError> {
-    if stops.is_empty() || span.x1 <= span.x0 {
+    if stops.is_empty()
+        || !transform.is_valid()
+        || !span.x0.is_finite()
+        || !span.x1.is_finite()
+        || !span.y0.is_finite()
+        || !span.y1.is_finite()
+        || !grad_left.is_finite()
+        || !grad_right.is_finite()
+        || span.x1 <= span.x0
+    {
         return Ok(());
     }
     if stops.len() == 1 || stops.iter().all(|&c| c == stops[0]) {
         return canvas.fill_rect(span_to_dip(span, transform), stops[0]);
     }
-    let denom = (grad_right - grad_left).max(f32::EPSILON);
-    let u0 = ((span.x0 - grad_left) / denom).clamp(0.0, 1.0) as f64;
-    let u1 = ((span.x1 - grad_left) / denom).clamp(0.0, 1.0) as f64;
+    let denom = ((grad_right as f64) - (grad_left as f64)).max(f32::EPSILON as f64);
+    let u0 = clamp_unit(((span.x0 as f64) - (grad_left as f64)) / denom);
+    let u1 = clamp_unit(((span.x1 as f64) - (grad_left as f64)) / denom);
     if u1 - u0 <= 1e-5 {
         return canvas.fill_rect(span_to_dip(span, transform), sample_stop_color(stops, u0));
     }
-    scratch.clear();
-    scratch.push((0.0, sample_stop_color(stops, u0)));
     let max_idx = stops.len() - 1;
-    for (idx, &color) in stops.iter().enumerate().take(max_idx).skip(1) {
-        let uk = idx as f64 / max_idx as f64;
-        if uk > u0 + 1e-6 && uk < u1 - 1e-6 {
-            scratch.push((((uk - u0) / (u1 - u0)) as f32, color));
-        }
-    }
-    scratch.push((1.0, sample_stop_color(stops, u1)));
-    fill_horizontal_gradient_span(canvas, transform, span, scratch)
-}
-
-fn draw_span_with_gradient_stack(
-    canvas: &mut Canvas<'_>,
-    transform: LightBarTransform,
-    span: SvgSpan,
-    grad_left: f32,
-    grad_right: f32,
-    stops: &[Rgba],
-    heap_scratch: &mut Vec<(f32, Rgba)>,
-) -> Result<(), RenderError> {
-    if stops.is_empty() || span.x1 <= span.x0 {
-        return Ok(());
-    }
-    if stops.len() == 1 || stops.iter().all(|&c| c == stops[0]) {
-        return canvas.fill_rect(span_to_dip(span, transform), stops[0]);
-    }
-    let denom = (grad_right - grad_left).max(f32::EPSILON);
-    let u0 = ((span.x0 - grad_left) / denom).clamp(0.0, 1.0) as f64;
-    let u1 = ((span.x1 - grad_left) / denom).clamp(0.0, 1.0) as f64;
-    if u1 - u0 <= 1e-5 {
-        return canvas.fill_rect(span_to_dip(span, transform), sample_stop_color(stops, u0));
-    }
     if stops.len() + 2 <= STACK_STOP_CAPACITY {
         let mut stack = [(0.0_f32, Rgba::TRANSPARENT); STACK_STOP_CAPACITY];
         let mut len = 0usize;
         stack[len] = (0.0, sample_stop_color(stops, u0));
         len += 1;
-        let max_idx = stops.len() - 1;
         for (idx, &color) in stops.iter().enumerate().take(max_idx).skip(1) {
             let uk = idx as f64 / max_idx as f64;
             if uk > u0 + 1e-6 && uk < u1 - 1e-6 {
@@ -641,15 +706,16 @@ fn draw_span_with_gradient_stack(
         len += 1;
         fill_horizontal_gradient_span(canvas, transform, span, &stack[..len])
     } else {
-        draw_span_with_gradient(
-            canvas,
-            transform,
-            span,
-            grad_left,
-            grad_right,
-            stops,
-            heap_scratch,
-        )
+        scratch.clear();
+        scratch.push((0.0, sample_stop_color(stops, u0)));
+        for (idx, &color) in stops.iter().enumerate().take(max_idx).skip(1) {
+            let uk = idx as f64 / max_idx as f64;
+            if uk > u0 + 1e-6 && uk < u1 - 1e-6 {
+                scratch.push((((uk - u0) / (u1 - u0)) as f32, color));
+            }
+        }
+        scratch.push((1.0, sample_stop_color(stops, u1)));
+        fill_horizontal_gradient_span(canvas, transform, span, scratch)
     }
 }
 
@@ -666,6 +732,9 @@ fn fill_horizontal_gradient_span(
         span.y1
     };
     let h = (y1 - span.y0).max(0.0);
+    if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
+        return Ok(());
+    }
     // Rigid -90° rotation maps local vertical gradient (0..w along +Y) onto world +X (x0..x1).
     let m = Matrix3x2 {
         m11: 0.0,
@@ -675,6 +744,9 @@ fn fill_horizontal_gradient_span(
         m31: transform.origin_x + transform.scale * span.x0,
         m32: transform.origin_y + transform.scale * y1,
     };
+    if !m.m31.is_finite() || !m.m32.is_finite() {
+        return Ok(());
+    }
     canvas.push_transform(m);
     let res = canvas.fill_vertical_gradient_rounded_rect(DipRect::new(0.0, 0.0, h, w), 0.0, stops);
     canvas.pop_transform();
@@ -769,69 +841,100 @@ pub(crate) fn contours_to_spans(
     step_y: f32,
     merge_vertical: bool,
 ) -> Vec<SvgSpan> {
-    let mut min_y = f32::INFINITY;
-    let mut max_y = f32::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
     for contour in contours {
+        if contour.len() < 2
+            || contour
+                .iter()
+                .any(|pt| !pt.x.is_finite() || !pt.y.is_finite())
+        {
+            continue;
+        }
         for pt in contour {
-            min_y = min_y.min(pt.y);
-            max_y = max_y.max(pt.y);
+            let py = pt.y as f64;
+            min_y = min_y.min(py);
+            max_y = max_y.max(py);
         }
     }
     if !min_y.is_finite() || !max_y.is_finite() || max_y <= min_y {
         return Vec::new();
     }
+    let span_y = max_y - min_y;
+    if !span_y.is_finite() || span_y <= 0.0 {
+        return Vec::new();
+    }
 
-    let step = step_y.max(0.25);
+    let requested_step = if step_y.is_finite() {
+        step_y.max(0.25) as f64
+    } else {
+        span_y
+    };
+    let step = requested_step.max(span_y / MAX_SCANLINE_BANDS);
     let mut spans: Vec<SvgSpan> = Vec::new();
     let mut crossings: Vec<(f32, i32)> = Vec::new();
-    let mut prev_band_start = 0usize;
-    let mut prev_band_end = 0usize;
+    let mut prev_band: Vec<usize> = Vec::new();
+    let mut curr_band: Vec<usize> = Vec::new();
     let mut y0 = min_y;
 
     while y0 < max_y - 1e-4 {
         let y1 = (y0 + step).min(max_y);
+        if y1 <= y0 {
+            break;
+        }
         let ym = (y0 + y1) * 0.5;
         crossings.clear();
 
         for contour in contours {
             let n = contour.len();
-            if n < 2 {
+            if n < 2
+                || contour
+                    .iter()
+                    .any(|pt| !pt.x.is_finite() || !pt.y.is_finite())
+            {
                 continue;
             }
             for i in 0..n {
                 let p0 = contour[i];
                 let p1 = contour[(i + 1) % n];
-                let crosses = (p0.y <= ym && p1.y > ym) || (p1.y <= ym && p0.y > ym);
+                let y0_e = p0.y as f64;
+                let y1_e = p1.y as f64;
+                let crosses = (y0_e <= ym && y1_e > ym) || (y1_e <= ym && y0_e > ym);
                 if crosses {
-                    let frac = (ym - p0.y) / (p1.y - p0.y);
-                    let x = p0.x + frac * (p1.x - p0.x);
-                    let dir = if p1.y > p0.y { 1 } else { -1 };
-                    crossings.push((x, dir));
+                    let frac = (ym - y0_e) / (y1_e - y0_e);
+                    let x = (p0.x as f64 + frac * (p1.x as f64 - p0.x as f64)) as f32;
+                    if x.is_finite() {
+                        let dir = if y1_e > y0_e { 1 } else { -1 };
+                        crossings.push((x, dir));
+                    }
                 }
             }
         }
         crossings.sort_by(|a, b| a.0.total_cmp(&b.0));
 
         let extend_bottom = y1 < max_y - 1e-4;
-        let band_start = spans.len();
+        curr_band.clear();
+        let y0_f32 = y0 as f32;
+        let y1_f32 = y1 as f32;
         match fill_rule {
             FillRule::EvenOdd => {
                 for &[p0, p1] in crossings.as_chunks::<2>().0 {
                     let x0 = p0.0;
                     let x1 = p1.0;
                     if x1 - x0 > 1e-3 {
-                        push_or_merge_span(
+                        let idx = push_or_merge_span(
                             &mut spans,
-                            prev_band_start..prev_band_end,
+                            &prev_band,
                             SvgSpan {
                                 x0,
                                 x1,
-                                y0,
-                                y1,
+                                y0: y0_f32,
+                                y1: y1_f32,
                                 extend_bottom,
                             },
                             merge_vertical,
                         );
+                        curr_band.push(idx);
                     }
                 }
             }
@@ -844,24 +947,24 @@ pub(crate) fn contours_to_spans(
                     if prev_w == 0 && winding != 0 {
                         run_start = x;
                     } else if prev_w != 0 && winding == 0 && x - run_start > 1e-3 {
-                        push_or_merge_span(
+                        let idx = push_or_merge_span(
                             &mut spans,
-                            prev_band_start..prev_band_end,
+                            &prev_band,
                             SvgSpan {
                                 x0: run_start,
                                 x1: x,
-                                y0,
-                                y1,
+                                y0: y0_f32,
+                                y1: y1_f32,
                                 extend_bottom,
                             },
                             merge_vertical,
                         );
+                        curr_band.push(idx);
                     }
                 }
             }
         }
-        prev_band_start = band_start;
-        prev_band_end = spans.len();
+        std::mem::swap(&mut prev_band, &mut curr_band);
         y0 = y1;
     }
 
@@ -870,12 +973,12 @@ pub(crate) fn contours_to_spans(
 
 fn push_or_merge_span(
     spans: &mut Vec<SvgSpan>,
-    prev_range: std::ops::Range<usize>,
+    prev_band: &[usize],
     next: SvgSpan,
     merge_vertical: bool,
-) {
+) -> usize {
     if merge_vertical {
-        for idx in prev_range {
+        for &idx in prev_band {
             let prev = &mut spans[idx];
             if (prev.y1 - next.y0).abs() < 0.05
                 && (prev.x0 - next.x0).abs() < 0.05
@@ -883,11 +986,13 @@ fn push_or_merge_span(
             {
                 prev.y1 = next.y1;
                 prev.extend_bottom = next.extend_bottom;
-                return;
+                return idx;
             }
         }
     }
+    let idx = spans.len();
     spans.push(next);
+    idx
 }
 
 #[cfg(test)]
@@ -1046,6 +1151,128 @@ mod tests {
         );
         assert!(res_lit.is_ok(), "lit draw failed: {res_lit:?}");
 
+        renderer.release_all();
+        // SAFETY: Destroys the test-owned hidden window handle created above.
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn non_finite_inputs_and_scanline_precision_edges_stay_safe() {
+        let nan_rect = DipRect::new(f32::NAN, f32::INFINITY, f32::NAN, -10.0);
+        let fitted = LightBarTransform::fit_svg(nan_rect, f32::NAN, f32::INFINITY);
+        assert!(fitted.origin_x.is_finite() && fitted.origin_y.is_finite());
+        assert!(fitted.scale.is_finite() && fitted.scale > 0.0);
+        assert!(fitted.draw_width.is_finite() && fitted.draw_height.is_finite());
+
+        let zero_svg = LightBarTransform::fit_svg(DipRect::new(0.0, 0.0, 600.0, 168.0), 0.0, -5.0);
+        assert!(zero_svg.draw_width > 0.0);
+        assert_eq!(zero_svg.draw_height, 0.0);
+        assert!(!zero_svg.is_valid());
+        assert!(zero_svg.led_segment_rects(0.0, 100.0, 4).len() == 4);
+
+        let mixed = mix_rgb(Rgba::WHITE, Rgba::BLACK, f64::NAN);
+        assert_eq!(mixed, Rgba::WHITE);
+        assert_eq!(direct_stop_color(Rgba::WHITE, f64::NAN), UNLIT_COLOR);
+        assert_eq!(mirror_tint_stop_color(Rgba::WHITE, f64::NAN).a, 0);
+        assert_eq!(
+            sample_stop_color(&[Rgba::WHITE, Rgba::BLACK], f64::NAN),
+            Rgba::WHITE
+        );
+
+        let bad_contour = vec![
+            DipPoint::new(0.0, 0.0),
+            DipPoint::new(f32::NAN, 10.0),
+            DipPoint::new(10.0, 10.0),
+        ];
+        let good_contour = vec![
+            DipPoint::new(0.0, 0.0),
+            DipPoint::new(20.0, 0.0),
+            DipPoint::new(20.0, 10.0),
+            DipPoint::new(0.0, 10.0),
+        ];
+        let spans = contours_to_spans(
+            FillRule::EvenOdd,
+            &[bad_contour, good_contour],
+            f32::NAN,
+            true,
+        );
+        assert!(!spans.is_empty());
+        assert!(spans.iter().all(|s| s.x0.is_finite() && s.x1.is_finite()));
+
+        // Large coordinates where `f32` `y0 + 0.5 == y0` must terminate cleanly.
+        let far_contour = vec![
+            DipPoint::new(0.0, 20_000_000.0),
+            DipPoint::new(10.0, 20_000_000.0),
+            DipPoint::new(10.0, 20_000_010.0),
+            DipPoint::new(0.0, 20_000_010.0),
+        ];
+        let far_spans = contours_to_spans(FillRule::EvenOdd, &[far_contour], 0.5, true);
+        assert_eq!(far_spans.len(), 1);
+        assert!((far_spans[0].y1 - far_spans[0].y0 - 10.0).abs() < 0.01);
+
+        let mut artwork = ContinuousHeliosLightBarArtwork::new();
+        artwork.update_colors(1.0, 8, |_| Rgba::WHITE);
+        artwork.release();
+        assert!(artwork.core_stops().is_empty());
+        assert!(artwork.mirror_tint_stops().is_empty());
+    }
+
+    #[test]
+    fn draw_snapshot_treats_nan_level_as_unlit() {
+        use preysense_platform::windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+        use preysense_ui::dpi::{DpiScale, PxSize};
+        use preysense_ui::renderer::{DashboardRenderer, RendererBackendMode};
+        use preysense_ui::window::{
+            WindowConfig, WindowEvent, WindowEventHandler, WindowHost, create_window,
+        };
+
+        struct NoopHandler;
+        impl WindowEventHandler for NoopHandler {
+            fn on_event(&mut self, _host: &mut WindowHost, _event: WindowEvent) {}
+        }
+
+        let hwnd = create_window(
+            WindowConfig {
+                width_dip: 600.0,
+                height_dip: 168.0,
+                show_in_taskbar: false,
+                ..Default::default()
+            },
+            RendererBackendMode::Software,
+            Box::new(NoopHandler),
+        )
+        .expect("create hidden software test HWND");
+        let mut renderer = DashboardRenderer::new(RendererBackendMode::Software);
+        let artwork = ContinuousHeliosLightBarArtwork::new();
+        let transform = LightBarTransform::fit_svg(
+            DipRect::new(0.0, 0.0, 600.0, 168.0),
+            LIGHT_BAR_WIDTH,
+            LIGHT_BAR_HEIGHT,
+        );
+        let mut sampled_with_nan = false;
+        let res = renderer.render_frame(
+            hwnd,
+            PxSize {
+                width: 600,
+                height: 168,
+            },
+            DpiScale::STANDARD,
+            false,
+            Rgba::from_rgb(0x10, 0x12, 0x18),
+            |canvas| {
+                artwork.draw_snapshot(canvas, transform, f64::NAN, 8, |_| {
+                    sampled_with_nan = true;
+                    Rgba::WHITE
+                })
+            },
+        );
+        assert!(res.is_ok(), "{res:?}");
+        assert!(
+            !sampled_with_nan,
+            "NaN level must take unlit path without sampling LED stops"
+        );
         renderer.release_all();
         // SAFETY: Destroys the test-owned hidden window handle created above.
         unsafe {

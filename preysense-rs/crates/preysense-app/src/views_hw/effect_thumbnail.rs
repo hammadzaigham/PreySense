@@ -78,7 +78,7 @@ fn thumbnail_layout() -> &'static ThumbnailLayout {
     })
 }
 
-/// Shared bounded pixel-to-cell raster map cache (cleared once > 12 entries).
+/// Shared bounded pixel-to-cell raster map cache (cleared at 12 entries before inserting a new size).
 #[derive(Debug, Default)]
 pub struct ThumbnailPixelMapCache {
     maps: HashMap<(u32, u32), Vec<i16>>,
@@ -193,9 +193,21 @@ impl EffectThumbnail {
         }
         self.frame.fill(RGB_BLACK);
         if let Some(effect) = self.effect.as_deref_mut() {
-            let speed = settings.speed.clamp(0.25, 3.0);
-            let now = time_seconds.max(0.0);
-            let dt = delta_seconds.clamp(0.0, 0.1);
+            let speed = if settings.speed.is_finite() {
+                settings.speed.clamp(0.25, 3.0)
+            } else {
+                1.0
+            };
+            let now = if time_seconds.is_finite() {
+                time_seconds.max(0.0)
+            } else {
+                0.0
+            };
+            let dt = if delta_seconds.is_finite() {
+                delta_seconds.clamp(0.0, 0.1)
+            } else {
+                0.0
+            };
             let audio_ref: Option<&mut dyn AudioSpectrum> = if effect.uses_audio() && use_demo_audio
             {
                 let audio = self.demo_audio.get_or_insert_with(DemoAudio::new);
@@ -261,11 +273,15 @@ impl EffectThumbnail {
     /// Draws the thumbnail directly on a Direct2D `Canvas` with zero allocations.
     /// Renders the rounded plate placeholder when released or not yet rendered.
     pub fn draw(&self, canvas: &mut Canvas<'_>, bounds: DipRect) -> Result<(), RenderError> {
-        if bounds.width < 8.0 || bounds.height < 8.0 {
+        if !is_drawable_bounds(bounds) {
             return Ok(());
         }
         if !self.has_rendered_once {
-            return canvas.fill_rounded_rect(bounds, 6.0, THUMBNAIL_PLATE_COLOR);
+            return canvas.fill_rounded_rect(
+                bounds,
+                thumbnail_plate_radius(bounds),
+                THUMBNAIL_PLATE_COLOR,
+            );
         }
         draw_mini_keyboard_cells(canvas, bounds, &self.display_cells)
     }
@@ -280,11 +296,18 @@ impl EffectThumbnail {
     ) {
         let w = width_px.max(8);
         let h = height_px.max(8);
-        let pixel_count = w as usize * h as usize;
-        out_bgra.resize(pixel_count * 4, 0);
+        let Some(pixel_count) = (w as usize).checked_mul(h as usize) else {
+            out_bgra.clear();
+            return;
+        };
+        let Some(byte_len) = pixel_count.checked_mul(4) else {
+            out_bgra.clear();
+            return;
+        };
+        out_bgra.resize(byte_len, 0);
         let map = cache.get_or_build(w, h);
         for (i, &key) in map.iter().enumerate().take(pixel_count) {
-            let color = if key >= 0 {
+            let color = if key >= 0 && (key as usize) < FRAME_CELL_COUNT {
                 self.palette_bgra[key as usize]
             } else if key == THUMBNAIL_GAP_SENTINEL {
                 PLATE_BGRA_U32
@@ -297,13 +320,26 @@ impl EffectThumbnail {
     }
 }
 
+fn is_drawable_bounds(bounds: DipRect) -> bool {
+    bounds.x.is_finite()
+        && bounds.y.is_finite()
+        && bounds.width.is_finite()
+        && bounds.height.is_finite()
+        && bounds.width >= 8.0
+        && bounds.height >= 8.0
+}
+
+fn thumbnail_plate_radius(bounds: DipRect) -> f32 {
+    (bounds.width.min(bounds.height) * (6.0 / 72.0)).clamp(4.0, 24.0)
+}
+
 /// Stateless helper drawing any 128-cell frame as a compact mini-keyboard on `Canvas`.
 pub fn draw_mini_keyboard_cells(
     canvas: &mut Canvas<'_>,
     bounds: DipRect,
     cells: &[LightingRgb; FRAME_CELL_COUNT],
 ) -> Result<(), RenderError> {
-    if bounds.width < 8.0 || bounds.height < 8.0 {
+    if !is_drawable_bounds(bounds) {
         return Ok(());
     }
     let layout = thumbnail_layout();
@@ -314,7 +350,7 @@ pub fn draw_mini_keyboard_cells(
         .max(0.001);
     let left = bounds.x + (bounds.width - layout.width * scale) * 0.5;
     let top = bounds.y + (bounds.height - layout.height * scale) * 0.5;
-    let plate_radius = (bounds.width.min(bounds.height) * (6.0 / 72.0)).clamp(4.0, 24.0);
+    let plate_radius = thumbnail_plate_radius(bounds);
     let key_radius = (7.0 * scale).max(0.5);
 
     canvas.fill_rounded_rect(bounds, plate_radius, THUMBNAIL_PLATE_COLOR)?;
@@ -337,6 +373,9 @@ pub fn draw_mini_keyboard_cells(
 }
 
 fn build_pixel_map(width: usize, height: usize) -> Vec<i16> {
+    if width == 0 || height == 0 {
+        return Vec::new();
+    }
     let layout = thumbnail_layout();
     let w_f = width as f64;
     let h_f = height as f64;
@@ -372,6 +411,9 @@ fn build_pixel_map(width: usize, height: usize) -> Vec<i16> {
         let y0 = top + key.y as f64 * scale;
         let w = key.w as f64 * scale;
         let h = key.h as f64 * scale;
+        if !x0.is_finite() || !y0.is_finite() || !w.is_finite() || !h.is_finite() {
+            continue;
+        }
         let min_y = (y0 as isize).max(0) as usize;
         let max_y = ((y0 + h) as isize).min(height as isize - 1).max(0) as usize;
         let min_x = (x0 as isize).max(0) as usize;
@@ -391,9 +433,10 @@ fn inside_rounded(px: f64, py: f64, x: f64, y: f64, w: f64, h: f64, radius: f64)
     if px < x || py < y || px >= x + w || py >= y + h {
         return false;
     }
-    let dx = (x + radius - px).max(px - (x + w - radius)).max(0.0);
-    let dy = (y + radius - py).max(py - (y + h - radius)).max(0.0);
-    dx * dx + dy * dy <= radius * radius
+    let r = radius.clamp(0.0, w.min(h) * 0.5);
+    let dx = (x + r - px).max(px - (x + w - r)).max(0.0);
+    let dy = (y + r - py).max(py - (y + h - r)).max(0.0);
+    dx * dx + dy * dy <= r * r
 }
 
 #[cfg(test)]
@@ -526,6 +569,36 @@ mod tests {
         assert!(res_live.is_ok(), "{res_live:?}");
 
         thumb.release();
+        // Exact 12-entry cap: 12 distinct sizes fit, 13th clears and leaves 1.
+        let mut exact_cache = ThumbnailPixelMapCache::new();
+        for i in 0..MAX_PIXEL_MAP_ENTRIES {
+            let _ = exact_cache.get_or_build(100 + i as u32, 72);
+        }
+        assert_eq!(exact_cache.len(), MAX_PIXEL_MAP_ENTRIES);
+        let _ = exact_cache.get_or_build(200, 72);
+        assert_eq!(exact_cache.len(), 1);
+        exact_cache.clear();
+        assert!(exact_cache.is_empty());
+
+        // Oversized corner radius clamps cleanly inside `inside_rounded`.
+        assert!(inside_rounded(5.0, 5.0, 0.0, 0.0, 10.0, 10.0, 50.0));
+        assert!(!inside_rounded(0.1, 0.1, 0.0, 0.0, 10.0, 10.0, 50.0));
+
+        // Non-finite timing/speed values sanitize cleanly instead of poisoning effects.
+        let mut thumb_nan = EffectThumbnail::new("rainbow", ThumbnailTopology::PerKey);
+        let bad_settings = EffectSettings {
+            speed: f64::NAN,
+            ..EffectSettings::default()
+        };
+        assert!(thumb_nan.advance(f64::INFINITY, f64::NAN, &bad_settings, false, &[]));
+        assert!(
+            thumb_nan
+                .display_cells()
+                .iter()
+                .any(|&rgb| rgb != RGB_BLACK)
+        );
+        thumb_nan.release();
+
         renderer.release_all();
         // SAFETY: Destroys the test-owned hidden window handle created above.
         unsafe {
