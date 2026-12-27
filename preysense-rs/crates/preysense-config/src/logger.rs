@@ -867,7 +867,7 @@ fn sanitize_log_message_cow<'a>(input: &'a str, ctx: &SanitizeContext) -> Cow<'a
         text = apply_pass(text, |s| replace_ascii_ci(s, p, "%USERPROFILE%"));
     }
 
-    text = apply_pass(text, redact_windows_user_paths);
+    text = apply_pass(text, redact_windows_paths);
     text = apply_pass(text, redact_key_value_secrets);
     text = apply_pass(text, redact_cli_secrets);
     text = apply_pass(text, redact_bearer_tokens);
@@ -1025,48 +1025,89 @@ fn is_word_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-fn redact_windows_user_paths(input: &str) -> Cow<'_, str> {
+fn redact_windows_paths(input: &str) -> Cow<'_, str> {
     let bytes = input.as_bytes();
     let mut out = None::<String>;
     let mut last_copied = 0;
     let mut i = 0;
     while i < bytes.len() {
-        if i + 9 <= bytes.len()
-            && bytes[i].is_ascii_alphabetic()
-            && bytes[i + 1] == b':'
-            && matches!(bytes[i + 2], b'\\' | b'/')
-        {
-            let mut j = i + 3;
-            while j < bytes.len() && matches!(bytes[j], b'\\' | b'/') {
-                j += 1;
-            }
-            if j + 6 <= bytes.len()
-                && bytes[j..j + 5].eq_ignore_ascii_case(b"Users")
-                && matches!(bytes[j + 5], b'\\' | b'/')
-            {
-                let mut k = j + 6;
-                while k < bytes.len() && matches!(bytes[k], b'\\' | b'/') {
-                    k += 1;
-                }
-                if k < bytes.len() && !is_path_stop(bytes[k]) {
-                    push_redacted(&mut out, input, &mut last_copied, k);
-                    while k < bytes.len() && !is_path_stop(bytes[k]) {
-                        k += 1;
-                    }
-                    last_copied = k;
-                    i = k;
-                    continue;
-                }
-            }
+        // A drive letter must start a token, or the "s:/" in https:// would match.
+        if i > 0 && is_word_byte(bytes[i - 1]) {
+            i += 1;
+            continue;
         }
-        let ch = input[i..].chars().next().unwrap();
-        i += ch.len_utf8();
+        let root_len = match &bytes[i..] {
+            [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic() => 3,
+            [b'\\', b'\\', b'?', b'\\', _, b':', b'\\', ..] => 7,
+            [b'\\', b'\\', ..] => 2,
+            [b'/', b'/', ..] if i == 0 || !matches!(bytes[i - 1], b':' | b'/') => 2,
+            [b'%', ..] => {
+                let Some(root) = match_prefix_ci(
+                    &bytes[i..],
+                    &["%USERPROFILE%", "%LOCALAPPDATA%", "%APPDATA%"],
+                ) else {
+                    i += 1;
+                    continue;
+                };
+                root.len()
+            }
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        let quote = input[..i]
+            .chars()
+            .next_back()
+            .filter(|c| matches!(c, '"' | '\''));
+        let tail = &input[i + root_len..];
+        let len = match quote {
+            Some(q) => tail.find([q, '\r', '\n']).unwrap_or(tail.len()),
+            None => unquoted_path_len(tail),
+        };
+        let end = i + root_len + len;
+        // Keep established environment aliases for diagnostics, but never expose
+        // an executable's relative path after the profile prefix was replaced.
+        if bytes[i] != b'%' || ends_with_exe(&input[i..end]) {
+            push_redacted(&mut out, input, &mut last_copied, i);
+            last_copied = end;
+        }
+        i = end;
     }
     finish_cow(input, out, last_copied)
 }
 
-fn is_path_stop(b: u8) -> bool {
-    matches!(b, b'\\' | b'/' | b'"' | b'\'') || b.is_ascii_whitespace()
+fn ends_with_exe(value: &str) -> bool {
+    value
+        .get(value.len().saturating_sub(4)..)
+        .is_some_and(|s| s.eq_ignore_ascii_case(".exe"))
+}
+
+fn unquoted_path_len(tail: &str) -> usize {
+    // Spaces are legal inside a path. Continue through a later directory
+    // separator or executable suffix, stopping before the next log field.
+    const SEPARATORS: [char; 12] = [
+        ' ', '"', '\r', '\n', '\t', '|', '<', '>', ':', '=', ';', ',',
+    ];
+    let mut offset = 0;
+    let mut end = 0;
+    for part in tail.split_inclusive(SEPARATORS) {
+        if offset > 0 && (part.starts_with(r"\\") || part.starts_with("//")) {
+            break;
+        }
+        let word = part
+            .trim_end_matches(SEPARATORS)
+            .trim_end_matches(['.', ')', ']', '}', '\'']);
+        let executable = ends_with_exe(word);
+        if offset == 0 || word.contains(['\\', '/']) || executable {
+            end = offset + word.len();
+        }
+        if executable || !part.ends_with([' ', ',']) {
+            break;
+        }
+        offset += part.len();
+    }
+    end
 }
 
 fn redact_key_value_secrets(input: &str) -> Cow<'_, str> {
@@ -1304,4 +1345,50 @@ fn match_prefix_ci<'a>(slice: &[u8], candidates: &[&'a str]) -> Option<&'a str> 
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn logger_redacts_drive_and_unc_paths_without_losing_diagnostics() {
+        let message = r"[2026-12-27 18:23:45.123] v4.0.0 target=D:\Games\MyFolder\game.exe, fallback=e:/Steam/bin/game.exe; source=\\server\share\game.exe status=0x80070002 https://example.org/releases/v4.0.0";
+        assert_eq!(
+            sanitize_log_message(message, &SanitizeContext::default()),
+            "[2026-12-27 18:23:45.123] v4.0.0 target=<redacted>, fallback=<redacted>; source=<redacted> status=0x80070002 https://example.org/releases/v4.0.0"
+        );
+    }
+
+    #[test]
+    fn logger_redacts_paths_with_spaces_and_unicode() {
+        let message = r#"Launch "D:\Private Games\日本語\Game Client.exe" via '\\server\Shared Games\client.exe' or E:/Program Files (x86)/Steam/My Game.exe failed (code 2)"#;
+        assert_eq!(
+            sanitize_log_message(message, &SanitizeContext::default()),
+            r#"Launch "<redacted>" via '<redacted>' or <redacted> failed (code 2)"#
+        );
+    }
+
+    #[test]
+    fn logger_hides_executable_suffix_after_profile_substitution() {
+        let ctx = SanitizeContext {
+            user_profile: Some(r"C:\Users\Alice".into()),
+            ..SanitizeContext::default()
+        };
+        assert_eq!(
+            sanitize_log_message(r"target=C:\Users\Alice\Secret Games\play.EXE code=2", &ctx),
+            "target=<redacted> code=2"
+        );
+    }
+
+    #[test]
+    fn logger_handles_extended_paths_and_unc_shares_alongside_https() {
+        assert_eq!(
+            sanitize_log_message(
+                r"\\?\D:\Games, Inc\game.exe //server/share/data.bin https://example.org/download?version=4.0.0",
+                &SanitizeContext::default()
+            ),
+            "<redacted> <redacted> https://example.org/download?version=4.0.0"
+        );
+    }
 }

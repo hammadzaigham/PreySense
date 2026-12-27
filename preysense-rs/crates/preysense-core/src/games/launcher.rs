@@ -147,10 +147,10 @@ pub fn is_uri_target(target: &str) -> bool {
         return false;
     }
     let scheme = &trimmed[..colon];
-    let valid_scheme = scheme
-        .bytes()
-        .enumerate()
-        .all(|(i, b)| b.is_ascii_alphabetic() || (i > 0 && (b.is_ascii_digit() || b == b'+' || b == b'-' || b == b'.')));
+    let valid_scheme = scheme.bytes().enumerate().all(|(i, b)| {
+        b.is_ascii_alphabetic()
+            || (i > 0 && (b.is_ascii_digit() || b == b'+' || b == b'-' || b == b'.'))
+    });
     valid_scheme && !scheme.eq_ignore_ascii_case("file")
 }
 
@@ -299,7 +299,7 @@ impl<L: GameProcessLauncher> GameLauncher<L> {
             return GameLaunchResult {
                 success: false,
                 was_cancelled: false,
-                error_message: Some(format!("Target file not found: {}", request.target)),
+                error_message: Some("Game executable was not found.".into()),
                 process_id: None,
             };
         }
@@ -326,11 +326,55 @@ impl<L: GameProcessLauncher> GameLauncher<L> {
                 success: false,
                 was_cancelled: false,
                 error_message: second.error_message.or_else(|| {
-                    Some("Failed to launch game without elevation (Explorer shell unavailable).".into())
+                    Some(
+                        "Failed to launch game without elevation (Explorer shell unavailable)."
+                            .into(),
+                    )
                 }),
                 process_id: None,
             };
         }
         first
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct UnexpectedLaunch;
+
+    impl GameProcessLauncher for UnexpectedLaunch {
+        fn is_current_process_elevated(&self) -> bool {
+            panic!("missing targets must fail before planning a launch")
+        }
+
+        fn execute_strategy(
+            &mut self,
+            _: LaunchPrivilegeStrategy,
+            _: &GameLaunchRequest,
+            _: Option<&str>,
+        ) -> GameLaunchResult {
+            panic!("missing targets must never be launched")
+        }
+    }
+
+    #[test]
+    fn missing_executable_error_omits_target_path() {
+        // An existing file cannot contain a child, even on a developer's machine.
+        let missing = std::env::current_exe()
+            .unwrap()
+            .join("Private Games")
+            .join("game.exe");
+        let profile = GameProfile {
+            executable_path: missing.to_string_lossy().into_owned(),
+            ..GameProfile::default()
+        };
+        let result = GameLauncher::new(UnexpectedLaunch).launch(&profile, None);
+        assert!(!result.success);
+        assert_eq!(
+            result.error_message.as_deref(),
+            Some("Game executable was not found.")
+        );
     }
 }
