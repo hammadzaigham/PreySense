@@ -1,0 +1,894 @@
+//! Independent Direct2D + DirectWrite overlay renderer using a dedicated
+//! `ID2D1DCRenderTarget` bound to a premultiplied 32-bpp DIB surface.
+//!
+//! Guarantees:
+//! - Never shares a D2D/D3D device with the Dashboard renderer.
+//! - Lazily created only when the overlay actually renders and torn down cleanly
+//!   when stopped or disposed (zero idle graphics resources).
+//! - Uses `D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE` so ClearType never corrupts
+//!   layered-window alpha transparency.
+//! - Enables OpenType tabular numerals (`tnum`) via DirectWrite `IDWriteTypography`
+//!   so live values keep crisp aligned digits without horizontal jitter.
+//! - Renders GPU traces dashed (`D2D1_DASH_STYLE_DASH`) when sharing a plot with
+//!   a CPU trace in both horizontal and vertical orientations.
+
+use std::collections::HashMap;
+
+use preysense_platform::windows::Foundation::Numerics::Vector2;
+use preysense_platform::windows::Win32::Foundation::RECT;
+use preysense_platform::windows::Win32::Graphics::Direct2D::Common::{
+    D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
+    D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE_WINDING,
+    D2D1_PIXEL_FORMAT,
+};
+use preysense_platform::windows::Win32::Graphics::Direct2D::{
+    D2D1_CAP_STYLE_FLAT, D2D1_DASH_STYLE_DASH, D2D1_DRAW_TEXT_OPTIONS_NONE,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_LAYER_PARAMETERS,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
+    D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+};
+use preysense_platform::windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD,
+    DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_METRICS,
+    DWRITE_TEXT_RANGE, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
+    IDWriteTypography,
+};
+use preysense_platform::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use preysense_platform::windows_core::w;
+
+use crate::graphs::{
+    GRAPH_HEIGHT, GRAPH_WIDTH, GraphPlotSpec, GraphPlotStyle, GraphStore, INLINE_GRAPH_HEIGHT,
+    TraceDashStyle, build_graph_plot, effective_corner_radius,
+};
+use crate::layout::{
+    BASE_FONT_SIZE, BASE_LINE_HEIGHT, BASE_LINE_SPACING, BASE_PAD_X, BASE_RPM_FONT_SIZE, CROSS_GAP,
+    OverlayFontKind, OverlayLayoutMetrics, RectI, TextMeasurer, descriptive_label,
+    resolve_slot_metric, scale_px,
+};
+use crate::native::DibSurface;
+use crate::themes::{
+    OVERLAY_BOTTOM_GLOW_COLOR, OVERLAY_TOP_GLOW_COLOR, ResolvedOverlayAppearance, RgbaColor,
+};
+
+struct FontSet {
+    scale_bits: u32,
+    value: IDWriteTextFormat,
+    unit: IDWriteTextFormat,
+    rpm_unit: IDWriteTextFormat,
+    fps: IDWriteTextFormat,
+}
+
+/// Independent Direct2D + DirectWrite renderer dedicated strictly to the native HUD overlay.
+pub struct OverlayRenderer {
+    d2d_factory: ID2D1Factory,
+    dwrite_factory: IDWriteFactory,
+    render_target: ID2D1DCRenderTarget,
+    tabular_typography: IDWriteTypography,
+    dashed_stroke: ID2D1StrokeStyle,
+    solid_brush: ID2D1SolidColorBrush,
+    surface: Option<DibSurface>,
+    fonts: Option<FontSet>,
+    width_cache: HashMap<(OverlayFontKind, u32, String), f32>,
+    cached_fps_value: i32,
+    cached_fps_scale_bits: u32,
+    cached_fps_layout: Option<(IDWriteTextLayout, f32, f32, f32, f32)>,
+}
+
+impl std::fmt::Debug for OverlayRenderer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OverlayRenderer")
+            .field("has_surface", &self.surface.is_some())
+            .field("has_fonts", &self.fonts.is_some())
+            .finish()
+    }
+}
+
+impl OverlayRenderer {
+    /// Creates an isolated Direct2D/DirectWrite device for the overlay HUD.
+    pub fn new() -> Option<Self> {
+        // SAFETY: Creates dedicated single-threaded D2D factory, DC render target,
+        // DirectWrite factory, tabular-figure typography, dashed stroke style, and
+        // reusable solid color brush.
+        unsafe {
+            let d2d_factory: ID2D1Factory =
+                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
+            let dwrite_factory: IDWriteFactory =
+                DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
+
+            let rt_props = D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                usage: D2D1_RENDER_TARGET_USAGE_NONE,
+                minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+            };
+            let render_target = d2d_factory.CreateDCRenderTarget(&rt_props).ok()?;
+            render_target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+
+            let tabular_typography = dwrite_factory.CreateTypography().ok()?;
+            tabular_typography
+                .AddFontFeature(DWRITE_FONT_FEATURE {
+                    nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
+                    parameter: 1,
+                })
+                .ok()?;
+
+            let stroke_props = D2D1_STROKE_STYLE_PROPERTIES {
+                dashStyle: D2D1_DASH_STYLE_DASH,
+                dashCap: D2D1_CAP_STYLE_FLAT,
+                startCap: D2D1_CAP_STYLE_FLAT,
+                endCap: D2D1_CAP_STYLE_FLAT,
+                ..Default::default()
+            };
+            let dashed_stroke = d2d_factory.CreateStrokeStyle(&stroke_props, None).ok()?;
+
+            let initial_color = D2D1_COLOR_F {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: 1.0,
+            };
+            let solid_brush = render_target
+                .CreateSolidColorBrush(&initial_color, None)
+                .ok()?;
+
+            Some(Self {
+                d2d_factory,
+                dwrite_factory,
+                render_target,
+                tabular_typography,
+                dashed_stroke,
+                solid_brush,
+                surface: None,
+                fonts: None,
+                width_cache: HashMap::new(),
+                cached_fps_value: i32::MIN,
+                cached_fps_scale_bits: 0,
+                cached_fps_layout: None,
+            })
+        }
+    }
+
+    pub fn surface(&self) -> Option<&DibSurface> {
+        self.surface.as_ref()
+    }
+
+    pub fn clear_caches(&mut self) {
+        self.width_cache.clear();
+        self.cached_fps_layout = None;
+        self.cached_fps_value = i32::MIN;
+        self.cached_fps_scale_bits = 0;
+        self.fonts = None;
+    }
+
+    fn ensure_surface(&mut self, width: i32, height: i32) -> Option<&mut DibSurface> {
+        let needs_new = self
+            .surface
+            .as_ref()
+            .is_none_or(|s| s.width() != width || s.height() != height);
+        if needs_new {
+            self.surface = DibSurface::new(width, height);
+        }
+        self.surface.as_mut()
+    }
+
+    fn ensure_fonts(&mut self, scale: f32) -> Option<&FontSet> {
+        let bits = scale.to_bits();
+        if self.fonts.as_ref().is_none_or(|f| f.scale_bits != bits) {
+            self.width_cache.clear();
+            self.cached_fps_layout = None;
+            self.cached_fps_value = i32::MIN;
+            let value = create_text_format(
+                &self.dwrite_factory,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                BASE_FONT_SIZE * scale,
+            )?;
+            let unit = create_text_format(
+                &self.dwrite_factory,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                (BASE_FONT_SIZE - 1.0) * scale,
+            )?;
+            let rpm_unit = create_text_format(
+                &self.dwrite_factory,
+                DWRITE_FONT_WEIGHT_REGULAR,
+                BASE_RPM_FONT_SIZE * scale,
+            )?;
+            let fps_px = (BASE_LINE_HEIGHT * 2 + BASE_LINE_SPACING) as f32 * scale / 1.15;
+            let fps = create_text_format(&self.dwrite_factory, DWRITE_FONT_WEIGHT_BOLD, fps_px)?;
+            self.fonts = Some(FontSet {
+                scale_bits: bits,
+                value,
+                unit,
+                rpm_unit,
+                fps,
+            });
+        }
+        self.fonts.as_ref()
+    }
+
+    fn format_for(&self, kind: OverlayFontKind) -> Option<&IDWriteTextFormat> {
+        let fonts = self.fonts.as_ref()?;
+        Some(match kind {
+            OverlayFontKind::Value => &fonts.value,
+            OverlayFontKind::Unit => &fonts.unit,
+            OverlayFontKind::RpmUnit => &fonts.rpm_unit,
+            OverlayFontKind::Fps => &fonts.fps,
+        })
+    }
+
+    fn make_tabular_layout(
+        &self,
+        text: &str,
+        format: &IDWriteTextFormat,
+    ) -> Option<(IDWriteTextLayout, DWRITE_TEXT_METRICS)> {
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        // SAFETY: Creates a DirectWrite text layout with tabular numerals applied over the full range.
+        unsafe {
+            let layout = self
+                .dwrite_factory
+                .CreateTextLayout(&wide, format, 4096.0, 1024.0)
+                .ok()?;
+            if !wide.is_empty() {
+                let _ = layout.SetTypography(
+                    &self.tabular_typography,
+                    DWRITE_TEXT_RANGE {
+                        startPosition: 0,
+                        length: wide.len() as u32,
+                    },
+                );
+            }
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut metrics).ok()?;
+            Some((layout, metrics))
+        }
+    }
+
+    fn ensure_fps_layout(
+        &mut self,
+        fps_value: i32,
+        scale: f32,
+    ) -> Option<&(IDWriteTextLayout, f32, f32, f32, f32)> {
+        let bits = scale.to_bits();
+        if self.cached_fps_layout.is_some()
+            && self.cached_fps_value == fps_value
+            && self.cached_fps_scale_bits == bits
+        {
+            return self.cached_fps_layout.as_ref();
+        }
+        let _ = self.ensure_fonts(scale)?;
+        let format = self.fonts.as_ref()?.fps.clone();
+        let text = fps_value.max(0).to_string();
+        let (layout, metrics) = self.make_tabular_layout(&text, &format)?;
+        self.cached_fps_value = fps_value;
+        self.cached_fps_scale_bits = bits;
+        self.cached_fps_layout = Some((
+            layout,
+            metrics.left,
+            metrics.top,
+            metrics.widthIncludingTrailingWhitespace,
+            metrics.height,
+        ));
+        self.cached_fps_layout.as_ref()
+    }
+
+    /// Renders one complete overlay frame into the owned premultiplied DIB surface.
+    /// Returns `Some(&DibSurface)` ready to present via `UpdateLayeredWindow`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_frame(
+        &mut self,
+        layout: &OverlayLayoutMetrics,
+        appearance: &ResolvedOverlayAppearance,
+        drag_mode_active: bool,
+        fps_value: i32,
+        column_cpu: &[String],
+        column_gpu: &[String],
+        graphs: &GraphStore,
+    ) -> Option<&DibSurface> {
+        let width = layout.width.max(1);
+        let height = layout.height.max(1);
+        let sc = layout.scale;
+
+        let _ = self.ensure_fonts(sc)?;
+        if layout.show_fps {
+            let _ = self.ensure_fps_layout(fps_value, sc);
+        }
+        let surface_hdc = {
+            let surface = self.ensure_surface(width, height)?;
+            surface.clear_transparent();
+            surface.hdc()
+        };
+
+        let sub_rect = RECT {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: height,
+        };
+        let panel_fill = appearance.panel_fill(drag_mode_active);
+        let corner_radius = effective_corner_radius(
+            width,
+            height,
+            scale_px(sc, appearance.corner_radius_px as i32),
+        );
+
+        // SAFETY: Binds the owned premultiplied DIB DC to the overlay's private
+        // `ID2D1DCRenderTarget`, draws rounded panels, text, FPS glyphs, and traces,
+        // and balances `BeginDraw`/`EndDraw`.
+        unsafe {
+            self.render_target.BindDC(surface_hdc, &sub_rect).ok()?;
+            self.render_target.BeginDraw();
+            self.render_target.Clear(Some(&D2D1_COLOR_F {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 0.0,
+            }));
+
+            // 1. Panel backgrounds + optional specular shading.
+            if layout.separate_fps_panel() {
+                self.fill_rounded_panel(
+                    layout.fps_panel_rect,
+                    panel_fill,
+                    corner_radius,
+                    appearance.show_background_shading,
+                );
+            }
+            for &rect in &layout.text_panel_rects {
+                self.fill_rounded_panel(
+                    rect,
+                    panel_fill,
+                    corner_radius,
+                    appearance.show_background_shading,
+                );
+            }
+
+            // 2. FPS readout centered in its panel.
+            if layout.show_fps
+                && let Some((ref fps_layout, left, top, gw, gh)) = self.cached_fps_layout
+            {
+                let panel = layout.fps_panel_rect;
+                let dx = panel.x as f32 + (panel.width as f32 - gw) / 2.0 - left;
+                let dy = panel.y as f32 + (panel.height as f32 - gh) / 2.0 - top;
+                self.draw_text_layout(
+                    fps_layout,
+                    dx,
+                    dy,
+                    appearance.text,
+                    appearance.outline,
+                    appearance.outline_text,
+                );
+            }
+
+            // 3. Column X offsets.
+            let mut col_x_offsets = vec![0i32; layout.col_widths.len()];
+            let mut cur_x = layout.columns_start_x;
+            for (c, &cw) in layout.col_widths.iter().enumerate() {
+                col_x_offsets[c] = cur_x;
+                cur_x += cw;
+            }
+
+            let text_y =
+                layout.metrics_origin_y + layout.pad_y + layout.inner_pad_y + 2 + sc.round() as i32;
+
+            // 4. Device headers (vertical header chips).
+            if layout.show_headers && layout.vertical_layout {
+                for (c, &col_x) in col_x_offsets.iter().enumerate() {
+                    let (has_cpu, has_gpu) =
+                        device_presence_for_col(layout, column_cpu, column_gpu, c as i32);
+                    let header = match (has_cpu, has_gpu) {
+                        (true, false) => "CPU",
+                        (false, true) => "GPU",
+                        _ => continue,
+                    };
+                    if let Some((tl, metrics)) = self.make_value_layout(header) {
+                        let header_x = col_x as f32
+                            + (layout.value_widths[c] as f32
+                                - metrics.widthIncludingTrailingWhitespace)
+                                / 2.0;
+                        self.draw_text_layout(
+                            &tl,
+                            header_x,
+                            text_y as f32,
+                            appearance.text,
+                            appearance.outline,
+                            appearance.outline_text,
+                        );
+                    }
+                }
+            }
+
+            // 5. Metric labels (vertical) or device row prefixes (horizontal).
+            if layout.show_labels {
+                for r in 0..layout.row_count {
+                    let Some(label) =
+                        layout
+                            .cells
+                            .iter()
+                            .find(|c| c.row == r as i32)
+                            .and_then(|c| {
+                                let (m, is_gpu) =
+                                    resolve_slot_metric(column_cpu, column_gpu, c.slot);
+                                (m != "None").then(|| descriptive_label(m, is_gpu))
+                            })
+                    else {
+                        continue;
+                    };
+                    if label.is_empty() {
+                        continue;
+                    }
+                    let band_y = text_y + layout.row_offsets[r];
+                    if let Some((tl, metrics)) = self.make_value_layout(label) {
+                        let pads_x = scale_px(sc, BASE_PAD_X) + layout.inner_pad_x;
+                        let label_w = metrics.widthIncludingTrailingWhitespace;
+                        let content_w = label_w.max(
+                            (layout.columns_start_x
+                                - layout.left_x
+                                - 2 * pads_x
+                                - scale_px(sc, CROSS_GAP)) as f32,
+                        );
+                        let label_x = layout.left_x as f32 + (content_w - label_w) / 2.0;
+                        self.draw_text_layout(
+                            &tl,
+                            label_x,
+                            band_y as f32,
+                            appearance.text,
+                            appearance.outline,
+                            appearance.outline_text,
+                        );
+                    }
+                }
+            } else if layout.show_headers && !layout.vertical_layout {
+                for r in 0..layout.row_count {
+                    let (has_cpu, has_gpu) =
+                        device_presence_for_row(layout, column_cpu, column_gpu, r as i32);
+                    let header = match (has_cpu, has_gpu) {
+                        (true, false) => "CPU",
+                        (false, true) => "GPU",
+                        _ => continue,
+                    };
+                    let band_y = text_y + layout.row_offsets[r];
+                    if let Some((tl, _)) = self.make_value_layout(header) {
+                        self.draw_text_layout(
+                            &tl,
+                            layout.left_x as f32,
+                            band_y as f32,
+                            appearance.text,
+                            appearance.outline,
+                            appearance.outline_text,
+                        );
+                    }
+                }
+            }
+
+            // 6. Metric values + inline horizontal graphs.
+            for (i, cell) in layout.cells.iter().enumerate() {
+                let band_offset_y = layout.row_offsets[cell.row as usize];
+                let band_y = text_y + band_offset_y;
+                let cell_x = col_x_offsets[cell.col as usize];
+                let metric_text = &layout.cell_texts[i];
+                let draw_x = if layout.vertical_layout {
+                    cell_x as f32
+                        + (layout.value_widths[cell.col as usize] as f32 - metric_text.total_width)
+                            / 2.0
+                } else {
+                    cell_x as f32
+                };
+
+                if let Some((tl, _)) = self.make_value_layout(&metric_text.value) {
+                    self.draw_text_layout(
+                        &tl,
+                        draw_x,
+                        band_y as f32,
+                        appearance.text,
+                        appearance.outline,
+                        appearance.outline_text,
+                    );
+                }
+                if !metric_text.unit.is_empty() {
+                    let unit_kind = if metric_text.unit == "RPM" {
+                        OverlayFontKind::RpmUnit
+                    } else {
+                        OverlayFontKind::Unit
+                    };
+                    if let Some(fmt) = self.format_for(unit_kind).cloned()
+                        && let Some((tl, _)) = self.make_tabular_layout(metric_text.unit, &fmt)
+                    {
+                        self.draw_text_layout(
+                            &tl,
+                            draw_x + metric_text.unit_offset,
+                            band_y as f32,
+                            appearance.text,
+                            appearance.outline,
+                            appearance.outline_text,
+                        );
+                    }
+                }
+
+                if !layout.vertical_layout && graphs.has_graph(cell.slot) {
+                    let graph_x =
+                        cell_x + layout.value_widths[cell.col as usize] + layout.entry_gap;
+                    let graph_h = scale_px(sc, INLINE_GRAPH_HEIGHT);
+                    let graph_y = layout.metrics_origin_y
+                        + band_offset_y
+                        + layout.pad_y
+                        + (scale_px(sc, BASE_LINE_HEIGHT) - graph_h) / 2;
+                    let bounds = RectI::new(graph_x, graph_y, scale_px(sc, GRAPH_WIDTH), graph_h);
+                    if let Some(plot) = build_graph_plot(
+                        graphs,
+                        bounds,
+                        &[*cell],
+                        None,
+                        GraphPlotStyle {
+                            panel_fill,
+                            cpu_color: appearance.cpu_graph,
+                            gpu_color: appearance.gpu_graph,
+                            scale: sc,
+                        },
+                    ) {
+                        self.draw_graph_plot(&plot);
+                    }
+                }
+            }
+
+            // 7. Full-width vertical row graphs (CPU solid cyan + GPU dashed violet on shared plots).
+            if layout.vertical_layout {
+                for r in 0..layout.row_count {
+                    if !graphs.has_graph_in_row(&layout.cells, r as i32) {
+                        continue;
+                    }
+                    let graph_y = layout.metrics_origin_y
+                        + layout.row_offsets[r]
+                        + scale_px(sc, BASE_LINE_HEIGHT)
+                        + 2 * layout.pad_y
+                        + layout.entry_gap;
+                    let bounds = RectI::new(
+                        layout.text_panel_rect.left(),
+                        graph_y,
+                        layout.text_panel_rect.width,
+                        scale_px(sc, GRAPH_HEIGHT),
+                    );
+                    if let Some(plot) = build_graph_plot(
+                        graphs,
+                        bounds,
+                        &layout.cells,
+                        Some(r as i32),
+                        GraphPlotStyle {
+                            panel_fill,
+                            cpu_color: appearance.cpu_graph,
+                            gpu_color: appearance.gpu_graph,
+                            scale: sc,
+                        },
+                    ) {
+                        self.draw_graph_plot(&plot);
+                    }
+                }
+            }
+
+            self.render_target.EndDraw(None, None).ok()?;
+        }
+
+        self.surface.as_ref()
+    }
+
+    fn make_value_layout(&self, text: &str) -> Option<(IDWriteTextLayout, DWRITE_TEXT_METRICS)> {
+        let fmt = self.fonts.as_ref()?.value.clone();
+        self.make_tabular_layout(text, &fmt)
+    }
+
+    unsafe fn set_brush(&self, color: RgbaColor) {
+        // SAFETY: Updates the reusable D2D solid color brush owned by this renderer.
+        unsafe {
+            self.solid_brush.SetColor(&color.to_d2d_color_f());
+        }
+    }
+
+    unsafe fn fill_rounded_panel(
+        &self,
+        rect: RectI,
+        fill: RgbaColor,
+        corner_radius: f32,
+        shading: bool,
+    ) {
+        if rect.is_empty() {
+            return;
+        }
+        let radius = corner_radius.min(rect.width.min(rect.height) as f32 / 2.0);
+        let d2d_rect = D2D_RECT_F {
+            left: rect.x as f32,
+            top: rect.y as f32,
+            right: rect.right() as f32,
+            bottom: rect.bottom() as f32,
+        };
+        let rr = D2D1_ROUNDED_RECT {
+            rect: d2d_rect,
+            radiusX: radius,
+            radiusY: radius,
+        };
+        // SAFETY: Draws within an active `BeginDraw`/`EndDraw` pair on our DC render target.
+        unsafe {
+            if fill.a > 0 {
+                self.set_brush(fill);
+                self.render_target
+                    .FillRoundedRectangle(&rr, &self.solid_brush);
+            }
+            if shading && let Ok(geom) = self.d2d_factory.CreateRoundedRectangleGeometry(&rr) {
+                let mask_geom: preysense_platform::windows::Win32::Graphics::Direct2D::ID2D1Geometry =
+                    geom.into();
+                let layer_params = D2D1_LAYER_PARAMETERS {
+                    contentBounds: d2d_rect,
+                    geometricMask: std::mem::ManuallyDrop::new(Some(mask_geom.clone())),
+                    opacity: 1.0,
+                    ..Default::default()
+                };
+                self.render_target.PushLayer(&layer_params, None);
+                let top_h = (rect.height / 3).max(1) as f32;
+                let top_rect = D2D_RECT_F {
+                    left: d2d_rect.left + 1.0,
+                    top: d2d_rect.top + 1.0,
+                    right: d2d_rect.right - 1.0,
+                    bottom: d2d_rect.top + 1.0 + top_h,
+                };
+                self.set_brush(OVERLAY_TOP_GLOW_COLOR);
+                self.render_target
+                    .FillRectangle(&top_rect, &self.solid_brush);
+
+                let bot_h = (rect.height / 4).max(2) as f32;
+                let bot_rect = D2D_RECT_F {
+                    left: d2d_rect.left + 1.0,
+                    top: d2d_rect.bottom - bot_h,
+                    right: d2d_rect.right - 1.0,
+                    bottom: d2d_rect.bottom,
+                };
+                self.set_brush(OVERLAY_BOTTOM_GLOW_COLOR);
+                self.render_target
+                    .FillRectangle(&bot_rect, &self.solid_brush);
+                self.render_target.PopLayer();
+                drop(mask_geom);
+            }
+        }
+    }
+
+    unsafe fn draw_text_layout(
+        &self,
+        layout: &IDWriteTextLayout,
+        x: f32,
+        y: f32,
+        text_color: RgbaColor,
+        outline_color: RgbaColor,
+        outline: bool,
+    ) {
+        // SAFETY: Called inside an active `BeginDraw`/`EndDraw` pair.
+        unsafe {
+            if outline {
+                self.set_brush(outline_color);
+                for (ox, oy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+                    self.render_target.DrawTextLayout(
+                        Vector2 {
+                            x: x + ox,
+                            y: y + oy,
+                        },
+                        layout,
+                        &self.solid_brush,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    );
+                }
+            }
+            self.set_brush(text_color);
+            self.render_target.DrawTextLayout(
+                Vector2 { x, y },
+                layout,
+                &self.solid_brush,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
+            );
+        }
+    }
+
+    unsafe fn draw_graph_plot(&self, plot: &GraphPlotSpec) {
+        let d2d_rect = D2D_RECT_F {
+            left: plot.bounds.x as f32,
+            top: plot.bounds.y as f32,
+            right: plot.bounds.right() as f32,
+            bottom: plot.bounds.bottom() as f32,
+        };
+        let rr = D2D1_ROUNDED_RECT {
+            rect: d2d_rect,
+            radiusX: plot.corner_radius,
+            radiusY: plot.corner_radius,
+        };
+        let baseline = plot.bounds.bottom() as f32;
+
+        // SAFETY: Draws rounded plot clipped strictly to its border geometry inside `BeginDraw`.
+        unsafe {
+            let Ok(clip_geom) = self.d2d_factory.CreateRoundedRectangleGeometry(&rr) else {
+                return;
+            };
+            if plot.panel_fill.a > 0 {
+                self.set_brush(plot.panel_fill);
+                self.render_target
+                    .FillRoundedRectangle(&rr, &self.solid_brush);
+            }
+
+            let mask_geom: preysense_platform::windows::Win32::Graphics::Direct2D::ID2D1Geometry =
+                clip_geom.into();
+            let layer_params = D2D1_LAYER_PARAMETERS {
+                contentBounds: d2d_rect,
+                geometricMask: std::mem::ManuallyDrop::new(Some(mask_geom.clone())),
+                opacity: 1.0,
+                ..Default::default()
+            };
+            self.render_target.PushLayer(&layer_params, None);
+
+            for trace in &plot.traces {
+                if trace.segments.is_empty() {
+                    continue;
+                }
+                if let (Ok(outline_geom), Ok(area_geom)) = (
+                    self.d2d_factory.CreatePathGeometry(),
+                    self.d2d_factory.CreatePathGeometry(),
+                ) && let (Ok(outline_sink), Ok(area_sink)) =
+                    (outline_geom.Open(), area_geom.Open())
+                {
+                    area_sink.SetFillMode(D2D1_FILL_MODE_WINDING);
+                    for seg in &trace.segments {
+                        let Some(&first) = seg.points.first() else {
+                            continue;
+                        };
+                        let Some(&last) = seg.points.last() else {
+                            continue;
+                        };
+                        let start = Vector2 {
+                            x: first.x,
+                            y: first.y,
+                        };
+                        outline_sink.BeginFigure(start, D2D1_FIGURE_BEGIN_HOLLOW);
+                        area_sink.BeginFigure(start, D2D1_FIGURE_BEGIN_FILLED);
+                        for pt in &seg.points[1..] {
+                            let v = Vector2 { x: pt.x, y: pt.y };
+                            outline_sink.AddLine(v);
+                            area_sink.AddLine(v);
+                        }
+                        outline_sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                        area_sink.AddLine(Vector2 {
+                            x: last.x,
+                            y: baseline,
+                        });
+                        area_sink.AddLine(Vector2 {
+                            x: seg.first_x,
+                            y: baseline,
+                        });
+                        area_sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                    }
+                    let _ = outline_sink.Close();
+                    let _ = area_sink.Close();
+
+                    self.set_brush(trace.fill_color);
+                    self.render_target
+                        .FillGeometry(&area_geom, &self.solid_brush, None);
+
+                    self.set_brush(trace.stroke_color);
+                    let stroke_style = match trace.dash_style {
+                        TraceDashStyle::Solid => None,
+                        TraceDashStyle::Dashed => Some(&self.dashed_stroke),
+                    };
+                    self.render_target.DrawGeometry(
+                        &outline_geom,
+                        &self.solid_brush,
+                        trace.stroke_width,
+                        stroke_style,
+                    );
+                }
+            }
+
+            self.render_target.PopLayer();
+            drop(mask_geom);
+        }
+    }
+}
+
+impl TextMeasurer for OverlayRenderer {
+    fn measure_text(&mut self, text: &str, kind: OverlayFontKind, scale: f32) -> f32 {
+        if text.is_empty() {
+            return 0.0;
+        }
+        let key = (kind, scale.to_bits(), text.to_owned());
+        if let Some(&cached) = self.width_cache.get(&key) {
+            return cached;
+        }
+        if self.width_cache.len() >= 128 {
+            self.width_cache.clear();
+        }
+        let Some(_) = self.ensure_fonts(scale) else {
+            return 0.0;
+        };
+        let Some(fmt) = self.format_for(kind).cloned() else {
+            return 0.0;
+        };
+        let width = self
+            .make_tabular_layout(text, &fmt)
+            .map_or(0.0, |(_, m)| m.widthIncludingTrailingWhitespace);
+        self.width_cache.insert(key, width);
+        width
+    }
+
+    fn measure_fps_bounds(&mut self, fps_value: i32, scale: f32) -> (f32, f32) {
+        self.ensure_fps_layout(fps_value, scale)
+            .map_or((0.0, 0.0), |(_, _, _, w, h)| (*w, *h))
+    }
+}
+
+fn create_text_format(
+    factory: &IDWriteFactory,
+    weight: preysense_platform::windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT,
+    size_px: f32,
+) -> Option<IDWriteTextFormat> {
+    // SAFETY: Creates a DirectWrite text format using Bahnschrift (exact match to C# overlay).
+    unsafe {
+        factory
+            .CreateTextFormat(
+                w!("Bahnschrift"),
+                None,
+                weight,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                size_px.max(1.0),
+                w!(""),
+            )
+            .ok()
+    }
+}
+
+fn device_presence_for_col(
+    layout: &OverlayLayoutMetrics,
+    column_cpu: &[String],
+    column_gpu: &[String],
+    col: i32,
+) -> (bool, bool) {
+    let mut has_cpu = false;
+    let mut has_gpu = false;
+    for cell in &layout.cells {
+        if cell.col != col {
+            continue;
+        }
+        let (m, is_gpu) = resolve_slot_metric(column_cpu, column_gpu, cell.slot);
+        if m == "None" {
+            continue;
+        }
+        if is_gpu {
+            has_gpu = true;
+        } else {
+            has_cpu = true;
+        }
+    }
+    (has_cpu, has_gpu)
+}
+
+fn device_presence_for_row(
+    layout: &OverlayLayoutMetrics,
+    column_cpu: &[String],
+    column_gpu: &[String],
+    row: i32,
+) -> (bool, bool) {
+    let mut has_cpu = false;
+    let mut has_gpu = false;
+    for cell in &layout.cells {
+        if cell.row != row {
+            continue;
+        }
+        let (m, is_gpu) = resolve_slot_metric(column_cpu, column_gpu, cell.slot);
+        if m == "None" {
+            continue;
+        }
+        if is_gpu {
+            has_gpu = true;
+        } else {
+            has_cpu = true;
+        }
+    }
+    (has_cpu, has_gpu)
+}
