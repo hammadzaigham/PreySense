@@ -39,6 +39,9 @@ use preysense_core::hardware_runtime::{
 };
 use preysense_core::telemetry::TelemetryDemandTracker;
 use preysense_i18n::Locale;
+use preysense_lighting::devices::{
+    LightingControllerBackends, OemLightingController, Win32HidTransportOpener,
+};
 use preysense_platform::hid::{DeviceChangeKind, HidArrivalHub};
 use preysense_platform::windows::Win32::Foundation::WAIT_OBJECT_0;
 use preysense_platform::windows::Win32::System::Threading::INFINITE;
@@ -54,7 +57,7 @@ use crate::app_state::AppState;
 use crate::cli::SHOW_APP_EVENT_NAME;
 use crate::crash_report::format_startup_failure_report;
 use crate::game_library_view_state::{GameSortEntry, GameStoreKind};
-use crate::hotkey_codes::HotkeyAction;
+use crate::hotkey_codes::{HotkeyAction, HotkeyCoordinator};
 use crate::services::acer_model::read_live_identity;
 use crate::services::app_logger::AppLogSession;
 use crate::services::battery_platform::{
@@ -73,10 +76,14 @@ use crate::services::game_launch_watcher::{
     ForegroundActivation, ForegroundWinEventHook, query_process_image_path,
 };
 use crate::services::hid_arrival_watcher::HidDeviceArrivalWatcher;
+use crate::services::hid_mode_key_loop::HidModeKeyLoop;
+use crate::services::hotkey_host::HotkeyHostSync;
 use crate::services::http_client::ParsedHttpsUrl;
 use crate::services::keyboard_activity::KeyboardActivityMonitor;
+use crate::services::lighting_host::{LightingHost, LightingHostCommand};
 use crate::services::overlay_bridge::OverlayServiceBridge;
 use crate::services::simulator::{HardwareSimulator, SimulatorScenario};
+use crate::services::turbo_key_watcher::TurboKeyWatcher;
 use crate::tray_host::{
     SessionPowerEvent, SingleInstanceGuard, TrayEvent, TrayHost, TrayHostConfig,
 };
@@ -430,6 +437,7 @@ pub struct AppRuntimeCore {
     pub game_session: Arc<GameSessionCoordinator>,
     game_matcher: GameProfileMatcher,
     game_hook: Option<ForegroundWinEventHook>,
+    lighting_host: Option<LightingHost>,
     last_telemetry_demand: TelemetryDemand,
     simulate_mode: bool,
     next_request_id: u64,
@@ -518,6 +526,7 @@ impl AppRuntimeCore {
             game_session: Arc::new(GameSessionCoordinator::new()),
             game_matcher,
             game_hook: None,
+            lighting_host: None,
             last_telemetry_demand: TelemetryDemand::NONE,
             simulate_mode,
             next_request_id: 1,
@@ -846,6 +855,20 @@ impl AppRuntimeCore {
                 query_process_image_path(pid).is_some()
             });
         }
+    }
+
+    fn ensure_lighting_host(&mut self) -> Option<&LightingHost> {
+        if self.simulate_mode {
+            return None;
+        }
+        if self.lighting_host.is_none() {
+            let controller = Arc::new(OemLightingController::new(LightingControllerBackends {
+                hid_opener: Some(Arc::new(Win32HidTransportOpener)),
+                ..Default::default()
+            }));
+            self.lighting_host = Some(LightingHost::new(controller));
+        }
+        self.lighting_host.as_ref()
     }
 
     pub fn has_dashboard_graphics(&self) -> bool {
@@ -1867,11 +1890,38 @@ impl AppRuntimeCore {
                 self.sync_game_watcher_lifecycle();
                 self.sync_open_window_snapshots(WindowSurfaceId::Games);
             }
-            HwViewAction::SetLightingBrightness { percent, .. } => {
+            HwViewAction::SetLightingBrightness { device, percent } => {
                 let clamped = u32::from(percent.min(100));
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     cfg.lighting.mode_brightness = clamped;
                 });
+                let device_key = match device {
+                    crate::views_hw::common::LightingTargetDevice::Keyboard => "keyboard",
+                    crate::views_hw::common::LightingTargetDevice::TurboKey => "turbo_key",
+                    crate::views_hw::common::LightingTargetDevice::CoverLogo => "cover",
+                    crate::views_hw::common::LightingTargetDevice::LightBar => "light_bar",
+                };
+                let matching =
+                    self.store
+                        .snapshot()
+                        .lighting
+                        .devices
+                        .iter()
+                        .find_map(|(id, cfg)| {
+                            id.eq_ignore_ascii_case(device_key).then(|| {
+                                let mut next = cfg.clone();
+                                next.brightness = clamped;
+                                (id.clone(), next)
+                            })
+                        });
+                if let Some((device_id, settings)) = matching
+                    && let Some(host) = self.ensure_lighting_host()
+                {
+                    let _ = host.submit(LightingHostCommand::ApplyDevice {
+                        device_id,
+                        settings: Box::new(settings),
+                    });
+                }
             }
             HwViewAction::SaveLightingModeColor { mode, color } => {
                 let key = format!("{mode:?}");
@@ -1928,6 +1978,9 @@ impl AppRuntimeCore {
                                 .logger()
                                 .warn(&format!("Resume reconciliation reported: {err}"));
                         }
+                        if let Some(host) = self.lighting_host.as_ref() {
+                            let _ = host.submit(LightingHostCommand::ReassertResume);
+                        }
                     }
                 }
                 while let Ok(ev) = events.try_recv() {
@@ -1945,6 +1998,9 @@ impl AppRuntimeCore {
         }
         self.shut_down = true;
         self.game_hook = None;
+        if let Some(host) = self.lighting_host.take() {
+            let _ = host.shutdown();
+        }
         if self.game_session.is_active() {
             let _ = self.restore_active_game_session();
         }
@@ -2010,11 +2066,38 @@ pub fn run_native_app(options: AppHostOptions) -> i32 {
         retain_d3d11_module: false,
         ..TrayHostConfig::default()
     };
-    let Some(tray) = TrayHost::create(tray_cfg) else {
+    let Some(mut tray) = TrayHost::create(tray_cfg) else {
         core.log.logger().critical("Failed to create TrayHost.");
         core.shutdown();
         return 1;
     };
+    let mut hotkey_sync = HotkeyHostSync::default();
+    let mut hid_loop: Option<HidModeKeyLoop> = None;
+    if options.simulate.is_none() {
+        let report =
+            hotkey_sync.sync_from_preferences(&core.store.snapshot().hotkeys, tray.hotkeys_mut());
+        for err in report.errors {
+            core.log
+                .logger()
+                .warn(&format!("Global hotkey registration issue: {err:?}"));
+        }
+        let coordinator = Arc::new(HotkeyCoordinator::default());
+        let turbo_watcher = Arc::new(TurboKeyWatcher::new(Arc::clone(&coordinator)));
+        let mode_tx = tray.event_sender();
+        turbo_watcher.set_on_turbo_key(move |_| {
+            let _ = mode_tx.try_send(TrayEvent::ModeKeyPressed);
+        });
+        let dash_tx = tray.event_sender();
+        match HidModeKeyLoop::start(turbo_watcher, coordinator, move || {
+            let _ = dash_tx.try_send(TrayEvent::ShowDashboard);
+        }) {
+            Ok(loop_handle) => hid_loop = Some(loop_handle),
+            Err(err) => core
+                .log
+                .logger()
+                .warn(&format!("HID mode key watcher unavailable: {err}")),
+        }
+    }
     let wake_handle = instance_guard.wake_event_handle();
 
     if !options.start_minimized {
@@ -2065,6 +2148,11 @@ pub fn run_native_app(options: AppHostOptions) -> i32 {
         }
 
         for evt in tray.drain_events() {
+            if matches!(evt, TrayEvent::HidDeviceChanged { arrived: true })
+                && let Some(loop_handle) = hid_loop.as_ref()
+            {
+                loop_handle.notify_device_arrived();
+            }
             if core.handle_tray_event(evt) {
                 quit = true;
             }
@@ -2075,6 +2163,10 @@ pub fn run_native_app(options: AppHostOptions) -> i32 {
         core.poll_game_events();
     }
 
+    if let Some(mut loop_handle) = hid_loop.take() {
+        let _ = loop_handle.stop();
+    }
+    hotkey_sync.unregister_all(tray.hotkeys_mut());
     drop(tray);
     core.shutdown();
     0
