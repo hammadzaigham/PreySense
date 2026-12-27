@@ -17,7 +17,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use preysense_config::schema::{
-    ConfigurationStore, OverlayOrientation as ConfigOverlayOrientation,
+    ConfigurationStore, GameProfile as ConfigGameProfile,
+    GameStorePlatform as ConfigGameStorePlatform, OverlayOrientation as ConfigOverlayOrientation,
 };
 use preysense_contracts::{
     ApplicationTheme, CommandEnvelope, FanCommand, HardwareBackendError, HardwareCommand,
@@ -26,6 +27,11 @@ use preysense_contracts::{
 };
 use preysense_core::battery::{BatteryPowerReader, BatteryService};
 use preysense_core::display::DisplayManager;
+use preysense_core::games::matcher::GameProfileMatcher;
+use preysense_core::games::profile::{
+    GameProfile as CoreGameProfile, GameStorePlatform as CoreGameStorePlatform,
+};
+use preysense_core::games::session::{GameSessionCoordinator, GlobalTuningSnapshot};
 use preysense_core::hardware_runtime::{
     BoxBatteryConfigStore, BoxBatterySleepGuard, BoxBatteryTelemetrySource, BoxBatteryWmiTransport,
     BoxDisplayOsAdapter, HardwareRuntime, HardwareRuntimeConfig, HardwareRuntimeFactory,
@@ -63,7 +69,9 @@ use crate::services::config_sync::{
 };
 use crate::services::display_platform::Win32DisplayOsAdapter;
 use crate::services::fan_window_telemetry::FanWindowTelemetry;
-use crate::services::game_launch_watcher::ForegroundWinEventHook;
+use crate::services::game_launch_watcher::{
+    ForegroundActivation, ForegroundWinEventHook, query_process_image_path,
+};
 use crate::services::hid_arrival_watcher::HidDeviceArrivalWatcher;
 use crate::services::http_client::ParsedHttpsUrl;
 use crate::services::keyboard_activity::KeyboardActivityMonitor;
@@ -253,6 +261,59 @@ fn non_empty_opt(value: String) -> Option<String> {
     }
 }
 
+fn config_profile_to_core(g: &ConfigGameProfile) -> CoreGameProfile {
+    CoreGameProfile {
+        id: g.id.clone(),
+        executable_path: g.executable_path.clone(),
+        display_name: g.display_name.clone(),
+        power_mode: g.power_mode,
+        enabled: g.enabled,
+        is_favorite: g.is_favorite,
+        date_added_unix_ms: None,
+        last_played_unix_ms: None,
+        apply_fan_override: g.apply_fan_override,
+        fan_mode: g.fan_mode,
+        apply_cpu_limits: g.apply_cpu_limits,
+        cpu_pl1_watts: g.cpu_pl1_watts.and_then(|v| i32::try_from(v).ok()),
+        cpu_pl2_watts: g.cpu_pl2_watts.and_then(|v| i32::try_from(v).ok()),
+        tau_seconds: g.tau_seconds.and_then(|v| i32::try_from(v).ok()),
+        apply_gpu_limits: g.apply_gpu_limits,
+        gpu_power_cap_watts: g.gpu_power_cap_watts.and_then(|v| i32::try_from(v).ok()),
+        apply_cpu_boost: g.apply_cpu_boost,
+        cpu_boost_mode: g.cpu_boost_mode.map(i32::from),
+        apply_cpu_processor_policy: g.apply_cpu_processor_policy,
+        cpu_p_core_max_frequency_mhz: g
+            .cpu_p_core_max_frequency_mhz
+            .and_then(|v| i32::try_from(v).ok()),
+        cpu_e_core_max_frequency_mhz: g
+            .cpu_e_core_max_frequency_mhz
+            .and_then(|v| i32::try_from(v).ok()),
+        runtime_executables: g.runtime_executables.clone(),
+        launch_target: g.launch_target.clone(),
+        launch_arguments: g.launch_arguments.clone(),
+        working_directory: g.working_directory.clone(),
+        run_as_administrator: g.run_as_administrator,
+        steam_app_id: g.steam_app_id,
+        store: g.store.map(|s| match s {
+            ConfigGameStorePlatform::Epic => CoreGameStorePlatform::Epic,
+            ConfigGameStorePlatform::Gog => CoreGameStorePlatform::Gog,
+            ConfigGameStorePlatform::Xbox => CoreGameStorePlatform::Xbox,
+            ConfigGameStorePlatform::Steam => CoreGameStorePlatform::Steam,
+            ConfigGameStorePlatform::Standalone => CoreGameStorePlatform::Standalone,
+        }),
+        store_id: g.store_id.clone(),
+        install_directory: g.install_directory.clone(),
+        custom_artwork_path: g.custom_artwork_path.clone(),
+        cached_artwork_path: g.cached_artwork_path.clone(),
+        cached_landscape_artwork_path: g.cached_landscape_artwork_path.clone(),
+    }
+}
+
+fn build_game_matcher(profiles: &[ConfigGameProfile]) -> GameProfileMatcher {
+    let core_profiles: Vec<CoreGameProfile> = profiles.iter().map(config_profile_to_core).collect();
+    GameProfileMatcher::new(&core_profiles, false)
+}
+
 impl HardwareBackendSlot {
     fn open_production_lazy_with_product(
         store: Arc<ConfigurationStore>,
@@ -366,6 +427,8 @@ pub struct AppRuntimeCore {
     pub keyboard_activity: Arc<KeyboardActivityMonitor>,
     pub hid_hub: Arc<HidArrivalHub>,
     pub hid_arrival: HidDeviceArrivalWatcher,
+    pub game_session: Arc<GameSessionCoordinator>,
+    game_matcher: GameProfileMatcher,
     game_hook: Option<ForegroundWinEventHook>,
     last_telemetry_demand: TelemetryDemand,
     simulate_mode: bool,
@@ -437,6 +500,7 @@ impl AppRuntimeCore {
         ));
         let hid_hub = Arc::new(HidArrivalHub::new());
         let hid_arrival = HidDeviceArrivalWatcher::new_passive(Arc::clone(&hid_hub));
+        let game_matcher = build_game_matcher(&cfg.games.profiles);
 
         Ok(Self {
             store,
@@ -451,6 +515,8 @@ impl AppRuntimeCore {
             keyboard_activity,
             hid_hub,
             hid_arrival,
+            game_session: Arc::new(GameSessionCoordinator::new()),
+            game_matcher,
             game_hook: None,
             last_telemetry_demand: TelemetryDemand::NONE,
             simulate_mode,
@@ -461,13 +527,27 @@ impl AppRuntimeCore {
 
     fn compute_telemetry_demand(&self) -> TelemetryDemand {
         let mut demand = TelemetryDemand::NONE;
-        if self.windows.dashboard.as_ref().is_some_and(|w| w.is_visible()) {
+        if self
+            .windows
+            .dashboard
+            .as_ref()
+            .is_some_and(|w| w.is_visible())
+        {
             demand = demand.union(TelemetryDemand::MAIN_WINDOW);
         }
-        if self.windows.battery.as_ref().is_some_and(|w| w.is_visible()) {
+        if self
+            .windows
+            .battery
+            .as_ref()
+            .is_some_and(|w| w.is_visible())
+        {
             demand = demand.union(TelemetryDemand::BATTERY_WINDOW);
         }
-        if self.windows.fan_curve.as_ref().is_some_and(|w| w.is_visible())
+        if self
+            .windows
+            .fan_curve
+            .as_ref()
+            .is_some_and(|w| w.is_visible())
             || self
                 .windows
                 .native_ec_stage_editor
@@ -476,7 +556,12 @@ impl AppRuntimeCore {
         {
             demand = demand.union(TelemetryDemand::FAN_WINDOW);
         }
-        if self.windows.metrics.as_ref().is_some_and(|w| w.is_visible()) {
+        if self
+            .windows
+            .metrics
+            .as_ref()
+            .is_some_and(|w| w.is_visible())
+        {
             demand = demand.union(TelemetryDemand::METRICS_WINDOW);
         }
         if self.overlay.is_active() {
@@ -492,7 +577,10 @@ impl AppRuntimeCore {
         }
         self.last_telemetry_demand = demand;
         {
-            let mut tracker = self.demand_tracker.lock().unwrap_or_else(|e| e.into_inner());
+            let mut tracker = self
+                .demand_tracker
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             tracker.set_consumer(
                 TelemetryDemand::MAIN_WINDOW,
                 demand.contains(TelemetryDemand::MAIN_WINDOW),
@@ -543,10 +631,12 @@ impl AppRuntimeCore {
     }
 
     fn sync_game_watcher_lifecycle(&mut self) {
+        let profiles = self.store.snapshot().games.profiles.clone();
+        self.game_matcher = build_game_matcher(&profiles);
         if self.simulate_mode {
             return;
         }
-        let has_profiles = !self.store.snapshot().games.profiles.is_empty();
+        let has_profiles = !profiles.is_empty();
         if has_profiles && self.game_hook.is_none() {
             match ForegroundWinEventHook::install() {
                 Ok(hook) => self.game_hook = Some(hook),
@@ -557,6 +647,204 @@ impl AppRuntimeCore {
             }
         } else if !has_profiles && self.game_hook.is_some() {
             self.game_hook = None;
+        }
+    }
+
+    fn apply_game_profile_settings(&mut self, profile: &CoreGameProfile) {
+        let now_ms = now_ns() / 1_000_000;
+        if let Some(mode) = power_mode_from_u8(profile.power_mode) {
+            if let Some(env) = self.state.request_power_mode(mode, now_ms) {
+                self.dispatch_envelope(env, now_ms);
+            } else {
+                self.send_command(HardwareCommand::SetPowerMode(mode), Some("power_mode"));
+            }
+        }
+        if profile.apply_cpu_limits
+            && (profile.cpu_pl1_watts.is_some() || profile.cpu_pl2_watts.is_some())
+        {
+            self.send_command(
+                HardwareCommand::SetCpuPowerLimits {
+                    pl1_watts: profile.cpu_pl1_watts.and_then(|v| u32::try_from(v).ok()),
+                    pl2_watts: profile.cpu_pl2_watts.and_then(|v| u32::try_from(v).ok()),
+                    tau_seconds: profile.tau_seconds.and_then(|v| u32::try_from(v).ok()),
+                },
+                Some("cpu_power_limits"),
+            );
+        }
+        if profile.apply_gpu_limits && profile.gpu_power_cap_watts.is_some() {
+            self.send_command(
+                HardwareCommand::SetGpuPowerCapWatts(
+                    profile
+                        .gpu_power_cap_watts
+                        .and_then(|v| u32::try_from(v).ok()),
+                ),
+                Some("gpu_power_cap"),
+            );
+        }
+        if profile.apply_fan_override {
+            self.send_command(
+                HardwareCommand::Fan(FanCommand::SetMode(profile.fan_mode)),
+                Some("fan_mode"),
+            );
+        }
+    }
+
+    fn restore_active_game_session(&mut self) -> bool {
+        let Some(captured) = self.game_session.captured_global_config() else {
+            return true;
+        };
+        let active_profile = self.game_session.active_profile();
+        let restore_mode = power_mode_from_u8(captured.power_mode);
+        let session = Arc::clone(&self.game_session);
+        session.restore_with(true, || {
+            if let Some(mode) = restore_mode {
+                self.send_command(HardwareCommand::SetPowerMode(mode), Some("power_mode"));
+            }
+            if active_profile.as_ref().is_some_and(|p| p.apply_cpu_limits)
+                && (captured.cpu_pl1_watts > 0 || captured.cpu_pl2_watts > 0)
+            {
+                self.send_command(
+                    HardwareCommand::SetCpuPowerLimits {
+                        pl1_watts: u32::try_from(captured.cpu_pl1_watts)
+                            .ok()
+                            .filter(|v| *v > 0),
+                        pl2_watts: u32::try_from(captured.cpu_pl2_watts)
+                            .ok()
+                            .filter(|v| *v > 0),
+                        tau_seconds: u32::try_from(captured.cpu_tau_seconds)
+                            .ok()
+                            .filter(|v| *v > 0),
+                    },
+                    Some("cpu_power_limits"),
+                );
+            }
+            if active_profile.as_ref().is_some_and(|p| p.apply_gpu_limits) {
+                self.send_command(
+                    HardwareCommand::SetGpuPowerCapWatts(
+                        captured
+                            .gpu_power_limit_watts
+                            .and_then(|v| u32::try_from(v).ok()),
+                    ),
+                    Some("gpu_power_cap"),
+                );
+            }
+            if active_profile
+                .as_ref()
+                .is_some_and(|p| p.apply_fan_override)
+            {
+                self.send_command(
+                    HardwareCommand::Fan(FanCommand::SetMode(captured.fan_mode)),
+                    Some("fan_mode"),
+                );
+            }
+            true
+        })
+    }
+
+    /// Processes one foreground window activation against enabled game profiles.
+    /// Alt-tabbing away keeps the session active while the game PID remains alive;
+    /// once the active game process exits, the pre-game baseline is restored.
+    pub fn handle_foreground_activation_with(
+        &mut self,
+        activation: &ForegroundActivation,
+        is_pid_alive: impl Fn(u32) -> bool,
+    ) {
+        let path_str = activation.executable_path.to_string_lossy();
+        let matched = self
+            .game_matcher
+            .match_executable(Some(path_str.as_ref()))
+            .cloned();
+        if let Some(profile) = matched {
+            if self.game_session.is_active() {
+                let prev_pid = self.game_session.process_id();
+                let same_profile = self
+                    .game_session
+                    .active_profile()
+                    .as_ref()
+                    .is_some_and(|p| p.id == profile.id);
+                if same_profile && prev_pid == activation.process_id {
+                    return;
+                }
+                if same_profile {
+                    let _ = self.game_session.try_handoff(
+                        prev_pid,
+                        activation.process_id,
+                        None,
+                        Some(path_str.as_ref()),
+                    );
+                    return;
+                }
+                let _ = self.game_session.try_handoff(
+                    prev_pid,
+                    activation.process_id,
+                    None,
+                    Some(path_str.as_ref()),
+                );
+                self.game_session.update_active_profile(&profile);
+                self.apply_game_profile_settings(&profile);
+            } else {
+                let captured = GlobalTuningSnapshot {
+                    power_mode: self.state.active_mode.to_wmi_byte(),
+                    cpu_pl1_watts: self
+                        .backend
+                        .simulator()
+                        .map_or(0, |s| s.cpu_pl1_watts as i32),
+                    cpu_pl2_watts: self
+                        .backend
+                        .simulator()
+                        .map_or(0, |s| s.cpu_pl2_watts as i32),
+                    cpu_tau_seconds: 0,
+                    cpu_boost_mode: 1,
+                    gpu_power_limit_watts: self
+                        .backend
+                        .simulator()
+                        .and_then(|s| s.gpu_power_cap_watts.map(|v| v as i32)),
+                    fan_mode: preysense_contracts::FanControlMode::Auto,
+                };
+                if self.game_session.try_begin(
+                    &profile,
+                    activation.process_id,
+                    None,
+                    Some(path_str.as_ref()),
+                    Some(captured),
+                ) {
+                    self.game_session.complete_activation();
+                    self.apply_game_profile_settings(&profile);
+                }
+            }
+            if self
+                .windows
+                .dashboard
+                .as_ref()
+                .is_some_and(|w| w.is_visible())
+            {
+                self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+            }
+        } else if self.game_session.is_active() {
+            let active_pid = self.game_session.process_id();
+            if active_pid != 0 && !is_pid_alive(active_pid) {
+                let _ = self.restore_active_game_session();
+                if self
+                    .windows
+                    .dashboard
+                    .as_ref()
+                    .is_some_and(|w| w.is_visible())
+                {
+                    self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+                }
+            }
+        }
+    }
+
+    pub fn poll_game_events(&mut self) {
+        let Some(hook) = self.game_hook.as_ref() else {
+            return;
+        };
+        let events = hook.drain();
+        for activation in events {
+            self.handle_foreground_activation_with(&activation, |pid| {
+                query_process_image_path(pid).is_some()
+            });
         }
     }
 
@@ -1028,10 +1316,20 @@ impl AppRuntimeCore {
                 }
                 let demand = self.sync_telemetry_demand();
                 self.refresh_telemetry_for_demand(demand);
-                if self.windows.dashboard.as_ref().is_some_and(|w| w.is_visible()) {
+                if self
+                    .windows
+                    .dashboard
+                    .as_ref()
+                    .is_some_and(|w| w.is_visible())
+                {
                     self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
                 }
-                if self.windows.battery.as_ref().is_some_and(|w| w.is_visible()) {
+                if self
+                    .windows
+                    .battery
+                    .as_ref()
+                    .is_some_and(|w| w.is_visible())
+                {
                     self.sync_open_window_snapshots(WindowSurfaceId::Battery);
                 }
             }
@@ -1647,6 +1945,9 @@ impl AppRuntimeCore {
         }
         self.shut_down = true;
         self.game_hook = None;
+        if self.game_session.is_active() {
+            let _ = self.restore_active_game_session();
+        }
         self.fan_window_telemetry.dispose();
         self.windows.close_all();
         self.overlay.shutdown();
@@ -1771,6 +2072,7 @@ pub fn run_native_app(options: AppHostOptions) -> i32 {
         if core.drain_window_actions() {
             quit = true;
         }
+        core.poll_game_events();
     }
 
     drop(tray);
@@ -1901,6 +2203,112 @@ mod tests {
         // Zero-demand refresh must be a no-op with zero hardware probes.
         core.refresh_telemetry_for_demand(TelemetryDemand::NONE);
         assert!(core.state.latest_telemetry.is_none());
+        core.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn foreground_activation_applies_game_mode_keeps_on_alt_tab_and_restores_on_exit() {
+        let dir = std::env::temp_dir().join(format!(
+            "preysense_app_host_game_session_{}_{}",
+            std::process::id(),
+            now_ns()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+
+        let opts = AppHostOptions {
+            start_minimized: true,
+            simulate: Some(SimulatorScenario::Phn16s71),
+            config_path: dir.join("preysense.json"),
+            log_dir: Some(dir.clone()),
+        };
+        let mut core = AppRuntimeCore::open(&opts).expect("open core");
+        core.state.active_mode = PowerMode::Balanced;
+        core.store
+            .update(|cfg| {
+                let alpha: ConfigGameProfile = serde_json::from_value(serde_json::json!({
+                    "Id": "game-a",
+                    "ExecutablePath": r"C:\Games\Alpha\Alpha.exe",
+                    "DisplayName": "Alpha",
+                    "PowerMode": PowerMode::Turbo.to_wmi_byte(),
+                    "Enabled": true,
+                    "ApplyCpuLimits": true,
+                    "CpuPl1Watts": 110,
+                    "CpuPl2Watts": 70
+                }))
+                .expect("alpha profile");
+                let beta: ConfigGameProfile = serde_json::from_value(serde_json::json!({
+                    "Id": "game-b",
+                    "ExecutablePath": r"C:\Games\Beta\Beta.exe",
+                    "DisplayName": "Beta",
+                    "PowerMode": PowerMode::Performance.to_wmi_byte(),
+                    "Enabled": true
+                }))
+                .expect("beta profile");
+                cfg.games.profiles.push(alpha);
+                cfg.games.profiles.push(beta);
+            })
+            .expect("seed profiles");
+        core.sync_game_watcher_lifecycle();
+
+        // Game A launch applies Turbo and independent PL1/PL2.
+        core.handle_foreground_activation_with(
+            &ForegroundActivation {
+                process_id: 1001,
+                executable_path: PathBuf::from(r"C:\Games\Alpha\Alpha.exe"),
+            },
+            |_| true,
+        );
+        assert!(core.game_session.is_active());
+        assert_eq!(core.state.active_mode, PowerMode::Turbo);
+        assert_eq!(core.backend.simulator().expect("sim").cpu_pl1_watts, 110);
+        assert_eq!(core.backend.simulator().expect("sim").cpu_pl2_watts, 70);
+
+        // Alt-tab while Game A PID is still alive preserves the session.
+        core.handle_foreground_activation_with(
+            &ForegroundActivation {
+                process_id: 2002,
+                executable_path: PathBuf::from(r"C:\Windows\explorer.exe"),
+            },
+            |pid| pid == 1001,
+        );
+        assert!(core.game_session.is_active());
+        assert_eq!(core.state.active_mode, PowerMode::Turbo);
+
+        // Switch directly to Game B: keeps original pre-game baseline (Balanced).
+        core.handle_foreground_activation_with(
+            &ForegroundActivation {
+                process_id: 3003,
+                executable_path: PathBuf::from(r"C:\Games\Beta\Beta.exe"),
+            },
+            |pid| pid == 3003,
+        );
+        assert_eq!(
+            core.game_session
+                .active_profile()
+                .as_ref()
+                .map(|p| p.id.as_str()),
+            Some("game-b")
+        );
+        assert_eq!(
+            core.game_session
+                .captured_global_config()
+                .map(|g| g.power_mode),
+            Some(PowerMode::Balanced.to_wmi_byte())
+        );
+
+        // Game B exit (PID no longer alive) restores Balanced.
+        core.handle_foreground_activation_with(
+            &ForegroundActivation {
+                process_id: 2002,
+                executable_path: PathBuf::from(r"C:\Windows\explorer.exe"),
+            },
+            |_| false,
+        );
+        assert!(!core.game_session.is_active());
+        assert_eq!(core.state.active_mode, PowerMode::Balanced);
+
         core.shutdown();
         let _ = fs::remove_dir_all(&dir);
     }
