@@ -1,6 +1,6 @@
 # PreySense App Map
 
-Start with [AGENTS.md](AGENTS.md) and [DESIGN.md](DESIGN.md). This map connects each user-visible surface to the code that owns it. The desktop app is WPF. Build and release commands are in the [README](README.md#build-from-source) and [publication guide](docs/release-publication.md).
+Start with [AGENTS.md](AGENTS.md) and [DESIGN.md](DESIGN.md). Maps each screen to the code that owns it.
 
 ## Entry points and ownership
 
@@ -31,5 +31,5 @@ Start with [AGENTS.md](AGENTS.md) and [DESIGN.md](DESIGN.md). This map connects 
 ## Edit and verify
 
 - For layout and interaction, reuse [shared controls](PreySense.Frontend/Controls/), [styles](PreySense.Frontend/Styles/), and [WindowTitleBar](PreySense.Frontend/Controls/WindowTitleBar.xaml). Hardware sliders use [SettingSliderRow](PreySense.Frontend/Controls/SettingSliderRow.xaml) and [SliderDebounce](PreySense.Frontend/Services/SliderDebounce.cs) for draft and committed values.
-- Text goes in the six [RESX files](PreySense.Frontend/Localization/README.md). Application settings go through [ConfigurationService](PreySense.Core/Configuration/ConfigurationService.cs) and [PreySenseConfig](PreySense.Core/Configuration/PreySenseConfig.cs). See the [Schema 4 reference](docs/configuration_json.md) for persisted behavior.
+- Text goes in the seven [RESX files](PreySense.Frontend/Localization/README.md). Application settings go through [ConfigurationService](PreySense.Core/Configuration/ConfigurationService.cs) and [PreySenseConfig](PreySense.Core/Configuration/PreySenseConfig.cs). See [configuration_json.md](docs/configuration_json.md).
 - Search `AutomationProperties.AutomationId` to find a control quickly, then follow its `Click`, `Command`, or `Binding`. Use [UiAutomation.ps1](tools/ui/UiAutomation.ps1) to inspect windows and controls on a running build. WPF tests start with [SettingsWindowInitializationTests](PreySense.Tests/SettingsWindowInitializationTests.cs) and [WindowVisibilitySessionTests](PreySense.Tests/WindowVisibilitySessionTests.cs).

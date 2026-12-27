@@ -40,7 +40,7 @@ Main overview: [README](../README.md).
 | [RaptorSense Integration](architecture/raptorsense-upstream-integration.md) | Licensing notes, lighting engine origins, and upstream PR drafts |
 | [Consolidation Status](architecture/consolidation-ledger.md) · [Executable Size](architecture/production-footprint.md) | Architecture cleanup status and release file size breakdown |
 | [Translation Layout Checks](localization-truncation-inventory.md) | Text fit checks across all supported languages |
-| [App Map](../App%20map.md) | Window-by-window overview of the UI, services, and UI tests |
+| [App Map](../APP%20MAP.md) | Window-by-window overview of the UI, services, and UI tests |
 
 ## Releases & diagnostics
 
