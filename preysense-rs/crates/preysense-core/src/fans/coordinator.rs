@@ -467,11 +467,14 @@ impl FanHardwareAdapter for ZpcFanAdapter {
         factory: &FactoryFanTable,
     ) -> Result<Vec<u8>, String> {
         let stages = profile.resolve_native_stages(factory);
+        if stages.len() < ZpcFanTableCompiler::WRITABLE_STAGE_COUNT {
+            return Err("ZPC Firmware requires all normal stages.".into());
+        }
         let zpc = ZpcFanTable {
             stages: factory.stages.clone(),
         };
         ZpcFanTableCompiler::try_compile_stages(
-            &stages[..stages.len().min(ZpcFanTableCompiler::WRITABLE_STAGE_COUNT)],
+            &stages[..ZpcFanTableCompiler::WRITABLE_STAGE_COUNT],
             &zpc,
             true,
         )
@@ -1641,5 +1644,75 @@ mod tests {
         sim.reset(1);
         assert_eq!(sim.step(40, 30).0, 1); // fall_counter = 1 < 2
         assert_eq!(sim.step(40, 30).0, 0); // fall_counter = 2 -> drops to stage 0
+    }
+
+    #[test]
+    fn audit_regression_tests_for_compass_zgrj_zpc_and_curve_follower() {
+        // Compass compile_from_native_stages rejects transition_counter == 0 (matches C# 1..=255).
+        let c_factory = FactoryFanReference::create_compass_table(0x01, None).unwrap();
+        let mut c_stages = FanCurveProfile::default_native_stages(&c_factory);
+        c_stages[0].transition_counter = 0;
+        assert!(CompassFanTableCompiler::compile_from_native_stages(&c_stages).is_err());
+
+        // ZgrjSoftwareFanController clamps stored & returned targets to max RPM so next clamped tick is a no-op.
+        let mut zgrj = ZgrjSoftwareFanController::new(FakeZgrjTransport {
+            auto_calls: 0,
+            apply_calls: 0,
+            restore_calls: 0,
+        });
+        let r1 = zgrj.apply_targets(0x01, 9000, 8000, 2, 6436, 6100, false);
+        assert!(r1.succeeded && r1.wrote_hardware);
+        assert_eq!(r1.cpu_target_rpm, 6436);
+        assert_eq!(r1.gpu_target_rpm, 6100);
+        let r2 = zgrj.apply_targets(0x01, 6436, 6100, 2, 6436, 6100, true);
+        assert!(r2.succeeded && !r2.wrote_hardware);
+        assert_eq!(r2.cpu_target_rpm, 6436);
+        assert_eq!(r2.gpu_target_rpm, 6100);
+
+        // ZpcFanAdapter::try_encode_firmware_profile rejects fewer than 10 normal stages.
+        let zpc_adapter = ZpcFanAdapter::new();
+        let zpc = ZpcFanReference::get_factory_table(0, 0).unwrap();
+        let zpc_factory = zpc.to_factory_fan_table(0x05, 0, 0);
+        let mut incomplete = FanCurveProfile::generic_default();
+        incomplete.native_stages =
+            Some(FanCurveProfile::default_native_stages(&zpc_factory)[..3].to_vec());
+        assert!(
+            zpc_adapter
+                .try_encode_firmware_profile(&incomplete, &zpc_factory)
+                .is_err()
+        );
+
+        // FanCurveFollower::evaluate_absolute_rpm_profile preserves separate gpu_cooling_percent.
+        let mut follower = FanCurveFollower::new();
+        let mut profile = FanCurveProfile::generic_default();
+        profile.software_cooling_points = vec![
+            SoftwareCoolingPoint {
+                cpu_temp_c: 40,
+                gpu_temp_c: 40,
+                cooling_percent: 20,
+                gpu_cooling_percent: Some(50),
+                ..Default::default()
+            },
+            SoftwareCoolingPoint {
+                cpu_temp_c: 80,
+                gpu_temp_c: 80,
+                cooling_percent: 60,
+                gpu_cooling_percent: Some(100),
+                ..Default::default()
+            },
+        ];
+        // At 60 C (pos = 0.5): CPU demand = 40% (2400 RPM), GPU demand = 75% (3750 RPM).
+        let (cpu_rpm, gpu_rpm, stage) = follower.evaluate_absolute_rpm_profile(
+            60,
+            40,
+            &profile,
+            0,
+            6000,
+            0,
+            5000,
+            1000,
+            SoftwareGpuThermalPolicy::ExcludeAsleep,
+        );
+        assert_eq!((cpu_rpm, gpu_rpm, stage), (2400, 3750, 1));
     }
 }

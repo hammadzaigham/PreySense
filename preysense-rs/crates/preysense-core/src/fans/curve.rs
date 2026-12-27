@@ -446,7 +446,33 @@ impl FanCurveFollower {
         let eff_cpu = update_effective_temp(actual_cpu, &mut self.cpu_effective_temp, hyst);
 
         let has_abs = shared[0].cpu_target_rpm.is_some();
-        let (raw_cpu, raw_gpu, stage) = if exclude_gpu {
+        let (raw_cpu, raw_gpu, stage) = if !has_abs && has_separate_demand(shared) {
+            let (pos, st) = if exclude_gpu {
+                self.gpu_effective_temp = None;
+                evaluate_cooling_position(shared, eff_cpu, false)
+            } else {
+                let eff_gpu = update_effective_temp(actual_gpu, &mut self.gpu_effective_temp, hyst);
+                shared_cooling_position(shared, eff_cpu, eff_gpu)
+            };
+            let left = pos as usize;
+            let right = (left + 1).min(shared.len() - 1);
+            let frac = pos - left as f64;
+            let cpu_demand = round_away_from_zero(
+                shared[left].demand(false) as f64
+                    + (shared[right].demand(false) - shared[left].demand(false)) as f64 * frac,
+            );
+            let gpu_demand = round_away_from_zero(
+                shared[left].demand(true) as f64
+                    + (shared[right].demand(true) - shared[left].demand(true)) as f64 * frac,
+            );
+            (
+                round_away_from_zero(safe_max_cpu as f64 * cpu_demand as f64 / 100.0)
+                    .clamp(safe_min_cpu, safe_max_cpu),
+                round_away_from_zero(safe_max_gpu as f64 * gpu_demand as f64 / 100.0)
+                    .clamp(safe_min_gpu, safe_max_gpu),
+                st,
+            )
+        } else if exclude_gpu {
             self.gpu_effective_temp = None;
             if has_abs {
                 let (pos, st) = evaluate_cooling_position(shared, eff_cpu, false);

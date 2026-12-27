@@ -329,7 +329,9 @@ impl DemandScheduler {
 
         let count = due.len();
         for (id, name) in due {
-            runner(id, &name);
+            // Isolate panicking callbacks so one failure cannot drop remaining due tasks
+            // or terminate the shared scheduler thread.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| runner(id, &name)));
         }
         count
     }
@@ -351,7 +353,6 @@ impl DemandScheduler {
             .name("preysense-scheduler".into())
             .spawn(move || {
                 loop {
-                    let now_ms = self.clock.monotonic_nanos() / 1_000_000;
                     let delay = {
                         let (lock, cv) = &*self.inner;
                         let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -359,6 +360,7 @@ impl DemandScheduler {
                             if guard.shutdown {
                                 return;
                             }
+                            let now_ms = self.clock.monotonic_nanos() / 1_000_000;
                             let earliest = guard
                                 .tasks
                                 .values()
@@ -492,5 +494,58 @@ mod tests {
             .transition_subsystem("overlay", SubsystemLifecycleState::Stopped)
             .unwrap();
         assert!(sched.subsystems_holding_resources().is_empty());
+    }
+
+    #[test]
+    fn spawned_scheduler_refreshes_now_after_idle_and_survives_callback_panic() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let clock = Arc::new(FakeClock::new(0, 1_700_000_000_000));
+        let sched = DemandScheduler::new(clock.clone());
+        let first = sched.register_task(
+            "panic-first",
+            TaskSchedule::CoalescedDebounced { debounce_ms: 10 },
+            TelemetryDemand::NONE,
+        );
+        let second = sched.register_task(
+            "after-panic",
+            TaskSchedule::CoalescedDebounced { debounce_ms: 10 },
+            TelemetryDemand::NONE,
+        );
+
+        let ran = Arc::new(AtomicUsize::new(0));
+        let ran_clone = ran.clone();
+        let handle = sched
+            .clone()
+            .spawn(move |_, name| {
+                if name == "panic-first" {
+                    panic!("simulated callback panic");
+                }
+                ran_clone.fetch_add(1, Ordering::SeqCst);
+            })
+            .unwrap();
+
+        // Advance clock dramatically while the worker thread sleeps idle at t = 0.
+        std::thread::sleep(Duration::from_millis(20));
+        clock.advance_ms(600_000);
+        sched.mark_dirty("panic-first").unwrap();
+        sched.mark_dirty("after-panic").unwrap();
+        // Advance past the 10 ms debounce (far less than the 600 s idle gap).
+        clock.advance_ms(20);
+        // Trigger a condvar wakeup so the worker re-evaluates with the FakeClock advanced.
+        sched.set_telemetry_demand(TelemetryDemand::MAIN_WINDOW);
+
+        for _ in 0..100 {
+            if ran.load(Ordering::SeqCst) >= 1 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        sched.request_shutdown();
+        handle.join().unwrap();
+        assert_eq!(sched.task_run_count(first), Some(1));
+        assert_eq!(sched.task_run_count(second), Some(1));
+        assert_eq!(ran.load(Ordering::SeqCst), 1);
     }
 }
