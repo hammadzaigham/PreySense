@@ -4,8 +4,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 pub mod cli;
+pub mod dashboard_view_state;
 pub mod diagnostic_sanitizer;
 pub mod diagnostics_view_state;
+pub mod fan_editor_state;
 pub mod formatting;
 pub mod game_library_view_state;
 pub mod hotkey_codes;
@@ -17,6 +19,7 @@ pub mod slider_debounce;
 pub mod startup_task;
 pub mod theme_choices;
 pub mod throttle_reasons;
+pub mod tuning_view_state;
 pub mod update_policy;
 pub mod visibility;
 pub mod window_coordinator;
