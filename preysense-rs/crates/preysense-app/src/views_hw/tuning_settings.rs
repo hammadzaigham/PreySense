@@ -16,8 +16,8 @@ use crate::automation_ids;
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, finish_uia_root, push_uia_node,
-    standard_content_rect,
+    HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar, finish_uia_root,
+    push_close_button_uia, push_uia_node, standard_content_rect,
 };
 
 /// View state for `TuningSettings.Window`.
@@ -42,7 +42,9 @@ impl Default for TuningSettingsView {
 impl TuningSettingsView {
     pub fn new() -> Self {
         let title_bar = super::common::title_bar_for(automation_ids::tuning::SETTINGS_WINDOW);
-        let mut slider = SettingSliderRow::new("AC Adapter Power Limit", 0.0, 4.0, 0.0);
+        let presets = vec![135, 180, 230, 330];
+        let max_idx = presets.len().saturating_sub(1) as f64;
+        let mut slider = SettingSliderRow::new("AC Adapter Power Limit", 0.0, max_idx, 0.0);
         slider.small_change = 1.0;
         slider.large_change = 1.0;
         slider.drag_snap_step = 1.0;
@@ -51,7 +53,7 @@ impl TuningSettingsView {
         slider.automation_id = "TuningSettings.AdapterPowerLimitSlider".to_string();
         Self {
             title_bar,
-            adapter_limit_presets_watts: vec![135, 180, 230, 330],
+            adapter_limit_presets_watts: presets,
             adapter_limit_slider: slider,
             can_change_adapter_limit: true,
             usb_c_pd_active: false,
@@ -62,6 +64,9 @@ impl TuningSettingsView {
     }
 
     pub fn select_preset_index(&mut self, idx: usize) {
+        if self.adapter_limit_presets_watts.is_empty() {
+            return;
+        }
         let max_idx = self.adapter_limit_presets_watts.len().saturating_sub(1);
         let clamped = idx.min(max_idx);
         self.adapter_limit_slider.max = max_idx as f64;
@@ -74,13 +79,23 @@ impl TuningSettingsView {
     }
 
     pub fn step_preset(&mut self, delta: i32, now: Instant) -> Option<usize> {
-        if !self.can_change_adapter_limit || self.usb_c_pd_active {
+        if !self.can_change_adapter_limit
+            || self.usb_c_pd_active
+            || self.adapter_limit_presets_watts.is_empty()
+        {
             return None;
         }
+        let max_idx = self.adapter_limit_presets_watts.len().saturating_sub(1);
+        self.adapter_limit_slider.max = max_idx as f64;
+        self.adapter_limit_slider.draft_value = self
+            .adapter_limit_slider
+            .draft_value
+            .clamp(0.0, max_idx as f64);
         let next = self.adapter_limit_slider.step_by(delta, now, true)?.round() as usize;
+        let clamped = next.min(max_idx);
         self.pending_actions
-            .push(HwViewAction::SetAdapterPowerLimitPreset(next));
-        Some(next)
+            .push(HwViewAction::SetAdapterPowerLimitPreset(clamped));
+        Some(clamped)
     }
 
     pub fn active_preset_label(&self) -> String {
@@ -144,6 +159,14 @@ impl HwViewSurface for TuningSettingsView {
                 None,
             );
         }
+        push_close_button_uia(
+            store,
+            root_id,
+            &mut children,
+            automation_ids::tuning::SETTINGS_WINDOW,
+            ctx,
+            origin_px,
+        );
         finish_uia_root(
             store,
             root_id,
@@ -168,7 +191,14 @@ impl HwViewSurface for TuningSettingsView {
             bounds.width,
             SpacingTokens::TITLE_BAR_HEIGHT,
         );
-        self.title_bar.draw(canvas, bar, theme, loc)?;
+        draw_localized_title_bar(
+            &self.title_bar,
+            canvas,
+            bar,
+            theme,
+            loc,
+            ctx.tr(StringKey::Tuning_Settings),
+        )?;
 
         let card_h =
             (bounds.bottom() - bar.bottom() - SpacingTokens::WINDOW_CONTENT_MARGIN.vertical())
@@ -237,5 +267,17 @@ mod tests {
             PxRect::new(0, 0, 460, 140),
         );
         assert!(store.get(1102).is_none());
+    }
+
+    #[test]
+    fn adapter_limit_stepper_bounds_to_actual_preset_count() {
+        let mut view = TuningSettingsView::new();
+        let now = Instant::now();
+        assert_eq!(view.adapter_limit_slider.max, 3.0);
+        assert_eq!(view.step_preset(1, now), Some(1));
+        assert_eq!(view.step_preset(1, now), Some(2));
+        assert_eq!(view.step_preset(1, now), Some(3));
+        assert_eq!(view.step_preset(1, now), None);
+        assert_eq!(view.active_preset_label(), "330 W");
     }
 }

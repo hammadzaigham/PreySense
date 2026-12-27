@@ -33,9 +33,9 @@ use crate::tuning_view_state::{
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, draw_section_heading, draw_separator,
-    finish_uia_root, power_mode_from_index, power_mode_label, power_mode_to_index, push_uia_node,
-    standard_content_rect,
+    HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar, draw_section_heading,
+    draw_separator, finish_uia_root, power_mode_from_index, power_mode_label, power_mode_to_index,
+    push_close_button_uia, push_uia_node, standard_content_rect,
 };
 
 /// Canonical discrete Tau duration stops (seconds).
@@ -285,6 +285,9 @@ impl ModeSettingsView {
 
     /// Steps GPU power cap by ±1 W.
     pub fn step_gpu_power_cap(&mut self, direction: i32, now: Instant) -> Option<u32> {
+        if !self.hardware_tuning_enabled || !self.gpu_limits_supported || !self.apply_gpu_limits {
+            return None;
+        }
         let next = self.gpu_power_cap.step_by(direction, now, true)?.round() as u32;
         self.pending_actions
             .push(HwViewAction::SetGpuPowerCapWatts(Some(next)));
@@ -293,6 +296,9 @@ impl ModeSettingsView {
 
     /// Selects one of the 5 canonical GPU mode/DDS mux tiles.
     pub fn select_gpu_tile(&mut self, tile: GpuModeTile) {
+        if !self.hardware_tuning_enabled || !self.gpu_mux_supported {
+            return;
+        }
         self.selected_gpu_tile = tile;
         self.pending_actions
             .push(HwViewAction::SetGpuModeTile(tile));
@@ -314,6 +320,9 @@ impl ModeSettingsView {
 
     /// Toggles PROCHOT override; turning off a saved override emits immediate factory restore.
     pub fn set_prochot_enabled(&mut self, checked: bool) {
+        if !self.thermal_limit_supported {
+            return;
+        }
         let restore_now = self.thermal_limit_editor.set_toggle(checked);
         if restore_now {
             self.pending_actions
@@ -330,6 +339,9 @@ impl ModeSettingsView {
     }
 
     pub fn click_prochot_save(&mut self) {
+        if !self.thermal_limit_supported {
+            return;
+        }
         let ui = self.thermal_limit_editor.ui_state();
         if ui.save_enabled {
             self.pending_actions
@@ -342,6 +354,9 @@ impl ModeSettingsView {
     }
 
     pub fn click_prochot_reset(&mut self) {
+        if !self.thermal_limit_supported {
+            return;
+        }
         if self.thermal_limit_editor.ui_state().reset_enabled {
             self.pending_actions
                 .push(HwViewAction::CommitCpuThermalLimit {
@@ -353,11 +368,17 @@ impl ModeSettingsView {
     }
 
     pub fn click_reset(&mut self) {
+        if !self.hardware_tuning_enabled {
+            return;
+        }
         self.pending_actions
             .push(HwViewAction::ResetTuningProfile(self.selected_mode));
     }
 
     pub fn click_apply(&mut self) {
+        if !self.hardware_tuning_enabled {
+            return;
+        }
         self.pending_actions.push(HwViewAction::ApplyTuningProfile {
             mode: self.selected_mode,
             pl1_watts: self.pl1_row.watts.map(|w| w as i32),
@@ -371,6 +392,9 @@ impl ModeSettingsView {
     }
 
     pub fn click_save(&mut self) {
+        if !self.hardware_tuning_enabled {
+            return;
+        }
         let win_mode = match self.windows_power_mode {
             WindowsPowerModeChoice::BestPowerEfficiency => 0,
             WindowsPowerModeChoice::Balanced => 1,
@@ -434,17 +458,17 @@ impl ModeSettingsView {
         self.gpu_power_cap.title = ctx.tr(StringKey::Power_Limit).to_string();
     }
 
-    fn build_gpu_tiles(&self) -> [ModeTile; 5] {
+    fn build_gpu_tiles(&self, ctx: &HwViewContext) -> [ModeTile; 5] {
         let entries = [
             (
                 GpuModeTile::Auto,
-                "Auto",
+                ctx.tr(StringKey::Auto),
                 "Lucide.Sparkles",
                 "Tuning.GpuTile.Auto",
             ),
             (
                 GpuModeTile::Optimus,
-                "Optimus",
+                ctx.tr(StringKey::Optimus),
                 "Lucide.Layers",
                 "Tuning.GpuTile.Optimus",
             ),
@@ -456,13 +480,13 @@ impl ModeSettingsView {
             ),
             (
                 GpuModeTile::IgpuOnly,
-                "iGPU Only",
+                ctx.tr(StringKey::iGPU_Only),
                 "Lucide.Cpu",
                 "Tuning.GpuTile.IgpuOnly",
             ),
             (
                 GpuModeTile::DgpuOnly,
-                "dGPU Only",
+                ctx.tr(StringKey::dGPU_Only),
                 "Lucide.Zap",
                 "Tuning.GpuTile.DgpuOnly",
             ),
@@ -796,6 +820,14 @@ impl HwViewSurface for ModeSettingsView {
                 None,
             );
         }
+        push_close_button_uia(
+            store,
+            root_id,
+            &mut children,
+            automation_ids::tuning::WINDOW,
+            ctx,
+            origin_px,
+        );
         finish_uia_root(
             store,
             root_id,
@@ -820,7 +852,14 @@ impl HwViewSurface for ModeSettingsView {
             bounds.width,
             SpacingTokens::TITLE_BAR_HEIGHT,
         );
-        self.title_bar.draw(canvas, bar, theme, loc)?;
+        draw_localized_title_bar(
+            &self.title_bar,
+            canvas,
+            bar,
+            theme,
+            loc,
+            ctx.tr(StringKey::Tuning),
+        )?;
 
         let mut y = bar.bottom() + 8.0;
         let pad = SpacingTokens::CARD_PADDING;
@@ -944,11 +983,11 @@ impl HwViewSurface for ModeSettingsView {
                     mux_card.width - pad * 2.0,
                     20.0,
                 ),
-                "GPU Mode",
+                ctx.tr(StringKey::GPU_Mode),
                 theme,
                 loc,
             )?;
-            let tiles = self.build_gpu_tiles();
+            let tiles = self.build_gpu_tiles(ctx);
             let gap = 6.0_f32;
             let tw = ((mux_card.width - pad * 2.0 - gap * 4.0) / 5.0).max(0.0);
             for (i, tile) in tiles.iter().enumerate() {
@@ -1028,8 +1067,27 @@ mod tests {
     fn gpu_power_cap_uses_1w_precision_and_prochot_toggle_restores_factory() {
         let mut view = ModeSettingsView::new();
         let now = Instant::now();
+        view.apply_gpu_limits = true;
         assert_eq!(view.gpu_power_cap.step_increment, 1.0);
         assert_eq!(view.step_gpu_power_cap(1, now), Some(116));
+        assert_eq!(
+            view.drain_actions(),
+            vec![HwViewAction::SetGpuPowerCapWatts(Some(116))]
+        );
+
+        // Disabled hardware tuning / unsupported GPU mux / unsupported PROCHOT emit nothing.
+        view.hardware_tuning_enabled = false;
+        assert_eq!(view.step_gpu_power_cap(1, now), None);
+        view.select_gpu_tile(GpuModeTile::DgpuOnly);
+        view.click_reset();
+        view.click_apply();
+        view.click_save();
+        assert!(view.drain_actions().is_empty());
+        view.hardware_tuning_enabled = true;
+        view.gpu_mux_supported = false;
+        view.select_gpu_tile(GpuModeTile::IgpuOnly);
+        assert!(view.drain_actions().is_empty());
+        view.gpu_mux_supported = true;
 
         view.thermal_limit_supported = true;
         view.thermal_limit_editor = CpuThermalLimitEditor::new(CpuThermalLimitStatus {

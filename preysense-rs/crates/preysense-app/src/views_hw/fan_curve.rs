@@ -31,8 +31,9 @@ use crate::formatting::{format_rpm, format_temperature};
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, finish_uia_root, power_mode_from_index,
-    power_mode_label, power_mode_to_index, push_uia_node, standard_content_rect,
+    HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar, finish_uia_root,
+    power_mode_from_index, power_mode_label, power_mode_to_index, push_close_button_uia,
+    push_uia_node, standard_content_rect,
 };
 
 /// Active tab inside `Custom` fan editor (`CPU Fan` / `GPU Fan`).
@@ -208,6 +209,13 @@ impl FanCurveView {
     }
 
     pub fn select_fan_method(&mut self, method: FanControlMethod) {
+        let supported = match method {
+            FanControlMethod::Software => self.supports_software_curve,
+            FanControlMethod::NativeEc => self.supports_native_ec,
+        };
+        if !supported {
+            return;
+        }
         self.fan_method = method;
         let canvas_mode = match method {
             FanControlMethod::Software => FanCurveMode::Software {
@@ -233,6 +241,9 @@ impl FanCurveView {
     }
 
     pub fn open_advanced_stage_editor(&mut self) {
+        if !self.supports_native_ec || self.fan_method != FanControlMethod::NativeEc {
+            return;
+        }
         self.pending_actions
             .push(HwViewAction::OpenNativeEcStageEditor);
     }
@@ -244,6 +255,9 @@ impl FanCurveView {
     }
 
     pub fn remove_point(&mut self, stage: i32) -> bool {
+        if self.fan_method == FanControlMethod::NativeEc && stage == 0 {
+            return false;
+        }
         self.active_canvas_mut().remove_point(stage)
     }
 
@@ -320,7 +334,7 @@ impl HwViewSurface for FanCurveView {
             h += 10.0 + 48.0;
             if self.supports_software_curve || self.supports_native_ec {
                 h += 364.0;
-                if self.fan_method == FanControlMethod::NativeEc {
+                if self.fan_method == FanControlMethod::NativeEc && self.supports_native_ec {
                     h += 42.0; // Advanced Stage Editor button
                 }
             } else {
@@ -521,6 +535,14 @@ impl HwViewSurface for FanCurveView {
             None,
             None,
         );
+        push_close_button_uia(
+            store,
+            root_id,
+            &mut children,
+            automation_ids::fans::WINDOW,
+            ctx,
+            origin_px,
+        );
         finish_uia_root(
             store,
             root_id,
@@ -546,7 +568,14 @@ impl HwViewSurface for FanCurveView {
             bounds.width,
             SpacingTokens::TITLE_BAR_HEIGHT,
         );
-        self.title_bar.draw(canvas, bar, theme, loc)?;
+        draw_localized_title_bar(
+            &self.title_bar,
+            canvas,
+            bar,
+            theme,
+            loc,
+            ctx.tr(StringKey::Fans),
+        )?;
 
         // Profile + live CPU/GPU telemetry pills + Auto/Max/Custom
         let top_card = standard_content_rect(bounds, bar.bottom() + 8.0, 134.0);
@@ -641,7 +670,7 @@ impl HwViewSurface for FanCurveView {
                     340.0,
                 );
                 self.active_canvas().draw(canvas, graph_rect, theme, loc)?;
-                if self.fan_method == FanControlMethod::NativeEc {
+                if self.fan_method == FanControlMethod::NativeEc && self.supports_native_ec {
                     let mut adv = Button::new(
                         ctx.tr(StringKey::Advanced_Stage_Editor),
                         ButtonVariant::Standard,
@@ -765,5 +794,31 @@ mod tests {
         assert_eq!(saved.len(), 2);
         assert_eq!(saved[0].1, 0);
         assert_eq!(saved[1].1, 0);
+    }
+
+    #[test]
+    fn gates_native_ec_method_and_editor_on_capability_and_locks_stage_0() {
+        let mut view = FanCurveView::new();
+        view.supports_native_ec = false;
+        view.select_fan_method(FanControlMethod::NativeEc);
+        assert_eq!(view.fan_method, FanControlMethod::Software);
+        view.open_advanced_stage_editor();
+        assert!(view.drain_actions().is_empty());
+
+        view.supports_native_ec = true;
+        view.open_advanced_stage_editor(); // blocked while still in Software mode
+        assert!(view.drain_actions().is_empty());
+
+        view.select_fan_method(FanControlMethod::NativeEc);
+        view.cpu_canvas.points = vec![
+            FanGraphPoint {
+                stage: 0,
+                temperature_c: 0,
+                value: 1500,
+                is_lead_in: false,
+            },
+            FanGraphPoint::firmware_stage(1, 50, 2200),
+        ];
+        assert!(!view.remove_point(0));
     }
 }

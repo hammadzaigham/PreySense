@@ -27,8 +27,8 @@ use crate::game_config_state::{GameConfigDraft, GameConfigEditor};
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, finish_uia_root, push_uia_node,
-    standard_content_rect,
+    HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar, finish_uia_root,
+    push_close_button_uia, push_uia_node, standard_content_rect,
 };
 
 /// Active tab in `GameConfigView`.
@@ -100,13 +100,20 @@ impl GameConfigView {
             CpuPowerLimitSliderRow::new("PL2", initial.cpu_pl2_watts.map(|w| w as u32), true);
         pl2_row.slider.automation_id = "GameConfiguration.Pl2Row".to_string();
 
-        // Normalize `explicit_launch_target` empty -> None so no redundant values persist.
+        // Normalize empty optional path overrides to `None` so no redundant values persist.
         if initial
             .explicit_launch_target
             .as_deref()
             .is_some_and(|s| s.trim().is_empty())
         {
             initial.explicit_launch_target = None;
+        }
+        if initial
+            .explicit_working_directory
+            .as_deref()
+            .is_some_and(|s| s.trim().is_empty())
+        {
+            initial.explicit_working_directory = None;
         }
 
         let preview = PortraitGameCard::new(
@@ -178,7 +185,16 @@ impl GameConfigView {
     }
 
     pub fn click_save(&mut self) {
+        let non_empty = |text: &str| {
+            let trimmed = text.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        };
         self.editor.draft.display_name = self.display_name_box.text().to_string();
+        self.editor.draft.install_directory = self.install_dir_box.text().to_string();
+        self.editor.draft.game_executable = self.exe_path_box.text().to_string();
+        self.editor.draft.explicit_launch_target = non_empty(self.launch_target_box.text());
+        self.editor.draft.launch_arguments = self.launch_args_box.text().to_string();
+        self.editor.draft.explicit_working_directory = non_empty(self.working_dir_box.text());
         self.editor.draft.cpu_pl1_watts = self.pl1_row.watts.map(|w| w as i32);
         self.editor.draft.cpu_pl2_watts = self.pl2_row.watts.map(|w| w as i32);
         if !self.editor.save_enabled() {
@@ -350,6 +366,14 @@ impl HwViewSurface for GameConfigView {
             None,
             None,
         );
+        push_close_button_uia(
+            store,
+            root_id,
+            &mut children,
+            automation_ids::games::CONFIG_WINDOW,
+            ctx,
+            origin_px,
+        );
         finish_uia_root(
             store,
             root_id,
@@ -375,7 +399,14 @@ impl HwViewSurface for GameConfigView {
             bounds.width,
             SpacingTokens::TITLE_BAR_HEIGHT,
         );
-        self.title_bar.draw(canvas, bar, theme, loc)?;
+        draw_localized_title_bar(
+            &self.title_bar,
+            canvas,
+            bar,
+            theme,
+            loc,
+            ctx.tr(StringKey::Game_Configuration),
+        )?;
 
         let tab_bar = LabeledTabSwitcher {
             left_text: ctx.tr(StringKey::General).to_string(),
@@ -501,6 +532,7 @@ impl HwViewSurface for GameConfigView {
         let mut remove = Button::subtle_danger(ctx.tr(StringKey::Remove_Game));
         remove.automation_id = "GameConfiguration.RemoveButton".to_string();
         let mut save = Button::primary(ctx.tr(StringKey::Save));
+        save.automation_id = "GameConfiguration.SaveButton".to_string();
         save.icon_key = Some("Lucide.Save");
         save.state.disabled = !self.editor.save_enabled();
         let footer = WindowFooterSurface {
@@ -531,5 +563,31 @@ mod tests {
         assert_eq!(view.artwork_preview.card_tooltip(), None);
         assert!(!view.artwork_preview.show_configure_overlay());
         assert!(!view.artwork_preview.show_favorite_overlay());
+    }
+
+    #[test]
+    fn save_syncs_all_text_boxes_and_normalizes_blank_overrides_to_none() {
+        let mut view =
+            GameConfigView::new("g-1", GameConfigView::default_draft("Demo", r"D:\demo.exe"));
+        view.install_dir_box.set_text(r"D:\Games\Demo");
+        view.exe_path_box.set_text(r"D:\Games\Demo\bin\demo.exe");
+        view.launch_target_box.set_text("   ");
+        view.launch_args_box.set_text("-dx12");
+        view.working_dir_box.set_text(r"D:\Games\Demo\bin");
+        view.click_save();
+
+        match view.drain_actions().pop().expect("SaveGameConfig emitted") {
+            HwViewAction::SaveGameConfig { draft, .. } => {
+                assert_eq!(draft.install_directory, r"D:\Games\Demo");
+                assert_eq!(draft.game_executable, r"D:\Games\Demo\bin\demo.exe");
+                assert_eq!(draft.explicit_launch_target, None);
+                assert_eq!(draft.launch_arguments, "-dx12");
+                assert_eq!(
+                    draft.explicit_working_directory.as_deref(),
+                    Some(r"D:\Games\Demo\bin")
+                );
+            }
+            other => panic!("unexpected action: {other:?}"),
+        }
     }
 }

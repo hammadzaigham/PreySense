@@ -14,8 +14,7 @@ use std::time::Instant;
 use preysense_contracts::OverlayTheme;
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{
-    Button, ButtonVariant, RectangularSwitch, SettingDropdownRow, SettingSliderRow,
-    SettingSwitchRow, WindowTitleBar,
+    RectangularSwitch, SettingDropdownRow, SettingSliderRow, SettingSwitchRow, WindowTitleBar,
 };
 use preysense_ui::dpi::{DipRect, PxRect};
 use preysense_ui::renderer::{Canvas, RenderError};
@@ -28,8 +27,8 @@ use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
     HwViewAction, HwViewContext, HwViewSurface, OverlayHorizontalAnchor, OverlayMetricSlot,
-    OverlayOrientation, OverlayVerticalAnchor, draw_separator, finish_uia_root, push_uia_node,
-    standard_content_rect,
+    OverlayOrientation, OverlayVerticalAnchor, draw_localized_title_bar, draw_separator,
+    finish_uia_root, push_close_button_uia, push_uia_node, standard_content_rect,
 };
 use super::metrics::MAX_OVERLAY_METRIC_SLOTS;
 
@@ -336,6 +335,14 @@ impl HwViewSurface for OverlaySettingsView {
             }),
             None,
         );
+        push_close_button_uia(
+            store,
+            root_id,
+            &mut children,
+            automation_ids::overlay::SETTINGS_WINDOW,
+            ctx,
+            origin_px,
+        );
         finish_uia_root(
             store,
             root_id,
@@ -361,7 +368,14 @@ impl HwViewSurface for OverlaySettingsView {
             bounds.width,
             SpacingTokens::TITLE_BAR_HEIGHT,
         );
-        self.title_bar.draw(canvas, bar, theme, loc)?;
+        draw_localized_title_bar(
+            &self.title_bar,
+            canvas,
+            bar,
+            theme,
+            loc,
+            ctx.tr(StringKey::Overlay_Settings),
+        )?;
 
         let card_h =
             (bounds.bottom() - bar.bottom() - SpacingTokens::WINDOW_CONTENT_MARGIN.vertical())
@@ -445,7 +459,6 @@ impl HwViewSurface for OverlaySettingsView {
             theme,
             loc,
         )?;
-        let _hotkey_btn = Button::new("Toggle", ButtonVariant::Standard);
         Ok(())
     }
 }

@@ -33,8 +33,8 @@ use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
     HwViewAction, HwViewContext, HwViewSurface, OverlayHorizontalAnchor, OverlayMetricSlot,
-    OverlayOrientation, OverlayVerticalAnchor, create_dormant_renderer, finish_uia_root,
-    push_uia_node, standard_content_rect,
+    OverlayOrientation, OverlayVerticalAnchor, create_dormant_renderer, draw_localized_title_bar,
+    finish_uia_root, push_close_button_uia, push_uia_node, standard_content_rect,
 };
 
 pub const MAX_OVERLAY_METRIC_SLOTS: usize = 8;
@@ -132,9 +132,9 @@ pub fn format_live_power(snap: LivePowerSnapshot, ctx: &HwViewContext) -> Format
         valid_watts(snap.gpu_limit_watts).filter(|&v| v > 0.0)
     };
     let gpu_limit_text = if snap.gpu_asleep {
-        "Asleep".to_string()
+        ctx.tr(StringKey::Diag_GpuAsleep).to_string()
     } else if snap.gpu_idle_suppressed {
-        "Idle".to_string()
+        ctx.tr(StringKey::Metrics_Gpu_Idle).to_string()
     } else if let Some(lim) = gpu_limit {
         format!(
             "{} {} W",
@@ -319,7 +319,7 @@ impl HwViewSurface for MetricsView {
 
     fn on_hidden(&mut self) {
         self.live_demand_active = false;
-        self.overlay_renderer.release_surface();
+        self.overlay_renderer.release_all();
     }
 
     fn register_uia(&self, store: &mut UiaTreeStore, ctx: &HwViewContext, origin_px: PxRect) {
@@ -370,6 +370,14 @@ impl HwViewSurface for MetricsView {
             None,
             None,
         );
+        push_close_button_uia(
+            store,
+            root_id,
+            &mut children,
+            automation_ids::overlay::METRICS_WINDOW,
+            ctx,
+            origin_px,
+        );
         finish_uia_root(
             store,
             root_id,
@@ -395,7 +403,14 @@ impl HwViewSurface for MetricsView {
             bounds.width,
             SpacingTokens::TITLE_BAR_HEIGHT,
         );
-        self.title_bar.draw(canvas, bar, theme, loc)?;
+        draw_localized_title_bar(
+            &self.title_bar,
+            canvas,
+            bar,
+            theme,
+            loc,
+            ctx.tr(StringKey::Metrics),
+        )?;
 
         let formatted = format_live_power(self.live_power, ctx);
         let power_card = standard_content_rect(bounds, bar.bottom() + 8.0, 118.0);
@@ -521,15 +536,17 @@ impl HwViewSurface for MetricsView {
         // Slots / HUD preview panel
         let panel = standard_content_rect(bounds, tr.bottom() + 10.0, 120.0);
         canvas.fill_rounded_rect(panel, RadiiTokens::CARD, theme.card_bg)?;
-        let mut add = Button::new(ctx.tr(StringKey::Add_Slot), ButtonVariant::Standard);
-        add.icon_key = Some("Lucide.Plus");
-        add.state.disabled = self.slots.len() >= MAX_OVERLAY_METRIC_SLOTS;
-        add.draw(
-            canvas,
-            DipRect::new(panel.right() - 128.0, panel.y + 10.0, 116.0, 32.0),
-            theme,
-            loc,
-        )?;
+        if self.active_tab == MetricsTab::MetricSlots {
+            let mut add = Button::new(ctx.tr(StringKey::Add_Slot), ButtonVariant::Standard);
+            add.icon_key = Some("Lucide.Plus");
+            add.state.disabled = self.slots.len() >= MAX_OVERLAY_METRIC_SLOTS;
+            add.draw(
+                canvas,
+                DipRect::new(panel.right() - 128.0, panel.y + 10.0, 116.0, 32.0),
+                theme,
+                loc,
+            )?;
+        }
         Ok(())
     }
 }
@@ -579,6 +596,24 @@ mod tests {
             view.set_theme_by_name("NonExistentTheme"),
             OverlayTheme::MatchApplication
         );
+
+        // Localized asleep / idle strings and em dash for unavailable GPU readings.
+        let asleep = format_live_power(
+            LivePowerSnapshot {
+                gpu_asleep: true,
+                gpu_watts: Some(12.0),
+                ..Default::default()
+            },
+            &ctx,
+        );
+        assert_eq!(asleep.gpu_power_text, EM_DASH);
+        assert_eq!(asleep.gpu_limit_text, ctx.tr(StringKey::Diag_GpuAsleep));
+        assert_eq!(asleep.gpu_reason_text, None);
+
+        view.live_demand_active = true;
+        view.on_hidden();
+        assert!(!view.live_demand_active);
+        assert!(!view.has_dedicated_surface());
     }
 
     #[test]

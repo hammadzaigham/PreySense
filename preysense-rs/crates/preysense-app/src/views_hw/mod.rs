@@ -225,6 +225,13 @@ mod tests {
                     .expect("root UIA node registered");
                 assert_eq!(root.automation_id, check.automation_id);
                 assert_eq!(root.name, title);
+                let close = store
+                    .get(check.root_uia_id + 90)
+                    .expect("title-bar close button UIA node registered");
+                assert_eq!(
+                    close.automation_id,
+                    format!("{}.BtnClose", check.automation_id)
+                );
             }
         }
     }

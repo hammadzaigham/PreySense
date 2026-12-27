@@ -34,7 +34,8 @@ use crate::window_specs::WindowSurfaceId;
 
 use super::artwork_cache::PortraitArtworkCache;
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, finish_uia_root, push_uia_node,
+    HwViewAction, HwViewContext, HwViewSurface, draw_clamped_portrait_grid,
+    draw_localized_title_bar, finish_uia_root, push_close_button_uia, push_uia_node,
     standard_content_rect,
 };
 use super::controller_poll::{DemandControllerPoller, XInputReader};
@@ -375,6 +376,14 @@ impl HwViewSurface for QuickGamingView {
                 );
             }
         }
+        push_close_button_uia(
+            store,
+            root_id,
+            &mut children,
+            automation_ids::games::QUICK_GAMING_WINDOW,
+            ctx,
+            origin_px,
+        );
         finish_uia_root(
             store,
             root_id,
@@ -399,7 +408,14 @@ impl HwViewSurface for QuickGamingView {
             bounds.width,
             SpacingTokens::TITLE_BAR_HEIGHT,
         );
-        self.title_bar.draw(canvas, bar, theme, loc)?;
+        draw_localized_title_bar(
+            &self.title_bar,
+            canvas,
+            bar,
+            theme,
+            loc,
+            ctx.tr(StringKey::Game_Launcher),
+        )?;
 
         match self.mode {
             QuickGamingMode::Launcher => {
@@ -409,7 +425,8 @@ impl HwViewSurface for QuickGamingView {
                     bounds.x + (bounds.width - self.grid.layout.grid_content_width()) * 0.5,
                     search.bottom() + 12.0,
                 );
-                self.grid.draw(canvas, origin, theme, loc)?;
+                let avail_h = (bounds.bottom() - origin.y).max(0.0);
+                draw_clamped_portrait_grid(&self.grid, canvas, origin, avail_h, theme, loc)?;
             }
             QuickGamingMode::Tuning => {
                 let pad = SpacingTokens::CARD_PADDING;
@@ -423,12 +440,13 @@ impl HwViewSurface for QuickGamingView {
                 )?;
                 let rw = card.width - pad * 2.0;
                 if let Some(ref ed) = self.tuning_editor {
+                    let enabled = ed.draft.enable_game_profile;
                     let en = SettingSwitchRow {
                         title: ctx.tr(StringKey::Enable_Game_Profile).to_string(),
                         icon_key: None,
                         warning_tooltip: None,
                         switch: RectangularSwitch {
-                            checked: ed.draft.enable_game_profile,
+                            checked: enabled,
                             on_text: None,
                             off_text: None,
                             state: Default::default(),
@@ -441,20 +459,28 @@ impl HwViewSurface for QuickGamingView {
                         theme,
                         loc,
                     )?;
-                    self.pl1_row.slider.draw(
+                    let mut pl1 = self.pl1_row.slider.clone();
+                    pl1.state.disabled = !enabled;
+                    pl1.draw(
                         canvas,
                         DipRect::new(card.x + pad, card.y + pad + 78.0, rw, 22.0),
                         DipRect::new(card.x + pad, card.y + pad + 100.0, rw, 30.0),
                         theme,
                         loc,
                     )?;
-                    self.pl2_row.slider.draw(
+                    let mut pl2 = self.pl2_row.slider.clone();
+                    pl2.state.disabled = !enabled;
+                    pl2.draw(
                         canvas,
                         DipRect::new(card.x + pad, card.y + pad + 136.0, rw, 22.0),
                         DipRect::new(card.x + pad, card.y + pad + 158.0, rw, 30.0),
                         theme,
                         loc,
                     )?;
+                    let disabled_state = preysense_ui::controls::InteractionState {
+                        disabled: !enabled,
+                        ..Default::default()
+                    };
                     let tabs = SegmentedTabs {
                         labels: vec![
                             ctx.tr(StringKey::Auto).to_string(),
@@ -467,7 +493,7 @@ impl HwViewSurface for QuickGamingView {
                             _ => 0,
                         },
                         gap_dip: 0.0,
-                        states: vec![Default::default(); 3],
+                        states: vec![disabled_state; 3],
                     };
                     tabs.draw(
                         canvas,

@@ -18,8 +18,9 @@ use crate::automation_ids;
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, draw_separator, finish_uia_root,
-    power_mode_from_index, power_mode_label, push_uia_node, standard_content_rect,
+    HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar, draw_separator,
+    finish_uia_root, power_mode_from_index, power_mode_label, push_close_button_uia, push_uia_node,
+    standard_content_rect,
 };
 
 /// View state for `LightingSettings.Window`.
@@ -130,6 +131,9 @@ impl LightingSettingsView {
     }
 
     pub fn step_backlight_timeout(&mut self, delta: i32, now: Instant) -> Option<u16> {
+        if !self.show_backlight_timeout {
+            return None;
+        }
         let next = self.timeout_slider.step_by(delta, now, true)?.round() as u16;
         self.pending_actions
             .push(HwViewAction::SetBacklightTimeoutSeconds(next));
@@ -225,6 +229,14 @@ impl HwViewSurface for LightingSettingsView {
                 None,
             );
         }
+        push_close_button_uia(
+            store,
+            root_id,
+            &mut children,
+            automation_ids::lighting::SETTINGS_WINDOW,
+            ctx,
+            origin_px,
+        );
         finish_uia_root(
             store,
             root_id,
@@ -250,7 +262,14 @@ impl HwViewSurface for LightingSettingsView {
             bounds.width,
             SpacingTokens::TITLE_BAR_HEIGHT,
         );
-        self.title_bar.draw(canvas, bar, theme, loc)?;
+        draw_localized_title_bar(
+            &self.title_bar,
+            canvas,
+            bar,
+            theme,
+            loc,
+            ctx.tr(StringKey::Lighting_Settings),
+        )?;
 
         let card_h =
             (bounds.bottom() - bar.bottom() - SpacingTokens::WINDOW_CONTENT_MARGIN.vertical())
@@ -334,5 +353,9 @@ mod tests {
         assert_eq!(view.step_backlight_timeout(1, Instant::now()), Some(40));
         let actions = view.drain_actions();
         assert_eq!(actions.len(), 2);
+
+        view.show_backlight_timeout = false;
+        assert_eq!(view.step_backlight_timeout(1, Instant::now()), None);
+        assert!(view.drain_actions().is_empty());
     }
 }
