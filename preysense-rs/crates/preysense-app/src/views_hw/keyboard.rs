@@ -652,6 +652,7 @@ impl HwViewSurface for KeyboardLightingView {
                                 ColorWheel::SIZE_DIP,
                                 ColorWheel::SIZE_DIP,
                             );
+                            canvas.draw_color_wheel(wr, ColorWheel::radius(wr))?;
                             canvas.stroke_ellipse(
                                 DipPoint::new(wr.center_x(), wr.center_y()),
                                 ColorWheel::radius(wr),

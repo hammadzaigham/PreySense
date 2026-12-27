@@ -218,7 +218,7 @@ impl PersonalizationView {
         let note_h = if show_fallback_note { 34.0 } else { 0.0 };
 
         let main_h = cp * 2.0 + row_h * 5.0 + note_h;
-        let swatch_h = 41.0;
+        let swatch_h = 58.0;
         let preview_h = cp * 2.0 + swatch_h + 8.0 + row_h;
         let boot_h = cp * 2.0
             + 24.0
@@ -601,7 +601,7 @@ impl NativeView for PersonalizationView {
             ctx.locale.code(),
         )
         .with_align(TextAlign::Center, VerticalAlign::Top)
-        .with_ellipsis(true);
+        .with_wrap(true);
         for (rect, (label, hex)) in l.swatch_rects.iter().zip(swatches) {
             let color = Rgba::from_hex(hex).unwrap_or(ctx.theme.card_bg);
             draw_color_swatch(
@@ -612,7 +612,7 @@ impl NativeView for PersonalizationView {
             )?;
             canvas.draw_text(
                 label,
-                DipRect::new(rect.x, rect.y + 25.0, rect.width, 16.0),
+                DipRect::new(rect.x, rect.y + 25.0, rect.width, 33.0),
                 &cap_fmt,
                 ctx.theme.text_secondary,
                 None,

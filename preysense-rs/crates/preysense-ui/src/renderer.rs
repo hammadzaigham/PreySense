@@ -14,16 +14,17 @@ use preysense_platform::windows::Win32::Graphics::Direct2D::Common::{
     D2D1_PIXEL_FORMAT,
 };
 use preysense_platform::windows::Win32::Graphics::Direct2D::{
-    D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_DASH, D2D1_DASH_STYLE_SOLID,
-    D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT,
+    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_CAP_STYLE_FLAT,
+    D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_DASH, D2D1_DASH_STYLE_SOLID, D2D1_ELLIPSE,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT,
     D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LINE_JOIN_ROUND,
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
     D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
     D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE,
-    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory,
-    ID2D1Factory1, ID2D1HwndRenderTarget, ID2D1LinearGradientBrush, ID2D1PathGeometry,
-    ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget,
+    ID2D1Factory, ID2D1Factory1, ID2D1HwndRenderTarget, ID2D1LinearGradientBrush,
+    ID2D1PathGeometry, ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
 };
 use preysense_platform::windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
@@ -804,6 +805,8 @@ impl ColorWheelBitmapCache {
     }
 }
 
+type CachedIconGeometry = (ID2D1PathGeometry, (f32, f32, f32, f32));
+
 /// Active Direct2D surface attached to a visible HWND.
 /// Dropped completely when the window hides/closes so tray mode holds ZERO GPU surfaces.
 struct AttachedSurface {
@@ -816,7 +819,8 @@ struct AttachedSurface {
     solid_brush: ID2D1SolidColorBrush,
     last_brush_color: Rgba,
     gradient_brushes: Vec<(Vec<(u32, Rgba)>, ID2D1LinearGradientBrush)>,
-    geometries: HashMap<&'static str, ID2D1PathGeometry>,
+    geometries: HashMap<&'static str, CachedIconGeometry>,
+    wheel_bitmaps: HashMap<(u32, u32, u32), ID2D1Bitmap>,
     round_stroke: ID2D1StrokeStyle,
     dashed_stroke: ID2D1StrokeStyle,
 }
@@ -1037,6 +1041,7 @@ impl DashboardRenderer {
             last_brush_color: init_color,
             gradient_brushes: Vec::new(),
             geometries: HashMap::new(),
+            wheel_bitmaps: HashMap::new(),
             round_stroke,
             dashed_stroke,
         });
@@ -1198,6 +1203,7 @@ impl DashboardRenderer {
                 last_brush_color: init_color,
                 gradient_brushes: Vec::new(),
                 geometries: HashMap::new(),
+                wheel_bitmaps: HashMap::new(),
                 round_stroke,
                 dashed_stroke,
             };
@@ -1214,6 +1220,7 @@ impl DashboardRenderer {
                 factory,
                 surface: &mut temp_surface,
                 text_cache,
+                wheel_cache: &mut self.wheel_cache,
                 transform_stack: &mut self.transform_stack,
             };
             let draw_res = draw(&mut canvas);
@@ -1300,6 +1307,7 @@ impl DashboardRenderer {
             factory,
             surface: surf,
             text_cache,
+            wheel_cache: &mut self.wheel_cache,
             transform_stack: &mut self.transform_stack,
         };
         let draw_res = draw(&mut canvas);
@@ -1318,6 +1326,7 @@ pub struct Canvas<'a> {
     factory: &'a ID2D1Factory1,
     surface: &'a mut AttachedSurface,
     text_cache: &'a mut DirectWriteTextCache,
+    wheel_cache: &'a mut ColorWheelBitmapCache,
     transform_stack: &'a mut Vec<Matrix3x2>,
 }
 
@@ -1657,6 +1666,64 @@ impl<'a> Canvas<'a> {
         self.draw_text_spec(text, rect, format_key.as_spec(), color, line_height)
     }
 
+    /// Draws the cached premultiplied-BGRA HSV color wheel bitmap into `rect`.
+    pub fn draw_color_wheel(&mut self, rect: DipRect, radius_dip: f32) -> Result<(), RenderError> {
+        if rect.is_empty() || radius_dip <= 0.0 {
+            return Ok(());
+        }
+        let dpi_scale_x = self.surface.dpi.dpi_x as f32 / 96.0;
+        let dpi_scale_y = self.surface.dpi.dpi_y as f32 / 96.0;
+        let w_px = (rect.width * dpi_scale_x).round().max(1.0) as u32;
+        let h_px = (rect.height * dpi_scale_y).round().max(1.0) as u32;
+        let r_px = (radius_dip * dpi_scale_x.min(dpi_scale_y)).max(1.0);
+        let key = (w_px, h_px, (r_px * 100.0).round() as u32);
+        if !self.surface.wheel_bitmaps.contains_key(&key) {
+            let pixels = self.wheel_cache.get_or_render(w_px, h_px, r_px);
+            if pixels.len() < (w_px as usize) * (h_px as usize) * 4 {
+                return Ok(());
+            }
+            let props = D2D1_BITMAP_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: preysense_platform::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: self.surface.dpi.dpi_x as f32,
+                dpiY: self.surface.dpi.dpi_y as f32,
+            };
+            let size = D2D_SIZE_U {
+                width: w_px,
+                height: h_px,
+            };
+            // SAFETY: `pixels` holds `w_px * h_px * 4` premultiplied BGRA bytes with pitch `w_px * 4`.
+            let bitmap = unsafe {
+                self.surface.target.CreateBitmap(
+                    size,
+                    Some(pixels.as_ptr().cast()),
+                    w_px * 4,
+                    &props,
+                )?
+            };
+            if self.surface.wheel_bitmaps.len() >= MAX_COLOR_WHEEL_CACHE {
+                self.surface.wheel_bitmaps.clear();
+            }
+            self.surface.wheel_bitmaps.insert(key, bitmap);
+        }
+        if let Some(bitmap) = self.surface.wheel_bitmaps.get(&key) {
+            let dst = d2d_rect(rect);
+            // SAFETY: `bitmap` belongs to `self.surface.target` and is drawn inside `BeginDraw`/`EndDraw`.
+            unsafe {
+                self.surface.target.DrawBitmap(
+                    bitmap,
+                    Some(&dst),
+                    1.0,
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    None,
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Draws a build-time compiled Lucide or emblem icon scaled uniformly into `rect`.
     pub fn draw_icon(
         &mut self,
@@ -1666,17 +1733,37 @@ impl<'a> Canvas<'a> {
         stroke_thickness: f32,
         filled: bool,
     ) -> Result<(), RenderError> {
+        let is_lucide = icon_key.starts_with("Lucide.");
         if !self.surface.geometries.contains_key(icon_key) {
             let icon = icons::lookup(icon_key)
                 .ok_or_else(|| RenderError::InvalidIcon(icon_key.to_string()))?;
             let geo = create_icon_geometry(self.factory, icon)?;
-            self.surface.geometries.insert(icon.key, geo);
+            let bounds = if is_lucide {
+                (
+                    0.0,
+                    0.0,
+                    icons::LUCIDE_VIEWBOX_SIZE,
+                    icons::LUCIDE_VIEWBOX_SIZE,
+                )
+            } else {
+                icon.bounds()
+            };
+            self.surface.geometries.insert(icon.key, (geo, bounds));
         }
+        let Some(&(_, (min_x, min_y, max_x, max_y))) = self.surface.geometries.get(icon_key) else {
+            return Ok(());
+        };
+        let bw = (max_x - min_x).max(0.001);
+        let bh = (max_y - min_y).max(0.001);
         self.surface.prepare_brush(color);
-        let vb = icons::LUCIDE_VIEWBOX_SIZE;
-        let scale = (rect.width / vb).min(rect.height / vb).max(0.001);
-        let ox = rect.x + (rect.width - vb * scale) * 0.5;
-        let oy = rect.y + (rect.height - vb * scale) * 0.5;
+        let scale = (rect.width / bw).min(rect.height / bh).max(0.0001);
+        let ox = rect.x + (rect.width - bw * scale) * 0.5 - min_x * scale;
+        let oy = rect.y + (rect.height - bh * scale) * 0.5 - min_y * scale;
+        let stroke_w = if is_lucide {
+            stroke_thickness
+        } else {
+            stroke_thickness / scale
+        };
         let m = Matrix3x2 {
             m11: scale,
             m12: 0.0,
@@ -1686,7 +1773,7 @@ impl<'a> Canvas<'a> {
             m32: oy,
         };
         self.push_transform(m);
-        if let Some(geo) = self.surface.geometries.get(icon_key) {
+        if let Some((geo, _)) = self.surface.geometries.get(icon_key) {
             // SAFETY: Borrowed cached `ID2D1PathGeometry`, reusable brush, and borrowed stroke
             // style are valid inside `BeginDraw`/`EndDraw`.
             unsafe {
@@ -1695,11 +1782,11 @@ impl<'a> Canvas<'a> {
                         .target
                         .FillGeometry(geo, &self.surface.solid_brush, None);
                 }
-                if stroke_thickness > 0.0 {
+                if stroke_w > 0.0 {
                     self.surface.target.DrawGeometry(
                         geo,
                         &self.surface.solid_brush,
-                        stroke_thickness,
+                        stroke_w,
                         &self.surface.round_stroke,
                     );
                 }

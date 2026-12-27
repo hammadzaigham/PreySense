@@ -440,6 +440,10 @@ impl<V: HwViewSurface + 'static> HwViewWindow<V> {
         self.hwnd.is_some_and(|h| !h.is_invalid())
     }
 
+    pub fn hwnd(&self) -> Option<HWND> {
+        self.hwnd.filter(|h| !h.is_invalid())
+    }
+
     pub fn has_graphics_surface(&self) -> bool {
         self.shared.borrow().surface_active
     }

@@ -1868,6 +1868,11 @@ impl AppRuntimeCore {
             }
             WindowSurfaceId::FanCurve => {
                 let active_mode = self.state.active_mode;
+                let t = self.state.latest_telemetry.as_ref();
+                let cpu_temp_c = t.and_then(|s| s.cpu.temp_celsius.value).map(f64::from);
+                let cpu_rpm = t.and_then(|s| s.fans.cpu_rpm.value);
+                let gpu_temp_c = t.and_then(|s| s.gpu.temp_celsius.value).map(f64::from);
+                let gpu_rpm = t.and_then(|s| s.fans.gpu_rpm.value);
                 let ctx = HwViewContext {
                     locale: self.locale,
                     theme: self.resolve_theme(),
@@ -1877,6 +1882,10 @@ impl AppRuntimeCore {
                 if let Some(win) = self.windows.fan_curve.as_ref() {
                     win.with_view_mut(|v| {
                         v.selected_mode = active_mode;
+                        v.cpu_temp_c = cpu_temp_c;
+                        v.cpu_rpm = cpu_rpm;
+                        v.gpu_temp_c = gpu_temp_c;
+                        v.gpu_rpm = gpu_rpm;
                         v.sync_locale(&ctx);
                     });
                 }
@@ -4190,5 +4199,126 @@ mod tests {
 
         core.shutdown();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore = "On-demand visual capture of all native Direct2D v4.0.0 views into .artifacts/dev/visual-audit"]
+    fn capture_v4_visual_audit_bitmaps() {
+        use preysense_platform::windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
+        use preysense_platform::windows::Win32::Graphics::Gdi::{
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection,
+            DIB_RGB_COLORS, DeleteDC, DeleteObject, SelectObject,
+        };
+        use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
+            GetClientRect, SendMessageW, WM_PRINTCLIENT,
+        };
+
+        let _ = enable_per_monitor_v2_dpi_awareness();
+        let out_dir = PathBuf::from(r"D:\Development\PreySense\.artifacts\dev\visual-audit");
+        let _ = fs::remove_dir_all(&out_dir);
+        fs::create_dir_all(&out_dir).expect("visual-audit dir");
+        let cfg_dir = out_dir.join("cfg");
+        fs::create_dir_all(&cfg_dir).expect("cfg dir");
+
+        let opts = AppHostOptions {
+            start_minimized: true,
+            simulate: Some(SimulatorScenario::Phn16s71),
+            config_path: cfg_dir.join("preysense.json"),
+            log_dir: Some(cfg_dir.clone()),
+        };
+        let mut core = AppRuntimeCore::open(&opts).expect("open core");
+
+        let dump_hwnd = |hwnd: HWND, name: &str| {
+            let mut cr = RECT::default();
+            // SAFETY: Valid HWND and stack RECT.
+            unsafe {
+                let _ = GetClientRect(hwnd, &mut cr);
+            }
+            let w = (cr.right - cr.left).max(1);
+            let h = (cr.bottom - cr.top).max(1);
+            let bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: h, // bottom-up DIB for direct BMP write
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits = core::ptr::null_mut();
+            // SAFETY: Creates 32-bpp BGRA DIB, renders via in-process WM_PRINTCLIENT, writes BMP, cleans up.
+            unsafe {
+                let hdc = CreateCompatibleDC(None);
+                let hbmp =
+                    CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
+                let old = SelectObject(hdc, hbmp.into());
+                let _ = SendMessageW(
+                    hwnd,
+                    WM_PRINTCLIENT,
+                    Some(WPARAM(hdc.0 as usize)),
+                    Some(LPARAM(4)),
+                );
+                let pixel_bytes = (w * h * 4) as usize;
+                let pixels = core::slice::from_raw_parts(bits as *const u8, pixel_bytes);
+                let file_size = (54 + pixel_bytes) as u32;
+                let mut bmp = Vec::with_capacity(file_size as usize);
+                bmp.extend_from_slice(b"BM");
+                bmp.extend_from_slice(&file_size.to_le_bytes());
+                bmp.extend_from_slice(&0u32.to_le_bytes());
+                bmp.extend_from_slice(&54u32.to_le_bytes());
+                bmp.extend_from_slice(&40u32.to_le_bytes());
+                bmp.extend_from_slice(&w.to_le_bytes());
+                bmp.extend_from_slice(&h.to_le_bytes());
+                bmp.extend_from_slice(&1u16.to_le_bytes());
+                bmp.extend_from_slice(&32u16.to_le_bytes());
+                bmp.extend_from_slice(&0u32.to_le_bytes());
+                bmp.extend_from_slice(&(pixel_bytes as u32).to_le_bytes());
+                bmp.extend_from_slice(&[0u8; 16]);
+                bmp.extend_from_slice(pixels);
+                fs::write(out_dir.join(format!("{name}.bmp")), &bmp).expect("write bmp");
+                let _ = SelectObject(hdc, old);
+                let _ = DeleteObject(hbmp.into());
+                let _ = DeleteDC(hdc);
+            }
+        };
+
+        core.show_dashboard();
+        if let Some(h) = core.windows.dashboard.as_ref().and_then(|w| w.hwnd()) {
+            dump_hwnd(h, "Dashboard-Graphite");
+        }
+        core.open_window(WindowSurfaceId::ModeSettings);
+        if let Some(h) = core.windows.mode_settings.as_ref().and_then(|w| w.hwnd()) {
+            dump_hwnd(h, "Tuning");
+        }
+        core.open_window(WindowSurfaceId::FanCurve);
+        if let Some(h) = core.windows.fan_curve.as_ref().and_then(|w| w.hwnd()) {
+            dump_hwnd(h, "Fans");
+        }
+        core.open_window(WindowSurfaceId::Keyboard);
+        if let Some(h) = core.windows.keyboard.as_ref().and_then(|w| w.hwnd()) {
+            dump_hwnd(h, "Lighting");
+        }
+        core.open_window(WindowSurfaceId::OverlaySettings);
+        if let Some(h) = core
+            .windows
+            .overlay_settings
+            .as_ref()
+            .and_then(|w| w.hwnd())
+        {
+            dump_hwnd(h, "Overlay-Settings");
+        }
+        core.open_window(WindowSurfaceId::Settings);
+        if let Some(h) = core.windows.settings.as_ref().and_then(|w| w.hwnd()) {
+            dump_hwnd(h, "Settings");
+        }
+        core.open_window(WindowSurfaceId::Personalization);
+        if let Some(h) = core.windows.personalization.as_ref().and_then(|w| w.hwnd()) {
+            dump_hwnd(h, "Personalization");
+        }
+
+        core.shutdown();
     }
 }

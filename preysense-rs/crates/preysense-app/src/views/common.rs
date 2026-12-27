@@ -880,6 +880,10 @@ impl<V: NativeView> NativeViewWindow<V> {
         self.hwnd.is_some_and(|h| !h.is_invalid())
     }
 
+    pub fn hwnd(&self) -> Option<HWND> {
+        self.hwnd.filter(|h| !h.is_invalid())
+    }
+
     pub fn has_graphics_surface(&self) -> bool {
         self.shared.lock().ok().is_some_and(|s| s.surface_active)
     }

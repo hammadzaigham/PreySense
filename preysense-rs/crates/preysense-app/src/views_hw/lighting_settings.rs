@@ -289,6 +289,7 @@ impl HwViewSurface for LightingSettingsView {
             loc,
         )?;
         let wheel_rect = DipRect::new(card.center_x() - 70.0, card.y + pad + 64.0, 140.0, 140.0);
+        canvas.draw_color_wheel(wheel_rect, ColorWheel::radius(wheel_rect))?;
         canvas.stroke_ellipse(
             DipPoint::new(wheel_rect.center_x(), wheel_rect.center_y()),
             ColorWheel::radius(wheel_rect),
