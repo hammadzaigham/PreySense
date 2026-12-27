@@ -6,17 +6,24 @@
 //! - `TrayHost` (`HWND_MESSAGE` tray-only host with zero graphics resources)
 //! - `WindowHostManager` (all 23 lazy native windows: 10 `NativeViewWindow` +
 //!   13 `HwViewWindow`, synchronized via `WindowCoordinator`)
-//! - Optional `HardwareSimulator` (`--simulate=<scenario>`) for safe hardware-free runs
-//!   (wired cleanly alongside `ProductionHardwareBackend` after hardware_runtime audit merges).
+//! - Strictly lazy `HardwareBackendSlot`:
+//!   - `HardwareSimulator` when `--simulate=<scenario>` is passed (safe hardware-free runs)
+//!   - `HardwareRuntime` (`ProductionHardwareBackend` + lazy `ThreadedMtaWmiSession::acer_wmi()`)
+//!     otherwise, resolving read-only SMBIOS `AcerSystemIdentity` only on first live hardware command.
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use preysense_config::schema::ConfigurationStore;
 use preysense_contracts::{
     ApplicationTheme, CommandEnvelope, FanCommand, HardwareCommand, HardwareEvent, PowerMode,
-    PowerSourceKind, RequestId,
+    PowerSourceKind, RequestId, SystemClock,
+};
+use preysense_core::hardware_runtime::{
+    HardwareRuntime, HardwareRuntimeConfig, HardwareRuntimeFactory, RuntimeSubsystems,
+    ThreadedMtaWmiSession,
 };
 use preysense_i18n::Locale;
 use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
@@ -30,6 +37,7 @@ use crate::app_state::AppState;
 use crate::cli::SHOW_APP_EVENT_NAME;
 use crate::crash_report::format_startup_failure_report;
 use crate::hotkey_codes::HotkeyAction;
+use crate::services::acer_model::read_live_identity;
 use crate::services::app_logger::AppLogSession;
 use crate::services::config_sync::{
     apply_config_to_app_state, portable_config_path_for_exe, sync_app_state_to_config,
@@ -178,13 +186,126 @@ fn build_dashboard_snapshot(state: &AppState) -> DashboardSnapshot {
     }
 }
 
+/// Authoritative hardware backend slot — either the deterministic simulator
+/// (`--simulate=<scenario>`) or the strictly lazy production runtime.
+pub enum HardwareBackendSlot {
+    Simulator(HardwareSimulator),
+    Production {
+        runtime: Box<HardwareRuntime>,
+        events: Receiver<HardwareEvent>,
+        identity_loaded: bool,
+    },
+}
+
+impl std::fmt::Debug for HardwareBackendSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Simulator(sim) => f.debug_tuple("Simulator").field(&sim.scenario).finish(),
+            Self::Production {
+                identity_loaded, ..
+            } => f
+                .debug_struct("Production")
+                .field("identity_loaded", identity_loaded)
+                .finish(),
+        }
+    }
+}
+
+fn non_empty_opt(value: String) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_owned())
+    }
+}
+
+impl HardwareBackendSlot {
+    fn open_production_lazy_with_product(
+        product_name: String,
+        board_product: Option<String>,
+        bios_version: Option<String>,
+        ec_version: Option<String>,
+    ) -> (Box<HardwareRuntime>, Receiver<HardwareEvent>) {
+        let mut cfg = HardwareRuntimeConfig::new(product_name, Arc::new(SystemClock::new()));
+        cfg.board_product = board_product;
+        cfg.bios_version = bios_version;
+        cfg.ec_version = ec_version;
+        let mut subsystems = RuntimeSubsystems::production_lazy(&cfg);
+        subsystems.wmi_session_factory =
+            Some(Box::new(|| Ok(Box::new(ThreadedMtaWmiSession::acer_wmi()))));
+        let (runtime, events) = HardwareRuntimeFactory::open_with_subsystems(cfg, subsystems);
+        (Box::new(runtime), events)
+    }
+
+    fn open_production_lazy() -> Self {
+        let (runtime, events) =
+            Self::open_production_lazy_with_product(String::new(), None, None, None);
+        Self::Production {
+            runtime,
+            events,
+            identity_loaded: false,
+        }
+    }
+
+    pub fn simulator(&self) -> Option<&HardwareSimulator> {
+        match self {
+            Self::Simulator(sim) => Some(sim),
+            Self::Production { .. } => None,
+        }
+    }
+
+    pub fn simulator_mut(&mut self) -> Option<&mut HardwareSimulator> {
+        match self {
+            Self::Simulator(sim) => Some(sim),
+            Self::Production { .. } => None,
+        }
+    }
+
+    fn ensure_production_identity(
+        runtime: &mut Box<HardwareRuntime>,
+        events: &mut Receiver<HardwareEvent>,
+        identity_loaded: &mut bool,
+    ) {
+        if *identity_loaded {
+            return;
+        }
+        *identity_loaded = true;
+        let id = read_live_identity();
+        if !id.is_empty() {
+            let board = non_empty_opt(id.board_product);
+            let bios = non_empty_opt(id.bios_version);
+            let ec = non_empty_opt(id.ec_version);
+            let product = id.product_name.trim().to_owned();
+            if !product.is_empty()
+                && runtime
+                    .coordinator()
+                    .backend()
+                    .config()
+                    .product_name
+                    .is_empty()
+            {
+                let (fresh_rt, fresh_rx) =
+                    Self::open_production_lazy_with_product(product, board, bios, ec);
+                *runtime = fresh_rt;
+                *events = fresh_rx;
+            } else {
+                runtime
+                    .coordinator_mut()
+                    .backend_mut()
+                    .refresh_identity(board, bios, ec);
+            }
+        }
+    }
+}
+
 /// Core runtime state shared by headless tests and the live Win32 message loop.
 pub struct AppRuntimeCore {
     pub store: Arc<ConfigurationStore>,
     pub log: AppLogSession,
     pub overlay: OverlayServiceBridge,
     pub state: AppState,
-    pub simulator: Option<HardwareSimulator>,
+    pub backend: HardwareBackendSlot,
     pub locale: Locale,
     pub windows: WindowHostManager,
     next_request_id: u64,
@@ -199,7 +320,7 @@ impl std::fmt::Debug for AppRuntimeCore {
             .field("open_windows", &self.windows.open_count())
             .field("any_graphics_surface", &self.windows.any_graphics_surface())
             .field("overlay_allocated", &self.overlay.is_allocated())
-            .field("has_simulator", &self.simulator.is_some())
+            .field("backend", &self.backend)
             .finish()
     }
 }
@@ -241,14 +362,17 @@ impl AppRuntimeCore {
         apply_config_to_app_state(&cfg, &mut state);
         let locale = parse_locale(&cfg.general.language);
         let overlay = OverlayServiceBridge::new(Arc::clone(&store));
-        let simulator = options.simulate.map(HardwareSimulator::new);
+        let backend = match options.simulate {
+            Some(scenario) => HardwareBackendSlot::Simulator(HardwareSimulator::new(scenario)),
+            None => HardwareBackendSlot::open_production_lazy(),
+        };
 
         Ok(Self {
             store,
             log,
             overlay,
             state,
-            simulator,
+            backend,
             locale,
             windows: WindowHostManager::new(),
             next_request_id: 1,
@@ -293,35 +417,31 @@ impl AppRuntimeCore {
     }
 
     fn refresh_telemetry_if_simulated(&mut self) {
-        if let Some(sim) = self.simulator.as_mut() {
+        if let Some(sim) = self.backend.simulator_mut() {
             let snap = sim.snapshot(now_ns());
             self.state.apply_telemetry(snap);
         }
     }
 
     fn dispatch_envelope(&mut self, mut env: CommandEnvelope, now_ms: u64) {
-        if let Some(sim) = self.simulator.as_mut() {
-            env.expected_generation = Some(sim.generation);
-            for ev in sim.handle_command(env) {
-                self.state.apply_hardware_event(ev, now_ms);
+        match &mut self.backend {
+            HardwareBackendSlot::Simulator(sim) => {
+                env.expected_generation = Some(sim.generation);
+                for ev in sim.handle_command(env) {
+                    self.state.apply_hardware_event(ev, now_ms);
+                }
             }
-        } else {
-            // Live hardware route awaits ProductionHardwareBackend integration once
-            // hardware_runtime cross-account audit merges.
-            match env.command {
-                HardwareCommand::SetPowerMode(mode) => {
-                    self.state.apply_hardware_event(
-                        HardwareEvent::PowerModeChanged {
-                            mode,
-                            generation: self.state.state_generation,
-                        },
-                        now_ms,
-                    );
+            HardwareBackendSlot::Production {
+                runtime,
+                events,
+                identity_loaded,
+            } => {
+                HardwareBackendSlot::ensure_production_identity(runtime, events, identity_loaded);
+                env.expected_generation = Some(runtime.coordinator().state().generation);
+                let _ = runtime.handle_command(env);
+                while let Ok(ev) = events.try_recv() {
+                    self.state.apply_hardware_event(ev, now_ms);
                 }
-                HardwareCommand::Fan(FanCommand::SetMode(mode)) => {
-                    self.state.fan_mode = mode;
-                }
-                _ => {}
             }
         }
     }
@@ -658,10 +778,32 @@ impl AppRuntimeCore {
     }
 
     pub fn handle_power_event(&mut self, evt: SessionPowerEvent) {
-        if let Some(sim) = self.simulator.as_mut() {
-            let suspended = matches!(evt, SessionPowerEvent::Suspend);
-            let ev = sim.set_suspended(suspended);
-            self.state.apply_hardware_event(ev, now_ns() / 1_000_000);
+        let now_ms = now_ns() / 1_000_000;
+        match &mut self.backend {
+            HardwareBackendSlot::Simulator(sim) => {
+                let suspended = matches!(evt, SessionPowerEvent::Suspend);
+                let ev = sim.set_suspended(suspended);
+                self.state.apply_hardware_event(ev, now_ms);
+            }
+            HardwareBackendSlot::Production {
+                runtime, events, ..
+            } => {
+                match evt {
+                    SessionPowerEvent::Suspend => runtime.notify_suspend(),
+                    SessionPowerEvent::ResumeCritical
+                    | SessionPowerEvent::ResumeInteractive
+                    | SessionPowerEvent::ResumeAutomatic => {
+                        if let Err(err) = runtime.notify_resume() {
+                            self.log
+                                .logger()
+                                .warn(&format!("Resume reconciliation reported: {err}"));
+                        }
+                    }
+                }
+                while let Ok(ev) = events.try_recv() {
+                    self.state.apply_hardware_event(ev, now_ms);
+                }
+            }
         }
     }
 
@@ -674,13 +816,18 @@ impl AppRuntimeCore {
         self.shut_down = true;
         self.windows.close_all();
         self.overlay.shutdown();
-        if let Some(sim) = self.simulator.as_mut() {
-            let _ = sim.handle_command(CommandEnvelope {
-                request_id: RequestId(u64::MAX),
-                expected_generation: Some(sim.generation),
-                supersede_key: None,
-                command: HardwareCommand::ShutdownAndRestore,
-            });
+        match &mut self.backend {
+            HardwareBackendSlot::Simulator(sim) => {
+                let _ = sim.handle_command(CommandEnvelope {
+                    request_id: RequestId(u64::MAX),
+                    expected_generation: Some(sim.generation),
+                    supersede_key: None,
+                    command: HardwareCommand::ShutdownAndRestore,
+                });
+            }
+            HardwareBackendSlot::Production { runtime, .. } => {
+                let _ = runtime.shutdown_and_restore();
+            }
         }
         let _ = self.store.flush();
         self.log.shutdown();
@@ -827,7 +974,7 @@ mod tests {
             gpu_power_cap_watts: Some(115),
             gpu_mode_tile: preysense_contracts::GpuModeTile::Auto,
         });
-        let sim = core.simulator.as_ref().expect("simulator active");
+        let sim = core.backend.simulator().expect("simulator active");
         assert_eq!(sim.cpu_pl1_watts, 120);
         assert_eq!(sim.cpu_pl2_watts, 60);
         assert_eq!(sim.gpu_power_cap_watts, Some(115));
@@ -839,6 +986,35 @@ mod tests {
         core.shutdown();
         let saved = fs::read_to_string(dir.join("preysense.json")).expect("saved config");
         assert!(saved.contains("\"SchemaVersion\": 5"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn production_lazy_open_and_shutdown_touches_zero_hardware_or_graphics() {
+        let dir = std::env::temp_dir().join(format!(
+            "preysense_app_host_prod_lazy_{}_{}",
+            std::process::id(),
+            now_ns()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+
+        let opts = AppHostOptions {
+            start_minimized: true,
+            simulate: None,
+            config_path: dir.join("preysense.json"),
+            log_dir: Some(dir.clone()),
+        };
+        let mut core = AppRuntimeCore::open(&opts).expect("open lazy production core");
+        assert!(matches!(
+            core.backend,
+            HardwareBackendSlot::Production { .. }
+        ));
+        assert_eq!(core.windows.open_count(), 0);
+        assert!(!core.has_any_graphics_surface());
+        assert!(!core.overlay.is_allocated());
+        assert!(!core.log.logger().is_worker_started());
+        core.shutdown();
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -88,7 +88,9 @@ fn main() {
             }
         }
         cli::StartupAction::Diagnostic(_) => {
-            eprintln!("Diagnostic CLI runner awaits ProductionHardwareBackend integration.");
+            eprintln!(
+                "Diagnostic and Probe commands live in Acer-Firmware-Archive (see docs/diagnostic-distribution.md)."
+            );
             std::process::exit(2);
         }
         cli::StartupAction::RunApp { start_minimized } => {
