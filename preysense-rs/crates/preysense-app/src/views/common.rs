@@ -1092,7 +1092,7 @@ pub const fn power_mode_label_key(mode: PowerMode) -> StringKey {
 pub const fn gpu_tile_icon(tile: GpuModeTile) -> &'static str {
     match tile {
         GpuModeTile::Auto => "Lucide.WandSparkles",
-        GpuModeTile::Optimus => "Lucide.Layers",
+        GpuModeTile::Optimus => "Lucide.Monitor",
         GpuModeTile::Dgpu => "Lucide.Gamepad2",
         GpuModeTile::IgpuOnly => "Lucide.Cpu",
         GpuModeTile::DgpuOnly => "Lucide.CircuitBoard",
