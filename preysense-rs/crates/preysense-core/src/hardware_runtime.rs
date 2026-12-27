@@ -3734,7 +3734,7 @@ impl HardwareBackend for ProductionHardwareBackend {
     }
 
     fn battery_calibration_capability(&mut self) -> ContractBatteryCalibrationCapability {
-        let Some(svc) = &self.subsystems.battery_service else {
+        if self.subsystems.battery_service.is_none() {
             return ContractBatteryCalibrationCapability {
                 capability: RuntimeCapabilityDescriptor::unavailable(
                     false,
@@ -3744,9 +3744,34 @@ impl HardwareBackend for ProductionHardwareBackend {
                 state: BatteryCalibrationState::Unsupported,
                 requires_ac: true,
             };
+        }
+        let wmi_permit = match self.acquire_transport(TransportDomain::Wmi) {
+            Ok(permit) => permit,
+            Err(err) => {
+                return ContractBatteryCalibrationCapability {
+                    capability: RuntimeCapabilityDescriptor::temporarily_inaccessible(
+                        false,
+                        self.config.battery_calibration_write_qualified,
+                        Some(err.to_string()),
+                        false,
+                    ),
+                    state: BatteryCalibrationState::Unsupported,
+                    requires_ac: true,
+                };
+            }
         };
+        let svc = self
+            .subsystems
+            .battery_service
+            .as_ref()
+            .expect("checked above");
         let (reading, mut cap) =
             svc.calibration_capability(self.config.battery_calibration_write_qualified);
+        if reading.state == BatteryHealthControlState::TemporarilyInaccessible {
+            wmi_permit.complete_err(self.monotonic_ms());
+        } else {
+            wmi_permit.complete_ok(self.monotonic_ms());
+        }
         if cap.runtime_state == preysense_contracts::RuntimeCapabilityState::Available
             && cap.is_calibration_write_qualified
             && self.power_source() != PowerSourceKind::Ac
@@ -3773,6 +3798,7 @@ impl HardwareBackend for ProductionHardwareBackend {
                     "Connect AC power before starting battery calibration.".to_string(),
                 ));
             }
+            let wmi_permit = self.acquire_transport(TransportDomain::Wmi)?;
             let power_reading = self
                 .subsystems
                 .battery_power_reader
@@ -3783,17 +3809,21 @@ impl HardwareBackend for ProductionHardwareBackend {
                 self.config.battery_calibration_write_qualified,
             );
             if res.started {
+                wmi_permit.complete_ok(self.monotonic_ms());
                 return Ok(BatteryCalibrationState::Active);
             }
             if !res.capability.has_battery_control_wmi_class {
+                wmi_permit.complete_ok(self.monotonic_ms());
                 return Err(HardwareBackendError::Unsupported(res.message));
             }
             if res.capability.runtime_state
                 == preysense_contracts::RuntimeCapabilityState::TemporarilyInaccessible
             {
+                wmi_permit.complete_err(self.monotonic_ms());
                 return Err(HardwareBackendError::TemporarilyUnavailable(res.message));
             }
             if !res.capability.is_calibration_write_qualified {
+                wmi_permit.complete_ok(self.monotonic_ms());
                 return Err(HardwareBackendError::Unsupported(res.message));
             }
             if res
@@ -3801,21 +3831,28 @@ impl HardwareBackend for ProductionHardwareBackend {
                 .as_ref()
                 .is_some_and(|r| r.state == BatteryHealthControlState::Calibration)
             {
+                wmi_permit.complete_ok(self.monotonic_ms());
                 return Ok(BatteryCalibrationState::Active);
             }
             if res.message.contains("AC power") {
+                wmi_permit.complete_ok(self.monotonic_ms());
                 return Err(HardwareBackendError::TemporarilyUnavailable(res.message));
             }
             if res.message.contains("No battery") {
+                wmi_permit.complete_ok(self.monotonic_ms());
                 return Err(HardwareBackendError::Unsupported(res.message));
             }
+            wmi_permit.complete_err(self.monotonic_ms());
             Err(HardwareBackendError::Failed(res.message))
         } else {
+            let wmi_permit = self.acquire_transport(TransportDomain::Wmi)?;
             let res = svc.try_stop_calibration();
             if res.started {
+                wmi_permit.complete_ok(self.monotonic_ms());
                 return Ok(BatteryCalibrationState::Idle);
             }
             if !res.capability.has_battery_control_wmi_class {
+                wmi_permit.complete_ok(self.monotonic_ms());
                 return Err(HardwareBackendError::Unsupported(res.message));
             }
             if res
@@ -3823,8 +3860,10 @@ impl HardwareBackend for ProductionHardwareBackend {
                 .as_ref()
                 .is_some_and(|r| r.state != BatteryHealthControlState::Calibration)
             {
+                wmi_permit.complete_ok(self.monotonic_ms());
                 return Ok(BatteryCalibrationState::Idle);
             }
+            wmi_permit.complete_err(self.monotonic_ms());
             Err(HardwareBackendError::Failed(res.message))
         }
     }

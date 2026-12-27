@@ -24,9 +24,12 @@ use preysense_contracts::{
     HardwareEvent, PowerMode, PowerSourceKind, RequestId, RuntimeCapabilityState, SystemClock,
     TransportDomain, TransportHealthState,
 };
+use preysense_core::battery::{BatteryPowerReader, BatteryService};
+use preysense_core::display::DisplayManager;
 use preysense_core::hardware_runtime::{
-    HardwareRuntime, HardwareRuntimeConfig, HardwareRuntimeFactory, RuntimeSubsystems,
-    ThreadedMtaWmiSession,
+    BoxBatteryConfigStore, BoxBatterySleepGuard, BoxBatteryTelemetrySource, BoxBatteryWmiTransport,
+    BoxDisplayOsAdapter, HardwareRuntime, HardwareRuntimeConfig, HardwareRuntimeFactory,
+    RuntimeSubsystems, ThreadedMtaWmiSession,
 };
 use preysense_core::telemetry::TelemetryDemandTracker;
 use preysense_i18n::Locale;
@@ -48,6 +51,9 @@ use crate::game_library_view_state::{GameSortEntry, GameStoreKind};
 use crate::hotkey_codes::HotkeyAction;
 use crate::services::acer_model::read_live_identity;
 use crate::services::app_logger::AppLogSession;
+use crate::services::battery_platform::{
+    ConfigBatteryStore, SystemBatterySleepGuard, Win32BatteryTelemetrySource, WmiBatteryTransport,
+};
 use crate::services::boot_logo::{
     apply_custom_boot_logo_file, pick_boot_logo_file, probe_boot_logo_capability,
     restore_default_boot_logo,
@@ -55,6 +61,7 @@ use crate::services::boot_logo::{
 use crate::services::config_sync::{
     apply_config_to_app_state, portable_config_path_for_exe, sync_app_state_to_config,
 };
+use crate::services::display_platform::Win32DisplayOsAdapter;
 use crate::services::fan_window_telemetry::FanWindowTelemetry;
 use crate::services::game_launch_watcher::ForegroundWinEventHook;
 use crate::services::hid_arrival_watcher::HidDeviceArrivalWatcher;
@@ -248,6 +255,7 @@ fn non_empty_opt(value: String) -> Option<String> {
 
 impl HardwareBackendSlot {
     fn open_production_lazy_with_product(
+        store: Arc<ConfigurationStore>,
         product_name: String,
         board_product: Option<String>,
         bios_version: Option<String>,
@@ -260,13 +268,26 @@ impl HardwareBackendSlot {
         let mut subsystems = RuntimeSubsystems::production_lazy(&cfg);
         subsystems.wmi_session_factory =
             Some(Box::new(|| Ok(Box::new(ThreadedMtaWmiSession::acer_wmi()))));
+        // All three production adapters are strictly lazy: zero COM, WMI, SetupDi,
+        // or device-handle calls occur until a user action or demand-driven read.
+        subsystems.display_manager = Some(DisplayManager::new(BoxDisplayOsAdapter(Box::new(
+            Win32DisplayOsAdapter,
+        ))));
+        subsystems.battery_service = Some(BatteryService::new(
+            BoxBatteryWmiTransport(Box::new(WmiBatteryTransport::new())),
+            BoxBatteryConfigStore(Box::new(ConfigBatteryStore::new(store))),
+            BoxBatterySleepGuard(Box::new(SystemBatterySleepGuard::default())),
+        ));
+        subsystems.battery_power_reader = Some(BatteryPowerReader::new(BoxBatteryTelemetrySource(
+            Box::new(Win32BatteryTelemetrySource::new()),
+        )));
         let (runtime, events) = HardwareRuntimeFactory::open_with_subsystems(cfg, subsystems);
         (Box::new(runtime), events)
     }
 
-    fn open_production_lazy() -> Self {
+    fn open_production_lazy(store: Arc<ConfigurationStore>) -> Self {
         let (runtime, events) =
-            Self::open_production_lazy_with_product(String::new(), None, None, None);
+            Self::open_production_lazy_with_product(store, String::new(), None, None, None);
         Self::Production {
             runtime,
             events,
@@ -289,6 +310,7 @@ impl HardwareBackendSlot {
     }
 
     fn ensure_production_identity(
+        store: &Arc<ConfigurationStore>,
         runtime: &mut Box<HardwareRuntime>,
         events: &mut Receiver<HardwareEvent>,
         identity_loaded: &mut bool,
@@ -311,8 +333,13 @@ impl HardwareBackendSlot {
                     .product_name
                     .is_empty()
             {
-                let (fresh_rt, fresh_rx) =
-                    Self::open_production_lazy_with_product(product, board, bios, ec);
+                let (fresh_rt, fresh_rx) = Self::open_production_lazy_with_product(
+                    Arc::clone(store),
+                    product,
+                    board,
+                    bios,
+                    ec,
+                );
                 *runtime = fresh_rt;
                 *events = fresh_rx;
             } else {
@@ -398,7 +425,7 @@ impl AppRuntimeCore {
         let simulate_mode = options.simulate.is_some();
         let backend = match options.simulate {
             Some(scenario) => HardwareBackendSlot::Simulator(HardwareSimulator::new(scenario)),
-            None => HardwareBackendSlot::open_production_lazy(),
+            None => HardwareBackendSlot::open_production_lazy(Arc::clone(&store)),
         };
         let demand_tracker = Arc::new(Mutex::new(TelemetryDemandTracker::new()));
         let demand_sink: Arc<dyn crate::services::fan_window_telemetry::TelemetryDemandSink> =
@@ -518,7 +545,12 @@ impl AppRuntimeCore {
                 events,
                 identity_loaded,
             } => {
-                HardwareBackendSlot::ensure_production_identity(runtime, events, identity_loaded);
+                HardwareBackendSlot::ensure_production_identity(
+                    &self.store,
+                    runtime,
+                    events,
+                    identity_loaded,
+                );
                 env.expected_generation = Some(runtime.coordinator().state().generation);
                 let _ = runtime.handle_command(env);
                 while let Ok(ev) = events.try_recv() {
@@ -604,6 +636,7 @@ impl AppRuntimeCore {
                         identity_loaded,
                     } => {
                         HardwareBackendSlot::ensure_production_identity(
+                            &self.store,
                             runtime,
                             events,
                             identity_loaded,
@@ -1081,6 +1114,7 @@ impl AppRuntimeCore {
                         identity_loaded,
                     } => {
                         HardwareBackendSlot::ensure_production_identity(
+                            &self.store,
                             runtime,
                             events,
                             identity_loaded,

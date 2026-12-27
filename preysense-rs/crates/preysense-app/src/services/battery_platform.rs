@@ -3,19 +3,622 @@
 //!   (calibration methods never mutate `charge_limit_enabled`).
 //! - `SystemBatterySleepGuard` wrapping Win32 `PowerCreateRequest` /
 //!   `PowerSetRequest(PowerRequestSystemRequired)` / `PowerClearRequest` with RAII `Drop`.
+//! - `Win32BatteryTelemetrySource` reading `GetSystemPowerStatus` and `IOCTL_BATTERY_QUERY_*`
+//!   lazily on demand.
+//! - `WmiBatteryTransport` querying and invoking `root\WMI:BatteryControl` lazily through
+//!   `ThreadedMtaWmiSession`.
 
+use std::ffi::c_void;
 use std::sync::Arc;
 
 use preysense_config::schema::{ConfigurationStore, SparseField};
-use preysense_core::battery::{BatteryConfigStore, BatterySleepGuard};
-use preysense_platform::windows::Win32::Foundation::{CloseHandle, HANDLE};
+use preysense_core::battery::{
+    BatteryConfigStore, BatteryDeviceHandle, BatteryHealthControlReading,
+    BatteryHealthControlState, BatterySleepGuard, BatteryTelemetrySource, BatteryWmiTransport,
+    BatteryWmiValue, RawBatteryStatus, SetBatteryHealthControlArgs, SystemPowerInfo,
+    decode_health_control_status,
+};
+use preysense_core::hardware_runtime::{SendWmiSession, ThreadedMtaWmiSession};
+use preysense_platform::hid::OwnedDevInfoSet;
+use preysense_platform::win32::{OwnedHandle, from_wide_null, to_wide_null};
+use preysense_platform::windows::Win32::Devices::DeviceAndDriverInstallation::{
+    DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, SP_DEVICE_INTERFACE_DATA,
+    SP_DEVICE_INTERFACE_DETAIL_DATA_W, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW,
+    SetupDiGetDeviceInterfaceDetailW,
+};
+use preysense_platform::windows::Win32::Foundation::{CloseHandle, GENERIC_READ, HANDLE};
+use preysense_platform::windows::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+};
+use preysense_platform::windows::Win32::System::IO::DeviceIoControl;
 use preysense_platform::windows::Win32::System::Power::{
-    PowerClearRequest, PowerCreateRequest, PowerRequestSystemRequired, PowerSetRequest,
+    GetSystemPowerStatus, PowerClearRequest, PowerCreateRequest, PowerRequestSystemRequired,
+    PowerSetRequest, SYSTEM_POWER_STATUS,
 };
 use preysense_platform::windows::Win32::System::Threading::{
     POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0,
 };
-use preysense_platform::windows_core::HSTRING;
+use preysense_platform::windows_core::{GUID, HSTRING, PCWSTR};
+use preysense_platform::wmi::{WmiError, WmiObject, WmiValue};
+
+const GUID_DEVINTERFACE_BATTERY: GUID = GUID::from_u128(0x72631e54_78a4_11d0_bcf7_00aa00b7b32a);
+const IOCTL_BATTERY_QUERY_TAG: u32 = 0x0029_4040;
+const IOCTL_BATTERY_QUERY_INFORMATION: u32 = 0x0029_4044;
+const IOCTL_BATTERY_QUERY_STATUS: u32 = 0x0029_404C;
+const BATTERY_CONTROL_QUERY: &str = "SELECT * FROM BatteryControl";
+const METHOD_GET_HEALTH_CONTROL_STATUS: &str = "GetBatteryHealthControlStatus";
+const METHOD_SET_HEALTH_CONTROL: &str = "SetBatteryHealthControl";
+const WBEM_E_INVALID_CLASS_HEX: &str = "80041010";
+const WBEM_E_INVALID_METHOD_HEX: &str = "8004102E";
+const WBEM_E_NOT_FOUND_HEX: &str = "80041002";
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct BatteryQueryInformation {
+    battery_tag: u32,
+    information_level: i32,
+    at_rate: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct BatteryInformation {
+    capabilities: u32,
+    technology: u8,
+    reserved: [u8; 3],
+    chemistry: u32,
+    designed_capacity: u32,
+    full_charged_capacity: u32,
+    default_alert1: u32,
+    default_alert2: u32,
+    critical_bias: u32,
+    cycle_count: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct BatteryWaitStatus {
+    battery_tag: u32,
+    timeout: u32,
+    power_state: u32,
+    low_capacity: u32,
+    high_capacity: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct BatteryStatus {
+    power_state: u32,
+    capacity: u32,
+    voltage: u32,
+    rate: i32,
+}
+
+/// Strictly lazy Windows battery telemetry source (`GetSystemPowerStatus` +
+/// `SetupDi*` + `IOCTL_BATTERY_QUERY_*`). Opens zero handles during construction.
+#[derive(Debug, Default)]
+pub struct Win32BatteryTelemetrySource;
+
+impl Win32BatteryTelemetrySource {
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+struct Win32BatteryDeviceHandle {
+    handle: OwnedHandle,
+}
+
+impl BatteryDeviceHandle for Win32BatteryDeviceHandle {
+    fn try_query_tag(&mut self) -> Option<u32> {
+        let wait_ms: u32 = 0;
+        let mut tag: u32 = 0;
+        let mut bytes_returned: u32 = 0;
+        // SAFETY: Valid input/output stack `u32` buffers matching `IOCTL_BATTERY_QUERY_TAG`.
+        let ok = unsafe {
+            DeviceIoControl(
+                self.handle.as_raw(),
+                IOCTL_BATTERY_QUERY_TAG,
+                Some((&wait_ms as *const u32).cast::<c_void>()),
+                std::mem::size_of::<u32>() as u32,
+                Some((&mut tag as *mut u32).cast::<c_void>()),
+                std::mem::size_of::<u32>() as u32,
+                Some(&mut bytes_returned),
+                None,
+            )
+        };
+        (ok.is_ok() && bytes_returned >= std::mem::size_of::<u32>() as u32 && tag != 0)
+            .then_some(tag)
+    }
+
+    fn try_query_information(&mut self, tag: u32) -> Option<u32> {
+        let query = BatteryQueryInformation {
+            battery_tag: tag,
+            information_level: 0, // BatteryInformation
+            at_rate: 0,
+        };
+        let mut info = BatteryInformation::default();
+        let mut bytes_returned: u32 = 0;
+        // SAFETY: `query` and `info` are `#[repr(C)]` buffers matching `IOCTL_BATTERY_QUERY_INFORMATION`.
+        let ok = unsafe {
+            DeviceIoControl(
+                self.handle.as_raw(),
+                IOCTL_BATTERY_QUERY_INFORMATION,
+                Some((&query as *const BatteryQueryInformation).cast::<c_void>()),
+                std::mem::size_of::<BatteryQueryInformation>() as u32,
+                Some((&mut info as *mut BatteryInformation).cast::<c_void>()),
+                std::mem::size_of::<BatteryInformation>() as u32,
+                Some(&mut bytes_returned),
+                None,
+            )
+        };
+        (ok.is_ok() && bytes_returned >= std::mem::size_of::<u32>() as u32)
+            .then_some(info.capabilities)
+    }
+
+    fn try_query_status(&mut self, tag: u32) -> Option<RawBatteryStatus> {
+        let wait = BatteryWaitStatus {
+            battery_tag: tag,
+            timeout: 0,
+            power_state: 0,
+            low_capacity: 0,
+            high_capacity: 0,
+        };
+        let mut status = BatteryStatus::default();
+        let mut bytes_returned: u32 = 0;
+        // SAFETY: `wait` and `status` are `#[repr(C)]` buffers matching `IOCTL_BATTERY_QUERY_STATUS`.
+        let ok = unsafe {
+            DeviceIoControl(
+                self.handle.as_raw(),
+                IOCTL_BATTERY_QUERY_STATUS,
+                Some((&wait as *const BatteryWaitStatus).cast::<c_void>()),
+                std::mem::size_of::<BatteryWaitStatus>() as u32,
+                Some((&mut status as *mut BatteryStatus).cast::<c_void>()),
+                std::mem::size_of::<BatteryStatus>() as u32,
+                Some(&mut bytes_returned),
+                None,
+            )
+        };
+        if ok.is_err() || bytes_returned < std::mem::size_of::<BatteryStatus>() as u32 {
+            return None;
+        }
+        Some(RawBatteryStatus {
+            power_state: status.power_state,
+            rate_milliwatts: status.rate,
+            remaining_mwh: (status.capacity != u32::MAX).then_some(status.capacity),
+            voltage_mv: (status.voltage > 0 && status.voltage < u32::MAX).then_some(status.voltage),
+        })
+    }
+}
+
+impl BatteryTelemetrySource for Win32BatteryTelemetrySource {
+    fn system_power_info(&mut self) -> SystemPowerInfo {
+        let mut status = SYSTEM_POWER_STATUS::default();
+        // SAFETY: Valid mutable `SYSTEM_POWER_STATUS` output pointer.
+        if unsafe { GetSystemPowerStatus(&mut status) }.is_err()
+            || !matches!(status.ACLineStatus, 0 | 1)
+        {
+            return SystemPowerInfo {
+                is_valid: false,
+                is_ac_connected: false,
+                battery_percent: None,
+                runtime_seconds: None,
+            };
+        }
+        let battery_percent =
+            (status.BatteryLifePercent <= 100).then_some(f32::from(status.BatteryLifePercent));
+        let runtime_seconds = (status.BatteryLifeTime != u32::MAX)
+            .then(|| i32::try_from(status.BatteryLifeTime).ok())
+            .flatten();
+        SystemPowerInfo {
+            is_valid: true,
+            is_ac_connected: status.ACLineStatus == 1,
+            battery_percent,
+            runtime_seconds,
+        }
+    }
+
+    fn enumerate_device_paths(&mut self) -> Vec<String> {
+        let mut paths = Vec::new();
+        // SAFETY: Enumerates present battery device interfaces passively.
+        let Ok(raw_set) = (unsafe {
+            SetupDiGetClassDevsW(
+                Some(&GUID_DEVINTERFACE_BATTERY),
+                PCWSTR::null(),
+                None,
+                DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
+            )
+        }) else {
+            return paths;
+        };
+        let Some(dev_set) = OwnedDevInfoSet::new(raw_set) else {
+            return paths;
+        };
+
+        let mut index = 0u32;
+        loop {
+            let mut did = SP_DEVICE_INTERFACE_DATA {
+                cbSize: std::mem::size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: `did.cbSize` is initialized and `dev_set` is valid.
+            if unsafe {
+                SetupDiEnumDeviceInterfaces(
+                    dev_set.as_raw(),
+                    None,
+                    &GUID_DEVINTERFACE_BATTERY,
+                    index,
+                    &mut did,
+                )
+            }
+            .is_err()
+            {
+                break;
+            }
+            index += 1;
+
+            let mut required: u32 = 0;
+            // SAFETY: Size probe call with null detail buffer.
+            let _ = unsafe {
+                SetupDiGetDeviceInterfaceDetailW(
+                    dev_set.as_raw(),
+                    &did,
+                    None,
+                    0,
+                    Some(&mut required),
+                    None,
+                )
+            };
+            if !(6..=4096).contains(&required) {
+                continue;
+            }
+            // Allocate `u32`-aligned storage so `SP_DEVICE_INTERFACE_DETAIL_DATA_W` is aligned.
+            let words = (required as usize).div_ceil(std::mem::size_of::<u32>());
+            let mut buf = vec![0u32; words];
+            let detail_ptr = buf.as_mut_ptr().cast::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
+            // SAFETY: Buffer has `required` bytes and `u32` alignment; `cbSize` matches Windows ABI.
+            unsafe {
+                (*detail_ptr).cbSize =
+                    std::mem::size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
+            }
+            // SAFETY: `detail_ptr` holds `required` writable bytes matching the probe above.
+            if unsafe {
+                SetupDiGetDeviceInterfaceDetailW(
+                    dev_set.as_raw(),
+                    &did,
+                    Some(detail_ptr),
+                    required,
+                    None,
+                    None,
+                )
+            }
+            .is_ok()
+            {
+                let header_bytes =
+                    std::mem::offset_of!(SP_DEVICE_INTERFACE_DETAIL_DATA_W, DevicePath);
+                let byte_slice = {
+                    // SAFETY: `buf` is initialized for `required` bytes.
+                    unsafe {
+                        std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), required as usize)
+                    }
+                };
+                if byte_slice.len() > header_bytes {
+                    let units: Vec<u16> = byte_slice[header_bytes..]
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|&c| u16::from_le_bytes(c))
+                        .collect();
+                    let path = from_wide_null(&units);
+                    if !path.trim().is_empty() {
+                        paths.push(path);
+                    }
+                }
+            }
+        }
+        paths
+    }
+
+    fn open_device(&mut self, device_path: &str) -> Option<Box<dyn BatteryDeviceHandle>> {
+        let wide = to_wide_null(device_path);
+        // SAFETY: Opens the enumerated battery interface read-only for `IOCTL_BATTERY_QUERY_*`.
+        let handle = unsafe {
+            CreateFileW(
+                PCWSTR(wide.as_ptr()),
+                GENERIC_READ.0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                None,
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                None,
+            )
+        }
+        .ok()?;
+        let owned = OwnedHandle::new(handle)?;
+        Some(Box::new(Win32BatteryDeviceHandle { handle: owned }))
+    }
+}
+
+type WmiSessionFactory = Box<dyn FnMut() -> Result<Box<dyn SendWmiSession>, WmiError> + Send>;
+
+/// Strictly lazy `root\WMI:BatteryControl` transport over [`SendWmiSession`].
+/// Opens zero threads or COM apartments until the first battery control call.
+pub struct WmiBatteryTransport {
+    session: Option<Box<dyn SendWmiSession>>,
+    factory: WmiSessionFactory,
+    cached_object_path: Option<String>,
+}
+
+impl std::fmt::Debug for WmiBatteryTransport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WmiBatteryTransport")
+            .field("connected", &self.session.is_some())
+            .field("cached_object_path", &self.cached_object_path)
+            .finish()
+    }
+}
+
+impl Default for WmiBatteryTransport {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WmiBatteryTransport {
+    pub fn new() -> Self {
+        Self::with_factory(|| Ok(Box::new(ThreadedMtaWmiSession::acer_wmi())))
+    }
+
+    pub fn with_factory<F>(factory: F) -> Self
+    where
+        F: FnMut() -> Result<Box<dyn SendWmiSession>, WmiError> + Send + 'static,
+    {
+        Self {
+            session: None,
+            factory: Box::new(factory),
+            cached_object_path: None,
+        }
+    }
+
+    fn ensure_session(&mut self) -> Result<&mut dyn SendWmiSession, WmiError> {
+        if self.session.is_none() {
+            let created = (self.factory)()?;
+            self.session = Some(created);
+        }
+        Ok(self.session.as_mut().expect("session populated").as_mut())
+    }
+
+    fn discover_object_path(&mut self) -> Result<Option<String>, WmiError> {
+        if let Some(path) = self.cached_object_path.as_ref() {
+            return Ok(Some(path.clone()));
+        }
+        let session = self.ensure_session()?;
+        let rows = session.exec_query(BATTERY_CONTROL_QUERY)?;
+        let Some(first) = rows.first() else {
+            return Ok(None);
+        };
+        let path = first
+            .path
+            .clone()
+            .filter(|p| !p.trim().is_empty())
+            .or_else(|| {
+                read_prop_ci(first, "InstanceName")
+                    .and_then(WmiValue::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|inst| {
+                        let escaped = inst.replace('\\', "\\\\").replace('\'', "\\'");
+                        format!("BatteryControl.InstanceName='{escaped}'")
+                    })
+            });
+        self.cached_object_path = path.clone();
+        Ok(path)
+    }
+
+    fn invalidate_cache(&mut self) {
+        self.cached_object_path = None;
+    }
+}
+
+fn read_prop_ci<'a>(obj: &'a WmiObject, name: &str) -> Option<&'a WmiValue> {
+    obj.properties
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v)
+}
+
+fn to_battery_wmi_value(val: Option<&WmiValue>) -> BatteryWmiValue {
+    match val {
+        None | Some(WmiValue::Null) | Some(WmiValue::String(_)) => BatteryWmiValue::Null,
+        Some(WmiValue::Bool(b)) => BatteryWmiValue::Bool(*b),
+        Some(WmiValue::U8(b)) => BatteryWmiValue::U8(*b),
+        Some(WmiValue::I32(i)) => BatteryWmiValue::I32(*i),
+        Some(WmiValue::U32(u)) => BatteryWmiValue::U32(*u),
+        Some(WmiValue::I64(l)) => {
+            i32::try_from(*l).map_or(BatteryWmiValue::Null, BatteryWmiValue::I32)
+        }
+        Some(WmiValue::U64(u)) => {
+            if let Ok(b) = u8::try_from(*u) {
+                BatteryWmiValue::U8(b)
+            } else if let Ok(us) = u16::try_from(*u) {
+                BatteryWmiValue::U16(us)
+            } else if let Ok(uu) = u32::try_from(*u) {
+                BatteryWmiValue::U32(uu)
+            } else {
+                BatteryWmiValue::Null
+            }
+        }
+        Some(WmiValue::ByteArray(bytes)) => BatteryWmiValue::Bytes(bytes.clone()),
+    }
+}
+
+fn is_battery_mode_accepted(
+    firmware_status: Option<&WmiValue>,
+    return_value: Option<&WmiValue>,
+) -> bool {
+    let fw_ok = match firmware_status {
+        None | Some(WmiValue::Null) => true,
+        Some(v) => v.as_u64() == Some(0),
+    };
+    let ret_ok = match return_value {
+        Some(WmiValue::Bool(true)) => true,
+        Some(v) if v.as_u64() == Some(0) => true,
+        None | Some(WmiValue::Null) => firmware_status.and_then(WmiValue::as_u64) == Some(0),
+        _ => false,
+    };
+    fw_ok && ret_ok
+}
+
+fn is_unsupported_wmi_error(err: &WmiError, class_present: bool) -> bool {
+    let msg = err.to_string().to_ascii_uppercase();
+    if !class_present {
+        return msg.contains(WBEM_E_INVALID_CLASS_HEX) || msg.contains("INVALID CLASS");
+    }
+    msg.contains(WBEM_E_NOT_FOUND_HEX)
+        || msg.contains(WBEM_E_INVALID_METHOD_HEX)
+        || msg.contains("NOT FOUND")
+        || msg.contains("INVALID METHOD")
+        || msg.contains("NOT IMPLEMENTED")
+}
+
+impl BatteryWmiTransport for WmiBatteryTransport {
+    fn read_health_control_status(&mut self) -> BatteryHealthControlReading {
+        let object_path = match self.discover_object_path() {
+            Ok(Some(path)) => path,
+            Ok(None) => {
+                return BatteryHealthControlReading {
+                    state: BatteryHealthControlState::Unsupported,
+                    raw_status_byte: None,
+                    return_code: None,
+                    is_wmi_class_present: false,
+                    detail: "BatteryControl WMI class is not present.".to_owned(),
+                    function_list_mask: None,
+                };
+            }
+            Err(err) => {
+                self.invalidate_cache();
+                if is_unsupported_wmi_error(&err, false) {
+                    return BatteryHealthControlReading {
+                        state: BatteryHealthControlState::Unsupported,
+                        raw_status_byte: None,
+                        return_code: None,
+                        is_wmi_class_present: false,
+                        detail: format!("BatteryControl WMI query unsupported ({err})."),
+                        function_list_mask: None,
+                    };
+                }
+                return BatteryHealthControlReading {
+                    state: BatteryHealthControlState::TemporarilyInaccessible,
+                    raw_status_byte: None,
+                    return_code: None,
+                    is_wmi_class_present: true,
+                    detail: format!("BatteryControl WMI query failed temporarily ({err})."),
+                    function_list_mask: None,
+                };
+            }
+        };
+
+        let primary = [
+            ("uBatteryNo", WmiValue::U8(1)),
+            ("uFunctionQuery", WmiValue::U8(1)),
+            ("uReserved", WmiValue::ByteArray(vec![0, 0])),
+        ];
+        let fallback = [
+            ("uBatteryNo", WmiValue::U8(1)),
+            ("uFunctionMask", WmiValue::U8(1)),
+            ("uReservedIn", WmiValue::ByteArray(vec![0, 0])),
+        ];
+
+        let out = {
+            let Ok(session) = self.ensure_session() else {
+                self.invalidate_cache();
+                return BatteryHealthControlReading {
+                    state: BatteryHealthControlState::TemporarilyInaccessible,
+                    raw_status_byte: None,
+                    return_code: None,
+                    is_wmi_class_present: true,
+                    detail: "BatteryControl WMI session unavailable.".to_owned(),
+                    function_list_mask: None,
+                };
+            };
+            match session.exec_method(&object_path, METHOD_GET_HEALTH_CONTROL_STATUS, &primary) {
+                Ok(obj) => Ok(obj),
+                Err(first_err)
+                    if !first_err
+                        .to_string()
+                        .to_ascii_lowercase()
+                        .contains("timed out") =>
+                {
+                    session
+                        .exec_method(&object_path, METHOD_GET_HEALTH_CONTROL_STATUS, &fallback)
+                        .map_err(|_| first_err)
+                }
+                Err(err) => Err(err),
+            }
+        };
+
+        match out {
+            Ok(obj) => decode_health_control_status(
+                &to_battery_wmi_value(read_prop_ci(&obj, "uFunctionStatus")),
+                &to_battery_wmi_value(read_prop_ci(&obj, "uReturn")),
+                &to_battery_wmi_value(read_prop_ci(&obj, "ReturnValue")),
+                true,
+                &to_battery_wmi_value(read_prop_ci(&obj, "uFunctionList")),
+            ),
+            Err(err) => {
+                self.invalidate_cache();
+                if is_unsupported_wmi_error(&err, true) {
+                    BatteryHealthControlReading {
+                        state: BatteryHealthControlState::Unsupported,
+                        raw_status_byte: None,
+                        return_code: None,
+                        is_wmi_class_present: true,
+                        detail: format!("BatteryControl WMI query unsupported ({err})."),
+                        function_list_mask: None,
+                    }
+                } else {
+                    BatteryHealthControlReading {
+                        state: BatteryHealthControlState::TemporarilyInaccessible,
+                        raw_status_byte: None,
+                        return_code: None,
+                        is_wmi_class_present: true,
+                        detail: format!("BatteryControl WMI query failed temporarily ({err})."),
+                        function_list_mask: None,
+                    }
+                }
+            }
+        }
+    }
+
+    fn set_battery_health_control(&mut self, args: SetBatteryHealthControlArgs) -> bool {
+        let Ok(Some(object_path)) = self.discover_object_path() else {
+            self.invalidate_cache();
+            return false;
+        };
+        let inputs = [
+            ("uBatteryNo", WmiValue::U8(args.battery_no)),
+            ("uFunctionMask", WmiValue::U8(args.function_mask)),
+            ("uFunctionStatus", WmiValue::U8(args.function_status)),
+            (
+                "uReservedIn",
+                WmiValue::ByteArray(args.reserved_in.to_vec()),
+            ),
+        ];
+        let Ok(session) = self.ensure_session() else {
+            self.invalidate_cache();
+            return false;
+        };
+        match session.exec_method(&object_path, METHOD_SET_HEALTH_CONTROL, &inputs) {
+            Ok(out) => is_battery_mode_accepted(
+                read_prop_ci(&out, "uReturn"),
+                read_prop_ci(&out, "ReturnValue"),
+            ),
+            Err(_) => {
+                self.invalidate_cache();
+                false
+            }
+        }
+    }
+}
 
 /// Adapts `ConfigurationStore` to `BatteryConfigStore` without mutating
 /// `charge_limit_enabled` during calibration start/stop/event persistence.
@@ -188,5 +791,113 @@ mod tests {
         assert_eq!(adapter.read_charge_limit_enabled(), Some(false));
         assert_eq!(adapter.read_calibration_in_progress(), Some(true));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wmi_battery_transport_decodes_status_falls_back_params_and_sends_exact_args() {
+        use preysense_platform::wmi::{MockWmiSession, RecordedWmiCall, WmiSession};
+        use std::sync::Mutex;
+
+        struct SharedMock(Arc<Mutex<MockWmiSession>>);
+        impl WmiSession for SharedMock {
+            fn namespace(&self) -> &str {
+                "root\\wmi"
+            }
+            fn get_object(&mut self, object_path: &str) -> Result<WmiObject, WmiError> {
+                self.0.lock().unwrap().get_object(object_path)
+            }
+            fn exec_query(&mut self, wql: &str) -> Result<Vec<WmiObject>, WmiError> {
+                self.0.lock().unwrap().exec_query(wql)
+            }
+            fn exec_method(
+                &mut self,
+                object_path: &str,
+                method_name: &str,
+                inputs: &[(&str, WmiValue)],
+            ) -> Result<WmiObject, WmiError> {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .exec_method(object_path, method_name, inputs)
+            }
+        }
+
+        let mut mock = MockWmiSession::new("root\\wmi");
+        let mut row = WmiObject::default();
+        row.properties.insert(
+            "InstanceName".to_owned(),
+            WmiValue::String(r"ACPI\PNP0C14\0".to_owned()),
+        );
+        mock.query_results
+            .insert(BATTERY_CONTROL_QUERY.to_owned(), vec![row]);
+
+        let mut get_out = WmiObject::default();
+        get_out.properties.insert(
+            "uFunctionStatus".to_owned(),
+            WmiValue::ByteArray(vec![1, 0]),
+        );
+        get_out
+            .properties
+            .insert("uReturn".to_owned(), WmiValue::U64(0));
+        get_out
+            .properties
+            .insert("ReturnValue".to_owned(), WmiValue::Bool(true));
+        get_out
+            .properties
+            .insert("uFunctionList".to_owned(), WmiValue::U64(0x03));
+        let path = r"BatteryControl.InstanceName='ACPI\\PNP0C14\\0'".to_owned();
+        mock.method_responses.insert(
+            (path.clone(), METHOD_GET_HEALTH_CONTROL_STATUS.to_owned()),
+            get_out,
+        );
+
+        let mut set_out = WmiObject::default();
+        set_out
+            .properties
+            .insert("uReturn".to_owned(), WmiValue::U64(0));
+        set_out
+            .properties
+            .insert("ReturnValue".to_owned(), WmiValue::Bool(true));
+        mock.method_responses.insert(
+            (path.clone(), METHOD_SET_HEALTH_CONTROL.to_owned()),
+            set_out,
+        );
+
+        let shared = Arc::new(Mutex::new(mock));
+        let shared_for_factory = Arc::clone(&shared);
+        let mut transport = WmiBatteryTransport::with_factory(move || {
+            Ok(Box::new(SharedMock(Arc::clone(&shared_for_factory))))
+        });
+
+        // Zero calls before first invocation.
+        assert!(shared.lock().unwrap().recorded_calls.is_empty());
+
+        let reading = transport.read_health_control_status();
+        assert_eq!(reading.state, BatteryHealthControlState::Optimized);
+        assert_eq!(reading.function_list_mask, Some(0x03));
+        assert!(reading.is_wmi_class_present);
+
+        assert!(
+            transport.set_battery_health_control(SetBatteryHealthControlArgs {
+                battery_no: 1,
+                function_mask: 2,
+                function_status: 1,
+                reserved_in: [0; 5],
+            })
+        );
+
+        let calls: Vec<RecordedWmiCall> = shared.lock().unwrap().recorded_calls.clone();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1].object_path, path);
+        assert_eq!(calls[1].method_name, METHOD_SET_HEALTH_CONTROL);
+        assert_eq!(
+            calls[1].inputs,
+            vec![
+                ("uBatteryNo".to_owned(), WmiValue::U8(1)),
+                ("uFunctionMask".to_owned(), WmiValue::U8(2)),
+                ("uFunctionStatus".to_owned(), WmiValue::U8(1)),
+                ("uReservedIn".to_owned(), WmiValue::ByteArray(vec![0; 5])),
+            ]
+        );
     }
 }

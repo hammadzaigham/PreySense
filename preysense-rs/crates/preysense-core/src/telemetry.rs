@@ -132,6 +132,29 @@ pub trait MemoryStatusSource {
     fn query_memory_status(&mut self) -> Option<SystemMemoryRaw>;
 }
 
+/// Production Windows memory status source backed by `GlobalMemoryStatusEx`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Win32MemoryStatusSource;
+
+impl MemoryStatusSource for Win32MemoryStatusSource {
+    fn query_memory_status(&mut self) -> Option<SystemMemoryRaw> {
+        use preysense_platform::windows::Win32::System::SystemInformation::{
+            GlobalMemoryStatusEx, MEMORYSTATUSEX,
+        };
+        let mut status = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `status.dwLength` is initialized to the exact struct size.
+        unsafe { GlobalMemoryStatusEx(&mut status) }.ok()?;
+        Some(SystemMemoryRaw {
+            memory_load_percent: status.dwMemoryLoad,
+            total_phys_bytes: status.ullTotalPhys,
+            avail_phys_bytes: status.ullAvailPhys,
+        })
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct SystemMemoryMonitor {
     last_sample_ns: Option<u64>,
@@ -578,5 +601,40 @@ mod tests {
         assert!(mon.sample_per_core(1_000_000_000, &s2).is_some());
         assert_eq!(mon.last_cores.as_ptr(), ptr_before);
         assert_eq!(mon.last_cores.capacity(), cap_before);
+    }
+
+    #[test]
+    fn system_memory_monitor_caches_clamps_and_clears_on_failure() {
+        struct FakeMem(Option<SystemMemoryRaw>, usize);
+        impl MemoryStatusSource for FakeMem {
+            fn query_memory_status(&mut self) -> Option<SystemMemoryRaw> {
+                self.1 += 1;
+                self.0
+            }
+        }
+
+        let mut src = FakeMem(
+            Some(SystemMemoryRaw {
+                memory_load_percent: 142,
+                total_phys_bytes: 32 * 1024 * 1024 * 1024,
+                avail_phys_bytes: 12 * 1024 * 1024 * 1024,
+            }),
+            0,
+        );
+        let mut mon = SystemMemoryMonitor::new();
+        let first = mon.sample(1_000_000_000, &mut src).expect("sample");
+        assert_eq!(first.used_percent, 100);
+        assert_eq!(first.total_mb, 32 * 1024);
+        assert_eq!(first.used_mb, 20 * 1024);
+        assert_eq!(src.1, 1);
+
+        // Within 200 ms interval: reuses cache without querying source.
+        assert_eq!(mon.sample(1_100_000_000, &mut src), Some(first));
+        assert_eq!(src.1, 1);
+
+        // After 200 ms: queries again and clears cache on failure.
+        src.0 = None;
+        assert_eq!(mon.sample(1_250_000_000, &mut src), None);
+        assert_eq!(src.1, 2);
     }
 }
