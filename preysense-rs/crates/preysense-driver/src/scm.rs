@@ -8,11 +8,11 @@
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 use preysense_defs::assets::{DRIVER_SHA256_HEX, PREYSENSE_DRIVER_SYS};
 use preysense_platform::windows::Win32::Foundation::{
-    CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0,
+    CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use preysense_platform::windows::Win32::Security::Cryptography::{
     BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE, BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS,
@@ -26,17 +26,13 @@ use preysense_platform::windows_core::PCWSTR;
 
 use crate::driver_abi::{
     DEFAULT_SERVICE_NAME, DriverService, DriverServiceOwnership, SharedDeviceOps,
-    normalize_service_and_device_name,
+    normalize_service_and_device_name, try_driver_lock,
 };
 
 /// Default display name registered with Windows SCM.
 pub const DEFAULT_DISPLAY_NAME: &str = "PreySense Driver";
 /// Default driver file name under `%ProgramData%\PreySense\Drivers`.
 pub const DEFAULT_DRIVER_FILE_NAME: &str = "PreySenseDriver.sys";
-
-fn lock_unpoisoned<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 fn to_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -360,9 +356,17 @@ impl RegistrationMutex {
         // SAFETY: `handle` is a valid mutex handle owned by `Self`. Wait up to 5 seconds.
         let wait = unsafe { WaitForSingleObject(handle, 5_000) };
         if wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED {
+            let error = if wait == WAIT_TIMEOUT {
+                "Timed out waiting for driver registration.".to_string()
+            } else {
+                format!(
+                    "Driver registration wait failed: {}",
+                    std::io::Error::last_os_error()
+                )
+            };
             // SAFETY: Releasing mutex handle without acquiring ownership.
             let _ = unsafe { CloseHandle(handle) };
-            return Err("Timed out waiting for driver registration.".to_string());
+            return Err(error);
         }
         Ok(Self { handle })
     }
@@ -414,12 +418,12 @@ pub struct PreySenseDriverService {
 
 impl fmt::Debug for PreySenseDriverService {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let st = lock_unpoisoned(&self.state);
+        let st = try_driver_lock(&self.state).ok();
         f.debug_struct("PreySenseDriverService")
             .field("service_name", &self.service_name)
             .field("device_path", &self.device_path)
-            .field("ownership", &st.ownership)
-            .field("disposed", &st.disposed)
+            .field("ownership", &st.as_ref().map(|s| s.ownership))
+            .field("disposed", &st.as_ref().map(|s| s.disposed))
             .finish()
     }
 }
@@ -467,7 +471,7 @@ impl PreySenseDriverService {
 
     fn register_service_at(&self, extracted_path: &str) -> Result<(), String> {
         let validated = validate_service_binary_path(extracted_path)?;
-        let mut ops = lock_unpoisoned(&self.ops);
+        let mut ops = try_driver_lock(&self.ops)?;
         let result = if ops.service_exists(&self.service_name) {
             ops.try_change_service_binary_path(&self.service_name, &validated)
         } else {
@@ -481,21 +485,18 @@ impl PreySenseDriverService {
         })
     }
 
-    fn service_registration_needs_repair(&self, extracted_path: &str) -> bool {
-        let ops = lock_unpoisoned(&self.ops);
+    fn service_registration_needs_repair(&self, extracted_path: &str) -> Result<bool, String> {
+        let ops = try_driver_lock(&self.ops)?;
         if !ops.service_exists(&self.service_name) {
-            return true;
+            return Ok(true);
         }
         let Some(registered_path) = ops.query_service_binary_path(&self.service_name) else {
-            return true;
+            return Ok(true);
         };
-        if registered_path.trim().is_empty() {
-            return true;
-        }
-        if !driver_paths_equal(&registered_path, extracted_path) {
-            return true;
-        }
-        !(self.path_exists)(&normalize_driver_path(&registered_path))
+        drop(ops);
+        Ok(registered_path.trim().is_empty()
+            || !driver_paths_equal(&registered_path, extracted_path)
+            || !(self.path_exists)(&normalize_driver_path(&registered_path)))
     }
 
     fn verify_on_disk_before_start(&self, path: &Path) -> Result<String, String> {
@@ -533,22 +534,22 @@ impl DriverService for PreySenseDriverService {
     }
 
     fn service_ownership(&self) -> DriverServiceOwnership {
-        lock_unpoisoned(&self.state).ownership
+        try_driver_lock(&self.state)
+            .map(|st| st.ownership)
+            .unwrap_or_default()
     }
 
     fn is_running(&self) -> bool {
-        lock_unpoisoned(&self.ops)
-            .is_service_running(&self.service_name)
-            .0
+        try_driver_lock(&self.ops).is_ok_and(|ops| ops.is_service_running(&self.service_name).0)
     }
 
     fn ensure_service_running(&self) -> Result<(), String> {
-        let mut st = lock_unpoisoned(&self.state);
+        let mut st = try_driver_lock(&self.state)?;
         if st.disposed {
             return Err("PreySenseDriverService has been shut down.".to_string());
         }
 
-        if lock_unpoisoned(&self.ops)
+        if try_driver_lock(&self.ops)?
             .is_service_running(&self.service_name)
             .0
         {
@@ -558,6 +559,9 @@ impl DriverService for PreySenseDriverService {
             return Ok(());
         }
 
+        // The previous run, if any, is no longer confirmed. Never carry its
+        // ownership across a restart by another process.
+        st.ownership = DriverServiceOwnership::Unknown;
         let _os_guard = if self.use_os_mutex {
             Some(RegistrationMutex::acquire(&self.service_name)?)
         } else {
@@ -565,7 +569,7 @@ impl DriverService for PreySenseDriverService {
         };
 
         // Re-check after acquiring cross-process mutex.
-        if lock_unpoisoned(&self.ops)
+        if try_driver_lock(&self.ops)?
             .is_service_running(&self.service_name)
             .0
         {
@@ -581,64 +585,62 @@ impl DriverService for PreySenseDriverService {
             .map_err(|e| format!("Failed to extract bundled driver: {e}"))?;
         let extracted_str = self.verify_on_disk_before_start(&extracted)?;
 
-        if self.service_registration_needs_repair(&extracted_str) {
+        if self.service_registration_needs_repair(&extracted_str)? {
             self.register_service_at(&extracted_str)?;
         }
 
-        let start_result = lock_unpoisoned(&self.ops).try_start_service(&self.service_name);
-        if let Err(start_err) = start_result {
-            if is_missing_driver_binary_error(&start_err) {
+        let start_result = try_driver_lock(&self.ops)?.start_with_ownership(&self.service_name);
+        st.ownership = match start_result {
+            Ok(ownership) => ownership,
+            Err(start_err) if is_missing_driver_binary_error(&start_err) => {
                 let re_extracted = self.extractor.ensure_driver_extracted().map_err(|e| {
                     format!("Failed to re-extract bundled driver after ERROR_FILE_NOT_FOUND: {e}")
                 })?;
                 let re_str = self.verify_on_disk_before_start(&re_extracted)?;
                 self.register_service_at(&re_str)?;
 
-                lock_unpoisoned(&self.ops)
-                    .try_start_service(&self.service_name)
+                try_driver_lock(&self.ops)?
+                    .start_with_ownership(&self.service_name)
                     .map_err(|retry_err| {
                         format!(
                             "Failed to start driver service '{}' after repairing the ImagePath: {retry_err} Expected driver binary at '{re_str}'.",
                             self.service_name
                         )
-                    })?;
-
-                st.ownership = DriverServiceOwnership::PreySenseOwned;
-                return Ok(());
+                    })?
             }
-
-            return Err(format!(
-                "Failed to start driver service '{}': {start_err}",
-                self.service_name
-            ));
-        }
-
-        st.ownership = DriverServiceOwnership::PreySenseOwned;
+            Err(start_err) => {
+                return Err(format!(
+                    "Failed to start driver service '{}': {start_err}",
+                    self.service_name
+                ));
+            }
+        };
         Ok(())
     }
 
     fn stop_service_if_owned(&self) -> Result<(), String> {
-        let st = lock_unpoisoned(&self.state);
-        if st.ownership != DriverServiceOwnership::PreySenseOwned {
-            return Ok(());
-        }
-        lock_unpoisoned(&self.ops).try_stop_service(&self.service_name)
+        let mut st = try_driver_lock(&self.state)?;
+        self.stop_owned(&mut st)
     }
 
     fn shutdown(&self) -> Result<(), String> {
-        let mut st = lock_unpoisoned(&self.state);
-        if st.disposed {
-            return Ok(());
+        let mut st = try_driver_lock(&self.state)?;
+        if !st.disposed {
+            self.stop_owned(&mut st)?;
+            st.disposed = true;
         }
-        let ownership = st.ownership;
-        st.disposed = true;
-        drop(st);
+        Ok(())
+    }
+}
 
-        if ownership == DriverServiceOwnership::PreySenseOwned {
-            lock_unpoisoned(&self.ops).try_stop_service(&self.service_name)
-        } else {
-            Ok(())
+impl PreySenseDriverService {
+    fn stop_owned(&self, st: &mut ServiceState) -> Result<(), String> {
+        if st.ownership == DriverServiceOwnership::PreySenseOwned {
+            try_driver_lock(&self.ops)?.try_stop_service(&self.service_name)?;
+            // A subsequent external restart is a new ownership epoch.
+            st.ownership = DriverServiceOwnership::Unknown;
         }
+        Ok(())
     }
 }
 
@@ -802,6 +804,35 @@ mod tests {
         let g = ops.lock().unwrap();
         assert_eq!(g.stop_service_call_count, 1);
         assert_eq!(g.delete_service_call_count, 0);
+    }
+
+    #[test]
+    fn stop_is_retryable_when_busy_and_never_claims_an_external_restart() {
+        let ops = Arc::new(Mutex::new(FakeDriverDeviceOps::new_stopped()));
+        let svc = PreySenseDriverService::with_test_hooks(
+            DEFAULT_SERVICE_NAME,
+            ops.clone(),
+            Arc::new(MockExtractor::new(r"C:\Drivers\Test.sys")),
+            Arc::new(|_| true),
+        )
+        .unwrap();
+        svc.ensure_service_running().unwrap();
+        let busy = ops.lock().unwrap();
+        assert!(svc.shutdown().is_err());
+        assert_eq!(busy.stop_service_call_count, 0);
+        drop(busy);
+        svc.stop_service_if_owned().unwrap();
+        ops.lock().unwrap().service_is_running = true;
+        svc.ensure_service_running().unwrap();
+        assert_eq!(
+            svc.service_ownership(),
+            DriverServiceOwnership::ExternalAttached
+        );
+        svc.shutdown().unwrap();
+        drop(svc);
+        let state = ops.lock().unwrap();
+        assert_eq!(state.stop_service_call_count, 1);
+        assert!(state.service_is_running);
     }
 
     #[test]

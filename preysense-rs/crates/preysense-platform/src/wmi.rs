@@ -3,6 +3,7 @@
 //! power-source event decoding, and LCD Overdrive WMI helper.
 
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use preysense_contracts::PowerSourceKind;
 use preysense_defs::wmi as wmi_defs;
@@ -18,10 +19,11 @@ use windows::Win32::System::Variant::{
     VT_ARRAY, VT_BOOL, VT_BSTR, VT_I4, VT_I8, VT_NULL, VT_UI1, VT_UI4, VT_UI8,
 };
 use windows::Win32::System::Wmi::{
-    IWbemClassObject, IWbemLocator, IWbemServices, WBEM_FLAG_FORWARD_ONLY,
-    WBEM_FLAG_NONSYSTEM_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_INFINITE, WbemLocator,
+    IWbemCallResult, IWbemClassObject, IWbemLocator, IWbemServices, WBEM_FLAG_CONNECT_USE_MAX_WAIT,
+    WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_NONSYSTEM_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_S_FALSE,
+    WBEM_S_TIMEDOUT, WbemLocator,
 };
-use windows_core::{BSTR, Interface, PCWSTR};
+use windows_core::{BSTR, HRESULT, Interface, PCWSTR};
 
 use crate::com::{ComGuard, OwnedVariant};
 use crate::win32::to_wide_null;
@@ -171,10 +173,40 @@ pub trait WmiSession {
     ) -> Result<WmiObject, WmiError>;
 }
 
+const WMI_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn check_status(operation: &'static str, hr: HRESULT) -> Result<(), WmiError> {
+    if hr.0 == WBEM_S_TIMEDOUT.0 {
+        return Err(WmiError::Operation {
+            operation,
+            message: "WMI wait timed out".into(),
+        });
+    }
+    hr.ok().map_err(|e| WmiError::Operation {
+        operation,
+        message: e.to_string(),
+    })
+}
+
+fn query_has_row(hr: HRESULT, returned: u32) -> Result<bool, WmiError> {
+    check_status("IEnumWbemClassObject::Next", hr)?;
+    match (hr.0, returned) {
+        (0, 1) => Ok(true),
+        (status, 0) if status == WBEM_S_FALSE.0 => Ok(false),
+        _ => Err(WmiError::Operation {
+            operation: "IEnumWbemClassObject::Next",
+            message: format!("Unexpected status {hr:?} with {returned} rows"),
+        }),
+    }
+}
+
 /// Native COM WMI client holding a reusable `IWbemServices` proxy.
 /// Intended to live on a single dedicated MTA worker thread.
 pub struct NativeWmiClient {
     namespace: String,
+    // Retain a timed-out call until its provider finishes. Do not issue
+    // competing operations on this session while it is still in flight.
+    pending: Option<IWbemCallResult>,
     services: IWbemServices,
     // Declared last so `services` is released before `CoUninitialize` runs on drop.
     _com: ComGuard,
@@ -210,7 +242,7 @@ impl NativeWmiClient {
                 &BSTR::new(),
                 &BSTR::new(),
                 &BSTR::new(),
-                0,
+                WBEM_FLAG_CONNECT_USE_MAX_WAIT.0,
                 &BSTR::new(),
                 None,
             )
@@ -239,6 +271,7 @@ impl NativeWmiClient {
         })?;
 
         Ok(Self {
+            pending: None,
             _com: com,
             namespace: namespace.to_string(),
             services,
@@ -264,14 +297,24 @@ impl NativeWmiClient {
                 let mut cim_type = 0i32;
                 let mut flavor = 0i32;
                 let hr = obj.Next(0, &mut name, &mut val, &mut cim_type, &mut flavor);
-                if hr.is_err() || name.is_empty() {
+                if let Err(e) = hr {
+                    let _ = obj.EndEnumeration();
+                    return Err(WmiError::Operation {
+                        operation: "IWbemClassObject::Next",
+                        message: e.to_string(),
+                    });
+                }
+                if name.is_empty() {
                     break;
                 }
                 let prop_name = String::from_utf16_lossy(&name);
                 let owned_val = OwnedVariant::from_raw(val);
                 properties.insert(prop_name, WmiValue::from_variant(&owned_val));
             }
-            let _ = obj.EndEnumeration();
+            obj.EndEnumeration().map_err(|e| WmiError::Operation {
+                operation: "EndEnumeration",
+                message: e.to_string(),
+            })?;
         }
         Ok(WmiObject {
             path: None,
@@ -279,19 +322,54 @@ impl NativeWmiClient {
         })
     }
 
-    fn get_raw_object(&self, object_path: &str) -> Result<IWbemClassObject, WmiError> {
+    fn finish_call(
+        &mut self,
+        operation: &'static str,
+        wait_ms: i32,
+    ) -> Result<Option<IWbemClassObject>, WmiError> {
+        let call = self.pending.as_ref().ok_or_else(|| WmiError::Operation {
+            operation,
+            message: "Missing WMI completion object".into(),
+        })?;
+        let mut result = None::<IWbemClassObject>;
+        // SAFETY: Preserve the positive WBEM_S_TIMEDOUT HRESULT that the projected
+        // method discards. The COM out pointer owns one reference on success.
+        let hr = unsafe {
+            (call.vtable().GetResultObject)(call.as_raw(), wait_ms, (&raw mut result).cast())
+        };
+        if hr.0 != WBEM_S_TIMEDOUT.0 {
+            self.pending = None;
+        }
+        check_status(operation, hr)?;
+        Ok(result)
+    }
+
+    fn check_pending(&mut self) -> Result<(), WmiError> {
+        if self.pending.is_some() {
+            self.finish_call("Previous WMI operation", 0)?;
+        }
+        Ok(())
+    }
+
+    fn get_raw_object(&mut self, object_path: &str) -> Result<IWbemClassObject, WmiError> {
         let path_bstr = BSTR::from(object_path);
-        let mut obj: Option<IWbemClassObject> = None;
-        // SAFETY: Synchronous `GetObject` with valid `IWbemServices` proxy and path.
+        self.check_pending()?;
+        // SAFETY: Semisynchronous GetObject writes a completion proxy into an empty slot.
         unsafe {
-            self.services
-                .GetObject(&path_bstr, Default::default(), None, Some(&mut obj), None)
+            self.services.GetObject(
+                &path_bstr,
+                WBEM_FLAG_RETURN_IMMEDIATELY,
+                None,
+                None,
+                Some(&mut self.pending),
+            )
         }
         .map_err(|e| WmiError::Operation {
             operation: "GetObject",
             message: format!("{object_path}: {e}"),
         })?;
-        obj.ok_or_else(|| WmiError::NotFound(object_path.to_string()))
+        self.finish_call("GetObject", WMI_TIMEOUT.as_millis() as i32)?
+            .ok_or_else(|| WmiError::NotFound(object_path.to_string()))
     }
 }
 
@@ -308,6 +386,8 @@ impl WmiSession for NativeWmiClient {
     }
 
     fn exec_query(&mut self, wql: &str) -> Result<Vec<WmiObject>, WmiError> {
+        self.check_pending()?;
+        let started = Instant::now();
         let lang = BSTR::from("WQL");
         let query = BSTR::from(wql);
         // SAFETY: Forward-only + return-immediately avoids server-side buffering bloat in WmiPrvSE.exe.
@@ -328,14 +408,23 @@ impl WmiSession for NativeWmiClient {
         loop {
             let mut batch: [Option<IWbemClassObject>; 1] = [None];
             let mut returned = 0u32;
-            // SAFETY: Single-element slice passed to `Next` with `WBEM_INFINITE` wait.
-            let hr = unsafe { enumerator.Next(WBEM_INFINITE, &mut batch, &mut returned) };
-            if hr.is_err() || returned == 0 {
+            let wait = WMI_TIMEOUT.saturating_sub(started.elapsed()).as_millis() as i32;
+            if wait == 0 {
+                return Err(WmiError::Operation {
+                    operation: "ExecQuery",
+                    message: "WMI query timed out".into(),
+                });
+            }
+            // SAFETY: Single-element output slice, bounded by the remaining query budget.
+            let hr = unsafe { enumerator.Next(wait, &mut batch, &mut returned) };
+            if !query_has_row(hr, returned)? {
                 break;
             }
-            if let Some(obj) = batch[0].take() {
-                results.push(Self::extract_properties(&obj)?);
-            }
+            let obj = batch[0].take().ok_or_else(|| WmiError::Operation {
+                operation: "ExecQuery",
+                message: "WMI returned an empty row".into(),
+            })?;
+            results.push(Self::extract_properties(&obj)?);
         }
         Ok(results)
     }
@@ -381,20 +470,17 @@ impl WmiSession for NativeWmiClient {
         };
 
         let path_bstr = BSTR::from(object_path);
-        let mut out_params: Option<IWbemClassObject> = None;
-        // SAFETY: Executes the WMI method synchronously and captures optional output object.
+        // SAFETY: The input instance lives through dispatch and the empty slot
+        // receives the semisynchronous completion proxy.
         unsafe {
             self.services.ExecMethod(
                 &path_bstr,
                 &method_bstr,
-                Default::default(),
+                WBEM_FLAG_RETURN_IMMEDIATELY,
                 None,
-                in_instance
-                    .as_ref()
-                    .and_then(|i| i.cast::<IWbemClassObject>().ok())
-                    .as_ref(),
-                Some(&mut out_params),
+                in_instance.as_ref(),
                 None,
+                Some(&mut self.pending),
             )
         }
         .map_err(|e| WmiError::Operation {
@@ -402,7 +488,7 @@ impl WmiSession for NativeWmiClient {
             message: format!("{object_path}.{method_name}: {e}"),
         })?;
 
-        match out_params {
+        match self.finish_call("ExecMethod", WMI_TIMEOUT.as_millis() as i32)? {
             Some(out) => {
                 let mut extracted = Self::extract_properties(&out)?;
                 extracted.path = Some(format!("{object_path}.{method_name}"));
@@ -546,6 +632,17 @@ impl WmiSession for MockWmiSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn query_timeout_and_failure_cannot_masquerade_as_end_of_data() {
+        assert!(query_has_row(HRESULT(0), 1).unwrap());
+        assert!(!query_has_row(HRESULT(WBEM_S_FALSE.0), 0).unwrap());
+        for count in [0, 1] {
+            assert!(query_has_row(HRESULT(WBEM_S_TIMEDOUT.0), count).is_err());
+            assert!(query_has_row(windows::Win32::Foundation::E_FAIL, count).is_err());
+        }
+        assert!(query_has_row(HRESULT(0), 0).is_err());
+    }
 
     #[test]
     fn acer_power_event_matches_oracle() {

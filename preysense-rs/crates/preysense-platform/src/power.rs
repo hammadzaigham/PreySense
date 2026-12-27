@@ -116,9 +116,10 @@ impl DisplayPowerStateCache {
     }
 
     pub fn invalidate(&self) {
-        if let Ok(mut entries) = self.entries.lock() {
-            entries.clear();
-        }
+        self.entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 
     /// Reads the passive power state for the first display adapter matching `hw_id_substring`.
@@ -126,7 +127,7 @@ impl DisplayPowerStateCache {
         let key = hw_id_substring.to_ascii_uppercase();
         let now = Instant::now();
         let cached_instance_id = {
-            let entries = self.entries.lock().ok()?;
+            let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(entry) = entries.get(&key) {
                 if now.duration_since(entry.sampled_at) < self.ttl {
                     return entry.state;
@@ -145,7 +146,8 @@ impl DisplayPowerStateCache {
             query_display_device_power_state(&key)
         };
 
-        if let Ok(mut entries) = self.entries.lock() {
+        {
+            let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
             entries.insert(
                 key,
                 CacheEntry {
@@ -592,7 +594,7 @@ impl HardwareOperationGate {
     }
 
     fn try_acquire(&self, timeout: Duration) -> Option<HardwareGateLease<'_>> {
-        let mut busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+        let mut busy = crate::try_lock_unpoisoned(&self.busy)?;
         if !*busy {
             *busy = true;
             return Some(HardwareGateLease { gate: self });
@@ -678,6 +680,20 @@ mod tests {
             GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0)
         );
         assert_eq!(DEVPKEY_DEVICE_POWER_DATA.pid, 32);
+    }
+
+    #[test]
+    fn gate_rejects_reentry_and_recovers_after_poison() {
+        let gate = HardwareOperationGate::new();
+        let _ = std::panic::catch_unwind(|| {
+            let _busy = gate.busy.lock().unwrap();
+            assert!(gate.try_enter_telemetry(Duration::ZERO).is_none());
+            panic!("simulated gate failure");
+        });
+        let lease = gate.enter_display_switch(Duration::ZERO).unwrap();
+        assert!(gate.try_enter_telemetry(Duration::ZERO).is_none());
+        drop(lease);
+        assert!(gate.try_enter_telemetry(Duration::ZERO).is_some());
     }
 
     #[test]

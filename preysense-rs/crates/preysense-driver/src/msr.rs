@@ -631,7 +631,7 @@ impl CpuTelemetryReader {
         if !backend.is_initialized() {
             return None;
         }
-        let mut state = self.rapl.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = preysense_platform::try_lock_unpoisoned(&self.rapl)?;
         if !state.initialized {
             let unit_raw = backend.read_msr(MSR_RAPL_POWER_UNIT)?;
             let esu = ((unit_raw >> 8) & 0x1F) as u32;
@@ -690,7 +690,13 @@ impl CpuTelemetryReader {
             .unwrap_or_else(|e| e.into_inner());
         let now_ns = self.clock.monotonic_nanos();
         let target_raw = {
-            let mut cache = self.cached_target.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(mut cache) = preysense_platform::try_lock_unpoisoned(&self.cached_target)
+            else {
+                return PackageThermalStatus {
+                    throttle_reasons,
+                    ..PackageThermalStatus::default()
+                };
+            };
             let valid = cache.and_then(|(raw, at, g)| {
                 (g == generation && now_ns.saturating_sub(at) < Self::TARGET_REFRESH_NS)
                     .then_some(raw)

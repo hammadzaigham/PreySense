@@ -3,11 +3,15 @@
 //!
 //! Ported from `PreySense.Core/Gpu/NvapiThermal.cs`.
 
+use preysense_platform::try_lock_unpoisoned;
 use std::ffi::c_void;
 use std::fmt;
-use std::sync::Mutex;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
-use crate::power_gate::{GpuPowerStateProvider, PowerGate, SafeLibrary, guard_ffi_call};
+use crate::power_gate::{GpuPowerStateProvider, PowerGate, guard_ffi_call, native_nvidia_awake};
 
 pub const NVAPI_ID_INITIALIZE: u32 = 0x0150_E828;
 pub const NVAPI_ID_ENUM_PHYSICAL_GPUS: u32 = 0xE5AC_921F;
@@ -96,7 +100,7 @@ pub trait NvapiThermalApi: Send + fmt::Debug {
 /// Production Windows NVAPI thermal backend using System32-pinned `nvapi64.dll`.
 /// Never unloads process-wide `nvapi64.dll`.
 pub struct WindowsNvapiThermalApi {
-    lib: Option<SafeLibrary>,
+    handles: Vec<usize>,
     fn_sensors: Option<unsafe extern "C" fn(usize, *mut u8) -> i32>,
     fn_channels: Option<unsafe extern "C" fn(usize, *mut u8) -> i32>,
 }
@@ -104,7 +108,7 @@ pub struct WindowsNvapiThermalApi {
 impl fmt::Debug for WindowsNvapiThermalApi {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("WindowsNvapiThermalApi")
-            .field("loaded", &self.lib.is_some())
+            .field("initialized", &!self.handles.is_empty())
             .finish()
     }
 }
@@ -118,7 +122,7 @@ impl Default for WindowsNvapiThermalApi {
 impl WindowsNvapiThermalApi {
     pub fn new() -> Self {
         Self {
-            lib: None,
+            handles: Vec::new(),
             fn_sensors: None,
             fn_channels: None,
         }
@@ -127,36 +131,26 @@ impl WindowsNvapiThermalApi {
 
 impl NvapiThermalApi for WindowsNvapiThermalApi {
     fn initialize(&mut self) -> Result<Option<usize>, String> {
-        if self.lib.is_none() {
-            // Never unload process-wide nvapi64.dll on drop.
-            let lib = SafeLibrary::load_system32("nvapi64.dll", false)?;
-            self.lib = Some(lib);
-        }
-        let qi_ptr = self
-            .lib
-            .as_ref()
-            .and_then(|l| l.get_proc_address("nvapi_QueryInterface"))
-            .ok_or_else(|| "nvapi_QueryInterface export not found.".to_string())?;
-        // SAFETY: Valid `nvapi_QueryInterface` export from System32 `nvapi64.dll`.
+        self.reset();
+        let qi_ptr = crate::raw_rm::ensure_shared_nvapi_loaded()?;
+        // SAFETY: Shared, process-pinned System32 nvapi_QueryInterface export.
         let qi: unsafe extern "C" fn(u32) -> *const c_void = unsafe { std::mem::transmute(qi_ptr) };
-
-        let init_ptr = guard_ffi_call(std::ptr::null(), || {
-            // SAFETY: `qi` is a valid `nvapi_QueryInterface` pointer from System32 `nvapi64.dll`.
-            unsafe { qi(NVAPI_ID_INITIALIZE) }
-        });
-        let enum_ptr = guard_ffi_call(std::ptr::null(), || {
-            // SAFETY: `qi` is a valid `nvapi_QueryInterface` pointer from System32 `nvapi64.dll`.
-            unsafe { qi(NVAPI_ID_ENUM_PHYSICAL_GPUS) }
-        });
-        if init_ptr.is_null() || enum_ptr.is_null() {
+        let query = |id| crate::raw_rm::safe_query_nvapi_interface(qi, id);
+        let Some(init_ptr) = query(NVAPI_ID_INITIALIZE) else {
             return Ok(None);
-        }
+        };
+        let Some(enum_ptr) = query(NVAPI_ID_ENUM_PHYSICAL_GPUS) else {
+            return Ok(None);
+        };
         // SAFETY: Matching documented NVAPI initialize export signature.
         let init_fn: unsafe extern "C" fn() -> i32 = unsafe { std::mem::transmute(init_ptr) };
         // SAFETY: Matching documented NVAPI enumerate physical GPUs export signature.
         let enum_fn: unsafe extern "C" fn(*mut usize, *mut i32) -> i32 =
             unsafe { std::mem::transmute(enum_ptr) };
 
+        if !native_nvidia_awake() {
+            return Ok(None);
+        }
         if guard_ffi_call(-1, || {
             // SAFETY: `init_fn` is a non-null NVAPI initialize entry point in pinned `nvapi64.dll`.
             unsafe { init_fn() }
@@ -166,40 +160,43 @@ impl NvapiThermalApi for WindowsNvapiThermalApi {
         }
         let mut handles = [0usize; 64];
         let mut count = 0i32;
+        if !native_nvidia_awake() {
+            return Ok(None);
+        }
         if guard_ffi_call(-1, || {
             // SAFETY: `handles` holds 64 slots and `count` is writable stack storage per NVAPI spec.
             unsafe { enum_fn(handles.as_mut_ptr(), &mut count) }
         }) != 0
             || count <= 0
+            || count as usize > handles.len()
+            || handles[0] == 0
         {
             return Ok(None);
         }
 
-        let s_ptr = guard_ffi_call(std::ptr::null(), || {
-            // SAFETY: Querying private thermal sensors entry point via valid `qi`.
-            unsafe { qi(NVAPI_ID_READ_SENSORS) }
-        });
-        let c_ptr = guard_ffi_call(std::ptr::null(), || {
-            // SAFETY: Querying private thermal channels entry point via valid `qi`.
-            unsafe { qi(NVAPI_ID_READ_THERMAL_CHANNELS) }
-        });
-        // SAFETY: Converting non-null NVAPI thermal read exports matching `(handle, buf) -> status`.
+        // SAFETY: Only non-null, pinned NVAPI thermal entry points with this ABI.
         unsafe {
-            self.fn_sensors = (!s_ptr.is_null()).then(|| std::mem::transmute(s_ptr));
-            self.fn_channels = (!c_ptr.is_null()).then(|| std::mem::transmute(c_ptr));
+            self.fn_sensors = query(NVAPI_ID_READ_SENSORS).map(|p| std::mem::transmute(p));
+            self.fn_channels =
+                query(NVAPI_ID_READ_THERMAL_CHANNELS).map(|p| std::mem::transmute(p));
         }
         // Match NvapiThermal.cs: do not mark initialized if neither thermal interface exists.
         if self.fn_sensors.is_none() && self.fn_channels.is_none() {
             return Ok(None);
         }
-        Ok((handles[0] != 0).then_some(handles[0]))
+        self.handles.extend_from_slice(&handles[..count as usize]);
+        Ok(Some(handles[0]))
     }
 
     fn read_sensors(&mut self, gpu: usize, buf: &mut [u8]) -> i32 {
         let Some(func) = self.fn_sensors else {
             return -1;
         };
-        if buf.len() < HOTSPOT_REQUEST_LEN {
+        if gpu == 0
+            || !self.handles.contains(&gpu)
+            || buf.len() < HOTSPOT_REQUEST_LEN
+            || !native_nvidia_awake()
+        {
             return -1;
         }
         // SAFETY: `gpu` is valid and `buf` is at least `HOTSPOT_REQUEST_LEN` writable bytes.
@@ -210,7 +207,11 @@ impl NvapiThermalApi for WindowsNvapiThermalApi {
         let Some(func) = self.fn_channels else {
             return -1;
         };
-        if buf.len() < CHANNEL_REQUEST_LEN {
+        if gpu == 0
+            || !self.handles.contains(&gpu)
+            || buf.len() < CHANNEL_REQUEST_LEN
+            || !native_nvidia_awake()
+        {
             return -1;
         }
         // SAFETY: `gpu` is valid and `buf` is at least `CHANNEL_REQUEST_LEN` writable bytes.
@@ -218,6 +219,7 @@ impl NvapiThermalApi for WindowsNvapiThermalApi {
     }
 
     fn reset(&mut self) {
+        self.handles.clear();
         self.fn_sensors = None;
         self.fn_channels = None;
     }
@@ -241,13 +243,13 @@ struct ReaderState<A: NvapiThermalApi> {
 /// Deferred NVAPI thermal reader with passive D0 gating and sleep-safe reset.
 pub struct NvapiThermalReader<A: NvapiThermalApi> {
     inner: Mutex<ReaderState<A>>,
+    reset_requested: AtomicBool,
 }
 
 impl<A: NvapiThermalApi> fmt::Debug for NvapiThermalReader<A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         f.debug_struct("NvapiThermalReader")
-            .field("initialized", &st.initialized)
+            .field("initialized", &self.is_initialized())
             .finish()
     }
 }
@@ -255,6 +257,7 @@ impl<A: NvapiThermalApi> fmt::Debug for NvapiThermalReader<A> {
 impl<A: NvapiThermalApi> NvapiThermalReader<A> {
     pub fn new(api: A) -> Self {
         Self {
+            reset_requested: AtomicBool::new(false),
             inner: Mutex::new(ReaderState {
                 api,
                 initialized: false,
@@ -266,18 +269,25 @@ impl<A: NvapiThermalApi> NvapiThermalReader<A> {
     }
 
     pub fn is_initialized(&self) -> bool {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .initialized
+        !self.reset_requested.load(Ordering::Acquire)
+            && try_lock_unpoisoned(&self.inner).is_some_and(|st| st.initialized)
     }
 
-    /// Sleep-safe reset clearing cached handles without calling into NVAPI.
+    /// Invalidate immediately, including during a stalled call. The next owner
+    /// resets cached handles before use. No concurrent NVAPI calls are made.
     pub fn reset(&self) {
-        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        st.initialized = false;
-        st.gpu_handle = None;
-        st.api.reset();
+        self.reset_requested.store(true, Ordering::Release);
+        if let Some(mut st) = try_lock_unpoisoned(&self.inner) {
+            self.reset_if_requested(&mut st);
+        }
+    }
+
+    fn reset_if_requested(&self, st: &mut ReaderState<A>) {
+        if self.reset_requested.swap(false, Ordering::AcqRel) {
+            st.initialized = false;
+            st.gpu_handle = None;
+            st.api.reset();
+        }
     }
 
     /// Reads hotspot and/or memory temperatures ONLY if `power_gate` confirms D0 (or `allow_wake`).
@@ -290,23 +300,31 @@ impl<A: NvapiThermalApi> NvapiThermalReader<A> {
         read_hotspot: bool,
         read_memory: bool,
     ) -> NvapiThermalReading {
-        let (allowed, _) = power_gate.can_query_nvidia(allow_wake);
-        if !allowed {
-            self.reset();
+        let Some(mut st) = try_lock_unpoisoned(&self.inner) else {
+            return NvapiThermalReading::default();
+        };
+        self.reset_if_requested(&mut st);
+        let allowed = || {
+            let awake = power_gate.can_query_nvidia(allow_wake).0;
+            if !awake {
+                self.reset_requested.store(true, Ordering::Release);
+            }
+            awake && !self.reset_requested.load(Ordering::Acquire)
+        };
+        if !allowed() {
+            self.reset_if_requested(&mut st);
             return NvapiThermalReading::default();
         }
         if !read_hotspot && !read_memory {
             return NvapiThermalReading::default();
         }
-
-        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if !st.initialized {
             match st.api.initialize() {
-                Ok(handle) => {
-                    st.gpu_handle = handle;
-                    st.initialized = handle.is_some();
+                Ok(Some(handle)) if handle != 0 => {
+                    st.gpu_handle = Some(handle);
+                    st.initialized = true;
                 }
-                Err(_) => return NvapiThermalReading::default(),
+                _ => return NvapiThermalReading::default(),
             }
         }
         let Some(gpu) = explicit_handle.or(st.gpu_handle) else {
@@ -320,6 +338,10 @@ impl<A: NvapiThermalApi> NvapiThermalReader<A> {
                 state.hotspot_buf.resize(HOTSPOT_REQUEST_LEN, 0);
             }
             build_hotspot_request(&mut state.hotspot_buf);
+            if !allowed() {
+                self.reset_if_requested(state);
+                return NvapiThermalReading::default();
+            }
             let rc = state.api.read_sensors(gpu, &mut state.hotspot_buf);
             if rc == 0 {
                 reading.hotspot_c = decode_hotspot_reply(&state.hotspot_buf);
@@ -330,10 +352,18 @@ impl<A: NvapiThermalApi> NvapiThermalReader<A> {
                 state.channel_buf.resize(CHANNEL_REQUEST_LEN, 0);
             }
             build_channel_request(&mut state.channel_buf);
+            if !allowed() {
+                self.reset_if_requested(state);
+                return NvapiThermalReading::default();
+            }
             let rc = state.api.read_channels(gpu, &mut state.channel_buf);
             if rc == 0 {
                 reading.memory_c = decode_channel_memory_reply(&state.channel_buf);
             }
+        }
+        if self.reset_requested.load(Ordering::Acquire) {
+            self.reset_if_requested(state);
+            return NvapiThermalReading::default();
         }
         reading
     }
@@ -408,6 +438,23 @@ mod tests {
     }
 
     #[test]
+    fn sleep_between_thermal_reads_suppresses_second_call_and_partial_sample() {
+        let provider = FakePowerStateProvider::with_power_state(Some(POWER_DEVICE_D0));
+        provider.state.lock().unwrap().sleep_after_queries = Some(2);
+        let gate = PowerGate::new(provider);
+        let reader = NvapiThermalReader::new(FakeNvapiThermalApi {
+            hotspot_raw: Some(0x4000_0000 | (82 * 256)),
+            ..Default::default()
+        });
+        let reading = reader.read_temperatures_gated(&gate, false, None, true, true);
+        assert_eq!(reading, NvapiThermalReading::default());
+        let state = reader.inner.lock().unwrap();
+        assert_eq!(state.api.sensor_calls, 1);
+        assert_eq!(state.api.channel_calls, 0);
+        assert!(!state.initialized);
+    }
+
+    #[test]
     fn d0_decodes_hotspot_and_memory_and_resets_on_sleep() {
         let provider = FakePowerStateProvider::with_power_state(Some(POWER_DEVICE_D0));
         let gate = PowerGate::new(provider);
@@ -431,6 +478,30 @@ mod tests {
         assert_eq!(st.api.sensor_calls, 1);
         assert_eq!(st.api.channel_calls, 1);
         assert_eq!(st.api.reset_calls, 1);
+    }
+
+    #[test]
+    fn reset_during_busy_access_invalidates_before_the_next_read() {
+        let gate = PowerGate::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D0,
+        )));
+        let reader = NvapiThermalReader::new(FakeNvapiThermalApi::default());
+        reader.read_temperatures_gated(&gate, false, None, true, false);
+        let busy = reader.inner.lock().unwrap();
+        reader.reset();
+        assert!(!reader.is_initialized());
+        assert_eq!(
+            reader.read_temperatures_gated(&gate, false, None, true, true),
+            NvapiThermalReading::default()
+        );
+        assert_eq!(busy.api.sensor_calls, 1);
+        assert_eq!(busy.api.channel_calls, 0);
+        drop(busy);
+        reader.read_temperatures_gated(&gate, false, None, false, true);
+        let state = reader.inner.lock().unwrap();
+        assert_eq!(state.api.reset_calls, 1);
+        assert_eq!(state.api.init_calls, 2);
+        assert_eq!(state.api.channel_calls, 1);
     }
 
     #[test]

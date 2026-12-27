@@ -11,7 +11,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::power_gate::{SafeLibrary, guard_ffi_call, sha256_upper_hex_fips};
+use crate::power_gate::{SafeLibrary, guard_ffi_call, native_nvidia_awake, sha256_upper_hex_fips};
+use preysense_platform::try_lock_unpoisoned;
 
 /// Raw RM packet size in bytes (`0x122D70`).
 pub const RAW_RM_PACKET_SIZE: usize = 0x122D70;
@@ -784,6 +785,18 @@ impl RuntimeRecovery for FakeRuntimeRecovery {
     }
 }
 
+const GPU_BUSY: &str = "GPU power operation already in flight.";
+
+fn busy_sleep_safe() -> SleepSafeWriteResult {
+    SleepSafeWriteResult {
+        state: RuntimeState::TransportUnavailable,
+        details: GPU_BUSY.into(),
+        requested_mw: None,
+        applied_in_d3: false,
+        adapter_awake: false,
+    }
+}
+
 /// Serialized coordinator enforcing GPU identity binding, range validation, and readback verification.
 pub struct RuntimeCoordinator {
     transport: Arc<dyn RuntimeTransport>,
@@ -816,12 +829,14 @@ impl RuntimeCoordinator {
     }
 
     pub fn apply(&self, identity: &str, watts: f64) -> RuntimeResult {
-        let _guard = self.gate.lock().unwrap_or_else(|e| e.into_inner());
         let mk = |state, details: String, obs| RuntimeResult {
             state,
             details,
             requested_watts: Some(watts),
             observation: obs,
+        };
+        let Some(_guard) = try_lock_unpoisoned(&self.gate) else {
+            return mk(RuntimeState::TransportUnavailable, GPU_BUSY.into(), None);
         };
         let obs = match self.read_bound(identity, None) {
             Ok(o) => o,
@@ -865,6 +880,13 @@ impl RuntimeCoordinator {
             Ok(o) => o,
             Err(e) => return mk(RuntimeState::TransportUnavailable, e, Some(obs)),
         };
+        if self.path == RuntimePath::RawF7Only && after.raw_f7 != Some(target_mw) {
+            return mk(
+                RuntimeState::TransportUnavailable,
+                "Raw F7 readback did not retain the target.".into(),
+                Some(after),
+            );
+        }
         if self.path == RuntimePath::PcfUpstream && after.pcf_runtime_mw != Some(target_mw) {
             return mk(
                 RuntimeState::TransportUnavailable,
@@ -880,12 +902,14 @@ impl RuntimeCoordinator {
     }
 
     pub fn clear_authorized(&self, identity: &str) -> RuntimeResult {
-        let _guard = self.gate.lock().unwrap_or_else(|e| e.into_inner());
         let mk = |state, details: String, obs| RuntimeResult {
             state,
             details,
             requested_watts: None,
             observation: obs,
+        };
+        let Some(_guard) = try_lock_unpoisoned(&self.gate) else {
+            return mk(RuntimeState::TransportUnavailable, GPU_BUSY.into(), None);
         };
         let obs = match self.read_bound(identity, None) {
             Ok(o) => o,
@@ -921,7 +945,9 @@ impl RuntimeCoordinator {
         context: &SleepSafePcfContext,
         watts: f64,
     ) -> SleepSafeWriteResult {
-        let _guard = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(_guard) = try_lock_unpoisoned(&self.gate) else {
+            return busy_sleep_safe();
+        };
         let scaled = watts * 1000.0;
         if !watts.is_finite()
             || watts <= 0.0
@@ -943,7 +969,9 @@ impl RuntimeCoordinator {
     }
 
     pub fn clear_sleep_safe(&self, context: &SleepSafePcfContext) -> SleepSafeWriteResult {
-        let _guard = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(_guard) = try_lock_unpoisoned(&self.gate) else {
+            return busy_sleep_safe();
+        };
         self.transport.clear_pcf_runtime_sleep_safe(context)
     }
 
@@ -991,6 +1019,7 @@ impl RuntimeClient {
     }
 
     pub fn read(&self, identity: Option<&str>) -> Result<RuntimeObservation, String> {
+        let _guard = try_lock_unpoisoned(&self.coordinator.gate).ok_or(GPU_BUSY)?;
         self.transport.read(identity)
     }
 
@@ -998,6 +1027,7 @@ impl RuntimeClient {
         &self,
         identity: Option<&str>,
     ) -> Result<NativeGpuPowerLimits, String> {
+        let _guard = try_lock_unpoisoned(&self.coordinator.gate).ok_or(GPU_BUSY)?;
         self.transport.get_native_gpu_power_limits(identity)
     }
 
@@ -1015,7 +1045,10 @@ static SHARED_NVAPI: Mutex<Option<SafeLibrary>> = Mutex::new(None);
 
 /// Loads `nvapi64.dll` strictly from System32 once and keeps it pinned (matching C# contract).
 pub fn ensure_shared_nvapi_loaded() -> Result<*const c_void, String> {
-    let mut guard = SHARED_NVAPI.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = try_lock_unpoisoned(&SHARED_NVAPI).ok_or(GPU_BUSY)?;
+    if !native_nvidia_awake() {
+        return Err("NVIDIA D0 state unconfirmed.".into());
+    }
     if guard.is_none() {
         let lib = SafeLibrary::load_system32("nvapi64.dll", false)?;
         *guard = Some(lib);
@@ -1054,8 +1087,13 @@ pub fn safe_query_nvapi_interface(
     qi: unsafe extern "C" fn(u32) -> *const c_void,
     id: u32,
 ) -> Option<*const c_void> {
+    // A safe caller can supply an arbitrary unsafe function. Only invoke the
+    // verified export of the pinned system DLL, after a fresh passive check.
+    if qi as *const c_void != ensure_shared_nvapi_loaded().ok()? || !native_nvidia_awake() {
+        return None;
+    }
     guard_ffi_call(None, || {
-        // SAFETY: Valid `nvapi_QueryInterface` function pointer obtained from System32 `nvapi64.dll`.
+        // SAFETY: Validated the address against the process-pinned export above.
         let ptr = unsafe { qi(id) };
         (!ptr.is_null()).then_some(ptr)
     })
@@ -1364,6 +1402,19 @@ mod tests {
             original_bank5_override_mw: 0,
             qualified_at_ns: 0,
         };
+        {
+            let _busy = c_sleep.gate.lock().unwrap();
+            assert_eq!(
+                c_sleep.apply_sleep_safe(&ctx, 100.0).state,
+                RuntimeState::TransportUnavailable
+            );
+            assert_eq!(
+                c_sleep.clear_sleep_safe(&ctx).state,
+                RuntimeState::TransportUnavailable
+            );
+            assert_eq!(t_sleep.sleep_safe_set_calls(), 0);
+            assert_eq!(t_sleep.sleep_safe_clear_calls(), 0);
+        }
         assert!(c_sleep.apply_sleep_safe(&ctx, 100.0).applied_in_d3);
         assert!(c_sleep.clear_sleep_safe(&ctx).applied_in_d3);
         assert_eq!(t_sleep.read_calls(), 0);

@@ -10,6 +10,19 @@ pub use windows_core;
 
 pub mod com;
 pub mod hid;
+pub mod overlapped;
 pub mod power;
 pub mod win32;
 pub mod wmi;
+
+/// Hardware calls must never queue behind another thread stuck inside a vendor API.
+/// A panic releases exclusivity and the caller revalidates state before reuse.
+pub fn try_lock_unpoisoned<T: ?Sized>(
+    mutex: &std::sync::Mutex<T>,
+) -> Option<std::sync::MutexGuard<'_, T>> {
+    match mutex.try_lock() {
+        Ok(guard) => Some(guard),
+        Err(std::sync::TryLockError::Poisoned(error)) => Some(error.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
+}

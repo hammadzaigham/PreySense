@@ -8,11 +8,11 @@ use std::ffi::c_void;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use preysense_contracts::{RuntimeCapabilityDescriptor, RuntimeCapabilityState};
 
-use crate::power_gate::{SafeLibrary, guard_ffi_call};
+use crate::power_gate::{SafeLibrary, guard_ffi_call, native_nvidia_awake};
 
 const INFO_TYPE_DDS_STATUS: u32 = 0x17;
 const SETTING_ID_DDS_STATE: u32 = 0x332;
@@ -449,8 +449,8 @@ impl GpuDisplayPolicyGate {
         Self::default()
     }
 
-    pub fn enter(&self) -> MutexGuard<'_, ()> {
-        self.gate.lock().unwrap_or_else(|e| e.into_inner())
+    pub fn enter(&self) -> Option<MutexGuard<'_, ()>> {
+        preysense_platform::try_lock_unpoisoned(&self.gate)
     }
 }
 
@@ -503,6 +503,9 @@ pub struct DdsSwitchResult {
 pub trait NvCplSession: Send {
     fn get_status(&mut self) -> Result<DdsStatus, i32>;
     fn has_blocking_apps(&mut self) -> bool;
+    fn try_has_blocking_apps(&mut self) -> Result<bool, (i32, u32)> {
+        Ok(self.has_blocking_apps())
+    }
     fn set_mode(&mut self, mode: DdsDisplayMode) -> Result<(), (i32, u32)>;
     fn commit(&mut self) -> Result<(), i32>;
     fn close(&mut self);
@@ -529,6 +532,9 @@ struct Win32NvCplSession {
 
 impl NvCplSession for Win32NvCplSession {
     fn get_status(&mut self) -> Result<DdsStatus, i32> {
+        if self.closed || !native_nvidia_awake() {
+            return Err(-1);
+        }
         let mut buf = [0u8; 16];
         let mut size = buf.len() as u64;
         // SAFETY: Valid NvCplApiGetInfo export, zeroed 16-byte NativeDdsStatusInfo buffer.
@@ -537,6 +543,9 @@ impl NvCplSession for Win32NvCplSession {
         });
         if ret != 0 {
             return Err(ret);
+        }
+        if size != buf.len() as u64 {
+            return Err(-1);
         }
         let is_supported = buf[0] != 0;
         let is_automatic = buf[1] != 0;
@@ -558,6 +567,13 @@ impl NvCplSession for Win32NvCplSession {
     }
 
     fn has_blocking_apps(&mut self) -> bool {
+        self.try_has_blocking_apps().unwrap_or(true)
+    }
+
+    fn try_has_blocking_apps(&mut self) -> Result<bool, (i32, u32)> {
+        if self.closed || !native_nvidia_awake() {
+            return Err((-1, u32::MAX));
+        }
         let mut buf = [0u8; 4];
         let mut status = 0u32;
         // SAFETY: Valid NvCplApiGetSetting export and 4-byte writable buffer.
@@ -570,10 +586,16 @@ impl NvCplSession for Win32NvCplSession {
                 1,
             )
         });
-        ret == 0 && status == 0 && buf[0] != 0
+        if ret != 0 || status != 0 {
+            return Err((ret, status));
+        }
+        Ok(buf[0] != 0)
     }
 
     fn set_mode(&mut self, mode: DdsDisplayMode) -> Result<(), (i32, u32)> {
+        if self.closed || !native_nvidia_awake() {
+            return Err((-1, u32::MAX));
+        }
         let is_auto = matches!(mode, DdsDisplayMode::Automatic);
         let mux_state: i32 = match mode {
             DdsDisplayMode::NvidiaGpuOnly => 2,
@@ -603,6 +625,9 @@ impl NvCplSession for Win32NvCplSession {
     }
 
     fn commit(&mut self) -> Result<(), i32> {
+        if self.closed || !native_nvidia_awake() {
+            return Err(-1);
+        }
         // SAFETY: Valid NvCplApiExecute export invoking NVCPL_COMMAND_COMMIT.
         let ret = guard_ffi_call(-1, || unsafe { (self.fn_execute)(COMMAND_COMMIT, 0, -1) });
         if ret == 0 { Ok(()) } else { Err(ret) }
@@ -628,6 +653,9 @@ impl NvCplBackend for Win32NvCplBackend {
         let dll_path =
             resolve_nvcpl_path().ok_or_else(|| "nvcpl.dll could not be found.".to_string())?;
         let path_str = dll_path.to_string_lossy();
+        if !native_nvidia_awake() {
+            return Err("NVIDIA D0 state unconfirmed.".into());
+        }
         let lib = SafeLibrary::load_absolute_validated(&path_str, true)?;
 
         let p_init = lib
@@ -672,6 +700,9 @@ impl NvCplBackend for Win32NvCplBackend {
             )
         };
 
+        if !native_nvidia_awake() {
+            return Err("NVIDIA D0 state unconfirmed.".into());
+        }
         let init_rc = guard_ffi_call(-1, || {
             // SAFETY: Valid `NvCplApiInit` export resolved from validated `nvcpl.dll`.
             unsafe { fn_init() }
@@ -716,7 +747,9 @@ impl<B: NvCplBackend> NvidiaDdsService<B> {
     }
 
     pub fn is_available(&self) -> bool {
-        let _guard = self.policy_gate.enter();
+        let Some(_guard) = self.policy_gate.enter() else {
+            return false;
+        };
         match self.backend.open_session() {
             Ok(mut session) => {
                 session.close();
@@ -727,19 +760,23 @@ impl<B: NvCplBackend> NvidiaDdsService<B> {
     }
 
     pub fn get_status(&self) -> (bool, Option<DdsStatus>) {
-        let _guard = self.policy_gate.enter();
+        let Some(_guard) = self.policy_gate.enter() else {
+            return (false, None);
+        };
         let Ok(mut session) = self.backend.open_session() else {
             return (false, None);
         };
         let status = session.get_status().ok();
         session.close();
-        (true, status)
+        (status.is_some(), status)
     }
 
     pub fn has_blocking_apps(&self) -> bool {
-        let _guard = self.policy_gate.enter();
+        let Some(_guard) = self.policy_gate.enter() else {
+            return true;
+        };
         let Ok(mut session) = self.backend.open_session() else {
-            return false;
+            return true;
         };
         let blocked = session.has_blocking_apps();
         session.close();
@@ -754,7 +791,14 @@ impl<B: NvCplBackend> NvidiaDdsService<B> {
         confirmation_attempts: usize,
         delay: Duration,
     ) -> DdsSwitchResult {
-        let _guard = self.policy_gate.enter();
+        let Some(_guard) = self.policy_gate.enter() else {
+            return DdsSwitchResult {
+                success: false,
+                message: "NVIDIA display operation already in flight.".into(),
+                status: None,
+                blocked: true,
+            };
+        };
         let mut session = match self.backend.open_session() {
             Ok(s) => s,
             Err(e) => {
@@ -768,7 +812,19 @@ impl<B: NvCplBackend> NvidiaDdsService<B> {
         };
 
         let result = (|| {
-            let blocked_before = session.has_blocking_apps();
+            let blocked_before = match session.try_has_blocking_apps() {
+                Ok(blocked) => blocked,
+                Err((ret, status)) => {
+                    return DdsSwitchResult {
+                        success: false,
+                        message: format!(
+                            "DDS blocker query failed (Code {ret}, driver status 0x{status:X})."
+                        ),
+                        status: None,
+                        blocked: true,
+                    };
+                }
+            };
             if let Err((set_ret, status_code)) = session.set_mode(mode) {
                 let status = session.get_status().ok();
                 return DdsSwitchResult {
@@ -797,8 +853,13 @@ impl<B: NvCplBackend> NvidiaDdsService<B> {
                     blocked: blocked_before,
                 };
             }
+            const CONFIRM_TIMEOUT: Duration = Duration::from_secs(5);
+            let started = Instant::now();
             let mut last_status = None;
             for attempt in 0..confirmation_attempts {
+                if started.elapsed() >= CONFIRM_TIMEOUT {
+                    break;
+                }
                 last_status = session.get_status().ok();
                 if last_status.is_some_and(|s| s.matches(mode)) {
                     return DdsSwitchResult {
@@ -809,6 +870,9 @@ impl<B: NvCplBackend> NvidiaDdsService<B> {
                     };
                 }
                 if attempt + 1 < confirmation_attempts && !delay.is_zero() {
+                    if delay >= CONFIRM_TIMEOUT.saturating_sub(started.elapsed()) {
+                        break;
+                    }
                     std::thread::sleep(delay);
                 }
             }
@@ -840,6 +904,7 @@ mod tests {
         events: Vec<String>,
         status: Option<DdsStatus>,
         blocking_apps: bool,
+        fail_blocker_check: bool,
         fail_set: Option<(i32, u32)>,
         fail_commit: Option<i32>,
     }
@@ -862,6 +927,12 @@ mod tests {
             let mut st = self.state.lock().unwrap();
             st.events.push("blockers".into());
             st.blocking_apps
+        }
+        fn try_has_blocking_apps(&mut self) -> Result<bool, (i32, u32)> {
+            if self.state.lock().unwrap().fail_blocker_check {
+                return Err((-1, 1));
+            }
+            Ok(self.has_blocking_apps())
         }
         fn set_mode(&mut self, mode: DdsDisplayMode) -> Result<(), (i32, u32)> {
             let mut st = self.state.lock().unwrap();
@@ -918,6 +989,36 @@ mod tests {
                 closed: false,
             }))
         }
+    }
+
+    #[test]
+    fn failed_blocker_check_closes_session_without_staging_or_commit() {
+        let state = Arc::new(Mutex::new(FakeNvCplState {
+            fail_blocker_check: true,
+            ..Default::default()
+        }));
+        let svc = NvidiaDdsService::new(FakeNvCplBackend(state.clone()));
+        assert!(
+            !svc.switch_mode(DdsDisplayMode::Optimus, 1, Duration::ZERO)
+                .success
+        );
+        assert_eq!(state.lock().unwrap().events, ["open", "close"]);
+    }
+
+    #[test]
+    fn stalled_dds_session_prevents_competing_sessions() {
+        let state = Arc::new(Mutex::new(FakeNvCplState::default()));
+        let svc = NvidiaDdsService::new(FakeNvCplBackend(state.clone()));
+        let guard = svc.policy_gate.enter().unwrap();
+        assert!(!svc.is_available());
+        assert_eq!(svc.get_status(), (false, None));
+        assert!(
+            !svc.switch_mode(DdsDisplayMode::Optimus, 1, Duration::ZERO)
+                .success
+        );
+        assert_eq!(state.lock().unwrap().open_count, 0);
+        drop(guard);
+        assert!(svc.is_available());
     }
 
     #[test]
