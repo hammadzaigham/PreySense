@@ -17,3 +17,4 @@ pub mod overlay_bridge;
 pub mod shortcut_win32;
 pub mod simulator;
 pub mod startup_service;
+pub mod xbox_package_lookup;
