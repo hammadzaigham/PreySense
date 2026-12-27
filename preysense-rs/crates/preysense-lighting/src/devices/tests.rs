@@ -5,6 +5,35 @@ use super::*;
 use std::sync::atomic::AtomicU8;
 
 #[test]
+fn disposal_wakes_pacing_while_the_transaction_still_owns_the_session() {
+    let device = Arc::new(DeviceState::new(()));
+    let (entered, started) = std::sync::mpsc::sync_channel(1);
+    let (returned, finished) = std::sync::mpsc::sync_channel(1);
+    let worker = {
+        let device = device.clone();
+        std::thread::spawn(move || {
+            let _held = device.acquire().unwrap();
+            entered.send(()).unwrap();
+            // This long timeout must never elapse, even if close wins the race
+            // just before the worker enters the interruptible wait.
+            let result = device.cancellation.wait(&StdTiming::new(), 60_000);
+            returned.send(result).unwrap();
+        })
+    };
+    started.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(device.close().is_none());
+    assert!(matches!(
+        finished.recv_timeout(Duration::from_secs(2)).unwrap(),
+        Err(LightingDeviceError::Closed(_))
+    ));
+    worker.join().unwrap();
+    assert!(matches!(
+        device.acquire(),
+        Err(LightingDeviceError::Closed(_))
+    ));
+}
+
+#[test]
 fn gates_bound_contention_and_only_stateless_locks_can_recover_from_poison() {
     let gate = Mutex::new(());
     let held = gate.lock().unwrap();

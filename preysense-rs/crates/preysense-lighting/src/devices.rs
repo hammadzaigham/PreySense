@@ -36,6 +36,8 @@ use std::time::{Duration, Instant};
 use preysense_config::schema::DeviceLightingConfig;
 use preysense_contracts::lighting::{LightingRgb, LightingSinkKind};
 use preysense_contracts::traits::LightingTransportSink;
+use preysense_contracts::transport_health::TransportHealthThresholds;
+use preysense_platform::power::AsyncChangeSignal;
 use preysense_platform::sha256::sha256_bytes;
 use thiserror::Error;
 
@@ -86,6 +88,11 @@ pub enum LightingDeviceError {
 pub trait DeviceTiming: Send + Sync + fmt::Debug {
     fn now_ms(&self) -> u64;
     fn sleep(&self, duration: Duration);
+
+    /// Virtual clocks can advance in one step. Real waits must wake on disposal.
+    fn sleep_interruptible(&self, duration: Duration, _cancel: &AsyncChangeSignal) {
+        self.sleep(duration);
+    }
 }
 
 /// Standard wall-clock timing implementation backed by [`Instant`] and `std::thread::sleep`.
@@ -117,6 +124,11 @@ impl DeviceTiming for StdTiming {
         if !duration.is_zero() {
             std::thread::sleep(duration);
         }
+    }
+
+    fn sleep_interruptible(&self, duration: Duration, cancel: &AsyncChangeSignal) {
+        // The signal is pulsed once, so a close just before the wait also wakes it.
+        cancel.wait_since(0, duration);
     }
 }
 
@@ -167,31 +179,80 @@ fn enter_gate(gate: &Mutex<()>) -> Result<MutexGuard<'_, ()>, LightingDeviceErro
     ))
 }
 
+#[derive(Default)]
+struct DeviceCancellation {
+    closed: AtomicBool,
+    wake: AsyncChangeSignal,
+}
+
+impl DeviceCancellation {
+    fn cancel(&self) -> bool {
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        self.wake.pulse();
+        true
+    }
+
+    fn check(&self) -> Result<(), LightingDeviceError> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(LightingDeviceError::Closed("Lighting device"));
+        }
+        Ok(())
+    }
+
+    fn wait(&self, timing: &dyn DeviceTiming, ms: u64) -> Result<(), LightingDeviceError> {
+        self.check()?;
+        timing.sleep_interruptible(Duration::from_millis(ms), &self.wake);
+        self.check()
+    }
+
+    fn pace(
+        &self,
+        timing: &dyn DeviceTiming,
+        started_ms: u64,
+        ms: u64,
+    ) -> Result<(), LightingDeviceError> {
+        // A late native return still owns the session. Stop here before adding
+        // another delay or sending the rest of a stale sequence.
+        let deadline =
+            started_ms.saturating_add(TransportHealthThresholds::default().stall_after_ms);
+        let remaining = deadline.saturating_sub(timing.now_ms());
+        if remaining > 0 {
+            self.wait(timing, ms.min(remaining))?;
+            if remaining >= ms && timing.now_ms() < deadline {
+                return Ok(());
+            }
+        }
+        Err(LightingDeviceError::Busy(
+            "Lighting transport stalled.".into(),
+        ))
+    }
+}
+
 /// Closing a session revokes new access immediately. If the handle is still in
 /// use it remains owned by that call until the device can safely drop it.
 struct DeviceState<T> {
     value: Mutex<T>,
-    closed: AtomicBool,
+    cancellation: DeviceCancellation,
 }
 
 impl<T> DeviceState<T> {
     fn new(value: T) -> Self {
         Self {
             value: Mutex::new(value),
-            closed: AtomicBool::new(false),
+            cancellation: DeviceCancellation::default(),
         }
     }
 
     fn acquire(&self) -> Result<MutexGuard<'_, T>, LightingDeviceError> {
         let guard = try_state(&self.value)?;
-        if self.closed.load(Ordering::Acquire) {
-            return Err(LightingDeviceError::Closed("Lighting device"));
-        }
+        self.cancellation.check()?;
         Ok(guard)
     }
 
     fn close(&self) -> Option<MutexGuard<'_, T>> {
-        if self.closed.swap(true, Ordering::AcqRel) {
+        if !self.cancellation.cancel() {
             return None;
         }
         self.value.try_lock().ok()
@@ -1399,7 +1460,7 @@ pub struct AcerEcLightingDevice {
     physical_memory: Option<Arc<dyn PhysicalMemoryByteAccess>>,
     timing: Arc<dyn DeviceTiming>,
     state: Arc<Mutex<AcerEcState>>,
-    disposed: AtomicBool,
+    cancellation: DeviceCancellation,
     reset_pending: AtomicBool,
 }
 
@@ -1465,7 +1526,7 @@ impl AcerEcLightingDevice {
             transport,
             physical_memory,
             timing: timing.unwrap_or_else(default_timing),
-            disposed: AtomicBool::new(false),
+            cancellation: DeviceCancellation::default(),
             reset_pending: AtomicBool::new(false),
             state: Arc::new(Mutex::new(AcerEcState {
                 keyboard_initialized: false,
@@ -2136,9 +2197,7 @@ impl AcerEcLightingDevice {
 
     fn acquire_state(&self) -> Result<MutexGuard<'_, AcerEcState>, LightingDeviceError> {
         let mut st = try_state(&self.state)?;
-        if self.disposed.load(Ordering::Acquire) {
-            return Err(LightingDeviceError::Closed("AcerEcLightingDevice"));
-        }
+        self.cancellation.check()?;
         if !self.reset_pending.swap(false, Ordering::AcqRel) {
             return Ok(st);
         }
@@ -2217,7 +2276,7 @@ impl AcerEcLightingDevice {
     }
 
     pub fn dispose(&self) {
-        if self.disposed.swap(true, Ordering::AcqRel) || !self.requires_psee_enable {
+        if !self.cancellation.cancel() || !self.requires_psee_enable {
             return;
         }
         let Some(memory) = &self.physical_memory else {
@@ -2352,12 +2411,19 @@ impl AcerEcLightingDevice {
     }
 
     fn invoke_checked(&self, method: &str, input: EcWmiPayload) -> Result<(), LightingDeviceError> {
+        self.cancellation.check()?;
         let fmt_in = input.format_for_error();
+        let started = self.timing.now_ms();
         let result = self.transport.invoke(method, input)?;
         if (result & 0xFF) != 0 {
             return Err(LightingDeviceError::Rejected(format!(
                 "Acer EC {method} rejected the lighting update (gmOutput=0x{result:08X}, gmInput={fmt_in})."
             )));
+        }
+        // PredatorSense 5.2.109 EC keyboard and logo setters settle after
+        // every accepted write. Per-side lightbars retain their own round gaps.
+        if self.is_keyboard() || self.is_logo() {
+            self.cancellation.pace(self.timing.as_ref(), started, 30)?;
         }
         Ok(())
     }
@@ -3099,6 +3165,7 @@ struct DarfonInner {
 pub struct DarfonCoverLogoDevice {
     pub id: String,
     pub name: &'static str,
+    timing: Arc<dyn DeviceTiming>,
     reset_pending: AtomicBool,
     inner: DeviceState<DarfonInner>,
 }
@@ -3114,10 +3181,19 @@ impl fmt::Debug for DarfonCoverLogoDevice {
 
 impl DarfonCoverLogoDevice {
     pub fn new(path: impl Into<String>, transport: Box<dyn HidReportTransport>) -> Self {
+        Self::with_timing(path, transport, default_timing())
+    }
+
+    fn with_timing(
+        path: impl Into<String>,
+        transport: Box<dyn HidReportTransport>,
+        timing: Arc<dyn DeviceTiming>,
+    ) -> Self {
         Self {
             id: path.into(),
             name: "Cover Logo",
-            reset_pending: AtomicBool::new(false),
+            timing,
+            reset_pending: AtomicBool::new(true),
             inner: DeviceState::new(DarfonInner {
                 transport,
                 report_buffer: [0u8; DarfonCoverLogoProtocol::FEATURE_REPORT_LENGTH],
@@ -3142,6 +3218,14 @@ impl DarfonCoverLogoDevice {
         opener: &dyn HidTransportOpener,
         hid_paths: &[String],
     ) -> Vec<Self> {
+        Self::discover_with_timing(opener, hid_paths, default_timing())
+    }
+
+    pub fn discover_with_timing(
+        opener: &dyn HidTransportOpener,
+        hid_paths: &[String],
+        timing: Arc<dyn DeviceTiming>,
+    ) -> Vec<Self> {
         if has_hid_keyboard_collection(opener, hid_paths, "vid_0d62&pid_ba51") {
             return Vec::new();
         }
@@ -3156,15 +3240,55 @@ impl DarfonCoverLogoDevice {
             if meta.vendor_id != DarfonCoverLogoProtocol::VENDOR_ID
                 || meta.product_id != DarfonCoverLogoProtocol::PRODUCT_ID
                 || meta.usage_page != DarfonCoverLogoProtocol::USAGE_PAGE
+                || meta.output_report_len != 65
                 || meta.feature_report_len != DarfonCoverLogoProtocol::FEATURE_REPORT_LENGTH
             {
                 continue;
             }
             if let Ok(transport) = opener.open_collection(path, true) {
-                devices.push(Self::new(path.clone(), transport));
+                devices.push(Self::with_timing(path.clone(), transport, timing.clone()));
             }
         }
         devices
+    }
+
+    // DarfonUSBController 5.2.109 initializes the output collection before
+    // feature reports. Keep discovery and resume notification write-free.
+    fn ensure_initialized(&self, inner: &mut DarfonInner) -> Result<(), LightingDeviceError> {
+        if !self.reset_pending.swap(false, Ordering::AcqRel) {
+            return Ok(());
+        }
+        inner.static_header_synced = false;
+        let started = self.timing.now_ms();
+        if let Err(e) = write_initialization_report(inner.transport.as_mut()).and_then(|()| {
+            self.inner
+                .cancellation
+                .pace(self.timing.as_ref(), started, 2)
+        }) {
+            self.reset_pending.store(true, Ordering::Release);
+            inner.last_error = Some(e.to_string());
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    fn write_static_report(
+        &self,
+        inner: &mut DarfonInner,
+        report: [u8; DarfonCoverLogoProtocol::FEATURE_REPORT_LENGTH],
+    ) -> Result<(), LightingDeviceError> {
+        let started = self.timing.now_ms();
+        if let Err(e) = inner.transport.set_feature(&report).and_then(|()| {
+            self.inner
+                .cancellation
+                .pace(self.timing.as_ref(), started, 50)
+        }) {
+            inner.static_header_synced = false;
+            inner.last_error = Some(e.to_string());
+            return Err(e);
+        }
+        inner.report_buffer = report;
+        Ok(())
     }
 
     pub fn apply_packed_bbggrr_colors(
@@ -3180,20 +3304,12 @@ impl DarfonCoverLogoDevice {
         }
         let mut inner = self.inner.acquire()?;
         let clamped = brightness.min(100);
-        if self.reset_pending.swap(false, Ordering::AcqRel)
-            || force_header
-            || !inner.static_header_synced
-            || inner.last_static_brightness != clamped
-        {
+        self.ensure_initialized(&mut inner)?;
+        if force_header || !inner.static_header_synced || inner.last_static_brightness != clamped {
             let mut report = inner.report_buffer;
             DarfonCoverLogoProtocol::write_brightness_report(&mut report, clamped)
                 .map_err(LightingDeviceError::Protocol)?;
-            if let Err(e) = inner.transport.set_feature(&report) {
-                inner.static_header_synced = false;
-                inner.last_error = Some(e.to_string());
-                return Err(e);
-            }
-            inner.report_buffer = report;
+            self.write_static_report(&mut inner, report)?;
             inner.static_header_synced = true;
             inner.last_static_brightness = clamped;
         }
@@ -3214,12 +3330,7 @@ impl DarfonCoverLogoDevice {
                 b,
             )
             .map_err(LightingDeviceError::Protocol)?;
-            if let Err(e) = inner.transport.set_feature(&report) {
-                inner.static_header_synced = false;
-                inner.last_error = Some(e.to_string());
-                return Err(e);
-            }
-            inner.report_buffer = report;
+            self.write_static_report(&mut inner, report)?;
         }
         inner.last_error = None;
         Ok(())
@@ -3258,9 +3369,11 @@ impl DarfonCoverLogoDevice {
         let mut second = inner.secondary_buffer;
         DarfonCoverLogoProtocol::write_mode_reports(mode, brightness, &mut first, &mut second)
             .map_err(LightingDeviceError::Protocol)?;
+        self.ensure_initialized(&mut inner)?;
         if let Err(e) = inner
             .transport
             .set_feature(&first)
+            .and_then(|()| self.inner.cancellation.check())
             .and_then(|()| inner.transport.set_feature(&second))
         {
             inner.last_error = Some(e.to_string());
@@ -3276,7 +3389,7 @@ impl DarfonCoverLogoDevice {
         self.apply_uniform_color(0, 0, 0, 0, true)
     }
 
-    /// Clears cached brightness header sync so the next write re-sends it after sleep/resume.
+    /// Reinitialize on the next write and invalidate the cached static header.
     pub fn reset_session_state(&self) {
         self.reset_pending.store(true, Ordering::Release);
     }
@@ -3570,18 +3683,38 @@ impl OemUsbLightingDevice {
         devices
     }
 
+    fn is_acer_0117(&self) -> bool {
+        self.family == OemUsbKeyboardFamily::Acer && self.product_id == 0x0117
+    }
+
     pub fn try_read_brightness(&self) -> Option<u8> {
         if self.family != OemUsbKeyboardFamily::Acer {
             return None;
         }
         let mut inner = self.inner.acquire().ok()?;
         let _mutex_guard = self.try_acquire_acer_mutex(&mut inner).ok()?;
+        self.ensure_open(&mut inner).ok()?;
+        let brightness = self.query_brightness(inner.transport.as_mut());
+        if brightness.is_none() && self.is_acer_0117() {
+            inner.transport.close();
+            inner.initialized = false;
+        }
+        brightness
+    }
+
+    fn query_brightness(&self, transport: &mut dyn HidReportTransport) -> Option<u8> {
+        // AcerLightingService 5.2.109, 1D479–1D54B.
         let query = [0x00u8, 0x88, 0, 0, 0, 0, 0, 0, 0x77];
-        if inner.transport.set_feature(&query).is_err() {
-            return None;
+        let started = self.timing.now_ms();
+        transport.set_feature(&query).ok()?;
+        if self.is_acer_0117() {
+            self.inner
+                .cancellation
+                .pace(self.timing.as_ref(), started, 20)
+                .ok()?;
         }
         let mut response = [0u8; 9];
-        if inner.transport.get_feature(&mut response).is_err() || response[1] != 0x88 {
+        if transport.get_feature(&mut response).is_err() || response[1] != 0x88 {
             return None;
         }
         let sum: u32 = response[1..=7].iter().map(|&b| b as u32).sum();
@@ -3680,8 +3813,9 @@ impl OemUsbLightingDevice {
                 return Err(e);
             }
             if step.delay_after_ms != 0 {
-                self.timing
-                    .sleep(Duration::from_millis(step.delay_after_ms as u64));
+                self.inner
+                    .cancellation
+                    .wait(self.timing.as_ref(), step.delay_after_ms as u64)?;
             }
         }
         inner.last_error = None;
@@ -3702,12 +3836,25 @@ impl OemUsbLightingDevice {
         let level = OemUsbLightingProtocol::map_brightness_percent(brightness);
         let _mutex_guard = self.try_acquire_acer_mutex(inner)?;
         self.ensure_initialized(inner)?;
+        // AcerUSBController 5.2.109, 5E23–5FBC. Keep the entire paced
+        // frame under the vendor mutex, including the final pre-commit gap.
+        let started = self.timing.now_ms();
+        let pace = |ms| {
+            if self.is_acer_0117() {
+                self.inner
+                    .cancellation
+                    .pace(self.timing.as_ref(), started, ms)
+            } else {
+                self.inner.cancellation.check()
+            }
+        };
         inner.feature_buffer = OemUsbLightingProtocol::BEGIN_FEATURE_REPORT;
         let begin = inner.feature_buffer;
         if let Err(e) = inner.transport.set_feature(&begin) {
             inner.last_error = Some(e.to_string());
             return Err(e);
         }
+        pace(20)?;
         let mut offset = 0usize;
         while offset < frame_len {
             let count = 64.min(frame_len - offset);
@@ -3730,8 +3877,10 @@ impl OemUsbLightingDevice {
                     return Err(e);
                 }
             }
+            pace(2)?;
             offset += 64;
         }
+        pace(20)?;
         let mut commit = inner.feature_buffer;
         OemUsbLightingProtocol::write_commit_feature_report(level, &mut commit)
             .map_err(LightingDeviceError::Protocol)?;
@@ -3744,14 +3893,28 @@ impl OemUsbLightingDevice {
         Ok(())
     }
 
+    fn ensure_open(&self, inner: &mut OemUsbInner) -> Result<(), LightingDeviceError> {
+        self.inner.cancellation.check()?;
+        if self.is_acer_0117() && inner.transport.is_closed() {
+            let opener = self
+                .opener
+                .as_ref()
+                .ok_or(LightingDeviceError::Closed("OemUsbLightingDevice"))?;
+            inner.transport = opener.open_collection(&self.id, true)?;
+            inner.initialized = false;
+            self.inner.cancellation.check()?;
+        }
+        Ok(())
+    }
+
     fn ensure_initialized(&self, inner: &mut OemUsbInner) -> Result<(), LightingDeviceError> {
+        self.ensure_open(inner)?;
         if !inner.initialized {
-            let init = OemUsbLightingProtocol::build_initialization_report();
-            if let Err(e) = write_padded_output(inner, &init) {
+            if let Err(e) = write_initialization_report(inner.transport.as_mut()) {
                 inner.last_error = Some(e.to_string());
                 return Err(e);
             }
-            self.timing.sleep(Duration::from_millis(2));
+            self.inner.cancellation.wait(self.timing.as_ref(), 2)?;
             inner.initialized = true;
         }
         Ok(())
@@ -3811,15 +3974,15 @@ impl OemUsbLightingDevice {
     }
 }
 
-fn write_padded_output(inner: &mut OemUsbInner, report: &[u8]) -> Result<(), LightingDeviceError> {
-    inner.output_buffer.fill(0);
-    let copy_len = report.len().min(inner.output_buffer.len());
-    inner.output_buffer[..copy_len].copy_from_slice(&report[..copy_len]);
-    let written = inner.transport.write_output(&inner.output_buffer)?;
-    if written != inner.output_buffer.len() {
+fn write_initialization_report(
+    transport: &mut dyn HidReportTransport,
+) -> Result<(), LightingDeviceError> {
+    let report = OemUsbLightingProtocol::build_initialization_report();
+    let written = transport.write_output(&report)?;
+    if written != report.len() {
         return Err(LightingDeviceError::Io(format!(
             "USB output report short write ({written}/{} bytes).",
-            inner.output_buffer.len()
+            report.len()
         )));
     }
     Ok(())
@@ -5139,7 +5302,11 @@ impl OemLightingController {
             }
 
             // 2. Darfon USB Cover Logo (0D62:BA51).
-            for logo in DarfonCoverLogoDevice::discover_with_opener(opener.as_ref(), &hid_paths) {
+            for logo in DarfonCoverLogoDevice::discover_with_timing(
+                opener.as_ref(),
+                &hid_paths,
+                timing.clone(),
+            ) {
                 let logo = Arc::new(logo);
                 let leds = (0..logo.led_count())
                     .map(|i| LightingLedInfo {
