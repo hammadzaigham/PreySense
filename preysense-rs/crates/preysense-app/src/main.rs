@@ -35,6 +35,7 @@ pub mod throttle_reasons;
 pub mod tray_model;
 pub mod tuning_view_state;
 pub mod update_policy;
+pub mod views_hw;
 pub mod visibility;
 pub mod window_coordinator;
 pub mod window_specs;
