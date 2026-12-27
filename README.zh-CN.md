@@ -97,29 +97,22 @@ PreySense 会先检测您的笔记本型号、BIOS/EC 版本与固件接口，�
 
 ## 从源码编译
 
-环境要求：Windows x64、PowerShell、[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) 以及 Python 3.12+（用于 Probe 测试）。
+需要 Windows x64、[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) 和 Python 3.12+。
 
 ```powershell
-git clone https://github.com/hammadzaigham/PreySense.git
-cd PreySense
-
-# 编译便携版应用（输出至 dist\PreySense.exe）
-powershell -NoProfile -ExecutionPolicy Bypass -File .github\publish.ps1
-
-# 运行自动化测试
-dotnet test PreySense.Tests/PreySense.Tests.csproj -c Release --filter "TestCategory!=Hardware" --blame-hang-timeout 15s
-python -m unittest discover -s tools/hardware-research -p "test_*.py"
+git clone https://github.com/hammadzaigham/PreySense.git; cd PreySense
+powershell -ExecutionPolicy Bypass -File .github\publish.ps1
+dotnet test PreySense.slnx -c Release
 ```
 
-开发者可继续阅读 [开发文档](docs/developer/README.md)、[架构概览](docs/developer/architecture.md) 与 [添加硬件支持](docs/developer/adding-hardware-support.md)。
+详情见 [贡献指南](CONTRIBUTING.md) 与 [开发文档](docs/developer/README.md)。
 
 ## 开源致谢
 
-- **[RaptorSense](https://github.com/aaronparayil/RaptorSense)** by [aaronparayil](https://github.com/aaronparayil) 与贡献者（`GPL-3.0-or-later`）：提供软件灯光引擎、120+ 灯光特效、WASAPI 音频频谱与节拍检测、纯按键扫描码捕获钩子、物理键位几何布局以及 JSON 动画/配置方案系统。
-- **[TrueSense](https://github.com/Order52/truesense)**（`MIT`）：`PH16-71` 单键键位映射表（`KeyMap.cs`，经由 RaptorSense 集成）。
-- **[Faxcon](https://github.com/Faxcon)**：提供 Acer 固件适配器功耗上限与 ACTP 相关研究（包括 [acer-nitro-power-limit-unlock](https://github.com/Faxcon/acer-nitro-power-limit-unlock)）。
-- **[Lucide](https://github.com/lucide-icons/lucide)**：应用矢量图标几何图形。
-- 感谢所有提交诊断报告、参与测试、提供反馈与贡献代码的社区用户。
+- [RaptorSense](https://github.com/aaronparayil/RaptorSense)（`GPL-3.0-or-later`）：灯光引擎、特效、音乐/按键模式与动画系统。
+- [TrueSense](https://github.com/Order52/truesense)（`MIT`）：`PH16-71` 键位映射（经由 RaptorSense）。
+- [Faxcon](https://github.com/Faxcon)：[acer-nitro-power-limit-unlock](https://github.com/Faxcon/acer-nitro-power-limit-unlock) 研究。
+- [Lucide](https://github.com/lucide-icons/lucide)：图标。
 
 ## 开源协议
 

@@ -97,29 +97,22 @@ Follow the form instructions and attach the requested files (use [PreySense Prob
 
 ## Build from source
 
-Requirements: Windows x64, PowerShell, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), and Python 3.12+ (for Probe tests).
+Requires Windows x64, [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), and Python 3.12+.
 
 ```powershell
-git clone https://github.com/hammadzaigham/PreySense.git
-cd PreySense
-
-# Build the portable application (outputs dist\PreySense.exe)
-powershell -NoProfile -ExecutionPolicy Bypass -File .github\publish.ps1
-
-# Run automated tests
-dotnet test PreySense.Tests/PreySense.Tests.csproj -c Release --filter "TestCategory!=Hardware" --blame-hang-timeout 15s
-python -m unittest discover -s tools/hardware-research -p "test_*.py"
+git clone https://github.com/hammadzaigham/PreySense.git; cd PreySense
+powershell -ExecutionPolicy Bypass -File .github\publish.ps1
+dotnet test PreySense.slnx -c Release
 ```
 
-Contributors: read the [Developer Documentation](docs/developer/README.md), [Architecture Overview](docs/developer/architecture.md), and [Adding Hardware Support](docs/developer/adding-hardware-support.md).
+See [Contributing](CONTRIBUTING.md) and [Developer Docs](docs/developer/README.md).
 
 ## Acknowledgments
 
-- **[RaptorSense](https://github.com/aaronparayil/RaptorSense)** by [aaronparayil](https://github.com/aaronparayil) and contributors (`GPL-3.0-or-later`): software lighting engine, 120+ effects, WASAPI loopback audio spectrum & beat detection, cell-only typing hook, physical layout geometry, and JSON animation/profile system.
-- **[TrueSense](https://github.com/Order52/truesense)** (`MIT`): `PH16-71` per-key cell map (`KeyMap.cs`, via RaptorSense).
-- **[Faxcon](https://github.com/Faxcon)**: research into Acer firmware-enforced adapter power limits and ACTP, including [acer-nitro-power-limit-unlock](https://github.com/Faxcon/acer-nitro-power-limit-unlock).
-- **[Lucide](https://github.com/lucide-icons/lucide)**: application icon geometry.
-- Everyone who has contributed diagnostic reports, testing, feedback, and code.
+- [RaptorSense](https://github.com/aaronparayil/RaptorSense) (`GPL-3.0-or-later`): lighting engine, effects, audio/typing modes, and animations.
+- [TrueSense](https://github.com/Order52/truesense) (`MIT`): `PH16-71` key map (via RaptorSense).
+- [Faxcon](https://github.com/Faxcon): [acer-nitro-power-limit-unlock](https://github.com/Faxcon/acer-nitro-power-limit-unlock) research.
+- [Lucide](https://github.com/lucide-icons/lucide): icons.
 
 ## License
 
