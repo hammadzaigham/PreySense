@@ -21,6 +21,7 @@ pub mod http_client;
 pub mod keyboard_activity;
 pub mod latest_background_worker;
 pub mod overlay_bridge;
+pub mod popup_glass_backdrop;
 pub mod shortcut_win32;
 pub mod simulator;
 pub mod startup_service;
