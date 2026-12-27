@@ -183,6 +183,55 @@ pub fn is_runtime_warning(message: &str) -> bool {
     message.to_ascii_lowercase().contains("slow ec") || message.contains("[WRN]")
 }
 
+/// Summary of the trailing 5 steady-state tachometer samples matching `CompassFanRpmWindow.cs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RpmWindowSummary {
+    pub sample_count: usize,
+    pub median_rpm: i32,
+    pub min_rpm: i32,
+    pub max_rpm: i32,
+}
+
+impl RpmWindowSummary {
+    pub const STEADY_SAMPLES: usize = 5;
+    pub const MAX_SPREAD_RPM: i32 = 75;
+    pub const MIN_RISE_RPM: i32 = 150;
+
+    pub const fn is_stable(self) -> bool {
+        self.max_rpm - self.min_rpm <= Self::MAX_SPREAD_RPM
+    }
+
+    pub fn summarize(samples: &[i32]) -> Option<Self> {
+        if samples.len() < Self::STEADY_SAMPLES {
+            return None;
+        }
+        let mut steady = [0i32; Self::STEADY_SAMPLES];
+        steady.copy_from_slice(&samples[samples.len() - Self::STEADY_SAMPLES..]);
+        steady.sort_unstable();
+        Some(Self {
+            sample_count: samples.len(),
+            median_rpm: steady[Self::STEADY_SAMPLES / 2],
+            min_rpm: steady[0],
+            max_rpm: steady[Self::STEADY_SAMPLES - 1],
+        })
+    }
+
+    pub fn has_repeatable_rise(
+        baseline: Option<Self>,
+        modified: Option<Self>,
+        restored: Option<Self>,
+    ) -> bool {
+        let (Some(b), Some(m), Some(r)) = (baseline, modified, restored) else {
+            return false;
+        };
+        b.is_stable()
+            && m.is_stable()
+            && r.is_stable()
+            && (b.median_rpm - r.median_rpm).abs() <= Self::MAX_SPREAD_RPM
+            && m.min_rpm - b.max_rpm.max(r.max_rpm) >= Self::MIN_RISE_RPM
+    }
+}
+
 pub fn collect_diagnostics<P: HardwareDiagnosticsProbe>(
     probe: &P,
     ctx: &DiagnosticHardwareContext,
@@ -455,5 +504,11 @@ mod tests {
             .unwrap();
         assert_eq!(gpu_cap.status, DiagnosticCapabilityStatus::Unavailable);
         assert!(format_diagnostics_markdown(&report).contains("PHN16S-71"));
+
+        let base = RpmWindowSummary::summarize(&[2400, 2410, 2420, 2415, 2405]);
+        let mod_w = RpmWindowSummary::summarize(&[2650, 2660, 2655, 2670, 2665]);
+        let rest = RpmWindowSummary::summarize(&[2410, 2415, 2420, 2405, 2412]);
+        assert!(RpmWindowSummary::has_repeatable_rise(base, mod_w, rest));
+        assert!(!RpmWindowSummary::has_repeatable_rise(base, base, rest));
     }
 }
