@@ -132,6 +132,26 @@ pub trait MemoryStatusSource {
     fn query_memory_status(&mut self) -> Option<SystemMemoryRaw>;
 }
 
+/// Reads aggregate Windows CPU times via `GetSystemTimes` (idle, kernel, user)
+/// for zero-driver, zero-WMI `CpuUsageMonitor::sample_aggregate` updates.
+pub fn read_system_cpu_times() -> Option<CoreTimeSample> {
+    use preysense_platform::windows::Win32::Foundation::FILETIME;
+    use preysense_platform::windows::Win32::System::Threading::GetSystemTimes;
+    let mut idle = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    // SAFETY: Output pointers refer to initialized stack `FILETIME` structs.
+    unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) }.ok()?;
+    let to_i64 = |ft: FILETIME| -> i64 {
+        (((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64)) as i64
+    };
+    Some(CoreTimeSample {
+        idle_time: to_i64(idle),
+        kernel_time: to_i64(kernel),
+        user_time: to_i64(user),
+    })
+}
+
 /// Production Windows memory status source backed by `GlobalMemoryStatusEx`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Win32MemoryStatusSource;
@@ -636,5 +656,14 @@ mod tests {
         src.0 = None;
         assert_eq!(mon.sample(1_250_000_000, &mut src), None);
         assert_eq!(src.1, 2);
+    }
+
+    #[test]
+    fn read_system_cpu_times_returns_non_negative_counters() {
+        let sample = read_system_cpu_times().expect("GetSystemTimes");
+        assert!(sample.idle_time >= 0);
+        assert!(sample.kernel_time >= 0);
+        assert!(sample.user_time >= 0);
+        assert!(sample.kernel_time + sample.user_time >= sample.idle_time);
     }
 }

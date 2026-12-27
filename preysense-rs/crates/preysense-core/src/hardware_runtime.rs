@@ -105,7 +105,9 @@ use crate::orchestrator::{
 };
 use crate::policy::{PolicyResolutionInput, PolicyResolutionOutput, ProfileResolver};
 use crate::scheduler::DemandScheduler;
-use crate::telemetry::{TelemetryDemandTracker, TelemetryMetrics};
+use crate::telemetry::{
+    CpuUsageMonitor, TelemetryDemandTracker, TelemetryMetrics, read_system_cpu_times,
+};
 
 // Verified Acer WMI constants matching `AcerWmi.cs` and `WmiController.cs`.
 const WMI_MISC_SUPPORTED_MODES: u64 = 0x000A;
@@ -1150,6 +1152,7 @@ pub struct ProductionHardwareBackend {
     config: HardwareRuntimeConfig,
     subsystems: RuntimeSubsystems,
     cpu_telemetry: CpuTelemetryReader,
+    cpu_usage_monitor: CpuUsageMonitor,
     eram_region: AcerEramRegion,
     erm4_table: AcerErm4Table,
     adapter_power_limit: AdapterPowerLimitService,
@@ -1192,6 +1195,7 @@ impl ProductionHardwareBackend {
             config,
             subsystems,
             cpu_telemetry,
+            cpu_usage_monitor: CpuUsageMonitor::new(Vec::new()),
             eram_region: AcerEramRegion::new(),
             erm4_table: AcerErm4Table::new(),
             adapter_power_limit,
@@ -3568,9 +3572,17 @@ impl HardwareBackend for ProductionHardwareBackend {
         let need_cpu_thermal = metrics.contains(TelemetryMetrics::CPU_TEMPERATURE)
             || metrics.contains(TelemetryMetrics::CPU_THROTTLE_REASONS);
         let need_cpu_power = metrics.contains(TelemetryMetrics::CPU_POWER);
+        let need_cpu_usage = metrics.contains(TelemetryMetrics::CPU_USAGE);
         let need_cpu_rpm = metrics.contains(TelemetryMetrics::CPU_FAN_RPM);
         let need_gpu_rpm = metrics.contains(TelemetryMetrics::GPU_FAN_RPM);
         let need_cpu_temp = metrics.contains(TelemetryMetrics::CPU_TEMPERATURE);
+
+        if need_cpu_usage
+            && let Some(times) = read_system_cpu_times()
+            && let Some(usage) = self.cpu_usage_monitor.sample_aggregate(now_ns, times)
+        {
+            cpu.usage_percent = TelemetrySample::fresh(f32::from(usage.total_usage), now_ns);
+        }
 
         if (need_cpu_thermal || need_cpu_power || need_cpu_rpm || need_gpu_rpm)
             && let Some(driver) = self.active_driver()
@@ -4179,6 +4191,7 @@ fn demand_to_metrics(demand: TelemetryDemand) -> TelemetryMetrics {
         m = m
             .union(TelemetryMetrics::TEMPERATURES)
             .union(TelemetryMetrics::CPU_POWER)
+            .union(TelemetryMetrics::CPU_USAGE)
             .union(TelemetryMetrics::GPU_POWER);
     }
     if demand.contains(TelemetryDemand::FAN_CONTROLLER) {
@@ -4194,7 +4207,9 @@ fn demand_to_metrics(demand: TelemetryDemand) -> TelemetryMetrics {
             .union(TelemetryMetrics::GPU_FAN_RPM);
     }
     if demand.contains(TelemetryDemand::METRICS_WINDOW) {
-        m = m.union(TelemetryMetrics::METRICS_WINDOW_METRICS);
+        m = m
+            .union(TelemetryMetrics::METRICS_WINDOW_METRICS)
+            .union(TelemetryMetrics::CPU_USAGE);
     }
     if demand.contains(TelemetryDemand::BATTERY_WINDOW) {
         m = m.union(TelemetryMetrics::BATTERY_POWER);
