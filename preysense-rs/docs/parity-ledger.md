@@ -190,103 +190,103 @@
 
 | Status | Source File | LOC | Target Crate/Module | Notes |
 | :---: | --- | ---: | --- | --- |
-| [ ] | `PreySense.GpuPower/Core/Policy.cs` | 21 | | |
-| [ ] | `PreySense.GpuPower/Runtime.Windows/BootSession.cs` | 19 | | |
-| [ ] | `PreySense.GpuPower/Runtime.Windows/WindowsRawRmSession.cs` | 562 | | |
-| [ ] | `PreySense.GpuPower/Runtime/RawRmAbi.cs` | 59 | | |
-| [ ] | `PreySense.GpuPower/Runtime/RawRmChannel.cs` | 22 | | |
-| [ ] | `PreySense.GpuPower/Runtime/RawRmPacket.cs` | 40 | | |
-| [ ] | `PreySense.GpuPower/Runtime/RecoveryAcknowledgement.cs` | 4 | | |
-| [ ] | `PreySense.GpuPower/Runtime/RecoveryTransitions.cs` | 20 | | |
-| [ ] | `PreySense.GpuPower/Runtime/RuntimeClient.cs` | 25 | | |
-| [ ] | `PreySense.GpuPower/Runtime/RuntimeControl.cs` | 303 | | |
-| [ ] | `PreySense.GpuPower/Runtime/RuntimeCoordinator.cs` | 181 | | |
-| [ ] | `PreySense.GpuPower/Runtime/RuntimeRecovery.cs` | 104 | | |
-| [ ] | `PreySense.GpuPower/Windows/NativeGpuMetrics.cs` | 154 | | |
-| [ ] | `PreySense.GpuPower/Windows/NativeRuntimeTransport.cs` | 391 | | |
-| [ ] | `PreySense.GpuPower/Windows/ReadOnlyReader.cs` | 7 | | |
-| [ ] | `PreySense.GpuPower/Windows/WindowsAdapters.cs` | 27 | | |
+| [T] | `PreySense.GpuPower/Core/Policy.cs` | 21 | `preysense-gpu` | Merged; 21/21 tests pass; D2 auditing |
+| [T] | `PreySense.GpuPower/Runtime.Windows/BootSession.cs` | 19 | `preysense-gpu` | Merged; 21/21 tests pass; D2 auditing |
+| [T] | `PreySense.GpuPower/Runtime.Windows/WindowsRawRmSession.cs` | 562 | `preysense-gpu` | Merged; 21/21 tests pass; D2 auditing |
+| [T] | `PreySense.GpuPower/Runtime/RawRmAbi.cs` | 59 | `preysense-gpu` | Merged; 21/21 tests pass; D2 auditing |
+| [T] | `PreySense.GpuPower/Runtime/RawRmChannel.cs` | 22 | `preysense-gpu` | Merged; 21/21 tests pass; D2 auditing |
+| [T] | `PreySense.GpuPower/Runtime/RawRmPacket.cs` | 40 | `preysense-gpu` | Merged; 21/21 tests pass; D2 auditing |
+| [T] | `PreySense.GpuPower/Runtime/RecoveryAcknowledgement.cs` | 4 | `preysense-gpu` | Merged; 21/21 tests pass; D2 auditing |
+| [T] | `PreySense.GpuPower/Runtime/RecoveryTransitions.cs` | 20 | `preysense-gpu` | Merged; 21/21 tests pass; D2 auditing |
+| [T] | `PreySense.GpuPower/Runtime/RuntimeClient.cs` | 25 | `preysense-gpu` | Merged; 21/21 tests pass; D2 auditing |
+| [T] | `PreySense.GpuPower/Runtime/RuntimeControl.cs` | 303 | `preysense-gpu` | Merged; 21/21 tests pass; D2 auditing |
+| [T] | `PreySense.GpuPower/Runtime/RuntimeCoordinator.cs` | 181 | `preysense-gpu` | Merged; 21/21 tests pass; D2 auditing |
+| [T] | `PreySense.GpuPower/Runtime/RuntimeRecovery.cs` | 104 | `preysense-gpu` | Merged; 21/21 tests pass; D2 auditing |
+| [T] | `PreySense.GpuPower/Windows/NativeGpuMetrics.cs` | 154 | `preysense-gpu` | Merged; 21/21 tests pass; D2 auditing |
+| [T] | `PreySense.GpuPower/Windows/NativeRuntimeTransport.cs` | 391 | `preysense-gpu` | Merged; 21/21 tests pass; D2 auditing |
+| [T] | `PreySense.GpuPower/Windows/ReadOnlyReader.cs` | 7 | `preysense-gpu` | Merged; 21/21 tests pass; D2 auditing |
+| [T] | `PreySense.GpuPower/Windows/WindowsAdapters.cs` | 27 | `preysense-gpu` | Merged; 21/21 tests pass; D2 auditing |
 
 ## PreySense.Lighting (53 .cs files -> `preysense-lighting`)
 
 | Status | Source File | LOC | Target Crate/Module | Notes |
 | :---: | --- | ---: | --- | --- |
-| [ ] | `PreySense.Lighting/Engine/HardwarePreviewEffects.cs` | 183 | | |
-| [ ] | `PreySense.Lighting/Engine/ILightingTransportSink.cs` | 113 | | |
-| [ ] | `PreySense.Lighting/Engine/PerKeyEffects.cs` | 39 | | |
-| [ ] | `PreySense.Lighting/Engine/PreciseTimer.cs` | 36 | | |
-| [ ] | `PreySense.Lighting/Engine/ScreenGrid.cs` | 73 | | |
-| [ ] | `PreySense.Lighting/Engine/UnifiedLightingEngine.cs` | 1603 | | |
-| [ ] | `PreySense.Lighting/Engine/WindowsScreenCapture.cs` | 149 | | |
-| [ ] | `PreySense.Lighting/Layout/OemKeyBridge.cs` | 152 | | |
-| [ ] | `PreySense.Lighting/Layout/ThreeZoneLayout.cs` | 84 | | |
-| [ ] | `PreySense.Lighting/Layout/ZoneLayout.cs` | 108 | | |
-| [ ] | `PreySense.Lighting/ScreenMirrorEffects.cs` | 37 | | |
-| [ ] | `PreySense.Lighting/SpatialEffects.cs` | 95 | | |
-| [ ] | `PreySense.Lighting/Upstream/Audio/BeatDetector.cs` | 42 | | |
-| [ ] | `PreySense.Lighting/Upstream/Audio/DemoAudio.cs` | 47 | | |
-| [ ] | `PreySense.Lighting/Upstream/Audio/IAudioSpectrum.cs` | 24 | | |
-| [ ] | `PreySense.Lighting/Upstream/Audio/LoopbackSpectrum.cs` | 92 | | |
-| [ ] | `PreySense.Lighting/Upstream/Audio/OutputMeter.cs` | 46 | | |
-| [ ] | `PreySense.Lighting/Upstream/Audio/SpectrumAnalyzer.cs` | 147 | | |
-| [ ] | `PreySense.Lighting/Upstream/Input/IKeyPressSource.cs` | 10 | | |
-| [ ] | `PreySense.Lighting/Upstream/Input/SpecialKeys.cs` | 48 | | |
-| [ ] | `PreySense.Lighting/Upstream/Input/WindowsKeyHook.cs` | 84 | | |
-| [ ] | `PreySense.Lighting/Upstream/Layout/KeyMap.cs` | 58 | | |
-| [ ] | `PreySense.Lighting/Upstream/Layout/LaptopLayouts.cs` | 149 | | |
-| [ ] | `PreySense.Lighting/Upstream/Layout/PhysicalLayout.cs` | 91 | | |
-| [ ] | `PreySense.Lighting/Upstream/Layout/ScanCodes.cs` | 57 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/AnimatedEffects.cs` | 396 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/AnimationStarters.cs` | 74 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/Collections/AmbientEffects.cs` | 197 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/Collections/CelebrationEffects.cs` | 190 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/Collections/HandyEffects.cs` | 146 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/Collections/MusicCollection.cs` | 309 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/Collections/NatureCollection.cs` | 314 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/Collections/PatternEffects.cs` | 259 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/Collections/RetroEffects.cs` | 375 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/Collections/SciFiEffects.cs` | 278 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/Collections/SpaceEffects.cs` | 265 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/Collections/TypingCollection.cs` | 272 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/EffectKit.cs` | 130 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/EffectMath.cs` | 65 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/Effects.cs` | 343 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/Frame.cs` | 22 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/IEffect.cs` | 87 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/KeyAnimation.cs` | 339 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/LedCurve.cs` | 28 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/MoreZoneEffects.cs` | 209 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/NitroEffects.cs` | 463 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/Rgb.cs` | 63 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/StartupShow.cs` | 98 | | |
-| [ ] | `PreySense.Lighting/Upstream/Lighting/TypingEffects.cs` | 273 | | |
-| [ ] | `PreySense.Lighting/Upstream/Profiles/AnimationStore.cs` | 102 | | |
-| [ ] | `PreySense.Lighting/Upstream/Profiles/Profile.cs` | 97 | | |
-| [ ] | `PreySense.Lighting/Upstream/Profiles/ProfileStore.cs` | 92 | | |
-| [ ] | `PreySense.Lighting/Upstream/Profiles/SharedAnimations.cs` | 112 | | |
+| [~] | `PreySense.Lighting/Engine/HardwarePreviewEffects.cs` | 183 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Engine/ILightingTransportSink.cs` | 113 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Engine/PerKeyEffects.cs` | 39 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Engine/PreciseTimer.cs` | 36 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Engine/ScreenGrid.cs` | 73 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Engine/UnifiedLightingEngine.cs` | 1603 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Engine/WindowsScreenCapture.cs` | 149 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Layout/OemKeyBridge.cs` | 152 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Layout/ThreeZoneLayout.cs` | 84 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Layout/ZoneLayout.cs` | 108 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/ScreenMirrorEffects.cs` | 37 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/SpatialEffects.cs` | 95 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Audio/BeatDetector.cs` | 42 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Audio/DemoAudio.cs` | 47 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Audio/IAudioSpectrum.cs` | 24 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Audio/LoopbackSpectrum.cs` | 92 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Audio/OutputMeter.cs` | 46 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Audio/SpectrumAnalyzer.cs` | 147 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Input/IKeyPressSource.cs` | 10 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Input/SpecialKeys.cs` | 48 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Input/WindowsKeyHook.cs` | 84 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Layout/KeyMap.cs` | 58 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Layout/LaptopLayouts.cs` | 149 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Layout/PhysicalLayout.cs` | 91 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Layout/ScanCodes.cs` | 57 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/AnimatedEffects.cs` | 396 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/AnimationStarters.cs` | 74 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/Collections/AmbientEffects.cs` | 197 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/Collections/CelebrationEffects.cs` | 190 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/Collections/HandyEffects.cs` | 146 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/Collections/MusicCollection.cs` | 309 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/Collections/NatureCollection.cs` | 314 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/Collections/PatternEffects.cs` | 259 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/Collections/RetroEffects.cs` | 375 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/Collections/SciFiEffects.cs` | 278 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/Collections/SpaceEffects.cs` | 265 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/Collections/TypingCollection.cs` | 272 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/EffectKit.cs` | 130 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/EffectMath.cs` | 65 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/Effects.cs` | 343 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/Frame.cs` | 22 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/IEffect.cs` | 87 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/KeyAnimation.cs` | 339 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/LedCurve.cs` | 28 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/MoreZoneEffects.cs` | 209 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/NitroEffects.cs` | 463 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/Rgb.cs` | 63 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/StartupShow.cs` | 98 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Lighting/TypingEffects.cs` | 273 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Profiles/AnimationStore.cs` | 102 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Profiles/Profile.cs` | 97 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Profiles/ProfileStore.cs` | 92 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
+| [~] | `PreySense.Lighting/Upstream/Profiles/SharedAnimations.cs` | 112 | `preysense-lighting` | Merged (15/15); D2 finishing FPS/audio/doc_bridge |
 
 ## PreySense.Overlay (18 .cs files -> `preysense-overlay`)
 
 | Status | Source File | LOC | Target Crate/Module | Notes |
 | :---: | --- | ---: | --- | --- |
-| [ ] | `PreySense.Overlay/AppConfig.cs` | 52 | | |
-| [ ] | `PreySense.Overlay/CpuThrottleReasonText.cs` | 40 | | |
-| [ ] | `PreySense.Overlay/EtwFpsMonitor.cs` | 482 | | |
-| [ ] | `PreySense.Overlay/GpuThrottleReasonText.cs` | 46 | | |
-| [ ] | `PreySense.Overlay/GraphicsExtensions.cs` | 28 | | |
-| [ ] | `PreySense.Overlay/HardwareControl.cs` | 90 | | |
-| [ ] | `PreySense.Overlay/HardwareOverlay.cs` | 408 | | |
-| [ ] | `PreySense.Overlay/HardwareOverlay.Foreground.cs` | 77 | | |
-| [ ] | `PreySense.Overlay/HardwareOverlay.Graphs.cs` | 191 | | |
-| [ ] | `PreySense.Overlay/HardwareOverlay.Layout.cs` | 354 | | |
-| [ ] | `PreySense.Overlay/HardwareOverlay.Lifecycle.cs` | 180 | | |
-| [ ] | `PreySense.Overlay/HardwareOverlay.PositionAndStyle.cs` | 226 | | |
-| [ ] | `PreySense.Overlay/HardwareOverlay.Rendering.cs` | 346 | | |
-| [ ] | `PreySense.Overlay/HardwareOverlayManager.cs` | 76 | | |
-| [ ] | `PreySense.Overlay/NativeMethods.cs` | 86 | | |
-| [ ] | `PreySense.Overlay/OsdNativeForm.cs` | 252 | | |
-| [ ] | `PreySense.Overlay/TelemetryGraphValue.cs` | 23 | | |
-| [ ] | `PreySense.Overlay/TelemetryText.cs` | 15 | | |
+| [T] | `PreySense.Overlay/AppConfig.cs` | 52 | `preysense-overlay` | Merged; 23/23 tests pass |
+| [T] | `PreySense.Overlay/CpuThrottleReasonText.cs` | 40 | `preysense-overlay` | Merged; 23/23 tests pass |
+| [T] | `PreySense.Overlay/EtwFpsMonitor.cs` | 482 | `preysense-overlay` | Merged; 23/23 tests pass |
+| [T] | `PreySense.Overlay/GpuThrottleReasonText.cs` | 46 | `preysense-overlay` | Merged; 23/23 tests pass |
+| [T] | `PreySense.Overlay/GraphicsExtensions.cs` | 28 | `preysense-overlay` | Merged; 23/23 tests pass |
+| [T] | `PreySense.Overlay/HardwareControl.cs` | 90 | `preysense-overlay` | Merged; 23/23 tests pass |
+| [T] | `PreySense.Overlay/HardwareOverlay.cs` | 408 | `preysense-overlay` | Merged; 23/23 tests pass |
+| [T] | `PreySense.Overlay/HardwareOverlay.Foreground.cs` | 77 | `preysense-overlay` | Merged; 23/23 tests pass |
+| [T] | `PreySense.Overlay/HardwareOverlay.Graphs.cs` | 191 | `preysense-overlay` | Merged; 23/23 tests pass |
+| [T] | `PreySense.Overlay/HardwareOverlay.Layout.cs` | 354 | `preysense-overlay` | Merged; 23/23 tests pass |
+| [T] | `PreySense.Overlay/HardwareOverlay.Lifecycle.cs` | 180 | `preysense-overlay` | Merged; 23/23 tests pass |
+| [T] | `PreySense.Overlay/HardwareOverlay.PositionAndStyle.cs` | 226 | `preysense-overlay` | Merged; 23/23 tests pass |
+| [T] | `PreySense.Overlay/HardwareOverlay.Rendering.cs` | 346 | `preysense-overlay` | Merged; 23/23 tests pass |
+| [T] | `PreySense.Overlay/HardwareOverlayManager.cs` | 76 | `preysense-overlay` | Merged; 23/23 tests pass |
+| [T] | `PreySense.Overlay/NativeMethods.cs` | 86 | `preysense-overlay` | Merged; 23/23 tests pass |
+| [T] | `PreySense.Overlay/OsdNativeForm.cs` | 252 | `preysense-overlay` | Merged; 23/23 tests pass |
+| [T] | `PreySense.Overlay/TelemetryGraphValue.cs` | 23 | `preysense-overlay` | Merged; 23/23 tests pass |
+| [T] | `PreySense.Overlay/TelemetryText.cs` | 15 | `preysense-overlay` | Merged; 23/23 tests pass |
 
 ## PreySense.Frontend (150 .cs files -> `preysense-ui / preysense-app / preysense-i18n`)
 
@@ -505,24 +505,24 @@
 
 | Status | File | Keys |
 | :---: | --- | ---: |
-| [ ] | `PreySense.Frontend/Localization/Strings.es-ES.resx` | 1049 |
-| [ ] | `PreySense.Frontend/Localization/Strings.fr-FR.resx` | 1049 |
-| [ ] | `PreySense.Frontend/Localization/Strings.hi-IN.resx` | 1049 |
-| [ ] | `PreySense.Frontend/Localization/Strings.resx` | 1049 |
-| [ ] | `PreySense.Frontend/Localization/Strings.tr-TR.resx` | 1049 |
-| [ ] | `PreySense.Frontend/Localization/Strings.zh-CN.resx` | 1049 |
-| [ ] | `PreySense.Frontend/Localization/Strings.zh-TW.resx` | 1049 |
+| [T] | `PreySense.Frontend/Localization/Strings.es-ES.resx` | 1049 |
+| [T] | `PreySense.Frontend/Localization/Strings.fr-FR.resx` | 1049 |
+| [T] | `PreySense.Frontend/Localization/Strings.hi-IN.resx` | 1049 |
+| [T] | `PreySense.Frontend/Localization/Strings.resx` | 1049 |
+| [T] | `PreySense.Frontend/Localization/Strings.tr-TR.resx` | 1049 |
+| [T] | `PreySense.Frontend/Localization/Strings.zh-CN.resx` | 1049 |
+| [T] | `PreySense.Frontend/Localization/Strings.zh-TW.resx` | 1049 |
 
 ## Embedded & Canonical Assets
 
 | Status | Asset | Bytes | Target | Rule |
 | :---: | --- | ---: | --- | --- |
-| [ ] | `PreySense.Core/Resources/HardwareDefinitions.json` | 5075 | build-time embed/codegen | Byte-for-byte / canonical source |
-| [ ] | `PreySense.Core/Resources/PreySenseDriver.sys` | 50216 | build-time embed/codegen | Byte-for-byte / canonical source |
-| [ ] | `PreySense.Core/Resources/Rgb/OemUsbKeyboardLayouts.json.gz` | 5782 | build-time embed/codegen | Byte-for-byte / canonical source |
-| [ ] | `PreySense.Frontend/appicon.ico` | 79740 | build-time embed/codegen | Byte-for-byte / canonical source |
-| [ ] | `PreySense.Frontend/Assets/predator_neo_logo.svg` | 382 | build-time embed/codegen | Byte-for-byte / canonical source |
-| [ ] | `PreySense.Frontend/Styles/LucideIcons.xaml` | 20139 | build-time embed/codegen | Byte-for-byte / canonical source |
+| [T] | `PreySense.Core/Resources/HardwareDefinitions.json` | 5075 | build-time embed/codegen | Byte-for-byte / canonical source |
+| [T] | `PreySense.Core/Resources/PreySenseDriver.sys` | 50216 | build-time embed/codegen | Byte-for-byte / canonical source |
+| [T] | `PreySense.Core/Resources/Rgb/OemUsbKeyboardLayouts.json.gz` | 5782 | build-time embed/codegen | Byte-for-byte / canonical source |
+| [T] | `PreySense.Frontend/appicon.ico` | 79740 | build-time embed/codegen | Byte-for-byte / canonical source |
+| [T] | `PreySense.Frontend/Assets/predator_neo_logo.svg` | 382 | build-time embed/codegen | Byte-for-byte / canonical source |
+| [T] | `PreySense.Frontend/Styles/LucideIcons.xaml` | 20139 | build-time embed/codegen | Byte-for-byte / canonical source |
 | [ ] | `preysense.schema.json` | 38647 | build-time embed/codegen | Byte-for-byte / canonical source |
 
 ## Hardware Compatibility Inventory (25 systems)

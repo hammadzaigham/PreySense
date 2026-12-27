@@ -5,6 +5,7 @@
 
 pub mod artwork_http;
 pub mod battery_platform;
+pub mod cli_runner;
 pub mod config_sync;
 pub mod display_platform;
 pub mod game_launch_watcher;
