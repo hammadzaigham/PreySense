@@ -10,8 +10,9 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fmt;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, LazyLock, Mutex};
 
+use preysense_platform::hid::OwnedDevInfoSet;
 use preysense_platform::windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_DEVNODE_STATUS_FLAGS, CM_DISABLE_UI_NOT_OK, CM_Disable_DevNode, CM_Enable_DevNode,
     CM_Get_DevNode_PropertyW, CM_Get_DevNode_Status, CM_Get_Device_IDW, CM_LOCATE_DEVNODE_NORMAL,
@@ -23,9 +24,9 @@ use preysense_platform::windows::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiEnumDeviceInfo, SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW,
 };
 use preysense_platform::windows::Win32::Devices::Properties::{
-    DEVPKEY_Device_PowerData, DEVPROPTYPE,
+    DEVPKEY_Device_PowerData, DEVPROP_TYPE_BINARY, DEVPROPTYPE,
 };
-use preysense_platform::windows::Win32::Foundation::{FreeLibrary, HMODULE};
+use preysense_platform::windows::Win32::Foundation::{ERROR_NO_MORE_ITEMS, FreeLibrary, HMODULE};
 use preysense_platform::windows::Win32::Security::Cryptography::{
     BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE, BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS,
     BCRYPT_SHA256_ALGORITHM, BCryptCloseAlgorithmProvider, BCryptCreateHash, BCryptDestroyHash,
@@ -413,6 +414,7 @@ pub fn get_kernel_boot_session_id() -> Result<String, String> {
 
 /// Passive power-state query contract (never wakes a sleeping dGPU).
 pub trait GpuPowerStateProvider: Send + Sync + fmt::Debug {
+    fn invalidate_cache(&self) {}
     fn query_display_power_state(&self, hardware_id_substring: &str) -> Option<i32>;
     fn read_nvidia_display_disabled(&self) -> Option<bool>;
     fn has_single_nvidia_display_adapter(&self) -> bool;
@@ -421,10 +423,9 @@ pub trait GpuPowerStateProvider: Send + Sync + fmt::Debug {
     fn set_nvidia_display_enabled(&self, enabled: bool) -> Result<(), String>;
 }
 
-/// Cached passive power gate wrapping a [`GpuPowerStateProvider`].
+/// Passive power gate wrapping a [`GpuPowerStateProvider`].
 pub struct PowerGate<P: GpuPowerStateProvider> {
     provider: P,
-    cache: Mutex<HashMap<String, Option<i32>>>,
 }
 
 impl<P: GpuPowerStateProvider> fmt::Debug for PowerGate<P> {
@@ -437,10 +438,7 @@ impl<P: GpuPowerStateProvider> fmt::Debug for PowerGate<P> {
 
 impl<P: GpuPowerStateProvider> PowerGate<P> {
     pub fn new(provider: P) -> Self {
-        Self {
-            provider,
-            cache: Mutex::new(HashMap::new()),
-        }
+        Self { provider }
     }
 
     pub fn provider(&self) -> &P {
@@ -448,19 +446,13 @@ impl<P: GpuPowerStateProvider> PowerGate<P> {
     }
 
     pub fn invalidate_cache(&self) {
-        self.cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.provider.invalidate_cache();
     }
 
     /// Reads the passive Windows `CM_POWER_DATA` device power state (`1=D0`, `2..=4=D1..=D3`).
     pub fn get_display_power_state(&self, hardware_id_substring: &str) -> Option<i32> {
-        let state = self
-            .provider
-            .query_display_power_state(hardware_id_substring);
-        self.cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(hardware_id_substring.to_ascii_uppercase(), state);
-        state
+        self.provider
+            .query_display_power_state(hardware_id_substring)
     }
 
     /// Checks whether querying the NVIDIA dGPU is allowed without waking it.
@@ -484,6 +476,8 @@ pub struct FakePowerStateInner {
     pub discrete_only: bool,
     pub adapters: Vec<WindowsAdapterInfo>,
     pub query_count: usize,
+    #[cfg(test)]
+    pub sleep_after_queries: Option<usize>,
     pub set_enabled_calls: Vec<bool>,
 }
 
@@ -508,6 +502,12 @@ impl GpuPowerStateProvider for FakePowerStateProvider {
     fn query_display_power_state(&self, _hardware_id_substring: &str) -> Option<i32> {
         let mut s = self.state.lock().unwrap();
         s.query_count += 1;
+        #[cfg(test)]
+        if s.sleep_after_queries
+            .is_some_and(|limit| s.query_count > limit)
+        {
+            return Some(POWER_DEVICE_D3);
+        }
         s.power_state
     }
 
@@ -538,7 +538,7 @@ impl GpuPowerStateProvider for FakePowerStateProvider {
 /// Production Windows SetupAPI / CfgMgr32 passive power-state provider.
 #[derive(Debug, Default)]
 pub struct WindowsPowerStateProvider {
-    cached_instance_ids: Mutex<HashMap<String, String>>,
+    cached_instance_ids: Mutex<HashMap<String, Arc<[u16]>>>,
 }
 
 impl WindowsPowerStateProvider {
@@ -608,8 +608,7 @@ impl WindowsPowerStateProvider {
         (!s.is_empty()).then_some(s)
     }
 
-    fn read_power_by_instance_id(instance_id: &str) -> Option<Option<i32>> {
-        let wide = to_wide_null(instance_id);
+    fn read_power_by_instance_id(wide: &[u16]) -> Option<Option<i32>> {
         let mut dev_inst = 0u32;
         // SAFETY: Valid NUL-terminated instance ID and out pointer.
         if unsafe {
@@ -639,9 +638,10 @@ impl WindowsPowerStateProvider {
         {
             return None;
         }
-        Some(decode_display_device_power_state(
-            &buf[..(size as usize).min(buf.len())],
-        ))
+        if prop_type != DEVPROP_TYPE_BINARY || size as usize > buf.len() {
+            return Some(None);
+        }
+        Some(decode_display_device_power_state(&buf[..size as usize]))
     }
 
     fn with_single_nvidia_dev_inst<R>(f: impl FnOnce(u32) -> Option<R>) -> Option<R> {
@@ -679,15 +679,37 @@ impl WindowsPowerStateProvider {
     }
 }
 
+/// Revalidate inside multi-step native initialization, including after DLL load.
+/// Only the instance path is cached, never the D0 decision itself.
+pub(crate) fn native_nvidia_awake() -> bool {
+    static PROVIDER: LazyLock<WindowsPowerStateProvider> =
+        LazyLock::new(WindowsPowerStateProvider::new);
+    PROVIDER.query_display_power_state(NVIDIA_VENDOR_TOKEN) == Some(POWER_DEVICE_D0)
+}
+
 impl GpuPowerStateProvider for WindowsPowerStateProvider {
+    fn invalidate_cache(&self) {
+        self.cached_instance_ids
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
     fn query_display_power_state(&self, hardware_id_substring: &str) -> Option<i32> {
-        let key = hardware_id_substring.to_ascii_uppercase();
-        if let Some(cached_id) = self
+        // The NVIDIA telemetry path has an already-uppercase, static key.
+        let key = if hardware_id_substring == NVIDIA_VENDOR_TOKEN {
+            std::borrow::Cow::Borrowed(NVIDIA_VENDOR_TOKEN)
+        } else {
+            std::borrow::Cow::Owned(hardware_id_substring.to_ascii_uppercase())
+        };
+        let cached_id = self
             .cached_instance_ids
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .get(&key)
-            .cloned()
+            .get(key.as_ref())
+            .cloned();
+        // Release the cache lock before crossing into Configuration Manager.
+        if let Some(cached_id) = cached_id
             && let Some(power) = Self::read_power_by_instance_id(&cached_id)
         {
             return power;
@@ -697,8 +719,8 @@ impl GpuPowerStateProvider for WindowsPowerStateProvider {
         let dev_set =
             unsafe { SetupDiGetClassDevsW(Some(&DISPLAY_CLASS_GUID), None, None, DIGCF_PRESENT) }
                 .ok()?;
-        let mut result = None;
-        let mut found_id = None;
+        let devices = OwnedDevInfoSet::new(dev_set)?;
+        let mut found_id: Option<Arc<[u16]>> = None;
         let mut index = 0u32;
         loop {
             let mut info = SP_DEVINFO_DATA {
@@ -706,39 +728,45 @@ impl GpuPowerStateProvider for WindowsPowerStateProvider {
                 ..Default::default()
             };
             // SAFETY: Valid HDEVINFO and initialized cbSize.
-            if unsafe { SetupDiEnumDeviceInfo(dev_set, index, &mut info) }.is_err() {
+            if let Err(error) = unsafe { SetupDiEnumDeviceInfo(devices.as_raw(), index, &mut info) }
+            {
+                if error.code() != ERROR_NO_MORE_ITEMS.to_hresult() {
+                    return None;
+                }
                 break;
             }
             index += 1;
-            if !Self::contains_hw_id(dev_set, &info, &key) {
+            if !Self::contains_hw_id(devices.as_raw(), &info, &key) {
                 continue;
+            }
+            // The D0 state of a second NVIDIA adapter cannot authorize a
+            // query of an unbound device index on a sleeping adapter.
+            if found_id.is_some() {
+                return None;
             }
             let mut id_buf = [0u16; 512];
             // SAFETY: Valid devinst and writable UTF-16 buffer.
-            if unsafe { CM_Get_Device_IDW(info.DevInst, &mut id_buf, 0) } == CR_SUCCESS {
-                let end = id_buf.iter().position(|&c| c == 0).unwrap_or(id_buf.len());
-                let inst = String::from_utf16_lossy(&id_buf[..end]);
-                if !inst.trim().is_empty() {
-                    found_id = Some(inst);
-                }
+            if unsafe { CM_Get_Device_IDW(info.DevInst, &mut id_buf, 0) } != CR_SUCCESS {
+                return None;
             }
-            let mut pwr = [0u8; 256];
-            if let Some(len) = Self::read_reg_prop(dev_set, &info, 0x1E, &mut pwr) {
-                result = decode_display_device_power_state(&pwr[..len]);
+            let end = id_buf.iter().position(|&c| c == 0)?;
+            if end == 0 {
+                return None;
             }
-            break;
+            found_id = Some(Arc::from(&id_buf[..=end]));
         }
-        // SAFETY: Valid HDEVINFO returned by SetupDiGetClassDevsW.
-        let _ = unsafe { SetupDiDestroyDeviceInfoList(dev_set) };
-
+        let result = found_id
+            .as_deref()
+            .and_then(Self::read_power_by_instance_id)
+            .flatten();
         let mut cache = self
             .cached_instance_ids
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         if let Some(id) = found_id {
-            cache.insert(key, id);
+            cache.insert(key.into_owned(), id);
         } else {
-            cache.remove(&key);
+            cache.remove(key.as_ref());
         }
         result
     }
@@ -895,10 +923,7 @@ impl GpuPowerStateProvider for WindowsPowerStateProvider {
             };
             Some(cr)
         });
-        self.cached_instance_ids
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        self.invalidate_cache();
         match result {
             Some(cr) if cr == CR_SUCCESS => Ok(()),
             Some(cr) => Err(format!(

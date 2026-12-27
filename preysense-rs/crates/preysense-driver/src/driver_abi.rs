@@ -10,16 +10,15 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use preysense_platform::windows::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, ERROR_DRIVER_BLOCKED, ERROR_FILE_NOT_FOUND,
-    ERROR_GEN_FAILURE, ERROR_INVALID_IMAGE_HASH, ERROR_SERVICE_ALREADY_RUNNING,
-    ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_EXISTS, ERROR_SERVICE_MARKED_FOR_DELETE,
-    ERROR_SERVICE_NOT_ACTIVE, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE,
-    INVALID_HANDLE_VALUE,
+    ERROR_ACCESS_DENIED, ERROR_DRIVER_BLOCKED, ERROR_FILE_NOT_FOUND, ERROR_GEN_FAILURE,
+    ERROR_INVALID_IMAGE_HASH, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_DOES_NOT_EXIST,
+    ERROR_SERVICE_EXISTS, ERROR_SERVICE_MARKED_FOR_DELETE, ERROR_SERVICE_NOT_ACTIVE, GENERIC_READ,
+    GENERIC_WRITE, GetLastError, INVALID_HANDLE_VALUE,
 };
 use preysense_platform::windows::Win32::Storage::FileSystem::{
-    CreateFileW, DELETE, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_NONE, OPEN_EXISTING,
+    CreateFileW, DELETE, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OVERLAPPED, FILE_SHARE_NONE,
+    OPEN_EXISTING,
 };
-use preysense_platform::windows::Win32::System::IO::DeviceIoControl;
 use preysense_platform::windows::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE, RegCloseKey,
     RegOpenKeyExW, RegQueryValueExW,
@@ -33,6 +32,7 @@ use preysense_platform::windows::Win32::System::Services::{
     SERVICE_STOP, StartServiceW,
 };
 use preysense_platform::windows_core::{PCWSTR, PWSTR};
+use preysense_platform::{overlapped::OverlappedDevice, try_lock_unpoisoned, win32::OwnedHandle};
 use thiserror::Error;
 
 use crate::mchbar;
@@ -128,6 +128,15 @@ pub trait DriverDeviceOps: Send + fmt::Debug {
         Err("The service backend does not support in-place registration repair.".to_string())
     }
     fn try_start_service(&mut self, service_name: &str) -> Result<(), String>;
+    /// A successful attachment to a service started by a racing process must
+    /// never grant ownership. Existing backends start it themselves on success.
+    fn start_with_ownership(
+        &mut self,
+        service_name: &str,
+    ) -> Result<DriverServiceOwnership, String> {
+        self.try_start_service(service_name)?;
+        Ok(DriverServiceOwnership::PreySenseOwned)
+    }
     fn try_stop_service(&mut self, service_name: &str) -> Result<(), String>;
     fn try_delete_service(&mut self, service_name: &str) -> Result<(), String>;
     fn query_service_binary_path(&self, service_name: &str) -> Option<String>;
@@ -221,8 +230,10 @@ fn to_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn lock_unpoisoned<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
+pub(crate) fn try_driver_lock<T: ?Sized>(
+    mutex: &Mutex<T>,
+) -> Result<MutexGuard<'_, T>, &'static str> {
+    try_lock_unpoisoned(mutex).ok_or("Driver operation already in flight.")
 }
 
 /// RAII wrapper around a Win32 `SC_HANDLE`.
@@ -249,11 +260,8 @@ impl Drop for ScHandle {
 
 /// Audited Win32 and SCM implementation of [`DriverDeviceOps`].
 pub struct Win32DriverDeviceOps {
-    device_handle: Option<HANDLE>,
+    device_handle: Option<OverlappedDevice>,
 }
-
-// SAFETY: Win32 file handles are process-global kernel objects; all access is gated by `&mut self` / Mutex.
-unsafe impl Send for Win32DriverDeviceOps {}
 
 impl fmt::Debug for Win32DriverDeviceOps {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -342,8 +350,7 @@ impl Drop for Win32DriverDeviceOps {
 
 impl DriverDeviceOps for Win32DriverDeviceOps {
     fn is_open(&self) -> bool {
-        self.device_handle
-            .is_some_and(|h| !h.is_invalid() && h != INVALID_HANDLE_VALUE)
+        self.device_handle.is_some()
     }
 
     fn open_device(&mut self, device_path: &str) -> Result<(), DriverError> {
@@ -359,7 +366,7 @@ impl DriverDeviceOps for Win32DriverDeviceOps {
                 FILE_SHARE_NONE,
                 None,
                 OPEN_EXISTING,
-                FILE_ATTRIBUTE_NORMAL,
+                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED,
                 None,
             )
         };
@@ -377,18 +384,15 @@ impl DriverDeviceOps for Win32DriverDeviceOps {
             }
         };
 
-        self.device_handle = Some(handle);
+        let file = OwnedHandle::new(handle)
+            .ok_or_else(|| DriverError::Io("Invalid driver handle.".into()))?;
+        self.device_handle =
+            Some(OverlappedDevice::new(file).map_err(|e| DriverError::Io(e.to_string()))?);
         Ok(())
     }
 
     fn close_device(&mut self) {
-        if let Some(handle) = self.device_handle.take()
-            && !handle.is_invalid()
-            && handle != INVALID_HANDLE_VALUE
-        {
-            // SAFETY: `handle` is uniquely owned by `self` and closed once via `take()`.
-            let _ = unsafe { CloseHandle(handle) };
-        }
+        self.device_handle = None;
     }
 
     fn device_io_control(
@@ -397,43 +401,13 @@ impl DriverDeviceOps for Win32DriverDeviceOps {
         in_buffer: &[u8],
         out_buffer: &mut [u8],
     ) -> Result<u32, DriverError> {
-        let Some(handle) = self.device_handle else {
-            return Err(DriverError::Io("Driver device is not open.".to_string()));
-        };
-
-        let in_ptr = if in_buffer.is_empty() {
-            None
-        } else {
-            Some(in_buffer.as_ptr().cast())
-        };
-        let in_len = u32::try_from(in_buffer.len())
-            .map_err(|_| DriverError::InvalidArgument("IOCTL input buffer too large.".into()))?;
-        let out_ptr = if out_buffer.is_empty() {
-            None
-        } else {
-            Some(out_buffer.as_mut_ptr().cast())
-        };
-        let out_len = u32::try_from(out_buffer.len())
-            .map_err(|_| DriverError::InvalidArgument("IOCTL output buffer too large.".into()))?;
-        let mut bytes_returned = 0u32;
-
-        // SAFETY: `handle` is open and valid; input/output pointers remain valid and properly sized
-        // for the synchronous DeviceIoControl call (overlapped is None).
-        unsafe {
-            DeviceIoControl(
-                handle,
-                ioctl_code,
-                in_ptr,
-                in_len,
-                out_ptr,
-                out_len,
-                Some(&mut bytes_returned),
-                None,
-            )
-        }
-        .map_err(|e| DriverError::Io(format!("DeviceIoControl 0x{ioctl_code:08X} failed: {e}")))?;
-
-        Ok(bytes_returned)
+        let device = self
+            .device_handle
+            .as_mut()
+            .ok_or_else(|| DriverError::Io("Driver device is not open.".into()))?;
+        device
+            .ioctl(ioctl_code, in_buffer, out_buffer)
+            .map_err(|e| DriverError::Io(format!("DeviceIoControl 0x{ioctl_code:08X} failed: {e}")))
     }
 
     fn service_exists(&self, service_name: &str) -> bool {
@@ -565,6 +539,13 @@ impl DriverDeviceOps for Win32DriverDeviceOps {
     }
 
     fn try_start_service(&mut self, service_name: &str) -> Result<(), String> {
+        self.start_with_ownership(service_name).map(|_| ())
+    }
+
+    fn start_with_ownership(
+        &mut self,
+        service_name: &str,
+    ) -> Result<DriverServiceOwnership, String> {
         let scm = Self::open_scm(SC_MANAGER_CONNECT)
             .map_err(|err| Self::format_win32_error("OpenSCManager", err))?;
         let svc = Self::open_service(&scm, service_name, SERVICE_START | SERVICE_QUERY_STATUS)
@@ -574,11 +555,11 @@ impl DriverDeviceOps for Win32DriverDeviceOps {
 
         // SAFETY: `svc.raw()` is valid; no service args passed.
         match unsafe { StartServiceW(svc.raw(), None) } {
-            Ok(()) => Ok(()),
+            Ok(()) => Ok(DriverServiceOwnership::PreySenseOwned),
             Err(e) => {
                 let err = e.code().0 as u32 & 0xFFFF;
                 if err == ERROR_SERVICE_ALREADY_RUNNING.0 {
-                    Ok(())
+                    Ok(DriverServiceOwnership::ExternalAttached)
                 } else {
                     Err(Self::format_win32_error(
                         &format!("StartService('{service_name}')"),
@@ -772,6 +753,7 @@ pub struct FakeDriverDeviceOps {
     pub stop_service_error: Option<String>,
     pub delete_service_error: Option<String>,
     pub fail_first_start_with_file_not_found: bool,
+    pub external_start_race: bool,
     pub create_service_call_count: usize,
     pub change_service_call_count: usize,
     pub start_service_call_count: usize,
@@ -1078,6 +1060,18 @@ impl DriverDeviceOps for FakeDriverDeviceOps {
         Ok(())
     }
 
+    fn start_with_ownership(
+        &mut self,
+        service_name: &str,
+    ) -> Result<DriverServiceOwnership, String> {
+        self.try_start_service(service_name)?;
+        Ok(if self.external_start_race {
+            DriverServiceOwnership::ExternalAttached
+        } else {
+            DriverServiceOwnership::PreySenseOwned
+        })
+    }
+
     fn try_start_service(&mut self, service_name: &str) -> Result<(), String> {
         self.start_service_call_count += 1;
         if self.fail_first_start_with_file_not_found && self.start_service_call_count == 1 {
@@ -1134,9 +1128,15 @@ struct BackendState {
     ownership: DriverServiceOwnership,
     initialized: bool,
     disposed: bool,
+    shutdown_complete: bool,
     cached_mchbar: Option<u64>,
     cached_ite: Option<IteChipInfo>,
 }
+
+type DeviceGuards<'a> = (
+    MutexGuard<'a, BackendState>,
+    MutexGuard<'a, dyn DriverDeviceOps + 'static>,
+);
 
 /// Safe Rust port of `PreySenseDriverBackend`.
 ///
@@ -1153,13 +1153,13 @@ pub struct DriverBackend {
 
 impl fmt::Debug for DriverBackend {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let state = lock_unpoisoned(&self.state);
+        let state = try_driver_lock(&self.state).ok();
         f.debug_struct("DriverBackend")
             .field("service_name", &self.service_name)
             .field("device_path", &self.device_path)
-            .field("ownership", &state.ownership)
-            .field("initialized", &state.initialized)
-            .field("disposed", &state.disposed)
+            .field("ownership", &state.as_ref().map(|s| s.ownership))
+            .field("initialized", &state.as_ref().map(|s| s.initialized))
+            .field("disposed", &state.as_ref().map(|s| s.disposed))
             .finish()
     }
 }
@@ -1182,6 +1182,7 @@ impl DriverBackend {
                 ownership: DriverServiceOwnership::Unknown,
                 initialized: false,
                 disposed: false,
+                shutdown_complete: false,
                 cached_mchbar: None,
                 cached_ite: None,
             }),
@@ -1197,25 +1198,27 @@ impl DriverBackend {
     }
 
     pub fn service_ownership(&self) -> DriverServiceOwnership {
-        lock_unpoisoned(&self.state).ownership
+        try_driver_lock(&self.state)
+            .map(|st| st.ownership)
+            .unwrap_or_default()
     }
 
     /// Initializes the backend, verifying service status, optionally starting via the service
     /// manager, tracking ownership (`ExternalAttached` vs `PreySenseOwned`), and opening the device.
     pub fn initialize(&self, attempt_start_service: bool) -> Result<(), String> {
-        let mut st = lock_unpoisoned(&self.state);
+        let mut st = try_driver_lock(&self.state)?;
         if st.disposed {
             return Err("Driver backend has been shut down.".to_string());
         }
-        if st.initialized && lock_unpoisoned(&self.ops).is_open() {
+        if st.initialized && try_driver_lock(&self.ops)?.is_open() {
             return Ok(());
         }
 
         let (was_running, status_detail) =
-            lock_unpoisoned(&self.ops).is_service_running(&self.service_name);
+            try_driver_lock(&self.ops)?.is_service_running(&self.service_name);
 
         if was_running {
-            let mut ops = lock_unpoisoned(&self.ops);
+            let mut ops = try_driver_lock(&self.ops)?;
             ops.open_device(&self.device_path).map_err(|e| {
                 format!(
                     "Driver service '{}' is running but opening '{}' failed: {e}",
@@ -1223,7 +1226,9 @@ impl DriverBackend {
                 )
             })?;
             if ops.is_open() {
-                st.ownership = DriverServiceOwnership::ExternalAttached;
+                if st.ownership == DriverServiceOwnership::Unknown {
+                    st.ownership = DriverServiceOwnership::ExternalAttached;
+                }
                 st.initialized = true;
                 return Ok(());
             }
@@ -1248,25 +1253,21 @@ impl DriverBackend {
                     self.service_name
                 )
             })?;
-            let svc_ownership = svc.service_ownership();
-            st.ownership = if svc_ownership != DriverServiceOwnership::Unknown {
-                svc_ownership
-            } else {
-                DriverServiceOwnership::PreySenseOwned
-            };
+            st.ownership = svc.service_ownership();
         } else {
-            let mut ops = lock_unpoisoned(&self.ops);
-            ops.try_start_service(&self.service_name).map_err(|err| {
-                format!(
-                    "Driver service '{}' is not running ({}) and could not be started: {err}",
-                    self.service_name,
-                    status_detail.as_deref().unwrap_or("unknown state")
-                )
-            })?;
-            st.ownership = DriverServiceOwnership::PreySenseOwned;
+            let mut ops = try_driver_lock(&self.ops)?;
+            st.ownership = ops
+                .start_with_ownership(&self.service_name)
+                .map_err(|err| {
+                    format!(
+                        "Driver service '{}' is not running ({}) and could not be started: {err}",
+                        self.service_name,
+                        status_detail.as_deref().unwrap_or("unknown state")
+                    )
+                })?;
         }
 
-        let mut ops = lock_unpoisoned(&self.ops);
+        let mut ops = try_driver_lock(&self.ops)?;
         ops.open_device(&self.device_path).map_err(|e| {
             format!(
                 "Started service '{}' but failed to open device '{}': {e}",
@@ -1281,50 +1282,54 @@ impl DriverBackend {
         }
     }
 
-    fn ensure_handle_locked(&self, st: &mut BackendState) -> bool {
+    // Keep both guards for the whole IOCTL / EC2I transaction. All paths take
+    // state before ops, fail fast on contention, and never start a service here.
+    fn open_device_guards(&self) -> Result<DeviceGuards<'_>, &'static str> {
+        let st = try_driver_lock(&self.state)?;
+        if st.disposed || !st.initialized {
+            return Err("Driver not initialized.");
+        }
+        let ops = try_driver_lock(&self.ops)?;
+        if !ops.is_open() {
+            return Err("Driver device is not open.");
+        }
+        Ok((st, ops))
+    }
+
+    // CPU access may lazily attach to a service that is already running.
+    fn cpu_device_guards(&self) -> Option<DeviceGuards<'_>> {
+        let mut st = try_driver_lock(&self.state).ok()?;
         if st.disposed {
-            return false;
+            return None;
         }
-        if st.initialized && lock_unpoisoned(&self.ops).is_open() {
-            return true;
-        }
-        let (was_running, _) = lock_unpoisoned(&self.ops).is_service_running(&self.service_name);
-        if !was_running {
-            return false;
-        }
-        let mut ops = lock_unpoisoned(&self.ops);
-        if ops.open_device(&self.device_path).is_ok() && ops.is_open() {
-            st.ownership = DriverServiceOwnership::ExternalAttached;
+        let mut ops = try_driver_lock(&self.ops).ok()?;
+        if !st.initialized || !ops.is_open() {
+            if !ops.is_service_running(&self.service_name).0 {
+                return None;
+            }
+            ops.open_device(&self.device_path).ok()?;
+            if !ops.is_open() {
+                return None;
+            }
+            if st.ownership == DriverServiceOwnership::Unknown {
+                st.ownership = DriverServiceOwnership::ExternalAttached;
+            }
             st.initialized = true;
-            true
-        } else {
-            false
         }
+        Some((st, ops))
     }
 
     /// Reads 1 byte from an x86 I/O port (`IOCTL_PORT_READ = 0x80006430`).
     pub fn read_io_port_byte(&self, port: u16) -> Option<u8> {
-        let st = lock_unpoisoned(&self.state);
-        if st.disposed || !st.initialized {
-            return None;
-        }
-        let mut ops = lock_unpoisoned(&self.ops);
-        if !ops.is_open() {
-            return None;
-        }
+        let (_st, mut ops) = self.open_device_guards().ok()?;
         read_io_port_byte_locked(&mut *ops, port)
     }
 
     /// Writes 1 byte to an x86 I/O port (`IOCTL_PORT_WRITE = 0x80006434`).
     pub fn write_io_port_byte(&self, port: u16, value: u8) -> bool {
-        let st = lock_unpoisoned(&self.state);
-        if st.disposed || !st.initialized {
+        let Ok((_st, mut ops)) = self.open_device_guards() else {
             return false;
-        }
-        let mut ops = lock_unpoisoned(&self.ops);
-        if !ops.is_open() {
-            return false;
-        }
+        };
         write_io_port_byte_locked(&mut *ops, port, value)
     }
 
@@ -1333,14 +1338,7 @@ impl DriverBackend {
         if !matches!(offset, 0x00 | 0x48 | 0x4C) {
             return None;
         }
-        let st = lock_unpoisoned(&self.state);
-        if st.disposed || !st.initialized {
-            return None;
-        }
-        let mut ops = lock_unpoisoned(&self.ops);
-        if !ops.is_open() {
-            return None;
-        }
+        let (_st, mut ops) = self.open_device_guards().ok()?;
         // HalGetBusDataByOffset: low byte = bus (0), bits 8/16 = dev/fn (0/0), high dword = offset.
         let packed = (offset as u64) << 32;
         let mut out = [0u8; 4];
@@ -1352,14 +1350,7 @@ impl DriverBackend {
 
     /// Detects a supported ITE Super I/O EC2I chip at `0x2E/0x2F` or `0x4E/0x4F`.
     pub fn try_read_ite_ec_chip_id(&self) -> Option<IteChipInfo> {
-        let mut st = lock_unpoisoned(&self.state);
-        if st.disposed || !st.initialized {
-            return None;
-        }
-        let mut ops = lock_unpoisoned(&self.ops);
-        if !ops.is_open() {
-            return None;
-        }
+        let (mut st, mut ops) = self.open_device_guards().ok()?;
         detect_ite_chip_locked(&mut *ops, &mut st)
     }
 
@@ -1373,14 +1364,7 @@ impl DriverBackend {
 
     /// Reads a single byte from ITE EC internal XRAM without formatting diagnostics.
     pub fn try_read_ite_ec_xram_byte_fast(&self, xram_address: u16) -> Option<u8> {
-        let mut st = lock_unpoisoned(&self.state);
-        if st.disposed || !st.initialized {
-            return None;
-        }
-        let mut ops = lock_unpoisoned(&self.ops);
-        if !ops.is_open() {
-            return None;
-        }
+        let (mut st, mut ops) = self.open_device_guards().ok()?;
         let chip = get_or_detect_ite_chip_locked(&mut *ops, &mut st)?;
         read_ite_xram_byte_fast_locked(&mut *ops, chip, xram_address)
     }
@@ -1396,15 +1380,8 @@ impl DriverBackend {
         if buffer.is_empty() {
             return Err("Buffer must be non-empty.".to_string());
         }
-        let mut st = lock_unpoisoned(&self.state);
         buffer.fill(0);
-        if st.disposed || !st.initialized {
-            return Err("Driver not initialized.".to_string());
-        }
-        let mut ops = lock_unpoisoned(&self.ops);
-        if !ops.is_open() {
-            return Err("Driver device is not open.".to_string());
-        }
+        let (mut st, mut ops) = self.open_device_guards()?;
         let chip = get_or_detect_ite_chip_locked(&mut *ops, &mut st).ok_or_else(|| {
             "No supported ITE EC2I Super I/O chip detected at 0x2E/0x2F or 0x4E/0x4F.".to_string()
         })?;
@@ -1482,14 +1459,7 @@ impl DriverBackend {
         if data.is_empty() {
             return Err("Data must be non-empty.".to_string());
         }
-        let mut st = lock_unpoisoned(&self.state);
-        if st.disposed || !st.initialized {
-            return Err("Driver not initialized.".to_string());
-        }
-        let mut ops = lock_unpoisoned(&self.ops);
-        if !ops.is_open() {
-            return Err("Driver device is not open.".to_string());
-        }
+        let (mut st, mut ops) = self.open_device_guards()?;
         let chip = detect_ite_chip_locked(&mut *ops, &mut st).ok_or_else(|| {
             "No supported ITE EC2I Super I/O chip detected at 0x2E/0x2F or 0x4E/0x4F.".to_string()
         })?;
@@ -1551,14 +1521,9 @@ impl DriverBackend {
     where
         F: FnOnce(&mut dyn DriverDeviceOps, IteChipInfo) -> bool,
     {
-        let mut st = lock_unpoisoned(&self.state);
-        if st.disposed || !st.initialized {
+        let Ok((mut st, mut ops)) = self.open_device_guards() else {
             return false;
-        }
-        let mut ops = lock_unpoisoned(&self.ops);
-        if !ops.is_open() {
-            return false;
-        }
+        };
         let Some(chip) = get_or_detect_ite_chip_locked(&mut *ops, &mut st) else {
             return false;
         };
@@ -1584,28 +1549,28 @@ impl DriverBackend {
     /// Explicit shutdown closing the device handle first and stopping the service
     /// **only** if `DriverServiceOwnership::PreySenseOwned`.
     pub fn shutdown(&self) -> Result<(), String> {
-        let mut st = lock_unpoisoned(&self.state);
-        if st.disposed {
+        let mut st = try_driver_lock(&self.state)?;
+        if st.shutdown_complete {
             return Ok(());
         }
-        st.initialized = false;
-        st.cached_mchbar = None;
-        st.cached_ite = None;
-
-        // Always close the device handle before stopping the driver service so WDM unload succeeds.
-        lock_unpoisoned(&self.ops).close_device();
-
-        let ownership = st.ownership;
-        st.disposed = true;
-        drop(st);
+        if !st.disposed {
+            let mut ops = try_driver_lock(&self.ops)?;
+            st.initialized = false;
+            st.cached_mchbar = None;
+            st.cached_ite = None;
+            // Close before stopping the driver. A failed stop remains retryable,
+            // but a subsequent read must not reopen the device.
+            ops.close_device();
+            st.disposed = true;
+        }
 
         if let Some(svc) = &self.service {
-            svc.shutdown()
-        } else if ownership == DriverServiceOwnership::PreySenseOwned {
-            lock_unpoisoned(&self.ops).try_stop_service(&self.service_name)
-        } else {
-            Ok(())
+            svc.shutdown()?;
+        } else if st.ownership == DriverServiceOwnership::PreySenseOwned {
+            try_driver_lock(&self.ops)?.try_stop_service(&self.service_name)?;
         }
+        st.shutdown_complete = true;
+        Ok(())
     }
 }
 
@@ -1617,14 +1582,7 @@ impl Drop for DriverBackend {
 
 impl PhysicalMemoryByteAccess for DriverBackend {
     fn read_physical_byte(&self, physical_address: u64) -> Option<u8> {
-        let st = lock_unpoisoned(&self.state);
-        if st.disposed || !st.initialized {
-            return None;
-        }
-        let mut ops = lock_unpoisoned(&self.ops);
-        if !ops.is_open() {
-            return None;
-        }
+        let (_st, mut ops) = self.open_device_guards().ok()?;
         let mut out = [0u8; 1];
         match ops.device_io_control(IOCTL_PHYS_READ, &physical_address.to_le_bytes(), &mut out) {
             Ok(1) => Some(out[0]),
@@ -1633,14 +1591,9 @@ impl PhysicalMemoryByteAccess for DriverBackend {
     }
 
     fn write_physical_byte(&self, physical_address: u64, value: u8) -> bool {
-        let st = lock_unpoisoned(&self.state);
-        if st.disposed || !st.initialized {
+        let Ok((_st, mut ops)) = self.open_device_guards() else {
             return false;
-        }
-        let mut ops = lock_unpoisoned(&self.ops);
-        if !ops.is_open() {
-            return false;
-        }
+        };
         let mut in_buf = [0u8; 9];
         in_buf[..8].copy_from_slice(&physical_address.to_le_bytes());
         in_buf[8] = value;
@@ -1651,16 +1604,11 @@ impl PhysicalMemoryByteAccess for DriverBackend {
 
 impl CpuDriverBackend for DriverBackend {
     fn is_initialized(&self) -> bool {
-        let st = lock_unpoisoned(&self.state);
-        !st.disposed && st.initialized && lock_unpoisoned(&self.ops).is_open()
+        self.open_device_guards().is_ok()
     }
 
     fn read_msr(&self, msr: u32) -> Option<u64> {
-        let mut st = lock_unpoisoned(&self.state);
-        if !self.ensure_handle_locked(&mut st) {
-            return None;
-        }
-        let mut ops = lock_unpoisoned(&self.ops);
+        let (_st, mut ops) = self.cpu_device_guards()?;
         let mut out = [0u8; 8];
         match ops.device_io_control(IOCTL_MSR_READ, &msr.to_le_bytes(), &mut out) {
             Ok(8) => Some(u64::from_le_bytes(out)),
@@ -1672,11 +1620,9 @@ impl CpuDriverBackend for DriverBackend {
         if is_msr_restricted(msr) {
             return false;
         }
-        let mut st = lock_unpoisoned(&self.state);
-        if !self.ensure_handle_locked(&mut st) {
+        let Some((_st, mut ops)) = self.cpu_device_guards() else {
             return false;
-        }
-        let mut ops = lock_unpoisoned(&self.ops);
+        };
         let mut in_buf = [0u8; 12];
         in_buf[..4].copy_from_slice(&msr.to_le_bytes());
         in_buf[4..12].copy_from_slice(&value.to_le_bytes());
@@ -1685,11 +1631,7 @@ impl CpuDriverBackend for DriverBackend {
     }
 
     fn read_physical_dword(&self, physical_address: u64) -> Option<u32> {
-        let mut st = lock_unpoisoned(&self.state);
-        if !self.ensure_handle_locked(&mut st) {
-            return None;
-        }
-        let mut ops = lock_unpoisoned(&self.ops);
+        let (_st, mut ops) = self.cpu_device_guards()?;
         let mut out = [0u8; 4];
         match ops.device_io_control(IOCTL_PHYS_READ, &physical_address.to_le_bytes(), &mut out) {
             Ok(4) => Some(u32::from_le_bytes(out)),
@@ -1698,11 +1640,9 @@ impl CpuDriverBackend for DriverBackend {
     }
 
     fn write_physical_dword(&self, physical_address: u64, value: u32) -> bool {
-        let mut st = lock_unpoisoned(&self.state);
-        if !self.ensure_handle_locked(&mut st) {
+        let Some((_st, mut ops)) = self.cpu_device_guards() else {
             return false;
-        }
-        let mut ops = lock_unpoisoned(&self.ops);
+        };
         let mut in_buf = [0u8; 12];
         in_buf[..8].copy_from_slice(&physical_address.to_le_bytes());
         in_buf[8..12].copy_from_slice(&value.to_le_bytes());
@@ -1711,7 +1651,7 @@ impl CpuDriverBackend for DriverBackend {
     }
 
     fn try_read_mchbar(&self) -> Option<u64> {
-        let mut st = lock_unpoisoned(&self.state);
+        let mut st = try_driver_lock(&self.state).ok()?;
         if st.disposed || !st.initialized {
             return None;
         }
@@ -1720,7 +1660,7 @@ impl CpuDriverBackend for DriverBackend {
         {
             return Some(cached);
         }
-        let mut ops = lock_unpoisoned(&self.ops);
+        let mut ops = try_driver_lock(&self.ops).ok()?;
         if !ops.is_open() {
             return None;
         }
@@ -1996,6 +1936,75 @@ mod tests {
                 .try_read_ite_ec_xram_bytes(0x0800, &mut buf)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn driver_contention_rejects_reads_writes_and_shutdown_then_recovers() {
+        let mut fake = FakeDriverDeviceOps::new_running();
+        fake.msr_registers.insert(0x610, 42);
+        let ops = make_ops(fake);
+        let backend = DriverBackend::new(DEFAULT_SERVICE_NAME, ops.clone(), None).unwrap();
+        backend.initialize(false).unwrap();
+        let busy = ops.lock().unwrap();
+        assert_eq!(backend.read_msr(0x610), None);
+        assert!(!backend.write_msr(0x610, 0));
+        assert!(backend.shutdown().is_err());
+        assert!(busy.recorded_ioctls.is_empty());
+        drop(busy);
+
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _state = backend.state.lock().unwrap();
+            let _ops = ops.lock().unwrap();
+            panic!("simulated driver panic");
+        }));
+        assert_eq!(backend.read_msr(0x610), Some(42));
+        backend.shutdown().unwrap();
+        assert_eq!(try_driver_lock(&ops).unwrap().close_device_call_count, 1);
+    }
+
+    #[test]
+    fn reentrant_ec_guard_cannot_compete_with_its_own_transaction() {
+        let mut fake = FakeDriverDeviceOps::new_running();
+        fake.enable_ite_super_io(0x5570, false);
+        let ops = make_ops(fake);
+        let backend = DriverBackend::new(DEFAULT_SERVICE_NAME, ops.clone(), None).unwrap();
+        backend.initialize(false).unwrap();
+        assert!(
+            !backend.try_compare_write_ite_ec_xram_byte(0x811, 0, 9, 0x5570, |_, _| {
+                assert!(backend.try_read_ite_ec_xram_byte(0x811).is_err());
+                assert!(!backend.write_msr(0x610, 1));
+                false
+            })
+        );
+        assert!(ops.lock().unwrap().ec_xram.is_empty());
+    }
+
+    #[test]
+    fn startup_race_never_grants_ownership_and_failed_shutdown_retries_only_stop() {
+        let mut fake = FakeDriverDeviceOps::new_stopped();
+        fake.external_start_race = true;
+        let ops = make_ops(fake);
+        let backend = DriverBackend::new(DEFAULT_SERVICE_NAME, ops.clone(), None).unwrap();
+        backend.initialize(true).unwrap();
+        assert_eq!(
+            backend.service_ownership(),
+            DriverServiceOwnership::ExternalAttached
+        );
+        drop(backend);
+        assert_eq!(ops.lock().unwrap().stop_service_call_count, 0);
+
+        let ops = make_ops(FakeDriverDeviceOps::new_stopped());
+        let backend = DriverBackend::new(DEFAULT_SERVICE_NAME, ops.clone(), None).unwrap();
+        backend.initialize(true).unwrap();
+        ops.lock().unwrap().stop_service_error = Some("SCM error".into());
+        assert!(backend.shutdown().is_err());
+        assert!(!backend.write_msr(0x610, 1));
+        ops.lock().unwrap().stop_service_error = None;
+        backend.shutdown().unwrap();
+        drop(backend);
+        let state = ops.lock().unwrap();
+        assert_eq!(state.close_device_call_count, 1);
+        assert_eq!(state.stop_service_call_count, 2);
     }
 
     #[test]

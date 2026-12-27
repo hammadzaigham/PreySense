@@ -446,9 +446,9 @@ impl Drop for ForegroundWindowHook {
             let mut map = FOREGROUND_CALLBACKS
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            if let Some(entries) = map.as_mut() {
-                entries.remove(&key);
-            }
+            let removed = map.as_mut().and_then(|entries| entries.remove(&key));
+            drop(map);
+            drop(removed);
         }
     }
 }
@@ -475,7 +475,7 @@ unsafe extern "system" fn foreground_win_event_proc(
                 .cloned()
         };
         if let Some(cb_mutex) = callback
-            && let Ok(cb) = cb_mutex.lock()
+            && let Some(cb) = crate::try_lock_unpoisoned(&cb_mutex)
         {
             cb(hwnd.0 as isize);
         }

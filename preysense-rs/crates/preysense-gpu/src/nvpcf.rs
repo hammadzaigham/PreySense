@@ -7,6 +7,7 @@
 use std::sync::{Arc, Mutex};
 
 use preysense_contracts::clock::Clock;
+use preysense_platform::try_lock_unpoisoned;
 
 use crate::raw_rm::{
     NativeGpuPowerLimits, PowerLimitField, RuntimeClient, RuntimeCoordinator, RuntimeObservation,
@@ -432,6 +433,9 @@ pub struct GpuPowerCap {
     clock: Arc<dyn Clock>,
     pcf_driver_status: Box<dyn Fn() -> String + Send + Sync>,
     qualified_context: Mutex<Option<SleepSafePcfContext>>,
+    // Covers discovery, validation, dispatch and verified readback. Per-call
+    // RuntimeClients alone cannot serialize concurrent operations on this cap.
+    operation: Mutex<()>,
 }
 
 impl std::fmt::Debug for GpuPowerCap {
@@ -455,6 +459,7 @@ impl GpuPowerCap {
             clock,
             pcf_driver_status,
             qualified_context: Mutex::new(None),
+            operation: Mutex::new(()),
         }
     }
 
@@ -467,12 +472,12 @@ impl GpuPowerCap {
     }
 
     pub fn qualified_context(&self) -> Option<SleepSafePcfContext> {
+        let now = self.clock.monotonic_nanos();
         let mut guard = self
             .qualified_context
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let ctx = guard.as_ref()?;
-        let now = self.clock.monotonic_nanos();
         if now.saturating_sub(ctx.qualified_at_ns) > QUALIFIED_CONTEXT_LIFETIME_NS {
             *guard = None;
             return None;
@@ -488,6 +493,8 @@ impl GpuPowerCap {
     }
 
     pub fn read_for_discovery(&self) -> Result<Option<GpuPowerCapState>, String> {
+        let _guard =
+            try_lock_unpoisoned(&self.operation).ok_or("GPU power operation already in flight.")?;
         let obs = self.transport.read(None)?;
         self.update_qualification(&obs, false);
         if !obs.qualification.can_write
@@ -507,6 +514,8 @@ impl GpuPowerCap {
         &self,
         identity: Option<&str>,
     ) -> Result<NativeGpuPowerLimits, String> {
+        let _guard =
+            try_lock_unpoisoned(&self.operation).ok_or("GPU power operation already in flight.")?;
         self.transport.get_native_gpu_power_limits(identity)
     }
 
@@ -516,6 +525,8 @@ impl GpuPowerCap {
         owned: Option<&GpuPowerCapState>,
         preserve_external_cap: bool,
     ) -> Result<GpuPowerCapState, String> {
+        let _guard =
+            try_lock_unpoisoned(&self.operation).ok_or("GPU power operation already in flight.")?;
         let obs = self.transport.read(None)?;
         self.update_qualification(&obs, false);
         let state = self.to_state(&obs, false)?;
@@ -561,6 +572,8 @@ impl GpuPowerCap {
         if owned.is_none() && !explicit_reset {
             return Ok(None);
         }
+        let _guard =
+            try_lock_unpoisoned(&self.operation).ok_or("GPU power operation already in flight.")?;
         let obs = self.transport.read(None)?;
         self.update_qualification(&obs, false);
         let state = self.to_state(&obs, false)?;
@@ -590,6 +603,9 @@ impl GpuPowerCap {
     /// Attempts a sleep-safe D3 Bank 5 write without invoking any read or waking the dGPU.
     /// Returns `(Option<GpuPowerCapState>, adapter_awake, context_stale)`.
     pub fn try_apply_sleep_safe(&self, watts: i32) -> (Option<GpuPowerCapState>, bool, bool) {
+        let Some(_guard) = try_lock_unpoisoned(&self.operation) else {
+            return (None, false, false);
+        };
         let Some(ctx) = self.qualified_context() else {
             return (None, false, true);
         };
@@ -602,7 +618,7 @@ impl GpuPowerCap {
             RuntimePath::PcfUpstream,
         );
         let res = coord.apply_sleep_safe(&ctx, watts as f64);
-        if res.applied_in_d3 {
+        if res.state == RuntimeState::Verified && res.applied_in_d3 && !res.adapter_awake {
             let lo = (ctx.minimum_watts.ceil() as i32).max(5);
             let hi = (ctx.maximum_watts.floor() as i32).min(999);
             return (
@@ -630,6 +646,9 @@ impl GpuPowerCap {
     /// Attempts a sleep-safe D3 Bank 5 clear only when the original baseline override was 0 mW.
     /// Returns `(cleared, adapter_awake, context_stale)`.
     pub fn try_release_sleep_safe(&self, owned: &GpuPowerCapState) -> (bool, bool, bool) {
+        let Some(_guard) = try_lock_unpoisoned(&self.operation) else {
+            return (false, false, false);
+        };
         let Some(ctx) = self.qualified_context() else {
             return (false, false, true);
         };
@@ -642,7 +661,7 @@ impl GpuPowerCap {
             RuntimePath::PcfUpstream,
         );
         let res = coord.clear_sleep_safe(&ctx);
-        if res.applied_in_d3 {
+        if res.state == RuntimeState::Verified && res.applied_in_d3 && !res.adapter_awake {
             return (true, false, false);
         }
         if !res.adapter_awake && res.state == RuntimeState::ExternalStateChanged {
@@ -652,6 +671,7 @@ impl GpuPowerCap {
     }
 
     fn update_qualification(&self, obs: &RuntimeObservation, cleared_to_original: bool) {
+        let qualified_at_ns = self.clock.monotonic_nanos();
         let mut guard = self
             .qualified_context
             .lock()
@@ -694,7 +714,7 @@ impl GpuPowerCap {
             minimum_watts: min,
             maximum_watts: max,
             original_bank5_override_mw: orig_override,
-            qualified_at_ns: self.clock.monotonic_nanos(),
+            qualified_at_ns,
         });
     }
 
@@ -913,6 +933,23 @@ mod tests {
         assert!(cap.qualified_context().is_none());
         let (expired, _, stale) = cap.try_apply_sleep_safe(100);
         assert!(expired.is_none() && stale);
+    }
+
+    #[test]
+    fn stalled_power_transaction_rejects_discovery_and_writes() {
+        let transport = Arc::new(FakeRuntimeTransport::new(sample_obs(0)));
+        let cap = GpuPowerCap::new(
+            transport.clone(),
+            Arc::new(FakeRuntimeRecovery),
+            Arc::new(FakeClock::new(0, 0)),
+            Box::new(|| "Running".into()),
+        );
+        let _busy = cap.operation.lock().unwrap();
+        assert!(cap.apply(80, None, false).is_err());
+        assert!(cap.release(None, true).is_err());
+        assert!(cap.read().is_err());
+        assert!(cap.read_native_limits(None).is_err());
+        assert_eq!(transport.read_calls(), 0);
     }
 
     #[test]

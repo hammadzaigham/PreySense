@@ -11,13 +11,12 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
 };
 use windows::Win32::Devices::HumanInterfaceDevice::{
     HIDD_ATTRIBUTES, HIDP_CAPS, HIDP_STATUS_SUCCESS, HidD_FreePreparsedData, HidD_GetAttributes,
-    HidD_GetFeature, HidD_GetHidGuid, HidD_GetPreparsedData, HidD_SetFeature, HidP_GetCaps,
-    PHIDP_PREPARSED_DATA,
+    HidD_GetHidGuid, HidD_GetPreparsedData, HidP_GetCaps, PHIDP_PREPARSED_DATA,
 };
-use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, HANDLE, HWND};
+use windows::Win32::Foundation::{ERROR_NO_MORE_ITEMS, GENERIC_READ, GENERIC_WRITE, HANDLE, HWND};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadFile,
-    WriteFile,
+    CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    OPEN_EXISTING,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DBT_DEVICEARRIVAL, DBT_DEVICEREMOVECOMPLETE, DBT_DEVTYP_DEVICEINTERFACE,
@@ -26,6 +25,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows_core::{GUID, PCWSTR};
 
+use crate::overlapped::OverlappedDevice;
+use crate::try_lock_unpoisoned;
 use crate::win32::{OwnedHandle, PlatformError, from_wide_null, to_wide_null};
 
 pub const ACER_EC_HARDWARE_ID: &str = "1025174B";
@@ -183,8 +184,14 @@ pub fn enumerate_hid_devices(filter: &HidFilter) -> Result<Vec<HidDeviceInfo>, P
         let ok = unsafe {
             SetupDiEnumDeviceInterfaces(dev_set.as_raw(), None, &hid_guid, index, &mut iface)
         };
-        if ok.is_err() {
-            break;
+        if let Err(error) = ok {
+            if error.code() == ERROR_NO_MORE_ITEMS.to_hresult() {
+                break;
+            }
+            return Err(PlatformError::Win32 {
+                context: "SetupDiEnumDeviceInterfaces",
+                code: error.code().0 as u32 & 0xffff,
+            });
         }
         index += 1;
 
@@ -299,12 +306,13 @@ fn query_hid_info(path: &str) -> HidDeviceInfo {
 /// Owned read/write handle to a single HID collection.
 #[derive(Debug)]
 pub struct HidDevice {
-    handle: OwnedHandle,
+    handle: Mutex<OverlappedDevice>,
+    raw: usize,
     info: HidDeviceInfo,
 }
 
 impl HidDevice {
-    /// Opens a HID collection for synchronous input/output/feature report access.
+    /// Opens a HID collection for bounded input/output/feature report access.
     pub fn open(path: &str, writable: bool) -> Result<Self, PlatformError> {
         let wide = to_wide_null(path);
         let access = if writable {
@@ -320,7 +328,7 @@ impl HidDevice {
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
                 None,
                 OPEN_EXISTING,
-                FILE_ATTRIBUTE_NORMAL,
+                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED,
                 None,
             )
         }
@@ -328,7 +336,11 @@ impl HidDevice {
         let handle = OwnedHandle::new(raw)
             .ok_or_else(|| PlatformError::Unavailable(format!("HID handle invalid: {path}")))?;
         let info = query_hid_info(path);
-        Ok(Self { handle, info })
+        Ok(Self {
+            handle: Mutex::new(OverlappedDevice::new(handle)?),
+            raw: raw.0 as usize,
+            info,
+        })
     }
 
     pub const fn info(&self) -> &HidDeviceInfo {
@@ -336,64 +348,70 @@ impl HidDevice {
     }
 
     pub fn raw_handle(&self) -> HANDLE {
-        self.handle.as_raw()
+        HANDLE(self.raw as *mut _)
+    }
+
+    fn device(&self) -> Result<std::sync::MutexGuard<'_, OverlappedDevice>, PlatformError> {
+        try_lock_unpoisoned(&self.handle)
+            .ok_or_else(|| PlatformError::Unavailable("HID report already in flight".into()))
     }
 
     pub fn read_input_report(&self, buffer: &mut [u8]) -> Result<usize, PlatformError> {
-        let mut read = 0u32;
-        // SAFETY: `buffer` is valid writable memory for `buffer.len()` bytes.
-        unsafe { ReadFile(self.handle.as_raw(), Some(buffer), Some(&mut read), None) }
-            .map_err(|_| PlatformError::last_os("ReadFile(HID)"))?;
-        Ok(read as usize)
+        if buffer.is_empty() {
+            return Err(PlatformError::InvalidArgument(
+                "empty HID input report".into(),
+            ));
+        }
+        let count = self.device()?.read(buffer)?;
+        if count == 0 {
+            return Err(PlatformError::Unavailable("Empty HID input report".into()));
+        }
+        Ok(count as usize)
     }
 
     pub fn write_output_report(&self, data: &[u8]) -> Result<usize, PlatformError> {
-        let mut written = 0u32;
-        // SAFETY: `data` is valid readable memory for `data.len()` bytes.
-        unsafe { WriteFile(self.handle.as_raw(), Some(data), Some(&mut written), None) }
-            .map_err(|_| PlatformError::last_os("WriteFile(HID)"))?;
-        Ok(written as usize)
-    }
-
-    /// Reads a feature report (caller sets `buffer[0]` to the target report ID).
-    pub fn get_feature_report(&self, buffer: &mut [u8]) -> Result<(), PlatformError> {
-        if buffer.is_empty() {
+        if data.is_empty() {
             return Err(PlatformError::InvalidArgument(
-                "feature report buffer cannot be empty".into(),
+                "empty HID output report".into(),
             ));
         }
-        // SAFETY: `buffer` is valid mutable memory of length `buffer.len()`.
-        let ok = unsafe {
-            HidD_GetFeature(
-                self.handle.as_raw(),
-                buffer.as_mut_ptr().cast(),
-                buffer.len() as u32,
-            )
-        };
-        if ok == 0 {
-            return Err(PlatformError::last_os("HidD_GetFeature"));
+        let count = self.device()?.write(data)? as usize;
+        if count != data.len() {
+            return Err(PlatformError::Unavailable(
+                "Incomplete HID output report".into(),
+            ));
+        }
+        Ok(count)
+    }
+
+    /// Reads a feature report (caller sets buffer[0] to the target report ID).
+    pub fn get_feature_report(&self, buffer: &mut [u8]) -> Result<(), PlatformError> {
+        // hidclass.h HID_OUT_CTL_CODE(100), report ID in the output buffer.
+        const IOCTL_HID_GET_FEATURE: u32 = 0x000B_0192;
+        if buffer.is_empty() {
+            return Err(PlatformError::InvalidArgument(
+                "empty HID feature report".into(),
+            ));
+        }
+        let count = self.device()?.ioctl(IOCTL_HID_GET_FEATURE, &[], buffer)?;
+        if count == 0 {
+            return Err(PlatformError::Unavailable(
+                "Empty HID feature report".into(),
+            ));
         }
         Ok(())
     }
 
     /// Sends a feature report (first byte is the report ID).
     pub fn set_feature_report(&self, data: &[u8]) -> Result<(), PlatformError> {
+        // hidclass.h HID_IN_CTL_CODE(100), report ID in the input buffer.
+        const IOCTL_HID_SET_FEATURE: u32 = 0x000B_0191;
         if data.is_empty() {
             return Err(PlatformError::InvalidArgument(
-                "feature report payload cannot be empty".into(),
+                "empty HID feature report".into(),
             ));
         }
-        // SAFETY: `data` is valid readable memory of length `data.len()`.
-        let ok = unsafe {
-            HidD_SetFeature(
-                self.handle.as_raw(),
-                data.as_ptr().cast(),
-                data.len() as u32,
-            )
-        };
-        if ok == 0 {
-            return Err(PlatformError::last_os("HidD_SetFeature"));
-        }
+        self.device()?.ioctl(IOCTL_HID_SET_FEATURE, data, &mut [])?;
         Ok(())
     }
 }
@@ -696,7 +714,11 @@ pub struct HidArrivalHub {
 
 impl std::fmt::Debug for HidArrivalHub {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let count = self.handlers.lock().map(|h| h.len()).unwrap_or(0);
+        let count = self
+            .handlers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len();
         f.debug_struct("HidArrivalHub")
             .field("subscriber_count", &count)
             .finish()
@@ -712,19 +734,21 @@ impl HidArrivalHub {
     where
         F: Fn() + Send + 'static,
     {
-        if let Ok(mut handlers) = self.handlers.lock() {
-            handlers.push(Arc::new(Mutex::new(Box::new(handler))));
-        }
+        self.handlers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(Arc::new(Mutex::new(Box::new(handler))));
     }
 
     pub fn notify_arrived(&self) {
-        let snapshot: Vec<ArrivalHandler> = match self.handlers.lock() {
-            Ok(handlers) => handlers.clone(),
-            Err(_) => return,
-        };
+        let snapshot = self
+            .handlers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         for handler in snapshot {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if let Ok(cb) = handler.lock() {
+                if let Some(cb) = try_lock_unpoisoned(&handler) {
                     cb();
                 }
             }));
@@ -793,6 +817,24 @@ mod tests {
         assert!(dedup2.try_activate_hid(2000));
         dedup2.keyboard_pressed(2150);
         assert!(!dedup2.keyboard_released(2200, true));
+    }
+
+    #[test]
+    fn hid_arrival_skips_busy_subscriber_and_recovers_after_unwind() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let hub = Arc::new(HidArrivalHub::new());
+        let weak = Arc::downgrade(&hub);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        hub.subscribe(move || {
+            if count.fetch_add(1, Ordering::Relaxed) == 0 {
+                weak.upgrade().unwrap().notify_arrived();
+                panic!("simulated subscriber failure");
+            }
+        });
+        hub.notify_arrived();
+        hub.notify_arrived();
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
     }
 
     #[test]

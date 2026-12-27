@@ -4,12 +4,14 @@
 //! Ported from `PreySense.Core/Gpu/NvmlHelper.cs` and
 //! `PreySense.GpuPower/Windows/NativeGpuMetrics.cs`.
 
+use preysense_platform::try_lock_unpoisoned;
 use std::ffi::c_void;
 use std::fmt;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 use crate::power_gate::{
-    GpuPowerBaseline, GpuPowerStateProvider, PowerGate, SafeLibrary, guard_ffi_call,
+    GpuPowerBaseline, GpuPowerStateProvider, NVIDIA_VENDOR_TOKEN, PowerGate, SafeLibrary,
+    can_query_adapter, guard_ffi_call, native_nvidia_awake,
 };
 
 pub const NVML_SUCCESS: i32 = 0;
@@ -166,6 +168,7 @@ struct NvmlUtilizationRaw {
 /// Production Windows NVML backend loading `nvml.dll` strictly via `LOAD_LIBRARY_SEARCH_SYSTEM32`.
 pub struct WindowsNvmlApi {
     lib: Option<SafeLibrary>,
+    device: Option<usize>,
     initialized: bool,
     fn_init: Option<unsafe extern "C" fn() -> i32>,
     fn_shutdown: Option<unsafe extern "C" fn() -> i32>,
@@ -200,6 +203,7 @@ impl WindowsNvmlApi {
     pub fn new() -> Self {
         Self {
             lib: None,
+            device: None,
             initialized: false,
             fn_init: None,
             fn_shutdown: None,
@@ -215,6 +219,12 @@ impl WindowsNvmlApi {
             fn_temp: None,
             fn_vbios: None,
         }
+    }
+
+    // The public low-level trait can also be used without NvmlManager. Do not
+    // pass caller-supplied opaque handles to NVML unless we resolved them.
+    fn check_device(&self, device: usize) -> Option<()> {
+        (self.initialized && self.device == Some(device) && native_nvidia_awake()).then_some(())
     }
 
     fn ensure_loaded(&mut self) -> Result<(), i32> {
@@ -268,8 +278,14 @@ impl NvmlApi for WindowsNvmlApi {
         if self.initialized {
             return Ok(());
         }
+        if !native_nvidia_awake() {
+            return Err(-1);
+        }
         self.ensure_loaded()?;
         let func = self.fn_init.ok_or(-1)?;
+        if !native_nvidia_awake() {
+            return Err(-1);
+        }
         // SAFETY: Valid `nvmlInit_v2` function pointer inside pinned `self.lib`.
         let rc = guard_ffi_call(-1, || unsafe { func() });
         if rc == NVML_SUCCESS {
@@ -285,6 +301,7 @@ impl NvmlApi for WindowsNvmlApi {
             return;
         }
         self.initialized = false;
+        self.device = None;
         if let Some(func) = self.fn_shutdown {
             // SAFETY: Paired with a successful `nvmlInit_v2`; errors intentionally swallowed on teardown.
             let _ = guard_ffi_call(-1, || unsafe { func() });
@@ -293,14 +310,20 @@ impl NvmlApi for WindowsNvmlApi {
 
     fn get_device_handle_by_index(&mut self, index: u32) -> Option<usize> {
         let func = self.fn_handle_by_index?;
+        if !self.initialized || !native_nvidia_awake() {
+            return None;
+        }
         let mut handle = 0usize;
         // SAFETY: Valid NVML handle lookup with writable out pointer.
         let rc = guard_ffi_call(-1, || unsafe { func(index, &mut handle) });
-        (rc == NVML_SUCCESS && handle != 0).then_some(handle)
+        let handle = (rc == NVML_SUCCESS && handle != 0).then_some(handle)?;
+        self.device = Some(handle);
+        Some(handle)
     }
 
     fn get_power_usage_mw(&mut self, device: usize) -> Option<u32> {
         let func = self.fn_power_usage?;
+        self.check_device(device)?;
         let mut out = 0u32;
         // SAFETY: Valid device handle and writable u32 out pointer.
         let rc = guard_ffi_call(-1, || unsafe { func(device, &mut out) });
@@ -309,6 +332,7 @@ impl NvmlApi for WindowsNvmlApi {
 
     fn get_default_power_limit_mw(&mut self, device: usize) -> Option<u32> {
         let func = self.fn_default_limit?;
+        self.check_device(device)?;
         let mut out = 0u32;
         // SAFETY: Valid device handle and writable u32 out pointer.
         let rc = guard_ffi_call(-1, || unsafe { func(device, &mut out) });
@@ -317,6 +341,7 @@ impl NvmlApi for WindowsNvmlApi {
 
     fn get_power_limit_constraints_mw(&mut self, device: usize) -> Option<(u32, u32)> {
         let func = self.fn_constraints?;
+        self.check_device(device)?;
         let (mut min, mut max) = (0u32, 0u32);
         // SAFETY: Valid device handle and writable min/max out pointers.
         let rc = guard_ffi_call(-1, || unsafe { func(device, &mut min, &mut max) });
@@ -325,6 +350,7 @@ impl NvmlApi for WindowsNvmlApi {
 
     fn get_enforced_power_limit_mw(&mut self, device: usize) -> Option<u32> {
         let func = self.fn_enforced_limit?;
+        self.check_device(device)?;
         let mut out = 0u32;
         // SAFETY: Valid device handle and writable u32 out pointer.
         let rc = guard_ffi_call(-1, || unsafe { func(device, &mut out) });
@@ -333,6 +359,7 @@ impl NvmlApi for WindowsNvmlApi {
 
     fn get_memory_info_bytes(&mut self, device: usize) -> Option<(u64, u64)> {
         let func = self.fn_mem_info?;
+        self.check_device(device)?;
         let mut mem = NvmlMemoryRaw::default();
         // SAFETY: Valid device handle and exact `nvmlMemory_t` layout.
         let rc = guard_ffi_call(-1, || unsafe { func(device, &mut mem) });
@@ -341,6 +368,7 @@ impl NvmlApi for WindowsNvmlApi {
 
     fn get_clock_mhz(&mut self, device: usize, clock_type: i32) -> Option<u32> {
         let func = self.fn_clock_info?;
+        self.check_device(device)?;
         let mut out = 0u32;
         // SAFETY: Valid device handle and writable u32 out pointer.
         let rc = guard_ffi_call(-1, || unsafe { func(device, clock_type, &mut out) });
@@ -349,6 +377,7 @@ impl NvmlApi for WindowsNvmlApi {
 
     fn get_throttle_reasons(&mut self, device: usize) -> Option<u64> {
         let func = self.fn_throttle?;
+        self.check_device(device)?;
         let mut out = 0u64;
         // SAFETY: Valid device handle and writable u64 out pointer.
         let rc = guard_ffi_call(-1, || unsafe { func(device, &mut out) });
@@ -357,6 +386,7 @@ impl NvmlApi for WindowsNvmlApi {
 
     fn get_gpu_utilization(&mut self, device: usize) -> Option<u32> {
         let func = self.fn_util?;
+        self.check_device(device)?;
         let mut util = NvmlUtilizationRaw::default();
         // SAFETY: Valid device handle and exact `nvmlUtilization_t` layout.
         let rc = guard_ffi_call(-1, || unsafe { func(device, &mut util) });
@@ -365,6 +395,7 @@ impl NvmlApi for WindowsNvmlApi {
 
     fn get_temperature_c(&mut self, device: usize) -> Option<u32> {
         let func = self.fn_temp?;
+        self.check_device(device)?;
         let mut out = 0u32;
         // SAFETY: Valid device handle and writable u32 out pointer.
         let rc = guard_ffi_call(-1, || unsafe {
@@ -375,6 +406,7 @@ impl NvmlApi for WindowsNvmlApi {
 
     fn get_vbios_version(&mut self, device: usize) -> Option<String> {
         let func = self.fn_vbios?;
+        self.check_device(device)?;
         let mut buf = [0u8; 32];
         // SAFETY: Valid device handle and 32-byte writable ASCII buffer.
         let rc = guard_ffi_call(-1, || unsafe {
@@ -391,23 +423,38 @@ impl NvmlApi for WindowsNvmlApi {
 
 struct NvmlManagerState<A: NvmlApi> {
     api: A,
-    ref_count: usize,
     initialized: bool,
     cached_device: Option<(u32, usize)>,
+}
+
+#[derive(Default)]
+struct Leases {
+    generation: u64,
+    count: usize,
+}
+
+impl<A: NvmlApi> NvmlManagerState<A> {
+    fn shutdown(&mut self) {
+        self.cached_device = None;
+        if std::mem::take(&mut self.initialized) {
+            self.api.shutdown();
+        }
+    }
 }
 
 /// Deferred, reference-counted NVML manager strictly checking passive `PowerGate` D0 state
 /// before initializing or calling into NVML.
 pub struct NvmlManager<A: NvmlApi> {
     inner: Mutex<NvmlManagerState<A>>,
+    // Only counters are protected here. Never hold this across a provider call.
+    leases: Mutex<Leases>,
 }
 
 impl<A: NvmlApi> fmt::Debug for NvmlManager<A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         f.debug_struct("NvmlManager")
-            .field("ref_count", &st.ref_count)
-            .field("initialized", &st.initialized)
+            .field("ref_count", &self.ref_count())
+            .field("initialized", &self.is_initialized())
             .finish()
     }
 }
@@ -418,70 +465,93 @@ impl<A: NvmlApi> NvmlManager<A> {
         Self {
             inner: Mutex::new(NvmlManagerState {
                 api,
-                ref_count: 0,
                 initialized: false,
                 cached_device: None,
             }),
+            leases: Mutex::default(),
         }
+    }
+
+    fn leases(&self) -> MutexGuard<'_, Leases> {
+        self.leases.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn ref_count(&self) -> usize {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .ref_count
+        self.leases().count
     }
 
     pub fn is_initialized(&self) -> bool {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .initialized
+        self.ref_count() > 0
     }
 
-    /// Acquires a reference-counted NVML lease ONLY if `power_gate` confirms D0 (or `allow_wake`).
-    /// Returns `None` without touching NVML when the dGPU is sleeping in D3!
+    // Release the transport under the counter lock, or drain a deferred
+    // shutdown ourselves. No competing call can slip between those decisions.
+    fn access(&self) -> Option<NvmlAccess<'_, A>> {
+        let leases = self.leases();
+        Some(NvmlAccess {
+            manager: self,
+            generation: leases.generation,
+            state: Some(try_lock_unpoisoned(&self.inner)?),
+        })
+    }
+
     pub fn acquire_if_awake<'a, P: GpuPowerStateProvider>(
         &'a self,
-        power_gate: &PowerGate<P>,
+        power_gate: &'a PowerGate<P>,
         allow_wake: bool,
     ) -> Option<NvmlLease<'a, A>> {
-        let (allowed, _) = power_gate.can_query_nvidia(allow_wake);
-        if !allowed {
+        let mut access = self.access()?;
+        let generation = access.generation;
+        if !power_gate.can_query_nvidia(allow_wake).0 {
+            self.force_shutdown();
             return None;
         }
-        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if generation != self.leases().generation {
+            return None;
+        }
+        let st = access.state.as_mut()?;
         if !st.initialized {
-            if st.api.init().is_err() {
-                return None;
-            }
+            st.api.init().ok()?;
             st.initialized = true;
         }
-        st.ref_count += 1;
-        Some(NvmlLease { manager: self })
+        let mut leases = self.leases();
+        if leases.generation != generation {
+            return None;
+        }
+        leases.count += 1;
+        Some(NvmlLease {
+            manager: self,
+            generation,
+            provider: power_gate.provider(),
+            allow_wake,
+        })
     }
 
-    fn release_lease(&self) {
-        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if st.ref_count > 0 {
-            st.ref_count -= 1;
+    fn release_lease(&self, generation: Option<u64>) {
+        let mut leases = self.leases();
+        if let Some(generation) = generation {
+            if generation != leases.generation {
+                return;
+            }
+            leases.count -= 1;
+            if leases.count != 0 {
+                return;
+            }
+        } else {
+            leases.generation = leases.generation.wrapping_add(1);
+            leases.count = 0;
         }
-        if st.ref_count == 0 && st.initialized {
-            st.cached_device = None;
-            st.api.shutdown();
-            st.initialized = false;
+        let state = try_lock_unpoisoned(&self.inner);
+        drop(leases);
+        if let Some(mut st) = state {
+            st.shutdown();
         }
     }
 
-    /// Forces immediate release/shutdown (e.g., when transitioning to D3 sleep).
+    /// Invalidates outstanding leases immediately. A busy reader pairs shutdown
+    /// with initialization on its way out, never concurrently with a query.
     pub fn force_shutdown(&self) {
-        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        st.cached_device = None;
-        st.ref_count = 0;
-        if st.initialized {
-            st.api.shutdown();
-            st.initialized = false;
-        }
+        self.release_lease(None);
     }
 
     fn resolve_device_locked(st: &mut NvmlManagerState<A>, gpu_index: u32) -> Option<usize> {
@@ -499,10 +569,33 @@ impl<A: NvmlApi> NvmlManager<A> {
     }
 }
 
+struct NvmlAccess<'a, A: NvmlApi> {
+    manager: &'a NvmlManager<A>,
+    generation: u64,
+    state: Option<MutexGuard<'a, NvmlManagerState<A>>>,
+}
+
+impl<A: NvmlApi> Drop for NvmlAccess<'_, A> {
+    fn drop(&mut self) {
+        let leases = self.manager.leases();
+        if leases.count == 0 {
+            drop(leases);
+            if let Some(st) = self.state.as_mut() {
+                st.shutdown();
+            }
+        } else {
+            drop(self.state.take());
+        }
+    }
+}
+
 /// Active reference-counted NVML lease obtained only after passing the passive D0 gate.
 /// Dropping the last lease calls `nvmlShutdown()` so RTD3 sleep can re-engage.
 pub struct NvmlLease<'a, A: NvmlApi> {
     manager: &'a NvmlManager<A>,
+    generation: u64,
+    provider: &'a dyn GpuPowerStateProvider,
+    allow_wake: bool,
 }
 
 impl<A: NvmlApi> fmt::Debug for NvmlLease<'_, A> {
@@ -512,30 +605,52 @@ impl<A: NvmlApi> fmt::Debug for NvmlLease<'_, A> {
 }
 
 impl<A: NvmlApi> NvmlLease<'_, A> {
+    fn check_power(&self) -> Option<()> {
+        if self.generation != self.manager.leases().generation {
+            return None;
+        }
+        let state = self.provider.query_display_power_state(NVIDIA_VENDOR_TOKEN);
+        if !can_query_adapter(state, self.allow_wake) {
+            self.manager.force_shutdown();
+            return None;
+        }
+        (self.generation == self.manager.leases().generation).then_some(())
+    }
+
     pub fn sample_telemetry(&self, gpu_index: u32) -> Option<NvmlTelemetrySample> {
-        let mut st = self.manager.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let dev = NvmlManager::resolve_device_locked(&mut st, gpu_index)?;
+        let mut access = self.manager.access()?;
+        self.check_power()?;
+        let st = access.state.as_mut()?;
+        let dev = NvmlManager::resolve_device_locked(st, gpu_index)?;
+        self.check_power()?;
         let temp_celsius = st.api.get_temperature_c(dev).map(|v| v as i32);
+        self.check_power()?;
         let utilization_percent = st.api.get_gpu_utilization(dev).map(|v| v as i32);
+        self.check_power()?;
         let graphics_clock_mhz = st
             .api
             .get_clock_mhz(dev, NVML_CLOCK_GRAPHICS)
             .map(|v| v as i32);
+        self.check_power()?;
         let memory_clock_mhz = st.api.get_clock_mhz(dev, NVML_CLOCK_MEM).map(|v| v as i32);
+        self.check_power()?;
         let power_watts = st
             .api
             .get_power_usage_mw(dev)
             .filter(|&mw| mw <= 600_000)
             .map(|mw| mw as f32 / 1000.0);
+        self.check_power()?;
         let power_limit_watts = st
             .api
             .get_enforced_power_limit_mw(dev)
             .filter(|&mw| mw > 0 && mw <= 600_000)
             .map(|mw| mw as f32 / 1000.0);
+        self.check_power()?;
         let default_limit_watts = st
             .api
             .get_default_power_limit_mw(dev)
             .and_then(GpuPowerBaseline::from_milliwatts);
+        self.check_power()?;
         let power_range_watts =
             st.api
                 .get_power_limit_constraints_mw(dev)
@@ -543,6 +658,7 @@ impl<A: NvmlApi> NvmlLease<'_, A> {
                     min_watts: min_mw as f64 / 1000.0,
                     max_watts: max_mw as f64 / 1000.0,
                 });
+        self.check_power()?;
         let memory_info = st.api.get_memory_info_bytes(dev).map(|(used, total)| {
             const MB: u64 = 1024 * 1024;
             NvmlMemoryInfo {
@@ -550,10 +666,12 @@ impl<A: NvmlApi> NvmlLease<'_, A> {
                 total_mb: total / MB,
             }
         });
+        self.check_power()?;
         let throttle_reasons = st.api.get_throttle_reasons(dev);
+        self.check_power()?;
         let vbios_version = st.api.get_vbios_version(dev);
 
-        Some(NvmlTelemetrySample {
+        let sample = NvmlTelemetrySample {
             temp_celsius,
             utilization_percent,
             graphics_clock_mhz,
@@ -565,13 +683,22 @@ impl<A: NvmlApi> NvmlLease<'_, A> {
             memory_info,
             throttle_reasons,
             vbios_version,
-        })
+        };
+        (self.generation == self.manager.leases().generation
+            && sample != NvmlTelemetrySample::default())
+        .then_some(sample)
     }
 
     pub fn get_power_limit_range_watts(&self, gpu_index: u32) -> Option<NvmlPowerRangeWatts> {
-        let mut st = self.manager.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let dev = NvmlManager::resolve_device_locked(&mut st, gpu_index)?;
+        let mut access = self.manager.access()?;
+        self.check_power()?;
+        let st = access.state.as_mut()?;
+        let dev = NvmlManager::resolve_device_locked(st, gpu_index)?;
+        self.check_power()?;
         let (min_mw, max_mw) = st.api.get_power_limit_constraints_mw(dev)?;
+        if self.generation != self.manager.leases().generation {
+            return None;
+        }
         Some(NvmlPowerRangeWatts {
             min_watts: min_mw as f64 / 1000.0,
             max_watts: max_mw as f64 / 1000.0,
@@ -581,7 +708,7 @@ impl<A: NvmlApi> NvmlLease<'_, A> {
 
 impl<A: NvmlApi> Drop for NvmlLease<'_, A> {
     fn drop(&mut self) {
-        self.manager.release_lease();
+        self.manager.release_lease(Some(self.generation));
     }
 }
 
@@ -676,6 +803,21 @@ mod tests {
     }
 
     #[test]
+    fn sleep_mid_sample_stops_nvml_dispatch_and_invalidates_the_lease() {
+        let provider = FakePowerStateProvider::with_power_state(Some(POWER_DEVICE_D0));
+        provider.state.lock().unwrap().sleep_after_queries = Some(3);
+        let gate = PowerGate::new(provider);
+        let mgr = NvmlManager::new(FakeNvmlApi::default());
+        let lease = mgr.acquire_if_awake(&gate, false).unwrap();
+        assert!(lease.sample_telemetry(0).is_none());
+        assert_eq!(gate.provider().state.lock().unwrap().query_count, 4);
+        assert_eq!(mgr.ref_count(), 0);
+        let state = mgr.inner.lock().unwrap();
+        assert_eq!(state.api.query_calls, 1);
+        assert_eq!(state.api.shutdown_calls, 1);
+    }
+
+    #[test]
     fn reference_counted_nvml_leases_init_once_and_shutdown_on_last_drop() {
         let gate = PowerGate::new(FakePowerStateProvider::with_power_state(Some(
             POWER_DEVICE_D0,
@@ -736,6 +878,43 @@ mod tests {
         let st = mgr.inner.lock().unwrap();
         assert_eq!(st.api.init_calls, 1);
         assert_eq!(st.api.shutdown_calls, 1);
+    }
+
+    #[test]
+    fn lease_cannot_outlive_power_or_release_a_new_generation() {
+        let gate = PowerGate::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D0,
+        )));
+        let mgr = NvmlManager::new(FakeNvmlApi::default());
+        let old = mgr.acquire_if_awake(&gate, false).unwrap();
+        gate.provider().set_power_state(Some(POWER_DEVICE_D3));
+        assert!(old.sample_telemetry(0).is_none());
+        assert_eq!(mgr.inner.lock().unwrap().api.query_calls, 0);
+        gate.provider().set_power_state(Some(POWER_DEVICE_D0));
+        let new = mgr.acquire_if_awake(&gate, false).unwrap();
+        assert!(old.get_power_limit_range_watts(0).is_none());
+        drop(old);
+        assert_eq!(mgr.ref_count(), 1);
+        drop(new);
+        assert_eq!(mgr.inner.lock().unwrap().api.shutdown_calls, 2);
+    }
+
+    #[test]
+    fn shutdown_during_stalled_access_is_deferred_and_exclusive() {
+        let gate = PowerGate::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D0,
+        )));
+        let mgr = NvmlManager::new(FakeNvmlApi::default());
+        let lease = mgr.acquire_if_awake(&gate, false).unwrap();
+        let access = mgr.access().unwrap();
+        mgr.force_shutdown();
+        assert_eq!(mgr.ref_count(), 0);
+        assert!(lease.sample_telemetry(0).is_none());
+        assert!(mgr.acquire_if_awake(&gate, false).is_none());
+        assert_eq!(access.state.as_ref().unwrap().api.shutdown_calls, 0);
+        drop(access);
+        drop(lease);
+        assert_eq!(mgr.inner.lock().unwrap().api.shutdown_calls, 1);
     }
 
     #[test]
