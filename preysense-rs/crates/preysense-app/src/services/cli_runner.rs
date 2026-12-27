@@ -144,4 +144,35 @@ mod tests {
         assert_eq!(report.exit_code, 2);
         assert_eq!(sim.dgpu_wake_count, 0);
     }
+
+    #[test]
+    fn empty_tuning_command_returns_usage_error() {
+        let mut sim = HardwareSimulator::new(SimulatorScenario::Phn16s71);
+        let cmd = TuningCommand {
+            pl1_watts: None,
+            pl2_watts: None,
+            tau_seconds: None,
+            gpu_power_cap_watts: None,
+            clear_gpu_power_limit: false,
+        };
+        let report = run_tuning_on_simulator(&cmd, &mut sim);
+        assert_eq!(report.exit_code, 64);
+        assert_eq!(report.messages, vec!["No tuning parameters specified."]);
+    }
+
+    #[test]
+    fn clears_gpu_power_limit_on_simulator() {
+        let mut sim = HardwareSimulator::new(SimulatorScenario::Phn16s71);
+        sim.gpu_power_cap_watts = Some(115);
+        let cmd = TuningCommand {
+            pl1_watts: None,
+            pl2_watts: None,
+            tau_seconds: None,
+            gpu_power_cap_watts: None,
+            clear_gpu_power_limit: true,
+        };
+        let report = run_tuning_on_simulator(&cmd, &mut sim);
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(sim.gpu_power_cap_watts, None);
+    }
 }

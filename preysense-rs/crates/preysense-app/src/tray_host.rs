@@ -24,7 +24,7 @@ use preysense_platform::windows::Win32::Foundation::{
     WPARAM,
 };
 use preysense_platform::windows::Win32::System::LibraryLoader::{
-    GetModuleHandleW, GetProcAddress, LoadLibraryW,
+    GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
 use preysense_platform::windows::Win32::System::Power::{
     HPOWERNOTIFY, POWERBROADCAST_SETTING, RegisterPowerSettingNotification,
@@ -66,9 +66,9 @@ use crate::hotkey_capture::{
     MOD_WIN as CAP_WIN,
 };
 use crate::hotkey_codes::{
-    HotkeyAction, HotkeyCoordinator, HotkeyTransportSource, PredatorShortcutBindings,
-    PredatorShortcutState, is_chassis_mode_scan_code, is_known_brightness_scan_code,
-    try_get_brightness_delta,
+    DashboardActivationDeduplicator, HotkeyAction, HotkeyCoordinator, HotkeyTransportSource,
+    PredatorShortcutBindings, PredatorShortcutState, is_chassis_mode_scan_code,
+    is_known_brightness_scan_code, try_get_brightness_delta,
 };
 use crate::tray_model::{
     CMD_OPEN_DASHBOARD, CMD_QUIT, NOTIFYICON_VERSION_4, TRAY_ICON_ID, TRAY_MENU_ITEMS,
@@ -97,7 +97,14 @@ pub const GUID_SESSION_DISPLAY_STATUS: GUID =
 
 static REGISTER_TRAY_CLASS: Once = Once::new();
 static HOOK_STATE_SLOT: OnceLock<Mutex<Option<Arc<HookSharedState>>>> = OnceLock::new();
+static SHARED_DASHBOARD_DEDUP: OnceLock<DashboardActivationDeduplicator> = OnceLock::new();
 static PROCESS_BOOT_INSTANT: OnceLock<Instant> = OnceLock::new();
+
+/// Returns the process-wide cross-transport Predator dashboard-tap deduplicator
+/// shared between the low-level keyboard hook and any HID watcher caller.
+pub fn shared_dashboard_deduplicator() -> &'static DashboardActivationDeduplicator {
+    SHARED_DASHBOARD_DEDUP.get_or_init(DashboardActivationDeduplicator::default)
+}
 
 fn monotonic_ms() -> i64 {
     PROCESS_BOOT_INSTANT
@@ -181,8 +188,8 @@ pub fn apply_uxtheme_menu_mode(is_light: bool) -> bool {
         let mut hmod = unsafe { GetModuleHandleW(&dll) }.unwrap_or_default();
         let mut loaded = false;
         if hmod.is_invalid() {
-            // SAFETY: Loads standard Windows system DLL `uxtheme.dll` safely.
-            hmod = match unsafe { LoadLibraryW(&dll) } {
+            // SAFETY: Loads `uxtheme.dll` strictly from System32 to avoid DLL search-order hijacking.
+            hmod = match unsafe { LoadLibraryExW(&dll, None, LOAD_LIBRARY_SEARCH_SYSTEM32) } {
                 Ok(m) if !m.is_invalid() => {
                     loaded = true;
                     m
@@ -214,7 +221,7 @@ pub fn apply_uxtheme_menu_mode(is_light: bool) -> bool {
         };
 
         if loaded {
-            // SAFETY: Balances `LoadLibraryW` only if this function incremented the ref count.
+            // SAFETY: Balances `LoadLibraryExW` only if this function incremented the ref count.
             unsafe {
                 let _ = FreeLibrary(hmod);
             }
@@ -378,8 +385,8 @@ pub struct D3d11ModuleRetain {
 impl D3d11ModuleRetain {
     pub fn try_load() -> Option<Self> {
         let name = HSTRING::from("d3d11.dll");
-        // SAFETY: Loads system `d3d11.dll` module ref only; creates zero D3D11/DXGI devices.
-        let module = unsafe { LoadLibraryW(&name).ok()? };
+        // SAFETY: Loads `d3d11.dll` strictly from System32; creates zero D3D11/DXGI devices.
+        let module = unsafe { LoadLibraryExW(&name, None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()? };
         if module.is_invalid() {
             None
         } else {
@@ -395,7 +402,7 @@ impl D3d11ModuleRetain {
 impl Drop for D3d11ModuleRetain {
     fn drop(&mut self) {
         if !self.module.is_invalid() {
-            // SAFETY: Balances the `LoadLibraryW` call made in `try_load`.
+            // SAFETY: Balances the `LoadLibraryExW` call made in `try_load`.
             unsafe {
                 let _ = FreeLibrary(self.module);
             }
@@ -666,13 +673,17 @@ struct HookSharedState {
 }
 
 impl HookSharedState {
-    fn new(tx: SyncSender<TrayEvent>, initial_bindings: PredatorShortcutBindings) -> Self {
+    fn new_with_deduplicator(
+        tx: SyncSender<TrayEvent>,
+        initial_bindings: PredatorShortcutBindings,
+        dashboard: Option<&'static DashboardActivationDeduplicator>,
+    ) -> Self {
         Self {
             hook_id: AtomicIsize::new(0),
             tx,
             coordinator: HotkeyCoordinator::default(),
             bindings: Mutex::new(initial_bindings),
-            shortcuts: PredatorShortcutState::new(None),
+            shortcuts: PredatorShortcutState::new(dashboard),
             capture_active: AtomicBool::new(false),
             capture_predator: AtomicBool::new(false),
             mode_key_down: AtomicBool::new(false),
@@ -850,7 +861,19 @@ impl KeyboardHookThread {
         tx: SyncSender<TrayEvent>,
         initial_bindings: PredatorShortcutBindings,
     ) -> Option<Self> {
-        let state = Arc::new(HookSharedState::new(tx, initial_bindings));
+        Self::start_with_deduplicator(tx, initial_bindings, Some(shared_dashboard_deduplicator()))
+    }
+
+    pub fn start_with_deduplicator(
+        tx: SyncSender<TrayEvent>,
+        initial_bindings: PredatorShortcutBindings,
+        dashboard: Option<&'static DashboardActivationDeduplicator>,
+    ) -> Option<Self> {
+        let state = Arc::new(HookSharedState::new_with_deduplicator(
+            tx,
+            initial_bindings,
+            dashboard,
+        ));
         {
             let slot = HOOK_STATE_SLOT.get_or_init(|| Mutex::new(None));
             let mut guard = slot.lock().ok()?;
@@ -982,6 +1005,7 @@ impl KeyboardHookThread {
 impl Drop for KeyboardHookThread {
     fn drop(&mut self) {
         self.end_capture();
+        self.state.shortcuts.reset_input(false);
         let tid = self.thread_id.load(Ordering::Acquire);
         if tid != 0 {
             // SAFETY: Posts `WM_QUIT` to terminate the hook thread's `GetMessageW` loop.
@@ -1605,5 +1629,79 @@ mod tests {
             Some(SessionPowerEvent::ResumeAutomatic)
         );
         assert_eq!(SessionPowerEvent::from_wparam(0x9999), None);
+    }
+
+    #[test]
+    fn hook_shared_state_wires_dashboard_deduplicator_across_keyboard_and_hid() {
+        static TEST_DEDUP: OnceLock<DashboardActivationDeduplicator> = OnceLock::new();
+        let dedup = TEST_DEDUP.get_or_init(DashboardActivationDeduplicator::default);
+        let (tx, rx) = mpsc::sync_channel(8);
+        let state = HookSharedState::new_with_deduplicator(
+            tx,
+            PredatorShortcutBindings::default(),
+            Some(dedup),
+        );
+
+        let now = monotonic_ms();
+        // Unpaired HID tap suppresses a duplicate keyboard Predator tap within the dedup window.
+        assert!(dedup.try_activate_hid(now));
+        assert!(state.process_key(
+            0xFF,
+            crate::hotkey_codes::PREDATOR_SCAN_CODE,
+            KBD_FLAG_EXTENDED,
+            true
+        ));
+        assert!(state.process_key(
+            0xFF,
+            crate::hotkey_codes::PREDATOR_SCAN_CODE,
+            KBD_FLAG_EXTENDED,
+            false
+        ));
+        assert!(rx.try_recv().is_err());
+
+        // Reset and verify Predator + G chord dispatches PredatorChord(Games) cleanly.
+        state.shortcuts.reset_input(false);
+        assert!(state.process_key(
+            0xFF,
+            crate::hotkey_codes::PREDATOR_SCAN_CODE,
+            KBD_FLAG_EXTENDED,
+            true
+        ));
+        assert!(state.process_key(b'G' as u32, 0x22, 0, true));
+        assert_eq!(
+            rx.try_recv().ok(),
+            Some(TrayEvent::PredatorChord(HotkeyAction::Games))
+        );
+        assert!(state.process_key(b'G' as u32, 0x22, 0, false));
+        assert!(state.process_key(
+            0xFF,
+            crate::hotkey_codes::PREDATOR_SCAN_CODE,
+            KBD_FLAG_EXTENDED,
+            false
+        ));
+        assert!(rx.try_recv().is_err());
+
+        // Verify a standalone keyboard Predator tap emits ShowDashboard and suppresses trailing HID.
+        assert!(state.process_key(
+            0xFF,
+            crate::hotkey_codes::PREDATOR_SCAN_CODE,
+            KBD_FLAG_EXTENDED,
+            true
+        ));
+        assert!(state.process_key(
+            0xFF,
+            crate::hotkey_codes::PREDATOR_SCAN_CODE,
+            KBD_FLAG_EXTENDED,
+            false
+        ));
+        assert_eq!(rx.try_recv().ok(), Some(TrayEvent::ShowDashboard));
+        assert!(!dedup.try_activate_hid(monotonic_ms()));
+    }
+
+    #[test]
+    fn shared_dashboard_deduplicator_returns_stable_singleton() {
+        let a = shared_dashboard_deduplicator();
+        let b = shared_dashboard_deduplicator();
+        assert!(core::ptr::eq(a, b));
     }
 }

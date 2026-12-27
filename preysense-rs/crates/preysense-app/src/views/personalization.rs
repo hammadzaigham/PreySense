@@ -43,6 +43,26 @@ pub const PERSONALIZATION_THEME_CHOICES: [ApplicationTheme; 15] = {
     arr
 };
 
+pub const fn theme_label_key(theme: ApplicationTheme) -> StringKey {
+    match theme {
+        ApplicationTheme::Dark => StringKey::Dark,
+        ApplicationTheme::Light => StringKey::Light,
+        ApplicationTheme::Glass => StringKey::Glass,
+        ApplicationTheme::Charcoal => StringKey::Charcoal,
+        ApplicationTheme::Graphite => StringKey::Graphite,
+        ApplicationTheme::Midnight => StringKey::Midnight,
+        ApplicationTheme::Predator => StringKey::Predator,
+        ApplicationTheme::Nord => StringKey::Nord,
+        ApplicationTheme::Mocha => StringKey::Mocha,
+        ApplicationTheme::OledBlack => StringKey::OledBlack,
+        ApplicationTheme::Obsidian => StringKey::Obsidian,
+        ApplicationTheme::Ember => StringKey::Ember,
+        ApplicationTheme::Forest => StringKey::Forest,
+        ApplicationTheme::Paper => StringKey::Paper,
+        ApplicationTheme::Custom => StringKey::Custom,
+    }
+}
+
 pub const fn theme_display_name(theme: ApplicationTheme) -> &'static str {
     match theme {
         ApplicationTheme::Dark => "Dark",
@@ -298,7 +318,7 @@ impl NativeView for PersonalizationView {
             ids::THEME,
             ctx.tr(StringKey::Theme),
             l.theme_row,
-            theme_display_name(self.snapshot.theme),
+            ctx.tr(theme_label_key(self.snapshot.theme)),
             true,
         ));
         id += 1;
@@ -385,7 +405,7 @@ impl NativeView for PersonalizationView {
 
         let theme_items: Vec<String> = PERSONALIZATION_THEME_CHOICES
             .iter()
-            .map(|&t| theme_display_name(t).to_string())
+            .map(|&t| ctx.tr(theme_label_key(t)).to_string())
             .collect();
         SettingDropdownRow {
             title: ctx.tr(StringKey::Theme).to_string(),
@@ -451,7 +471,7 @@ impl NativeView for PersonalizationView {
             canvas,
             l.preview_header,
             Some("Lucide.Palette"),
-            theme_display_name(self.snapshot.theme),
+            ctx.tr(theme_label_key(self.snapshot.theme)),
             None,
             None,
             ctx,
@@ -636,5 +656,11 @@ mod tests {
         });
         let (_, l) = view.compute_layout(&ctx, 900.0);
         assert!(l.backdrop_note_rect.is_some());
+        for theme in PERSONALIZATION_THEME_CHOICES {
+            assert_eq!(
+                preysense_i18n::get(Locale::EnUs, theme_label_key(theme)),
+                theme_display_name(theme)
+            );
+        }
     }
 }
