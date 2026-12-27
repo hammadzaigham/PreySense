@@ -28,13 +28,13 @@ use std::time::Duration;
 use preysense_contracts::{
     BatteryCalibrationCapability as ContractBatteryCalibrationCapability, BatteryCalibrationState,
     BatteryTelemetry, Clock, CommandEnvelope, CommandOutcome, CommandResult, CpuTelemetry,
-    FanControlMode, FanTelemetry, GpuModeTile, GpuMuxMode, GpuSensorSupply, GpuTelemetry,
-    HardwareBackend, HardwareBackendError, HardwareCommand, HardwareEvent, HardwareTransactionPlan,
-    HardwareTransactionReport, PowerMode, PowerSourceKind, RequestId, ResolvedHardwarePolicy,
-    RuntimeCapabilityDescriptor, StateGeneration, StepRecoveryKind, SubsystemLifecycleState,
-    TelemetryDemand, TelemetrySample, TelemetrySnapshot,
+    FanCommand, FanControlMode, FanTelemetry, GpuModeTile, GpuMuxMode, GpuSensorSupply,
+    GpuTelemetry, HardwareBackend, HardwareBackendError, HardwareCommand, HardwareEvent,
+    HardwareTransactionPlan, HardwareTransactionReport, PowerMode, PowerSourceKind, RequestId,
+    ResolvedHardwarePolicy, RuntimeCapabilityDescriptor, StateGeneration, StepRecoveryKind,
+    SubsystemLifecycleState, TelemetryDemand, TelemetrySample, TelemetrySnapshot,
 };
-use preysense_defs::{USER_POWER_LIMIT_MAX_WATTS, USER_POWER_LIMIT_MIN_WATTS, wmi as wmi_defs};
+use preysense_defs::wmi as wmi_defs;
 use preysense_driver::driver_abi::{
     CpuDriverBackend, DEFAULT_SERVICE_NAME, DriverBackend, DriverError,
     PhysicalMemoryByteAccess as DriverPhysMemAccess, Win32DriverDeviceOps,
@@ -1032,9 +1032,16 @@ impl ProductionHardwareBackend {
         let out = wmi
             .exec_method(&path, method, &[("gmInput", WmiValue::U64(gm_input))])
             .map_err(|e| HardwareBackendError::Failed(format!("WMI {method} failed: {e}")))?;
-        out.get_u64("gmOutput").ok_or_else(|| {
+        let val = out.get_u64("gmOutput").ok_or_else(|| {
             HardwareBackendError::Failed(format!("WMI {method} returned no gmOutput."))
-        })
+        })?;
+        if (val & 0xFF) != 0 {
+            return Err(HardwareBackendError::Failed(format!(
+                "WMI {method}(0x{gm_input:X}) returned non-zero status 0x{:02X}.",
+                val & 0xFF
+            )));
+        }
+        Ok(val)
     }
 
     fn exec_apge_wmi(&mut self, method: &str, ui_input: u64) -> Result<u64, HardwareBackendError> {
@@ -1047,9 +1054,16 @@ impl ProductionHardwareBackend {
         let out = wmi
             .exec_method(&path, method, &[("uiInput", WmiValue::U64(ui_input))])
             .map_err(|e| HardwareBackendError::Failed(format!("APGE {method} failed: {e}")))?;
-        out.get_u64("uiOutput").ok_or_else(|| {
+        let val = out.get_u64("uiOutput").ok_or_else(|| {
             HardwareBackendError::Failed(format!("APGE {method} returned no uiOutput."))
-        })
+        })?;
+        if (val & 0xFF) != 0 {
+            return Err(HardwareBackendError::Failed(format!(
+                "APGE {method}(0x{ui_input:X}) returned non-zero status 0x{:02X}.",
+                val & 0xFF
+            )));
+        }
+        Ok(val)
     }
 
     fn query_supported_modes(&mut self) -> Vec<PowerMode> {
@@ -1218,27 +1232,8 @@ impl ProductionHardwareBackend {
         pl2_watts: Option<u32>,
         tau_seconds: Option<u32>,
     ) -> CommandResult<serde_json::Value> {
-        if let Some(pl1) = pl1_watts
-            && !(USER_POWER_LIMIT_MIN_WATTS..=USER_POWER_LIMIT_MAX_WATTS).contains(&pl1)
-        {
-            return CommandResult::rejected(
-                request_id,
-                generation,
-                format!(
-                    "PL1 {pl1} W outside user bounds {USER_POWER_LIMIT_MIN_WATTS}–{USER_POWER_LIMIT_MAX_WATTS} W"
-                ),
-            );
-        }
-        if let Some(pl2) = pl2_watts
-            && !(USER_POWER_LIMIT_MIN_WATTS..=USER_POWER_LIMIT_MAX_WATTS).contains(&pl2)
-        {
-            return CommandResult::rejected(
-                request_id,
-                generation,
-                format!(
-                    "PL2 {pl2} W outside user bounds {USER_POWER_LIMIT_MIN_WATTS}–{USER_POWER_LIMIT_MAX_WATTS} W"
-                ),
-            );
+        if let Err(msg) = crate::cpu::validate_cpu_power_limits(pl1_watts, pl2_watts, tau_seconds) {
+            return CommandResult::rejected(request_id, generation, msg);
         }
         if pl1_watts.is_none() && pl2_watts.is_none() && tau_seconds.is_none() {
             return CommandResult::no_op(request_id, generation, None);
@@ -1266,16 +1261,21 @@ impl ProductionHardwareBackend {
 
         let target_pl1 = pl1_watts.map(|w| w as i32).unwrap_or(current.pl1_watts);
         let target_pl2 = pl2_watts.map(|w| w as i32).unwrap_or(current.pl2_watts);
-        let units = driver
-            .read_msr(preysense_driver::msr::MSR_RAPL_POWER_UNIT)
-            .unwrap_or(0x000A_0E03);
+        let Some(units) = driver.read_msr(preysense_driver::msr::MSR_RAPL_POWER_UNIT) else {
+            return CommandResult::temp_unavailable(
+                request_id,
+                generation,
+                "Could not read MSR_RAPL_POWER_UNIT (0x606).",
+            );
+        };
         let current_tau_s = CpuPowerLimitController::decode_tau(current.pl1_tau_raw, units);
         let target_tau_s = tau_seconds.map(|t| t as f64).unwrap_or(current_tau_s);
         let target_tau_raw = CpuPowerLimitController::encode_tau(target_tau_s, units);
         let pl2_enable = pl2_watts.is_some() || current.pl2_enabled;
 
         let mchbar_base = self.resolve_mchbar_base(driver.as_ref()).unwrap_or(0);
-        let already_applied = current.pl1_watts == target_pl1
+        let already_applied = current.pl1_enabled
+            && current.pl1_watts == target_pl1
             && current.pl2_watts == target_pl2
             && current.pl1_tau_raw == target_tau_raw
             && current.pl2_enabled == pl2_enable
@@ -1283,9 +1283,11 @@ impl ProductionHardwareBackend {
                 let mmio =
                     CpuPowerLimitController::read_mmio_power_limits(driver.as_ref(), mchbar_base);
                 mmio.success
+                    && mmio.pl1_enabled
                     && mmio.pl1_watts == target_pl1
                     && mmio.pl2_watts == target_pl2
                     && mmio.pl1_tau_raw == target_tau_raw
+                    && mmio.pl2_enabled == pl2_enable
             });
         if already_applied {
             return CommandResult::no_op(
@@ -1299,17 +1301,25 @@ impl ProductionHardwareBackend {
             );
         }
 
-        // Capture session baseline strictly before first mutation.
-        if self.baselines.cpu_msr_610.is_none() {
+        // Capture session baseline strictly before first mutation; clear it if no unrecovered write occurred.
+        let captured_msr_here = if self.baselines.cpu_msr_610.is_none() {
             self.baselines.cpu_msr_610 = Some(current.raw_msr_value);
-        }
-        if mchbar_base != 0 && self.baselines.cpu_mmio_regs.is_none() {
+            true
+        } else {
+            false
+        };
+        let captured_mmio_here = if mchbar_base != 0 && self.baselines.cpu_mmio_regs.is_none() {
             let mmio =
                 CpuPowerLimitController::read_mmio_power_limits(driver.as_ref(), mchbar_base);
             if mmio.success {
                 self.baselines.cpu_mmio_regs = Some((mchbar_base, mmio.raw_reg1, mmio.raw_reg2));
+                true
+            } else {
+                false
             }
-        }
+        } else {
+            false
+        };
 
         let tx_res = CpuPowerLimitController::execute_combined_transaction(
             driver.as_ref(),
@@ -1322,6 +1332,17 @@ impl ProductionHardwareBackend {
             self.config.cpu_static_pl2_floor_watts,
             false,
         );
+
+        let keep_baseline =
+            tx_res.success || (tx_res.rollback_attempted && !tx_res.rollback_succeeded);
+        if !keep_baseline {
+            if captured_msr_here {
+                self.baselines.cpu_msr_610 = None;
+            }
+            if captured_mmio_here {
+                self.baselines.cpu_mmio_regs = None;
+            }
+        }
 
         let after = CpuPowerLimitController::read_msr_power_limits(driver.as_ref());
         if tx_res.success {
@@ -1393,9 +1414,14 @@ impl ProductionHardwareBackend {
             Ok(d) => d,
             Err(e) => return backend_err_to_result(request_id, generation, e),
         };
-        if let Some(info) = driver.read_msr(MSR_PLATFORM_INFO)
-            && (info & PLATFORM_INFO_PROGRAMMABLE_TCC_OFFSET_BIT) == 0
-        {
+        let Some(info) = driver.read_msr(MSR_PLATFORM_INFO) else {
+            return CommandResult::temp_unavailable(
+                request_id,
+                generation,
+                "Could not read MSR_PLATFORM_INFO (0xCE) to verify programmable TCC offset.",
+            );
+        };
+        if (info & PLATFORM_INFO_PROGRAMMABLE_TCC_OFFSET_BIT) == 0 {
             return CommandResult::unsupported(
                 request_id,
                 generation,
@@ -1476,9 +1502,12 @@ impl ProductionHardwareBackend {
             );
         }
 
-        if self.baselines.cpu_prochot_msr_1a2.is_none() {
+        let captured_here = if self.baselines.cpu_prochot_msr_1a2.is_none() {
             self.baselines.cpu_prochot_msr_1a2 = Some(raw);
-        }
+            true
+        } else {
+            false
+        };
         let field_mask = (masks.tcc_offset as u64) << 24;
         let desired_raw = (raw & !field_mask) | ((target_offset as u64) << 24);
         let plan = HardwareTransactionPlan {
@@ -1506,6 +1535,9 @@ impl ProductionHardwareBackend {
 
         match outcome {
             CommandOutcome::Applied => {
+                if !enabled {
+                    self.baselines.cpu_prochot_msr_1a2 = None;
+                }
                 self.cpu_telemetry.invalidate_temperature_target_cache();
                 CommandResult::applied(
                     request_id,
@@ -1517,23 +1549,38 @@ impl ProductionHardwareBackend {
                     })),
                 )
             }
-            CommandOutcome::NoOp => CommandResult::no_op(request_id, generation, None),
+            CommandOutcome::NoOp => {
+                if captured_here {
+                    self.baselines.cpu_prochot_msr_1a2 = None;
+                }
+                CommandResult::no_op(request_id, generation, None)
+            }
             CommandOutcome::PartialFailure => CommandResult::partial_failure(
                 request_id,
                 generation,
                 None,
                 "PROCHOT write failed readback and rollback did not verify.",
             ),
-            CommandOutcome::Rejected => CommandResult::rejected(
-                request_id,
-                generation,
-                "PROCHOT write rejected during validation.",
-            ),
-            _ => CommandResult::failed(
-                request_id,
-                generation,
-                "PROCHOT write failed readback; original value restored.",
-            ),
+            CommandOutcome::Rejected => {
+                if captured_here {
+                    self.baselines.cpu_prochot_msr_1a2 = None;
+                }
+                CommandResult::rejected(
+                    request_id,
+                    generation,
+                    "PROCHOT write rejected during validation.",
+                )
+            }
+            _ => {
+                if captured_here {
+                    self.baselines.cpu_prochot_msr_1a2 = None;
+                }
+                CommandResult::failed(
+                    request_id,
+                    generation,
+                    "PROCHOT write failed readback; original value restored.",
+                )
+            }
         }
     }
 
@@ -1613,6 +1660,11 @@ impl ProductionHardwareBackend {
             )
         } else if apply.requires_rated_adapter_confirmation {
             CommandResult::rejected(request_id, generation, apply.status)
+        } else if apply
+            .status
+            .contains("original preset could not be verified")
+        {
+            CommandResult::partial_failure(request_id, generation, None, apply.status)
         } else {
             CommandResult::failed(request_id, generation, apply.status)
         }
@@ -1682,6 +1734,54 @@ impl ProductionHardwareBackend {
 
         match tile {
             GpuModeTile::Auto | GpuModeTile::Optimus | GpuModeTile::Dgpu => {
+                if tile == GpuModeTile::Auto {
+                    let provider = self.subsystems.power_gate.provider();
+                    if provider.is_discrete_gpu_only_display() {
+                        return match self.write_gpu_mux(GpuMuxMode::Automatic) {
+                            Ok(actual) => {
+                                self.record_single_tx(
+                                    request_id,
+                                    generation,
+                                    "bios_gpu_mux",
+                                    "gpu_mux",
+                                    "Stage BIOS Automatic GPU MUX (reboot required)",
+                                    StepRecoveryKind::NonReversible,
+                                    true,
+                                    None,
+                                );
+                                CommandResult::applied(
+                                    request_id,
+                                    generation,
+                                    Some(serde_json::json!({
+                                        "tile": "Auto",
+                                        "mux": format!("{actual:?}"),
+                                        "requires_reboot": true,
+                                    })),
+                                )
+                            }
+                            Err(e) => backend_err_to_result(request_id, generation, e),
+                        };
+                    }
+                    if provider.read_nvidia_display_disabled() == Some(true) {
+                        return match provider.set_nvidia_display_enabled(true) {
+                            Ok(()) => {
+                                self.subsystems.power_gate.invalidate_cache();
+                                if let Some(mgr) = self.subsystems.display_manager.as_mut() {
+                                    mgr.invalidate_primary_display_gpu_name_cache();
+                                }
+                                CommandResult::applied(
+                                    request_id,
+                                    generation,
+                                    Some(serde_json::json!({
+                                        "tile": "Auto",
+                                        "adapter_reenabled": true,
+                                    })),
+                                )
+                            }
+                            Err(e) => CommandResult::failed(request_id, generation, e),
+                        };
+                    }
+                }
                 let target_mode = match tile {
                     GpuModeTile::Auto => DdsDisplayMode::Automatic,
                     GpuModeTile::Optimus => DdsDisplayMode::Optimus,
@@ -1738,9 +1838,26 @@ impl ProductionHardwareBackend {
                 }
             }
             GpuModeTile::IgpuOnly => {
-                if let Some(mgr) = &self.subsystems.display_manager
-                    && !mgr.can_disable_nvidia_display_adapter()
+                if self
+                    .subsystems
+                    .power_gate
+                    .provider()
+                    .is_discrete_gpu_only_display()
                 {
+                    return CommandResult::rejected(
+                        request_id,
+                        generation,
+                        "Cannot disable NVIDIA adapter while discrete-only BIOS MUX is active.",
+                    );
+                }
+                let Some(mgr) = &self.subsystems.display_manager else {
+                    return CommandResult::rejected(
+                        request_id,
+                        generation,
+                        "Cannot verify active desktop display ownership without DisplayManager.",
+                    );
+                };
+                if !mgr.can_disable_nvidia_display_adapter() {
                     return CommandResult::rejected(
                         request_id,
                         generation,
@@ -1768,6 +1885,16 @@ impl ProductionHardwareBackend {
                 }
             }
             GpuModeTile::DgpuOnly => {
+                if matches!(self.read_gpu_mux(), Ok(Some(GpuMuxMode::Discrete))) {
+                    return CommandResult::no_op(
+                        request_id,
+                        generation,
+                        Some(serde_json::json!({
+                            "tile": "DgpuOnly",
+                            "mux": "Discrete",
+                        })),
+                    );
+                }
                 // Reboot-scoped BIOS MUX switch is honestly classified as NonReversible.
                 match self.write_gpu_mux(GpuMuxMode::Discrete) {
                     Ok(actual) => {
@@ -1805,8 +1932,21 @@ impl ProductionHardwareBackend {
         generation: StateGeneration,
         target_watts: Option<u32>,
     ) -> CommandResult<serde_json::Value> {
+        let target_watts_i32 = match target_watts {
+            Some(watts) => match i32::try_from(watts).ok().filter(|&w| w > 0) {
+                Some(w) => Some(w),
+                None => {
+                    return CommandResult::rejected(
+                        request_id,
+                        generation,
+                        format!("GPU power cap {watts} W must be a positive wattage."),
+                    );
+                }
+            },
+            None => None,
+        };
         let source = self.power_source();
-        if target_watts.is_some()
+        if target_watts_i32.is_some()
             && self.config.block_gpu_power_cap_on_battery
             && source == PowerSourceKind::Battery
         {
@@ -1816,15 +1956,21 @@ impl ProductionHardwareBackend {
                 "GPU power cap is blocked while running on battery.",
             );
         }
-        if target_watts.is_some()
-            && self.config.block_gpu_power_cap_in_eco
-            && self.baselines.last_power_mode == Some(PowerMode::Eco)
-        {
-            return CommandResult::rejected(
-                request_id,
-                generation,
-                "GPU power cap is blocked in Eco mode.",
-            );
+        if target_watts_i32.is_some() && self.config.block_gpu_power_cap_in_eco {
+            if self.baselines.last_power_mode.is_none()
+                && (self.subsystems.wmi_session.is_some()
+                    || self.subsystems.wmi_session_factory.is_some())
+                && let Ok(mode) = self.read_power_mode()
+            {
+                self.baselines.last_power_mode = Some(mode);
+            }
+            if self.baselines.last_power_mode == Some(PowerMode::Eco) {
+                return CommandResult::rejected(
+                    request_id,
+                    generation,
+                    "GPU power cap is blocked in Eco mode.",
+                );
+            }
         }
 
         // Passive CM_POWER_DATA D0 check MUST run before touching NVML/NVAPI/NVPCF/RawRM.
@@ -1833,8 +1979,8 @@ impl ProductionHardwareBackend {
             if self.config.allow_sleep_safe_gpu_cap_in_d3
                 && let Some(cap) = self.subsystems.gpu_power_cap.as_ref()
             {
-                if let Some(w) = target_watts {
-                    let (applied, _awake, _stale) = cap.try_apply_sleep_safe(w as i32);
+                if let Some(w) = target_watts_i32 {
+                    let (applied, _awake, _stale) = cap.try_apply_sleep_safe(w);
                     if let Some(state) = applied {
                         self.baselines.owned_gpu_cap = Some(state.clone());
                         return CommandResult::applied(
@@ -1874,12 +2020,12 @@ impl ProductionHardwareBackend {
             Err(e) => return backend_err_to_result(request_id, generation, e),
         };
 
-        match target_watts {
+        match target_watts_i32 {
             Some(watts) => {
                 if owned
                     .as_ref()
                     .and_then(|o| o.cap_milliwatts)
-                    .is_some_and(|mw| mw == (watts as i32) * 1_000)
+                    .is_some_and(|mw| mw == watts.saturating_mul(1_000))
                 {
                     return CommandResult::no_op(
                         request_id,
@@ -1887,11 +2033,19 @@ impl ProductionHardwareBackend {
                         Some(serde_json::json!({ "watts": watts })),
                     );
                 }
-                match cap.apply(watts as i32, owned.as_ref(), preserve_external) {
+                match cap.apply(watts, owned.as_ref(), preserve_external) {
                     Ok(state) => {
-                        if state.managed_cap {
-                            self.baselines.owned_gpu_cap = Some(state.clone());
+                        if !state.managed_cap {
+                            return CommandResult::rejected(
+                                request_id,
+                                generation,
+                                format!(
+                                    "Existing external GPU power cap ({:?} mW) was preserved and not overwritten.",
+                                    state.cap_milliwatts
+                                ),
+                            );
                         }
+                        self.baselines.owned_gpu_cap = Some(state.clone());
                         self.record_single_tx(
                             request_id,
                             generation,
@@ -1924,6 +2078,17 @@ impl ProductionHardwareBackend {
                     );
                 }
                 match cap.release(owned.as_ref(), true) {
+                    Ok(Some(state)) if state.cap_milliwatts.is_some() => {
+                        self.baselines.owned_gpu_cap = None;
+                        CommandResult::rejected(
+                            request_id,
+                            generation,
+                            format!(
+                                "GPU power cap ({:?} mW) is owned externally and was not cleared.",
+                                state.cap_milliwatts
+                            ),
+                        )
+                    }
                     Ok(_) => {
                         self.baselines.owned_gpu_cap = None;
                         CommandResult::applied(
@@ -1957,6 +2122,9 @@ impl ProductionHardwareBackend {
             let mut ctrl = LcdOverdriveControl::new(|method, arg| {
                 let res = wmi.exec_method(&gaming_path, method, &[("gmInput", WmiValue::U64(arg))]);
                 let output = res.ok().and_then(|o| o.get_u64("gmOutput"))?;
+                if (output & 0xFF) != 0 {
+                    return None;
+                }
                 if method == LcdOverdriveControl::<fn(&str, u64) -> Option<u64>>::GET_PROFILE_METHOD
                 {
                     let byte6 = (output >> 48) & 0xFF;
@@ -2018,7 +2186,18 @@ impl ProductionHardwareBackend {
         };
         let targets = mgr.read_display_targets();
         let target = if display_id.eq_ignore_ascii_case("internal") {
-            targets.iter().find(|t| t.is_internal)
+            let mut matches = targets.iter().filter(|t| t.is_internal);
+            match (matches.next(), matches.next()) {
+                (Some(t), None) => Some(t),
+                (Some(_), Some(_)) => {
+                    return CommandResult::rejected(
+                        request_id,
+                        generation,
+                        "Multiple displays report internal identity; refresh rate write disabled.",
+                    );
+                }
+                (None, _) => None,
+            }
         } else {
             targets.iter().find(|t| {
                 t.binding.as_ref().is_some_and(|b| {
@@ -2174,6 +2353,38 @@ impl ProductionHardwareBackend {
                 "No native EC fan hardware adapter attached.",
             );
         };
+        if adapter.family() != hw_profile.family {
+            return CommandResult::unsupported(
+                request_id,
+                generation,
+                format!(
+                    "Attached fan adapter ({:?}) does not match qualified profile family ({:?}).",
+                    adapter.family(),
+                    hw_profile.family
+                ),
+            );
+        }
+        if self.subsystems.fan_coordinator.is_native_ec_table_applied()
+            && let Some(prev_mode) = self.subsystems.fan_coordinator.owned_mode()
+            && prev_mode != wmi_mode
+            && let Err(e) = self
+                .subsystems
+                .fan_coordinator
+                .try_restore_factory_table_if_owned(
+                    adapter.as_mut(),
+                    prev_mode,
+                    self.config.fan_variant_bit,
+                )
+        {
+            return CommandResult::partial_failure(
+                request_id,
+                generation,
+                None,
+                format!(
+                    "Could not restore previously owned native fan table for mode 0x{prev_mode:02X}: {e}"
+                ),
+            );
+        }
         let factory =
             match adapter.try_read_live_factory_table(wmi_mode, self.config.fan_variant_bit) {
                 Ok(f) => f,
@@ -2213,14 +2424,21 @@ impl ProductionHardwareBackend {
     pub fn notify_power_source(&mut self, source: PowerSourceKind) -> Option<PowerMode> {
         self.baselines.last_power_source = source;
         self.subsystems.power_gate.invalidate_cache();
-        if source == PowerSourceKind::Battery
-            && let Some(current) = self.baselines.last_power_mode
-            && current.requires_ac()
-        {
-            let supported = self.query_supported_modes();
-            let fallback = resolve_fallback_mode(current, &supported, source);
-            if fallback != current {
-                return Some(fallback);
+        if source == PowerSourceKind::Battery {
+            if self.baselines.last_power_mode.is_none()
+                && self.subsystems.wmi_session.is_some()
+                && let Ok(current) = self.read_power_mode()
+            {
+                self.baselines.last_power_mode = Some(current);
+            }
+            if let Some(current) = self.baselines.last_power_mode
+                && current.requires_ac()
+            {
+                let supported = self.query_supported_modes();
+                let fallback = resolve_fallback_mode(current, &supported, source);
+                if fallback != current {
+                    return Some(fallback);
+                }
             }
         }
         None
@@ -2307,6 +2525,9 @@ impl ProductionHardwareBackend {
             Ok(())
         };
 
+        if let Some(reader) = self.subsystems.battery_power_reader.as_mut() {
+            reader.invalidate_cache();
+        }
         if let Some(battery) = &self.subsystems.battery_service {
             let _ = battery.reconcile_live_firmware_state(true);
         }
@@ -2484,19 +2705,32 @@ impl HardwareBackend for ProductionHardwareBackend {
         &mut self,
         mode: FanControlMode,
     ) -> Result<FanControlMode, HardwareBackendError> {
+        let mut table_restore_err: Option<String> = None;
         if matches!(mode, FanControlMode::Auto | FanControlMode::Max)
-            && self.subsystems.fan_coordinator.is_native_ec_table_applied()
+            && (self.subsystems.fan_coordinator.is_native_ec_table_applied()
+                || self
+                    .subsystems
+                    .fan_adapter
+                    .as_ref()
+                    .is_some_and(|a| a.has_owned_table()))
         {
             let active = self.current_power_mode_byte();
             let variant_bit = self.config.fan_variant_bit;
-            if let Some(adapter) = self.subsystems.fan_adapter.as_deref_mut()
-                && let Some(wmi_mode) =
-                    active.or_else(|| self.subsystems.fan_coordinator.owned_mode())
-            {
-                self.subsystems
-                    .fan_coordinator
-                    .try_restore_factory_table_if_owned(adapter, wmi_mode, variant_bit)
-                    .map_err(HardwareBackendError::PartialFailure)?;
+            let target = self.subsystems.fan_coordinator.owned_mode().or(active);
+            match (self.subsystems.fan_adapter.as_deref_mut(), target) {
+                (Some(adapter), Some(wmi_mode)) => {
+                    if let Err(e) = self
+                        .subsystems
+                        .fan_coordinator
+                        .try_restore_factory_table_if_owned(adapter, wmi_mode, variant_bit)
+                    {
+                        table_restore_err = Some(e);
+                    }
+                }
+                _ => {
+                    table_restore_err =
+                        Some("Could not restore factory fan table: adapter or mode absent.".into());
+                }
             }
         }
         let payload = match mode {
@@ -2504,15 +2738,33 @@ impl HardwareBackend for ProductionHardwareBackend {
             FanControlMode::Max => WMI_FAN_BEHAVIOR_MAX,
             FanControlMode::Custom => WMI_FAN_BEHAVIOR_CUSTOM,
         };
-        self.exec_gaming_wmi(wmi_defs::METHOD_SET_FAN_BEHAVIOR, payload)?;
-        self.baselines.last_fan_mode = Some(mode);
-        if mode != FanControlMode::Custom {
-            self.baselines.direct_ec_boost_applied = false;
-            if let Some(wmi) = self.subsystems.direct_ec_wmi_adapter.as_mut() {
-                wmi.invalidate_fan_targets();
+        let wmi_res = self.exec_gaming_wmi(wmi_defs::METHOD_SET_FAN_BEHAVIOR, payload);
+        match (table_restore_err, wmi_res) {
+            (Some(err), Ok(_)) => {
+                self.baselines.last_fan_mode = Some(mode);
+                if mode != FanControlMode::Custom {
+                    self.baselines.direct_ec_boost_applied = false;
+                    if let Some(wmi) = self.subsystems.direct_ec_wmi_adapter.as_mut() {
+                        wmi.invalidate_fan_targets();
+                    }
+                }
+                Err(HardwareBackendError::PartialFailure(err))
+            }
+            (Some(err), Err(wmi_err)) => Err(HardwareBackendError::PartialFailure(format!(
+                "{err}; WMI fan mode update failed: {wmi_err}"
+            ))),
+            (None, Err(e)) => Err(e),
+            (None, Ok(_)) => {
+                self.baselines.last_fan_mode = Some(mode);
+                if mode != FanControlMode::Custom {
+                    self.baselines.direct_ec_boost_applied = false;
+                    if let Some(wmi) = self.subsystems.direct_ec_wmi_adapter.as_mut() {
+                        wmi.invalidate_fan_targets();
+                    }
+                }
+                Ok(mode)
             }
         }
-        Ok(mode)
     }
 
     fn set_fan_boost(&mut self, cpu: u8, gpu: u8) -> Result<(u8, u8), HardwareBackendError> {
@@ -2569,6 +2821,9 @@ impl HardwareBackend for ProductionHardwareBackend {
                     "Direct EC fan boost write failed; restored OEM Auto fan mode.".to_string(),
                 ))
             } else {
+                // Keep dirty flags set so resume and shutdown retry Auto restoration.
+                self.baselines.direct_ec_boost_applied = true;
+                self.baselines.last_fan_mode = Some(FanControlMode::Custom);
                 Err(HardwareBackendError::PartialFailure(
                     "Direct EC fan boost write failed mid-transaction and OEM Auto restore could not be confirmed."
                         .to_string(),
@@ -2588,13 +2843,19 @@ impl HardwareBackend for ProductionHardwareBackend {
             ));
         }
         let kind = self.exec_apge_wmi("GetFunction", WMI_APGE_COOL_BOOST_KIND_QUERY)?;
-        if ((kind >> 8) & 0xFF) as u8 != WMI_APGE_KIND_COOL_BOOST {
+        if ((kind >> 16) & 0xFF) as u8 != WMI_APGE_KIND_COOL_BOOST {
             return Err(HardwareBackendError::Unsupported(
                 "Firmware APGE function 0x0007 does not advertise CoolBoost.".to_string(),
             ));
         }
         let current = self.exec_apge_wmi("GetFunction", WMI_APGE_COOL_BOOST_STATE_QUERY)?;
-        let current_enabled = ((current >> 16) & 0xFF) != 0;
+        let current_raw = (current >> 8) & 0xFF;
+        if current_raw > 1 {
+            return Err(HardwareBackendError::Unsupported(format!(
+                "CoolBoost state query returned unsupported byte 0x{current_raw:02X}."
+            )));
+        }
+        let current_enabled = current_raw == 1;
         if current_enabled == enabled {
             return Ok(enabled);
         }
@@ -2605,7 +2866,13 @@ impl HardwareBackend for ProductionHardwareBackend {
         };
         let _ = self.exec_apge_wmi("SetFunction", payload)?;
         let after = self.exec_apge_wmi("GetFunction", WMI_APGE_COOL_BOOST_STATE_QUERY)?;
-        let after_enabled = ((after >> 16) & 0xFF) != 0;
+        let after_raw = (after >> 8) & 0xFF;
+        if after_raw > 1 {
+            return Err(HardwareBackendError::Failed(format!(
+                "CoolBoost readback returned invalid byte 0x{after_raw:02X}."
+            )));
+        }
+        let after_enabled = after_raw == 1;
         if after_enabled != enabled {
             return Err(HardwareBackendError::Failed(format!(
                 "CoolBoost readback mismatch: expected {enabled}, got {after_enabled}."
@@ -2626,7 +2893,7 @@ impl HardwareBackend for ProductionHardwareBackend {
                 .as_ref()
                 .is_some_and(|a| a.has_owned_table())
         {
-            let target = active.or_else(|| self.subsystems.fan_coordinator.owned_mode());
+            let target = self.subsystems.fan_coordinator.owned_mode().or(active);
             match (self.subsystems.fan_adapter.as_deref_mut(), target) {
                 (Some(adapter), Some(mode)) => {
                     if let Err(e) = self
@@ -2839,6 +3106,11 @@ impl HardwareBackend for ProductionHardwareBackend {
             ));
         };
         if start {
+            if self.power_source() == PowerSourceKind::Battery {
+                return Err(HardwareBackendError::TemporarilyUnavailable(
+                    "Connect AC power before starting battery calibration.".to_string(),
+                ));
+            }
             let power_reading = self
                 .subsystems
                 .battery_power_reader
@@ -2943,8 +3215,12 @@ impl HardwareBackend for ProductionHardwareBackend {
         // 3. Release owned GPU power cap ONLY when passively confirmed awake in D0.
         if let Some(owned) = self.baselines.owned_gpu_cap.take() {
             let (allowed, _) = self.subsystems.power_gate.can_query_nvidia(false);
-            if allowed
-                && let Some(cap) = &self.subsystems.gpu_power_cap
+            if !allowed {
+                errors.push(
+                    "gpu_power_cap: dGPU not in D0; owned runtime cap was not released without waking GPU"
+                        .to_string(),
+                );
+            } else if let Some(cap) = &self.subsystems.gpu_power_cap
                 && let Err(e) = cap.release(Some(&owned), false)
             {
                 errors.push(format!("gpu_power_cap: {e}"));
@@ -3298,6 +3574,48 @@ impl HardwareRuntime {
                     .event_tx
                     .try_send(HardwareEvent::CommandFinished(res.clone()));
                 res
+            }
+            HardwareCommand::Fan(FanCommand::SetMode(mode))
+                if matches!(mode, FanControlMode::Auto | FanControlMode::Max) && {
+                    let b = self.coordinator.backend();
+                    b.subsystems().fan_coordinator.is_native_ec_table_applied()
+                        || b.subsystems()
+                            .fan_adapter
+                            .as_ref()
+                            .is_some_and(|a| a.has_owned_table())
+                        || b.baselines.direct_ec_boost_applied
+                } =>
+            {
+                let res = match self.coordinator.backend_mut().set_fan_mode(mode) {
+                    Ok(actual) => CommandResult::applied(
+                        env.request_id,
+                        current_gen,
+                        Some(serde_json::to_value(actual).unwrap_or_default()),
+                    ),
+                    Err(e) => backend_err_to_result(env.request_id, current_gen, e),
+                };
+                let _ = self
+                    .event_tx
+                    .try_send(HardwareEvent::CommandFinished(res.clone()));
+                res
+            }
+            HardwareCommand::CyclePowerMode => {
+                if self
+                    .coordinator
+                    .backend()
+                    .subsystems()
+                    .wmi_session
+                    .is_some()
+                    || self
+                        .coordinator
+                        .backend()
+                        .subsystems()
+                        .wmi_session_factory
+                        .is_some()
+                {
+                    let _ = self.coordinator.backend_mut().probe_supported_power_modes();
+                }
+                self.coordinator.handle_command(env)
             }
             HardwareCommand::UpdateTelemetryDemand(demand) => {
                 let res = self.coordinator.handle_command(env);
