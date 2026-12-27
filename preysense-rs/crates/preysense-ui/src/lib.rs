@@ -5,9 +5,11 @@
 
 pub mod controls;
 pub mod dpi;
+pub mod icons;
 pub mod layout;
 pub mod motion;
 pub mod renderer;
+pub mod svg_path;
 pub mod theme;
 pub mod uia;
 pub mod window;
