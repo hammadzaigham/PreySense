@@ -104,6 +104,12 @@ use crate::orchestrator::{
     map_backend_err as backend_err_to_result, transaction_step,
 };
 use crate::policy::{PolicyResolutionInput, PolicyResolutionOutput, ProfileResolver};
+use crate::production_adapters::{
+    DriverPhysicalMemoryAccess, GamingWmiInvoker, ProductionFanAdapterDeps,
+    both_fans_auto_reader_from_wmi, build_production_direct_ec_wmi_adapter,
+    build_production_fan_adapter, build_production_gpu_power_cap_factory,
+    power_mode_reader_from_wmi,
+};
 use crate::scheduler::DemandScheduler;
 use crate::telemetry::{
     CpuUsageMonitor, TelemetryDemandTracker, TelemetryMetrics, read_system_cpu_times,
@@ -1047,6 +1053,10 @@ impl RuntimeSubsystems {
         let dds = Some(NvidiaDdsService::new(SharedNvCplBackend(Arc::new(
             Win32NvCplBackend,
         ))));
+        let gpu_power_cap_factory = Some(build_production_gpu_power_cap_factory(
+            Arc::clone(&power_gate),
+            Arc::clone(&config.clock),
+        ));
 
         Self {
             driver: None,
@@ -1058,7 +1068,7 @@ impl RuntimeSubsystems {
             nvml,
             nvapi_thermal,
             gpu_power_cap: None,
-            gpu_power_cap_factory: None,
+            gpu_power_cap_factory,
             dds,
             lighting: UnifiedLightingEngine::new(),
             oem_lighting: None,
@@ -1147,6 +1157,130 @@ impl SessionBaselines {
     }
 }
 
+struct SharedWmiSlot {
+    session: Option<Box<dyn SendWmiSession>>,
+    factory: Option<WmiSessionFactory>,
+}
+
+impl SharedWmiSlot {
+    fn ensure_initialized(&mut self) -> Result<&mut Box<dyn SendWmiSession>, String> {
+        if self.session.is_none() {
+            let Some(factory) = self.factory.as_mut() else {
+                return Err("WMI session backend is not configured.".to_string());
+            };
+            let session = factory()?;
+            self.session = Some(session);
+        }
+        self.session
+            .as_mut()
+            .ok_or_else(|| "WMI session unavailable.".to_string())
+    }
+}
+
+struct SharedWmiHandle {
+    namespace: Cow<'static, str>,
+    slot: Arc<Mutex<SharedWmiSlot>>,
+}
+
+impl WmiSession for SharedWmiHandle {
+    fn namespace(&self) -> &str {
+        self.namespace.as_ref()
+    }
+
+    fn get_object(&mut self, object_path: &str) -> Result<WmiObject, WmiError> {
+        let mut guard = preysense_platform::try_lock_unpoisoned(&self.slot).ok_or_else(|| {
+            WmiError::Operation {
+                operation: "GetObject",
+                message: "Shared WMI session lock is busy.".to_string(),
+            }
+        })?;
+        let session = guard
+            .ensure_initialized()
+            .map_err(|message| WmiError::Connect {
+                namespace: self.namespace.to_string(),
+                message,
+            })?;
+        session.get_object(object_path)
+    }
+
+    fn exec_query(&mut self, wql: &str) -> Result<Vec<WmiObject>, WmiError> {
+        let mut guard = preysense_platform::try_lock_unpoisoned(&self.slot).ok_or_else(|| {
+            WmiError::Operation {
+                operation: "ExecQuery",
+                message: "Shared WMI session lock is busy.".to_string(),
+            }
+        })?;
+        let session = guard
+            .ensure_initialized()
+            .map_err(|message| WmiError::Connect {
+                namespace: self.namespace.to_string(),
+                message,
+            })?;
+        session.exec_query(wql)
+    }
+
+    fn exec_method(
+        &mut self,
+        object_path: &str,
+        method_name: &str,
+        inputs: &[(&str, WmiValue)],
+    ) -> Result<WmiObject, WmiError> {
+        let mut guard = preysense_platform::try_lock_unpoisoned(&self.slot).ok_or_else(|| {
+            WmiError::Operation {
+                operation: "ExecMethod",
+                message: "Shared WMI session lock is busy.".to_string(),
+            }
+        })?;
+        let session = guard
+            .ensure_initialized()
+            .map_err(|message| WmiError::Connect {
+                namespace: self.namespace.to_string(),
+                message,
+            })?;
+        session.exec_method(object_path, method_name, inputs)
+    }
+}
+
+fn make_gaming_wmi_invoker(
+    shared_wmi: Arc<Mutex<SharedWmiSlot>>,
+    transport_health: TransportHealthTracker,
+    clock: Arc<dyn Clock>,
+    gaming_object_path: String,
+) -> GamingWmiInvoker {
+    Arc::new(move |method: &str, gm_input: u64| -> Option<u64> {
+        let now_ms = clock.monotonic_nanos() / 1_000_000;
+        let permit = transport_health
+            .try_acquire(TransportDomain::Wmi, now_ms)
+            .ok()?;
+        let Some(mut guard) = preysense_platform::try_lock_unpoisoned(&shared_wmi) else {
+            permit.complete_err(clock.monotonic_nanos() / 1_000_000);
+            return None;
+        };
+        let Ok(session) = guard.ensure_initialized() else {
+            permit.complete_err(clock.monotonic_nanos() / 1_000_000);
+            return None;
+        };
+        let Ok(out) = session.exec_method(
+            &gaming_object_path,
+            method,
+            &[("gmInput", WmiValue::U64(gm_input))],
+        ) else {
+            permit.complete_err(clock.monotonic_nanos() / 1_000_000);
+            return None;
+        };
+        let Some(val) = out.get_u64("gmOutput") else {
+            permit.complete_err(clock.monotonic_nanos() / 1_000_000);
+            return None;
+        };
+        if (val & 0xFF) != 0 {
+            permit.complete_err(clock.monotonic_nanos() / 1_000_000);
+            return None;
+        }
+        permit.complete_ok(clock.monotonic_nanos() / 1_000_000);
+        Some(val)
+    })
+}
+
 /// Authoritative Phase 1b hardware backend integrating every real subsystem crate.
 pub struct ProductionHardwareBackend {
     config: HardwareRuntimeConfig,
@@ -1160,6 +1294,10 @@ pub struct ProductionHardwareBackend {
     transport_health: TransportHealthTracker,
     fan_profile: Option<FanHardwareProfile>,
     baselines: SessionBaselines,
+    shared_driver: Arc<Mutex<Option<Arc<DriverBackend>>>>,
+    shared_wmi: Arc<Mutex<SharedWmiSlot>>,
+    injected_fan_adapter: bool,
+    injected_direct_ec_wmi_adapter: bool,
 }
 
 impl fmt::Debug for ProductionHardwareBackend {
@@ -1179,7 +1317,7 @@ impl fmt::Debug for ProductionHardwareBackend {
 
 impl ProductionHardwareBackend {
     /// Creates a strictly lazy backend. Performs zero hardware/WMI/driver/GPU/HID/lighting probes.
-    pub fn new(config: HardwareRuntimeConfig, subsystems: RuntimeSubsystems) -> Self {
+    pub fn new(config: HardwareRuntimeConfig, mut subsystems: RuntimeSubsystems) -> Self {
         let masks = config.resolved_tcc_masks();
         let cpu_telemetry = CpuTelemetryReader::new(
             Arc::clone(&config.clock),
@@ -1191,7 +1329,45 @@ impl ProductionHardwareBackend {
             AdapterPowerLimitService::for_identity(&config.product_name, Some(&fan_identity));
         let fan_profile = FanHardwareProfileRegistry::try_resolve(Some(&fan_identity));
 
-        Self {
+        let injected_fan_adapter = subsystems.fan_adapter.is_some();
+        let injected_direct_ec_wmi_adapter = subsystems.direct_ec_wmi_adapter.is_some();
+        let shared_driver = Arc::new(Mutex::new(subsystems.driver.clone()));
+
+        let shared_wmi = if let Some(session) = subsystems.wmi_session.take() {
+            let namespace = Cow::Owned(session.namespace().to_string());
+            let slot = Arc::new(Mutex::new(SharedWmiSlot {
+                session: Some(session),
+                factory: subsystems.wmi_session_factory.take(),
+            }));
+            subsystems.wmi_session = Some(Box::new(SharedWmiHandle {
+                namespace,
+                slot: Arc::clone(&slot),
+            }));
+            slot
+        } else if let Some(factory) = subsystems.wmi_session_factory.take() {
+            let slot = Arc::new(Mutex::new(SharedWmiSlot {
+                session: None,
+                factory: Some(factory),
+            }));
+            let slot_for_factory = Arc::clone(&slot);
+            subsystems.wmi_session_factory = Some(Box::new(move || {
+                let mut guard = preysense_platform::try_lock_unpoisoned(&slot_for_factory)
+                    .ok_or_else(|| "Shared WMI session lock is busy.".to_string())?;
+                guard.ensure_initialized()?;
+                Ok(Box::new(SharedWmiHandle {
+                    namespace: Cow::Borrowed(wmi_defs::NAMESPACE),
+                    slot: Arc::clone(&slot_for_factory),
+                }) as Box<dyn SendWmiSession>)
+            }));
+            slot
+        } else {
+            Arc::new(Mutex::new(SharedWmiSlot {
+                session: None,
+                factory: None,
+            }))
+        };
+
+        let mut backend = Self {
             config,
             subsystems,
             cpu_telemetry,
@@ -1203,7 +1379,60 @@ impl ProductionHardwareBackend {
             transport_health: TransportHealthTracker::default(),
             fan_profile,
             baselines: SessionBaselines::default(),
+            shared_driver,
+            shared_wmi,
+            injected_fan_adapter,
+            injected_direct_ec_wmi_adapter,
+        };
+        backend.attach_production_fan_adapters_if_uninjected();
+        backend
+    }
+
+    fn sync_shared_driver(&self) {
+        if let Some(mut guard) = preysense_platform::try_lock_unpoisoned(&self.shared_driver) {
+            *guard = self.subsystems.driver.clone();
         }
+    }
+
+    fn attach_production_fan_adapters_if_uninjected(&mut self) {
+        let identity = self.config.fan_identity();
+        let invoker = make_gaming_wmi_invoker(
+            Arc::clone(&self.shared_wmi),
+            self.transport_health.clone(),
+            Arc::clone(&self.config.clock),
+            self.config.wmi_gaming_object_path.clone(),
+        );
+        if !self.injected_fan_adapter {
+            self.subsystems.fan_adapter = self.fan_profile.as_ref().and_then(|profile| {
+                let driver_slot = Arc::clone(&self.shared_driver);
+                build_production_fan_adapter(
+                    profile,
+                    identity.clone(),
+                    ProductionFanAdapterDeps {
+                        get_driver: Arc::new(move || {
+                            preysense_platform::try_lock_unpoisoned(&driver_slot)
+                                .and_then(|g| g.clone())
+                        }),
+                        try_get_power_mode: power_mode_reader_from_wmi(Arc::clone(&invoker)),
+                        read_both_fans_auto: both_fans_auto_reader_from_wmi(Arc::clone(&invoker)),
+                        power_source_reader: Arc::clone(&self.subsystems.power_source_reader),
+                    },
+                )
+            });
+        }
+        if !self.injected_direct_ec_wmi_adapter {
+            self.subsystems.direct_ec_wmi_adapter = self.fan_profile.as_ref().and_then(|profile| {
+                build_production_direct_ec_wmi_adapter(profile, identity, Arc::clone(&invoker))
+            });
+        }
+    }
+
+    /// Returns a strictly lazy [`DriverPhysicalMemoryAccess`] sharing this backend's
+    /// [`DriverBackend`] so EC lighting can access physical memory without opening a second handle.
+    pub fn lighting_physical_memory(&self) -> Arc<DriverPhysicalMemoryAccess> {
+        Arc::new(DriverPhysicalMemoryAccess::from_shared_slot(Arc::clone(
+            &self.shared_driver,
+        )))
     }
 
     pub fn transport_health(&self) -> &TransportHealthTracker {
@@ -1252,6 +1481,7 @@ impl ProductionHardwareBackend {
         self.adapter_power_limit =
             AdapterPowerLimitService::for_identity(&self.config.product_name, Some(&fan_identity));
         self.fan_profile = FanHardwareProfileRegistry::try_resolve(Some(&fan_identity));
+        self.attach_production_fan_adapters_if_uninjected();
     }
 
     pub fn subsystems(&self) -> &RuntimeSubsystems {
@@ -1355,7 +1585,9 @@ impl ProductionHardwareBackend {
                     .initialize(self.config.allow_driver_service_start)
                     .map_err(HardwareBackendError::TemporarilyUnavailable)?;
             }
-            return Ok(Arc::clone(driver));
+            let driver = Arc::clone(driver);
+            self.sync_shared_driver();
+            return Ok(driver);
         }
         let Some(factory) = self.subsystems.driver_factory.take() else {
             return Err(HardwareBackendError::TemporarilyUnavailable(
@@ -1371,6 +1603,7 @@ impl ProductionHardwareBackend {
                 .map_err(HardwareBackendError::TemporarilyUnavailable)?;
         }
         self.subsystems.driver = Some(Arc::clone(&driver));
+        self.sync_shared_driver();
         Ok(driver)
     }
 
@@ -2847,21 +3080,24 @@ impl ProductionHardwareBackend {
                 "Terminal Stage 11 custom RPM ceiling is not qualified on this firmware.",
             );
         }
-        let Some(adapter) = self.subsystems.fan_adapter.as_mut() else {
+        let (profile_id, stage11_ceiling_enabled, expected_family) = (
+            hw_profile.profile_id,
+            hw_profile.layout.has_terminal_custom_ceiling,
+            hw_profile.family,
+        );
+        let Some(adapter_family) = self.subsystems.fan_adapter.as_ref().map(|a| a.family()) else {
             return CommandResult::unsupported(
                 request_id,
                 generation,
                 "No native EC fan hardware adapter attached.",
             );
         };
-        if adapter.family() != hw_profile.family {
+        if adapter_family != expected_family {
             return CommandResult::unsupported(
                 request_id,
                 generation,
                 format!(
-                    "Attached fan adapter ({:?}) does not match qualified profile family ({:?}).",
-                    adapter.family(),
-                    hw_profile.family
+                    "Attached fan adapter ({adapter_family:?}) does not match qualified profile family ({expected_family:?}).",
                 ),
             );
         }
@@ -2872,6 +3108,19 @@ impl ProductionHardwareBackend {
         ) {
             Ok(p) => p,
             Err(e) => return backend_err_to_result(request_id, generation, e),
+        };
+        if !self.injected_fan_adapter {
+            let _ = self.ensure_driver();
+        } else {
+            self.sync_shared_driver();
+        }
+        let Some(adapter) = self.subsystems.fan_adapter.as_mut() else {
+            ec_permit.complete_err(self.config.clock.monotonic_nanos() / 1_000_000);
+            return CommandResult::unsupported(
+                request_id,
+                generation,
+                "No native EC fan hardware adapter attached.",
+            );
         };
         if self.subsystems.fan_coordinator.is_native_ec_table_applied()
             && let Some(prev_mode) = self.subsystems.fan_coordinator.owned_mode()
@@ -2925,8 +3174,8 @@ impl ProductionHardwareBackend {
                 Some(serde_json::json!({
                     "wmi_mode": wmi_mode,
                     "bytes": table132.len(),
-                    "profile_id": hw_profile.profile_id,
-                    "stage11_ceiling_enabled": hw_profile.layout.has_terminal_custom_ceiling,
+                    "profile_id": profile_id,
+                    "stage11_ceiling_enabled": stage11_ceiling_enabled,
                     "native_table_size": NativeEcFanTableController::TABLE_SIZE_BYTES,
                 })),
             );
@@ -2947,8 +3196,8 @@ impl ProductionHardwareBackend {
             Some(serde_json::json!({
                 "wmi_mode": wmi_mode,
                 "bytes": table132.len(),
-                "profile_id": hw_profile.profile_id,
-                "stage11_ceiling_enabled": hw_profile.layout.has_terminal_custom_ceiling,
+                "profile_id": profile_id,
+                "stage11_ceiling_enabled": stage11_ceiling_enabled,
                 "native_table_size": NativeEcFanTableController::TABLE_SIZE_BYTES,
             })),
         )
@@ -3006,6 +3255,7 @@ impl ProductionHardwareBackend {
         let fan_res = if self.subsystems.fan_adapter.is_some()
             || self.subsystems.fan_coordinator.is_native_ec_table_applied()
         {
+            self.sync_shared_driver();
             let needs_mode = self.subsystems.fan_coordinator.is_native_ec_table_applied()
                 || self
                     .subsystems
@@ -3266,6 +3516,7 @@ impl HardwareBackend for ProductionHardwareBackend {
             let active = self.current_power_mode_byte();
             let variant_bit = self.config.fan_variant_bit;
             let target = self.subsystems.fan_coordinator.owned_mode().or(active);
+            self.sync_shared_driver();
             match self.acquire_transport(TransportDomain::Ec) {
                 Ok(ec_permit) => match (self.subsystems.fan_adapter.as_deref_mut(), target) {
                     (Some(adapter), Some(wmi_mode)) => {
@@ -3467,6 +3718,7 @@ impl HardwareBackend for ProductionHardwareBackend {
                 .as_ref()
                 .is_some_and(|a| a.has_owned_table())
         {
+            self.sync_shared_driver();
             let target = self.subsystems.fan_coordinator.owned_mode().or(active);
             match self.acquire_transport(TransportDomain::Ec) {
                 Ok(ec_permit) => match (self.subsystems.fan_adapter.as_deref_mut(), target) {
@@ -3955,7 +4207,9 @@ impl HardwareBackend for ProductionHardwareBackend {
 
         // 5. Close driver handle and stop SCM service ONLY if PreySenseOwned (never ExternalAttached).
         self.baselines.verified_eram_base = None;
-        if let Some(driver) = self.subsystems.driver.take()
+        let driver_to_shutdown = self.subsystems.driver.take();
+        self.sync_shared_driver();
+        if let Some(driver) = driver_to_shutdown
             && let Err(e) = driver.shutdown()
         {
             errors.push(format!("driver: {e}"));

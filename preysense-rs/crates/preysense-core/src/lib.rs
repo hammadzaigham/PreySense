@@ -13,6 +13,7 @@ pub mod hardware_runtime;
 pub mod mock;
 pub mod orchestrator;
 pub mod policy;
+pub mod production_adapters;
 pub mod scheduler;
 pub mod telemetry;
 pub mod updater;
