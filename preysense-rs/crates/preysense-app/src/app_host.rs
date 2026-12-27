@@ -4,9 +4,10 @@
 //! - `AppLogSession` (lazy bounded `preysense.log` + unwind-preserving panic hook)
 //! - `OverlayServiceBridge` (lazy independent D2D HUD + ETW FPS)
 //! - `TrayHost` (`HWND_MESSAGE` tray-only host with zero graphics resources)
-//! - `NativeViewWindow<DashboardView>` (lazy D2D dashboard created only on show,
-//!   released immediately on hide/close)
-//! - Optional `HardwareSimulator` (`--simulate=<scenario>`) for safe hardware-free runs.
+//! - `WindowHostManager` (all 23 lazy native windows: 10 `NativeViewWindow` +
+//!   13 `HwViewWindow`, synchronized via `WindowCoordinator`)
+//! - Optional `HardwareSimulator` (`--simulate=<scenario>`) for safe hardware-free runs
+//!   (wired cleanly alongside `ProductionHardwareBackend` after hardware_runtime audit merges).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,7 +15,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use preysense_config::schema::ConfigurationStore;
 use preysense_contracts::{
-    ApplicationTheme, HardwareCommand, HardwareEvent, PowerMode, PowerSourceKind, RequestId,
+    ApplicationTheme, CommandEnvelope, FanCommand, HardwareCommand, HardwareEvent, PowerMode,
+    PowerSourceKind, RequestId,
 };
 use preysense_i18n::Locale;
 use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
@@ -27,6 +29,7 @@ use preysense_ui::window::is_glass_backdrop_supported;
 use crate::app_state::AppState;
 use crate::cli::SHOW_APP_EVENT_NAME;
 use crate::crash_report::format_startup_failure_report;
+use crate::hotkey_codes::HotkeyAction;
 use crate::services::app_logger::AppLogSession;
 use crate::services::config_sync::{
     apply_config_to_app_state, portable_config_path_for_exe, sync_app_state_to_config,
@@ -36,8 +39,10 @@ use crate::services::simulator::{HardwareSimulator, SimulatorScenario};
 use crate::tray_host::{
     SessionPowerEvent, SingleInstanceGuard, TrayEvent, TrayHost, TrayHostConfig,
 };
-use crate::views::common::{NativeViewWindow, ViewAction, ViewContext};
-use crate::views::dashboard::{BatteryCardState, DashboardSnapshot, DashboardView};
+use crate::views::common::{ViewAction, ViewContext};
+use crate::views::dashboard::{BatteryCardState, DashboardSnapshot};
+use crate::views_hw::common::{HwViewAction, HwViewContext};
+use crate::window_host_manager::WindowHostManager;
 use crate::window_specs::WindowSurfaceId;
 
 /// Startup parameters resolved from CLI flags.
@@ -104,6 +109,27 @@ fn parse_locale(code: &str) -> Locale {
     }
 }
 
+fn power_mode_from_u8(raw: u8) -> Option<PowerMode> {
+    match raw {
+        0x06 => Some(PowerMode::Eco),
+        0x00 => Some(PowerMode::Quiet),
+        0x01 => Some(PowerMode::Balanced),
+        0x04 => Some(PowerMode::Performance),
+        0x05 => Some(PowerMode::Turbo),
+        _ => None,
+    }
+}
+
+fn next_power_mode(current: PowerMode, power_source: PowerSourceKind) -> PowerMode {
+    let modes: &[PowerMode] = if power_source == PowerSourceKind::Battery {
+        &[PowerMode::Eco, PowerMode::Quiet, PowerMode::Balanced]
+    } else {
+        &PowerMode::ALL
+    };
+    let idx = modes.iter().position(|&m| m == current).unwrap_or(0);
+    modes[(idx + 1) % modes.len()]
+}
+
 fn build_dashboard_snapshot(state: &AppState) -> DashboardSnapshot {
     let snap = state.latest_telemetry.as_ref();
     let battery_state = match state.power_source {
@@ -139,6 +165,7 @@ fn build_dashboard_snapshot(state: &AppState) -> DashboardSnapshot {
         gpu_rpm: snap.and_then(|s| s.fans.gpu_rpm.value),
         battery_percent: snap
             .and_then(|s| s.battery.percent.value)
+            .filter(|v| v.is_finite())
             .map(|v| v.clamp(0.0, 100.0).round() as u8),
         battery_power_watts: snap
             .and_then(|s| s.battery.power_watts.value)
@@ -159,7 +186,8 @@ pub struct AppRuntimeCore {
     pub state: AppState,
     pub simulator: Option<HardwareSimulator>,
     pub locale: Locale,
-    dashboard: Option<NativeViewWindow<DashboardView>>,
+    pub windows: WindowHostManager,
+    next_request_id: u64,
     shut_down: bool,
 }
 
@@ -168,7 +196,8 @@ impl std::fmt::Debug for AppRuntimeCore {
         f.debug_struct("AppRuntimeCore")
             .field("active_mode", &self.state.active_mode)
             .field("locale", &self.locale)
-            .field("has_dashboard", &self.dashboard.is_some())
+            .field("open_windows", &self.windows.open_count())
+            .field("any_graphics_surface", &self.windows.any_graphics_surface())
             .field("overlay_allocated", &self.overlay.is_allocated())
             .field("has_simulator", &self.simulator.is_some())
             .finish()
@@ -176,8 +205,9 @@ impl std::fmt::Debug for AppRuntimeCore {
 }
 
 impl AppRuntimeCore {
-    /// Initializes config, lazy logger, dormant overlay, and optional simulator.
-    /// Creates ZERO windows, renderers, graphics devices, or ETW sessions.
+    /// Initializes config, lazy logger, dormant overlay, dormant 23-window host,
+    /// and optional simulator. Creates ZERO windows, renderers, graphics devices,
+    /// or ETW sessions.
     pub fn open(options: &AppHostOptions) -> Result<Self, String> {
         let log = match &options.log_dir {
             Some(dir) => AppLogSession::in_dir(dir, false),
@@ -220,54 +250,201 @@ impl AppRuntimeCore {
             state,
             simulator,
             locale,
-            dashboard: None,
+            windows: WindowHostManager::new(),
+            next_request_id: 1,
             shut_down: false,
         })
     }
 
     pub fn has_dashboard_graphics(&self) -> bool {
-        self.dashboard
+        self.windows
+            .dashboard
             .as_ref()
-            .is_some_and(NativeViewWindow::has_graphics_surface)
+            .is_some_and(|w| w.has_graphics_surface())
     }
 
-    fn view_context(&self, surface: WindowSurfaceId) -> ViewContext {
-        let theme =
-            ThemeTokens::resolve(self.state.theme, None, None, is_glass_backdrop_supported());
-        ViewContext::new(surface, theme, self.locale)
+    pub fn has_any_graphics_surface(&self) -> bool {
+        self.windows.any_graphics_surface()
     }
 
-    /// Lazily constructs and displays the native Direct2D Dashboard window.
-    pub fn show_dashboard(&mut self) {
+    fn resolve_theme(&self) -> ThemeTokens {
+        ThemeTokens::resolve(self.state.theme, None, None, is_glass_backdrop_supported())
+    }
+
+    fn refresh_open_contexts(&self) {
+        let theme = self.resolve_theme();
+        let locale = self.locale;
+        let temp_unit = self.state.temperature_unit;
+        self.windows.refresh_open_contexts(
+            |surface| ViewContext::new(surface, theme.clone(), locale),
+            |_surface| HwViewContext {
+                locale,
+                theme: theme.clone(),
+                temperature_unit: temp_unit,
+                ..HwViewContext::default()
+            },
+        );
+    }
+
+    fn persist_state(&self) {
+        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+            sync_app_state_to_config(&self.state, cfg);
+        });
+    }
+
+    fn refresh_telemetry_if_simulated(&mut self) {
         if let Some(sim) = self.simulator.as_mut() {
             let snap = sim.snapshot(now_ns());
             self.state.apply_telemetry(snap);
         }
-        let ctx = self.view_context(WindowSurfaceId::Dashboard);
-        let snap = build_dashboard_snapshot(&self.state);
-        if let Some(win) = self.dashboard.as_mut() {
-            win.set_context(ctx);
-            win.with_view_mut(|v| v.snapshot = snap);
-            let _ = win.show();
+    }
+
+    fn dispatch_envelope(&mut self, mut env: CommandEnvelope, now_ms: u64) {
+        if let Some(sim) = self.simulator.as_mut() {
+            env.expected_generation = Some(sim.generation);
+            for ev in sim.handle_command(env) {
+                self.state.apply_hardware_event(ev, now_ms);
+            }
         } else {
-            let mut win = NativeViewWindow::new(DashboardView::new(snap), ctx);
-            let _ = win.show();
-            self.dashboard = Some(win);
+            // Live hardware route awaits ProductionHardwareBackend integration once
+            // hardware_runtime cross-account audit merges.
+            match env.command {
+                HardwareCommand::SetPowerMode(mode) => {
+                    self.state.apply_hardware_event(
+                        HardwareEvent::PowerModeChanged {
+                            mode,
+                            generation: self.state.state_generation,
+                        },
+                        now_ms,
+                    );
+                }
+                HardwareCommand::Fan(FanCommand::SetMode(mode)) => {
+                    self.state.fan_mode = mode;
+                }
+                _ => {}
+            }
         }
     }
 
-    /// Hides the Dashboard and immediately releases its GPU/Direct2D surface.
+    fn send_command(&mut self, command: HardwareCommand, supersede_key: Option<&str>) {
+        let id = RequestId(self.next_request_id);
+        self.next_request_id = self.next_request_id.wrapping_add(1);
+        let env = CommandEnvelope {
+            request_id: id,
+            expected_generation: Some(self.state.state_generation),
+            supersede_key: supersede_key.map(ToOwned::to_owned),
+            command,
+        };
+        self.dispatch_envelope(env, now_ns() / 1_000_000);
+    }
+
+    /// Opens any of the 23 lazy native windows through `WindowCoordinator`.
+    pub fn open_window(&mut self, surface: WindowSurfaceId) {
+        self.refresh_telemetry_if_simulated();
+        let theme = self.resolve_theme();
+        let locale = self.locale;
+        let temp_unit = self.state.temperature_unit;
+        self.windows.open_surface(
+            surface,
+            &mut self.state.window_coordinator,
+            |s| ViewContext::new(s, theme.clone(), locale),
+            |_s| HwViewContext {
+                locale,
+                theme: theme.clone(),
+                temperature_unit: temp_unit,
+                ..HwViewContext::default()
+            },
+        );
+        self.sync_open_window_snapshots(surface);
+    }
+
+    fn sync_open_window_snapshots(&mut self, surface: WindowSurfaceId) {
+        if surface == WindowSurfaceId::Dashboard
+            && let Some(dash) = self.windows.dashboard.as_ref()
+        {
+            let snap = build_dashboard_snapshot(&self.state);
+            dash.with_view_mut(|v| v.snapshot = snap);
+        }
+    }
+
+    /// Lazily constructs and displays the native Direct2D Dashboard window.
+    pub fn show_dashboard(&mut self) {
+        self.open_window(WindowSurfaceId::Dashboard);
+    }
+
+    /// Hides the Dashboard and its active primary subwindow + owned children,
+    /// immediately releasing their GPU/Direct2D surfaces.
     pub fn hide_dashboard(&mut self) {
-        if let Some(win) = self.dashboard.as_mut() {
-            win.hide();
-        }
+        self.windows
+            .hide_dashboard(&mut self.state.window_coordinator);
     }
 
-    /// Routes a `ViewAction` from an open view through `AppState` and backend.
+    /// Routes a `TrayEvent` into lifecycle, hotkey, power-mode, or power-state handling.
+    /// Returns `true` when the application should exit cleanly.
+    pub fn handle_tray_event(&mut self, evt: TrayEvent) -> bool {
+        match evt {
+            TrayEvent::ShowDashboard | TrayEvent::WakeEventSignaled => {
+                self.show_dashboard();
+            }
+            TrayEvent::QuitRequested => return true,
+            TrayEvent::PowerEvent(p) => self.handle_power_event(p),
+            TrayEvent::ModeKeyPressed => {
+                let next = next_power_mode(self.state.active_mode, self.state.power_source);
+                self.send_command(HardwareCommand::SetPowerMode(next), Some("power_mode"));
+                self.persist_state();
+                self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+            }
+            TrayEvent::GlobalHotkey(action) | TrayEvent::PredatorChord(action) => {
+                match action {
+                    HotkeyAction::Dashboard => self.show_dashboard(),
+                    HotkeyAction::Games => self.open_window(WindowSurfaceId::Games),
+                    HotkeyAction::Overlay => {
+                        let _ = self.overlay.toggle();
+                    }
+                    HotkeyAction::ModeKey => {
+                        let next = next_power_mode(self.state.active_mode, self.state.power_source);
+                        self.send_command(HardwareCommand::SetPowerMode(next), Some("power_mode"));
+                        self.persist_state();
+                    }
+                    other => {
+                        if let Some(raw) = other.power_mode()
+                            && let Some(mode) = power_mode_from_u8(raw)
+                        {
+                            let now_ms = now_ns() / 1_000_000;
+                            if let Some(env) = self.state.request_power_mode(mode, now_ms) {
+                                self.dispatch_envelope(env, now_ms);
+                                self.persist_state();
+                            }
+                        }
+                    }
+                }
+                self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+            }
+            TrayEvent::PowerStatusChanged => {
+                self.refresh_telemetry_if_simulated();
+                self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+            }
+            TrayEvent::TaskbarCreated
+            | TrayEvent::BrightnessDelta(_)
+            | TrayEvent::ShortcutCaptured(_)
+            | TrayEvent::DisplaySessionStatus(_)
+            | TrayEvent::HidDeviceChanged { .. } => {}
+        }
+        false
+    }
+
+    /// Routes a `ViewAction` from any open Group-1 window through `AppState` and backend.
     pub fn handle_view_action(&mut self, action: ViewAction) -> bool {
         match action {
             ViewAction::CloseWindow(WindowSurfaceId::Dashboard) => {
                 self.hide_dashboard();
+            }
+            ViewAction::CloseWindow(id) => {
+                self.windows
+                    .close_surface(id, &mut self.state.window_coordinator);
+            }
+            ViewAction::OpenWindow(id) => {
+                self.open_window(id);
             }
             ViewAction::QuitApplication => {
                 return true;
@@ -275,37 +452,49 @@ impl AppRuntimeCore {
             ViewAction::SetPowerMode(mode) => {
                 let now_ms = now_ns() / 1_000_000;
                 if let Some(env) = self.state.request_power_mode(mode, now_ms) {
-                    if let Some(sim) = self.simulator.as_mut() {
-                        let mut sim_env = env;
-                        sim_env.expected_generation = Some(sim.generation);
-                        for ev in sim.handle_command(sim_env) {
-                            self.state.apply_hardware_event(ev, now_ms);
-                        }
-                    } else {
-                        self.state.apply_hardware_event(
-                            HardwareEvent::PowerModeChanged {
-                                mode,
-                                generation: self.state.state_generation,
-                            },
-                            now_ms,
-                        );
-                    }
-                    let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                        sync_app_state_to_config(&self.state, cfg);
-                    });
+                    self.dispatch_envelope(env, now_ms);
+                    self.persist_state();
+                    self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
                 }
+            }
+            ViewAction::SetGpuMuxMode(tile) => {
+                self.send_command(HardwareCommand::SetGpuModeTile(tile), Some("gpu_mux"));
+                self.persist_state();
+            }
+            ViewAction::SelectRefreshRateHz(hz) => {
+                self.send_command(
+                    HardwareCommand::SetDisplayRefreshHz {
+                        display_id: "internal".to_owned(),
+                        refresh_hz: hz,
+                    },
+                    Some("display_refresh"),
+                );
+            }
+            ViewAction::SetLcdOverdrive(enabled) => {
+                self.send_command(HardwareCommand::SetLcdOverdrive(enabled), Some("lcd_od"));
+            }
+            ViewAction::StartBatteryCalibration => {
+                self.send_command(
+                    HardwareCommand::SetBatteryCalibration(true),
+                    Some("battery_cal"),
+                );
+            }
+            ViewAction::StopBatteryCalibration => {
+                self.send_command(
+                    HardwareCommand::SetBatteryCalibration(false),
+                    Some("battery_cal"),
+                );
             }
             ViewAction::SetTemperatureUnit(unit) => {
                 self.state.temperature_unit = unit;
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    sync_app_state_to_config(&self.state, cfg);
-                });
+                self.persist_state();
+                self.refresh_open_contexts();
+                self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
             }
             ViewAction::SetApplicationTheme(theme) => {
                 self.state.theme = theme;
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    sync_app_state_to_config(&self.state, cfg);
-                });
+                self.persist_state();
+                self.refresh_open_contexts();
             }
             ViewAction::SetLanguage(locale) => {
                 self.locale = locale;
@@ -313,25 +502,157 @@ impl AppRuntimeCore {
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     cfg.general.language = code.to_owned();
                 });
+                self.refresh_open_contexts();
             }
-            ViewAction::OpenWindow(WindowSurfaceId::Metrics) => {
-                let _ = self.overlay.toggle();
+            ViewAction::SetDebugLogging(enabled) => {
+                self.log.set_debug_enabled(enabled);
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.general.debug_logging = enabled;
+                });
+            }
+            ViewAction::OpenCustomThemeEditor => {
+                self.open_window(WindowSurfaceId::CustomTheme);
+            }
+            ViewAction::ClearLogs => {
+                self.log.logger().clear();
+            }
+            ViewAction::ToggleDiagnosticsSection(sec) => {
+                let next = !self.state.diagnostics_expansion.is_expanded(sec);
+                self.state.diagnostics_expansion.set_expanded(sec, next);
             }
             _ => {}
         }
         false
     }
 
-    pub fn drain_dashboard_actions(&mut self) -> bool {
-        let actions = self
-            .dashboard
-            .as_ref()
-            .map(NativeViewWindow::drain_actions)
-            .unwrap_or_default();
-        for action in actions {
+    /// Routes an `HwViewAction` from any open Group-2 window through `AppState` and backend.
+    pub fn handle_hw_view_action(&mut self, action: HwViewAction) {
+        match action {
+            HwViewAction::CloseWindow(id) => {
+                self.windows
+                    .close_surface(id, &mut self.state.window_coordinator);
+            }
+            HwViewAction::OpenWindow(id) => {
+                self.open_window(id);
+            }
+            HwViewAction::OpenGameConfig(_id) => {
+                self.open_window(WindowSurfaceId::GameConfig);
+            }
+            HwViewAction::OpenGameDiscovery(_store) => {
+                self.open_window(WindowSurfaceId::GameDiscovery);
+            }
+            HwViewAction::OpenNativeEcStageEditor => {
+                self.open_window(WindowSurfaceId::NativeEcStageEditor);
+            }
+            HwViewAction::SelectPerformanceMode(mode) => {
+                let now_ms = now_ns() / 1_000_000;
+                if let Some(env) = self.state.request_power_mode(mode, now_ms) {
+                    self.dispatch_envelope(env, now_ms);
+                    self.persist_state();
+                    self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+                }
+            }
+            HwViewAction::ApplyTuningProfile {
+                mode,
+                pl1_watts,
+                pl2_watts,
+                tau_index: _,
+                gpu_power_cap_watts,
+                gpu_mode_tile,
+            } => {
+                let now_ms = now_ns() / 1_000_000;
+                if let Some(env) = self.state.request_power_mode(mode, now_ms) {
+                    self.dispatch_envelope(env, now_ms);
+                }
+                if pl1_watts.is_some() || pl2_watts.is_some() {
+                    self.send_command(
+                        HardwareCommand::SetCpuPowerLimits {
+                            pl1_watts: pl1_watts.and_then(|v| u32::try_from(v).ok()),
+                            pl2_watts: pl2_watts.and_then(|v| u32::try_from(v).ok()),
+                            tau_seconds: None,
+                        },
+                        Some("cpu_power_limits"),
+                    );
+                }
+                self.send_command(
+                    HardwareCommand::SetGpuPowerCapWatts(gpu_power_cap_watts),
+                    Some("gpu_power_cap"),
+                );
+                self.send_command(
+                    HardwareCommand::SetGpuModeTile(gpu_mode_tile),
+                    Some("gpu_mux"),
+                );
+                self.persist_state();
+            }
+            HwViewAction::SetGpuPowerCapWatts(watts) => {
+                self.send_command(
+                    HardwareCommand::SetGpuPowerCapWatts(watts),
+                    Some("gpu_power_cap"),
+                );
+            }
+            HwViewAction::SetGpuModeTile(tile) => {
+                self.send_command(HardwareCommand::SetGpuModeTile(tile), Some("gpu_mux"));
+            }
+            HwViewAction::CommitCpuThermalLimit {
+                enabled,
+                target_celsius,
+                reset,
+            } => {
+                self.send_command(
+                    HardwareCommand::SetCpuThermalLimit {
+                        enabled: enabled && !reset,
+                        target_celsius: if reset {
+                            None
+                        } else {
+                            target_celsius.and_then(|v| u8::try_from(v).ok())
+                        },
+                    },
+                    Some("cpu_thermal_limit"),
+                );
+            }
+            HwViewAction::SelectFanMode(mode) => {
+                self.send_command(
+                    HardwareCommand::Fan(FanCommand::SetMode(mode)),
+                    Some("fan_mode"),
+                );
+            }
+            HwViewAction::SetCoolBoost(enabled) => {
+                self.send_command(
+                    HardwareCommand::Fan(FanCommand::SetCoolBoost(enabled)),
+                    Some("cool_boost"),
+                );
+            }
+            HwViewAction::ResetFanProfile(_) => {
+                self.send_command(
+                    HardwareCommand::Fan(FanCommand::RestoreFactory),
+                    Some("fan_mode"),
+                );
+            }
+            HwViewAction::SetOverlayEnabled(enabled) => {
+                if enabled {
+                    let _ = self.overlay.start();
+                } else {
+                    self.overlay.stop();
+                }
+            }
+            HwViewAction::TriggerOverlayHotkey => {
+                let _ = self.overlay.toggle();
+            }
+            _ => {}
+        }
+    }
+
+    /// Drains actions from all open Group-1 and Group-2 windows.
+    /// Returns `true` when the application should exit cleanly.
+    pub fn drain_window_actions(&mut self) -> bool {
+        let (g1, g2) = self.windows.drain_actions();
+        for action in g1 {
             if self.handle_view_action(action) {
                 return true;
             }
+        }
+        for action in g2 {
+            self.handle_hw_view_action(action);
         }
         false
     }
@@ -344,19 +665,17 @@ impl AppRuntimeCore {
         }
     }
 
-    /// Explicit ordered shutdown: close UI surfaces -> tear down overlay ->
+    /// Explicit ordered shutdown: close all 23 windows -> tear down overlay ->
     /// restore simulator/backend state -> flush coalesced config -> stop logger.
     pub fn shutdown(&mut self) {
         if self.shut_down {
             return;
         }
         self.shut_down = true;
-        if let Some(mut win) = self.dashboard.take() {
-            win.close();
-        }
+        self.windows.close_all();
         self.overlay.shutdown();
         if let Some(sim) = self.simulator.as_mut() {
-            let _ = sim.handle_command(preysense_contracts::CommandEnvelope {
+            let _ = sim.handle_command(CommandEnvelope {
                 request_id: RequestId(u64::MAX),
                 expected_generation: Some(sim.generation),
                 supersede_key: None,
@@ -434,20 +753,11 @@ pub fn run_native_app(options: AppHostOptions) -> i32 {
 
         let mut quit = false;
         for evt in tray.drain_events() {
-            match evt {
-                TrayEvent::ShowDashboard | TrayEvent::WakeEventSignaled => {
-                    core.show_dashboard();
-                }
-                TrayEvent::PowerEvent(p) => {
-                    core.handle_power_event(p);
-                }
-                TrayEvent::QuitRequested => {
-                    quit = true;
-                }
-                _ => {}
+            if core.handle_tray_event(evt) {
+                quit = true;
             }
         }
-        if core.drain_dashboard_actions() {
+        if core.drain_window_actions() {
             quit = true;
         }
         if quit {
@@ -494,13 +804,37 @@ mod tests {
             log_dir: Some(dir.clone()),
         };
         let mut core = AppRuntimeCore::open(&opts).expect("open core");
-        assert!(!core.has_dashboard_graphics());
+        assert_eq!(core.windows.open_count(), 0);
+        assert!(!core.has_any_graphics_surface());
         assert!(!core.overlay.is_allocated());
         assert!(!core.log.logger().is_worker_started());
 
         let quit = core.handle_view_action(ViewAction::SetPowerMode(PowerMode::Performance));
         assert!(!quit);
         assert_eq!(core.state.active_mode, PowerMode::Performance);
+
+        // Mode key cycles power mode deterministically through the simulator.
+        assert!(!core.handle_tray_event(TrayEvent::ModeKeyPressed));
+        assert_eq!(core.state.active_mode, PowerMode::Turbo);
+
+        // Independent PL1/PL2 tuning action routes cleanly without clamping PL2 >= PL1
+        // (mode switch to Balanced is queued safely by ManualModeScheduler cooldown).
+        core.handle_hw_view_action(HwViewAction::ApplyTuningProfile {
+            mode: PowerMode::Balanced,
+            pl1_watts: Some(120),
+            pl2_watts: Some(60),
+            tau_index: 2,
+            gpu_power_cap_watts: Some(115),
+            gpu_mode_tile: preysense_contracts::GpuModeTile::Auto,
+        });
+        let sim = core.simulator.as_ref().expect("simulator active");
+        assert_eq!(sim.cpu_pl1_watts, 120);
+        assert_eq!(sim.cpu_pl2_watts, 60);
+        assert_eq!(sim.gpu_power_cap_watts, Some(115));
+
+        // Closing unknown/dormant surfaces is safe and leaves open_count at 0.
+        core.handle_hw_view_action(HwViewAction::CloseWindow(WindowSurfaceId::FanCurve));
+        assert_eq!(core.windows.open_count(), 0);
 
         core.shutdown();
         let saved = fs::read_to_string(dir.join("preysense.json")).expect("saved config");

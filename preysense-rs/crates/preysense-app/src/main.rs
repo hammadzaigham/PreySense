@@ -42,6 +42,7 @@ pub mod views;
 pub mod views_hw;
 pub mod visibility;
 pub mod window_coordinator;
+pub mod window_host_manager;
 pub mod window_specs;
 
 /// Embedded canonical Predator Neo logo SVG (`PreySense.Frontend/Assets/predator_neo_logo.svg`).
