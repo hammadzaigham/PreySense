@@ -353,7 +353,11 @@ impl NativeView for HotkeysView {
         for (rl, data) in l.rows.iter().zip(&self.snapshot.rows) {
             let slug = Self::action_slug(rl.action);
             if let Some(pb) = rl.predator_btn {
-                let name = format!("{} (Predator)", ctx.tr(Self::row_label_key(rl.action)));
+                let name = format!(
+                    "{} ({})",
+                    ctx.tr(Self::row_label_key(rl.action)),
+                    ctx.tr(StringKey::Predator)
+                );
                 frame.controls.push(ControlRecord::button(
                     id,
                     format!("Hotkeys.Predator.{slug}"),
@@ -490,7 +494,7 @@ impl NativeView for HotkeysView {
                 b.draw(canvas, pb, &ctx.theme, ctx.locale.code())?;
             } else {
                 let fixed = if rl.action == HotkeyAction::Dashboard {
-                    "Predator"
+                    ctx.tr(StringKey::Predator)
                 } else {
                     ctx.tr(StringKey::Chassis_Key)
                 };

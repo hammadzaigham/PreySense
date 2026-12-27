@@ -13,8 +13,8 @@ use preysense_platform::windows::Win32::Devices::Display::{
     GetDisplayConfigBufferSizes, QDC_ALL_PATHS, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
 };
 use preysense_platform::windows::Win32::Graphics::Gdi::{
-    CDS_UPDATEREGISTRY, ChangeDisplaySettingsExW, DEVMODEW, DISP_CHANGE_SUCCESSFUL,
-    DISPLAY_DEVICEW, DM_DISPLAYFREQUENCY, ENUM_CURRENT_SETTINGS, ENUM_DISPLAY_SETTINGS_FLAGS,
+    CDS_TYPE, ChangeDisplaySettingsExW, DEVMODEW, DISP_CHANGE_SUCCESSFUL, DISPLAY_DEVICEW,
+    DM_DISPLAYFREQUENCY, ENUM_CURRENT_SETTINGS, ENUM_DISPLAY_SETTINGS_FLAGS,
     ENUM_DISPLAY_SETTINGS_MODE, EnumDisplayDevicesW, EnumDisplaySettingsExW,
 };
 use preysense_platform::windows::Win32::System::Registry::{
@@ -22,6 +22,9 @@ use preysense_platform::windows::Win32::System::Registry::{
     RegQueryValueExW,
 };
 use preysense_platform::windows_core::{HSTRING, PCWSTR};
+
+/// Transient display mode change flags matching `PreySense.Core/Display/DisplayManager.cs:188`.
+const DISPLAY_CHANGE_FLAGS: CDS_TYPE = CDS_TYPE(0);
 
 fn utf16_z_to_string(buf: &[u16]) -> String {
     let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
@@ -276,9 +279,11 @@ impl DisplayOsAdapter for Win32DisplayOsAdapter {
         }
         dm.dmFields = DM_DISPLAYFREQUENCY;
         dm.dmDisplayFrequency = hz;
-        // SAFETY: `name_w` and `dm` are valid; `CDS_UPDATEREGISTRY` persists refresh rate matching C#.
-        let result =
-            unsafe { ChangeDisplaySettingsExW(&name_w, Some(&dm), None, CDS_UPDATEREGISTRY, None) };
+        // SAFETY: `name_w` and `dm` are valid; `CDS_TYPE(0)` applies a transient change matching
+        // `DisplayManager.cs:188` without persisting it to the registry.
+        let result = unsafe {
+            ChangeDisplaySettingsExW(&name_w, Some(&dm), None, DISPLAY_CHANGE_FLAGS, None)
+        };
         if result == DISP_CHANGE_SUCCESSFUL {
             Ok(())
         } else {
@@ -366,5 +371,10 @@ mod tests {
     fn converts_utf16_null_terminated_arrays_cleanly() {
         let buf: [u16; 6] = [b'H' as u16, b'i' as u16, 0, b'X' as u16, 0, 0];
         assert_eq!(utf16_z_to_string(&buf), "Hi");
+    }
+
+    #[test]
+    fn display_change_flags_match_csharp_transient_zero() {
+        assert_eq!(DISPLAY_CHANGE_FLAGS.0, 0);
     }
 }

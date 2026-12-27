@@ -221,10 +221,13 @@ impl DiagnosticsWindowView {
             DiagnosticsSection::SystemInformation => {
                 let rows = vec![
                     (
-                        "Model".to_string(),
+                        ctx.tr(StringKey::Manufacturer_and_Model).to_string(),
                         format!("{} {}", r.manufacturer, r.model),
                     ),
-                    ("BIOS".to_string(), r.bios_version.clone()),
+                    (
+                        ctx.tr(StringKey::BIOS_Version).to_string(),
+                        r.bios_version.clone(),
+                    ),
                     (
                         ctx.tr(StringKey::Diag_Label_Motherboard).to_string(),
                         r.motherboard.clone(),
@@ -233,10 +236,19 @@ impl DiagnosticsWindowView {
                         ctx.tr(StringKey::Diag_Label_EcFirmware).to_string(),
                         r.ec_firmware_version.clone(),
                     ),
-                    ("Windows".to_string(), r.windows_version.clone()),
+                    (
+                        ctx.tr(StringKey::Windows_Version).to_string(),
+                        r.windows_version.clone(),
+                    ),
                     ("PreySense".to_string(), r.preysense_version.clone()),
-                    ("CPU".to_string(), r.cpu_model.clone()),
-                    ("GPU".to_string(), r.gpu_models.join(", ")),
+                    (
+                        ctx.tr(StringKey::CPU_Model).to_string(),
+                        r.cpu_model.clone(),
+                    ),
+                    (
+                        ctx.tr(StringKey::GPU_Models).to_string(),
+                        r.gpu_models.join(", "),
+                    ),
                     (
                         ctx.tr(StringKey::Diag_ModeAndPower).to_string(),
                         format!("{} / {}", r.active_performance_mode, r.power_source),
@@ -657,7 +669,7 @@ impl NativeView for DiagnosticsWindowView {
 
         // Fixed collection time + Refresh button above scroll viewport.
         let status_text = if self.snapshot.is_loading {
-            "Collecting diagnostics...".to_string()
+            ctx.tr(StringKey::Collecting_Diagnostics).to_string()
         } else if let Some(err) = self.snapshot.error_message.as_deref() {
             err.to_string()
         } else {
