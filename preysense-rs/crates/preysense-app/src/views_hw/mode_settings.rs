@@ -19,7 +19,7 @@ use preysense_ui::controls::{
     SettingDropdownRow, SettingSliderRow, SettingSwitchRow, ThemedIcon, WindowFooterSurface,
     WindowTitleBar,
 };
-use preysense_ui::dpi::{DipRect, PxRect};
+use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
 use preysense_ui::renderer::{
     Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign,
 };
@@ -34,9 +34,9 @@ use crate::tuning_view_state::{
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar, draw_section_heading,
-    draw_separator, finish_uia_root, power_mode_from_index, power_mode_label, power_mode_to_index,
-    push_close_button_uia, push_uia_node, standard_content_rect,
+    EditorViewport, HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar,
+    draw_section_heading, draw_separator, finish_uia_root, power_mode_from_index, power_mode_label,
+    power_mode_to_index, push_close_button_uia, push_uia_node, standard_content_rect,
 };
 
 /// Canonical discrete Tau duration stops (seconds).
@@ -100,6 +100,7 @@ pub struct ModeSettingsView {
     pub adapter_power_limit_status: String,
 
     pub verification_text: Option<String>,
+    scroll_y: f32,
     pending_actions: Vec<HwViewAction>,
 }
 
@@ -126,28 +127,26 @@ impl ModeSettingsView {
         tau_slider.unit = "s".to_string();
         tau_slider.automation_id = "Tuning.SliderTau".to_string();
 
-        let mut p_core_max_freq = SettingSliderRow::new("P-Core Max Frequency", 0.0, 6000.0, 0.0);
+        let mut p_core_max_freq = SettingSliderRow::new("", 0.0, 6000.0, 0.0);
         p_core_max_freq.small_change = 50.0;
         p_core_max_freq.large_change = 250.0;
         p_core_max_freq.drag_snap_step = 100.0;
         p_core_max_freq.step_increment = 50.0;
         p_core_max_freq.show_stepper = true;
         p_core_max_freq.unit = "MHz".to_string();
-        p_core_max_freq.zero_value_text = Some("Unlimited".to_string());
         p_core_max_freq.automation_id = "Tuning.RowPCoreMaxFrequency".to_string();
 
-        let mut e_core_max_freq = SettingSliderRow::new("E-Core Max Frequency", 0.0, 5000.0, 0.0);
+        let mut e_core_max_freq = SettingSliderRow::new("", 0.0, 5000.0, 0.0);
         e_core_max_freq.small_change = 50.0;
         e_core_max_freq.large_change = 250.0;
         e_core_max_freq.drag_snap_step = 100.0;
         e_core_max_freq.step_increment = 50.0;
         e_core_max_freq.show_stepper = true;
         e_core_max_freq.unit = "MHz".to_string();
-        e_core_max_freq.zero_value_text = Some("Unlimited".to_string());
         e_core_max_freq.automation_id = "Tuning.RowECoreMaxFrequency".to_string();
 
         // GPU power cap: 1 W precision per spec.
-        let mut gpu_power_cap = SettingSliderRow::new("Power Limit", 5.0, 175.0, 115.0);
+        let mut gpu_power_cap = SettingSliderRow::new("", 5.0, 175.0, 115.0);
         gpu_power_cap.small_change = 1.0;
         gpu_power_cap.large_change = 5.0;
         gpu_power_cap.drag_snap_step = 1.0;
@@ -157,8 +156,7 @@ impl ModeSettingsView {
         gpu_power_cap.unit = "W".to_string();
         gpu_power_cap.automation_id = "Tuning.RowGpuPowerCap".to_string();
 
-        let mut adapter_power_limit_slider =
-            SettingSliderRow::new("Adapter Power Limit", 0.0, 4.0, 0.0);
+        let mut adapter_power_limit_slider = SettingSliderRow::new("", 0.0, 4.0, 0.0);
         adapter_power_limit_slider.small_change = 1.0;
         adapter_power_limit_slider.large_change = 1.0;
         adapter_power_limit_slider.drag_snap_step = 1.0;
@@ -166,16 +164,10 @@ impl ModeSettingsView {
         adapter_power_limit_slider.automation_id = "Tuning.AdapterPowerLimitSlider".to_string();
 
         let mode_dropdown = SettingDropdownRow {
-            title: "Performance Mode".to_string(),
+            title: String::new(),
             state_text: String::new(),
             is_overridden: false,
-            items: vec![
-                "Eco".into(),
-                "Quiet".into(),
-                "Balanced".into(),
-                "Performance".into(),
-                "Turbo".into(),
-            ],
+            items: Vec::new(),
             selected_index: power_mode_to_index(PowerMode::Balanced),
             min_dropdown_width: 180.0,
             popup_open: false,
@@ -184,7 +176,7 @@ impl ModeSettingsView {
             automation_id: "Tuning.ComboModeSelect".to_string(),
         };
 
-        Self {
+        let mut view = Self {
             title_bar,
             selected_mode: PowerMode::Balanced,
             hardware_tuning_enabled: true,
@@ -232,8 +224,11 @@ impl ModeSettingsView {
             adapter_power_limit_slider,
             adapter_power_limit_status: String::new(),
             verification_text: None,
+            scroll_y: 0.0,
             pending_actions: Vec::new(),
-        }
+        };
+        view.sync_locale(&HwViewContext::default());
+        view
     }
 
     pub fn select_mode_index(&mut self, index: usize) {
@@ -441,7 +436,6 @@ impl ModeSettingsView {
     }
 
     pub fn sync_locale(&mut self, ctx: &HwViewContext) {
-        self.title_bar.title = ctx.tr(StringKey::Tuning).to_string();
         self.mode_dropdown.title = ctx.tr(StringKey::Performance_Mode).to_string();
         self.mode_dropdown.items = PowerMode::ALL
             .iter()
@@ -457,6 +451,8 @@ impl ModeSettingsView {
         self.e_core_max_freq.zero_value_text =
             Some(ctx.tr(StringKey::Frequency_Unlimited).to_string());
         self.gpu_power_cap.title = ctx.tr(StringKey::Power_Limit).to_string();
+        self.adapter_power_limit_slider.title =
+            ctx.tr(StringKey::AC_Adapter_Power_Limit).to_string();
     }
 
     fn windows_power_mode_card_height(&self) -> f32 {
@@ -498,11 +494,19 @@ impl ModeSettingsView {
         }
     }
 
+    fn epo_row_height(&self) -> f32 {
+        if self.intel_epo_status_text.is_empty() {
+            38.0
+        } else {
+            52.0
+        }
+    }
+
     fn global_tuning_card_height(&self) -> f32 {
         let mut h = 44.0;
         if self.tuning_settings_expanded {
             if self.intel_epo_supported {
-                h += 52.0;
+                h += self.epo_row_height();
             }
             if self.thermal_limit_supported {
                 h += 38.0
@@ -533,7 +537,7 @@ impl ModeSettingsView {
             ),
             (
                 GpuModeTile::Dgpu,
-                "dGPU",
+                ctx.tr(StringKey::Advanced_Optimus),
                 "Lucide.CircuitBoard",
                 "Tuning.GpuTile.Dgpu",
             ),
@@ -559,6 +563,42 @@ impl ModeSettingsView {
             tooltip: None,
         })
     }
+
+    const BODY_TOP: f32 = SpacingTokens::TITLE_BAR_HEIGHT + 8.0;
+
+    fn verification(&self) -> Option<(&str, f32)> {
+        let msg = self
+            .verification_text
+            .as_deref()
+            .filter(|msg| !msg.is_empty())?;
+        let width =
+            self.spec().width_dip as f32 - SpacingTokens::WINDOW_CONTENT_MARGIN.horizontal();
+        let lines = crate::views::common::estimate_wrapped_lines(msg, width, 6.8);
+        Some((msg, lines as f32 * 18.0))
+    }
+
+    fn body_height(&self) -> f32 {
+        let mut h = 54.0 + SpacingTokens::MAIN_SECTION_MARGIN;
+        if self.windows_power_mode_supported {
+            h += self.windows_power_mode_card_height() + SpacingTokens::MAIN_SECTION_MARGIN;
+        }
+        h += self.cpu_card_height() + SpacingTokens::MAIN_SECTION_MARGIN;
+        if self.gpu_limits_supported {
+            h += self.gpu_card_height() + SpacingTokens::MAIN_SECTION_MARGIN;
+        }
+        if self.gpu_mux_supported {
+            h += 108.0 + SpacingTokens::MAIN_SECTION_MARGIN;
+        }
+        h += self.global_tuning_card_height();
+        if let Some((_, height)) = self.verification() {
+            h += SpacingTokens::MAIN_SECTION_MARGIN + height;
+        }
+        h
+    }
+
+    fn viewport(&self, bounds: DipRect) -> EditorViewport {
+        EditorViewport::new(bounds, Self::BODY_TOP, self.body_height(), self.scroll_y)
+    }
 }
 
 impl HwViewSurface for ModeSettingsView {
@@ -571,21 +611,17 @@ impl HwViewSurface for ModeSettingsView {
     }
 
     fn measure_height_dip(&self, ctx: &HwViewContext) -> f32 {
-        let mut h = SpacingTokens::TITLE_BAR_HEIGHT + 8.0;
-        h += 54.0 + SpacingTokens::MAIN_SECTION_MARGIN; // mode selector card
-        if self.windows_power_mode_supported {
-            h += self.windows_power_mode_card_height() + SpacingTokens::MAIN_SECTION_MARGIN;
-        }
-        h += self.cpu_card_height() + SpacingTokens::MAIN_SECTION_MARGIN;
-        if self.gpu_limits_supported {
-            h += self.gpu_card_height() + SpacingTokens::MAIN_SECTION_MARGIN;
-        }
-        if self.gpu_mux_supported {
-            h += 108.0 + SpacingTokens::MAIN_SECTION_MARGIN;
-        }
-        h += self.global_tuning_card_height();
-        h += SpacingTokens::WINDOW_FOOTER_MARGIN.vertical() + WindowFooterSurface::desired_height();
-        h.min(ctx.max_work_height_dip())
+        EditorViewport::height(Self::BODY_TOP, self.body_height()).min(ctx.max_work_height_dip())
+    }
+
+    fn handle_mouse_wheel(
+        &mut self,
+        pt: DipPoint,
+        delta: f32,
+        bounds: DipRect,
+        _ctx: &HwViewContext,
+    ) -> bool {
+        self.viewport(bounds).wheel(pt, delta, &mut self.scroll_y)
     }
 
     fn drain_actions(&mut self) -> Vec<HwViewAction> {
@@ -967,7 +1003,9 @@ impl HwViewSurface for ModeSettingsView {
             ctx.tr(StringKey::Tuning),
         )?;
 
-        let mut y = bar.bottom() + 8.0;
+        let viewport = self.viewport(bounds);
+        canvas.push_clip(viewport.rect);
+        let mut y = viewport.rect.y - viewport.scroll.scroll_y;
         let pad = SpacingTokens::CARD_PADDING;
 
         // Mode selector card
@@ -1339,7 +1377,7 @@ impl HwViewSurface for ModeSettingsView {
                         None,
                     )?;
                 }
-                gy += 46.0;
+                gy += self.epo_row_height() - 6.0;
             }
             if self.thermal_limit_supported {
                 draw_separator(canvas, global_card.x + pad, gy, grw, theme)?;
@@ -1471,17 +1509,18 @@ impl HwViewSurface for ModeSettingsView {
         y = global_card.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
 
         // Footer verification text
-        if let Some(ref msg) = self.verification_text {
+        if let Some((msg, height)) = self.verification() {
             let fmt = TextFormatKey::new(
                 TypographyTokens::FONT_FAMILY,
                 TypographyTokens::FONT_SIZE_CAPTION,
                 TextWeight::Normal,
                 loc,
             )
+            .with_wrap(true)
             .with_align(TextAlign::Center, VerticalAlign::Center);
             canvas.draw_text(
                 msg,
-                standard_content_rect(bounds, y, 18.0),
+                standard_content_rect(bounds, y, height),
                 &fmt,
                 theme.text_secondary,
                 None,
@@ -1489,14 +1528,10 @@ impl HwViewSurface for ModeSettingsView {
         }
 
         // Pinned 3-action footer (Reset / Apply / Save)
-        let footer_h = WindowFooterSurface::desired_height();
-        let footer_rect = standard_content_rect(
-            bounds,
-            bounds.bottom() - SpacingTokens::WINDOW_FOOTER_MARGIN.bottom - footer_h,
-            footer_h,
-        );
+        canvas.pop_clip();
+        viewport.draw_scrollbar(canvas, theme)?;
         self.footer_surface(ctx)
-            .draw(canvas, footer_rect, theme, loc)
+            .draw(canvas, viewport.footer, theme, loc)
     }
 }
 
@@ -1592,6 +1627,43 @@ mod tests {
     }
 
     #[test]
+    fn tuning_notice_has_its_own_space_above_the_fixed_footer() {
+        let mut view = ModeSettingsView::new();
+        view.tuning_settings_expanded = true;
+        view.intel_epo_supported = true;
+        let base = view.body_height();
+        view.intel_epo_status_text = "Active".to_string();
+        assert_eq!(view.body_height(), base + 14.0);
+        let notice = preysense_i18n::format_key(
+            Locale::EnUs,
+            StringKey::AdapterPreset_ConfirmRatedAdapter,
+            &["230"],
+        );
+        view.verification_text = Some(notice.clone());
+        let (msg, height) = view.verification().unwrap();
+        assert_eq!(msg, notice);
+        assert!(height >= 36.0);
+        assert_eq!(
+            view.body_height(),
+            base + 14.0 + SpacingTokens::MAIN_SECTION_MARGIN + height
+        );
+        let bounds = DipRect::new(0.0, 0.0, 540.0, 320.0);
+        assert!(view.handle_mouse_wheel(
+            DipPoint::new(60.0, 90.0),
+            -100.0,
+            bounds,
+            &HwViewContext::default()
+        ));
+        let vp = view.viewport(bounds);
+        assert_eq!(
+            vp.rect.y + view.body_height() - vp.scroll.scroll_y,
+            vp.rect.bottom()
+        );
+        assert!(vp.rect.bottom() < vp.footer.y);
+        assert!(view.drain_actions().is_empty());
+    }
+
+    #[test]
     fn spec_uia_and_all_7_locales_match_contract() {
         let view = ModeSettingsView::new();
         assert_eq!(view.spec().width_dip, 540);
@@ -1604,6 +1676,9 @@ mod tests {
                 ..Default::default()
             };
             assert!(!view.title(&ctx).is_empty());
+            let tiles = view.build_gpu_tiles(&ctx);
+            assert_eq!(tiles[2].automation_id, "Tuning.GpuTile.Dgpu");
+            assert_eq!(tiles[2].label, ctx.tr(StringKey::Advanced_Optimus));
             let mut store = UiaTreeStore::new(Default::default(), 1);
             view.register_uia(&mut store, &ctx, PxRect::new(0, 0, 540, 600));
             assert_eq!(

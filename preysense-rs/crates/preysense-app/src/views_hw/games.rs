@@ -67,9 +67,9 @@ impl Default for GamesLibraryView {
 impl GamesLibraryView {
     pub fn new() -> Self {
         let title_bar = super::common::title_bar_for(automation_ids::games::WINDOW);
-        let mut search_box = SearchBox::new("Search games");
+        let mut search_box = SearchBox::new("");
         search_box.inner.automation_id = "Games.SearchBox".to_string();
-        let mut key_box = PasswordBox::new("SteamGridDB API Key");
+        let mut key_box = PasswordBox::new("");
         key_box.automation_id = "Games.SteamGridDbApiKeyBox".to_string();
         Self {
             title_bar,
@@ -385,11 +385,10 @@ impl HwViewSurface for GamesLibraryView {
         let toolbar = standard_content_rect(bounds, bar.bottom() + 10.0, 56.0);
         canvas.fill_rounded_rect(toolbar, RadiiTokens::CARD, theme.card_bg)?;
         let search_w = (toolbar.width - 24.0 - 150.0 - 92.0 - 106.0 - 32.0 - 26.0).max(120.0);
-        self.search_box.draw(
+        ctx.draw_game_search(
+            &self.search_box,
             canvas,
             DipRect::new(toolbar.x + 12.0, toolbar.y + 11.0, search_w, 34.0),
-            theme,
-            loc,
         )?;
         let mut bx = toolbar.x + 12.0 + search_w + 8.0;
         let sort_btn = Button::new(ctx.tr(StringKey::Sort), ButtonVariant::Standard);
@@ -455,26 +454,24 @@ impl HwViewSurface for GamesLibraryView {
 
         // Anchored Library Settings popover
         if self.settings_popover_open {
-            let pop = DipRect::new(
-                toolbar.right() - 280.0,
-                toolbar.bottom() + 4.0,
-                280.0,
-                118.0,
-            );
+            let pop = DipRect::new(toolbar.right() - 280.0, toolbar.bottom() + 4.0, 280.0, 96.0);
             canvas.fill_rounded_rect(pop, RadiiTokens::POPUP, theme.popup_bg)?;
             canvas.stroke_rounded_rect(pop, RadiiTokens::POPUP, theme.popup_border, 1.0)?;
-            self.steam_grid_db_key_box.draw(
-                canvas,
-                DipRect::new(pop.x + 12.0, pop.y + 34.0, pop.width - 24.0, 30.0),
-                theme,
-                loc,
-            )?;
+            let input = DipRect::new(pop.x + 12.0, pop.y + 12.0, pop.width - 24.0, 30.0);
+            let key_box = &self.steam_grid_db_key_box;
+            if key_box.secret().is_empty() {
+                let mut empty = key_box.clone();
+                empty.placeholder = ctx.tr(StringKey::SteamGridDB_API_Key).to_string();
+                empty.draw(canvas, input, theme, loc)?;
+            } else {
+                key_box.draw(canvas, input, theme, loc)?;
+            }
             let mut clear_btn =
                 Button::new(ctx.tr(StringKey::Clear_Cache), ButtonVariant::Standard);
             clear_btn.icon_key = Some("Lucide.RotateCcw");
             clear_btn.draw(
                 canvas,
-                DipRect::new(pop.x + 12.0, pop.y + 76.0, pop.width - 24.0, 30.0),
+                DipRect::new(pop.x + 12.0, input.bottom() + 12.0, pop.width - 24.0, 30.0),
                 theme,
                 loc,
             )?;

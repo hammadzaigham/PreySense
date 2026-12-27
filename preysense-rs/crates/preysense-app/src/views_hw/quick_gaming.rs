@@ -34,7 +34,7 @@ use crate::window_specs::WindowSurfaceId;
 
 use super::artwork_cache::PortraitArtworkCache;
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, draw_clamped_portrait_grid,
+    EditorViewport, HwViewAction, HwViewContext, HwViewSurface, draw_clamped_portrait_grid,
     draw_localized_title_bar, finish_uia_root, push_close_button_uia, push_uia_node,
     standard_content_rect,
 };
@@ -66,6 +66,7 @@ pub struct QuickGamingView {
     pub pl2_row: CpuPowerLimitSliderRow,
     pub status_text: Option<String>,
     pub show_retry: bool,
+    tuning_scroll_y: f32,
     pending_actions: Vec<HwViewAction>,
 }
 
@@ -76,9 +77,21 @@ impl Default for QuickGamingView {
 }
 
 impl QuickGamingView {
+    const TUNING_CARD_HEIGHT: f32 = 2.0 * SpacingTokens::CARD_PADDING + 204.0 + 38.0;
+
+    fn tuning_viewport(&self, bounds: DipRect) -> EditorViewport {
+        EditorViewport::with_footer_height(
+            bounds,
+            SpacingTokens::TITLE_BAR_HEIGHT + 14.0,
+            Self::TUNING_CARD_HEIGHT,
+            self.tuning_scroll_y,
+            SpacingTokens::STANDARD_ACTION_HEIGHT,
+        )
+    }
+
     pub fn new() -> Self {
         let title_bar = super::common::title_bar_for(automation_ids::games::QUICK_GAMING_WINDOW);
-        let mut search_box = SearchBox::new("Search games");
+        let mut search_box = SearchBox::new("");
         search_box.inner.automation_id = "QuickGaming.Search".to_string();
         let mut pl1_row = CpuPowerLimitSliderRow::new("PL1", None, true);
         pl1_row.slider.automation_id = "QuickGaming.Pl1".to_string();
@@ -108,6 +121,7 @@ impl QuickGamingView {
             pl2_row,
             status_text: None,
             show_retry: false,
+            tuning_scroll_y: 0.0,
             pending_actions: Vec::new(),
         }
     }
@@ -140,6 +154,7 @@ impl QuickGamingView {
 
     pub fn enter_tuning_mode(&mut self, game_id: String, draft: GameConfigDraft, now: Instant) {
         self.mode = QuickGamingMode::Tuning;
+        self.tuning_scroll_y = 0.0;
         self.controller.set_active(false, now);
         self.active_game_id = Some(game_id.clone());
         self.active_preview_card = PortraitGameCard::new(
@@ -293,8 +308,26 @@ impl HwViewSurface for QuickGamingView {
                 );
                 (chrome_h + metrics.viewport_height_dip as f32).min(ctx.max_work_height_dip())
             }
-            QuickGamingMode::Tuning => 480.0_f32.min(ctx.max_work_height_dip()),
+            QuickGamingMode::Tuning => (SpacingTokens::TITLE_BAR_HEIGHT
+                + 14.0
+                + Self::TUNING_CARD_HEIGHT
+                + SpacingTokens::WINDOW_FOOTER_MARGIN.vertical()
+                + SpacingTokens::STANDARD_ACTION_HEIGHT)
+                .min(ctx.max_work_height_dip()),
         }
+    }
+
+    fn handle_mouse_wheel(
+        &mut self,
+        pt: DipPoint,
+        delta: f32,
+        bounds: DipRect,
+        _ctx: &HwViewContext,
+    ) -> bool {
+        self.mode == QuickGamingMode::Tuning
+            && self
+                .tuning_viewport(bounds)
+                .wheel(pt, delta, &mut self.tuning_scroll_y)
     }
 
     fn drain_actions(&mut self) -> Vec<HwViewAction> {
@@ -420,7 +453,7 @@ impl HwViewSurface for QuickGamingView {
         match self.mode {
             QuickGamingMode::Launcher => {
                 let search = standard_content_rect(bounds, bar.bottom() + 14.0, 34.0);
-                self.search_box.draw(canvas, search, theme, loc)?;
+                ctx.draw_game_search(&self.search_box, canvas, search)?;
                 let origin = DipPoint::new(
                     bounds.x + (bounds.width - self.grid.layout.grid_content_width()) * 0.5,
                     search.bottom() + 12.0,
@@ -430,7 +463,13 @@ impl HwViewSurface for QuickGamingView {
             }
             QuickGamingMode::Tuning => {
                 let pad = SpacingTokens::CARD_PADDING;
-                let card = standard_content_rect(bounds, bar.bottom() + 14.0, 360.0);
+                let viewport = self.tuning_viewport(bounds);
+                canvas.push_clip(viewport.rect);
+                let card = standard_content_rect(
+                    bounds,
+                    viewport.rect.y - viewport.scroll.scroll_y,
+                    Self::TUNING_CARD_HEIGHT,
+                );
                 canvas.fill_rounded_rect(card, RadiiTokens::CARD, theme.card_bg)?;
                 self.active_preview_card.draw(
                     canvas,
@@ -502,23 +541,15 @@ impl HwViewSurface for QuickGamingView {
                         loc,
                     )?;
                 }
+                canvas.pop_clip();
+                viewport.draw_scrollbar(canvas, theme)?;
                 let mut save = Button::new(
                     ctx.tr(StringKey::Save_To_Game_Profile),
                     ButtonVariant::Primary,
                 );
                 save.icon_key = Some("Lucide.Save");
                 save.state.disabled = !self.tuning_editor.as_ref().is_some_and(|e| e.is_dirty());
-                save.draw(
-                    canvas,
-                    DipRect::new(
-                        card.x,
-                        card.bottom() + 10.0,
-                        card.width,
-                        SpacingTokens::STANDARD_ACTION_HEIGHT,
-                    ),
-                    theme,
-                    loc,
-                )?;
+                save.draw(canvas, viewport.footer, theme, loc)?;
             }
         }
         Ok(())

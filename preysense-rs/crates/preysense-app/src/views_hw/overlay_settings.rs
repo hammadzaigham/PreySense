@@ -16,7 +16,7 @@ use preysense_i18n::{Locale, StringKey};
 use preysense_ui::controls::{
     RectangularSwitch, SettingDropdownRow, SettingSliderRow, SettingSwitchRow, WindowTitleBar,
 };
-use preysense_ui::dpi::{DipRect, PxRect};
+use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
 use preysense_ui::renderer::{Canvas, RenderError};
 use preysense_ui::theme::{RadiiTokens, SpacingTokens};
 use preysense_ui::uia::{UiaControlKind, UiaRangeState, UiaTreeStore};
@@ -26,9 +26,9 @@ use crate::overlay_settings_state::{OVERLAY_THEME_DROPDOWN_MIN_WIDTH_DIP, Overla
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, OverlayHorizontalAnchor, OverlayMetricSlot,
-    OverlayOrientation, OverlayVerticalAnchor, draw_localized_title_bar, draw_separator,
-    finish_uia_root, push_close_button_uia, push_uia_node, standard_content_rect,
+    EditorViewport, HwViewAction, HwViewContext, HwViewSurface, OverlayHorizontalAnchor,
+    OverlayMetricSlot, OverlayOrientation, OverlayVerticalAnchor, draw_localized_title_bar,
+    draw_separator, finish_uia_root, push_close_button_uia, push_uia_node, standard_content_rect,
 };
 use super::metrics::MAX_OVERLAY_METRIC_SLOTS;
 
@@ -97,6 +97,7 @@ pub struct OverlaySettingsView {
     pub show_headers: bool,
     pub show_labels: bool,
     pub slots: Vec<OverlayMetricSlot>,
+    scroll_y: f32,
     pending_actions: Vec<HwViewAction>,
 }
 
@@ -107,6 +108,23 @@ impl Default for OverlaySettingsView {
 }
 
 impl OverlaySettingsView {
+    const CARD_HEIGHT: f32 = 2.0 * SpacingTokens::CARD_PADDING
+            + 42.0 // theme
+            + 3.0 * 56.0 // scale and opacity
+            + 12.0 // separator
+            + 5.0 * 32.0 // visibility switches
+            + 52.0; // entry gap
+
+    fn viewport(&self, bounds: DipRect) -> EditorViewport {
+        EditorViewport::with_footer_height(
+            bounds,
+            SpacingTokens::TITLE_BAR_HEIGHT + SpacingTokens::WINDOW_CONTENT_MARGIN.top,
+            Self::CARD_HEIGHT,
+            self.scroll_y,
+            0.0,
+        )
+    }
+
     pub fn new() -> Self {
         let title_bar = super::common::title_bar_for(automation_ids::overlay::SETTINGS_WINDOW);
 
@@ -191,6 +209,7 @@ impl OverlaySettingsView {
             show_headers: true,
             show_labels: true,
             slots: Vec::new(),
+            scroll_y: 0.0,
             pending_actions: Vec::new(),
         }
     }
@@ -279,8 +298,18 @@ impl HwViewSurface for OverlaySettingsView {
     fn measure_height_dip(&self, ctx: &HwViewContext) -> f32 {
         let total = SpacingTokens::TITLE_BAR_HEIGHT
             + SpacingTokens::WINDOW_CONTENT_MARGIN.vertical()
-            + 520.0;
+            + Self::CARD_HEIGHT;
         total.min(ctx.max_work_height_dip())
+    }
+
+    fn handle_mouse_wheel(
+        &mut self,
+        pt: DipPoint,
+        delta: f32,
+        bounds: DipRect,
+        _ctx: &HwViewContext,
+    ) -> bool {
+        self.viewport(bounds).wheel(pt, delta, &mut self.scroll_y)
     }
 
     fn drain_actions(&mut self) -> Vec<HwViewAction> {
@@ -434,13 +463,12 @@ impl HwViewSurface for OverlaySettingsView {
             ctx.tr(StringKey::Overlay_Settings),
         )?;
 
-        let card_h =
-            (bounds.bottom() - bar.bottom() - SpacingTokens::WINDOW_CONTENT_MARGIN.vertical())
-                .max(240.0);
+        let viewport = self.viewport(bounds);
+        canvas.push_clip(viewport.rect);
         let card = standard_content_rect(
             bounds,
-            bar.bottom() + SpacingTokens::WINDOW_CONTENT_MARGIN.top,
-            card_h,
+            viewport.rect.y - viewport.scroll.scroll_y,
+            Self::CARD_HEIGHT,
         );
         canvas.fill_rounded_rect(card, RadiiTokens::CARD, theme.card_bg)?;
         let rw = card.width - pad * 2.0;
@@ -522,7 +550,8 @@ impl HwViewSurface for OverlaySettingsView {
             theme,
             loc,
         )?;
-        Ok(())
+        canvas.pop_clip();
+        viewport.draw_scrollbar(canvas, theme)
     }
 }
 

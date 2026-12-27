@@ -13,7 +13,7 @@ use preysense_i18n::StringKey;
 use preysense_ui::controls::{
     SettingSliderRow, SettingValueRow, WindowFooterSurface, WindowTitleBar,
 };
-use preysense_ui::dpi::{DipRect, PxRect};
+use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
 use preysense_ui::renderer::{
     Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign,
 };
@@ -25,8 +25,9 @@ use crate::fan_editor_state::{DISABLED_TRIP_CELSIUS, clamp_stage_11_ceiling};
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, NativeEcStageRecord, draw_localized_title_bar,
-    finish_uia_root, push_close_button_uia, push_uia_node, standard_content_rect,
+    EditorViewport, HwViewAction, HwViewContext, HwViewSurface, NativeEcStageRecord,
+    draw_localized_title_bar, finish_uia_root, push_close_button_uia, push_uia_node,
+    standard_content_rect,
 };
 
 /// Firmware qualification gate controlling Stage 11 independent ceiling editability.
@@ -84,6 +85,7 @@ pub struct NativeEcStageEditorView {
     pub active_stage_index: Option<usize>,
     pub transition_delay_slider: SettingSliderRow,
     pub validation_error: Option<String>,
+    scroll_y: f32,
     pending_actions: Vec<HwViewAction>,
 }
 
@@ -138,13 +140,11 @@ impl NativeEcStageEditorView {
             term.gpu_target_rpm = clamp_stage_11_ceiling(term.gpu_target_rpm, max_gpu);
         }
 
-        let mut transition_delay_slider =
-            SettingSliderRow::new("Transition Delay", 0.0, 254.0, 0.0);
+        let mut transition_delay_slider = SettingSliderRow::new("", 0.0, 254.0, 0.0);
         transition_delay_slider.small_change = 1.0;
         transition_delay_slider.large_change = 10.0;
         transition_delay_slider.drag_snap_step = 1.0;
         transition_delay_slider.unit = "s".to_string();
-        transition_delay_slider.zero_value_text = Some("Off".to_string());
         transition_delay_slider.automation_id = "Fans.NativeTransitionDelaySlider".to_string();
 
         Self {
@@ -157,6 +157,7 @@ impl NativeEcStageEditorView {
             active_stage_index: None,
             transition_delay_slider,
             validation_error: None,
+            scroll_y: 0.0,
             pending_actions: Vec::new(),
         }
     }
@@ -353,8 +354,9 @@ impl NativeEcStageEditorView {
         } else {
             format!("{delay_s}s")
         };
+        let rpm = ctx.tr(StringKey::RPM);
         format!(
-            "{stage_label}   CPU {}°/{}° {} RPM   GPU {}°/{}° {} RPM   {}: {delay_value}",
+            "{stage_label}   CPU {}°/{}° {} {rpm}   GPU {}°/{}° {} {rpm}   {}: {delay_value}",
             stage.cpu_rise_c,
             stage.cpu_fall_c,
             stage.cpu_target_rpm,
@@ -395,6 +397,17 @@ impl NativeEcStageEditorView {
             custom_gpu_ceiling_rpm: custom_gpu,
         });
     }
+
+    const BODY_TOP: f32 = SpacingTokens::TITLE_BAR_HEIGHT + 12.0;
+
+    fn body_height(&self) -> f32 {
+        // Stage table, RPM controls and transition delay.
+        self.stages.len() as f32 * 24.0 + 8.0 + 10.0 + 42.0 + 50.0
+    }
+
+    fn viewport(&self, bounds: DipRect) -> EditorViewport {
+        EditorViewport::new(bounds, Self::BODY_TOP, self.body_height(), self.scroll_y)
+    }
 }
 
 impl HwViewSurface for NativeEcStageEditorView {
@@ -407,14 +420,17 @@ impl HwViewSurface for NativeEcStageEditorView {
     }
 
     fn measure_height_dip(&self, ctx: &HwViewContext) -> f32 {
-        let rows_h = self.stages.len() as f32 * 24.0;
-        let total = SpacingTokens::TITLE_BAR_HEIGHT
-            + 44.0 // headers
-            + rows_h
-            + 128.0 // 2x3 SettingValueRow grid + transition delay slider
-            + SpacingTokens::WINDOW_FOOTER_MARGIN.vertical()
-            + WindowFooterSurface::desired_height();
-        total.min(ctx.max_work_height_dip())
+        EditorViewport::height(Self::BODY_TOP, self.body_height()).min(ctx.max_work_height_dip())
+    }
+
+    fn handle_mouse_wheel(
+        &mut self,
+        pt: DipPoint,
+        delta: f32,
+        bounds: DipRect,
+        _ctx: &HwViewContext,
+    ) -> bool {
+        self.viewport(bounds).wheel(pt, delta, &mut self.scroll_y)
     }
 
     fn drain_actions(&mut self) -> Vec<HwViewAction> {
@@ -589,9 +605,11 @@ impl HwViewSurface for NativeEcStageEditorView {
             ctx.tr(StringKey::Advanced_Stage_Editor),
         )?;
 
+        let viewport = self.viewport(bounds);
+        canvas.push_clip(viewport.rect);
         let table_rect = standard_content_rect(
             bounds,
-            bar.bottom() + 12.0,
+            viewport.rect.y - viewport.scroll.scroll_y,
             self.stages.len() as f32 * 24.0 + 8.0,
         );
         canvas.fill_rounded_rect(table_rect, RadiiTokens::CARD, theme.elevated_card_bg)?;
@@ -632,14 +650,14 @@ impl HwViewSurface for NativeEcStageEditorView {
             (
                 ctx.tr(StringKey::Native_Cpu_Rpm),
                 stage.cpu_target_rpm.to_string(),
-                "RPM",
+                ctx.tr(StringKey::RPM),
                 perms.cpu_rpm,
                 "Fans.NativeCpuRpmRow",
             ),
             (
                 ctx.tr(StringKey::Native_Gpu_Rpm),
                 stage.gpu_target_rpm.to_string(),
-                "RPM",
+                ctx.tr(StringKey::RPM),
                 perms.gpu_rpm,
                 "Fans.NativeGpuRpmRow",
             ),
@@ -682,13 +700,9 @@ impl HwViewSurface for NativeEcStageEditorView {
         let footer = WindowFooterSurface {
             buttons: vec![save_btn],
         };
-        let fh = WindowFooterSurface::desired_height();
-        let fr = standard_content_rect(
-            bounds,
-            bounds.bottom() - SpacingTokens::WINDOW_FOOTER_MARGIN.bottom - fh,
-            fh,
-        );
-        footer.draw(canvas, fr, theme, loc)
+        canvas.pop_clip();
+        viewport.draw_scrollbar(canvas, theme)?;
+        footer.draw(canvas, viewport.footer, theme, loc)
     }
 }
 
@@ -802,8 +816,9 @@ mod tests {
                 preysense_i18n::format_key(locale, StringKey::Native_Stage_Row_Format, &["4"]);
             let row = NativeEcStageEditorView::format_stage_row_text(4, &stage, &ctx);
             assert!(row.starts_with(&expected_stage));
-            assert!(row.contains("2800 RPM"));
-            assert!(row.contains("2600 RPM"));
+            let rpm = ctx.tr(StringKey::RPM);
+            assert!(row.contains(&format!("2800 {rpm}")));
+            assert!(row.contains(&format!("2600 {rpm}")));
             assert!(row.contains(ctx.tr(StringKey::Native_Transition_Delay)));
             assert!(row.contains(ctx.tr(StringKey::Off)));
         }

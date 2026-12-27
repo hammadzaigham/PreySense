@@ -7,6 +7,7 @@ use preysense_contracts::{
 };
 use preysense_core::games::{GameProfile, GameStorePlatform};
 use preysense_i18n::{Locale, StringKey};
+use preysense_ui::controls::{ScrollViewState, WindowFooterSurface};
 use preysense_ui::dpi::{DipPoint, DipRect, DipSize, DpiScale, PxRect};
 use preysense_ui::renderer::{
     Canvas, DashboardRenderer, RenderError, RendererBackendMode, TextAlign, TextFormatKey,
@@ -54,6 +55,21 @@ impl HwViewContext {
 
     pub fn tr(&self, key: StringKey) -> &'static str {
         preysense_i18n::get(self.locale, key)
+    }
+
+    pub fn draw_game_search(
+        &self,
+        search: &preysense_ui::controls::SearchBox,
+        canvas: &mut Canvas<'_>,
+        rect: DipRect,
+    ) -> Result<(), RenderError> {
+        if search.inner.text().is_empty() {
+            let mut empty = search.clone();
+            empty.inner.placeholder = self.tr(StringKey::Search_games).to_string();
+            empty.draw(canvas, rect, &self.theme, self.locale_code())
+        } else {
+            search.draw(canvas, rect, &self.theme, self.locale_code())
+        }
     }
 
     pub fn max_work_height_dip(&self) -> f32 {
@@ -522,6 +538,80 @@ pub fn standard_content_rect(window_bounds: DipRect, top_y: f32, height: f32) ->
         (window_bounds.width - SpacingTokens::WINDOW_CONTENT_MARGIN.horizontal()).max(0.0),
         height.max(0.0),
     )
+}
+
+/// The editor body scrolls between fixed navigation and footer controls.
+pub(super) struct EditorViewport {
+    pub rect: DipRect,
+    pub footer: DipRect,
+    pub scroll: ScrollViewState,
+}
+
+impl EditorViewport {
+    pub fn height(top: f32, content_height: f32) -> f32 {
+        top + content_height
+            + SpacingTokens::WINDOW_FOOTER_MARGIN.vertical()
+            + WindowFooterSurface::desired_height()
+    }
+
+    pub fn new(bounds: DipRect, top: f32, content_height: f32, offset: f32) -> Self {
+        Self::with_footer_height(
+            bounds,
+            top,
+            content_height,
+            offset,
+            WindowFooterSurface::desired_height(),
+        )
+    }
+
+    pub fn with_footer_height(
+        bounds: DipRect,
+        top: f32,
+        content_height: f32,
+        offset: f32,
+        footer_h: f32,
+    ) -> Self {
+        let (gap, bottom) = if footer_h > 0.0 {
+            let margin = SpacingTokens::WINDOW_FOOTER_MARGIN;
+            (margin.top, margin.bottom)
+        } else {
+            (0.0, SpacingTokens::WINDOW_CONTENT_MARGIN.bottom)
+        };
+        let footer = standard_content_rect(bounds, bounds.bottom() - bottom - footer_h, footer_h);
+        let y = bounds.y + top;
+        let rect = DipRect::new(bounds.x, y, bounds.width, (footer.y - gap - y).max(0.0));
+        let mut scroll = ScrollViewState {
+            scroll_y: offset,
+            viewport_height: rect.height,
+            content_height,
+        };
+        scroll.scroll_by(0.0);
+        Self {
+            rect,
+            footer,
+            scroll,
+        }
+    }
+
+    pub fn wheel(mut self, pt: DipPoint, delta: f32, offset: &mut f32) -> bool {
+        if !self.rect.contains(pt) {
+            return false;
+        }
+        let before = self.scroll.scroll_y;
+        self.scroll.scroll_by(-delta * 48.0);
+        *offset = self.scroll.scroll_y;
+        before != *offset
+    }
+
+    pub fn draw_scrollbar(
+        &self,
+        canvas: &mut Canvas<'_>,
+        theme: &ThemeTokens,
+    ) -> Result<(), RenderError> {
+        let track = DipRect::new(self.rect.right() - 10.0, self.rect.y, 8.0, self.rect.height);
+        self.scroll
+            .draw_scrollbar(canvas, track, theme, false, false)
+    }
 }
 
 /// Draws a standard section heading row inside a card.

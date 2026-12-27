@@ -68,6 +68,9 @@ struct UpdateLayout {
     content_height: f32,
     footer_rect: Option<DipRect>,
     status_card: DipRect,
+    status_icon: &'static str,
+    status_title: &'static str,
+    status_detail: Option<(DipRect, String)>,
     meta_rect: Option<DipRect>,
     notes_card: Option<DipRect>,
     notes_header: DipRect,
@@ -173,25 +176,28 @@ impl UpdateWindowView {
         }
     }
 
-    fn status_copy<'a>(&'a self, ctx: &'a ViewContext) -> (&'static str, &'a str, String) {
+    fn download_total(&self) -> Option<u64> {
+        self.snapshot
+            .total_bytes
+            .filter(|&total| self.snapshot.state == UpdateState::Downloading && total > 0)
+    }
+
+    fn status_copy(&self, ctx: &ViewContext) -> (&'static str, &'static str, String) {
         match self.snapshot.state {
             UpdateState::Idle | UpdateState::Checking => (
                 "Lucide.RefreshCw",
                 ctx.tr(StringKey::Update_Checking),
-                ctx.tr(StringKey::Update_Checking_Subtitle).to_string(),
+                String::new(),
             ),
             UpdateState::UpToDate => (
                 "Lucide.Check",
                 ctx.tr(StringKey::Update_Up_To_Date),
-                ctx.tr_fmt(
-                    StringKey::Update_Version_Is_Latest_0,
-                    &[&self.snapshot.current_version],
-                ),
+                self.snapshot.current_version.clone(),
             ),
             UpdateState::UpdateAvailable => (
                 "Lucide.Download",
                 ctx.tr(StringKey::Update_Available),
-                ctx.tr(StringKey::Update_Available_Subtitle).to_string(),
+                String::new(),
             ),
             UpdateState::Downloading => (
                 "Lucide.Download",
@@ -281,10 +287,20 @@ impl UpdateWindowView {
             UpdateState::Checking | UpdateState::Downloading | UpdateState::Verifying
         );
 
-        let status_h = cp * 2.0 + 48.0 + if show_meta { 28.0 } else { 0.0 };
+        let (status_icon, status_title, detail) = self.status_copy(ctx);
+        let status_w = inner_w - 30.0;
+        let detail_h = if detail.is_empty() {
+            0.0
+        } else {
+            estimate_wrapped_lines(&detail, status_w, 7.2) as f32 * 20.0
+        };
+        let status_h = cp * 2.0 + 22.0 + detail_h + if show_meta { 22.0 } else { 0.0 };
         let notes_text = render_blocks_text(&self.parsed_blocks);
-        let notes_text_h =
-            (estimate_wrapped_lines(&notes_text, inner_w, 6.8) as f32 * 18.0).clamp(36.0, 210.0);
+        let notes_text_h = if notes_text.trim().is_empty() {
+            0.0
+        } else {
+            estimate_wrapped_lines(&notes_text, inner_w, 6.8) as f32 * 18.0
+        };
         let links = self.safe_links();
         let links_h = if links.is_empty() {
             0.0
@@ -292,11 +308,27 @@ impl UpdateWindowView {
             24.0 * links.len() as f32
         };
         let notes_h = if show_notes {
-            cp * 2.0 + 24.0 + 6.0 + notes_text_h + links_h
+            cp * 2.0
+                + 22.0
+                + if notes_text_h > 0.0 {
+                    6.0 + notes_text_h
+                } else {
+                    0.0
+                }
+                + links_h
         } else {
             0.0
         };
-        let progress_h = if show_progress { cp * 2.0 + 30.0 } else { 0.0 };
+        let progress_h = if show_progress {
+            cp * 2.0
+                + if self.download_total().is_some() {
+                    30.0
+                } else {
+                    6.0
+                }
+        } else {
+            0.0
+        };
 
         let mut content_height = 8.0 + status_h;
         if show_notes {
@@ -334,23 +366,30 @@ impl UpdateWindowView {
             (scroll_bottom - SpacingTokens::TITLE_BAR_HEIGHT).max(0.0),
         );
 
-        let oy = SpacingTokens::TITLE_BAR_HEIGHT - self.scroll.scroll_y;
+        let offset = self
+            .scroll
+            .scroll_y
+            .min((content_height - scroll_viewport.height).max(0.0));
+        let oy = SpacingTokens::TITLE_BAR_HEIGHT - offset;
         let status_card = DipRect::new(pad_x, 8.0 + oy, card_w, status_h);
-        let meta_rect = show_meta.then(|| {
-            DipRect::new(
-                status_card.x + cp + 30.0,
-                status_card.y + cp + 50.0,
-                inner_w - 30.0,
-                22.0,
-            )
-        });
+        let status_x = status_card.x + cp + 30.0;
+        let detail_y = status_card.y + cp + 22.0;
+        let status_detail = (detail_h > 0.0)
+            .then_some((DipRect::new(status_x, detail_y, status_w, detail_h), detail));
+        let meta_rect =
+            show_meta.then(|| DipRect::new(status_x, detail_y + detail_h, status_w, 22.0));
         let mut y = status_card.bottom();
         let (notes_card, notes_header, view_full_btn, notes_body, link_rects) = if show_notes {
             y += SpacingTokens::MAIN_SECTION_MARGIN;
             let nc = DipRect::new(pad_x, y, card_w, notes_h);
             let nh = DipRect::new(nc.x + cp, nc.y + cp, inner_w, 22.0);
-            let vf = DipRect::new(nh.right() - 140.0, nh.y, 140.0, 22.0);
-            let nb = DipRect::new(nc.x + cp, nh.bottom() + 6.0, inner_w, notes_text_h);
+            let vf = DipRect::new(nh.center_x(), nh.y, inner_w * 0.5, 22.0);
+            let nb = DipRect::new(
+                nc.x + cp,
+                nh.bottom() + if notes_text_h > 0.0 { 6.0 } else { 0.0 },
+                inner_w,
+                notes_text_h,
+            );
             let mut lrs = Vec::with_capacity(links.len());
             for (i, (label, url)) in links.into_iter().enumerate() {
                 lrs.push(UpdateLinkTarget {
@@ -411,6 +450,9 @@ impl UpdateWindowView {
                 content_height,
                 footer_rect,
                 status_card,
+                status_icon,
+                status_title,
+                status_detail,
                 meta_rect,
                 notes_card,
                 notes_header,
@@ -532,15 +574,13 @@ impl NativeView for UpdateWindowView {
 
         if l.progress_card.is_some() {
             let pct = self
-                .snapshot
-                .total_bytes
-                .filter(|&t| t > 0)
+                .download_total()
                 .map(|t| (self.snapshot.bytes_received as f64 * 100.0 / t as f64).clamp(0.0, 100.0))
                 .unwrap_or(0.0);
             frame.controls.push(ControlRecord::progress(
                 id,
                 "Update.Progress",
-                ctx.tr(StringKey::Update_Downloading),
+                l.status_title,
                 l.progress_bar_rect,
                 pct,
                 100.0,
@@ -548,6 +588,7 @@ impl NativeView for UpdateWindowView {
             id += 1;
         }
 
+        frame.clip_content_controls(l.scroll_viewport);
         let (sec_lbl, skip_lbl, pri_lbl) = self.footer_labels(ctx);
         if let (Some(sr), Some(lbl)) = (l.secondary_rect, sec_lbl) {
             frame.controls.push(ControlRecord::button(
@@ -601,7 +642,6 @@ impl NativeView for UpdateWindowView {
 
         // Status card
         canvas.fill_rounded_rect(l.status_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
-        let (icon_key, title_txt, sub_txt) = self.status_copy(ctx);
         let icon_color = match self.snapshot.state {
             UpdateState::UpToDate | UpdateState::ReadyToInstall => ctx.theme.success_text,
             UpdateState::Failed => ctx.theme.warning_text,
@@ -609,9 +649,9 @@ impl NativeView for UpdateWindowView {
             _ => ctx.theme.accent,
         };
         let cp = SpacingTokens::CARD_PADDING;
-        ThemedIcon::stroke(icon_key).draw(
+        ThemedIcon::stroke(l.status_icon).draw(
             canvas,
-            DipRect::new(l.status_card.x + cp, l.status_card.y + cp + 4.0, 20.0, 20.0),
+            DipRect::new(l.status_card.x + cp, l.status_card.y + cp + 1.0, 20.0, 20.0),
             icon_color,
         )?;
         let title_fmt = TextFormatKey::new(
@@ -621,7 +661,7 @@ impl NativeView for UpdateWindowView {
             ctx.locale.code(),
         );
         canvas.draw_text(
-            title_txt,
+            l.status_title,
             DipRect::new(
                 l.status_card.x + cp + 30.0,
                 l.status_card.y + cp,
@@ -632,20 +672,17 @@ impl NativeView for UpdateWindowView {
             ctx.theme.text_primary,
             None,
         )?;
-        draw_wrapped_text(
-            canvas,
-            DipRect::new(
-                l.status_card.x + cp + 30.0,
-                l.status_card.y + cp + 22.0,
-                l.status_card.width - cp * 2.0 - 30.0,
-                28.0,
-            ),
-            &sub_txt,
-            TypographyTokens::FONT_SIZE_BODY,
-            TextWeight::Normal,
-            ctx.theme.text_secondary,
-            ctx,
-        )?;
+        if let Some((rect, detail)) = &l.status_detail {
+            draw_wrapped_text(
+                canvas,
+                *rect,
+                detail,
+                TypographyTokens::FONT_SIZE_BODY,
+                TextWeight::Normal,
+                ctx.theme.text_secondary,
+                ctx,
+            )?;
+        }
         if let (Some(mr), Some(rel)) = (l.meta_rect, self.snapshot.release.as_ref()) {
             let meta = format!(
                 "{}  →  v{}{}",
@@ -673,7 +710,7 @@ impl NativeView for UpdateWindowView {
                 DipRect::new(
                     l.notes_header.x,
                     l.notes_header.y,
-                    (l.notes_header.width - 144.0).max(40.0),
+                    (l.view_full_btn.x - l.notes_header.x - 4.0).max(0.0),
                     l.notes_header.height,
                 ),
                 None,
@@ -697,15 +734,17 @@ impl NativeView for UpdateWindowView {
                 ctx.theme.accent,
                 None,
             )?;
-            draw_wrapped_text(
-                canvas,
-                l.notes_body,
-                &render_blocks_text(&self.parsed_blocks),
-                TypographyTokens::FONT_SIZE_BODY,
-                TextWeight::Normal,
-                ctx.theme.text_primary,
-                ctx,
-            )?;
+            if !l.notes_body.is_empty() {
+                draw_wrapped_text(
+                    canvas,
+                    l.notes_body,
+                    &render_blocks_text(&self.parsed_blocks),
+                    TypographyTokens::FONT_SIZE_BODY,
+                    TextWeight::Normal,
+                    ctx.theme.text_primary,
+                    ctx,
+                )?;
+            }
             let row_link_fmt = TextFormatKey::new(
                 TypographyTokens::FONT_FAMILY,
                 TypographyTokens::FONT_SIZE_CAPTION,
@@ -730,9 +769,7 @@ impl NativeView for UpdateWindowView {
             canvas.fill_rounded_rect(pc, RadiiTokens::CARD, ctx.theme.card_bg)?;
             canvas.fill_rounded_rect(l.progress_bar_rect, 3.0, ctx.theme.control_track)?;
             let frac = self
-                .snapshot
-                .total_bytes
-                .filter(|&t| t > 0)
+                .download_total()
                 .map(|t| (self.snapshot.bytes_received as f32 / t as f32).clamp(0.0, 1.0))
                 .unwrap_or(0.35);
             canvas.fill_rounded_rect(
@@ -745,43 +782,40 @@ impl NativeView for UpdateWindowView {
                 3.0,
                 ctx.theme.accent,
             )?;
-            let left_txt = match self.snapshot.total_bytes {
-                Some(t) if t > 0 => format!(
+            if let Some(total) = self.download_total() {
+                let left_txt = format!(
                     "{} / {} ({:.0}%)",
                     Self::format_bytes(self.snapshot.bytes_received),
-                    Self::format_bytes(t),
+                    Self::format_bytes(total),
                     frac * 100.0
-                ),
-                _ => match self.snapshot.state {
-                    UpdateState::Verifying => ctx.tr(StringKey::Update_Verifying_Short).to_string(),
-                    _ => ctx.tr(StringKey::Update_Checking_Short).to_string(),
-                },
-            };
-            let p_fmt = TextFormatKey::new(
-                TypographyTokens::FONT_FAMILY,
-                TypographyTokens::FONT_SIZE_CAPTION,
-                TextWeight::Normal,
-                ctx.locale.code(),
-            )
-            .with_tabular(true);
-            canvas.draw_text(
-                &left_txt,
-                DipRect::new(
-                    l.progress_bar_rect.x,
-                    l.progress_bar_rect.bottom() + 6.0,
-                    l.progress_bar_rect.width,
-                    18.0,
-                ),
-                &p_fmt,
-                ctx.theme.text_secondary,
-                None,
-            )?;
+                );
+                let p_fmt = TextFormatKey::new(
+                    TypographyTokens::FONT_FAMILY,
+                    TypographyTokens::FONT_SIZE_CAPTION,
+                    TextWeight::Normal,
+                    ctx.locale.code(),
+                )
+                .with_tabular(true);
+                canvas.draw_text(
+                    &left_txt,
+                    DipRect::new(
+                        l.progress_bar_rect.x,
+                        l.progress_bar_rect.bottom() + 6.0,
+                        l.progress_bar_rect.width,
+                        18.0,
+                    ),
+                    &p_fmt,
+                    ctx.theme.text_secondary,
+                    None,
+                )?;
+            }
         }
 
         canvas.pop_clip();
         let mut sc = self.scroll;
         sc.viewport_height = l.scroll_viewport.height;
         sc.content_height = l.content_height;
+        sc.scroll_by(0.0);
         draw_scrollbar_if_needed(canvas, l.scroll_viewport, sc, ctx)?;
 
         if let Some(fr) = l.footer_rect {
@@ -929,6 +963,44 @@ mod tests {
     use preysense_ui::theme::ThemeTokens;
 
     #[test]
+    fn compact_status_keeps_safety_details_and_progress_inside_their_cards() {
+        let pad = SpacingTokens::CARD_PADDING;
+        for locale in Locale::ALL {
+            let ctx = ViewContext::new(WindowSurfaceId::Update, ThemeTokens::default(), locale);
+            let mut view = UpdateWindowView::default();
+            view.snapshot.state = UpdateState::Checking;
+            view.scroll.scroll_y = 400.0;
+            let (_, checking) = view.compute_layout(&ctx, 900.0);
+            assert!(checking.status_detail.is_none());
+            assert_eq!(checking.status_card.y, checking.scroll_viewport.y + 8.0);
+            assert_eq!(checking.status_card.height, pad * 2.0 + 22.0);
+            assert_eq!(checking.progress_card.unwrap().height, pad * 2.0 + 6.0);
+            let frame = view.build_frame(&ctx, 900.0);
+            assert_eq!(
+                frame.find_control("Update.Progress").unwrap().name,
+                ctx.tr(StringKey::Update_Checking)
+            );
+
+            for (state, key) in [
+                (UpdateState::Verifying, StringKey::Update_Verifying_Subtitle),
+                (
+                    UpdateState::ReadyToInstall,
+                    StringKey::Update_Ready_Subtitle,
+                ),
+                (UpdateState::Cancelled, StringKey::Update_Cancelled_Subtitle),
+                (UpdateState::Failed, StringKey::Update_Error_Generic),
+            ] {
+                view.snapshot.state = state;
+                let (_, layout) = view.compute_layout(&ctx, 900.0);
+                let (detail, text) = layout.status_detail.unwrap();
+                assert_eq!(text, ctx.tr(key));
+                assert_eq!(detail.bottom(), layout.status_card.bottom() - pad);
+                assert!(layout.status_card.bottom() <= layout.scroll_viewport.bottom());
+            }
+        }
+    }
+
+    #[test]
     fn update_window_drops_unsafe_links_and_keeps_https_links_only() {
         let ctx = ViewContext::new(
             WindowSurfaceId::Update,
@@ -960,6 +1032,26 @@ mod tests {
             }),
             ..Default::default()
         });
+
+        let (_, layout) = view.compute_layout(&ctx, 900.0);
+        assert!(layout.status_detail.is_none());
+        let meta = layout.meta_rect.unwrap();
+        assert_eq!(
+            meta.y,
+            layout.status_card.y + SpacingTokens::CARD_PADDING + 22.0
+        );
+        assert_eq!(
+            meta.bottom(),
+            layout.status_card.bottom() - SpacingTokens::CARD_PADDING
+        );
+        let short = view.build_frame(&ctx, 200.0);
+        assert!(short.find_control("Update.Link.0").unwrap().is_offscreen);
+        assert!(
+            !short
+                .find_control("Update.SkipAction")
+                .unwrap()
+                .is_offscreen
+        );
 
         let links = view.safe_links();
         assert_eq!(links.len(), 1);

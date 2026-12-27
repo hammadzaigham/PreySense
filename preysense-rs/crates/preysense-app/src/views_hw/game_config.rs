@@ -17,7 +17,7 @@ use preysense_ui::controls::{
     PortraitGameCard, RectangularSwitch, SegmentedTabs, SettingDropdownRow, SettingSwitchRow,
     TextBox, ThemedIcon, WindowFooterSurface, WindowTitleBar,
 };
-use preysense_ui::dpi::{DipRect, PxRect};
+use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
 use preysense_ui::renderer::{
     Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign,
 };
@@ -29,9 +29,9 @@ use crate::game_config_state::{GameConfigDraft, GameConfigEditor};
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar, draw_separator,
-    finish_uia_root, power_mode_label, power_mode_to_index, push_close_button_uia, push_uia_node,
-    standard_content_rect,
+    EditorViewport, HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar,
+    draw_separator, finish_uia_root, power_mode_label, power_mode_to_index, push_close_button_uia,
+    push_uia_node, standard_content_rect,
 };
 
 /// Active tab in `GameConfigView`.
@@ -60,6 +60,7 @@ pub struct GameConfigView {
     pub pl2_row: CpuPowerLimitSliderRow,
     pub artwork_status: Option<String>,
     pub status_text: Option<String>,
+    scroll_y: f32,
     pending_actions: Vec<HwViewAction>,
 }
 
@@ -68,29 +69,29 @@ impl GameConfigView {
         let title_bar = super::common::title_bar_for(automation_ids::games::CONFIG_WINDOW);
         let id = game_id.into();
         // Enforce safe default only on fresh construction when explicitly requested via `default_draft`.
-        let mut display_name_box = TextBox::new("Display Name");
+        let mut display_name_box = TextBox::new("");
         display_name_box.set_text(initial.display_name.clone());
         display_name_box.automation_id = "GameConfiguration.DisplayNameBox".to_string();
 
-        let mut install_dir_box = TextBox::new("Install Directory");
+        let mut install_dir_box = TextBox::new("");
         install_dir_box.set_text(initial.install_directory.clone());
         install_dir_box.automation_id = "GameConfiguration.InstallDirBox".to_string();
 
-        let mut exe_path_box = TextBox::new("Game Executable");
+        let mut exe_path_box = TextBox::new("");
         exe_path_box.set_text(initial.game_executable.clone());
         exe_path_box.automation_id = "GameConfiguration.ExecutablePathBox".to_string();
 
-        let mut launch_target_box = TextBox::new("Use Game Executable");
+        let mut launch_target_box = TextBox::new("");
         if let Some(ref t) = initial.explicit_launch_target {
             launch_target_box.set_text(t.clone());
         }
         launch_target_box.automation_id = "GameConfiguration.LaunchTargetBox".to_string();
 
-        let mut launch_args_box = TextBox::new("Optional");
+        let mut launch_args_box = TextBox::new("");
         launch_args_box.set_text(initial.launch_arguments.clone());
         launch_args_box.automation_id = "GameConfiguration.LaunchArgsBox".to_string();
 
-        let mut working_dir_box = TextBox::new("Automatic");
+        let mut working_dir_box = TextBox::new("");
         if let Some(ref wd) = initial.explicit_working_directory {
             working_dir_box.set_text(wd.clone());
         }
@@ -146,6 +147,7 @@ impl GameConfigView {
             pl2_row,
             artwork_status: None,
             status_text: None,
+            scroll_y: 0.0,
             pending_actions: Vec::new(),
         }
     }
@@ -235,6 +237,32 @@ impl GameConfigView {
         self.pending_actions
             .push(HwViewAction::OpenGameFolder(self.game_id.clone()));
     }
+
+    const BODY_TOP: f32 = SpacingTokens::TITLE_BAR_HEIGHT + 8.0 + 38.0 + 10.0;
+
+    fn body_height(&self) -> f32 {
+        let rows = match self.active_tab {
+            GameConfigTab::General => {
+                // Two labelled fields, artwork, separator and expander.
+                let base = 62.0 + 144.0 + 62.0 + 8.0;
+                if self.editor.launch_detection_expanded {
+                    base + 30.0 + 24.0 + 3.0 * 38.0 + 4.0 + 28.0
+                } else {
+                    base + 24.0
+                }
+            }
+            GameConfigTab::Performance if self.editor.tuning_visible() => {
+                // Profile, mode, boost, CPU limits, PL1/2, Tau, GPU and fan tabs.
+                36.0 + 40.0 + 34.0 + 32.0 + 50.0 + 52.0 + 22.0 + 34.0 + 24.0 + 38.0
+            }
+            GameConfigTab::Performance => 28.0,
+        };
+        rows + 2.0 * SpacingTokens::CARD_PADDING
+    }
+
+    fn viewport(&self, bounds: DipRect) -> EditorViewport {
+        EditorViewport::new(bounds, Self::BODY_TOP, self.body_height(), self.scroll_y)
+    }
 }
 
 impl HwViewSurface for GameConfigView {
@@ -247,29 +275,17 @@ impl HwViewSurface for GameConfigView {
     }
 
     fn measure_height_dip(&self, ctx: &HwViewContext) -> f32 {
-        let body = match self.active_tab {
-            GameConfigTab::General => {
-                320.0
-                    + if self.editor.launch_detection_expanded {
-                        220.0
-                    } else {
-                        0.0
-                    }
-            }
-            GameConfigTab::Performance => {
-                64.0 + if self.editor.tuning_visible() {
-                    340.0
-                } else {
-                    0.0
-                }
-            }
-        };
-        let total = SpacingTokens::TITLE_BAR_HEIGHT
-            + 50.0 // 2-tab bar
-            + body
-            + SpacingTokens::WINDOW_FOOTER_MARGIN.vertical()
-            + WindowFooterSurface::desired_height();
-        total.min(ctx.max_work_height_dip())
+        EditorViewport::height(Self::BODY_TOP, self.body_height()).min(ctx.max_work_height_dip())
+    }
+
+    fn handle_mouse_wheel(
+        &mut self,
+        pt: DipPoint,
+        delta: f32,
+        bounds: DipRect,
+        _ctx: &HwViewContext,
+    ) -> bool {
+        self.viewport(bounds).wheel(pt, delta, &mut self.scroll_y)
     }
 
     fn drain_actions(&mut self) -> Vec<HwViewAction> {
@@ -423,12 +439,13 @@ impl HwViewSurface for GameConfigView {
         let tab_rect = standard_content_rect(bounds, bar.bottom() + 8.0, 38.0);
         tab_bar.draw(canvas, tab_rect, theme, loc)?;
 
-        let body_y = tab_rect.bottom() + 10.0;
-        let footer_h = WindowFooterSurface::desired_height();
-        let body_h =
-            (bounds.bottom() - body_y - footer_h - SpacingTokens::WINDOW_FOOTER_MARGIN.vertical())
-                .max(120.0);
-        let card = standard_content_rect(bounds, body_y, body_h);
+        let viewport = self.viewport(bounds);
+        canvas.push_clip(viewport.rect);
+        let card = standard_content_rect(
+            bounds,
+            viewport.rect.y - viewport.scroll.scroll_y,
+            viewport.scroll.content_height,
+        );
         canvas.fill_rounded_rect(card, RadiiTokens::CARD, theme.card_bg)?;
 
         match self.active_tab {
@@ -453,9 +470,12 @@ impl HwViewSurface for GameConfigView {
                     None,
                 )?;
                 gy += 18.0;
-                let mut name_box = self.display_name_box.clone();
-                name_box.placeholder = ctx.tr(StringKey::Display_Name).to_string();
-                name_box.draw(canvas, DipRect::new(card.x + pad, gy, rw, 34.0), theme, loc)?;
+                self.display_name_box.draw(
+                    canvas,
+                    DipRect::new(card.x + pad, gy, rw, 34.0),
+                    theme,
+                    loc,
+                )?;
                 gy += 44.0;
 
                 // Artwork 2:3 preview + Install Directory & Open Folder + Browse/Refresh/Reset
@@ -474,9 +494,7 @@ impl HwViewSurface for GameConfigView {
                     theme.text_secondary,
                     None,
                 )?;
-                let mut install_box = self.install_dir_box.clone();
-                install_box.placeholder = ctx.tr(StringKey::Install_Directory).to_string();
-                install_box.draw(
+                self.install_dir_box.draw(
                     canvas,
                     DipRect::new(side_x, gy + 22.0, (side_w - 40.0).max(40.0), 34.0),
                     theme,
@@ -534,9 +552,12 @@ impl HwViewSurface for GameConfigView {
                     None,
                 )?;
                 gy += 18.0;
-                let mut exe_box = self.exe_path_box.clone();
-                exe_box.placeholder = ctx.tr(StringKey::Game_Executable).to_string();
-                exe_box.draw(canvas, DipRect::new(card.x + pad, gy, rw, 34.0), theme, loc)?;
+                self.exe_path_box.draw(
+                    canvas,
+                    DipRect::new(card.x + pad, gy, rw, 34.0),
+                    theme,
+                    loc,
+                )?;
                 gy += 44.0;
 
                 // Launch & Detection collapsible expander
@@ -811,6 +832,8 @@ impl HwViewSurface for GameConfigView {
             }
         }
 
+        canvas.pop_clip();
+        viewport.draw_scrollbar(canvas, theme)?;
         let mut remove = Button::subtle_danger(ctx.tr(StringKey::Remove_Game));
         remove.automation_id = "GameConfiguration.RemoveButton".to_string();
         let mut save = Button::primary(ctx.tr(StringKey::Save));
@@ -820,12 +843,7 @@ impl HwViewSurface for GameConfigView {
         let footer = WindowFooterSurface {
             buttons: vec![remove, save],
         };
-        let fr = standard_content_rect(
-            bounds,
-            bounds.bottom() - SpacingTokens::WINDOW_FOOTER_MARGIN.bottom - footer_h,
-            footer_h,
-        );
-        footer.draw(canvas, fr, theme, loc)
+        footer.draw(canvas, viewport.footer, theme, loc)
     }
 }
 
@@ -845,6 +863,44 @@ mod tests {
         assert_eq!(view.artwork_preview.card_tooltip(), None);
         assert!(!view.artwork_preview.show_configure_overlay());
         assert!(!view.artwork_preview.show_favorite_overlay());
+    }
+
+    #[test]
+    fn editor_content_scrolls_clear_of_tabs_and_footer_and_clamps_on_collapse() {
+        let ctx = HwViewContext::default();
+        let mut view = GameConfigView::new("g", GameConfigView::default_draft("Demo", "demo.exe"));
+        assert!(view.display_name_box.placeholder.is_empty());
+        assert!(view.install_dir_box.placeholder.is_empty());
+        assert!(view.exe_path_box.placeholder.is_empty());
+        let collapsed = view.body_height();
+        view.editor.launch_detection_expanded = true;
+        assert_eq!(view.body_height() - collapsed, 176.0);
+        let bounds = DipRect::new(0.0, 0.0, 600.0, 320.0);
+        let pt = DipPoint::new(120.0, 140.0);
+        assert!(view.handle_mouse_wheel(pt, -20.0, bounds, &ctx));
+        let vp = view.viewport(bounds);
+        assert_eq!(vp.rect.y, GameConfigView::BODY_TOP);
+        assert_eq!(
+            vp.rect.bottom() + SpacingTokens::WINDOW_FOOTER_MARGIN.top,
+            vp.footer.y
+        );
+        assert_eq!(
+            vp.scroll.content_height - vp.scroll.scroll_y,
+            vp.rect.height
+        );
+        assert!(!view.handle_mouse_wheel(
+            DipPoint::new(100.0, vp.footer.center_y()),
+            1.0,
+            bounds,
+            &ctx
+        ));
+        view.active_tab = GameConfigTab::Performance;
+        view.editor.draft.enable_game_profile = false;
+        let short = DipRect::new(0.0, 0.0, 600.0, view.measure_height_dip(&ctx));
+        let vp = view.viewport(short);
+        assert_eq!(vp.scroll.scroll_y, 0.0);
+        assert_eq!(vp.rect.height, 28.0 + 2.0 * SpacingTokens::CARD_PADDING);
+        assert!(view.drain_actions().is_empty());
     }
 
     #[test]

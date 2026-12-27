@@ -541,6 +541,17 @@ impl ViewFrame {
         store.set_focus(focused);
     }
 
+    /// Keep scrolled controls out of fixed title and footer hit targets and UIA bounds.
+    pub(super) fn clip_content_controls(&mut self, viewport: DipRect) {
+        for ctrl in &mut self.controls {
+            if ctrl.automation_id == "BtnClose" {
+                continue;
+            }
+            ctrl.rect = ctrl.rect.intersect(viewport).unwrap_or(DipRect::ZERO);
+            ctrl.is_offscreen |= ctrl.rect.is_empty();
+        }
+    }
+
     pub fn find_control(&self, automation_id: &str) -> Option<&ControlRecord> {
         self.controls
             .iter()

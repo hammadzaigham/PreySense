@@ -98,11 +98,12 @@ impl KeyboardLightingView {
     pub fn new(zone_count: u8, include_numpad: bool) -> Self {
         let title_bar = super::common::title_bar_for(automation_ids::lighting::WINDOW);
 
+        let brightness = preysense_i18n::get(preysense_i18n::Locale::EnUs, StringKey::Brightness);
         let mut keyboard_brightness_slider =
-            SettingSliderRow::lighting_brightness("Brightness", 80.0);
+            SettingSliderRow::lighting_brightness(brightness, 80.0);
         keyboard_brightness_slider.automation_id = "Lighting.SliderRgbBrightness".to_string();
 
-        let mut mode_brightness_slider = SettingSliderRow::lighting_brightness("Brightness", 80.0);
+        let mut mode_brightness_slider = SettingSliderRow::lighting_brightness(brightness, 80.0);
         mode_brightness_slider.automation_id = "Lighting.SliderKeyboardModeBrightness".to_string();
 
         let mut zone_brightness_slider =
@@ -110,11 +111,16 @@ impl KeyboardLightingView {
         zone_brightness_slider.automation_id = "Lighting.SliderZoneBrightness".to_string();
 
         let mut secondary_brightness_slider =
-            SettingSliderRow::lighting_brightness("Brightness", 80.0);
+            SettingSliderRow::lighting_brightness(brightness, 80.0);
         secondary_brightness_slider.automation_id =
             "Lighting.SliderSecondaryBrightness".to_string();
 
-        let mut speed_slider = SettingSliderRow::new("Animation Speed", 1.0, 10.0, 5.0);
+        let mut speed_slider = SettingSliderRow::new(
+            preysense_i18n::get(preysense_i18n::Locale::EnUs, StringKey::Animation_Speed),
+            1.0,
+            10.0,
+            5.0,
+        );
         speed_slider.small_change = 1.0;
         speed_slider.large_change = 1.0;
         speed_slider.drag_snap_step = 1.0;

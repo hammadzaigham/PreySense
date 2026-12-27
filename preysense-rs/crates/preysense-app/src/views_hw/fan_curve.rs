@@ -19,7 +19,7 @@ use preysense_ui::controls::{
     RectangularSwitch, SegmentedTabs, SettingDropdownRow, SettingSliderRow, SettingSwitchRow,
     ThemedIcon, WindowFooterSurface, WindowTitleBar,
 };
-use preysense_ui::dpi::{DipRect, PxRect};
+use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
 use preysense_ui::renderer::{
     Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign,
 };
@@ -31,9 +31,9 @@ use crate::formatting::{format_rpm, format_temperature};
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar, finish_uia_root,
-    power_mode_from_index, power_mode_label, power_mode_to_index, push_close_button_uia,
-    push_uia_node, standard_content_rect,
+    EditorViewport, HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar,
+    finish_uia_root, power_mode_from_index, power_mode_label, power_mode_to_index,
+    push_close_button_uia, push_uia_node, standard_content_rect,
 };
 
 /// Active tab inside `Custom` fan editor (`CPU Fan` / `GPU Fan`).
@@ -82,6 +82,7 @@ pub struct FanCurveView {
     pub response_slider: SettingSliderRow,
 
     pub error_text: Option<String>,
+    scroll_y: f32,
     pending_actions: Vec<HwViewAction>,
 }
 
@@ -120,36 +121,30 @@ impl FanCurveView {
             FanGraphPoint::software(2, 85, 5400),
         ];
 
-        let mut cpu_boost_slider = SettingSliderRow::new("CPU Fan Boost", 0.0, 100.0, 50.0);
+        let mut cpu_boost_slider = SettingSliderRow::new("", 0.0, 100.0, 50.0);
         cpu_boost_slider.unit = "%".to_string();
         cpu_boost_slider.drag_snap_step = 1.0;
         cpu_boost_slider.automation_id = "Fans.CpuBoost".to_string();
 
-        let mut gpu_boost_slider = SettingSliderRow::new("GPU Fan Boost", 0.0, 100.0, 50.0);
+        let mut gpu_boost_slider = SettingSliderRow::new("", 0.0, 100.0, 50.0);
         gpu_boost_slider.unit = "%".to_string();
         gpu_boost_slider.drag_snap_step = 1.0;
         gpu_boost_slider.automation_id = "Fans.GpuBoost".to_string();
 
-        let mut hysteresis_slider = SettingSliderRow::new("Temperature Hysteresis", 0.0, 5.0, 2.0);
+        let mut hysteresis_slider = SettingSliderRow::new("", 0.0, 5.0, 2.0);
         hysteresis_slider.unit = "°C".to_string();
         hysteresis_slider.drag_snap_step = 1.0;
         hysteresis_slider.automation_id = "Fans.HysteresisSlider".to_string();
 
-        let mut response_slider = SettingSliderRow::new("Fan Response", 0.0, 2.0, 1.0);
+        let mut response_slider = SettingSliderRow::new("", 0.0, 2.0, 1.0);
         response_slider.drag_snap_step = 1.0;
         response_slider.automation_id = "Fans.FanResponseSlider".to_string();
 
         let profile_dropdown = SettingDropdownRow {
-            title: "Profile Mode".to_string(),
+            title: String::new(),
             state_text: String::new(),
             is_overridden: false,
-            items: vec![
-                "Eco".into(),
-                "Quiet".into(),
-                "Balanced".into(),
-                "Performance".into(),
-                "Turbo".into(),
-            ],
+            items: Vec::new(),
             selected_index: power_mode_to_index(PowerMode::Balanced),
             min_dropdown_width: 180.0,
             popup_open: false,
@@ -158,7 +153,7 @@ impl FanCurveView {
             automation_id: "Fans.ProfileRow".to_string(),
         };
 
-        Self {
+        let mut view = Self {
             title_bar,
             selected_mode: PowerMode::Balanced,
             profile_dropdown,
@@ -185,8 +180,11 @@ impl FanCurveView {
             hysteresis_slider,
             response_slider,
             error_text: None,
+            scroll_y: 0.0,
             pending_actions: Vec::new(),
-        }
+        };
+        view.sync_locale(&HwViewContext::default());
+        view
     }
 
     pub fn active_canvas(&self) -> &FanCurveCanvas {
@@ -304,6 +302,23 @@ impl FanCurveView {
         }
     }
 
+    const TOP_CARD_HEIGHT: f32 = 2.0 * SpacingTokens::CARD_PADDING + 42.0 + 36.0 + 38.0;
+
+    fn editor_height(&self) -> f32 {
+        let rows = if self.supports_software_curve || self.supports_native_ec {
+            let advanced = self.fan_method == FanControlMethod::NativeEc && self.supports_native_ec;
+            48.0 + 340.0
+                + if advanced {
+                    8.0 + SpacingTokens::STANDARD_ACTION_HEIGHT
+                } else {
+                    0.0
+                }
+        } else {
+            134.0 + 30.0
+        };
+        2.0 * SpacingTokens::CARD_PADDING + rows
+    }
+
     fn factory_reference_card_height(&self) -> f32 {
         48.0 + if self.factory_reference_expanded {
             248.0
@@ -324,7 +339,6 @@ impl FanCurveView {
     }
 
     pub fn sync_locale(&mut self, ctx: &HwViewContext) {
-        self.title_bar.title = ctx.tr(StringKey::Fans).to_string();
         self.profile_dropdown.title = ctx.tr(StringKey::Profile_Mode).to_string();
         self.profile_dropdown.items = PowerMode::ALL
             .iter()
@@ -334,6 +348,23 @@ impl FanCurveView {
         self.gpu_boost_slider.title = ctx.tr(StringKey::GPU_Fan_Boost).to_string();
         self.hysteresis_slider.title = ctx.tr(StringKey::Temperature_Hysteresis).to_string();
         self.response_slider.title = ctx.tr(StringKey::Fan_Response).to_string();
+    }
+
+    const BODY_TOP: f32 = SpacingTokens::TITLE_BAR_HEIGHT + 8.0;
+
+    fn body_height(&self) -> f32 {
+        let mut h = Self::TOP_CARD_HEIGHT + SpacingTokens::MAIN_SECTION_MARGIN;
+        if self.fan_mode == FanControlMode::Custom {
+            h += self.editor_height() + SpacingTokens::MAIN_SECTION_MARGIN;
+        }
+        if self.show_factory_reference {
+            h += self.factory_reference_card_height() + SpacingTokens::MAIN_SECTION_MARGIN;
+        }
+        h + self.fan_settings_card_height()
+    }
+
+    fn viewport(&self, bounds: DipRect) -> EditorViewport {
+        EditorViewport::new(bounds, Self::BODY_TOP, self.body_height(), self.scroll_y)
     }
 }
 
@@ -347,25 +378,17 @@ impl HwViewSurface for FanCurveView {
     }
 
     fn measure_height_dip(&self, ctx: &HwViewContext) -> f32 {
-        let mut h = SpacingTokens::TITLE_BAR_HEIGHT + 8.0;
-        h += 140.0; // profile + telemetry pills + Auto/Max/Custom tabs
-        if self.fan_mode == FanControlMode::Custom {
-            h += 10.0 + 48.0;
-            if self.supports_software_curve || self.supports_native_ec {
-                h += 364.0;
-                if self.fan_method == FanControlMethod::NativeEc && self.supports_native_ec {
-                    h += 42.0; // Advanced Stage Editor button
-                }
-            } else {
-                h += 120.0; // WMI-only boost sliders
-            }
-        }
-        if self.show_factory_reference {
-            h += self.factory_reference_card_height() + SpacingTokens::MAIN_SECTION_MARGIN;
-        }
-        h += self.fan_settings_card_height();
-        h += SpacingTokens::WINDOW_FOOTER_MARGIN.vertical() + WindowFooterSurface::desired_height();
-        h.min(ctx.max_work_height_dip())
+        EditorViewport::height(Self::BODY_TOP, self.body_height()).min(ctx.max_work_height_dip())
+    }
+
+    fn handle_mouse_wheel(
+        &mut self,
+        pt: DipPoint,
+        delta: f32,
+        bounds: DipRect,
+        _ctx: &HwViewContext,
+    ) -> bool {
+        self.viewport(bounds).wheel(pt, delta, &mut self.scroll_y)
     }
 
     fn drain_actions(&mut self) -> Vec<HwViewAction> {
@@ -651,7 +674,13 @@ impl HwViewSurface for FanCurveView {
         )?;
 
         // Profile + live CPU/GPU telemetry pills + Auto/Max/Custom
-        let top_card = standard_content_rect(bounds, bar.bottom() + 8.0, 134.0);
+        let viewport = self.viewport(bounds);
+        canvas.push_clip(viewport.rect);
+        let top_card = standard_content_rect(
+            bounds,
+            viewport.rect.y - viewport.scroll.scroll_y,
+            Self::TOP_CARD_HEIGHT,
+        );
         canvas.fill_rounded_rect(top_card, RadiiTokens::CARD, theme.card_bg)?;
         let iw = top_card.width - pad * 2.0;
         self.profile_dropdown.draw(
@@ -671,8 +700,18 @@ impl HwViewSurface for FanCurveView {
         .with_tabular(true)
         .with_align(TextAlign::Center, VerticalAlign::Center);
         for (i, label, temp, rpm) in [
-            (0.0_f32, "CPU", self.cpu_temp_c, self.cpu_rpm),
-            (1.0_f32, "GPU", self.gpu_temp_c, self.gpu_rpm),
+            (
+                0.0_f32,
+                ctx.tr(StringKey::CPU_Model),
+                self.cpu_temp_c,
+                self.cpu_rpm,
+            ),
+            (
+                1.0_f32,
+                ctx.tr(StringKey::GPU_Models),
+                self.gpu_temp_c,
+                self.gpu_rpm,
+            ),
         ] {
             let pr = DipRect::new(top_card.x + pad + i * (pill_w + 8.0), pill_y, pill_w, 28.0);
             canvas.fill_rounded_rect(pr, RadiiTokens::CONTROL, theme.elevated_card_bg)?;
@@ -707,17 +746,7 @@ impl HwViewSurface for FanCurveView {
         let mut y = top_card.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
 
         if self.fan_mode == FanControlMode::Custom {
-            let editor_h = if self.supports_software_curve || self.supports_native_ec {
-                410.0
-                    + if self.fan_method == FanControlMethod::NativeEc {
-                        42.0
-                    } else {
-                        0.0
-                    }
-            } else {
-                172.0
-            };
-            let card = standard_content_rect(bounds, y, editor_h);
+            let card = standard_content_rect(bounds, y, self.editor_height());
             canvas.fill_rounded_rect(card, RadiiTokens::CARD, theme.card_bg)?;
             let switch = LabeledTabSwitcher {
                 left_text: ctx.tr(StringKey::CPU_Fan).to_string(),
@@ -986,14 +1015,10 @@ impl HwViewSurface for FanCurveView {
             }
         }
 
-        let footer_h = WindowFooterSurface::desired_height();
-        let footer_rect = standard_content_rect(
-            bounds,
-            bounds.bottom() - SpacingTokens::WINDOW_FOOTER_MARGIN.bottom - footer_h,
-            footer_h,
-        );
+        canvas.pop_clip();
+        viewport.draw_scrollbar(canvas, theme)?;
         self.footer_surface(ctx)
-            .draw(canvas, footer_rect, theme, loc)
+            .draw(canvas, viewport.footer, theme, loc)
     }
 }
 

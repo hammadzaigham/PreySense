@@ -47,23 +47,23 @@ impl LightingSettingsView {
 
         let swatches = vec![
             ColorSwatch {
-                name: "Eco".into(),
+                name: String::new(),
                 color: Rgba::from_rgb(0x34, 0xD3, 0x99),
             },
             ColorSwatch {
-                name: "Quiet".into(),
+                name: String::new(),
                 color: Rgba::from_rgb(0x38, 0xBD, 0xF8),
             },
             ColorSwatch {
-                name: "Balanced".into(),
+                name: String::new(),
                 color: Rgba::from_rgb(0x00, 0xAE, 0xC7),
             },
             ColorSwatch {
-                name: "Performance".into(),
+                name: String::new(),
                 color: Rgba::from_rgb(0xF9, 0x73, 0x16),
             },
             ColorSwatch {
-                name: "Turbo".into(),
+                name: String::new(),
                 color: Rgba::from_rgb(0xEF, 0x44, 0x44),
             },
         ];
@@ -71,16 +71,15 @@ impl LightingSettingsView {
         hex_input.set_text("#00AEC7");
         hex_input.automation_id = "Lighting.TextModeHexColor".to_string();
 
-        let mut timeout_slider = SettingSliderRow::new("Backlight Timeout", 0.0, 120.0, 30.0);
+        let mut timeout_slider = SettingSliderRow::new("", 0.0, 120.0, 30.0);
         timeout_slider.small_change = 10.0;
         timeout_slider.large_change = 30.0;
         timeout_slider.drag_snap_step = 10.0;
         timeout_slider.step_increment = 10.0;
         timeout_slider.unit = "s".to_string();
-        timeout_slider.zero_value_text = Some("Off".to_string());
         timeout_slider.automation_id = "Lighting.SliderKbdTimeout".to_string();
 
-        Self {
+        let mut view = Self {
             title_bar,
             mode_colors: ColorSwatchPicker {
                 columns: 5,
@@ -93,7 +92,9 @@ impl LightingSettingsView {
             show_backlight_timeout: true,
             timeout_slider,
             pending_actions: Vec::new(),
-        }
+        };
+        view.sync_locale(&HwViewContext::default());
+        view
     }
 
     pub fn select_mode_swatch(&mut self, index: usize) {
@@ -141,7 +142,6 @@ impl LightingSettingsView {
     }
 
     pub fn sync_locale(&mut self, ctx: &HwViewContext) {
-        self.title_bar.title = ctx.tr(StringKey::Lighting_Settings).to_string();
         for (idx, swatch) in self.mode_colors.swatches.iter_mut().enumerate() {
             swatch.name = power_mode_label(power_mode_from_index(idx), ctx).to_string();
         }

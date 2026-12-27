@@ -135,18 +135,13 @@ impl Default for SettingsWindowView {
 
 impl SettingsWindowView {
     pub fn new(snapshot: SettingsSnapshot) -> Self {
-        let mut usb_slider = SettingSliderRow::new(
-            "USB Power-Off Charging",
-            0.0,
-            30.0,
-            snapshot.usb_charging_cutoff_percent as f64,
-        );
+        let mut usb_slider =
+            SettingSliderRow::new("", 0.0, 30.0, snapshot.usb_charging_cutoff_percent as f64);
         usb_slider.small_change = 10.0;
         usb_slider.large_change = 10.0;
         usb_slider.drag_snap_step = 10.0;
         usb_slider.step_increment = 10.0;
         usb_slider.unit = "%".to_string();
-        usb_slider.zero_value_text = Some("Disabled".to_string());
         usb_slider.automation_id = ids::USB_CHARGING_SLIDER.to_string();
         Self {
             snapshot,

@@ -132,7 +132,6 @@ struct PersonalizationLayout {
     backdrop_note_rect: Option<DipRect>,
     motion_row: DipRect,
     preview_card: DipRect,
-    preview_header: DipRect,
     swatch_rects: [DipRect; 4],
     custom_editor_row: DipRect,
     boot_card: DipRect,
@@ -219,7 +218,8 @@ impl PersonalizationView {
         let note_h = if show_fallback_note { 34.0 } else { 0.0 };
 
         let main_h = cp * 2.0 + row_h * 5.0 + note_h;
-        let preview_h = cp * 2.0 + 24.0 + 52.0 + 8.0 + row_h;
+        let swatch_h = 41.0;
+        let preview_h = cp * 2.0 + swatch_h + 8.0 + row_h;
         let boot_h = cp * 2.0
             + 24.0
             + if self.boot_expanded {
@@ -247,7 +247,11 @@ impl PersonalizationView {
             (win_size.height - SpacingTokens::TITLE_BAR_HEIGHT).max(0.0),
         );
 
-        let oy = SpacingTokens::TITLE_BAR_HEIGHT - self.scroll.scroll_y;
+        let offset = self
+            .scroll
+            .scroll_y
+            .min((content_height - scroll_viewport.height).max(0.0));
+        let oy = SpacingTokens::TITLE_BAR_HEIGHT - offset;
         let main_card = DipRect::new(pad_x, 8.0 + oy, card_w, main_h);
         let mut y = main_card.y + cp;
         let language_row = DipRect::new(main_card.x + cp, y, inner_w, row_h);
@@ -273,20 +277,19 @@ impl PersonalizationView {
             card_w,
             preview_h,
         );
-        let preview_header = DipRect::new(preview_card.x + cp, preview_card.y + cp, inner_w, 24.0);
         let swatch_gap = 8.0_f32;
         let sw_w = ((inner_w - swatch_gap * 3.0) / 4.0).max(0.0);
-        let sw_y = preview_header.bottom() + 6.0;
+        let sw_y = preview_card.y + cp;
         let swatch_rects = core::array::from_fn(|i| {
             DipRect::new(
                 preview_card.x + cp + i as f32 * (sw_w + swatch_gap),
                 sw_y,
                 sw_w,
-                40.0,
+                swatch_h,
             )
         });
         let custom_editor_row =
-            DipRect::new(preview_card.x + cp, sw_y + 52.0 + 4.0, inner_w, row_h);
+            DipRect::new(preview_card.x + cp, sw_y + swatch_h + 8.0, inner_w, row_h);
 
         let boot_card = DipRect::new(
             pad_x,
@@ -312,7 +315,7 @@ impl PersonalizationView {
             let btn_h = 26.0_f32;
             let btn_y = row.y + (row_h - btn_h) * 0.5;
             let restore_w = 78.0_f32;
-            let browse_w = 78.0_f32;
+            let browse_w = 92.0_f32;
             let restore_btn = DipRect::new(row.right() - restore_w, btn_y, restore_w, btn_h);
             let browse_btn = DipRect::new(restore_btn.x - 6.0 - browse_w, btn_y, browse_w, btn_h);
             (Some(row), Some(browse_btn), Some(restore_btn))
@@ -333,7 +336,6 @@ impl PersonalizationView {
                 backdrop_note_rect,
                 motion_row,
                 preview_card,
-                preview_header,
                 swatch_rects,
                 custom_editor_row,
                 boot_card,
@@ -455,7 +457,7 @@ impl NativeView for PersonalizationView {
             frame.controls.push(ControlRecord::button(
                 id,
                 "Personalization.BootLogoBrowse",
-                "Browse",
+                ctx.tr(StringKey::Browse),
                 browse,
                 can_browse,
             ));
@@ -469,6 +471,7 @@ impl NativeView for PersonalizationView {
             ));
         }
 
+        frame.clip_content_controls(l.scroll_viewport);
         frame
     }
 
@@ -583,15 +586,6 @@ impl NativeView for PersonalizationView {
 
         // Preview swatches card + launch custom theme editor
         canvas.fill_rounded_rect(l.preview_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
-        draw_section_header(
-            canvas,
-            l.preview_header,
-            Some("Lucide.Palette"),
-            ctx.tr(theme_label_key(self.snapshot.theme)),
-            None,
-            None,
-            ctx,
-        )?;
 
         let pal = application_palette(self.snapshot.theme, self.snapshot.custom_palette.as_ref());
         let swatches = [
@@ -703,7 +697,7 @@ impl NativeView for PersonalizationView {
                 ctx.theme.text_primary,
                 None,
             )?;
-            let mut browse_btn = Button::new("Browse", ButtonVariant::Standard);
+            let mut browse_btn = Button::new(ctx.tr(StringKey::Browse), ButtonVariant::Standard);
             browse_btn.state = self.state_for("Personalization.BootLogoBrowse", can_browse);
             browse_btn.draw(canvas, browse_rect, &ctx.theme, ctx.locale.code())?;
             let mut restore_btn = Button::new("Restore", ButtonVariant::Standard);
@@ -715,6 +709,7 @@ impl NativeView for PersonalizationView {
         let mut sc = self.scroll;
         sc.viewport_height = l.scroll_viewport.height;
         sc.content_height = l.content_height;
+        sc.scroll_by(0.0);
         draw_scrollbar_if_needed(canvas, l.scroll_viewport, sc, ctx)
     }
 
@@ -876,7 +871,24 @@ mod tests {
             ..Default::default()
         });
         let (_, l) = view.compute_layout(&ctx, 900.0);
-        assert!(l.backdrop_note_rect.is_some());
+        let note = l.backdrop_note_rect.expect("Glass fallback warning");
+        assert!(note.y >= l.backdrop_row.bottom());
+        assert!(note.bottom() <= l.motion_row.y);
+        assert_eq!(
+            l.swatch_rects[0].y,
+            l.preview_card.y + SpacingTokens::CARD_PADDING
+        );
+        assert_eq!(
+            l.custom_editor_row.bottom(),
+            l.preview_card.bottom() - SpacingTokens::CARD_PADDING
+        );
+        let supported = PersonalizationView::new(PersonalizationSnapshot {
+            glass_supported: true,
+            ..view.snapshot.clone()
+        });
+        let (_, no_note) = supported.compute_layout(&ctx, 900.0);
+        assert!(no_note.backdrop_note_rect.is_none());
+        assert_eq!(no_note.backdrop_row.bottom(), no_note.motion_row.y);
         for theme in PERSONALIZATION_THEME_CHOICES {
             assert_eq!(
                 preysense_i18n::get(Locale::EnUs, theme_label_key(theme)),
@@ -928,6 +940,28 @@ mod tests {
 
         // Custom boot logo Browse stays disabled while 0x06 is OFF even when ESP/SMBIOS is Available.
         view.snapshot.boot_logo_capability = RuntimeCapabilityState::Available;
+        for locale in Locale::ALL {
+            let localized = ViewContext::new(
+                WindowSurfaceId::Personalization,
+                ThemeTokens::default(),
+                locale,
+            );
+            let frame = view.build_frame(&localized, 900.0);
+            let browse = frame
+                .find_control("Personalization.BootLogoBrowse")
+                .unwrap();
+            assert_eq!(browse.name, localized.tr(StringKey::Browse));
+            assert!(!browse.is_enabled);
+            assert!(!browse.is_offscreen);
+            assert!(
+                browse.rect.right()
+                    <= frame
+                        .find_control("Personalization.BootLogoRestore")
+                        .unwrap()
+                        .rect
+                        .x
+            );
+        }
         let browse = expanded.boot_logo_browse_btn.expect("browse btn");
         let restore = expanded.boot_logo_restore_btn.expect("restore btn");
         let bpt = DipPoint::new(browse.center_x(), browse.center_y());

@@ -44,7 +44,7 @@ impl TuningSettingsView {
         let title_bar = super::common::title_bar_for(automation_ids::tuning::SETTINGS_WINDOW);
         let presets = vec![135, 180, 230, 330];
         let max_idx = presets.len().saturating_sub(1) as f64;
-        let mut slider = SettingSliderRow::new("AC Adapter Power Limit", 0.0, max_idx, 0.0);
+        let mut slider = SettingSliderRow::new("", 0.0, max_idx, 0.0);
         slider.small_change = 1.0;
         slider.large_change = 1.0;
         slider.drag_snap_step = 1.0;
@@ -117,11 +117,7 @@ impl HwViewSurface for TuningSettingsView {
     }
 
     fn measure_height_dip(&self, ctx: &HwViewContext) -> f32 {
-        let body = if self.status_text.is_empty() {
-            64.0
-        } else {
-            88.0
-        };
+        let body = if self.usb_c_pd_active { 34.0 } else { 52.0 };
         let total = SpacingTokens::TITLE_BAR_HEIGHT
             + SpacingTokens::WINDOW_CONTENT_MARGIN.vertical()
             + SpacingTokens::CARD_PADDING * 2.0
@@ -143,7 +139,7 @@ impl HwViewSurface for TuningSettingsView {
                 &mut children,
                 1102,
                 &self.adapter_limit_slider.automation_id,
-                &self.adapter_limit_slider.title,
+                ctx.tr(StringKey::AC_Adapter_Power_Limit),
                 UiaControlKind::Slider,
                 origin_px,
                 self.can_change_adapter_limit,
@@ -202,7 +198,7 @@ impl HwViewSurface for TuningSettingsView {
 
         let card_h =
             (bounds.bottom() - bar.bottom() - SpacingTokens::WINDOW_CONTENT_MARGIN.vertical())
-                .max(60.0);
+                .max(0.0);
         let card = standard_content_rect(
             bounds,
             bar.bottom() + SpacingTokens::WINDOW_CONTENT_MARGIN.top,
@@ -227,7 +223,9 @@ impl HwViewSurface for TuningSettingsView {
                 None,
             )?;
         } else {
-            self.adapter_limit_slider.draw(
+            let mut slider = self.adapter_limit_slider.clone();
+            slider.title = ctx.tr(StringKey::AC_Adapter_Power_Limit).to_string();
+            slider.draw(
                 canvas,
                 DipRect::new(card.x + pad, card.y + pad, rw, 22.0),
                 DipRect::new(card.x + pad, card.y + pad + 22.0, rw, 30.0),
@@ -259,6 +257,21 @@ mod tests {
             vec![HwViewAction::SetAdapterPowerLimitPreset(2)]
         );
 
+        for locale in preysense_i18n::Locale::ALL {
+            let ctx = HwViewContext {
+                locale,
+                ..Default::default()
+            };
+            let mut store = UiaTreeStore::new(Default::default(), 1);
+            view.register_uia(&mut store, &ctx, PxRect::new(0, 0, 460, 140));
+            let slider = store.get(1102).unwrap();
+            assert_eq!(
+                slider.automation_id,
+                "TuningSettings.AdapterPowerLimitSlider"
+            );
+            assert_eq!(slider.name, ctx.tr(StringKey::AC_Adapter_Power_Limit));
+            assert_eq!(slider.value.as_deref(), Some("230 W"));
+        }
         view.usb_c_pd_active = true;
         let mut store = UiaTreeStore::new(Default::default(), 1);
         view.register_uia(

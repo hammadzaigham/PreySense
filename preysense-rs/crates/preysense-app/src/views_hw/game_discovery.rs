@@ -140,12 +140,18 @@ impl GameDiscoveryView {
         }
     }
 
+    fn empty_result(&self) -> bool {
+        self.status_kind == DiscoveryStatus::NoGamesFound
+            && self.status_text == self.last_auto_status
+    }
+
     pub fn candidate_list_rect(&self, bounds: DipRect) -> DipRect {
-        let y = bounds.y + SpacingTokens::TITLE_BAR_HEIGHT + 10.0 + 28.0;
+        let status_h = if self.empty_result() { 0.0 } else { 28.0 };
+        let y = bounds.y + SpacingTokens::TITLE_BAR_HEIGHT + 10.0 + status_h;
         let footer_h = WindowFooterSurface::desired_height();
         let list_h =
             (bounds.bottom() - y - footer_h - SpacingTokens::WINDOW_FOOTER_MARGIN.vertical())
-                .max(80.0);
+                .max(0.0);
         standard_content_rect(bounds, y, list_h)
     }
 
@@ -496,13 +502,15 @@ impl HwViewSurface for GameDiscoveryView {
         .with_align(TextAlign::Leading, VerticalAlign::Center)
         .with_ellipsis(true);
         let status_label = self.localized_status(ctx);
-        canvas.draw_text(
-            &status_label,
-            standard_content_rect(bounds, status_y, 22.0),
-            &status_fmt,
-            theme.text_secondary,
-            None,
-        )?;
+        if !self.empty_result() {
+            canvas.draw_text(
+                &status_label,
+                standard_content_rect(bounds, status_y, 22.0),
+                &status_fmt,
+                theme.text_secondary,
+                None,
+            )?;
+        }
 
         let list_rect = self.candidate_list_rect(bounds);
         canvas.fill_rounded_rect(list_rect, RadiiTokens::CARD, theme.card_bg)?;
@@ -524,7 +532,11 @@ impl HwViewSurface for GameDiscoveryView {
             )
             .with_align(TextAlign::Center, VerticalAlign::Center);
             canvas.draw_text(
-                ctx.tr(StringKey::No_games_found),
+                if self.empty_result() {
+                    &status_label
+                } else {
+                    ctx.tr(StringKey::No_games_found)
+                },
                 list_rect,
                 &empty_fmt,
                 theme.text_muted,
@@ -586,6 +598,22 @@ impl HwViewSurface for GameDiscoveryView {
 mod tests {
     use super::*;
     use preysense_core::games::GameStorePlatform;
+
+    #[test]
+    fn empty_results_use_one_message_and_leave_custom_status_visible() {
+        let mut view = GameDiscoveryView::new(false);
+        let bounds = DipRect::new(0.0, 0.0, 480.0, 190.0);
+        view.set_results(Vec::new(), &[]);
+        let empty = view.candidate_list_rect(bounds);
+        assert!(view.empty_result());
+        assert_eq!(empty.y, SpacingTokens::TITLE_BAR_HEIGHT + 10.0);
+        view.status_text = "Scan failed".to_string();
+        let custom = view.candidate_list_rect(bounds);
+        assert!(!view.empty_result());
+        assert_eq!(custom.y, empty.y + 28.0);
+        assert_eq!(custom.bottom(), empty.bottom());
+        assert!(custom.bottom() < view.confirm_button_rect(bounds).y);
+    }
 
     #[test]
     fn marks_duplicates_and_imports_only_selected_candidates() {
