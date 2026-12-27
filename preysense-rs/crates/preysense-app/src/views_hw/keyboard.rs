@@ -37,6 +37,9 @@ use super::common::{
     HwViewAction, HwViewContext, HwViewSurface, LightingTargetDevice, draw_localized_title_bar,
     finish_uia_root, push_close_button_uia, push_uia_node, standard_content_rect,
 };
+use super::secondary_device_preview::{
+    SECONDARY_PREVIEW_HEIGHT_DIP, SecondaryDevicePreview, SecondaryDevicePreviewKind,
+};
 
 fn to_lighting_target(tab: LightingDeviceTab) -> LightingTargetDevice {
     match tab {
@@ -81,6 +84,7 @@ pub struct KeyboardLightingView {
     /// Lazy preview lifecycle flag (zero preview work while hidden).
     pub preview_active: bool,
     pub has_lightbar_gradient: bool,
+    pub secondary_preview: SecondaryDevicePreview,
     pending_actions: Vec<HwViewAction>,
 }
 
@@ -166,6 +170,7 @@ impl KeyboardLightingView {
             speed_slider,
             preview_active: false,
             has_lightbar_gradient: true,
+            secondary_preview: SecondaryDevicePreview::new(),
             pending_actions: Vec::new(),
         }
     }
@@ -174,6 +179,7 @@ impl KeyboardLightingView {
         self.preview_active = active;
         if !active {
             self.editor.playing = false;
+            self.secondary_preview.release_preview_state();
         }
     }
 
@@ -240,6 +246,18 @@ impl KeyboardLightingView {
 
     pub fn select_device_tab(&mut self, tab: LightingDeviceTab) {
         self.editor.device_tab = tab;
+        match tab {
+            LightingDeviceTab::Keyboard => {}
+            LightingDeviceTab::TurboKey => {
+                self.secondary_preview.device_kind = SecondaryDevicePreviewKind::TurboKey;
+            }
+            LightingDeviceTab::CoverLogo => {
+                self.secondary_preview.device_kind = SecondaryDevicePreviewKind::CoverLogo;
+            }
+            LightingDeviceTab::LightBar => {
+                self.secondary_preview.device_kind = SecondaryDevicePreviewKind::LightBar;
+            }
+        }
         if tab != LightingDeviceTab::Keyboard {
             self.editor.playing = false;
         }
@@ -1196,7 +1214,12 @@ impl HwViewSurface for KeyboardLightingView {
                 }
             }
         } else {
-            let card = standard_content_rect(bounds, y, 220.0);
+            let preview_card = standard_content_rect(bounds, y, SECONDARY_PREVIEW_HEIGHT_DIP);
+            canvas.fill_rounded_rect(preview_card, RadiiTokens::CARD, theme.card_bg)?;
+            self.secondary_preview.draw(canvas, preview_card, loc)?;
+            y = preview_card.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
+
+            let card = standard_content_rect(bounds, y, 180.0);
             canvas.fill_rounded_rect(card, RadiiTokens::CARD, theme.card_bg)?;
             let fmt = TextFormatKey::new(
                 TypographyTokens::FONT_FAMILY,

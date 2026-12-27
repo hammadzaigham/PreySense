@@ -6,6 +6,7 @@
 pub mod artwork_cache;
 pub mod common;
 pub mod controller_poll;
+pub mod effect_thumbnail;
 pub mod fan_curve;
 pub mod fan_settings;
 pub mod game_config;
@@ -13,12 +14,14 @@ pub mod game_discovery;
 pub mod games;
 pub mod host;
 pub mod keyboard;
+pub mod light_bar_artwork;
 pub mod lighting_settings;
 pub mod metrics;
 pub mod mode_settings;
 pub mod native_ec_stage_editor;
 pub mod overlay_settings;
 pub mod quick_gaming;
+pub mod secondary_device_preview;
 pub mod tuning_settings;
 
 pub use artwork_cache::{
@@ -29,6 +32,11 @@ pub use common::{
     OverlayHorizontalAnchor, OverlayMetricSlot, OverlayOrientation, OverlayVerticalAnchor,
 };
 pub use controller_poll::{DemandControllerPoller, Win32XInputReader, XInputReader};
+pub use effect_thumbnail::{
+    DEFAULT_THUMBNAIL_HEIGHT_DIP, EffectThumbnail, THUMBNAIL_GAP_SENTINEL, THUMBNAIL_OFF_KEY_COLOR,
+    THUMBNAIL_OUTSIDE_SENTINEL, THUMBNAIL_PLATE_COLOR, ThumbnailPixelMapCache, ThumbnailTopology,
+    draw_mini_keyboard_cells,
+};
 pub use fan_curve::{FanCurveView, FanSensorTab};
 pub use fan_settings::FanSettingsView;
 pub use game_config::{GameConfigTab, GameConfigView};
@@ -38,6 +46,10 @@ pub use host::{
     HwViewWindow, clamp_hw_window_size, hit_test_title_bar_close, title_bar_close_rect,
 };
 pub use keyboard::KeyboardLightingView;
+pub use light_bar_artwork::{
+    ContinuousHeliosLightBarArtwork, LIGHT_BAR_HEIGHT, LIGHT_BAR_LED_LEFT, LIGHT_BAR_LED_RIGHT,
+    LIGHT_BAR_WIDTH, LightBarTransform,
+};
 pub use lighting_settings::LightingSettingsView;
 pub use metrics::{
     FormattedLivePower, LivePowerSnapshot, MetricsTab, MetricsView, OverlayHudFlags,
@@ -48,6 +60,11 @@ pub use native_ec_stage_editor::{
 };
 pub use overlay_settings::{ALL_OVERLAY_THEMES, OverlaySettingsView};
 pub use quick_gaming::{QuickGamingMode, QuickGamingView};
+pub use secondary_device_preview::{
+    SECONDARY_PREVIEW_DEFAULT_WIDTH_DIP, SECONDARY_PREVIEW_HEIGHT_DIP,
+    SECONDARY_PREVIEW_MIN_WIDTH_DIP, SecondaryDevicePreview, SecondaryDevicePreviewKind,
+    SecondaryPreviewEffectKind,
+};
 pub use tuning_settings::TuningSettingsView;
 
 #[cfg(test)]
