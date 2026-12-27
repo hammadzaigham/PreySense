@@ -858,8 +858,9 @@ impl ProductionHardwareBackend {
             masks,
             config.has_known_tcc_offset_width,
         );
-        let adapter_power_limit = AdapterPowerLimitService::for_product(&config.product_name);
         let fan_identity = config.fan_identity();
+        let adapter_power_limit =
+            AdapterPowerLimitService::for_identity(&config.product_name, Some(&fan_identity));
         let fan_profile = FanHardwareProfileRegistry::try_resolve(Some(&fan_identity));
 
         Self {
