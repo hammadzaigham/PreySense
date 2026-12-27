@@ -34,7 +34,9 @@ use preysense_contracts::{
     GpuTelemetry, HardwareBackend, HardwareBackendError, HardwareCommand, HardwareEvent,
     HardwareTransactionPlan, HardwareTransactionReport, PowerMode, PowerSourceKind, RequestId,
     ResolvedHardwarePolicy, RuntimeCapabilityDescriptor, StateGeneration, StepRecoveryKind,
-    SubsystemLifecycleState, TelemetryDemand, TelemetrySample, TelemetrySnapshot,
+    SubsystemLifecycleState, TelemetryDemand, TelemetryFreshness, TelemetrySample,
+    TelemetrySnapshot, TransportAcquireError, TransportDomain, TransportHealthTracker,
+    TransportPermit,
 };
 use preysense_defs::{registers, wmi as wmi_defs};
 use preysense_driver::driver_abi::{
@@ -107,6 +109,7 @@ use crate::telemetry::{TelemetryDemandTracker, TelemetryMetrics};
 // Verified Acer WMI constants matching `AcerWmi.cs` and `WmiController.cs`.
 const WMI_MISC_SUPPORTED_MODES: u64 = 0x000A;
 const WMI_MISC_POWER_MODE: u64 = 0x000B;
+const WMI_MISC_BOOT_ANIMATION_AND_SOUND: u64 = 0x0006;
 const WMI_MISC_GPU_MUX: u64 = 0x0002;
 const WMI_FAN_BEHAVIOR_AUTO: u64 = 0x41_0009;
 const WMI_FAN_BEHAVIOR_MAX: u64 = 0x82_0009;
@@ -1125,6 +1128,9 @@ struct SessionBaselines {
     next_internal_req_id: u64,
     shutdown_done: bool,
     last_power_source: PowerSourceKind,
+    last_valid_cpu: Option<CpuTelemetry>,
+    last_valid_fans: Option<FanTelemetry>,
+    last_valid_gpu: Option<GpuTelemetry>,
 }
 
 impl SessionBaselines {
@@ -1143,6 +1149,7 @@ pub struct ProductionHardwareBackend {
     erm4_table: AcerErm4Table,
     adapter_power_limit: AdapterPowerLimitService,
     demand_tracker: TelemetryDemandTracker,
+    transport_health: TransportHealthTracker,
     fan_profile: Option<FanHardwareProfile>,
     baselines: SessionBaselines,
 }
@@ -1184,9 +1191,25 @@ impl ProductionHardwareBackend {
             erm4_table: AcerErm4Table::new(),
             adapter_power_limit,
             demand_tracker: TelemetryDemandTracker::new(),
+            transport_health: TransportHealthTracker::default(),
             fan_profile,
             baselines: SessionBaselines::default(),
         }
+    }
+
+    pub fn transport_health(&self) -> &TransportHealthTracker {
+        &self.transport_health
+    }
+
+    fn monotonic_ms(&self) -> u64 {
+        self.config.clock.monotonic_nanos() / 1_000_000
+    }
+
+    fn acquire_transport(
+        &self,
+        domain: TransportDomain,
+    ) -> Result<TransportPermit, HardwareBackendError> {
+        acquire_transport_in(&self.transport_health, self.config.clock.as_ref(), domain)
     }
 
     pub fn config(&self) -> &HardwareRuntimeConfig {
@@ -1264,13 +1287,16 @@ impl ProductionHardwareBackend {
     /// Panther Lake ERAM power bytes as valid wattage).
     pub fn sample_ec_diagnostics(&mut self) -> Option<EcDiagnosticsSnapshot> {
         let driver = self.active_driver()?;
+        let permit = self.acquire_transport(TransportDomain::Ec).ok()?;
         let model_hint = self.config.resolved_eram_model();
-        Some(EcDiagnosticsReader::read_snapshot(
+        let snap = EcDiagnosticsReader::read_snapshot(
             driver.as_ref(),
             self.subsystems.acpi_provider.as_ref(),
             &mut self.eram_region,
             Some(model_hint),
-        ))
+        );
+        permit.complete_ok(self.monotonic_ms());
+        Some(snap)
     }
 
     /// Probes and caches firmware-supported power modes lazily via WMI `0x000A`.
@@ -1355,6 +1381,8 @@ impl ProductionHardwareBackend {
     ) -> Result<u64, HardwareBackendError> {
         exec_wmi_checked(
             &mut self.subsystems,
+            &self.transport_health,
+            self.config.clock.as_ref(),
             &self.config.wmi_gaming_object_path,
             method,
             "gmInput",
@@ -1372,6 +1400,8 @@ impl ProductionHardwareBackend {
             .ok_or_else(|| HardwareBackendError::Unsupported("APGE WMI path absent.".into()))?;
         exec_wmi_checked(
             &mut self.subsystems,
+            &self.transport_health,
+            self.config.clock.as_ref(),
             path,
             method,
             "uiInput",
@@ -1381,43 +1411,94 @@ impl ProductionHardwareBackend {
         )
     }
 
-    fn query_supported_modes_slice(&mut self) -> &[PowerMode] {
+    fn try_query_supported_modes_slice(&mut self) -> Result<&[PowerMode], HardwareBackendError> {
         if self.baselines.cached_supported_modes.is_none() {
-            let parsed = if let Ok(out) =
-                self.exec_gaming_wmi(wmi_defs::METHOD_GET_MISC_SETTING, WMI_MISC_SUPPORTED_MODES)
+            let parsed = match self
+                .exec_gaming_wmi(wmi_defs::METHOD_GET_MISC_SETTING, WMI_MISC_SUPPORTED_MODES)
             {
-                let mask = ((out >> 8) & 0xFF) as u8;
-                let modes = parse_supported_profiles_mask(mask);
-                if !modes.is_empty() {
-                    modes
-                } else if self
-                    .exec_gaming_wmi(wmi_defs::METHOD_GET_MISC_SETTING, WMI_MISC_POWER_MODE)
-                    .is_ok()
-                {
-                    PowerMode::ALL.to_vec()
-                } else {
-                    Vec::new()
+                Ok(out) => {
+                    let mask = ((out >> 8) & 0xFF) as u8;
+                    let modes = parse_supported_profiles_mask(mask);
+                    if !modes.is_empty() {
+                        modes
+                    } else {
+                        match self
+                            .exec_gaming_wmi(wmi_defs::METHOD_GET_MISC_SETTING, WMI_MISC_POWER_MODE)
+                        {
+                            Ok(_) => PowerMode::ALL.to_vec(),
+                            Err(e @ HardwareBackendError::TemporarilyUnavailable(_)) => {
+                                return Err(e);
+                            }
+                            Err(_) => Vec::new(),
+                        }
+                    }
                 }
-            } else if self
-                .exec_gaming_wmi(wmi_defs::METHOD_GET_MISC_SETTING, WMI_MISC_POWER_MODE)
-                .is_ok()
-            {
-                PowerMode::ALL.to_vec()
-            } else {
-                Vec::new()
+                Err(e @ HardwareBackendError::TemporarilyUnavailable(_)) => return Err(e),
+                Err(_) => {
+                    match self
+                        .exec_gaming_wmi(wmi_defs::METHOD_GET_MISC_SETTING, WMI_MISC_POWER_MODE)
+                    {
+                        Ok(_) => PowerMode::ALL.to_vec(),
+                        Err(e @ HardwareBackendError::TemporarilyUnavailable(_)) => return Err(e),
+                        Err(_) => Vec::new(),
+                    }
+                }
             };
             if !parsed.is_empty() {
                 self.baselines.cached_supported_modes = Some(parsed);
             }
         }
-        self.baselines
+        Ok(self
+            .baselines
             .cached_supported_modes
             .as_deref()
-            .unwrap_or(&[])
+            .unwrap_or(&[]))
     }
 
     fn query_supported_modes(&mut self) -> Vec<PowerMode> {
-        self.query_supported_modes_slice().to_vec()
+        self.try_query_supported_modes_slice()
+            .map(<[PowerMode]>::to_vec)
+            .unwrap_or_default()
+    }
+
+    /// Reads the authoritative firmware Boot Animation & Startup Sound flag (`0x06`).
+    ///
+    /// Verified against Acer OEM binaries (`AcerAgentService.exe` `1.2.2107.9` and
+    /// `AcerHardwareService.exe` `1.2.2107.5`): status byte `(gmOutput & 0xFF) == 0`,
+    /// state `((gmOutput >> 8) & 0xFF)` must be strictly `0` or `1` (higher bits ignored).
+    pub fn read_boot_animation_and_sound(&mut self) -> Result<bool, HardwareBackendError> {
+        let out = self.exec_gaming_wmi(
+            wmi_defs::METHOD_GET_MISC_SETTING,
+            WMI_MISC_BOOT_ANIMATION_AND_SOUND,
+        )?;
+        match (out >> 8) & 0xFF {
+            0 => Ok(false),
+            1 => Ok(true),
+            other => Err(HardwareBackendError::Unsupported(format!(
+                "Boot Animation & Startup Sound readback returned unsupported byte 0x{other:02X}."
+            ))),
+        }
+    }
+
+    /// Sets the firmware Boot Animation & Startup Sound flag (`0x106` ON / `0x006` OFF),
+    /// skipping redundant writes and confirming via authoritative getter readback.
+    pub fn set_boot_animation_and_sound(
+        &mut self,
+        enabled: bool,
+    ) -> Result<bool, HardwareBackendError> {
+        let current = self.read_boot_animation_and_sound()?;
+        if current == enabled {
+            return Ok(current);
+        }
+        let payload = WMI_MISC_BOOT_ANIMATION_AND_SOUND | ((u64::from(enabled)) << 8);
+        self.exec_gaming_wmi(wmi_defs::METHOD_SET_MISC_SETTING, payload)?;
+        let after = self.read_boot_animation_and_sound()?;
+        if after != enabled {
+            return Err(HardwareBackendError::Failed(format!(
+                "Boot Animation & Startup Sound readback mismatch: expected {enabled}, got {after}."
+            )));
+        }
+        Ok(after)
     }
 
     fn resolve_mchbar_base(&mut self, driver: &DriverBackend) -> Option<u64> {
@@ -1570,12 +1651,20 @@ impl ProductionHardwareBackend {
             return CommandResult::no_op(request_id, generation, None);
         }
 
+        let driver_permit = match self.acquire_transport(TransportDomain::Driver) {
+            Ok(p) => p,
+            Err(e) => return backend_err_to_result(request_id, generation, e),
+        };
         let driver = match self.ensure_driver() {
             Ok(d) => d,
-            Err(e) => return backend_err_to_result(request_id, generation, e),
+            Err(e) => {
+                driver_permit.complete_err(self.monotonic_ms());
+                return backend_err_to_result(request_id, generation, e);
+            }
         };
         let current = CpuPowerLimitController::read_msr_power_limits(driver.as_ref());
         if !current.success {
+            driver_permit.complete_err(self.monotonic_ms());
             return CommandResult::temp_unavailable(
                 request_id,
                 generation,
@@ -1583,6 +1672,7 @@ impl ProductionHardwareBackend {
             );
         }
         if current.msr_locked {
+            driver_permit.complete_ok(self.monotonic_ms());
             return CommandResult::rejected(
                 request_id,
                 generation,
@@ -1593,6 +1683,7 @@ impl ProductionHardwareBackend {
         let target_pl1 = pl1_watts.map(|w| w as i32).unwrap_or(current.pl1_watts);
         let target_pl2 = pl2_watts.map(|w| w as i32).unwrap_or(current.pl2_watts);
         let Some(units) = driver.read_msr(preysense_driver::msr::MSR_RAPL_POWER_UNIT) else {
+            driver_permit.complete_err(self.monotonic_ms());
             return CommandResult::temp_unavailable(
                 request_id,
                 generation,
@@ -1621,6 +1712,7 @@ impl ProductionHardwareBackend {
                     && mmio.pl2_enabled == pl2_enable
             });
         if already_applied {
+            driver_permit.complete_ok(self.monotonic_ms());
             return CommandResult::no_op(
                 request_id,
                 generation,
@@ -1675,6 +1767,7 @@ impl ProductionHardwareBackend {
 
         if tx_res.success {
             let after = CpuPowerLimitController::read_msr_power_limits(driver.as_ref());
+            driver_permit.complete_ok(self.monotonic_ms());
             self.record_single_tx(
                 request_id,
                 generation,
@@ -1697,6 +1790,7 @@ impl ProductionHardwareBackend {
                 })),
             )
         } else if tx_res.rollback_attempted && !tx_res.rollback_succeeded {
+            driver_permit.complete_err(self.monotonic_ms());
             self.record_single_tx(
                 request_id,
                 generation,
@@ -1709,6 +1803,7 @@ impl ProductionHardwareBackend {
             );
             CommandResult::partial_failure(request_id, generation, None, tx_res.status)
         } else {
+            driver_permit.complete_err(self.monotonic_ms());
             self.record_single_tx(
                 request_id,
                 generation,
@@ -1739,11 +1834,19 @@ impl ProductionHardwareBackend {
                 "Writable TCC offset mask is not verified for this CPU family/model.",
             );
         };
-        let driver = match self.ensure_driver() {
-            Ok(d) => d,
+        let driver_permit = match self.acquire_transport(TransportDomain::Driver) {
+            Ok(p) => p,
             Err(e) => return backend_err_to_result(request_id, generation, e),
         };
+        let driver = match self.ensure_driver() {
+            Ok(d) => d,
+            Err(e) => {
+                driver_permit.complete_err(self.monotonic_ms());
+                return backend_err_to_result(request_id, generation, e);
+            }
+        };
         let Some(info) = driver.read_msr(MSR_PLATFORM_INFO) else {
+            driver_permit.complete_err(self.monotonic_ms());
             return CommandResult::temp_unavailable(
                 request_id,
                 generation,
@@ -1751,6 +1854,7 @@ impl ProductionHardwareBackend {
             );
         };
         if (info & PLATFORM_INFO_PROGRAMMABLE_TCC_OFFSET_BIT) == 0 {
+            driver_permit.complete_ok(self.monotonic_ms());
             return CommandResult::unsupported(
                 request_id,
                 generation,
@@ -1758,6 +1862,7 @@ impl ProductionHardwareBackend {
             );
         }
         let Some(raw) = driver.read_msr(MSR_TEMPERATURE_TARGET) else {
+            driver_permit.complete_err(self.monotonic_ms());
             return CommandResult::temp_unavailable(
                 request_id,
                 generation,
@@ -1765,6 +1870,7 @@ impl ProductionHardwareBackend {
             );
         };
         if (raw & TEMPERATURE_TARGET_LOCK_BIT) != 0 {
+            driver_permit.complete_ok(self.monotonic_ms());
             return CommandResult::rejected(
                 request_id,
                 generation,
@@ -1772,6 +1878,7 @@ impl ProductionHardwareBackend {
             );
         }
         let Some(snapshot) = CpuProchotReadback::try_decode(raw, masks) else {
+            driver_permit.complete_err(self.monotonic_ms());
             return CommandResult::temp_unavailable(
                 request_id,
                 generation,
@@ -1788,6 +1895,7 @@ impl ProductionHardwareBackend {
             }
         } else {
             let Some(target_c) = target_celsius else {
+                driver_permit.complete_ok(self.monotonic_ms());
                 return CommandResult::rejected(
                     request_id,
                     generation,
@@ -1796,6 +1904,7 @@ impl ProductionHardwareBackend {
             };
             let target_i = i32::from(target_c);
             if !(CpuProchotReadback::MIN_THERMAL_C..=snapshot.tj_max_celsius).contains(&target_i) {
+                driver_permit.complete_ok(self.monotonic_ms());
                 return CommandResult::rejected(
                     request_id,
                     generation,
@@ -1808,6 +1917,7 @@ impl ProductionHardwareBackend {
             }
             let offset = snapshot.tj_max_celsius - target_i;
             if offset < 0 || (offset as u32) > masks.tcc_offset {
+                driver_permit.complete_ok(self.monotonic_ms());
                 return CommandResult::rejected(
                     request_id,
                     generation,
@@ -1821,6 +1931,7 @@ impl ProductionHardwareBackend {
         };
 
         if snapshot.offset_celsius == target_offset {
+            driver_permit.complete_ok(self.monotonic_ms());
             return CommandResult::no_op(
                 request_id,
                 generation,
@@ -1860,6 +1971,14 @@ impl ProductionHardwareBackend {
         };
         let mut handlers: Vec<Box<dyn TransactionStepHandler + '_>> = vec![Box::new(&mut handler)];
         let (outcome, report) = execute_transaction(&plan, &mut handlers);
+        if matches!(
+            outcome,
+            CommandOutcome::Applied | CommandOutcome::NoOp | CommandOutcome::Rejected
+        ) {
+            driver_permit.complete_ok(self.monotonic_ms());
+        } else {
+            driver_permit.complete_err(self.monotonic_ms());
+        }
         self.baselines.last_transaction = Some(report);
 
         match outcome {
@@ -1931,9 +2050,16 @@ impl ProductionHardwareBackend {
             );
         };
         let watts = target_watts.unwrap_or(profile.factory_default_watts);
+        let driver_permit = match self.acquire_transport(TransportDomain::Driver) {
+            Ok(p) => p,
+            Err(e) => return backend_err_to_result(request_id, generation, e),
+        };
         let driver = match self.ensure_driver() {
             Ok(d) => d,
-            Err(e) => return backend_err_to_result(request_id, generation, e),
+            Err(e) => {
+                driver_permit.complete_err(self.monotonic_ms());
+                return backend_err_to_result(request_id, generation, e);
+            }
         };
         let model_hint = self.config.resolved_eram_model();
         let inlet = EcDiagnosticsReader::try_read_power_inlet_telemetry(
@@ -1949,6 +2075,7 @@ impl ProductionHardwareBackend {
             driver: driver.as_ref(),
         });
         if before.success && before.watts == Some(watts) && !profile.requires_verified_barrel {
+            driver_permit.complete_ok(self.monotonic_ms());
             return CommandResult::no_op(
                 request_id,
                 generation,
@@ -1969,6 +2096,7 @@ impl ProductionHardwareBackend {
             self.config.rated_adapter_confirmed,
         );
         if apply.success {
+            driver_permit.complete_ok(self.monotonic_ms());
             self.record_single_tx(
                 request_id,
                 generation,
@@ -1988,13 +2116,16 @@ impl ProductionHardwareBackend {
                 })),
             )
         } else if apply.requires_rated_adapter_confirmation {
+            driver_permit.complete_ok(self.monotonic_ms());
             CommandResult::rejected(request_id, generation, apply.status)
         } else if apply
             .status
             .contains("original preset could not be verified")
         {
+            driver_permit.complete_err(self.monotonic_ms());
             CommandResult::partial_failure(request_id, generation, None, apply.status)
         } else {
+            driver_permit.complete_err(self.monotonic_ms());
             CommandResult::failed(request_id, generation, apply.status)
         }
     }
@@ -2303,6 +2434,10 @@ impl ProductionHardwareBackend {
         }
 
         // Passive CM_POWER_DATA D0 check MUST run before touching NVML/NVAPI/NVPCF/RawRM.
+        let gpu_permit = match self.acquire_transport(TransportDomain::Gpu) {
+            Ok(p) => p,
+            Err(e) => return backend_err_to_result(request_id, generation, e),
+        };
         let (allowed, power_state) = self.subsystems.power_gate.can_query_nvidia(false);
         if !allowed {
             if self.config.allow_sleep_safe_gpu_cap_in_d3
@@ -2311,6 +2446,7 @@ impl ProductionHardwareBackend {
                 if let Some(w) = target_watts_i32 {
                     let (applied, _awake, _stale) = cap.try_apply_sleep_safe(w);
                     if let Some(state) = applied {
+                        gpu_permit.complete_ok(self.monotonic_ms());
                         self.baselines.owned_gpu_cap = Some(state.clone());
                         return CommandResult::applied(
                             request_id,
@@ -2324,6 +2460,7 @@ impl ProductionHardwareBackend {
                 } else if let Some(owned) = self.baselines.owned_gpu_cap.clone() {
                     let (cleared, _awake, _stale) = cap.try_release_sleep_safe(&owned);
                     if cleared {
+                        gpu_permit.complete_ok(self.monotonic_ms());
                         self.baselines.owned_gpu_cap = None;
                         return CommandResult::applied(
                             request_id,
@@ -2333,6 +2470,7 @@ impl ProductionHardwareBackend {
                     }
                 }
             }
+            gpu_permit.complete_ok(self.monotonic_ms());
             return CommandResult::temp_unavailable(
                 request_id,
                 generation,
@@ -2346,90 +2484,105 @@ impl ProductionHardwareBackend {
         let preserve_external = self.config.preserve_external_gpu_cap;
         let cap = match self.ensure_gpu_power_cap() {
             Ok(c) => c,
-            Err(e) => return backend_err_to_result(request_id, generation, e),
+            Err(e) => {
+                gpu_permit.complete_err(self.monotonic_ms());
+                return backend_err_to_result(request_id, generation, e);
+            }
         };
 
-        match target_watts_i32 {
+        let result = match target_watts_i32 {
             Some(watts) => {
                 if owned
                     .as_ref()
                     .and_then(|o| o.cap_milliwatts)
                     .is_some_and(|mw| mw == watts.saturating_mul(1_000))
                 {
-                    return CommandResult::no_op(
+                    CommandResult::no_op(
                         request_id,
                         generation,
                         Some(serde_json::json!({ "watts": watts })),
-                    );
-                }
-                match cap.apply(watts, owned.as_ref(), preserve_external) {
-                    Ok(state) => {
-                        if !state.managed_cap {
-                            return CommandResult::rejected(
-                                request_id,
-                                generation,
-                                format!(
-                                    "Existing external GPU power cap ({:?} mW) was preserved and not overwritten.",
-                                    state.cap_milliwatts
-                                ),
-                            );
+                    )
+                } else {
+                    match cap.apply(watts, owned.as_ref(), preserve_external) {
+                        Ok(state) => {
+                            if !state.managed_cap {
+                                CommandResult::rejected(
+                                    request_id,
+                                    generation,
+                                    format!(
+                                        "Existing external GPU power cap ({:?} mW) was preserved and not overwritten.",
+                                        state.cap_milliwatts
+                                    ),
+                                )
+                            } else {
+                                self.baselines.owned_gpu_cap = Some(state.clone());
+                                self.record_single_tx(
+                                    request_id,
+                                    generation,
+                                    "gpu_power_cap",
+                                    "gpu_nvpcf",
+                                    "Apply 1 W precision GPU runtime power cap",
+                                    StepRecoveryKind::RestoreCapturedValue,
+                                    true,
+                                    None,
+                                );
+                                CommandResult::applied(
+                                    request_id,
+                                    generation,
+                                    Some(serde_json::json!({
+                                        "watts": watts,
+                                        "cap_milliwatts": state.cap_milliwatts,
+                                        "managed": state.managed_cap,
+                                    })),
+                                )
+                            }
                         }
-                        self.baselines.owned_gpu_cap = Some(state.clone());
-                        self.record_single_tx(
-                            request_id,
-                            generation,
-                            "gpu_power_cap",
-                            "gpu_nvpcf",
-                            "Apply 1 W precision GPU runtime power cap",
-                            StepRecoveryKind::RestoreCapturedValue,
-                            true,
-                            None,
-                        );
-                        CommandResult::applied(
-                            request_id,
-                            generation,
-                            Some(serde_json::json!({
-                                "watts": watts,
-                                "cap_milliwatts": state.cap_milliwatts,
-                                "managed": state.managed_cap,
-                            })),
-                        )
+                        Err(e) => CommandResult::failed(request_id, generation, e),
                     }
-                    Err(e) => CommandResult::failed(request_id, generation, e),
                 }
             }
             None => {
                 if owned.is_none() {
-                    return CommandResult::no_op(
+                    CommandResult::no_op(
                         request_id,
                         generation,
                         Some(serde_json::json!({ "cleared": false })),
-                    );
-                }
-                match cap.release(owned.as_ref(), true) {
-                    Ok(Some(state)) if state.cap_milliwatts.is_some() => {
-                        self.baselines.owned_gpu_cap = None;
-                        CommandResult::rejected(
-                            request_id,
-                            generation,
-                            format!(
-                                "GPU power cap ({:?} mW) is owned externally and was not cleared.",
-                                state.cap_milliwatts
-                            ),
-                        )
+                    )
+                } else {
+                    match cap.release(owned.as_ref(), true) {
+                        Ok(Some(state)) if state.cap_milliwatts.is_some() => {
+                            self.baselines.owned_gpu_cap = None;
+                            CommandResult::rejected(
+                                request_id,
+                                generation,
+                                format!(
+                                    "GPU power cap ({:?} mW) is owned externally and was not cleared.",
+                                    state.cap_milliwatts
+                                ),
+                            )
+                        }
+                        Ok(_) => {
+                            self.baselines.owned_gpu_cap = None;
+                            CommandResult::applied(
+                                request_id,
+                                generation,
+                                Some(serde_json::json!({ "cleared": true })),
+                            )
+                        }
+                        Err(e) => CommandResult::failed(request_id, generation, e),
                     }
-                    Ok(_) => {
-                        self.baselines.owned_gpu_cap = None;
-                        CommandResult::applied(
-                            request_id,
-                            generation,
-                            Some(serde_json::json!({ "cleared": true })),
-                        )
-                    }
-                    Err(e) => CommandResult::failed(request_id, generation, e),
                 }
             }
+        };
+        if matches!(
+            result.outcome,
+            CommandOutcome::Applied | CommandOutcome::NoOp | CommandOutcome::Rejected
+        ) {
+            gpu_permit.complete_ok(self.monotonic_ms());
+        } else {
+            gpu_permit.complete_err(self.monotonic_ms());
         }
+        result
     }
 
     /// Sets internal-panel LCD Overdrive via `preysense_platform::wmi::LcdOverdriveControl`.
@@ -2439,10 +2592,17 @@ impl ProductionHardwareBackend {
         generation: StateGeneration,
         enabled: bool,
     ) -> CommandResult<serde_json::Value> {
+        let wmi_permit = match self.acquire_transport(TransportDomain::Wmi) {
+            Ok(p) => p,
+            Err(e) => return backend_err_to_result(request_id, generation, e),
+        };
         let gaming_path = self.config.wmi_gaming_object_path.as_str();
         let wmi = match ensure_wmi_in(&mut self.subsystems) {
             Ok(w) => w,
-            Err(e) => return backend_err_to_result(request_id, generation, e),
+            Err(e) => {
+                wmi_permit.complete_err(self.monotonic_ms());
+                return backend_err_to_result(request_id, generation, e);
+            }
         };
         let mut current_state: Option<bool> = None;
         let mut supported = true;
@@ -2470,6 +2630,7 @@ impl ProductionHardwareBackend {
             ctrl.set(enabled)
         };
         if !supported || current_state.is_none() {
+            wmi_permit.complete_ok(self.monotonic_ms());
             return CommandResult::unsupported(
                 request_id,
                 generation,
@@ -2477,12 +2638,14 @@ impl ProductionHardwareBackend {
             );
         }
         if !applied {
+            wmi_permit.complete_err(self.monotonic_ms());
             return CommandResult::failed(
                 request_id,
                 generation,
                 "LCD Overdrive write failed readback verification.",
             );
         }
+        wmi_permit.complete_ok(self.monotonic_ms());
         if !wrote {
             return CommandResult::no_op(
                 request_id,
@@ -2693,6 +2856,14 @@ impl ProductionHardwareBackend {
                 ),
             );
         }
+        let ec_permit = match acquire_transport_in(
+            &self.transport_health,
+            self.config.clock.as_ref(),
+            TransportDomain::Ec,
+        ) {
+            Ok(p) => p,
+            Err(e) => return backend_err_to_result(request_id, generation, e),
+        };
         if self.subsystems.fan_coordinator.is_native_ec_table_applied()
             && let Some(prev_mode) = self.subsystems.fan_coordinator.owned_mode()
             && prev_mode != wmi_mode
@@ -2705,6 +2876,7 @@ impl ProductionHardwareBackend {
                     self.config.fan_variant_bit,
                 )
         {
+            ec_permit.complete_err(self.config.clock.monotonic_nanos() / 1_000_000);
             return CommandResult::partial_failure(
                 request_id,
                 generation,
@@ -2717,11 +2889,17 @@ impl ProductionHardwareBackend {
         let factory =
             match adapter.try_read_live_factory_table(wmi_mode, self.config.fan_variant_bit) {
                 Ok(f) => f,
-                Err(e) => return CommandResult::temp_unavailable(request_id, generation, e),
+                Err(e) => {
+                    ec_permit.complete_err(self.config.clock.monotonic_nanos() / 1_000_000);
+                    return CommandResult::temp_unavailable(request_id, generation, e);
+                }
             };
         let table132 = match adapter.try_encode_firmware_profile(profile, &factory) {
             Ok(t) => t,
-            Err(e) => return CommandResult::rejected(request_id, generation, e),
+            Err(e) => {
+                ec_permit.complete_ok(self.config.clock.monotonic_nanos() / 1_000_000);
+                return CommandResult::rejected(request_id, generation, e);
+            }
         };
         if adapter.has_owned_table()
             && !self.baselines.direct_ec_boost_applied
@@ -2731,6 +2909,7 @@ impl ProductionHardwareBackend {
                 .fan_coordinator
                 .matches_owned_table(wmi_mode, &table132)
         {
+            ec_permit.complete_ok(self.config.clock.monotonic_nanos() / 1_000_000);
             return CommandResult::no_op(
                 request_id,
                 generation,
@@ -2748,8 +2927,10 @@ impl ProductionHardwareBackend {
             wmi_mode,
             &table132,
         ) {
+            ec_permit.complete_err(self.config.clock.monotonic_nanos() / 1_000_000);
             return CommandResult::failed(request_id, generation, e);
         }
+        ec_permit.complete_ok(self.config.clock.monotonic_nanos() / 1_000_000);
         self.baselines.last_fan_mode = Some(FanControlMode::Custom);
         CommandResult::applied(
             request_id,
@@ -2892,19 +3073,24 @@ impl ProductionHardwareBackend {
     }
 
     /// Advances the lighting engine when active; returns `None` with zero work when
-    /// uninitialized, suspended, stopped, or idle with no continuous effect.
+    /// uninitialized, suspended, stopped, idle, or while the HID lane is in-flight/stalled.
     pub fn tick_lighting(&mut self, now_ms: u64) -> Option<EngineTickOutcome> {
         if self.baselines.suspended
             || self.subsystems.lighting.lifecycle_state() != SubsystemLifecycleState::Active
         {
             return None;
         }
+        let hid_permit = self
+            .transport_health
+            .try_acquire(TransportDomain::Hid, now_ms)
+            .ok()?;
         let delta_seconds = match self.baselines.last_lighting_tick_ms {
             Some(prev) => now_ms.saturating_sub(prev) as f64 / 1000.0,
             None => 0.0,
         };
         self.baselines.last_lighting_tick_ms = Some(now_ms);
         let outcome = self.subsystems.lighting.step_once(delta_seconds);
+        hid_permit.complete_ok(now_ms);
         Some(outcome)
     }
 
@@ -3016,7 +3202,7 @@ impl HardwareBackend for ProductionHardwareBackend {
     }
 
     fn write_power_mode(&mut self, mode: PowerMode) -> Result<PowerMode, HardwareBackendError> {
-        let supported = self.query_supported_modes_slice();
+        let supported = self.try_query_supported_modes_slice()?;
         if supported.is_empty() {
             return Err(HardwareBackendError::Unsupported(
                 "No supported firmware performance modes.".to_string(),
@@ -3068,19 +3254,29 @@ impl HardwareBackend for ProductionHardwareBackend {
             let active = self.current_power_mode_byte();
             let variant_bit = self.config.fan_variant_bit;
             let target = self.subsystems.fan_coordinator.owned_mode().or(active);
-            match (self.subsystems.fan_adapter.as_deref_mut(), target) {
-                (Some(adapter), Some(wmi_mode)) => {
-                    if let Err(e) = self
-                        .subsystems
-                        .fan_coordinator
-                        .try_restore_factory_table_if_owned(adapter, wmi_mode, variant_bit)
-                    {
-                        table_restore_err = Some(e);
+            match self.acquire_transport(TransportDomain::Ec) {
+                Ok(ec_permit) => match (self.subsystems.fan_adapter.as_deref_mut(), target) {
+                    (Some(adapter), Some(wmi_mode)) => {
+                        if let Err(e) = self
+                            .subsystems
+                            .fan_coordinator
+                            .try_restore_factory_table_if_owned(adapter, wmi_mode, variant_bit)
+                        {
+                            ec_permit.complete_err(self.monotonic_ms());
+                            table_restore_err = Some(e);
+                        } else {
+                            ec_permit.complete_ok(self.monotonic_ms());
+                        }
                     }
-                }
-                _ => {
-                    table_restore_err =
-                        Some("Could not restore factory fan table: adapter or mode absent.".into());
+                    _ => {
+                        ec_permit.complete_err(self.monotonic_ms());
+                        table_restore_err = Some(
+                            "Could not restore factory fan table: adapter or mode absent.".into(),
+                        );
+                    }
+                },
+                Err(e) => {
+                    table_restore_err = Some(format!("Could not restore factory fan table: {e}"));
                 }
             }
         }
@@ -3129,18 +3325,31 @@ impl HardwareBackend for ProductionHardwareBackend {
                     .to_string(),
             ));
         }
-        let driver = self.ensure_driver()?;
-        let eram_base = self.resolve_eram_base(driver.as_ref()).ok_or_else(|| {
-            HardwareBackendError::TemporarilyUnavailable(
-                "Verified ERAM region unavailable for Direct EC fan boost.".to_string(),
-            )
-        })?;
+        let ec_permit = self.acquire_transport(TransportDomain::Ec)?;
+        let driver = match self.ensure_driver() {
+            Ok(d) => d,
+            Err(e) => {
+                ec_permit.complete_err(self.monotonic_ms());
+                return Err(e);
+            }
+        };
+        let eram_base = match self.resolve_eram_base(driver.as_ref()) {
+            Some(b) => b,
+            None => {
+                ec_permit.complete_err(self.monotonic_ms());
+                return Err(HardwareBackendError::TemporarilyUnavailable(
+                    "Verified ERAM region unavailable for Direct EC fan boost.".to_string(),
+                ));
+            }
+        };
         let Some(direct_ec) = self.subsystems.direct_ec_fan_boost.take() else {
+            ec_permit.complete_err(self.monotonic_ms());
             return Err(HardwareBackendError::Unsupported(
                 "Direct EC fan boost controller absent.".to_string(),
             ));
         };
         let Some(mut wmi_adapter) = self.subsystems.direct_ec_wmi_adapter.take() else {
+            ec_permit.complete_err(self.monotonic_ms());
             self.subsystems.direct_ec_fan_boost = Some(direct_ec);
             return Err(HardwareBackendError::Unsupported(
                 "Direct EC WMI handoff adapter absent.".to_string(),
@@ -3158,10 +3367,12 @@ impl HardwareBackend for ProductionHardwareBackend {
         self.subsystems.direct_ec_wmi_adapter = Some(wmi_adapter);
 
         if ok {
+            ec_permit.complete_ok(self.monotonic_ms());
             self.baselines.direct_ec_boost_applied = true;
             self.baselines.last_fan_mode = Some(FanControlMode::Custom);
             return Ok((clamped_cpu, clamped_gpu));
         }
+        ec_permit.complete_err(self.monotonic_ms());
 
         // If any EC byte was written before failure, attempt Auto rollback and report honestly.
         let _ = eram_base;
@@ -3245,19 +3456,29 @@ impl HardwareBackend for ProductionHardwareBackend {
                 .is_some_and(|a| a.has_owned_table())
         {
             let target = self.subsystems.fan_coordinator.owned_mode().or(active);
-            match (self.subsystems.fan_adapter.as_deref_mut(), target) {
-                (Some(adapter), Some(mode)) => {
-                    if let Err(e) = self
-                        .subsystems
-                        .fan_coordinator
-                        .try_restore_factory_table_if_owned(adapter, mode, variant_bit)
-                    {
-                        table_err = Some(e);
+            match self.acquire_transport(TransportDomain::Ec) {
+                Ok(ec_permit) => match (self.subsystems.fan_adapter.as_deref_mut(), target) {
+                    (Some(adapter), Some(mode)) => {
+                        if let Err(e) = self
+                            .subsystems
+                            .fan_coordinator
+                            .try_restore_factory_table_if_owned(adapter, mode, variant_bit)
+                        {
+                            ec_permit.complete_err(self.monotonic_ms());
+                            table_err = Some(e);
+                        } else {
+                            ec_permit.complete_ok(self.monotonic_ms());
+                        }
                     }
-                }
-                _ => {
-                    table_err =
-                        Some("Could not restore factory fan table: adapter or mode absent.".into());
+                    _ => {
+                        ec_permit.complete_err(self.monotonic_ms());
+                        table_err = Some(
+                            "Could not restore factory fan table: adapter or mode absent.".into(),
+                        );
+                    }
+                },
+                Err(e) => {
+                    table_err = Some(format!("Could not restore factory fan table: {e}"));
                 }
             }
         }
@@ -3346,81 +3567,134 @@ impl HardwareBackend for ProductionHardwareBackend {
         if (need_cpu_thermal || need_cpu_power || need_cpu_rpm || need_gpu_rpm)
             && let Some(driver) = self.active_driver()
         {
-            if need_cpu_thermal {
-                let thermal = self
-                    .cpu_telemetry
-                    .read_package_thermal_status(driver.as_ref());
-                if let Some(t) = thermal.temperature_c {
-                    cpu.temp_celsius = TelemetrySample::fresh(t, now_ns);
-                }
-                if let Some(tj) = thermal.tj_max_c {
-                    cpu.tj_max_celsius = TelemetrySample::fresh(tj, now_ns);
-                }
-                if let Some(lim) = thermal.effective_thermal_limit_c {
-                    cpu.effective_thermal_limit_celsius = TelemetrySample::fresh(lim, now_ns);
-                }
-                if let Some(r) = thermal.throttle_reasons {
-                    cpu.throttle_reasons = TelemetrySample::fresh(r, now_ns);
-                }
-            }
-            if need_cpu_power
-                && let Some(watts) = self.cpu_telemetry.read_package_power_watts(driver.as_ref())
-            {
-                cpu.package_power_watts = TelemetrySample::fresh(watts, now_ns);
-            }
-
-            let need_eram_cpu_temp = need_cpu_temp && cpu.temp_celsius.value.is_none();
-            if (need_eram_cpu_temp || need_cpu_rpm || need_gpu_rpm)
-                && let Some(base) = self.cached_or_resolve_eram_base(driver.as_ref())
-            {
-                let ec_cpu_temp = need_eram_cpu_temp
-                    .then(|| {
-                        DriverPhysMemAccess::read_physical_byte(
-                            driver.as_ref(),
-                            base + registers::eram::CPU_TEMP_OFFSET as u64,
-                        )
-                        .filter(|&v| v > 0 && v <= 125)
-                        .map(i32::from)
-                    })
-                    .flatten();
-                let ec_cpu_rpm = need_cpu_rpm
-                    .then(|| {
-                        try_read_eram_u16_be(
-                            driver.as_ref(),
-                            base + registers::eram::CPU_FAN_RPM_OFFSET as u64,
-                        )
-                        .filter(|&v| v <= 15_000)
-                        .map(u32::from)
-                    })
-                    .flatten();
-                let ec_gpu_rpm = need_gpu_rpm
-                    .then(|| {
-                        try_read_eram_u16_be(
-                            driver.as_ref(),
-                            base + registers::eram::GPU_FAN_RPM_OFFSET as u64,
-                        )
-                        .filter(|&v| v <= 15_000)
-                        .map(u32::from)
-                    })
-                    .flatten();
-                if ec_cpu_temp.is_some() || ec_cpu_rpm.is_some() || ec_gpu_rpm.is_some() {
-                    if let Some(t) = ec_cpu_temp {
+            if let Ok(driver_permit) = self.acquire_transport(TransportDomain::Driver) {
+                if need_cpu_thermal {
+                    let thermal = self
+                        .cpu_telemetry
+                        .read_package_thermal_status(driver.as_ref());
+                    if let Some(t) = thermal.temperature_c {
                         cpu.temp_celsius = TelemetrySample::fresh(t, now_ns);
                     }
-                    if let Some(rpm) = ec_cpu_rpm {
-                        fans.cpu_rpm = TelemetrySample::fresh(rpm, now_ns);
+                    if let Some(tj) = thermal.tj_max_c {
+                        cpu.tj_max_celsius = TelemetrySample::fresh(tj, now_ns);
                     }
-                    if let Some(rpm) = ec_gpu_rpm {
-                        fans.gpu_rpm = TelemetrySample::fresh(rpm, now_ns);
+                    if let Some(lim) = thermal.effective_thermal_limit_c {
+                        cpu.effective_thermal_limit_celsius = TelemetrySample::fresh(lim, now_ns);
                     }
-                    if let Some(stage) = DriverPhysMemAccess::read_physical_byte(
-                        driver.as_ref(),
-                        base + registers::eram::FAN_STAGE_OFFSET as u64,
-                    )
-                    .filter(|&v| v <= 11)
-                    {
-                        fans.native_stage = TelemetrySample::fresh(stage, now_ns);
+                    if let Some(r) = thermal.throttle_reasons {
+                        cpu.throttle_reasons = TelemetrySample::fresh(r, now_ns);
                     }
+                }
+                if need_cpu_power
+                    && let Some(watts) =
+                        self.cpu_telemetry.read_package_power_watts(driver.as_ref())
+                {
+                    cpu.package_power_watts = TelemetrySample::fresh(watts, now_ns);
+                }
+
+                let need_eram_cpu_temp = need_cpu_temp && cpu.temp_celsius.value.is_none();
+                if need_eram_cpu_temp || need_cpu_rpm || need_gpu_rpm {
+                    if let Ok(ec_permit) = self.acquire_transport(TransportDomain::Ec) {
+                        if let Some(base) = self.cached_or_resolve_eram_base(driver.as_ref()) {
+                            let ec_cpu_temp = need_eram_cpu_temp
+                                .then(|| {
+                                    DriverPhysMemAccess::read_physical_byte(
+                                        driver.as_ref(),
+                                        base + registers::eram::CPU_TEMP_OFFSET as u64,
+                                    )
+                                    .filter(|&v| v > 0 && v <= 125)
+                                    .map(i32::from)
+                                })
+                                .flatten();
+                            let ec_cpu_rpm = need_cpu_rpm
+                                .then(|| {
+                                    try_read_eram_u16_be(
+                                        driver.as_ref(),
+                                        base + registers::eram::CPU_FAN_RPM_OFFSET as u64,
+                                    )
+                                    .filter(|&v| v <= 15_000)
+                                    .map(u32::from)
+                                })
+                                .flatten();
+                            let ec_gpu_rpm = need_gpu_rpm
+                                .then(|| {
+                                    try_read_eram_u16_be(
+                                        driver.as_ref(),
+                                        base + registers::eram::GPU_FAN_RPM_OFFSET as u64,
+                                    )
+                                    .filter(|&v| v <= 15_000)
+                                    .map(u32::from)
+                                })
+                                .flatten();
+                            if ec_cpu_temp.is_some() || ec_cpu_rpm.is_some() || ec_gpu_rpm.is_some()
+                            {
+                                if let Some(t) = ec_cpu_temp {
+                                    cpu.temp_celsius = TelemetrySample::fresh(t, now_ns);
+                                }
+                                if let Some(rpm) = ec_cpu_rpm {
+                                    fans.cpu_rpm = TelemetrySample::fresh(rpm, now_ns);
+                                }
+                                if let Some(rpm) = ec_gpu_rpm {
+                                    fans.gpu_rpm = TelemetrySample::fresh(rpm, now_ns);
+                                }
+                                if let Some(stage) = DriverPhysMemAccess::read_physical_byte(
+                                    driver.as_ref(),
+                                    base + registers::eram::FAN_STAGE_OFFSET as u64,
+                                )
+                                .filter(|&v| v <= 11)
+                                {
+                                    fans.native_stage = TelemetrySample::fresh(stage, now_ns);
+                                }
+                            }
+                        }
+                        ec_permit.complete_ok(self.monotonic_ms());
+                    } else {
+                        // EC lane is in-flight/stalled: preserve prior EC readings as Stale.
+                        if need_eram_cpu_temp {
+                            cpu.temp_celsius = stale_or_unavailable(
+                                self.baselines
+                                    .last_valid_cpu
+                                    .as_ref()
+                                    .map(|c| c.temp_celsius),
+                                now_ns,
+                            );
+                        }
+                        if need_cpu_rpm {
+                            fans.cpu_rpm = stale_or_unavailable(
+                                self.baselines.last_valid_fans.as_ref().map(|f| f.cpu_rpm),
+                                now_ns,
+                            );
+                        }
+                        if need_gpu_rpm {
+                            fans.gpu_rpm = stale_or_unavailable(
+                                self.baselines.last_valid_fans.as_ref().map(|f| f.gpu_rpm),
+                                now_ns,
+                            );
+                        }
+                    }
+                }
+                driver_permit.complete_ok(self.monotonic_ms());
+                self.baselines.last_valid_cpu = Some(cpu.clone());
+                self.baselines.last_valid_fans = Some(fans.clone());
+            } else {
+                // Driver lane is in-flight/stalled: never fabricate 0; downgrade prior readings to Stale.
+                if let Some(prev_cpu) = self.baselines.last_valid_cpu.as_ref() {
+                    cpu.temp_celsius = stale_or_unavailable(Some(prev_cpu.temp_celsius), now_ns);
+                    cpu.package_power_watts =
+                        stale_or_unavailable(Some(prev_cpu.package_power_watts), now_ns);
+                    cpu.tj_max_celsius =
+                        stale_or_unavailable(Some(prev_cpu.tj_max_celsius), now_ns);
+                    cpu.effective_thermal_limit_celsius = stale_or_unavailable(
+                        Some(prev_cpu.effective_thermal_limit_celsius),
+                        now_ns,
+                    );
+                    cpu.throttle_reasons =
+                        stale_or_unavailable(Some(prev_cpu.throttle_reasons), now_ns);
+                }
+                if let Some(prev_fans) = self.baselines.last_valid_fans.as_ref() {
+                    fans.cpu_rpm = stale_or_unavailable(Some(prev_fans.cpu_rpm), now_ns);
+                    fans.gpu_rpm = stale_or_unavailable(Some(prev_fans.gpu_rpm), now_ns);
+                    fans.native_stage = stale_or_unavailable(Some(prev_fans.native_stage), now_ns);
                 }
             }
         }
@@ -3638,11 +3912,32 @@ impl HardwareBackend for ProductionHardwareBackend {
 
 impl ProductionHardwareBackend {
     fn sample_gpu_telemetry(&mut self, demand: TelemetryDemand, now_ns: u64) -> GpuTelemetry {
+        let Ok(gpu_permit) = self.acquire_transport(TransportDomain::Gpu) else {
+            return match self.baselines.last_valid_gpu.as_ref() {
+                Some(prev) => GpuTelemetry {
+                    supply: prev.supply,
+                    temp_celsius: stale_or_unavailable(Some(prev.temp_celsius), now_ns),
+                    power_watts: stale_or_unavailable(Some(prev.power_watts), now_ns),
+                    usage_percent: stale_or_unavailable(Some(prev.usage_percent), now_ns),
+                    core_clock_mhz: stale_or_unavailable(Some(prev.core_clock_mhz), now_ns),
+                    mem_clock_mhz: stale_or_unavailable(Some(prev.mem_clock_mhz), now_ns),
+                },
+                None => GpuTelemetry {
+                    supply: GpuSensorSupply::Unavailable,
+                    temp_celsius: TelemetrySample::unavailable(now_ns),
+                    power_watts: TelemetrySample::unavailable(now_ns),
+                    usage_percent: TelemetrySample::unavailable(now_ns),
+                    core_clock_mhz: TelemetrySample::unavailable(now_ns),
+                    mem_clock_mhz: TelemetrySample::unavailable(now_ns),
+                },
+            };
+        };
         let Some(_lease) = self
             .subsystems
             .hardware_gate
             .try_enter_telemetry(Duration::ZERO)
         else {
+            gpu_permit.complete_ok(self.monotonic_ms());
             return GpuTelemetry {
                 supply: GpuSensorSupply::IdleSuppressed,
                 temp_celsius: TelemetrySample::unavailable(now_ns),
@@ -3668,6 +3963,7 @@ impl ProductionHardwareBackend {
             } else {
                 GpuSensorSupply::Unavailable
             };
+            gpu_permit.complete_ok(self.monotonic_ms());
             return GpuTelemetry {
                 supply,
                 temp_celsius: TelemetrySample::unavailable(now_ns),
@@ -3719,6 +4015,10 @@ impl ProductionHardwareBackend {
                 nvapi.read_temperatures_gated(&self.subsystems.power_gate, false, None, true, true);
         }
 
+        if out.supply == GpuSensorSupply::Available {
+            self.baselines.last_valid_gpu = Some(out.clone());
+        }
+        gpu_permit.complete_ok(self.monotonic_ms());
         out
     }
 }
@@ -3890,8 +4190,48 @@ fn ensure_wmi_in(
         .ok_or_else(|| HardwareBackendError::Unsupported("WMI session unavailable.".into()))
 }
 
+fn acquire_transport_in(
+    tracker: &TransportHealthTracker,
+    clock: &dyn Clock,
+    domain: TransportDomain,
+) -> Result<TransportPermit, HardwareBackendError> {
+    let now_ms = clock.monotonic_nanos() / 1_000_000;
+    tracker
+        .try_acquire(domain, now_ms)
+        .map_err(|err| match err {
+            TransportAcquireError::BusyInFlight {
+                elapsed_ms,
+                stalled,
+            } => HardwareBackendError::TemporarilyUnavailable(format!(
+                "{} transport is busy ({elapsed_ms} ms; stalled={stalled}).",
+                domain.as_str()
+            )),
+            TransportAcquireError::Unavailable => HardwareBackendError::Unsupported(format!(
+                "{} transport is unavailable.",
+                domain.as_str()
+            )),
+        })
+}
+
+fn stale_or_unavailable<T: Copy>(
+    prev: Option<TelemetrySample<T>>,
+    now_ns: u64,
+) -> TelemetrySample<T> {
+    match prev {
+        Some(sample) if sample.value.is_some() => TelemetrySample {
+            value: sample.value,
+            timestamp_ns: sample.timestamp_ns,
+            freshness: TelemetryFreshness::Stale,
+        },
+        _ => TelemetrySample::unavailable(now_ns),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn exec_wmi_checked(
     subsystems: &mut RuntimeSubsystems,
+    transport_health: &TransportHealthTracker,
+    clock: &dyn Clock,
     object_path: &str,
     method: &str,
     input_name: &str,
@@ -3899,23 +4239,41 @@ fn exec_wmi_checked(
     output_name: &str,
     label: &str,
 ) -> Result<u64, HardwareBackendError> {
-    let wmi = ensure_wmi_in(subsystems)?;
-    let out = wmi
-        .exec_method(
-            object_path,
-            method,
-            &[(input_name, WmiValue::U64(input_val))],
-        )
-        .map_err(|e| HardwareBackendError::Failed(format!("{label} {method} failed: {e}")))?;
-    let val = out.get_u64(output_name).ok_or_else(|| {
-        HardwareBackendError::Failed(format!("{label} {method} returned no {output_name}."))
-    })?;
+    let permit = acquire_transport_in(transport_health, clock, TransportDomain::Wmi)?;
+    let wmi = match ensure_wmi_in(subsystems) {
+        Ok(w) => w,
+        Err(e) => {
+            permit.complete_err(clock.monotonic_nanos() / 1_000_000);
+            return Err(e);
+        }
+    };
+    let out = match wmi.exec_method(
+        object_path,
+        method,
+        &[(input_name, WmiValue::U64(input_val))],
+    ) {
+        Ok(o) => o,
+        Err(e) => {
+            permit.complete_err(clock.monotonic_nanos() / 1_000_000);
+            return Err(HardwareBackendError::Failed(format!(
+                "{label} {method} failed: {e}"
+            )));
+        }
+    };
+    let Some(val) = out.get_u64(output_name) else {
+        permit.complete_err(clock.monotonic_nanos() / 1_000_000);
+        return Err(HardwareBackendError::Failed(format!(
+            "{label} {method} returned no {output_name}."
+        )));
+    };
     if (val & 0xFF) != 0 {
+        permit.complete_err(clock.monotonic_nanos() / 1_000_000);
         return Err(HardwareBackendError::Failed(format!(
             "{label} {method}(0x{input_val:X}) returned non-zero status 0x{:02X}.",
             val & 0xFF
         )));
     }
+    permit.complete_ok(clock.monotonic_nanos() / 1_000_000);
     Ok(val)
 }
 
@@ -3970,6 +4328,10 @@ impl HardwareRuntime {
 
     pub fn coordinator_mut(&mut self) -> &mut HardwareCoordinator<ProductionHardwareBackend> {
         &mut self.coordinator
+    }
+
+    pub fn transport_health(&self) -> &TransportHealthTracker {
+        self.coordinator.backend().transport_health()
     }
 
     fn finish_extended_result(
@@ -4183,6 +4545,21 @@ impl HardwareRuntime {
 
     pub fn tick_lighting(&mut self, now_ms: u64) -> Option<EngineTickOutcome> {
         self.coordinator.backend_mut().tick_lighting(now_ms)
+    }
+
+    pub fn read_boot_animation_and_sound(&mut self) -> Result<bool, HardwareBackendError> {
+        self.coordinator
+            .backend_mut()
+            .read_boot_animation_and_sound()
+    }
+
+    pub fn set_boot_animation_and_sound(
+        &mut self,
+        enabled: bool,
+    ) -> Result<bool, HardwareBackendError> {
+        self.coordinator
+            .backend_mut()
+            .set_boot_animation_and_sound(enabled)
     }
 
     pub fn shutdown_and_restore(&mut self) -> Result<(), HardwareBackendError> {

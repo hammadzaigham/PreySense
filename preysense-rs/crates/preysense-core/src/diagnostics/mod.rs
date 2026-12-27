@@ -1377,7 +1377,7 @@ fn build_fans_thermal_section(
                 "Supported (Off)".into()
             }
         } else {
-            "Unsupported".into()
+            "Native firmware table unsupported".into()
         }
     });
     let live_status = if ctx.live_table_available {
@@ -1395,7 +1395,7 @@ fn build_fans_thermal_section(
                 "Disabled".into()
             }
         } else {
-            "Unsupported".into()
+            "Native firmware table unsupported".into()
         }
     });
 
@@ -1974,7 +1974,7 @@ pub fn format_diagnostics_markdown(report: &HardwareDiagnosticsReport) -> String
         fmt_rpm(fans.requested_gpu_rpm)
     ));
     out.push_str(&format!(
-        "| CoolBoost / Live Table / Firmware Fan Control | {} / {} / {} |\n",
+        "| CoolBoost / Live Table / Native Firmware Fan Table | {} / {} / {} |\n",
         escape_md_cell(fans.cool_boost_status.as_deref().unwrap_or("—")),
         escape_md_cell(fans.live_table_source_status.as_deref().unwrap_or("—")),
         escape_md_cell(fans.native_fan_control_status.as_deref().unwrap_or("—"))

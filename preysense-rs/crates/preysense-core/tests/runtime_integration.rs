@@ -3333,3 +3333,273 @@ fn native_fan_profile_skips_identical_reapply_and_cpu_limits_skip_double_mmio_re
     let reg1_reads = reads.iter().filter(|&&a| a == 0xFED0_59A0).count();
     assert_eq!(reg1_reads, 3, "unexpected MMIO reads: {reads:?}");
 }
+
+#[test]
+fn stalled_transport_lanes_isolate_failures_block_competing_calls_and_report_stale_telemetry() {
+    use preysense_contracts::{TelemetryFreshness, TransportDomain, TransportHealthState};
+
+    let clock = Arc::new(FakeClock::new(100_000_000, 100));
+    let mut inner = FakeDriverDeviceOps::new_running();
+    inner
+        .msr_registers
+        .insert(MSR_TEMPERATURE_TARGET, 105u64 << 16);
+    inner.msr_registers.insert(
+        preysense_driver::msr::MSR_PACKAGE_THERM_STAT,
+        (1u64 << 31) | (35u64 << 16),
+    ); // 105 - 35 = 70 C
+    inner.msr_registers.insert(MSR_RAPL_POWER_UNIT, 0x000A_0E03);
+    inner
+        .msr_registers
+        .insert(MSR_PKG_POWER_LIMIT, 0x0000_8208_0000_8168);
+
+    let driver = Arc::new(
+        DriverBackend::new(
+            DEFAULT_SERVICE_NAME,
+            Arc::new(Mutex::new(FakeDriverOps::new(inner))),
+            None,
+        )
+        .unwrap(),
+    );
+    driver.initialize(false).unwrap();
+
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.driver = Some(driver);
+    sub.wmi_session = Some(Box::new(FakeWmi::new(PowerMode::Balanced)));
+    let mut rt = make_runtime(make_phn16s71_config(clock.clone()), sub);
+    let tracker = rt.transport_health().clone();
+
+    // Capture a valid fresh CPU temperature sample first.
+    let _ = rt.handle_command(env(
+        0,
+        None,
+        HardwareCommand::UpdateTelemetryDemand(TelemetryDemand::MAIN_WINDOW),
+    ));
+    let first = rt.poll_telemetry_if_demanded().expect("fresh telemetry");
+    assert_eq!(first.cpu.temp_celsius.value, Some(70));
+    assert_eq!(first.cpu.temp_celsius.freshness, TelemetryFreshness::Fresh);
+    let first_ts = first.cpu.temp_celsius.timestamp_ns;
+
+    // 1. Stall WMI indefinitely: competing WMI calls return TemporarilyUnavailable
+    //    without blocking, while Driver telemetry continues returning Fresh samples.
+    let wedged_wmi = tracker.try_acquire(TransportDomain::Wmi, 100).expect("wmi");
+    clock.advance_ms(6_000);
+    let wmi_snap = tracker.snapshot(TransportDomain::Wmi, 6_100);
+    assert_eq!(wmi_snap.state, TransportHealthState::Stalled);
+    let mode_res = rt.handle_command(env(
+        1,
+        None,
+        HardwareCommand::SetPowerMode(PowerMode::Performance),
+    ));
+    assert_eq!(mode_res.outcome, CommandOutcome::TemporarilyUnavailable);
+    assert!(
+        tracker
+            .snapshot(TransportDomain::Wmi, 6_100)
+            .rejected_while_in_flight
+            >= 1
+    );
+    let driver_still_fresh = rt.poll_telemetry_if_demanded().expect("driver healthy");
+    assert_eq!(driver_still_fresh.cpu.temp_celsius.value, Some(70));
+    assert_eq!(
+        driver_still_fresh.cpu.temp_celsius.freshness,
+        TelemetryFreshness::Fresh
+    );
+    let last_fresh_ts = driver_still_fresh.cpu.temp_celsius.timestamp_ns;
+    assert!(last_fresh_ts > first_ts);
+    wedged_wmi.complete_err(6_200);
+
+    // 2. Stall Driver indefinitely: prior valid CPU temp degrades to Stale (original timestamp);
+    //    unseen fan RPM stays Unavailable (never fabricated 0).
+    let wedged_drv = tracker
+        .try_acquire(TransportDomain::Driver, 6_200)
+        .expect("driver");
+    clock.advance_ms(6_000);
+    let degraded = rt.poll_telemetry_if_demanded().expect("degraded snapshot");
+    assert_eq!(degraded.cpu.temp_celsius.value, Some(70));
+    assert_eq!(
+        degraded.cpu.temp_celsius.freshness,
+        TelemetryFreshness::Stale
+    );
+    assert_eq!(degraded.cpu.temp_celsius.timestamp_ns, last_fresh_ts);
+    assert_eq!(degraded.fans.cpu_rpm.value, None);
+    assert_eq!(
+        degraded.fans.cpu_rpm.freshness,
+        TelemetryFreshness::Unavailable
+    );
+    let pl_res = rt.handle_command(env(
+        2,
+        None,
+        HardwareCommand::SetCpuPowerLimits {
+            pl1_watts: Some(80),
+            pl2_watts: Some(80),
+            tau_seconds: Some(28),
+        },
+    ));
+    assert_eq!(pl_res.outcome, CommandOutcome::TemporarilyUnavailable);
+    wedged_drv.complete_err(12_200);
+
+    // 3. Stall HID indefinitely: tick_lighting returns None without blocking while WMI recovers.
+    rt.coordinator_mut().backend_mut().lighting_mut().start();
+    let wedged_hid = tracker
+        .try_acquire(TransportDomain::Hid, 12_200)
+        .expect("hid");
+    assert!(rt.tick_lighting(18_000).is_none());
+    let recovered_wmi = rt.handle_command(env(
+        3,
+        None,
+        HardwareCommand::SetPowerMode(PowerMode::Performance),
+    ));
+    assert_eq!(recovered_wmi.outcome, CommandOutcome::Applied);
+    wedged_hid.complete_ok(18_100);
+    assert!(rt.tick_lighting(18_200).is_some());
+}
+
+#[test]
+fn boot_animation_and_sound_protocol_validates_status_values_and_readback() {
+    use preysense_contracts::HardwareBackendError;
+
+    struct BootWmi {
+        raw_output: u64,
+        ignore_writes: bool,
+        writes: Arc<Mutex<Vec<u64>>>,
+    }
+    impl WmiSession for BootWmi {
+        fn namespace(&self) -> &str {
+            r"root\wmi"
+        }
+        fn get_object(&mut self, object_path: &str) -> Result<WmiObject, WmiError> {
+            Err(WmiError::NotFound(object_path.to_string()))
+        }
+        fn exec_query(&mut self, _wql: &str) -> Result<Vec<WmiObject>, WmiError> {
+            Ok(Vec::new())
+        }
+        fn exec_method(
+            &mut self,
+            _object_path: &str,
+            method: &str,
+            args: &[(&str, WmiValue)],
+        ) -> Result<WmiObject, WmiError> {
+            let input = args
+                .iter()
+                .find(|(k, _)| *k == "gmInput")
+                .and_then(|(_, v)| v.as_u64())
+                .unwrap_or(0);
+            let mut out = WmiObject::default();
+            match method {
+                "GetGamingMiscSetting" => {
+                    assert_eq!(input, 0x06);
+                    out.properties
+                        .insert("gmOutput".into(), WmiValue::U64(self.raw_output));
+                }
+                "SetGamingMiscSetting" => {
+                    self.writes.lock().unwrap().push(input);
+                    if !self.ignore_writes {
+                        let enabled = (input >> 8) & 0xFF;
+                        self.raw_output = 0xDEAD_0000 | (enabled << 8);
+                    }
+                    out.properties.insert("gmOutput".into(), WmiValue::U64(0));
+                }
+                other => return Err(WmiError::NotFound(other.to_string())),
+            }
+            Ok(out)
+        }
+    }
+
+    let clock = Arc::new(FakeClock::new(100_000_000, 100));
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    // Higher bits (0xABCD_0000) must be ignored when low status == 0 and byte 1 is 0 or 1.
+    sub.wmi_session = Some(Box::new(BootWmi {
+        raw_output: 0xABCD_0100,
+        ignore_writes: false,
+        writes: writes.clone(),
+    }));
+    let mut rt = make_runtime(make_phn16s71_config(clock.clone()), sub);
+    assert!(matches!(rt.read_boot_animation_and_sound(), Ok(true)));
+    // Redundant enable skips SetGamingMiscSetting.
+    assert!(matches!(rt.set_boot_animation_and_sound(true), Ok(true)));
+    assert!(writes.lock().unwrap().is_empty());
+    // Disable sends 0x006 and confirms readback 0.
+    assert!(matches!(rt.set_boot_animation_and_sound(false), Ok(false)));
+    assert_eq!(*writes.lock().unwrap(), vec![0x006]);
+    // Enable sends 0x106 and confirms readback 1.
+    assert!(matches!(rt.set_boot_animation_and_sound(true), Ok(true)));
+    assert_eq!(*writes.lock().unwrap(), vec![0x006, 0x106]);
+
+    // Invalid value byte (0x02) -> Unsupported.
+    let mut sub_bad = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub_bad.wmi_session = Some(Box::new(BootWmi {
+        raw_output: 0x0200,
+        ignore_writes: false,
+        writes: Arc::new(Mutex::new(Vec::new())),
+    }));
+    let mut rt_bad = make_runtime(make_phn16s71_config(clock.clone()), sub_bad);
+    assert!(matches!(
+        rt_bad.read_boot_animation_and_sound(),
+        Err(HardwareBackendError::Unsupported(_))
+    ));
+
+    // Non-zero status byte -> Failed; mismatch on readback -> Failed.
+    let mut sub_err = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub_err.wmi_session = Some(Box::new(BootWmi {
+        raw_output: 0x0001,
+        ignore_writes: false,
+        writes: Arc::new(Mutex::new(Vec::new())),
+    }));
+    let mut rt_err = make_runtime(make_phn16s71_config(clock.clone()), sub_err);
+    assert!(matches!(
+        rt_err.read_boot_animation_and_sound(),
+        Err(HardwareBackendError::Failed(_))
+    ));
+
+    let mut sub_mismatch = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub_mismatch.wmi_session = Some(Box::new(BootWmi {
+        raw_output: 0x0000,
+        ignore_writes: true,
+        writes: Arc::new(Mutex::new(Vec::new())),
+    }));
+    let mut rt_mismatch = make_runtime(make_phn16s71_config(clock), sub_mismatch);
+    assert!(matches!(
+        rt_mismatch.set_boot_animation_and_sound(true),
+        Err(HardwareBackendError::Failed(_))
+    ));
+
+    // Stalled WMI lane returns TemporarilyUnavailable without calling WMI.
+    let _wedged = rt_mismatch
+        .transport_health()
+        .try_acquire(preysense_contracts::TransportDomain::Wmi, 100)
+        .unwrap();
+    assert!(matches!(
+        rt_mismatch.read_boot_animation_and_sound(),
+        Err(HardwareBackendError::TemporarilyUnavailable(_))
+    ));
+}
