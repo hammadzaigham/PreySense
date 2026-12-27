@@ -7,6 +7,7 @@ pub mod acer_model;
 pub mod app_logger;
 pub mod artwork_http;
 pub mod battery_platform;
+pub mod boot_logo;
 pub mod built_in_keyboard_watcher;
 pub mod cli_runner;
 pub mod config_sync;

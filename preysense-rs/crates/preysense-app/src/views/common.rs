@@ -92,6 +92,8 @@ pub enum ViewAction {
     SetReducedMotion(bool),
     SetGlassAccentHex(String),
     SetBootAnimationAndSound(bool),
+    ChooseCustomBootLogo,
+    RestoreCustomBootLogo,
     OpenCustomThemeEditor,
 
     // Custom theme

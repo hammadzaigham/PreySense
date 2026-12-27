@@ -46,6 +46,10 @@ use crate::game_library_view_state::{GameSortEntry, GameStoreKind};
 use crate::hotkey_codes::HotkeyAction;
 use crate::services::acer_model::read_live_identity;
 use crate::services::app_logger::AppLogSession;
+use crate::services::boot_logo::{
+    apply_custom_boot_logo_file, pick_boot_logo_file, probe_boot_logo_capability,
+    restore_default_boot_logo,
+};
 use crate::services::config_sync::{
     apply_config_to_app_state, portable_config_path_for_exe, sync_app_state_to_config,
 };
@@ -525,7 +529,7 @@ impl AppRuntimeCore {
                 }
             }
             WindowSurfaceId::Personalization => {
-                let (boot_enabled, boot_cap) = match &mut self.backend {
+                let (boot_enabled, boot_cap, logo_cap, logo_format) = match &mut self.backend {
                     HardwareBackendSlot::Production {
                         runtime,
                         events,
@@ -536,17 +540,23 @@ impl AppRuntimeCore {
                             events,
                             identity_loaded,
                         );
-                        match runtime.read_boot_animation_and_sound() {
+                        let (be, bc) = match runtime.read_boot_animation_and_sound() {
                             Ok(v) => (Some(v), RuntimeCapabilityState::Available),
                             Err(HardwareBackendError::TemporarilyUnavailable(_)) => {
                                 (None, RuntimeCapabilityState::TemporarilyInaccessible)
                             }
                             Err(_) => (None, RuntimeCapabilityState::Unavailable),
-                        }
+                        };
+                        let probe = probe_boot_logo_capability();
+                        let lf = probe.active_format.map(|f| f.label().to_owned());
+                        (be, bc, probe.capability, lf)
                     }
-                    HardwareBackendSlot::Simulator(_) => {
-                        (None, RuntimeCapabilityState::Unavailable)
-                    }
+                    HardwareBackendSlot::Simulator(_) => (
+                        None,
+                        RuntimeCapabilityState::Unavailable,
+                        RuntimeCapabilityState::Unavailable,
+                        None,
+                    ),
                 };
                 if let Some(win) = self.windows.personalization.as_ref() {
                     let snap = PersonalizationSnapshot {
@@ -556,6 +566,9 @@ impl AppRuntimeCore {
                         glass_supported: is_glass_backdrop_supported(),
                         boot_animation_enabled: boot_enabled,
                         boot_animation_capability: boot_cap,
+                        boot_logo_capability: logo_cap,
+                        boot_logo_format: logo_format,
+                        boot_logo_status: None,
                         ..PersonalizationSnapshot::default()
                     };
                     win.with_view_mut(|v| v.snapshot = snap);
@@ -1012,6 +1025,63 @@ impl AppRuntimeCore {
                     });
                 }
             }
+            ViewAction::ChooseCustomBootLogo => {
+                let boot_on = self
+                    .windows
+                    .personalization
+                    .as_ref()
+                    .and_then(|w| w.with_view(|v| v.snapshot.boot_animation_enabled));
+                if let Some(path) = pick_boot_logo_file() {
+                    match apply_custom_boot_logo_file(&path, boot_on) {
+                        Ok(info) => {
+                            if let Some(win) = self.windows.personalization.as_ref() {
+                                win.with_view_mut(|v| {
+                                    v.snapshot.boot_logo_format =
+                                        Some(info.format.label().to_owned());
+                                    v.snapshot.boot_logo_status =
+                                        Some("Restart to apply".to_owned());
+                                });
+                            }
+                        }
+                        Err(err) => {
+                            self.log
+                                .logger()
+                                .warn(&format!("Custom boot logo apply rejected: {err}"));
+                            if let Some(win) = self.windows.personalization.as_ref() {
+                                win.with_view_mut(|v| {
+                                    v.snapshot.boot_logo_status = Some(err);
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            ViewAction::RestoreCustomBootLogo => match restore_default_boot_logo() {
+                Ok(()) => {
+                    // Preserve current firmware boot-sound setting matching PredatorSense reset.
+                    if let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend
+                        && let Ok(current) = runtime.read_boot_animation_and_sound()
+                    {
+                        let _ = runtime.set_boot_animation_and_sound(current);
+                    }
+                    if let Some(win) = self.windows.personalization.as_ref() {
+                        win.with_view_mut(|v| {
+                            v.snapshot.boot_logo_format = None;
+                            v.snapshot.boot_logo_status = Some("Restart to apply".to_owned());
+                        });
+                    }
+                }
+                Err(err) => {
+                    self.log
+                        .logger()
+                        .warn(&format!("Custom boot logo restore failed: {err}"));
+                    if let Some(win) = self.windows.personalization.as_ref() {
+                        win.with_view_mut(|v| {
+                            v.snapshot.boot_logo_status = Some(err);
+                        });
+                    }
+                }
+            },
             ViewAction::ClearLogs => {
                 self.log.logger().clear();
                 self.sync_open_window_snapshots(WindowSurfaceId::Diagnostics);

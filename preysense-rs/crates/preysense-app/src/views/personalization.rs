@@ -94,6 +94,12 @@ pub struct PersonalizationSnapshot {
     /// Authoritative firmware readback state (NOT persisted in `preysense.json`).
     pub boot_animation_enabled: Option<bool>,
     pub boot_animation_capability: RuntimeCapabilityState,
+    /// Verified SMBIOS Type 172 (0x0D == 1) + ESP `\EFI\OEM` capability.
+    pub boot_logo_capability: RuntimeCapabilityState,
+    /// Active custom logo format label (`"GIF"` / `"JPG"`), if present on ESP.
+    pub boot_logo_format: Option<String>,
+    /// Concise status badge (e.g. `"Restart to apply"` or short validation error).
+    pub boot_logo_status: Option<String>,
 }
 
 impl Default for PersonalizationSnapshot {
@@ -107,6 +113,9 @@ impl Default for PersonalizationSnapshot {
             reduced_motion: false,
             boot_animation_enabled: None,
             boot_animation_capability: RuntimeCapabilityState::Unavailable,
+            boot_logo_capability: RuntimeCapabilityState::Unavailable,
+            boot_logo_format: None,
+            boot_logo_status: None,
         }
     }
 }
@@ -129,6 +138,9 @@ struct PersonalizationLayout {
     boot_card: DipRect,
     boot_header: DipRect,
     boot_toggle_row: Option<DipRect>,
+    boot_logo_row: Option<DipRect>,
+    boot_logo_browse_btn: Option<DipRect>,
+    boot_logo_restore_btn: Option<DipRect>,
 }
 
 #[derive(Debug)]
@@ -208,7 +220,13 @@ impl PersonalizationView {
 
         let main_h = cp * 2.0 + row_h * 5.0 + note_h;
         let preview_h = cp * 2.0 + 24.0 + 52.0 + 8.0 + row_h;
-        let boot_h = cp * 2.0 + 24.0 + if self.boot_expanded { row_h + 4.0 } else { 0.0 };
+        let boot_h = cp * 2.0
+            + 24.0
+            + if self.boot_expanded {
+                row_h * 2.0 + 8.0
+            } else {
+                0.0
+            };
         let content_height = 8.0
             + main_h
             + SpacingTokens::MAIN_SECTION_MARGIN
@@ -287,6 +305,20 @@ impl PersonalizationView {
         } else {
             None
         };
+        let (boot_logo_row, boot_logo_browse_btn, boot_logo_restore_btn) = if let Some(toggle_row) =
+            boot_toggle_row
+        {
+            let row = DipRect::new(boot_card.x + cp, toggle_row.bottom() + 4.0, inner_w, row_h);
+            let btn_h = 26.0_f32;
+            let btn_y = row.y + (row_h - btn_h) * 0.5;
+            let restore_w = 78.0_f32;
+            let browse_w = 78.0_f32;
+            let restore_btn = DipRect::new(row.right() - restore_w, btn_y, restore_w, btn_h);
+            let browse_btn = DipRect::new(restore_btn.x - 6.0 - browse_w, btn_y, browse_w, btn_h);
+            (Some(row), Some(browse_btn), Some(restore_btn))
+        } else {
+            (None, None, None)
+        };
 
         (
             win_size,
@@ -307,6 +339,9 @@ impl PersonalizationView {
                 boot_card,
                 boot_header,
                 boot_toggle_row,
+                boot_logo_row,
+                boot_logo_browse_btn,
+                boot_logo_restore_btn,
             },
         )
     }
@@ -409,6 +444,28 @@ impl NativeView for PersonalizationView {
                 boot_row,
                 self.snapshot.boot_animation_enabled.unwrap_or(false),
                 enabled,
+            ));
+        }
+        if let (Some(browse), Some(restore)) = (l.boot_logo_browse_btn, l.boot_logo_restore_btn) {
+            let logo_avail =
+                self.snapshot.boot_logo_capability == RuntimeCapabilityState::Available;
+            let can_browse = logo_avail && self.snapshot.boot_animation_enabled == Some(true);
+            let can_restore = logo_avail && self.snapshot.boot_logo_format.is_some();
+            id += 1;
+            frame.controls.push(ControlRecord::button(
+                id,
+                "Personalization.BootLogoBrowse",
+                "Browse",
+                browse,
+                can_browse,
+            ));
+            id += 1;
+            frame.controls.push(ControlRecord::button(
+                id,
+                "Personalization.BootLogoRestore",
+                "Restore",
+                restore,
+                can_restore,
             ));
         }
 
@@ -610,6 +667,50 @@ impl NativeView for PersonalizationView {
             .draw(canvas, boot_row, &ctx.theme, ctx.locale.code())?;
         }
 
+        if let (Some(logo_row), Some(browse_rect), Some(restore_rect)) = (
+            l.boot_logo_row,
+            l.boot_logo_browse_btn,
+            l.boot_logo_restore_btn,
+        ) {
+            let logo_avail =
+                self.snapshot.boot_logo_capability == RuntimeCapabilityState::Available;
+            let can_browse = logo_avail && self.snapshot.boot_animation_enabled == Some(true);
+            let can_restore = logo_avail && self.snapshot.boot_logo_format.is_some();
+            let status_text = self
+                .snapshot
+                .boot_logo_status
+                .as_deref()
+                .or(self.snapshot.boot_logo_format.as_deref())
+                .unwrap_or("Default");
+            let label = format!("Custom Boot Logo ({status_text})");
+            let fmt = TextFormatKey::new(
+                TypographyTokens::FONT_FAMILY,
+                TypographyTokens::FONT_SIZE_CONTROL,
+                TextWeight::Normal,
+                ctx.locale.code(),
+            )
+            .with_align(TextAlign::Leading, VerticalAlign::Center)
+            .with_ellipsis(true);
+            canvas.draw_text(
+                &label,
+                DipRect::new(
+                    logo_row.x,
+                    logo_row.y,
+                    (browse_rect.x - logo_row.x - 8.0).max(0.0),
+                    logo_row.height,
+                ),
+                &fmt,
+                ctx.theme.text_primary,
+                None,
+            )?;
+            let mut browse_btn = Button::new("Browse", ButtonVariant::Standard);
+            browse_btn.state = self.state_for("Personalization.BootLogoBrowse", can_browse);
+            browse_btn.draw(canvas, browse_rect, &ctx.theme, ctx.locale.code())?;
+            let mut restore_btn = Button::new("Restore", ButtonVariant::Standard);
+            restore_btn.state = self.state_for("Personalization.BootLogoRestore", can_restore);
+            restore_btn.draw(canvas, restore_rect, &ctx.theme, ctx.locale.code())?;
+        }
+
         canvas.pop_clip();
         let mut sc = self.scroll;
         sc.viewport_height = l.scroll_viewport.height;
@@ -705,6 +806,22 @@ impl NativeView for PersonalizationView {
                 }
                 let next = !self.snapshot.boot_animation_enabled.unwrap_or(false);
                 vec![ViewAction::SetBootAnimationAndSound(next)]
+            }
+            "Personalization.BootLogoBrowse" => {
+                if self.snapshot.boot_logo_capability != RuntimeCapabilityState::Available
+                    || self.snapshot.boot_animation_enabled != Some(true)
+                {
+                    return Vec::new();
+                }
+                vec![ViewAction::ChooseCustomBootLogo]
+            }
+            "Personalization.BootLogoRestore" => {
+                if self.snapshot.boot_logo_capability != RuntimeCapabilityState::Available
+                    || self.snapshot.boot_logo_format.is_none()
+                {
+                    return Vec::new();
+                }
+                vec![ViewAction::RestoreCustomBootLogo]
             }
             _ => Vec::new(),
         }
@@ -808,5 +925,35 @@ mod tests {
             vec![ViewAction::SetBootAnimationAndSound(true)]
         );
         assert_eq!(view.snapshot.boot_animation_enabled, Some(false));
+
+        // Custom boot logo Browse stays disabled while 0x06 is OFF even when ESP/SMBIOS is Available.
+        view.snapshot.boot_logo_capability = RuntimeCapabilityState::Available;
+        let browse = expanded.boot_logo_browse_btn.expect("browse btn");
+        let restore = expanded.boot_logo_restore_btn.expect("restore btn");
+        let bpt = DipPoint::new(browse.center_x(), browse.center_y());
+        let rst_pt = DipPoint::new(restore.center_x(), restore.center_y());
+        let _ = view.handle_pointer_down(bpt, MouseButton::Left, &ctx);
+        assert!(
+            view.handle_pointer_up(bpt, MouseButton::Left, &ctx)
+                .is_empty()
+        );
+        // Once 0x06 is ON, Browse emits ChooseCustomBootLogo; Restore requires an active logo.
+        view.snapshot.boot_animation_enabled = Some(true);
+        let _ = view.handle_pointer_down(bpt, MouseButton::Left, &ctx);
+        assert_eq!(
+            view.handle_pointer_up(bpt, MouseButton::Left, &ctx),
+            vec![ViewAction::ChooseCustomBootLogo]
+        );
+        let _ = view.handle_pointer_down(rst_pt, MouseButton::Left, &ctx);
+        assert!(
+            view.handle_pointer_up(rst_pt, MouseButton::Left, &ctx)
+                .is_empty()
+        );
+        view.snapshot.boot_logo_format = Some("GIF".to_owned());
+        let _ = view.handle_pointer_down(rst_pt, MouseButton::Left, &ctx);
+        assert_eq!(
+            view.handle_pointer_up(rst_pt, MouseButton::Left, &ctx),
+            vec![ViewAction::RestoreCustomBootLogo]
+        );
     }
 }
