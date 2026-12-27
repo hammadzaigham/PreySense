@@ -2,47 +2,54 @@
 
 **C# baseline** PreySense `v3.4.8.5` at `f6ddc88be338c9af3998cd7cb30c0b65926d4cbd`
 
-**Audited Rust base** `rewrite/rust` at `008b8a563dd3e9acbec25e1da142abb2994e9d38` (`4.0.0-alpha.1`)
+**Audited Rust base** `rewrite/rust` at `0eb6e82fd2c1c3f811ebc6efb0d8d2e73501c983` (`4.0.0`)
 
 **Status legend** `[ ]` Missing or unverified · `[~]` Partial · `[T]` Implemented with unit tests · `[R]` Cross-account audit of the mapped scope · `[H]` Hardware qualified
 
-Status applies to the named port or test scope. Audited modules can still need host integration. This review checked source and test definitions. Pass counts refer to the cited earlier audits. Live hardware qualification has not run, so `[H]` stays at zero. The 724 rows track the C# baseline. Rust-only additions such as Boot and #188 appear in the relevant notes.
+Status applies to the named port or test scope. Audited modules can still need host integration. This review checked source and test definitions across commits `008b8a56..0eb6e82f`. Pass counts refer to the cited earlier audits. Live hardware qualification has not run, so `[H]` stays at zero. The 724 rows track the C# baseline. Rust-only additions such as Boot (`0x06` + SMBIOS Type 172 custom boot logo) and `#188` appear in the relevant notes.
 
-- `app_host.rs` uses `WindowHostManager` for all 23 lazy windows and dispatches to the simulator or a lazy production runtime with SMBIOS identity and MTA WMI. The CLI still runs `--tune` on the simulator and directs diagnostics to Acer-Firmware-Archive.
+- The workspace is bumped to `4.0.0` with fat-LTO and `opt-level = "s"` release profile (`20f6eb43`) and single-source `APP_VERSION` metadata (`c37aa0a6`).
+- `app_host.rs` uses `WindowHostManager` for all 23 lazy windows, exhaustive `ViewAction`/`HwViewAction` handlers (`1274531a`), `LightingHost`, `HotkeyHostSync`, `HidModeKeyLoop` (`4a60af07`), `GameSessionCoordinator`/`GameProfileMatcher` on `ForegroundWinEventHook` (`b31a774a`, `885e2b9d`), `Win32NamedPipeTransport` + `WmiEcDiscoverySource` + shared EC lighting memory (`1d74fbcc`, `f0e71431`), lazy `DisplayManager`/`BatteryService`/`BatteryPowerReader` (`b6733dc0`), live charge limit and USB power-off charging writes (`f0e71431`), live 4-state `0x06` boot toggle + SMBIOS Type 172 (`>= 2.96`) / ESP-gated `boot_logo` (`6f7b8423`, `5e890da2`, `f0e71431`), and `#188` `TransportHealthTracker` surfaced in `DiagnosticsWindow` (`33c9dd51`, `aaa807cc`).
+- `WM_PRINT` and `WM_PRINTCLIENT` render via a 32-bpp DIB section and `BitBlt` (`86eb80fd`, `ded9925e`, `0eb6e82f`).
+- CLI `--tune` now executes against live `HardwareRuntime` (`run_tuning_on_runtime`) alongside the simulator fallback (`c37aa0a6`); diagnostics continue directing to Acer-Firmware-Archive.
 - The root schema remains v4. The Rust [v5 schema](../crates/preysense-config/preysense.v5.schema.json), generator and validator have tests for byte equality, migration and invalid calibration records (`698cc89a`, `660343d4`).
-- Lighting device and hook notes refer to [devices_and_key_hook_tests.rs](../crates/preysense-lighting/tests/devices_and_key_hook_tests.rs). The performance changes in `b47c4b5c` and `008b8a56` cover overlay layout caching, UI/config allocation reductions and demand-gated ERAM reads.
+- `preysense-platform::sha256` is now shared by `preysense-core::updater::sha256` and `preysense-lighting::devices` (`ed073c34`).
+- Lighting device and hook notes refer to [devices_and_key_hook_tests.rs](../crates/preysense-lighting/tests/devices_and_key_hook_tests.rs), [reference_parity.rs](../crates/preysense-lighting/tests/reference_parity.rs), and [lighting_parity_extended.rs](../crates/preysense-lighting/tests/lighting_parity_extended.rs). Verified `PredatorSense 5.2.109` lighting and WMI fixes landed in `6536b9d9` and `0a49fdf1`; overlay, UI, and config hot-path optimizations (including `ConfigurationStore::read` eliminating full-config clones) landed in `181b0772` and `1b18d374`.
 
-## Remaining 4.0.0-beta.1 Gaps
+## Remaining 4.0.0 Gaps
 
-1. **Production hardware and diagnostics.** Connect the missing production providers for battery, display, GPU power caps and fan control. Complete Discovery and ZPC writers, demand-driven CPU and RAM sampling, and `FanWindowTelemetry` subscriptions. Use #188’s tested `TransportHealthTracker` around live calls and expose lane health in `DiagnosticsWindow`.
-2. **Lighting, input and games.** Connect `OemLightingController`, device sinks, reactive input and `LatestBackgroundWorker` to apply and resume. Supply production pipe, EC discovery and memory adapters. Wire `KeyboardActivityMonitor`, `TurboKeyWatcher`, `HidDeviceArrivalWatcher`, `BuiltInKeyboardWatcher`, the HID report loop and configured hotkeys into `app_host.rs`. Connect `GameLaunchWatcher` (`ForegroundWinEventHook`) to session handoff and restoration.
-3. **Personalization and windows.** The collapsed Boot section needs capability/readback and action handling for the verified `0x06` factory animation and sound toggle only. Custom boot logo, animation and sound uploads remain unavailable pending qualification. Finish gallery thumbnails, editor panels, surface diagnostics and shadow handling.
-4. **Missing ports and validation.** The two `[ ]` source ports are `CompassFanTransition` and `PopupGlassBackdrop`. The remaining unverified rows cover 13 models and 26 reference test files, including 12 live hardware cases and four C# harness files. Live UI automation remains pending.
-5. **SHA-256 duplication.** Artwork now reuses `preysense-core/src/updater/sha256.rs`. Two additional copies of the round constants remain in `preysense-lighting/src/devices.rs` and `preysense-defs/build.rs`.
+1. **Live hardware qualification (`[H]` = 0).** All 12 live hardware test files and all 25 inventory models lack physical validation runs on target hardware. Deterministic offline suites (`reference_parity.rs`, `compatibility_inventory_parity.rs`, `fan_hot_path_and_regressions.rs`) verify register, table, write-gate, and transport contracts without issuing hardware writes.
+2. **Deferred / unextracted models.** Five inventory models stay `[ ]` because their firmware is blocked, legacy WMI-only, or unverified (`PT14-52T`, `PH315-54`, `PH315-53`, `PH315-52`, `ANV16-42`), though `compatibility_inventory_parity.rs` tests that they never promote to native fan control or ACTP.
+3. **Partial host and UI integrations.**
+   - `TelemetryCollector` (`sample_telemetry`) wires demand-gated CPU usage (`GetSystemTimes`), ERAM temp/RPM/stage with stall-lane fallback, GPU, and battery telemetry, but `SystemMemoryMonitor` (`Win32MemoryStatusSource`) is not yet wired into `sample_telemetry`.
+   - `BuiltInKeyboardWatcher`, `WindowSurfaceDiagnostics`, and `WindowSystemShadowController` have tested service modules not yet wired into the `app_host.rs` event/message loop; `popup_glass_backdrop` wires `refresh_theme` without per-popup HWND hooks.
+   - `LocalLightingEditorHost` (`lighting_doc` / `doc_bridge`) library actions (favorites/custom animations/profiles) are not yet routed through `LightingHost`; full discovery-to-UI sync, live continuous light-bar sync, and secondary/cover editor parity remain partial.
+   - `AnimationEditorPanel`, `ColorEditorPanel`, and `EffectGalleryPanel` remain integrated inside `views_hw::keyboard` rather than extracted as standalone `preysense-ui` panels, and `EffectThumbnailControl` is not yet wired into `keyboard.rs`.
+4. **Pending UI/test coverage & build-script duplication.** `SettingsWindowInitializationTests.cs` (WPF init harness), four C# test harness files (`MSTestSettings.cs`, `TestHelpers.cs`, `TestSettingsDirectory.cs`, `WpfTestApplication.cs`), and live UI automation (`tools/ui/UiAutomation.ps1` / UIA) remain unported/pending. `AcerEcHidBacklightTests.cs`, `AllDeviceModeLightingTests.cs`, `BugFixAndOptimizationRegressionTests.cs`, `BuiltInKeyboardWakeTests.cs`, `ChiconySpecialKeyTests.cs`, `LatestBackgroundWorkerTests.cs`, and `UI/LightingEditorUiTests.cs` remain `[~]` for app/UI/matrix/probe gaps. `preysense-defs/build.rs` retains a standalone build-script copy of the SHA-256 round constants (runtime crates share `preysense-platform::sha256`).
 
 ## Summary Totals
 
 | Section | `[ ]` | `[~]` | `[T]` | `[R]` | `[H]` | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| PreySense.Core | 1 | 6 | 20 | 150 | 0 | 177 |
+| PreySense.Core | 0 | 1 | 26 | 150 | 0 | 177 |
 | PreySense.GpuPower | 0 | 0 | 0 | 16 | 0 | 16 |
 | PreySense.Lighting | 0 | 0 | 0 | 53 | 0 | 53 |
 | PreySense.Overlay | 0 | 0 | 0 | 18 | 0 | 18 |
-| PreySense.Frontend | 1 | 10 | 40 | 99 | 0 | 150 |
+| PreySense.Frontend | 0 | 9 | 42 | 99 | 0 | 150 |
 | Window XAML Surfaces | 0 | 0 | 0 | 23 | 0 | 23 |
 | Shared Control / Style / Theme / App XAML | 0 | 3 | 1 | 21 | 0 | 25 |
 | Localization RESX | 0 | 0 | 0 | 7 | 0 | 7 |
 | Embedded & Canonical Assets | 0 | 0 | 6 | 1 | 0 | 7 |
-| Hardware Compatibility Inventory | 13 | 0 | 12 | 0 | 0 | 25 |
-| Reference Test Suite | 26 | 14 | 49 | 134 | 0 | 223 |
-| **Total** | **41** | **33** | **128** | **522** | **0** | **724** |
+| Hardware Compatibility Inventory | 5 | 0 | 20 | 0 | 0 | 25 |
+| Reference Test Suite | 17 | 7 | 65 | 134 | 0 | 223 |
+| **Total** | **22** | **20** | **160** | **522** | **0** | **724** |
 
 ## PreySense.Core (177 .cs files -> `preysense-core / driver / gpu / config / defs`)
 
 | Status | Source File | LOC | Target Crate/Module | Notes |
 | :---: | --- | ---: | --- | --- |
 | [R] | `PreySense.Core/Battery/BatteryCalibration.cs` | 685 | preysense-core::battery | Audited Phase 4 (fc901f1c); 6 tests in battery.rs |
-| [R] | `PreySense.Core/Battery/BatteryControl.cs` | 83 | preysense-core::battery | Audited Phase 4 (fc901f1c); serialized (1,2,1/0,[0;5]) contract |
+| [R] | `PreySense.Core/Battery/BatteryControl.cs` | 83 | preysense-core::battery | Audited Phase 4 (fc901f1c); serialized (1,2,1/0,[0;5]) contract; live charge limit and USB charging wired in app_host.rs (`f0e71431`) |
 | [R] | `PreySense.Core/Battery/BatteryDetails.cs` | 56 | preysense-core::battery | Audited Phase 4 (fc901f1c) |
 | [R] | `PreySense.Core/Battery/BatteryPowerTelemetry.cs` | 577 | preysense-core::battery | Audited Phase 4 (fc901f1c) |
 | [R] | `PreySense.Core/Configuration/AtomicJsonDocumentStore.cs` | 68 | preysense-config::atomic | Audited in `40019059`. See `config_suite.rs` for atomic writes and recovery. |
@@ -76,8 +83,8 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [R] | `PreySense.Core/Games/GameDirectoryScanner.cs` | 399 | preysense-core::games::scanner | Audited Phase 4 (fc901f1c) |
 | [R] | `PreySense.Core/Games/GameLauncher.cs` | 545 | preysense-core::games::launcher | Audited Phase 4 (fc901f1c) |
 | [R] | `PreySense.Core/Games/GameMetadataHelper.cs` | 474 | preysense-core::games::metadata | Audited Phase 4 (fc901f1c) |
-| [R] | `PreySense.Core/Games/GameProfileMatcher.cs` | 86 | preysense-core::games::matcher | Audited Phase 4 (fc901f1c) |
-| [R] | `PreySense.Core/Games/GameSessionCoordinator.cs` | 250 | preysense-core::games::session | Audited Phase 4 (fc901f1c); 1 test |
+| [R] | `PreySense.Core/Games/GameProfileMatcher.cs` | 86 | preysense-core::games::matcher | Audited Phase 4 (fc901f1c); wired to ForegroundWinEventHook in app_host.rs (`885e2b9d`) |
+| [R] | `PreySense.Core/Games/GameSessionCoordinator.cs` | 250 | preysense-core::games::session | Audited Phase 4 (fc901f1c); 1 test; wired to ForegroundWinEventHook in app_host.rs (`885e2b9d`) |
 | [R] | `PreySense.Core/Games/GameStoreDiscovery.cs` | 98 | preysense-core::games::store_discovery | Audited Phase 4 (fc901f1c); 2 tests |
 | [R] | `PreySense.Core/Games/LocalStoreImporters.cs` | 988 | preysense-core::games::importers | Audited Phase 4 (fc901f1c); 3 tests |
 | [R] | `PreySense.Core/Games/SteamLibraryImporter.cs` | 451 | preysense-core::games::importers | Audited Phase 4 (fc901f1c) |
@@ -112,7 +119,7 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [R] | `PreySense.Core/Hardware/EnekRgbClient.cs` | 647 | preysense-lighting::devices | Keyboard and logo sessions, arrival, reconnect and split-collection backoff (`1f66e705`). |
 | [T] | `PreySense.Core/Hardware/GeneratedHardwareDefinitions.g.cs` | 105 | preysense-defs | Build-time codegen from HardwareDefinitions.json; 2 tests; audit pending |
 | [R] | `PreySense.Core/Hardware/HidArrivalHub.cs` | 44 | preysense-platform::hid | Audited Phase 4 (fc901f1c) |
-| [~] | `PreySense.Core/Hardware/HidModeKeyWatcher.cs` | 785 | preysense-platform::hid / preysense-app::{hotkey_codes, services::turbo_key_watcher} | HID classification, deduplication and Turbo report handling exist. The live input report loop is missing. |
+| [T] | `PreySense.Core/Hardware/HidModeKeyWatcher.cs` | 785 | preysense-platform::hid / preysense-app::{hotkey_codes, services::{turbo_key_watcher, hid_mode_key_loop}} | Event-driven overlapped HID pump `HidModeKeyLoop` (`f9d84f6c`; 6 unit tests) wired into `app_host.rs` (`4a60af07`); cross-account audit pending |
 | [R] | `PreySense.Core/Hardware/HotkeyCodeTable.cs` | 69 | preysense-app::hotkey_codes | Scan codes, ACPI filters and cooldown tests (`32318abc`). |
 | [R] | `PreySense.Core/Hardware/HotkeyCoordinator.cs` | 79 | preysense-core::cpu::profile_manager | Audited Phase 4; also hotkey_codes.rs (`32318abc`) |
 | [R] | `PreySense.Core/Hardware/ICpuDriverBackend.cs` | 45 | preysense-driver::driver_abi | Audited Phase 4 (9c089e33) |
@@ -125,13 +132,13 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [R] | `PreySense.Core/Hardware/PreySenseDriverExtractor.cs` | 101 | preysense-driver::scm | Audited Phase 4 (9c089e33); 8 tests |
 | [R] | `PreySense.Core/Hardware/PreySenseDriverService.cs` | 233 | preysense-driver::scm | Audited Phase 4 (9c089e33) |
 | [R] | `PreySense.Core/Hardware/ThreadAffinityScope.cs` | 126 | preysense-driver::msr | Audited Phase 4 (9c089e33) |
-| [R] | `PreySense.Core/Hardware/TurboKeyWatcher.cs` | 286 | preysense-app::services::turbo_key_watcher | WMI subscription, HID edges and concurrent restart tests (`660343d4`). Host activation pending. |
+| [R] | `PreySense.Core/Hardware/TurboKeyWatcher.cs` | 286 | preysense-app::services::turbo_key_watcher | WMI subscription, HID edges and concurrent restart tests (`660343d4`); wired into `HidModeKeyLoop` in `app_host.rs` (`4a60af07`) |
 | [R] | `PreySense.Core/Hardware/Win32PreySenseDriverDeviceOperations.cs` | 509 | preysense-driver::driver_abi | Audited Phase 4 (9c089e33) |
 | [R] | `PreySense.Core/Hardware/WindowsPowerModeService.cs` | 60 | preysense-platform::power / preysense-core::cpu::windows_policy | Audited Phase 4 (fc901f1c) |
-| [R] | `PreySense.Core/Hardware/WmiController.cs` | 1037 | preysense-platform::wmi / preysense-core::hardware_runtime | Runtime WMI status checks audited in `1785504b`. The host uses the lazy MTA session tested in `runtime_integration.rs`. |
+| [R] | `PreySense.Core/Hardware/WmiController.cs` | 1037 | preysense-platform::wmi / preysense-core::hardware_runtime | Runtime WMI status checks (`1785504b`), bounded waits (`ba5cc8eb`), 4-state `0x06` boot decode (`f0e71431`), and 5.2.109 WMI fixes (`0a49fdf1`) |
 | [R] | `PreySense.Core/Hardware/WmiController.Fans.cs` | 339 | preysense-core::hardware_runtime | Fan behavior, CoolBoost status and partial restoration tests (`1785504b`). The host dispatches fan mode commands. |
 | [R] | `PreySense.Core/Hardware/WmiController.PowerSource.cs` | 25 | preysense-platform::{wmi, power} | Audited Phase 4 (fc901f1c) |
-| [T] | `PreySense.Core/Input/KeyboardActivity.cs` | 136 | preysense-app::services::keyboard_activity | Idle timeout, wake reset, repeat and AltGr tests. The host still needs to connect input events. |
+| [T] | `PreySense.Core/Input/KeyboardActivity.cs` | 136 | preysense-app::services::keyboard_activity | Idle timeout, wake reset, repeat and AltGr tests; instantiated in `app_host.rs` (`b31a774a`); audit pending |
 | [R] | `PreySense.Core/Logging/AppLogger.cs` | 579 | preysense-config::logger / app::services::app_logger | Audited Phase 4 (40019059); single bounded preysense.log |
 | [R] | `PreySense.Core/Mode/ClubmanFanReference.cs` | 89 | preysense-core::fans::references | Audited Phase 4 (8e0cfa9f) |
 | [R] | `PreySense.Core/Mode/CompalFanBoost.cs` | 117 | preysense-core::fans::controllers | Audited Phase 4 (8e0cfa9f) |
@@ -141,11 +148,11 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [R] | `PreySense.Core/Mode/CompassFanReference.cs` | 151 | preysense-core::fans::references | Audited Phase 4 (8e0cfa9f) |
 | [T] | `PreySense.Core/Mode/CompassFanRpmWindow.cs` | 19 | preysense-core::diagnostics | RpmWindowSummary; audit pending |
 | [R] | `PreySense.Core/Mode/CompassFanTableCompiler.cs` | 309 | preysense-core::fans::controllers | Audited Phase 4 (8e0cfa9f) |
-| [ ] | `PreySense.Core/Mode/CompassFanTransition.cs` | 67 |  | Missing ZGRJ per-fan transition and counter replay. The ZBJ-KQ simulator models a shared stage. |
+| [T] | `PreySense.Core/Mode/CompassFanTransition.cs` | 67 | preysense-core::fans::compass_transition | Ported ZGRJ per-fan transition and counter replay (`9bb56aa0`; 6 unit tests) plus `fan_hot_path_and_regressions.rs`; audit pending |
 | [R] | `PreySense.Core/Mode/CpuEfficiencyTopology.cs` | 177 | preysense-core::cpu::windows_policy | Audited Phase 4; 4 tests |
 | [R] | `PreySense.Core/Mode/DirectEcFanBoostController.cs` | 276 | preysense-core::fans::controllers | Audited Phase 4 (8e0cfa9f) |
 | [R] | `PreySense.Core/Mode/DiscoveryFanReference.cs` | 147 | preysense-core::fans::references | Audited Phase 4 (8e0cfa9f) |
-| [~] | `PreySense.Core/Mode/DiscoveryFirmwareFanController.cs` | 170 | preysense-core::fans::coordinator | DiscoveryFanAdapter validation/tracking ported [R]; live EC write controller pending |
+| [T] | `PreySense.Core/Mode/DiscoveryFirmwareFanController.cs` | 170 | preysense-core::fans::discovery_controller / production_adapters | Live EC table ownership, verification, apply and restore controller (`e650abf5`; 8 unit tests) wired via `LiveDiscoveryFanAdapter` (`291daca8`); audit pending |
 | [R] | `PreySense.Core/Mode/EcFanPolicy.cs` | 30 | preysense-core::fans::types | Audited Phase 4 |
 | [R] | `PreySense.Core/Mode/EtronFanAdapter.cs` | 125 | preysense-core::fans::coordinator | Audited Phase 4 (8e0cfa9f) |
 | [R] | `PreySense.Core/Mode/EtronFanReference.cs` | 42 | preysense-core::fans::references | Audited Phase 4 (8e0cfa9f) |
@@ -185,36 +192,36 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [T] | `PreySense.Core/Mode/ZpcFanProbeTransaction.cs` | 1049 | preysense-core::diagnostics::zpc_validation | Unit-tested behind trait; audit pending |
 | [R] | `PreySense.Core/Mode/ZpcFanReference.cs` | 132 | preysense-core::fans::references | Audited Phase 4 (8e0cfa9f) |
 | [R] | `PreySense.Core/Mode/ZpcFanTableCompiler.cs` | 510 | preysense-core::fans::controllers | Audited Phase 4 (8e0cfa9f) |
-| [~] | `PreySense.Core/Mode/ZpcFirmwareFanController.cs` | 330 | preysense-core::fans::coordinator | ZpcFanAdapter validation/tracking ported [R]; live EC write controller pending |
+| [T] | `PreySense.Core/Mode/ZpcFirmwareFanController.cs` | 330 | preysense-core::fans::zpc_controller / production_adapters | Live ZPC/ZPD 11x11 EC table ownership, verification, apply and restore controller (`e650abf5`; 12 unit tests) wired via `LiveZpcFanAdapter` (`291daca8`); audit pending |
 | [R] | `PreySense.Core/Mode/ZpdFanReference.cs` | 30 | preysense-core::fans::references | Audited Phase 4 (8e0cfa9f) |
-| [T] | `PreySense.Core/ReleaseVersion.cs` | 11 | preysense-defs / preysense-core::updater | BASELINE_VERSION + updater::ReleaseVersion; audit pending |
+| [T] | `PreySense.Core/ReleaseVersion.cs` | 11 | preysense-defs / preysense-core::updater | Single-source `APP_VERSION` (`4.0.0`, `c37aa0a6`, `20f6eb43`) + `updater::ReleaseVersion`; audit pending |
 | [R] | `PreySense.Core/Rgb/AcerEcLightingCapabilities.cs` | 39 | preysense-lighting::transports | Audited Phase 4 (9c089e33); 16/16 lighting_tests |
-| [R] | `PreySense.Core/Rgb/AcerEcLightingDevice.cs` | 767 | preysense-lighting::devices | WMI session and PSEE readback, replay and rollback tests (`1f66e705`). Production discovery and physical memory adapters pending. |
+| [R] | `PreySense.Core/Rgb/AcerEcLightingDevice.cs` | 767 | preysense-lighting::{devices, win32_adapters} | WMI session and PSEE readback, replay and rollback tests (`1f66e705`); `WmiEcDiscoverySource` (`1e9df459`) and shared EC physical memory (`f0e71431`) attached in `app_host.rs` (`1d74fbcc`); 5.2.109 fixes (`0a49fdf1`) |
 | [R] | `PreySense.Core/Rgb/AcerEcLightingProtocol.cs` | 171 | preysense-lighting::transports | Audited Phase 4 (9c089e33) |
 | [R] | `PreySense.Core/Rgb/AcerHidLightingCapabilities.cs` | 65 | preysense-lighting::transports | Audited Phase 4 (9c089e33) |
 | [R] | `PreySense.Core/Rgb/AcerHidLightingDevice.cs` | 199 | preysense-lighting::devices | Win32 HID opener and sink with batching, brightness and LED count tests (`1f66e705`). |
 | [R] | `PreySense.Core/Rgb/AcerHidLightingProtocol.cs` | 94 | preysense-lighting::transports | Audited Phase 4 (9c089e33) |
-| [~] | `PreySense.Core/Rgb/AcerLightingPipeClient.cs` | 188 | preysense-lighting::devices | Client framing and truncation guards audited in `1f66e705`. Only test implementations of `PipeTransport` and `PipeSession` exist. |
+| [T] | `PreySense.Core/Rgb/AcerLightingPipeClient.cs` | 188 | preysense-lighting::{devices, win32_adapters} | Framing/truncation guards audited (`1f66e705`); `Win32NamedPipeTransport` and `Win32NamedPipeSession` implemented (`1e9df459`; 16 `win32_adapters` tests) and attached in `app_host.rs` (`1d74fbcc`); audit pending |
 | [R] | `PreySense.Core/Rgb/AcerLightingTransportGate.cs` | 7 | preysense-lighting::transports | Audited Phase 4 (9c089e33); transport_gate mutex |
 | [R] | `PreySense.Core/Rgb/DarfonCoverLogoDevice.cs` | 260 | preysense-lighting::devices | HID header cache, error recovery and session reset tested in the device suite (`1f66e705`). |
 | [R] | `PreySense.Core/Rgb/LightingDeviceInfo.cs` | 220 | preysense-lighting::transports | Audited Phase 4 (9c089e33) |
 | [R] | `PreySense.Core/Rgb/LightingTransportSinks.cs` | 450 | preysense-lighting::transports | Audited Phase 4 (9c089e33); recording sinks + helpers |
 | [R] | `PreySense.Core/Rgb/ModeKeyLighting.cs` | 109 | preysense-lighting::transports | Audited Phase 4 (9c089e33) |
-| [R] | `PreySense.Core/Rgb/OemLightingController.cs` | 635 | preysense-lighting::devices | Discovery, deduplication, apply, sink creation and reassertion tests (`1f66e705`). Host integration pending. |
+| [R] | `PreySense.Core/Rgb/OemLightingController.cs` | 635 | preysense-lighting::devices | Discovery, apply, sink creation and reassertion (`1f66e705`); wired via `LightingHost` (`4a60af07`), Win32 pipe/WMI EC adapters (`1d74fbcc`), resume reassertion (`b03729af`), stall isolation (`5c5f0116`), and 5.2.109 delays (`6536b9d9`, `0a49fdf1`) |
 | [R] | `PreySense.Core/Rgb/OemUsbLightingDevice.cs` | 322 | preysense-lighting::devices | Per-key HID initialization, batching, mutex backoff and resume tests (`1f66e705`). |
 | [R] | `PreySense.Core/Rgb/OemUsbLightingModes.cs` | 199 | preysense-lighting::transports | Audited Phase 4 (9c089e33) |
 | [R] | `PreySense.Core/Rgb/OemUsbLightingProtocol.cs` | 185 | preysense-lighting::transports | Audited Phase 4 (9c089e33) |
 | [R] | `PreySense.Core/Rgb/PreySenseKeyPressSource.cs` | 49 | preysense-lighting::key_hook | Lazy shared feed and fallback source with decoder and reactive engine tests (`1f66e705`). |
 | [R] | `PreySense.Core/Services/AsyncChangeSignal.cs` | 26 | preysense-platform::power | Audited Phase 4 (fc901f1c) |
-| [T] | `PreySense.Core/Services/CpuUsageMonitor.cs` | 487 | preysense-core::telemetry | Hybrid usage, rebaseline and buffer reuse tests, including `008b8a56`. |
+| [T] | `PreySense.Core/Services/CpuUsageMonitor.cs` | 487 | preysense-core::telemetry | Hybrid usage, rebaseline and buffer reuse tests (`008b8a56`); `read_system_cpu_times` (`GetSystemTimes`) wired into `sample_telemetry` (`9922abbc`) |
 | [R] | `PreySense.Core/Services/ForegroundWindowEvents.cs` | 41 | preysense-overlay::native / preysense-platform::win32 | Audited Phase 4 (40019059, fc901f1c) |
 | [R] | `PreySense.Core/Services/GpuDisplayPolicyGate.cs` | 24 | preysense-gpu::dds | Audited Phase 4 (9c089e33) |
 | [R] | `PreySense.Core/Services/HardwareOperationGate.cs` | 28 | preysense-platform::power | Audited Phase 4 (fc901f1c) |
 | [T] | `PreySense.Core/Services/IHardwareService.cs` | 189 | preysense-contracts::traits | HardwareBackend trait; audit pending |
 | [R] | `PreySense.Core/Services/MockHardwareService.cs` | 150 | preysense-core::mock | Audited Phase 4; 1 test in mock.rs + orchestrator tests |
-| [T] | `PreySense.Core/Services/RuntimeCapabilityState.cs` | 106 | preysense-contracts::capability | Three capability states. The separate `transport_health` contract tests stall isolation and permit recovery (`e3a43054`). |
-| [~] | `PreySense.Core/Services/SystemMemoryMonitor.cs` | 95 | preysense-core::telemetry | Sampling and caching helper exists. A concrete `MemoryStatusSource` and dedicated memory tests are missing. |
-| [~] | `PreySense.Core/Services/TelemetryCollector.cs` | 97 | preysense-core::{telemetry, hardware_runtime} | Demand-gated `sample_telemetry` and ERAM cache tests (`008b8a56`). CPU usage and RAM collection remain incomplete. |
+| [T] | `PreySense.Core/Services/RuntimeCapabilityState.cs` | 106 | preysense-contracts::capability | Three capability states plus `TransportHealthTracker` stall isolation wired around live calls and surfaced in `DiagnosticsWindow` (`33c9dd51`, `aaa807cc`) |
+| [T] | `PreySense.Core/Services/SystemMemoryMonitor.cs` | 95 | preysense-core::telemetry | `Win32MemoryStatusSource` (`GlobalMemoryStatusEx`) and `FakeMem` unit test added in `telemetry.rs` (`b6733dc0`); not yet wired into `sample_telemetry`; audit pending |
+| [~] | `PreySense.Core/Services/TelemetryCollector.cs` | 97 | preysense-core::{telemetry, hardware_runtime} | Demand-gated `sample_telemetry` wires `GetSystemTimes` CPU usage (`9922abbc`), ERAM temp/RPM/stage with stall-lane fallback, GPU and battery; `SystemMemoryMonitor` RAM collection not yet wired |
 | [T] | `PreySense.Core/Services/TelemetryCoordinator.cs` | 567 | preysense-core::telemetry | Demand-driven tracker; audit pending |
 | [T] | `PreySense.Core/Services/TelemetryMetrics.cs` | 72 | preysense-core::telemetry | Audit pending |
 | [T] | `PreySense.Core/Services/TemperatureDisplay.cs` | 49 | preysense-app::formatting / preysense-overlay::telemetry | Localized C/F formatting; audit pending |
@@ -325,8 +332,8 @@ Status applies to the named port or test scope. Audited modules can still need h
 
 | Status | Source File | LOC | Target Crate/Module | Notes |
 | :---: | --- | ---: | --- | --- |
-| [T] | `PreySense.Frontend/App.xaml.cs` | 426 | preysense-app::{app_host, main} | Lazy 23-window host, production and simulator dispatch, config persistence and idle shutdown tests. |
-| [T] | `PreySense.Frontend/AssemblyInfo.cs` | 9 | preysense-app/build.rs | Embeds product version 4.0.0-alpha.1, file version 4.0.0.0, manifest and icon. |
+| [T] | `PreySense.Frontend/App.xaml.cs` | 426 | preysense-app::{app_host, main} | Lazy 23-window host, exhaustive `ViewAction`/`HwViewAction` handlers (`1274531a`), `LightingHost`, `HotkeyHostSync`, `HidModeKeyLoop`, `ForegroundWinEventHook`, lazy display/battery, config persistence and idle shutdown tests |
+| [T] | `PreySense.Frontend/AssemblyInfo.cs` | 9 | preysense-app/build.rs | Embeds single-source `APP_VERSION` `4.0.0` (`c37aa0a6`, `20f6eb43`), file version `4.0.0.0`, manifest and icon |
 | [R] | `PreySense.Frontend/Controls/ColorSwatchPicker.xaml.cs` | 77 | preysense-ui::controls::color_picker | Audited Phase 4 (fc901f1c) |
 | [R] | `PreySense.Frontend/Controls/ColorWheelControl.cs` | 297 | preysense-ui::controls::color_picker | Audited Phase 4 (fc901f1c) |
 | [R] | `PreySense.Frontend/Controls/CpuPowerLimitSliderRow.cs` | 75 | preysense-ui::controls::settings | Audited Phase 4 (fc901f1c) |
@@ -339,7 +346,7 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [~] | `PreySense.Frontend/Controls/Lighting/EffectGalleryPanel.xaml.cs` | 555 | preysense-app::views_hw::keyboard | Lazy Effect Gallery tab in keyboard.rs [R]; standalone panel not extracted |
 | [T] | `PreySense.Frontend/Controls/Lighting/EffectThumbnailControl.cs` | 187 | preysense-app::views_hw::effect_thumbnail | Lazy effect state, bounded raster cache and drawing tests. Gallery integration pending. |
 | [T] | `PreySense.Frontend/Controls/Lighting/LightingStudioModels.cs` | 495 | preysense-app::{lighting_editor_state, lighting_device_state} | Unit-tested; cross-account audit pending |
-| [~] | `PreySense.Frontend/Controls/Lighting/LocalLightingEditorHost.cs` | 795 | preysense-config::lighting_doc / preysense-lighting::doc_bridge | Document store and bridge audited. Editor actions still need to reach the controller. |
+| [~] | `PreySense.Frontend/Controls/Lighting/LocalLightingEditorHost.cs` | 795 | preysense-config::lighting_doc / preysense-lighting::doc_bridge | Document store and bridge audited; `HwViewAction` dispatches device updates to `LightingHost` (`4a60af07`), while `lighting_doc` library actions (favorites/custom animations/profiles) are not yet routed through the host |
 | [T] | `PreySense.Frontend/Controls/Lighting/SecondaryDevicePreview.cs` | 1078 | preysense-app::views_hw::secondary_device_preview | Keyboard tabs use the preview. Tests cover hit testing, synced frames, cached drawing and release on hide (`5de3f521`). |
 | [R] | `PreySense.Frontend/Controls/NativeFanStageGraph.cs` | 460 | preysense-ui::controls::fan_curve | Audited Phase 4 (fc901f1c); 3 tests |
 | [R] | `PreySense.Frontend/Controls/PortraitGameCard.xaml.cs` | 137 | preysense-ui::controls::game_card | Audited Phase 4 (fc901f1c); 3 tests |
@@ -358,35 +365,35 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [R] | `PreySense.Frontend/Localization/Strings.Designer.cs` | 1067 | preysense-i18n | Build-time StringKey enum codegen; 7/7 tests |
 | [R] | `PreySense.Frontend/MainWindow.QuickGaming.cs` | 135 | preysense-app::views_hw::quick_gaming | Audited Phase 4 (80006cb0); dwm_bounds.rs (`32318abc`) |
 | [T] | `PreySense.Frontend/MainWindow.Visibility.cs` | 471 | preysense-app::{visibility, window_coordinator} | Visibility and coordinator tests cover primary and owned windows. Coordinator audit in `32318abc`. |
-| [R] | `PreySense.Frontend/MainWindow.xaml.cs` | 422 | preysense-app::views::dashboard | Audited Phase 4 (220e98bb); 3 tests |
+| [R] | `PreySense.Frontend/MainWindow.xaml.cs` | 422 | preysense-app::views::dashboard | Audited Phase 4 (220e98bb); 3 tests; `WM_PRINT`/`WM_PRINTCLIENT` rendered via 32-bpp DIB section and `BitBlt` (`86eb80fd`, `ded9925e`, `0eb6e82f`) |
 | [R] | `PreySense.Frontend/ModeIconData.cs` | 32 | preysense-ui::icons | Audited Phase 4 (fc901f1c); 4 tests |
 | [T] | `PreySense.Frontend/Services/AdapterPowerLimitSliderHelper.cs` | 22 | preysense-app::tuning_view_state | Audit pending |
-| [T] | `PreySense.Frontend/Services/ApplicationHotkeys.cs` | 138 | preysense-app::hotkey_codes | Five hotkey code tests (`32318abc`). Configured global registration pending. |
+| [T] | `PreySense.Frontend/Services/ApplicationHotkeys.cs` | 138 | preysense-app::{hotkey_codes, services::hotkey_host} | Five hotkey code tests (`32318abc`); `HotkeyHostSync` wired in `app_host.rs` (`4a60af07`); audit pending |
 | [T] | `PreySense.Frontend/Services/AutoHideScope.cs` | 32 | preysense-app::visibility | 2 tests; audit pending |
 | [R] | `PreySense.Frontend/Services/BuiltInKeyboardWatcher.cs` | 465 | preysense-app::services::built_in_keyboard_watcher | Raw Input and PnP classification, isolation, wake and disposal tests (`16fc4e83`). Host routing pending. |
 | [T] | `PreySense.Frontend/Services/DashboardNavigationFocus.cs` | 146 | preysense-app::navigation_focus | 1 test; audit pending |
 | [R] | `PreySense.Frontend/Services/ExperimentalBuild.cs` | 14 | preysense-app::cli | CLI startup and experimental gating tested in `cli.rs` (`32318abc`). |
-| [R] | `PreySense.Frontend/Services/FanWindowTelemetry.cs` | 36 | preysense-app::services::fan_window_telemetry | Visible demand, throttling, readout and concurrent disposal tests (`16fc4e83`). Host subscription pending. |
+| [R] | `PreySense.Frontend/Services/FanWindowTelemetry.cs` | 36 | preysense-app::services::fan_window_telemetry | Visible demand, throttling, readout and concurrent disposal tests (`16fc4e83`); wired in `app_host.rs` (`b31a774a`, `cda3c10a`) |
 | [R] | `PreySense.Frontend/Services/FnBrightnessEventFilter.cs` | 19 | preysense-app::slider_debounce | Cross-source brightness echo suppression test (`32318abc`). |
 | [R] | `PreySense.Frontend/Services/GameArtworkBitmapCache.cs` | 244 | preysense-app::views_hw::artwork_cache | Audited Phase 4 (80006cb0) |
 | [R] | `PreySense.Frontend/Services/GameCardArtworkLoader.cs` | 119 | preysense-app::views_hw::artwork_cache / core::games::artwork | Audited Phase 4 (80006cb0, fc901f1c) |
-| [R] | `PreySense.Frontend/Services/GameLaunchWatcher.cs` | 799 | preysense-app::services::game_launch_watcher | `ForegroundWinEventHook` and process lookup tested (`c8685d15`). Host install, event drain and session handoff pending. |
+| [R] | `PreySense.Frontend/Services/GameLaunchWatcher.cs` | 799 | preysense-app::services::game_launch_watcher | `ForegroundWinEventHook` and process lookup tested (`c8685d15`); installed and wired to `GameSessionCoordinator`/`GameProfileMatcher` in `app_host.rs` (`b31a774a`, `885e2b9d`) |
 | [T] | `PreySense.Frontend/Services/GameStoreLabels.cs` | 18 | preysense-app::game_library_view_state | 2 tests; audit pending |
-| [T] | `PreySense.Frontend/Services/HidDeviceArrivalWatcher.cs` | 76 | preysense-app::services::hid_arrival_watcher | Interface broadcasts, subscriptions and thread teardown tested. The host ignores `HidDeviceChanged`. |
+| [T] | `PreySense.Frontend/Services/HidDeviceArrivalWatcher.cs` | 76 | preysense-app::services::hid_arrival_watcher | Interface broadcasts, subscriptions and thread teardown tested; instantiated in `app_host.rs` (`b31a774a`); audit pending |
 | [R] | `PreySense.Frontend/Services/KeyboardHook.cs` | 323 | preysense-app::tray_host | Audited Phase 4 (220e98bb, c8685d15); KeyboardHookThread |
-| [R] | `PreySense.Frontend/Services/LatestBackgroundWorker.cs` | 53 | preysense-app::services::latest_background_worker | Coalescing, cancellation, drain, panic and reentrant stop tests (`16fc4e83`). Lighting integration pending. |
+| [R] | `PreySense.Frontend/Services/LatestBackgroundWorker.cs` | 53 | preysense-app::services::latest_background_worker | Coalescing, cancellation, drain, panic and reentrant stop tests (`16fc4e83`); backs `LightingHost` (`f9d84f6c`, `4a60af07`) |
 | [R] | `PreySense.Frontend/Services/LocalizationService.cs` | 96 | preysense-i18n | 7/7 tests; 7 locales exact key parity |
 | [R] | `PreySense.Frontend/Services/ManualModeScheduler.cs` | 114 | preysense-app::manual_mode_scheduler | Cooldown expiry, coalescing and stale request tests (`32318abc`). |
 | [R] | `PreySense.Frontend/Services/MarkdownNotesRenderer.cs` | 262 | preysense-app::markdown_notes | Sanitization, tables and UTF-8 boundary tests (`32318abc`). |
 | [R] | `PreySense.Frontend/Services/Motion.cs` | 465 | preysense-ui::motion | Audited Phase 4 (fc901f1c); 7 tests |
 | [R] | `PreySense.Frontend/Services/NativeWindowBackdrop.cs` | 68 | preysense-ui::window | Audited Phase 4 (fc901f1c); 3 tests |
 | [R] | `PreySense.Frontend/Services/OverlayBridge.cs` | 16 | preysense-app::services::overlay_bridge | Audited Phase 4 (220e98bb); lazy D2D/ETW lifecycle |
-| [~] | `PreySense.Frontend/Services/OverlayHotkeyRegistration.cs` | 142 | preysense-app::{tray_host, views_hw::overlay_settings} | The host handles overlay actions. It does not register configured shortcuts through the tray registry. |
+| [T] | `PreySense.Frontend/Services/OverlayHotkeyRegistration.cs` | 142 | preysense-app::{services::hotkey_host, tray_host, views_hw::overlay_settings} | `HotkeyHostSync` registers all 9 configured global shortcuts including `Overlay` (`f9d84f6c`; 4 unit tests) on startup in `app_host.rs` (`4a60af07`); audit pending |
 | [T] | `PreySense.Frontend/Services/OverlayMetricDisplayConverter.cs` | 25 | preysense-app::{formatting, overlay_settings_state} | Audit pending |
-| [ ] | `PreySense.Frontend/Services/PopupGlassBackdrop.cs` | 111 |  | Missing: no dedicated popup glass backdrop helper ported |
+| [T] | `PreySense.Frontend/Services/PopupGlassBackdrop.cs` | 111 | preysense-app::services::popup_glass_backdrop | Desktop Acrylic lifecycle helper ported (`9bb56aa0`, exported `f8dd7119`; 6 unit tests); `refresh_theme` wired in `app_host.rs`, per-popup HWND hooks pending; audit pending |
 | [R] | `PreySense.Frontend/Services/PredatorShortcutState.cs` | 114 | preysense-app::hotkey_codes | Tap, chord, deduplication and timestamp tests (`32318abc`). |
 | [T] | `PreySense.Frontend/Services/ProcessorPolicyDisplayHelper.cs` | 162 | preysense-app::tuning_view_state | 1 test; audit pending |
-| [R] | `PreySense.Frontend/Services/ProductionHardwareService.cs` | 903 | preysense-core::hardware_runtime | Runtime safety audit `1785504b`, lazy MTA and identity tests in `runtime_integration.rs`. Host dispatch wired, optional providers pending. |
+| [R] | `PreySense.Frontend/Services/ProductionHardwareService.cs` | 903 | preysense-core::{hardware_runtime, production_adapters} | Runtime safety audit `1785504b`, lazy MTA/identity tests, lazy NVPCF/driver memory/native EC fan adapters (`291daca8`), display/battery/WMI stall gates (`b6733dc0`), and live `--tune` runtime |
 | [R] | `PreySense.Frontend/Services/SearchBoxBehavior.cs` | 33 | preysense-ui::controls::inputs | Audited Phase 4 (fc901f1c) |
 | [R] | `PreySense.Frontend/Services/SessionPowerWatcher.cs` | 66 | preysense-app::tray_host | Audited Phase 4 (220e98bb, c8685d15) |
 | [R] | `PreySense.Frontend/Services/SliderDebounce.cs` | 149 | preysense-app::slider_debounce / preysense-ui::motion | Drag, release, timeout and superseded draft tests (`32318abc`, `fc901f1c`). |
@@ -397,12 +404,12 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [R] | `PreySense.Frontend/Services/TranslateExtension.cs` | 38 | preysense-i18n | 7/7 tests; direct typed lookup |
 | [R] | `PreySense.Frontend/Services/TrayIconManager.cs` | 258 | preysense-app::tray_host | Audited Phase 4 (220e98bb, c8685d15); 6 tests; 2 menu items |
 | [R] | `PreySense.Frontend/Services/TuningCommand.cs` | 94 | preysense-app::cli | Parsing, independent limits and conflict tests (`32318abc`). |
-| [R] | `PreySense.Frontend/Services/TuningCommandExecution.cs` | 130 | preysense-app::services::cli_runner | Audited in `c8685d15`. All four execution tests and the `--tune` CLI use the simulator. |
+| [R] | `PreySense.Frontend/Services/TuningCommandExecution.cs` | 130 | preysense-app::services::cli_runner | Audited in `c8685d15`; `run_tuning_on_runtime` wired for live `--tune` CLI alongside simulator execution (`c37aa0a6`) |
 | [R] | `PreySense.Frontend/Services/UiDebouncer.cs` | 41 | preysense-ui::motion | Audited Phase 4 (fc901f1c) |
 | [T] | `PreySense.Frontend/Services/UpdateCheckService.cs` | 959 | preysense-core::updater / app::services::http_client | 4 tests in updater/mod.rs; http_client audited [R]; updater audit pending |
 | [R] | `PreySense.Frontend/Services/WindowSurfaceDiagnostics.cs` | 44 | preysense-app::services::window_surface_diagnostics | Opt-in capture, redaction and nonblocking recording tests (`16fc4e83`). Host calls pending. |
 | [R] | `PreySense.Frontend/Services/WindowSystemShadow.cs` | 349 | preysense-app::services::window_system_shadow | DWM helper with work-area clamping and refresh coalescing tests (`16fc4e83`). Host message integration pending. |
-| [R] | `PreySense.Frontend/Services/WindowTransition.cs` | 213 | preysense-ui::motion | Audited Phase 4 (fc901f1c); WindowTransitionState |
+| [R] | `PreySense.Frontend/Services/WindowTransition.cs` | 213 | preysense-ui::motion | Audited Phase 4 (fc901f1c); opacity fade cancellation fix on enter-interrupting-exit (`a0ba0a58`) |
 | [T] | `PreySense.Frontend/Services/WindowVisibilitySession.cs` | 68 | preysense-app::visibility | 2 tests; audit pending |
 | [R] | `PreySense.Frontend/ViewModels/GameCardItem.cs` | 186 | preysense-ui::controls::game_card | Audited Phase 4 (fc901f1c) |
 | [T] | `PreySense.Frontend/ViewModels/LightingDeviceEditors.cs` | 42 | preysense-app::lighting_device_state | 1 test; audit pending |
@@ -413,7 +420,7 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [R] | `PreySense.Frontend/ViewModels/MainViewModel.cs` | 467 | preysense-app::{app_state, dashboard_view_state} | Dirty sections, generation checks and dashboard model tests (`32318abc`). |
 | [R] | `PreySense.Frontend/ViewModels/MainViewModel.Display.cs` | 580 | preysense-app::views_hw::mode_settings / core::display | Audited Phase 4 (80006cb0, fc901f1c) |
 | [R] | `PreySense.Frontend/ViewModels/MainViewModel.DisplayTargets.cs` | 171 | preysense-core::display / views_hw::mode_settings | Audited Phase 4 (fc901f1c, 80006cb0) |
-| [~] | `PreySense.Frontend/ViewModels/MainViewModel.DynamicBarSync.cs` | 24 | preysense-app::views_hw::keyboard | The preview can display synced frames. Live light bar synchronization is pending. |
+| [~] | `PreySense.Frontend/ViewModels/MainViewModel.DynamicBarSync.cs` | 24 | preysense-app::views_hw::keyboard | Preview displays synced frames and `app_host.rs` dispatches `SetSyncAllBarLeds`/`FillLightBarGradient` via `LightingHost`; live continuous light bar synchronization remains |
 | [R] | `PreySense.Frontend/ViewModels/MainViewModel.Fans.cs` | 1447 | preysense-app::fan_editor_state | Curve, zero RPM and stage boundary tests (`32318abc`), with views audited in `80006cb0`. |
 | [R] | `PreySense.Frontend/ViewModels/MainViewModel.GameFavorites.cs` | 26 | preysense-app::game_library_view_state | Favorite ordering tests in the library state (`32318abc`). |
 | [T] | `PreySense.Frontend/ViewModels/MainViewModel.Games.cs` | 664 | preysense-app::game_library_view_state | Grid and sorting helpers audited in `32318abc`. End-to-end library actions still need verification. |
@@ -426,18 +433,18 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [R] | `PreySense.Frontend/ViewModels/MainViewModel.GpuProfileTarget.cs` | 10 | preysense-app::views_hw::mode_settings | Audited Phase 4 (80006cb0) |
 | [R] | `PreySense.Frontend/ViewModels/MainViewModel.KeyboardModeColors.cs` | 117 | preysense-app::views_hw::lighting_settings | Audited Phase 4 (80006cb0) |
 | [R] | `PreySense.Frontend/ViewModels/MainViewModel.LcdOverdrive.cs` | 141 | preysense-platform::wmi / views_hw::mode_settings | Audited Phase 4 (fc901f1c, 80006cb0) |
-| [T] | `PreySense.Frontend/ViewModels/MainViewModel.Lighting.cs` | 1093 | preysense-app::lighting_editor_state | Editor state and keyboard controls exist. The host persists brightness and mode colors without applying them to devices. |
-| [~] | `PreySense.Frontend/ViewModels/MainViewModel.LightingApply.cs` | 388 | preysense-app::lighting_editor_state | Editor action handling still needs to apply settings through `OemLightingController`. |
-| [~] | `PreySense.Frontend/ViewModels/MainViewModel.LightingCover.cs` | 136 | preysense-app::views_hw::keyboard | Cover tab, preview and device sinks exist. Host apply pending. |
-| [T] | `PreySense.Frontend/ViewModels/MainViewModel.LightingDevices.cs` | 870 | preysense-app::lighting_device_state | Device state exists. Controller discovery results still need to reach the host. |
-| [~] | `PreySense.Frontend/ViewModels/MainViewModel.LightingDevicesApply.cs` | 385 | preysense-app::lighting_device_state | Device state and sinks exist. Host apply and recovery pending. |
+| [T] | `PreySense.Frontend/ViewModels/MainViewModel.Lighting.cs` | 1093 | preysense-app::lighting_editor_state | Editor state and keyboard controls exist; `app_host.rs` submits brightness/off/effect/color/zone/timeout changes via `LightingHost` (`4a60af07`) |
+| [~] | `PreySense.Frontend/ViewModels/MainViewModel.LightingApply.cs` | 388 | preysense-app::lighting_editor_state | `app_host.rs` dispatches device apply/off/resume via `LightingHost` + `OemLightingController` (`4a60af07`, `b03729af`, `1d74fbcc`); full `lighting_doc` editor apply parity remains |
+| [~] | `PreySense.Frontend/ViewModels/MainViewModel.LightingCover.cs` | 136 | preysense-app::views_hw::keyboard | Cover tab, preview, sinks and `app_host.rs` `CoverLogo` dispatch via `LightingHost` exist (`4a60af07`); full cover topology/editor parity remains |
+| [T] | `PreySense.Frontend/ViewModels/MainViewModel.LightingDevices.cs` | 870 | preysense-app::lighting_device_state | Device state exists; Win32 HID, pipe and WMI EC adapters attached to `OemLightingController` via `LightingHost` (`1d74fbcc`); discovery result push to UI pending |
+| [~] | `PreySense.Frontend/ViewModels/MainViewModel.LightingDevicesApply.cs` | 385 | preysense-app::lighting_device_state | `app_host.rs` dispatches device apply/off/resume via `LightingHost` with Win32 HID/pipe/WMI EC adapters (`4a60af07`, `1d74fbcc`); discovery-to-UI sync and recovery UI parity remain |
 | [T] | `PreySense.Frontend/ViewModels/MainViewModel.LightingDirection.cs` | 35 | preysense-app::lighting_editor_state | Audit pending |
 | [T] | `PreySense.Frontend/ViewModels/MainViewModel.ModeTuning.cs` | 121 | preysense-app::tuning_view_state | Audit pending |
 | [R] | `PreySense.Frontend/ViewModels/MainViewModel.PowerModes.cs` | 678 | preysense-app::app_state | Mode command coalescing and stale generation tests (`32318abc`). |
 | [T] | `PreySense.Frontend/ViewModels/MainViewModel.ProcessorPolicy.cs` | 446 | preysense-app::tuning_view_state | Audit pending; core::cpu::windows_policy [R] |
 | [T] | `PreySense.Frontend/ViewModels/MainViewModel.QuickTuning.cs` | 538 | preysense-app::tuning_view_state | Audit pending; UI in views_hw::quick_gaming [R] |
 | [T] | `PreySense.Frontend/ViewModels/MainViewModel.RequestedTuning.cs` | 29 | preysense-app::app_state | Audit pending |
-| [~] | `PreySense.Frontend/ViewModels/MainViewModel.SecondaryLighting.cs` | 752 | preysense-app::views_hw::keyboard | Secondary tabs and previews are integrated. Host apply pending. |
+| [~] | `PreySense.Frontend/ViewModels/MainViewModel.SecondaryLighting.cs` | 752 | preysense-app::views_hw::keyboard | Secondary tabs, previews and `LightBar`/`TurboKey` dispatch via `LightingHost` exist (`4a60af07`); full secondary editor parity remains |
 | [T] | `PreySense.Frontend/ViewModels/MainViewModel.Services.cs` | 116 | preysense-app::app_state | Audit pending |
 | [T] | `PreySense.Frontend/ViewModels/MainViewModel.Session.cs` | 570 | preysense-app::app_state | Audit pending |
 | [T] | `PreySense.Frontend/ViewModels/MainViewModel.Telemetry.cs` | 144 | preysense-app::{app_state, dashboard_view_state} | Audit pending |
@@ -449,7 +456,7 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [R] | `PreySense.Frontend/Views/BatteryWindow.xaml.cs` | 407 | preysense-app::views::battery_window | Audited Phase 4 (220e98bb) |
 | [R] | `PreySense.Frontend/Views/CustomModalDialog.xaml.cs` | 150 | preysense-app::views::custom_modal | Audited Phase 4 (220e98bb) |
 | [R] | `PreySense.Frontend/Views/CustomThemeWindow.xaml.cs` | 66 | preysense-app::views::custom_theme | Audited Phase 4 (220e98bb) |
-| [R] | `PreySense.Frontend/Views/DiagnosticsWindow.xaml.cs` | 781 | preysense-app::views::diagnostics_window | View audited in `220e98bb` and `c8685d15`. The host snapshot lacks transport health. |
+| [R] | `PreySense.Frontend/Views/DiagnosticsWindow.xaml.cs` | 781 | preysense-app::views::diagnostics_window | View audited in `220e98bb` and `c8685d15`; host surfaces `TransportHealthTracker` lane states and stall warnings (`aaa807cc`) |
 | [R] | `PreySense.Frontend/Views/FanCurveWindow.Firmware.cs` | 309 | preysense-app::views_hw::fan_curve | Audited Phase 4 (80006cb0) |
 | [R] | `PreySense.Frontend/Views/FanCurveWindow.xaml.cs` | 876 | preysense-app::views_hw::fan_curve | Audited Phase 4 (80006cb0) |
 | [R] | `PreySense.Frontend/Views/FanSettingsWindow.xaml.cs` | 20 | preysense-app::views_hw::fan_settings | Audited Phase 4 (80006cb0) |
@@ -469,7 +476,7 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [R] | `PreySense.Frontend/Views/ModeToastWindow.xaml.cs` | 191 | preysense-app::views::mode_toast | Audited Phase 4 (220e98bb) |
 | [R] | `PreySense.Frontend/Views/NativeEcStageEditorWindow.xaml.cs` | 368 | preysense-app::views_hw::native_ec_stage_editor | Audited Phase 4 (80006cb0) |
 | [R] | `PreySense.Frontend/Views/OverlaySettingsWindow.xaml.cs` | 269 | preysense-app::views_hw::overlay_settings | Audited Phase 4 (80006cb0) |
-| [R] | `PreySense.Frontend/Views/PersonalizationWindow.xaml.cs` | 165 | preysense-app::views::personalization | Base view audited in `220e98bb` and `c8685d15`. Collapsed Boot and capability gating tested in `6c2b1e76`, host action pending. |
+| [R] | `PreySense.Frontend/Views/PersonalizationWindow.xaml.cs` | 165 | preysense-app::views::personalization | Base view audited (`220e98bb`, `c8685d15`); live 4-state `0x06` boot toggle (`aaa807cc`, `f0e71431`) and SMBIOS Type 172 `>= 2.96` / ESP-gated custom boot logo (`6f7b8423`, `5e890da2`) wired in `app_host.rs` |
 | [R] | `PreySense.Frontend/Views/QuickGamingWindow.Controller.cs` | 160 | preysense-app::views_hw::quick_gaming | Audited Phase 4 (80006cb0); controller_poll.rs [R] |
 | [R] | `PreySense.Frontend/Views/QuickGamingWindow.xaml.cs` | 933 | preysense-app::views_hw::quick_gaming | Audited Phase 4 (80006cb0) |
 | [R] | `PreySense.Frontend/Views/SettingsWindow.xaml.cs` | 190 | preysense-app::views::settings | Audited Phase 4 (220e98bb) |
@@ -570,46 +577,46 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [T] | Predator PHN16-72 | EQE_RTX (SMBIOS) / Compal JH63T / JH83T (EC) / 1.15 (EnE-NMND---- / KaFAN_HEADJH63T; XRAM 0xF750 selects JH63T/JH83T) | `firmware_qualified_direct_factory_boost` | Deterministic: Phn1672FanReference, CompalFanAdapter, supports_rom_boost in coordinator tests; live HW not run |
 | [T] | Predator PH16-72 | eTron_RTX / ZGWB-E / 1.05 | `firmware_qualified_direct_factory_boost` | Deterministic: EtronFanReference, EtronFanAdapter, DirectEcFanBoostController in coordinator tests; live HW not run |
 | [T] | Predator PH16-71 | Discovery_RTX / 1.06 (ZGRB-E) | `firmware_qualified_native_fans_and_actp` | Deterministic: DiscoveryFanReference, DiscoveryFanAdapter, adapter_power_limit tests; live HW not run |
-| [ ] | Predator PT14-52T | ZPS (Quanta) / Unextracted | `blocked_protected_sfx` | Blocked protected SFX; unextracted / no deterministic profile test |
-| [ ] | Predator PH315-54 | Compal GH53G / GH73G / GH57G / Unversioned (Compal 8051) | `wmi_only_legacy_compal` | Legacy WMI-only Compal; no dedicated deterministic test |
-| [ ] | Predator PH315-53 | Compal FH53M / GH53M / ENE Haru | `wmi_only_legacy_ene` | Legacy WMI-only ENE; no dedicated deterministic test |
-| [ ] | Predator PH315-52 | Acer Covini CFLH Non-DSx / ITE EC-V14.0 (legacy) | `wmi_only_legacy_quanta` | Legacy WMI-only Quanta; no dedicated deterministic test |
-| [T] | Nitro ANV16-41 | Compal JH6FH / Unversioned string (JH6FH) | `actp_verified_wmi_fans` | Deterministic: Compal ProjectHook profile in adapter_power_limit tests; live HW not run |
-| [T] | Nitro ANV15-51 | Quanta Nitro (ZYQ / ZYP) / Unextracted | `actp_verified_wmi_fans` | Deterministic: Quanta Nitro ACTP profile in adapter_power_limit tests; live HW not run |
-| [ ] | Nitro ANV15-41 | Quanta Nitro / Unextracted | `actp_verified_wmi_fans` | Profile declared in SUPPORTED_ADAPTER_PROFILES; no dedicated model unit test yet |
-| [ ] | Nitro ANV15-52 | Quanta Nitro / Unextracted | `actp_verified_wmi_fans` | Profile declared in SUPPORTED_ADAPTER_PROFILES; no dedicated model unit test yet |
-| [ ] | Nitro ANV15-42 | Quanta Nitro / Unextracted | `actp_static_wmi_fans` | Static ACTP / unverified live; no dedicated model unit test yet |
-| [ ] | Nitro ANV15-A31 | Quanta Nitro / Unextracted | `actp_static_wmi_fans` | Static ACTP / unverified live; no dedicated model unit test yet |
-| [ ] | Nitro ANV16S-41 | Quanta Nitro / Unextracted | `actp_static_wmi_fans` | Static ACTP / unverified live; no dedicated model unit test yet |
-| [ ] | Nitro ANV16S-61 | Quanta Nitro / Unextracted | `actp_static_wmi_fans` | Static ACTP / unverified live; no dedicated model unit test yet |
+| [ ] | Predator PT14-52T | ZPS (Quanta) / Unextracted | `blocked_protected_sfx` | Safety gate verified in `compatibility_inventory_parity.rs` (no native fan/ACTP promotion); blocked protected SFX / unextracted, live HW not run |
+| [ ] | Predator PH315-54 | Compal GH53G / GH73G / GH57G / Unversioned (Compal 8051) | `wmi_only_legacy_compal` | Safety gate verified in `compatibility_inventory_parity.rs` (no native fan/ACTP promotion); legacy WMI-only Compal, live HW not run |
+| [ ] | Predator PH315-53 | Compal FH53M / GH53M / ENE Haru | `wmi_only_legacy_ene` | Safety gate verified in `compatibility_inventory_parity.rs` (no native fan/ACTP promotion); legacy WMI-only ENE, live HW not run |
+| [ ] | Predator PH315-52 | Acer Covini CFLH Non-DSx / ITE EC-V14.0 (legacy) | `wmi_only_legacy_quanta` | Safety gate verified in `compatibility_inventory_parity.rs` (no native fan/ACTP promotion); legacy WMI-only Quanta, live HW not run |
+| [T] | Nitro ANV16-41 | Compal JH6FH / Unversioned string (JH6FH) | `actp_verified_wmi_fans` | Deterministic: Compal ProjectHook profile in `adapter_power_limit` and `compatibility_inventory_parity.rs`; live HW not run |
+| [T] | Nitro ANV15-51 | Quanta Nitro (ZYQ / ZYP) / Unextracted | `actp_verified_wmi_fans` | Deterministic: Quanta Nitro ACTP profile in `adapter_power_limit` and `compatibility_inventory_parity.rs`; live HW not run |
+| [T] | Nitro ANV15-41 | Quanta Nitro / Unextracted | `actp_verified_wmi_fans` | Deterministic: `compatibility_inventory_parity.rs` verifies inventory tier, ACTP register, presets, write gates and no native fan promotion; live HW not run |
+| [T] | Nitro ANV15-52 | Quanta Nitro / Unextracted | `actp_verified_wmi_fans` | Deterministic: `compatibility_inventory_parity.rs` verifies inventory tier, ACTP register, presets, write gates and no native fan promotion; live HW not run |
+| [T] | Nitro ANV15-42 | Quanta Nitro / Unextracted | `actp_static_wmi_fans` | Deterministic: `compatibility_inventory_parity.rs` verifies inventory tier, ACTP register, presets, write gates and no native fan promotion; live HW not run |
+| [T] | Nitro ANV15-A31 | Quanta Nitro / Unextracted | `actp_static_wmi_fans` | Deterministic: `compatibility_inventory_parity.rs` verifies inventory tier, ACTP register, presets, write gates and no native fan promotion; live HW not run |
+| [T] | Nitro ANV16S-41 | Quanta Nitro / Unextracted | `actp_static_wmi_fans` | Deterministic: `compatibility_inventory_parity.rs` verifies inventory tier, ACTP register, presets, write gates and no native fan promotion; live HW not run |
+| [T] | Nitro ANV16S-61 | Quanta Nitro / Unextracted | `actp_static_wmi_fans` | Deterministic: `compatibility_inventory_parity.rs` verifies inventory tier, ACTP register, presets, write gates and no native fan promotion; live HW not run |
 | [T] | Predator PHN16S-I51 | FPACE_PTB / 1.02 | `b002_mmio_and_erm4_verified_wmi_fans` | Deterministic: Panther Lake recognize_platform, B002 MCHBAR, ERAM byte guard tests (eram.rs, runtime_integration.rs); live HW not run |
-| [ ] | Nitro ANV16-72 | Quanta Nitro / Unextracted | `actp_static_wmi_fans` | Static ACTP / unverified live; no dedicated model unit test yet |
-| [ ] | Nitro ANV16-61 | Compal ProjectHook / Unextracted | `actp_static_wmi_fans` | Static ACTP / unverified live; no dedicated model unit test yet |
-| [ ] | Nitro ANV16-42 | Compal ProjectHook / Unextracted | `unverified_candidate` | Unverified candidate; no dedicated profile or test |
+| [T] | Nitro ANV16-72 | Quanta Nitro / Unextracted | `actp_static_wmi_fans` | Deterministic: `compatibility_inventory_parity.rs` verifies inventory tier, ACTP register, presets, write gates and no native fan promotion; live HW not run |
+| [T] | Nitro ANV16-61 | Compal ProjectHook / Unextracted | `actp_static_wmi_fans` | Deterministic: `compatibility_inventory_parity.rs` verifies inventory tier, ProjectHook register, presets, write gates and no native fan promotion; live HW not run |
+| [ ] | Nitro ANV16-42 | Compal ProjectHook / Unextracted | `unverified_candidate` | Safety gate verified in `compatibility_inventory_parity.rs` (no native fan/ACTP promotion); unverified candidate, live HW not run |
 | [T] | Predator PT314-51s | Clubman_TLM / GH47H (Compal EC) / 1.08 | `firmware_qualified_direct_factory_boost` | Deterministic: ClubmanFanReference, CompalFanAdapter, supports_rom_boost in coordinator tests; live HW not run |
 
 ## Reference Test Suite (223 .cs files)
 
 | Status | Test File | LOC | Rust Test Target |
 | :---: | --- | ---: | --- |
-| [~] | `PreySense.Tests/AcerEcHidBacklightTests.cs` | 108 | `devices_and_key_hook_tests.rs` covers set/get and failed reads. Payload edge cases and the live channel probe remain. |
+| [~] | `PreySense.Tests/AcerEcHidBacklightTests.cs` | 108 | `devices_and_key_hook_tests.rs` and `lighting_parity_extended.rs` (`a0ba0a58`) cover set/get, encoding and PHN16-73 status replies. The physical channel probe stays out of this suite. |
 | [R] | `PreySense.Tests/AcerEcLightingCapabilitiesTests.cs` | 36 | preysense-lighting/tests/lighting_tests.rs (protocol and sink coverage) |
 | [R] | `PreySense.Tests/AcerEcLightingProtocolTests.cs` | 141 | preysense-lighting/tests/lighting_tests.rs (protocol and sink coverage) |
 | [R] | `PreySense.Tests/AcerHidLightingCapabilitiesTests.cs` | 29 | preysense-lighting/tests/lighting_tests.rs (protocol and sink coverage) |
 | [R] | `PreySense.Tests/AcerHidLightingProtocolTests.cs` | 46 | preysense-lighting/tests/lighting_tests.rs (protocol and sink coverage) |
 | [R] | `PreySense.Tests/AcerLightingPipeClientTests.cs` | 55 | `lighting_tests.rs` and `devices_and_key_hook_tests.rs` cover framing, truncation, oversized chunks and identity checks. |
 | [R] | `PreySense.Tests/AdapterPowerLimitDiagnosticsInitTests.cs` | 384 | preysense-core::cpu::adapter_power_limit tests |
-| [ ] | `PreySense.Tests/AdapterPowerLimitHardwareTests.cs` | 72 | Live HW test not run (deterministic guard subset only in core/driver where applicable) |
+| [ ] | `PreySense.Tests/AdapterPowerLimitHardwareTests.cs` | 72 | Live HW test not run (offline register read/apply/restore/abort subset in `preysense-core/tests/reference_parity.rs`, `aad04d75`) |
 | [R] | `PreySense.Tests/AdapterPowerLimitTests.cs` | 744 | preysense-core::cpu::adapter_power_limit tests |
 | [ ] | `PreySense.Tests/AdvancedOptimusGameHardwareTests.cs` | 74 | Live HW test not run (deterministic guard subset only in core/driver where applicable) |
-| [ ] | `PreySense.Tests/AllDeviceModeLightingTests.cs` | 294 | Missing full parity test (live device I/O, UIA, or dedicated test not ported) |
+| [~] | `PreySense.Tests/AllDeviceModeLightingTests.cs` | 294 | `preysense-core/tests/reference_parity.rs` and `preysense-lighting/tests/{reference_parity, lighting_parity_extended}.rs` cover persistence, mode catalogs, Fn brightness and shared palette; app-layer reapplication remains |
 | [R] | `PreySense.Tests/AppLoggerTests.cs` | 243 | preysense-config/tests/config_suite.rs + app::services::app_logger |
 | [R] | `PreySense.Tests/AutomaticDriverTuningTests.cs` | 261 | preysense-driver::msr / peci unit tests |
 | [R] | `PreySense.Tests/BatteryCalibrationTests.cs` | 537 | preysense-core::battery unit tests + runtime_integration.rs |
 | [R] | `PreySense.Tests/BatteryControlTests.cs` | 75 | preysense-core::battery unit tests + runtime_integration.rs |
 | [R] | `PreySense.Tests/BatteryPowerTelemetryTests.cs` | 298 | preysense-core::battery unit tests + runtime_integration.rs |
 | [R] | `PreySense.Tests/BatteryWindowTests.cs` | 238 | preysense-app::views::battery_window + views::tests |
-| [~] | `PreySense.Tests/BugFixAndOptimizationRegressionTests.cs` | 314 | Partial coverage across audited crate regression tests; no single 1:1 suite |
+| [~] | `PreySense.Tests/BugFixAndOptimizationRegressionTests.cs` | 314 | Partial coverage across `fan_hot_path_and_regressions.rs` (`a0ba0a58`) and audited crate regression tests; no single 1:1 suite |
 | [~] | `PreySense.Tests/BuiltInKeyboardWakeTests.cs` | 268 | `built_in_keyboard_watcher.rs` and `keyboard_activity.rs` cover classification, isolation and wake. Cross-hook lighting behavior remains. |
 | [~] | `PreySense.Tests/ChiconySpecialKeyTests.cs` | 55 | `hid.rs` and `turbo_key_watcher.rs` cover paths, capabilities and report edges. The complete PID and invalid-report matrix remains. |
 | [R] | `PreySense.Tests/ClubmanFanReferenceTests.cs` | 65 | preysense-core::fans::coordinator / quanta / runtime_integration.rs |
@@ -639,8 +646,8 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [T] | `PreySense.Tests/EcPowerInletTelemetrySelectionTests.cs` | 250 | preysense-core::diagnostics unit tests (audit pending) |
 | [ ] | `PreySense.Tests/EcTemperatureComparisonHardwareTests.cs` | 55 | Live HW test not run (deterministic guard subset only in core/driver where applicable) |
 | [T] | `PreySense.Tests/EcThermalTelemetrySelectionTests.cs` | 146 | preysense-core::diagnostics unit tests (audit pending) |
-| [~] | `PreySense.Tests/EnekRgbSelectionTests.cs` | 170 | `lighting_tests.rs` and `devices_and_key_hook_tests.rs` cover split targets and backoff. Legacy and ambiguous collections need more cases. |
-| [~] | `PreySense.Tests/EnekStaticBatchTests.cs` | 40 | `lighting_tests.rs` covers uniform and mixed masks. The device suite covers uniform failure. Mixed-batch failure handling needs a test. |
+| [T] | `PreySense.Tests/EnekRgbSelectionTests.cs` | 170 | `lighting_tests.rs`, `devices_and_key_hook_tests.rs` and `lighting_parity_extended.rs` (`a0ba0a58`) cover split targets, legacy fallback, ambiguous/malformed rejection and feature caps |
+| [T] | `PreySense.Tests/EnekStaticBatchTests.cs` | 40 | `lighting_tests.rs`, device suite and `lighting_parity_extended.rs` (`a0ba0a58`) cover uniform/mixed masks and mixed-batch failure reopen/replay |
 | [R] | `PreySense.Tests/EventAndSimpleFanTests.cs` | 134 | preysense-core::fans::coordinator / quanta / runtime_integration.rs |
 | [T] | `PreySense.Tests/ExperimentalDiagnosticRoutingTests.cs` | 27 | preysense-core::diagnostics unit tests (audit pending) |
 | [R] | `PreySense.Tests/ExtendedLightingEditorTests.cs` | 576 | preysense-ui::controls::* / views_hw::keyboard tests |
@@ -649,7 +656,7 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [R] | `PreySense.Tests/FallbackPolicyTests.cs` | 56 | preysense-core::fans::coordinator / quanta / runtime_integration.rs |
 | [R] | `PreySense.Tests/FanBoostEditorTests.cs` | 35 | preysense-core::fans::coordinator / quanta / runtime_integration.rs |
 | [R] | `PreySense.Tests/FanControlCoordinatorTests.cs` | 150 | preysense-core::fans::coordinator / quanta / runtime_integration.rs |
-| [ ] | `PreySense.Tests/FanControlSanityHardwareTests.cs` | 276 | Live HW test not run (deterministic guard subset only in core/driver where applicable) |
+| [ ] | `PreySense.Tests/FanControlSanityHardwareTests.cs` | 276 | Live HW test not run (offline simulator table checks in `preysense-core/tests/reference_parity.rs`, `aad04d75`) |
 | [R] | `PreySense.Tests/FanCurveAutonomyTests.cs` | 72 | preysense-core::fans::coordinator / quanta / runtime_integration.rs |
 | [R] | `PreySense.Tests/FanCurveFollowerTests.cs` | 456 | preysense-core::fans::coordinator / quanta / runtime_integration.rs |
 | [R] | `PreySense.Tests/FanCurveMathParityTests.cs` | 37 | preysense-core::fans::coordinator / quanta / runtime_integration.rs |
@@ -658,7 +665,7 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [R] | `PreySense.Tests/FanDefaultRequestTests.cs` | 71 | preysense-core::fans::coordinator / quanta / runtime_integration.rs |
 | [R] | `PreySense.Tests/FanHardwareAdaptersTests.cs` | 63 | preysense-core::fans::coordinator / quanta / runtime_integration.rs |
 | [R] | `PreySense.Tests/FanHardwareProfileRegistryTests.cs` | 93 | preysense-core::fans::coordinator / quanta / runtime_integration.rs |
-| [ ] | `PreySense.Tests/FanHotPathLatencyTests.cs` | 552 | Missing full parity test (live device I/O, UIA, or dedicated test not ported) |
+| [T] | `PreySense.Tests/FanHotPathLatencyTests.cs` | 552 | `preysense-core/tests/reference_parity.rs` (`aad04d75`) and `fan_hot_path_and_regressions.rs` (`a0ba0a58`) cover redundant write suppression, readback invalidation, takeover reentry, stage-11 ordering and hysteresis |
 | [R] | `PreySense.Tests/FanMaxRpmTests.cs` | 79 | preysense-core::fans::coordinator / quanta / runtime_integration.rs |
 | [R] | `PreySense.Tests/FanModeRuntimeTests.cs` | 1130 | preysense-core::fans::coordinator / quanta / runtime_integration.rs |
 | [R] | `PreySense.Tests/FanReferenceResolverTests.cs` | 313 | preysense-core::fans::coordinator / quanta / runtime_integration.rs |
@@ -689,7 +696,7 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [R] | `PreySense.Tests/GpuPowerCapTests.cs` | 958 | preysense-gpu unit tests |
 | [R] | `PreySense.Tests/GpuProcessWarningTests.cs` | 178 | preysense-gpu unit tests |
 | [R] | `PreySense.Tests/HardwareCapabilityDetectionTests.cs` | 179 | preysense-core::{policy, cpu::*} / driver::epo / runtime_integration.rs |
-| [ ] | `PreySense.Tests/HardwareDiagnosticsLayoutTests.cs` | 255 | Missing full parity test (live device I/O, UIA, or dedicated test not ported) |
+| [T] | `PreySense.Tests/HardwareDiagnosticsLayoutTests.cs` | 255 | `preysense-ui/tests/ui_regression_parity.rs` (`a0ba0a58`) covers narrow single-line trimming and scrolling rows with fixed actions |
 | [T] | `PreySense.Tests/HardwareDiagnosticsTests.cs` | 588 | preysense-core::diagnostics unit tests (audit pending) |
 | [T] | `PreySense.Tests/HidModeKeyWatcherTests.cs` | 350 | `preysense-platform::hid` and `services/turbo_key_watcher.rs` exercise classification and edge handling. |
 | [T] | `PreySense.Tests/HotkeyModeFilterTests.cs` | 195 | `hotkey_codes.rs` and `turbo_key_watcher.rs` exercise ACPI mode filtering and cooldowns. |
@@ -700,11 +707,11 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [R] | `PreySense.Tests/KeyboardLayoutTests.cs` | 189 | preysense-ui::controls::* / views_hw::keyboard tests |
 | [R] | `PreySense.Tests/KeyboardModeColorEditorTests.cs` | 95 | preysense-ui::controls::* / views_hw::keyboard tests |
 | [T] | `PreySense.Tests/KeyboardShortcutTests.cs` | 148 | preysense-app unit tests (state/helper audit pending) |
-| [~] | `PreySense.Tests/LatestBackgroundWorkerTests.cs` | 383 | `latest_background_worker.rs` covers coalescing, drain, panic and cancellation. Lighting-specific merge and persistence tests remain. |
+| [~] | `PreySense.Tests/LatestBackgroundWorkerTests.cs` | 383 | `latest_background_worker.rs` covers coalescing, drain, panic and cancellation, and backs `LightingHost`; lighting-specific merge and persistence tests remain |
 | [R] | `PreySense.Tests/LcdOverdriveSettingsTests.cs` | 102 | preysense-core::display / platform::wmi / runtime_integration.rs |
 | [R] | `PreySense.Tests/LcdOverdriveTests.cs` | 82 | preysense-core::display / platform::wmi / runtime_integration.rs |
 | [R] | `PreySense.Tests/LightingDevicePresentationTests.cs` | 82 | preysense-lighting/tests/lighting_tests.rs (protocol and sink coverage) |
-| [~] | `PreySense.Tests/LightingDirectionAndDiscoveryTests.cs` | 103 | `devices_and_key_hook_tests.rs` covers discovery, target deduplication and fallback. Full direction and topology cases remain. |
+| [T] | `PreySense.Tests/LightingDirectionAndDiscoveryTests.cs` | 103 | `devices_and_key_hook_tests.rs` and `lighting_parity_extended.rs` (`a0ba0a58`) cover directions, native OEM order, deduplication and key bridge scan codes |
 | [R] | `PreySense.Tests/LightingEngine/AnimationSharingTests.cs` | 176 | preysense-lighting/tests/lighting_tests.rs |
 | [R] | `PreySense.Tests/LightingEngine/AnimationTests.cs` | 212 | preysense-lighting/tests/lighting_tests.rs |
 | [R] | `PreySense.Tests/LightingEngine/CollectionTests.cs` | 189 | preysense-lighting/tests/lighting_tests.rs |
@@ -717,12 +724,12 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [R] | `PreySense.Tests/LightingEngine/ScreenMirrorTests.cs` | 73 | preysense-lighting/tests/lighting_tests.rs |
 | [R] | `PreySense.Tests/LightingEngine/SharedAnimationTests.cs` | 121 | preysense-lighting/tests/lighting_tests.rs |
 | [R] | `PreySense.Tests/LightingEngine/UnifiedLightingEngineTests.cs` | 807 | preysense-lighting/tests/lighting_tests.rs |
-| [ ] | `PreySense.Tests/LightingFailureTests.cs` | 40 | Missing full parity test (live device I/O, UIA, or dedicated test not ported) |
-| [~] | `PreySense.Tests/LightingIdleEventTests.cs` | 124 | `lighting_tests.rs` covers dimming and `keyboard_activity.rs` covers wake. End-to-end sink and timeout reassertion tests remain. |
-| [~] | `PreySense.Tests/LightingIntegrationTests.cs` | 219 | `devices_and_key_hook_tests.rs` covers reactive key reuse and EC sessions. Editor host and catalog integration remain. |
+| [T] | `PreySense.Tests/LightingFailureTests.cs` | 40 | `preysense-lighting/tests/reference_parity.rs` (`aad04d75`) and `lighting_parity_extended.rs` (`a0ba0a58`) cover failing sink error handling and logo backoff isolation |
+| [T] | `PreySense.Tests/LightingIdleEventTests.cs` | 124 | `lighting_tests.rs`, `keyboard_activity.rs` and `lighting_parity_extended.rs` (`a0ba0a58`) cover one-shot idle dimming and valid-key reassertion |
+| [T] | `PreySense.Tests/LightingIntegrationTests.cs` | 219 | `devices_and_key_hook_tests.rs` and `lighting_parity_extended.rs` (`a0ba0a58`) cover reactive reuse, EC sessions, editor profile round-trip, Darfon partial failure and resume reassertion |
 | [R] | `PreySense.Tests/LightingSettingsLayoutTests.cs` | 156 | preysense-app::views_hw::lighting_settings / views_hw::tests |
-| [ ] | `PreySense.Tests/LightingSyncEffectTests.cs` | 105 | Missing full parity test (live device I/O, UIA, or dedicated test not ported) |
-| [ ] | `PreySense.Tests/LiveFanHardwareValidationTests.cs` | 319 | Live HW test not run (deterministic guard subset only in core/driver where applicable) |
+| [T] | `PreySense.Tests/LightingSyncEffectTests.cs` | 105 | `preysense-lighting/tests/reference_parity.rs` (`aad04d75`) and `lighting_parity_extended.rs` (`a0ba0a58`) cover synchronized frames, hardware effects and preview independence |
+| [ ] | `PreySense.Tests/LiveFanHardwareValidationTests.cs` | 319 | Live HW test not run (offline portions in `preysense-core/tests/reference_parity.rs` `mod fans`, `aad04d75`) |
 | [R] | `PreySense.Tests/LocalizationTests.cs` | 319 | preysense-i18n unit tests (7/7) |
 | [R] | `PreySense.Tests/MacanFanReferenceTests.cs` | 487 | preysense-core::fans::coordinator / quanta / runtime_integration.rs |
 | [T] | `PreySense.Tests/MainWindowTelemetryTests.cs` | 120 | preysense-app unit tests (state/helper audit pending) |
@@ -743,16 +750,16 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [R] | `PreySense.Tests/OverlayAppearanceTests.cs` | 733 | preysense-overlay/tests/overlay_tests.rs |
 | [R] | `PreySense.Tests/OverlayEfficiencyTests.cs` | 237 | preysense-overlay/tests/overlay_tests.rs |
 | [R] | `PreySense.Tests/OverlayThemeTests.cs` | 109 | preysense-overlay/tests/overlay_tests.rs |
-| [ ] | `PreySense.Tests/PantherLakeI51QualificationTests.cs` | 383 | Live HW test not run (deterministic guard subset only in core/driver where applicable) |
+| [ ] | `PreySense.Tests/PantherLakeI51QualificationTests.cs` | 383 | Live HW test not run (in-memory ERM4/B002/EUBC/EC2I guard subset in `preysense-core/tests/reference_parity.rs`, `aad04d75`) |
 | [ ] | `PreySense.Tests/PassiveGpuPowerStateHardwareTests.cs` | 51 | Live HW test not run (deterministic guard subset only in core/driver where applicable) |
 | [R] | `PreySense.Tests/PeciMailboxLayoutTests.cs` | 66 | preysense-driver::msr / peci unit tests |
-| [ ] | `PreySense.Tests/PeciMailboxLiveCaptureHardwareTests.cs` | 73 | Live HW test not run (deterministic guard subset only in core/driver where applicable) |
+| [ ] | `PreySense.Tests/PeciMailboxLiveCaptureHardwareTests.cs` | 73 | Live HW test not run (synthetic read-only subset in `preysense-core/tests/reference_parity.rs`, `aad04d75`) |
 | [R] | `PreySense.Tests/Ph1671DiscoveryTuningAndActpTests.cs` | 321 | preysense-core::fans::coordinator / quanta / runtime_integration.rs |
-| [~] | `PreySense.Tests/Ph1672LogoLightingTests.cs` | 197 | `lighting_tests.rs` and the device suite cover Darfon reports and EC logo rollback. Full PH16-72 topology and effect mapping remain. |
+| [T] | `PreySense.Tests/Ph1672LogoLightingTests.cs` | 197 | `lighting_tests.rs`, device suite and `lighting_parity_extended.rs` (`a0ba0a58`) cover PH16-72 stable ordering, base logo opcodes, PSEE rollback and 3-zone EC wave |
 | [R] | `PreySense.Tests/Phn1671IntegrationTests.cs` | 391 | preysense-core::fans::coordinator / quanta / runtime_integration.rs |
 | [R] | `PreySense.Tests/Phn1672FanReferenceTests.cs` | 93 | preysense-core::fans::coordinator / quanta / runtime_integration.rs |
-| [ ] | `PreySense.Tests/Phn16s71HardwareValidationTests.cs` | 475 | Live HW test not run (deterministic guard subset only in core/driver where applicable) |
-| [ ] | `PreySense.Tests/PopupGlassBackdropTests.cs` | 47 | Missing full parity test (live device I/O, UIA, or dedicated test not ported) |
+| [ ] | `PreySense.Tests/Phn16s71HardwareValidationTests.cs` | 475 | Live HW test not run (offline table/ENEK subsets in `preysense-core` and `preysense-lighting` `reference_parity.rs`, `aad04d75`) |
+| [T] | `PreySense.Tests/PopupGlassBackdropTests.cs` | 47 | `preysense-app/src/services/popup_glass_backdrop.rs` (`9bb56aa0`; 6 unit tests covering theme tracking, layered style, one-shot layout, unsupported glass, disable/reenable and thread-local refresh) |
 | [R] | `PreySense.Tests/PowerCommandFailureTests.cs` | 45 | preysense-core::{policy, cpu::*} / driver::epo / runtime_integration.rs |
 | [R] | `PreySense.Tests/PowerLimitRestrictionRemovalTests.cs` | 120 | preysense-core::{policy, cpu::*} / driver::epo / runtime_integration.rs |
 | [R] | `PreySense.Tests/PowerModeEventEfficiencyTests.cs` | 101 | preysense-core::{policy, cpu::*} / driver::epo / runtime_integration.rs |
@@ -764,16 +771,16 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [R] | `PreySense.Tests/RefreshRateReadbackTests.cs` | 249 | preysense-core::display / platform::wmi / runtime_integration.rs |
 | [T] | `PreySense.Tests/RequiredCalibrationTests.cs` | 45 | preysense-app unit tests (state/helper audit pending) |
 | [R] | `PreySense.Tests/ResourceDrivenThemeTests.cs` | 139 | preysense-ui::{theme, window} tests |
-| [~] | `PreySense.Tests/ResumeLightingRecoveryTests.cs` | 430 | The device suite covers PSEE replay and session reset. Host wake sequencing, cancellation and bounded retries remain. |
+| [T] | `PreySense.Tests/ResumeLightingRecoveryTests.cs` | 430 | Device suite PSEE replay plus `lighting_parity_extended.rs` (`a0ba0a58`) cover timeout reassertion after resume, suspend cancelling retries and invalidation-gated reapply |
 | [R] | `PreySense.Tests/RuntimeCapabilityArchitectureTests.cs` | 229 | preysense-core::{policy, cpu::*} / driver::epo / runtime_integration.rs |
 | [T] | `PreySense.Tests/SelectedTelemetryTests.cs` | 271 | preysense-core::telemetry / app::formatting tests (audit pending) |
-| [~] | `PreySense.Tests/SettingSliderRowResponsivenessTests.cs` | 190 | `tuning_view_state.rs`, `slider_debounce.rs` and `motion.rs` test bounds, drag and commit timing. Draft display binding remains. |
+| [T] | `PreySense.Tests/SettingSliderRowResponsivenessTests.cs` | 190 | `preysense-ui/tests/ui_regression_parity.rs` (`a0ba0a58`) plus `tuning_view_state.rs`, `slider_debounce.rs` and `motion.rs` cover snapped drafts, 1 W steps, debounce restart and refresh cancellation |
 | [ ] | `PreySense.Tests/SettingsWindowInitializationTests.cs` | 945 | Missing full parity test (live device I/O, UIA, or dedicated test not ported) |
-| [ ] | `PreySense.Tests/SettingValueRowBindingTests.cs` | 75 | Missing full parity test (live device I/O, UIA, or dedicated test not ported) |
+| [T] | `PreySense.Tests/SettingValueRowBindingTests.cs` | 75 | `preysense-ui/tests/ui_regression_parity.rs` (`a0ba0a58`) covers power reading sizing and unclamped factory values |
 | [T] | `PreySense.Tests/SharedHardwareDefinitionsParityTests.cs` | 65 | preysense-defs unit tests (audit pending) |
 | [T] | `PreySense.Tests/SharedSystemTelemetryTests.cs` | 169 | preysense-core::telemetry / app::formatting tests (audit pending) |
 | [T] | `PreySense.Tests/SharedTelemetryDemandTests.cs` | 167 | preysense-core::telemetry / app::formatting tests (audit pending) |
-| [ ] | `PreySense.Tests/SharedUiRegressionTests.cs` | 538 | Missing full parity test (live device I/O, UIA, or dedicated test not ported) |
+| [T] | `PreySense.Tests/SharedUiRegressionTests.cs` | 538 | `preysense-ui/tests/ui_regression_parity.rs` (`a0ba0a58`) covers semantic theme colors, titlebar close hit target, dialog clamp, offscreen recovery and focus ring rules |
 | [T] | `PreySense.Tests/SliderDebounceTests.cs` | 173 | `slider_debounce.rs` and `motion.rs` cover drag, release, timeout and cancellation. |
 | [ ] | `PreySense.Tests/SoftwareClosedLoopThermalHardwareTests.cs` | 187 | Live HW test not run (deterministic guard subset only in core/driver where applicable) |
 | [R] | `PreySense.Tests/SoftwareCpuTempFilterTests.cs` | 283 | preysense-core::fans::coordinator / quanta / runtime_integration.rs |
@@ -798,15 +805,15 @@ Status applies to the named port or test scope. Audited modules can still need h
 | [T] | `PreySense.Tests/TuningCommandTests.cs` | 62 | preysense-app unit tests (state/helper audit pending) |
 | [T] | `PreySense.Tests/TuningLayoutTests.cs` | 105 | preysense-app unit tests (state/helper audit pending) |
 | [T] | `PreySense.Tests/TuningNavigationTests.cs` | 41 | preysense-app unit tests (state/helper audit pending) |
-| [ ] | `PreySense.Tests/UI/LightingEditorUiTests.cs` | 2167 | Missing full parity test (live device I/O, UIA, or dedicated test not ported) |
+| [~] | `PreySense.Tests/UI/LightingEditorUiTests.cs` | 2167 | `preysense-core/tests/reference_parity.rs` (`aad04d75`) covers library round-trip and zone brightness; `preysense-lighting/tests/reference_parity.rs` covers layouts, Darfon modes and capabilities; WPF UIA harness not ported |
 | [T] | `PreySense.Tests/UpdateCheckFrequencyTests.cs` | 407 | preysense-app unit tests (state/helper audit pending) |
 | [T] | `PreySense.Tests/UpdateCheckServiceTests.cs` | 839 | preysense-app unit tests (state/helper audit pending) |
 | [R] | `PreySense.Tests/UsbChargingTests.cs` | 34 | preysense-core::display / platform::wmi / runtime_integration.rs |
-| [ ] | `PreySense.Tests/UsbCPdLiveCaptureHardwareTests.cs` | 175 | Live HW test not run (deterministic guard subset only in core/driver where applicable) |
+| [ ] | `PreySense.Tests/UsbCPdLiveCaptureHardwareTests.cs` | 175 | Live HW test not run (synthetic read-only EUBC arbitration subset in `preysense-core/tests/reference_parity.rs`, `aad04d75`) |
 | [R] | `PreySense.Tests/UsbCPowerSourceUiTests.cs` | 94 | preysense-core::display / platform::wmi / runtime_integration.rs |
 | [T] | `PreySense.Tests/WindowsPowerModeRelocationTests.cs` | 80 | preysense-app unit tests (state/helper audit pending) |
 | [R] | `PreySense.Tests/WindowsProcessorPolicyTests.cs` | 1074 | preysense-core::{policy, cpu::*} / driver::epo / runtime_integration.rs |
-| [~] | `PreySense.Tests/WindowTransitionTests.cs` | 123 | `preysense-ui::motion` covers opaque entry. Reversal and conditional hidden exit cases remain. |
+| [T] | `PreySense.Tests/WindowTransitionTests.cs` | 123 | `preysense-ui/tests/ui_regression_parity.rs` (`a0ba0a58`) covers opaque entry, segment reversals, exit/enter interruption, reduced motion and stale opacity fade cancellation |
 | [T] | `PreySense.Tests/WindowVisibilitySessionTests.cs` | 290 | preysense-app unit tests (state/helper audit pending) |
 | [ ] | `PreySense.Tests/WpfTestApplication.cs` | 55 | C#/MSTest/WPF harness only (N/A in Rust) |
 | [R] | `PreySense.Tests/ZgrjSoftwareFanControllerTests.cs` | 248 | preysense-core::fans::coordinator / quanta / runtime_integration.rs |
