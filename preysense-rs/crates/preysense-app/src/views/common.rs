@@ -91,6 +91,7 @@ pub enum ViewAction {
     SetBackdropMode(BackdropMode),
     SetReducedMotion(bool),
     SetGlassAccentHex(String),
+    SetBootAnimationAndSound(bool),
     OpenCustomThemeEditor,
 
     // Custom theme

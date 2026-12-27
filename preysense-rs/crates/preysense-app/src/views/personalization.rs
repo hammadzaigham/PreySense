@@ -9,7 +9,7 @@
 //! - Launch Custom Theme Editor action.
 
 use preysense_config::themes::{ApplicationPalette, application_palette};
-use preysense_contracts::{ApplicationTheme, TemperatureUnit};
+use preysense_contracts::{ApplicationTheme, RuntimeCapabilityState, TemperatureUnit};
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{
     Button, ButtonVariant, InteractionState, RectangularSwitch, ScrollViewState, SettingActionRow,
@@ -91,6 +91,9 @@ pub struct PersonalizationSnapshot {
     pub backdrop_mode: BackdropMode,
     pub glass_supported: bool,
     pub reduced_motion: bool,
+    /// Authoritative firmware readback state (NOT persisted in `preysense.json`).
+    pub boot_animation_enabled: Option<bool>,
+    pub boot_animation_capability: RuntimeCapabilityState,
 }
 
 impl Default for PersonalizationSnapshot {
@@ -102,6 +105,8 @@ impl Default for PersonalizationSnapshot {
             backdrop_mode: BackdropMode::Solid,
             glass_supported: true,
             reduced_motion: false,
+            boot_animation_enabled: None,
+            boot_animation_capability: RuntimeCapabilityState::Unavailable,
         }
     }
 }
@@ -121,11 +126,15 @@ struct PersonalizationLayout {
     preview_header: DipRect,
     swatch_rects: [DipRect; 4],
     custom_editor_row: DipRect,
+    boot_card: DipRect,
+    boot_header: DipRect,
+    boot_toggle_row: Option<DipRect>,
 }
 
 #[derive(Debug)]
 pub struct PersonalizationView {
     pub snapshot: PersonalizationSnapshot,
+    boot_expanded: bool,
     scroll: ScrollViewState,
     hovered_id: Option<String>,
     pressed_id: Option<String>,
@@ -141,6 +150,7 @@ impl PersonalizationView {
     pub fn new(snapshot: PersonalizationSnapshot) -> Self {
         Self {
             snapshot,
+            boot_expanded: false,
             scroll: ScrollViewState::default(),
             hovered_id: None,
             pressed_id: None,
@@ -198,7 +208,14 @@ impl PersonalizationView {
 
         let main_h = cp * 2.0 + row_h * 5.0 + note_h;
         let preview_h = cp * 2.0 + 24.0 + 52.0 + 8.0 + row_h;
-        let content_height = 8.0 + main_h + SpacingTokens::MAIN_SECTION_MARGIN + preview_h + 12.0;
+        let boot_h = cp * 2.0 + 24.0 + if self.boot_expanded { row_h + 4.0 } else { 0.0 };
+        let content_height = 8.0
+            + main_h
+            + SpacingTokens::MAIN_SECTION_MARGIN
+            + preview_h
+            + SpacingTokens::MAIN_SECTION_MARGIN
+            + boot_h
+            + 12.0;
 
         let win_size = ctx.clamp_content_size(
             win_w,
@@ -253,6 +270,24 @@ impl PersonalizationView {
         let custom_editor_row =
             DipRect::new(preview_card.x + cp, sw_y + 52.0 + 4.0, inner_w, row_h);
 
+        let boot_card = DipRect::new(
+            pad_x,
+            preview_card.bottom() + SpacingTokens::MAIN_SECTION_MARGIN,
+            card_w,
+            boot_h,
+        );
+        let boot_header = DipRect::new(boot_card.x + cp, boot_card.y + cp, inner_w, 24.0);
+        let boot_toggle_row = if self.boot_expanded {
+            Some(DipRect::new(
+                boot_card.x + cp,
+                boot_header.bottom() + 4.0,
+                inner_w,
+                row_h,
+            ))
+        } else {
+            None
+        };
+
         (
             win_size,
             PersonalizationLayout {
@@ -269,6 +304,9 @@ impl PersonalizationView {
                 preview_header,
                 swatch_rects,
                 custom_editor_row,
+                boot_card,
+                boot_header,
+                boot_toggle_row,
             },
         )
     }
@@ -352,6 +390,27 @@ impl NativeView for PersonalizationView {
             l.custom_editor_row,
             true,
         ));
+        id += 1;
+        frame.controls.push(ControlRecord::button(
+            id,
+            "Personalization.BootHeader",
+            "Boot",
+            l.boot_header,
+            true,
+        ));
+        if let Some(boot_row) = l.boot_toggle_row {
+            id += 1;
+            let enabled =
+                self.snapshot.boot_animation_capability == RuntimeCapabilityState::Available;
+            frame.controls.push(ControlRecord::toggle(
+                id,
+                "Personalization.BootAnimationAndSound",
+                "Boot Animation & Startup Sound",
+                boot_row,
+                self.snapshot.boot_animation_enabled.unwrap_or(false),
+                enabled,
+            ));
+        }
 
         frame
     }
@@ -517,6 +576,40 @@ impl NativeView for PersonalizationView {
         }
         .draw(canvas, l.custom_editor_row, &ctx.theme, ctx.locale.code())?;
 
+        // Collapsed-by-default Boot section (minimal copy; firmware readback authoritative).
+        canvas.fill_rounded_rect(l.boot_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
+        let chevron = if self.boot_expanded {
+            "Lucide.ChevronDown"
+        } else {
+            "Lucide.ChevronRight"
+        };
+        draw_section_header(
+            canvas,
+            l.boot_header,
+            Some(chevron),
+            "Boot",
+            None,
+            None,
+            ctx,
+        )?;
+        if let Some(boot_row) = l.boot_toggle_row {
+            let avail =
+                self.snapshot.boot_animation_capability == RuntimeCapabilityState::Available;
+            SettingSwitchRow {
+                title: "Boot Animation & Startup Sound".to_string(),
+                icon_key: None,
+                warning_tooltip: None,
+                switch: RectangularSwitch {
+                    checked: self.snapshot.boot_animation_enabled.unwrap_or(false),
+                    on_text: None,
+                    off_text: None,
+                    state: self.state_for("Personalization.BootAnimationAndSound", avail),
+                    automation_id: "Personalization.BootAnimationAndSound".to_string(),
+                },
+            }
+            .draw(canvas, boot_row, &ctx.theme, ctx.locale.code())?;
+        }
+
         canvas.pop_clip();
         let mut sc = self.scroll;
         sc.viewport_height = l.scroll_viewport.height;
@@ -602,6 +695,17 @@ impl NativeView for PersonalizationView {
             "Personalization.OpenCustomTheme" => {
                 vec![ViewAction::OpenWindow(WindowSurfaceId::CustomTheme)]
             }
+            "Personalization.BootHeader" => {
+                self.boot_expanded = !self.boot_expanded;
+                Vec::new()
+            }
+            "Personalization.BootAnimationAndSound" => {
+                if self.snapshot.boot_animation_capability != RuntimeCapabilityState::Available {
+                    return Vec::new();
+                }
+                let next = !self.snapshot.boot_animation_enabled.unwrap_or(false);
+                vec![ViewAction::SetBootAnimationAndSound(next)]
+            }
             _ => Vec::new(),
         }
     }
@@ -662,5 +766,47 @@ mod tests {
                 theme_display_name(theme)
             );
         }
+    }
+
+    #[test]
+    fn boot_section_starts_collapsed_and_gates_toggle_on_hardware_capability() {
+        let ctx = ViewContext::new(
+            WindowSurfaceId::Personalization,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        let mut view = PersonalizationView::default();
+        let (_, collapsed) = view.compute_layout(&ctx, 900.0);
+        assert!(collapsed.boot_toggle_row.is_none());
+
+        // Expand Boot header.
+        let hdr = collapsed.boot_header;
+        let pt = DipPoint::new(hdr.center_x(), hdr.center_y());
+        let _ = view.handle_pointer_down(pt, MouseButton::Left, &ctx);
+        assert!(
+            view.handle_pointer_up(pt, MouseButton::Left, &ctx)
+                .is_empty()
+        );
+
+        let (_, expanded) = view.compute_layout(&ctx, 900.0);
+        let row = expanded.boot_toggle_row.expect("boot row visible");
+        let rpt = DipPoint::new(row.center_x(), row.center_y());
+
+        // Unavailable capability emits nothing.
+        let _ = view.handle_pointer_down(rpt, MouseButton::Left, &ctx);
+        assert!(
+            view.handle_pointer_up(rpt, MouseButton::Left, &ctx)
+                .is_empty()
+        );
+
+        // Available capability emits SetBootAnimationAndSound without mutating optimistic state.
+        view.snapshot.boot_animation_capability = RuntimeCapabilityState::Available;
+        view.snapshot.boot_animation_enabled = Some(false);
+        let _ = view.handle_pointer_down(rpt, MouseButton::Left, &ctx);
+        assert_eq!(
+            view.handle_pointer_up(rpt, MouseButton::Left, &ctx),
+            vec![ViewAction::SetBootAnimationAndSound(true)]
+        );
+        assert_eq!(view.snapshot.boot_animation_enabled, Some(false));
     }
 }
