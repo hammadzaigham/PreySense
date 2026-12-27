@@ -11,26 +11,38 @@
 //!   - `HardwareRuntime` (`ProductionHardwareBackend` + lazy `ThreadedMtaWmiSession::acer_wmi()`)
 //!     otherwise, resolving read-only SMBIOS `AcerSystemIdentity` only on first live hardware command.
 
-use std::path::PathBuf;
-use std::sync::mpsc::Receiver;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use preysense_config::schema::{
-    ConfigurationStore, GameProfile as ConfigGameProfile,
-    GameStorePlatform as ConfigGameStorePlatform, OverlayOrientation as ConfigOverlayOrientation,
+    AccentColorMode, ConfigurationStore, GameProfile as ConfigGameProfile,
+    GameStorePlatform as ConfigGameStorePlatform, ModeKeyBehaviorConfig, ModeTuningProfile,
+    OverlayOrientation as ConfigOverlayOrientation, OverlaySlot as ConfigOverlaySlot,
+    SoftwareFanResponseMode, SparseField, SparseOverride, V4NativeEcStage, V4SoftwareCoolingPoint,
+    WindowsPowerMode, pack_native_stages, pack_software_curve,
 };
 use preysense_contracts::{
     ApplicationTheme, CommandEnvelope, FanCommand, HardwareBackendError, HardwareCommand,
-    HardwareEvent, PowerMode, PowerSourceKind, RequestId, RuntimeCapabilityState, SystemClock,
-    TelemetryDemand, TransportDomain, TransportHealthState,
+    HardwareEvent, ModeKeyBehavior, PowerMode, PowerSourceKind, RequestId, RuntimeCapabilityState,
+    SystemClock, TelemetryDemand, TransportDomain, TransportHealthState,
 };
 use preysense_core::battery::{BatteryPowerReader, BatteryService};
+use preysense_core::diagnostics::{
+    BatteryAcDiagnosticsSection, CpuPowerDiagnosticsSection, DiagnosticCapabilityItem,
+    DiagnosticCapabilityStatus, FansThermalDiagnosticsSection, GpuDisplayDiagnosticsSection,
+    HardwareDiagnosticsReport, LightingEcDiagnosticsSection, format_diagnostics_markdown,
+    sanitize_diagnostic_text,
+};
 use preysense_core::display::DisplayManager;
+use preysense_core::games::launcher::GameLauncher;
 use preysense_core::games::matcher::GameProfileMatcher;
 use preysense_core::games::profile::{
     GameProfile as CoreGameProfile, GameStorePlatform as CoreGameStorePlatform,
 };
+use preysense_core::games::scanner::GameDirectoryScanner;
 use preysense_core::games::session::{GameSessionCoordinator, GlobalTuningSnapshot};
 use preysense_core::hardware_runtime::{
     BoxBatteryConfigStore, BoxBatterySleepGuard, BoxBatteryTelemetrySource, BoxBatteryWmiTransport,
@@ -38,26 +50,31 @@ use preysense_core::hardware_runtime::{
     RuntimeSubsystems, ThreadedMtaWmiSession,
 };
 use preysense_core::telemetry::TelemetryDemandTracker;
+use preysense_core::updater::{UpdateCoordinator, UpdateSettings, UpdateState};
 use preysense_i18n::Locale;
 use preysense_lighting::devices::{
     LightingControllerBackends, OemLightingController, Win32HidTransportOpener,
 };
 use preysense_platform::hid::{DeviceChangeKind, HidArrivalHub};
-use preysense_platform::windows::Win32::Foundation::WAIT_OBJECT_0;
+use preysense_platform::windows::Win32::Foundation::{HWND, WAIT_OBJECT_0};
 use preysense_platform::windows::Win32::System::Threading::INFINITE;
+use preysense_platform::windows::Win32::UI::Shell::ShellExecuteW;
 use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx,
-    PM_REMOVE, PeekMessageW, QS_ALLINPUT, TranslateMessage, WM_QUIT,
+    PM_REMOVE, PeekMessageW, QS_ALLINPUT, SW_SHOWNORMAL, TranslateMessage, WM_QUIT,
 };
+use preysense_platform::windows_core::HSTRING;
 use preysense_ui::dpi::enable_per_monitor_v2_dpi_awareness;
-use preysense_ui::theme::ThemeTokens;
-use preysense_ui::window::is_glass_backdrop_supported;
+use preysense_ui::theme::{CustomThemePalette, Rgba, ThemeTokens};
+use preysense_ui::window::{BackdropMode, clipboard_set_text, is_glass_backdrop_supported};
 
 use crate::app_state::AppState;
 use crate::cli::SHOW_APP_EVENT_NAME;
 use crate::crash_report::format_startup_failure_report;
+use crate::game_config_state::GameConfigDraft;
 use crate::game_library_view_state::{GameSortEntry, GameStoreKind};
-use crate::hotkey_codes::{HotkeyAction, HotkeyCoordinator};
+use crate::hotkey_capture::KeyboardShortcut;
+use crate::hotkey_codes::{HotkeyAction, HotkeyCoordinator, PredatorShortcutBindings};
 use crate::services::acer_model::read_live_identity;
 use crate::services::app_logger::AppLogSession;
 use crate::services::battery_platform::{
@@ -75,27 +92,39 @@ use crate::services::fan_window_telemetry::FanWindowTelemetry;
 use crate::services::game_launch_watcher::{
     ForegroundActivation, ForegroundWinEventHook, query_process_image_path,
 };
+use crate::services::game_platform::Win32GameProcessLauncher;
 use crate::services::hid_arrival_watcher::HidDeviceArrivalWatcher;
 use crate::services::hid_mode_key_loop::HidModeKeyLoop;
 use crate::services::hotkey_host::HotkeyHostSync;
-use crate::services::http_client::ParsedHttpsUrl;
+use crate::services::http_client::{ParsedHttpsUrl, WinHttpUpdateTransport};
 use crate::services::keyboard_activity::KeyboardActivityMonitor;
 use crate::services::lighting_host::{LightingHost, LightingHostCommand};
 use crate::services::overlay_bridge::OverlayServiceBridge;
+use crate::services::popup_glass_backdrop;
 use crate::services::simulator::{HardwareSimulator, SimulatorScenario};
+use crate::services::startup_service::{
+    SystemSchtasksRunner, is_startup_task_registered, register_startup_task,
+    unregister_startup_task,
+};
 use crate::services::turbo_key_watcher::TurboKeyWatcher;
 use crate::tray_host::{
     SessionPowerEvent, SingleInstanceGuard, TrayEvent, TrayHost, TrayHostConfig,
+};
+use crate::update_policy::{
+    ReleaseVersion as UiReleaseVersion, UpdateReleaseInfo as UiUpdateReleaseInfo,
+    is_trusted_github_url,
 };
 use crate::views::battery_window::BatterySnapshot;
 use crate::views::common::{ViewAction, ViewContext};
 use crate::views::dashboard::{BatteryCardState, DashboardSnapshot};
 use crate::views::diagnostics_window::DiagnosticsSnapshot;
+use crate::views::hotkeys::{HOTKEY_ROW_ORDER, HotkeyRowData, HotkeysSnapshot};
 use crate::views::personalization::PersonalizationSnapshot;
 use crate::views::settings::SettingsSnapshot;
 use crate::views::update_window::UpdateSnapshot;
 use crate::views_hw::common::{
-    HwViewAction, HwViewContext, OverlayHorizontalAnchor, OverlayOrientation, OverlayVerticalAnchor,
+    HwViewAction, HwViewContext, LightingTargetDevice, OverlayHorizontalAnchor, OverlayOrientation,
+    OverlayVerticalAnchor,
 };
 use crate::views_hw::games::LibraryGameEntry;
 use crate::window_host_manager::WindowHostManager;
@@ -176,6 +205,183 @@ fn power_mode_from_u8(raw: u8) -> Option<PowerMode> {
     }
 }
 
+fn mode_config_key(mode: PowerMode) -> &'static str {
+    match mode {
+        PowerMode::Quiet => "Quiet",
+        PowerMode::Eco => "Eco",
+        PowerMode::Balanced => "Balanced",
+        PowerMode::Performance => "Performance",
+        PowerMode::Turbo => "Turbo",
+    }
+}
+
+fn device_lighting_key(device: LightingTargetDevice) -> &'static str {
+    match device {
+        LightingTargetDevice::Keyboard => "keyboard",
+        LightingTargetDevice::TurboKey => "turbo_key",
+        LightingTargetDevice::CoverLogo => "cover",
+        LightingTargetDevice::LightBar => "light_bar",
+    }
+}
+
+fn rgba_to_hex(color: Rgba) -> String {
+    format!("#{:02X}{:02X}{:02X}", color.r, color.g, color.b)
+}
+
+fn snap_usb_cutoff(percent: u8) -> u32 {
+    match percent {
+        0..=5 => 0,
+        6..=15 => 10,
+        16..=25 => 20,
+        _ => 30,
+    }
+}
+
+fn shell_open_target(target: &str) {
+    let verb = HSTRING::from("open");
+    let file = HSTRING::from(target);
+    // SAFETY: `verb` and `file` are valid NUL-terminated UTF-16 `HSTRING` buffers
+    // owned for the full duration of `ShellExecuteW`.
+    unsafe {
+        let _ = ShellExecuteW(None, &verb, &file, None, None, SW_SHOWNORMAL);
+    }
+}
+
+fn mode_key_behavior_to_config(b: ModeKeyBehavior) -> ModeKeyBehaviorConfig {
+    match b {
+        ModeKeyBehavior::Cycle => ModeKeyBehaviorConfig::Cycle,
+        ModeKeyBehavior::ToggleTurbo => ModeKeyBehaviorConfig::ToggleTurbo,
+        ModeKeyBehavior::TogglePerformance => ModeKeyBehaviorConfig::TogglePerformance,
+    }
+}
+
+fn mode_key_behavior_from_config(b: ModeKeyBehaviorConfig) -> ModeKeyBehavior {
+    match b {
+        ModeKeyBehaviorConfig::Cycle => ModeKeyBehavior::Cycle,
+        ModeKeyBehaviorConfig::ToggleTurbo => ModeKeyBehavior::ToggleTurbo,
+        ModeKeyBehaviorConfig::TogglePerformance => ModeKeyBehavior::TogglePerformance,
+    }
+}
+
+fn windows_power_mode_from_u8(raw: u8) -> WindowsPowerMode {
+    match raw {
+        0 => WindowsPowerMode::Efficiency,
+        1 => WindowsPowerMode::Balanced,
+        2 => WindowsPowerMode::Performance,
+        _ => WindowsPowerMode::Unchanged,
+    }
+}
+
+fn tau_seconds_from_index(idx: u8) -> u32 {
+    const TAU_TABLE: [u32; 9] = [1, 2, 5, 10, 28, 56, 128, 256, 449];
+    TAU_TABLE.get(usize::from(idx)).copied().unwrap_or(28)
+}
+
+fn apply_draft_to_config_profile(target: &mut ConfigGameProfile, draft: &GameConfigDraft) {
+    target.display_name = draft.display_name.trim().to_owned();
+    target.executable_path = draft.game_executable.trim().to_owned();
+    target.install_directory = non_empty_opt(draft.install_directory.clone());
+    target.runtime_executables = draft.additional_executables.clone();
+    target.launch_target = draft.explicit_launch_target.clone().and_then(non_empty_opt);
+    target.launch_arguments = non_empty_opt(draft.launch_arguments.clone());
+    target.working_directory = draft
+        .explicit_working_directory
+        .clone()
+        .and_then(non_empty_opt);
+    target.run_as_administrator = draft.run_as_admin;
+    target.enabled = draft.enable_game_profile;
+    target.power_mode = draft.power_mode.to_wmi_byte();
+    target.apply_cpu_boost = draft.cpu_boost_override.is_some();
+    target.cpu_boost_mode = draft.cpu_boost_override;
+    target.apply_cpu_limits = draft.cpu_pl1_watts.is_some() || draft.cpu_pl2_watts.is_some();
+    target.cpu_pl1_watts = draft
+        .cpu_pl1_watts
+        .and_then(|v| u32::try_from(v).ok())
+        .map(|w| w.clamp(5, 250));
+    target.cpu_pl2_watts = draft
+        .cpu_pl2_watts
+        .and_then(|v| u32::try_from(v).ok())
+        .map(|w| w.clamp(5, 250));
+    target.tau_seconds = draft
+        .cpu_tau_seconds
+        .and_then(|v| u32::try_from(v).ok())
+        .map(|t| t.min(449));
+    target.apply_gpu_limits = draft.gpu_power_limit_watts.is_some();
+    target.gpu_power_cap_watts = draft
+        .gpu_power_limit_watts
+        .and_then(|v| u32::try_from(v).ok())
+        .map(|w| w.max(5));
+    target.apply_fan_override = draft.fan_mode_override.is_some();
+    if let Some(fan_mode) = draft.fan_mode_override {
+        target.fan_mode = fan_mode;
+    }
+}
+
+fn core_profile_to_config(g: &CoreGameProfile) -> ConfigGameProfile {
+    let mut out = ConfigGameProfile {
+        id: g.id.clone(),
+        executable_path: g.executable_path.clone(),
+        display_name: g.display_name.clone(),
+        power_mode: g.power_mode,
+        enabled: g.enabled,
+        is_favorite: g.is_favorite,
+        date_added_utc: None,
+        last_played_utc: None,
+        apply_fan_override: g.apply_fan_override,
+        fan_mode: g.fan_mode,
+        apply_cpu_limits: g.apply_cpu_limits,
+        cpu_pl1_watts: g
+            .cpu_pl1_watts
+            .and_then(|v| u32::try_from(v).ok())
+            .map(|w| w.clamp(5, 250)),
+        cpu_pl2_watts: g
+            .cpu_pl2_watts
+            .and_then(|v| u32::try_from(v).ok())
+            .map(|w| w.clamp(5, 250)),
+        tau_seconds: g
+            .tau_seconds
+            .and_then(|v| u32::try_from(v).ok())
+            .map(|t| t.min(449)),
+        apply_gpu_limits: g.apply_gpu_limits,
+        gpu_power_cap_watts: g
+            .gpu_power_cap_watts
+            .and_then(|v| u32::try_from(v).ok())
+            .map(|w| w.max(5)),
+        apply_cpu_boost: g.apply_cpu_boost,
+        cpu_boost_mode: g.cpu_boost_mode.and_then(|v| u8::try_from(v).ok()),
+        apply_cpu_processor_policy: g.apply_cpu_processor_policy,
+        cpu_p_core_max_frequency_mhz: g
+            .cpu_p_core_max_frequency_mhz
+            .and_then(|v| u32::try_from(v).ok()),
+        cpu_e_core_max_frequency_mhz: g
+            .cpu_e_core_max_frequency_mhz
+            .and_then(|v| u32::try_from(v).ok()),
+        runtime_executables: g.runtime_executables.clone(),
+        launch_target: g.launch_target.clone(),
+        launch_arguments: g.launch_arguments.clone(),
+        working_directory: g.working_directory.clone(),
+        run_as_administrator: g.run_as_administrator,
+        steam_app_id: g.steam_app_id,
+        store: g.store.map(|s| match s {
+            CoreGameStorePlatform::Epic => ConfigGameStorePlatform::Epic,
+            CoreGameStorePlatform::Gog => ConfigGameStorePlatform::Gog,
+            CoreGameStorePlatform::Xbox => ConfigGameStorePlatform::Xbox,
+            CoreGameStorePlatform::Steam => ConfigGameStorePlatform::Steam,
+            CoreGameStorePlatform::Standalone => ConfigGameStorePlatform::Standalone,
+        }),
+        store_id: g.store_id.clone(),
+        install_directory: g.install_directory.clone(),
+        custom_artwork_path: g.custom_artwork_path.clone(),
+        cached_artwork_path: g.cached_artwork_path.clone(),
+        cached_landscape_artwork_path: g.cached_landscape_artwork_path.clone(),
+        extra: serde_json::Map::new(),
+    };
+    if out.id.trim().is_empty() {
+        out.id = format!("game_{}", now_ns());
+    }
+    out
+}
+
 fn next_power_mode(current: PowerMode, power_source: PowerSourceKind) -> PowerMode {
     let modes: &[PowerMode] = if power_source == PowerSourceKind::Battery {
         &[PowerMode::Eco, PowerMode::Quiet, PowerMode::Balanced]
@@ -230,6 +436,8 @@ fn build_dashboard_snapshot(state: &AppState) -> DashboardSnapshot {
         battery_state,
         temperature_unit: state.temperature_unit,
         update_available: state.update_available,
+        has_pending_refresh_rate: state.pending_refresh_rate_hz.is_some(),
+        selected_refresh_rate_hz: state.pending_refresh_rate_hz.or(Some(240)),
         ..DashboardSnapshot::default()
     }
 }
@@ -438,6 +646,16 @@ pub struct AppRuntimeCore {
     game_matcher: GameProfileMatcher,
     game_hook: Option<ForegroundWinEventHook>,
     lighting_host: Option<LightingHost>,
+    selected_display_id: String,
+    previous_refresh_rate_hz: Option<u32>,
+    run_on_startup: bool,
+    preferred_backdrop: BackdropMode,
+    reduced_motion: bool,
+    hotkeys_dirty: bool,
+    update_check_rx: Option<Receiver<UpdateSnapshot>>,
+    discovery_cancel: Option<Arc<AtomicBool>>,
+    discovery_rx: Option<Receiver<Vec<CoreGameProfile>>>,
+    last_diagnostics_report: Option<HardwareDiagnosticsReport>,
     last_telemetry_demand: TelemetryDemand,
     simulate_mode: bool,
     next_request_id: u64,
@@ -509,6 +727,12 @@ impl AppRuntimeCore {
         let hid_hub = Arc::new(HidArrivalHub::new());
         let hid_arrival = HidDeviceArrivalWatcher::new_passive(Arc::clone(&hid_hub));
         let game_matcher = build_game_matcher(&cfg.games.profiles);
+        let reduced_motion = cfg
+            .general
+            .extra
+            .get("ReducedMotion")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
 
         Ok(Self {
             store,
@@ -527,6 +751,20 @@ impl AppRuntimeCore {
             game_matcher,
             game_hook: None,
             lighting_host: None,
+            selected_display_id: "internal".to_owned(),
+            previous_refresh_rate_hz: None,
+            run_on_startup: false,
+            preferred_backdrop: if is_glass_backdrop_supported() {
+                BackdropMode::GlassAcrylic
+            } else {
+                BackdropMode::Solid
+            },
+            reduced_motion,
+            hotkeys_dirty: false,
+            update_check_rx: None,
+            discovery_cancel: None,
+            discovery_rx: None,
+            last_diagnostics_report: None,
             last_telemetry_demand: TelemetryDemand::NONE,
             simulate_mode,
             next_request_id: 1,
@@ -883,22 +1121,365 @@ impl AppRuntimeCore {
     }
 
     fn resolve_theme(&self) -> ThemeTokens {
-        ThemeTokens::resolve(self.state.theme, None, None, is_glass_backdrop_supported())
+        let cfg = self.store.snapshot();
+        let custom = cfg
+            .general
+            .custom_theme
+            .as_ref()
+            .map(|p| CustomThemePalette {
+                background: p.background.clone(),
+                surface: p.surface.clone(),
+                control: p.control.clone(),
+                text: p.text.clone(),
+                secondary: p.secondary.clone(),
+                border: p.border.clone(),
+                accent: p.accent.clone(),
+            });
+        let glass_accent = (cfg.general.accent_mode == AccentColorMode::Custom)
+            .then(|| Rgba::from_hex(&cfg.general.custom_accent_color))
+            .flatten();
+        let allow_glass =
+            is_glass_backdrop_supported() && self.preferred_backdrop != BackdropMode::Solid;
+        ThemeTokens::resolve(self.state.theme, custom.as_ref(), glass_accent, allow_glass)
     }
 
     fn refresh_open_contexts(&self) {
         let theme = self.resolve_theme();
+        popup_glass_backdrop::refresh_theme(&theme);
         let locale = self.locale;
         let temp_unit = self.state.temperature_unit;
+        let reduced_motion = self.reduced_motion;
+        let backdrop = self.preferred_backdrop;
         self.windows.refresh_open_contexts(
-            |surface| ViewContext::new(surface, theme.clone(), locale),
+            |surface| {
+                let mut ctx = ViewContext::new(surface, theme.clone(), locale);
+                ctx.reduced_motion = reduced_motion;
+                ctx
+            },
             |_surface| HwViewContext {
                 locale,
                 theme: theme.clone(),
                 temperature_unit: temp_unit,
+                backdrop,
                 ..HwViewContext::default()
             },
         );
+    }
+
+    pub fn take_hotkeys_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.hotkeys_dirty)
+    }
+
+    fn submit_lighting_device_from_config(&mut self, device: LightingTargetDevice) {
+        let device_key = device_lighting_key(device);
+        let settings = self
+            .store
+            .snapshot()
+            .lighting
+            .devices
+            .get(device_key)
+            .cloned()
+            .unwrap_or_default();
+        if let Some(host) = self.ensure_lighting_host() {
+            if settings.enabled {
+                let _ = host.submit(LightingHostCommand::ApplyDevice {
+                    device_id: device_key.to_owned(),
+                    settings: Box::new(settings),
+                });
+            } else {
+                let _ = host.submit(LightingHostCommand::ApplyOff {
+                    device_id: device_key.to_owned(),
+                });
+            }
+        }
+    }
+
+    fn build_diagnostics_report(&self) -> HardwareDiagnosticsReport {
+        let cfg = self.store.snapshot();
+        let (model, bios, board, ec, driver_status, capabilities, warnings) = match &self.backend {
+            HardwareBackendSlot::Simulator(sim) => (
+                format!("Simulator ({:?})", sim.scenario),
+                "SIM-1.0".to_owned(),
+                "SimulatorBoard".to_owned(),
+                "SIM-EC".to_owned(),
+                "Simulated (hardware-free)".to_owned(),
+                vec![DiagnosticCapabilityItem {
+                    key: "simulator".to_owned(),
+                    status: DiagnosticCapabilityStatus::Supported,
+                    details: Some(format!("{:?}", sim.scenario)),
+                }],
+                Vec::new(),
+            ),
+            HardwareBackendSlot::Production { runtime, .. } => {
+                let rt_cfg = runtime.coordinator().backend().config();
+                let now_ms = rt_cfg.clock.monotonic_nanos() / 1_000_000;
+                let lanes = runtime.transport_health().snapshot_all(now_ms);
+                let mut caps = Vec::with_capacity(lanes.len());
+                let mut warns = Vec::new();
+                for lane in lanes {
+                    let status = match lane.state {
+                        TransportHealthState::Healthy => DiagnosticCapabilityStatus::Supported,
+                        TransportHealthState::Slow => {
+                            warns.push(format!(
+                                "Transport slow: {} ({} ms)",
+                                lane.domain.as_str(),
+                                lane.in_flight_elapsed_ms
+                            ));
+                            DiagnosticCapabilityStatus::Supported
+                        }
+                        TransportHealthState::Stalled => {
+                            warns.push(format!(
+                                "Transport stalled: {} ({} ms)",
+                                lane.domain.as_str(),
+                                lane.in_flight_elapsed_ms
+                            ));
+                            DiagnosticCapabilityStatus::Unavailable
+                        }
+                        TransportHealthState::Unavailable => {
+                            DiagnosticCapabilityStatus::Unsupported
+                        }
+                    };
+                    caps.push(DiagnosticCapabilityItem {
+                        key: format!("transport_{}", lane.domain.as_str().to_ascii_lowercase()),
+                        status,
+                        details: Some(format!("{:?}", lane.state)),
+                    });
+                }
+                let driver_msg = if runtime.coordinator().backend().is_driver_initialized() {
+                    "Initialized".to_owned()
+                } else {
+                    "Lazy / Standby".to_owned()
+                };
+                (
+                    if rt_cfg.product_name.is_empty() {
+                        "Unprobed (lazy standby)".to_owned()
+                    } else {
+                        rt_cfg.product_name.clone()
+                    },
+                    rt_cfg
+                        .bios_version
+                        .clone()
+                        .unwrap_or_else(|| "Unknown".to_owned()),
+                    rt_cfg
+                        .board_product
+                        .clone()
+                        .unwrap_or_else(|| "Unknown".to_owned()),
+                    rt_cfg
+                        .ec_version
+                        .clone()
+                        .unwrap_or_else(|| "Unknown".to_owned()),
+                    driver_msg,
+                    caps,
+                    warns,
+                )
+            }
+        };
+        let lighting_ec = LightingEcDiagnosticsSection {
+            configured_rgb_brightness: Some(cfg.lighting.mode_brightness as i32),
+            backlight_timeout_seconds: Some(cfg.lighting.keyboard.backlight_timeout_seconds as i32),
+            ..Default::default()
+        };
+
+        HardwareDiagnosticsReport {
+            manufacturer: "Acer".to_owned(),
+            model,
+            bios_version: bios,
+            motherboard: board,
+            ec_firmware_version: ec,
+            windows_version: format!("Windows ({})", std::env::consts::ARCH),
+            preysense_version: preysense_defs::APP_VERSION.to_owned(),
+            cpu_model: "Demand-probed".to_owned(),
+            gpu_models: Vec::new(),
+            driver_status,
+            active_performance_mode: format!("{:?}", self.state.active_mode),
+            power_source: format!("{:?}", self.state.power_source),
+            capabilities,
+            runtime_warnings: warnings,
+            failures: Vec::new(),
+            cpu_power: CpuPowerDiagnosticsSection::default(),
+            gpu_display: GpuDisplayDiagnosticsSection::default(),
+            fans_thermal: FansThermalDiagnosticsSection::default(),
+            battery_ac: BatteryAcDiagnosticsSection::default(),
+            lighting_ec,
+            commit_revision: option_env!("PREYSENSE_GIT_SHA")
+                .unwrap_or("rewrite/rust")
+                .to_owned(),
+            supported_performance_modes: PowerMode::ALL.iter().map(|m| format!("{m:?}")).collect(),
+            generated_at_utc: format!("epoch_s:{}", now_ns() / 1_000_000_000),
+            telemetry_backend: Some(if self.simulate_mode {
+                "HardwareSimulator".to_owned()
+            } else {
+                "ProductionLazy".to_owned()
+            }),
+            ec_compatibility_profile: None,
+        }
+    }
+
+    fn sanitized_diagnostics_markdown(&mut self) -> String {
+        if self.last_diagnostics_report.is_none() {
+            self.last_diagnostics_report = Some(self.build_diagnostics_report());
+        }
+        let report = self.last_diagnostics_report.as_ref().expect("report built");
+        let raw = format_diagnostics_markdown(report);
+        let user = std::env::var("USERNAME").ok();
+        let host = std::env::var("COMPUTERNAME").ok();
+        let profile = std::env::var("USERPROFILE").ok();
+        let local_app = std::env::var("LOCALAPPDATA").ok();
+        let app_data = std::env::var("APPDATA").ok();
+        sanitize_diagnostic_text(
+            &raw,
+            user.as_deref(),
+            host.as_deref(),
+            profile.as_deref(),
+            local_app.as_deref(),
+            app_data.as_deref(),
+        )
+    }
+
+    fn start_background_update_check(&mut self) {
+        if self.simulate_mode {
+            if let Some(win) = self.windows.update.as_ref() {
+                win.with_view_mut(|v| {
+                    v.set_snapshot(UpdateSnapshot {
+                        state: UpdateState::UpToDate,
+                        current_version: preysense_defs::APP_VERSION.to_owned(),
+                        ..UpdateSnapshot::default()
+                    });
+                });
+            }
+            return;
+        }
+        if let Some(win) = self.windows.update.as_ref() {
+            win.with_view_mut(|v| {
+                v.set_snapshot(UpdateSnapshot {
+                    state: UpdateState::Checking,
+                    current_version: preysense_defs::APP_VERSION.to_owned(),
+                    ..UpdateSnapshot::default()
+                });
+            });
+        }
+        let (tx, rx) = mpsc::channel();
+        self.update_check_rx = Some(rx);
+        let cfg = self.store.snapshot();
+        let skipped = cfg.general.skipped_update_version.as_option().cloned();
+        let freq = cfg.general.update_check_frequency;
+        let _ = std::thread::Builder::new()
+            .name("preysense-update-check".to_owned())
+            .spawn(move || {
+                let mut coord = UpdateCoordinator::new();
+                let mut settings = UpdateSettings {
+                    frequency: freq,
+                    skipped_update_version: skipped,
+                    ..UpdateSettings::default()
+                };
+                let mut transport = WinHttpUpdateTransport;
+                let now_unix = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs()) as i64;
+                let state = coord.check_now(
+                    &mut transport,
+                    preysense_defs::APP_VERSION,
+                    &mut settings,
+                    now_unix,
+                    true,
+                );
+                let release = coord.available_release().and_then(|rel| {
+                    let ver = UiReleaseVersion::parse(&rel.version.format_display())?;
+                    Some(UiUpdateReleaseInfo {
+                        version: ver,
+                        tag_name: rel.tag_name.clone(),
+                        published_at: rel.published_at.clone(),
+                        html_url: rel.html_url.clone(),
+                        release_notes: rel.release_notes.clone(),
+                        asset_name: rel.asset_name.clone(),
+                        download_url: rel.download_url.clone(),
+                        asset_size_bytes: rel.asset_size_bytes,
+                        expected_sha256: rel.expected_sha256.clone(),
+                    })
+                });
+                let snap = UpdateSnapshot {
+                    state,
+                    current_version: preysense_defs::APP_VERSION.to_owned(),
+                    release,
+                    error_message: coord.last_error().map(ToOwned::to_owned),
+                    ..UpdateSnapshot::default()
+                };
+                let _ = tx.send(snap);
+            });
+    }
+
+    fn start_background_directory_scan(&mut self, directories: Vec<String>) {
+        if let Some(prev) = self.discovery_cancel.take() {
+            prev.store(true, Ordering::Relaxed);
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.discovery_cancel = Some(Arc::clone(&cancel));
+        let roots: Vec<PathBuf> = directories
+            .into_iter()
+            .filter(|d| !d.trim().is_empty())
+            .map(PathBuf::from)
+            .collect();
+        let existing: Vec<CoreGameProfile> = self
+            .store
+            .snapshot()
+            .games
+            .profiles
+            .iter()
+            .map(config_profile_to_core)
+            .collect();
+        let (tx, rx) = mpsc::channel();
+        self.discovery_rx = Some(rx);
+        let _ = std::thread::Builder::new()
+            .name("preysense-game-scan".to_owned())
+            .spawn(move || {
+                let candidates =
+                    GameDirectoryScanner.scan(&roots, &existing, 4, Some(cancel.as_ref()));
+                let discovered: Vec<CoreGameProfile> = candidates
+                    .into_iter()
+                    .map(|c| CoreGameProfile {
+                        display_name: c.display_name,
+                        executable_path: c.primary_executable_path,
+                        install_directory: Some(c.install_directory),
+                        working_directory: c.working_directory,
+                        runtime_executables: c.executable_paths,
+                        store: Some(CoreGameStorePlatform::Standalone),
+                        ..Default::default()
+                    })
+                    .collect();
+                let _ = tx.send(discovered);
+            });
+    }
+
+    /// Polls any non-blocking background update check or game discovery results.
+    pub fn poll_background_tasks(&mut self) {
+        if let Some(rx) = self.update_check_rx.as_ref()
+            && let Ok(snap) = rx.try_recv()
+        {
+            self.state.update_available = snap.state == UpdateState::UpdateAvailable;
+            if let Some(win) = self.windows.update.as_ref() {
+                win.with_view_mut(|v| v.set_snapshot(snap));
+            }
+            self.update_check_rx = None;
+            self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+            self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+        }
+        if let Some(rx) = self.discovery_rx.as_ref()
+            && let Ok(discovered) = rx.try_recv()
+        {
+            let existing: Vec<CoreGameProfile> = self
+                .store
+                .snapshot()
+                .games
+                .profiles
+                .iter()
+                .map(config_profile_to_core)
+                .collect();
+            if let Some(win) = self.windows.game_discovery.as_ref() {
+                win.with_view_mut(|v| v.set_results(discovered, &existing));
+            }
+            self.discovery_rx = None;
+            self.discovery_cancel = None;
+        }
     }
 
     fn persist_state(&self) {
@@ -1016,24 +1597,106 @@ impl AppRuntimeCore {
                 }
             }
             WindowSurfaceId::Settings => {
+                if !self.simulate_mode {
+                    let mut runner = SystemSchtasksRunner;
+                    if let Ok(reg) = is_startup_task_registered(&mut runner) {
+                        self.run_on_startup = reg;
+                    }
+                }
                 if let Some(win) = self.windows.settings.as_ref() {
                     let snap = SettingsSnapshot {
+                        run_on_startup: self.run_on_startup,
+                        start_minimized: cfg
+                            .general
+                            .extra
+                            .get("StartMinimized")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(true),
+                        minimize_to_tray_on_close: cfg
+                            .general
+                            .extra
+                            .get("MinimizeToTrayOnClose")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(true),
                         update_frequency: cfg.general.update_check_frequency,
                         update_available: self.state.update_available,
                         battery_charge_limit_enabled: cfg.battery.charge_limit_enabled,
                         lcd_overdrive_available: matches!(
                             cfg.display.lcd_overdrive_supported,
-                            preysense_config::schema::SparseField::Value(true)
+                            SparseField::Value(true)
                         ),
                         lcd_overdrive_enabled: cfg.display.lcd_overdrive_enabled,
                         usb_charging_cutoff_percent: cfg
                             .battery
                             .usb_power_off_charging_cutoff_percent
                             .min(100) as u8,
+                        ac_auto_refresh_hz: cfg
+                            .display
+                            .extra
+                            .get("AutoRefreshAcHz")
+                            .and_then(|v| v.as_u64())
+                            .and_then(|v| u32::try_from(v).ok()),
+                        battery_auto_refresh_hz: cfg
+                            .display
+                            .extra
+                            .get("AutoRefreshBatteryHz")
+                            .and_then(|v| v.as_u64())
+                            .and_then(|v| u32::try_from(v).ok()),
+                        ac_default_mode: power_mode_from_u8(cfg.session.ac_power_mode)
+                            .unwrap_or(PowerMode::Balanced),
+                        battery_default_mode: power_mode_from_u8(cfg.session.battery_power_mode)
+                            .unwrap_or(PowerMode::Eco),
                         debug_logging_enabled: cfg.general.debug_logging,
                         ..SettingsSnapshot::default()
                     };
                     win.with_view_mut(|v| v.set_snapshot(snap));
+                }
+            }
+            WindowSurfaceId::Hotkeys => {
+                if let Some(win) = self.windows.hotkeys.as_ref() {
+                    let rows = HOTKEY_ROW_ORDER
+                        .into_iter()
+                        .map(|(action, _)| {
+                            let field = match action {
+                                HotkeyAction::Dashboard => &cfg.hotkeys.dashboard,
+                                HotkeyAction::Games => &cfg.hotkeys.games,
+                                HotkeyAction::Overlay => &cfg.hotkeys.overlay,
+                                HotkeyAction::Eco => &cfg.hotkeys.eco,
+                                HotkeyAction::Quiet => &cfg.hotkeys.quiet,
+                                HotkeyAction::Balanced => &cfg.hotkeys.balanced,
+                                HotkeyAction::Performance => &cfg.hotkeys.performance,
+                                HotkeyAction::Turbo => &cfg.hotkeys.turbo,
+                                HotkeyAction::ModeKey => &cfg.hotkeys.mode_key,
+                            };
+                            let shortcut = field
+                                .as_option()
+                                .and_then(|raw| KeyboardShortcut::parse(raw));
+                            HotkeyRowData {
+                                action,
+                                global_shortcut: shortcut,
+                                registered: true,
+                                can_edit: true,
+                            }
+                        })
+                        .collect();
+                    let pk = &cfg.hotkeys.predator_keys;
+                    let snap = HotkeysSnapshot {
+                        rows,
+                        predator_bindings: PredatorShortcutBindings {
+                            games: pk.games,
+                            overlay: pk.overlay,
+                            eco: pk.eco,
+                            quiet: pk.quiet,
+                            balanced: pk.balanced,
+                            performance: pk.performance,
+                            turbo: pk.turbo,
+                        },
+                        mode_key_behavior: mode_key_behavior_from_config(
+                            cfg.general.mode_key_behavior,
+                        ),
+                        ..HotkeysSnapshot::default()
+                    };
+                    win.with_view_mut(|v| v.snapshot = snap);
                 }
             }
             WindowSurfaceId::Personalization => {
@@ -1072,13 +1735,14 @@ impl AppRuntimeCore {
                         theme: self.state.theme,
                         custom_palette: cfg.general.custom_theme.clone(),
                         temperature_unit: self.state.temperature_unit,
+                        backdrop_mode: self.preferred_backdrop,
                         glass_supported: is_glass_backdrop_supported(),
+                        reduced_motion: self.reduced_motion,
                         boot_animation_enabled: boot_enabled,
                         boot_animation_capability: boot_cap,
                         boot_logo_capability: logo_cap,
                         boot_logo_format: logo_format,
                         boot_logo_status: None,
-                        ..PersonalizationSnapshot::default()
                     };
                     win.with_view_mut(|v| v.snapshot = snap);
                 }
@@ -1132,9 +1796,14 @@ impl AppRuntimeCore {
                     HardwareBackendSlot::Simulator(_) => None,
                 };
                 if let Some(win) = self.windows.diagnostics.as_ref() {
+                    let report = self.build_diagnostics_report();
+                    let collected = report.generated_at_utc.clone();
+                    self.last_diagnostics_report = Some(report.clone());
                     let log_bytes =
                         std::fs::metadata(self.log.active_log_path()).map_or(0, |m| m.len());
                     let snap = DiagnosticsSnapshot {
+                        report: Some(report),
+                        last_collected_text: Some(collected),
                         error_message: stalled_summary,
                         debug_logging_enabled: cfg.general.debug_logging,
                         log_size_text: format!("{} KB", log_bytes / 1024),
@@ -1413,17 +2082,136 @@ impl AppRuntimeCore {
                 self.send_command(HardwareCommand::SetGpuModeTile(tile), Some("gpu_mux"));
                 self.persist_state();
             }
+            ViewAction::SelectDisplay(id) => {
+                self.selected_display_id = id;
+                self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+            }
             ViewAction::SelectRefreshRateHz(hz) => {
+                if self.previous_refresh_rate_hz.is_none() {
+                    let prev = self
+                        .windows
+                        .dashboard
+                        .as_ref()
+                        .and_then(|w| w.with_view(|v| v.snapshot.selected_refresh_rate_hz))
+                        .unwrap_or(240);
+                    self.previous_refresh_rate_hz = Some(prev);
+                }
+                self.state.pending_refresh_rate_hz = Some(hz);
+                let display_id = self.selected_display_id.clone();
                 self.send_command(
                     HardwareCommand::SetDisplayRefreshHz {
-                        display_id: "internal".to_owned(),
+                        display_id,
                         refresh_hz: hz,
                     },
                     Some("display_refresh"),
                 );
+                self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+            }
+            ViewAction::KeepRefreshRate => {
+                self.state.pending_refresh_rate_hz = None;
+                self.previous_refresh_rate_hz = None;
+                self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+            }
+            ViewAction::RevertRefreshRate => {
+                let target = self.previous_refresh_rate_hz.take();
+                self.state.pending_refresh_rate_hz = None;
+                if let Some(prev_hz) = target {
+                    let display_id = self.selected_display_id.clone();
+                    self.send_command(
+                        HardwareCommand::SetDisplayRefreshHz {
+                            display_id,
+                            refresh_hz: prev_hz,
+                        },
+                        Some("display_refresh"),
+                    );
+                }
+                self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+            }
+            ViewAction::SetRunOnStartup(enabled) => {
+                if !self.simulate_mode {
+                    let mut runner = SystemSchtasksRunner;
+                    let res = if enabled {
+                        let exe = std::env::current_exe()
+                            .map(|p| p.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        let user = std::env::var("USERNAME").unwrap_or_default();
+                        register_startup_task(&mut runner, &exe, &user)
+                    } else {
+                        unregister_startup_task(&mut runner)
+                    };
+                    match res {
+                        Ok(()) => self.run_on_startup = enabled,
+                        Err(err) => self
+                            .log
+                            .logger()
+                            .warn(&format!("Startup task update failed: {err}")),
+                    }
+                } else {
+                    self.run_on_startup = enabled;
+                }
+                self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+            }
+            ViewAction::SetStartMinimized(enabled) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.general.extra.insert(
+                        "StartMinimized".to_owned(),
+                        serde_json::Value::Bool(enabled),
+                    );
+                });
+                self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+            }
+            ViewAction::SetMinimizeToTrayOnClose(enabled) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.general.extra.insert(
+                        "MinimizeToTrayOnClose".to_owned(),
+                        serde_json::Value::Bool(enabled),
+                    );
+                });
+                self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+            }
+            ViewAction::SetAutoRefreshOnAc(hz) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    if let Some(rate) = hz {
+                        cfg.display
+                            .extra
+                            .insert("AutoRefreshAcHz".to_owned(), serde_json::Value::from(rate));
+                    } else {
+                        cfg.display.extra.remove("AutoRefreshAcHz");
+                    }
+                });
+                self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+            }
+            ViewAction::SetAutoRefreshOnBattery(hz) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    if let Some(rate) = hz {
+                        cfg.display.extra.insert(
+                            "AutoRefreshBatteryHz".to_owned(),
+                            serde_json::Value::from(rate),
+                        );
+                    } else {
+                        cfg.display.extra.remove("AutoRefreshBatteryHz");
+                    }
+                });
+                self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+            }
+            ViewAction::SetAcDefaultMode(mode) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.session.ac_power_mode = mode.to_wmi_byte();
+                });
+                self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+            }
+            ViewAction::SetBatteryDefaultMode(mode) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.session.battery_power_mode = mode.to_wmi_byte();
+                });
+                self.sync_open_window_snapshots(WindowSurfaceId::Settings);
             }
             ViewAction::SetLcdOverdrive(enabled) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.display.lcd_overdrive_enabled = enabled;
+                });
                 self.send_command(HardwareCommand::SetLcdOverdrive(enabled), Some("lcd_od"));
+                self.sync_open_window_snapshots(WindowSurfaceId::Settings);
             }
             ViewAction::StartBatteryCalibration => {
                 self.send_command(
@@ -1437,6 +2225,13 @@ impl AppRuntimeCore {
                     Some("battery_cal"),
                 );
             }
+            ViewAction::RefreshBattery => {
+                let demand = self
+                    .sync_telemetry_demand()
+                    .union(TelemetryDemand::BATTERY_WINDOW);
+                self.refresh_telemetry_for_demand(demand);
+                self.sync_open_window_snapshots(WindowSurfaceId::Battery);
+            }
             ViewAction::SetTemperatureUnit(unit) => {
                 self.state.temperature_unit = unit;
                 self.persist_state();
@@ -1447,6 +2242,31 @@ impl AppRuntimeCore {
                 self.state.theme = theme;
                 self.persist_state();
                 self.refresh_open_contexts();
+            }
+            ViewAction::SetBackdropMode(mode) => {
+                self.preferred_backdrop = mode;
+                self.refresh_open_contexts();
+                self.sync_open_window_snapshots(WindowSurfaceId::Personalization);
+            }
+            ViewAction::SetReducedMotion(enabled) => {
+                self.reduced_motion = enabled;
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.general
+                        .extra
+                        .insert("ReducedMotion".to_owned(), serde_json::Value::Bool(enabled));
+                });
+                self.refresh_open_contexts();
+                self.sync_open_window_snapshots(WindowSurfaceId::Personalization);
+            }
+            ViewAction::SetGlassAccentHex(hex) => {
+                if preysense_config::themes::is_rgb_hex(&hex) {
+                    let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                        cfg.general.accent_mode = AccentColorMode::Custom;
+                        cfg.general.custom_accent_color = hex.to_ascii_uppercase();
+                    });
+                    self.refresh_open_contexts();
+                    self.sync_open_window_snapshots(WindowSurfaceId::Personalization);
+                }
             }
             ViewAction::SetLanguage(locale) => {
                 self.locale = locale;
@@ -1472,9 +2292,9 @@ impl AppRuntimeCore {
                 self.sync_open_window_snapshots(WindowSurfaceId::Battery);
             }
             ViewAction::SetUsbChargingCutoff(percent) => {
-                let clamped = u32::from(percent.min(100));
+                let snapped = snap_usb_cutoff(percent);
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    cfg.battery.usb_power_off_charging_cutoff_percent = clamped;
+                    cfg.battery.usb_power_off_charging_cutoff_percent = snapped;
                 });
                 self.sync_open_window_snapshots(WindowSurfaceId::Settings);
             }
@@ -1484,10 +2304,15 @@ impl AppRuntimeCore {
                 });
                 self.sync_open_window_snapshots(WindowSurfaceId::Settings);
             }
+            ViewAction::CheckForUpdates => {
+                self.open_window(WindowSurfaceId::Update);
+                self.start_background_update_check();
+            }
             ViewAction::SetAutoRefreshRate(enabled) => {
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     cfg.display.auto_refresh_rate = enabled;
                 });
+                self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
             }
             ViewAction::ApplyCustomTheme(palette) => {
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
@@ -1528,12 +2353,137 @@ impl AppRuntimeCore {
                 let cfg = self.store.snapshot();
                 apply_config_to_app_state(&cfg, &mut self.state);
                 self.locale = parse_locale(&cfg.general.language);
+                self.hotkeys_dirty = true;
                 self.refresh_open_contexts();
                 self.sync_open_window_snapshots(WindowSurfaceId::Settings);
                 self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
             }
+            ViewAction::BeginHotkeyCapture { .. } | ViewAction::CancelHotkeyCapture => {}
+            ViewAction::ClearHotkey(action) => {
+                let _ = self
+                    .store
+                    .mark_dirty_update(Instant::now(), |cfg| match action {
+                        HotkeyAction::Dashboard => cfg.hotkeys.dashboard = SparseField::Absent,
+                        HotkeyAction::Games => cfg.hotkeys.games = SparseField::Absent,
+                        HotkeyAction::Overlay => cfg.hotkeys.overlay = SparseField::Absent,
+                        HotkeyAction::Eco => cfg.hotkeys.eco = SparseField::Absent,
+                        HotkeyAction::Quiet => cfg.hotkeys.quiet = SparseField::Absent,
+                        HotkeyAction::Balanced => cfg.hotkeys.balanced = SparseField::Absent,
+                        HotkeyAction::Performance => cfg.hotkeys.performance = SparseField::Absent,
+                        HotkeyAction::Turbo => cfg.hotkeys.turbo = SparseField::Absent,
+                        HotkeyAction::ModeKey => cfg.hotkeys.mode_key = SparseField::Absent,
+                    });
+                self.hotkeys_dirty = true;
+                self.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
+            }
+            ViewAction::AssignHotkey { action, shortcut } => {
+                let formatted = shortcut.format_display();
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    let field = match action {
+                        HotkeyAction::Dashboard => &mut cfg.hotkeys.dashboard,
+                        HotkeyAction::Games => &mut cfg.hotkeys.games,
+                        HotkeyAction::Overlay => &mut cfg.hotkeys.overlay,
+                        HotkeyAction::Eco => &mut cfg.hotkeys.eco,
+                        HotkeyAction::Quiet => &mut cfg.hotkeys.quiet,
+                        HotkeyAction::Balanced => &mut cfg.hotkeys.balanced,
+                        HotkeyAction::Performance => &mut cfg.hotkeys.performance,
+                        HotkeyAction::Turbo => &mut cfg.hotkeys.turbo,
+                        HotkeyAction::ModeKey => &mut cfg.hotkeys.mode_key,
+                    };
+                    *field = SparseField::Value(formatted);
+                    cfg.hotkeys.normalize();
+                });
+                self.hotkeys_dirty = true;
+                self.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
+            }
+            ViewAction::AssignPredatorKey {
+                action,
+                virtual_key,
+            } => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    let pk = &mut cfg.hotkeys.predator_keys;
+                    match action {
+                        HotkeyAction::Games => pk.games = virtual_key,
+                        HotkeyAction::Overlay => pk.overlay = virtual_key,
+                        HotkeyAction::Eco => pk.eco = virtual_key,
+                        HotkeyAction::Quiet => pk.quiet = virtual_key,
+                        HotkeyAction::Balanced => pk.balanced = virtual_key,
+                        HotkeyAction::Performance => pk.performance = virtual_key,
+                        HotkeyAction::Turbo => pk.turbo = virtual_key,
+                        HotkeyAction::Dashboard | HotkeyAction::ModeKey => {}
+                    }
+                    cfg.hotkeys.normalize();
+                });
+                self.hotkeys_dirty = true;
+                self.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
+            }
+            ViewAction::SetModeKeyBehavior(behavior) => {
+                let mapped = mode_key_behavior_to_config(behavior);
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.general.mode_key_behavior = mapped;
+                });
+                self.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
+            }
+            ViewAction::ResetHotkeysToDefault => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.hotkeys = Default::default();
+                    cfg.general.mode_key_behavior = ModeKeyBehaviorConfig::Cycle;
+                });
+                self.hotkeys_dirty = true;
+                self.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
+            }
+            ViewAction::ModalConfirm
+            | ViewAction::ModalSecondary
+            | ViewAction::ModalCancel
+            | ViewAction::ModalDismiss => {
+                self.windows.close_surface(
+                    WindowSurfaceId::CustomModalDialog,
+                    &mut self.state.window_coordinator,
+                );
+            }
+            ViewAction::ToastDismissed => {
+                self.windows.close_surface(
+                    WindowSurfaceId::ModeToast,
+                    &mut self.state.window_coordinator,
+                );
+            }
+            ViewAction::UpdateCheckNow | ViewAction::UpdateRetry => {
+                self.start_background_update_check();
+            }
+            ViewAction::UpdateDownload | ViewAction::UpdateInstallAndRestart => {
+                if let Some(url) = self
+                    .windows
+                    .update
+                    .as_ref()
+                    .and_then(|w| {
+                        w.with_view(|v| v.snapshot.release.as_ref().map(|r| r.html_url.clone()))
+                    })
+                    .filter(|u| ParsedHttpsUrl::parse(u).is_ok() && is_trusted_github_url(u))
+                    && !self.simulate_mode
+                {
+                    shell_open_target(&url);
+                }
+            }
+            ViewAction::UpdateSkipVersion(ver) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.general.skipped_update_version = SparseField::Value(ver);
+                });
+                self.state.update_available = false;
+                self.windows
+                    .close_surface(WindowSurfaceId::Update, &mut self.state.window_coordinator);
+                self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+            }
+            ViewAction::UpdateLater | ViewAction::UpdateCancel => {
+                self.update_check_rx = None;
+                self.windows
+                    .close_surface(WindowSurfaceId::Update, &mut self.state.window_coordinator);
+            }
             ViewAction::OpenTrustedHttpsUrl(url) => {
-                if ParsedHttpsUrl::parse(&url).is_err() {
+                if ParsedHttpsUrl::parse(&url).is_ok() && is_trusted_github_url(&url) {
+                    if !self.simulate_mode {
+                        shell_open_target(&url);
+                    }
+                } else {
                     self.log
                         .logger()
                         .warn("Rejected non-HTTPS or unsafe release URL.");
@@ -1640,6 +2590,34 @@ impl AppRuntimeCore {
                     }
                 }
             },
+            ViewAction::RefreshDiagnostics | ViewAction::GenerateDiagnosticsReport => {
+                self.sync_open_window_snapshots(WindowSurfaceId::Diagnostics);
+            }
+            ViewAction::CopySanitizedDiagnosticsReport => {
+                let md = self.sanitized_diagnostics_markdown();
+                if !self.simulate_mode {
+                    let _ = clipboard_set_text(HWND::default(), &md);
+                }
+            }
+            ViewAction::ExportSanitizedDiagnosticsReport => {
+                let md = self.sanitized_diagnostics_markdown();
+                let out_path = self
+                    .log
+                    .active_log_path()
+                    .with_file_name("preysense-diagnostics.md");
+                if let Err(err) = std::fs::write(&out_path, md) {
+                    self.log
+                        .logger()
+                        .warn(&format!("Failed to export diagnostics report: {err}"));
+                }
+            }
+            ViewAction::OpenLogsFolder => {
+                if !self.simulate_mode
+                    && let Some(parent) = self.log.active_log_path().parent()
+                {
+                    shell_open_target(&parent.to_string_lossy());
+                }
+            }
             ViewAction::ClearLogs => {
                 self.log.logger().clear();
                 self.sync_open_window_snapshots(WindowSurfaceId::Diagnostics);
@@ -1648,7 +2626,6 @@ impl AppRuntimeCore {
                 let next = !self.state.diagnostics_expansion.is_expanded(sec);
                 self.state.diagnostics_expansion.set_expanded(sec, next);
             }
-            _ => {}
         }
         false
     }
@@ -1688,11 +2665,89 @@ impl AppRuntimeCore {
                     self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
                 }
             }
+            HwViewAction::SaveTuningProfile {
+                mode,
+                apply_windows_power_mode,
+                windows_power_mode,
+                apply_cpu_boost,
+                cpu_boost_mode,
+                apply_cpu_limits,
+                pl1_watts,
+                pl2_watts,
+                tau_index,
+                apply_cpu_processor_policy,
+                p_core_max_mhz,
+                e_core_max_mhz,
+                apply_gpu_limits,
+                gpu_power_cap_watts,
+                gpu_mode_tile,
+            } => {
+                let key = mode_config_key(mode);
+                let pl1_clamped = pl1_watts
+                    .and_then(|v| u32::try_from(v).ok())
+                    .map(|w| w.clamp(5, 250));
+                let pl2_clamped = pl2_watts
+                    .and_then(|v| u32::try_from(v).ok())
+                    .map(|w| w.clamp(5, 250));
+                let tau_s = tau_seconds_from_index(tau_index);
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    let t = &mut cfg.profiles.mode_mut(key).tuning;
+                    t.apply_windows_power_mode = apply_windows_power_mode;
+                    t.windows_power_mode =
+                        SparseOverride::Value(windows_power_mode_from_u8(windows_power_mode));
+                    t.apply_cpu_boost = apply_cpu_boost;
+                    t.cpu_boost_mode =
+                        cpu_boost_mode.map_or(SparseOverride::Inherit, SparseOverride::Value);
+                    t.apply_cpu_limits = apply_cpu_limits;
+                    t.cpu_pl1_watts =
+                        pl1_clamped.map_or(SparseOverride::Inherit, SparseOverride::Value);
+                    t.cpu_pl2_watts =
+                        pl2_clamped.map_or(SparseOverride::Inherit, SparseOverride::Value);
+                    t.tau_seconds = SparseOverride::Value(tau_s);
+                    t.apply_cpu_processor_policy = apply_cpu_processor_policy;
+                    t.cpu_p_core_max_frequency_mhz = if p_core_max_mhz > 0 {
+                        SparseOverride::Value(p_core_max_mhz)
+                    } else {
+                        SparseOverride::Inherit
+                    };
+                    t.cpu_e_core_max_frequency_mhz = if e_core_max_mhz > 0 {
+                        SparseOverride::Value(e_core_max_mhz)
+                    } else {
+                        SparseOverride::Inherit
+                    };
+                    t.apply_gpu_limits = apply_gpu_limits;
+                    t.gpu_power_cap_watts = gpu_power_cap_watts
+                        .map(|w| w.max(5))
+                        .map_or(SparseOverride::Inherit, SparseOverride::Value);
+                });
+                if mode == self.state.active_mode {
+                    if apply_cpu_limits && (pl1_clamped.is_some() || pl2_clamped.is_some()) {
+                        self.send_command(
+                            HardwareCommand::SetCpuPowerLimits {
+                                pl1_watts: pl1_clamped,
+                                pl2_watts: pl2_clamped,
+                                tau_seconds: Some(tau_s),
+                            },
+                            Some("cpu_power_limits"),
+                        );
+                    }
+                    if apply_gpu_limits {
+                        self.send_command(
+                            HardwareCommand::SetGpuPowerCapWatts(gpu_power_cap_watts),
+                            Some("gpu_power_cap"),
+                        );
+                    }
+                    self.send_command(
+                        HardwareCommand::SetGpuModeTile(gpu_mode_tile),
+                        Some("gpu_mux"),
+                    );
+                }
+            }
             HwViewAction::ApplyTuningProfile {
                 mode,
                 pl1_watts,
                 pl2_watts,
-                tau_index: _,
+                tau_index,
                 gpu_power_cap_watts,
                 gpu_mode_tile,
             } => {
@@ -1703,9 +2758,13 @@ impl AppRuntimeCore {
                 if pl1_watts.is_some() || pl2_watts.is_some() {
                     self.send_command(
                         HardwareCommand::SetCpuPowerLimits {
-                            pl1_watts: pl1_watts.and_then(|v| u32::try_from(v).ok()),
-                            pl2_watts: pl2_watts.and_then(|v| u32::try_from(v).ok()),
-                            tau_seconds: None,
+                            pl1_watts: pl1_watts
+                                .and_then(|v| u32::try_from(v).ok())
+                                .map(|w| w.clamp(5, 250)),
+                            pl2_watts: pl2_watts
+                                .and_then(|v| u32::try_from(v).ok())
+                                .map(|w| w.clamp(5, 250)),
+                            tau_seconds: Some(tau_seconds_from_index(tau_index)),
                         },
                         Some("cpu_power_limits"),
                     );
@@ -1719,6 +2778,39 @@ impl AppRuntimeCore {
                     Some("gpu_mux"),
                 );
                 self.persist_state();
+            }
+            HwViewAction::ResetTuningProfile(mode) => {
+                let key = mode_config_key(mode);
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.profiles.mode_mut(key).tuning = ModeTuningProfile::default();
+                });
+            }
+            HwViewAction::SetIntelEpoOwnership(enabled) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.general.hardware_tuning_enabled = enabled;
+                });
+            }
+            HwViewAction::ApplyIntelEpoOverride => {
+                self.log.logger().info(
+                    "Intel EPO override apply requested; preserving driver-store safety gates.",
+                );
+            }
+            HwViewAction::SetAdapterPowerLimitPreset(preset_idx) => {
+                let watts = match preset_idx {
+                    1 => Some(135),
+                    2 => Some(180),
+                    3 => Some(330),
+                    _ => None,
+                };
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.profiles.adapter_power_limit_watts =
+                        watts.map_or(SparseField::Absent, SparseField::Value);
+                    cfg.profiles.adapter_power_limit_confirmed_watts = watts;
+                });
+                self.send_command(
+                    HardwareCommand::SetAdapterPowerLimitWatts(watts),
+                    Some("adapter_power_limit"),
+                );
             }
             HwViewAction::SetGpuPowerCapWatts(watts) => {
                 self.send_command(
@@ -1752,17 +2844,136 @@ impl AppRuntimeCore {
                     Some("fan_mode"),
                 );
             }
+            HwViewAction::SelectFanMethod(method) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.profiles.custom_method = method;
+                });
+            }
             HwViewAction::SetCoolBoost(enabled) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.profiles.cool_boost_enabled = SparseField::Value(enabled);
+                });
                 self.send_command(
                     HardwareCommand::Fan(FanCommand::SetCoolBoost(enabled)),
                     Some("cool_boost"),
                 );
             }
-            HwViewAction::ResetFanProfile(_) => {
+            HwViewAction::SetFanHysteresis(c) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.profiles.hysteresis_celsius = u32::from(c.min(126));
+                });
+            }
+            HwViewAction::SetFanResponseLevel(level) => {
+                let mode = match level {
+                    0 => SoftwareFanResponseMode::Fast,
+                    2 => SoftwareFanResponseMode::Smooth,
+                    _ => SoftwareFanResponseMode::Balanced,
+                };
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.profiles.software_response_mode = mode;
+                });
+            }
+            HwViewAction::SaveFanProfile {
+                mode,
+                fan_mode,
+                method,
+                cpu_boost_pct,
+                gpu_boost_pct,
+                cpu_curve,
+                gpu_curve,
+                hysteresis_c,
+                response_level,
+            } => {
+                let key = mode_config_key(mode);
+                let resp = match response_level {
+                    0 => SoftwareFanResponseMode::Fast,
+                    2 => SoftwareFanResponseMode::Smooth,
+                    _ => SoftwareFanResponseMode::Balanced,
+                };
+                let packed = (!cpu_curve.is_empty()).then(|| {
+                    let pts: Vec<V4SoftwareCoolingPoint> = cpu_curve
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, &(cpu_t, cpu_pct))| {
+                            let (gpu_t, gpu_pct) =
+                                gpu_curve.get(idx).copied().unwrap_or((cpu_t, cpu_pct));
+                            V4SoftwareCoolingPoint {
+                                cpu_temp_c: cpu_t.clamp(0, 125) as u16,
+                                gpu_temp_c: gpu_t.clamp(0, 125) as u16,
+                                cooling_percent: cpu_pct.clamp(0, 100) as u16,
+                                gpu_cooling_percent: Some(gpu_pct.clamp(0, 100) as u16),
+                                cpu_target_rpm: None,
+                                gpu_target_rpm: None,
+                            }
+                        })
+                        .collect();
+                    pack_software_curve(&pts).ok()
+                });
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.profiles.custom_method = method;
+                    cfg.profiles.hysteresis_celsius = u32::from(hysteresis_c.min(126));
+                    cfg.profiles.software_response_mode = resp;
+                    let fan = &mut cfg.profiles.mode_mut(key).fan;
+                    fan.control_mode = fan_mode;
+                    fan.wmi_cpu_boost_percent =
+                        SparseOverride::Value(u32::from(cpu_boost_pct.min(100)));
+                    fan.wmi_gpu_boost_percent =
+                        SparseOverride::Value(u32::from(gpu_boost_pct.min(100)));
+                    if let Some(Some(table)) = packed {
+                        fan.software_curve = Some(table);
+                    }
+                });
+                if mode == self.state.active_mode {
+                    self.send_command(
+                        HardwareCommand::Fan(FanCommand::SetMode(fan_mode)),
+                        Some("fan_mode"),
+                    );
+                    if fan_mode == preysense_contracts::FanControlMode::Custom {
+                        self.send_command(
+                            HardwareCommand::Fan(FanCommand::SetBoostPercent {
+                                cpu: cpu_boost_pct.min(100),
+                                gpu: gpu_boost_pct.min(100),
+                            }),
+                            Some("fan_boost"),
+                        );
+                    }
+                }
+            }
+            HwViewAction::ResetFanProfile(mode) => {
+                let key = mode_config_key(mode);
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.profiles.mode_mut(key).fan = Default::default();
+                });
                 self.send_command(
                     HardwareCommand::Fan(FanCommand::RestoreFactory),
                     Some("fan_mode"),
                 );
+            }
+            HwViewAction::SaveNativeEcStages {
+                stages,
+                custom_cpu_ceiling_rpm,
+                custom_gpu_ceiling_rpm,
+            } => {
+                let key = mode_config_key(self.state.active_mode);
+                let v4_stages: Vec<V4NativeEcStage> = stages
+                    .iter()
+                    .map(|s| V4NativeEcStage {
+                        cpu_rise_c: s.cpu_rise_c,
+                        cpu_fall_c: s.cpu_fall_c,
+                        gpu_rise_c: s.gpu_rise_c,
+                        gpu_fall_c: s.gpu_fall_c,
+                        cpu_target_rpm: s.cpu_target_rpm,
+                        gpu_target_rpm: s.gpu_target_rpm,
+                        transition_counter: i32::from(s.transition_counter_raw),
+                        filter_enabled: s.filter_enabled,
+                    })
+                    .collect();
+                let cpu_ceil = custom_cpu_ceiling_rpm.and_then(|v| u32::try_from(v).ok());
+                let gpu_ceil = custom_gpu_ceiling_rpm.and_then(|v| u32::try_from(v).ok());
+                let packed = pack_native_stages(&v4_stages, cpu_ceil, gpu_ceil);
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.profiles.mode_mut(key).fan.native_stages = Some(packed);
+                });
             }
             HwViewAction::SetOverlayEnabled(enabled) => {
                 if enabled {
@@ -1862,6 +3073,25 @@ impl AppRuntimeCore {
                 });
                 self.overlay.refresh_appearance();
             }
+            HwViewAction::SetOverlaySlots(slots) => {
+                let mapped: Vec<ConfigOverlaySlot> = slots
+                    .into_iter()
+                    .filter(|s| s.enabled)
+                    .enumerate()
+                    .map(|(idx, s)| ConfigOverlaySlot {
+                        row: Some(0),
+                        column: Some(idx as i32),
+                        cpu_metric: s.metric_key.clone(),
+                        gpu_metric: s.metric_key,
+                        show_graph: s.show_graph,
+                    })
+                    .collect();
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.overlay.slots = mapped;
+                    cfg.overlay.normalize_slots();
+                });
+                self.overlay.refresh_appearance();
+            }
             HwViewAction::UpdateSteamGridDbApiKey(raw_key) => {
                 let trimmed = raw_key.trim();
                 let opt = if trimmed.is_empty() {
@@ -1875,6 +3105,29 @@ impl AppRuntimeCore {
                         .warn(&format!("Failed to seal API key: {err}"));
                 }
             }
+            HwViewAction::LaunchGame(game_id) | HwViewAction::RetryGameLaunch(game_id) => {
+                if !self.simulate_mode
+                    && let Some(profile) = self
+                        .store
+                        .snapshot()
+                        .games
+                        .profiles
+                        .iter()
+                        .find(|g| g.id == game_id)
+                        .map(config_profile_to_core)
+                {
+                    let mut launcher = GameLauncher::new(Win32GameProcessLauncher);
+                    let res = launcher.launch(&profile, None);
+                    if !res.success
+                        && let Some(msg) = res.error_message
+                    {
+                        self.log.logger().warn(&format!(
+                            "Game launch failed for '{}': {msg}",
+                            profile.display_name
+                        ));
+                    }
+                }
+            }
             HwViewAction::ToggleFavorite(game_id) => {
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     if let Some(g) = cfg.games.profiles.iter_mut().find(|g| g.id == game_id) {
@@ -1883,6 +3136,49 @@ impl AppRuntimeCore {
                 });
                 self.sync_open_window_snapshots(WindowSurfaceId::Games);
             }
+            HwViewAction::AddGameManual => {
+                self.open_window(WindowSurfaceId::GameConfig);
+            }
+            HwViewAction::SaveGameConfig { game_id, draft }
+            | HwViewAction::SaveQuickTuningProfile { game_id, draft } => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    if let Some(existing) = cfg.games.profiles.iter_mut().find(|g| g.id == game_id)
+                    {
+                        apply_draft_to_config_profile(existing, &draft);
+                    } else if !draft.display_name.trim().is_empty() {
+                        let core_p = CoreGameProfile {
+                            id: if game_id.trim().is_empty() {
+                                format!("game_{}", now_ns())
+                            } else {
+                                game_id.clone()
+                            },
+                            ..Default::default()
+                        };
+                        let mut next = core_profile_to_config(&core_p);
+                        apply_draft_to_config_profile(&mut next, &draft);
+                        cfg.games.profiles.push(next);
+                    }
+                });
+                self.sync_game_watcher_lifecycle();
+                self.sync_open_window_snapshots(WindowSurfaceId::Games);
+            }
+            HwViewAction::ApplyQuickTuningSession { game_id, draft } => {
+                let core_p = CoreGameProfile {
+                    id: game_id.clone(),
+                    ..Default::default()
+                };
+                let mut cfg_p = core_profile_to_config(&core_p);
+                apply_draft_to_config_profile(&mut cfg_p, &draft);
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    if let Some(existing) = cfg.games.profiles.iter_mut().find(|g| g.id == game_id)
+                    {
+                        apply_draft_to_config_profile(existing, &draft);
+                    }
+                });
+                self.apply_game_profile_settings(&config_profile_to_core(&cfg_p));
+                self.sync_game_watcher_lifecycle();
+                self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+            }
             HwViewAction::RemoveGame(game_id) => {
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     cfg.games.profiles.retain(|g| g.id != game_id);
@@ -1890,42 +3186,335 @@ impl AppRuntimeCore {
                 self.sync_game_watcher_lifecycle();
                 self.sync_open_window_snapshots(WindowSurfaceId::Games);
             }
-            HwViewAction::SetLightingBrightness { device, percent } => {
-                let clamped = u32::from(percent.min(100));
+            HwViewAction::BrowseArtwork(game_id) => {
+                if !self.simulate_mode
+                    && let Some(path) = pick_boot_logo_file()
+                {
+                    let chosen = path.to_string_lossy().into_owned();
+                    let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                        if let Some(g) = cfg.games.profiles.iter_mut().find(|g| g.id == game_id) {
+                            g.custom_artwork_path = Some(chosen);
+                        }
+                    });
+                    self.sync_open_window_snapshots(WindowSurfaceId::Games);
+                }
+            }
+            HwViewAction::RefreshArtwork(game_id) => {
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    cfg.lighting.mode_brightness = clamped;
+                    if let Some(g) = cfg.games.profiles.iter_mut().find(|g| g.id == game_id) {
+                        g.cached_artwork_path = None;
+                    }
                 });
-                let device_key = match device {
-                    crate::views_hw::common::LightingTargetDevice::Keyboard => "keyboard",
-                    crate::views_hw::common::LightingTargetDevice::TurboKey => "turbo_key",
-                    crate::views_hw::common::LightingTargetDevice::CoverLogo => "cover",
-                    crate::views_hw::common::LightingTargetDevice::LightBar => "light_bar",
-                };
-                let matching =
-                    self.store
+                self.sync_open_window_snapshots(WindowSurfaceId::Games);
+            }
+            HwViewAction::ResetArtwork(game_id) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    if let Some(g) = cfg.games.profiles.iter_mut().find(|g| g.id == game_id) {
+                        g.custom_artwork_path = None;
+                        g.cached_artwork_path = None;
+                        g.cached_landscape_artwork_path = None;
+                    }
+                });
+                self.sync_open_window_snapshots(WindowSurfaceId::Games);
+            }
+            HwViewAction::OpenGameFolder(game_id) => {
+                if !self.simulate_mode
+                    && let Some(folder) = self
+                        .store
                         .snapshot()
+                        .games
+                        .profiles
+                        .iter()
+                        .find(|g| g.id == game_id)
+                        .and_then(|g| {
+                            g.install_directory.clone().or_else(|| {
+                                Path::new(&g.executable_path)
+                                    .parent()
+                                    .map(|p| p.to_string_lossy().into_owned())
+                            })
+                        })
+                {
+                    shell_open_target(&folder);
+                }
+            }
+            HwViewAction::ClearArtworkCache => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    for g in &mut cfg.games.profiles {
+                        g.cached_artwork_path = None;
+                        g.cached_landscape_artwork_path = None;
+                    }
+                });
+                self.sync_open_window_snapshots(WindowSurfaceId::Games);
+            }
+            HwViewAction::StartDirectoryScan(dirs) => {
+                self.start_background_directory_scan(dirs);
+            }
+            HwViewAction::CancelDiscoveryScan => {
+                if let Some(cancel) = self.discovery_cancel.take() {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+                self.discovery_rx = None;
+            }
+            HwViewAction::ImportDiscoveredGames(discovered) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    for item in discovered {
+                        let exists = cfg.games.profiles.iter().any(|existing| {
+                            (!item.id.is_empty() && existing.id == item.id)
+                                || (!item.executable_path.is_empty()
+                                    && existing
+                                        .executable_path
+                                        .eq_ignore_ascii_case(&item.executable_path))
+                        });
+                        if !exists {
+                            cfg.games.profiles.push(core_profile_to_config(&item));
+                        }
+                    }
+                });
+                self.sync_game_watcher_lifecycle();
+                self.sync_open_window_snapshots(WindowSurfaceId::Games);
+            }
+            HwViewAction::SetLightingOff { device, off } => {
+                let device_key = device_lighting_key(device);
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    let entry = cfg
                         .lighting
                         .devices
-                        .iter()
-                        .find_map(|(id, cfg)| {
-                            id.eq_ignore_ascii_case(device_key).then(|| {
-                                let mut next = cfg.clone();
-                                next.brightness = clamped;
-                                (id.clone(), next)
-                            })
-                        });
-                if let Some((device_id, settings)) = matching
-                    && let Some(host) = self.ensure_lighting_host()
-                {
-                    let _ = host.submit(LightingHostCommand::ApplyDevice {
-                        device_id,
-                        settings: Box::new(settings),
-                    });
-                }
+                        .entry(device_key.to_owned())
+                        .or_default();
+                    entry.enabled = !off;
+                    if device == LightingTargetDevice::Keyboard {
+                        cfg.lighting.keyboard.enabled = !off;
+                    } else if device == LightingTargetDevice::CoverLogo {
+                        cfg.lighting.cover.enabled = !off;
+                    }
+                });
+                self.submit_lighting_device_from_config(device);
+            }
+            HwViewAction::SetLightingBrightness { device, percent } => {
+                let clamped = u32::from(percent.min(100));
+                let device_key = device_lighting_key(device);
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.lighting.mode_brightness = clamped;
+                    let entry = cfg
+                        .lighting
+                        .devices
+                        .entry(device_key.to_owned())
+                        .or_default();
+                    entry.brightness = clamped;
+                    if device == LightingTargetDevice::Keyboard {
+                        cfg.lighting.keyboard.brightness = clamped;
+                    } else if device == LightingTargetDevice::CoverLogo {
+                        cfg.lighting.cover.brightness = clamped;
+                    }
+                });
+                self.submit_lighting_device_from_config(device);
+            }
+            HwViewAction::SetZoneBrightness { zone, percent } => {
+                let clamped = u32::from(percent.min(100));
+                let idx = usize::from(zone.saturating_sub(1).min(3));
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    let list = cfg
+                        .lighting
+                        .keyboard
+                        .zone_brightness
+                        .get_or_insert_with(|| vec![100; 4]);
+                    if list.len() < 4 {
+                        list.resize(4, 100);
+                    }
+                    list[idx] = clamped;
+                });
+                self.submit_lighting_device_from_config(LightingTargetDevice::Keyboard);
+            }
+            HwViewAction::SelectLightingEffect { device, effect_id } => {
+                let device_key = device_lighting_key(device);
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    let entry = cfg
+                        .lighting
+                        .devices
+                        .entry(device_key.to_owned())
+                        .or_default();
+                    entry.software_effect_id = Some(effect_id.clone());
+                    if device == LightingTargetDevice::Keyboard {
+                        cfg.lighting.keyboard.effect_tag = effect_id;
+                    }
+                });
+                self.submit_lighting_device_from_config(device);
+            }
+            HwViewAction::SelectLightingDirection { device, direction } => {
+                let device_key = device_lighting_key(device);
+                let dir = i32::from(direction);
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    let entry = cfg
+                        .lighting
+                        .devices
+                        .entry(device_key.to_owned())
+                        .or_default();
+                    entry.direction = Some(dir);
+                    if device == LightingTargetDevice::Keyboard {
+                        cfg.lighting.keyboard.direction = Some(dir);
+                    }
+                });
+                self.submit_lighting_device_from_config(device);
+            }
+            HwViewAction::SetLightingSpeed { device, speed } => {
+                let clamped = u32::from(speed.min(100));
+                let device_key = device_lighting_key(device);
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    let entry = cfg
+                        .lighting
+                        .devices
+                        .entry(device_key.to_owned())
+                        .or_default();
+                    entry.speed = clamped;
+                    if device == LightingTargetDevice::Keyboard {
+                        cfg.lighting.keyboard.speed = clamped;
+                    } else if device == LightingTargetDevice::CoverLogo {
+                        cfg.lighting.cover.speed = clamped;
+                    }
+                });
+                self.submit_lighting_device_from_config(device);
+            }
+            HwViewAction::SetLightingColorSlot {
+                device,
+                slot,
+                color,
+            } => {
+                let hex = rgba_to_hex(color);
+                let device_key = device_lighting_key(device);
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    let entry = cfg
+                        .lighting
+                        .devices
+                        .entry(device_key.to_owned())
+                        .or_default();
+                    match slot {
+                        0 => entry.color_hex = hex.clone(),
+                        1 => entry.secondary_color_hex = hex.clone(),
+                        2 => entry.third_color_hex = hex.clone(),
+                        _ => entry.fourth_color_hex = hex.clone(),
+                    }
+                    if device == LightingTargetDevice::Keyboard {
+                        match slot {
+                            0 => cfg.lighting.keyboard.selected_color_hex = hex,
+                            1 => cfg.lighting.keyboard.secondary_color_hex = hex,
+                            2 => cfg.lighting.keyboard.third_color_hex = hex,
+                            _ => cfg.lighting.keyboard.fourth_color_hex = hex,
+                        }
+                    } else if device == LightingTargetDevice::CoverLogo && slot == 0 {
+                        cfg.lighting.cover.color_hex = hex;
+                    }
+                });
+                self.submit_lighting_device_from_config(device);
+            }
+            HwViewAction::SetLightingAutoColor { device, enabled } => {
+                let device_key = device_lighting_key(device);
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    let entry = cfg
+                        .lighting
+                        .devices
+                        .entry(device_key.to_owned())
+                        .or_default();
+                    entry.auto_color = enabled;
+                    if device == LightingTargetDevice::Keyboard {
+                        cfg.lighting.keyboard.auto_color = enabled;
+                    }
+                });
+                self.submit_lighting_device_from_config(device);
+            }
+            HwViewAction::SetSyncAllZones(sync) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.lighting.keyboard.sync_zones = sync;
+                });
+                self.submit_lighting_device_from_config(LightingTargetDevice::Keyboard);
+            }
+            HwViewAction::SetSyncAllBarLeds(sync) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    let entry = cfg
+                        .lighting
+                        .devices
+                        .entry("light_bar".to_owned())
+                        .or_default();
+                    entry.sync_leds = sync;
+                });
+                self.submit_lighting_device_from_config(LightingTargetDevice::LightBar);
+            }
+            HwViewAction::SetRandomColors(random) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    let entry = cfg
+                        .lighting
+                        .devices
+                        .entry("keyboard".to_owned())
+                        .or_default();
+                    entry.random_colors = random;
+                });
+                self.submit_lighting_device_from_config(LightingTargetDevice::Keyboard);
+            }
+            HwViewAction::FillAllKeys(color) => {
+                let hex = rgba_to_hex(color);
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.lighting.keyboard.selected_color_hex = hex.clone();
+                    cfg.lighting.keyboard.zone1_color_hex = hex.clone();
+                    cfg.lighting.keyboard.zone2_color_hex = hex.clone();
+                    cfg.lighting.keyboard.zone3_color_hex = hex.clone();
+                    cfg.lighting.keyboard.zone4_color_hex = hex.clone();
+                    let entry = cfg
+                        .lighting
+                        .devices
+                        .entry("keyboard".to_owned())
+                        .or_default();
+                    entry.color_hex = hex;
+                });
+                self.submit_lighting_device_from_config(LightingTargetDevice::Keyboard);
+            }
+            HwViewAction::ClearAllKeys => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    if let Some(painted) = cfg.lighting.keyboard.painted_keys.as_mut() {
+                        painted.clear();
+                    }
+                    if let Some(dev) = cfg.lighting.devices.get_mut("keyboard") {
+                        dev.led_colors.clear();
+                    }
+                });
+                self.submit_lighting_device_from_config(LightingTargetDevice::Keyboard);
+            }
+            HwViewAction::PaintCell { cell, color } => {
+                let cell_key = cell.to_string();
+                let cell_idx = cell as i32;
+                let hex = color.map(rgba_to_hex);
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    let painted = cfg
+                        .lighting
+                        .keyboard
+                        .painted_keys
+                        .get_or_insert_with(Default::default);
+                    let entry = cfg
+                        .lighting
+                        .devices
+                        .entry("keyboard".to_owned())
+                        .or_default();
+                    entry.individual_colors = true;
+                    if let Some(h) = hex {
+                        painted.insert(cell_key, h.clone());
+                        entry.led_colors.insert(cell_idx, h);
+                    } else {
+                        painted.remove(&cell_key);
+                        entry.led_colors.remove(&cell_idx);
+                    }
+                });
+                self.submit_lighting_device_from_config(LightingTargetDevice::Keyboard);
+            }
+            HwViewAction::FillLightBarGradient => {
+                self.submit_lighting_device_from_config(LightingTargetDevice::LightBar);
+            }
+            HwViewAction::SelectStaticPreset(preset) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.lighting.keyboard.preset_theme = preset;
+                });
+                self.submit_lighting_device_from_config(LightingTargetDevice::Keyboard);
             }
             HwViewAction::SaveLightingModeColor { mode, color } => {
                 let key = format!("{mode:?}");
-                let hex = format!("#{:02X}{:02X}{:02X}", color.r, color.g, color.b);
+                let hex = rgba_to_hex(color);
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     cfg.lighting.power_mode_colors.insert(key, hex);
                 });
@@ -1935,10 +3524,18 @@ impl AppRuntimeCore {
                     cfg.lighting.power_mode_colors.clear();
                 });
             }
+            HwViewAction::SetBacklightTimeoutSeconds(secs) => {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.lighting.keyboard.backlight_timeout_seconds = u32::from(secs);
+                });
+            }
+            HwViewAction::SetDemoBeat(_) => {}
+            HwViewAction::CommitAnimationFrames => {
+                self.submit_lighting_device_from_config(LightingTargetDevice::Keyboard);
+            }
             HwViewAction::TriggerOverlayHotkey => {
                 let _ = self.overlay.toggle();
             }
-            _ => {}
         }
     }
 
@@ -1998,6 +3595,11 @@ impl AppRuntimeCore {
         }
         self.shut_down = true;
         self.game_hook = None;
+        if let Some(cancel) = self.discovery_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.discovery_rx = None;
+        self.update_check_rx = None;
         if let Some(host) = self.lighting_host.take() {
             let _ = host.shutdown();
         }
@@ -2160,7 +3762,17 @@ pub fn run_native_app(options: AppHostOptions) -> i32 {
         if core.drain_window_actions() {
             quit = true;
         }
+        if options.simulate.is_none() && core.take_hotkeys_dirty() {
+            let report = hotkey_sync
+                .sync_from_preferences(&core.store.snapshot().hotkeys, tray.hotkeys_mut());
+            for err in report.errors {
+                core.log
+                    .logger()
+                    .warn(&format!("Global hotkey update issue: {err:?}"));
+            }
+        }
         core.poll_game_events();
+        core.poll_background_tasks();
     }
 
     if let Some(mut loop_handle) = hid_loop.take() {
@@ -2400,6 +4012,115 @@ mod tests {
         );
         assert!(!core.game_session.is_active());
         assert_eq!(core.state.active_mode, PowerMode::Balanced);
+
+        core.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn exhaustive_view_and_hw_actions_persist_and_keep_revert_display_cleanly() {
+        let dir = std::env::temp_dir().join(format!(
+            "preysense_app_host_exhaustive_{}_{}",
+            std::process::id(),
+            now_ns()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+
+        let opts = AppHostOptions {
+            start_minimized: true,
+            simulate: Some(SimulatorScenario::Phn16s71),
+            config_path: dir.join("preysense.json"),
+            log_dir: Some(dir.clone()),
+        };
+        let mut core = AppRuntimeCore::open(&opts).expect("open core");
+
+        // Display Keep / Revert single-row confirmation state.
+        let _ = core.handle_view_action(ViewAction::SelectDisplay("DISPLAY2".into()));
+        let _ = core.handle_view_action(ViewAction::SelectRefreshRateHz(60));
+        assert_eq!(core.state.pending_refresh_rate_hz, Some(60));
+        let _ = core.handle_view_action(ViewAction::RevertRefreshRate);
+        assert_eq!(core.state.pending_refresh_rate_hz, None);
+        let _ = core.handle_view_action(ViewAction::SelectRefreshRateHz(165));
+        let _ = core.handle_view_action(ViewAction::KeepRefreshRate);
+        assert_eq!(core.state.pending_refresh_rate_hz, None);
+
+        // Hotkeys assignment marks dirty for live HotkeyHostSync re-registration.
+        let sc = KeyboardShortcut::parse("Ctrl+Alt+F9").expect("shortcut");
+        let _ = core.handle_view_action(ViewAction::AssignHotkey {
+            action: HotkeyAction::Overlay,
+            shortcut: sc,
+        });
+        assert!(core.take_hotkeys_dirty());
+        assert!(!core.take_hotkeys_dirty());
+        assert_eq!(
+            core.store.snapshot().hotkeys.overlay,
+            SparseField::Value("Ctrl+Alt+F9".to_owned())
+        );
+
+        // Diagnostics sanitized report export writes file beside log dir.
+        let _ = core.handle_view_action(ViewAction::ExportSanitizedDiagnosticsReport);
+        assert!(dir.join("preysense-diagnostics.md").exists());
+
+        // Tuning save clamps user PL1/PL2 <= 250 W and persists profile.
+        core.handle_hw_view_action(HwViewAction::SaveTuningProfile {
+            mode: PowerMode::Turbo,
+            apply_windows_power_mode: true,
+            windows_power_mode: 2,
+            apply_cpu_boost: true,
+            cpu_boost_mode: Some(2),
+            apply_cpu_limits: true,
+            pl1_watts: Some(300),
+            pl2_watts: Some(95),
+            tau_index: 4,
+            apply_cpu_processor_policy: true,
+            p_core_max_mhz: 4800,
+            e_core_max_mhz: 3600,
+            apply_gpu_limits: true,
+            gpu_power_cap_watts: Some(115),
+            gpu_mode_tile: preysense_contracts::GpuModeTile::Auto,
+        });
+        let turbo_tuning = core.store.snapshot().profiles.turbo.tuning.clone();
+        assert_eq!(turbo_tuning.cpu_pl1_watts, SparseOverride::Value(250));
+        assert_eq!(turbo_tuning.cpu_pl2_watts, SparseOverride::Value(95));
+
+        // Fan save + Lighting actions + Game import persist cleanly.
+        core.handle_hw_view_action(HwViewAction::SaveFanProfile {
+            mode: PowerMode::Balanced,
+            fan_mode: preysense_contracts::FanControlMode::Custom,
+            method: preysense_contracts::FanControlMethod::Software,
+            cpu_boost_pct: 60,
+            gpu_boost_pct: 65,
+            cpu_curve: vec![(45, 0), (70, 50), (90, 100)],
+            gpu_curve: vec![(45, 0), (70, 55), (85, 100)],
+            hysteresis_c: 4,
+            response_level: 2,
+        });
+        assert_eq!(core.store.snapshot().profiles.hysteresis_celsius, 4);
+        assert!(
+            core.store
+                .snapshot()
+                .profiles
+                .balanced
+                .fan
+                .software_curve
+                .is_some()
+        );
+
+        core.handle_hw_view_action(HwViewAction::SetLightingOff {
+            device: LightingTargetDevice::Keyboard,
+            off: true,
+        });
+        assert!(!core.store.snapshot().lighting.keyboard.enabled);
+
+        let imported = CoreGameProfile {
+            id: "imp-1".to_owned(),
+            display_name: "Imported Game".to_owned(),
+            executable_path: r"C:\Games\Imp\Imp.exe".to_owned(),
+            ..Default::default()
+        };
+        core.handle_hw_view_action(HwViewAction::ImportDiscoveredGames(vec![imported]));
+        assert_eq!(core.store.snapshot().games.profiles.len(), 1);
 
         core.shutdown();
         let _ = fs::remove_dir_all(&dir);
