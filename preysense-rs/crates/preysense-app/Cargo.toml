@@ -25,6 +25,7 @@ preysense-core.workspace = true
 preysense-lighting.workspace = true
 preysense-overlay.workspace = true
 preysense-ui.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

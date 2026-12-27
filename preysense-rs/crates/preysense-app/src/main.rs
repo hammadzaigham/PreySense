@@ -5,11 +5,14 @@
 
 pub mod cli;
 pub mod diagnostic_sanitizer;
+pub mod formatting;
 pub mod hotkey_codes;
+pub mod manual_mode_scheduler;
 pub mod markdown_notes;
 pub mod navigation_focus;
 pub mod slider_debounce;
 pub mod startup_task;
+pub mod update_policy;
 pub mod visibility;
 pub mod window_specs;
 

@@ -105,6 +105,7 @@ dependencies = [
  "preysense-overlay",
  "preysense-platform",
  "preysense-ui",
+ "serde_json",
 ]
 
 [[package]]
