@@ -123,6 +123,4 @@ python -m unittest discover -s tools/hardware-research -p "test_*.py"
 
 ## 开源协议
 
-自 **v3.4.5** 起，PreySense 作为自由及开源软件，依据 **GNU 通用公共许可证 v3.0 或更高版本（`GPL-3.0-or-later`）** 发布。详情请见 [LICENSE](LICENSE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。此前公开发布的版本（v3.4.3 及更早版本）仍按原发布时的 MIT 许可证授权。
-
-PreySense 为独立开源项目，与 Acer（宏碁）官方无任何关联。
+采用 [GPL-3.0-or-later](LICENSE) 许可证。第三方致谢见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。与 Acer 无关。

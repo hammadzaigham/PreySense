@@ -123,6 +123,4 @@ Contributors: read the [Developer Documentation](docs/developer/README.md), [Arc
 
 ## License
 
-Beginning with **v3.4.5**, PreySense is free and open-source software licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Prior public releases (v3.4.3 and earlier) remain licensed under the MIT License as originally published.
-
-PreySense is an independent project and is not affiliated with Acer.
+Licensed under [GPL-3.0-or-later](LICENSE). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party attributions. Not affiliated with Acer.
