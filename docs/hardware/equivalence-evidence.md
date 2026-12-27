@@ -51,7 +51,7 @@ A confirmed 330 W adapter selection survives the first configuration reload only
 
 ### PH16-72
 
-The [archived PH16-72 hardware report](https://github.com/hammadzaigham/Acer-Firmware-Archive/blob/main/historical-issues/ph16-72-base-logo-report.md) identifies `eTron_RTX`, BIOS V1.11 and ZGWB-E EC 1.05 (ITE 5570, SHA-256 `bb34114fb735f13d3e445930c992465a7f8264429359b873e143f0e8b1571d43`). DSDT maps ERAM at `0xFE708500` and ERM4 at `0xFE708400`. Loader `0x10A9D..0x10B7D` selects one of twenty 120-byte slots at `0x1013C` using `(0x054E & 3) * 5 + FANM`. Each slot contains twelve 10-byte stages. The Eco report has mode 6, FANM 4, group 0 and loaded slot 4 at `0x016F`. Its live bytes at `0x0800` match the ROM copy.
+The PH16-72 hardware report identifies `eTron_RTX`, BIOS V1.11 and ZGWB-E EC 1.05 (ITE 5570, SHA-256 `bb34114fb735f13d3e445930c992465a7f8264429359b873e143f0e8b1571d43`). DSDT maps ERAM at `0xFE708500` and ERM4 at `0xFE708400`. Loader `0x10A9D..0x10B7D` selects one of twenty 120-byte slots at `0x1013C` using `(0x054E & 3) * 5 + FANM`. Each slot contains twelve 10-byte stages. The Eco report has mode 6, FANM 4, group 0 and loaded slot 4 at `0x016F`. Its live bytes at `0x0800` match the ROM copy.
 
 The adapter checks stable selectors and exact bytes on entry, Custom flags `0x0564 & 0x30`, Max clear at `0x0563.4`, and the mode mirror at `0x0AF0`. Handlers `0x127FF` and `0x12B89` consume `0x0549/0x054A`. Arithmetic at `0x10E18/0x21015` divides the remaining RPM by 100 before multiplying by the request. The ceilings are at `0x0874/0x0876`. Independent stage cursors at `0x0555/0x054F` leave table mutation and rollback order unresolved. The Discovery writer and Neo16S/Macan cached-request sequence do not apply. EC 1.01 remains excluded.
 

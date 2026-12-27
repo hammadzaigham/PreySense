@@ -192,7 +192,7 @@
       "firmware_fan_control": "Table editing gated",
       "telemetry_registers": "WMI GetGamingSysInfo",
       "actp_status": "unverified",
-      "charging_gpu_display_lighting": "Sunrex 05AF:666A FF02 per-key keyboard, Darfon 0D62:BA51 FF01 3-segment Cover Logo, WMI GetGamingLED rear 7-LED lightbar, and WMI SetGamingLEDColor/SetGamingLEDBehavior Base Logo (Acer-Firmware-Archive historical-issues/ph16-72-base-logo-report.md); DDS MUX + BatteryControl supported",
+      "charging_gpu_display_lighting": "Sunrex 05AF:666A FF02 per-key keyboard, Darfon 0D62:BA51 FF01 3-segment Cover Logo, WMI GetGamingLED rear 7-LED lightbar, and WMI SetGamingLEDColor/SetGamingLEDBehavior Base Logo; DDS MUX + BatteryControl supported",
       "qualification_status": "firmware_qualified_direct_factory_boost",
       "blockers": [
         "Separate CPU/GPU stage cursors require independent table update and rollback ordering."
