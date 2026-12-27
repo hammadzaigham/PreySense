@@ -126,7 +126,6 @@ namespace PreySense.Tests
             string main = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "MainWindow.xaml.cs"));
             string visibility = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "MainWindow.Visibility.cs"));
             string quickGaming = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "MainWindow.QuickGaming.cs"));
-            string hook = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "Services", "KeyboardHook.cs"));
             string cs = main + visibility + quickGaming;
 
             Assert.Contains("SetForegroundWindow(hwnd)", cs);
@@ -136,14 +135,10 @@ namespace PreySense.Tests
             Assert.Contains("IsApplicationForeground(foreground)", cs);
             Assert.Contains("processId == (uint)Environment.ProcessId", cs);
             Assert.Contains("preySenseForeground == true", cs);
-            Assert.Contains("onPredatorSensePressed: ToggleAppVisibility", main);
             Assert.Contains("onShow: () => ShowDashboard", main);
             Assert.Contains("HideDashboard", cs);
             Assert.Contains("ShowDashboard", cs);
             Assert.Contains("ToggleQuickGaming", cs);
-            Assert.Contains("onPredatorChord: action => RunOnUi(() => InvokeHotkey(action))", main);
-            Assert.Contains("case HotkeyAction.Games: ToggleQuickGaming();", main);
-            Assert.Contains("_predatorKeys.FindAction(vkCode)", hook);
 
             // Soft dashboard activation stays attach-free; hotkey→QuickGaming may attach briefly.
             int softRequest = visibility.IndexOf("private static void RequestForeground(Window window)", StringComparison.Ordinal);

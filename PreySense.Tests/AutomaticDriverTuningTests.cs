@@ -22,7 +22,6 @@ public class AutomaticDriverTuningTests
             .GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(vm, value);
         Set("_hw", new MockHardwareService());
         Set("_modeSwitchGate", new SemaphoreSlim(1, 1));
-        Set("_modeSwitchLock", new object());
         Set("_fanControlGate", new object());
         Set("_fanFollower", new PreySense.Mode.FanCurveFollower());
         Set("_softwareCpuTempFilter", new PreySense.Mode.SoftwareCpuTempFilter());
@@ -70,8 +69,6 @@ public class AutomaticDriverTuningTests
             var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
             typeof(MainViewModel).GetField("_modeSwitchGate", BindingFlags.NonPublic | BindingFlags.Instance)!
                 .SetValue(vm, new SemaphoreSlim(1, 1));
-            typeof(MainViewModel).GetField("_modeSwitchLock", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .SetValue(vm, new object());
             vm.TuningConfigurationStore = new ConfigurationService(path);
             vm.TuningConfigurationStore.Update(cfg =>
             {

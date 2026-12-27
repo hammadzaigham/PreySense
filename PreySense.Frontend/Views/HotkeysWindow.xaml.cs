@@ -14,7 +14,7 @@ public partial class HotkeysWindow : Window
     private bool _recordingPredator;
     private int _captureGeneration;
     private bool _syncing = true;
-    private MainWindow? Main => Application.Current?.MainWindow as MainWindow;
+    private ApplicationHotkeys? Hotkeys => (Application.Current?.MainWindow as MainWindow)?.Hotkeys;
 
     public HotkeysWindow()
     {
@@ -66,7 +66,7 @@ public partial class HotkeysWindow : Window
                 row.HasShortcut = shortcut is not null;
                 row.Display = row == _recording && !_recordingPredator ? LocalizationService.Get("Hotkey_Record") :
                     shortcut ?? LocalizationService.Get("Hotkey_Add");
-                row.Tooltip = shortcut is not null && Main is { } main && !main.IsHotkeyRegistered(row.Action)
+                row.Tooltip = shortcut is not null && Hotkeys is { } hotkeys && !hotkeys.IsRegistered(row.Action)
                     ? LocalizationService.Get("Hotkey_Unavailable") : LocalizationService.Get("Hotkey_Record");
             }
         }
@@ -83,7 +83,7 @@ public partial class HotkeysWindow : Window
     {
         if (_recording is null) return;
         ++_captureGeneration;
-        Main?.EndHotkeyCapture();
+        Hotkeys?.EndCapture();
         _recording = null;
         RefreshRows();
     }
@@ -102,7 +102,7 @@ public partial class HotkeysWindow : Window
         _recording = row;
         _recordingPredator = predator;
         int generation = ++_captureGeneration;
-        if (Main?.BeginHotkeyCapture(predator, shortcut => CompleteCapture(row, generation, shortcut)) != true)
+        if (Hotkeys?.BeginCapture(predator, shortcut => CompleteCapture(row, generation, shortcut)) != true)
         {
             CancelCapture();
             ShowStatus("Hotkey_Unavailable");
@@ -148,7 +148,7 @@ public partial class HotkeysWindow : Window
                     LocalizationService.Format("Hotkey_Reassign_0", _rows.First(r => r.Action == prior).Label),
                     LocalizationService.Get("Hotkeys"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                 return;
-            if (Main?.TrySetHotkey(row.Action, shortcut, owner) != true)
+            if (Hotkeys?.TrySet(row.Action, shortcut, owner) != true)
                 ShowStatus("Hotkey_Unavailable");
             RefreshRows();
         }
@@ -169,7 +169,7 @@ public partial class HotkeysWindow : Window
                 var hotkeys = cfg.General.Hotkeys;
                 cfg.General.Hotkeys = hotkeys with { PredatorKeys = hotkeys.PredatorKeys.Reassign(row.Action, key) };
             });
-            Main?.RefreshPredatorHotkeys();
+            Hotkeys?.RefreshBindings();
             ShowStatus();
         }
         catch (Exception ex)
@@ -184,7 +184,7 @@ public partial class HotkeysWindow : Window
     {
         CancelCapture();
         ShowStatus();
-        try { Main?.ResetHotkeys(); RefreshRows(); }
+        try { Hotkeys?.Reset(); RefreshRows(); }
         catch (Exception ex)
         {
             AppLogger.Error($"Could not reset keyboard shortcuts: {ex.Message}");

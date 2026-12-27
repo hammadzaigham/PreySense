@@ -30,7 +30,6 @@ public class CpuBoostTuningSwitchTests
             hardware.SetPowerMode(active ? (byte)5 : (byte)1);
             Set("_hw", hardware);
             Set("_modeSwitchGate", new SemaphoreSlim(1, 1));
-            Set("_modeSwitchLock", new object());
             Set("_isHardwareTuningEnabled", true);
             vm.TuningConfigurationStore = store;
             vm.SetCpuBoostForModeIndex(4, boost);

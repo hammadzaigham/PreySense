@@ -7,7 +7,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using PreySense.Core.Services;
-using PreySense.Core.Configuration;
 using PreySense.Frontend.Services;
 using PreySense.Frontend.ViewModels;
 
@@ -15,49 +14,8 @@ namespace PreySense.Frontend
 {
     public partial class MainWindow : Window
     {
-        private Services.KeyboardHook? _keyboardHook;
-        private Services.BuiltInKeyboardWatcher? _builtInKeyboardWatcher;
+        internal ApplicationHotkeys Hotkeys { get; }
         private SessionPowerWatcher? _sessionPowerWatcher;
-        private GlobalHotkeyRegistration? _globalHotkeys;
-
-        internal bool IsHotkeyRegistered(HotkeyAction action) => _globalHotkeys?.IsRegistered(action) == true;
-        internal bool TrySetHotkey(HotkeyAction action, KeyboardShortcut? shortcut, HotkeyAction? confirmedOwner = null) =>
-            _globalHotkeys?.TrySet(action, shortcut, confirmedOwner) == true;
-        internal void ResetHotkeys()
-        {
-            _globalHotkeys?.Reset();
-            RefreshPredatorHotkeys();
-        }
-
-        internal bool BeginHotkeyCapture(bool predator, Action<KeyboardShortcut> onCapture) =>
-            _keyboardHook?.BeginShortcutCapture(predator, shortcut => RunOnUi(() => onCapture(shortcut))) == true;
-        internal void EndHotkeyCapture() => _keyboardHook?.EndShortcutCapture();
-
-        internal void RefreshPredatorHotkeys() =>
-            _keyboardHook?.UpdatePredatorKeys(ConfigurationService.Instance.GetGeneralSettings().Hotkeys.PredatorKeys);
-
-        private void OnHotkeyConfigurationChanged(object? sender, ConfigurationChangeEventArgs e)
-        {
-            if (e.Snapshot.General.Hotkeys.PredatorKeys != _keyboardHook?.PredatorKeys)
-                RunOnUi(RefreshPredatorHotkeys);
-        }
-
-        private void InvokeHotkey(HotkeyAction action)
-        {
-            switch (action)
-            {
-                case HotkeyAction.Dashboard: ToggleAppVisibility(); break;
-                case HotkeyAction.Games: ToggleQuickGaming(); break;
-                case HotkeyAction.Overlay: OverlayBridge.Toggle(); break;
-                case HotkeyAction.ModeKey:
-                    (DataContext as MainViewModel)?.HandleModeKeyPressed();
-                    break;
-                default:
-                    if (HotkeyConfig.PowerMode(action) is byte mode && DataContext is MainViewModel vm)
-                        _ = vm.SetModeAsync(mode);
-                    break;
-            }
-        }
         private Services.TrayIconManager? _trayIconManager;
         private Services.HidDeviceArrivalWatcher? _hidArrivalWatcher;
         private bool _isExplicitExit = false;
@@ -117,9 +75,15 @@ namespace PreySense.Frontend
         public MainWindow()
         {
             InitializeComponent();
+            Hotkeys = new ApplicationHotkeys(this, new HotkeyRouter(
+                ToggleAppVisibility, ToggleQuickGaming, OverlayBridge.Toggle,
+                () => (DataContext as MainViewModel)?.HandleModeKeyPressed(),
+                mode => _ = (DataContext as MainViewModel)?.SetModeAsync(mode)),
+                delta => (DataContext as MainViewModel)?.HandleFnBrightness(delta, "Keyboard"));
+
             PreviewKeyDown += (_, e) =>
             {
-                if (e.Key == Key.Escape && !HasOpenPopup() && DataContext is MainViewModel { HasPendingRefreshRate: true } vm)
+                if (!e.Handled && e.Key == Key.Escape && !HasOpenPopup() && DataContext is MainViewModel { HasPendingRefreshRate: true } vm)
                 {
                     e.Handled = true;
                     _ = vm.RevertRefreshRateAsync();
@@ -162,26 +126,6 @@ namespace PreySense.Frontend
             _hwndSource?.AddHook(_trayIconManager.WndProc);
             try { _hidArrivalWatcher = new Services.HidDeviceArrivalWatcher(hWnd); } catch { }
 
-            // Register the global scan-code hook before hardware discovery can lazily start
-            // UnifiedLightingEngine, so reactive effects share KeyboardHook rather than spawning a duplicate hook.
-            try
-            {
-                _keyboardHook = new Services.KeyboardHook(
-                    onPredatorSensePressed: ToggleAppVisibility,
-                    onPredatorChord: action => RunOnUi(() => InvokeHotkey(action)),
-                    predatorKeys: ConfigurationService.Instance.GetGeneralSettings().Hotkeys.PredatorKeys,
-                    onModeKeyPressed: () =>
-                    {
-                        RunOnUi(() =>
-                        {
-                            if (DataContext is MainViewModel mvm)
-                                mvm.HandleModeKeyPressed();
-                        });
-                    },
-                    onBrightnessDelta: delta => RunOnUi(() => (DataContext as MainViewModel)?.HandleFnBrightness(delta, "Keyboard")));
-            }
-            catch { }
-
             IHardwareService hw;
             try
             {
@@ -200,26 +144,15 @@ namespace PreySense.Frontend
             Closed += (_, _) => Services.UpdateCheckService.StateChanged -= OnUpdateStateChanged;
             OnUpdateStateChanged(null, EventArgs.Empty);
 
+            Hotkeys.Attach(_hwndSource, watchKeyboard: hw is not MockHardwareService);
             if (_hwndSource is not null)
             {
-                _globalHotkeys = new GlobalHotkeyRegistration(_hwndSource, InvokeHotkey);
                 _sessionPowerWatcher = new SessionPowerWatcher(_hwndSource, vm.OnSessionDisplayChanged, power =>
                 {
                     if (vm.OnSessionPowerChanged(power))
-                        _builtInKeyboardWatcher?.RecoverAfterWake();
+                        Hotkeys.RecoverAfterWake();
                 });
             }
-
-            // Setup built-in keyboard wake isolation & HID hotkeys after hardware provider selection.
-            try
-            {
-                if (hw is not MockHardwareService)
-                    _builtInKeyboardWatcher = new Services.BuiltInKeyboardWatcher();
-                ConfigurationService.Instance.ConfigurationChanged += OnHotkeyConfigurationChanged;
-                HidModeKeyWatcher.DashboardKeyPressed += OnHidDashboardKeyPressed;
-            }
-            catch { }
-
 
             StateChanged += (_, _) =>
             {
@@ -230,27 +163,18 @@ namespace PreySense.Frontend
             Closed += (_, _) => DisposeSessionResources();
         }
 
-        private void OnHidDashboardKeyPressed() => RunOnUi(ToggleAppVisibility);
-
         internal void DisposeSessionResources()
         {
             if (_sessionResourcesDisposed) return;
             _sessionResourcesDisposed = true;
-            HidModeKeyWatcher.DashboardKeyPressed -= OnHidDashboardKeyPressed;
-            ConfigurationService.Instance.ConfigurationChanged -= OnHotkeyConfigurationChanged;
+            Hotkeys.Dispose();
             DismissQuickGaming(instant: true, restoreFocus: false);
             _windowActivityEvents?.Dispose();
             _windowActivityEvents = null;
             _hidArrivalWatcher?.Dispose();
             _hidArrivalWatcher = null;
-            _keyboardHook?.Dispose();
-            _keyboardHook = null;
-            _builtInKeyboardWatcher?.Dispose();
-            _builtInKeyboardWatcher = null;
             _sessionPowerWatcher?.Dispose();
             _sessionPowerWatcher = null;
-            _globalHotkeys?.Dispose();
-            _globalHotkeys = null;
             if (_trayIconManager != null)
             {
                 _hwndSource?.RemoveHook(_trayIconManager.WndProc);
@@ -277,6 +201,7 @@ namespace PreySense.Frontend
             {
                 if (_isExplicitExit) return;
                 _isExplicitExit = true;
+                Hotkeys.StopDispatch();
                 try
                 {
                     if (DataContext is MainViewModel vm)

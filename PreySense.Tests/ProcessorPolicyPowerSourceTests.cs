@@ -39,9 +39,11 @@ public class ProcessorPolicyPowerSourceTests
         public List<byte> SetCalls { get; } = [];
         public Func<byte, bool>? SetPowerModeGate { get; set; }
         public bool FailModeRead { get; set; }
+        public int ModeReads { get; private set; }
 
         public bool TryGetPowerMode(out byte mode)
         {
+            ModeReads++;
             mode = CurrentPowerMode;
             return !FailModeRead;
         }
@@ -207,6 +209,22 @@ public class ProcessorPolicyPowerSourceTests
 
     private static void TriggerTransition(MainViewModel vm, PowerSourceKind source) =>
         WpfTestApplication.Invoke(() => TransitionMethod.Invoke(vm, [source]));
+
+    [TestMethod]
+    public async Task FirmwareEchoDuringCooldownIsIgnoredAfterTheWriteReleasesTheGate()
+    {
+        var (vm, hw, _, _, original) = CreateFixture();
+        try
+        {
+            await vm.SetModeAsync((byte)0);
+            Assert.AreEqual((byte)0, hw.CurrentPowerMode);
+            Assert.IsTrue(vm.IsModeSelectionPending());
+            int reads = hw.ModeReads;
+            await vm.ReconcilePowerModeChangeAsync(4);
+            Assert.AreEqual(reads, hw.ModeReads);
+        }
+        finally { DisposeFixture(vm, original); }
+    }
 
     [TestMethod]
     [DataRow(1, 6)]
@@ -425,7 +443,7 @@ public class ProcessorPolicyPowerSourceTests
                 finally { store.EndOverlaySwitch(); }
             };
 
-            // Start a manual switch to Balanced (0x01), which holds _modeSwitchGate and sets _pendingHardwareMode = 0x01.
+            // Start a manual switch to Balanced (0x01), which holds the mode switch gate while Balanced is pending.
             var manualSwitchTask = vm.SetModeAsync((byte)0x01);
             Assert.IsTrue(switchEntered.Wait(TimeSpan.FromSeconds(5)), "Manual mode switch did not enter hardware write.");
 

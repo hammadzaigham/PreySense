@@ -2,7 +2,7 @@
 
 ## Baseline & Coordination
 
-- **Current baseline:** **v3.4.8.4** (Probe **v1.3.4** in [Acer-Firmware-Archive](https://github.com/hammadzaigham/Acer-Firmware-Archive)); see `docs/releases/upcoming.md`.
+- **Current baseline:** **v3.4.8.5** (Probe **v1.3.4** in [Acer-Firmware-Archive](https://github.com/hammadzaigham/Acer-Firmware-Archive)); see `docs/releases/upcoming.md`.
 - **Open issues:** Keep #93, #94, #95, and #101 open unless explicitly resolved and verified. (#99 is closed.)
 - Prioritize correctness, reliability, responsiveness, and the approved architecture (unified fan orchestration + thin adapters, centralized hardware profiles, 3-state capabilities: `Available`, `Unavailable`, `TemporarilyInaccessible`, build-time shared definitions with Probe).
 - Avoid speculative features, unrequested UI redesigns, micro-optimizations, or broad dead-code passes.

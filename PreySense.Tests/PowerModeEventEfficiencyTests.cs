@@ -8,13 +8,11 @@ namespace PreySense.Tests;
 [TestClass]
 public class PowerModeEventEfficiencyTests
 {
-    private static MainViewModel Create(RecordingHardware hardware)
+    private static MainViewModel Create(RecordingHardware hardware, SemaphoreSlim? gate = null)
     {
         var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
         Set(vm, "_hw", hardware);
-        Set(vm, "_modeSwitchGate", new SemaphoreSlim(1, 1));
-        Set(vm, "_modeSwitchLock", new object());
-        Set(vm, "_pendingHardwareMode", (byte)0xFF);
+        Set(vm, "_modeSwitchGate", gate ?? new SemaphoreSlim(1, 1));
         Set(vm, "_activePowerMode", (byte)1);
         return vm;
     }
@@ -24,7 +22,6 @@ public class PowerModeEventEfficiencyTests
 
     [TestMethod]
     [DataRow("same")]
-    [DataRow("pending")]
     [DataRow("physical-key")]
     [DataRow("busy")]
     [DataRow("restoring")]
@@ -37,7 +34,6 @@ public class PowerModeEventEfficiencyTests
         switch (reason)
         {
             case "same": mode = 1; break;
-            case "pending": Set(vm, "_pendingHardwareMode", (byte)5); break;
             case "physical-key": Set(vm, "_lastPhysicalModeKeyUtc", DateTime.UtcNow); break;
             case "busy": Set(vm, "_isBusy", true); break;
             case "restoring": Set(vm, "_isRestoringSession", true); break;
@@ -45,6 +41,28 @@ public class PowerModeEventEfficiencyTests
         }
         await vm.ReconcilePowerModeChangeAsync(mode);
         Assert.AreEqual(0, hardware.Reads);
+    }
+
+    [TestMethod]
+    public async Task PendingSelectionSuppressesExternalModeRead()
+    {
+        var hardware = new RecordingHardware();
+        using var gate = new SemaphoreSlim(0, 1);
+        var vm = Create(hardware, gate);
+        Task selection = vm.SetModeAsync((byte)0);
+        try
+        {
+            Assert.IsTrue(vm.IsModeSelectionPending());
+            Assert.AreEqual((byte)0, vm.PeekPendingOrActiveMode());
+            await vm.ReconcilePowerModeChangeAsync(4);
+            Assert.AreEqual(0, hardware.Reads);
+        }
+        finally
+        {
+            Set(vm, "_disposed", true);
+            gate.Release();
+            await selection;
+        }
     }
 
     [TestMethod]

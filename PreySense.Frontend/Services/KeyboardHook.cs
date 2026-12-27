@@ -29,21 +29,13 @@ namespace PreySense.Frontend.Services
         private Thread? _hookThread;
         private uint _hookThreadId;
         private readonly ManualResetEventSlim _hookReady = new(false);
-        private bool _isDisposed;
+        private volatile bool _isDisposed;
 
         private volatile PredatorShortcutKeys _predatorKeys;
-        private sealed record ShortcutCapture(bool Predator, Action<KeyboardShortcut> Callback);
-        private ShortcutCapture? _captureShortcut;
-
-        private enum KeyState : byte { Up, PassedThrough, Consumed }
-        private readonly record struct KeyPress(KeyState State, long LastDown);
-        // Use separate slots for normal scan codes, E0 scan codes, and events with only a virtual key.
-        private readonly KeyPress[] _keyPresses = new KeyPress[0x300];
-        private bool _isPredatorKeyPressed;
-        private bool _predatorUsedInCombo;
+        private readonly PredatorShortcutState _shortcuts;
         private bool _modeKeyDown;
         private bool _brightnessKeyDown;
-        private long _predatorDownTick, _modeDownTick, _brightnessDownTick;
+        private long _modeDownTick, _brightnessDownTick;
 
         public KeyboardHook(
             Action onPredatorSensePressed,
@@ -73,6 +65,7 @@ namespace PreySense.Frontend.Services
             _onModeKeyPressed = onModeKeyPressed;
             _onBrightnessDelta = onBrightnessDelta;
             _dashboardDeduplicator = dashboardDeduplicator;
+            _shortcuts = new(dashboardDeduplicator);
             _hotkeyCoordinator = hotkeyCoordinator;
             _proc = HookCallback;
             if (startHook)
@@ -178,24 +171,18 @@ namespace PreySense.Frontend.Services
         }
 
         internal void SetShortcutCapture(bool predator, Action<KeyboardShortcut> capture) =>
-            Interlocked.Exchange(ref _captureShortcut, new ShortcutCapture(predator, capture));
+            _shortcuts.SetCapture(new(predator, capture));
 
-        internal void EndShortcutCapture() => Interlocked.Exchange(ref _captureShortcut, null);
+        internal void EndShortcutCapture() => _shortcuts.SetCapture(null);
 
         private static bool ModifierDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
 
-        private bool CaptureShortcut(uint vk)
+        private static void CaptureShortcut(PredatorShortcutState.Capture capture, uint vk)
         {
-            var capture = Volatile.Read(ref _captureShortcut);
-            if (capture is null || !KeyboardShortcut.IsSupportedKey(vk) ||
-                !ReferenceEquals(Interlocked.CompareExchange(ref _captureShortcut, null, capture), capture))
-                return false;
-
             uint modifiers = capture.Predator ? 0 :
                 (ModifierDown(0x12) ? 1u : 0u) | (ModifierDown(0x11) ? 2u : 0u) |
                 (ModifierDown(0x10) ? 4u : 0u) | (ModifierDown(0x5B) || ModifierDown(0x5C) ? 8u : 0u);
             SafeInvoke(() => capture.Callback(new KeyboardShortcut(modifiers, vk)));
-            return true;
         }
 
         private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
@@ -220,7 +207,7 @@ namespace PreySense.Frontend.Services
             if ((flags & InjectedKey) != 0) return false;
             bool consumed = ProcessKeyEvent(vkCode, scanCode, down, !down, now, flags);
             bool extended = (flags & ExtendedKey) != 0;
-            if (consumed && IsPredatorKey(vkCode, scanCode, flags))
+            if (consumed && PredatorShortcutState.IsModifier(vkCode, scanCode, extended))
                 Helpers.KeyboardActivity.NotePredatorTransition(down);
             else if (consumed && Helpers.KeyboardActivity.IsBuiltInWakeIsolationActive)
             {
@@ -233,22 +220,18 @@ namespace PreySense.Frontend.Services
             return consumed;
         }
 
-        private static bool IsPredatorKey(uint vkCode, uint scanCode, uint flags) =>
-            scanCode == HotkeyCodeTable.PredatorScanCode && (flags & ExtendedKey) != 0 && vkCode is 0xFF or 0x00;
+        internal void ResetInput(bool focusChanged = false) => _shortcuts.ResetInput(focusChanged);
+
+        internal bool HandleBuiltInTransition(nint device, uint vk, uint scan, bool extended, bool down, long now) =>
+            device != 0 && !_isDisposed && RouteShortcut(device, vk, scan, extended, down, now);
 
         internal bool ProcessKeyEvent(uint vkCode, uint scanCode, bool isKeyDown, bool isKeyUp,
             long now, uint flags = 0)
         {
             // Injected events and unidentified virtual keys cannot initiate a physical chord.
-            if ((flags & InjectedKey) != 0 || isKeyDown == isKeyUp)
+            if (_isDisposed || (flags & InjectedKey) != 0 || isKeyDown == isKeyUp)
                 return false;
 
-            if (_isPredatorKeyPressed &&
-                now - _predatorDownTick > HidModeKeyWatcher.DashboardActivationDeduplicator.KeyboardHoldTimeoutMs)
-            {
-                _dashboardDeduplicator?.CancelKeyboardPress();
-                _isPredatorKeyPressed = false;
-            }
             if (_modeKeyDown && now - _modeDownTick > 5000)
                 _modeKeyDown = false;
             if (_brightnessKeyDown && now - _brightnessDownTick > 5000)
@@ -289,69 +272,21 @@ namespace PreySense.Frontend.Services
                 return true;
             }
 
-            // Windows reports E0 75 as make code 75 with LLKHF_EXTENDED. A bare
-            // 75 or an ordinary mapped virtual key with that make code is ambiguous.
-            if (IsPredatorKey(vkCode, scanCode, flags))
-            {
-                if (isKeyDown && !_isPredatorKeyPressed)
-                {
-                    _isPredatorKeyPressed = true;
-                    _predatorDownTick = now;
-                    _predatorUsedInCombo = false;
-                    _dashboardDeduplicator?.KeyboardPressed(now);
-                }
-                else if (isKeyUp && _isPredatorKeyPressed)
-                {
-                    _isPredatorKeyPressed = false;
-                    bool tap = !_predatorUsedInCombo;
-                    if (_dashboardDeduplicator?.KeyboardReleased(now, tap) ?? tap)
-                        SafeInvoke(_onPredatorSensePressed);
-                }
-                return true;
-            }
+            return RouteShortcut(0, vkCode, scanCode, (flags & ExtendedKey) != 0, isKeyDown, now);
+        }
 
-            if (vkCode is 0 or >= 0xFF)
-                return false;
-
-            uint keySlot = scanCode is > 0 and <= 0xFF
-                ? scanCode + ((flags & ExtendedKey) != 0 ? 0x100u : 0u)
-                : 0x200u + vkCode;
-            ref var press = ref _keyPresses[keySlot];
-            if (isKeyUp)
-            {
-                bool consumed = press.State == KeyState.Consumed;
-                press = default;
-                return consumed;
-            }
-
-            // A held key that started outside the chord stays with its original input target.
-            // A fresh press after inactivity also recovers when Windows dropped the release.
-            if (press.State != KeyState.Up &&
-                now - press.LastDown <= HidModeKeyWatcher.DashboardActivationDeduplicator.KeyboardHoldTimeoutMs)
-            {
-                press = press with { LastDown = now };
-                return press.State == KeyState.Consumed;
-            }
-
-            if (CaptureShortcut(vkCode))
-            {
-                press = new(KeyState.Consumed, now);
-                return true;
-            }
-
-            if (_onPredatorChord is { } invoke &&
-                (_isPredatorKeyPressed || (_dashboardDeduplicator?.IsHidPressed(now) ?? false)) &&
-                _predatorKeys.FindAction(vkCode) is { } action)
-            {
-                press = new(KeyState.Consumed, now);
-                _predatorUsedInCombo = true;
-                _dashboardDeduplicator?.MarkHidUsedInCombo(now);
-                SafeInvoke(() => invoke(action));
-                return true;
-            }
-
-            press = new(KeyState.PassedThrough, now);
-            return false;
+        private bool RouteShortcut(nint device, uint vk, uint scan, bool extended, bool down, long now)
+        {
+            var decision = _shortcuts.Transition(device, vk, scan, extended, down, now,
+                _onPredatorChord is null ? null : _predatorKeys);
+            // Never run user callbacks while holding the shared input state lock.
+            if (decision.Recording is { } capture)
+                CaptureShortcut(capture, vk);
+            else if (decision.Action == HotkeyAction.Dashboard)
+                SafeInvoke(_onPredatorSensePressed);
+            else if (decision.Action is { } action)
+                SafeInvoke(() => _onPredatorChord!(action));
+            return decision.Consumed;
         }
 
         private static void SafeInvoke(Action? action)

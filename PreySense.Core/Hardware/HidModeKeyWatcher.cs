@@ -63,7 +63,7 @@ namespace PreySense
             private long? _unpairedHidMs;
             private long? _keyboardReleaseAwaitingHidMs;
             private bool _hidPaired;
-            private bool _hidAlreadyActivated;
+            private bool _suppressKeyboardTap;
             private long? _hidDownMs;
             private bool _hidUsedInCombo;
             private bool _hidHandledByKeyboard;
@@ -80,11 +80,12 @@ namespace PreySense
                 lock (_gate)
                 {
                     _keyboardDownMs = nowMs;
-                    _hidAlreadyActivated = WithinWindow(_unpairedHidMs, nowMs);
-                    _hidPaired = _hidAlreadyActivated;
+                    _suppressKeyboardTap = WithinWindow(_unpairedHidMs, nowMs);
+                    _hidPaired = _suppressKeyboardTap;
                     if (IsActiveHold(_hidDownMs, nowMs))
                     {
                         _hidHandledByKeyboard = true;
+                        _suppressKeyboardTap |= _hidUsedInCombo;
                         _hidPaired = true;
                     }
                     _unpairedHidMs = null;
@@ -100,7 +101,8 @@ namespace PreySense
                         return false;
                     _keyboardDownMs = null;
                     _keyboardReleaseAwaitingHidMs = _hidPaired ? null : nowMs;
-                    return tap && !_hidAlreadyActivated;
+                    // A Chicony chord may have completed before its keyboard make arrived.
+                    return tap && !_suppressKeyboardTap;
                 }
             }
 

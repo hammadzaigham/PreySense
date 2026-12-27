@@ -48,6 +48,9 @@ internal sealed class BuiltInKeyboardWatcher : IDisposable
     private bool _registeredRawInput;
     private bool _disposed;
 
+    internal event Action<nint, uint, uint, bool, bool, long>? BuiltInTransition;
+    internal event Action? DevicesReset;
+
     public BuiltInKeyboardWatcher()
         : this(startWatcher: true)
     {
@@ -73,6 +76,7 @@ internal sealed class BuiltInKeyboardWatcher : IDisposable
         if (_disposed) return;
         KeyboardActivity.ResetHeldScanKeys();
         _deviceBuiltInCache.Clear();
+        DevicesReset?.Invoke();
         InitializeOnUiThread();
     }
 
@@ -133,6 +137,7 @@ internal sealed class BuiltInKeyboardWatcher : IDisposable
             return;
 
         _deviceBuiltInCache.Clear();
+        DevicesReset?.Invoke();
         RefreshIsolationState();
     }
 
@@ -180,9 +185,13 @@ internal sealed class BuiltInKeyboardWatcher : IDisposable
         if (raw.Header.dwType != RIM_TYPEKEYBOARD || raw.Header.hDevice == IntPtr.Zero)
             return;
         bool down = (raw.Keyboard.Flags & RI_KEY_BREAK) == 0;
-        KeyboardActivity.NoteKeyboardTransition(
-            raw.Keyboard.MakeCode, (raw.Keyboard.Flags & RI_KEY_E0) != 0, down, raw.Keyboard.VKey,
-            fromRawInput: true, builtIn: down && IsBuiltInKeyboardDevice(raw.Header.hDevice));
+        bool extended = (raw.Keyboard.Flags & RI_KEY_E0) != 0;
+        bool builtIn = IsBuiltInKeyboardDevice(raw.Header.hDevice);
+        KeyboardActivity.NoteKeyboardTransition(raw.Keyboard.MakeCode, extended, down, raw.Keyboard.VKey,
+            fromRawInput: true, builtIn: builtIn);
+        if (builtIn)
+            BuiltInTransition?.Invoke(raw.Header.hDevice, raw.Keyboard.VKey, raw.Keyboard.MakeCode, extended, down,
+                Environment.TickCount64);
     }
 
     private bool IsBuiltInKeyboardDevice(IntPtr hDevice)

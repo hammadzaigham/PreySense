@@ -4,7 +4,8 @@
 
 ## Published
 
-- [v3.4.8.4 — Performance Mode Shortcuts and Fan Recovery After Sleep](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.8.4) is the current release baseline.
+- [v3.4.8.5 — Performance Mode Shortcuts With the Dashboard Open](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.8.5) is the current release baseline.
+- [v3.4.8.4 — Performance Mode Shortcuts and Fan Recovery After Sleep](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.8.4) remains published.
 - [v3.4.8.3](v3.4.8.3.md) was withdrawn. Its fan recovery changes are included in v3.4.8.4.
 - [v3.4.8.2 — PHN16-72 Fan Curves and NVIDIA Power Limit Diagnostics](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.8.2) remains published.
 - [v3.4.8.1 — Fan Curve Detection and Lighting Fixes](https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.8.1) remains published.

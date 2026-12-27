@@ -14,7 +14,6 @@ public class ModeSwitchShutdownTests
         const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
         using var gate = new SemaphoreSlim(0, 1);
         typeof(MainViewModel).GetField("_modeSwitchGate", flags)!.SetValue(vm, gate);
-        typeof(MainViewModel).GetField("_modeSwitchLock", flags)!.SetValue(vm, new object());
         Task shutdown = vm.PrepareModeSwitchShutdownAsync();
         Assert.IsFalse(shutdown.IsCompleted, "Shutdown must await the in-flight holder without blocking its caller.");
         var enter = (Task<bool>)typeof(MainViewModel).GetMethod("TryEnterModeSwitchGateAsync", flags)!.Invoke(vm, [CancellationToken.None])!;

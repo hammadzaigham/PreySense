@@ -56,14 +56,12 @@ public class GameFanInheritanceTests
         Set("_hw", hardware);
         Set("_dispatcher", System.Windows.Threading.Dispatcher.CurrentDispatcher);
         Set("_modeSwitchGate", new SemaphoreSlim(1, 1));
-        Set("_modeSwitchLock", new object());
         Set("_exclusiveGameSession", new GameSessionCoordinator());
         Set("_fanControlGate", new object());
         Set("_fanFollower", new FanCurveFollower());
         Set("_softwareCpuTempFilter", new SoftwareCpuTempFilter());
         Set("_quickTuningEdits", new MainViewModel.QuickTuningChange());
         Set("_isHardwareTuningEnabled", true);
-        Set("_pendingHardwareMode", (byte)0xFF);
         void Select(byte mode)
         {
             Set("_activePowerMode", mode);
