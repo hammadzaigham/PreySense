@@ -12,6 +12,7 @@ pub mod layouts;
 pub mod profiles;
 pub mod screen_mirror;
 pub mod transports;
+pub mod win32_adapters;
 
 pub use devices::{
     ACER_LIGHTING_SERVICE_NAME, AcerEcHidBacklight, AcerEcLightingDevice, AcerEcTransportSink,
