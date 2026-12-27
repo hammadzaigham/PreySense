@@ -339,6 +339,236 @@ impl BatteryTelemetrySource for Win32BatteryTelemetrySource {
     }
 }
 
+/// Live Windows battery details read lazily when `Battery.Window` opens or refreshes.
+#[derive(Debug, Clone, Default)]
+pub struct LiveBatteryDetails {
+    pub charge_percent: Option<u8>,
+    pub power_source: Option<preysense_contracts::PowerSourceKind>,
+    pub design_mwh: Option<u32>,
+    pub full_charge_mwh: Option<u32>,
+    pub remaining_mwh: Option<u32>,
+    pub cycle_count: Option<u32>,
+    pub voltage_mv: Option<u32>,
+    pub current_ma: Option<i32>,
+    pub signed_power_watts: Option<f64>,
+    pub temperature_c: Option<f64>,
+    pub runtime_seconds: Option<i32>,
+    pub manufacturer: Option<String>,
+    pub model: Option<String>,
+    pub chemistry: Option<String>,
+}
+
+fn query_battery_string_info(handle: HANDLE, tag: u32, level: i32) -> Option<String> {
+    let query = BatteryQueryInformation {
+        battery_tag: tag,
+        information_level: level,
+        at_rate: 0,
+    };
+    let mut buf = [0u16; 256];
+    let mut bytes_returned: u32 = 0;
+    // SAFETY: Valid input struct and writable UTF-16 output buffer matching `IOCTL_BATTERY_QUERY_INFORMATION`.
+    let ok = unsafe {
+        DeviceIoControl(
+            handle,
+            IOCTL_BATTERY_QUERY_INFORMATION,
+            Some((&query as *const BatteryQueryInformation).cast::<c_void>()),
+            std::mem::size_of::<BatteryQueryInformation>() as u32,
+            Some(buf.as_mut_ptr().cast::<c_void>()),
+            (buf.len() * 2) as u32,
+            Some(&mut bytes_returned),
+            None,
+        )
+    };
+    if ok.is_err() || bytes_returned < 2 {
+        return None;
+    }
+    let units = (bytes_returned as usize / 2).min(buf.len());
+    let s = from_wide_null(&buf[..units]);
+    let trimmed = s.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+/// Passively reads live battery health, electrical, and identification fields from Windows.
+pub fn read_live_battery_details() -> LiveBatteryDetails {
+    let mut out = LiveBatteryDetails::default();
+    let mut src = Win32BatteryTelemetrySource::new();
+    let sys = src.system_power_info();
+    if sys.is_valid {
+        out.charge_percent = sys
+            .battery_percent
+            .map(|p| p.clamp(0.0, 100.0).round() as u8);
+        out.power_source = Some(if sys.is_ac_connected {
+            preysense_contracts::PowerSourceKind::Ac
+        } else {
+            preysense_contracts::PowerSourceKind::Battery
+        });
+        out.runtime_seconds = sys.runtime_seconds;
+    }
+
+    for path in src.enumerate_device_paths() {
+        let wide = to_wide_null(&path);
+        // SAFETY: Opens present battery device interface read-only for query IOCTLs.
+        let Ok(raw_handle) = (unsafe {
+            CreateFileW(
+                PCWSTR(wide.as_ptr()),
+                GENERIC_READ.0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                None,
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                None,
+            )
+        }) else {
+            continue;
+        };
+        let Some(owned) = OwnedHandle::new(raw_handle) else {
+            continue;
+        };
+        let mut wait_ms: u32 = 0;
+        let mut tag: u32 = 0;
+        let mut bytes_returned: u32 = 0;
+        // SAFETY: Stack `u32` buffers matching `IOCTL_BATTERY_QUERY_TAG`.
+        let tag_ok = unsafe {
+            DeviceIoControl(
+                owned.as_raw(),
+                IOCTL_BATTERY_QUERY_TAG,
+                Some((&mut wait_ms as *mut u32).cast::<c_void>()),
+                std::mem::size_of::<u32>() as u32,
+                Some((&mut tag as *mut u32).cast::<c_void>()),
+                std::mem::size_of::<u32>() as u32,
+                Some(&mut bytes_returned),
+                None,
+            )
+        };
+        if tag_ok.is_err() || tag == 0 {
+            continue;
+        }
+
+        // Level 0: BatteryInformation
+        let info_q = BatteryQueryInformation {
+            battery_tag: tag,
+            information_level: 0,
+            at_rate: 0,
+        };
+        let mut info = BatteryInformation::default();
+        // SAFETY: `#[repr(C)]` buffers matching `IOCTL_BATTERY_QUERY_INFORMATION`.
+        if unsafe {
+            DeviceIoControl(
+                owned.as_raw(),
+                IOCTL_BATTERY_QUERY_INFORMATION,
+                Some((&info_q as *const BatteryQueryInformation).cast::<c_void>()),
+                std::mem::size_of::<BatteryQueryInformation>() as u32,
+                Some((&mut info as *mut BatteryInformation).cast::<c_void>()),
+                std::mem::size_of::<BatteryInformation>() as u32,
+                Some(&mut bytes_returned),
+                None,
+            )
+        }
+        .is_ok()
+            && bytes_returned >= std::mem::size_of::<BatteryInformation>() as u32
+        {
+            out.design_mwh = (info.designed_capacity > 0 && info.designed_capacity < u32::MAX)
+                .then_some(info.designed_capacity);
+            out.full_charge_mwh = (info.full_charged_capacity > 0
+                && info.full_charged_capacity < u32::MAX)
+                .then_some(info.full_charged_capacity);
+            out.cycle_count =
+                (info.cycle_count > 0 && info.cycle_count < u32::MAX).then_some(info.cycle_count);
+            let chem_bytes = info.chemistry.to_le_bytes();
+            let chem = String::from_utf8_lossy(&chem_bytes)
+                .trim_matches(|c: char| c == '\0' || c.is_ascii_whitespace())
+                .to_owned();
+            if !chem.is_empty() && chem.chars().all(|c| c.is_ascii_graphic()) {
+                out.chemistry = Some(chem);
+            }
+        }
+
+        // Level 2: BatteryTemperature (tenths of Kelvin)
+        let temp_q = BatteryQueryInformation {
+            battery_tag: tag,
+            information_level: 2,
+            at_rate: 0,
+        };
+        let mut temp_dk: u32 = 0;
+        // SAFETY: Stack `u32` buffer matching `BatteryTemperature`.
+        if unsafe {
+            DeviceIoControl(
+                owned.as_raw(),
+                IOCTL_BATTERY_QUERY_INFORMATION,
+                Some((&temp_q as *const BatteryQueryInformation).cast::<c_void>()),
+                std::mem::size_of::<BatteryQueryInformation>() as u32,
+                Some((&mut temp_dk as *mut u32).cast::<c_void>()),
+                std::mem::size_of::<u32>() as u32,
+                Some(&mut bytes_returned),
+                None,
+            )
+        }
+        .is_ok()
+            && bytes_returned >= std::mem::size_of::<u32>() as u32
+            && temp_dk > 0
+            && temp_dk < u32::MAX
+        {
+            let c = temp_dk as f64 / 10.0 - 273.15;
+            if (-20.0..=100.0).contains(&c) {
+                out.temperature_c = Some(c);
+            }
+        }
+
+        // Level 4: BatteryDeviceName (model), Level 6: BatteryManufactureName
+        out.model = query_battery_string_info(owned.as_raw(), tag, 4);
+        out.manufacturer = query_battery_string_info(owned.as_raw(), tag, 6);
+
+        // Live status
+        let wait = BatteryWaitStatus {
+            battery_tag: tag,
+            timeout: 0,
+            power_state: 0,
+            low_capacity: 0,
+            high_capacity: 0,
+        };
+        let mut st = BatteryStatus::default();
+        // SAFETY: `#[repr(C)]` buffers matching `IOCTL_BATTERY_QUERY_STATUS`.
+        if unsafe {
+            DeviceIoControl(
+                owned.as_raw(),
+                IOCTL_BATTERY_QUERY_STATUS,
+                Some((&wait as *const BatteryWaitStatus).cast::<c_void>()),
+                std::mem::size_of::<BatteryWaitStatus>() as u32,
+                Some((&mut st as *mut BatteryStatus).cast::<c_void>()),
+                std::mem::size_of::<BatteryStatus>() as u32,
+                Some(&mut bytes_returned),
+                None,
+            )
+        }
+        .is_ok()
+            && bytes_returned >= std::mem::size_of::<BatteryStatus>() as u32
+        {
+            out.remaining_mwh = (st.capacity != u32::MAX).then_some(st.capacity);
+            out.voltage_mv = (st.voltage > 0 && st.voltage < u32::MAX).then_some(st.voltage);
+            if st.rate != i32::MIN {
+                out.signed_power_watts = Some(st.rate as f64 / 1000.0);
+                if let Some(mv) = out.voltage_mv
+                    && mv > 0
+                {
+                    out.current_ma = Some(((st.rate as i64 * 1000) / mv as i64) as i32);
+                }
+            }
+            if out.charge_percent.is_none()
+                && let (Some(rem), Some(full)) = (out.remaining_mwh, out.full_charge_mwh)
+                && full > 0
+            {
+                out.charge_percent = Some(
+                    ((rem as f64 * 100.0) / full as f64)
+                        .clamp(0.0, 100.0)
+                        .round() as u8,
+                );
+            }
+        }
+        break;
+    }
+    out
+}
+
 type WmiSessionFactory = Box<dyn FnMut() -> Result<Box<dyn SendWmiSession>, WmiError> + Send>;
 
 /// Strictly lazy `root\WMI:BatteryControl` transport over [`SendWmiSession`].

@@ -44,7 +44,11 @@ use preysense_platform::windows::Win32::Graphics::Dxgi::{
 };
 use preysense_platform::windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, HDC, InvalidateRect, SRCCOPY, SelectObject,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDIBits, HDC, InvalidateRect, SRCCOPY, SelectObject,
+};
+use preysense_platform::windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
+    DestroyIcon, GetIconInfo, ICONINFO, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW,
 };
 use preysense_platform::windows_core::{HRESULT, HSTRING, PCWSTR};
 
@@ -821,6 +825,7 @@ struct AttachedSurface {
     gradient_brushes: Vec<(Vec<(u32, Rgba)>, ID2D1LinearGradientBrush)>,
     geometries: HashMap<&'static str, CachedIconGeometry>,
     wheel_bitmaps: HashMap<(u32, u32, u32), ID2D1Bitmap>,
+    app_icon_bitmap: Option<Option<ID2D1Bitmap>>,
     round_stroke: ID2D1StrokeStyle,
     dashed_stroke: ID2D1StrokeStyle,
 }
@@ -1042,6 +1047,7 @@ impl DashboardRenderer {
             gradient_brushes: Vec::new(),
             geometries: HashMap::new(),
             wheel_bitmaps: HashMap::new(),
+            app_icon_bitmap: None,
             round_stroke,
             dashed_stroke,
         });
@@ -1204,6 +1210,7 @@ impl DashboardRenderer {
                 gradient_brushes: Vec::new(),
                 geometries: HashMap::new(),
                 wheel_bitmaps: HashMap::new(),
+                app_icon_bitmap: None,
                 round_stroke,
                 dashed_stroke,
             };
@@ -1621,6 +1628,18 @@ impl<'a> Canvas<'a> {
         Ok(())
     }
 
+    /// Measures text using the cached DirectWrite layout so callers can size snug pills/labels.
+    pub fn measure_text(
+        &mut self,
+        text: &str,
+        key: &TextFormatKey,
+        max_width: f32,
+        max_height: f32,
+        line_height: Option<f32>,
+    ) -> Result<TextMeasurement, RenderError> {
+        self.measure_text_spec(text, key.as_spec(), max_width, max_height, line_height)
+    }
+
     pub(crate) fn measure_text_spec(
         &mut self,
         text: &str,
@@ -1739,6 +1758,34 @@ impl<'a> Canvas<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Draws the embedded color application icon (`appicon.ico`, PE resource ID `1`).
+    /// Returns `false` if unavailable (e.g., in a unit test binary without PE resources).
+    pub fn draw_app_icon(&mut self, rect: DipRect) -> Result<bool, RenderError> {
+        if self.surface.app_icon_bitmap.is_none() {
+            self.surface.app_icon_bitmap = Some(load_app_icon_bitmap(&self.surface.target));
+        }
+        let Some(bmp) = self
+            .surface
+            .app_icon_bitmap
+            .as_ref()
+            .and_then(Option::as_ref)
+        else {
+            return Ok(false);
+        };
+        let dst = d2d_rect(rect);
+        // SAFETY: Valid cached bitmap belonging to this render target inside `BeginDraw`/`EndDraw`.
+        unsafe {
+            self.surface.target.DrawBitmap(
+                bmp,
+                Some(&dst),
+                1.0,
+                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                None,
+            );
+        }
+        Ok(true)
     }
 
     /// Draws a build-time compiled Lucide or emblem icon scaled uniformly into `rect`.
@@ -1921,6 +1968,140 @@ fn create_icon_geometry(
 fn d2d_color(c: Rgba) -> D2D1_COLOR_F {
     let (r, g, b, a) = c.to_f32_rgba();
     D2D1_COLOR_F { r, g, b, a }
+}
+
+fn load_app_icon_bitmap(target: &ID2D1RenderTarget) -> Option<ID2D1Bitmap> {
+    const ICON_PX: i32 = 32;
+    let mut info = ICONINFO::default();
+    // SAFETY: Loads embedded resource ID `1` (`appicon.ico`) from the current executable module.
+    let hicon = unsafe {
+        let hinst = GetModuleHandleW(None).ok()?;
+        let handle = LoadImageW(
+            Some(hinst.into()),
+            PCWSTR(core::ptr::without_provenance::<u16>(1)),
+            IMAGE_ICON,
+            ICON_PX,
+            ICON_PX,
+            LR_DEFAULTCOLOR,
+        )
+        .ok()?;
+        if handle.is_invalid() {
+            return None;
+        }
+        preysense_platform::windows::Win32::UI::WindowsAndMessaging::HICON(handle.0)
+    };
+    // SAFETY: Retrieves icon bitmaps and guarantees cleanup of `hicon` and owned bitmaps.
+    let pixels = unsafe {
+        let ok = GetIconInfo(hicon, &mut info).is_ok();
+        let out = if ok && !info.hbmColor.is_invalid() {
+            extract_icon_bgra(info.hbmColor, info.hbmMask, ICON_PX)
+        } else {
+            None
+        };
+        if !info.hbmColor.is_invalid() {
+            let _ = DeleteObject(info.hbmColor.into());
+        }
+        if !info.hbmMask.is_invalid() {
+            let _ = DeleteObject(info.hbmMask.into());
+        }
+        let _ = DestroyIcon(hicon);
+        out
+    }?;
+    let size = D2D_SIZE_U {
+        width: ICON_PX as u32,
+        height: ICON_PX as u32,
+    };
+    let props = D2D1_BITMAP_PROPERTIES {
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: preysense_platform::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+        },
+        dpiX: 96.0,
+        dpiY: 96.0,
+    };
+    // SAFETY: `pixels` holds `ICON_PX * ICON_PX * 4` premultiplied BGRA bytes.
+    unsafe {
+        target
+            .CreateBitmap(
+                size,
+                Some(pixels.as_ptr().cast()),
+                (ICON_PX * 4) as u32,
+                &props,
+            )
+            .ok()
+    }
+}
+
+unsafe fn extract_icon_bgra(
+    hbm_color: preysense_platform::windows::Win32::Graphics::Gdi::HBITMAP,
+    hbm_mask: preysense_platform::windows::Win32::Graphics::Gdi::HBITMAP,
+    size: i32,
+) -> Option<Vec<u8>> {
+    // SAFETY: Caller guarantees valid GDI bitmap handles owned by `ICONINFO`.
+    unsafe {
+        let hdc = CreateCompatibleDC(None);
+        if hdc.is_invalid() {
+            return None;
+        }
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: size,
+                biHeight: -size, // top-down BGRA
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let byte_len = (size * size * 4) as usize;
+        let mut bgra = vec![0u8; byte_len];
+        let rows = GetDIBits(
+            hdc,
+            hbm_color,
+            0,
+            size as u32,
+            Some(bgra.as_mut_ptr().cast()),
+            &mut bmi,
+            DIB_RGB_COLORS,
+        );
+        if rows == 0 {
+            let _ = DeleteDC(hdc);
+            return None;
+        }
+        let has_alpha = bgra.as_chunks::<4>().0.iter().any(|p| p[3] != 0);
+        if !has_alpha && !hbm_mask.is_invalid() {
+            let mut mask = vec![0u8; byte_len];
+            let mask_rows = GetDIBits(
+                hdc,
+                hbm_mask,
+                0,
+                size as u32,
+                Some(mask.as_mut_ptr().cast()),
+                &mut bmi,
+                DIB_RGB_COLORS,
+            );
+            if mask_rows > 0 {
+                for (px, m) in bgra.as_chunks_mut::<4>().0.iter_mut().zip(mask.as_chunks::<4>().0) {
+                    px[3] = if m[0] == 0 { 255 } else { 0 };
+                }
+            } else {
+                for px in bgra.as_chunks_mut::<4>().0 {
+                    px[3] = 255;
+                }
+            }
+        }
+        let _ = DeleteDC(hdc);
+        // Premultiply RGB by alpha for D2D1_ALPHA_MODE_PREMULTIPLIED.
+        for px in bgra.as_chunks_mut::<4>().0 {
+            let a = px[3] as u16;
+            px[0] = ((px[0] as u16 * a + 127) / 255) as u8;
+            px[1] = ((px[1] as u16 * a + 127) / 255) as u8;
+            px[2] = ((px[2] as u16 * a + 127) / 255) as u8;
+        }
+        Some(bgra)
+    }
 }
 
 fn d2d_rect(r: DipRect) -> D2D_RECT_F {

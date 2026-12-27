@@ -82,6 +82,7 @@ use crate::services::acer_model::read_live_identity;
 use crate::services::app_logger::AppLogSession;
 use crate::services::battery_platform::{
     ConfigBatteryStore, SystemBatterySleepGuard, Win32BatteryTelemetrySource, WmiBatteryTransport,
+    read_live_battery_details,
 };
 use crate::services::boot_logo::{
     apply_custom_boot_logo_file, pick_boot_logo_file, probe_boot_logo_capability,
@@ -90,7 +91,7 @@ use crate::services::boot_logo::{
 use crate::services::config_sync::{
     apply_config_to_app_state, portable_config_path_for_exe, sync_app_state_to_config,
 };
-use crate::services::display_platform::Win32DisplayOsAdapter;
+use crate::services::display_platform::{Win32DisplayOsAdapter, read_active_display_summary};
 use crate::services::fan_window_telemetry::FanWindowTelemetry;
 use crate::services::game_launch_watcher::{
     ForegroundActivation, ForegroundWinEventHook, query_process_image_path,
@@ -178,6 +179,56 @@ pub fn extract_simulate_flag(args: &[String]) -> (Vec<String>, Option<SimulatorS
         i += 1;
     }
     (rest, scenario)
+}
+
+fn read_cpu_model_name() -> Option<String> {
+    use preysense_platform::windows::Win32::System::Registry::{
+        HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
+    };
+    use preysense_platform::windows_core::w;
+    let mut buf = [0u16; 256];
+    let mut size_bytes = (buf.len() * 2) as u32;
+    // SAFETY: Passive registry read of `ProcessorNameString` into writable stack buffer.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"),
+            w!("ProcessorNameString"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut size_bytes),
+        )
+    };
+    if status.is_err() || size_bytes < 2 {
+        return None;
+    }
+    let units = (size_bytes as usize / 2).min(buf.len());
+    let end = buf[..units].iter().position(|&c| c == 0).unwrap_or(units);
+    let name = String::from_utf16_lossy(&buf[..end]).trim().to_owned();
+    (!name.is_empty()).then_some(name)
+}
+
+fn format_utc_timestamp(unix_secs: u64) -> String {
+    let days = (unix_secs / 86_400) as i64;
+    let secs_of_day = unix_secs % 86_400;
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+    // Howard Hinnant's civil-from-days conversion (proleptic Gregorian calendar).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    if month <= 2 {
+        year += 1;
+    }
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
 }
 
 fn now_ns() -> u64 {
@@ -399,7 +450,13 @@ fn next_power_mode(current: PowerMode, power_source: PowerSourceKind) -> PowerMo
 fn build_dashboard_snapshot(
     state: &AppState,
     accepted_refresh_rate_hz: Option<u32>,
+    simulate_mode: bool,
 ) -> DashboardSnapshot {
+    let disp = if simulate_mode {
+        None
+    } else {
+        Some(read_active_display_summary())
+    };
     let snap = state.latest_telemetry.as_ref();
     let battery_state = match state.power_source {
         PowerSourceKind::Ac => {
@@ -443,9 +500,16 @@ fn build_dashboard_snapshot(
         battery_state,
         temperature_unit: state.temperature_unit,
         update_available: state.update_available,
+        active_adapter_name: disp.as_ref().and_then(|d| d.adapter_name.clone()),
+        refresh_rates_hz: disp
+            .as_ref()
+            .filter(|d| !d.refresh_rates_hz.is_empty())
+            .map(|d| d.refresh_rates_hz.clone())
+            .unwrap_or_else(|| vec![60, 165, 240]),
         selected_refresh_rate_hz: state
             .pending_refresh_rate_hz
             .or(accepted_refresh_rate_hz)
+            .or_else(|| disp.as_ref().and_then(|d| d.current_refresh_hz))
             .or(Some(240)),
         ..DashboardSnapshot::default()
     }
@@ -1327,6 +1391,23 @@ impl AppRuntimeCore {
             ..Default::default()
         };
 
+        let cpu_model = if self.simulate_mode {
+            "Simulated CPU".to_owned()
+        } else {
+            read_cpu_model_name().unwrap_or_else(|| "Unknown".to_owned())
+        };
+        let gpu_models: Vec<String> = if self.simulate_mode {
+            vec!["Simulated GPU".to_owned()]
+        } else {
+            preysense_ui::renderer::enumerate_dxgi_adapters()
+                .into_iter()
+                .filter(|a| {
+                    !a.is_software && a.vendor_id != preysense_ui::renderer::VENDOR_MICROSOFT_WARP
+                })
+                .map(|a| a.description)
+                .collect()
+        };
+
         HardwareDiagnosticsReport {
             manufacturer: "Acer".to_owned(),
             model,
@@ -1335,8 +1416,8 @@ impl AppRuntimeCore {
             ec_firmware_version: ec,
             windows_version: format!("Windows ({})", std::env::consts::ARCH),
             preysense_version: preysense_defs::APP_VERSION.to_owned(),
-            cpu_model: "Demand-probed".to_owned(),
-            gpu_models: Vec::new(),
+            cpu_model,
+            gpu_models,
             driver_status,
             active_performance_mode: format!("{:?}", self.state.active_mode),
             power_source: format!("{:?}", self.state.power_source),
@@ -1352,7 +1433,7 @@ impl AppRuntimeCore {
                 .unwrap_or("rewrite/rust")
                 .to_owned(),
             supported_performance_modes: PowerMode::ALL.iter().map(|m| format!("{m:?}")).collect(),
-            generated_at_utc: format!("epoch_s:{}", now_ns() / 1_000_000_000),
+            generated_at_utc: format_utc_timestamp(now_ns() / 1_000_000_000),
             telemetry_backend: Some(if self.simulate_mode {
                 "HardwareSimulator".to_owned()
             } else {
@@ -1642,7 +1723,11 @@ impl AppRuntimeCore {
         match surface {
             WindowSurfaceId::Dashboard => {
                 if let Some(dash) = self.windows.dashboard.as_ref() {
-                    let snap = build_dashboard_snapshot(&self.state, self.accepted_refresh_rate_hz);
+                    let snap = build_dashboard_snapshot(
+                        &self.state,
+                        self.accepted_refresh_rate_hz,
+                        self.simulate_mode,
+                    );
                     dash.with_view_mut(|v| v.snapshot = snap);
                 }
             }
@@ -1798,18 +1883,46 @@ impl AppRuntimeCore {
                 }
             }
             WindowSurfaceId::Battery => {
+                let (func_flags, cal_cap) = match &self.backend {
+                    HardwareBackendSlot::Production { runtime, .. } => runtime
+                        .battery_calibration_status()
+                        .unwrap_or((0, RuntimeCapabilityState::Unavailable)),
+                    HardwareBackendSlot::Simulator(_) => (0, RuntimeCapabilityState::Unavailable),
+                };
+                let details = if self.simulate_mode {
+                    None
+                } else {
+                    Some(read_live_battery_details())
+                };
                 if let Some(win) = self.windows.battery.as_ref() {
                     let t = self.state.latest_telemetry.as_ref();
+                    let d = details.as_ref();
                     let snap = BatterySnapshot {
-                        charge_percent: t
-                            .and_then(|s| s.battery.percent.value)
-                            .filter(|v| v.is_finite())
-                            .map(|v| v.clamp(0.0, 100.0).round() as u8),
-                        signed_power_watts: t
-                            .and_then(|s| s.battery.power_watts.value)
-                            .map(f64::from),
-                        power_source: self.state.power_source,
+                        charge_percent: d.and_then(|x| x.charge_percent).or_else(|| {
+                            t.and_then(|s| s.battery.percent.value)
+                                .filter(|v| v.is_finite())
+                                .map(|v| v.clamp(0.0, 100.0).round() as u8)
+                        }),
+                        signed_power_watts: d
+                            .and_then(|x| x.signed_power_watts)
+                            .or_else(|| t.and_then(|s| s.battery.power_watts.value).map(f64::from)),
+                        power_source: d
+                            .and_then(|x| x.power_source)
+                            .unwrap_or(self.state.power_source),
+                        design_mwh: d.and_then(|x| x.design_mwh),
+                        full_charge_mwh: d.and_then(|x| x.full_charge_mwh),
+                        remaining_mwh: d.and_then(|x| x.remaining_mwh),
+                        cycle_count: d.and_then(|x| x.cycle_count),
+                        voltage_mv: d.and_then(|x| x.voltage_mv),
+                        current_ma: d.and_then(|x| x.current_ma),
+                        temperature_c: d.and_then(|x| x.temperature_c),
+                        runtime_seconds: d.and_then(|x| x.runtime_seconds),
+                        manufacturer: d.and_then(|x| x.manufacturer.clone()),
+                        model: d.and_then(|x| x.model.clone()),
+                        chemistry: d.and_then(|x| x.chemistry.clone()),
                         charge_limit_enabled: cfg.battery.charge_limit_enabled,
+                        function_list_flags: u32::from(func_flags),
+                        calibration_capability: cal_cap,
                         last_calibrated_text: match &cfg.battery.last_calibrated_utc {
                             preysense_config::schema::SparseField::Value(s) => Some(s.clone()),
                             _ => None,
@@ -1820,6 +1933,19 @@ impl AppRuntimeCore {
                 }
             }
             WindowSurfaceId::Diagnostics => {
+                if let HardwareBackendSlot::Production {
+                    runtime,
+                    events,
+                    identity_loaded,
+                } = &mut self.backend
+                {
+                    HardwareBackendSlot::ensure_production_identity(
+                        &self.store,
+                        runtime,
+                        events,
+                        identity_loaded,
+                    );
+                }
                 let stalled_summary = match &self.backend {
                     HardwareBackendSlot::Production { runtime, .. } => {
                         let now_ms = runtime
@@ -2140,6 +2266,7 @@ impl AppRuntimeCore {
             ViewAction::SetGpuMuxMode(tile) => {
                 self.send_command(HardwareCommand::SetGpuModeTile(tile), Some("gpu_mux"));
                 self.persist_state();
+                self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
             }
             ViewAction::SelectDisplay(id) => {
                 self.selected_display_id = id;
@@ -2526,7 +2653,7 @@ impl AppRuntimeCore {
             }
             ViewAction::ModalConfirm => {
                 if self.active_modal == ActiveModalKind::RefreshRateConfirm {
-                    self.keep_pending_refresh_rate();
+                    self.revert_pending_refresh_rate();
                 } else {
                     self.windows.close_surface(
                         WindowSurfaceId::CustomModalDialog,
@@ -2535,11 +2662,15 @@ impl AppRuntimeCore {
                 }
             }
             ViewAction::ModalSecondary => {
-                self.active_modal = ActiveModalKind::Generic;
-                self.windows.close_surface(
-                    WindowSurfaceId::CustomModalDialog,
-                    &mut self.state.window_coordinator,
-                );
+                if self.active_modal == ActiveModalKind::RefreshRateConfirm {
+                    self.keep_pending_refresh_rate();
+                } else {
+                    self.active_modal = ActiveModalKind::Generic;
+                    self.windows.close_surface(
+                        WindowSurfaceId::CustomModalDialog,
+                        &mut self.state.window_coordinator,
+                    );
+                }
             }
             ViewAction::ModalCancel | ViewAction::ModalDismiss => {
                 if self.active_modal == ActiveModalKind::RefreshRateConfirm {
@@ -2847,10 +2978,7 @@ impl AppRuntimeCore {
                             Some("gpu_power_cap"),
                         );
                     }
-                    self.send_command(
-                        HardwareCommand::SetGpuModeTile(gpu_mode_tile),
-                        Some("gpu_mux"),
-                    );
+                    let _ = gpu_mode_tile;
                 }
             }
             HwViewAction::ApplyTuningProfile {
@@ -2861,6 +2989,7 @@ impl AppRuntimeCore {
                 gpu_power_cap_watts,
                 gpu_mode_tile,
             } => {
+                let _ = gpu_mode_tile;
                 let now_ms = now_ns() / 1_000_000;
                 if let Some(env) = self.state.request_power_mode(mode, now_ms) {
                     self.dispatch_envelope(env, now_ms);
@@ -2879,14 +3008,12 @@ impl AppRuntimeCore {
                         Some("cpu_power_limits"),
                     );
                 }
-                self.send_command(
-                    HardwareCommand::SetGpuPowerCapWatts(gpu_power_cap_watts),
-                    Some("gpu_power_cap"),
-                );
-                self.send_command(
-                    HardwareCommand::SetGpuModeTile(gpu_mode_tile),
-                    Some("gpu_mux"),
-                );
+                if gpu_power_cap_watts.is_some() {
+                    self.send_command(
+                        HardwareCommand::SetGpuPowerCapWatts(gpu_power_cap_watts),
+                        Some("gpu_power_cap"),
+                    );
+                }
                 self.persist_state();
             }
             HwViewAction::ResetTuningProfile(mode) => {
@@ -2896,9 +3023,10 @@ impl AppRuntimeCore {
                 });
             }
             HwViewAction::SetIntelEpoOwnership(enabled) => {
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    cfg.general.hardware_tuning_enabled = enabled;
-                });
+                // Keep global `hardware_tuning_enabled` untouched; only log ownership toggle.
+                self.log.logger().info(&format!(
+                    "Intel EPO ownership preference updated: {enabled} (global hardware tuning unchanged)."
+                ));
             }
             HwViewAction::ApplyIntelEpoOverride => {
                 self.log.logger().info(
@@ -2907,9 +3035,11 @@ impl AppRuntimeCore {
             }
             HwViewAction::SetAdapterPowerLimitPreset(preset_idx) => {
                 let watts = match preset_idx {
+                    0 => None,
                     1 => Some(135),
                     2 => Some(180),
-                    3 => Some(330),
+                    3 => Some(230),
+                    4 => Some(330),
                     _ => None,
                 };
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
@@ -3000,20 +3130,22 @@ impl AppRuntimeCore {
                     2 => SoftwareFanResponseMode::Smooth,
                     _ => SoftwareFanResponseMode::Balanced,
                 };
-                let packed = (!cpu_curve.is_empty()).then(|| {
+                let packed = (method == preysense_contracts::FanControlMethod::Software
+                    && !cpu_curve.is_empty())
+                .then(|| {
                     let pts: Vec<V4SoftwareCoolingPoint> = cpu_curve
                         .iter()
                         .enumerate()
-                        .map(|(idx, &(cpu_t, cpu_pct))| {
-                            let (gpu_t, gpu_pct) =
-                                gpu_curve.get(idx).copied().unwrap_or((cpu_t, cpu_pct));
+                        .map(|(idx, &(cpu_t, cpu_rpm))| {
+                            let (gpu_t, gpu_rpm) =
+                                gpu_curve.get(idx).copied().unwrap_or((cpu_t, cpu_rpm));
                             V4SoftwareCoolingPoint {
                                 cpu_temp_c: cpu_t.clamp(0, 125) as u16,
                                 gpu_temp_c: gpu_t.clamp(0, 125) as u16,
-                                cooling_percent: cpu_pct.clamp(0, 100) as u16,
-                                gpu_cooling_percent: Some(gpu_pct.clamp(0, 100) as u16),
-                                cpu_target_rpm: None,
-                                gpu_target_rpm: None,
+                                cooling_percent: 0,
+                                gpu_cooling_percent: None,
+                                cpu_target_rpm: Some(cpu_rpm.max(0) as u16),
+                                gpu_target_rpm: Some(gpu_rpm.max(0) as u16),
                             }
                         })
                         .collect();
@@ -3038,7 +3170,10 @@ impl AppRuntimeCore {
                         HardwareCommand::Fan(FanCommand::SetMode(fan_mode)),
                         Some("fan_mode"),
                     );
-                    if fan_mode == preysense_contracts::FanControlMode::Custom {
+                    if fan_mode == preysense_contracts::FanControlMode::Custom
+                        && method == preysense_contracts::FanControlMethod::Software
+                        && cpu_curve.is_empty()
+                    {
                         self.send_command(
                             HardwareCommand::Fan(FanCommand::SetBoostPercent {
                                 cpu: cpu_boost_pct.min(100),
@@ -3697,15 +3832,23 @@ impl AppRuntimeCore {
         }
     }
 
+    fn format_refresh_confirm_message(remaining_secs: u64) -> String {
+        let word = if remaining_secs == 1 {
+            "second"
+        } else {
+            "seconds"
+        };
+        format!("Reverting to previous display settings in {remaining_secs} {word}.")
+    }
+
     fn open_refresh_rate_confirm_dialog(&mut self) {
-        let tr = |k| preysense_i18n::get(self.locale, k).to_owned();
         let spec = CustomModalSpec {
             kind: ModalKind::Confirm,
-            subtitle: tr(preysense_i18n::StringKey::Display),
-            message: tr(preysense_i18n::StringKey::Display_RefreshRateConfirmation),
-            confirm_label: Some(tr(preysense_i18n::StringKey::Display_KeepRefreshRate)),
-            cancel_label: Some(tr(preysense_i18n::StringKey::Display_RevertRefreshRate)),
-            show_cancel: true,
+            subtitle: "Keep these display settings?".to_owned(),
+            message: Self::format_refresh_confirm_message(REFRESH_CONFIRM_TIMEOUT.as_secs()),
+            secondary_label: Some("Keep changes".to_owned()),
+            confirm_label: Some("Revert".to_owned()),
+            show_cancel: false,
             is_destructive: false,
             ..CustomModalSpec::default()
         };
@@ -3761,10 +3904,27 @@ impl AppRuntimeCore {
     }
 
     pub fn check_refresh_confirm_timeout(&mut self, now: Instant) {
-        if let Some(deadline) = self.refresh_confirm_deadline
-            && now >= deadline
-        {
+        let Some(deadline) = self.refresh_confirm_deadline else {
+            return;
+        };
+        if now >= deadline {
             self.revert_pending_refresh_rate();
+            return;
+        }
+        let secs = deadline.saturating_duration_since(now).as_secs_f64().ceil() as u64;
+        if let Some(win) = self.windows.custom_modal.as_ref() {
+            let next_msg = Self::format_refresh_confirm_message(secs.max(1));
+            let changed = win.with_view_mut(|v| {
+                if v.spec.message != next_msg {
+                    v.set_message(next_msg);
+                    true
+                } else {
+                    false
+                }
+            });
+            if changed {
+                win.invalidate();
+            }
         }
     }
 
@@ -3895,10 +4055,12 @@ pub fn run_native_app(options: AppHostOptions) -> i32 {
     let mut quit = false;
     while !quit {
         let now = Instant::now();
-        let next_deadline = match (
-            core.store.next_flush_deadline(),
-            core.refresh_confirm_deadline,
-        ) {
+        let refresh_tick = core.refresh_confirm_deadline.map(|dl| {
+            let rem = dl.saturating_duration_since(now);
+            let step = Duration::from_secs(1);
+            now + rem.min(step)
+        });
+        let next_deadline = match (core.store.next_flush_deadline(), refresh_tick) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
@@ -4242,19 +4404,20 @@ mod tests {
         };
         let mut core = AppRuntimeCore::open(&opts).expect("open core");
 
-        // Display Keep / Revert modal dialog state.
+        // Display Keep / Revert modal dialog state (matches Windows: Keep changes | Revert,
+        // Enter/Escape/X safely revert).
         let _ = core.handle_view_action(ViewAction::SelectDisplay("DISPLAY2".into()));
         let _ = core.handle_view_action(ViewAction::SelectRefreshRateHz(60));
         assert_eq!(core.state.pending_refresh_rate_hz, Some(60));
         assert_eq!(core.active_modal, ActiveModalKind::RefreshRateConfirm);
         assert!(core.windows.custom_modal.is_some());
-        let _ = core.handle_view_action(ViewAction::ModalCancel);
+        let _ = core.handle_view_action(ViewAction::ModalConfirm);
         assert_eq!(core.state.pending_refresh_rate_hz, None);
         assert_eq!(core.accepted_refresh_rate_hz, Some(240));
         assert!(core.windows.custom_modal.is_none());
         let _ = core.handle_view_action(ViewAction::SelectRefreshRateHz(165));
         assert_eq!(core.active_modal, ActiveModalKind::RefreshRateConfirm);
-        let _ = core.handle_view_action(ViewAction::ModalConfirm);
+        let _ = core.handle_view_action(ViewAction::ModalSecondary);
         assert_eq!(core.state.pending_refresh_rate_hz, None);
         assert_eq!(core.accepted_refresh_rate_hz, Some(165));
         assert!(core.windows.custom_modal.is_none());

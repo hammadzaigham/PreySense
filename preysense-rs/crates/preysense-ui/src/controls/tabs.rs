@@ -275,9 +275,25 @@ impl ModeTile {
         theme: &ThemeTokens,
         locale: &str,
     ) -> Result<(), RenderError> {
+        self.draw_styled(canvas, rect, theme, locale, None, self.selected)
+    }
+
+    pub fn draw_styled(
+        &self,
+        canvas: &mut Canvas<'_>,
+        rect: DipRect,
+        theme: &ThemeTokens,
+        locale: &str,
+        bg_override: Option<Rgba>,
+        draw_underline: bool,
+    ) -> Result<(), RenderError> {
         let tile = DipRect::new(rect.x, rect.y, rect.width, SpacingTokens::MODE_TILE_HEIGHT);
-        let (bg, fg) = tile_colors(self.state, theme);
-        canvas.fill_rounded_rect(tile, RadiiTokens::CONTROL, bg)?;
+        let (default_bg, fg) = tile_colors(self.state, theme);
+        canvas.fill_rounded_rect(
+            tile,
+            RadiiTokens::CONTROL,
+            bg_override.unwrap_or(default_bg),
+        )?;
         // Center icon (18), gap (4), label (16), gap (5), underline (3) as a group.
         let group_h = 18.0 + 4.0 + 16.0 + 5.0 + SpacingTokens::UNDERLINE_HEIGHT;
         let top = tile.center_y() - group_h * 0.5;
@@ -308,7 +324,7 @@ impl ModeTile {
             SpacingTokens::UNDERLINE_WIDTH,
             SpacingTokens::UNDERLINE_HEIGHT,
         );
-        if self.selected {
+        if draw_underline {
             canvas.fill_rounded_rect(ul, RadiiTokens::UNDERLINE, theme.accent)?;
         }
         draw_focus_ring(
@@ -317,6 +333,20 @@ impl ModeTile {
             RadiiTokens::CONTROL,
             theme,
             self.state.keyboard_focused,
+        )
+    }
+
+    /// Returns the indicator underline rect for `tile` so views can animate it horizontally.
+    pub fn underline_rect(rect: DipRect) -> DipRect {
+        let tile = DipRect::new(rect.x, rect.y, rect.width, SpacingTokens::MODE_TILE_HEIGHT);
+        let group_h = 18.0 + 4.0 + 16.0 + 5.0 + SpacingTokens::UNDERLINE_HEIGHT;
+        let top = tile.center_y() - group_h * 0.5;
+        let ul_y = top + 22.0 + 16.0 + 5.0;
+        DipRect::new(
+            tile.center_x() - SpacingTokens::UNDERLINE_WIDTH * 0.5,
+            ul_y,
+            SpacingTokens::UNDERLINE_WIDTH,
+            SpacingTokens::UNDERLINE_HEIGHT,
         )
     }
 }

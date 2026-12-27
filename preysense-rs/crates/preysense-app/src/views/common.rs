@@ -691,26 +691,23 @@ impl<V: NativeView> WindowEventHandler for NativeViewHandler<V> {
                 if state.view.handle_pointer_move(pt, &ctx) {
                     invalidate_all(host.hwnd());
                 }
+                sync_motion_timer(host, &state);
             }
             WindowEvent::PointerDown { pt, button, .. } => {
                 let ctx = state.ctx.clone();
                 let emitted = state.view.handle_pointer_down(pt, button, &ctx);
-                let repaint = !emitted.is_empty();
                 state.actions.extend(emitted);
-                if repaint {
-                    sync_uia_from_hwnd(host, &state);
-                    invalidate_all(host.hwnd());
-                }
+                sync_uia_from_hwnd(host, &state);
+                invalidate_all(host.hwnd());
+                sync_motion_timer(host, &state);
             }
             WindowEvent::PointerUp { pt, button } => {
                 let ctx = state.ctx.clone();
                 let emitted = state.view.handle_pointer_up(pt, button, &ctx);
-                let repaint = !emitted.is_empty();
                 state.actions.extend(emitted);
-                if repaint {
-                    sync_uia_from_hwnd(host, &state);
-                    invalidate_all(host.hwnd());
-                }
+                sync_uia_from_hwnd(host, &state);
+                invalidate_all(host.hwnd());
+                sync_motion_timer(host, &state);
             }
             WindowEvent::MouseWheel { pt, delta_notches } => {
                 let ctx = state.ctx.clone();
@@ -721,11 +718,9 @@ impl<V: NativeView> WindowEventHandler for NativeViewHandler<V> {
             WindowEvent::KeyDown { vk, .. } => {
                 let ctx = state.ctx.clone();
                 let emitted = state.view.handle_key_down(vk, &ctx);
-                let repaint = !emitted.is_empty();
                 state.actions.extend(emitted);
-                if repaint {
-                    invalidate_all(host.hwnd());
-                }
+                invalidate_all(host.hwnd());
+                sync_motion_timer(host, &state);
             }
             WindowEvent::TextChar { ch } => {
                 let ctx = state.ctx.clone();
@@ -748,19 +743,13 @@ impl<V: NativeView> WindowEventHandler for NativeViewHandler<V> {
                 invalidate_all(host.hwnd());
             }
             WindowEvent::MotionTick => {
+                let had_motion = state.view.next_deadline().is_some();
                 let emitted = state.view.poll_pending(Instant::now());
                 let had_emitted = !emitted.is_empty();
                 state.actions.extend(emitted);
-                if let Some(deadline) = state.view.next_deadline() {
-                    let wait_ms = deadline
-                        .saturating_duration_since(Instant::now())
-                        .as_millis()
-                        .clamp(16, 500) as u32;
-                    host.arm_motion_timer(wait_ms);
-                } else {
-                    host.disarm_motion_timer();
-                }
-                if had_emitted {
+                let still_active = state.view.next_deadline().is_some();
+                sync_motion_timer(host, &state);
+                if had_emitted || had_motion || still_active {
                     invalidate_all(host.hwnd());
                 }
             }
@@ -794,15 +783,7 @@ impl<V: NativeView> WindowEventHandler for NativeViewHandler<V> {
                     state.last_frame = Some(frame);
                     sync_uia_from_hwnd(host, &state);
                 }
-                if let Some(deadline) = state.view.next_deadline() {
-                    let wait_ms = deadline
-                        .saturating_duration_since(Instant::now())
-                        .as_millis()
-                        .clamp(16, 500) as u32;
-                    host.arm_motion_timer(wait_ms);
-                } else {
-                    host.disarm_motion_timer();
-                }
+                sync_motion_timer(host, &state);
             }
             WindowEvent::ThemeChanged => {
                 invalidate_all(host.hwnd());
@@ -814,6 +795,18 @@ impl<V: NativeView> WindowEventHandler for NativeViewHandler<V> {
     fn ime_caret_rect(&self) -> Option<DipRect> {
         let state = self.shared.lock().ok()?;
         state.view.ime_caret_rect(&state.ctx)
+    }
+}
+
+fn sync_motion_timer<V: NativeView>(host: &mut WindowHost, state: &SharedViewState<V>) {
+    if let Some(deadline) = state.view.next_deadline() {
+        let wait_ms = deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+            .clamp(16, 500) as u32;
+        host.arm_motion_timer(wait_ms);
+    } else {
+        host.disarm_motion_timer();
     }
 }
 
@@ -896,6 +889,14 @@ impl<V: NativeView> NativeViewWindow<V> {
     pub fn with_view_mut<R>(&self, f: impl FnOnce(&mut V) -> R) -> R {
         let mut state = self.shared.lock().expect("view state mutex poisoned");
         f(&mut state.view)
+    }
+
+    pub fn invalidate(&self) {
+        if let Some(hwnd) = self.hwnd
+            && !hwnd.is_invalid()
+        {
+            invalidate_all(hwnd);
+        }
     }
 
     pub fn set_context(&self, ctx: ViewContext) {

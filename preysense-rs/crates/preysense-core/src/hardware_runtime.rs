@@ -3732,6 +3732,15 @@ impl ProductionHardwareBackend {
             .map(BatteryService::get_battery_limit)
     }
 
+    /// Queries live `BatteryControl` calibration support on demand (never during tray idle).
+    pub fn battery_calibration_status(
+        &self,
+    ) -> Option<(u8, preysense_contracts::RuntimeCapabilityState)> {
+        let svc = self.subsystems.battery_service.as_ref()?;
+        let (reading, cap) = svc.calibration_capability(true);
+        Some((reading.function_list_mask.unwrap_or(0), cap.runtime_state))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn record_single_tx(
         &mut self,
@@ -5232,6 +5241,13 @@ impl HardwareRuntime {
         self.coordinator
             .backend_mut()
             .set_battery_charge_limit(enabled)
+    }
+
+    /// Queries live `BatteryControl` calibration support on demand (never during tray idle).
+    pub fn battery_calibration_status(
+        &self,
+    ) -> Option<(u8, preysense_contracts::RuntimeCapabilityState)> {
+        self.coordinator.backend().battery_calibration_status()
     }
 
     pub fn shutdown_and_restore(&mut self) -> Result<(), HardwareBackendError> {

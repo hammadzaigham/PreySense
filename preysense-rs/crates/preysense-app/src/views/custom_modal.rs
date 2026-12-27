@@ -117,6 +117,15 @@ impl CustomModalView {
         }
     }
 
+    pub fn set_message(&mut self, message: impl Into<String>) {
+        self.spec.message = message.into();
+        self.parsed_blocks = if self.spec.message.trim().is_empty() {
+            Vec::new()
+        } else {
+            parse_release_notes(Some(&self.spec.message))
+        };
+    }
+
     pub fn message_plain_text(&self) -> String {
         let mut out = Vec::new();
         for block in &self.parsed_blocks {
@@ -174,7 +183,7 @@ impl CustomModalView {
         let inner_w = win_w - pad_x * 2.0;
 
         let plain = self.message_plain_text();
-        let body_lines = estimate_wrapped_lines(&plain, inner_w, 7.2);
+        let body_lines = estimate_wrapped_lines(&plain, inner_w, 6.2);
         let body_h = (body_lines as f32 * 19.0).max(20.0);
 
         let show_warn =

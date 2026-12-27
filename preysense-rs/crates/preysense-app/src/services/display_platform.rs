@@ -363,6 +363,67 @@ impl DisplayOsAdapter for Win32DisplayOsAdapter {
     }
 }
 
+/// Passive snapshot of the active primary display adapter and refresh rates.
+#[derive(Debug, Clone, Default)]
+pub struct ActiveDisplaySummary {
+    pub adapter_name: Option<String>,
+    pub refresh_rates_hz: Vec<u32>,
+    pub current_refresh_hz: Option<u32>,
+}
+
+/// Reads the GPU adapter currently driving the primary attached display along with
+/// supported refresh rates for its current resolution (zero dGPU wakeup).
+pub fn read_active_display_summary() -> ActiveDisplaySummary {
+    const DISPLAY_DEVICE_ATTACHED_TO_DESKTOP: u32 = 0x0000_0001;
+    const DISPLAY_DEVICE_PRIMARY_DEVICE: u32 = 0x0000_0004;
+
+    let adapter = Win32DisplayOsAdapter;
+    let devices = adapter.enum_display_devices();
+    let chosen = devices
+        .iter()
+        .find(|d| {
+            (d.state_flags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0
+                && (d.state_flags & DISPLAY_DEVICE_PRIMARY_DEVICE) != 0
+        })
+        .or_else(|| {
+            devices
+                .iter()
+                .find(|d| (d.state_flags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0)
+        });
+    let Some(dev) = chosen else {
+        return ActiveDisplaySummary::default();
+    };
+    let name = dev.device_string.trim();
+    let adapter_name = (!name.is_empty()).then(|| name.to_owned());
+    let current = adapter.current_display_mode(&dev.device_name);
+    let current_refresh_hz = current
+        .as_ref()
+        .map(|m| m.display_frequency)
+        .filter(|&hz| hz > 0);
+    let mut rates: Vec<u32> = if let Some(ref cur) = current {
+        adapter
+            .enumerate_display_modes(&dev.device_name)
+            .into_iter()
+            .filter(|m| {
+                m.width == cur.width
+                    && m.height == cur.height
+                    && m.bits_per_pel == cur.bits_per_pel
+                    && m.display_frequency > 0
+            })
+            .map(|m| m.display_frequency)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    rates.sort_unstable();
+    rates.dedup();
+    ActiveDisplaySummary {
+        adapter_name,
+        refresh_rates_hz: rates,
+        current_refresh_hz,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -6,6 +6,8 @@
 //! - Clickable Battery card (semantic icon, `· XX%`, power source + signed `0.0 W` / `—`, shared `BatteryMeter`).
 //! - 3×2 Navigation Grid (`Tuning`, `Fans`, `Lighting`, `Games`, `Overlay`, `Settings` + update dot).
 
+use std::time::Instant;
+
 use preysense_contracts::{GpuModeTile, PowerMode, PowerSourceKind, TemperatureUnit};
 use preysense_i18n::{EM_DASH, StringKey};
 use preysense_ui::controls::{
@@ -13,6 +15,10 @@ use preysense_ui::controls::{
     ScrollViewState, ThemedIcon,
 };
 use preysense_ui::dpi::{DipPoint, DipRect, DipSize};
+use preysense_ui::motion::{
+    AnimatedProperty, DURATION_HOVER, DURATION_POPUP, DURATION_PRESS, DURATION_SELECTION, Easing,
+    MotionEngine, TrackKey, client_area_animations_enabled,
+};
 use preysense_ui::renderer::{
     Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign,
 };
@@ -121,6 +127,31 @@ struct DashboardLayout {
     content_height: f32,
 }
 
+const TRACK_MODE_INDICATOR: u64 = 0x1001;
+const TRACK_GPU_INDICATOR: u64 = 0x1002;
+const TRACK_DROPDOWN_REVEAL: u64 = 0x1003;
+
+fn hash_control_id(id: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in id.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+fn tile_target_bg(state: InteractionState, theme: &preysense_ui::theme::ThemeTokens) -> Rgba {
+    if state.disabled {
+        theme.disabled_control
+    } else if state.pressed {
+        theme.button_second
+    } else if state.hovered {
+        theme.button_hover
+    } else {
+        theme.button_main
+    }
+}
+
 #[derive(Debug)]
 pub struct DashboardView {
     pub snapshot: DashboardSnapshot,
@@ -130,6 +161,11 @@ pub struct DashboardView {
     focused_index: Option<usize>,
     refresh_dropdown_open: bool,
     display_dropdown_open: bool,
+    motion: MotionEngine,
+    last_mode: PowerMode,
+    last_gpu_tile: Option<GpuModeTile>,
+    prev_mode_ul_x: Option<f32>,
+    prev_gpu_ul_x: Option<f32>,
 }
 
 impl Default for DashboardView {
@@ -169,8 +205,20 @@ impl DashboardView {
         items: &[(String, String, bool)],
         ctx: &ViewContext,
     ) -> Result<(), RenderError> {
-        canvas.fill_rounded_rect(popup, RadiiTokens::POPUP, ctx.theme.popup_bg)?;
-        canvas.stroke_rounded_rect(popup, RadiiTokens::POPUP, ctx.theme.popup_border, 1.0)?;
+        let reveal = self
+            .motion
+            .current_float(TrackKey::new(
+                TRACK_DROPDOWN_REVEAL,
+                AnimatedProperty::Height,
+            ))
+            .unwrap_or(1.0)
+            .clamp(0.05, 1.0);
+        let vis_h = popup.height * reveal;
+        let vis_popup = DipRect::new(popup.x, popup.y, popup.width, vis_h);
+        let slide_y = (1.0 - reveal) * -6.0;
+        canvas.fill_rounded_rect(vis_popup, RadiiTokens::POPUP, ctx.theme.popup_bg)?;
+        canvas.stroke_rounded_rect(vis_popup, RadiiTokens::POPUP, ctx.theme.popup_border, 1.0)?;
+        canvas.push_clip(vis_popup);
         let fmt = TextFormatKey::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_TILE,
@@ -181,7 +229,8 @@ impl DashboardView {
         .with_align(TextAlign::Leading, VerticalAlign::Center)
         .with_ellipsis(true);
         for (i, (id, label, selected)) in items.iter().enumerate() {
-            let r = dropdown_item_rect(popup, i);
+            let raw = dropdown_item_rect(popup, i);
+            let r = DipRect::new(raw.x, raw.y + slide_y, raw.width, raw.height);
             let hovered = self.hovered_id.as_deref() == Some(id.as_str());
             if hovered || *selected {
                 let bg = if hovered {
@@ -210,10 +259,13 @@ impl DashboardView {
                 None,
             )?;
         }
+        canvas.pop_clip();
         Ok(())
     }
 
     pub fn new(snapshot: DashboardSnapshot) -> Self {
+        let last_mode = snapshot.active_mode;
+        let last_gpu_tile = snapshot.active_gpu_tile;
         Self {
             snapshot,
             scroll: ScrollViewState::default(),
@@ -222,11 +274,98 @@ impl DashboardView {
             focused_index: None,
             refresh_dropdown_open: false,
             display_dropdown_open: false,
+            motion: MotionEngine::default(),
+            last_mode,
+            last_gpu_tile,
+            prev_mode_ul_x: None,
+            prev_gpu_ul_x: None,
         }
     }
 
     pub fn set_snapshot(&mut self, snapshot: DashboardSnapshot) {
+        let mode_changed = snapshot.active_mode != self.last_mode;
+        let gpu_changed = snapshot.active_gpu_tile != self.last_gpu_tile;
+        if mode_changed {
+            self.last_mode = snapshot.active_mode;
+        }
+        if gpu_changed {
+            self.last_gpu_tile = snapshot.active_gpu_tile;
+        }
         self.snapshot = snapshot;
+        let now = Instant::now();
+        let ctx_tmp = ViewContext::new(
+            WindowSurfaceId::Dashboard,
+            preysense_ui::theme::ThemeTokens::default(),
+            preysense_i18n::Locale::EnUs,
+        );
+        let (_, layout) = self.compute_layout(&ctx_tmp, ctx_tmp.max_work_height_dip);
+        if let Some((_, rect)) = layout
+            .mode_rects
+            .iter()
+            .find(|(m, _)| *m == self.snapshot.active_mode)
+        {
+            let target_x = ModeTile::underline_rect(*rect).x;
+            if mode_changed && let Some(prev_x) = self.prev_mode_ul_x {
+                self.motion.start_float(
+                    TrackKey::new(TRACK_MODE_INDICATOR, AnimatedProperty::SelectionUnderline),
+                    prev_x,
+                    target_x,
+                    DURATION_SELECTION,
+                    Easing::EaseOut,
+                    now,
+                );
+            }
+            self.prev_mode_ul_x = Some(target_x);
+        }
+        if let Some(active_gpu) = self.snapshot.active_gpu_tile
+            && let Some((_, rect)) = layout.gpu_rects.iter().find(|(g, _)| *g == active_gpu)
+        {
+            let target_x = ModeTile::underline_rect(*rect).x;
+            if gpu_changed && let Some(prev_x) = self.prev_gpu_ul_x {
+                self.motion.start_float(
+                    TrackKey::new(TRACK_GPU_INDICATOR, AnimatedProperty::SelectionUnderline),
+                    prev_x,
+                    target_x,
+                    DURATION_SELECTION,
+                    Easing::EaseOut,
+                    now,
+                );
+            }
+            self.prev_gpu_ul_x = Some(target_x);
+        }
+    }
+
+    fn sync_motion_allowed(&mut self, ctx: &ViewContext) {
+        self.motion
+            .set_animations_allowed(!ctx.reduced_motion && client_area_animations_enabled());
+    }
+
+    fn animate_control_bg(
+        &mut self,
+        id: &str,
+        prev_state: InteractionState,
+        next_state: InteractionState,
+        ctx: &ViewContext,
+        duration: std::time::Duration,
+        now: Instant,
+    ) {
+        let from = tile_target_bg(prev_state, &ctx.theme);
+        let to = tile_target_bg(next_state, &ctx.theme);
+        self.motion.start_color(
+            TrackKey::new(hash_control_id(id), AnimatedProperty::Background),
+            from,
+            to,
+            duration,
+            Easing::EaseOut,
+            now,
+        );
+    }
+
+    fn current_bg_override(&self, id: &str) -> Option<Rgba> {
+        self.motion.current_color(TrackKey::new(
+            hash_control_id(id),
+            AnimatedProperty::Background,
+        ))
     }
 
     #[cfg(test)]
@@ -610,15 +749,6 @@ impl NativeView for DashboardView {
         ));
         next_id += 1;
 
-        frame.controls.push(ControlRecord::button(
-            next_id,
-            ids::BATTERY_DETAILS,
-            ctx.tr(StringKey::Battery_Information),
-            layout.battery_rect,
-            true,
-        ));
-        next_id += 1;
-
         let power_text = format_signed_watts(ctx.locale, self.snapshot.battery_power_watts);
         frame.controls.push(ControlRecord::text(
             next_id,
@@ -646,6 +776,17 @@ impl NativeView for DashboardView {
             ),
             self.snapshot.battery_percent.unwrap_or(0) as f64,
             100.0,
+        ));
+        next_id += 1;
+
+        // Push the clickable Battery card last so hovering/clicking anywhere on it
+        // (including the AC • 0.0 W pill and progress bar) highlights the whole row.
+        frame.controls.push(ControlRecord::button(
+            next_id,
+            ids::BATTERY_DETAILS,
+            ctx.tr(StringKey::Battery_Information),
+            layout.battery_rect,
+            true,
         ));
         next_id += 1;
 
@@ -733,18 +874,41 @@ impl NativeView for DashboardView {
             None,
             ctx,
         )?;
+        let anim_mode_ul_x = self.motion.current_float(TrackKey::new(
+            TRACK_MODE_INDICATOR,
+            AnimatedProperty::SelectionUnderline,
+        ));
+        let mut active_mode_ul: Option<DipRect> = None;
         for (mode, rect) in &layout.mode_rects {
             let id = Self::mode_automation_id(*mode);
             let enabled = self.snapshot.available_modes.contains(mode);
+            let selected = self.snapshot.active_mode == *mode;
             let tile = ModeTile {
                 label: ctx.tr(power_mode_label_key(*mode)).to_string(),
                 icon_key: power_mode_icon(*mode),
-                selected: self.snapshot.active_mode == *mode,
+                selected,
                 state: self.state_for(id, enabled),
                 automation_id: id.to_string(),
                 tooltip: None,
             };
-            tile.draw(canvas, *rect, &ctx.theme, ctx.locale.code())?;
+            tile.draw_styled(
+                canvas,
+                *rect,
+                &ctx.theme,
+                ctx.locale.code(),
+                self.current_bg_override(id),
+                selected && anim_mode_ul_x.is_none(),
+            )?;
+            if selected {
+                active_mode_ul = Some(ModeTile::underline_rect(*rect));
+            }
+        }
+        if let (Some(x), Some(ul)) = (anim_mode_ul_x, active_mode_ul) {
+            canvas.fill_rounded_rect(
+                DipRect::new(x, ul.y, ul.width, ul.height),
+                RadiiTokens::UNDERLINE,
+                ctx.theme.accent,
+            )?;
         }
 
         // 2. GPU Mode card
@@ -766,18 +930,41 @@ impl NativeView for DashboardView {
                 None,
                 ctx,
             )?;
+            let anim_gpu_ul_x = self.motion.current_float(TrackKey::new(
+                TRACK_GPU_INDICATOR,
+                AnimatedProperty::SelectionUnderline,
+            ));
+            let mut active_gpu_ul: Option<DipRect> = None;
             for (tile_kind, rect) in &layout.gpu_rects {
                 let id = Self::gpu_automation_id(*tile_kind);
                 let enabled = self.snapshot.enabled_gpu_tiles.contains(tile_kind);
+                let selected = self.snapshot.active_gpu_tile == Some(*tile_kind);
                 let tile = ModeTile {
                     label: ctx.tr(gpu_tile_label_key(*tile_kind)).to_string(),
                     icon_key: gpu_tile_icon(*tile_kind),
-                    selected: self.snapshot.active_gpu_tile == Some(*tile_kind),
+                    selected,
                     state: self.state_for(id, enabled),
                     automation_id: id.to_string(),
                     tooltip: None,
                 };
-                tile.draw(canvas, *rect, &ctx.theme, ctx.locale.code())?;
+                tile.draw_styled(
+                    canvas,
+                    *rect,
+                    &ctx.theme,
+                    ctx.locale.code(),
+                    self.current_bg_override(id),
+                    selected && anim_gpu_ul_x.is_none(),
+                )?;
+                if selected {
+                    active_gpu_ul = Some(ModeTile::underline_rect(*rect));
+                }
+            }
+            if let (Some(x), Some(ul)) = (anim_gpu_ul_x, active_gpu_ul) {
+                canvas.fill_rounded_rect(
+                    DipRect::new(x, ul.y, ul.width, ul.height),
+                    RadiiTokens::UNDERLINE,
+                    ctx.theme.accent,
+                )?;
             }
         }
 
@@ -928,7 +1115,19 @@ impl NativeView for DashboardView {
         };
         let watts_label = format_signed_watts(ctx.locale, self.snapshot.battery_power_watts);
         let pill_text = format!("{src_label}  •  {watts_label}");
-        let pill_rect = DipRect::new(br.right() - 186.0, top_y, 150.0, 22.0);
+        let pill_fmt = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_CONTROL,
+            TextWeight::Medium,
+            ctx.locale.code(),
+        )
+        .with_tabular(true);
+        let pill_text_w = canvas
+            .measure_text(&pill_text, &pill_fmt, 180.0, 22.0, None)
+            .map(|m| m.width)
+            .unwrap_or(68.0);
+        let pill_w = (pill_text_w + 18.0).clamp(52.0, 180.0);
+        let pill_rect = DipRect::new(br.right() - 36.0 - pill_w, top_y, pill_w, 22.0);
         draw_telemetry_pill(canvas, pill_rect, &pill_text, Some(b_color), ctx)?;
         ThemedIcon::stroke("Lucide.ChevronRight").draw(
             canvas,
@@ -1026,9 +1225,27 @@ impl NativeView for DashboardView {
     }
 
     fn handle_pointer_move(&mut self, pt: DipPoint, ctx: &ViewContext) -> bool {
+        self.sync_motion_allowed(ctx);
         let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let next = frame.hit_control(pt).map(|c| c.automation_id.clone());
         if next != self.hovered_id {
+            let now = Instant::now();
+            if let Some(prev_id) = self.hovered_id.clone() {
+                let prev_state = self.state_for(&prev_id, true);
+                let next_state = InteractionState {
+                    hovered: false,
+                    ..prev_state
+                };
+                self.animate_control_bg(&prev_id, prev_state, next_state, ctx, DURATION_HOVER, now);
+            }
+            if let Some(new_id) = next.clone() {
+                let prev_state = self.state_for(&new_id, true);
+                let next_state = InteractionState {
+                    hovered: true,
+                    ..prev_state
+                };
+                self.animate_control_bg(&new_id, prev_state, next_state, ctx, DURATION_HOVER, now);
+            }
             self.hovered_id = next;
             true
         } else {
@@ -1042,11 +1259,28 @@ impl NativeView for DashboardView {
         button: MouseButton,
         ctx: &ViewContext,
     ) -> Vec<ViewAction> {
+        self.sync_motion_allowed(ctx);
         if button != MouseButton::Left {
             return Vec::new();
         }
         let frame = self.build_frame(ctx, ctx.max_work_height_dip);
-        self.pressed_id = frame.hit_control(pt).map(|c| c.automation_id.clone());
+        let hit_id = frame.hit_control(pt).map(|c| c.automation_id.clone());
+        if let Some(ref id) = hit_id {
+            let prev_state = self.state_for(id, true);
+            let next_state = InteractionState {
+                pressed: true,
+                ..prev_state
+            };
+            self.animate_control_bg(
+                id,
+                prev_state,
+                next_state,
+                ctx,
+                DURATION_PRESS,
+                Instant::now(),
+            );
+        }
+        self.pressed_id = hit_id;
         Vec::new()
     }
 
@@ -1056,7 +1290,23 @@ impl NativeView for DashboardView {
         button: MouseButton,
         ctx: &ViewContext,
     ) -> Vec<ViewAction> {
+        self.sync_motion_allowed(ctx);
         let pressed = self.pressed_id.take();
+        if let Some(ref id) = pressed {
+            let prev_state = InteractionState {
+                pressed: true,
+                ..self.state_for(id, true)
+            };
+            let next_state = self.state_for(id, true);
+            self.animate_control_bg(
+                id,
+                prev_state,
+                next_state,
+                ctx,
+                DURATION_PRESS,
+                Instant::now(),
+            );
+        }
         if button != MouseButton::Left {
             return Vec::new();
         }
@@ -1098,6 +1348,16 @@ impl NativeView for DashboardView {
             self.display_dropdown_open = false;
             if !self.snapshot.refresh_rates_hz.is_empty() {
                 self.refresh_dropdown_open = !self.refresh_dropdown_open;
+                if self.refresh_dropdown_open {
+                    self.motion.start_float(
+                        TrackKey::new(TRACK_DROPDOWN_REVEAL, AnimatedProperty::Height),
+                        0.0,
+                        1.0,
+                        DURATION_POPUP,
+                        Easing::EaseOut,
+                        Instant::now(),
+                    );
+                }
             }
             return Vec::new();
         }
@@ -1105,6 +1365,16 @@ impl NativeView for DashboardView {
             self.refresh_dropdown_open = false;
             if self.snapshot.displays.len() > 1 {
                 self.display_dropdown_open = !self.display_dropdown_open;
+                if self.display_dropdown_open {
+                    self.motion.start_float(
+                        TrackKey::new(TRACK_DROPDOWN_REVEAL, AnimatedProperty::Height),
+                        0.0,
+                        1.0,
+                        DURATION_POPUP,
+                        Easing::EaseOut,
+                        Instant::now(),
+                    );
+                }
             }
             return Vec::new();
         }
@@ -1179,6 +1449,15 @@ impl NativeView for DashboardView {
             }
             _ => Vec::new(),
         }
+    }
+
+    fn poll_pending(&mut self, now: Instant) -> Vec<ViewAction> {
+        let _ = self.motion.tick(now);
+        Vec::new()
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        self.motion.next_deadline(Instant::now())
     }
 }
 

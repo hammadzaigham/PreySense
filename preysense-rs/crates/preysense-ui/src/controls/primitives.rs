@@ -139,14 +139,20 @@ impl WindowTitleBar {
         )
         .with_align(TextAlign::Leading, VerticalAlign::Center)
         .with_ellipsis(true);
-        let icon_size = 15.0_f32;
+        let icon_size = 16.0_f32;
         let icon_rect = DipRect::new(
             bar_rect.x + 12.0,
             bar_rect.center_y() - icon_size * 0.5,
             icon_size,
             icon_size,
         );
-        ThemedIcon::filled("Brand.PredatorLogo").draw(canvas, icon_rect, theme.text_secondary)?;
+        if !canvas.draw_app_icon(icon_rect)? {
+            ThemedIcon::filled("Brand.PredatorLogo").draw(
+                canvas,
+                icon_rect,
+                theme.text_secondary,
+            )?;
+        }
         let title_rect = DipRect::new(
             bar_rect.x + 12.0 + icon_size + 8.0,
             bar_rect.y,
@@ -652,9 +658,9 @@ impl ModalShell {
             SpacingTokens::MODAL_MAX_WIDTH,
         );
         let chrome = SpacingTokens::TITLE_BAR_HEIGHT
-            + SpacingTokens::WINDOW_CONTENT_ABOVE_FOOTER_MARGIN.vertical()
             + SpacingTokens::WINDOW_FOOTER_MARGIN.vertical()
-            + WindowFooterSurface::desired_height();
+            + WindowFooterSurface::desired_height()
+            + 8.0;
         let h = (chrome + self.body_height_dip).min(max_work_height_dip.max(120.0));
         DipSize::new(w, h)
     }
@@ -702,10 +708,30 @@ impl ScrollViewState {
             return None;
         }
         let ratio = (self.viewport_height / self.content_height).clamp(0.08, 1.0);
-        let thumb_h = (track_rect.height * ratio).max(20.0);
+        let thumb_h = (track_rect.height * ratio).max(24.0);
         let travel = (track_rect.height - thumb_h).max(0.0);
         let y = track_rect.y + travel * (self.scroll_y / max);
-        Some(DipRect::new(track_rect.center_x() - 2.0, y, 4.0, thumb_h))
+        Some(DipRect::new(track_rect.center_x() - 2.5, y, 5.0, thumb_h))
+    }
+
+    pub fn scroll_to_pointer_y(&mut self, track_rect: DipRect, pointer_y: f32) -> bool {
+        let max = self.max_scroll();
+        if max <= 0.5 || track_rect.height <= 0.0 {
+            return false;
+        }
+        let thumb_h = self
+            .thumb_rect(track_rect)
+            .map(|r| r.height)
+            .unwrap_or(24.0);
+        let travel = (track_rect.height - thumb_h).max(1.0);
+        let frac = ((pointer_y - track_rect.y - thumb_h * 0.5) / travel).clamp(0.0, 1.0);
+        let next = frac * max;
+        if (next - self.scroll_y).abs() > 0.1 {
+            self.scroll_y = next;
+            true
+        } else {
+            false
+        }
     }
 
     pub fn draw_scrollbar(
@@ -719,14 +745,30 @@ impl ScrollViewState {
         let Some(thumb) = self.thumb_rect(track_rect) else {
             return Ok(());
         };
+        let rail = DipRect::new(
+            track_rect.center_x() - 2.5,
+            track_rect.y,
+            5.0,
+            track_rect.height,
+        );
+        canvas.fill_rounded_rect(
+            rail,
+            RadiiTokens::SCROLLBAR_THUMB,
+            theme.control_track.with_alpha(96),
+        )?;
+        let draw_thumb = if dragging || hovered {
+            DipRect::new(track_rect.center_x() - 3.0, thumb.y, 6.0, thumb.height)
+        } else {
+            thumb
+        };
         let color = if dragging {
             theme.accent
         } else if hovered {
             theme.text_secondary
         } else {
-            theme.text_muted
+            theme.text_muted.with_alpha(200)
         };
-        canvas.fill_rounded_rect(thumb, RadiiTokens::SCROLLBAR_THUMB, color)
+        canvas.fill_rounded_rect(draw_thumb, RadiiTokens::SCROLLBAR_THUMB, color)
     }
 }
 
