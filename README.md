@@ -15,7 +15,7 @@ Performance tuning, cooling, lighting, game profiles, and hardware monitoring in
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4)
 [![License](https://img.shields.io/github/license/hammadzaigham/PreySense)](LICENSE)
 
-<img src="pics/v3.3.1/Dashboard-Graphite.png" alt="PreySense dashboard in Graphite theme" width="450">
+<img src="pics/v3.4.8.2/Dashboard-Graphite.png" alt="PreySense v3.4.8.2 dashboard in Graphite theme" width="460">
 
 </div>
 
@@ -43,32 +43,30 @@ No installer is required. Settings live in `preysense.json` beside `PreySense.ex
 
 ## Screenshots
 
+<p align="center">
+  <img src="pics/v3.4.8.2/Games.png" alt="Games library with 15 covers" width="380" valign="top">&nbsp;&nbsp;
+  <img src="pics/v3.4.8.2/Game-Launcher.png" alt="Game Launcher with six complete covers" width="242" valign="top">&nbsp;&nbsp;
+  <img src="pics/v3.4.8.2/Game-Tuning.png" alt="Per-game tuning for Cyberpunk 2077" width="194" valign="top">
+</p>
+
 <details>
-<summary>View screenshots (Dashboard, Fans, Games, Lighting, Overlay, Themes)</summary>
+<summary><strong>More screenshots</strong> — Fans, Tuning, Overlay, Settings, Lighting &amp; Themes</summary>
 
 | Software fan curve | Firmware fan curve | Advanced Stage Editor |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.4.3/Fans-Software-Custom.png" alt="Software fan curve" width="260"> | <img src="pics/v3.3.4.3/Fans-Firmware.png" alt="Firmware fan curve" width="260"> | <img src="pics/v3.3.4.3/Fans-Advanced-Stage-Editor.png" alt="Advanced firmware stage editor" width="260"> |
+| <img src="pics/v3.4.8.2/Fans-Software-Custom.png" alt="Software fan curve" width="250"> | <img src="pics/v3.4.8.2/Fans-Firmware.png" alt="Firmware fan curve" width="250"> | <img src="pics/v3.4.8.2/Fans-Advanced-Stage-Editor.png" alt="Advanced Stage Editor" width="280"> |
 
-| Games | Game Launcher | Game Tuning |
+| Power &amp; Tuning | Metrics Overlay | Settings |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.1/Games.png" alt="Game library" width="260"> | <img src="pics/v3.3.1/Game-Launcher.png" alt="Game Launcher" width="260"> | <img src="pics/v3.3.1/Game-Tuning.png" alt="Per-game tuning" width="260"> |
+| <img src="pics/v3.4.8.2/Tuning.png" alt="Tuning" width="260"> | <img src="pics/v3.4.8.2/Overlay-Settings.png" alt="Metrics overlay settings" width="260"> | <img src="pics/v3.4.8.2/Settings.png" alt="Settings" width="250"> |
 
 | Lighting Studio | Effect Gallery | Custom Animations |
 | :---: | :---: | :---: |
-| <img src="pics/v3.4.5/Lighting.png" alt="Unified Lighting Studio with live preview" width="260"> | <img src="pics/v3.4.5/Lighting-Gallery.png" alt="Searchable Lighting Effect Gallery" width="260"> | <img src="pics/v3.4.5/Lighting-Animations.png" alt="Custom Animation Timeline Editor" width="260"> |
+| <img src="pics/v3.4.5/Lighting.png" alt="Unified Lighting Studio" width="260"> | <img src="pics/v3.4.5/Lighting-Gallery.png" alt="Lighting Effect Gallery" width="260"> | <img src="pics/v3.4.5/Lighting-Animations.png" alt="Custom Animation Timeline Editor" width="260"> |
 
-| Static & Zone Control | Turbo Key | Cover Logo |
+| Static &amp; Zone Control | Cover Logo | Predator Theme |
 | :---: | :---: | :---: |
-| <img src="pics/v3.4.5/Lighting-Static.png" alt="Static color and zone painting" width="260"> | <img src="pics/v3.4.5/Lighting-Turbo-Key.png" alt="Unified Turbo Key editor and live preview" width="260"> | <img src="pics/v3.4.5/Lighting-Cover-Logo.png" alt="Unified Cover Logo editor and Predator emblem preview" width="260"> |
-
-| Hardware tuning | Hardware Diagnostics | Graphite / Light / Glass / Predator |
-| :---: | :---: | :---: |
-| <img src="pics/v3.3.1/Tuning-UsbC.png" alt="Tuning with USB-C power reporting" width="260"> | <img src="pics/v3.3.1/Hardware-Diagnostics.png" alt="Hardware Diagnostics" width="260"> | <img src="pics/Theme-Predator.png" alt="Predator theme" width="260"> |
-
-| Performance overlay | Overlay settings | |
-| :---: | :---: | :---: |
-| <img src="pics/Overlay.png" alt="Performance overlay" width="260"> | <img src="pics/Overlay-Settings.png" alt="Overlay settings" width="260"> | |
+| <img src="pics/v3.4.5/Lighting-Static.png" alt="Static color and zone painting" width="260"> | <img src="pics/v3.4.5/Lighting-Cover-Logo.png" alt="Cover Logo editor" width="260"> | <img src="pics/Theme-Predator.png" alt="Predator theme" width="260"> |
 
 </details>
 

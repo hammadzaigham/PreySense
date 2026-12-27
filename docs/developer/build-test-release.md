@@ -54,7 +54,7 @@ python -m unittest discover -s tools/hardware-research -p "test_*.py" -v
 
 ### Elevated UI Automation
 
-For live window and UI workflow verification on a running build, see [`test_tools/README.md`](../../test_tools/README.md) and `test_tools/UiAutomation.ps1`.
+For live window and UI workflow verification on a running build, see [`tools/ui/README.md`](../../tools/ui/README.md) and `tools/ui/UiAutomation.ps1`.
 
 ---
 

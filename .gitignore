@@ -52,9 +52,10 @@ tools/rea/
 tools/rw/
 
 # Runtime validation captures and benchmark JSON
-test_tools/captures/
-test_tools/perf_results.json
-test_tools/memory_stability_results.json
+tools/ui/bin/
+tools/ui/captures/
+tools/ui/perf_results.json
+tools/ui/memory_stability_results.json
 
 # Root one-shot validation / session reports (archive outside the repo)
 ELEVATED_VALIDATION_REPORT.md

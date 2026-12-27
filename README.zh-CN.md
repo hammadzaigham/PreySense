@@ -15,7 +15,7 @@
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4)
 [![License](https://img.shields.io/github/license/hammadzaigham/PreySense)](LICENSE)
 
-<img src="pics/v3.3.1/Dashboard-Graphite.png" alt="PreySense 石墨灰主题主面板" width="450">
+<img src="pics/v3.4.8.2/Dashboard-Graphite.png" alt="PreySense v3.4.8.2 石墨灰主题主面板" width="460">
 
 </div>
 
@@ -43,32 +43,30 @@ PreySense 主要基于 **Acer Predator Helios Neo 16S AI (PHN16S-71)** 开发与
 
 ## 界面预览
 
+<p align="center">
+  <img src="pics/v3.4.8.2/Games.png" alt="游戏库" width="380" valign="top">&nbsp;&nbsp;
+  <img src="pics/v3.4.8.2/Game-Launcher.png" alt="游戏启动器" width="242" valign="top">&nbsp;&nbsp;
+  <img src="pics/v3.4.8.2/Game-Tuning.png" alt="游戏独立调校" width="194" valign="top">
+</p>
+
 <details>
-<summary>展开查看截图（主面板、风扇、游戏、灯光、性能浮窗、主题）</summary>
+<summary><strong>查看更多截图</strong> — 风扇、调校、性能浮窗、设置、灯光与主题</summary>
 
 | 软件风扇曲线 | 固件原生风扇曲线 | 高级阶段编辑器 |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.4.3/Fans-Software-Custom.png" alt="软件风扇曲线" width="260"> | <img src="pics/v3.3.4.3/Fans-Firmware.png" alt="固件原生风扇曲线" width="260"> | <img src="pics/v3.3.4.3/Fans-Advanced-Stage-Editor.png" alt="高级阶段编辑器" width="260"> |
+| <img src="pics/v3.4.8.2/Fans-Software-Custom.png" alt="软件风扇曲线" width="250"> | <img src="pics/v3.4.8.2/Fans-Firmware.png" alt="固件原生风扇曲线" width="250"> | <img src="pics/v3.4.8.2/Fans-Advanced-Stage-Editor.png" alt="高级阶段编辑器" width="280"> |
 
-| 游戏库 | 游戏启动器 | 游戏独立调校 |
+| 性能调校 | 监控浮窗设置 | 设置 |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.1/Games.png" alt="游戏库" width="260"> | <img src="pics/v3.3.1/Game-Launcher.png" alt="游戏启动器" width="260"> | <img src="pics/v3.3.1/Game-Tuning.png" alt="游戏独立调校" width="260"> |
+| <img src="pics/v3.4.8.2/Tuning.png" alt="性能调校" width="260"> | <img src="pics/v3.4.8.2/Overlay-Settings.png" alt="监控浮窗设置" width="260"> | <img src="pics/v3.4.8.2/Settings.png" alt="设置" width="250"> |
 
 | 灯光工作室 | 效果库 | 自定义动画 |
 | :---: | :---: | :---: |
 | <img src="pics/v3.4.5/Lighting.png" alt="灯光工作室与实时预览" width="260"> | <img src="pics/v3.4.5/Lighting-Gallery.png" alt="可搜索灯光效果库" width="260"> | <img src="pics/v3.4.5/Lighting-Animations.png" alt="自定义动画时间轴编辑器" width="260"> |
 
-| 纯色与分区控制 | Turbo 键灯效 | 顶盖 Logo |
+| 纯色与分区控制 | 顶盖 Logo | 掠夺者主题 |
 | :---: | :---: | :---: |
-| <img src="pics/v3.4.5/Lighting-Static.png" alt="静态纯色与分区涂色" width="260"> | <img src="pics/v3.4.5/Lighting-Turbo-Key.png" alt="Turbo 键灯效编辑器" width="260"> | <img src="pics/v3.4.5/Lighting-Cover-Logo.png" alt="顶盖 Logo 编辑器" width="260"> |
-
-| 硬件调校 | 硬件诊断 | 掠夺者主题（Graphite / Light / Glass / Predator） |
-| :---: | :---: | :---: |
-| <img src="pics/v3.3.1/Tuning-UsbC.png" alt="硬件调校（支持 USB-C 供电显示）" width="260"> | <img src="pics/v3.3.1/Hardware-Diagnostics.png" alt="硬件诊断" width="260"> | <img src="pics/Theme-Predator.png" alt="Predator 主题" width="260"> |
-
-| 性能监控浮窗 | 浮窗设置 | |
-| :---: | :---: | :---: |
-| <img src="pics/Overlay.png" alt="性能监控浮窗" width="260"> | <img src="pics/Overlay-Settings.png" alt="浮窗设置" width="260"> | |
+| <img src="pics/v3.4.5/Lighting-Static.png" alt="静态纯色与分区涂色" width="260"> | <img src="pics/v3.4.5/Lighting-Cover-Logo.png" alt="顶盖 Logo 编辑器" width="260"> | <img src="pics/Theme-Predator.png" alt="Predator 主题" width="260"> |
 
 </details>
 

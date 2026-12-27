@@ -26,7 +26,7 @@ WPF shell (`assembly name PreySense`). Hardware logic belongs in `PreySense.Core
 
 ```powershell
 dotnet test PreySense.Tests\PreySense.Tests.csproj -c Release
-.\test_tools\Run.ps1 -SmokeTest
+.\tools\ui\Run.ps1 -SmokeTest
 ```
 
 Publish the running binary from the repo root with `.github\publish.ps1`

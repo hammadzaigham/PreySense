@@ -108,7 +108,7 @@
 - Batch edits and use `--filter` for targeted tests. For major changes run `dotnet test PreySense.Tests/PreySense.Tests.csproj -c Release --blame-hang-timeout 15s`. Reuse evidence for unchanged functionality.
 - **Test Categories & Isolation**: Use `[TestCategory("UI")]` for WPF window/control tests, `[TestCategory("Hardware")]` for opt-in physical hardware tests, and `[DoNotParallelize]` for tests mutating process-wide singletons (`ConfigurationService.Instance`, `UpdateCheckService`).
 - **WPF Test Lifecycle**: Use `WpfTestApplication.Invoke` for lightweight WPF element tests and isolate full `PreySense.Frontend.App` resource tests in child `dotnet vstest` processes. Guard production UI/modal/dispatcher calls with `Application.Current is App` and `ReferenceEquals(_dispatcher, app.Dispatcher)`, and always dispose `MainViewModel` and close windows in `finally`.
-- Use `test_tools/UiAutomation.ps1` when elevated runtime verification is warranted. Cosmetic releases require no elevation, shutdown, UAC approval or screenshots.
+- Use `tools/ui/UiAutomation.ps1` when elevated runtime verification is warranted. Cosmetic releases require no elevation, shutdown, UAC approval or screenshots.
 - Distinguish fixture, automated and live hardware results.
 - Never claim unperformed tests passed.
 - Preserve production configuration when publishing validation builds.
