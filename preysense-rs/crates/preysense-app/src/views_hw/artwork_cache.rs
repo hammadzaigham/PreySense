@@ -7,6 +7,7 @@
 //! - Selective path invalidation when artwork is refreshed/replaced.
 
 use std::collections::{HashMap, VecDeque};
+use std::marker::PhantomData;
 use std::path::Path;
 
 use preysense_platform::windows::Win32::Graphics::Imaging::{
@@ -57,6 +58,8 @@ pub struct WicBitmapDecoder;
 
 struct ComApartmentGuard {
     should_uninit: bool,
+    // `CoUninitialize` must execute on the same thread as `CoInitializeEx`.
+    _not_send_sync: PhantomData<*mut ()>,
 }
 
 impl ComApartmentGuard {
@@ -66,6 +69,7 @@ impl ComApartmentGuard {
         let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         Self {
             should_uninit: hr.0 == 0 || hr.0 == 1,
+            _not_send_sync: PhantomData,
         }
     }
 }
@@ -140,9 +144,21 @@ impl PortraitBitmapDecoder for WicBitmapDecoder {
                 )
                 .ok()?;
 
+            let mut conv_w = 0u32;
+            let mut conv_h = 0u32;
+            converter.GetSize(&mut conv_w, &mut conv_h).ok()?;
+            if conv_w != out_w || conv_h != out_h {
+                return None;
+            }
+
             let stride = out_w.checked_mul(4)?;
             let buf_len = stride.checked_mul(out_h)? as usize;
-            let mut pixels_pbgra = vec![0u8; buf_len];
+            if buf_len > DEFAULT_MAX_CACHE_BYTES {
+                return None;
+            }
+            let mut pixels_pbgra = Vec::new();
+            pixels_pbgra.try_reserve_exact(buf_len).ok()?;
+            pixels_pbgra.resize(buf_len, 0u8);
             converter
                 .CopyPixels(core::ptr::null(), stride, &mut pixels_pbgra)
                 .ok()?;
@@ -172,14 +188,17 @@ pub fn compute_target_decode_size(
     }
     let scale_w = target_w_px as f64 / src_w as f64;
     let scale_h = target_h_px as f64 / src_h as f64;
-    // Uniform "cover" ratio downscale for portrait covers while keeping bounded size.
-    let scale = scale_w.max(scale_h).min(1.0);
+    // Uniform "cover" ratio downscale for portrait covers while capping both axes proportionally.
+    let max_w = target_w_px.saturating_mul(2).max(1) as f64;
+    let max_h = target_h_px.saturating_mul(2).max(1) as f64;
+    let cap_scale = (max_w / src_w as f64).min(max_h / src_h as f64);
+    let scale = scale_w.max(scale_h).min(1.0).min(cap_scale);
     let w = ((src_w as f64 * scale).round() as u32)
         .max(1)
-        .min(target_w_px.saturating_mul(2).max(1));
+        .min(max_w as u32);
     let h = ((src_h as f64 * scale).round() as u32)
         .max(1)
-        .min(target_h_px.saturating_mul(2).max(1));
+        .min(max_h as u32);
     (w, h)
 }
 
@@ -408,6 +427,8 @@ mod tests {
     fn never_upscales_small_fallback_icons_and_evicts_lru() {
         assert_eq!(compute_target_decode_size(32, 32, 165, 248), (32, 32));
         assert_eq!(compute_target_decode_size(600, 900, 165, 248), (165, 248));
+        // Extreme panorama preserves aspect ratio while respecting the 2x target bound.
+        assert_eq!(compute_target_decode_size(16_000, 100, 165, 248), (330, 2));
 
         let mut cache = PortraitArtworkCache::new(2, 1024 * 1024);
         cache.set_active(true);

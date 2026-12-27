@@ -17,8 +17,8 @@ use crate::automation_ids;
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, finish_uia_root, push_uia_node,
-    standard_content_rect,
+    HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar, finish_uia_root,
+    push_close_button_uia, push_uia_node, standard_content_rect,
 };
 
 /// Discovered game row inside `GameDiscoveryView`.
@@ -243,6 +243,14 @@ impl HwViewSurface for GameDiscoveryView {
             None,
             None,
         );
+        push_close_button_uia(
+            store,
+            root_id,
+            &mut children,
+            automation_ids::games::DISCOVERY_WINDOW,
+            ctx,
+            origin_px,
+        );
         finish_uia_root(
             store,
             root_id,
@@ -267,7 +275,14 @@ impl HwViewSurface for GameDiscoveryView {
             bounds.width,
             SpacingTokens::TITLE_BAR_HEIGHT,
         );
-        self.title_bar.draw(canvas, bar, theme, loc)?;
+        draw_localized_title_bar(
+            &self.title_bar,
+            canvas,
+            bar,
+            theme,
+            loc,
+            ctx.tr(StringKey::Discover_Games),
+        )?;
 
         let mut y = bar.bottom() + 10.0;
         let status_fmt = TextFormatKey::new(

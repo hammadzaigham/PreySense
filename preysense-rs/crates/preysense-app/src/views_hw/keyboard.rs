@@ -34,8 +34,8 @@ use crate::lighting_editor_state::{
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, LightingTargetDevice, finish_uia_root,
-    push_uia_node, standard_content_rect,
+    HwViewAction, HwViewContext, HwViewSurface, LightingTargetDevice, draw_localized_title_bar,
+    finish_uia_root, push_close_button_uia, push_uia_node, standard_content_rect,
 };
 
 fn to_lighting_target(tab: LightingDeviceTab) -> LightingTargetDevice {
@@ -480,6 +480,14 @@ impl HwViewSurface for KeyboardLightingView {
             }),
             None,
         );
+        push_close_button_uia(
+            store,
+            root_id,
+            &mut children,
+            automation_ids::lighting::WINDOW,
+            ctx,
+            origin_px,
+        );
         finish_uia_root(
             store,
             root_id,
@@ -505,7 +513,14 @@ impl HwViewSurface for KeyboardLightingView {
             bounds.width,
             SpacingTokens::TITLE_BAR_HEIGHT,
         );
-        self.title_bar.draw(canvas, bar, theme, loc)?;
+        draw_localized_title_bar(
+            &self.title_bar,
+            canvas,
+            bar,
+            theme,
+            loc,
+            ctx.tr(StringKey::Lighting),
+        )?;
 
         // Primary device tabs (6 DIP gap)
         let dev_tabs = SegmentedTabs::lighting_device_tabs(vec![

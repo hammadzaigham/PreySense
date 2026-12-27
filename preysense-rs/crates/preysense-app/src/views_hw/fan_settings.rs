@@ -11,8 +11,8 @@ use crate::automation_ids;
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, finish_uia_root, push_uia_node,
-    standard_content_rect,
+    HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar, finish_uia_root,
+    push_close_button_uia, push_uia_node, standard_content_rect,
 };
 
 /// View state for `FanSettings.Window`.
@@ -91,6 +91,14 @@ impl HwViewSurface for FanSettingsView {
                 None,
             );
         }
+        push_close_button_uia(
+            store,
+            root_id,
+            &mut children,
+            automation_ids::fans::SETTINGS_WINDOW,
+            ctx,
+            origin_px,
+        );
         finish_uia_root(
             store,
             root_id,
@@ -115,7 +123,14 @@ impl HwViewSurface for FanSettingsView {
             bounds.width,
             SpacingTokens::TITLE_BAR_HEIGHT,
         );
-        self.title_bar.draw(canvas, bar, theme, loc)?;
+        draw_localized_title_bar(
+            &self.title_bar,
+            canvas,
+            bar,
+            theme,
+            loc,
+            ctx.tr(StringKey::Fan_Settings),
+        )?;
         let card = standard_content_rect(
             bounds,
             bar.bottom() + SpacingTokens::WINDOW_CONTENT_MARGIN.top,

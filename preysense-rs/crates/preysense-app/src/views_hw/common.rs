@@ -338,6 +338,108 @@ pub fn title_bar_for(window_automation_id: &str) -> preysense_ui::controls::Wind
     }
 }
 
+/// Draws `title_bar`, substituting `localized_title` whenever `title_bar.title`
+/// is still empty or the default `"PreySense"` placeholder.
+pub fn draw_localized_title_bar(
+    title_bar: &preysense_ui::controls::WindowTitleBar,
+    canvas: &mut Canvas<'_>,
+    bar_rect: DipRect,
+    theme: &ThemeTokens,
+    locale: &str,
+    localized_title: &str,
+) -> Result<(), RenderError> {
+    if title_bar.title.is_empty() || title_bar.title == "PreySense" {
+        let mut copy = title_bar.clone();
+        copy.title = localized_title.to_string();
+        copy.draw(canvas, bar_rect, theme, locale)
+    } else {
+        title_bar.draw(canvas, bar_rect, theme, locale)
+    }
+}
+
+/// Computes the clamped `(visible_rows, clamped_scroll_row)` pair so portrait
+/// grids never clip a partial row on shorter work areas.
+pub fn clamped_portrait_grid_viewport(
+    grid: &preysense_ui::controls::VirtualPortraitGrid,
+    available_height_dip: f32,
+) -> (usize, usize) {
+    let total_rows = grid.total_rows();
+    let visible_rows = grid
+        .layout
+        .fit_complete_rows(available_height_dip.max(0.0), total_rows)
+        .min(grid.viewport_rows.max(1))
+        .max(1);
+    let max_scroll = total_rows.saturating_sub(visible_rows);
+    (visible_rows, grid.scroll_row.min(max_scroll))
+}
+
+/// Draws only realized complete rows of `grid` fitting inside `available_height_dip`.
+pub fn draw_clamped_portrait_grid(
+    grid: &preysense_ui::controls::VirtualPortraitGrid,
+    canvas: &mut Canvas<'_>,
+    origin: DipPoint,
+    available_height_dip: f32,
+    theme: &ThemeTokens,
+    locale: &str,
+) -> Result<(), RenderError> {
+    let total_rows = grid.total_rows();
+    if total_rows == 0 {
+        return Ok(());
+    }
+    let (visible_rows, scroll_row) = clamped_portrait_grid_viewport(grid, available_height_dip);
+    let clip_h = grid.layout.viewport_height_for_rows(visible_rows);
+    let clip = DipRect::new(origin.x, origin.y, grid.layout.grid_content_width(), clip_h);
+    let range = grid
+        .layout
+        .visible_row_range(scroll_row, visible_rows, total_rows);
+    let cols = grid.layout.columns.max(1);
+    canvas.push_clip(clip);
+    for row in range {
+        for col in 0..cols {
+            let idx = row * cols + col;
+            if idx >= grid.items.len() {
+                break;
+            }
+            let local = grid.layout.slot_rect(idx, grid.items.len(), scroll_row);
+            let rect = DipRect::new(
+                origin.x + local.x,
+                origin.y + local.y,
+                local.width,
+                local.height,
+            );
+            grid.items[idx].draw(canvas, rect, theme, locale)?;
+        }
+    }
+    canvas.pop_clip();
+    Ok(())
+}
+
+/// Registers the canonical `{window_id}.BtnClose` title-bar close button node.
+pub fn push_close_button_uia(
+    store: &mut UiaTreeStore,
+    root_id: u64,
+    child_ids: &mut Vec<u64>,
+    window_automation_id: &str,
+    ctx: &HwViewContext,
+    origin_px: PxRect,
+) {
+    push_uia_node(
+        store,
+        root_id,
+        child_ids,
+        root_id + 90,
+        &format!("{window_automation_id}.BtnClose"),
+        ctx.tr(StringKey::Close),
+        UiaControlKind::Button,
+        origin_px,
+        true,
+        None,
+        None,
+        None,
+        None,
+    );
+}
+
 /// Builds a dormant `DashboardRenderer` (allocates zero GPU/Direct2D/DirectWrite resources).
 pub fn create_dormant_renderer() -> DashboardRenderer {
     DashboardRenderer::new(RendererBackendMode::Software)

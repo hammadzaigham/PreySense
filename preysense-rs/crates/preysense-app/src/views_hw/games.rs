@@ -30,8 +30,9 @@ use crate::window_specs::WindowSurfaceId;
 
 use super::artwork_cache::PortraitArtworkCache;
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, finish_uia_root, push_uia_node,
-    standard_content_rect,
+    HwViewAction, HwViewContext, HwViewSurface, clamped_portrait_grid_viewport,
+    draw_clamped_portrait_grid, draw_localized_title_bar, finish_uia_root, push_close_button_uia,
+    push_uia_node, standard_content_rect,
 };
 
 /// Library entry metadata displayed inside `Games.Window`.
@@ -300,23 +301,53 @@ impl HwViewSurface for GamesLibraryView {
                 None,
             );
         }
-        for (i, item) in self.grid.items.iter().take(15).enumerate() {
-            push_uia_node(
-                store,
-                root_id,
-                &mut children,
-                1720 + i as u64,
-                &format!("Games.Card.{}", item.item.id),
-                &item.item.display_name,
-                UiaControlKind::Button,
-                origin_px,
-                true,
-                None,
-                None,
-                None,
-                None,
-            );
+        let chrome_h = SpacingTokens::TITLE_BAR_HEIGHT + 74.0 + 24.0;
+        let metrics = compute_portrait_grid_metrics(
+            GAMES_WINDOW_COLUMNS,
+            GAMES_WINDOW_DEFAULT_ROWS,
+            ctx.max_work_height_dip() as f64,
+            chrome_h as f64,
+        );
+        let avail_grid_h = metrics.viewport_height_dip as f32;
+        let (visible_rows, scroll_row) = clamped_portrait_grid_viewport(&self.grid, avail_grid_h);
+        let row_range =
+            self.grid
+                .layout
+                .visible_row_range(scroll_row, visible_rows, self.grid.total_rows());
+        let cols = self.grid.layout.columns.max(1);
+        let mut slot_i = 0u64;
+        for row in row_range {
+            for col in 0..cols {
+                let idx = row * cols + col;
+                let Some(item) = self.grid.items.get(idx) else {
+                    break;
+                };
+                push_uia_node(
+                    store,
+                    root_id,
+                    &mut children,
+                    1720 + slot_i,
+                    &format!("Games.Card.{}", item.item.id),
+                    &item.item.display_name,
+                    UiaControlKind::Button,
+                    origin_px,
+                    true,
+                    None,
+                    None,
+                    None,
+                    None,
+                );
+                slot_i += 1;
+            }
         }
+        push_close_button_uia(
+            store,
+            root_id,
+            &mut children,
+            automation_ids::games::WINDOW,
+            ctx,
+            origin_px,
+        );
         finish_uia_root(
             store,
             root_id,
@@ -341,7 +372,14 @@ impl HwViewSurface for GamesLibraryView {
             bounds.width,
             SpacingTokens::TITLE_BAR_HEIGHT,
         );
-        self.title_bar.draw(canvas, bar, theme, loc)?;
+        draw_localized_title_bar(
+            &self.title_bar,
+            canvas,
+            bar,
+            theme,
+            loc,
+            ctx.tr(StringKey::Games),
+        )?;
 
         // Toolbar card: Search | Sort | Import | Add Game | Settings gear
         let toolbar = standard_content_rect(bounds, bar.bottom() + 10.0, 56.0);
@@ -411,7 +449,8 @@ impl HwViewSurface for GamesLibraryView {
                 None,
             )?;
         } else {
-            self.grid.draw(canvas, grid_origin, theme, loc)?;
+            let avail_h = (bounds.bottom() - grid_origin.y).max(0.0);
+            draw_clamped_portrait_grid(&self.grid, canvas, grid_origin, avail_h, theme, loc)?;
         }
 
         // Anchored Library Settings popover
@@ -486,5 +525,28 @@ mod tests {
 
         view.on_hidden();
         assert!(!view.artwork_cache.is_active());
+    }
+
+    #[test]
+    fn uia_tracks_scrolled_realized_rows_and_work_area_clamps_whole_rows() {
+        let mut view = GamesLibraryView::new();
+        view.set_games(sample_games(20));
+        view.grid.scroll_row = 1;
+        let ctx = HwViewContext {
+            work_area: PxRect::new(0, 0, 1280, 720),
+            ..Default::default()
+        };
+        let (vis_rows, clamped_scroll) = clamped_portrait_grid_viewport(&view.grid, 560.0);
+        assert_eq!(vis_rows, 2);
+        assert_eq!(clamped_scroll, 1);
+
+        let mut store = UiaTreeStore::new(Default::default(), 1);
+        view.register_uia(&mut store, &ctx, PxRect::new(0, 0, 920, 680));
+        // Realized cards start at row 1 (index 5 = "id-5"), NOT row 0 ("id-0").
+        assert_eq!(
+            store.get(1720).map(|n| n.automation_id.as_str()),
+            Some("Games.Card.id-5")
+        );
+        assert!(store.get(1730).is_none());
     }
 }

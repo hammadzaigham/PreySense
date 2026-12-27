@@ -25,8 +25,8 @@ use crate::fan_editor_state::{DISABLED_TRIP_CELSIUS, clamp_stage_11_ceiling};
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, NativeEcStageRecord, finish_uia_root,
-    push_uia_node, standard_content_rect,
+    HwViewAction, HwViewContext, HwViewSurface, NativeEcStageRecord, draw_localized_title_bar,
+    finish_uia_root, push_close_button_uia, push_uia_node, standard_content_rect,
 };
 
 /// Firmware qualification gate controlling Stage 11 independent ceiling editability.
@@ -131,6 +131,12 @@ impl NativeEcStageEditorView {
             });
         }
         stages.truncate(12);
+        if firmware_profile == NativeStageFirmwareProfile::QualifiedPhn16s71Ec108
+            && let Some(term) = stages.get_mut(11)
+        {
+            term.cpu_target_rpm = clamp_stage_11_ceiling(term.cpu_target_rpm, max_cpu);
+            term.gpu_target_rpm = clamp_stage_11_ceiling(term.gpu_target_rpm, max_gpu);
+        }
 
         let mut transition_delay_slider =
             SettingSliderRow::new("Transition Delay", 0.0, 254.0, 0.0);
@@ -320,24 +326,43 @@ impl NativeEcStageEditorView {
         }
     }
 
+    pub fn select_stage(&mut self, index: usize) {
+        if self.stages.is_empty() {
+            return;
+        }
+        let clamped = index.min(self.stages.len() - 1);
+        self.selected_index = clamped;
+        let delay = decode_delay_seconds(self.stages[clamped].transition_counter_raw);
+        self.transition_delay_slider
+            .set_value_from_code(delay.min(254) as f64);
+    }
+
     pub fn click_save(&mut self) {
         self.validation_error = None;
-        let (custom_cpu, custom_gpu) =
-            if self.firmware_profile == NativeStageFirmwareProfile::QualifiedPhn16s71Ec108 {
-                let term = &self.stages[11];
-                (
-                    (term.cpu_target_rpm != self.factory_max_cpu_rpm).then_some(
-                        clamp_stage_11_ceiling(term.cpu_target_rpm, self.factory_max_cpu_rpm),
-                    ),
-                    (term.gpu_target_rpm != self.factory_max_gpu_rpm).then_some(
-                        clamp_stage_11_ceiling(term.gpu_target_rpm, self.factory_max_gpu_rpm),
-                    ),
-                )
-            } else {
-                (None, None)
-            };
+        let (max_cpu, max_gpu) = self.normal_stage_ceilings();
+        let (custom_cpu, custom_gpu) = if self.firmware_profile
+            == NativeStageFirmwareProfile::QualifiedPhn16s71Ec108
+            && let Some(term) = self.stages.get(11)
+        {
+            let eff_cpu = clamp_stage_11_ceiling(term.cpu_target_rpm, self.factory_max_cpu_rpm);
+            let eff_gpu = clamp_stage_11_ceiling(term.gpu_target_rpm, self.factory_max_gpu_rpm);
+            (
+                (eff_cpu != self.factory_max_cpu_rpm).then_some(eff_cpu),
+                (eff_gpu != self.factory_max_gpu_rpm).then_some(eff_gpu),
+            )
+        } else {
+            (None, None)
+        };
+        let end = self.stages.len().min(11);
+        let mut writable = self.stages[..end].to_vec();
+        if self.firmware_profile == NativeStageFirmwareProfile::QualifiedPhn16s71Ec108 {
+            for s in &mut writable {
+                s.cpu_target_rpm = clamp_stage_11_ceiling(s.cpu_target_rpm, max_cpu);
+                s.gpu_target_rpm = clamp_stage_11_ceiling(s.gpu_target_rpm, max_gpu);
+            }
+        }
         self.pending_actions.push(HwViewAction::SaveNativeEcStages {
-            stages: self.stages[..11].to_vec(),
+            stages: writable,
             custom_cpu_ceiling_rpm: custom_cpu,
             custom_gpu_ceiling_rpm: custom_gpu,
         });
@@ -449,6 +474,12 @@ impl HwViewSurface for NativeEcStageEditorView {
                 None,
             );
         }
+        let delay_sec = decode_delay_seconds(stage.transition_counter_raw);
+        let delay_text = if delay_sec == 0 {
+            ctx.tr(StringKey::Off).to_string()
+        } else {
+            format!("{delay_sec} s")
+        };
         push_uia_node(
             store,
             root_id,
@@ -459,19 +490,39 @@ impl HwViewSurface for NativeEcStageEditorView {
             UiaControlKind::Slider,
             origin_px,
             perms.transition_delay,
-            Some(format!(
-                "{} s",
-                decode_delay_seconds(stage.transition_counter_raw)
-            )),
+            Some(delay_text),
             None,
             Some(UiaRangeState {
-                value: decode_delay_seconds(stage.transition_counter_raw) as f64,
+                value: delay_sec as f64,
                 min: 0.0,
                 max: 254.0,
                 small_change: 1.0,
                 large_change: 10.0,
             }),
             None,
+        );
+        push_uia_node(
+            store,
+            root_id,
+            &mut children,
+            1411,
+            "Fans.NativeSaveButton",
+            ctx.tr(StringKey::Save),
+            UiaControlKind::Button,
+            origin_px,
+            true,
+            None,
+            None,
+            None,
+            None,
+        );
+        push_close_button_uia(
+            store,
+            root_id,
+            &mut children,
+            automation_ids::fans::NATIVE_ADVANCED_WINDOW,
+            ctx,
+            origin_px,
         );
         finish_uia_root(
             store,
@@ -497,7 +548,14 @@ impl HwViewSurface for NativeEcStageEditorView {
             bounds.width,
             SpacingTokens::TITLE_BAR_HEIGHT,
         );
-        self.title_bar.draw(canvas, bar, theme, loc)?;
+        draw_localized_title_bar(
+            &self.title_bar,
+            canvas,
+            bar,
+            theme,
+            loc,
+            ctx.tr(StringKey::Advanced_Stage_Editor),
+        )?;
 
         let table_rect = standard_content_rect(
             bounds,
@@ -582,7 +640,12 @@ impl HwViewSurface for NativeEcStageEditorView {
             )?;
         }
         fy += 42.0;
-        self.transition_delay_slider.draw(
+        let mut delay_slider = self.transition_delay_slider.clone();
+        delay_slider.title = ctx.tr(StringKey::Native_Transition_Delay).to_string();
+        delay_slider.zero_value_text = Some(ctx.tr(StringKey::Off).to_string());
+        delay_slider.set_value_from_code(decode_delay_seconds(stage.transition_counter_raw) as f64);
+        delay_slider.state.disabled = !perms.transition_delay;
+        delay_slider.draw(
             canvas,
             DipRect::new(table_rect.x, fy, table_rect.width, 20.0),
             DipRect::new(table_rect.x, fy + 20.0, table_rect.width, 30.0),
@@ -590,10 +653,10 @@ impl HwViewSurface for NativeEcStageEditorView {
             loc,
         )?;
 
+        let mut save_btn = preysense_ui::controls::Button::primary(ctx.tr(StringKey::Save));
+        save_btn.automation_id = "Fans.NativeSaveButton".to_string();
         let footer = WindowFooterSurface {
-            buttons: vec![preysense_ui::controls::Button::primary(
-                ctx.tr(StringKey::Save),
-            )],
+            buttons: vec![save_btn],
         };
         let fh = WindowFooterSurface::desired_height();
         let fr = standard_content_rect(
@@ -647,5 +710,50 @@ mod tests {
         assert!(!other.set_stage_rpm(11, Some(4000), Some(4000)));
         assert_eq!(other.stages[11].cpu_target_rpm, 6800);
         assert_eq!(other.stages[11].gpu_target_rpm, 6400);
+    }
+
+    #[test]
+    fn save_clamps_preloaded_stages_and_overrange_terminal_and_syncs_delay() {
+        let mut stages: Vec<NativeEcStageRecord> = (0..12)
+            .map(|i| NativeEcStageRecord {
+                cpu_rise_c: 40 + i,
+                cpu_fall_c: 38 + i,
+                cpu_target_rpm: if i == 11 { 9999 } else { 6500 },
+                gpu_rise_c: 40 + i,
+                gpu_fall_c: 38 + i,
+                gpu_target_rpm: if i == 11 { 5000 } else { 6200 },
+                transition_counter_raw: if i == 3 { 12 } else { 0xFF },
+                filter_enabled: false,
+            })
+            .collect();
+        stages[10].cpu_target_rpm = 7500;
+        let mut view = NativeEcStageEditorView::new(
+            NativeStageFirmwareProfile::QualifiedPhn16s71Ec108,
+            6800,
+            6400,
+            stages,
+        );
+        // Out-of-range terminal CPU RPM clamped to factory max (6800).
+        assert_eq!(view.stages[11].cpu_target_rpm, 6800);
+        assert_eq!(view.stages[11].gpu_target_rpm, 5000);
+
+        view.select_stage(3);
+        assert_eq!(view.transition_delay_slider.draft_value, 12.0);
+
+        view.click_save();
+        match view.drain_actions().pop().expect("save emitted") {
+            HwViewAction::SaveNativeEcStages {
+                stages,
+                custom_cpu_ceiling_rpm,
+                custom_gpu_ceiling_rpm,
+            } => {
+                assert_eq!(stages.len(), 11);
+                assert_eq!(stages[10].cpu_target_rpm, 6800);
+                assert_eq!(stages[10].gpu_target_rpm, 5000);
+                assert_eq!(custom_cpu_ceiling_rpm, None);
+                assert_eq!(custom_gpu_ceiling_rpm, Some(5000));
+            }
+            other => panic!("unexpected action: {other:?}"),
+        }
     }
 }
