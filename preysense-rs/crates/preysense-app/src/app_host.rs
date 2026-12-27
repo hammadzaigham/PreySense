@@ -881,12 +881,16 @@ impl AppRuntimeCore {
     }
 
     fn sync_game_watcher_lifecycle(&mut self) {
-        let profiles = self.store.snapshot().games.profiles.clone();
-        self.game_matcher = build_game_matcher(&profiles);
+        let (has_profiles, matcher) = self.store.read(|cfg| {
+            (
+                !cfg.games.profiles.is_empty(),
+                build_game_matcher(&cfg.games.profiles),
+            )
+        });
+        self.game_matcher = matcher;
         if self.simulate_mode {
             return;
         }
-        let has_profiles = !profiles.is_empty();
         if has_profiles && self.game_hook.is_none() {
             match ForegroundWinEventHook::install() {
                 Ok(hook) => self.game_hook = Some(hook),
@@ -1138,23 +1142,25 @@ impl AppRuntimeCore {
     }
 
     fn resolve_theme(&self) -> ThemeTokens {
-        let cfg = self.store.snapshot();
-        let custom = cfg
-            .general
-            .custom_theme
-            .as_ref()
-            .map(|p| CustomThemePalette {
-                background: p.background.clone(),
-                surface: p.surface.clone(),
-                control: p.control.clone(),
-                text: p.text.clone(),
-                secondary: p.secondary.clone(),
-                border: p.border.clone(),
-                accent: p.accent.clone(),
-            });
-        let glass_accent = (cfg.general.accent_mode == AccentColorMode::Custom)
-            .then(|| Rgba::from_hex(&cfg.general.custom_accent_color))
-            .flatten();
+        let (custom, glass_accent) = self.store.read(|cfg| {
+            let custom = cfg
+                .general
+                .custom_theme
+                .as_ref()
+                .map(|p| CustomThemePalette {
+                    background: p.background.clone(),
+                    surface: p.surface.clone(),
+                    control: p.control.clone(),
+                    text: p.text.clone(),
+                    secondary: p.secondary.clone(),
+                    border: p.border.clone(),
+                    accent: p.accent.clone(),
+                });
+            let glass_accent = (cfg.general.accent_mode == AccentColorMode::Custom)
+                .then(|| Rgba::from_hex(&cfg.general.custom_accent_color))
+                .flatten();
+            (custom, glass_accent)
+        });
         let allow_glass =
             is_glass_backdrop_supported() && self.preferred_backdrop != BackdropMode::Solid;
         ThemeTokens::resolve(self.state.theme, custom.as_ref(), glass_accent, allow_glass)
@@ -1189,14 +1195,13 @@ impl AppRuntimeCore {
 
     fn submit_lighting_device_from_config(&mut self, device: LightingTargetDevice) {
         let device_key = device_lighting_key(device);
-        let settings = self
-            .store
-            .snapshot()
-            .lighting
-            .devices
-            .get(device_key)
-            .cloned()
-            .unwrap_or_default();
+        let settings = self.store.read(|cfg| {
+            cfg.lighting
+                .devices
+                .get(device_key)
+                .cloned()
+                .unwrap_or_default()
+        });
         if let Some(host) = self.ensure_lighting_host() {
             if settings.enabled {
                 let _ = host.submit(LightingHostCommand::ApplyDevice {
@@ -1212,7 +1217,12 @@ impl AppRuntimeCore {
     }
 
     fn build_diagnostics_report(&self) -> HardwareDiagnosticsReport {
-        let cfg = self.store.snapshot();
+        let (mode_brightness, backlight_timeout) = self.store.read(|cfg| {
+            (
+                cfg.lighting.mode_brightness as i32,
+                cfg.lighting.keyboard.backlight_timeout_seconds as i32,
+            )
+        });
         let (model, bios, board, ec, driver_status, capabilities, warnings) = match &self.backend {
             HardwareBackendSlot::Simulator(sim) => (
                 format!("Simulator ({:?})", sim.scenario),
@@ -1292,8 +1302,8 @@ impl AppRuntimeCore {
             }
         };
         let lighting_ec = LightingEcDiagnosticsSection {
-            configured_rgb_brightness: Some(cfg.lighting.mode_brightness as i32),
-            backlight_timeout_seconds: Some(cfg.lighting.keyboard.backlight_timeout_seconds as i32),
+            configured_rgb_brightness: Some(mode_brightness),
+            backlight_timeout_seconds: Some(backlight_timeout),
             ..Default::default()
         };
 
@@ -1377,9 +1387,12 @@ impl AppRuntimeCore {
         }
         let (tx, rx) = mpsc::channel();
         self.update_check_rx = Some(rx);
-        let cfg = self.store.snapshot();
-        let skipped = cfg.general.skipped_update_version.as_option().cloned();
-        let freq = cfg.general.update_check_frequency;
+        let (skipped, freq) = self.store.read(|cfg| {
+            (
+                cfg.general.skipped_update_version.as_option().cloned(),
+                cfg.general.update_check_frequency,
+            )
+        });
         let _ = std::thread::Builder::new()
             .name("preysense-update-check".to_owned())
             .spawn(move || {
