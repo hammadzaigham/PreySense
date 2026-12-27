@@ -264,7 +264,7 @@ impl DashboardView {
             disp_inner_h += 20.0;
         }
         if self.snapshot.has_pending_refresh_rate {
-            disp_inner_h += 68.0;
+            disp_inner_h += 8.0 + SpacingTokens::STANDARD_ACTION_HEIGHT;
         }
         let disp_h = card_pad * 2.0 + disp_inner_h;
         let display_card_rel = DipRect::new(pad_x, y, card_w, disp_h);
@@ -396,17 +396,17 @@ impl DashboardView {
         }
         let (refresh_confirm_revert, refresh_confirm_keep) =
             if self.snapshot.has_pending_refresh_rate {
-                let btn_y = dy + 34.0;
-                let bw = 96.0_f32;
+                let row_y = dy + 8.0;
+                let bw = 92.0_f32;
                 let keep = DipRect::new(
                     display_card.right() - card_pad - bw,
-                    btn_y,
+                    row_y,
                     bw,
                     SpacingTokens::STANDARD_ACTION_HEIGHT,
                 );
                 let rev = DipRect::new(
                     keep.x - 6.0 - bw,
-                    btn_y,
+                    row_y,
                     bw,
                     SpacingTokens::STANDARD_ACTION_HEIGHT,
                 );
@@ -825,11 +825,12 @@ impl NativeView for DashboardView {
         if let (Some(rev), Some(keep)) =
             (layout.refresh_confirm_revert, layout.refresh_confirm_keep)
         {
+            let msg_left = layout.display_card.x + SpacingTokens::CARD_PADDING;
             let msg_r = DipRect::new(
-                layout.display_card.x + SpacingTokens::CARD_PADDING,
-                layout.refresh_combo_rect.bottom() + 24.0,
-                layout.display_card.width - SpacingTokens::CARD_PADDING * 2.0,
-                20.0,
+                msg_left,
+                rev.y,
+                (rev.x - 10.0 - msg_left).max(0.0),
+                rev.height,
             );
             draw_wrapped_text(
                 canvas,
@@ -1185,6 +1186,35 @@ mod tests {
                 .value
                 .as_deref(),
             Some("+12.5 W")
+        );
+    }
+
+    #[test]
+    fn refresh_rate_confirmation_shares_single_compact_row() {
+        let ctx = ViewContext::new(
+            WindowSurfaceId::Dashboard,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        let base = DashboardView::default();
+        let pending = DashboardView::new(DashboardSnapshot {
+            has_pending_refresh_rate: true,
+            display_status: Some("External display".to_owned()),
+            ..Default::default()
+        });
+        let (base_size, _) = base.compute_layout(&ctx, 900.0);
+        let (pending_size, layout) = pending.compute_layout(&ctx, 900.0);
+        let rev = layout.refresh_confirm_revert.expect("revert rect");
+        let keep = layout.refresh_confirm_keep.expect("keep rect");
+        assert_eq!(rev.y, keep.y);
+        assert_eq!(rev.height, SpacingTokens::STANDARD_ACTION_HEIGHT);
+        assert_eq!(keep.height, SpacingTokens::STANDARD_ACTION_HEIGHT);
+        assert!(rev.right() < keep.x);
+        assert!(rev.y >= layout.refresh_combo_rect.bottom());
+        assert!(keep.bottom() <= layout.display_card.bottom());
+        assert!(
+            pending_size.height - base_size.height <= 64.0,
+            "single confirm row should stay compact alongside status text"
         );
     }
 
