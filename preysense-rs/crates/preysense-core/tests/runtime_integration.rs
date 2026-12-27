@@ -1468,6 +1468,11 @@ fn sleep_resume_and_shutdown_preserve_external_driver_and_release_lighting() {
         }))
     });
     sub.lighting.set_effect(Box::new(SpectrumEffect::default()));
+    sub.oem_lighting = Some(Arc::new(
+        preysense_lighting::devices::OemLightingController::new(
+            preysense_lighting::devices::LightingControllerBackends::default(),
+        ),
+    ));
 
     let mut rt = make_runtime(make_phn16s71_config(clock), sub);
 

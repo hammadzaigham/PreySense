@@ -69,6 +69,7 @@ use preysense_gpu::power_gate::{
     WindowsPowerStateProvider,
 };
 use preysense_gpu::raw_rm::{RuntimeRecovery, RuntimeTransport};
+use preysense_lighting::devices::OemLightingController;
 use preysense_lighting::transports::transport_gate;
 use preysense_lighting::{EngineTickOutcome, UnifiedLightingEngine};
 use preysense_platform::com::ComGuard;
@@ -978,6 +979,7 @@ pub struct RuntimeSubsystems {
 
     // preysense-lighting
     pub lighting: UnifiedLightingEngine,
+    pub oem_lighting: Option<Arc<OemLightingController>>,
 
     // preysense-platform
     pub wmi_session: Option<Box<dyn SendWmiSession>>,
@@ -1006,6 +1008,7 @@ impl fmt::Debug for RuntimeSubsystems {
             .field("has_gpu_power_cap", &self.gpu_power_cap.is_some())
             .field("has_dds", &self.dds.is_some())
             .field("lighting_state", &self.lighting.lifecycle_state())
+            .field("has_oem_lighting", &self.oem_lighting.is_some())
             .field("has_wmi", &self.wmi_session.is_some())
             .field("has_battery_service", &self.battery_service.is_some())
             .field("has_display_manager", &self.display_manager.is_some())
@@ -1056,6 +1059,7 @@ impl RuntimeSubsystems {
             gpu_power_cap_factory: None,
             dds,
             lighting: UnifiedLightingEngine::new(),
+            oem_lighting: None,
             wmi_session: None,
             wmi_session_factory: None,
             power_source_reader: Arc::new(read_system_power_source),
@@ -1092,6 +1096,7 @@ impl RuntimeSubsystems {
             gpu_power_cap_factory: None,
             dds: None,
             lighting: UnifiedLightingEngine::new(),
+            oem_lighting: None,
             wmi_session: None,
             wmi_session_factory: None,
             power_source_reader,
@@ -3064,6 +3069,9 @@ impl ProductionHardwareBackend {
             let _ = battery.reconcile_live_firmware_state(true);
         }
 
+        if let Some(controller) = &self.subsystems.oem_lighting {
+            controller.reassert_platform_enablement();
+        }
         if self.baselines.lighting_was_active_before_suspend {
             self.baselines.lighting_was_active_before_suspend = false;
             self.subsystems.lighting.start();
