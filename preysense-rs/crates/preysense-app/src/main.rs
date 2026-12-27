@@ -28,6 +28,7 @@ pub mod mode_toast_state;
 pub mod navigation_focus;
 pub mod overlay_settings_state;
 pub mod personalization_state;
+pub mod services;
 pub mod slider_debounce;
 pub mod startup_task;
 pub mod theme_choices;

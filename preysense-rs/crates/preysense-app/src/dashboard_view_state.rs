@@ -15,7 +15,7 @@ pub const DASHBOARD_GPU_TILE_ORDER: [GpuModeTile; 5] = [
     GpuModeTile::DgpuOnly,
 ];
 
-pub const DASHBOARD_NAV_GRID: [(WindowSurfaceId, &'static str); 6] = [
+pub const DASHBOARD_NAV_GRID: [(WindowSurfaceId, &str); 6] = [
     (WindowSurfaceId::ModeSettings, "Nav_Tuning"),
     (WindowSurfaceId::FanCurve, "Nav_Fans"),
     (WindowSurfaceId::Keyboard, "Nav_Lighting"),
