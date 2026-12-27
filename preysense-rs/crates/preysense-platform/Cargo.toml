@@ -31,6 +31,7 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Imaging",
     "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
     "Win32_Networking_WinHttp",
     "Win32_Security",
     "Win32_Security_Cryptography",
