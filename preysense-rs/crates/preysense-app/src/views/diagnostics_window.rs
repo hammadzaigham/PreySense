@@ -29,8 +29,8 @@ use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
     ControlRecord, NativeView, ViewAction, ViewContext, ViewFrame, draw_capability_badge,
-    draw_scrollbar_if_needed, draw_section_header, draw_title_bar, draw_wrapped_text,
-    footer_rect_for_window, title_bar_close_record, vk,
+    draw_section_header, draw_title_bar, draw_wrapped_text, footer_rect_for_window,
+    title_bar_close_record, vk,
 };
 
 /// Canonical 7 collapsible expander sections matching `DiagnosticsWindow.xaml`.
@@ -139,6 +139,9 @@ pub struct DiagnosticsWindowView {
     scroll: ScrollViewState,
     hovered_id: Option<String>,
     pressed_id: Option<String>,
+    scrollbar_hovered: bool,
+    dragging_scrollbar: bool,
+    scrollbar_drag_offset_y: f32,
 }
 
 impl Default for DiagnosticsWindowView {
@@ -166,6 +169,9 @@ impl DiagnosticsWindowView {
             scroll: ScrollViewState::default(),
             hovered_id: None,
             pressed_id: None,
+            scrollbar_hovered: false,
+            dragging_scrollbar: false,
+            scrollbar_drag_offset_y: 0.0,
         }
     }
 
@@ -425,6 +431,28 @@ impl DiagnosticsWindowView {
         }
     }
 
+    fn scroll_state_for(scroll_y: f32, viewport: DipRect, content_height: f32) -> ScrollViewState {
+        let max_scroll = (content_height - viewport.height).max(0.0);
+        ScrollViewState {
+            scroll_y: scroll_y.clamp(0.0, max_scroll),
+            viewport_height: viewport.height,
+            content_height,
+        }
+    }
+
+    fn scrollbar_track_rect(viewport: DipRect) -> DipRect {
+        DipRect::new(
+            viewport.right() - 10.0,
+            viewport.y + 4.0,
+            8.0,
+            (viewport.height - 8.0).max(0.0),
+        )
+    }
+
+    fn scrollbar_hit_rect(track: DipRect) -> DipRect {
+        DipRect::new(track.x - 4.0, track.y, track.width + 6.0, track.height)
+    }
+
     fn compute_layout(
         &self,
         ctx: &ViewContext,
@@ -484,7 +512,8 @@ impl DiagnosticsWindowView {
                 .max(0.0),
         );
 
-        let oy = header_rect.bottom() - self.scroll.scroll_y;
+        let sc = Self::scroll_state_for(self.scroll.scroll_y, scroll_viewport, content_height);
+        let oy = header_rect.bottom() - sc.scroll_y;
         for exp in &mut expanders {
             exp.card_rect.y += oy;
             exp.header_rect.y += oy;
@@ -573,15 +602,6 @@ impl NativeView for DiagnosticsWindowView {
             .push(title_bar_close_record(id, frame.title_bar_rect, ctx));
         id += 1;
 
-        frame.controls.push(ControlRecord::button(
-            id,
-            "Diagnostics.BtnRefresh",
-            ctx.tr(StringKey::Refresh),
-            l.refresh_btn,
-            !self.snapshot.is_loading,
-        ));
-        id += 1;
-
         for exp in &l.expanders {
             frame.controls.push(
                 ControlRecord::button(
@@ -622,6 +642,18 @@ impl NativeView for DiagnosticsWindowView {
         ));
         id += 1;
 
+        // Clip scrolled controls so they never steal clicks from fixed header or footer.
+        frame.clip_content_controls(l.scroll_viewport);
+
+        frame.controls.push(ControlRecord::button(
+            id,
+            "Diagnostics.BtnRefresh",
+            ctx.tr(StringKey::Refresh),
+            l.refresh_btn,
+            !self.snapshot.is_loading,
+        ));
+        id += 1;
+
         let has_report = self.snapshot.report.is_some();
         frame.controls.push(ControlRecord::button(
             id,
@@ -658,6 +690,12 @@ impl NativeView for DiagnosticsWindowView {
     ) -> Result<(), RenderError> {
         let (_, l) = self.compute_layout(ctx, frame.window_size.height);
         let cp = SpacingTokens::CARD_PADDING;
+        // Paint an opaque shell backdrop so windows behind Diagnostics never bleed through.
+        let shell_bg = ctx.theme.window_shell_bg.with_alpha(255);
+        canvas.fill_rect(
+            DipRect::new(0.0, 0.0, frame.window_size.width, frame.window_size.height),
+            shell_bg,
+        )?;
         draw_title_bar(
             canvas,
             frame.title_bar_rect,
@@ -844,10 +882,41 @@ impl NativeView for DiagnosticsWindowView {
         clear_btn.draw(canvas, l.clear_logs_btn, &ctx.theme, ctx.locale.code())?;
 
         canvas.pop_clip();
-        let mut sc = self.scroll;
-        sc.viewport_height = l.scroll_viewport.height;
-        sc.content_height = l.content_height;
-        draw_scrollbar_if_needed(canvas, l.scroll_viewport, sc, ctx)?;
+        let sc = Self::scroll_state_for(self.scroll.scroll_y, l.scroll_viewport, l.content_height);
+        if sc.max_scroll() > 0.5 {
+            let track = Self::scrollbar_track_rect(l.scroll_viewport);
+            canvas.fill_rounded_rect(
+                track,
+                RadiiTokens::SCROLLBAR_THUMB,
+                ctx.theme.control_track.with_alpha(90),
+            )?;
+            sc.draw_scrollbar(
+                canvas,
+                track,
+                &ctx.theme,
+                self.dragging_scrollbar,
+                self.scrollbar_hovered,
+            )?;
+        }
+
+        // Clear the entire footer region opaquely and separate it from scrolled content.
+        let footer_band_y = l.scroll_viewport.bottom();
+        canvas.fill_rect(
+            DipRect::new(
+                0.0,
+                footer_band_y,
+                frame.window_size.width,
+                (frame.window_size.height - footer_band_y).max(0.0),
+            ),
+            shell_bg,
+        )?;
+        canvas.draw_line(
+            DipPoint::new(0.0, footer_band_y),
+            DipPoint::new(frame.window_size.width, footer_band_y),
+            ctx.theme.border_main,
+            1.0,
+            false,
+        )?;
 
         // Footer: Run / Copy Sanitized / Export Sanitized
         let has_report = self.snapshot.report.is_some();
@@ -865,14 +934,47 @@ impl NativeView for DiagnosticsWindowView {
     }
 
     fn handle_pointer_move(&mut self, pt: DipPoint, ctx: &ViewContext) -> bool {
-        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
-        let next = frame.hit_control(pt).map(|c| c.automation_id.clone());
-        if next != self.hovered_id {
-            self.hovered_id = next;
-            true
-        } else {
-            false
+        let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
+        let sc = Self::scroll_state_for(self.scroll.scroll_y, l.scroll_viewport, l.content_height);
+        let track = Self::scrollbar_track_rect(l.scroll_viewport);
+        let hit_track = Self::scrollbar_hit_rect(track);
+
+        if self.dragging_scrollbar {
+            let Some(thumb) = sc.thumb_rect(track) else {
+                self.dragging_scrollbar = false;
+                self.scrollbar_hovered = false;
+                return true;
+            };
+            let travel = (track.height - thumb.height).max(0.0);
+            let max_scroll = sc.max_scroll();
+            if travel > 0.0 && max_scroll > 0.0 {
+                let target_thumb_y =
+                    (pt.y - self.scrollbar_drag_offset_y).clamp(track.y, track.y + travel);
+                let next_scroll_y =
+                    ((target_thumb_y - track.y) / travel * max_scroll).clamp(0.0, max_scroll);
+                let changed = (next_scroll_y - self.scroll.scroll_y).abs() > 0.05;
+                self.scroll = ScrollViewState {
+                    scroll_y: next_scroll_y,
+                    viewport_height: l.scroll_viewport.height,
+                    content_height: l.content_height,
+                };
+                self.scrollbar_hovered = true;
+                return changed;
+            }
+            return false;
         }
+
+        let next_sb_hover = sc.thumb_rect(track).is_some() && hit_track.contains(pt);
+        let next = if next_sb_hover {
+            None
+        } else {
+            let frame = self.build_frame(ctx, ctx.max_work_height_dip);
+            frame.hit_control(pt).map(|c| c.automation_id.clone())
+        };
+        let changed = next != self.hovered_id || next_sb_hover != self.scrollbar_hovered;
+        self.hovered_id = next;
+        self.scrollbar_hovered = next_sb_hover;
+        changed
     }
 
     fn handle_pointer_down(
@@ -882,6 +984,32 @@ impl NativeView for DiagnosticsWindowView {
         ctx: &ViewContext,
     ) -> Vec<ViewAction> {
         if button == MouseButton::Left {
+            let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
+            let sc =
+                Self::scroll_state_for(self.scroll.scroll_y, l.scroll_viewport, l.content_height);
+            let track = Self::scrollbar_track_rect(l.scroll_viewport);
+            let hit_track = Self::scrollbar_hit_rect(track);
+            if let Some(thumb) = sc.thumb_rect(track)
+                && hit_track.contains(pt)
+            {
+                self.scroll = sc;
+                self.dragging_scrollbar = true;
+                self.scrollbar_hovered = true;
+                self.pressed_id = None;
+                if pt.y >= thumb.y && pt.y <= thumb.bottom() {
+                    self.scrollbar_drag_offset_y = pt.y - thumb.y;
+                } else {
+                    let travel = (track.height - thumb.height).max(0.0);
+                    let max_scroll = sc.max_scroll();
+                    if travel > 0.0 && max_scroll > 0.0 {
+                        let target_y = (pt.y - thumb.height * 0.5).clamp(track.y, track.y + travel);
+                        self.scroll.scroll_y =
+                            ((target_y - track.y) / travel * max_scroll).clamp(0.0, max_scroll);
+                    }
+                    self.scrollbar_drag_offset_y = thumb.height * 0.5;
+                }
+                return Vec::new();
+            }
             let frame = self.build_frame(ctx, ctx.max_work_height_dip);
             self.pressed_id = frame.hit_control(pt).map(|c| c.automation_id.clone());
         }
@@ -894,6 +1022,16 @@ impl NativeView for DiagnosticsWindowView {
         button: MouseButton,
         ctx: &ViewContext,
     ) -> Vec<ViewAction> {
+        if self.dragging_scrollbar {
+            self.dragging_scrollbar = false;
+            let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
+            let sc =
+                Self::scroll_state_for(self.scroll.scroll_y, l.scroll_viewport, l.content_height);
+            let track = Self::scrollbar_track_rect(l.scroll_viewport);
+            self.scrollbar_hovered =
+                sc.thumb_rect(track).is_some() && Self::scrollbar_hit_rect(track).contains(pt);
+            return Vec::new();
+        }
         let pressed = self.pressed_id.take();
         if button != MouseButton::Left {
             return Vec::new();
@@ -937,6 +1075,12 @@ impl NativeView for DiagnosticsWindowView {
             if id == auto_id {
                 let next = !self.expansion.is_expanded(section);
                 self.expansion.set_expanded(section, next);
+                let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
+                self.scroll = Self::scroll_state_for(
+                    self.scroll.scroll_y,
+                    l.scroll_viewport,
+                    l.content_height,
+                );
                 return vec![ViewAction::ToggleDiagnosticsSection(section)];
             }
         }
@@ -1082,5 +1226,132 @@ mod tests {
         assert!(!win.has_hwnd());
         assert!(!win.has_graphics_surface());
         assert!(!win.is_visible());
+    }
+
+    #[test]
+    fn diagnostics_window_actions_clipping_and_scrollbar_drag() {
+        let mut ctx = ViewContext::new(
+            WindowSurfaceId::Diagnostics,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        ctx.max_work_height_dip = 420.0;
+
+        let report = HardwareDiagnosticsReport {
+            manufacturer: "Acer".to_string(),
+            model: "Predator".to_string(),
+            bios_version: "1.0".to_string(),
+            motherboard: "Board".to_string(),
+            ec_firmware_version: "1.08".to_string(),
+            windows_version: "11".to_string(),
+            preysense_version: "4.0.0".to_string(),
+            cpu_model: "Core Ultra".to_string(),
+            gpu_models: vec!["RTX".to_string()],
+            driver_status: "OK".to_string(),
+            active_performance_mode: "Balanced".to_string(),
+            power_source: "AC".to_string(),
+            capabilities: Vec::new(),
+            runtime_warnings: Vec::new(),
+            failures: Vec::new(),
+            cpu_power: Default::default(),
+            gpu_display: Default::default(),
+            fans_thermal: Default::default(),
+            battery_ac: Default::default(),
+            lighting_ec: Default::default(),
+            commit_revision: String::new(),
+            supported_performance_modes: Vec::new(),
+            generated_at_utc: String::new(),
+            telemetry_backend: None,
+            ec_compatibility_profile: None,
+        };
+        let mut view = DiagnosticsWindowView::new(DiagnosticsSnapshot {
+            report: Some(report),
+            ..Default::default()
+        });
+
+        let frame = view.build_frame(&ctx, ctx.max_work_height_dip);
+        assert_eq!(frame.window_size.height, 420.0);
+        let vp = frame.scroll_viewport.unwrap();
+        assert!(frame.content_height > vp.height);
+
+        // Fixed header Refresh button and footer buttons hit-test cleanly at top scroll.
+        let click = |v: &mut DiagnosticsWindowView, aid: &str| {
+            let f = v.build_frame(&ctx, ctx.max_work_height_dip);
+            let r = f.find_control(aid).unwrap().rect;
+            let p = DipPoint::new(r.center_x(), r.center_y());
+            let _ = v.handle_pointer_down(p, MouseButton::Left, &ctx);
+            v.handle_pointer_up(p, MouseButton::Left, &ctx)
+        };
+
+        assert_eq!(
+            click(&mut view, "Diagnostics.BtnRefresh"),
+            vec![ViewAction::RefreshDiagnostics]
+        );
+        assert_eq!(
+            click(&mut view, "Diagnostics.BtnGenerateReport"),
+            vec![ViewAction::GenerateDiagnosticsReport]
+        );
+        assert_eq!(
+            click(&mut view, "Diagnostics.BtnCopyReport"),
+            vec![ViewAction::CopySanitizedDiagnosticsReport]
+        );
+        assert_eq!(
+            click(&mut view, "Diagnostics.BtnExportReport"),
+            vec![ViewAction::ExportSanitizedDiagnosticsReport]
+        );
+
+        // Scrolled-out logging controls are clipped out while at scroll_y = 0.
+        assert!(
+            frame
+                .find_control("Diagnostics.BtnOpenLogs")
+                .unwrap()
+                .is_offscreen
+        );
+        assert!(
+            frame
+                .find_control("Diagnostics.SwitchDebugLogging")
+                .unwrap()
+                .is_offscreen
+        );
+
+        // Drag scrollbar thumb to the bottom of the track.
+        let track = DiagnosticsWindowView::scrollbar_track_rect(vp);
+        let sc = DiagnosticsWindowView::scroll_state_for(0.0, vp, frame.content_height);
+        let thumb = sc
+            .thumb_rect(track)
+            .expect("thumb visible when overflowing");
+        let start = DipPoint::new(thumb.center_x(), thumb.center_y());
+        let end = DipPoint::new(thumb.center_x(), track.bottom());
+        let _ = view.handle_pointer_down(start, MouseButton::Left, &ctx);
+        assert!(view.dragging_scrollbar);
+        assert!(view.handle_pointer_move(end, &ctx));
+        let _ = view.handle_pointer_up(end, MouseButton::Left, &ctx);
+        assert!(!view.dragging_scrollbar);
+        assert!(
+            (view.scroll.scroll_y - sc.max_scroll()).abs() < 1.0,
+            "expected scroll at max ({}), got {}",
+            sc.max_scroll(),
+            view.scroll.scroll_y
+        );
+
+        // Logging card controls are now visible and emit exact ViewActions.
+        assert_eq!(
+            click(&mut view, "Diagnostics.SwitchDebugLogging"),
+            vec![ViewAction::SetDebugLogging(true)]
+        );
+        assert!(view.snapshot.debug_logging_enabled);
+        assert_eq!(
+            click(&mut view, "Diagnostics.BtnOpenLogs"),
+            vec![ViewAction::OpenLogsFolder]
+        );
+        assert_eq!(
+            click(&mut view, "Diagnostics.BtnClearLogs"),
+            vec![ViewAction::ClearLogs]
+        );
+
+        // Mouse wheel scrolls back up.
+        let before = view.scroll.scroll_y;
+        assert!(view.handle_mouse_wheel(DipPoint::new(200.0, 200.0), 1.0, &ctx));
+        assert!(view.scroll.scroll_y < before);
     }
 }

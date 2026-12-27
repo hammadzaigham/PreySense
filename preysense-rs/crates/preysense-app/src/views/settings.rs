@@ -1,11 +1,10 @@
 //! `Settings.Window` native view (`Width=480`, `SizeToContent="Height"`, `ShowInTaskbar=true`)
 //! matching `SettingsWindow.xaml` and Worker E2 requirements:
-//! - Application: Run on Startup, Start Minimized, Minimize to Tray on Close,
-//!   Language selector (all 7 autonyms), Check for Updates frequency.
+//! - Application: Run on Startup, Language selector (all 7 autonyms),
+//!   Check for Updates frequency.
 //! - Hardware & Battery: Battery Charge Limit (80%/100%), LCD Overdrive (capability-gated),
 //!   USB Power-Off Charging slider (0–30%, step 10 via `SettingSliderRow` + debounce).
-//! - Display & Automatic Performance Mode: AC/Battery auto refresh rate & AC/Battery mode selectors.
-//! - Logging & Config: Debug logging toggle, Export Config (v4 rollback), Reset to Defaults.
+//! - Automatic Performance Mode: AC/Battery default mode selectors.
 //! - Subwindow links: Personalization, Hotkeys, Hardware Diagnostics.
 //! - Inset footer: equal `Check for Updates` and `Quit PreySense` actions (no duplicate version footer).
 
@@ -18,8 +17,8 @@ use preysense_ui::controls::{
     SettingDropdownRow, SettingSliderRow, SettingSwitchRow, WindowFooterSurface,
 };
 use preysense_ui::dpi::{DipPoint, DipRect, DipSize};
-use preysense_ui::renderer::{Canvas, RenderError, TextWeight};
-use preysense_ui::theme::{RadiiTokens, SpacingTokens, TypographyTokens};
+use preysense_ui::renderer::{Canvas, RenderError};
+use preysense_ui::theme::{RadiiTokens, SpacingTokens};
 use preysense_ui::uia::UiaRangeState;
 use preysense_ui::window::MouseButton;
 
@@ -90,8 +89,6 @@ struct SettingsLayout {
     footer_rect: DipRect,
     app_card: DipRect,
     run_on_startup: DipRect,
-    start_minimized: DipRect,
-    minimize_to_tray: DipRect,
     language_row: DipRect,
     update_freq_row: DipRect,
     hw_card: DipRect,
@@ -103,12 +100,6 @@ struct SettingsLayout {
     auto_header: DipRect,
     battery_mode_row: DipRect,
     ac_mode_row: DipRect,
-    battery_refresh_row: DipRect,
-    ac_refresh_row: DipRect,
-    diag_card: DipRect,
-    debug_log_row: DipRect,
-    export_config_row: DipRect,
-    reset_config_row: DipRect,
     links_card: DipRect,
     personalization_row: DipRect,
     hotkeys_row: DipRect,
@@ -186,13 +177,6 @@ impl SettingsWindowView {
         }
     }
 
-    fn refresh_label(&self, hz: Option<u32>, ctx: &ViewContext) -> String {
-        match hz {
-            Some(v) => format!("{v} Hz"),
-            None => ctx.tr(StringKey::Disabled).to_string(),
-        }
-    }
-
     fn compute_layout(
         &self,
         ctx: &ViewContext,
@@ -208,8 +192,8 @@ impl SettingsWindowView {
 
         let mut y = 8.0_f32;
 
-        // Card 1: Application (5 rows)
-        let app_h = cp * 2.0 + row_h * 5.0;
+        // Card 1: Application (3 rows)
+        let app_h = cp * 2.0 + row_h * 3.0;
         let app_rel = DipRect::new(pad_x, y, card_w, app_h);
         y += app_h + gap;
 
@@ -225,17 +209,12 @@ impl SettingsWindowView {
         let hw_rel = DipRect::new(pad_x, y, card_w, hw_h);
         y += hw_h + gap;
 
-        // Card 3: Automatic Performance Mode & Auto Refresh Rate
-        let auto_h = cp * 2.0 + 24.0 + row_h * 4.0;
+        // Card 3: Automatic Performance Mode (2 rows)
+        let auto_h = cp * 2.0 + 24.0 + row_h * 2.0;
         let auto_rel = DipRect::new(pad_x, y, card_w, auto_h);
         y += auto_h + gap;
 
-        // Card 4: Logging & Configuration
-        let diag_h = cp * 2.0 + row_h * 3.0;
-        let diag_rel = DipRect::new(pad_x, y, card_w, diag_h);
-        y += diag_h + gap;
-
-        // Card 5: Secondary links
+        // Card 4: Secondary links
         let links_h = cp * 2.0 + row_h * 3.0;
         let links_rel = DipRect::new(pad_x, y, card_w, links_h);
         y += links_h + 10.0;
@@ -259,10 +238,6 @@ impl SettingsWindowView {
         let app_card = shift(app_rel);
         let mut ay = app_card.y + cp;
         let run_on_startup = DipRect::new(app_card.x + cp, ay, inner_w, row_h);
-        ay += row_h;
-        let start_minimized = DipRect::new(app_card.x + cp, ay, inner_w, row_h);
-        ay += row_h;
-        let minimize_to_tray = DipRect::new(app_card.x + cp, ay, inner_w, row_h);
         ay += row_h;
         let language_row = DipRect::new(app_card.x + cp, ay, inner_w, row_h);
         ay += row_h;
@@ -293,21 +268,6 @@ impl SettingsWindowView {
         let battery_mode_row = DipRect::new(auto_card.x + cp, my, inner_w, row_h);
         my += row_h;
         let ac_mode_row = DipRect::new(auto_card.x + cp, my, inner_w, row_h);
-        my += row_h;
-        let battery_refresh_row = DipRect::new(auto_card.x + cp, my, inner_w, row_h);
-        my += row_h;
-        let ac_refresh_row = DipRect::new(auto_card.x + cp, my, inner_w, row_h);
-
-        let diag_card = shift(diag_rel);
-        let debug_log_row = DipRect::new(diag_card.x + cp, diag_card.y + cp, inner_w, row_h);
-        let export_config_row =
-            DipRect::new(diag_card.x + cp, diag_card.y + cp + row_h, inner_w, row_h);
-        let reset_config_row = DipRect::new(
-            diag_card.x + cp,
-            diag_card.y + cp + row_h * 2.0,
-            inner_w,
-            row_h,
-        );
 
         let links_card = shift(links_rel);
         let personalization_row =
@@ -337,8 +297,6 @@ impl SettingsWindowView {
                 footer_rect,
                 app_card,
                 run_on_startup,
-                start_minimized,
-                minimize_to_tray,
                 language_row,
                 update_freq_row,
                 hw_card,
@@ -350,12 +308,6 @@ impl SettingsWindowView {
                 auto_header,
                 battery_mode_row,
                 ac_mode_row,
-                battery_refresh_row,
-                ac_refresh_row,
-                diag_card,
-                debug_log_row,
-                export_config_row,
-                reset_config_row,
                 links_card,
                 personalization_row,
                 hotkeys_row,
@@ -396,24 +348,6 @@ impl NativeView for SettingsWindowView {
             l.run_on_startup,
             self.snapshot.run_on_startup,
             self.snapshot.can_change_run_on_startup,
-        ));
-        id += 1;
-        frame.controls.push(ControlRecord::toggle(
-            id,
-            "Settings.StartMinimized",
-            "Start Minimized",
-            l.start_minimized,
-            self.snapshot.start_minimized,
-            true,
-        ));
-        id += 1;
-        frame.controls.push(ControlRecord::toggle(
-            id,
-            "Settings.MinimizeToTray",
-            "Close to Tray",
-            l.minimize_to_tray,
-            self.snapshot.minimize_to_tray_on_close,
-            true,
         ));
         id += 1;
         frame.controls.push(ControlRecord::combo(
@@ -493,50 +427,6 @@ impl NativeView for SettingsWindowView {
             l.ac_mode_row,
             ctx.tr(power_mode_label_key(self.snapshot.ac_default_mode)),
             !self.snapshot.available_modes.is_empty(),
-        ));
-        id += 1;
-        frame.controls.push(ControlRecord::combo(
-            id,
-            "Settings.BatteryAutoRefresh",
-            "Auto Refresh (Battery)",
-            l.battery_refresh_row,
-            self.refresh_label(self.snapshot.battery_auto_refresh_hz, ctx),
-            !self.snapshot.available_refresh_rates_hz.is_empty(),
-        ));
-        id += 1;
-        frame.controls.push(ControlRecord::combo(
-            id,
-            "Settings.AcAutoRefresh",
-            "Auto Refresh (AC)",
-            l.ac_refresh_row,
-            self.refresh_label(self.snapshot.ac_auto_refresh_hz, ctx),
-            !self.snapshot.available_refresh_rates_hz.is_empty(),
-        ));
-        id += 1;
-
-        frame.controls.push(ControlRecord::toggle(
-            id,
-            "Settings.DebugLogging",
-            ctx.tr(StringKey::Debug_Logging),
-            l.debug_log_row,
-            self.snapshot.debug_logging_enabled,
-            true,
-        ));
-        id += 1;
-        frame.controls.push(ControlRecord::button(
-            id,
-            "Settings.ExportConfig",
-            ctx.tr(StringKey::Export),
-            l.export_config_row,
-            true,
-        ));
-        id += 1;
-        frame.controls.push(ControlRecord::button(
-            id,
-            "Settings.ResetConfig",
-            ctx.tr(StringKey::Reset_to_Defaults),
-            l.reset_config_row,
-            true,
         ));
         id += 1;
 
@@ -625,32 +515,6 @@ impl NativeView for SettingsWindowView {
             },
         }
         .draw(canvas, l.run_on_startup, &ctx.theme, ctx.locale.code())?;
-        SettingSwitchRow {
-            title: "Start Minimized".to_string(),
-            icon_key: None,
-            warning_tooltip: None,
-            switch: RectangularSwitch {
-                checked: self.snapshot.start_minimized,
-                on_text: None,
-                off_text: None,
-                state: self.state_for("Settings.StartMinimized", true),
-                automation_id: "Settings.StartMinimized".to_string(),
-            },
-        }
-        .draw(canvas, l.start_minimized, &ctx.theme, ctx.locale.code())?;
-        SettingSwitchRow {
-            title: "Close to Tray".to_string(),
-            icon_key: None,
-            warning_tooltip: None,
-            switch: RectangularSwitch {
-                checked: self.snapshot.minimize_to_tray_on_close,
-                on_text: None,
-                off_text: None,
-                state: self.state_for("Settings.MinimizeToTray", true),
-                automation_id: "Settings.MinimizeToTray".to_string(),
-            },
-        }
-        .draw(canvas, l.minimize_to_tray, &ctx.theme, ctx.locale.code())?;
         SettingDropdownRow {
             title: ctx.tr(StringKey::Language).to_string(),
             state_text: String::new(),
@@ -731,7 +595,7 @@ impl NativeView for SettingsWindowView {
             ctx.locale.code(),
         )?;
 
-        // Card 3: Automatic Performance Mode & Auto Refresh Rate
+        // Card 3: Automatic Performance Mode
         canvas.fill_rounded_rect(l.auto_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
         draw_section_header(
             canvas,
@@ -786,99 +650,8 @@ impl NativeView for SettingsWindowView {
             automation_id: "Settings.AcDefaultMode".to_string(),
         }
         .draw(canvas, l.ac_mode_row, &ctx.theme, ctx.locale.code())?;
-        let mut hz_items = vec![ctx.tr(StringKey::Disabled).to_string()];
-        hz_items.extend(
-            self.snapshot
-                .available_refresh_rates_hz
-                .iter()
-                .map(|hz| format!("{hz} Hz")),
-        );
-        let batt_hz_idx = self
-            .snapshot
-            .battery_auto_refresh_hz
-            .and_then(|hz| {
-                self.snapshot
-                    .available_refresh_rates_hz
-                    .iter()
-                    .position(|&v| v == hz)
-                    .map(|i| i + 1)
-            })
-            .unwrap_or(0);
-        let ac_hz_idx = self
-            .snapshot
-            .ac_auto_refresh_hz
-            .and_then(|hz| {
-                self.snapshot
-                    .available_refresh_rates_hz
-                    .iter()
-                    .position(|&v| v == hz)
-                    .map(|i| i + 1)
-            })
-            .unwrap_or(0);
-        SettingDropdownRow {
-            title: "Auto Refresh (Battery)".to_string(),
-            state_text: String::new(),
-            is_overridden: false,
-            items: hz_items.clone(),
-            selected_index: batt_hz_idx,
-            min_dropdown_width: 130.0,
-            popup_open: false,
-            can_reset: false,
-            state: self.state_for(
-                "Settings.BatteryAutoRefresh",
-                !self.snapshot.available_refresh_rates_hz.is_empty(),
-            ),
-            automation_id: "Settings.BatteryAutoRefresh".to_string(),
-        }
-        .draw(canvas, l.battery_refresh_row, &ctx.theme, ctx.locale.code())?;
-        SettingDropdownRow {
-            title: "Auto Refresh (AC)".to_string(),
-            state_text: String::new(),
-            is_overridden: false,
-            items: hz_items,
-            selected_index: ac_hz_idx,
-            min_dropdown_width: 130.0,
-            popup_open: false,
-            can_reset: false,
-            state: self.state_for(
-                "Settings.AcAutoRefresh",
-                !self.snapshot.available_refresh_rates_hz.is_empty(),
-            ),
-            automation_id: "Settings.AcAutoRefresh".to_string(),
-        }
-        .draw(canvas, l.ac_refresh_row, &ctx.theme, ctx.locale.code())?;
 
-        // Card 4: Logging & Configuration
-        canvas.fill_rounded_rect(l.diag_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
-        SettingSwitchRow {
-            title: ctx.tr(StringKey::Debug_Logging).to_string(),
-            icon_key: None,
-            warning_tooltip: None,
-            switch: RectangularSwitch {
-                checked: self.snapshot.debug_logging_enabled,
-                on_text: None,
-                off_text: None,
-                state: self.state_for("Settings.DebugLogging", true),
-                automation_id: "Settings.DebugLogging".to_string(),
-            },
-        }
-        .draw(canvas, l.debug_log_row, &ctx.theme, ctx.locale.code())?;
-        let mut exp_btn = Button::new(ctx.tr(StringKey::Export), ButtonVariant::Standard);
-        exp_btn.state = self.state_for("Settings.ExportConfig", true);
-        SettingActionRow {
-            title: "Export Config (v4)".to_string(),
-            button: exp_btn,
-        }
-        .draw(canvas, l.export_config_row, &ctx.theme, ctx.locale.code())?;
-        let mut rst_btn = Button::subtle_danger(ctx.tr(StringKey::Reset));
-        rst_btn.state = self.state_for("Settings.ResetConfig", true);
-        SettingActionRow {
-            title: ctx.tr(StringKey::Reset_to_Defaults).to_string(),
-            button: rst_btn,
-        }
-        .draw(canvas, l.reset_config_row, &ctx.theme, ctx.locale.code())?;
-
-        // Card 5: Subwindow links
+        // Card 4: Subwindow links
         canvas.fill_rounded_rect(l.links_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
         for (rect, title_key, id) in [
             (
@@ -929,8 +702,6 @@ impl NativeView for SettingsWindowView {
         let footer = WindowFooterSurface {
             buttons: vec![check_btn, quit_btn],
         };
-        let _ = TextWeight::Medium;
-        let _ = TypographyTokens::FONT_SIZE_BODY;
         footer.draw(canvas, l.footer_rect, &ctx.theme, ctx.locale.code())
     }
 
@@ -1009,16 +780,6 @@ impl NativeView for SettingsWindowView {
                 self.snapshot.run_on_startup = !self.snapshot.run_on_startup;
                 vec![ViewAction::SetRunOnStartup(self.snapshot.run_on_startup)]
             }
-            "Settings.StartMinimized" => {
-                self.snapshot.start_minimized = !self.snapshot.start_minimized;
-                vec![ViewAction::SetStartMinimized(self.snapshot.start_minimized)]
-            }
-            "Settings.MinimizeToTray" => {
-                self.snapshot.minimize_to_tray_on_close = !self.snapshot.minimize_to_tray_on_close;
-                vec![ViewAction::SetMinimizeToTrayOnClose(
-                    self.snapshot.minimize_to_tray_on_close,
-                )]
-            }
             crate::automation_ids::personalization::LANGUAGE => {
                 let next_idx = (ctx.locale.index() + 1) % Locale::ALL.len();
                 vec![ViewAction::SetLanguage(Locale::ALL[next_idx])]
@@ -1066,30 +827,6 @@ impl NativeView for SettingsWindowView {
                 self.snapshot.ac_default_mode = next;
                 vec![ViewAction::SetAcDefaultMode(next)]
             }
-            "Settings.BatteryAutoRefresh" => {
-                let next = cycle_optional_hz(
-                    self.snapshot.battery_auto_refresh_hz,
-                    &self.snapshot.available_refresh_rates_hz,
-                );
-                self.snapshot.battery_auto_refresh_hz = next;
-                vec![ViewAction::SetAutoRefreshOnBattery(next)]
-            }
-            "Settings.AcAutoRefresh" => {
-                let next = cycle_optional_hz(
-                    self.snapshot.ac_auto_refresh_hz,
-                    &self.snapshot.available_refresh_rates_hz,
-                );
-                self.snapshot.ac_auto_refresh_hz = next;
-                vec![ViewAction::SetAutoRefreshOnAc(next)]
-            }
-            "Settings.DebugLogging" => {
-                self.snapshot.debug_logging_enabled = !self.snapshot.debug_logging_enabled;
-                vec![ViewAction::SetDebugLogging(
-                    self.snapshot.debug_logging_enabled,
-                )]
-            }
-            "Settings.ExportConfig" => vec![ViewAction::ExportConfigV4],
-            "Settings.ResetConfig" => vec![ViewAction::ResetConfigToDefaults],
             ids::PERSONALIZATION => vec![ViewAction::OpenWindow(WindowSurfaceId::Personalization)],
             ids::HOTKEYS => vec![ViewAction::OpenWindow(WindowSurfaceId::Hotkeys)],
             ids::HARDWARE_DIAGNOSTICS => vec![ViewAction::OpenWindow(WindowSurfaceId::Diagnostics)],
@@ -1132,22 +869,6 @@ impl NativeView for SettingsWindowView {
     }
 }
 
-fn cycle_optional_hz(current: Option<u32>, rates: &[u32]) -> Option<u32> {
-    if rates.is_empty() {
-        return None;
-    }
-    match current {
-        None => Some(rates[0]),
-        Some(cur) => {
-            if let Some(idx) = rates.iter().position(|&r| r == cur) {
-                rates.get(idx + 1).copied()
-            } else {
-                Some(rates[0])
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1167,26 +888,55 @@ mod tests {
         let mut view = SettingsWindowView::default();
         let frame = view.build_frame(&ctx, 1000.0);
         for aid in [
+            "Settings.RunOnStartup",
+            crate::automation_ids::personalization::LANGUAGE,
             ids::UPDATE_FREQUENCY,
+            "Settings.BatteryChargeLimit",
             ids::USB_CHARGING_SLIDER,
+            "Settings.BatteryDefaultMode",
+            "Settings.AcDefaultMode",
             ids::PERSONALIZATION,
             ids::HOTKEYS,
             ids::HARDWARE_DIAGNOSTICS,
             ids::CHECK_UPDATES,
             ids::QUIT,
-            "Settings.DebugLogging",
-            "Settings.ExportConfig",
         ] {
             assert!(frame.find_control(aid).is_some(), "missing {aid}");
         }
+        for removed in [
+            "Settings.StartMinimized",
+            "Settings.MinimizeToTray",
+            "Settings.BatteryAutoRefresh",
+            "Settings.AcAutoRefresh",
+            "Settings.DebugLogging",
+            "Settings.ExportConfig",
+            "Settings.ResetConfig",
+        ] {
+            assert!(
+                frame.find_control(removed).is_none(),
+                "removed control still present: {removed}"
+            );
+        }
 
-        // Toggle debug logging.
-        let dbg_rect = frame.find_control("Settings.DebugLogging").unwrap().rect;
-        let pt = DipPoint::new(dbg_rect.center_x(), dbg_rect.center_y());
+        // Toggle Run on Startup.
+        let run_rect = frame.find_control("Settings.RunOnStartup").unwrap().rect;
+        let pt = DipPoint::new(run_rect.center_x(), run_rect.center_y());
         let _ = view.handle_pointer_down(pt, MouseButton::Left, &ctx);
         assert_eq!(
             view.handle_pointer_up(pt, MouseButton::Left, &ctx),
-            vec![ViewAction::SetDebugLogging(true)]
+            vec![ViewAction::SetRunOnStartup(true)]
+        );
+
+        // Toggle Battery Charge Limit.
+        let charge_rect = frame
+            .find_control("Settings.BatteryChargeLimit")
+            .unwrap()
+            .rect;
+        let cp = DipPoint::new(charge_rect.center_x(), charge_rect.center_y());
+        let _ = view.handle_pointer_down(cp, MouseButton::Left, &ctx);
+        assert_eq!(
+            view.handle_pointer_up(cp, MouseButton::Left, &ctx),
+            vec![ViewAction::SetBatteryChargeLimit(true)]
         );
 
         // Drag USB charging slider toward right edge (30%).
@@ -1214,9 +964,9 @@ mod tests {
 
         // At clamped work-area height (e.g., 1080p @ 150% DPI), footer hit-testing matches clamped frame.
         let mut clamped_ctx = ctx.clone();
-        clamped_ctx.max_work_height_dip = 620.0;
+        clamped_ctx.max_work_height_dip = 460.0;
         let clamped_frame = view.build_frame(&clamped_ctx, clamped_ctx.max_work_height_dip);
-        assert_eq!(clamped_frame.window_size.height, 620.0);
+        assert_eq!(clamped_frame.window_size.height, 460.0);
         let cq = clamped_frame.find_control(ids::QUIT).unwrap().rect;
         let cqp = DipPoint::new(cq.center_x(), cq.center_y());
         let _ = view.handle_pointer_down(cqp, MouseButton::Left, &clamped_ctx);
