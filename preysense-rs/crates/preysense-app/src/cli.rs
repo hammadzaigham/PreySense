@@ -54,6 +54,29 @@ pub fn is_minimized_arg(arg: &str) -> bool {
         || arg.eq_ignore_ascii_case("--tray")
 }
 
+pub const ZPC_VALIDATE_FLAG: &str = "--validate-zpc-fan-write";
+pub const ZPC_RECOVER_FLAG: &str = "--recover-zpc-fan-write";
+pub const ZPC_DIAGNOSE_ACTP_FLAG: &str = "--diagnose-zpc-actp";
+pub const ZPC_VALIDATE_ACTP_WRITE_FLAG: &str = "--validate-zpc-actp-write";
+pub const ZPC_APPLY_ACTP_DOWNSHIFT_FLAG: &str = "--apply-zpc-actp-downshift";
+pub const ZPC_RECOVER_ACTP_WRITE_FLAG: &str = "--recover-zpc-actp-write";
+pub const MACAN_VALIDATE_ACTP_FLAG: &str = "--validate-macan-actp-write";
+pub const MACAN_RECOVER_ACTP_FLAG: &str = "--recover-macan-actp-write";
+pub const CONFIRM_EXPERIMENTAL_WRITE_FLAG: &str = "--confirm-experimental-write";
+pub const CONFIRM_MACAN_BARREL_FLAG: &str = "--confirm-factory-barrel-330w-or-higher";
+
+pub fn is_actp_write_command(cmd: &str) -> bool {
+    let lower = cmd.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        ZPC_VALIDATE_ACTP_WRITE_FLAG
+            | ZPC_APPLY_ACTP_DOWNSHIFT_FLAG
+            | ZPC_RECOVER_ACTP_WRITE_FLAG
+            | MACAN_VALIDATE_ACTP_FLAG
+            | MACAN_RECOVER_ACTP_FLAG
+    )
+}
+
 pub fn is_diagnostic_command(cmd: &str) -> bool {
     let lower = cmd.to_ascii_lowercase();
     matches!(
@@ -63,11 +86,10 @@ pub fn is_diagnostic_command(cmd: &str) -> bool {
             | "--validate-compass-ec"
             | "--recover-compass-ec"
             | "--validate-macan-ec"
-            | "--validate-zpc-ec"
-            | "--recover-zpc-ec"
-            | "--diagnose-zpc-actp"
-            | "--set-zpc-actp"
-    )
+            | ZPC_VALIDATE_FLAG
+            | ZPC_RECOVER_FLAG
+            | ZPC_DIAGNOSE_ACTP_FLAG
+    ) || is_actp_write_command(&lower)
 }
 
 pub fn parse_tuning_command(args: &[String]) -> Option<TuningCommand> {
@@ -156,7 +178,7 @@ pub fn parse_startup_args(args: &[String], experimental_enabled: bool) -> Startu
     if let Some(first) = args.first() {
         let lower = first.to_ascii_lowercase();
         if is_diagnostic_command(&lower) {
-            if !experimental_enabled && lower != "--set-zpc-actp" {
+            if !experimental_enabled && !is_actp_write_command(&lower) {
                 return StartupAction::UnsupportedExperimentalDiagnostic(first.clone());
             }
             return match lower.as_str() {
