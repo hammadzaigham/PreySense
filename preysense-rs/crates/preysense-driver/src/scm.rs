@@ -130,7 +130,7 @@ pub fn hex_digest_eq(actual: &str, expected: &str) -> bool {
 /// trims whitespace, and converts `/` to `\`.
 pub fn normalize_driver_path(path: &str) -> String {
     let s = path.trim().trim_matches('"');
-    let s = if s.len() >= 4 && s[..4].eq_ignore_ascii_case(r"\??\") {
+    let s = if s.get(..4).is_some_and(|p| p.eq_ignore_ascii_case(r"\??\")) {
         &s[4..]
     } else {
         s
@@ -501,8 +501,13 @@ impl PreySenseDriverService {
     fn verify_on_disk_before_start(&self, path: &Path) -> Result<String, String> {
         let path_str = path.to_string_lossy();
         let validated = validate_service_binary_path(&path_str)?;
-        // When the file actually exists on disk (production & real extraction tests),
-        // re-verify FIPS SHA-256 right before SCM registration/start.
+        // In production (use_os_mutex=true), require the extracted driver binary to exist
+        // on disk and pass FIPS SHA-256 verification right before SCM registration/start.
+        if self.use_os_mutex && !path.exists() {
+            return Err(format!(
+                "Driver binary '{validated}' is missing prior to integrity verification."
+            ));
+        }
         if path.exists() {
             let bytes = fs::read(path).map_err(|e| {
                 format!("Failed to read driver binary '{validated}' for integrity check: {e}")
@@ -746,6 +751,25 @@ mod tests {
         assert!(validate_service_binary_path(r"\\server\share\drv.sys").is_err());
         assert!(validate_service_binary_path(r"C:\Drivers\evil.exe").is_err());
         assert!(validate_service_binary_path(r"relative\PreySenseDriver.sys").is_err());
+        // Multi-byte UTF-8 prefix crossing byte offset 4 must never panic.
+        assert_eq!(normalize_driver_path("ééé"), "ééé");
+    }
+
+    #[test]
+    fn production_service_rejects_missing_driver_binary_before_start() {
+        let ops = Arc::new(Mutex::new(FakeDriverDeviceOps::new_stopped()));
+        let ext = Arc::new(MockExtractor::new(
+            r"C:\ProgramData\PreySense\Drivers\Missing_DoesNotExist_PreySenseDriver.sys",
+        ));
+        let svc = PreySenseDriverService::new(DEFAULT_SERVICE_NAME, ops.clone(), ext).unwrap();
+        let err = svc.verify_on_disk_before_start(Path::new(
+            r"C:\ProgramData\PreySense\Drivers\Missing_DoesNotExist_PreySenseDriver.sys",
+        ));
+        assert!(
+            err.unwrap_err()
+                .contains("missing prior to integrity verification")
+        );
+        assert_eq!(ops.lock().unwrap().start_service_call_count, 0);
     }
 
     #[test]

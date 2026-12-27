@@ -916,11 +916,9 @@ fn extract_token(text: &str, key: &str, count: usize) -> String {
         return String::new();
     };
     let start = idx + key.len();
-    if start + count <= text.len() {
-        text[start..start + count].to_string()
-    } else {
-        String::new()
-    }
+    text.get(start..start + count)
+        .map(str::to_string)
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -1017,5 +1015,8 @@ mod tests {
         assert!(validate_absolute_dll_path(r"C:\Foo\..\nvcpl.dll").is_err());
         assert!(validate_absolute_dll_path(r"\\server\share\nvcpl.dll").is_err());
         assert!(SafeLibrary::load_system32(r"..\evil.dll", true).is_err());
+        assert_eq!(extract_token("DEV_2860&SUBSYS_1", "DEV_", 4), "2860");
+        // Multi-byte UTF-8 following the matched key must not panic.
+        assert_eq!(extract_token("DEV_ééé", "DEV_", 3), "");
     }
 }

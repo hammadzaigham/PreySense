@@ -139,7 +139,7 @@ impl AcpiTableProvider for Win32AcpiTableProvider {
                 Some(&mut buf),
             )
         };
-        if written == 0 {
+        if written == 0 || written > size {
             return None;
         }
         buf.truncate(written as usize);

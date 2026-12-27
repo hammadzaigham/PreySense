@@ -830,7 +830,7 @@ impl RuntimeCoordinator {
         let scaled = watts * 1000.0;
         let valid_whole_mw = watts.is_finite()
             && watts > 0.0
-            && (scaled - scaled.trunc()).abs() < 1e-9
+            && (scaled - scaled.round()).abs() < 1e-6
             && scaled <= u32::MAX as f64;
         let (Some(min_w), Some(max_w)) = (obs.minimum_watts, obs.maximum_watts) else {
             return mk(
@@ -925,7 +925,7 @@ impl RuntimeCoordinator {
         let scaled = watts * 1000.0;
         if !watts.is_finite()
             || watts <= 0.0
-            || (scaled - scaled.trunc()).abs() >= 1e-9
+            || (scaled - scaled.round()).abs() >= 1e-6
             || watts < context.minimum_watts
             || watts > context.maximum_watts
             || scaled > u32::MAX as f64
@@ -1328,7 +1328,7 @@ mod tests {
             RuntimeState::TransportUnavailable
         );
 
-        // Matching readback verifies apply and clear.
+        // Matching readback verifies apply and clear, including whole-milliwatt IEEE-754 edge cases (e.g. 115.055 W).
         let t_ok = Arc::new(FakeRuntimeTransport::new(initial.clone()));
         let c_ok = RuntimeCoordinator::new(
             t_ok.clone(),
@@ -1337,6 +1337,11 @@ mod tests {
         );
         let applied = c_ok.apply("gpu0", 90.0);
         assert_eq!(applied.state, RuntimeState::Verified);
+        assert_eq!(c_ok.apply("gpu0", 115.055).state, RuntimeState::Verified);
+        assert_eq!(
+            c_ok.apply("gpu0", 115.0555).state,
+            RuntimeState::ExternalConstraint
+        );
         let cleared = c_ok.clear_authorized("gpu0");
         assert_eq!(cleared.state, RuntimeState::Verified);
 
