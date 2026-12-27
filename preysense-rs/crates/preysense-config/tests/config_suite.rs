@@ -1383,8 +1383,34 @@ fn v5_json_schema_file_matches_generator_byte_for_byte_and_enforces_contracts() 
         1000
     );
     assert_eq!(
+        defs["FactoryModeRecord"]["required"],
+        json!(["CpuPl1Watts", "CpuPl2Watts", "TauSeconds"])
+    );
+    assert_eq!(
+        defs["FactoryModeRecord"]["properties"]["CpuPl1Watts"]["type"],
+        "integer"
+    );
+    assert_eq!(
+        defs["FactoryModeRecord"]["properties"]["CpuPl2Watts"]["type"],
+        "integer"
+    );
+    assert_eq!(
+        defs["FactoryModeRecord"]["properties"]["TauSeconds"]["type"],
+        "integer"
+    );
+    assert_eq!(
         defs["FactoryModeRecord"]["properties"]["CpuPl2Watts"]["maximum"],
         1000
+    );
+    assert!(
+        defs["CalibrationSection"]
+            .get("dependentRequired")
+            .is_none(),
+        "CalibrationSection must reject null paired values via allOf, not key-only dependentRequired"
+    );
+    assert_eq!(
+        defs["CalibrationSection"]["allOf"].as_array().map(Vec::len),
+        Some(2)
     );
 }
 
@@ -1698,4 +1724,45 @@ fn validate_v5_document_rejects_violations() {
             "missing expected error containing '{needle}' in: {errs:#?}"
         );
     }
+
+    // FactoryModeRecord must require non-null CpuPl1Watts, CpuPl2Watts, and TauSeconds
+    // matching schema.rs::validate_factory_mode_record().
+    let bad_factory = json!({
+        "SchemaVersion": 5,
+        "Calibration": {
+            "FactoryStaticCpuPl1Watts": 140,
+            "FactoryStaticCpuPl2Watts": null,
+            "FactoryDefaults": {
+                "Quiet": {},
+                "Balanced": { "CpuPl1Watts": null, "CpuPl2Watts": 120, "TauSeconds": 28 },
+                "Performance": { "CpuPl1Watts": 110, "CpuPl2Watts": 160, "TauSeconds": 500 },
+                "Turbo": { "CpuPl1Watts": 140, "CpuPl2Watts": 280, "TauSeconds": 56 }
+            }
+        }
+    });
+    let factory_errs = validate_v5_document(&bad_factory);
+    for needle in [
+        "Calibration.FactoryStaticCpuLimits",
+        "Calibration.FactoryDefaults.Quiet.CpuPl1Watts: required",
+        "Calibration.FactoryDefaults.Quiet.CpuPl2Watts: required",
+        "Calibration.FactoryDefaults.Quiet.TauSeconds: required",
+        "Calibration.FactoryDefaults.Balanced.CpuPl1Watts: must be an integer",
+        "Calibration.FactoryDefaults.Performance.TauSeconds: expected 0..=449",
+    ] {
+        assert!(
+            factory_errs.iter().any(|e| e.contains(needle)),
+            "missing expected error containing '{needle}' in: {factory_errs:#?}"
+        );
+    }
+    let null_static = json!({
+        "SchemaVersion": 5,
+        "Calibration": {
+            "FactoryStaticCpuPl1Watts": null,
+            "FactoryStaticCpuPl2Watts": null
+        }
+    });
+    assert!(
+        validate_v5_document(&null_static).is_empty(),
+        "both-null static factory limits must remain valid"
+    );
 }

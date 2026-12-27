@@ -160,6 +160,7 @@ const PROVENANCE_KEYS: [&str; 5] = [
     "ec_version",
     "measured_at_utc",
 ];
+const FACTORY_MODE_REQUIRED_KEYS: [&str; 3] = ["CpuPl1Watts", "CpuPl2Watts", "TauSeconds"];
 const FAN_CAL_KEYS: [&str; 6] = [
     "CpuMeasuredMaxRpm",
     "GpuMeasuredMaxRpm",
@@ -883,21 +884,23 @@ fn build_factory_mode_record_schema() -> Value {
     props.insert("ApplyCpuLimits".to_owned(), bool_schema(Some(false)));
     props.insert(
         "CpuPl1Watts".to_owned(),
-        nullable_int_range(
+        int_range(
             i64::from(FACTORY_POWER_LIMIT_MIN_WATTS),
             i64::from(FACTORY_POWER_LIMIT_MAX_WATTS),
+            None,
         ),
     );
     props.insert(
         "CpuPl2Watts".to_owned(),
-        nullable_int_range(
+        int_range(
             i64::from(FACTORY_POWER_LIMIT_MIN_WATTS),
             i64::from(FACTORY_POWER_LIMIT_MAX_WATTS),
+            None,
         ),
     );
     props.insert(
         "TauSeconds".to_owned(),
-        nullable_int_range(0, i64::from(MAX_TAU_SECONDS)),
+        int_range(0, i64::from(MAX_TAU_SECONDS), None),
     );
     props.insert("CpuBoostMode".to_owned(), nullable_int_range(0, 6));
     props.insert("LegacyCpuBoost".to_owned(), nullable_bool());
@@ -922,7 +925,7 @@ fn build_factory_mode_record_schema() -> Value {
         nullable_int_range(0, 10_000),
     );
     props.insert("ApplyGpuLimits".to_owned(), nullable_bool());
-    obj_schema(props, None, true)
+    obj_schema(props, Some(&FACTORY_MODE_REQUIRED_KEYS), true)
 }
 
 fn build_calibration_section_schema() -> Value {
@@ -970,16 +973,40 @@ fn build_calibration_section_schema() -> Value {
         Value::Object(m) => m,
         _ => unreachable!(),
     };
-    let mut dep = Map::new();
-    dep.insert(
-        "FactoryStaticCpuPl1Watts".to_owned(),
-        Value::Array(vec![Value::from("FactoryStaticCpuPl2Watts")]),
+    let require_paired_int = |when_key: &str, then_key: &str| -> Value {
+        let mut int_type = Map::new();
+        int_type.insert("type".to_owned(), Value::from("integer"));
+
+        let mut if_props = Map::new();
+        if_props.insert(when_key.to_owned(), Value::Object(int_type.clone()));
+        let mut if_clause = Map::new();
+        if_clause.insert("properties".to_owned(), Value::Object(if_props));
+        if_clause.insert(
+            "required".to_owned(),
+            Value::Array(vec![Value::from(when_key)]),
+        );
+
+        let mut then_props = Map::new();
+        then_props.insert(then_key.to_owned(), Value::Object(int_type));
+        let mut then_clause = Map::new();
+        then_clause.insert("properties".to_owned(), Value::Object(then_props));
+        then_clause.insert(
+            "required".to_owned(),
+            Value::Array(vec![Value::from(then_key)]),
+        );
+
+        let mut rule = Map::new();
+        rule.insert("if".to_owned(), Value::Object(if_clause));
+        rule.insert("then".to_owned(), Value::Object(then_clause));
+        Value::Object(rule)
+    };
+    schema.insert(
+        "allOf".to_owned(),
+        Value::Array(vec![
+            require_paired_int("FactoryStaticCpuPl1Watts", "FactoryStaticCpuPl2Watts"),
+            require_paired_int("FactoryStaticCpuPl2Watts", "FactoryStaticCpuPl1Watts"),
+        ]),
     );
-    dep.insert(
-        "FactoryStaticCpuPl2Watts".to_owned(),
-        Value::Array(vec![Value::from("FactoryStaticCpuPl1Watts")]),
-    );
-    schema.insert("dependentRequired".to_owned(), Value::Object(dep));
     Value::Object(schema)
 }
 
@@ -2728,30 +2755,29 @@ fn validate_factory_mode_record(obj: &Map<String, Value>, path: &str, errors: &m
         &format!("{path}.ApplyCpuLimits"),
         errors,
     );
-    check_opt_nullable_int_range(
-        obj,
-        "CpuPl1Watts",
-        i64::from(FACTORY_POWER_LIMIT_MIN_WATTS),
-        i64::from(FACTORY_POWER_LIMIT_MAX_WATTS),
-        &format!("{path}.CpuPl1Watts"),
-        errors,
-    );
-    check_opt_nullable_int_range(
-        obj,
-        "CpuPl2Watts",
-        i64::from(FACTORY_POWER_LIMIT_MIN_WATTS),
-        i64::from(FACTORY_POWER_LIMIT_MAX_WATTS),
-        &format!("{path}.CpuPl2Watts"),
-        errors,
-    );
-    check_opt_nullable_int_range(
-        obj,
-        "TauSeconds",
-        0,
-        i64::from(MAX_TAU_SECONDS),
-        &format!("{path}.TauSeconds"),
-        errors,
-    );
+    for (key, min, max) in [
+        (
+            "CpuPl1Watts",
+            i64::from(FACTORY_POWER_LIMIT_MIN_WATTS),
+            i64::from(FACTORY_POWER_LIMIT_MAX_WATTS),
+        ),
+        (
+            "CpuPl2Watts",
+            i64::from(FACTORY_POWER_LIMIT_MIN_WATTS),
+            i64::from(FACTORY_POWER_LIMIT_MAX_WATTS),
+        ),
+        ("TauSeconds", 0, i64::from(MAX_TAU_SECONDS)),
+    ] {
+        let field_path = format!("{path}.{key}");
+        match obj.get(key) {
+            None => errors.push(format!("{field_path}: required property is missing")),
+            Some(v) => match exact_i64(v) {
+                Some(n) if (min..=max).contains(&n) => {}
+                Some(n) => errors.push(format!("{field_path}: expected {min}..={max}, got {n}")),
+                None => errors.push(format!("{field_path}: must be an integer")),
+            },
+        }
+    }
     check_opt_nullable_int_range(
         obj,
         "CpuBoostMode",
