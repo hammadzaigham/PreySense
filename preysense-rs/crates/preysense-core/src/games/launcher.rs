@@ -132,7 +132,9 @@ pub fn is_uri_target(target: &str) -> bool {
     if trimmed.is_empty() {
         return false;
     }
-    if (trimmed.len() >= 8 && trimmed[..8].eq_ignore_ascii_case("steam://"))
+    if trimmed
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("steam://"))
         || is_apps_folder_target(Some(trimmed))
     {
         return true;
@@ -160,12 +162,13 @@ pub fn is_apps_folder_target(target: Option<&str>) -> bool {
 /// Extracts `<AUMID>` from `shell:AppsFolder\<AUMID>` (accepting `\` or `/`).
 pub fn try_extract_apps_folder_aumid(target: &str) -> Option<String> {
     let trimmed = target.trim();
-    if trimmed.len() <= APPS_FOLDER_PREFIX.len()
-        || !trimmed[..APPS_FOLDER_PREFIX.len()].eq_ignore_ascii_case(APPS_FOLDER_PREFIX)
+    if trimmed
+        .get(..APPS_FOLDER_PREFIX.len())
+        .is_none_or(|p| !p.eq_ignore_ascii_case(APPS_FOLDER_PREFIX))
     {
         return None;
     }
-    let sep = trimmed.as_bytes()[APPS_FOLDER_PREFIX.len()];
+    let sep = *trimmed.as_bytes().get(APPS_FOLDER_PREFIX.len())?;
     if sep != b'\\' && sep != b'/' {
         return None;
     }
@@ -180,7 +183,11 @@ pub fn try_extract_apps_folder_aumid(target: &str) -> Option<String> {
 /// True for `.url` Internet shortcut files.
 pub fn is_internet_shortcut_target(target: &str) -> bool {
     let trimmed = target.trim();
-    trimmed.len() >= 4 && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case(".url")
+    trimmed
+        .len()
+        .checked_sub(4)
+        .and_then(|start| trimmed.get(start..))
+        .is_some_and(|s| s.eq_ignore_ascii_case(".url"))
 }
 
 /// Computes the exact privilege/de-elevation strategy plan for a launch request.
@@ -219,8 +226,12 @@ pub fn plan_launch(request: GameLaunchRequest, current_process_elevated: bool) -
 
     // Elevated caller: ALWAYS drop admin privileges for ordinary game launches.
     let is_direct_exe = !request.is_uri_or_shortcut
-        && request.target.len() >= 4
-        && request.target[request.target.len() - 4..].eq_ignore_ascii_case(".exe");
+        && request
+            .target
+            .len()
+            .checked_sub(4)
+            .and_then(|start| request.target.get(start..))
+            .is_some_and(|s| s.eq_ignore_ascii_case(".exe"));
     let fallback_strategy = if is_direct_exe {
         Some(LaunchPrivilegeStrategy::ExplorerShellToken)
     } else {
@@ -274,8 +285,12 @@ impl<L: GameProcessLauncher> GameLauncher<L> {
             };
         }
 
-        let is_lnk = request.target.len() >= 4
-            && request.target[request.target.len() - 4..].eq_ignore_ascii_case(".lnk");
+        let is_lnk = request
+            .target
+            .len()
+            .checked_sub(4)
+            .and_then(|start| request.target.get(start..))
+            .is_some_and(|s| s.eq_ignore_ascii_case(".lnk"));
         if self.verify_target_exists
             && !request.is_uri_or_shortcut
             && !is_lnk

@@ -1,7 +1,7 @@
 //! SetupAPI and HID enumeration, report I/O, hotkey classification,
 //! Dashboard activation deduplication, and `WM_DEVICECHANGE` arrival notifications.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use preysense_defs::smbios_and_lighting as hw_ids;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
@@ -686,7 +686,7 @@ impl Drop for OwnedDeviceNotification {
     }
 }
 
-type ArrivalHandler = Box<dyn Fn() + Send + 'static>;
+type ArrivalHandler = Arc<Mutex<Box<dyn Fn() + Send + 'static>>>;
 
 /// Zero-polling fan-out hub notified from `WM_DEVICECHANGE`.
 #[derive(Default)]
@@ -713,16 +713,21 @@ impl HidArrivalHub {
         F: Fn() + Send + 'static,
     {
         if let Ok(mut handlers) = self.handlers.lock() {
-            handlers.push(Box::new(handler));
+            handlers.push(Arc::new(Mutex::new(Box::new(handler))));
         }
     }
 
     pub fn notify_arrived(&self) {
-        let Ok(handlers) = self.handlers.lock() else {
-            return;
+        let snapshot: Vec<ArrivalHandler> = match self.handlers.lock() {
+            Ok(handlers) => handlers.clone(),
+            Err(_) => return,
         };
-        for handler in handlers.iter() {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(handler.as_ref()));
+        for handler in snapshot {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if let Ok(cb) = handler.lock() {
+                    cb();
+                }
+            }));
         }
     }
 }
@@ -795,12 +800,15 @@ mod tests {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        let hub = HidArrivalHub::new();
+        let hub = Arc::new(HidArrivalHub::new());
         let hits = Arc::new(AtomicUsize::new(0));
         let hits_clone = hits.clone();
+        let hub_for_sub = Arc::clone(&hub);
         hub.subscribe(|| panic!("subscriber failure should be contained"));
         hub.subscribe(move || {
             hits_clone.fetch_add(1, Ordering::SeqCst);
+            // Re-entrant subscribe inside notification must not deadlock.
+            hub_for_sub.subscribe(|| {});
         });
         hub.notify_arrived();
         assert_eq!(hits.load(Ordering::SeqCst), 1);

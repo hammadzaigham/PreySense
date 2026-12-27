@@ -13,11 +13,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use preysense_platform::windows::Win32::Foundation::{
-    E_FAIL, E_NOINTERFACE, E_POINTER, HWND, LPARAM, LRESULT, S_OK, WPARAM,
+    E_FAIL, E_INVALIDARG, E_NOINTERFACE, E_POINTER, HWND, LPARAM, LRESULT, S_OK, WPARAM,
 };
 use preysense_platform::windows::Win32::System::Com::SAFEARRAY;
 use preysense_platform::windows::Win32::System::Ole::{
-    SafeArrayAccessData, SafeArrayCreateVector, SafeArrayUnaccessData,
+    SafeArrayAccessData, SafeArrayCreateVector, SafeArrayDestroy, SafeArrayUnaccessData,
 };
 use preysense_platform::windows::Win32::System::Variant::{VARIANT, VT_I4};
 use preysense_platform::windows::Win32::UI::Accessibility::{
@@ -233,6 +233,9 @@ impl UiaTreeStore {
     }
 
     pub fn hit_test_screen(&self, x: f64, y: f64) -> Option<u64> {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
         self.hit_test_inner(self.root_id, x as i32, y as i32)
     }
 
@@ -275,10 +278,15 @@ impl UiaTreeStore {
         }
     }
 
-    fn dispatch(&self, action: UiaAction) {
-        if let Some(cb) = &self.on_action {
-            let _ = catch_unwind(AssertUnwindSafe(|| cb(action)));
-        }
+    fn take_action_handler(&self) -> Option<ActionCallback> {
+        self.on_action.clone()
+    }
+}
+
+fn dispatch_action(store: &Mutex<UiaTreeStore>, action: UiaAction) {
+    let cb = store.lock().ok().and_then(|g| g.take_action_handler());
+    if let Some(cb) = cb {
+        let _ = catch_unwind(AssertUnwindSafe(|| cb(action)));
     }
 }
 
@@ -344,12 +352,20 @@ fn alloc_safearray_i32(values: &[i32]) -> Result<*mut SAFEARRAY, HRESULT> {
         if sa.is_null() {
             return Err(E_FAIL);
         }
-        let mut data: *mut c_void = core::ptr::null_mut();
-        if let Err(e) = SafeArrayAccessData(sa, &mut data) {
-            return Err(e.code());
+        if !values.is_empty() {
+            let mut data: *mut c_void = core::ptr::null_mut();
+            if let Err(e) = SafeArrayAccessData(sa, &mut data) {
+                let _ = SafeArrayDestroy(sa);
+                return Err(e.code());
+            }
+            if data.is_null() {
+                let _ = SafeArrayUnaccessData(sa);
+                let _ = SafeArrayDestroy(sa);
+                return Err(E_FAIL);
+            }
+            core::ptr::copy_nonoverlapping(values.as_ptr(), data.cast::<i32>(), values.len());
+            let _ = SafeArrayUnaccessData(sa);
         }
-        core::ptr::copy_nonoverlapping(values.as_ptr(), data.cast::<i32>(), values.len());
-        let _ = SafeArrayUnaccessData(sa);
         Ok(sa)
     }
 }
@@ -370,13 +386,16 @@ struct UiaRootComObject {
 impl UiaRootComObject {
     /// # Safety
     /// `this` must point to slot `SLOT` inside a live `UiaRootComObject`.
-    unsafe fn from_slot<const SLOT: usize>(this: *mut c_void) -> &'static Self {
+    unsafe fn from_slot<const SLOT: usize>(this: *mut c_void) -> *const Self {
         // SAFETY: All vtable pointers are consecutive `*const Vtbl` fields at the head of `#[repr(C)]`.
-        unsafe { &*(this.cast::<*const ()>().sub(SLOT) as *const Self) }
+        unsafe { this.cast::<*const ()>().sub(SLOT).cast::<Self>() }
     }
 
-    fn add_ref(&self) -> u32 {
-        self.ref_count.fetch_add(1, Ordering::Relaxed) + 1
+    /// # Safety
+    /// `obj` must point to a live `UiaRootComObject`.
+    unsafe fn add_ref(obj: *const Self) -> u32 {
+        // SAFETY: `obj` stays alive for the duration of the caller's strong reference.
+        unsafe { (*obj).ref_count.fetch_add(1, Ordering::Relaxed) + 1 }
     }
 
     /// # Safety
@@ -386,21 +405,25 @@ impl UiaRootComObject {
         let prev = unsafe { (*obj).ref_count.fetch_sub(1, Ordering::Release) };
         if prev == 1 {
             core::sync::atomic::fence(Ordering::Acquire);
-            // SAFETY: Final reference released; reclaim heap allocation once.
+            // SAFETY: Final reference released; reclaim heap allocation once without prior `&'static`.
             unsafe { drop(Box::from_raw(obj.cast_mut())) };
         }
-        prev - 1
+        prev.saturating_sub(1)
     }
 
     /// # Safety
-    /// `iid` and `out` must be valid COM pointers.
-    unsafe fn query_interface(&self, iid: *const GUID, out: *mut *mut c_void) -> HRESULT {
+    /// `obj`, `iid`, and `out` must be valid COM pointers.
+    unsafe fn query_interface(
+        obj: *const Self,
+        iid: *const GUID,
+        out: *mut *mut c_void,
+    ) -> HRESULT {
         if iid.is_null() || out.is_null() {
             return E_POINTER;
         }
         // SAFETY: `iid` is verified non-null.
         let req = unsafe { *iid };
-        let base = (self as *const Self).cast::<*const ()>();
+        let base = obj.cast::<*const ()>();
         let slot = if req == IUnknown::IID || req == IRawElementProviderSimple::IID {
             Some(0usize)
         } else if req == IRawElementProviderFragment::IID {
@@ -412,7 +435,8 @@ impl UiaRootComObject {
         };
         match slot {
             Some(s) => {
-                self.add_ref();
+                // SAFETY: `obj` is live while caller holds a COM reference.
+                unsafe { Self::add_ref(obj) };
                 // SAFETY: Slots 0..=2 correspond to consecutive vtable pointers in `#[repr(C)]`.
                 unsafe { *out = base.add(s).cast_mut().cast() };
                 S_OK
@@ -432,19 +456,23 @@ const fn root_unknown_vtbl<const SLOT: usize>() -> IUnknown_Vtbl {
         out: *mut *mut c_void,
     ) -> HRESULT {
         // SAFETY: COM dispatches `this` matching `SLOT` while caller holds a live reference.
-        guard_hr(|| unsafe { UiaRootComObject::from_slot::<SLOT>(this).query_interface(iid, out) })
+        guard_hr(|| unsafe {
+            let obj = UiaRootComObject::from_slot::<SLOT>(this);
+            UiaRootComObject::query_interface(obj, iid, out)
+        })
     }
     unsafe extern "system" fn add_ref<const SLOT: usize>(this: *mut c_void) -> u32 {
         // SAFETY: COM dispatches `this` matching `SLOT` while caller holds a live reference.
         catch_unwind(AssertUnwindSafe(|| unsafe {
-            UiaRootComObject::from_slot::<SLOT>(this).add_ref()
+            let obj = UiaRootComObject::from_slot::<SLOT>(this);
+            UiaRootComObject::add_ref(obj)
         }))
         .unwrap_or(1)
     }
     unsafe extern "system" fn release<const SLOT: usize>(this: *mut c_void) -> u32 {
         // SAFETY: COM transfers one live reference to `Release`.
         catch_unwind(AssertUnwindSafe(|| unsafe {
-            let obj = UiaRootComObject::from_slot::<SLOT>(this) as *const UiaRootComObject;
+            let obj = UiaRootComObject::from_slot::<SLOT>(this);
             UiaRootComObject::release(obj)
         }))
         .unwrap_or(0)
@@ -482,8 +510,11 @@ static ROOT_SIMPLE_VTBL: IRawElementProviderSimple_Vtbl = {
         out: *mut VARIANT,
     ) -> HRESULT {
         guard_hr(|| {
+            if out.is_null() {
+                return E_POINTER;
+            }
             // SAFETY: Valid COM `this` at slot 0.
-            let obj = unsafe { UiaRootComObject::from_slot::<0>(this) };
+            let obj = unsafe { &*UiaRootComObject::from_slot::<0>(this) };
             let Ok(guard) = obj.store.lock() else {
                 return E_FAIL;
             };
@@ -500,7 +531,7 @@ static ROOT_SIMPLE_VTBL: IRawElementProviderSimple_Vtbl = {
                 return E_POINTER;
             }
             // SAFETY: Valid COM `this` at slot 0.
-            let obj = unsafe { UiaRootComObject::from_slot::<0>(this) };
+            let obj = unsafe { &*UiaRootComObject::from_slot::<0>(this) };
             let Ok(guard) = obj.store.lock() else {
                 return E_FAIL;
             };
@@ -537,7 +568,7 @@ static ROOT_FRAGMENT_VTBL: IRawElementProviderFragment_Vtbl = {
                 return E_POINTER;
             }
             // SAFETY: Valid COM `this` at slot 1.
-            let obj = unsafe { UiaRootComObject::from_slot::<1>(this) };
+            let obj = unsafe { &*UiaRootComObject::from_slot::<1>(this) };
             let target = {
                 let Ok(guard) = obj.store.lock() else {
                     return E_FAIL;
@@ -557,8 +588,11 @@ static ROOT_FRAGMENT_VTBL: IRawElementProviderFragment_Vtbl = {
     }
     unsafe extern "system" fn runtime_id(this: *mut c_void, out: *mut *mut SAFEARRAY) -> HRESULT {
         guard_hr(|| {
+            if out.is_null() {
+                return E_POINTER;
+            }
             // SAFETY: Valid COM `this` at slot 1.
-            let obj = unsafe { UiaRootComObject::from_slot::<1>(this) };
+            let obj = unsafe { &*UiaRootComObject::from_slot::<1>(this) };
             let Ok(guard) = obj.store.lock() else {
                 return E_FAIL;
             };
@@ -574,8 +608,11 @@ static ROOT_FRAGMENT_VTBL: IRawElementProviderFragment_Vtbl = {
     }
     unsafe extern "system" fn bounds(this: *mut c_void, out: *mut UiaRect) -> HRESULT {
         guard_hr(|| {
+            if out.is_null() {
+                return E_POINTER;
+            }
             // SAFETY: Valid COM `this` at slot 1.
-            let obj = unsafe { UiaRootComObject::from_slot::<1>(this) };
+            let obj = unsafe { &*UiaRootComObject::from_slot::<1>(this) };
             let Ok(guard) = obj.store.lock() else {
                 return E_FAIL;
             };
@@ -593,13 +630,16 @@ static ROOT_FRAGMENT_VTBL: IRawElementProviderFragment_Vtbl = {
     unsafe extern "system" fn set_focus(this: *mut c_void) -> HRESULT {
         guard_hr(|| {
             // SAFETY: Valid COM `this` at slot 1.
-            let obj = unsafe { UiaRootComObject::from_slot::<1>(this) };
-            let Ok(mut guard) = obj.store.lock() else {
-                return E_FAIL;
+            let obj = unsafe { &*UiaRootComObject::from_slot::<1>(this) };
+            let id = {
+                let Ok(mut guard) = obj.store.lock() else {
+                    return E_FAIL;
+                };
+                let id = guard.root_id;
+                guard.set_focus(Some(id));
+                id
             };
-            let id = guard.root_id;
-            guard.set_focus(Some(id));
-            guard.dispatch(UiaAction::SetFocus(id));
+            dispatch_action(&obj.store, UiaAction::SetFocus(id));
             S_OK
         })
     }
@@ -607,7 +647,7 @@ static ROOT_FRAGMENT_VTBL: IRawElementProviderFragment_Vtbl = {
         // SAFETY: Valid COM `this` at slot 1; forwards QueryInterface to slot 2.
         guard_hr(|| unsafe {
             let obj = UiaRootComObject::from_slot::<1>(this);
-            obj.query_interface(&IRawElementProviderFragmentRoot::IID, out)
+            UiaRootComObject::query_interface(obj, &IRawElementProviderFragmentRoot::IID, out)
         })
     }
     IRawElementProviderFragment_Vtbl {
@@ -633,7 +673,7 @@ static ROOT_FRAGROOT_VTBL: IRawElementProviderFragmentRoot_Vtbl = {
                 return E_POINTER;
             }
             // SAFETY: Valid COM `this` at slot 2.
-            let obj = unsafe { UiaRootComObject::from_slot::<2>(this) };
+            let obj = unsafe { &*UiaRootComObject::from_slot::<2>(this) };
             let hit = obj.store.lock().ok().and_then(|g| g.hit_test_screen(x, y));
             let ptr = hit
                 .map(|id| make_element_provider(Arc::clone(&obj.store), id).into_raw())
@@ -648,7 +688,7 @@ static ROOT_FRAGROOT_VTBL: IRawElementProviderFragmentRoot_Vtbl = {
                 return E_POINTER;
             }
             // SAFETY: Valid COM `this` at slot 2.
-            let obj = unsafe { UiaRootComObject::from_slot::<2>(this) };
+            let obj = unsafe { &*UiaRootComObject::from_slot::<2>(this) };
             let focused = obj.store.lock().ok().and_then(|g| g.focused_id);
             let ptr = focused
                 .map(|id| make_element_provider(Arc::clone(&obj.store), id).into_raw())
@@ -686,13 +726,16 @@ struct UiaElementComObject {
 impl UiaElementComObject {
     /// # Safety
     /// `this` must point to slot `SLOT` inside a live `UiaElementComObject`.
-    unsafe fn from_slot<const SLOT: usize>(this: *mut c_void) -> &'static Self {
+    unsafe fn from_slot<const SLOT: usize>(this: *mut c_void) -> *const Self {
         // SAFETY: All vtable pointers are consecutive `*const Vtbl` fields at head of `#[repr(C)]`.
-        unsafe { &*(this.cast::<*const ()>().sub(SLOT) as *const Self) }
+        unsafe { this.cast::<*const ()>().sub(SLOT).cast::<Self>() }
     }
 
-    fn add_ref(&self) -> u32 {
-        self.ref_count.fetch_add(1, Ordering::Relaxed) + 1
+    /// # Safety
+    /// `obj` must point to a live `UiaElementComObject`.
+    unsafe fn add_ref(obj: *const Self) -> u32 {
+        // SAFETY: `obj` stays alive for the duration of the caller's strong reference.
+        unsafe { (*obj).ref_count.fetch_add(1, Ordering::Relaxed) + 1 }
     }
 
     /// # Safety
@@ -702,21 +745,25 @@ impl UiaElementComObject {
         let prev = unsafe { (*obj).ref_count.fetch_sub(1, Ordering::Release) };
         if prev == 1 {
             core::sync::atomic::fence(Ordering::Acquire);
-            // SAFETY: Final reference released; reclaim heap allocation once.
+            // SAFETY: Final reference released; reclaim heap allocation once without prior `&'static`.
             unsafe { drop(Box::from_raw(obj.cast_mut())) };
         }
-        prev - 1
+        prev.saturating_sub(1)
     }
 
     /// # Safety
-    /// `iid` and `out` must be valid COM pointers.
-    unsafe fn query_interface(&self, iid: *const GUID, out: *mut *mut c_void) -> HRESULT {
+    /// `obj`, `iid`, and `out` must be valid COM pointers.
+    unsafe fn query_interface(
+        obj: *const Self,
+        iid: *const GUID,
+        out: *mut *mut c_void,
+    ) -> HRESULT {
         if iid.is_null() || out.is_null() {
             return E_POINTER;
         }
         // SAFETY: `iid` is verified non-null.
         let req = unsafe { *iid };
-        let base = (self as *const Self).cast::<*const ()>();
+        let base = obj.cast::<*const ()>();
         let slot: Option<usize> = if req == IUnknown::IID || req == IRawElementProviderSimple::IID {
             Some(0)
         } else if req == IRawElementProviderFragment::IID {
@@ -736,7 +783,8 @@ impl UiaElementComObject {
         };
         match slot {
             Some(s) => {
-                self.add_ref();
+                // SAFETY: `obj` is live while caller holds a COM reference.
+                unsafe { Self::add_ref(obj) };
                 // SAFETY: Slots 0..=6 correspond to consecutive vtable pointers in `#[repr(C)]`.
                 unsafe { *out = base.add(s).cast_mut().cast() };
                 S_OK
@@ -757,20 +805,22 @@ const fn elem_unknown_vtbl<const SLOT: usize>() -> IUnknown_Vtbl {
     ) -> HRESULT {
         // SAFETY: COM dispatches `this` matching `SLOT` while caller holds a live reference.
         guard_hr(|| unsafe {
-            UiaElementComObject::from_slot::<SLOT>(this).query_interface(iid, out)
+            let obj = UiaElementComObject::from_slot::<SLOT>(this);
+            UiaElementComObject::query_interface(obj, iid, out)
         })
     }
     unsafe extern "system" fn add_ref<const SLOT: usize>(this: *mut c_void) -> u32 {
         // SAFETY: COM dispatches `this` matching `SLOT` while caller holds a live reference.
         catch_unwind(AssertUnwindSafe(|| unsafe {
-            UiaElementComObject::from_slot::<SLOT>(this).add_ref()
+            let obj = UiaElementComObject::from_slot::<SLOT>(this);
+            UiaElementComObject::add_ref(obj)
         }))
         .unwrap_or(1)
     }
     unsafe extern "system" fn release<const SLOT: usize>(this: *mut c_void) -> u32 {
         // SAFETY: COM transfers one live reference to `Release`.
         catch_unwind(AssertUnwindSafe(|| unsafe {
-            let obj = UiaElementComObject::from_slot::<SLOT>(this) as *const UiaElementComObject;
+            let obj = UiaElementComObject::from_slot::<SLOT>(this);
             UiaElementComObject::release(obj)
         }))
         .unwrap_or(0)
@@ -802,7 +852,9 @@ static ELEM_SIMPLE_VTBL: IRawElementProviderSimple_Vtbl = {
                 return E_POINTER;
             }
             // SAFETY: Valid COM `this` at slot 0.
-            let obj = unsafe { UiaElementComObject::from_slot::<0>(this) };
+            let obj_ptr = unsafe { UiaElementComObject::from_slot::<0>(this) };
+            // SAFETY: `obj_ptr` remains live while the caller holds a COM reference on `this`.
+            let obj = unsafe { &*obj_ptr };
             let supported = obj
                 .store
                 .lock()
@@ -828,7 +880,7 @@ static ELEM_SIMPLE_VTBL: IRawElementProviderSimple_Vtbl = {
                 return S_OK;
             };
             // SAFETY: Dispatches to local `query_interface` with validated `out`.
-            unsafe { obj.query_interface(&iid, out) }
+            unsafe { UiaElementComObject::query_interface(obj_ptr, &iid, out) }
         })
     }
     unsafe extern "system" fn get_prop(
@@ -837,8 +889,11 @@ static ELEM_SIMPLE_VTBL: IRawElementProviderSimple_Vtbl = {
         out: *mut VARIANT,
     ) -> HRESULT {
         guard_hr(|| {
+            if out.is_null() {
+                return E_POINTER;
+            }
             // SAFETY: Valid COM `this` at slot 0.
-            let obj = unsafe { UiaElementComObject::from_slot::<0>(this) };
+            let obj = unsafe { &*UiaElementComObject::from_slot::<0>(this) };
             let Ok(guard) = obj.store.lock() else {
                 return E_FAIL;
             };
@@ -875,7 +930,7 @@ static ELEM_FRAGMENT_VTBL: IRawElementProviderFragment_Vtbl = {
                 return E_POINTER;
             }
             // SAFETY: Valid COM `this` at slot 1.
-            let obj = unsafe { UiaElementComObject::from_slot::<1>(this) };
+            let obj = unsafe { &*UiaElementComObject::from_slot::<1>(this) };
             let target = obj
                 .store
                 .lock()
@@ -890,8 +945,11 @@ static ELEM_FRAGMENT_VTBL: IRawElementProviderFragment_Vtbl = {
     }
     unsafe extern "system" fn runtime_id(this: *mut c_void, out: *mut *mut SAFEARRAY) -> HRESULT {
         guard_hr(|| {
+            if out.is_null() {
+                return E_POINTER;
+            }
             // SAFETY: Valid COM `this` at slot 1.
-            let obj = unsafe { UiaElementComObject::from_slot::<1>(this) };
+            let obj = unsafe { &*UiaElementComObject::from_slot::<1>(this) };
             let Ok(guard) = obj.store.lock() else {
                 return E_FAIL;
             };
@@ -907,8 +965,11 @@ static ELEM_FRAGMENT_VTBL: IRawElementProviderFragment_Vtbl = {
     }
     unsafe extern "system" fn bounds(this: *mut c_void, out: *mut UiaRect) -> HRESULT {
         guard_hr(|| {
+            if out.is_null() {
+                return E_POINTER;
+            }
             // SAFETY: Valid COM `this` at slot 1.
-            let obj = unsafe { UiaElementComObject::from_slot::<1>(this) };
+            let obj = unsafe { &*UiaElementComObject::from_slot::<1>(this) };
             let Ok(guard) = obj.store.lock() else {
                 return E_FAIL;
             };
@@ -926,12 +987,14 @@ static ELEM_FRAGMENT_VTBL: IRawElementProviderFragment_Vtbl = {
     unsafe extern "system" fn set_focus(this: *mut c_void) -> HRESULT {
         guard_hr(|| {
             // SAFETY: Valid COM `this` at slot 1.
-            let obj = unsafe { UiaElementComObject::from_slot::<1>(this) };
-            let Ok(mut guard) = obj.store.lock() else {
-                return E_FAIL;
-            };
-            guard.set_focus(Some(obj.node_id));
-            guard.dispatch(UiaAction::SetFocus(obj.node_id));
+            let obj = unsafe { &*UiaElementComObject::from_slot::<1>(this) };
+            {
+                let Ok(mut guard) = obj.store.lock() else {
+                    return E_FAIL;
+                };
+                guard.set_focus(Some(obj.node_id));
+            }
+            dispatch_action(&obj.store, UiaAction::SetFocus(obj.node_id));
             S_OK
         })
     }
@@ -941,7 +1004,7 @@ static ELEM_FRAGMENT_VTBL: IRawElementProviderFragment_Vtbl = {
                 return E_POINTER;
             }
             // SAFETY: Valid COM `this` at slot 1.
-            let obj = unsafe { UiaElementComObject::from_slot::<1>(this) };
+            let obj = unsafe { &*UiaElementComObject::from_slot::<1>(this) };
             let root = make_root_provider(Arc::clone(&obj.store));
             let Ok(fr) = root.cast::<IRawElementProviderFragmentRoot>() else {
                 return E_FAIL;
@@ -964,27 +1027,35 @@ static ELEM_FRAGMENT_VTBL: IRawElementProviderFragment_Vtbl = {
 static ELEM_VALUE_VTBL: IValueProvider_Vtbl = {
     unsafe extern "system" fn set_value(this: *mut c_void, val: PCWSTR) -> HRESULT {
         guard_hr(|| {
+            if val.is_null() {
+                return E_POINTER;
+            }
             // SAFETY: Valid COM `this` at slot 2; `val` is a UIA-supplied wide string pointer.
-            let obj = unsafe { UiaElementComObject::from_slot::<2>(this) };
-            // SAFETY: `PCWSTR::to_string` checks null and reads until NUL terminator.
+            let obj = unsafe { &*UiaElementComObject::from_slot::<2>(this) };
+            // SAFETY: `val` is checked non-null and reads until NUL terminator.
             let text = unsafe { val.to_string().unwrap_or_default() };
-            let Ok(guard) = obj.store.lock() else {
-                return E_FAIL;
+            let blocked = {
+                let Ok(guard) = obj.store.lock() else {
+                    return E_FAIL;
+                };
+                guard
+                    .get(obj.node_id)
+                    .is_some_and(|n| n.is_password() || n.is_read_only)
             };
-            if guard
-                .get(obj.node_id)
-                .is_some_and(|n| n.is_password() || n.is_read_only)
-            {
+            if blocked {
                 return E_FAIL;
             }
-            guard.dispatch(UiaAction::SetValue(obj.node_id, text));
+            dispatch_action(&obj.store, UiaAction::SetValue(obj.node_id, text));
             S_OK
         })
     }
     unsafe extern "system" fn get_value(this: *mut c_void, out: *mut *mut c_void) -> HRESULT {
         guard_hr(|| {
+            if out.is_null() {
+                return E_POINTER;
+            }
             // SAFETY: Valid COM `this` at slot 2.
-            let obj = unsafe { UiaElementComObject::from_slot::<2>(this) };
+            let obj = unsafe { &*UiaElementComObject::from_slot::<2>(this) };
             let Ok(guard) = obj.store.lock() else {
                 return E_FAIL;
             };
@@ -999,8 +1070,11 @@ static ELEM_VALUE_VTBL: IValueProvider_Vtbl = {
     }
     unsafe extern "system" fn is_ro(this: *mut c_void, out: *mut BOOL) -> HRESULT {
         guard_hr(|| {
+            if out.is_null() {
+                return E_POINTER;
+            }
             // SAFETY: Valid COM `this` at slot 2.
-            let obj = unsafe { UiaElementComObject::from_slot::<2>(this) };
+            let obj = unsafe { &*UiaElementComObject::from_slot::<2>(this) };
             let ro = obj
                 .store
                 .lock()
@@ -1023,18 +1097,18 @@ static ELEM_TOGGLE_VTBL: IToggleProvider_Vtbl = {
     unsafe extern "system" fn toggle(this: *mut c_void) -> HRESULT {
         guard_hr(|| {
             // SAFETY: Valid COM `this` at slot 3.
-            let obj = unsafe { UiaElementComObject::from_slot::<3>(this) };
-            let Ok(guard) = obj.store.lock() else {
-                return E_FAIL;
-            };
-            guard.dispatch(UiaAction::Toggle(obj.node_id));
+            let obj = unsafe { &*UiaElementComObject::from_slot::<3>(this) };
+            dispatch_action(&obj.store, UiaAction::Toggle(obj.node_id));
             S_OK
         })
     }
     unsafe extern "system" fn toggle_state(this: *mut c_void, out: *mut ToggleState) -> HRESULT {
         guard_hr(|| {
+            if out.is_null() {
+                return E_POINTER;
+            }
             // SAFETY: Valid COM `this` at slot 3.
-            let obj = unsafe { UiaElementComObject::from_slot::<3>(this) };
+            let obj = unsafe { &*UiaElementComObject::from_slot::<3>(this) };
             let on = obj
                 .store
                 .lock()
@@ -1055,25 +1129,43 @@ static ELEM_TOGGLE_VTBL: IToggleProvider_Vtbl = {
 static ELEM_RANGE_VTBL: IRangeValueProvider_Vtbl = {
     unsafe extern "system" fn set_val(this: *mut c_void, val: f64) -> HRESULT {
         guard_hr(|| {
+            if !val.is_finite() {
+                return E_INVALIDARG;
+            }
             // SAFETY: Valid COM `this` at slot 4.
-            let obj = unsafe { UiaElementComObject::from_slot::<4>(this) };
-            let Ok(guard) = obj.store.lock() else {
+            let obj = unsafe { &*UiaElementComObject::from_slot::<4>(this) };
+            let (range, is_ro) = {
+                let Ok(guard) = obj.store.lock() else {
+                    return E_FAIL;
+                };
+                match guard.get(obj.node_id) {
+                    Some(n) => (n.range_value, n.is_read_only),
+                    None => (None, false),
+                }
+            };
+            if is_ro {
+                return E_FAIL;
+            }
+            let Some(range) = range else {
                 return E_FAIL;
             };
-            let Some(range) = guard.get(obj.node_id).and_then(|n| n.range_value) else {
+            if !range.min.is_finite() || !range.max.is_finite() || range.min > range.max {
                 return E_FAIL;
-            };
-            guard.dispatch(UiaAction::SetRangeValue(
-                obj.node_id,
-                val.clamp(range.min, range.max),
-            ));
+            }
+            dispatch_action(
+                &obj.store,
+                UiaAction::SetRangeValue(obj.node_id, val.clamp(range.min, range.max)),
+            );
             S_OK
         })
     }
     unsafe extern "system" fn get_val(this: *mut c_void, out: *mut f64) -> HRESULT {
         guard_hr(|| {
+            if out.is_null() {
+                return E_POINTER;
+            }
             // SAFETY: Valid COM `this` at slot 4.
-            let obj = unsafe { UiaElementComObject::from_slot::<4>(this) };
+            let obj = unsafe { &*UiaElementComObject::from_slot::<4>(this) };
             let v = obj
                 .store
                 .lock()
@@ -1086,8 +1178,11 @@ static ELEM_RANGE_VTBL: IRangeValueProvider_Vtbl = {
     }
     unsafe extern "system" fn is_ro(this: *mut c_void, out: *mut BOOL) -> HRESULT {
         guard_hr(|| {
+            if out.is_null() {
+                return E_POINTER;
+            }
             // SAFETY: Valid COM `this` at slot 4.
-            let obj = unsafe { UiaElementComObject::from_slot::<4>(this) };
+            let obj = unsafe { &*UiaElementComObject::from_slot::<4>(this) };
             let ro = obj
                 .store
                 .lock()
@@ -1100,8 +1195,11 @@ static ELEM_RANGE_VTBL: IRangeValueProvider_Vtbl = {
     }
     unsafe extern "system" fn max_val(this: *mut c_void, out: *mut f64) -> HRESULT {
         guard_hr(|| {
+            if out.is_null() {
+                return E_POINTER;
+            }
             // SAFETY: Valid COM `this` at slot 4.
-            let obj = unsafe { UiaElementComObject::from_slot::<4>(this) };
+            let obj = unsafe { &*UiaElementComObject::from_slot::<4>(this) };
             let v = obj
                 .store
                 .lock()
@@ -1114,8 +1212,11 @@ static ELEM_RANGE_VTBL: IRangeValueProvider_Vtbl = {
     }
     unsafe extern "system" fn min_val(this: *mut c_void, out: *mut f64) -> HRESULT {
         guard_hr(|| {
+            if out.is_null() {
+                return E_POINTER;
+            }
             // SAFETY: Valid COM `this` at slot 4.
-            let obj = unsafe { UiaElementComObject::from_slot::<4>(this) };
+            let obj = unsafe { &*UiaElementComObject::from_slot::<4>(this) };
             let v = obj
                 .store
                 .lock()
@@ -1128,8 +1229,11 @@ static ELEM_RANGE_VTBL: IRangeValueProvider_Vtbl = {
     }
     unsafe extern "system" fn large_chg(this: *mut c_void, out: *mut f64) -> HRESULT {
         guard_hr(|| {
+            if out.is_null() {
+                return E_POINTER;
+            }
             // SAFETY: Valid COM `this` at slot 4.
-            let obj = unsafe { UiaElementComObject::from_slot::<4>(this) };
+            let obj = unsafe { &*UiaElementComObject::from_slot::<4>(this) };
             let v = obj
                 .store
                 .lock()
@@ -1142,8 +1246,11 @@ static ELEM_RANGE_VTBL: IRangeValueProvider_Vtbl = {
     }
     unsafe extern "system" fn small_chg(this: *mut c_void, out: *mut f64) -> HRESULT {
         guard_hr(|| {
+            if out.is_null() {
+                return E_POINTER;
+            }
             // SAFETY: Valid COM `this` at slot 4.
-            let obj = unsafe { UiaElementComObject::from_slot::<4>(this) };
+            let obj = unsafe { &*UiaElementComObject::from_slot::<4>(this) };
             let v = obj
                 .store
                 .lock()
@@ -1170,11 +1277,8 @@ static ELEM_INVOKE_VTBL: IInvokeProvider_Vtbl = {
     unsafe extern "system" fn invoke(this: *mut c_void) -> HRESULT {
         guard_hr(|| {
             // SAFETY: Valid COM `this` at slot 5.
-            let obj = unsafe { UiaElementComObject::from_slot::<5>(this) };
-            let Ok(guard) = obj.store.lock() else {
-                return E_FAIL;
-            };
-            guard.dispatch(UiaAction::Invoke(obj.node_id));
+            let obj = unsafe { &*UiaElementComObject::from_slot::<5>(this) };
+            dispatch_action(&obj.store, UiaAction::Invoke(obj.node_id));
             S_OK
         })
     }
@@ -1188,11 +1292,8 @@ static ELEM_SELECT_VTBL: ISelectionItemProvider_Vtbl = {
     unsafe extern "system" fn select(this: *mut c_void) -> HRESULT {
         guard_hr(|| {
             // SAFETY: Valid COM `this` at slot 6.
-            let obj = unsafe { UiaElementComObject::from_slot::<6>(this) };
-            let Ok(guard) = obj.store.lock() else {
-                return E_FAIL;
-            };
-            guard.dispatch(UiaAction::Select(obj.node_id));
+            let obj = unsafe { &*UiaElementComObject::from_slot::<6>(this) };
+            dispatch_action(&obj.store, UiaAction::Select(obj.node_id));
             S_OK
         })
     }
@@ -1201,8 +1302,11 @@ static ELEM_SELECT_VTBL: ISelectionItemProvider_Vtbl = {
     }
     unsafe extern "system" fn is_selected(this: *mut c_void, out: *mut BOOL) -> HRESULT {
         guard_hr(|| {
+            if out.is_null() {
+                return E_POINTER;
+            }
             // SAFETY: Valid COM `this` at slot 6.
-            let obj = unsafe { UiaElementComObject::from_slot::<6>(this) };
+            let obj = unsafe { &*UiaElementComObject::from_slot::<6>(this) };
             let sel = obj
                 .store
                 .lock()
@@ -1215,8 +1319,11 @@ static ELEM_SELECT_VTBL: ISelectionItemProvider_Vtbl = {
     }
     unsafe extern "system" fn container(this: *mut c_void, out: *mut *mut c_void) -> HRESULT {
         guard_hr(|| {
+            if out.is_null() {
+                return E_POINTER;
+            }
             // SAFETY: Valid COM `this` at slot 6.
-            let obj = unsafe { UiaElementComObject::from_slot::<6>(this) };
+            let obj = unsafe { &*UiaElementComObject::from_slot::<6>(this) };
             let root = make_root_provider(Arc::clone(&obj.store));
             // SAFETY: Transfers owned root provider pointer into validated out-slot.
             unsafe { write_out(out, root.into_raw()) }
@@ -1449,5 +1556,61 @@ mod tests {
             *recorded,
             vec![UiaAction::SetRangeValue(3, 250.0), UiaAction::Invoke(2)]
         );
+    }
+
+    #[test]
+    fn uia_rejects_nan_range_null_out_and_allows_reentrant_store_lock() {
+        let store = sample_store();
+        let store_for_cb = Arc::clone(&store);
+        store.lock().unwrap().set_action_handler(move |act| {
+            // Re-acquiring the store lock inside the action handler must not deadlock.
+            if let UiaAction::Invoke(id) = act {
+                let mut g = store_for_cb.lock().unwrap();
+                g.set_focus(Some(id));
+            }
+        });
+
+        let root_simple = make_root_provider(Arc::clone(&store));
+        let root_frag: IRawElementProviderFragmentRoot = root_simple.cast().unwrap();
+        // SAFETY: Exercising null out-pointers, NaN range value, and re-entrant Invoke.
+        unsafe {
+            let slider = root_frag.ElementProviderFromPoint(100.0, 115.0).unwrap();
+            let range: IRangeValueProvider = slider.cast().unwrap();
+            assert_eq!(range.SetValue(f64::NAN), Err(E_INVALIDARG.into()));
+
+            // Read-only range providers must reject SetValue.
+            store
+                .lock()
+                .unwrap()
+                .nodes
+                .get_mut(&3)
+                .unwrap()
+                .is_read_only = true;
+            assert_eq!(range.SetValue(50.0), Err(E_FAIL.into()));
+            store
+                .lock()
+                .unwrap()
+                .nodes
+                .get_mut(&3)
+                .unwrap()
+                .is_read_only = false;
+
+            let btn = root_frag.ElementProviderFromPoint(470.0, 10.0).unwrap();
+            let inv: IInvokeProvider = btn.cast().unwrap();
+            inv.Invoke().unwrap();
+
+            let pw = root_frag.ElementProviderFromPoint(100.0, 215.0).unwrap();
+            let pw_val: IValueProvider = pw.cast().unwrap();
+            assert_eq!(pw_val.SetValue(PCWSTR::null()), Err(E_POINTER.into()));
+
+            let raw_pw_val = pw_val.as_raw();
+            let vtbl = *(raw_pw_val as *const *const IValueProvider_Vtbl);
+            assert_eq!(
+                ((*vtbl).Value)(raw_pw_val, core::ptr::null_mut()),
+                E_POINTER
+            );
+        }
+        assert_eq!(store.lock().unwrap().focused_id, Some(2));
+        assert_eq!(store.lock().unwrap().hit_test_screen(f64::NAN, 10.0), None);
     }
 }

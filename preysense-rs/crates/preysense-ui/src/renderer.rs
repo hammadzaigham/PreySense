@@ -114,6 +114,15 @@ pub fn qualify_integrated_adapter(adapters: &[GpuAdapterInfo]) -> Option<&GpuAda
     adapters.iter().find(|a| a.is_qualified_integrated())
 }
 
+/// Returns a qualified integrated adapter ONLY when it is also the primary DXGI adapter
+/// (`adapter_index == 0`), because `CreateHwndRenderTarget(D2D1_RENDER_TARGET_TYPE_DEFAULT)`
+/// cannot bind explicitly to a non-primary adapter and would otherwise risk waking a dGPU.
+pub fn qualify_primary_hwnd_integrated_adapter(
+    adapters: &[GpuAdapterInfo],
+) -> Option<&GpuAdapterInfo> {
+    qualify_integrated_adapter(adapters).filter(|a| a.adapter_index == 0)
+}
+
 /// Passive DXGI adapter enumeration (used only when user/policy opts into accelerated mode).
 pub fn enumerate_dxgi_adapters() -> Vec<GpuAdapterInfo> {
     let mut out = Vec::new();
@@ -634,7 +643,8 @@ impl DashboardRenderer {
             RendererBackendMode::QualifiedIntegrated => {
                 if self.qualified_adapter.is_none() {
                     let adapters = enumerate_dxgi_adapters();
-                    self.qualified_adapter = qualify_integrated_adapter(&adapters).cloned();
+                    self.qualified_adapter =
+                        qualify_primary_hwnd_integrated_adapter(&adapters).cloned();
                 }
                 if self.qualified_adapter.is_some() {
                     D2D1_RENDER_TARGET_TYPE_DEFAULT
@@ -1360,6 +1370,18 @@ mod tests {
         let candidates = [nvidia, warp, intel_igpu.clone()];
         let chosen = qualify_integrated_adapter(&candidates).unwrap();
         assert_eq!(chosen.luid, intel_igpu.luid);
+        // Non-primary iGPU behind a dGPU at adapter 0 must NOT opt into DEFAULT HWND target.
+        assert!(qualify_primary_hwnd_integrated_adapter(&candidates).is_none());
+        let primary_igpu = GpuAdapterInfo {
+            adapter_index: 0,
+            ..intel_igpu
+        };
+        assert_eq!(
+            qualify_primary_hwnd_integrated_adapter(std::slice::from_ref(&primary_igpu))
+                .unwrap()
+                .luid,
+            primary_igpu.luid
+        );
     }
 
     #[test]

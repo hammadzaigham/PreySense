@@ -11,9 +11,9 @@ use windows::Win32::System::Ole::{
     SafeArrayGetUBound, SafeArrayUnaccessData,
 };
 use windows::Win32::System::Variant::{
-    VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_ARRAY, VT_BOOL, VT_BSTR, VT_I4, VT_UI1,
-    VT_UI4, VariantToBoolean, VariantToInt32, VariantToStringAlloc, VariantToUInt32,
-    VariantToUInt64,
+    VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_ARRAY, VT_BOOL, VT_BSTR, VT_I4, VT_I8,
+    VT_UI1, VT_UI4, VariantToBoolean, VariantToInt32, VariantToInt64, VariantToStringAlloc,
+    VariantToUInt32, VariantToUInt64,
 };
 use windows_core::{BSTR, HRESULT};
 
@@ -167,6 +167,10 @@ impl OwnedVariant {
         Self(VARIANT::from(value))
     }
 
+    pub fn from_i64(value: i64) -> Self {
+        Self(VARIANT::from(value))
+    }
+
     pub fn from_u32(value: u32) -> Self {
         Self(VARIANT::from(value))
     }
@@ -181,9 +185,9 @@ impl OwnedVariant {
 
     /// Constructs a `VT_ARRAY | VT_UI1` `VARIANT` containing a copy of `bytes`.
     pub fn from_bytes(bytes: &[u8]) -> windows_core::Result<Self> {
-        let len = u32::try_from(bytes.len()).map_err(|_| {
+        let len = i32::try_from(bytes.len()).map_err(|_| {
             windows_core::Error::from_hresult(windows::Win32::Foundation::E_INVALIDARG)
-        })?;
+        })? as u32;
         // SAFETY: Creates a 1-D vector of `VT_UI1` elements owned by the returned `VARIANT`.
         let psa = unsafe { SafeArrayCreateVector(VT_UI1, 0, len) };
         if psa.is_null() {
@@ -202,6 +206,16 @@ impl OwnedVariant {
                     let _ = SafeArrayDestroy(psa);
                 }
                 return Err(err);
+            }
+            if data_ptr.is_null() {
+                // SAFETY: Balance lock and destroy the untransferred SAFEARRAY.
+                unsafe {
+                    let _ = SafeArrayUnaccessData(psa);
+                    let _ = SafeArrayDestroy(psa);
+                }
+                return Err(windows_core::Error::from_hresult(
+                    windows::Win32::Foundation::E_FAIL,
+                ));
             }
             // SAFETY: `data_ptr` holds `bytes.len()` writable bytes inside the locked SAFEARRAY.
             unsafe {
@@ -238,6 +252,15 @@ impl OwnedVariant {
         if self.vt() == VT_I4.0 {
             // SAFETY: `self.0` is a valid initialized `VARIANT`.
             unsafe { VariantToInt32(&self.0).ok() }
+        } else {
+            None
+        }
+    }
+
+    pub fn to_i64(&self) -> Option<i64> {
+        if self.vt() == VT_I8.0 {
+            // SAFETY: `self.0` is a valid initialized `VARIANT`.
+            unsafe { VariantToInt64(&self.0).ok() }
         } else {
             None
         }
@@ -291,9 +314,16 @@ impl OwnedVariant {
             if ubound < lbound {
                 return Some(Vec::new());
             }
-            let count = (ubound - lbound + 1) as usize;
+            let count = usize::try_from(i64::from(ubound) - i64::from(lbound) + 1).ok()?;
+            if count == 0 {
+                return Some(Vec::new());
+            }
             let mut data_ptr = std::ptr::null_mut();
             SafeArrayAccessData(psa, &mut data_ptr).ok()?;
+            if data_ptr.is_null() {
+                let _ = SafeArrayUnaccessData(psa);
+                return None;
+            }
             let mut out = vec![0u8; count];
             std::ptr::copy_nonoverlapping(data_ptr.cast::<u8>(), out.as_mut_ptr(), count);
             let _ = SafeArrayUnaccessData(psa);

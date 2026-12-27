@@ -28,15 +28,15 @@ const SPDRP_DEVICE_POWER_DATA: SETUP_DI_REGISTRY_PROPERTY = SETUP_DI_REGISTRY_PR
 use windows_core::{GUID, PCWSTR};
 
 use crate::hid::OwnedDevInfoSet;
-use crate::win32::{PlatformError, from_utf16_bytes_lossy, from_wide_null, to_wide_null};
+use crate::win32::{PlatformError, from_wide_multi_sz, from_wide_null, to_wide_null};
 
 /// Display adapter class GUID `{4d36e968-e325-11ce-bfc1-08002be10318}`.
 pub const DISPLAY_CLASS_GUID: GUID = GUID::from_u128(0x4d36e968_e325_11ce_bfc1_08002be10318);
 
-/// `DEVPKEY_Device_PowerData` (`{540b947e-8b40-45bc-a8a2-6a0b894cbda2}`, pid 30).
+/// `DEVPKEY_Device_PowerData` (`{a45c254e-df1c-4efd-8020-67d146a850e0}`, pid 32).
 pub const DEVPKEY_DEVICE_POWER_DATA: DEVPROPKEY = DEVPROPKEY {
-    fmtid: GUID::from_u128(0x540b947e_8b40_45bc_a8a2_6a0b894cbda2),
-    pid: 30,
+    fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+    pid: 32,
 };
 
 /// Windows 11 Power Mode overlay scheme GUIDs matching `AcerWmi.cs`.
@@ -284,8 +284,15 @@ fn devnode_contains_hw_id(
         return false;
     }
     let len = (required as usize).min(buf.len());
-    let decoded = from_utf16_bytes_lossy(&buf[..len]);
-    decoded.to_ascii_uppercase().contains(needle_upper)
+    let units: Vec<u16> = buf[..len]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&chunk| u16::from_le_bytes(chunk))
+        .collect();
+    from_wide_multi_sz(&units)
+        .iter()
+        .any(|id| id.to_ascii_uppercase().contains(needle_upper))
 }
 
 /// Passive check returning true when NVIDIA (`VEN_10DE`) is present in the display class.
@@ -593,11 +600,11 @@ impl HardwareOperationGate {
         if timeout.is_zero() {
             return None;
         }
-        let (mut guard, result) = self
+        let (mut guard, _result) = self
             .cv
             .wait_timeout_while(busy, timeout, |b| *b)
             .unwrap_or_else(|e| e.into_inner());
-        if !*guard && !result.timed_out() {
+        if !*guard {
             *guard = true;
             Some(HardwareGateLease { gate: self })
         } else {
@@ -662,6 +669,15 @@ mod tests {
             decode_wm_powerbroadcast(PBT_POWERSETTINGCHANGE as usize),
             SystemPowerEvent::PowerSettingChanged
         );
+    }
+
+    #[test]
+    fn devpkey_device_power_data_matches_devpkey_h() {
+        assert_eq!(
+            DEVPKEY_DEVICE_POWER_DATA.fmtid,
+            GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0)
+        );
+        assert_eq!(DEVPKEY_DEVICE_POWER_DATA.pid, 32);
     }
 
     #[test]

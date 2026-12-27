@@ -2,11 +2,13 @@
 //! (`LOAD_LIBRARY_SEARCH_SYSTEM32`), UTF-16 helpers, monitor enumeration,
 //! Per-Monitor V2 DPI helpers, foreground event hooks, and process de-elevation.
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::marker::PhantomData;
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use thiserror::Error;
 use windows::Win32::Foundation::{
@@ -375,9 +377,9 @@ pub fn foreground_window() -> Option<isize> {
     }
 }
 
-type ForegroundCallback = Box<dyn Fn(isize) + Send + 'static>;
+type ForegroundCallback = Arc<Mutex<Box<dyn Fn(isize) + Send + 'static>>>;
 
-static FOREGROUND_CALLBACK: Mutex<Option<ForegroundCallback>> = Mutex::new(None);
+static FOREGROUND_CALLBACKS: Mutex<Option<HashMap<isize, ForegroundCallback>>> = Mutex::new(None);
 
 /// RAII wrapper around an out-of-context `EVENT_SYSTEM_FOREGROUND` WinEvent hook.
 /// Must be created and dropped on a thread pumping Win32 messages.
@@ -400,9 +402,6 @@ impl ForegroundWindowHook {
     where
         F: Fn(isize) + Send + 'static,
     {
-        if let Ok(mut slot) = FOREGROUND_CALLBACK.lock() {
-            *slot = Some(Box::new(on_changed));
-        }
         // SAFETY: Callback is `extern "system"` and guarded with `catch_unwind`.
         let hook = unsafe {
             SetWinEventHook(
@@ -416,11 +415,14 @@ impl ForegroundWindowHook {
             )
         };
         if hook.is_invalid() {
-            if let Ok(mut slot) = FOREGROUND_CALLBACK.lock() {
-                *slot = None;
-            }
             return Err(PlatformError::last_os("SetWinEventHook"));
         }
+        let callback: ForegroundCallback = Arc::new(Mutex::new(Box::new(on_changed)));
+        let mut map = FOREGROUND_CALLBACKS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        map.get_or_insert_with(HashMap::new)
+            .insert(hook.0 as isize, callback);
         Ok(Self {
             hook,
             _not_send: PhantomData,
@@ -435,20 +437,24 @@ impl ForegroundWindowHook {
 impl Drop for ForegroundWindowHook {
     fn drop(&mut self) {
         if !self.hook.is_invalid() {
+            let key = self.hook.0 as isize;
             // SAFETY: Hook was created by `SetWinEventHook` on this thread.
             unsafe {
                 let _ = UnhookWinEvent(self.hook);
             }
             self.hook = HWINEVENTHOOK::default();
-        }
-        if let Ok(mut slot) = FOREGROUND_CALLBACK.lock() {
-            *slot = None;
+            let mut map = FOREGROUND_CALLBACKS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(entries) = map.as_mut() {
+                entries.remove(&key);
+            }
         }
     }
 }
 
 unsafe extern "system" fn foreground_win_event_proc(
-    _hook: HWINEVENTHOOK,
+    hook: HWINEVENTHOOK,
     event: u32,
     hwnd: HWND,
     _id_object: i32,
@@ -460,8 +466,16 @@ unsafe extern "system" fn foreground_win_event_proc(
         if event != EVENT_SYSTEM_FOREGROUND {
             return;
         }
-        if let Ok(slot) = FOREGROUND_CALLBACK.lock()
-            && let Some(cb) = slot.as_ref()
+        let callback = {
+            let map = FOREGROUND_CALLBACKS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            map.as_ref()
+                .and_then(|entries| entries.get(&(hook.0 as isize)))
+                .cloned()
+        };
+        if let Some(cb_mutex) = callback
+            && let Ok(cb) = cb_mutex.lock()
         {
             cb(hwnd.0 as isize);
         }
@@ -574,8 +588,9 @@ pub fn launch_de_elevated(request: &LaunchRequest) -> Result<u32, PlatformError>
 
     if strategy != LaunchPrivilegeStrategy::DeElevateViaShellToken {
         let mut cmd = std::process::Command::new(&request.executable);
-        if !request.arguments.trim().is_empty() {
-            cmd.args(request.arguments.split_whitespace());
+        let trimmed_args = request.arguments.trim();
+        if !trimmed_args.is_empty() {
+            cmd.raw_arg(trimmed_args);
         }
         if let Some(dir) = &request.working_dir {
             cmd.current_dir(dir);
@@ -596,8 +611,14 @@ pub fn launch_de_elevated(request: &LaunchRequest) -> Result<u32, PlatformError>
 
     let mut shell_token_raw = HANDLE::default();
     // SAFETY: `shell_proc` is a valid process handle.
-    unsafe { OpenProcessToken(shell_proc.as_raw(), TOKEN_DUPLICATE, &mut shell_token_raw) }
-        .map_err(|_| PlatformError::last_os("OpenProcessToken(shell)"))?;
+    unsafe {
+        OpenProcessToken(
+            shell_proc.as_raw(),
+            TOKEN_DUPLICATE | TOKEN_QUERY,
+            &mut shell_token_raw,
+        )
+    }
+    .map_err(|_| PlatformError::last_os("OpenProcessToken(shell)"))?;
     let shell_token = OwnedHandle::new(shell_token_raw)
         .ok_or_else(|| PlatformError::DeElevationFailed("shell token handle was null".into()))?;
 
@@ -606,7 +627,11 @@ pub fn launch_de_elevated(request: &LaunchRequest) -> Result<u32, PlatformError>
     unsafe {
         DuplicateTokenEx(
             shell_token.as_raw(),
-            TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT,
+            TOKEN_QUERY
+                | TOKEN_DUPLICATE
+                | TOKEN_ASSIGN_PRIMARY
+                | TOKEN_ADJUST_DEFAULT
+                | windows::Win32::Security::TOKEN_ADJUST_SESSIONID,
             None,
             SecurityImpersonation,
             TokenPrimary,

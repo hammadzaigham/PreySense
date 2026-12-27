@@ -34,6 +34,9 @@ impl Rgba {
     /// Parses `#RRGGBB` or `#AARRGGBB`.
     pub fn from_hex(hex: &str) -> Option<Self> {
         let s = hex.trim().strip_prefix('#').unwrap_or(hex.trim());
+        if !s.is_ascii() {
+            return None;
+        }
         match s.len() {
             6 => {
                 let r = u8::from_str_radix(&s[0..2], 16).ok()?;
@@ -992,5 +995,11 @@ mod tests {
         assert_eq!(format_live_power_watts(Some(-12.5), ','), "-12,5 W");
         assert_eq!(format_live_power_watts(None, '.'), "—");
         assert_eq!(format_live_power_watts(Some(f64::NAN), '.'), "—");
+    }
+
+    #[test]
+    fn from_hex_rejects_non_ascii_without_panicking() {
+        assert_eq!(Rgba::from_hex("#aéaéé"), None);
+        assert_eq!(Rgba::from_hex("éééé"), None);
     }
 }

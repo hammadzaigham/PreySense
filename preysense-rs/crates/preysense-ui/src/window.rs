@@ -5,12 +5,13 @@
 //! demand-driven one-shot animation timer, zero GPU surfaces when hidden, and
 //! `catch_unwind` guarding every `wndproc` boundary.
 
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, Once};
 
 use preysense_platform::windows::Win32::Foundation::{
-    COLORREF, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+    COLORREF, GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use preysense_platform::windows::Win32::Graphics::Dwm::{
     DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_BORDER_COLOR,
@@ -18,14 +19,14 @@ use preysense_platform::windows::Win32::Graphics::Dwm::{
     DWMWCP_ROUND, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
 };
 use preysense_platform::windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, PAINTSTRUCT,
+    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, PAINTSTRUCT, ScreenToClient,
 };
 use preysense_platform::windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
 };
 use preysense_platform::windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use preysense_platform::windows::Win32::System::Memory::{
-    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock,
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
 use preysense_platform::windows::Win32::UI::Controls::MARGINS;
 use preysense_platform::windows::Win32::UI::Input::Ime::{
@@ -497,6 +498,13 @@ struct WindowThunk {
     handler: Box<dyn WindowEventHandler>,
 }
 
+/// Prevents re-entrant aliasing UB (`&mut WindowThunk`) and defers `Box` deallocation
+/// if `WM_NCDESTROY` fires synchronously inside a `WindowEventHandler::on_event` call.
+struct WindowCell {
+    inner: RefCell<WindowThunk>,
+    destroy_pending: Cell<bool>,
+}
+
 fn ensure_classes_registered() {
     REGISTER_CLASSES.call_once(|| {
         // SAFETY: Registers process-wide window classes with `GetModuleHandleW(None)`.
@@ -549,7 +557,10 @@ pub fn create_window(
             fell_back_to_solid: false,
         },
     });
-    let thunk = Box::new(WindowThunk { host, handler });
+    let thunk = Box::new(WindowCell {
+        inner: RefCell::new(WindowThunk { host, handler }),
+        destroy_pending: Cell::new(false),
+    });
     let raw_thunk = Box::into_raw(thunk);
 
     let mut style: WINDOW_STYLE =
@@ -751,7 +762,8 @@ fn read_ime_string(
         if written <= 0 {
             return None;
         }
-        let u16_count = (written as usize) / 2;
+        let safe_bytes = (written as usize).min(buf.len());
+        let u16_count = safe_bytes / 2;
         let mut words = Vec::with_capacity(u16_count);
         let (chunks, _) = buf[..u16_count * 2].as_chunks::<2>();
         for chunk in chunks {
@@ -763,28 +775,31 @@ fn read_ime_string(
 
 /// Reads plain Unicode text from the Windows clipboard (`CF_UNICODETEXT`).
 pub fn clipboard_get_text(owner: HWND) -> Option<String> {
-    // SAFETY: Opens clipboard, locks `CF_UNICODETEXT` handle, copies UTF-16 before unlocking & closing.
+    // SAFETY: Opens clipboard, locks `CF_UNICODETEXT` handle, copies UTF-16 bounded by
+    // `GlobalSize` before unlocking & closing.
     unsafe {
         if OpenClipboard(Some(owner)).is_err() {
             return None;
         }
         let result = (|| -> Option<String> {
             let handle: HANDLE = GetClipboardData(CF_UNICODETEXT_FMT).ok()?;
-            let ptr = GlobalLock(preysense_platform::windows::Win32::Foundation::HGLOBAL(
-                handle.0,
-            ));
+            let hglobal = HGLOBAL(handle.0);
+            let max_bytes = GlobalSize(hglobal);
+            let max_units = (max_bytes / core::mem::size_of::<u16>()).min(1_048_576);
+            if max_units == 0 {
+                return None;
+            }
+            let ptr = GlobalLock(hglobal);
             if ptr.is_null() {
                 return None;
             }
             let wide = ptr.cast::<u16>();
             let mut len = 0usize;
-            while *wide.add(len) != 0 && len < 1_048_576 {
+            while len < max_units && *wide.add(len) != 0 {
                 len += 1;
             }
             let text = String::from_utf16_lossy(core::slice::from_raw_parts(wide, len));
-            let _ = GlobalUnlock(preysense_platform::windows::Win32::Foundation::HGLOBAL(
-                handle.0,
-            ));
+            let _ = GlobalUnlock(hglobal);
             Some(text)
         })();
         let _ = CloseClipboard();
@@ -797,24 +812,30 @@ pub fn clipboard_set_text(owner: HWND, text: &str) -> bool {
     let mut wide: Vec<u16> = text.encode_utf16().collect();
     wide.push(0);
     let byte_len = wide.len() * core::mem::size_of::<u16>();
-    // SAFETY: Allocates moveable global memory, populates null-terminated UTF-16, transfers
-    // ownership to the OS clipboard on `SetClipboardData` success.
+    // SAFETY: Allocates moveable global memory, populates null-terminated UTF-16, and transfers
+    // ownership to the OS clipboard strictly on `SetClipboardData` success (freeing on failure).
     unsafe {
         if OpenClipboard(Some(owner)).is_err() {
             return false;
         }
-        let _ = EmptyClipboard();
         let ok = (|| -> bool {
             let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, byte_len) else {
                 return false;
             };
             let dst = GlobalLock(hmem);
             if dst.is_null() {
+                let _ = GlobalFree(Some(hmem));
                 return false;
             }
             core::ptr::copy_nonoverlapping(wide.as_ptr(), dst.cast::<u16>(), wide.len());
             let _ = GlobalUnlock(hmem);
-            SetClipboardData(CF_UNICODETEXT_FMT, Some(HANDLE(hmem.0))).is_ok()
+            if EmptyClipboard().is_err()
+                || SetClipboardData(CF_UNICODETEXT_FMT, Some(HANDLE(hmem.0))).is_err()
+            {
+                let _ = GlobalFree(Some(hmem));
+                return false;
+            }
+            true
         })();
         let _ = CloseClipboard();
         ok
@@ -859,16 +880,17 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     if msg == WM_NCCREATE {
         // SAFETY: `lparam` points to a valid `CREATESTRUCTW` during `WM_NCCREATE`.
         let cs = unsafe { &*(lparam.0 as *const CREATESTRUCTW) };
-        let ptr = cs.lpCreateParams as *mut WindowThunk;
+        let ptr = cs.lpCreateParams as *mut WindowCell;
         if !ptr.is_null() {
             // SAFETY: Initializes HWND pointer in user data and sets back-reference on host/UIA store.
             unsafe {
-                let thunk = &mut *ptr;
+                let mut thunk = (*ptr).inner.borrow_mut();
                 thunk.host.hwnd = hwnd;
                 thunk.host.dpi = dpi_for_window(hwnd);
                 if let Ok(mut store) = thunk.host.uia_store.lock() {
                     store.set_hwnd(hwnd);
                 }
+                drop(thunk);
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr as isize);
             }
         }
@@ -876,139 +898,153 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
 
-    // SAFETY: Reads our owned `WindowThunk` pointer installed in `WM_NCCREATE`.
-    let raw = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut WindowThunk;
+    // SAFETY: Reads our owned `WindowCell` pointer installed in `WM_NCCREATE`.
+    let raw = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut WindowCell;
     if raw.is_null() {
         // SAFETY: No state attached yet; delegate to default window procedure.
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
-    // SAFETY: Valid until `WM_NCDESTROY` zeroes `GWLP_USERDATA` and drops the box.
-    let thunk = unsafe { &mut *raw };
 
     if msg == WM_NCDESTROY {
-        thunk.host.disarm_motion_timer();
-        thunk.host.renderer.release_all();
-        // SAFETY: Clear pointer before dropping so re-entrant calls cannot double-free.
+        // SAFETY: Zero `GWLP_USERDATA` immediately so re-entrant calls cannot reach `raw`.
         unsafe {
+            (*raw).destroy_pending.set(true);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-            drop(Box::from_raw(raw));
-            return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
-    }
-
-    if msg == WM_GETOBJECT
-        && let Some(lr) = uia::handle_wm_getobject(hwnd, msg, wparam, lparam, &thunk.host.uia_store)
-    {
-        return lr;
-    }
-
-    match msg {
-        WM_ERASEBKGND => {
-            // Zero-flash erase: fill solid theme background directly; skip erase on Glass.
-            if thunk.host.config.backdrop != BackdropMode::Solid
-                && thunk.host.backdrop_report.material_applied
-            {
-                return LRESULT(1);
+        let free_now = {
+            // SAFETY: `raw` remains valid until freed once here or by the outermost active borrow.
+            let cell = unsafe { &*raw };
+            if let Ok(mut thunk) = cell.inner.try_borrow_mut() {
+                thunk.host.disarm_motion_timer();
+                thunk.host.renderer.release_all();
+                true
+            } else {
+                false
             }
-            let hdc =
-                preysense_platform::windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut c_void);
-            let mut client = RECT::default();
-            // SAFETY: Paints client area using valid GDI HDC from `WM_ERASEBKGND` and deletes brush immediately.
+        };
+        if free_now {
+            // SAFETY: No borrow is active and `GWLP_USERDATA` is already zeroed.
+            unsafe { drop(Box::from_raw(raw)) };
+        }
+        // SAFETY: Forward final teardown to `DefWindowProcW`.
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    }
+
+    // SAFETY: `raw` remains live for the duration of this outermost dispatch frame because
+    // `WM_NCDESTROY` defers `Box::from_raw` while `inner` is borrowed.
+    struct DeferredDestroyGuard(*mut WindowCell);
+    impl Drop for DeferredDestroyGuard {
+        fn drop(&mut self) {
+            // SAFETY: Only the outermost borrow owner can observe `destroy_pending` with `try_borrow_mut` succeeding.
             unsafe {
-                if !hdc.is_invalid() && GetClientRect(hwnd, &mut client).is_ok() {
-                    let brush = CreateSolidBrush(COLORREF(
-                        thunk.host.config.solid_background.to_colorref(),
-                    ));
-                    if !brush.is_invalid() {
-                        let _ = FillRect(hdc, &client, brush);
-                        let _ = DeleteObject(brush.into());
+                if (*self.0).destroy_pending.get() {
+                    let release_and_free = {
+                        if let Ok(mut thunk) = (*self.0).inner.try_borrow_mut() {
+                            thunk.host.disarm_motion_timer();
+                            thunk.host.renderer.release_all();
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if release_and_free {
+                        drop(Box::from_raw(self.0));
                     }
                 }
             }
-            LRESULT(1)
         }
-        WM_PAINT => {
-            let mut ps = PAINTSTRUCT::default();
-            // SAFETY: Paired `BeginPaint` / `EndPaint` validates the dirty region for Direct2D.
-            unsafe {
-                let _ = BeginPaint(hwnd, &mut ps);
-            }
-            let size_px = thunk.host.client_size_px();
-            let dpi = thunk.host.dpi;
-            thunk
-                .handler
-                .on_event(&mut thunk.host, WindowEvent::Paint { size_px, dpi });
-            // SAFETY: Balances `BeginPaint`.
-            unsafe {
-                let _ = EndPaint(hwnd, &ps);
-            }
-            LRESULT(0)
+    }
+
+    // Fast path for `WM_GETOBJECT` without holding a mutable borrow across COM calls.
+    if msg == WM_GETOBJECT {
+        let store = {
+            // SAFETY: `raw` is live while `GWLP_USERDATA` is non-null.
+            let cell = unsafe { &*raw };
+            cell.inner
+                .try_borrow()
+                .ok()
+                .map(|t| Arc::clone(&t.host.uia_store))
+        };
+        if let Some(store) = store
+            && let Some(lr) = uia::handle_wm_getobject(hwnd, msg, wparam, lparam, &store)
+        {
+            return lr;
         }
-        WM_SHOWWINDOW => {
-            if wparam.0 == 0 {
-                // Hidden: release all GPU/Direct2D surfaces so tray-only mode stays zero-surface.
-                thunk.host.disarm_motion_timer();
-                thunk.host.renderer.release_surface();
-            } else {
-                thunk.host.backdrop_report = apply_dwm_attributes(
-                    hwnd,
-                    thunk.host.config.backdrop,
-                    thunk.host.config.is_light_theme,
-                );
-            }
-            LRESULT(0)
-        }
-        WM_WINDOWPOSCHANGING if lparam.0 != 0 => {
-            // SAFETY: `lparam` points to `WINDOWPOS` during `WM_WINDOWPOSCHANGING`.
-            let pos = unsafe { &mut *(lparam.0 as *mut WINDOWPOS) };
-            let showing = (pos.flags & SWP_SHOWWINDOW) != Default::default();
-            let sizing = (pos.flags & SWP_NOSIZE) == Default::default();
-            if showing || sizing {
-                let mut cur = RECT::default();
-                // SAFETY: Valid live HWND.
-                if unsafe { GetWindowRect(hwnd, &mut cur).is_ok() } {
-                    let moving = (pos.flags & SWP_NOMOVE) == Default::default();
-                    let left = if moving { pos.x } else { cur.left };
-                    let top = if moving { pos.y } else { cur.top };
-                    let w = if sizing { pos.cx } else { cur.right - cur.left };
-                    let h = if sizing { pos.cy } else { cur.bottom - cur.top };
-                    if w > 0 && h > 0 {
-                        let proposed = PxRect::new(left, top, left + w, top + h);
-                        if let Some(work) = monitor_work_area_for_rect(proposed) {
-                            let clamped = clamp_rect_to_work_area(proposed, work);
-                            if clamped.left != left || clamped.top != top {
-                                pos.x = clamped.left;
-                                pos.y = clamped.top;
-                                pos.flags &= !SWP_NOMOVE;
-                            }
+    }
+
+    // `WM_WINDOWPOSCHANGING` needs no `WindowThunk` borrow, so it stays effective even when
+    // triggered synchronously by `SetWindowPos` inside `on_event`.
+    if msg == WM_WINDOWPOSCHANGING && lparam.0 != 0 {
+        // SAFETY: `lparam` points to `WINDOWPOS` during `WM_WINDOWPOSCHANGING`.
+        let pos = unsafe { &mut *(lparam.0 as *mut WINDOWPOS) };
+        let showing = (pos.flags & SWP_SHOWWINDOW) != Default::default();
+        let sizing = (pos.flags & SWP_NOSIZE) == Default::default();
+        if showing || sizing {
+            let mut cur = RECT::default();
+            // SAFETY: Valid live HWND.
+            if unsafe { GetWindowRect(hwnd, &mut cur).is_ok() } {
+                let moving = (pos.flags & SWP_NOMOVE) == Default::default();
+                let left = if moving { pos.x } else { cur.left };
+                let top = if moving { pos.y } else { cur.top };
+                let w = if sizing { pos.cx } else { cur.right - cur.left };
+                let h = if sizing { pos.cy } else { cur.bottom - cur.top };
+                if w > 0 && h > 0 {
+                    let proposed = PxRect::new(left, top, left + w, top + h);
+                    if let Some(work) = monitor_work_area_for_rect(proposed) {
+                        let clamped = clamp_rect_to_work_area(proposed, work);
+                        if clamped.left != left || clamped.top != top {
+                            pos.x = clamped.left;
+                            pos.y = clamped.top;
+                            pos.flags &= !SWP_NOMOVE;
                         }
                     }
                 }
             }
-            LRESULT(0)
         }
-        WM_GETMINMAXINFO if lparam.0 != 0 => {
-            // SAFETY: `lparam` points to `MINMAXINFO` during `WM_GETMINMAXINFO`.
-            let mmi = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
-            let dpi = thunk.host.dpi;
-            mmi.ptMinTrackSize.x = dpi.dip_to_px_x(thunk.host.config.min_width_dip).max(1);
-            mmi.ptMaxTrackSize.x = dpi.dip_to_px_x(thunk.host.config.max_width_dip).max(1);
-            mmi.ptMaxTrackSize.y = dpi.dip_to_px_y(thunk.host.config.max_height_dip).max(1);
-            LRESULT(0)
+        return LRESULT(0);
+    }
+
+    // `WM_DPICHANGED` calls `SetWindowPos`, which synchronously re-enters `WM_SIZE` /
+    // `WM_WINDOWPOSCHANGING`; perform `SetWindowPos` with no live `&mut WindowThunk`.
+    if msg == WM_DPICHANGED && lparam.0 != 0 {
+        let new_dpi = DpiScale::new(
+            (wparam.0 & 0xFFFF) as u32,
+            ((wparam.0 >> 16) & 0xFFFF) as u32,
+        );
+        // SAFETY: `lparam` points to Windows-suggested `RECT` for the new monitor DPI.
+        let suggested = unsafe { *(lparam.0 as *const RECT) };
+        let clamped = monitor_work_area_for_rect(PxRect::from_win32(suggested))
+            .map_or(PxRect::from_win32(suggested), |work| {
+                clamp_rect_to_work_area(PxRect::from_win32(suggested), work)
+            });
+        {
+            // SAFETY: `raw` is live until this scope and any outer borrow finish.
+            let cell = unsafe { &*raw };
+            if let Ok(mut thunk) = cell.inner.try_borrow_mut() {
+                thunk.host.dpi = new_dpi;
+            }
         }
-        WM_DPICHANGED if lparam.0 != 0 => {
-            let new_dpi = DpiScale::new(
-                (wparam.0 & 0xFFFF) as u32,
-                ((wparam.0 >> 16) & 0xFFFF) as u32,
+        // SAFETY: Positions owned window with no active `RefMut<WindowThunk>` held.
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                clamped.left,
+                clamped.top,
+                clamped.width().max(1),
+                clamped.height().max(1),
+                SWP_NOZORDER,
             );
-            thunk.host.dpi = new_dpi;
-            // SAFETY: `lparam` points to Windows-suggested `RECT` for the new monitor DPI.
-            let suggested = unsafe { *(lparam.0 as *const RECT) };
-            let clamped = monitor_work_area_for_rect(PxRect::from_win32(suggested))
-                .map_or(PxRect::from_win32(suggested), |work| {
-                    clamp_rect_to_work_area(PxRect::from_win32(suggested), work)
-                });
-            thunk.host.set_position_and_size_px(clamped, false);
+        }
+        // Re-read `GWLP_USERDATA` in case `SetWindowPos` triggered synchronous `WM_NCDESTROY`.
+        // SAFETY: Reads pointer installed on `hwnd`; returns early if cleared during destruction.
+        if unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } != raw as isize {
+            return LRESULT(0);
+        }
+        let _destroy_guard = DeferredDestroyGuard(raw);
+        // SAFETY: `raw` is guaranteed live until `_destroy_guard` drops.
+        let cell = unsafe { &*raw };
+        if let Ok(mut thunk) = cell.inner.try_borrow_mut() {
             let _ = thunk.host.renderer.resize(
                 PxSize {
                     width: clamped.width(),
@@ -1016,204 +1052,294 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 },
                 new_dpi,
             );
+            let thunk = &mut *thunk;
             thunk
                 .handler
                 .on_event(&mut thunk.host, WindowEvent::DpiChanged { dpi: new_dpi });
             crate::renderer::invalidate_all(hwnd);
-            LRESULT(0)
         }
-        WM_SIZE => {
-            let size_px = PxSize {
-                width: (lparam.0 & 0xFFFF) as u16 as i32,
-                height: ((lparam.0 >> 16) & 0xFFFF) as u16 as i32,
-            };
-            let dpi = thunk.host.dpi;
-            let _ = thunk.host.renderer.resize(size_px, dpi);
-            thunk
-                .handler
-                .on_event(&mut thunk.host, WindowEvent::Resized { size_px, dpi });
-            LRESULT(0)
-        }
-        WM_DWMCOMPOSITIONCHANGED | WM_THEMECHANGED => {
-            thunk.host.backdrop_report = apply_dwm_attributes(
-                hwnd,
-                thunk.host.config.backdrop,
-                thunk.host.config.is_light_theme,
-            );
-            thunk
-                .handler
-                .on_event(&mut thunk.host, WindowEvent::ThemeChanged);
-            crate::renderer::invalidate_all(hwnd);
-            LRESULT(0)
-        }
-        WM_ACTIVATE => {
-            let active = (wparam.0 & 0xFFFF) != 0;
-            thunk
-                .handler
-                .on_event(&mut thunk.host, WindowEvent::Activated { active });
-            LRESULT(0)
-        }
-        WM_CLOSE => {
-            thunk
-                .handler
-                .on_event(&mut thunk.host, WindowEvent::CloseRequested);
-            LRESULT(0)
-        }
-        WM_DESTROY => {
-            thunk.host.disarm_motion_timer();
-            thunk.host.renderer.release_all();
-            LRESULT(0)
-        }
-        WM_TIMER if wparam.0 == WM_TIMER_MOTION_ID => {
-            thunk
-                .handler
-                .on_event(&mut thunk.host, WindowEvent::MotionTick);
-            LRESULT(0)
-        }
-        WM_MOUSEMOVE => {
-            let dpi = thunk.host.dpi;
-            let pt = DipPoint::new(
-                dpi.px_to_dip_x(loword(lparam.0)),
-                dpi.px_to_dip_y(hiword(lparam.0)),
-            );
-            thunk
-                .handler
-                .on_event(&mut thunk.host, WindowEvent::PointerMove { pt });
-            LRESULT(0)
-        }
-        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
-            let dpi = thunk.host.dpi;
-            let pt = DipPoint::new(
-                dpi.px_to_dip_x(loword(lparam.0)),
-                dpi.px_to_dip_y(hiword(lparam.0)),
-            );
-            thunk.handler.on_event(
-                &mut thunk.host,
-                WindowEvent::PointerDown {
-                    pt,
-                    button: MouseButton::Left,
-                    double_click: msg == WM_LBUTTONDBLCLK,
-                },
-            );
-            LRESULT(0)
-        }
-        WM_LBUTTONUP => {
-            let dpi = thunk.host.dpi;
-            let pt = DipPoint::new(
-                dpi.px_to_dip_x(loword(lparam.0)),
-                dpi.px_to_dip_y(hiword(lparam.0)),
-            );
-            thunk.handler.on_event(
-                &mut thunk.host,
-                WindowEvent::PointerUp {
-                    pt,
-                    button: MouseButton::Left,
-                },
-            );
-            LRESULT(0)
-        }
-        WM_RBUTTONUP => {
-            let dpi = thunk.host.dpi;
-            let pt = DipPoint::new(
-                dpi.px_to_dip_x(loword(lparam.0)),
-                dpi.px_to_dip_y(hiword(lparam.0)),
-            );
-            thunk.handler.on_event(
-                &mut thunk.host,
-                WindowEvent::PointerUp {
-                    pt,
-                    button: MouseButton::Right,
-                },
-            );
-            LRESULT(0)
-        }
-        WM_MOUSEWHEEL => {
-            let dpi = thunk.host.dpi;
-            let raw_delta = hiword(wparam.0 as isize);
-            let notches = raw_delta as f32 / WHEEL_DELTA_NOTCH as f32;
-            let pt = DipPoint::new(
-                dpi.px_to_dip_x(loword(lparam.0)),
-                dpi.px_to_dip_y(hiword(lparam.0)),
-            );
-            thunk.handler.on_event(
-                &mut thunk.host,
-                WindowEvent::MouseWheel {
-                    pt,
-                    delta_notches: notches,
-                },
-            );
-            LRESULT(0)
-        }
-        WM_KEYDOWN => {
-            let repeat = (lparam.0 & (1 << 30)) != 0;
-            thunk.handler.on_event(
-                &mut thunk.host,
-                WindowEvent::KeyDown {
-                    vk: wparam.0 as u16,
-                    repeat,
-                },
-            );
-            LRESULT(0)
-        }
-        WM_KEYUP => {
-            thunk.handler.on_event(
-                &mut thunk.host,
-                WindowEvent::KeyUp {
-                    vk: wparam.0 as u16,
-                },
-            );
-            LRESULT(0)
-        }
-        WM_CHAR => {
-            if let Some(ch) = char::from_u32(wparam.0 as u32) {
+        return LRESULT(0);
+    }
+
+    // SAFETY: `raw` is live for this scope; `DeferredDestroyGuard` handles any re-entrant
+    // `WM_NCDESTROY` triggered inside `handler.on_event`.
+    let Ok(thunk_guard) = (unsafe { (*raw).inner.try_borrow_mut() }) else {
+        // Re-entrant message while an outer frame already holds `&mut WindowThunk`.
+        // SAFETY: Delegate without fabricating an aliasing mutable reference.
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    };
+    // Declare guard BEFORE moving `thunk_guard` into the inner block so `thunk_guard`
+    // ALWAYS drops before `DeferredDestroyGuard::drop` runs (including on unwind).
+    let _destroy_guard = DeferredDestroyGuard(raw);
+    let mut thunk_guard = thunk_guard;
+    {
+        let thunk = &mut *thunk_guard;
+
+        match msg {
+            WM_ERASEBKGND => {
+                // Zero-flash erase: fill solid theme background directly; skip erase on Glass.
+                if thunk.host.config.backdrop != BackdropMode::Solid
+                    && thunk.host.backdrop_report.material_applied
+                {
+                    return LRESULT(1);
+                }
+                let hdc =
+                    preysense_platform::windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut c_void);
+                let mut client = RECT::default();
+                // SAFETY: Paints client area using valid GDI HDC from `WM_ERASEBKGND` and deletes brush immediately.
+                unsafe {
+                    if !hdc.is_invalid() && GetClientRect(hwnd, &mut client).is_ok() {
+                        let brush = CreateSolidBrush(COLORREF(
+                            thunk.host.config.solid_background.to_colorref(),
+                        ));
+                        if !brush.is_invalid() {
+                            let _ = FillRect(hdc, &client, brush);
+                            let _ = DeleteObject(brush.into());
+                        }
+                    }
+                }
+                LRESULT(1)
+            }
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                // SAFETY: Paired `BeginPaint` / `EndPaint` validates the dirty region for Direct2D.
+                unsafe {
+                    let _ = BeginPaint(hwnd, &mut ps);
+                }
+                let size_px = thunk.host.client_size_px();
+                let dpi = thunk.host.dpi;
                 thunk
                     .handler
-                    .on_event(&mut thunk.host, WindowEvent::TextChar { ch });
+                    .on_event(&mut thunk.host, WindowEvent::Paint { size_px, dpi });
+                // SAFETY: Balances `BeginPaint`.
+                unsafe {
+                    let _ = EndPaint(hwnd, &ps);
+                }
+                LRESULT(0)
             }
-            LRESULT(0)
-        }
-        WM_IME_STARTCOMPOSITION => {
-            if let Some(caret) = thunk.handler.ime_caret_rect() {
-                update_ime_position(hwnd, caret, thunk.host.dpi);
+            WM_SHOWWINDOW => {
+                if wparam.0 == 0 {
+                    // Hidden: release all GPU/Direct2D surfaces so tray-only mode stays zero-surface.
+                    thunk.host.disarm_motion_timer();
+                    thunk.host.renderer.release_surface();
+                } else {
+                    thunk.host.backdrop_report = apply_dwm_attributes(
+                        hwnd,
+                        thunk.host.config.backdrop,
+                        thunk.host.config.is_light_theme,
+                    );
+                }
+                LRESULT(0)
             }
-            // SAFETY: Let IMM32 proceed with composition window management.
-            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-        }
-        WM_IME_COMPOSITION => {
-            if let Some(caret) = thunk.handler.ime_caret_rect() {
-                update_ime_position(hwnd, caret, thunk.host.dpi);
+            WM_GETMINMAXINFO if lparam.0 != 0 => {
+                // SAFETY: `lparam` points to `MINMAXINFO` during `WM_GETMINMAXINFO`.
+                let mmi = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
+                let dpi = thunk.host.dpi;
+                mmi.ptMinTrackSize.x = dpi.dip_to_px_x(thunk.host.config.min_width_dip).max(1);
+                mmi.ptMaxTrackSize.x = dpi.dip_to_px_x(thunk.host.config.max_width_dip).max(1);
+                mmi.ptMaxTrackSize.y = dpi.dip_to_px_y(thunk.host.config.max_height_dip).max(1);
+                LRESULT(0)
             }
-            if (lparam.0 as u32 & GCS_RESULTSTR.0) != 0
-                && let Some(text) = read_ime_string(hwnd, GCS_RESULTSTR)
-            {
+            WM_SIZE => {
+                let size_px = PxSize {
+                    width: (lparam.0 & 0xFFFF) as u16 as i32,
+                    height: ((lparam.0 >> 16) & 0xFFFF) as u16 as i32,
+                };
+                let dpi = thunk.host.dpi;
+                let _ = thunk.host.renderer.resize(size_px, dpi);
+                thunk
+                    .handler
+                    .on_event(&mut thunk.host, WindowEvent::Resized { size_px, dpi });
+                LRESULT(0)
+            }
+            WM_DWMCOMPOSITIONCHANGED | WM_THEMECHANGED => {
+                thunk.host.backdrop_report = apply_dwm_attributes(
+                    hwnd,
+                    thunk.host.config.backdrop,
+                    thunk.host.config.is_light_theme,
+                );
+                thunk
+                    .handler
+                    .on_event(&mut thunk.host, WindowEvent::ThemeChanged);
+                crate::renderer::invalidate_all(hwnd);
+                LRESULT(0)
+            }
+            WM_ACTIVATE => {
+                let active = (wparam.0 & 0xFFFF) != 0;
+                thunk
+                    .handler
+                    .on_event(&mut thunk.host, WindowEvent::Activated { active });
+                LRESULT(0)
+            }
+            WM_CLOSE => {
+                thunk
+                    .handler
+                    .on_event(&mut thunk.host, WindowEvent::CloseRequested);
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                thunk.host.disarm_motion_timer();
+                thunk.host.renderer.release_all();
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == WM_TIMER_MOTION_ID => {
+                thunk
+                    .handler
+                    .on_event(&mut thunk.host, WindowEvent::MotionTick);
+                LRESULT(0)
+            }
+            WM_MOUSEMOVE => {
+                let dpi = thunk.host.dpi;
+                let pt = DipPoint::new(
+                    dpi.px_to_dip_x(loword(lparam.0)),
+                    dpi.px_to_dip_y(hiword(lparam.0)),
+                );
+                thunk
+                    .handler
+                    .on_event(&mut thunk.host, WindowEvent::PointerMove { pt });
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                let dpi = thunk.host.dpi;
+                let pt = DipPoint::new(
+                    dpi.px_to_dip_x(loword(lparam.0)),
+                    dpi.px_to_dip_y(hiword(lparam.0)),
+                );
                 thunk.handler.on_event(
                     &mut thunk.host,
-                    WindowEvent::ImeComposition {
-                        text,
-                        committed: true,
+                    WindowEvent::PointerDown {
+                        pt,
+                        button: MouseButton::Left,
+                        double_click: msg == WM_LBUTTONDBLCLK,
                     },
                 );
-            } else if (lparam.0 as u32 & GCS_COMPSTR.0) != 0
-                && let Some(text) = read_ime_string(hwnd, GCS_COMPSTR)
-            {
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                let dpi = thunk.host.dpi;
+                let pt = DipPoint::new(
+                    dpi.px_to_dip_x(loword(lparam.0)),
+                    dpi.px_to_dip_y(hiword(lparam.0)),
+                );
                 thunk.handler.on_event(
                     &mut thunk.host,
-                    WindowEvent::ImeComposition {
-                        text,
-                        committed: false,
+                    WindowEvent::PointerUp {
+                        pt,
+                        button: MouseButton::Left,
                     },
                 );
+                LRESULT(0)
             }
-            // SAFETY: Let IMM32 continue standard TSF/composition handling.
-            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            WM_RBUTTONUP => {
+                let dpi = thunk.host.dpi;
+                let pt = DipPoint::new(
+                    dpi.px_to_dip_x(loword(lparam.0)),
+                    dpi.px_to_dip_y(hiword(lparam.0)),
+                );
+                thunk.handler.on_event(
+                    &mut thunk.host,
+                    WindowEvent::PointerUp {
+                        pt,
+                        button: MouseButton::Right,
+                    },
+                );
+                LRESULT(0)
+            }
+            WM_MOUSEWHEEL => {
+                let dpi = thunk.host.dpi;
+                let raw_delta = hiword(wparam.0 as isize);
+                let notches = raw_delta as f32 / WHEEL_DELTA_NOTCH as f32;
+                let mut client_pt = POINT {
+                    x: loword(lparam.0),
+                    y: hiword(lparam.0),
+                };
+                // Win32 delivers `WM_MOUSEWHEEL` coordinates in screen space; convert to client DIPs.
+                // SAFETY: `hwnd` is live and `client_pt` is a valid stack `POINT`.
+                unsafe {
+                    let _ = ScreenToClient(hwnd, &mut client_pt);
+                }
+                let pt = DipPoint::new(dpi.px_to_dip_x(client_pt.x), dpi.px_to_dip_y(client_pt.y));
+                thunk.handler.on_event(
+                    &mut thunk.host,
+                    WindowEvent::MouseWheel {
+                        pt,
+                        delta_notches: notches,
+                    },
+                );
+                LRESULT(0)
+            }
+            WM_KEYDOWN => {
+                let repeat = (lparam.0 & (1 << 30)) != 0;
+                thunk.handler.on_event(
+                    &mut thunk.host,
+                    WindowEvent::KeyDown {
+                        vk: wparam.0 as u16,
+                        repeat,
+                    },
+                );
+                LRESULT(0)
+            }
+            WM_KEYUP => {
+                thunk.handler.on_event(
+                    &mut thunk.host,
+                    WindowEvent::KeyUp {
+                        vk: wparam.0 as u16,
+                    },
+                );
+                LRESULT(0)
+            }
+            WM_CHAR => {
+                if let Some(ch) = char::from_u32(wparam.0 as u32) {
+                    thunk
+                        .handler
+                        .on_event(&mut thunk.host, WindowEvent::TextChar { ch });
+                }
+                LRESULT(0)
+            }
+            WM_IME_STARTCOMPOSITION => {
+                if let Some(caret) = thunk.handler.ime_caret_rect() {
+                    update_ime_position(hwnd, caret, thunk.host.dpi);
+                }
+                // SAFETY: Let IMM32 proceed with composition window management.
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            }
+            WM_IME_COMPOSITION => {
+                if let Some(caret) = thunk.handler.ime_caret_rect() {
+                    update_ime_position(hwnd, caret, thunk.host.dpi);
+                }
+                if (lparam.0 as u32 & GCS_RESULTSTR.0) != 0
+                    && let Some(text) = read_ime_string(hwnd, GCS_RESULTSTR)
+                {
+                    thunk.handler.on_event(
+                        &mut thunk.host,
+                        WindowEvent::ImeComposition {
+                            text,
+                            committed: true,
+                        },
+                    );
+                }
+                if (lparam.0 as u32 & GCS_COMPSTR.0) != 0
+                    && let Some(text) = read_ime_string(hwnd, GCS_COMPSTR)
+                {
+                    thunk.handler.on_event(
+                        &mut thunk.host,
+                        WindowEvent::ImeComposition {
+                            text,
+                            committed: false,
+                        },
+                    );
+                }
+                // SAFETY: Let IMM32 continue standard TSF/composition handling.
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            }
+            WM_IME_ENDCOMPOSITION => {
+                thunk.handler.on_event(&mut thunk.host, WindowEvent::ImeEnd);
+                // SAFETY: Standard cleanup in `DefWindowProcW`.
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            }
+            // SAFETY: Unhandled messages forward directly to `DefWindowProcW`.
+            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
         }
-        WM_IME_ENDCOMPOSITION => {
-            thunk.handler.on_event(&mut thunk.host, WindowEvent::ImeEnd);
-            // SAFETY: Standard cleanup in `DefWindowProcW`.
-            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-        }
-        // SAFETY: Unhandled messages forward directly to `DefWindowProcW`.
-        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
 }
 
@@ -1235,5 +1361,51 @@ mod tests {
         let a = is_glass_backdrop_supported();
         let b = is_glass_backdrop_supported();
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn synchronous_destroy_inside_on_event_frees_window_cell() {
+        use preysense_platform::windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct SelfDestroyingHandler {
+            dropped: Arc<AtomicBool>,
+        }
+        impl Drop for SelfDestroyingHandler {
+            fn drop(&mut self) {
+                self.dropped.store(true, Ordering::SeqCst);
+            }
+        }
+        impl WindowEventHandler for SelfDestroyingHandler {
+            fn on_event(&mut self, host: &mut WindowHost, event: WindowEvent) {
+                if matches!(event, WindowEvent::CloseRequested) {
+                    // SAFETY: Synchronously destroys the owned HWND inside `on_event`.
+                    unsafe {
+                        let _ = DestroyWindow(host.hwnd());
+                    }
+                }
+            }
+        }
+
+        let dropped = Arc::new(AtomicBool::new(false));
+        let hwnd = create_window(
+            WindowConfig::default(),
+            RendererBackendMode::Software,
+            Box::new(SelfDestroyingHandler {
+                dropped: Arc::clone(&dropped),
+            }),
+        )
+        .expect("window creation should succeed");
+
+        // SAFETY: Sends `WM_CLOSE` synchronously to our freshly created test window.
+        unsafe {
+            let _ = SendMessageW(hwnd, WM_CLOSE, Some(WPARAM(0)), Some(LPARAM(0)));
+        }
+        assert!(
+            dropped.load(Ordering::SeqCst),
+            "WindowCell must be freed after deferred WM_NCDESTROY"
+        );
+        // SAFETY: Queries cleared user-data slot on destroyed HWND (returns 0 if invalid).
+        assert_eq!(unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) }, 0);
     }
 }
