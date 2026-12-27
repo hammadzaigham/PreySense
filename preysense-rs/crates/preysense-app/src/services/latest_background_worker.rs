@@ -33,6 +33,7 @@ type PanicCallback = Arc<dyn Fn(&str) + Send + Sync>;
 struct WorkerState<T> {
     pending: Option<T>,
     running: bool,
+    active_worker_id: u64,
     stopped: bool,
     drain_pending: bool,
     join: Option<JoinHandle<()>>,
@@ -98,6 +99,7 @@ impl<T: Send + 'static> LatestBackgroundWorker<T> {
                 state: Mutex::new(WorkerState {
                     pending: None,
                     running: false,
+                    active_worker_id: 0,
                     stopped: false,
                     drain_pending: false,
                     join: None,
@@ -183,11 +185,13 @@ impl<T: Send + 'static> LatestBackgroundWorker<T> {
                 true
             } else {
                 prev_join = st.join.take();
+                let worker_id = st.active_worker_id.wrapping_add(1);
+                st.active_worker_id = worker_id;
                 st.running = true;
                 let shared = Arc::clone(&self.inner);
                 match thread::Builder::new()
                     .name("PreySense.LatestWorker".to_owned())
-                    .spawn(move || drain_loop(shared))
+                    .spawn(move || drain_loop(shared, worker_id))
                 {
                     Ok(handle) => {
                         st.join = Some(handle);
@@ -217,9 +221,13 @@ impl<T: Send + 'static> LatestBackgroundWorker<T> {
     /// When `drain_pending` is `false`, cancels the token and clears unstarted work.
     pub fn stop(&self, drain_pending: bool) {
         let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.stopped = true;
-        st.drain_pending = drain_pending;
-        if !drain_pending {
+        if st.stopped {
+            st.drain_pending &= drain_pending;
+        } else {
+            st.stopped = true;
+            st.drain_pending = drain_pending;
+        }
+        if !st.drain_pending {
             st.pending = None;
             self.inner.cancel.cancel();
         }
@@ -230,14 +238,25 @@ impl<T: Send + 'static> LatestBackgroundWorker<T> {
     pub fn stop_and_join(&self, drain_pending: bool) {
         let handle = {
             let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
-            st.stopped = true;
-            st.drain_pending = drain_pending;
-            if !drain_pending {
+            if st.stopped {
+                st.drain_pending &= drain_pending;
+            } else {
+                st.stopped = true;
+                st.drain_pending = drain_pending;
+            }
+            if !st.drain_pending {
                 st.pending = None;
                 self.inner.cancel.cancel();
             }
             self.inner.wake.notify_all();
-            st.join.take()
+            match st.join.take() {
+                Some(h) if h.thread().id() == thread::current().id() => {
+                    // Avoid self-deadlock when called re-entrantly from inside `execute`.
+                    st.join = Some(h);
+                    None
+                }
+                other => other,
+            }
         };
         if let Some(handle) = handle {
             let _ = handle.join();
@@ -255,8 +274,12 @@ impl<T: Send + 'static> LatestBackgroundWorker<T> {
     /// Waits up to `timeout` for the worker to become idle; returns `true` when idle.
     pub fn wait_idle_timeout(&self, timeout: Duration) -> bool {
         let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
-        let deadline = std::time::Instant::now() + timeout;
+        let deadline = std::time::Instant::now().checked_add(timeout);
         while st.running {
+            let Some(deadline) = deadline else {
+                st = self.inner.wake.wait(st).unwrap_or_else(|e| e.into_inner());
+                continue;
+            };
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
             if remaining.is_zero() {
                 return false;
@@ -280,31 +303,46 @@ impl<T: Send + 'static> Drop for LatestBackgroundWorker<T> {
 
 struct RunningResetGuard<T> {
     shared: Arc<Shared<T>>,
+    worker_id: u64,
+    active: bool,
 }
 
 impl<T> Drop for RunningResetGuard<T> {
     fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
         let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.running = false;
-        self.shared.wake.notify_all();
+        if st.active_worker_id == self.worker_id {
+            st.running = false;
+            self.shared.wake.notify_all();
+        }
     }
 }
 
-fn drain_loop<T>(shared: Arc<Shared<T>>) {
-    let _guard = RunningResetGuard {
+fn drain_loop<T>(shared: Arc<Shared<T>>, worker_id: u64) {
+    let mut guard = RunningResetGuard {
         shared: Arc::clone(&shared),
+        worker_id,
+        active: true,
     };
     loop {
         let request = {
             let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
             if st.stopped && !st.drain_pending {
-                st.running = false;
-                shared.wake.notify_all();
+                if st.active_worker_id == worker_id {
+                    st.running = false;
+                    shared.wake.notify_all();
+                }
+                guard.active = false;
                 return;
             }
             let Some(next) = st.pending.take() else {
-                st.running = false;
-                shared.wake.notify_all();
+                if st.active_worker_id == worker_id {
+                    st.running = false;
+                    shared.wake.notify_all();
+                }
+                guard.active = false;
                 return;
             };
             next
@@ -524,5 +562,67 @@ mod tests {
         created.wait_idle();
         assert_eq!(*seen.lock().unwrap(), vec![1, 2]);
         *worker.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn stale_running_guard_stop_monotonicity_and_reentrant_stop_are_safe() {
+        let shared = Arc::new(Shared::<u32> {
+            state: Mutex::new(WorkerState {
+                pending: None,
+                running: true,
+                active_worker_id: 2,
+                stopped: false,
+                drain_pending: false,
+                join: None,
+                on_panic: None,
+            }),
+            wake: Condvar::new(),
+            cancel: CancellationToken::default(),
+            execute: Arc::new(|_, _| {}),
+            merge: Arc::new(|_, next| next),
+        });
+        // Dropping a stale guard from worker 1 must not clear worker 2's running flag.
+        drop(RunningResetGuard {
+            shared: Arc::clone(&shared),
+            worker_id: 1,
+            active: true,
+        });
+        assert!(shared.state.lock().unwrap().running);
+        // Dropping the matching guard clears running.
+        drop(RunningResetGuard {
+            shared: Arc::clone(&shared),
+            worker_id: 2,
+            active: true,
+        });
+        assert!(!shared.state.lock().unwrap().running);
+
+        // stop(false) followed by stop(true) stays non-draining and wait_idle_timeout(MAX) is safe.
+        let worker = LatestBackgroundWorker::new(|_: u32| {}, |_, next| next);
+        assert!(worker.wait_idle_timeout(Duration::MAX));
+        worker.stop(false);
+        worker.stop(true);
+        assert!(worker.is_stopped());
+        assert!(!worker.inner.state.lock().unwrap().drain_pending);
+
+        // Re-entrant stop_and_join from inside execute does not self-deadlock.
+        let holder: Arc<Mutex<Option<Arc<LatestBackgroundWorker<u32>>>>> =
+            Arc::new(Mutex::new(None));
+        let h_ref = Arc::clone(&holder);
+        let ran = Arc::new(AtomicBool::new(false));
+        let r = Arc::clone(&ran);
+        let self_stop = Arc::new(LatestBackgroundWorker::new(
+            move |_| {
+                if let Some(w) = h_ref.lock().unwrap().clone() {
+                    w.stop_and_join(false);
+                }
+                r.store(true, Ordering::Release);
+            },
+            |_, next| next,
+        ));
+        *holder.lock().unwrap() = Some(Arc::clone(&self_stop));
+        assert!(self_stop.submit(1));
+        self_stop.wait_idle();
+        assert!(ran.load(Ordering::Acquire));
+        *holder.lock().unwrap() = None;
     }
 }
