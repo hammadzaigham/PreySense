@@ -622,7 +622,7 @@ impl OverlayRenderer {
                     geom.into();
                 let layer_params = D2D1_LAYER_PARAMETERS {
                     contentBounds: d2d_rect,
-                    geometricMask: std::mem::ManuallyDrop::new(Some(mask_geom.clone())),
+                    geometricMask: std::mem::ManuallyDrop::new(Some(mask_geom)),
                     opacity: 1.0,
                     ..Default::default()
                 };
@@ -649,7 +649,9 @@ impl OverlayRenderer {
                 self.render_target
                     .FillRectangle(&bot_rect, &self.solid_brush);
                 self.render_target.PopLayer();
-                drop(mask_geom);
+                drop(std::mem::ManuallyDrop::into_inner(
+                    layer_params.geometricMask,
+                ));
             }
         }
     }
@@ -718,7 +720,7 @@ impl OverlayRenderer {
                 clip_geom.into();
             let layer_params = D2D1_LAYER_PARAMETERS {
                 contentBounds: d2d_rect,
-                geometricMask: std::mem::ManuallyDrop::new(Some(mask_geom.clone())),
+                geometricMask: std::mem::ManuallyDrop::new(Some(mask_geom)),
                 opacity: 1.0,
                 ..Default::default()
             };
@@ -786,7 +788,9 @@ impl OverlayRenderer {
             }
 
             self.render_target.PopLayer();
-            drop(mask_geom);
+            drop(std::mem::ManuallyDrop::into_inner(
+                layer_params.geometricMask,
+            ));
         }
     }
 }

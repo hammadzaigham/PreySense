@@ -5,12 +5,13 @@
 //! `PreySense.Overlay/OsdNativeForm.cs`, and
 //! `PreySense.Core/Services/ForegroundWindowEvents.cs`.
 
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
-use std::sync::{Arc, Once};
+use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use preysense_platform::windows::Win32::Foundation::{
     COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM,
@@ -290,7 +291,7 @@ pub struct OsdWindow {
     location: (i32, i32),
     size: (i32, i32),
     alpha: u8,
-    handler: Option<Box<MessageHandler>>,
+    handler: Option<Box<RefCell<MessageHandler>>>,
 }
 
 impl std::fmt::Debug for OsdWindow {
@@ -350,14 +351,20 @@ impl OsdWindow {
         F: FnMut(OverlayWindowMessage) -> Option<LRESULT> + 'static,
     {
         let boxed: MessageHandler = Box::new(handler);
-        let holder = Box::new(boxed);
+        let holder = Box::new(RefCell::new(boxed));
         if self.has_handle() {
-            // SAFETY: Updates GWLP_USERDATA with pointer kept alive by `self.handler`.
+            // SAFETY: Updates GWLP_USERDATA with pointer to heap-allocated `RefCell<MessageHandler>`
+            // kept alive by `self.handler` until after `DestroyWindow`.
             unsafe {
                 let _ = set_window_user_data(self.hwnd, holder.as_ref() as *const _ as isize);
             }
         }
         self.handler = Some(holder);
+    }
+
+    /// Clears the cached `HWND` after an external `WM_NCDESTROY` so `show()` can recreate it.
+    pub fn reset_handle(&mut self) {
+        self.hwnd = HWND(ptr::null_mut());
     }
 
     /// Creates the native layered window if not already created, clamped inside
@@ -622,9 +629,13 @@ unsafe extern "system" fn overlay_wnd_proc(
             // SAFETY: Reads our own window's GWLP_USERDATA pointer; cleared prior to destroy.
             let ptr_val = unsafe { get_window_user_data(hwnd) };
             if ptr_val != 0 {
-                // SAFETY: Pointer refers to live `MessageHandler` owned by `OsdWindow`.
-                let handler = unsafe { &mut *(ptr_val as *mut MessageHandler) };
-                if let Some(custom_result) = handler(ev) {
+                // SAFETY: Pointer refers to live `RefCell<MessageHandler>` owned by `OsdWindow`.
+                // `try_borrow_mut` prevents aliasing UB if the handler re-entrantly dispatches
+                // another Win32 message on the same window.
+                let handler_cell = unsafe { &*(ptr_val as *const RefCell<MessageHandler>) };
+                if let Ok(mut handler) = handler_cell.try_borrow_mut()
+                    && let Some(custom_result) = handler(ev)
+                {
                     return custom_result;
                 }
             }
@@ -753,7 +764,6 @@ struct HookSharedState {
 pub struct ForegroundWindowEvents {
     hook: HWINEVENTHOOK,
     shared: Arc<HookSharedState>,
-    raw_ctx: *const HookSharedState,
 }
 
 impl std::fmt::Debug for ForegroundWindowEvents {
@@ -765,8 +775,14 @@ impl std::fmt::Debug for ForegroundWindowEvents {
     }
 }
 
-// Global slot for the single active foreground hook (WinEvent hooks lack a user-data param).
-static ACTIVE_FOREGROUND_CTX: AtomicIsize = AtomicIsize::new(0);
+type ForegroundHookRegistry = Mutex<Vec<(usize, Arc<HookSharedState>)>>;
+
+/// Registry mapping live `HWINEVENTHOOK` handles to `Arc<HookSharedState>`.
+/// Avoids raw-pointer UAF on concurrent/re-entrant `Drop` and supports multiple instances.
+fn active_foreground_hooks() -> &'static ForegroundHookRegistry {
+    static HOOKS: OnceLock<ForegroundHookRegistry> = OnceLock::new();
+    HOOKS.get_or_init(|| Mutex::new(Vec::new()))
+}
 
 impl ForegroundWindowEvents {
     pub fn start<F>(on_change: F) -> Self
@@ -779,11 +795,10 @@ impl ForegroundWindowEvents {
             disposed: AtomicBool::new(false),
             on_change: Box::new(on_change),
         });
-        let raw_ctx = Arc::into_raw(Arc::clone(&shared));
-        ACTIVE_FOREGROUND_CTX.store(raw_ctx as isize, Ordering::Release);
 
         // SAFETY: Registers an out-of-context foreground WinEvent hook whose static callback
-        // is wrapped in `catch_unwind` and checks `disposed`.
+        // is wrapped in `catch_unwind`, clones `Arc<HookSharedState>` from the registry, and
+        // checks `disposed` before invoking the user callback.
         let hook = unsafe {
             SetWinEventHook(
                 EVENT_SYSTEM_FOREGROUND,
@@ -796,11 +811,14 @@ impl ForegroundWindowEvents {
             )
         };
 
-        Self {
-            hook,
-            shared,
-            raw_ctx,
+        if !hook.0.is_null() {
+            let mut hooks = active_foreground_hooks()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            hooks.push((hook.0 as usize, Arc::clone(&shared)));
         }
+
+        Self { hook, shared }
     }
 
     pub const fn is_available(&self) -> bool {
@@ -824,28 +842,26 @@ impl ForegroundWindowEvents {
 impl Drop for ForegroundWindowEvents {
     fn drop(&mut self) {
         self.shared.disposed.store(true, Ordering::Release);
-        let _ = ACTIVE_FOREGROUND_CTX.compare_exchange(
-            self.raw_ctx as isize,
-            0,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        );
         if !self.hook.0.is_null() {
-            // SAFETY: Unhooks the WinEvent hook before reclaiming the context `Arc`.
+            let hook_key = self.hook.0 as usize;
+            {
+                let mut hooks = active_foreground_hooks()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                hooks.retain(|(id, _)| *id != hook_key);
+            }
+            // SAFETY: Unhooks the WinEvent hook owned by this instance. Any in-flight callback
+            // holds its own `Arc<HookSharedState>` clone and observes `disposed == true`.
             unsafe {
                 let _ = UnhookWinEvent(self.hook);
             }
             self.hook = HWINEVENTHOOK(ptr::null_mut());
         }
-        // SAFETY: Hook is unhooked and `ACTIVE_FOREGROUND_CTX` cleared; we reclaim our leaked ref.
-        unsafe {
-            drop(Arc::from_raw(self.raw_ctx));
-        }
     }
 }
 
 unsafe extern "system" fn win_event_callback(
-    _hook: HWINEVENTHOOK,
+    hook: HWINEVENTHOOK,
     event_type: u32,
     hwnd: HWND,
     _object_id: i32,
@@ -854,16 +870,21 @@ unsafe extern "system" fn win_event_callback(
     _time: u32,
 ) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        if event_type != EVENT_SYSTEM_FOREGROUND {
+        if event_type != EVENT_SYSTEM_FOREGROUND || hook.0.is_null() {
             return;
         }
-        let ptr_val = ACTIVE_FOREGROUND_CTX.load(Ordering::Acquire);
-        if ptr_val == 0 {
+        let state = {
+            let hooks = active_foreground_hooks()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            hooks
+                .iter()
+                .find(|(id, _)| *id == hook.0 as usize)
+                .map(|(_, s)| Arc::clone(s))
+        };
+        let Some(state) = state else {
             return;
-        }
-        // SAFETY: Context stays valid until `Drop` unhooks the WinEvent hook and clears
-        // `ACTIVE_FOREGROUND_CTX`.
-        let state = unsafe { &*(ptr_val as *const HookSharedState) };
+        };
         if state.disposed.load(Ordering::Acquire) {
             return;
         }

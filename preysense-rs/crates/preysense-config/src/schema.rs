@@ -455,7 +455,29 @@ impl PreySenseConfigV5 {
         // Lighting mode color overrides: keep only custom non-default entries.
         self.lighting.power_mode_colors = only_custom_mode_colors(&self.lighting.power_mode_colors);
 
-        // Games profiles: ensure IDs exist and clamp user PL1/PL2 > 250 W.
+        // Games profiles: strip any plaintext SteamGridDbApiKey captured in extra,
+        // ensure IDs exist, and clamp user PL1/PL2 > 250 W.
+        let extra_plain_keys: Vec<String> = self
+            .games
+            .extra
+            .keys()
+            .filter(|k| k.eq_ignore_ascii_case("SteamGridDbApiKey"))
+            .cloned()
+            .collect();
+        for key in extra_plain_keys {
+            if let Some(val) = self.games.extra.remove(&key) {
+                if let Some(plain) = val.as_str().map(str::trim).filter(|s| !s.is_empty())
+                    && self.games.steam_grid_db_api_key_runtime.is_none()
+                {
+                    self.games.steam_grid_db_api_key_runtime =
+                        Some(SecretString::new(plain.to_owned()));
+                }
+                warnings.push(
+                    "Detected plaintext Games.SteamGridDbApiKey in extension fields; it will never be written back unencrypted."
+                        .to_owned(),
+                );
+            }
+        }
         self.games.enabled = true;
         self.games.artwork_cache_enabled = true;
         for profile in &mut self.games.profiles {
@@ -3895,7 +3917,11 @@ impl PreySenseConfigV5 {
             profiles_arr.push(val);
         }
         games.insert("Profiles".to_owned(), Value::Array(profiles_arr));
-        merge_extra(&mut games, &self.games.extra);
+        for (k, v) in &self.games.extra {
+            if !k.eq_ignore_ascii_case("SteamGridDbApiKey") && !games.contains_key(k) {
+                games.insert(k.clone(), v.clone());
+            }
+        }
         root.insert("Games".to_owned(), Value::Object(games));
 
         merge_extra(&mut root, &self.extra);
@@ -4042,6 +4068,21 @@ fn export_v4_factory_mode(f: &FactoryModeRecord) -> Value {
         "GpuPowerCapWatts".to_owned(),
         opt_u32_to_json(f.gpu_power_cap_watts),
     );
+    if let Some(b) = f.apply_cpu_boost {
+        m.insert("ApplyCpuBoost".to_owned(), Value::from(b));
+    }
+    if let Some(b) = f.apply_cpu_processor_policy {
+        m.insert("ApplyCpuProcessorPolicy".to_owned(), Value::from(b));
+    }
+    if let Some(mhz) = f.cpu_p_core_max_frequency_mhz {
+        m.insert("CpuPCoreMaxFrequencyMhz".to_owned(), Value::from(mhz));
+    }
+    if let Some(mhz) = f.cpu_e_core_max_frequency_mhz {
+        m.insert("CpuECoreMaxFrequencyMhz".to_owned(), Value::from(mhz));
+    }
+    if let Some(b) = f.apply_gpu_limits {
+        m.insert("ApplyGpuLimits".to_owned(), Value::from(b));
+    }
     merge_extra(&mut m, &f.extra);
     Value::Object(m)
 }

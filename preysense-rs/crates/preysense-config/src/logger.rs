@@ -330,7 +330,7 @@ impl BoundedFileLogger {
         }
 
         let handle = guard.as_ref().expect("worker initialized");
-        let seq = self.enqueued_seq.fetch_add(1, Ordering::AcqRel) + 1;
+        let seq = self.enqueued_seq.load(Ordering::Acquire) + 1;
         let msg = WorkerMsg::Entry {
             seq,
             timestamp: format_local_timestamp(),
@@ -338,15 +338,13 @@ impl BoundedFileLogger {
             message: text,
         };
         match handle.sender.try_send(msg) {
-            Ok(()) => {}
+            Ok(()) => {
+                self.enqueued_seq.store(seq, Ordering::Release);
+            }
             Err(TrySendError::Full(_)) => {
-                // Sequence was not delivered; advance processed tracking expectation via drop count.
-                self.enqueued_seq.fetch_sub(1, Ordering::AcqRel);
                 self.shared.dropped_count.fetch_add(1, Ordering::Relaxed);
             }
-            Err(TrySendError::Disconnected(_)) => {
-                self.enqueued_seq.fetch_sub(1, Ordering::AcqRel);
-            }
+            Err(TrySendError::Disconnected(_)) => {}
         }
     }
 
@@ -401,9 +399,9 @@ impl BoundedFileLogger {
         {
             let guard = self.worker.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(ref handle) = *guard {
-                let seq = self.enqueued_seq.fetch_add(1, Ordering::AcqRel) + 1;
-                if handle.sender.send(WorkerMsg::Clear { seq }).is_err() {
-                    self.enqueued_seq.fetch_sub(1, Ordering::AcqRel);
+                let seq = self.enqueued_seq.load(Ordering::Acquire) + 1;
+                if handle.sender.send(WorkerMsg::Clear { seq }).is_ok() {
+                    self.enqueued_seq.store(seq, Ordering::Release);
                 }
                 drop(guard);
                 let _ = self.flush(Duration::from_secs(2));
@@ -835,28 +833,75 @@ fn replace_ascii_ci(haystack: &str, needle: &str, replacement: &str) -> String {
     if needle.len() < 4 || haystack.len() < needle.len() {
         return haystack.to_owned();
     }
-    let h_lower = haystack.to_lowercase();
-    let n_lower = needle.to_lowercase();
-    if !h_lower.contains(&n_lower) {
-        return haystack.to_owned();
+    if needle.is_ascii() {
+        let h_bytes = haystack.as_bytes();
+        let n_bytes = needle.as_bytes();
+        let mut out = None::<String>;
+        let mut last_copied = 0;
+        let mut i = 0;
+        while i + n_bytes.len() <= h_bytes.len() {
+            if h_bytes[i..i + n_bytes.len()].eq_ignore_ascii_case(n_bytes) {
+                let buf = out.get_or_insert_with(|| String::with_capacity(haystack.len()));
+                buf.push_str(&haystack[last_copied..i]);
+                buf.push_str(replacement);
+                i += n_bytes.len();
+                last_copied = i;
+            } else {
+                let ch = haystack[i..].chars().next().unwrap();
+                i += ch.len_utf8();
+            }
+        }
+        return match out {
+            Some(mut buf) => {
+                buf.push_str(&haystack[last_copied..]);
+                buf
+            }
+            None => haystack.to_owned(),
+        };
     }
 
-    let mut out = String::with_capacity(haystack.len());
-    let mut cursor = 0;
-    while cursor < haystack.len() {
-        if haystack.is_char_boundary(cursor)
-            && h_lower[cursor..].starts_with(&n_lower)
-            && haystack.is_char_boundary(cursor + needle.len())
-        {
-            out.push_str(replacement);
-            cursor += needle.len();
+    // Unicode-safe case-insensitive match for non-ASCII paths (avoids byte-offset mismatches
+    // on chars like Turkish 'İ' whose lowercasing expands UTF-8 byte length).
+    let n_lower: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
+    let mut out = None::<String>;
+    let mut last_copied = 0;
+    let mut chars = haystack.char_indices().peekable();
+    while let Some((start_idx, _)) = chars.peek().copied() {
+        if let Some(matched_len) = match_lower_prefix(&haystack[start_idx..], &n_lower) {
+            let buf = out.get_or_insert_with(|| String::with_capacity(haystack.len()));
+            buf.push_str(&haystack[last_copied..start_idx]);
+            buf.push_str(replacement);
+            last_copied = start_idx + matched_len;
+            while chars.peek().is_some_and(|&(idx, _)| idx < last_copied) {
+                chars.next();
+            }
         } else {
-            let ch = haystack[cursor..].chars().next().unwrap();
-            out.push(ch);
-            cursor += ch.len_utf8();
+            chars.next();
         }
     }
-    out
+    match out {
+        Some(mut buf) => {
+            buf.push_str(&haystack[last_copied..]);
+            buf
+        }
+        None => haystack.to_owned(),
+    }
+}
+
+fn match_lower_prefix(slice: &str, needle_lower: &[char]) -> Option<usize> {
+    let mut needle_idx = 0;
+    for (byte_offset, ch) in slice.char_indices() {
+        for lower_ch in ch.to_lowercase() {
+            if needle_lower.get(needle_idx) != Some(&lower_ch) {
+                return None;
+            }
+            needle_idx += 1;
+        }
+        if needle_idx == needle_lower.len() {
+            return Some(byte_offset + ch.len_utf8());
+        }
+    }
+    None
 }
 
 fn replace_word_ci(haystack: &str, word: &str, replacement: &str) -> String {

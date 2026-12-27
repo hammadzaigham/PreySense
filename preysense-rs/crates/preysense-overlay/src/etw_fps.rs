@@ -460,12 +460,12 @@ impl EtwFpsMonitor {
     where
         F: FnOnce() + Send + 'static,
     {
-        let (trace_handle, context_ptr) = {
+        {
             let mut handles = self.session_gate.lock().unwrap_or_else(|e| e.into_inner());
             if self.shared.stopped.load(Ordering::Acquire) {
                 return Err(ERROR_WMI_INSTANCE_NOT_FOUND.0);
             }
-            if handles.worker.is_some() {
+            if handles.worker.is_some() || handles.trace_handle.Value != 0 {
                 return Ok(());
             }
             if target_pid != 0 {
@@ -478,35 +478,32 @@ impl EtwFpsMonitor {
             let mut props_buf = build_session_properties_buffer();
             let mut session_handle = CONTROLTRACE_HANDLE { Value: 0 };
 
-            // SAFETY: `props_buf` holds a valid, zero-initialized `EVENT_TRACE_PROPERTIES`
+            // SAFETY: `props_buf` is an 8-byte-aligned `EVENT_TRACE_PROPERTIES` buffer
             // with trailing space for the wide session name and log file name.
             let mut status = unsafe {
                 StartTraceW(
                     &mut session_handle,
                     PCWSTR(session_name_w.as_ptr()),
-                    props_buf.as_mut_ptr() as *mut EVENT_TRACE_PROPERTIES,
+                    &mut props_buf.props,
                 )
             };
 
             if status == ERROR_ALREADY_EXISTS {
                 let mut query_buf = build_session_properties_buffer();
-                // SAFETY: `query_buf` is a properly sized `EVENT_TRACE_PROPERTIES` buffer.
+                // SAFETY: `query_buf` is a properly sized, 8-byte-aligned `EVENT_TRACE_PROPERTIES` buffer.
                 let query_status = unsafe {
                     ControlTraceW(
                         CONTROLTRACE_HANDLE { Value: 0 },
                         PCWSTR(session_name_w.as_ptr()),
-                        query_buf.as_mut_ptr() as *mut EVENT_TRACE_PROPERTIES,
+                        &mut query_buf.props,
                         EVENT_TRACE_CONTROL_QUERY,
                     )
                 };
                 if query_status == ERROR_SUCCESS {
-                    // SAFETY: `query_buf` starts with an initialized `EVENT_TRACE_PROPERTIES`
-                    // populated by `ControlTraceW(EVENT_TRACE_CONTROL_QUERY)`, which writes the
-                    // active session handle into `Wnode.HistoricalContext`.
-                    let historical_ctx = unsafe {
-                        let props = &*(query_buf.as_ptr() as *const EVENT_TRACE_PROPERTIES);
-                        props.Wnode.Anonymous1.HistoricalContext
-                    };
+                    // SAFETY: `ControlTraceW(EVENT_TRACE_CONTROL_QUERY)` populates
+                    // `Wnode.HistoricalContext` in the aligned `EVENT_TRACE_PROPERTIES` struct.
+                    let historical_ctx =
+                        unsafe { query_buf.props.Wnode.Anonymous1.HistoricalContext };
                     session_handle = CONTROLTRACE_HANDLE {
                         Value: historical_ctx,
                     };
@@ -551,72 +548,62 @@ impl EtwFpsMonitor {
                     let _ = StopTraceW(
                         session_handle,
                         PCWSTR(session_name_w.as_ptr()),
-                        stop_buf.as_mut_ptr() as *mut EVENT_TRACE_PROPERTIES,
+                        &mut stop_buf.props,
                     );
                 }
                 return Err(ERROR_WMI_INSTANCE_NOT_FOUND.0);
             }
 
-            handles.session_handle = session_handle;
-            handles.trace_handle = trace_handle;
-            self.running.store(true, Ordering::Release);
-            (trace_handle, raw_ctx as usize)
-        };
+            // Spawn the worker while holding `session_gate` so `stop()` cannot race
+            // ahead of thread registration and leave the worker unjoined/detached.
+            let context_addr = raw_ctx as usize;
+            let worker = thread::Builder::new()
+                .name("preysense-etw-fps".to_owned())
+                .spawn(move || {
+                    let handle = [trace_handle];
+                    // SAFETY: `handle` is valid and `context_addr` remains alive until
+                    // `ProcessTrace` returns, after which we reclaim the `Arc`.
+                    unsafe {
+                        let _ = ProcessTrace(&handle, None, None);
+                        drop(Arc::from_raw(context_addr as *const EtwSharedState));
+                    }
+                });
 
-        if let Some(cb) = on_ready {
-            let _ = catch_unwind(AssertUnwindSafe(cb));
-        }
-
-        let running_flag = &self.running;
-        let _ = running_flag;
-        let shared_for_thread = Arc::clone(&self.shared);
-        let worker = thread::Builder::new()
-            .name("preysense-etw-fps".to_owned())
-            .spawn(move || {
-                let handle = [trace_handle];
-                // SAFETY: `handle` is valid and `context_ptr` remains alive until
-                // `ProcessTrace` returns, after which we reclaim the `Arc`.
-                unsafe {
-                    let _ = ProcessTrace(&handle, None, None);
-                    drop(Arc::from_raw(context_ptr as *const EtwSharedState));
+            match worker {
+                Ok(join) => {
+                    handles.session_handle = session_handle;
+                    handles.trace_handle = trace_handle;
+                    handles.worker = Some(join);
+                    self.running.store(true, Ordering::Release);
                 }
-                let _ = shared_for_thread;
-            });
-
-        match worker {
-            Ok(join) => {
-                let mut handles = self.session_gate.lock().unwrap_or_else(|e| e.into_inner());
-                handles.worker = Some(join);
-                Ok(())
-            }
-            Err(_) => {
-                // Close trace so the leaked raw context isn't retained if spawn failed.
-                let mut handles = self.session_gate.lock().unwrap_or_else(|e| e.into_inner());
-                handles.trace_handle = PROCESSTRACE_HANDLE { Value: 0 };
-                let session_handle = handles.session_handle;
-                handles.session_handle = CONTROLTRACE_HANDLE { Value: 0 };
-                drop(handles);
-                // SAFETY: Worker never started, so close trace and reclaim `Arc`.
-                unsafe {
-                    let _ = CloseTrace(trace_handle);
-                    drop(Arc::from_raw(context_ptr as *const EtwSharedState));
-                }
-                if session_handle.Value != 0 {
-                    let session_name_w = encode_wide_null(SESSION_NAME);
+                Err(_) => {
+                    // SAFETY: Worker never started, so close trace and reclaim `Arc`.
+                    unsafe {
+                        let _ = CloseTrace(trace_handle);
+                        drop(Arc::from_raw(raw_ctx as *const EtwSharedState));
+                    }
                     let mut stop_buf = build_session_properties_buffer();
                     // SAFETY: Clean up the orphaned session handle.
                     unsafe {
                         let _ = StopTraceW(
                             session_handle,
                             PCWSTR(session_name_w.as_ptr()),
-                            stop_buf.as_mut_ptr() as *mut EVENT_TRACE_PROPERTIES,
+                            &mut stop_buf.props,
                         );
                     }
+                    return Err(ERROR_WMI_INSTANCE_NOT_FOUND.0);
                 }
-                self.running.store(false, Ordering::Release);
-                Err(ERROR_WMI_INSTANCE_NOT_FOUND.0)
             }
         }
+
+        // Invoke `on_ready` after releasing `session_gate` so callbacks may call `set_target_pid`.
+        if let Some(cb) = on_ready
+            && !self.shared.stopped.load(Ordering::Acquire)
+        {
+            let _ = catch_unwind(AssertUnwindSafe(cb));
+        }
+
+        Ok(())
     }
 
     /// Flushes pending real-time buffers. Called only by the shared 1 s telemetry
@@ -627,12 +614,12 @@ impl EtwFpsMonitor {
             return;
         }
         let mut props_buf = build_session_properties_buffer();
-        // SAFETY: `props_buf` is a valid `EVENT_TRACE_PROPERTIES` buffer.
+        // SAFETY: `props_buf` is a valid, 8-byte-aligned `EVENT_TRACE_PROPERTIES` buffer.
         unsafe {
             let _ = ControlTraceW(
                 handles.session_handle,
                 PCWSTR::null(),
-                props_buf.as_mut_ptr() as *mut EVENT_TRACE_PROPERTIES,
+                &mut props_buf.props,
                 EVENT_TRACE_CONTROL_FLUSH,
             );
         }
@@ -686,7 +673,7 @@ impl EtwFpsMonitor {
                 let _ = StopTraceW(
                     session_handle,
                     PCWSTR(session_name_w.as_ptr()),
-                    props_buf.as_mut_ptr() as *mut EVENT_TRACE_PROPERTIES,
+                    &mut props_buf.props,
                 );
             }
         }
@@ -768,6 +755,18 @@ fn apply_kernel_filters(session_handle: CONTROLTRACE_HANDLE, pid: u32) {
     );
 }
 
+#[repr(C)]
+struct EventFilterEventId {
+    filter_in: u8,
+    reserved: u8,
+    count: u16,
+    events: [u16; 1],
+}
+
+const _: () = {
+    assert!(size_of::<EventFilterEventId>() == 6);
+};
+
 fn enable_provider_with_filters(
     session_handle: CONTROLTRACE_HANDLE,
     provider_id: &GUID,
@@ -776,15 +775,12 @@ fn enable_provider_with_filters(
     apply_dxgi_event_id_filter: bool,
 ) {
     let pid_val = pid;
-    // EVENT_FILTER_EVENT_ID layout: FilterIn (u8=1), Reserved (u8=0), Count (u16=1), Events[0] (u16=42)
-    let event_id_buf: [u8; 6] = [
-        1,
-        0,
-        1,
-        0,
-        (EVENT_DXGI_PRESENT_START & 0xFF) as u8,
-        (EVENT_DXGI_PRESENT_START >> 8) as u8,
-    ];
+    let event_id_filter = EventFilterEventId {
+        filter_in: 1,
+        reserved: 0,
+        count: 1,
+        events: [EVENT_DXGI_PRESENT_START],
+    };
 
     let mut descs = [EVENT_FILTER_DESCRIPTOR::default(); 2];
     descs[0] = EVENT_FILTER_DESCRIPTOR {
@@ -794,8 +790,8 @@ fn enable_provider_with_filters(
     };
     let filter_count = if apply_dxgi_event_id_filter {
         descs[1] = EVENT_FILTER_DESCRIPTOR {
-            Ptr: event_id_buf.as_ptr() as u64,
-            Size: event_id_buf.len() as u32,
+            Ptr: ptr::addr_of!(event_id_filter) as u64,
+            Size: size_of::<EventFilterEventId>() as u32,
             Type: EVENT_FILTER_TYPE_EVENT_ID,
         };
         2
@@ -836,7 +832,7 @@ fn force_stop_stale_session() {
         ControlTraceW(
             CONTROLTRACE_HANDLE { Value: 0 },
             PCWSTR(session_name_w.as_ptr()),
-            ctrl_buf.as_mut_ptr() as *mut EVENT_TRACE_PROPERTIES,
+            &mut ctrl_buf.props,
             EVENT_TRACE_CONTROL_STOP,
         )
     };
@@ -847,44 +843,51 @@ fn force_stop_stale_session() {
             let _ = StopTraceW(
                 CONTROLTRACE_HANDLE { Value: 0 },
                 PCWSTR(session_name_w.as_ptr()),
-                stop_buf.as_mut_ptr() as *mut EVENT_TRACE_PROPERTIES,
+                &mut stop_buf.props,
             );
         }
     }
 }
 
-fn build_session_properties_buffer() -> Vec<u8> {
-    let header_size = size_of::<EVENT_TRACE_PROPERTIES>();
-    let str_bytes = MAX_SESSION_NAME_CHARS * size_of::<u16>();
-    let total_size = header_size + str_bytes * 2;
-    let mut buf = vec![0u8; total_size];
+#[repr(C, align(8))]
+struct SessionPropertiesBuffer {
+    props: EVENT_TRACE_PROPERTIES,
+    logger_name: [u16; MAX_SESSION_NAME_CHARS],
+    log_file_name: [u16; MAX_SESSION_NAME_CHARS],
+}
 
-    let props = EVENT_TRACE_PROPERTIES {
-        Wnode: WNODE_HEADER {
-            BufferSize: total_size as u32,
-            Flags: WNODE_FLAG_TRACED_GUID,
-            ClientContext: 0,
+const _: () = {
+    assert!(
+        offset_of!(SessionPropertiesBuffer, logger_name) == size_of::<EVENT_TRACE_PROPERTIES>()
+    );
+    assert!(
+        std::mem::align_of::<SessionPropertiesBuffer>()
+            >= std::mem::align_of::<EVENT_TRACE_PROPERTIES>()
+    );
+};
+
+fn build_session_properties_buffer() -> Box<SessionPropertiesBuffer> {
+    let total_size = size_of::<SessionPropertiesBuffer>();
+    let logger_offset = offset_of!(SessionPropertiesBuffer, logger_name);
+    Box::new(SessionPropertiesBuffer {
+        props: EVENT_TRACE_PROPERTIES {
+            Wnode: WNODE_HEADER {
+                BufferSize: total_size as u32,
+                Flags: WNODE_FLAG_TRACED_GUID,
+                ClientContext: 0,
+                ..Default::default()
+            },
+            LogFileMode: EVENT_TRACE_REAL_TIME_MODE,
+            LogFileNameOffset: 0,
+            LoggerNameOffset: logger_offset as u32,
+            BufferSize: 8,
+            MinimumBuffers: 8,
+            MaximumBuffers: 16,
             ..Default::default()
         },
-        LogFileMode: EVENT_TRACE_REAL_TIME_MODE,
-        LogFileNameOffset: 0,
-        LoggerNameOffset: header_size as u32,
-        BufferSize: 8,
-        MinimumBuffers: 8,
-        MaximumBuffers: 16,
-        ..Default::default()
-    };
-
-    // SAFETY: `buf` is freshly allocated with length `total_size >= size_of::<EVENT_TRACE_PROPERTIES>()`
-    // and we copy `header_size` bytes into offset 0 using `copy_nonoverlapping` to avoid alignment UB.
-    unsafe {
-        ptr::copy_nonoverlapping(
-            ptr::addr_of!(props) as *const u8,
-            buf.as_mut_ptr(),
-            header_size,
-        );
-    }
-    buf
+        logger_name: [0; MAX_SESSION_NAME_CHARS],
+        log_file_name: [0; MAX_SESSION_NAME_CHARS],
+    })
 }
 
 fn encode_wide_null(s: &str) -> Vec<u16> {
