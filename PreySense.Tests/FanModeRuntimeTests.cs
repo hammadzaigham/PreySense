@@ -969,6 +969,148 @@ public class FanModeRuntimeTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
+    public async Task ApplyFanProfileAsync_BreaksOutOfStuckResumeOwnershipLockoutOnceFactoryVerifies()
+    {
+        var store = PreySense.Core.Configuration.ConfigurationService.Instance;
+        var original = store.GetCurrent();
+        var hardware = new RecordingFans { NativeFanTableSupported = true, FailRestore = false };
+        var vm = Create(hardware);
+        try
+        {
+            store.Update(config => config.Fans.Balanced.ControlMode = (int)FanControlMode.Auto);
+            Set(vm, "_fanReferenceResolution", FanReferenceResolver.Resolve(new("Predator PHN16S-71", "V1.28", "1.08")));
+            Set(vm, "_nativeEcTableApplied", true);
+            Set(vm, "_nativeEcTableMode", (byte)1);
+            Set(vm, "_resumeRequiresFanOwnershipProof", true);
+            Set(vm, "_resumeFanRecoveryPending", true);
+            Set(vm, "_fanWriteFailed", true);
+            Set(vm, "_fanRestoreRetries", 0);
+
+            await vm.ApplyFanProfileAsync();
+
+            Assert.IsFalse((bool)typeof(MainViewModel)
+                .GetField("_resumeFanRecoveryPending", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(vm)!);
+            Assert.IsFalse((bool)typeof(MainViewModel)
+                .GetField("_resumeRequiresFanOwnershipProof", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(vm)!);
+            Assert.AreNotEqual(FanControllerState.WriteFailed, vm.GetFanControlDiagnostics().State);
+            Assert.IsNotEmpty(hardware.RestoredModes);
+        }
+        finally { Run(vm, "DisposeFanTelemetry"); store.Save(original); }
+    }
+
+    [TestMethod]
+    [DataRow(1, false)]
+    [DataRow(3, true)]
+    public void HybridBaselineWrite_RetriesTransientFailureAndSurfacesDetailOnPersistentFailure(int failures, bool expectWriteFailed)
+    {
+        var hardware = new RecordingFans
+        {
+            NativeFanTableSupported = true,
+            HybridApplyFailuresRemaining = failures,
+            HybridApplyFailureDetail = "EC XRAM busy after mode transition."
+        };
+        var vm = Create(hardware);
+        try
+        {
+            Set(vm, "_fanReferenceResolution", FanReferenceResolver.Resolve(new("Predator PHN16S-71", "V1.28", "1.08")));
+            Select(vm, FanControlMode.Custom);
+            for (int tick = 0; tick < 3; tick++)
+            {
+                Run(vm, "ProcessFanCurves", hardware.GetCurrentTelemetry());
+                if (vm.GetFanControlDiagnostics().State == FanControllerState.WriteFailed)
+                    break;
+                if (hardware.NativeTables.Count > 0)
+                    break;
+            }
+
+            if (expectWriteFailed)
+            {
+                Assert.AreEqual(3, hardware.HybridApplyAttempts);
+                Assert.AreEqual(FanControllerState.WriteFailed, vm.GetFanControlDiagnostics().State);
+                StringAssert.Contains(
+                    (string)typeof(MainViewModel).GetField("_lastFanWriteError", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(vm)!,
+                    "EC XRAM busy after mode transition.");
+            }
+            else
+            {
+                Assert.AreEqual(2, hardware.HybridApplyAttempts);
+                Assert.AreNotEqual(FanControllerState.WriteFailed, vm.GetFanControlDiagnostics().State);
+                Assert.HasCount(1, hardware.NativeTables);
+            }
+        }
+        finally { Run(vm, "DisposeFanTelemetry"); }
+    }
+
+    [TestMethod]
+    public void ReconcileFanOwnershipAfterResume_RetriesTransientFailureBeforeLatching()
+    {
+        var hardware = new RecordingFans { NativeFanTableSupported = true, RestoreFailuresRemaining = 1 };
+        var vm = Create(hardware);
+        try
+        {
+            Set(vm, "_fanReferenceResolution", FanReferenceResolver.Resolve(new("Predator PHN16S-71", "V1.28", "1.08")));
+            Select(vm, FanControlMode.Custom);
+            Set(vm, "_nativeEcTableApplied", true);
+            Set(vm, "_nativeEcTableMode", (byte)1);
+            Set(vm, "_fanOverrideActive", true);
+
+            Run(vm, "ReconcileFanOwnershipAfterResume");
+
+            Assert.IsFalse((bool)typeof(MainViewModel)
+                .GetField("_resumeFanRecoveryPending", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(vm)!);
+            Assert.AreNotEqual(FanControllerState.WriteFailed, vm.GetFanControlDiagnostics().State);
+            Assert.HasCount(1, hardware.RestoredModes);
+        }
+        finally { Run(vm, "DisposeFanTelemetry"); }
+    }
+
+    [TestMethod]
+    public void TryRestoreFactoryFanTableIfOwned_UsesVerifiedLiveModeInsteadOfStaleMode()
+    {
+        var hardware = new RecordingFans { NativeFanTableSupported = true, TestMode = 0 };
+        var vm = Create(hardware);
+        try
+        {
+            Set(vm, "_fanReferenceResolution", FanReferenceResolver.Resolve(new("Predator PHN16S-71", "V1.28", "1.08")));
+            Set(vm, "_nativeEcTableApplied", true);
+            Set(vm, "_nativeEcTableMode", (byte)5);
+            Set(vm, "_resumeRequiresFanOwnershipProof", true);
+
+            bool ok = (bool)typeof(MainViewModel)
+                .GetMethod("TryRestoreFactoryFanTableIfOwned", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .Invoke(vm, new object[] { (byte)5 })!;
+
+            Assert.IsTrue(ok);
+            CollectionAssert.AreEqual(new byte[] { 0 }, hardware.RestoredModes.ToArray());
+            Assert.IsFalse((bool)typeof(MainViewModel)
+                .GetField("_resumeRequiresFanOwnershipProof", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(vm)!);
+        }
+        finally { Run(vm, "DisposeFanTelemetry"); }
+    }
+
+    [TestMethod]
+    public void ShutdownFlag_SuppressesFanCurveReapplyAndPostSwitchFanUpdates()
+    {
+        var hardware = new RecordingFans { NativeFanTableSupported = true, FailWrites = true };
+        var vm = Create(hardware);
+        try
+        {
+            Set(vm, "_fanReferenceResolution", FanReferenceResolver.Resolve(new("Predator PHN16S-71", "V1.28", "1.08")));
+            Select(vm, FanControlMode.Custom);
+            Set(vm, "_fanShutdownInProgress", true);
+
+            Run(vm, "RestoreFanModeAfterSwitch", (byte)0);
+            Run(vm, "ProcessFanCurves", hardware.GetCurrentTelemetry());
+
+            Assert.IsEmpty(hardware.Calls);
+            Assert.IsEmpty(hardware.NativeTables);
+            Assert.AreNotEqual(FanControllerState.WriteFailed, vm.GetFanControlDiagnostics().State);
+        }
+        finally { Run(vm, "DisposeFanTelemetry"); }
+    }
+
+    [TestMethod]
     [DataRow(true, false)]
     [DataRow(true, true)]
     [DataRow(false, false)]
@@ -1018,10 +1160,20 @@ public class FanModeRuntimeTests
         public List<byte[]> NativeTables { get; } = new();
         public List<byte> RestoredModes { get; } = new();
         public bool FailRestore { get; set; }
+        public int RestoreFailuresRemaining { get; set; }
+        public int HybridApplyFailuresRemaining { get; set; }
+        public string HybridApplyFailureDetail { get; set; } = string.Empty;
+        public int HybridApplyAttempts { get; private set; }
 
         public bool TryVerifyNativeEcFactoryTable(int variantBit, out string detail)
         {
             Calls.Add("verify");
+            if (RestoreFailuresRemaining > 0)
+            {
+                RestoreFailuresRemaining--;
+                detail = "Factory table still settling.";
+                return false;
+            }
             detail = FailRestore ? "Factory table did not verify." : string.Empty;
             return !FailRestore;
         }
@@ -1037,6 +1189,13 @@ public class FanModeRuntimeTests
 
         public bool TryApplyNativeEcFanTable(byte mode, ReadOnlySpan<byte> table, out string detail)
         {
+            HybridApplyAttempts++;
+            if (HybridApplyFailuresRemaining > 0)
+            {
+                HybridApplyFailuresRemaining--;
+                detail = HybridApplyFailureDetail;
+                return false;
+            }
             NativeTables.Add(table.ToArray());
             detail = string.Empty;
             return true;

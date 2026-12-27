@@ -394,20 +394,23 @@ public partial class MainViewModel
         }
         if (!_nativeEcTableApplied && !HasOwnedNativeTable)
             return true;
+        byte restoreMode = mode;
         if (_resumeRequiresFanOwnershipProof)
         {
-            if (!HasResumeFanOwnershipProof(mode))
+            if (!TryHasResumeFanOwnershipProof(mode, out byte provenMode))
             {
                 _lastNativeRestoreStatus = "Could not establish fan table ownership after resume.";
                 return false;
             }
+            if (provenMode != 0xFF)
+                restoreMode = provenMode;
             _resumeRequiresFanOwnershipProof = false;
         }
-        // Restore against the current mode's factory reference. The hardware service verifies
-        // FANM and the complete table, including when the EC has already reloaded ROM.
+        // Restore against the verified live mode's factory reference when available. The hardware
+        // service verifies FANM and the complete table, including when the EC has already reloaded ROM.
         // Leave Custom boost (Software hybrid) so FANM returns to Auto before factory table restore.
         _ = _hw.SetFanMode(0, 0);
-        if (_hw.TryRestoreNativeEcFactoryTable(mode, GetFanReferenceResolution().VariantBit, out string detail))
+        if (_hw.TryRestoreNativeEcFactoryTable(restoreMode, GetFanReferenceResolution().VariantBit, out string detail))
         {
             _nativeEcTableApplied = _nativeEcProfileApplied = false;
             _hybridAbsoluteBaselineActive = false;
@@ -591,6 +594,7 @@ public partial class MainViewModel
         _sentCpuFan = _sentGpuFan = null;
         _sentMaxFanMode = false;
         _fanWriteFailed = false;
+        _hybridBaselineRetries = 0;
         _autoFanModeApplied = false;
         _fanControllerState = FanControllerState.Inactive;
         // Preserve native table ownership across follower resets so mode/AC transitions can restore correctly.
@@ -598,10 +602,10 @@ public partial class MainViewModel
     }
     private void ProcessFanCurves(HardwareTelemetry telemetry)
     {
-        if (_disposed) return;
+        if (_disposed || _fanShutdownInProgress) return;
         lock (_fanControlGate)
         {
-            if (_disposed) return;
+            if (_disposed || _fanShutdownInProgress) return;
             if (_resumeFanRecoveryPending || _fanWriteFailed)
             {
                 if (_fanRestoreRetries > 0)
@@ -634,11 +638,11 @@ public partial class MainViewModel
             bool unavailableCurve = _runningFanProfile.ControlMode == FanControlMode.Custom && !supportsCurves;
             if (_runningFanProfile.ControlMode == FanControlMode.Auto || unavailableCurve)
             {
-                if (!TryRestoreFactoryFanTableIfOwned(mode)) { FanWriteFailed(); return; }
+                if (!TryRestoreFactoryFanTableIfOwned(mode)) { FanWriteFailed(_lastNativeRestoreStatus ?? "Could not restore factory fan table for Auto mode."); return; }
                 if (!_autoFanModeApplied)
                 {
                     // Auto hands control back to firmware; one failure pauses (no OEM reclaim retries).
-                    if (!_hw.SetFanMode(0, 0)) { FanWriteFailed(); return; }
+                    if (!_hw.SetFanMode(0, 0)) { FanWriteFailed("EC communication failed: could not switch fan control to Auto."); return; }
                     _fanOverrideActive = false;
                     _autoFanModeApplied = true;
                     _fanControllerState = FanControllerState.FirmwareAuto;
@@ -677,7 +681,7 @@ public partial class MainViewModel
                         _sentCpuFan = _sentGpuFan = null;
                         UpdateFanDemand();
                     }
-                    else FanWriteFailed();
+                    else FanWriteFailed("EC communication failed: could not switch fan control to Max.");
                 }
                 return;
             }
@@ -820,21 +824,28 @@ public partial class MainViewModel
                     var factoryForBaseline = _cachedHotPathFactoryTable;
                     if (factoryForBaseline is null)
                     {
-                        FanWriteFailed();
+                        FanWriteFailed("Factory fan reference table is unavailable for hybrid software control.");
                         return;
                     }
                     // Establish Auto for the table write unless the verified handoff already did so.
                     if (!_autoFanModeApplied && !_hw.SetFanMode(0, 0))
                     {
-                        FanWriteFailed();
+                        FanWriteFailed("EC communication failed: could not switch fan control to Auto for hybrid software control.");
                         return;
                     }
                     byte[] hybrid = NativeEcFanTableController.BuildAbsoluteHybridBaseline(factoryForBaseline);
-                    if (!_hw.TryApplyNativeEcFanTable(mode, hybrid, out _))
+                    if (!_hw.TryApplyNativeEcFanTable(mode, hybrid, out string hybridDetail))
                     {
-                        FanWriteFailed();
+                        if (++_hybridBaselineRetries < MaxHybridBaselineRetries)
+                        {
+                            _lastFanWriteError = $"Hybrid software fan table apply retry {_hybridBaselineRetries}/{MaxHybridBaselineRetries}: {hybridDetail}";
+                            return;
+                        }
+                        _hybridBaselineRetries = 0;
+                        FanWriteFailed($"Hybrid software fan table apply failed: {hybridDetail}");
                         return;
                     }
+                    _hybridBaselineRetries = 0;
                     _nativeEcTableApplied = true;
                     _hybridAbsoluteBaselineActive = true;
                     _ownedNeo16sTable = hybrid;
@@ -846,7 +857,7 @@ public partial class MainViewModel
             }
             else if (!TryRestoreFactoryFanTableIfOwned(mode))
             {
-                FanWriteFailed();
+                FanWriteFailed(_lastNativeRestoreStatus ?? "Could not restore factory fan table before direct fan control.");
                 return;
             }
             var (cpu, gpu, _) = _fanFollower.EvaluateProfile(
@@ -897,7 +908,7 @@ public partial class MainViewModel
                 _fanRestoreRetries = 4;
                 RecoverFanActuatorFailure();
             }
-            else FanWriteFailed();
+            else FanWriteFailed($"Direct fan speed update failed (CPU={cpu}%, GPU={gpu}%).");
         }
     }
 
@@ -988,9 +999,12 @@ public partial class MainViewModel
                     : new Neo16SMacanFanAdapter(FanFamilyId.Neo16S, () => null, () => null, () => (false, 0xFF));
         return adapter.TryEncodeFirmwareProfile(profile, factory, out bytes, out error);
     }
+    private const int MaxHybridBaselineRetries = 3;
     private string? _lastFanWriteError;
     private int _fanRestoreRetries;
+    private int _hybridBaselineRetries;
     private bool _resumeFanRecoveryPending;
+    private volatile bool _fanShutdownInProgress;
 
     private void RecoverFanActuatorFailure()
     {
@@ -1032,6 +1046,8 @@ public partial class MainViewModel
 
     private void RestoreFanModeAfterSwitch(byte confirmedMode)
     {
+        if (_fanShutdownInProgress)
+            return;
         lock (_fanControlGate)
         {
             // Reuse the switch readback only when no fan write or ownership change
@@ -1123,17 +1139,51 @@ public partial class MainViewModel
 
     private void ReconcileFanOwnershipAfterResume()
     {
-        lock (_fanControlGate)
+        for (int attempt = 0; attempt < 3; attempt++)
         {
-            _hw.InvalidateFanTargets();
-            _sentCpuFan = _sentGpuFan = null;
-            _autoFanModeApplied = _sentMaxFanMode = false;
-            if (_nativeEcTableApplied || HasOwnedNativeTable || _zgrjSoftwareController?.IsTableOwned == true)
+            if (_disposed || _fanShutdownInProgress)
+                return;
+
+            bool needsSleep = false;
+            lock (_fanControlGate)
             {
+                if (_disposed || _fanShutdownInProgress)
+                    return;
+
+                if (attempt == 0)
+                {
+                    _hw.InvalidateFanTargets();
+                    _sentCpuFan = _sentGpuFan = null;
+                    _autoFanModeApplied = _sentMaxFanMode = false;
+                }
+
+                if (!(_nativeEcTableApplied || HasOwnedNativeTable || _zgrjSoftwareController?.IsTableOwned == true))
+                {
+                    _resumeFanRecoveryPending = false;
+                    _fanRestoreRetries = 0;
+                    _zgrjSoftwareController?.OnResume();
+                    ResetFanFollower();
+                    return;
+                }
+
                 var resumeLayout = GetFanReferenceResolution().Layout;
                 _resumeRequiresFanOwnershipProof = _nativeEcTableApplied &&
                     (resumeLayout == NativeFanTableLayout.Neo16S || resumeLayout == NativeFanTableLayout.Macan);
-                if (!TryRestoreFactoryAuto(out var detail))
+                if (TryRestoreFactoryAuto(out string detail))
+                {
+                    _resumeRequiresFanOwnershipProof = false;
+                    _resumeFanRecoveryPending = false;
+                    _fanRestoreRetries = 0;
+                    _zgrjSoftwareController?.OnResume();
+                    ResetFanFollower();
+                    return;
+                }
+
+                if (attempt < 2 && !_disposed && !_fanShutdownInProgress)
+                {
+                    needsSleep = true;
+                }
+                else
                 {
                     _resumeFanRecoveryPending = true;
                     _fanRestoreRetries = 4;
@@ -1141,26 +1191,30 @@ public partial class MainViewModel
                     return;
                 }
             }
-            _resumeFanRecoveryPending = false;
-            _fanRestoreRetries = 0;
-            _zgrjSoftwareController?.OnResume();
-            ResetFanFollower();
+
+            if (needsSleep)
+                Thread.Sleep(200 * (attempt + 1));
         }
     }
 
     private byte[]? _ownedNeo16sTable;
     private bool _resumeRequiresFanOwnershipProof;
 
-    private bool HasResumeFanOwnershipProof(byte mode)
+    private bool HasResumeFanOwnershipProof(byte mode) =>
+        TryHasResumeFanOwnershipProof(mode, out _);
+
+    private bool TryHasResumeFanOwnershipProof(byte mode, out byte provenMode)
     {
-        if (!_hw.TryGetPowerMode(out byte liveMode))
+        provenMode = 0xFF;
+        if (!_hw.TryGetPowerMode(out byte liveMode) || liveMode == 0xFF)
             return false;
+        provenMode = liveMode;
         int variant = GetFanReferenceResolution().VariantBit;
         if (_hw.TryVerifyNativeEcFactoryTable(variant, out _))
             return true;
-        return liveMode == mode && _ownedNeo16sTable is { } owned &&
-            (_hw.VerifyOwnedNativeFanTableAfterResume(mode, variant, owned) ||
-             (_hw.TryReadLiveEcFanTable(mode, variant, out var table, out _) &&
+        return (liveMode == mode || liveMode == _nativeEcTableMode) && _ownedNeo16sTable is { } owned &&
+            (_hw.VerifyOwnedNativeFanTableAfterResume(liveMode, variant, owned) ||
+             (_hw.TryReadLiveEcFanTable(liveMode, variant, out var table, out _) &&
               table is { Layout: var layout } && (layout == NativeFanTableLayout.Neo16S || layout == NativeFanTableLayout.Macan) &&
               NativeEcFanTableController.EncodeFactoryTable(table).AsSpan().SequenceEqual(owned)));
     }
@@ -1248,7 +1302,28 @@ public partial class MainViewModel
     public async Task ApplyFanProfileAsync()
     {
         await EnsureFanCapabilitiesProbedAsync();
-        await Task.Run(RestoreFanMode);
+        await Task.Run(() =>
+        {
+            lock (_fanControlGate)
+            {
+                if (_resumeRequiresFanOwnershipProof || _resumeFanRecoveryPending)
+                {
+                    if (TryRestoreFactoryAuto(out string detail))
+                    {
+                        _resumeRequiresFanOwnershipProof = false;
+                        _resumeFanRecoveryPending = false;
+                        _fanRestoreRetries = 0;
+                        _lastFanWriteError = null;
+                    }
+                    else
+                    {
+                        FanWriteFailed($"Could not verify factory fan restoration: {detail}");
+                        return;
+                    }
+                }
+                RestoreFanMode();
+            }
+        });
         lock (_fanControlGate)
         {
             if (_runningFanProfile == null || _fanWriteFailed)

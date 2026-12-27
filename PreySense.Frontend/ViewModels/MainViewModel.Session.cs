@@ -227,6 +227,12 @@ namespace PreySense.Frontend.ViewModels
             bool resumeLightingRestored = false;
             try
             {
+                if (isResume)
+                {
+                    await Task.Run(ReconcileFanOwnershipAfterResume);
+                    if (Superseded())
+                        return;
+                }
                 if (_hw is ProductionHardwareService production)
                     await production.ReconcileAdvancedCpuTuningAsync();
                 if (Superseded())
@@ -251,8 +257,6 @@ namespace PreySense.Frontend.ViewModels
 
                 if (isResume)
                 {
-                    await Task.Run(ReconcileFanOwnershipAfterResume);
-                    if (Superseded()) return;
                     try
                     {
                         var resumedSource = await Task.Run(_hw.GetPowerSource);

@@ -495,6 +495,7 @@ public partial class MainViewModel
 
     public async Task PrepareGameModeShutdownAsync(CancellationToken cancellationToken = default)
     {
+        _fanShutdownInProgress = true;
         ++_gameWatcherRevision;
         _gameModeReady = false;
         _gameLaunchWatcher?.Dispose();
