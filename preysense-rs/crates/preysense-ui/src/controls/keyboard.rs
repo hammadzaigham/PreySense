@@ -8,7 +8,7 @@ use preysense_contracts::LightingRgb;
 
 use crate::dpi::{DipPoint, DipRect};
 use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatSpec, TextWeight, VerticalAlign};
-use crate::theme::{Rgba, ThemeTokens, TypographyTokens};
+use crate::theme::{RadiiTokens, Rgba, ThemeTokens, TypographyTokens};
 
 use super::primitives::ThemedIcon;
 
@@ -431,8 +431,15 @@ impl RgbKeyboardCanvas {
         }
     }
 
+    /// Returns the natural height that fills `available_width` without excess side gutters.
+    pub fn preferred_height(&self, available_width: f32) -> f32 {
+        const PAD: f32 = 8.0;
+        let inner_w = (available_width - PAD * 2.0).max(1.0);
+        (inner_w * (self.layout_height / self.layout_width) + PAD * 2.0).ceil()
+    }
+
     fn fit_transform(&self, canvas_rect: DipRect) -> (f32, f32, f32) {
-        let pad = 10.0_f32;
+        let pad = 8.0_f32;
         let aw = (canvas_rect.width - pad * 2.0).max(1.0);
         let ah = (canvas_rect.height - pad * 2.0).max(1.0);
         let scale = (aw / self.layout_width)
@@ -450,7 +457,19 @@ impl RgbKeyboardCanvas {
         theme: &ThemeTokens,
         locale: &str,
     ) -> Result<(), RenderError> {
-        let (scale, _, _) = self.fit_transform(rect);
+        let (scale, ox, oy) = self.fit_transform(rect);
+        let tray = clamp_rect_to(
+            DipRect::new(
+                ox - 8.0,
+                oy - 8.0,
+                self.layout_width * scale + 16.0,
+                self.layout_height * scale + 16.0,
+            ),
+            rect,
+        );
+        canvas.fill_rounded_rect(tray, RadiiTokens::CARD, theme.window_shell_bg.with_alpha(255))?;
+        canvas.stroke_rounded_rect(tray, RadiiTokens::CARD, theme.border_subtle, 1.0)?;
+
         let key_fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             (10.0 * scale).clamp(6.5, 11.0),

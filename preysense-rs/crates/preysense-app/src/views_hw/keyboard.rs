@@ -33,7 +33,7 @@ use crate::lighting_device_state::{KeyboardEffectKind, keyboard_controls_visibil
 use crate::lighting_editor_state::{
     AnimationFrameState, LightingDeviceTab, LightingEditorState, LightingTool, LightingWorkspaceTab,
 };
-use crate::window_specs::WindowSurfaceId;
+use crate::window_specs::{WindowSurfaceId, spec_for};
 
 use super::common::{
     HwViewAction, HwViewContext, HwViewSurface, LightingTargetDevice, draw_localized_title_bar,
@@ -158,11 +158,19 @@ fn settings_gear_hit_rect(bar: DipRect) -> DipRect {
 }
 
 fn device_tabs_rect(bar: DipRect, bounds: DipRect) -> DipRect {
-    standard_content_rect(bounds, bar.bottom() + 6.0, 38.0)
+    standard_content_rect(
+        bounds,
+        bar.bottom() + 6.0,
+        SpacingTokens::COMPACT_SELECTION_HEIGHT,
+    )
 }
 
 fn workspace_tabs_rect(dt_rect: DipRect, bounds: DipRect) -> DipRect {
-    standard_content_rect(bounds, dt_rect.bottom() + 8.0, 32.0)
+    standard_content_rect(
+        bounds,
+        dt_rect.bottom() + 8.0,
+        SpacingTokens::COMPACT_SELECTION_HEIGHT,
+    )
 }
 
 fn combo_rect_for_row(row_rect: DipRect, min_dropdown_width: f32) -> DipRect {
@@ -399,11 +407,19 @@ impl KeyboardLightingView {
 
     fn lighting_card_layout(&self, bounds: DipRect, top_y: f32) -> LightingCardLayout {
         let pad = SpacingTokens::CARD_PADDING;
-        let deck = standard_content_rect(bounds, top_y, 270.0);
+        let deck_pad = 8.0_f32;
+        let deck_w = (bounds.width - SpacingTokens::WINDOW_CONTENT_MARGIN.horizontal()).max(120.0);
+        let canvas_w = (deck_w - deck_pad * 2.0).max(100.0);
+        let canvas_h = self
+            .keyboard_canvas
+            .preferred_height(canvas_w)
+            .clamp(160.0, 292.0);
+        let deck_h = 8.0 + HEADER_HEIGHT + 6.0 + canvas_h + 8.0;
+        let deck = standard_content_rect(bounds, top_y, deck_h);
         let header_row = DipRect::new(
-            deck.x + pad,
-            deck.y + 10.0,
-            deck.width - pad * 2.0,
+            deck.x + deck_pad,
+            deck.y + 8.0,
+            deck.width - deck_pad * 2.0,
             HEADER_HEIGHT,
         );
         let erase_btn = DipRect::new(
@@ -419,12 +435,7 @@ impl KeyboardLightingView {
             HEADER_TOOL_BTN_H,
         );
         let canvas_top = header_row.bottom() + 6.0;
-        let canvas_rect = DipRect::new(
-            deck.x + pad,
-            canvas_top,
-            deck.width - pad * 2.0,
-            (deck.bottom() - 10.0 - canvas_top).max(40.0),
-        );
+        let canvas_rect = DipRect::new(deck.x + deck_pad, canvas_top, canvas_w, canvas_h);
 
         let vis = self.visibility();
         let col_gap = 10.0_f32;
@@ -897,12 +908,22 @@ impl HwViewSurface for KeyboardLightingView {
     }
 
     fn measure_height_dip(&self, ctx: &HwViewContext) -> f32 {
-        let mut h = SpacingTokens::TITLE_BAR_HEIGHT + 8.0;
-        h += 48.0; // primary device tabs
+        let mut h = SpacingTokens::TITLE_BAR_HEIGHT + 6.0;
+        h += SpacingTokens::COMPACT_SELECTION_HEIGHT + 8.0; // primary device tabs
         if self.editor.device_tab == LightingDeviceTab::Keyboard {
-            h += 36.0; // secondary workspace underline tabs
+            h += SpacingTokens::COMPACT_SELECTION_HEIGHT + 8.0; // secondary workspace tabs
             h += match self.editor.workspace_tab {
-                LightingWorkspaceTab::Lighting => 590.0,
+                LightingWorkspaceTab::Lighting => {
+                    let spec_w = spec_for(WindowSurfaceId::Keyboard).width_dip as f32;
+                    let deck_w =
+                        (spec_w - SpacingTokens::WINDOW_CONTENT_MARGIN.horizontal()).max(120.0);
+                    let canvas_h = self
+                        .keyboard_canvas
+                        .preferred_height((deck_w - 16.0).max(100.0))
+                        .clamp(160.0, 292.0);
+                    let deck_h = 8.0 + HEADER_HEIGHT + 6.0 + canvas_h + 8.0;
+                    deck_h + SpacingTokens::MAIN_SECTION_MARGIN + 260.0 + 18.0
+                }
                 LightingWorkspaceTab::EffectGallery => 480.0,
                 LightingWorkspaceTab::Animations => 580.0,
             };
@@ -1150,7 +1171,7 @@ impl HwViewSurface for KeyboardLightingView {
                     LightingWorkspaceTab::EffectGallery => 1,
                     LightingWorkspaceTab::Animations => 2,
                 },
-                gap_dip: 4.0,
+                gap_dip: SpacingTokens::LIGHTING_DEVICE_TAB_GAP,
                 states: vec![Default::default(); 3],
             };
             for (i, id) in [
@@ -1437,7 +1458,7 @@ impl HwViewSurface for KeyboardLightingView {
                             ctx.tr(StringKey::Favorites).to_string(),
                         ],
                         selected_index: self.gallery_category_index,
-                        gap_dip: 4.0,
+                        gap_dip: SpacingTokens::LIGHTING_DEVICE_TAB_GAP,
                         states: vec![Default::default(); 2],
                     };
                     cat_tabs.draw(
@@ -2093,7 +2114,7 @@ impl HwViewSurface for KeyboardLightingView {
                 let ws_tabs = SegmentedTabs {
                     labels: vec![String::new(), String::new(), String::new()],
                     selected_index: 0,
-                    gap_dip: 4.0,
+                    gap_dip: SpacingTokens::LIGHTING_DEVICE_TAB_GAP,
                     states: vec![Default::default(); 3],
                 };
                 let ws_ids = [
@@ -2288,7 +2309,7 @@ impl HwViewSurface for KeyboardLightingView {
         let ws_tabs = SegmentedTabs {
             labels: vec![String::new(), String::new(), String::new()],
             selected_index: 0,
-            gap_dip: 4.0,
+            gap_dip: SpacingTokens::LIGHTING_DEVICE_TAB_GAP,
             states: vec![Default::default(); 3],
         };
         let ws_targets = [
@@ -2384,7 +2405,7 @@ impl HwViewSurface for KeyboardLightingView {
                 let cat_tabs = SegmentedTabs {
                     labels: vec![String::new(), String::new()],
                     selected_index: self.gallery_category_index,
-                    gap_dip: 4.0,
+                    gap_dip: SpacingTokens::LIGHTING_DEVICE_TAB_GAP,
                     states: vec![Default::default(); 2],
                 };
                 for (i, seg) in cat_tabs.segment_rects(cat_rect).into_iter().enumerate() {

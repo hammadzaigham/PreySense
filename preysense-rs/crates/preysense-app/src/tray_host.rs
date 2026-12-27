@@ -23,6 +23,10 @@ use preysense_platform::windows::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, FreeLibrary, GetLastError, HANDLE, HMODULE, HWND, LPARAM, LRESULT, POINT,
     WPARAM,
 };
+use preysense_platform::windows::Win32::Graphics::Gdi::{
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
+    DeleteDC, DeleteObject, GetDIBits, HBITMAP,
+};
 use preysense_platform::windows::Win32::System::LibraryLoader::{
     GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
@@ -48,14 +52,16 @@ use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DBT_DEVICEARRIVAL, DBT_DEVICEREMOVECOMPLETE, DBT_DEVTYP_DEVICEINTERFACE,
     DEV_BROADCAST_DEVICEINTERFACE_W, DEV_BROADCAST_HDR, DEVICE_NOTIFY_WINDOW_HANDLE,
     DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
-    GetCursorPos, GetMessageW, GetWindowLongPtrW, HDEVNOTIFY, HHOOK, HICON, HWND_MESSAGE,
-    IDI_APPLICATION, IMAGE_ICON, KBDLLHOOKSTRUCT, LR_LOADFROMFILE, LoadIconW, LoadImageW,
-    MF_SEPARATOR, MF_STRING, MSG, MSGFLT_ALLOW, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
+    GetCursorPos, GetIconInfo, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, HDEVNOTIFY, HHOOK,
+    HICON, HWND_MESSAGE, ICONINFO, IDI_APPLICATION, IMAGE_ICON, KBDLLHOOKSTRUCT, LR_DEFAULTCOLOR,
+    LR_LOADFROMFILE, LoadIconW, LoadImageW, MENUITEMINFOW, MF_SEPARATOR, MF_STRING, MIIM_BITMAP,
+    MSG, MSGFLT_ALLOW, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
     PBT_APMRESUMECRITICAL, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE,
     PeekMessageW, PostMessageW, PostThreadMessageW, RegisterClassExW, RegisterDeviceNotificationW,
-    RegisterWindowMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowsHookExW,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, TranslateMessage, UnhookWindowsHookEx,
-    UnregisterDeviceNotification, WH_KEYBOARD_LL, WINDOW_EX_STYLE, WINDOW_STYLE, WM_DEVICECHANGE,
+    RegisterWindowMessageW, SetForegroundWindow, SetMenuItemInfoW, SetWindowLongPtrW,
+    SetWindowsHookExW, SM_CXSMICON, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
+    TranslateMessage, UnhookWindowsHookEx, UnregisterDeviceNotification, WH_KEYBOARD_LL,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_DEVICECHANGE,
     WM_KEYDOWN, WM_KEYUP, WM_NCCREATE, WM_NCDESTROY, WM_NULL, WM_POWERBROADCAST, WM_QUIT,
     WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW,
 };
@@ -1091,6 +1097,125 @@ impl TrayThunk {
     }
 }
 
+/// Loads PE resource ID `1` (`appicon.ico`) into a 32-bit premultiplied BGRA `HBITMAP`
+/// suitable for `MENUITEMINFOW::hbmpItem` (zero GPU/D2D allocations).
+fn load_tray_menu_icon_bitmap() -> Option<HBITMAP> {
+    // SAFETY: Queries the system small-icon metric (16 DIP scaled by system DPI).
+    let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 64);
+    let mut info = ICONINFO::default();
+    // SAFETY: Loads embedded resource ID `1` from the current executable module.
+    let hicon = unsafe {
+        let hinst = GetModuleHandleW(None).ok()?;
+        let handle = LoadImageW(
+            Some(hinst.into()),
+            PCWSTR(core::ptr::without_provenance::<u16>(1)),
+            IMAGE_ICON,
+            size,
+            size,
+            LR_DEFAULTCOLOR,
+        )
+        .ok()?;
+        if handle.is_invalid() {
+            return None;
+        }
+        HICON(handle.0)
+    };
+    // SAFETY: Extracts color/mask bitmaps into a premultiplied top-down 32-bit DIB section,
+    // releasing all temporary handles before returning.
+    unsafe {
+        let ok = GetIconInfo(hicon, &mut info).is_ok();
+        let out = if ok && !info.hbmColor.is_invalid() {
+            let hdc = CreateCompatibleDC(None);
+            if hdc.is_invalid() {
+                None
+            } else {
+                let mut bmi = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: size,
+                        biHeight: -size,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let byte_len = (size * size * 4) as usize;
+                let mut bgra = vec![0u8; byte_len];
+                let rows = GetDIBits(
+                    hdc,
+                    info.hbmColor,
+                    0,
+                    size as u32,
+                    Some(bgra.as_mut_ptr().cast()),
+                    &mut bmi,
+                    DIB_RGB_COLORS,
+                );
+                let res = if rows != 0 {
+                    let has_alpha = bgra.as_chunks::<4>().0.iter().any(|p| p[3] != 0);
+                    if !has_alpha && !info.hbmMask.is_invalid() {
+                        let mut mask = vec![0u8; byte_len];
+                        if GetDIBits(
+                            hdc,
+                            info.hbmMask,
+                            0,
+                            size as u32,
+                            Some(mask.as_mut_ptr().cast()),
+                            &mut bmi,
+                            DIB_RGB_COLORS,
+                        ) != 0
+                        {
+                            for (px, m) in bgra
+                                .as_chunks_mut::<4>()
+                                .0
+                                .iter_mut()
+                                .zip(mask.as_chunks::<4>().0.iter())
+                            {
+                                px[3] = if m[0] == 0 { 255 } else { 0 };
+                            }
+                        }
+                    }
+                    for px in bgra.as_chunks_mut::<4>().0.iter_mut() {
+                        let a = u16::from(px[3]);
+                        px[0] = ((u16::from(px[0]) * a + 127) / 255) as u8;
+                        px[1] = ((u16::from(px[1]) * a + 127) / 255) as u8;
+                        px[2] = ((u16::from(px[2]) * a + 127) / 255) as u8;
+                    }
+                    let mut bits: *mut c_void = std::ptr::null_mut();
+                    match CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
+                        Ok(hbmp) if !hbmp.is_invalid() && !bits.is_null() => {
+                            std::ptr::copy_nonoverlapping(bgra.as_ptr(), bits.cast::<u8>(), byte_len);
+                            Some(hbmp)
+                        }
+                        Ok(hbmp) => {
+                            if !hbmp.is_invalid() {
+                                let _ = DeleteObject(hbmp.into());
+                            }
+                            None
+                        }
+                        Err(_) => None,
+                    }
+                } else {
+                    None
+                };
+                let _ = DeleteDC(hdc);
+                res
+            }
+        } else {
+            None
+        };
+        if !info.hbmColor.is_invalid() {
+            let _ = DeleteObject(info.hbmColor.into());
+        }
+        if !info.hbmMask.is_invalid() {
+            let _ = DeleteObject(info.hbmMask.into());
+        }
+        let _ = DestroyIcon(hicon);
+        out
+    }
+}
+
 fn show_tray_context_menu(
     hwnd: HWND,
     tx: &SyncSender<TrayEvent>,
@@ -1114,11 +1239,22 @@ fn show_tray_context_menu(
     let quit_text = HSTRING::from(entries[1].label.as_str());
     let empty = HSTRING::from("");
 
-    // SAFETY: Appends the exact 2 items (`PreySense`, separator, `Quit`) and tracks command synchronously.
+    let menu_bmp = load_tray_menu_icon_bitmap();
+    // SAFETY: Appends the exact 2 items (`PreySense`, separator, `Quit`), optionally attaches
+    // the owned small icon bitmap, tracks command synchronously, and releases both handles.
     let cmd = unsafe {
         let ok = AppendMenuW(hmenu, MF_STRING, entries[0].command_id as usize, &open_text).is_ok()
             && AppendMenuW(hmenu, MF_SEPARATOR, 0, &empty).is_ok()
             && AppendMenuW(hmenu, MF_STRING, entries[1].command_id as usize, &quit_text).is_ok();
+        if ok && let Some(hbmp) = menu_bmp {
+            let mii = MENUITEMINFOW {
+                cbSize: core::mem::size_of::<MENUITEMINFOW>() as u32,
+                fMask: MIIM_BITMAP,
+                hbmpItem: hbmp,
+                ..Default::default()
+            };
+            let _ = SetMenuItemInfoW(hmenu, entries[0].command_id, false, &mii);
+        }
         let chosen = if ok {
             TrackPopupMenuEx(
                 hmenu,
@@ -1133,6 +1269,9 @@ fn show_tray_context_menu(
             0
         };
         let _ = DestroyMenu(hmenu);
+        if let Some(hbmp) = menu_bmp {
+            let _ = DeleteObject(hbmp.into());
+        }
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         chosen
     };

@@ -49,6 +49,18 @@ impl ManualModeSchedulerState {
         self.pending
     }
 
+    pub const fn in_flight_mode(&self) -> Option<PowerMode> {
+        self.in_flight
+    }
+
+    pub const fn cooldown_deadline_ms(&self) -> Option<u64> {
+        if self.active && self.in_flight.is_none() && self.pending.is_some() {
+            self.cooldown_until_ms
+        } else {
+            None
+        }
+    }
+
     pub fn stop(&mut self) {
         self.stopped = true;
         self.cancel();

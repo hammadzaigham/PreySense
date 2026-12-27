@@ -191,7 +191,25 @@ impl SettingSwitchRow {
             x += 20.0;
         }
         let sw_w = if self.switch.has_option_labels() {
-            150.0
+            let fmt = TextFormatSpec::new(
+                TypographyTokens::FONT_FAMILY,
+                TypographyTokens::FONT_SIZE_CONTROL,
+                TextWeight::Medium,
+                locale,
+            );
+            let off_text = self.switch.off_text.as_deref().unwrap_or("Off");
+            let on_text = self.switch.on_text.as_deref().unwrap_or("On");
+            let off_w = canvas
+                .text_cache_mut()
+                .measure_text_spec(off_text, fmt, 120.0, row_rect.height, None)
+                .map(|m| m.width)
+                .unwrap_or(32.0);
+            let on_w = canvas
+                .text_cache_mut()
+                .measure_text_spec(on_text, fmt, 120.0, row_rect.height, None)
+                .map(|m| m.width)
+                .unwrap_or(32.0);
+            ((off_w.max(on_w) + 20.0) * 2.0 + 4.0).clamp(96.0, 150.0)
         } else {
             SpacingTokens::SWITCH_WIDTH
         };

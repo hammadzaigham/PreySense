@@ -25,9 +25,10 @@ use preysense_config::schema::{
     WindowsPowerMode, pack_native_stages, pack_software_curve,
 };
 use preysense_contracts::{
-    ApplicationTheme, CommandEnvelope, FanCommand, HardwareBackendError, HardwareCommand,
-    HardwareEvent, ModeKeyBehavior, PowerMode, PowerSourceKind, RequestId, RuntimeCapabilityState,
-    SystemClock, TelemetryDemand, TransportDomain, TransportHealthState,
+    ApplicationTheme, CommandEnvelope, CommandOutcome, FanCommand, GpuModeTile, GpuMuxMode,
+    HardwareBackend, HardwareBackendError, HardwareCommand, HardwareEvent, ModeKeyBehavior,
+    PowerMode, PowerSourceKind, RequestId, RuntimeCapabilityState, SystemClock, TelemetryDemand,
+    TransportDomain, TransportHealthState,
 };
 use preysense_core::battery::{BatteryPowerReader, BatteryService};
 use preysense_core::diagnostics::{
@@ -450,6 +451,7 @@ fn next_power_mode(current: PowerMode, power_source: PowerSourceKind) -> PowerMo
 fn build_dashboard_snapshot(
     state: &AppState,
     accepted_refresh_rate_hz: Option<u32>,
+    auto_refresh_enabled: bool,
     simulate_mode: bool,
 ) -> DashboardSnapshot {
     let disp = if simulate_mode {
@@ -500,6 +502,8 @@ fn build_dashboard_snapshot(
         battery_state,
         temperature_unit: state.temperature_unit,
         update_available: state.update_available,
+        active_gpu_tile: state.active_gpu_tile,
+        auto_refresh_enabled,
         active_adapter_name: disp.as_ref().and_then(|d| d.adapter_name.clone()),
         refresh_rates_hz: disp
             .as_ref()
@@ -1642,11 +1646,23 @@ impl AppRuntimeCore {
         }
     }
 
-    fn dispatch_envelope(&mut self, mut env: CommandEnvelope, now_ms: u64) {
+    fn dispatch_envelope(&mut self, mut env: CommandEnvelope, now_ms: u64) -> Option<CommandOutcome> {
+        let mut last_outcome = None;
+        let cmd_debug = format!("{:?}", env.command);
         match &mut self.backend {
             HardwareBackendSlot::Simulator(sim) => {
                 env.expected_generation = Some(sim.generation);
                 for ev in sim.handle_command(env) {
+                    if let HardwareEvent::CommandFinished(ref res) = ev {
+                        last_outcome = Some(res.outcome);
+                        if !matches!(res.outcome, CommandOutcome::Applied | CommandOutcome::NoOp) {
+                            let detail = res.detail.as_deref().unwrap_or("");
+                            self.log.logger().warn(&format!(
+                                "Command {cmd_debug} finished with {:?}: {detail}",
+                                res.outcome
+                            ));
+                        }
+                    }
                     self.state.apply_hardware_event(ev, now_ms);
                 }
             }
@@ -1662,15 +1678,31 @@ impl AppRuntimeCore {
                     identity_loaded,
                 );
                 env.expected_generation = Some(runtime.coordinator().state().generation);
-                let _ = runtime.handle_command(env);
+                let res = runtime.handle_command(env);
+                last_outcome = Some(res.outcome);
+                if !matches!(res.outcome, CommandOutcome::Applied | CommandOutcome::NoOp) {
+                    let detail = res.detail.as_deref().unwrap_or("");
+                    self.log.logger().warn(&format!(
+                        "Command {cmd_debug} finished with {:?}: {detail}",
+                        res.outcome
+                    ));
+                }
                 while let Ok(ev) = events.try_recv() {
+                    if let HardwareEvent::CommandFinished(ref fin) = ev {
+                        last_outcome = Some(fin.outcome);
+                    }
                     self.state.apply_hardware_event(ev, now_ms);
                 }
             }
         }
+        last_outcome
     }
 
-    fn send_command(&mut self, command: HardwareCommand, supersede_key: Option<&str>) {
+    fn send_command(
+        &mut self,
+        command: HardwareCommand,
+        supersede_key: Option<&str>,
+    ) -> Option<CommandOutcome> {
         let id = RequestId(self.next_request_id);
         self.next_request_id = self.next_request_id.wrapping_add(1);
         let env = CommandEnvelope {
@@ -1679,7 +1711,31 @@ impl AppRuntimeCore {
             supersede_key: supersede_key.map(ToOwned::to_owned),
             command,
         };
-        self.dispatch_envelope(env, now_ns() / 1_000_000);
+        self.dispatch_envelope(env, now_ns() / 1_000_000)
+    }
+
+    pub fn poll_pending_power_mode(&mut self, now_ms: u64) {
+        if let crate::manual_mode_scheduler::ModeSchedulerAction::ApplyNow { mode, .. } =
+            self.state.mode_scheduler.poll(now_ms)
+        {
+            let id = RequestId(self.next_request_id);
+            self.next_request_id = self.next_request_id.wrapping_add(1);
+            let env = CommandEnvelope {
+                request_id: id,
+                expected_generation: Some(self.state.state_generation),
+                supersede_key: Some("power_mode".to_owned()),
+                command: HardwareCommand::SetPowerMode(mode),
+            };
+            let _ = self.dispatch_envelope(env, now_ms);
+            if self.state.mode_scheduler.in_flight_mode() == Some(mode) {
+                let _ = self
+                    .state
+                    .mode_scheduler
+                    .complete_apply(mode, false, false, now_ms);
+            }
+            self.persist_state();
+            self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+        }
     }
 
     /// Opens any of the 23 lazy native windows through `WindowCoordinator`.
@@ -1699,6 +1755,9 @@ impl AppRuntimeCore {
             },
         );
         let demand = self.sync_telemetry_demand();
+        if surface == WindowSurfaceId::Dashboard {
+            self.sync_live_dashboard_modes_read_only();
+        }
         if matches!(
             surface,
             WindowSurfaceId::Dashboard
@@ -1718,6 +1777,45 @@ impl AppRuntimeCore {
         }
     }
 
+    fn sync_live_dashboard_modes_read_only(&mut self) {
+        let mux_to_tile = |mux: GpuMuxMode| match mux {
+            GpuMuxMode::Automatic => GpuModeTile::Auto,
+            GpuMuxMode::Optimus => GpuModeTile::Optimus,
+            GpuMuxMode::Discrete => GpuModeTile::DgpuOnly,
+        };
+        match &mut self.backend {
+            HardwareBackendSlot::Simulator(sim) => {
+                if self.state.active_gpu_tile.is_none() {
+                    self.state.active_mux_mode = Some(sim.gpu_mux);
+                    self.state.active_gpu_tile = Some(mux_to_tile(sim.gpu_mux));
+                }
+            }
+            HardwareBackendSlot::Production {
+                runtime,
+                events,
+                identity_loaded,
+            } => {
+                HardwareBackendSlot::ensure_production_identity(
+                    &self.store,
+                    runtime,
+                    events,
+                    identity_loaded,
+                );
+                let live_mode = runtime.coordinator_mut().backend_mut().read_power_mode();
+                if let Ok(mode) = live_mode {
+                    self.state.active_mode = mode;
+                    self.state.dashboard_model.active_mode = mode;
+                }
+                if self.state.active_gpu_tile.is_none()
+                    && let Ok(Some(mux)) = runtime.coordinator_mut().backend_mut().read_gpu_mux()
+                {
+                    self.state.active_mux_mode = Some(mux);
+                    self.state.active_gpu_tile = Some(mux_to_tile(mux));
+                }
+            }
+        }
+    }
+
     fn sync_open_window_snapshots(&mut self, surface: WindowSurfaceId) {
         let cfg = self.store.snapshot();
         match surface {
@@ -1726,9 +1824,11 @@ impl AppRuntimeCore {
                     let snap = build_dashboard_snapshot(
                         &self.state,
                         self.accepted_refresh_rate_hz,
+                        cfg.display.auto_refresh_rate,
                         self.simulate_mode,
                     );
-                    dash.with_view_mut(|v| v.snapshot = snap);
+                    dash.with_view_mut(|v| v.set_snapshot(snap));
+                    dash.invalidate();
                 }
             }
             WindowSurfaceId::Settings => {
@@ -1785,6 +1885,7 @@ impl AppRuntimeCore {
                         ..SettingsSnapshot::default()
                     };
                     win.with_view_mut(|v| v.set_snapshot(snap));
+                    win.invalidate();
                 }
             }
             WindowSurfaceId::Hotkeys => {
@@ -1832,6 +1933,7 @@ impl AppRuntimeCore {
                         ..HotkeysSnapshot::default()
                     };
                     win.with_view_mut(|v| v.snapshot = snap);
+                    win.invalidate();
                 }
             }
             WindowSurfaceId::Personalization => {
@@ -1880,6 +1982,7 @@ impl AppRuntimeCore {
                         boot_logo_status: None,
                     };
                     win.with_view_mut(|v| v.snapshot = snap);
+                    win.invalidate();
                 }
             }
             WindowSurfaceId::Battery => {
@@ -1930,6 +2033,7 @@ impl AppRuntimeCore {
                         ..BatterySnapshot::default()
                     };
                     win.with_view_mut(|v| v.snapshot = snap);
+                    win.invalidate();
                 }
             }
             WindowSurfaceId::Diagnostics => {
@@ -1986,6 +2090,7 @@ impl AppRuntimeCore {
                         ..DiagnosticsSnapshot::default()
                     };
                     win.with_view_mut(|v| v.apply_report_snapshot(snap));
+                    win.invalidate();
                 }
             }
             WindowSurfaceId::Update => {
@@ -1995,6 +2100,7 @@ impl AppRuntimeCore {
                         ..UpdateSnapshot::default()
                     };
                     win.with_view_mut(|v| v.set_snapshot(snap));
+                    win.invalidate();
                 }
             }
             WindowSurfaceId::ModeSettings => {
@@ -2258,14 +2364,27 @@ impl AppRuntimeCore {
             ViewAction::SetPowerMode(mode) => {
                 let now_ms = now_ns() / 1_000_000;
                 if let Some(env) = self.state.request_power_mode(mode, now_ms) {
-                    self.dispatch_envelope(env, now_ms);
+                    let _ = self.dispatch_envelope(env, now_ms);
+                    if self.state.mode_scheduler.in_flight_mode() == Some(mode) {
+                        let _ = self
+                            .state
+                            .mode_scheduler
+                            .complete_apply(mode, false, false, now_ms);
+                    }
                     self.persist_state();
                     self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
                 }
             }
             ViewAction::SetGpuMuxMode(tile) => {
-                self.send_command(HardwareCommand::SetGpuModeTile(tile), Some("gpu_mux"));
-                self.persist_state();
+                let outcome =
+                    self.send_command(HardwareCommand::SetGpuModeTile(tile), Some("gpu_mux"));
+                if matches!(
+                    outcome,
+                    Some(CommandOutcome::Applied | CommandOutcome::NoOp)
+                ) {
+                    self.state.active_gpu_tile = Some(tile);
+                    self.persist_state();
+                }
                 self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
             }
             ViewAction::SelectDisplay(id) => {
@@ -4055,15 +4174,20 @@ pub fn run_native_app(options: AppHostOptions) -> i32 {
     let mut quit = false;
     while !quit {
         let now = Instant::now();
+        let now_ms = now_ns() / 1_000_000;
         let refresh_tick = core.refresh_confirm_deadline.map(|dl| {
             let rem = dl.saturating_duration_since(now);
             let step = Duration::from_secs(1);
             now + rem.min(step)
         });
-        let next_deadline = match (core.store.next_flush_deadline(), refresh_tick) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        let mode_tick = core.state.mode_scheduler.cooldown_deadline_ms().map(|ms| {
+            let wait_ms = ms.saturating_sub(now_ms);
+            now + Duration::from_millis(wait_ms)
+        });
+        let next_deadline = [core.store.next_flush_deadline(), refresh_tick, mode_tick]
+            .into_iter()
+            .flatten()
+            .min();
         let timeout_ms = next_deadline.map_or(INFINITE, |dl| {
             dl.saturating_duration_since(now)
                 .as_millis()
@@ -4117,6 +4241,7 @@ pub fn run_native_app(options: AppHostOptions) -> i32 {
                 .error(&format!("Failed to persist preysense.json: {err}"));
         }
         core.check_refresh_confirm_timeout(now);
+        core.poll_pending_power_mode(now_ns() / 1_000_000);
 
         for evt in tray.drain_events() {
             if matches!(evt, TrayEvent::HidDeviceChanged { arrived: true })

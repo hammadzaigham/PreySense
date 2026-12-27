@@ -17,9 +17,9 @@ use crate::navigation_focus::NavigationFocusTracker;
 use crate::overlay_settings_state::OverlayAppearanceState;
 use crate::window_coordinator::WindowCoordinator;
 use preysense_contracts::{
-    ApplicationTheme, CommandEnvelope, FanCommand, FanControlMode, GpuMuxMode, HardwareCommand,
-    HardwareEvent, PowerMode, PowerSourceKind, RequestId, StateGeneration, TelemetrySnapshot,
-    TemperatureUnit,
+    ApplicationTheme, CommandEnvelope, CommandOutcome, FanCommand, FanControlMode, GpuModeTile,
+    GpuMuxMode, HardwareCommand, HardwareEvent, PowerMode, PowerSourceKind, RequestId,
+    StateGeneration, TelemetrySnapshot, TemperatureUnit,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -65,6 +65,7 @@ pub struct AppState {
     pub temperature_unit: TemperatureUnit,
     pub active_mode: PowerMode,
     pub active_mux_mode: Option<GpuMuxMode>,
+    pub active_gpu_tile: Option<GpuModeTile>,
     pub fan_mode: FanControlMode,
     pub power_source: PowerSourceKind,
     pub update_available: bool,
@@ -122,6 +123,7 @@ impl AppState {
             temperature_unit: TemperatureUnit::Celsius,
             active_mode: PowerMode::Balanced,
             active_mux_mode: None,
+            active_gpu_tile: None,
             fan_mode: FanControlMode::Auto,
             power_source: PowerSourceKind::Unknown,
             update_available: false,
@@ -315,6 +317,13 @@ impl AppState {
                     return;
                 }
                 self.state_generation = result.state_generation;
+                if result.outcome != CommandOutcome::Applied
+                    && let Some(in_flight) = self.mode_scheduler.in_flight_mode()
+                {
+                    let _ = self
+                        .mode_scheduler
+                        .complete_apply(in_flight, false, false, now_ms);
+                }
                 self.dirty = self
                     .dirty
                     .union(DirtySections::DASHBOARD_MODE_TILES)
@@ -435,5 +444,20 @@ mod tests {
             state.mode_scheduler.poll(4000),
             ModeSchedulerAction::Idle
         ));
+
+        // A failed or no-op CommandFinished must release in_flight so future clicks aren't locked out.
+        assert!(state.request_power_mode(PowerMode::Eco, 5000).is_some());
+        state.apply_hardware_event(
+            HardwareEvent::CommandFinished(preysense_contracts::CommandResult::failed(
+                RequestId(9),
+                StateGeneration(6),
+                "simulated WMI failure",
+            )),
+            5100,
+        );
+        assert!(
+            state.request_power_mode(PowerMode::Quiet, 5200).is_some(),
+            "mode scheduler must recover after failed CommandFinished"
+        );
     }
 }

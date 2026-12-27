@@ -473,7 +473,22 @@ impl WmiSession for NativeWmiClient {
             })?;
             for (name, value) in inputs {
                 let name_wide = to_wide_null(name);
-                let variant = value.to_variant()?;
+                let mut cim_type = 0i32;
+                // SAFETY: Queries the parameter's CIMTYPE from the method input signature object.
+                unsafe {
+                    sig.Get(
+                        PCWSTR(name_wide.as_ptr()),
+                        0,
+                        std::ptr::null_mut(),
+                        Some(&mut cim_type),
+                        None,
+                    )
+                }
+                .map_err(|e| WmiError::Operation {
+                    operation: "Get",
+                    message: format!("{method_name}({name}): {e}"),
+                })?;
+                let variant = encode_variant_for_cimtype(value, cim_type)?;
                 // SAFETY: `name_wide` is null-terminated; `variant` is owned for the call duration.
                 unsafe { inst.Put(PCWSTR(name_wide.as_ptr()), 0, variant.as_raw(), 0) }.map_err(
                     |e| WmiError::Operation {
@@ -514,6 +529,134 @@ impl WmiSession for NativeWmiClient {
             }
             None => Ok(WmiObject::default()),
         }
+    }
+}
+
+/// Converts a `WmiValue` to the exact Automation `VARIANT` type mandated by
+/// `IWbemClassObject::Put` for the parameter's WMI `CIMTYPE` bitmask.
+///
+/// In COM/WMI:
+/// - `CIM_UINT32` (19) expects `VT_I4` (passing `VT_UI8` yields `0x80041005` `WBEM_E_TYPE_MISMATCH`).
+/// - `CIM_UINT64` (21) and `CIM_SINT64` (20) expect decimal `VT_BSTR`.
+/// - `CIM_UINT8` (17) expects `VT_UI1`.
+/// - `CIM_SINT8` (16) and `CIM_SINT16` (2) expect `VT_I2`.
+/// - `CIM_UINT16` (18) and `CIM_SINT32` (3) expect `VT_I4`.
+fn encode_variant_for_cimtype(value: &WmiValue, cim_type: i32) -> Result<OwnedVariant, WmiError> {
+    const CIM_FLAG_ARRAY: i32 = 0x2000;
+    const CIM_SINT16: i32 = 2;
+    const CIM_SINT32: i32 = 3;
+    const CIM_STRING: i32 = 8;
+    const CIM_BOOLEAN: i32 = 11;
+    const CIM_SINT8: i32 = 16;
+    const CIM_UINT8: i32 = 17;
+    const CIM_UINT16: i32 = 18;
+    const CIM_UINT32: i32 = 19;
+    const CIM_SINT64: i32 = 20;
+    const CIM_UINT64: i32 = 21;
+
+    if (cim_type & CIM_FLAG_ARRAY) != 0 || matches!(value, WmiValue::Null) {
+        return value.to_variant();
+    }
+
+    match cim_type {
+        CIM_UINT8 => {
+            let n = value
+                .as_u64()
+                .and_then(|v| u8::try_from(v).ok())
+                .ok_or_else(|| {
+                    WmiError::InvalidArgument(format!("Value {value:?} out of range for CIM_UINT8"))
+                })?;
+            Ok(OwnedVariant::from_u8(n))
+        }
+        CIM_SINT8 => {
+            let n = match *value {
+                WmiValue::I32(v) => i8::try_from(v).ok(),
+                WmiValue::I64(v) => i8::try_from(v).ok(),
+                _ => value.as_u64().and_then(|v| i8::try_from(v).ok()),
+            }
+            .ok_or_else(|| {
+                WmiError::InvalidArgument(format!("Value {value:?} out of range for CIM_SINT8"))
+            })?;
+            Ok(OwnedVariant::from_i16(i16::from(n)))
+        }
+        CIM_SINT16 => {
+            let n = match *value {
+                WmiValue::I32(v) => i16::try_from(v).ok(),
+                WmiValue::I64(v) => i16::try_from(v).ok(),
+                _ => value.as_u64().and_then(|v| i16::try_from(v).ok()),
+            }
+            .ok_or_else(|| {
+                WmiError::InvalidArgument(format!("Value {value:?} out of range for CIM_SINT16"))
+            })?;
+            Ok(OwnedVariant::from_i16(n))
+        }
+        CIM_UINT16 => {
+            let n = value
+                .as_u64()
+                .and_then(|v| u16::try_from(v).ok())
+                .ok_or_else(|| {
+                    WmiError::InvalidArgument(format!("Value {value:?} out of range for CIM_UINT16"))
+                })?;
+            Ok(OwnedVariant::from_i32(i32::from(n)))
+        }
+        CIM_SINT32 => {
+            let n = match *value {
+                WmiValue::I32(v) => Some(v),
+                WmiValue::I64(v) => i32::try_from(v).ok(),
+                _ => value.as_u64().and_then(|v| i32::try_from(v).ok()),
+            }
+            .ok_or_else(|| {
+                WmiError::InvalidArgument(format!("Value {value:?} out of range for CIM_SINT32"))
+            })?;
+            Ok(OwnedVariant::from_i32(n))
+        }
+        CIM_UINT32 => {
+            let n = value
+                .as_u64()
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or_else(|| {
+                    WmiError::InvalidArgument(format!("Value {value:?} out of range for CIM_UINT32"))
+                })?;
+            // WMI stores unsigned 32-bit integers in VT_I4 (bit-preserving for >= 0x8000_0000).
+            Ok(OwnedVariant::from_i32(n as i32))
+        }
+        CIM_SINT64 => {
+            let text = match value {
+                WmiValue::I32(v) => v.to_string(),
+                WmiValue::I64(v) => v.to_string(),
+                WmiValue::U8(v) => v.to_string(),
+                WmiValue::U32(v) => v.to_string(),
+                WmiValue::U64(v) => i64::try_from(*v)
+                    .map(|n| n.to_string())
+                    .map_err(|_| {
+                        WmiError::InvalidArgument(format!(
+                            "Value {value:?} out of range for CIM_SINT64"
+                        ))
+                    })?,
+                WmiValue::String(s) => s.trim().to_owned(),
+                _ => {
+                    return Err(WmiError::InvalidArgument(format!(
+                        "Value {value:?} incompatible with CIM_SINT64"
+                    )));
+                }
+            };
+            Ok(OwnedVariant::from_bstr(&text))
+        }
+        CIM_UINT64 => {
+            let n = value.as_u64().ok_or_else(|| {
+                WmiError::InvalidArgument(format!("Value {value:?} incompatible with CIM_UINT64"))
+            })?;
+            Ok(OwnedVariant::from_bstr(&n.to_string()))
+        }
+        CIM_BOOLEAN => match value {
+            WmiValue::Bool(b) => Ok(OwnedVariant::from_bool(*b)),
+            _ => value.to_variant(),
+        },
+        CIM_STRING => match value {
+            WmiValue::String(s) => Ok(OwnedVariant::from_bstr(s)),
+            _ => value.to_variant(),
+        },
+        _ => value.to_variant(),
     }
 }
 
@@ -980,5 +1123,37 @@ mod tests {
         assert_eq!(decode_gpu_mode_capability(0x03FF), None);
         assert_eq!(decode_gpu_mode_capability(0xFF00), None);
         assert_eq!(decode_gpu_mode_capability(0x0800), None);
+    }
+
+    #[test]
+    fn encodes_wmi_inputs_for_exact_cim_variant_types() {
+        let u32_var = encode_variant_for_cimtype(&WmiValue::U64(0x04), 19).expect("CIM_UINT32");
+        assert_eq!(u32_var.vt(), VT_I4.0);
+        assert_eq!(u32_var.to_i32(), Some(4));
+
+        // High-bit uint32 preserves bit pattern inside VT_I4.
+        let hi_var =
+            encode_variant_for_cimtype(&WmiValue::U64(0x8000_0001), 19).expect("CIM_UINT32 hi");
+        assert_eq!(hi_var.vt(), VT_I4.0);
+        assert_eq!(hi_var.to_i32(), Some(0x8000_0001u32 as i32));
+
+        assert!(encode_variant_for_cimtype(&WmiValue::U64(u64::from(u32::MAX) + 1), 19).is_err());
+
+        let u64_var =
+            encode_variant_for_cimtype(&WmiValue::U64(0x0A1F04), 21).expect("CIM_UINT64");
+        assert_eq!(u64_var.vt(), VT_BSTR.0);
+        assert_eq!(u64_var.to_string_value().as_deref(), Some("663300"));
+
+        let s64_var = encode_variant_for_cimtype(&WmiValue::I64(-42), 20).expect("CIM_SINT64");
+        assert_eq!(s64_var.vt(), VT_BSTR.0);
+        assert_eq!(s64_var.to_string_value().as_deref(), Some("-42"));
+
+        let u8_var = encode_variant_for_cimtype(&WmiValue::U64(7), 17).expect("CIM_UINT8");
+        assert_eq!(u8_var.vt(), VT_UI1.0);
+
+        let arr_var = encode_variant_for_cimtype(&WmiValue::ByteArray(vec![1, 2, 3]), 0x2000 | 17)
+            .expect("CIM_UINT8 array");
+        assert_eq!(arr_var.vt(), (VT_ARRAY | VT_UI1).0);
+        assert_eq!(arr_var.to_bytes().as_deref(), Some(&[1, 2, 3][..]));
     }
 }

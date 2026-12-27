@@ -11,7 +11,7 @@ use windows::Win32::System::Ole::{
     SafeArrayGetUBound, SafeArrayUnaccessData,
 };
 use windows::Win32::System::Variant::{
-    VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_ARRAY, VT_BOOL, VT_BSTR, VT_I4, VT_I8,
+    VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_ARRAY, VT_BOOL, VT_BSTR, VT_I2, VT_I4, VT_I8,
     VT_UI1, VT_UI4, VariantToBoolean, VariantToInt32, VariantToInt64, VariantToStringAlloc,
     VariantToUInt32, VariantToUInt64,
 };
@@ -161,6 +161,34 @@ impl OwnedVariant {
 
     pub fn from_bool(value: bool) -> Self {
         Self(VARIANT::from(value))
+    }
+
+    pub fn from_u8(value: u8) -> Self {
+        let mut v = VARIANT::default();
+        v.Anonymous = VARIANT_0 {
+            Anonymous: std::mem::ManuallyDrop::new(VARIANT_0_0 {
+                vt: VT_UI1,
+                wReserved1: 0,
+                wReserved2: 0,
+                wReserved3: 0,
+                Anonymous: VARIANT_0_0_0 { bVal: value },
+            }),
+        };
+        Self(v)
+    }
+
+    pub fn from_i16(value: i16) -> Self {
+        let mut v = VARIANT::default();
+        v.Anonymous = VARIANT_0 {
+            Anonymous: std::mem::ManuallyDrop::new(VARIANT_0_0 {
+                vt: VT_I2,
+                wReserved1: 0,
+                wReserved2: 0,
+                wReserved3: 0,
+                Anonymous: VARIANT_0_0_0 { iVal: value },
+            }),
+        };
+        Self(v)
     }
 
     pub fn from_i32(value: i32) -> Self {

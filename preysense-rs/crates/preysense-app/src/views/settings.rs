@@ -215,9 +215,10 @@ impl SettingsWindowView {
         y += auto_h + gap;
 
         // Card 4: Secondary links
-        let links_h = cp * 2.0 + row_h * 3.0;
+        let link_gap = 6.0_f32;
+        let links_h = cp * 2.0 + row_h * 3.0 + link_gap * 2.0;
         let links_rel = DipRect::new(pad_x, y, card_w, links_h);
-        y += links_h + 10.0;
+        y += links_h;
 
         let content_height = y;
         let footer_h = WindowFooterSurface::desired_height();
@@ -272,11 +273,15 @@ impl SettingsWindowView {
         let links_card = shift(links_rel);
         let personalization_row =
             DipRect::new(links_card.x + cp, links_card.y + cp, inner_w, row_h);
-        let hotkeys_row =
-            DipRect::new(links_card.x + cp, links_card.y + cp + row_h, inner_w, row_h);
+        let hotkeys_row = DipRect::new(
+            links_card.x + cp,
+            links_card.y + cp + row_h + link_gap,
+            inner_w,
+            row_h,
+        );
         let diagnostics_row = DipRect::new(
             links_card.x + cp,
-            links_card.y + cp + row_h * 2.0,
+            links_card.y + cp + (row_h + link_gap) * 2.0,
             inner_w,
             row_h,
         );
@@ -471,7 +476,7 @@ impl NativeView for SettingsWindowView {
         frame.controls.push(ControlRecord::button(
             id,
             ids::QUIT,
-            ctx.tr(StringKey::Quit_PreySense),
+            ctx.tr(StringKey::Quit),
             l.btn_quit,
             true,
         ));
@@ -539,7 +544,7 @@ impl NativeView for SettingsWindowView {
                 ctx.tr(StringKey::Update_Frequency_Never).to_string(),
             ],
             selected_index: Self::freq_index(self.snapshot.update_frequency),
-            min_dropdown_width: 145.0,
+            min_dropdown_width: 155.0,
             popup_open: false,
             can_reset: false,
             state: self.state_for(ids::UPDATE_FREQUENCY, true),
@@ -696,7 +701,7 @@ impl NativeView for SettingsWindowView {
         );
         check_btn.icon_key = Some("Lucide.RefreshCw");
         check_btn.state = self.state_for(ids::CHECK_UPDATES, true);
-        let mut quit_btn = Button::subtle_danger(ctx.tr(StringKey::Quit_PreySense));
+        let mut quit_btn = Button::subtle_danger(ctx.tr(StringKey::Quit));
         quit_btn.icon_key = Some("Lucide.Power");
         quit_btn.state = self.state_for(ids::QUIT, true);
         let footer = WindowFooterSurface {
