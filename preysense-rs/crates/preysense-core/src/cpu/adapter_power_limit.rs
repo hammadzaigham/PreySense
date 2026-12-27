@@ -64,7 +64,7 @@ impl AdapterPowerLimitProfile {
     }
 
     pub fn is_quanta_actp(&self) -> bool {
-        self.platform_name.contains("ACTP") && !self.platform_name.contains("ProjectHook")
+        self.platform_name.contains("Quanta ACTP")
     }
 
     pub fn encode_watts(&self, watts: u32) -> Option<u8> {
@@ -602,7 +602,7 @@ pub fn evaluate_barrel_preset_applicability(
     }
 
     if profile.is_predator_actp() {
-        let Some(t) = telemetry.filter(|t| t.source_mirror_matches) else {
+        let Some(t) = telemetry.filter(|t| t.supported && t.source_mirror_matches) else {
             return BarrelAdapterPresetApplicability {
                 can_apply: true,
                 inlet: PowerInletKind::Unknown,
@@ -818,7 +818,7 @@ impl AdapterPowerLimitService {
             };
         }
 
-        if profile.uses_charger_staging && memory.read_ite_chip_id() != Some(0x5570) {
+        if profile.is_predator_actp() && memory.read_ite_chip_id() != Some(0x5570) {
             return AdapterPowerLimitApplyResult {
                 success: false,
                 requested_watts: watts,
@@ -830,39 +830,92 @@ impl AdapterPowerLimitService {
             };
         }
 
-        let verify_staging = profile.uses_charger_staging && {
+        let mut verify_staging = false;
+        if profile.is_predator_actp() {
             let barrel_active = applicability.inlet == PowerInletKind::Barrel;
             if barrel_active && matches!(profile.model_id, "PHN16-71" | "PH16-71" | "PH18-71") {
-                let g1 = memory.read_ite_xram_byte(0x1604).unwrap_or(0);
-                let g2 = memory.read_ite_xram_byte(0x0540).unwrap_or(0);
-                (g1 & g2 & 1) != 0
+                let (Some(g1), Some(g2)) = (
+                    memory.read_ite_xram_byte(0x1604),
+                    memory.read_ite_xram_byte(0x0540),
+                ) else {
+                    return AdapterPowerLimitApplyResult {
+                        success: false,
+                        requested_watts: watts,
+                        requested_code: Some(requested_code),
+                        readback_watts: Some(before_watts),
+                        readback_code: Some(before_code),
+                        requires_rated_adapter_confirmation: false,
+                        status: "ACTP baseline or active charger policy could not be verified."
+                            .into(),
+                    };
+                };
+                verify_staging = (g1 & g2 & 1) != 0;
             } else {
-                barrel_active
+                verify_staging = barrel_active;
             }
-        };
-
-        if !memory.write_physical_byte(profile.physical_address, requested_code) {
-            return AdapterPowerLimitApplyResult {
-                success: false,
-                requested_watts: watts,
-                requested_code: Some(requested_code),
-                readback_watts: Some(before_watts),
-                readback_code: Some(before_code),
-                requires_rated_adapter_confirmation: false,
-                status: "ACTP write failed.".into(),
-            };
         }
 
-        let readback = memory.read_physical_byte(profile.physical_address);
-        let staging_ok = if verify_staging {
-            let expected = qualified_charger_staging(profile.model_id, requested_code);
-            let actual = memory.read_ite_xram_u16_le(0x05DE);
-            expected.is_some() && actual == expected
-        } else {
-            true
+        let matches_live_policy = |mem: &dyn PhysicalMemoryByteAccess, code: u8| -> bool {
+            if mem.read_physical_byte(profile.physical_address) != Some(code) {
+                return false;
+            }
+            if !verify_staging {
+                return true;
+            }
+            let expected = qualified_charger_staging(profile.model_id, code);
+            let actual = mem.read_ite_xram_u16_le(0x05DE);
+            expected.is_some()
+                && actual == expected
+                && mem.read_physical_byte(profile.physical_address) == Some(code)
         };
 
-        if readback == Some(requested_code) && staging_ok {
+        let required_matches: u8 = if profile.requires_verified_barrel {
+            2
+        } else {
+            1
+        };
+        let wait_for_policy = |mem: &dyn PhysicalMemoryByteAccess, code: u8| -> bool {
+            let mut consecutive = 0u8;
+            for _ in 0..8 {
+                if matches_live_policy(mem, code) {
+                    consecutive += 1;
+                    if consecutive >= required_matches {
+                        return true;
+                    }
+                } else {
+                    consecutive = 0;
+                }
+            }
+            false
+        };
+
+        if profile.requires_verified_barrel {
+            if !matches_live_policy(memory, before_code) {
+                return AdapterPowerLimitApplyResult {
+                    success: false,
+                    requested_watts: watts,
+                    requested_code: Some(requested_code),
+                    readback_watts: None,
+                    readback_code: Some(before_code),
+                    requires_rated_adapter_confirmation: false,
+                    status: "ACTP baseline or active charger policy could not be verified.".into(),
+                };
+            }
+            if before_code == requested_code {
+                return AdapterPowerLimitApplyResult {
+                    success: true,
+                    requested_watts: watts,
+                    requested_code: Some(requested_code),
+                    readback_watts: Some(watts),
+                    readback_code: Some(requested_code),
+                    requires_rated_adapter_confirmation: false,
+                    status: "The ZPD barrel ACTP code and charger staging already match.".into(),
+                };
+            }
+        }
+
+        let wrote = memory.write_physical_byte(profile.physical_address, requested_code);
+        if wrote && wait_for_policy(memory, requested_code) {
             return AdapterPowerLimitApplyResult {
                 success: true,
                 requested_watts: watts,
@@ -878,14 +931,17 @@ impl AdapterPowerLimitService {
             };
         }
 
-        // Roll back to baseline byte if readback or charger staging failed.
-        let mut restored_code = None;
-        if memory.read_physical_byte(profile.physical_address) == Some(requested_code)
-            && memory.write_physical_byte(profile.physical_address, before_code)
-            && memory.read_physical_byte(profile.physical_address) == Some(before_code)
+        // Verify baseline policy or roll back (even if the transport reported a write error,
+        // because a failed call may still have mutated the ACTP register).
+        let restored_code = if matches_live_policy(memory, before_code)
+            || (memory.read_physical_byte(profile.physical_address) == Some(requested_code)
+                && memory.write_physical_byte(profile.physical_address, before_code)
+                && wait_for_policy(memory, before_code))
         {
-            restored_code = Some(before_code);
-        }
+            Some(before_code)
+        } else {
+            None
+        };
 
         AdapterPowerLimitApplyResult {
             success: false,
@@ -1084,7 +1140,8 @@ mod tests {
         assert!(!need_confirm.success);
         assert!(need_confirm.requires_rated_adapter_confirmation);
 
-        // PH16-73 staging mismatch must roll back ACTP byte cleanly.
+        // PH16-73 staging mismatch with wrong baseline staging must report unverified rollback
+        // while still restoring the ACTP register byte; staging stuck at 8064 verifies rollback.
         let svc_zpc = AdapterPowerLimitService::for_product("Predator PH16-73");
         let mut mem2 = FakeMem {
             phys: HashMap::from([(ACTP_PHYSICAL_ADDRESS, PRESET_330W_CODE)]),
@@ -1093,10 +1150,103 @@ mod tests {
         };
         let failed = svc_zpc.apply_preset(&mut mem2, Some(barrel), 230, true);
         assert!(!failed.success);
-        assert_eq!(failed.readback_code, Some(PRESET_330W_CODE));
+        assert_eq!(failed.readback_code, None);
         assert_eq!(
             mem2.read_physical_byte(ACTP_PHYSICAL_ADDRESS),
             Some(PRESET_330W_CODE)
+        );
+
+        let mut mem3 = FakeMem {
+            phys: HashMap::from([(ACTP_PHYSICAL_ADDRESS, PRESET_330W_CODE)]),
+            xram: HashMap::from([(0x05DE, 0x80), (0x05DF, 0x1F)]), // 8064 LE for 330 W baseline
+            chip_id: Some(0x5570),
+        };
+        let rolled_back = svc_zpc.apply_preset(&mut mem3, Some(barrel), 230, true);
+        assert!(!rolled_back.success);
+        assert_eq!(rolled_back.readback_code, Some(PRESET_330W_CODE));
+        assert_eq!(
+            mem3.read_physical_byte(ACTP_PHYSICAL_ADDRESS),
+            Some(PRESET_330W_CODE)
+        );
+    }
+
+    #[test]
+    fn zpd_rejects_gated_code_verifies_baseline_staging_and_discovery_fails_closed() {
+        let svc_zpd = AdapterPowerLimitService::for_product("Predator PH18-73");
+        assert_eq!(
+            svc_zpd.profile().unwrap().decode_code(PRESET_330W_CODE),
+            None
+        );
+
+        let barrel = EcPowerInletTelemetry {
+            supported: true,
+            inlet: PowerInletKind::Barrel,
+            source_mirror_matches: true,
+            negotiated_watts: None,
+        };
+        let mut zpd_bad_baseline = FakeMem {
+            phys: HashMap::from([(ACTP_PHYSICAL_ADDRESS, ZPD_FACTORY_ACTP_CODE)]),
+            xram: HashMap::from([(0x05DE, 0x00), (0x05DF, 0x00)]),
+            chip_id: Some(0x5570),
+        };
+        assert!(
+            !svc_zpd
+                .apply_preset(&mut zpd_bad_baseline, Some(barrel), 400, true)
+                .success
+        );
+
+        let mut zpd_ok = FakeMem {
+            phys: HashMap::from([(ACTP_PHYSICAL_ADDRESS, ZPD_FACTORY_ACTP_CODE)]),
+            xram: HashMap::from([(0x05DE, 0x80), (0x05DF, 0x16)]), // 5760 LE
+            chip_id: Some(0x5570),
+        };
+        assert!(
+            svc_zpd
+                .apply_preset(&mut zpd_ok, Some(barrel), 400, true)
+                .success
+        );
+
+        // Discovery must fail closed when staging gate bytes 0x1604 / 0x0540 are unreadable.
+        let svc_disc = AdapterPowerLimitService::for_product("Predator PH16-71");
+        let mut disc_unreadable = FakeMem {
+            phys: HashMap::from([(QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS, PRESET_330W_CODE)]),
+            xram: HashMap::new(), // missing 0x1604 and 0x0540!
+            chip_id: Some(0x5570),
+        };
+        let disc_res = svc_disc.apply_preset(&mut disc_unreadable, Some(barrel), 230, true);
+        assert!(!disc_res.success);
+        assert_eq!(
+            disc_unreadable.read_physical_byte(QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS),
+            Some(PRESET_330W_CODE)
+        );
+
+        // PHN16S-71 requires IT5570 chip ID just like other Predator ACTP profiles.
+        let svc_neo = AdapterPowerLimitService::for_product("Predator PHN16S-71");
+        let mut neo_wrong_chip = FakeMem {
+            phys: HashMap::from([(ACTP_PHYSICAL_ADDRESS, PRESET_230W_CODE)]),
+            xram: HashMap::new(),
+            chip_id: Some(0x1234),
+        };
+        assert!(
+            !svc_neo
+                .apply_preset(&mut neo_wrong_chip, Some(barrel), 180, true)
+                .success
+        );
+        assert_eq!(
+            neo_wrong_chip.read_physical_byte(ACTP_PHYSICAL_ADDRESS),
+            Some(PRESET_230W_CODE)
+        );
+
+        // Unsupported inlet flag must not leak t.inlet on Predator ACTP.
+        let unsupported_inlet = EcPowerInletTelemetry {
+            supported: false,
+            inlet: PowerInletKind::Barrel,
+            source_mirror_matches: true,
+            negotiated_watts: None,
+        };
+        assert_eq!(
+            evaluate_barrel_preset_applicability(svc_neo.profile(), Some(unsupported_inlet)).inlet,
+            PowerInletKind::Unknown
         );
     }
 

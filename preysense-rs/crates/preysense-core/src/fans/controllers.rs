@@ -404,10 +404,15 @@ impl CompassFanTableCompiler {
         if stages.len() != CompassFanReference::STAGE_COUNT {
             return Err("ZGRJ firmware fan table requires 11 stages (0..10).".into());
         }
-        let mapped: Vec<CompassFanStage> = stages
-            .iter()
-            .enumerate()
-            .map(|(i, s)| CompassFanStage {
+        let mut mapped = Vec::with_capacity(CompassFanReference::STAGE_COUNT);
+        for (i, s) in stages.iter().enumerate() {
+            if !(1..=255).contains(&s.transition_counter) {
+                return Err(format!(
+                    "Stage {i} transition delay counter ({}) is outside 1–255.",
+                    s.transition_counter
+                ));
+            }
+            mapped.push(CompassFanStage {
                 index: i,
                 transition_counter: s.transition_counter,
                 cpu_rise: s.cpu_rise_c,
@@ -416,8 +421,8 @@ impl CompassFanTableCompiler {
                 gpu_fall: s.gpu_fall_c,
                 cpu_target_rpm: s.cpu_target_rpm,
                 gpu_target_rpm: s.gpu_target_rpm,
-            })
-            .collect();
+            });
+        }
         Self::compile(&mapped)
     }
 
@@ -1031,13 +1036,15 @@ impl<T: ZgrjFanTableTransport> ZgrjSoftwareFanController<T> {
     pub fn apply_targets(
         &mut self,
         wmi_mode: u8,
-        mut cpu_rpm: i32,
-        mut gpu_rpm: i32,
+        cpu_rpm: i32,
+        gpu_rpm: i32,
         stage: usize,
         max_cpu_rpm: i32,
         max_gpu_rpm: i32,
         preserve_cooling_demand: bool,
     ) -> ZgrjSoftwareApplyResult {
+        let mut cpu_rpm = cpu_rpm.clamp(0, max_cpu_rpm.max(0));
+        let mut gpu_rpm = gpu_rpm.clamp(0, max_gpu_rpm.max(0));
         if self.table_owned && self.owned_mode == Some(wmi_mode) {
             if preserve_cooling_demand {
                 if let Some(prev) = self.last_cpu_rpm {

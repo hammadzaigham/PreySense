@@ -18,7 +18,6 @@ use preysense_contracts::{
     ResolvedHardwarePolicy, SettingState, StateGeneration, StepRecoveryKind, TelemetryDemand,
     TelemetrySnapshot, TransactionStepOutcome,
 };
-use preysense_defs::{USER_POWER_LIMIT_MAX_WATTS, USER_POWER_LIMIT_MIN_WATTS};
 
 pub const DEFAULT_COMMAND_QUEUE_CAPACITY: usize = 64;
 pub const DEFAULT_EVENT_QUEUE_CAPACITY: usize = 128;
@@ -103,31 +102,62 @@ pub fn execute_transaction(
 
     // Phase 1: Validate all steps before touching hardware.
     for (step, handler) in plan.steps.iter().zip(handlers.iter_mut()) {
-        if let Err(err) = handler.validate() {
-            report.step_outcomes.push((
-                step.step_id.clone(),
-                TransactionStepOutcome::Failed {
-                    error: format!("validation failed: {err}"),
-                    rolled_back: false,
-                },
-            ));
-            return (CommandOutcome::Rejected, report);
+        let validation =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler.validate()));
+        match validation {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                report.step_outcomes.push((
+                    step.step_id.clone(),
+                    TransactionStepOutcome::Failed {
+                        error: format!("validation failed: {err}"),
+                        rolled_back: false,
+                    },
+                ));
+                return (CommandOutcome::Rejected, report);
+            }
+            Err(_) => {
+                report.step_outcomes.push((
+                    step.step_id.clone(),
+                    TransactionStepOutcome::Failed {
+                        error: "validation panicked".into(),
+                        rolled_back: false,
+                    },
+                ));
+                return (CommandOutcome::Rejected, report);
+            }
         }
     }
 
     // Phase 2: Capture baselines before any mutation.
     for (step, handler) in plan.steps.iter().zip(handlers.iter_mut()) {
-        if step.recovery != StepRecoveryKind::NonReversible
-            && let Err(err) = handler.capture_baseline()
-        {
-            report.step_outcomes.push((
-                step.step_id.clone(),
-                TransactionStepOutcome::Failed {
-                    error: format!("baseline capture failed: {err}"),
-                    rolled_back: false,
-                },
-            ));
-            return (CommandOutcome::Failed, report);
+        if step.recovery != StepRecoveryKind::NonReversible {
+            let captured = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                handler.capture_baseline()
+            }));
+            match captured {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => {
+                    report.step_outcomes.push((
+                        step.step_id.clone(),
+                        TransactionStepOutcome::Failed {
+                            error: format!("baseline capture failed: {err}"),
+                            rolled_back: false,
+                        },
+                    ));
+                    return (CommandOutcome::Failed, report);
+                }
+                Err(_) => {
+                    report.step_outcomes.push((
+                        step.step_id.clone(),
+                        TransactionStepOutcome::Failed {
+                            error: "baseline capture panicked".into(),
+                            rolled_back: false,
+                        },
+                    ));
+                    return (CommandOutcome::Failed, report);
+                }
+            }
         }
     }
 
@@ -137,20 +167,41 @@ pub fn execute_transaction(
     let mut failed_at: Option<(usize, String)> = None;
 
     for (idx, (step, handler)) in plan.steps.iter().zip(handlers.iter_mut()).enumerate() {
-        if step.skip_if_already_applied && handler.is_already_applied() {
-            report
-                .step_outcomes
-                .push((step.step_id.clone(), TransactionStepOutcome::SkippedNoOp));
-            continue;
+        if step.skip_if_already_applied {
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                handler.is_already_applied()
+            })) {
+                Ok(true) => {
+                    report
+                        .step_outcomes
+                        .push((step.step_id.clone(), TransactionStepOutcome::SkippedNoOp));
+                    continue;
+                }
+                Ok(false) => {}
+                Err(_) => {
+                    failed_at = Some((idx, "already-applied check panicked".into()));
+                    break;
+                }
+            }
         }
 
-        if let Err(err) = handler.apply() {
-            failed_at = Some((idx, format!("apply failed: {err}")));
-            break;
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler.apply())) {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                // Attempt recovery on the failing step because transport errors can follow partial mutation.
+                applied_indices.push(idx);
+                failed_at = Some((idx, format!("apply failed: {err}")));
+                break;
+            }
+            Err(_) => {
+                applied_indices.push(idx);
+                failed_at = Some((idx, "apply panicked".into()));
+                break;
+            }
         }
 
-        match handler.verify_readback() {
-            Ok(detail) => {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler.verify_readback())) {
+            Ok(Ok(detail)) => {
                 any_applied = true;
                 applied_indices.push(idx);
                 report.step_outcomes.push((
@@ -158,10 +209,15 @@ pub fn execute_transaction(
                     TransactionStepOutcome::AppliedAndVerified { detail },
                 ));
             }
-            Err(err) => {
+            Ok(Err(err)) => {
                 // Attempt recovery on the step that may have mutated hardware before verification failed.
                 applied_indices.push(idx);
                 failed_at = Some((idx, format!("readback verification failed: {err}")));
+                break;
+            }
+            Err(_) => {
+                applied_indices.push(idx);
+                failed_at = Some((idx, "readback verification panicked".into()));
                 break;
             }
         }
@@ -178,7 +234,10 @@ pub fn execute_transaction(
                     all_recovered = false;
                     continue;
                 }
-                if handlers[idx].recover(kind).is_err() {
+                let recovered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    handlers[idx].recover(kind)
+                }));
+                if !matches!(recovered, Ok(Ok(()))) {
                     all_recovered = false;
                 }
             }
@@ -293,11 +352,17 @@ impl<B: HardwareBackend + 'static> HardwareCoordinator<B> {
             HardwareCommand::SetGpuMux(mux) => match self.backend.write_gpu_mux(mux) {
                 Ok(actual) => {
                     self.bump_gen();
-                    CommandResult::applied(
-                        env.request_id,
-                        self.state.generation,
-                        Some(serde_json::to_value(actual).unwrap_or_default()),
-                    )
+                    let val = serde_json::to_value(actual).unwrap_or_default();
+                    if actual == mux {
+                        CommandResult::applied(env.request_id, self.state.generation, Some(val))
+                    } else {
+                        CommandResult::partial_failure(
+                            env.request_id,
+                            self.state.generation,
+                            Some(val),
+                            format!("requested {mux:?}, readback returned {actual:?}"),
+                        )
+                    }
                 }
                 Err(e) => map_backend_err(env.request_id, self.state.generation, e),
             },
@@ -327,26 +392,13 @@ impl<B: HardwareBackend + 'static> HardwareCoordinator<B> {
                 pl2_watts,
                 tau_seconds,
             } => {
-                if let Some(pl1) = pl1_watts
-                    && !(USER_POWER_LIMIT_MIN_WATTS..=USER_POWER_LIMIT_MAX_WATTS).contains(&pl1)
+                if let Err(msg) =
+                    crate::cpu::validate_cpu_power_limits(pl1_watts, pl2_watts, tau_seconds)
                 {
                     return self.finish_and_emit(CommandResult::rejected(
                         env.request_id,
                         self.state.generation,
-                        format!(
-                            "PL1 {pl1} W outside user bounds {USER_POWER_LIMIT_MIN_WATTS}–{USER_POWER_LIMIT_MAX_WATTS} W"
-                        ),
-                    ));
-                }
-                if let Some(pl2) = pl2_watts
-                    && !(USER_POWER_LIMIT_MIN_WATTS..=USER_POWER_LIMIT_MAX_WATTS).contains(&pl2)
-                {
-                    return self.finish_and_emit(CommandResult::rejected(
-                        env.request_id,
-                        self.state.generation,
-                        format!(
-                            "PL2 {pl2} W outside user bounds {USER_POWER_LIMIT_MIN_WATTS}–{USER_POWER_LIMIT_MAX_WATTS} W"
-                        ),
+                        msg,
                     ));
                 }
                 CommandResult::unsupported(
@@ -366,6 +418,7 @@ impl<B: HardwareBackend + 'static> HardwareCoordinator<B> {
                     }
                     Err(e) => {
                         self.state.shutdown_completed = true;
+                        self.bump_gen();
                         map_backend_err(env.request_id, self.state.generation, e)
                     }
                 };
@@ -434,9 +487,22 @@ impl<B: HardwareBackend + 'static> HardwareCoordinator<B> {
                     }
                     let mut should_stop = false;
                     while let Some(cmd) = pending.pop_front() {
+                        let req_id = cmd.request_id;
                         let is_shutdown =
                             matches!(cmd.command, HardwareCommand::ShutdownAndRestore);
-                        self.handle_command(cmd);
+                        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            self.handle_command(cmd);
+                        }))
+                        .is_err()
+                        {
+                            self.bump_gen();
+                            let err = CommandResult::failed(
+                                req_id,
+                                self.state.generation,
+                                "coordinator command panicked",
+                            );
+                            self.emit_command_finished(&err);
+                        }
                         if is_shutdown {
                             should_stop = true;
                             break;
@@ -525,11 +591,17 @@ impl<B: HardwareBackend + 'static> HardwareCoordinator<B> {
                 match self.backend.set_fan_mode(mode) {
                     Ok(actual) => {
                         self.state.fan_mode.confirm(actual, generation);
-                        CommandResult::applied(
-                            request_id,
-                            generation,
-                            Some(serde_json::to_value(actual).unwrap_or_default()),
-                        )
+                        let val = serde_json::to_value(actual).unwrap_or_default();
+                        if actual == mode {
+                            CommandResult::applied(request_id, generation, Some(val))
+                        } else {
+                            CommandResult::partial_failure(
+                                request_id,
+                                generation,
+                                Some(val),
+                                format!("requested {mode:?}, readback returned {actual:?}"),
+                            )
+                        }
                     }
                     Err(e) => {
                         self.state
@@ -540,14 +612,24 @@ impl<B: HardwareBackend + 'static> HardwareCoordinator<B> {
                 }
             }
             FanCommand::SetBoostPercent { cpu, gpu } => {
+                let req_cpu = cpu.min(100);
+                let req_gpu = gpu.min(100);
                 match self.backend.set_fan_boost(cpu, gpu) {
                     Ok((actual_cpu, actual_gpu)) => {
                         self.bump_gen();
-                        CommandResult::applied(
-                            request_id,
-                            self.state.generation,
-                            Some(serde_json::json!({ "cpu": actual_cpu, "gpu": actual_gpu })),
-                        )
+                        let val = serde_json::json!({ "cpu": actual_cpu, "gpu": actual_gpu });
+                        if actual_cpu == req_cpu && actual_gpu == req_gpu {
+                            CommandResult::applied(request_id, self.state.generation, Some(val))
+                        } else {
+                            CommandResult::partial_failure(
+                                request_id,
+                                self.state.generation,
+                                Some(val),
+                                format!(
+                                    "requested boost ({req_cpu}%, {req_gpu}%), readback returned ({actual_cpu}%, {actual_gpu}%)"
+                                ),
+                            )
+                        }
                     }
                     Err(e) => map_backend_err(request_id, self.state.generation, e),
                 }
@@ -555,11 +637,17 @@ impl<B: HardwareBackend + 'static> HardwareCoordinator<B> {
             FanCommand::SetCoolBoost(enabled) => match self.backend.set_cool_boost(enabled) {
                 Ok(actual) => {
                     self.bump_gen();
-                    CommandResult::applied(
-                        request_id,
-                        self.state.generation,
-                        Some(serde_json::json!(actual)),
-                    )
+                    let val = serde_json::json!(actual);
+                    if actual == enabled {
+                        CommandResult::applied(request_id, self.state.generation, Some(val))
+                    } else {
+                        CommandResult::partial_failure(
+                            request_id,
+                            self.state.generation,
+                            Some(val),
+                            format!("requested CoolBoost {enabled}, readback returned {actual}"),
+                        )
+                    }
                 }
                 Err(e) => map_backend_err(request_id, self.state.generation, e),
             },
@@ -991,5 +1079,299 @@ mod tests {
                 .recorded
                 .contains(&RecordedOp::ShutdownAndRestore)
         );
+    }
+
+    #[test]
+    fn cpu_tau_above_infinite_sentinel_is_rejected() {
+        let (mut coord, _rx, _clock) = make_coord(MockHardwareBackend::default());
+        let r = coord.handle_command(CommandEnvelope {
+            request_id: RequestId(6),
+            expected_generation: None,
+            supersede_key: None,
+            command: HardwareCommand::SetCpuPowerLimits {
+                pl1_watts: Some(45),
+                pl2_watts: Some(80),
+                tau_seconds: Some(450),
+            },
+        });
+        assert_eq!(r.outcome, CommandOutcome::Rejected);
+    }
+
+    #[test]
+    fn transaction_recovers_on_failed_apply_and_step_panic() {
+        struct PanicStep {
+            log: Rc<RefCell<Vec<String>>>,
+        }
+        impl TransactionStepHandler for PanicStep {
+            fn apply(&mut self) -> Result<(), String> {
+                self.log.borrow_mut().push("apply:panic".into());
+                panic!("simulated step panic");
+            }
+            fn verify_readback(&mut self) -> Result<Option<String>, String> {
+                Ok(None)
+            }
+            fn recover(&mut self, kind: StepRecoveryKind) -> Result<(), String> {
+                self.log
+                    .borrow_mut()
+                    .push(format!("recover:panic:{kind:?}"));
+                Ok(())
+            }
+        }
+
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let plan = HardwareTransactionPlan {
+            request_id: RequestId(12),
+            generation: StateGeneration(4),
+            steps: vec![
+                transaction_step("s1", "fan", "ok", StepRecoveryKind::RestoreFactoryState),
+                transaction_step("s2", "ec", "panic", StepRecoveryKind::RestoreCapturedValue),
+            ],
+        };
+        let mut handlers: Vec<Box<dyn TransactionStepHandler>> = vec![
+            Box::new(FakeStep {
+                log: log.clone(),
+                name: "s1",
+                already_applied: false,
+                fail_apply: false,
+                fail_verify: false,
+                fail_recover: false,
+            }),
+            Box::new(PanicStep { log: log.clone() }),
+        ];
+
+        let (outcome, report) = execute_transaction(&plan, &mut handlers);
+        assert_eq!(outcome, CommandOutcome::Failed);
+        assert!(report.recovery_attempted);
+        assert!(report.recovery_succeeded);
+        assert_eq!(
+            *log.borrow(),
+            vec![
+                "capture:s1",
+                "apply:s1",
+                "verify:s1",
+                "apply:panic",
+                "recover:panic:RestoreCapturedValue",
+                "recover:s1:RestoreFactoryState",
+            ]
+        );
+    }
+
+    #[test]
+    fn mismatching_fan_and_mux_readbacks_report_partial_failure() {
+        struct MismatchBackend(MockHardwareBackend);
+        impl HardwareBackend for MismatchBackend {
+            fn power_source(&self) -> PowerSourceKind {
+                self.0.power_source()
+            }
+            fn supported_power_modes(&self) -> Vec<PowerMode> {
+                self.0.supported_power_modes()
+            }
+            fn read_power_mode(&mut self) -> Result<PowerMode, HardwareBackendError> {
+                self.0.read_power_mode()
+            }
+            fn write_power_mode(
+                &mut self,
+                mode: PowerMode,
+            ) -> Result<PowerMode, HardwareBackendError> {
+                self.0.write_power_mode(mode)
+            }
+            fn set_fan_mode(
+                &mut self,
+                _mode: FanControlMode,
+            ) -> Result<FanControlMode, HardwareBackendError> {
+                Ok(FanControlMode::Auto)
+            }
+            fn set_fan_boost(
+                &mut self,
+                _cpu: u8,
+                _gpu: u8,
+            ) -> Result<(u8, u8), HardwareBackendError> {
+                Ok((10, 20))
+            }
+            fn set_cool_boost(&mut self, enabled: bool) -> Result<bool, HardwareBackendError> {
+                Ok(!enabled)
+            }
+            fn restore_factory_fans(&mut self) -> Result<(), HardwareBackendError> {
+                self.0.restore_factory_fans()
+            }
+            fn read_gpu_mux(
+                &mut self,
+            ) -> Result<Option<preysense_contracts::GpuMuxMode>, HardwareBackendError> {
+                self.0.read_gpu_mux()
+            }
+            fn write_gpu_mux(
+                &mut self,
+                _mux: preysense_contracts::GpuMuxMode,
+            ) -> Result<preysense_contracts::GpuMuxMode, HardwareBackendError> {
+                Ok(preysense_contracts::GpuMuxMode::Optimus)
+            }
+            fn sample_telemetry(
+                &mut self,
+                demand: TelemetryDemand,
+                now_ns: u64,
+            ) -> TelemetrySnapshot {
+                self.0.sample_telemetry(demand, now_ns)
+            }
+            fn battery_calibration_capability(
+                &mut self,
+            ) -> preysense_contracts::BatteryCalibrationCapability {
+                self.0.battery_calibration_capability()
+            }
+            fn set_battery_calibration(
+                &mut self,
+                start: bool,
+            ) -> Result<preysense_contracts::BatteryCalibrationState, HardwareBackendError>
+            {
+                self.0.set_battery_calibration(start)
+            }
+            fn shutdown_and_restore(&mut self) -> Result<(), HardwareBackendError> {
+                self.0.shutdown_and_restore()
+            }
+        }
+
+        let clock = Arc::new(FakeClock::new(1000, 1_700_000_000_000));
+        let (tx, _rx) = mpsc::sync_channel(DEFAULT_EVENT_QUEUE_CAPACITY);
+        let mut coord =
+            HardwareCoordinator::new(MismatchBackend(MockHardwareBackend::default()), clock, tx);
+
+        for (id, command) in [
+            (
+                1,
+                HardwareCommand::Fan(FanCommand::SetMode(FanControlMode::Max)),
+            ),
+            (
+                2,
+                HardwareCommand::Fan(FanCommand::SetBoostPercent { cpu: 80, gpu: 80 }),
+            ),
+            (3, HardwareCommand::Fan(FanCommand::SetCoolBoost(true))),
+            (
+                4,
+                HardwareCommand::SetGpuMux(preysense_contracts::GpuMuxMode::Discrete),
+            ),
+        ] {
+            let res = coord.handle_command(CommandEnvelope {
+                request_id: RequestId(id),
+                expected_generation: None,
+                supersede_key: None,
+                command,
+            });
+            assert_eq!(res.outcome, CommandOutcome::PartialFailure);
+        }
+    }
+
+    #[test]
+    fn spawned_coordinator_survives_panic_and_restores_on_shutdown() {
+        struct PanicOnceBackend {
+            inner: MockHardwareBackend,
+            should_panic: bool,
+        }
+        impl HardwareBackend for PanicOnceBackend {
+            fn power_source(&self) -> PowerSourceKind {
+                self.inner.power_source()
+            }
+            fn supported_power_modes(&self) -> Vec<PowerMode> {
+                self.inner.supported_power_modes()
+            }
+            fn read_power_mode(&mut self) -> Result<PowerMode, HardwareBackendError> {
+                self.inner.read_power_mode()
+            }
+            fn write_power_mode(
+                &mut self,
+                mode: PowerMode,
+            ) -> Result<PowerMode, HardwareBackendError> {
+                if self.should_panic {
+                    self.should_panic = false;
+                    panic!("simulated backend panic");
+                }
+                self.inner.write_power_mode(mode)
+            }
+            fn set_fan_mode(
+                &mut self,
+                mode: FanControlMode,
+            ) -> Result<FanControlMode, HardwareBackendError> {
+                self.inner.set_fan_mode(mode)
+            }
+            fn set_fan_boost(
+                &mut self,
+                cpu: u8,
+                gpu: u8,
+            ) -> Result<(u8, u8), HardwareBackendError> {
+                self.inner.set_fan_boost(cpu, gpu)
+            }
+            fn set_cool_boost(&mut self, enabled: bool) -> Result<bool, HardwareBackendError> {
+                self.inner.set_cool_boost(enabled)
+            }
+            fn restore_factory_fans(&mut self) -> Result<(), HardwareBackendError> {
+                self.inner.restore_factory_fans()
+            }
+            fn read_gpu_mux(
+                &mut self,
+            ) -> Result<Option<preysense_contracts::GpuMuxMode>, HardwareBackendError> {
+                self.inner.read_gpu_mux()
+            }
+            fn write_gpu_mux(
+                &mut self,
+                mux: preysense_contracts::GpuMuxMode,
+            ) -> Result<preysense_contracts::GpuMuxMode, HardwareBackendError> {
+                self.inner.write_gpu_mux(mux)
+            }
+            fn sample_telemetry(
+                &mut self,
+                demand: TelemetryDemand,
+                now_ns: u64,
+            ) -> TelemetrySnapshot {
+                self.inner.sample_telemetry(demand, now_ns)
+            }
+            fn battery_calibration_capability(
+                &mut self,
+            ) -> preysense_contracts::BatteryCalibrationCapability {
+                self.inner.battery_calibration_capability()
+            }
+            fn set_battery_calibration(
+                &mut self,
+                start: bool,
+            ) -> Result<preysense_contracts::BatteryCalibrationState, HardwareBackendError>
+            {
+                self.inner.set_battery_calibration(start)
+            }
+            fn shutdown_and_restore(&mut self) -> Result<(), HardwareBackendError> {
+                self.inner.shutdown_and_restore()
+            }
+        }
+
+        let clock = Arc::new(FakeClock::new(1000, 1_700_000_000_000));
+        let (ev_tx, ev_rx) = mpsc::sync_channel(DEFAULT_EVENT_QUEUE_CAPACITY);
+        let coord = HardwareCoordinator::new(
+            PanicOnceBackend {
+                inner: MockHardwareBackend::default(),
+                should_panic: true,
+            },
+            clock,
+            ev_tx,
+        );
+        let (handle, _unused, join) = coord.spawn().unwrap();
+        handle
+            .try_send(CommandEnvelope {
+                request_id: RequestId(1),
+                expected_generation: None,
+                supersede_key: None,
+                command: HardwareCommand::SetPowerMode(PowerMode::Turbo),
+            })
+            .unwrap();
+        handle
+            .try_send(CommandEnvelope {
+                request_id: RequestId(2),
+                expected_generation: None,
+                supersede_key: None,
+                command: HardwareCommand::ShutdownAndRestore,
+            })
+            .unwrap();
+        let finished = join.join().unwrap();
+        assert!(finished.backend().inner.restored_on_shutdown);
+        let events: Vec<_> = ev_rx.try_iter().collect();
+        assert!(matches!(
+            events.first(),
+            Some(HardwareEvent::CommandFinished(r)) if r.request_id == RequestId(1) && r.outcome == CommandOutcome::Failed
+        ));
     }
 }
