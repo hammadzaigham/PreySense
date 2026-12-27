@@ -77,9 +77,37 @@ fn main() {
             std::process::exit(64);
         }
         cli::StartupAction::Tune(cmd) => {
-            let scenario = simulate.unwrap_or(services::simulator::SimulatorScenario::Phn16s71);
-            let mut sim = services::simulator::HardwareSimulator::new(scenario);
-            let report = services::cli_runner::run_tuning_on_simulator(&cmd, &mut sim);
+            let report = if let Some(scenario) = simulate {
+                let mut sim = services::simulator::HardwareSimulator::new(scenario);
+                services::cli_runner::run_tuning_on_simulator(&cmd, &mut sim)
+            } else {
+                let id = services::acer_model::read_live_identity();
+                let mut cfg = preysense_core::hardware_runtime::HardwareRuntimeConfig::new(
+                    id.product_name,
+                    std::sync::Arc::new(preysense_contracts::SystemClock::new()),
+                );
+                if !id.board_product.trim().is_empty() {
+                    cfg.board_product = Some(id.board_product);
+                }
+                if !id.bios_version.trim().is_empty() {
+                    cfg.bios_version = Some(id.bios_version);
+                }
+                if !id.ec_version.trim().is_empty() {
+                    cfg.ec_version = Some(id.ec_version);
+                }
+                let mut subsystems =
+                    preysense_core::hardware_runtime::RuntimeSubsystems::production_lazy(&cfg);
+                subsystems.wmi_session_factory = Some(Box::new(|| {
+                    Ok(Box::new(
+                        preysense_core::hardware_runtime::ThreadedMtaWmiSession::acer_wmi(),
+                    ))
+                }));
+                let (mut runtime, _events) =
+                    preysense_core::hardware_runtime::HardwareRuntimeFactory::open_with_subsystems(
+                        cfg, subsystems,
+                    );
+                services::cli_runner::run_tuning_on_runtime(&cmd, &mut runtime)
+            };
             for line in report.messages {
                 println!("{line}");
             }

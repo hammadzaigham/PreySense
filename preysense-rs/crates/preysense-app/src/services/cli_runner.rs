@@ -6,6 +6,7 @@ use preysense_contracts::{
     CommandEnvelope, CommandOutcome, CommandResult, HardwareCommand, HardwareEvent, RequestId,
     StateGeneration,
 };
+use preysense_core::hardware_runtime::HardwareRuntime;
 
 use crate::cli::TuningCommand;
 use crate::services::simulator::HardwareSimulator;
@@ -101,6 +102,58 @@ pub fn run_tuning_on_simulator(
                 }
             }
         }
+    }
+    TuningExecutionReport {
+        exit_code,
+        messages,
+    }
+}
+
+fn record_outcome(
+    outcome: CommandOutcome,
+    detail: Option<String>,
+    exit_code: &mut i32,
+    messages: &mut Vec<String>,
+) {
+    let line = match detail {
+        Some(d) => format!("{outcome:?}: {d}"),
+        None => format!("{outcome:?}"),
+    };
+    messages.push(line);
+    match outcome {
+        CommandOutcome::Applied | CommandOutcome::NoOp => {}
+        CommandOutcome::Rejected => {
+            *exit_code = (*exit_code).max(64);
+        }
+        CommandOutcome::Unsupported | CommandOutcome::TemporarilyUnavailable => {
+            *exit_code = (*exit_code).max(2);
+        }
+        CommandOutcome::Failed | CommandOutcome::PartialFailure => {
+            *exit_code = (*exit_code).max(1);
+        }
+    }
+}
+
+/// Executes a `--tune` command against a live or test-backed `HardwareRuntime`.
+pub fn run_tuning_on_runtime(
+    cmd: &TuningCommand,
+    runtime: &mut HardwareRuntime,
+) -> TuningExecutionReport {
+    let initial_gen = runtime.coordinator().state().generation;
+    let mut envelopes = build_tuning_envelopes(cmd, initial_gen);
+    if envelopes.is_empty() {
+        return TuningExecutionReport {
+            exit_code: 64,
+            messages: vec!["No tuning parameters specified.".to_owned()],
+        };
+    }
+
+    let mut exit_code = 0;
+    let mut messages = Vec::new();
+    for env in &mut envelopes {
+        env.expected_generation = Some(runtime.coordinator().state().generation);
+        let res = runtime.handle_command(env.clone());
+        record_outcome(res.outcome, res.detail, &mut exit_code, &mut messages);
     }
     TuningExecutionReport {
         exit_code,

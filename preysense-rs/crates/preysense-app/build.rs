@@ -57,6 +57,7 @@ fn main() {
         .unwrap_or_else(|e| panic!("Failed to read {}: {e}", icon_path.display()));
     fs::write(out_dir.join("appicon.ico"), icon_bytes).expect("Failed to write appicon.ico copy");
 
+    let pkg_version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "4.0.0".to_owned());
     // Embed icon, VERSIONINFO, and PerMonitorV2 + requireAdministrator manifest into PreySense.exe.
     let rc_content = format!(
         r#"1 ICON "{icon}"
@@ -81,7 +82,7 @@ BEGIN
             VALUE "LegalCopyright", "GPL-3.0-or-later"
             VALUE "OriginalFilename", "PreySense.exe"
             VALUE "ProductName", "PreySense"
-            VALUE "ProductVersion", "4.0.0-alpha.1"
+            VALUE "ProductVersion", "{product_version}"
         END
     END
     BLOCK "VarFileInfo"
@@ -92,6 +93,7 @@ END
 "#,
         icon = rc_escape(&icon_path),
         manifest = rc_escape(&app_manifest),
+        product_version = pkg_version,
     );
 
     let rc_path = out_dir.join("PreySense.rc");

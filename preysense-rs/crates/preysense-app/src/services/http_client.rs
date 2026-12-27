@@ -28,7 +28,9 @@ use preysense_platform::windows_core::{HSTRING, PCWSTR};
 
 use crate::update_policy::{LATEST_RELEASE_API, is_trusted_github_url};
 
-const USER_AGENT: &str = "PreySense/4.0.0-alpha.1";
+fn user_agent() -> String {
+    format!("PreySense/{}", preysense_defs::APP_VERSION)
+}
 const MAX_REDIRECT_HOPS: u32 = 5;
 const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
 const MAX_BINARY_BYTES: usize = 128 * 1024 * 1024;
@@ -175,7 +177,7 @@ pub fn https_get_bytes_with_options(
     if !allow_url(initial_url) {
         return Err("URL rejected by HTTPS host allowlist.".to_owned());
     }
-    let ua = HSTRING::from(USER_AGENT);
+    let ua = HSTRING::from(user_agent());
     // SAFETY: `ua` is valid null-terminated UTF-16; default proxy needs no extra pointers.
     let session_raw = unsafe {
         WinHttpOpen(
