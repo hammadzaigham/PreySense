@@ -537,10 +537,14 @@ where
         Self { send }
     }
 
-    /// Reads internal-panel overdrive state from profile selector byte 6 (`output >> 48`).
-    /// Returns `None` when unsupported (`> 1`, e.g. `0xFF`) or when the WMI call fails.
+    /// Reads internal-panel overdrive state from profile selector byte 6 (`output >> 48`)
+    /// after verifying WMI status byte 0 (`(output & 0xFF) == 0`).
+    /// Returns `None` when status is non-zero, unsupported (`> 1`, e.g. `0xFF`), or the WMI call fails.
     pub fn try_get(&mut self) -> Option<bool> {
         let output = (self.send)(Self::GET_PROFILE_METHOD, 0)?;
+        if (output & 0xFF) != 0 {
+            return None;
+        }
         let state = (output >> 48) & 0xFF;
         if state > 1 {
             return None;
@@ -561,6 +565,103 @@ where
             return false;
         }
         self.try_get() == Some(enabled)
+    }
+}
+
+/// `APGeAction` function selector for USB Power-Off Charging (`GetFunction` / `SetFunction`).
+pub const APGE_USB_CHARGING_FUNCTION: u64 = 0x04;
+
+/// `AcerGamingFunction.GetGamingMiscSetting` selector for GPU mode capability probe.
+pub const WMI_MISC_GPU_MODE_CAPABILITY: u32 = 0x09;
+
+/// Decodes `APGeAction.GetFunction(0x04)` USB Power-Off Charging response.
+///
+/// Requires WMI status byte `(output & 0xFF) == 0`.
+/// State byte `(output >> 8) & 0xFF`:
+/// - `0x1F`: USB power-off charging disabled -> `Some(0)`
+/// - `0x0F`: enabled with cutoff byte `(output >> 16) & 0xFF` in `{10, 20, 30}` -> `Some(limit)`
+pub const fn decode_usb_charging_cutoff(output: u64) -> Option<u8> {
+    if (output & 0xFF) != 0 {
+        return None;
+    }
+    let state = ((output >> 8) & 0xFF) as u8;
+    let limit = ((output >> 16) & 0xFF) as u8;
+    match state {
+        0x1F => Some(0),
+        0x0F if matches!(limit, 10 | 20 | 30) => Some(limit),
+        _ => None,
+    }
+}
+
+/// Encodes a validated USB Power-Off Charging cutoff percentage (`0`, `10`, `20`, or `30`)
+/// into the `APGeAction.SetFunction` (`0x04`) `uiInput` argument.
+pub const fn try_encode_usb_charging_cutoff(percent: u8) -> Option<u64> {
+    match percent {
+        0 => Some(0x0A_1F04),
+        10 => Some(0x0A_0F04),
+        20 => Some(0x14_0F04),
+        30 => Some(0x1E_0F04),
+        _ => None,
+    }
+}
+
+/// Encodes a USB Power-Off Charging cutoff percentage into the `APGeAction.SetFunction` (`0x04`)
+/// `uiInput` argument (`0 => 0x0A1F04`, `10 => 0x0A0F04`, `20 => 0x140F04`, `30 => 0x1E0F04`).
+/// Unrecognized percentages safely fall back to disabled (`0x0A1F04`) so speculative thresholds
+/// are never sent to firmware.
+pub const fn encode_usb_charging_cutoff(percent: u8) -> u64 {
+    match try_encode_usb_charging_cutoff(percent) {
+        Some(encoded) => encoded,
+        None => 0x0A_1F04,
+    }
+}
+
+/// Decoded GPU mode switching capability from `AcerGamingFunction.GetGamingMiscSetting(0x09)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuModeCapability {
+    /// Firmware reports no switchable GPU modes (`cap == 0` or single-mode `cap == 1`).
+    Unsupported,
+    /// 2-mode legacy BIOS MUX (`cap in {0x02, 0x03}`): `[Optimus, Discrete]`.
+    LegacyMux,
+    /// 3-mode NVIDIA DDS (`cap in 0x04..=0x07`): `[Automatic, Optimus, Discrete]`.
+    DynamicDisplaySwitch,
+}
+
+impl GpuModeCapability {
+    pub const fn mode_count(self) -> u8 {
+        match self {
+            Self::Unsupported => 0,
+            Self::LegacyMux => 2,
+            Self::DynamicDisplaySwitch => 3,
+        }
+    }
+
+    pub const fn supports_dds(self) -> bool {
+        matches!(self, Self::DynamicDisplaySwitch)
+    }
+
+    pub const fn supports_mux(self) -> bool {
+        matches!(self, Self::LegacyMux | Self::DynamicDisplaySwitch)
+    }
+}
+
+/// Decodes `AcerGamingFunction.GetGamingMiscSetting(0x09)` GPU mode capability output.
+///
+/// Requires status byte `(output & 0xFF) == 0`; `cap = (output >> 8) & 0xFF`:
+/// - `0x04..=0x07` (`cap & 0x04 != 0`, 3-bit capability mask): 3-mode DDS
+/// - `0x02 | 0x03`: 2-mode legacy MUX
+/// - `0x00 | 0x01`: unsupported
+/// - `>= 0x08` (e.g. `0xFF` sentinel) or non-zero status: `None`
+pub const fn decode_gpu_mode_capability(output: u64) -> Option<GpuModeCapability> {
+    if (output & 0xFF) != 0 {
+        return None;
+    }
+    let cap = ((output >> 8) & 0xFF) as u8;
+    match cap {
+        0x00 | 0x01 => Some(GpuModeCapability::Unsupported),
+        0x02 | 0x03 => Some(GpuModeCapability::LegacyMux),
+        0x04..=0x07 => Some(GpuModeCapability::DynamicDisplaySwitch),
+        _ => None,
     }
 }
 
@@ -731,5 +832,106 @@ mod tests {
             .expect("i64 variant");
         assert_eq!(v.vt(), VT_I8.0);
         assert_eq!(WmiValue::from_variant(&v), WmiValue::I64(-123_456_789_012));
+    }
+
+    #[test]
+    fn lcd_overdrive_rejects_nonzero_status_byte_even_when_byte6_is_valid() {
+        let writes = std::cell::Cell::new(0usize);
+        for raw in [
+            0x0000_0000_0000_0001u64, // status=1, byte6=0
+            0x0001_0000_0000_0001u64, // status=1, byte6=1
+            0x0001_0000_0000_00FFu64, // status=0xFF, byte6=1
+        ] {
+            let mut ctrl = LcdOverdriveControl::new(|method, _arg| {
+                if method == "GetGamingProfile" {
+                    Some(raw)
+                } else {
+                    writes.set(writes.get() + 1);
+                    Some(0)
+                }
+            });
+            assert_eq!(ctrl.try_get(), None, "raw=0x{raw:016X} must be rejected");
+            assert!(!ctrl.set(true));
+            assert!(!ctrl.set(false));
+        }
+        assert_eq!(writes.get(), 0);
+    }
+
+    #[test]
+    fn usb_charging_cutoff_encode_decode_matches_predatorsense_52109() {
+        assert_eq!(encode_usb_charging_cutoff(0), 0x0A_1F04);
+        assert_eq!(encode_usb_charging_cutoff(10), 0x0A_0F04);
+        assert_eq!(encode_usb_charging_cutoff(20), 0x14_0F04);
+        assert_eq!(encode_usb_charging_cutoff(30), 0x1E_0F04);
+        assert_eq!(encode_usb_charging_cutoff(15), 0x0A_1F04);
+        assert_eq!(encode_usb_charging_cutoff(99), 0x0A_1F04);
+
+        assert_eq!(try_encode_usb_charging_cutoff(0), Some(0x0A_1F04));
+        assert_eq!(try_encode_usb_charging_cutoff(10), Some(0x0A_0F04));
+        assert_eq!(try_encode_usb_charging_cutoff(20), Some(0x14_0F04));
+        assert_eq!(try_encode_usb_charging_cutoff(30), Some(0x1E_0F04));
+        assert_eq!(try_encode_usb_charging_cutoff(15), None);
+
+        // Status 0 responses matching AcerCCAgent.exe:0x140364c80.
+        assert_eq!(decode_usb_charging_cutoff(0x0A_1F00), Some(0));
+        assert_eq!(decode_usb_charging_cutoff(0x14_1F00), Some(0));
+        assert_eq!(decode_usb_charging_cutoff(0x00_1F00), Some(0));
+        assert_eq!(decode_usb_charging_cutoff(0x0A_0F00), Some(10));
+        assert_eq!(decode_usb_charging_cutoff(0x14_0F00), Some(20));
+        assert_eq!(decode_usb_charging_cutoff(0x1E_0F00), Some(30));
+
+        // Round-trip via clearing selector byte 0x04 -> status 0x00.
+        for pct in [0u8, 10, 20, 30] {
+            let reply = encode_usb_charging_cutoff(pct) & !0xFF;
+            assert_eq!(decode_usb_charging_cutoff(reply), Some(pct));
+        }
+
+        // Non-zero status byte, unknown state byte, or out-of-set limit rejected.
+        assert_eq!(decode_usb_charging_cutoff(0x0A_0F01), None);
+        assert_eq!(decode_usb_charging_cutoff(0x0A_1F04), None);
+        assert_eq!(decode_usb_charging_cutoff(0x0A_0000), None);
+        assert_eq!(decode_usb_charging_cutoff(0x0A_FF00), None);
+        assert_eq!(decode_usb_charging_cutoff(0x00_0F00), None);
+        assert_eq!(decode_usb_charging_cutoff(0x0F_0F00), None);
+        assert_eq!(decode_usb_charging_cutoff(0x32_0F00), None);
+    }
+
+    #[test]
+    fn gpu_mode_capability_decodes_misc_setting_0x09() {
+        assert_eq!(
+            decode_gpu_mode_capability(0x0000),
+            Some(GpuModeCapability::Unsupported)
+        );
+        assert_eq!(
+            decode_gpu_mode_capability(0x0100),
+            Some(GpuModeCapability::Unsupported)
+        );
+        assert_eq!(
+            decode_gpu_mode_capability(0x0200),
+            Some(GpuModeCapability::LegacyMux)
+        );
+        assert_eq!(
+            decode_gpu_mode_capability(0x0300),
+            Some(GpuModeCapability::LegacyMux)
+        );
+        for cap in [0x04u64, 0x05, 0x06, 0x07] {
+            let decoded = decode_gpu_mode_capability(cap << 8);
+            assert_eq!(decoded, Some(GpuModeCapability::DynamicDisplaySwitch));
+            let c = decoded.unwrap();
+            assert!(c.supports_dds());
+            assert!(c.supports_mux());
+            assert_eq!(c.mode_count(), 3);
+        }
+        assert_eq!(GpuModeCapability::LegacyMux.mode_count(), 2);
+        assert!(!GpuModeCapability::LegacyMux.supports_dds());
+        assert!(GpuModeCapability::LegacyMux.supports_mux());
+        assert_eq!(GpuModeCapability::Unsupported.mode_count(), 0);
+        assert!(!GpuModeCapability::Unsupported.supports_mux());
+
+        // Non-zero WMI status byte or sentinel/out-of-range capability bytes rejected.
+        assert_eq!(decode_gpu_mode_capability(0x0701), None);
+        assert_eq!(decode_gpu_mode_capability(0x03FF), None);
+        assert_eq!(decode_gpu_mode_capability(0xFF00), None);
+        assert_eq!(decode_gpu_mode_capability(0x0800), None);
     }
 }

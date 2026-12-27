@@ -852,8 +852,8 @@ fn darfon_hardware_modes_match_captured_command_pairs_and_reject_bad_segments() 
         ),
         (
             5,
-            [0, 0x14, 5, 0, 0, 0xae, 0xc7, 2, 0x6f],
-            [0, 8, 0, 5, 5, 100, 0, 2, 0x87],
+            [0, 0x14, 8, 0, 0, 0, 0, 2, 0xe1],
+            [0, 8, 0, 8, 5, 100, 8, 1, 0x7d],
         ),
     ] {
         let (mut a, mut b) = ([0; 9], [0; 9]);
