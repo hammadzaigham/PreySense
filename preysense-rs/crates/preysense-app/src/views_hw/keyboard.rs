@@ -16,8 +16,8 @@ use preysense_contracts::LightingRgb;
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{
     Button, ButtonVariant, ColorSwatch, ColorSwatchPicker, ColorWheel, KeyboardEditTool,
-    RectangularSwitch, RgbKeyboardCanvas, SearchBox, SegmentedTabs, SettingSliderRow,
-    SettingSwitchRow, ThemedIcon, WindowTitleBar,
+    RectangularSwitch, RgbKeyboardCanvas, SearchBox, SegmentedTabs, SettingDropdownRow,
+    SettingSliderRow, SettingSwitchRow, ThemedIcon, WindowTitleBar,
 };
 use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
 use preysense_ui::renderer::{
@@ -580,6 +580,14 @@ impl HwViewSurface for KeyboardLightingView {
             loc,
             ctx.tr(StringKey::Lighting),
         )?;
+        // Compact Lighting Settings gear button matching C# KeyboardWindow title bar.
+        let gear_rect = DipRect::new(
+            bar.right() - SpacingTokens::CLOSE_BUTTON_WIDTH - 10.0 - 15.0,
+            bar.center_y() - 7.5,
+            15.0,
+            15.0,
+        );
+        ThemedIcon::stroke("Lucide.Settings").draw(canvas, gear_rect, theme.text_secondary)?;
 
         // Primary device tabs (6 DIP gap)
         let dev_tabs = SegmentedTabs::lighting_device_tabs(vec![
@@ -644,12 +652,39 @@ impl HwViewSurface for KeyboardLightingView {
                         DipRect::new(left_card.x, left_card.y, left_w, left_card.height);
                     canvas.fill_rounded_rect(left_card, RadiiTokens::CARD, theme.card_bg)?;
                     let rw = left_card.width - pad * 2.0;
+                    let effect_label = match self.active_effect {
+                        KeyboardEffectKind::StaticColor => "Static Color",
+                        KeyboardEffectKind::RippleAcross => "Ripple",
+                        KeyboardEffectKind::ZoneFlash => "Zone Flash",
+                        KeyboardEffectKind::TypingReactive => "Typing",
+                        KeyboardEffectKind::MusicReactive => "Music",
+                        KeyboardEffectKind::StandardAnimated { .. } => "Animated",
+                        KeyboardEffectKind::HardwareNative { .. } => "Hardware",
+                    };
+                    SettingDropdownRow {
+                        title: ctx.tr(StringKey::Effect).to_string(),
+                        state_text: effect_label.to_string(),
+                        is_overridden: false,
+                        items: vec![effect_label.to_string()],
+                        selected_index: 0,
+                        min_dropdown_width: 150.0,
+                        popup_open: false,
+                        can_reset: false,
+                        state: Default::default(),
+                        automation_id: "Lighting.ComboEffect".to_string(),
+                    }
+                    .draw(
+                        canvas,
+                        DipRect::new(left_card.x + pad, left_card.y + pad, rw, 30.0),
+                        theme,
+                        loc,
+                    )?;
                     let mut b_slider = self.keyboard_brightness_slider.clone();
                     b_slider.title = ctx.tr(StringKey::Brightness).to_string();
                     b_slider.draw(
                         canvas,
-                        DipRect::new(left_card.x + pad, left_card.y + pad, rw, 22.0),
-                        DipRect::new(left_card.x + pad, left_card.y + pad + 22.0, rw, 30.0),
+                        DipRect::new(left_card.x + pad, left_card.y + pad + 42.0, rw, 22.0),
+                        DipRect::new(left_card.x + pad, left_card.y + pad + 64.0, rw, 30.0),
                         theme,
                         loc,
                     )?;
@@ -658,12 +693,30 @@ impl HwViewSurface for KeyboardLightingView {
                         s_slider.title = ctx.tr(StringKey::Animation_Speed).to_string();
                         s_slider.draw(
                             canvas,
-                            DipRect::new(left_card.x + pad, left_card.y + pad + 60.0, rw, 22.0),
-                            DipRect::new(left_card.x + pad, left_card.y + pad + 82.0, rw, 30.0),
+                            DipRect::new(left_card.x + pad, left_card.y + pad + 102.0, rw, 22.0),
+                            DipRect::new(left_card.x + pad, left_card.y + pad + 124.0, rw, 30.0),
                             theme,
                             loc,
                         )?;
                     }
+                    SettingDropdownRow {
+                        title: ctx.tr(StringKey::Lighting_Typing_Overlay).to_string(),
+                        state_text: ctx.tr(StringKey::None).to_string(),
+                        is_overridden: false,
+                        items: vec![ctx.tr(StringKey::None).to_string()],
+                        selected_index: 0,
+                        min_dropdown_width: 150.0,
+                        popup_open: false,
+                        can_reset: false,
+                        state: Default::default(),
+                        automation_id: "Lighting.ComboTypingOverlay".to_string(),
+                    }
+                    .draw(
+                        canvas,
+                        DipRect::new(left_card.x + pad, left_card.bottom() - pad - 68.0, rw, 30.0),
+                        theme,
+                        loc,
+                    )?;
                     SettingSwitchRow {
                         title: ctx.tr(StringKey::Lighting_Keyboard_Off).to_string(),
                         icon_key: Some("Lucide.Power"),

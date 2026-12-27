@@ -4533,6 +4533,21 @@ impl ConfigurationStore {
         Ok(())
     }
 
+    /// Returns the earliest deadline by which pending coalesced config changes should flush.
+    pub fn next_flush_deadline(&self) -> Option<std::time::Instant> {
+        let inner = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        inner.coalescer.next_deadline()
+    }
+
+    /// Flushes dirty config state only once its 200 ms debounce or 2 s max delay has elapsed.
+    pub fn flush_if_due(&self, now: std::time::Instant) -> Result<AtomicWriteOutcome, ConfigError> {
+        let mut inner = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !inner.coalescer.is_due(now) {
+            return Ok(AtomicWriteOutcome::SkippedUnchanged);
+        }
+        self.persist_locked(&mut inner, true)
+    }
+
     /// Flushes immediately if dirty state is due or pending.
     pub fn flush(&self) -> Result<AtomicWriteOutcome, ConfigError> {
         let mut inner = self.state.lock().unwrap_or_else(|e| e.into_inner());

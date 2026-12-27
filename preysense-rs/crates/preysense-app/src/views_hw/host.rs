@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use preysense_platform::windows::Win32::Foundation::{HWND, RECT};
 use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetWindowRect, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    DestroyWindow, GetWindowRect, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOZORDER, SetWindowPos, ShowWindow,
 };
 use preysense_ui::controls::ThemedIcon;
@@ -184,6 +184,7 @@ impl<V: HwViewSurface> WindowEventHandler for HwViewHandler<V> {
                     }
                 }
                 if repaint {
+                    sync_height_to_content_host(host, &mut state);
                     sync_uia_from_hwnd(host, &state);
                     invalidate_all(host.hwnd());
                 }
@@ -206,6 +207,7 @@ impl<V: HwViewSurface> WindowEventHandler for HwViewHandler<V> {
                     return;
                 }
                 if repaint {
+                    sync_height_to_content_host(host, &mut state);
                     sync_uia_from_hwnd(host, &state);
                     invalidate_all(host.hwnd());
                 }
@@ -234,6 +236,7 @@ impl<V: HwViewSurface> WindowEventHandler for HwViewHandler<V> {
                     return;
                 }
                 if repaint {
+                    sync_height_to_content_host(host, &mut state);
                     sync_uia_from_hwnd(host, &state);
                     invalidate_all(host.hwnd());
                 }
@@ -378,6 +381,23 @@ fn refresh_work_area_and_max_height(hwnd: HWND, ctx: &mut HwViewContext) -> f32 
     }
 }
 
+fn sync_height_to_content_host<V: HwViewSurface>(
+    host: &mut WindowHost,
+    state: &mut SharedHwViewState<V>,
+) {
+    let spec = spec_for(state.view.surface_id());
+    if spec.height_dip.is_some() {
+        return;
+    }
+    let max_h = refresh_work_area_and_max_height(host.hwnd(), &mut state.ctx);
+    let target = clamp_hw_window_size(spec, state.view.measure_height_dip(&state.ctx), max_h);
+    let current = state.current_bounds();
+    if (target.height - current.height).abs() > 0.5 || (target.width - current.width).abs() > 0.5 {
+        state.last_bounds = Some(DipRect::new(0.0, 0.0, target.width, target.height));
+        host.set_size_dip(target);
+    }
+}
+
 fn sync_uia_from_hwnd<V: HwViewSurface>(host: &WindowHost, state: &SharedHwViewState<V>) {
     let mut rect = RECT::default();
     let origin_px = if !host.hwnd().is_invalid()
@@ -480,6 +500,44 @@ impl<V: HwViewSurface + 'static> HwViewWindow<V> {
         {
             invalidate_all(hwnd);
         }
+    }
+
+    /// Resizes a content-sized window in place when `measure_height_dip()` changes.
+    pub fn sync_height_to_content(&self) {
+        let Some(hwnd) = self.hwnd.filter(|h| !h.is_invalid()) else {
+            return;
+        };
+        let target_px = {
+            let mut state = self.shared.borrow_mut();
+            let spec = spec_for(state.view.surface_id());
+            if spec.height_dip.is_some() {
+                return;
+            }
+            let max_h = refresh_work_area_and_max_height(hwnd, &mut state.ctx);
+            let target =
+                clamp_hw_window_size(spec, state.view.measure_height_dip(&state.ctx), max_h);
+            let current = state.current_bounds();
+            if (target.height - current.height).abs() <= 0.5
+                && (target.width - current.width).abs() <= 0.5
+            {
+                return;
+            }
+            state.last_bounds = Some(DipRect::new(0.0, 0.0, target.width, target.height));
+            state.ctx.dpi.dip_to_px_size(target)
+        };
+        // SAFETY: Resizes owned window in place without activating or altering Z-order.
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                target_px.width.max(1),
+                target_px.height.max(1),
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        invalidate_all(hwnd);
     }
 
     pub fn drain_actions(&self) -> Vec<HwViewAction> {

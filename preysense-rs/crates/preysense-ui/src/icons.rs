@@ -62,7 +62,7 @@ include!(concat!(env!("OUT_DIR"), "/generated_icons.rs"));
 fn icon_index() -> &'static HashMap<&'static str, &'static IconDef> {
     static INDEX: OnceLock<HashMap<&'static str, &'static IconDef>> = OnceLock::new();
     INDEX.get_or_init(|| {
-        let mut map = HashMap::with_capacity(LUCIDE_ICONS.len() + 9);
+        let mut map = HashMap::with_capacity(LUCIDE_ICONS.len() + 10);
         for icon in LUCIDE_ICONS {
             map.insert(icon.key, icon);
         }
@@ -76,6 +76,7 @@ fn icon_index() -> &'static HashMap<&'static str, &'static IconDef> {
             &KEY_WINDOWS,
             &KEY_MENU,
             &KEY_COPILOT,
+            &MODE_OPTIMUS_GPU,
         ] {
             map.insert(emblem.key, emblem);
         }
@@ -147,6 +148,7 @@ mod tests {
             "Key.Windows",
             "Key.Menu",
             "Key.Copilot",
+            "Mode.OptimusGpu",
         ] {
             let icon = lookup(key).unwrap_or_else(|| panic!("missing {key}"));
             let (min_x, min_y, max_x, max_y) = icon.bounds();

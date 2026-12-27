@@ -11,7 +11,7 @@
 use preysense_core::games::GameStorePlatform;
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{
-    Button, ButtonVariant, GameCardItem, PasswordBox, PortraitGameCard, SearchBox,
+    Button, ButtonVariant, GameCardItem, PasswordBox, PortraitGameCard, SearchBox, ThemedIcon,
     VirtualPortraitGrid, WindowTitleBar,
 };
 use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
@@ -204,13 +204,18 @@ impl HwViewSurface for GamesLibraryView {
 
     fn measure_height_dip(&self, ctx: &HwViewContext) -> f32 {
         let chrome_h = SpacingTokens::TITLE_BAR_HEIGHT + 74.0 + 24.0;
-        let metrics = compute_portrait_grid_metrics(
-            GAMES_WINDOW_COLUMNS,
-            GAMES_WINDOW_DEFAULT_ROWS,
-            ctx.max_work_height_dip() as f64,
-            chrome_h as f64,
-        );
-        (chrome_h + metrics.viewport_height_dip as f32).min(ctx.max_work_height_dip())
+        let body_h = if self.grid.items.is_empty() {
+            240.0
+        } else {
+            let metrics = compute_portrait_grid_metrics(
+                GAMES_WINDOW_COLUMNS,
+                GAMES_WINDOW_DEFAULT_ROWS,
+                ctx.max_work_height_dip() as f64,
+                chrome_h as f64,
+            );
+            metrics.viewport_height_dip as f32
+        };
+        (chrome_h + body_h).min(ctx.max_work_height_dip())
     }
 
     fn drain_actions(&mut self) -> Vec<HwViewAction> {
@@ -391,20 +396,70 @@ impl HwViewSurface for GamesLibraryView {
             DipRect::new(toolbar.x + 12.0, toolbar.y + 11.0, search_w, 34.0),
         )?;
         let mut bx = toolbar.x + 12.0 + search_w + 8.0;
-        let sort_btn = Button::new(ctx.tr(StringKey::Sort), ButtonVariant::Standard);
-        sort_btn.draw(
-            canvas,
-            DipRect::new(bx, toolbar.y + 12.0, 150.0, 32.0),
-            theme,
+        let sort_rect = DipRect::new(bx, toolbar.y + 12.0, 150.0, 32.0);
+        canvas.fill_rounded_rect(sort_rect, RadiiTokens::CONTROL, theme.button_main)?;
+        let sort_fmt = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_CONTROL,
+            TextWeight::Normal,
             loc,
+        )
+        .with_align(TextAlign::Leading, VerticalAlign::Center)
+        .with_ellipsis(true);
+        let sort_label = match self.sort_order {
+            GameSortOrder::LastPlayed => ctx.tr(StringKey::Last_Played),
+            GameSortOrder::NameAsc => ctx.tr(StringKey::Name_A_Z),
+            GameSortOrder::NameDesc => ctx.tr(StringKey::Name_Z_A),
+            GameSortOrder::Store => ctx.tr(StringKey::Store),
+            GameSortOrder::Favorites => ctx.tr(StringKey::Favorites),
+            GameSortOrder::RecentlyAdded => ctx.tr(StringKey::Recently_Added),
+        };
+        canvas.draw_text(
+            sort_label,
+            DipRect::new(
+                sort_rect.x + 12.0,
+                sort_rect.y,
+                (sort_rect.width - 36.0).max(0.0),
+                sort_rect.height,
+            ),
+            &sort_fmt,
+            theme.text_primary,
+            None,
+        )?;
+        ThemedIcon::stroke("Lucide.ChevronDown").draw(
+            canvas,
+            DipRect::new(
+                sort_rect.right() - 22.0,
+                sort_rect.center_y() - 6.0,
+                12.0,
+                12.0,
+            ),
+            theme.text_secondary,
         )?;
         bx += 156.0;
-        let import_btn = Button::new(ctx.tr(StringKey::Import), ButtonVariant::Standard);
-        import_btn.draw(
+        let import_rect = DipRect::new(bx, toolbar.y + 12.0, 92.0, 32.0);
+        canvas.fill_rounded_rect(import_rect, RadiiTokens::CONTROL, theme.button_main)?;
+        canvas.draw_text(
+            ctx.tr(StringKey::Import),
+            DipRect::new(
+                import_rect.x + 12.0,
+                import_rect.y,
+                (import_rect.width - 32.0).max(0.0),
+                import_rect.height,
+            ),
+            &sort_fmt,
+            theme.text_primary,
+            None,
+        )?;
+        ThemedIcon::stroke("Lucide.ChevronDown").draw(
             canvas,
-            DipRect::new(bx, toolbar.y + 12.0, 92.0, 32.0),
-            theme,
-            loc,
+            DipRect::new(
+                import_rect.right() - 20.0,
+                import_rect.center_y() - 6.0,
+                12.0,
+                12.0,
+            ),
+            theme.text_secondary,
         )?;
         bx += 98.0;
         let mut add_btn = Button::primary(ctx.tr(StringKey::Add_Game));
@@ -425,9 +480,25 @@ impl HwViewSurface for GamesLibraryView {
             loc,
         )?;
 
-        // Virtualized 5-column portrait grid (or empty state)
+        // Virtualized 5-column portrait grid (or compact centered empty state)
         let grid_origin = DipPoint::new(bounds.x + 16.0, toolbar.bottom() + 10.0);
         if self.grid.items.is_empty() {
+            let avail_h = (bounds.bottom() - grid_origin.y - 16.0).max(120.0);
+            let group_h = 64.0 + 14.0 + 26.0;
+            let top_y = grid_origin.y + (avail_h - group_h) * 0.5;
+            let badge_size = 64.0;
+            let badge = DipRect::new(
+                bounds.center_x() - badge_size * 0.5,
+                top_y,
+                badge_size,
+                badge_size,
+            );
+            canvas.fill_rounded_rect(badge, badge_size * 0.5, theme.accent.with_alpha(36))?;
+            ThemedIcon::stroke("Lucide.Gamepad2").draw(
+                canvas,
+                DipRect::new(badge.center_x() - 14.0, badge.center_y() - 14.0, 28.0, 28.0),
+                theme.accent.with_alpha(230),
+            )?;
             let empty_fmt = TextFormatKey::new(
                 TypographyTokens::FONT_FAMILY,
                 TypographyTokens::FONT_SIZE_TITLE,
@@ -439,9 +510,9 @@ impl HwViewSurface for GamesLibraryView {
                 ctx.tr(StringKey::No_games_in_your_library),
                 DipRect::new(
                     bounds.x + 40.0,
-                    grid_origin.y + 80.0,
+                    badge.bottom() + 14.0,
                     bounds.width - 80.0,
-                    32.0,
+                    26.0,
                 ),
                 &empty_fmt,
                 theme.text_primary,

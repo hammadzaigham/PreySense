@@ -139,10 +139,18 @@ impl WindowTitleBar {
         )
         .with_align(TextAlign::Leading, VerticalAlign::Center)
         .with_ellipsis(true);
-        let title_rect = DipRect::new(
+        let icon_size = 15.0_f32;
+        let icon_rect = DipRect::new(
             bar_rect.x + 12.0,
+            bar_rect.center_y() - icon_size * 0.5,
+            icon_size,
+            icon_size,
+        );
+        ThemedIcon::filled("Brand.PredatorLogo").draw(canvas, icon_rect, theme.text_secondary)?;
+        let title_rect = DipRect::new(
+            bar_rect.x + 12.0 + icon_size + 8.0,
             bar_rect.y,
-            (bar_rect.width - SpacingTokens::CLOSE_BUTTON_WIDTH - 20.0).max(0.0),
+            (bar_rect.width - SpacingTokens::CLOSE_BUTTON_WIDTH - 20.0 - icon_size - 8.0).max(0.0),
             bar_rect.height,
         );
         if self.subtitle.is_empty() {

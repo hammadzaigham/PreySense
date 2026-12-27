@@ -11,10 +11,10 @@
 //! - Click-through, always-on-top, non-activating HUD overlay flags.
 
 use preysense_contracts::OverlayTheme;
-use preysense_i18n::{EM_DASH, StringKey, format_watts};
+use preysense_i18n::{EM_DASH, StringKey, format_key, format_watts};
 use preysense_ui::controls::{
     BatteryMeter, Button, ButtonVariant, LabeledTabSwitcher, RectangularSwitch, SettingSwitchRow,
-    WindowTitleBar,
+    ThemedIcon, WindowTitleBar,
 };
 use preysense_ui::dpi::{DipRect, PxRect};
 use preysense_ui::renderer::{
@@ -221,25 +221,21 @@ impl MetricsView {
             horizontal_anchor: OverlayHorizontalAnchor::Left,
             vertical_anchor: OverlayVerticalAnchor::Top,
             slots: vec![
-                OverlayMetricSlot {
-                    slot_id: 1,
-                    metric_key: "FPS".to_string(),
-                    show_graph: false,
-                    enabled: true,
-                },
-                OverlayMetricSlot {
-                    slot_id: 2,
-                    metric_key: "CPU_TEMP".to_string(),
-                    show_graph: true,
-                    enabled: true,
-                },
-                OverlayMetricSlot {
-                    slot_id: 3,
-                    metric_key: "GPU_TEMP".to_string(),
-                    show_graph: true,
-                    enabled: true,
-                },
-            ],
+                ("Usage", 1),
+                ("Temperature", 2),
+                ("Clock", 3),
+                ("Voltage", 4),
+                ("Power", 5),
+                ("Fan Speed", 6),
+            ]
+            .into_iter()
+            .map(|(metric_key, slot_id)| OverlayMetricSlot {
+                slot_id,
+                metric_key: metric_key.to_string(),
+                show_graph: false,
+                enabled: true,
+            })
+            .collect(),
             live_demand_active: false,
             overlay_renderer: create_dormant_renderer(),
             pending_actions: Vec::new(),
@@ -292,6 +288,28 @@ impl MetricsView {
     }
 }
 
+fn metric_supports_graph(metric_key: &str) -> bool {
+    !matches!(metric_key, "None" | "PerfCap")
+}
+
+fn metric_slot_display_label(metric_key: &str, ctx: &HwViewContext) -> String {
+    let key = match metric_key {
+        "None" => Some(StringKey::None),
+        "Usage" => Some(StringKey::Usage),
+        "Temperature" | "CPU_TEMP" | "GPU_TEMP" => Some(StringKey::Temperature),
+        "Clock" => Some(StringKey::Clock),
+        "Voltage" => Some(StringKey::Voltage),
+        "Power" => Some(StringKey::Power),
+        "Power Limit" => Some(StringKey::Power_Limit),
+        "PerfCap" => Some(StringKey::PerfCap),
+        "Memory" | "MEM" => Some(StringKey::Memory),
+        "Memory Speed" => Some(StringKey::Memory_Speed),
+        "Fan Speed" => Some(StringKey::Fan_Speed),
+        _ => None,
+    };
+    key.map_or_else(|| metric_key.to_string(), |k| ctx.tr(k).to_string())
+}
+
 impl HwViewSurface for MetricsView {
     fn surface_id(&self) -> WindowSurfaceId {
         WindowSurfaceId::Metrics
@@ -303,13 +321,14 @@ impl HwViewSurface for MetricsView {
 
     fn measure_height_dip(&self, ctx: &HwViewContext) -> f32 {
         let mut h = SpacingTokens::TITLE_BAR_HEIGHT + 8.0;
-        h += 126.0; // Live Power card
-        h += 54.0; // master toggle card
-        h += 48.0; // 2-tab switcher
+        h += 128.0 + 10.0; // Live Power card + gap
+        h += 48.0 + 10.0; // master toggle card + gap
+        h += 38.0 + 10.0; // 2-tab switcher + gap
         h += match self.active_tab {
-            MetricsTab::MetricSlots => 62.0 + self.slots.len() as f32 * 38.0,
+            MetricsTab::MetricSlots => 52.0 + self.slots.len() as f32 * 44.0 + 4.0,
             MetricsTab::AppearanceAndLayout => 280.0,
         };
+        h += 12.0; // bottom margin
         h.min(ctx.max_work_height_dip())
     }
 
@@ -413,9 +432,25 @@ impl HwViewSurface for MetricsView {
         )?;
 
         let formatted = format_live_power(self.live_power, ctx);
-        let power_card = standard_content_rect(bounds, bar.bottom() + 8.0, 118.0);
+        let power_card = standard_content_rect(bounds, bar.bottom() + 8.0, 128.0);
         canvas.fill_rounded_rect(power_card, RadiiTokens::CARD, theme.card_bg)?;
         let col_w = (power_card.width - pad * 2.0 - 14.0) * 0.5;
+        let sec_fmt = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_SECTION,
+            TextWeight::SemiBold,
+            loc,
+        )
+        .with_align(TextAlign::Leading, VerticalAlign::Center)
+        .with_ellipsis(true);
+        let lbl_fmt = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_CONTROL,
+            TextWeight::Normal,
+            loc,
+        )
+        .with_align(TextAlign::Leading, VerticalAlign::Center)
+        .with_ellipsis(true);
         let val_fmt = TextFormatKey::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_TITLE,
@@ -429,28 +464,66 @@ impl HwViewSurface for MetricsView {
             TextWeight::Normal,
             loc,
         )
-        .with_align(TextAlign::Trailing, VerticalAlign::Center);
+        .with_align(TextAlign::Trailing, VerticalAlign::Center)
+        .with_ellipsis(true);
+        let foot_fmt = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_CONTROL,
+            TextWeight::Normal,
+            loc,
+        )
+        .with_align(TextAlign::Leading, VerticalAlign::Center)
+        .with_ellipsis(true);
+
+        canvas.draw_text(
+            ctx.tr(StringKey::Metrics_Live_Power),
+            DipRect::new(
+                power_card.x + pad,
+                power_card.y + 10.0,
+                power_card.width - pad * 2.0,
+                20.0,
+            ),
+            &sec_fmt,
+            theme.text_primary,
+            None,
+        )?;
+
+        let row_y = power_card.y + 38.0;
+        let val_y = row_y + 18.0;
+        let track_y = val_y + 26.0;
+        let foot_y = track_y + 14.0;
 
         // CPU Power meter + subtle 0.65 opacity PL1 marker
         let cpu_x = power_card.x + pad;
-        let cpu_y = power_card.y + 30.0;
+        ThemedIcon::stroke("Lucide.Cpu").draw(
+            canvas,
+            DipRect::new(cpu_x, row_y + 2.0, 12.0, 12.0),
+            theme.text_muted,
+        )?;
         canvas.draw_text(
-            &formatted.cpu_power_text,
-            DipRect::new(cpu_x, cpu_y, col_w, 22.0),
-            &val_fmt,
-            theme.text_primary,
+            "CPU",
+            DipRect::new(cpu_x + 16.0, row_y, 44.0, 16.0),
+            &lbl_fmt,
+            theme.text_secondary,
             None,
         )?;
         if let Some(ref reason) = formatted.cpu_reason_text {
             canvas.draw_text(
                 reason,
-                DipRect::new(cpu_x, cpu_y - 18.0, col_w, 16.0),
+                DipRect::new(cpu_x + 56.0, row_y, (col_w - 56.0).max(0.0), 16.0),
                 &cap_fmt,
                 theme.text_secondary,
                 None,
             )?;
         }
-        let cpu_track = DipRect::new(cpu_x, cpu_y + 28.0, col_w, 10.0);
+        canvas.draw_text(
+            &formatted.cpu_power_text,
+            DipRect::new(cpu_x, val_y, col_w, 22.0),
+            &val_fmt,
+            theme.text_primary,
+            None,
+        )?;
+        let cpu_track = DipRect::new(cpu_x, track_y, col_w, 8.0);
         BatteryMeter::draw(
             canvas,
             cpu_track,
@@ -465,32 +538,58 @@ impl HwViewSurface for MetricsView {
                 theme.text_muted.with_alpha(166), // ~0.65 opacity
             )?;
         }
+        canvas.draw_text(
+            &formatted.cpu_limits_text,
+            DipRect::new(cpu_x, foot_y, col_w, 16.0),
+            &foot_fmt,
+            theme.text_secondary,
+            None,
+        )?;
 
         // GPU Power meter
         let gpu_x = cpu_x + col_w + 14.0;
+        ThemedIcon::stroke("Lucide.CircuitBoard").draw(
+            canvas,
+            DipRect::new(gpu_x, row_y + 2.0, 12.0, 12.0),
+            theme.text_muted,
+        )?;
         canvas.draw_text(
-            &formatted.gpu_power_text,
-            DipRect::new(gpu_x, cpu_y, col_w, 22.0),
-            &val_fmt,
-            theme.text_primary,
+            "GPU",
+            DipRect::new(gpu_x + 16.0, row_y, 44.0, 16.0),
+            &lbl_fmt,
+            theme.text_secondary,
             None,
         )?;
         if let Some(ref reason) = formatted.gpu_reason_text {
             canvas.draw_text(
                 reason,
-                DipRect::new(gpu_x, cpu_y - 18.0, col_w, 16.0),
+                DipRect::new(gpu_x + 56.0, row_y, (col_w - 56.0).max(0.0), 16.0),
                 &cap_fmt,
                 theme.text_secondary,
                 None,
             )?;
         }
-        let gpu_track = DipRect::new(gpu_x, cpu_y + 28.0, col_w, 10.0);
+        canvas.draw_text(
+            &formatted.gpu_power_text,
+            DipRect::new(gpu_x, val_y, col_w, 22.0),
+            &val_fmt,
+            theme.text_primary,
+            None,
+        )?;
+        let gpu_track = DipRect::new(gpu_x, track_y, col_w, 8.0);
         BatteryMeter::draw(
             canvas,
             gpu_track,
             Some(formatted.gpu_fraction * 100.0),
             theme.chart_gpu,
             theme,
+        )?;
+        canvas.draw_text(
+            &formatted.gpu_limit_text,
+            DipRect::new(gpu_x, foot_y, col_w, 16.0),
+            &foot_fmt,
+            theme.text_secondary,
+            None,
         )?;
 
         // Master toggle card
@@ -534,18 +633,142 @@ impl HwViewSurface for MetricsView {
         tabs.draw(canvas, tr, theme, loc)?;
 
         // Slots / HUD preview panel
-        let panel = standard_content_rect(bounds, tr.bottom() + 10.0, 120.0);
+        let panel_h = match self.active_tab {
+            MetricsTab::MetricSlots => 52.0 + self.slots.len() as f32 * 44.0 + 4.0,
+            MetricsTab::AppearanceAndLayout => 280.0,
+        };
+        let panel = standard_content_rect(bounds, tr.bottom() + 10.0, panel_h);
         canvas.fill_rounded_rect(panel, RadiiTokens::CARD, theme.card_bg)?;
         if self.active_tab == MetricsTab::MetricSlots {
+            let inner_x = panel.x + pad;
+            let inner_w = panel.width - pad * 2.0;
+            canvas.draw_text(
+                ctx.tr(StringKey::Overlay_Metric_Slots),
+                DipRect::new(inner_x, panel.y + 10.0, (inner_w - 128.0).max(0.0), 32.0),
+                &sec_fmt,
+                theme.text_primary,
+                None,
+            )?;
             let mut add = Button::new(ctx.tr(StringKey::Add_Slot), ButtonVariant::Standard);
             add.icon_key = Some("Lucide.Plus");
             add.state.disabled = self.slots.len() >= MAX_OVERLAY_METRIC_SLOTS;
             add.draw(
                 canvas,
-                DipRect::new(panel.right() - 128.0, panel.y + 10.0, 116.0, 32.0),
+                DipRect::new(panel.right() - pad - 116.0, panel.y + 10.0, 116.0, 32.0),
                 theme,
                 loc,
             )?;
+
+            let slot_lbl_fmt = TextFormatKey::new(
+                TypographyTokens::FONT_FAMILY,
+                TypographyTokens::FONT_SIZE_CONTROL,
+                TextWeight::SemiBold,
+                loc,
+            )
+            .with_align(TextAlign::Leading, VerticalAlign::Center)
+            .with_ellipsis(true);
+            let combo_txt_fmt = TextFormatKey::new(
+                TypographyTokens::FONT_FAMILY,
+                TypographyTokens::FONT_SIZE_CONTROL,
+                TextWeight::Normal,
+                loc,
+            )
+            .with_align(TextAlign::Leading, VerticalAlign::Center)
+            .with_ellipsis(true);
+
+            let can_remove = self.slots.len() > 1;
+            let label_w = 56.0;
+            let switch_w = 40.0;
+            let remove_w = if can_remove { 30.0 } else { 0.0 };
+            let gap = 8.0;
+            let combo_w = (inner_w
+                - label_w
+                - gap
+                - gap
+                - switch_w
+                - if can_remove { gap + remove_w } else { 0.0 })
+            .max(120.0);
+
+            for (idx, slot) in self.slots.iter().enumerate() {
+                let row_top = panel.y + 52.0 + idx as f32 * 44.0;
+                let row_mid_y = row_top + 7.0;
+                let slot_num = (idx + 1).to_string();
+                let slot_label = format_key(ctx.locale, StringKey::Slot_0_2, &[&slot_num]);
+                let label_color = if slot.metric_key == "None" {
+                    theme.text_muted
+                } else {
+                    theme.text_secondary
+                };
+                canvas.draw_text(
+                    &slot_label,
+                    DipRect::new(inner_x, row_mid_y, label_w, 30.0),
+                    &slot_lbl_fmt,
+                    label_color,
+                    None,
+                )?;
+
+                let combo_x = inner_x + label_w + gap;
+                let combo_rect = DipRect::new(combo_x, row_mid_y, combo_w, 30.0);
+                canvas.fill_rounded_rect(combo_rect, RadiiTokens::CONTROL, theme.button_main)?;
+                let metric_text = metric_slot_display_label(&slot.metric_key, ctx);
+                canvas.draw_text(
+                    &metric_text,
+                    DipRect::new(
+                        combo_rect.x + 10.0,
+                        combo_rect.y,
+                        (combo_rect.width - 34.0).max(0.0),
+                        combo_rect.height,
+                    ),
+                    &combo_txt_fmt,
+                    theme.text_primary,
+                    None,
+                )?;
+                ThemedIcon::stroke("Lucide.ChevronDown").draw(
+                    canvas,
+                    DipRect::new(
+                        combo_rect.right() - 20.0,
+                        combo_rect.center_y() - 6.0,
+                        12.0,
+                        12.0,
+                    ),
+                    theme.text_secondary,
+                )?;
+
+                let supports_graph = metric_supports_graph(&slot.metric_key);
+                let sw_x = combo_rect.right() + gap;
+                let graph_switch = RectangularSwitch {
+                    checked: slot.show_graph && supports_graph,
+                    on_text: None,
+                    off_text: None,
+                    state: preysense_ui::controls::InteractionState {
+                        disabled: !supports_graph,
+                        ..Default::default()
+                    },
+                    automation_id: format!("Overlay.SlotGraph.{idx}"),
+                };
+                graph_switch.draw(
+                    canvas,
+                    DipRect::new(sw_x, row_mid_y + 3.0, switch_w, 24.0),
+                    theme,
+                    loc,
+                )?;
+
+                if can_remove {
+                    let rem_x = sw_x + switch_w + gap;
+                    let mut remove_btn = Button::new("", ButtonVariant::IconOnly);
+                    remove_btn.icon_key = Some("Lucide.Minus");
+                    remove_btn.draw(
+                        canvas,
+                        DipRect::new(rem_x, row_mid_y, remove_w, 30.0),
+                        theme,
+                        loc,
+                    )?;
+                }
+
+                if idx + 1 < self.slots.len() {
+                    super::common::draw_separator(canvas, inner_x, row_top + 43.0, inner_w, theme)?;
+                }
+            }
         }
         Ok(())
     }

@@ -74,7 +74,7 @@ Moving from .NET/WPF to native Rust cuts memory footprint, startup latency, bina
 
 | Fan Control (v4.0.0) | Software fan curve |
 | :---: | :---: |
-| <img src="pics/v4.0.0/Fans.png" alt="Fan Control (v4.0.0)" width="320"> | <img src="pics/v3.4.8.2/Fans-Software-Custom.png" alt="Software fan curve (v3.4.8.2)" width="320"> |
+| <img src="pics/v4.0.0/Fans.png" alt="Fan Control (v4.0.0)" width="320"> | <img src="pics/v4.0.0/Fans-Custom.png" alt="Software fan curve (v4.0.0)" width="320"> |
 
 | Firmware fan curve | Advanced Stage Editor |
 | :---: | :---: |

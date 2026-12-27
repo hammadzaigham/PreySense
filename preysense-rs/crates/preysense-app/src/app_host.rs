@@ -2324,9 +2324,7 @@ impl AppRuntimeCore {
                 self.sync_open_window_snapshots(WindowSurfaceId::Diagnostics);
             }
             ViewAction::SetBatteryChargeLimit(enabled) => {
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    cfg.battery.charge_limit_enabled = enabled;
-                });
+                let mut accepted = true;
                 if let HardwareBackendSlot::Production {
                     runtime,
                     events,
@@ -2340,19 +2338,23 @@ impl AppRuntimeCore {
                         identity_loaded,
                     );
                     if let Err(err) = runtime.set_battery_charge_limit(enabled) {
+                        accepted = false;
                         self.log.logger().warn(&format!(
                             "Battery charge limit hardware write failed: {err}"
                         ));
                     }
+                }
+                if accepted {
+                    let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                        cfg.battery.charge_limit_enabled = enabled;
+                    });
                 }
                 self.sync_open_window_snapshots(WindowSurfaceId::Settings);
                 self.sync_open_window_snapshots(WindowSurfaceId::Battery);
             }
             ViewAction::SetUsbChargingCutoff(percent) => {
                 let snapped = snap_usb_cutoff(percent);
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    cfg.battery.usb_power_off_charging_cutoff_percent = snapped;
-                });
+                let mut accepted = true;
                 if let HardwareBackendSlot::Production {
                     runtime,
                     events,
@@ -2366,10 +2368,16 @@ impl AppRuntimeCore {
                         identity_loaded,
                     );
                     if let Err(err) = runtime.set_usb_power_off_charging_cutoff(snapped as u8) {
+                        accepted = false;
                         self.log.logger().warn(&format!(
                             "USB Power-Off Charging hardware write failed: {err}"
                         ));
                     }
+                }
+                if accepted {
+                    let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                        cfg.battery.usb_power_off_charging_cutoff_percent = snapped;
+                    });
                 }
                 self.sync_open_window_snapshots(WindowSurfaceId::Settings);
             }
@@ -3697,7 +3705,11 @@ impl AppRuntimeCore {
                 let _ = runtime.shutdown_and_restore();
             }
         }
-        let _ = self.store.flush();
+        if let Err(err) = self.store.flush() {
+            self.log.logger().error(&format!(
+                "Failed to flush preysense.json on shutdown: {err}"
+            ));
+        }
         self.log.shutdown();
     }
 }
@@ -3784,14 +3796,20 @@ pub fn run_native_app(options: AppHostOptions) -> i32 {
     let mut msg = MSG::default();
     let mut quit = false;
     while !quit {
+        let timeout_ms = core.store.next_flush_deadline().map_or(INFINITE, |dl| {
+            dl.saturating_duration_since(Instant::now())
+                .as_millis()
+                .min(u32::MAX as u128) as u32
+        });
         if let Some(h) = wake_handle {
             let handles = [h];
             // SAFETY: Valid owned auto-reset kernel event handle kept alive by `instance_guard`;
-            // blocks with 0% CPU and zero polling timers, eliminating the dedicated wake thread.
+            // waits with `INFINITE` when config is clean (0% CPU, zero polling timers), or wakes
+            // once at the coalesced config save deadline when dirty.
             let wait = unsafe {
                 MsgWaitForMultipleObjectsEx(
                     Some(&handles),
-                    INFINITE,
+                    timeout_ms,
                     QS_ALLINPUT,
                     MWMO_INPUTAVAILABLE,
                 )
@@ -3822,6 +3840,12 @@ pub fn run_native_app(options: AppHostOptions) -> i32 {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
+        }
+
+        if let Err(err) = core.store.flush_if_due(Instant::now()) {
+            core.log
+                .logger()
+                .error(&format!("Failed to persist preysense.json: {err}"));
         }
 
         for evt in tray.drain_events() {
@@ -4297,9 +4321,24 @@ mod tests {
         if let Some(h) = core.windows.fan_curve.as_ref().and_then(|w| w.hwnd()) {
             dump_hwnd(h, "Fans");
         }
+        if let Some(win) = core.windows.fan_curve.as_ref() {
+            win.with_view_mut(|v| v.fan_mode = preysense_contracts::FanControlMode::Custom);
+            win.sync_height_to_content();
+            if let Some(h) = win.hwnd() {
+                dump_hwnd(h, "Fans-Custom");
+            }
+        }
         core.open_window(WindowSurfaceId::Keyboard);
         if let Some(h) = core.windows.keyboard.as_ref().and_then(|w| w.hwnd()) {
             dump_hwnd(h, "Lighting");
+        }
+        core.open_window(WindowSurfaceId::Metrics);
+        if let Some(h) = core.windows.metrics.as_ref().and_then(|w| w.hwnd()) {
+            dump_hwnd(h, "Metrics");
+        }
+        core.open_window(WindowSurfaceId::Games);
+        if let Some(h) = core.windows.games.as_ref().and_then(|w| w.hwnd()) {
+            dump_hwnd(h, "Games");
         }
         core.open_window(WindowSurfaceId::OverlaySettings);
         if let Some(h) = core

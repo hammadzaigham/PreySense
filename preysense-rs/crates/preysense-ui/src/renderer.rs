@@ -1733,12 +1733,12 @@ impl<'a> Canvas<'a> {
         stroke_thickness: f32,
         filled: bool,
     ) -> Result<(), RenderError> {
-        let is_lucide = icon_key.starts_with("Lucide.");
+        let is_lucide_viewbox = icon_key.starts_with("Lucide.") || icon_key.starts_with("Mode.");
         if !self.surface.geometries.contains_key(icon_key) {
             let icon = icons::lookup(icon_key)
                 .ok_or_else(|| RenderError::InvalidIcon(icon_key.to_string()))?;
             let geo = create_icon_geometry(self.factory, icon)?;
-            let bounds = if is_lucide {
+            let bounds = if is_lucide_viewbox {
                 (
                     0.0,
                     0.0,
@@ -1759,7 +1759,7 @@ impl<'a> Canvas<'a> {
         let scale = (rect.width / bw).min(rect.height / bh).max(0.0001);
         let ox = rect.x + (rect.width - bw * scale) * 0.5 - min_x * scale;
         let oy = rect.y + (rect.height - bh * scale) * 0.5 - min_y * scale;
-        let stroke_w = if is_lucide {
+        let stroke_w = if is_lucide_viewbox {
             stroke_thickness
         } else {
             stroke_thickness / scale
