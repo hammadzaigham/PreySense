@@ -117,10 +117,10 @@ python -m unittest discover -s tools/hardware-research -p "test_*.py"
 
 ## 开源致谢
 
-- **[RaptorSense](https://github.com/aaronparayil/RaptorSense)** by [aaronparayil](https://github.com/aaronparayil) 与贡献者（`GPL-3.0-or-later`）—— 提供软件灯光引擎、120+ 灯光特效、WASAPI 音频频谱与节拍检测、纯按键扫描码捕获钩子、物理键位几何布局以及 JSON 动画/配置方案系统。
-- **[TrueSense](https://github.com/Order52/truesense)**（`MIT`）—— `PH16-71` 单键键位映射表（`KeyMap.cs`，经由 RaptorSense 集成）。
-- **[Faxcon](https://github.com/Faxcon)** —— 提供 Acer 固件适配器功耗上限与 ACTP 相关研究（包括 [acer-nitro-power-limit-unlock](https://github.com/Faxcon/acer-nitro-power-limit-unlock)）。
-- **[Lucide](https://github.com/lucide-icons/lucide)** —— 应用矢量图标几何图形。
+- **[RaptorSense](https://github.com/aaronparayil/RaptorSense)** by [aaronparayil](https://github.com/aaronparayil) 与贡献者（`GPL-3.0-or-later`）：提供软件灯光引擎、120+ 灯光特效、WASAPI 音频频谱与节拍检测、纯按键扫描码捕获钩子、物理键位几何布局以及 JSON 动画/配置方案系统。
+- **[TrueSense](https://github.com/Order52/truesense)**（`MIT`）：`PH16-71` 单键键位映射表（`KeyMap.cs`，经由 RaptorSense 集成）。
+- **[Faxcon](https://github.com/Faxcon)**：提供 Acer 固件适配器功耗上限与 ACTP 相关研究（包括 [acer-nitro-power-limit-unlock](https://github.com/Faxcon/acer-nitro-power-limit-unlock)）。
+- **[Lucide](https://github.com/lucide-icons/lucide)**：应用矢量图标几何图形。
 - 感谢所有提交诊断报告、参与测试、提供反馈与贡献代码的社区用户。
 
 ## 开源协议

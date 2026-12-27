@@ -117,10 +117,10 @@ Contributors: read the [Developer Documentation](docs/developer/README.md), [Arc
 
 ## Acknowledgments
 
-- **[RaptorSense](https://github.com/aaronparayil/RaptorSense)** by [aaronparayil](https://github.com/aaronparayil) and contributors (`GPL-3.0-or-later`) — software lighting engine, 120+ effects, WASAPI loopback audio spectrum & beat detection, cell-only typing hook, physical layout geometry, and JSON animation/profile system.
-- **[TrueSense](https://github.com/Order52/truesense)** (`MIT`) — `PH16-71` per-key cell map (`KeyMap.cs`, via RaptorSense).
-- **[Faxcon](https://github.com/Faxcon)** — research into Acer firmware-enforced adapter power limits and ACTP, including [acer-nitro-power-limit-unlock](https://github.com/Faxcon/acer-nitro-power-limit-unlock).
-- **[Lucide](https://github.com/lucide-icons/lucide)** — application icon geometry.
+- **[RaptorSense](https://github.com/aaronparayil/RaptorSense)** by [aaronparayil](https://github.com/aaronparayil) and contributors (`GPL-3.0-or-later`): software lighting engine, 120+ effects, WASAPI loopback audio spectrum & beat detection, cell-only typing hook, physical layout geometry, and JSON animation/profile system.
+- **[TrueSense](https://github.com/Order52/truesense)** (`MIT`): `PH16-71` per-key cell map (`KeyMap.cs`, via RaptorSense).
+- **[Faxcon](https://github.com/Faxcon)**: research into Acer firmware-enforced adapter power limits and ACTP, including [acer-nitro-power-limit-unlock](https://github.com/Faxcon/acer-nitro-power-limit-unlock).
+- **[Lucide](https://github.com/lucide-icons/lucide)**: application icon geometry.
 - Everyone who has contributed diagnostic reports, testing, feedback, and code.
 
 ## License
