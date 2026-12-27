@@ -16,7 +16,7 @@ use preysense_contracts::LightingRgb;
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{
     Button, ButtonVariant, ColorSwatch, ColorSwatchPicker, ColorWheel, KeyboardEditTool,
-    RgbKeyboardCanvas, SegmentedTabs, SettingSliderRow, WindowTitleBar,
+    RgbKeyboardCanvas, SearchBox, SegmentedTabs, SettingSliderRow, ThemedIcon, WindowTitleBar,
 };
 use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
 use preysense_ui::renderer::{
@@ -525,9 +525,9 @@ impl HwViewSurface for KeyboardLightingView {
         // Primary device tabs (6 DIP gap)
         let dev_tabs = SegmentedTabs::lighting_device_tabs(vec![
             ctx.tr(StringKey::Keyboard).to_string(),
-            "Turbo Key".to_string(),
+            ctx.tr(StringKey::Turbo_Key).to_string(),
             ctx.tr(StringKey::Cover_Logo).to_string(),
-            "Light Bar".to_string(),
+            ctx.tr(StringKey::Dynamic_Bar).to_string(),
         ]);
         let mut dt = dev_tabs;
         dt.selected_index = match self.editor.device_tab {
@@ -559,91 +559,640 @@ impl HwViewSurface for KeyboardLightingView {
             ws_tabs.draw(canvas, ws_rect, theme, loc)?;
             y = ws_rect.bottom() + 8.0;
 
-            let deck = standard_content_rect(bounds, y, 270.0);
-            canvas.fill_rounded_rect(deck, RadiiTokens::CARD, theme.card_bg)?;
-            let inner = DipRect::new(
-                deck.x + pad,
-                deck.y + pad,
-                deck.width - pad * 2.0,
-                deck.height - pad * 2.0,
-            );
-            self.keyboard_canvas.draw(canvas, inner, theme, loc)?;
-            y = deck.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
-
-            let vis = self.visibility();
-            let col_gap = 10.0_f32;
-            let total_w = bounds.width - SpacingTokens::WINDOW_CONTENT_MARGIN.horizontal();
-            let left_w = if vis.show_colors_section {
-                (total_w - col_gap) * 0.5
-            } else {
-                total_w
-            };
-            let left_card = standard_content_rect(bounds, y, 230.0);
-            let left_card = DipRect::new(left_card.x, left_card.y, left_w, left_card.height);
-            canvas.fill_rounded_rect(left_card, RadiiTokens::CARD, theme.card_bg)?;
-            let rw = left_card.width - pad * 2.0;
-            self.keyboard_brightness_slider.draw(
-                canvas,
-                DipRect::new(left_card.x + pad, left_card.y + pad, rw, 22.0),
-                DipRect::new(left_card.x + pad, left_card.y + pad + 22.0, rw, 30.0),
-                theme,
-                loc,
-            )?;
-            if vis.show_speed_slider {
-                self.speed_slider.draw(
-                    canvas,
-                    DipRect::new(left_card.x + pad, left_card.y + pad + 60.0, rw, 22.0),
-                    DipRect::new(left_card.x + pad, left_card.y + pad + 82.0, rw, 30.0),
-                    theme,
-                    loc,
-                )?;
-            }
-
-            if vis.show_colors_section {
-                let right_card = DipRect::new(
-                    left_card.right() + col_gap,
-                    left_card.y,
-                    total_w - left_w - col_gap,
-                    left_card.height,
-                );
-                canvas.fill_rounded_rect(right_card, RadiiTokens::CARD, theme.card_bg)?;
-                if vis.show_color_wheel {
-                    let wr = DipRect::new(
-                        right_card.center_x() - ColorWheel::SIZE_DIP * 0.5,
-                        right_card.y + pad,
-                        ColorWheel::SIZE_DIP,
-                        ColorWheel::SIZE_DIP,
+            match self.editor.workspace_tab {
+                LightingWorkspaceTab::Lighting => {
+                    let deck = standard_content_rect(bounds, y, 270.0);
+                    canvas.fill_rounded_rect(deck, RadiiTokens::CARD, theme.card_bg)?;
+                    let inner = DipRect::new(
+                        deck.x + pad,
+                        deck.y + pad,
+                        deck.width - pad * 2.0,
+                        deck.height - pad * 2.0,
                     );
-                    canvas.stroke_ellipse(
-                        DipPoint::new(wr.center_x(), wr.center_y()),
-                        ColorWheel::radius(wr),
-                        ColorWheel::radius(wr),
-                        theme.border_main,
-                        2.0,
-                    )?;
-                    self.color_wheel.draw_thumb(canvas, wr)?;
-                }
-                if vis.show_fill_and_clear {
-                    let btn_w = (right_card.width - pad * 2.0 - 8.0) * 0.5;
-                    let fill_btn = Button::new("Fill All", ButtonVariant::Standard);
-                    fill_btn.draw(
+                    self.keyboard_canvas.draw(canvas, inner, theme, loc)?;
+                    y = deck.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
+
+                    let vis = self.visibility();
+                    let col_gap = 10.0_f32;
+                    let total_w = bounds.width - SpacingTokens::WINDOW_CONTENT_MARGIN.horizontal();
+                    let left_w = if vis.show_colors_section {
+                        (total_w - col_gap) * 0.5
+                    } else {
+                        total_w
+                    };
+                    let left_card = standard_content_rect(bounds, y, 230.0);
+                    let left_card =
+                        DipRect::new(left_card.x, left_card.y, left_w, left_card.height);
+                    canvas.fill_rounded_rect(left_card, RadiiTokens::CARD, theme.card_bg)?;
+                    let rw = left_card.width - pad * 2.0;
+                    let mut b_slider = self.keyboard_brightness_slider.clone();
+                    b_slider.title = ctx.tr(StringKey::Brightness).to_string();
+                    b_slider.draw(
                         canvas,
-                        DipRect::new(right_card.x + pad, right_card.bottom() - 42.0, btn_w, 30.0),
+                        DipRect::new(left_card.x + pad, left_card.y + pad, rw, 22.0),
+                        DipRect::new(left_card.x + pad, left_card.y + pad + 22.0, rw, 30.0),
                         theme,
                         loc,
                     )?;
-                    let clear_btn = Button::new("Clear", ButtonVariant::Standard);
-                    clear_btn.draw(
+                    if vis.show_speed_slider {
+                        let mut s_slider = self.speed_slider.clone();
+                        s_slider.title = ctx.tr(StringKey::Animation_Speed).to_string();
+                        s_slider.draw(
+                            canvas,
+                            DipRect::new(left_card.x + pad, left_card.y + pad + 60.0, rw, 22.0),
+                            DipRect::new(left_card.x + pad, left_card.y + pad + 82.0, rw, 30.0),
+                            theme,
+                            loc,
+                        )?;
+                    }
+
+                    if vis.show_colors_section {
+                        let right_card = DipRect::new(
+                            left_card.right() + col_gap,
+                            left_card.y,
+                            total_w - left_w - col_gap,
+                            left_card.height,
+                        );
+                        canvas.fill_rounded_rect(right_card, RadiiTokens::CARD, theme.card_bg)?;
+                        if vis.show_color_wheel {
+                            let wr = DipRect::new(
+                                right_card.center_x() - ColorWheel::SIZE_DIP * 0.5,
+                                right_card.y + pad,
+                                ColorWheel::SIZE_DIP,
+                                ColorWheel::SIZE_DIP,
+                            );
+                            canvas.stroke_ellipse(
+                                DipPoint::new(wr.center_x(), wr.center_y()),
+                                ColorWheel::radius(wr),
+                                ColorWheel::radius(wr),
+                                theme.border_main,
+                                2.0,
+                            )?;
+                            self.color_wheel.draw_thumb(canvas, wr)?;
+                        }
+                        if vis.show_fill_and_clear {
+                            let btn_w = (right_card.width - pad * 2.0 - 8.0) * 0.5;
+                            let fill_btn = Button::new(
+                                ctx.tr(StringKey::Lighting_Fill_All),
+                                ButtonVariant::Standard,
+                            );
+                            fill_btn.draw(
+                                canvas,
+                                DipRect::new(
+                                    right_card.x + pad,
+                                    right_card.bottom() - 42.0,
+                                    btn_w,
+                                    30.0,
+                                ),
+                                theme,
+                                loc,
+                            )?;
+                            let clear_btn = Button::new(
+                                ctx.tr(StringKey::Lighting_Clear_All),
+                                ButtonVariant::Standard,
+                            );
+                            clear_btn.draw(
+                                canvas,
+                                DipRect::new(
+                                    right_card.x + pad + btn_w + 8.0,
+                                    right_card.bottom() - 42.0,
+                                    btn_w,
+                                    30.0,
+                                ),
+                                theme,
+                                loc,
+                            )?;
+                        }
+                    }
+                }
+                LightingWorkspaceTab::EffectGallery => {
+                    let toolbar = standard_content_rect(bounds, y, 54.0);
+                    canvas.fill_rounded_rect(toolbar, RadiiTokens::CARD, theme.card_bg)?;
+                    let search = SearchBox::new(ctx.tr(StringKey::Lighting_Search_Effects));
+                    let search_w = (toolbar.width - pad * 2.0 - 180.0 - 116.0 - 16.0).max(160.0);
+                    search.draw(
+                        canvas,
+                        DipRect::new(toolbar.x + pad, toolbar.y + 10.0, search_w, 34.0),
+                        theme,
+                        loc,
+                    )?;
+                    let cat_tabs = SegmentedTabs {
+                        labels: vec![
+                            ctx.tr(StringKey::All).to_string(),
+                            ctx.tr(StringKey::Favorites).to_string(),
+                        ],
+                        selected_index: 0,
+                        gap_dip: 4.0,
+                        states: vec![Default::default(); 2],
+                    };
+                    cat_tabs.draw(
                         canvas,
                         DipRect::new(
-                            right_card.x + pad + btn_w + 8.0,
-                            right_card.bottom() - 42.0,
-                            btn_w,
-                            30.0,
+                            toolbar.x + pad + search_w + 8.0,
+                            toolbar.y + 8.0,
+                            180.0,
+                            38.0,
                         ),
                         theme,
                         loc,
                     )?;
+                    let mut customize = Button::new(
+                        ctx.tr(StringKey::Lighting_Customize),
+                        ButtonVariant::Standard,
+                    );
+                    customize.icon_key = Some("Lucide.SlidersHorizontal");
+                    customize.draw(
+                        canvas,
+                        DipRect::new(toolbar.right() - pad - 116.0, toolbar.y + 10.0, 116.0, 34.0),
+                        theme,
+                        loc,
+                    )?;
+                    y = toolbar.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
+
+                    let grid_card = standard_content_rect(bounds, y, 404.0);
+                    canvas.fill_rounded_rect(grid_card, RadiiTokens::CARD, theme.card_bg)?;
+                    let gallery_items = [
+                        (
+                            "wave",
+                            StringKey::Lighting_Fx_wave,
+                            StringKey::Lighting_Tag_Hardware,
+                        ),
+                        (
+                            "breathing",
+                            StringKey::Lighting_Fx_breathing,
+                            StringKey::Lighting_Tag_Hardware,
+                        ),
+                        (
+                            "neon_pulse",
+                            StringKey::Neon_Pulse,
+                            StringKey::Lighting_Tag_Hardware,
+                        ),
+                        (
+                            "cyber_neon",
+                            StringKey::Cyber_Neon,
+                            StringKey::Lighting_Tag_Hardware,
+                        ),
+                        (
+                            "starlight",
+                            StringKey::Starlight,
+                            StringKey::Lighting_Tag_Hardware,
+                        ),
+                        (
+                            "fire_ice",
+                            StringKey::Fire_Ice,
+                            StringKey::Lighting_Tag_Hardware,
+                        ),
+                        (
+                            "lightning_storm",
+                            StringKey::Lightning_Storm,
+                            StringKey::Lighting_Tag_Typing,
+                        ),
+                        (
+                            "cylon_scanner",
+                            StringKey::Cylon_Scanner,
+                            StringKey::Lighting_Tag_Music,
+                        ),
+                    ];
+                    let cols = 4usize;
+                    let gap = 12.0_f32;
+                    let inner_w = grid_card.width - pad * 2.0;
+                    let tile_w = ((inner_w - gap * (cols - 1) as f32) / cols as f32).max(80.0);
+                    let tile_h = 176.0_f32;
+                    let title_fmt = TextFormatKey::new(
+                        TypographyTokens::FONT_FAMILY,
+                        TypographyTokens::FONT_SIZE_SECTION,
+                        TextWeight::SemiBold,
+                        loc,
+                    )
+                    .with_align(TextAlign::Leading, VerticalAlign::Center)
+                    .with_ellipsis(true);
+                    let tag_fmt = TextFormatKey::new(
+                        TypographyTokens::FONT_FAMILY,
+                        TypographyTokens::FONT_SIZE_CAPTION,
+                        TextWeight::Normal,
+                        loc,
+                    )
+                    .with_align(TextAlign::Leading, VerticalAlign::Center)
+                    .with_ellipsis(true);
+
+                    for (idx, (id, name_key, tag_key)) in gallery_items.iter().enumerate() {
+                        let col = idx % cols;
+                        let row = idx / cols;
+                        let tile = DipRect::new(
+                            grid_card.x + pad + col as f32 * (tile_w + gap),
+                            grid_card.y + pad + row as f32 * (tile_h + gap),
+                            tile_w,
+                            tile_h,
+                        );
+                        canvas.fill_rounded_rect(
+                            tile,
+                            RadiiTokens::CARD,
+                            theme.elevated_card_bg,
+                        )?;
+                        let is_selected = self.selected_effect_id == *id;
+                        if is_selected {
+                            canvas.stroke_rounded_rect(
+                                tile,
+                                RadiiTokens::CARD,
+                                theme.accent,
+                                2.0,
+                            )?;
+                        }
+                        let preview =
+                            DipRect::new(tile.x + 10.0, tile.y + 10.0, tile.width - 20.0, 96.0);
+                        canvas.fill_rounded_rect(preview, RadiiTokens::CONTROL, theme.card_bg)?;
+                        let accent_bar = DipRect::new(
+                            preview.x + 12.0,
+                            preview.center_y() - 3.0,
+                            (preview.width - 24.0).max(0.0),
+                            6.0,
+                        );
+                        let bar_color = if is_selected {
+                            theme.accent
+                        } else {
+                            theme.border_main
+                        };
+                        canvas.fill_rounded_rect(accent_bar, 3.0, bar_color)?;
+                        ThemedIcon::stroke("Lucide.Star").draw(
+                            canvas,
+                            DipRect::new(tile.right() - 28.0, tile.y + 116.0, 14.0, 14.0),
+                            theme.text_muted,
+                        )?;
+                        canvas.draw_text(
+                            ctx.tr(*name_key),
+                            DipRect::new(tile.x + 10.0, tile.y + 112.0, tile.width - 42.0, 22.0),
+                            &title_fmt,
+                            theme.text_primary,
+                            None,
+                        )?;
+                        canvas.draw_text(
+                            ctx.tr(*tag_key),
+                            DipRect::new(tile.x + 10.0, tile.y + 136.0, tile.width - 20.0, 18.0),
+                            &tag_fmt,
+                            theme.text_secondary,
+                            None,
+                        )?;
+                    }
+                }
+                LightingWorkspaceTab::Animations => {
+                    if self.editor.frames.is_empty() {
+                        let empty_card = standard_content_rect(bounds, y, 420.0);
+                        canvas.fill_rounded_rect(empty_card, RadiiTokens::CARD, theme.card_bg)?;
+                        ThemedIcon::stroke("Lucide.Sparkles").draw(
+                            canvas,
+                            DipRect::new(
+                                empty_card.center_x() - 18.0,
+                                empty_card.center_y() - 56.0,
+                                36.0,
+                                36.0,
+                            ),
+                            theme.accent,
+                        )?;
+                        let empty_fmt = TextFormatKey::new(
+                            TypographyTokens::FONT_FAMILY,
+                            TypographyTokens::FONT_SIZE_TITLE,
+                            TextWeight::SemiBold,
+                            loc,
+                        )
+                        .with_align(TextAlign::Center, VerticalAlign::Center);
+                        canvas.draw_text(
+                            ctx.tr(StringKey::Lighting_Anim_Empty_Title),
+                            DipRect::new(
+                                empty_card.x + 24.0,
+                                empty_card.center_y() - 10.0,
+                                empty_card.width - 48.0,
+                                28.0,
+                            ),
+                            &empty_fmt,
+                            theme.text_primary,
+                            None,
+                        )?;
+                        let btn_w = 136.0_f32;
+                        let gap = 8.0_f32;
+                        let start_x = empty_card.center_x() - (btn_w * 3.0 + gap * 2.0) * 0.5;
+                        let btn_y = empty_card.center_y() + 30.0;
+                        let mut new_btn = Button::primary(ctx.tr(StringKey::Lighting_Anim_New));
+                        new_btn.icon_key = Some("Lucide.Plus");
+                        new_btn.draw(
+                            canvas,
+                            DipRect::new(start_x, btn_y, btn_w, 34.0),
+                            theme,
+                            loc,
+                        )?;
+                        let starter_btn = Button::new(
+                            ctx.tr(StringKey::Lighting_Anim_From_Starter),
+                            ButtonVariant::Standard,
+                        );
+                        starter_btn.draw(
+                            canvas,
+                            DipRect::new(start_x + btn_w + gap, btn_y, btn_w, 34.0),
+                            theme,
+                            loc,
+                        )?;
+                        let import_btn =
+                            Button::new(ctx.tr(StringKey::Import), ButtonVariant::Standard);
+                        import_btn.draw(
+                            canvas,
+                            DipRect::new(start_x + (btn_w + gap) * 2.0, btn_y, btn_w, 34.0),
+                            theme,
+                            loc,
+                        )?;
+                    } else {
+                        let doc_bar = standard_content_rect(bounds, y, 44.0);
+                        canvas.fill_rounded_rect(doc_bar, RadiiTokens::CARD, theme.card_bg)?;
+                        let mut bx = doc_bar.x + pad;
+                        for (label_key, icon_key, primary) in [
+                            (StringKey::Lighting_Anim_New, "Lucide.Plus", false),
+                            (StringKey::Lighting_Anim_Undo, "Lucide.Undo2", false),
+                            (StringKey::Lighting_Anim_Redo, "Lucide.Redo2", false),
+                            (
+                                if self.editor.playing {
+                                    StringKey::Lighting_Pause
+                                } else {
+                                    StringKey::Lighting_Anim_Play
+                                },
+                                if self.editor.playing {
+                                    "Lucide.Pause"
+                                } else {
+                                    "Lucide.Play"
+                                },
+                                true,
+                            ),
+                            (StringKey::Lighting_Paint, "Lucide.Paintbrush", false),
+                            (StringKey::Lighting_Erase, "Lucide.Eraser", false),
+                        ] {
+                            let mut btn = Button::new(
+                                ctx.tr(label_key),
+                                if primary {
+                                    ButtonVariant::Primary
+                                } else {
+                                    ButtonVariant::Standard
+                                },
+                            );
+                            btn.icon_key = Some(icon_key);
+                            btn.draw(
+                                canvas,
+                                DipRect::new(bx, doc_bar.y + 5.0, 108.0, 34.0),
+                                theme,
+                                loc,
+                            )?;
+                            bx += 116.0;
+                        }
+                        y = doc_bar.bottom() + 8.0;
+
+                        let deck = standard_content_rect(bounds, y, 224.0);
+                        canvas.fill_rounded_rect(deck, RadiiTokens::CARD, theme.card_bg)?;
+                        self.keyboard_canvas.draw(
+                            canvas,
+                            DipRect::new(
+                                deck.x + pad,
+                                deck.y + pad,
+                                deck.width - pad * 2.0,
+                                deck.height - pad * 2.0,
+                            ),
+                            theme,
+                            loc,
+                        )?;
+                        y = deck.bottom() + 8.0;
+
+                        let strip = standard_content_rect(bounds, y, 92.0);
+                        canvas.fill_rounded_rect(strip, RadiiTokens::CARD, theme.card_bg)?;
+                        let cap_fmt = TextFormatKey::new(
+                            TypographyTokens::FONT_FAMILY,
+                            TypographyTokens::FONT_SIZE_CAPTION,
+                            TextWeight::Medium,
+                            loc,
+                        )
+                        .with_tabular(true)
+                        .with_align(TextAlign::Center, VerticalAlign::Center);
+                        let max_thumbs =
+                            ((strip.width - pad * 2.0 - 120.0) / 86.0).floor().max(1.0) as usize;
+                        for (i, frame) in self.editor.frames.iter().take(max_thumbs).enumerate() {
+                            let tr = DipRect::new(
+                                strip.x + pad + i as f32 * 86.0,
+                                strip.y + 12.0,
+                                78.0,
+                                68.0,
+                            );
+                            canvas.fill_rounded_rect(
+                                tr,
+                                RadiiTokens::CONTROL,
+                                theme.elevated_card_bg,
+                            )?;
+                            if i == self.editor.selected_frame {
+                                canvas.stroke_rounded_rect(
+                                    tr,
+                                    RadiiTokens::CONTROL,
+                                    theme.accent,
+                                    2.0,
+                                )?;
+                            }
+                            canvas.draw_text(
+                                &format!("#{}\n{} ms", i + 1, frame.hold_ms),
+                                tr,
+                                &cap_fmt,
+                                theme.text_primary,
+                                None,
+                            )?;
+                        }
+                        for (i, (icon_key, tip_key)) in [
+                            ("Lucide.Plus", StringKey::Lighting_Anim_New_Frame),
+                            ("Lucide.Copy", StringKey::Lighting_Anim_Duplicate),
+                            ("Lucide.Trash2", StringKey::Lighting_Anim_Delete_Frame),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            let mut btn = Button::new("", ButtonVariant::IconOnly);
+                            btn.icon_key = Some(icon_key);
+                            btn.tooltip = Some(ctx.tr(tip_key).to_string());
+                            btn.draw(
+                                canvas,
+                                DipRect::new(
+                                    strip.right() - pad - 104.0 + i as f32 * 36.0,
+                                    strip.center_y() - 16.0,
+                                    32.0,
+                                    32.0,
+                                ),
+                                theme,
+                                loc,
+                            )?;
+                        }
+                        y = strip.bottom() + 8.0;
+
+                        let total_w =
+                            bounds.width - SpacingTokens::WINDOW_CONTENT_MARGIN.horizontal();
+                        let col_gap = 10.0_f32;
+                        let half_w = (total_w - col_gap) * 0.5;
+                        let left_card = standard_content_rect(bounds, y, 168.0);
+                        let left_card =
+                            DipRect::new(left_card.x, left_card.y, half_w, left_card.height);
+                        let right_card = DipRect::new(
+                            left_card.right() + col_gap,
+                            left_card.y,
+                            total_w - half_w - col_gap,
+                            left_card.height,
+                        );
+                        canvas.fill_rounded_rect(left_card, RadiiTokens::CARD, theme.card_bg)?;
+                        canvas.fill_rounded_rect(right_card, RadiiTokens::CARD, theme.card_bg)?;
+
+                        let sec_fmt = TextFormatKey::new(
+                            TypographyTokens::FONT_FAMILY,
+                            TypographyTokens::FONT_SIZE_SECTION,
+                            TextWeight::SemiBold,
+                            loc,
+                        )
+                        .with_align(TextAlign::Leading, VerticalAlign::Center)
+                        .with_ellipsis(true);
+                        let body_fmt = TextFormatKey::new(
+                            TypographyTokens::FONT_FAMILY,
+                            TypographyTokens::FONT_SIZE_BODY,
+                            TextWeight::Normal,
+                            loc,
+                        )
+                        .with_tabular(true)
+                        .with_align(TextAlign::Leading, VerticalAlign::Center)
+                        .with_ellipsis(true);
+                        let sel_idx = self.editor.selected_frame.min(self.editor.frames.len() - 1);
+                        let sel = &self.editor.frames[sel_idx];
+                        canvas.draw_text(
+                            ctx.tr(StringKey::Lighting_Anim_Selected_Frame),
+                            DipRect::new(
+                                left_card.x + pad,
+                                left_card.y + pad,
+                                left_card.width - pad * 2.0,
+                                22.0,
+                            ),
+                            &sec_fmt,
+                            theme.text_primary,
+                            None,
+                        )?;
+                        let summary = preysense_i18n::format_key(
+                            ctx.locale,
+                            StringKey::Lighting_Anim_Frame_0_of_1,
+                            &[
+                                &(sel_idx + 1).to_string(),
+                                &self.editor.frames.len().to_string(),
+                            ],
+                        );
+                        canvas.draw_text(
+                            &summary,
+                            DipRect::new(
+                                left_card.x + pad,
+                                left_card.y + pad + 26.0,
+                                left_card.width - pad * 2.0,
+                                20.0,
+                            ),
+                            &body_fmt,
+                            theme.text_secondary,
+                            None,
+                        )?;
+                        let timing = format!(
+                            "{}: {:.2}s   {}: {:.2}s",
+                            ctx.tr(StringKey::Lighting_Anim_Hold_Seconds),
+                            sel.hold_ms as f32 / 1000.0,
+                            ctx.tr(StringKey::Lighting_Anim_Fade_Seconds),
+                            sel.fade_ms as f32 / 1000.0,
+                        );
+                        canvas.draw_text(
+                            &timing,
+                            DipRect::new(
+                                left_card.x + pad,
+                                left_card.y + pad + 52.0,
+                                left_card.width - pad * 2.0,
+                                22.0,
+                            ),
+                            &body_fmt,
+                            theme.text_primary,
+                            None,
+                        )?;
+                        let half_btn = (left_card.width - pad * 2.0 - 8.0) * 0.5;
+                        Button::new(
+                            ctx.tr(StringKey::Lighting_Anim_Move_Earlier),
+                            ButtonVariant::Standard,
+                        )
+                        .draw(
+                            canvas,
+                            DipRect::new(
+                                left_card.x + pad,
+                                left_card.bottom() - 78.0,
+                                half_btn,
+                                30.0,
+                            ),
+                            theme,
+                            loc,
+                        )?;
+                        Button::new(
+                            ctx.tr(StringKey::Lighting_Anim_Move_Later),
+                            ButtonVariant::Standard,
+                        )
+                        .draw(
+                            canvas,
+                            DipRect::new(
+                                left_card.x + pad + half_btn + 8.0,
+                                left_card.bottom() - 78.0,
+                                half_btn,
+                                30.0,
+                            ),
+                            theme,
+                            loc,
+                        )?;
+                        Button::new(
+                            ctx.tr(StringKey::Lighting_Anim_Apply_Times_All),
+                            ButtonVariant::Standard,
+                        )
+                        .draw(
+                            canvas,
+                            DipRect::new(
+                                left_card.x + pad,
+                                left_card.bottom() - 40.0,
+                                left_card.width - pad * 2.0,
+                                30.0,
+                            ),
+                            theme,
+                            loc,
+                        )?;
+
+                        canvas.draw_text(
+                            ctx.tr(StringKey::Lighting_Anim_Brush),
+                            DipRect::new(
+                                right_card.x + pad,
+                                right_card.y + pad,
+                                right_card.width - pad * 2.0,
+                                22.0,
+                            ),
+                            &sec_fmt,
+                            theme.text_primary,
+                            None,
+                        )?;
+                        self.swatch_picker.draw(
+                            canvas,
+                            DipRect::new(
+                                right_card.x + pad,
+                                right_card.y + pad + 30.0,
+                                right_card.width - pad * 2.0,
+                                54.0,
+                            ),
+                            theme,
+                            loc,
+                        )?;
+                        let mut capture_btn = Button::new(
+                            ctx.tr(StringKey::Lighting_Anim_Capture_Current),
+                            ButtonVariant::Standard,
+                        );
+                        capture_btn.icon_key = Some("Lucide.Keyboard");
+                        capture_btn.draw(
+                            canvas,
+                            DipRect::new(
+                                right_card.x + pad,
+                                right_card.bottom() - 40.0,
+                                right_card.width - pad * 2.0,
+                                30.0,
+                            ),
+                            theme,
+                            loc,
+                        )?;
+                    }
                 }
             }
         } else {
@@ -656,15 +1205,23 @@ impl HwViewSurface for KeyboardLightingView {
                 loc,
             )
             .with_align(TextAlign::Leading, VerticalAlign::Center);
+            let device_title = match self.editor.device_tab {
+                LightingDeviceTab::Keyboard => ctx.tr(StringKey::Keyboard),
+                LightingDeviceTab::TurboKey => ctx.tr(StringKey::Turbo_Key),
+                LightingDeviceTab::CoverLogo => ctx.tr(StringKey::Cover_Logo),
+                LightingDeviceTab::LightBar => ctx.tr(StringKey::Dynamic_Bar),
+            };
             canvas.draw_text(
-                &format!("{:?}", self.editor.device_tab),
+                device_title,
                 DipRect::new(card.x + pad, card.y + pad, card.width - pad * 2.0, 22.0),
                 &fmt,
                 theme.text_primary,
                 None,
             )?;
             let rw = card.width - pad * 2.0;
-            self.secondary_brightness_slider.draw(
+            let mut sec_slider = self.secondary_brightness_slider.clone();
+            sec_slider.title = ctx.tr(StringKey::Brightness).to_string();
+            sec_slider.draw(
                 canvas,
                 DipRect::new(card.x + pad, card.y + pad + 34.0, rw, 22.0),
                 DipRect::new(card.x + pad, card.y + pad + 56.0, rw, 30.0),

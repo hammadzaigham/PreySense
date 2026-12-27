@@ -17,7 +17,7 @@ use preysense_i18n::StringKey;
 use preysense_ui::controls::{
     Button, ButtonVariant, FanCurveCanvas, FanCurveMode, FanGraphPoint, LabeledTabSwitcher,
     RectangularSwitch, SegmentedTabs, SettingDropdownRow, SettingSliderRow, SettingSwitchRow,
-    WindowFooterSurface, WindowTitleBar,
+    ThemedIcon, WindowFooterSurface, WindowTitleBar,
 };
 use preysense_ui::dpi::{DipRect, PxRect};
 use preysense_ui::renderer::{
@@ -304,6 +304,25 @@ impl FanCurveView {
         }
     }
 
+    fn factory_reference_card_height(&self) -> f32 {
+        48.0 + if self.factory_reference_expanded {
+            248.0
+        } else {
+            0.0
+        }
+    }
+
+    fn fan_settings_card_height(&self) -> f32 {
+        let mut h = 50.0;
+        if self.settings_expanded {
+            h += 130.0;
+            if self.supports_coolboost {
+                h += 36.0;
+            }
+        }
+        h
+    }
+
     pub fn sync_locale(&mut self, ctx: &HwViewContext) {
         self.title_bar.title = ctx.tr(StringKey::Fans).to_string();
         self.profile_dropdown.title = ctx.tr(StringKey::Profile_Mode).to_string();
@@ -342,17 +361,9 @@ impl HwViewSurface for FanCurveView {
             }
         }
         if self.show_factory_reference {
-            h += 48.0
-                + if self.factory_reference_expanded {
-                    248.0
-                } else {
-                    0.0
-                };
+            h += self.factory_reference_card_height() + SpacingTokens::MAIN_SECTION_MARGIN;
         }
-        h += 50.0; // Fan Settings expander
-        if self.settings_expanded {
-            h += 130.0;
-        }
+        h += self.fan_settings_card_height();
         h += SpacingTokens::WINDOW_FOOTER_MARGIN.vertical() + WindowFooterSurface::desired_height();
         h.min(ctx.max_work_height_dip())
     }
@@ -489,6 +500,68 @@ impl HwViewSurface for FanCurveView {
                     None,
                 );
             }
+        }
+        if self.settings_expanded {
+            let sw_enabled = self.fan_method == FanControlMethod::Software;
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1214,
+                "Fans.HysteresisSlider",
+                ctx.tr(StringKey::Temperature_Hysteresis),
+                UiaControlKind::Slider,
+                origin_px,
+                sw_enabled,
+                Some(self.hysteresis_slider.format_display_value()),
+                None,
+                Some(UiaRangeState {
+                    value: self.hysteresis_slider.draft_value,
+                    min: self.hysteresis_slider.min,
+                    max: self.hysteresis_slider.max,
+                    small_change: 1.0,
+                    large_change: 1.0,
+                }),
+                None,
+            );
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1215,
+                "Fans.FanResponseSlider",
+                ctx.tr(StringKey::Fan_Response),
+                UiaControlKind::Slider,
+                origin_px,
+                sw_enabled,
+                Some(self.response_slider.format_display_value()),
+                None,
+                Some(UiaRangeState {
+                    value: self.response_slider.draft_value,
+                    min: self.response_slider.min,
+                    max: self.response_slider.max,
+                    small_change: 1.0,
+                    large_change: 1.0,
+                }),
+                None,
+            );
+        }
+        if self.show_factory_reference {
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1216,
+                "Fans.FactoryReferenceExpander",
+                ctx.tr(StringKey::Fan_Compass_Reference),
+                UiaControlKind::Button,
+                origin_px,
+                true,
+                None,
+                Some(self.factory_reference_expanded),
+                None,
+                None,
+            );
         }
         push_uia_node(
             store,
@@ -708,20 +781,209 @@ impl HwViewSurface for FanCurveView {
             y = card.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
         }
 
-        if self.settings_expanded && self.supports_coolboost {
-            let sw = SettingSwitchRow {
-                title: ctx.tr(StringKey::CoolBoost).to_string(),
-                icon_key: None,
-                warning_tooltip: None,
-                switch: RectangularSwitch {
-                    checked: self.coolboost_enabled,
-                    on_text: None,
-                    off_text: None,
-                    state: Default::default(),
-                    automation_id: "Fans.CoolBoostSwitch".to_string(),
-                },
+        if self.show_factory_reference {
+            let ref_card = standard_content_rect(bounds, y, self.factory_reference_card_height());
+            canvas.fill_rounded_rect(ref_card, RadiiTokens::CARD, theme.card_bg)?;
+            let rw = ref_card.width - pad * 2.0;
+            let chevron = if self.factory_reference_expanded {
+                "Lucide.ChevronDown"
+            } else {
+                "Lucide.ChevronRight"
             };
-            sw.draw(canvas, standard_content_rect(bounds, y, 28.0), theme, loc)?;
+            ThemedIcon::stroke(chevron).draw(
+                canvas,
+                DipRect::new(ref_card.x + pad, ref_card.y + 17.0, 14.0, 14.0),
+                theme.text_muted,
+            )?;
+            let hdr_fmt = TextFormatKey::new(
+                TypographyTokens::FONT_FAMILY,
+                TypographyTokens::FONT_SIZE_SECTION,
+                TextWeight::SemiBold,
+                loc,
+            )
+            .with_align(TextAlign::Leading, VerticalAlign::Center)
+            .with_ellipsis(true);
+            canvas.draw_text(
+                ctx.tr(StringKey::Fan_Compass_Reference),
+                DipRect::new(ref_card.x + pad + 20.0, ref_card.y + 12.0, rw - 20.0, 24.0),
+                &hdr_fmt,
+                theme.text_primary,
+                None,
+            )?;
+            if self.factory_reference_expanded {
+                let mut ry = ref_card.y + 48.0;
+                let mode_tabs = SegmentedTabs {
+                    labels: PowerMode::ALL
+                        .iter()
+                        .map(|&m| power_mode_label(m, ctx).to_string())
+                        .collect(),
+                    selected_index: power_mode_to_index(self.factory_reference_mode),
+                    gap_dip: 0.0,
+                    states: vec![Default::default(); PowerMode::ALL.len()],
+                };
+                mode_tabs.draw(
+                    canvas,
+                    DipRect::new(ref_card.x + pad, ry, rw, 38.0),
+                    theme,
+                    loc,
+                )?;
+                ry += 44.0;
+                let ref_switch = LabeledTabSwitcher {
+                    left_text: ctx.tr(StringKey::CPU_Fan).to_string(),
+                    right_text: ctx.tr(StringKey::GPU_Fan).to_string(),
+                    left_icon: Some("Lucide.Cpu"),
+                    right_icon: Some("Lucide.CircuitBoard"),
+                    selected_index: usize::from(self.factory_reference_tab == FanSensorTab::Gpu),
+                    left_state: Default::default(),
+                    right_state: Default::default(),
+                };
+                ref_switch.draw(
+                    canvas,
+                    DipRect::new(ref_card.x + pad, ry, rw, 38.0),
+                    theme,
+                    loc,
+                )?;
+                ry += 44.0;
+                let plot_card = DipRect::new(ref_card.x + pad, ry, rw, 140.0);
+                canvas.fill_rounded_rect(
+                    plot_card,
+                    RadiiTokens::CONTROL,
+                    theme.elevated_card_bg,
+                )?;
+                let ref_canvas = match self.factory_reference_tab {
+                    FanSensorTab::Cpu => &self.cpu_canvas,
+                    FanSensorTab::Gpu => &self.gpu_canvas,
+                };
+                if ref_canvas.factory_points.is_empty() {
+                    let msg_fmt = TextFormatKey::new(
+                        TypographyTokens::FONT_FAMILY,
+                        TypographyTokens::FONT_SIZE_CAPTION,
+                        TextWeight::Normal,
+                        loc,
+                    )
+                    .with_align(TextAlign::Center, VerticalAlign::Center)
+                    .with_wrap(true);
+                    canvas.draw_text(
+                        ctx.tr(StringKey::Fan_Factory_Curve_Unavailable),
+                        DipRect::new(
+                            plot_card.x + 12.0,
+                            plot_card.y + 8.0,
+                            (plot_card.width - 24.0).max(0.0),
+                            (plot_card.height - 16.0).max(0.0),
+                        ),
+                        &msg_fmt,
+                        theme.text_muted,
+                        None,
+                    )?;
+                } else {
+                    let mut preview = FanCurveCanvas::new(
+                        FanCurveMode::Software {
+                            use_rpm: true,
+                            linear: true,
+                        },
+                        ref_canvas.max_rpm,
+                    );
+                    preview.factory_points = ref_canvas.factory_points.clone();
+                    preview.points = ref_canvas.factory_points.clone();
+                    preview.can_add = false;
+                    preview.can_remove = false;
+                    preview.draw(canvas, plot_card, theme, loc)?;
+                }
+            }
+            y = ref_card.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
+        }
+
+        // Collapsible Fan Settings card (hysteresis / response / CoolBoost)
+        let settings_card = standard_content_rect(bounds, y, self.fan_settings_card_height());
+        canvas.fill_rounded_rect(settings_card, RadiiTokens::CARD, theme.card_bg)?;
+        let srw = settings_card.width - pad * 2.0;
+        let s_chevron = if self.settings_expanded {
+            "Lucide.ChevronDown"
+        } else {
+            "Lucide.ChevronRight"
+        };
+        ThemedIcon::stroke(s_chevron).draw(
+            canvas,
+            DipRect::new(settings_card.x + pad, settings_card.y + 18.0, 14.0, 14.0),
+            theme.text_muted,
+        )?;
+        let shdr_fmt = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_SECTION,
+            TextWeight::SemiBold,
+            loc,
+        )
+        .with_align(TextAlign::Leading, VerticalAlign::Center)
+        .with_ellipsis(true);
+        canvas.draw_text(
+            ctx.tr(StringKey::Fan_Settings),
+            DipRect::new(
+                settings_card.x + pad + 20.0,
+                settings_card.y + 13.0,
+                srw - 20.0,
+                24.0,
+            ),
+            &shdr_fmt,
+            theme.text_primary,
+            None,
+        )?;
+        if self.settings_expanded {
+            let sw_enabled = self.fan_method == FanControlMethod::Software;
+            let mut sy = settings_card.y + 50.0;
+            super::common::draw_separator(canvas, settings_card.x + pad, sy, srw, theme)?;
+            sy += 8.0;
+
+            let mut hyst = self.hysteresis_slider.clone();
+            hyst.title = ctx.tr(StringKey::Temperature_Hysteresis).to_string();
+            hyst.state.disabled = !sw_enabled;
+            hyst.draw(
+                canvas,
+                DipRect::new(settings_card.x + pad, sy, srw, 22.0),
+                DipRect::new(settings_card.x + pad, sy + 22.0, srw, 30.0),
+                theme,
+                loc,
+            )?;
+            sy += 58.0;
+
+            let mut resp = self.response_slider.clone();
+            resp.title = ctx.tr(StringKey::Fan_Response).to_string();
+            resp.state.disabled = !sw_enabled;
+            let resp_idx = resp.draft_value.round() as i32;
+            let resp_label = match resp_idx {
+                0 => ctx.tr(StringKey::Fan_Response_Fast),
+                2 => ctx.tr(StringKey::Fan_Response_Smooth),
+                _ => ctx.tr(StringKey::Balanced),
+            };
+            resp.unit = format!("· {resp_label}");
+            resp.draw(
+                canvas,
+                DipRect::new(settings_card.x + pad, sy, srw, 22.0),
+                DipRect::new(settings_card.x + pad, sy + 22.0, srw, 30.0),
+                theme,
+                loc,
+            )?;
+            sy += 58.0;
+
+            if self.supports_coolboost {
+                let sw = SettingSwitchRow {
+                    title: ctx.tr(StringKey::CoolBoost).to_string(),
+                    icon_key: None,
+                    warning_tooltip: None,
+                    switch: RectangularSwitch {
+                        checked: self.coolboost_enabled,
+                        on_text: None,
+                        off_text: None,
+                        state: Default::default(),
+                        automation_id: "Fans.CoolBoostSwitch".to_string(),
+                    },
+                };
+                sw.draw(
+                    canvas,
+                    DipRect::new(settings_card.x + pad, sy, srw, 28.0),
+                    theme,
+                    loc,
+                )?;
+            }
         }
 
         let footer_h = WindowFooterSurface::desired_height();

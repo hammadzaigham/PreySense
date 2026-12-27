@@ -337,6 +337,34 @@ impl NativeEcStageEditorView {
             .set_value_from_code(delay.min(254) as f64);
     }
 
+    pub fn format_stage_row_text(
+        idx: usize,
+        stage: &NativeEcStageRecord,
+        ctx: &HwViewContext,
+    ) -> String {
+        let stage_label = preysense_i18n::format_key(
+            ctx.locale,
+            StringKey::Native_Stage_Row_Format,
+            &[&idx.to_string()],
+        );
+        let delay_s = decode_delay_seconds(stage.transition_counter_raw);
+        let delay_value = if delay_s == 0 {
+            ctx.tr(StringKey::Off).to_string()
+        } else {
+            format!("{delay_s}s")
+        };
+        format!(
+            "{stage_label}   CPU {}°/{}° {} RPM   GPU {}°/{}° {} RPM   {}: {delay_value}",
+            stage.cpu_rise_c,
+            stage.cpu_fall_c,
+            stage.cpu_target_rpm,
+            stage.gpu_rise_c,
+            stage.gpu_fall_c,
+            stage.gpu_target_rpm,
+            ctx.tr(StringKey::Native_Transition_Delay),
+        )
+    }
+
     pub fn click_save(&mut self) {
         self.validation_error = None;
         let (max_cpu, max_gpu) = self.normal_stage_ceilings();
@@ -409,7 +437,11 @@ impl HwViewSurface for NativeEcStageEditorView {
             UiaControlKind::Group,
             origin_px,
             true,
-            Some(format!("Stage {}", self.selected_index)),
+            Some(preysense_i18n::format_key(
+                ctx.locale,
+                StringKey::Native_Stage_Row_Format,
+                &[&self.selected_index.to_string()],
+            )),
             None,
             None,
             None,
@@ -570,7 +602,8 @@ impl HwViewSurface for NativeEcStageEditorView {
             loc,
         )
         .with_tabular(true)
-        .with_align(TextAlign::Leading, VerticalAlign::Center);
+        .with_align(TextAlign::Leading, VerticalAlign::Center)
+        .with_ellipsis(true);
         for (idx, s) in self.stages.iter().enumerate() {
             let row_rect = DipRect::new(
                 table_rect.x + 8.0,
@@ -581,16 +614,7 @@ impl HwViewSurface for NativeEcStageEditorView {
             if idx == self.selected_index {
                 canvas.fill_rounded_rect(row_rect, 4.0, theme.card_bg)?;
             }
-            let text = format!(
-                "Stage {idx:2}   CPU {}°/{}° {} RPM   GPU {}°/{}° {} RPM   Delay {}s",
-                s.cpu_rise_c,
-                s.cpu_fall_c,
-                s.cpu_target_rpm,
-                s.gpu_rise_c,
-                s.gpu_fall_c,
-                s.gpu_target_rpm,
-                decode_delay_seconds(s.transition_counter_raw)
-            );
+            let text = Self::format_stage_row_text(idx, s, ctx);
             let fg = if self.active_stage_index == Some(idx) {
                 theme.accent
             } else {
@@ -754,6 +778,34 @@ mod tests {
                 assert_eq!(custom_gpu_ceiling_rpm, Some(5000));
             }
             other => panic!("unexpected action: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn stage_row_format_is_localized_across_all_7_locales() {
+        let stage = NativeEcStageRecord {
+            cpu_rise_c: 55,
+            cpu_fall_c: 50,
+            cpu_target_rpm: 2800,
+            gpu_rise_c: 58,
+            gpu_fall_c: 52,
+            gpu_target_rpm: 2600,
+            transition_counter_raw: 0xFF,
+            filter_enabled: false,
+        };
+        for locale in preysense_i18n::Locale::ALL {
+            let ctx = HwViewContext {
+                locale,
+                ..Default::default()
+            };
+            let expected_stage =
+                preysense_i18n::format_key(locale, StringKey::Native_Stage_Row_Format, &["4"]);
+            let row = NativeEcStageEditorView::format_stage_row_text(4, &stage, &ctx);
+            assert!(row.starts_with(&expected_stage));
+            assert!(row.contains("2800 RPM"));
+            assert!(row.contains("2600 RPM"));
+            assert!(row.contains(ctx.tr(StringKey::Native_Transition_Delay)));
+            assert!(row.contains(ctx.tr(StringKey::Off)));
         }
     }
 }

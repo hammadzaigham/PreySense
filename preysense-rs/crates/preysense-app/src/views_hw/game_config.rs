@@ -13,13 +13,15 @@
 use preysense_contracts::{FanControlMode, PowerMode};
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{
-    Button, CpuPowerLimitSliderRow, GameCardItem, LabeledTabSwitcher, PortraitGameCard,
-    RectangularSwitch, SegmentedTabs, SettingSwitchRow, TextBox, WindowFooterSurface,
-    WindowTitleBar,
+    Button, ButtonVariant, CpuPowerLimitSliderRow, GameCardItem, LabeledTabSwitcher,
+    PortraitGameCard, RectangularSwitch, SegmentedTabs, SettingDropdownRow, SettingSwitchRow,
+    TextBox, ThemedIcon, WindowFooterSurface, WindowTitleBar,
 };
 use preysense_ui::dpi::{DipRect, PxRect};
-use preysense_ui::renderer::{Canvas, RenderError};
-use preysense_ui::theme::{RadiiTokens, SpacingTokens};
+use preysense_ui::renderer::{
+    Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign,
+};
+use preysense_ui::theme::{RadiiTokens, SpacingTokens, TypographyTokens};
 use preysense_ui::uia::{UiaControlKind, UiaTreeStore};
 
 use crate::automation_ids;
@@ -27,8 +29,9 @@ use crate::game_config_state::{GameConfigDraft, GameConfigEditor};
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar, finish_uia_root,
-    push_close_button_uia, push_uia_node, standard_content_rect,
+    HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar, draw_separator,
+    finish_uia_root, power_mode_label, power_mode_to_index, push_close_button_uia, push_uia_node,
+    standard_content_rect,
 };
 
 /// Active tab in `GameConfigView`.
@@ -431,25 +434,196 @@ impl HwViewSurface for GameConfigView {
         match self.active_tab {
             GameConfigTab::General => {
                 let rw = card.width - pad * 2.0;
-                self.display_name_box.draw(
-                    canvas,
-                    DipRect::new(card.x + pad, card.y + pad, rw, 34.0),
-                    theme,
+                let label_fmt = TextFormatKey::new(
+                    TypographyTokens::FONT_FAMILY,
+                    TypographyTokens::FONT_SIZE_CAPTION,
+                    TextWeight::Medium,
                     loc,
+                )
+                .with_align(TextAlign::Leading, VerticalAlign::Center)
+                .with_ellipsis(true);
+                let mut gy = card.y + pad;
+
+                // Display Name
+                canvas.draw_text(
+                    ctx.tr(StringKey::Display_Name),
+                    DipRect::new(card.x + pad, gy, rw, 16.0),
+                    &label_fmt,
+                    theme.text_secondary,
+                    None,
                 )?;
+                gy += 18.0;
+                let mut name_box = self.display_name_box.clone();
+                name_box.placeholder = ctx.tr(StringKey::Display_Name).to_string();
+                name_box.draw(canvas, DipRect::new(card.x + pad, gy, rw, 34.0), theme, loc)?;
+                gy += 44.0;
+
+                // Artwork 2:3 preview + Install Directory & Open Folder + Browse/Refresh/Reset
                 self.artwork_preview.draw(
                     canvas,
-                    DipRect::new(card.x + pad, card.y + pad + 44.0, 88.0, 132.0),
+                    DipRect::new(card.x + pad, gy, 88.0, 132.0),
                     theme,
                     loc,
                 )?;
-                self.exe_path_box.draw(
+                let side_x = card.x + pad + 102.0;
+                let side_w = (rw - 102.0).max(100.0);
+                canvas.draw_text(
+                    ctx.tr(StringKey::Install_Directory),
+                    DipRect::new(side_x, gy + 4.0, side_w, 16.0),
+                    &label_fmt,
+                    theme.text_secondary,
+                    None,
+                )?;
+                let mut install_box = self.install_dir_box.clone();
+                install_box.placeholder = ctx.tr(StringKey::Install_Directory).to_string();
+                install_box.draw(
                     canvas,
-                    DipRect::new(card.x + pad, card.y + pad + 188.0, rw, 34.0),
+                    DipRect::new(side_x, gy + 22.0, (side_w - 40.0).max(40.0), 34.0),
                     theme,
                     loc,
                 )?;
+                let mut open_folder = Button::new("", ButtonVariant::IconOnly);
+                open_folder.icon_key = Some("Lucide.FolderOpen");
+                open_folder.tooltip = Some(ctx.tr(StringKey::Open_Game_Folder).to_string());
+                open_folder.draw(
+                    canvas,
+                    DipRect::new(side_x + side_w - 34.0, gy + 22.0, 34.0, 34.0),
+                    theme,
+                    loc,
+                )?;
+                let art_btn_w = ((side_w - 12.0) / 3.0).max(48.0);
+                for (i, (key, icon)) in [
+                    (StringKey::Browse, Some("Lucide.FolderOpen")),
+                    (StringKey::Refresh, Some("Lucide.RefreshCw")),
+                    (StringKey::Reset, Some("Lucide.RotateCcw")),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let mut ab = Button::new(ctx.tr(key), ButtonVariant::Standard);
+                    ab.icon_key = icon;
+                    ab.draw(
+                        canvas,
+                        DipRect::new(
+                            side_x + i as f32 * (art_btn_w + 6.0),
+                            gy + 68.0,
+                            art_btn_w,
+                            32.0,
+                        ),
+                        theme,
+                        loc,
+                    )?;
+                }
+                if let Some(ref status) = self.artwork_status {
+                    canvas.draw_text(
+                        status,
+                        DipRect::new(side_x, gy + 106.0, side_w, 20.0),
+                        &label_fmt,
+                        theme.text_muted,
+                        None,
+                    )?;
+                }
+                gy += 144.0;
+
+                // Game Executable
+                canvas.draw_text(
+                    ctx.tr(StringKey::Game_Executable),
+                    DipRect::new(card.x + pad, gy, rw, 16.0),
+                    &label_fmt,
+                    theme.text_secondary,
+                    None,
+                )?;
+                gy += 18.0;
+                let mut exe_box = self.exe_path_box.clone();
+                exe_box.placeholder = ctx.tr(StringKey::Game_Executable).to_string();
+                exe_box.draw(canvas, DipRect::new(card.x + pad, gy, rw, 34.0), theme, loc)?;
+                gy += 44.0;
+
+                // Launch & Detection collapsible expander
+                draw_separator(canvas, card.x + pad, gy, rw, theme)?;
+                gy += 8.0;
+                let chevron = if self.editor.launch_detection_expanded {
+                    "Lucide.ChevronDown"
+                } else {
+                    "Lucide.ChevronRight"
+                };
+                ThemedIcon::stroke(chevron).draw(
+                    canvas,
+                    DipRect::new(card.x + pad, gy + 6.0, 14.0, 14.0),
+                    theme.text_muted,
+                )?;
+                let hdr_fmt = TextFormatKey::new(
+                    TypographyTokens::FONT_FAMILY,
+                    TypographyTokens::FONT_SIZE_SECTION,
+                    TextWeight::SemiBold,
+                    loc,
+                )
+                .with_align(TextAlign::Leading, VerticalAlign::Center)
+                .with_ellipsis(true);
+                canvas.draw_text(
+                    ctx.tr(StringKey::Launch_and_Detection_Settings),
+                    DipRect::new(card.x + pad + 20.0, gy + 2.0, rw - 20.0, 22.0),
+                    &hdr_fmt,
+                    theme.text_primary,
+                    None,
+                )?;
+                gy += 30.0;
+
                 if self.editor.launch_detection_expanded {
+                    let add_summary = if self.editor.draft.additional_executables.is_empty() {
+                        ctx.tr(StringKey::Optional).to_string()
+                    } else {
+                        self.editor.draft.additional_executables.join("; ")
+                    };
+                    let add_row = format!(
+                        "{}: {add_summary}",
+                        ctx.tr(StringKey::Additional_Executables)
+                    );
+                    canvas.draw_text(
+                        &add_row,
+                        DipRect::new(card.x + pad, gy, rw, 20.0),
+                        &label_fmt,
+                        theme.text_secondary,
+                        None,
+                    )?;
+                    gy += 24.0;
+
+                    for (bx, label_key, placeholder_key) in [
+                        (
+                            &self.launch_target_box,
+                            StringKey::Launch_Target,
+                            StringKey::Use_Game_Executable,
+                        ),
+                        (
+                            &self.launch_args_box,
+                            StringKey::Launch_Arguments,
+                            StringKey::Optional,
+                        ),
+                        (
+                            &self.working_dir_box,
+                            StringKey::Working_Directory,
+                            StringKey::Automatic,
+                        ),
+                    ] {
+                        let half = (rw - 12.0) * 0.4;
+                        canvas.draw_text(
+                            ctx.tr(label_key),
+                            DipRect::new(card.x + pad, gy, half, 32.0),
+                            &label_fmt,
+                            theme.text_secondary,
+                            None,
+                        )?;
+                        let mut input = bx.clone();
+                        input.placeholder = ctx.tr(placeholder_key).to_string();
+                        input.draw(
+                            canvas,
+                            DipRect::new(card.x + pad + half + 12.0, gy, rw - half - 12.0, 32.0),
+                            theme,
+                            loc,
+                        )?;
+                        gy += 38.0;
+                    }
+
                     let admin = SettingSwitchRow {
                         title: ctx.tr(StringKey::Run_as_Administrator).to_string(),
                         icon_key: Some("Lucide.Zap"),
@@ -464,7 +638,7 @@ impl HwViewSurface for GameConfigView {
                     };
                     admin.draw(
                         canvas,
-                        DipRect::new(card.x + pad, card.y + pad + 236.0, rw, 28.0),
+                        DipRect::new(card.x + pad, gy + 4.0, rw, 28.0),
                         theme,
                         loc,
                     )?;
@@ -472,6 +646,7 @@ impl HwViewSurface for GameConfigView {
             }
             GameConfigTab::Performance => {
                 let rw = card.width - pad * 2.0;
+                let mut py = card.y + pad;
                 let en = SettingSwitchRow {
                     title: ctx.tr(StringKey::Enable_Game_Profile).to_string(),
                     icon_key: Some("Lucide.CircleCheck"),
@@ -484,27 +659,139 @@ impl HwViewSurface for GameConfigView {
                         automation_id: "GameConfiguration.EnabledSwitch".to_string(),
                     },
                 };
-                en.draw(
-                    canvas,
-                    DipRect::new(card.x + pad, card.y + pad, rw, 28.0),
-                    theme,
-                    loc,
-                )?;
+                en.draw(canvas, DipRect::new(card.x + pad, py, rw, 28.0), theme, loc)?;
+                py += 36.0;
+
                 if self.editor.tuning_visible() {
-                    self.pl1_row.slider.draw(
+                    draw_separator(canvas, card.x + pad, py - 4.0, rw, theme)?;
+                    let mode_dd = SettingDropdownRow {
+                        title: ctx.tr(StringKey::Performance_Mode).to_string(),
+                        state_text: String::new(),
+                        is_overridden: false,
+                        items: PowerMode::ALL
+                            .iter()
+                            .map(|&m| power_mode_label(m, ctx).to_string())
+                            .collect(),
+                        selected_index: power_mode_to_index(self.editor.draft.power_mode),
+                        min_dropdown_width: 180.0,
+                        popup_open: false,
+                        can_reset: false,
+                        state: Default::default(),
+                        automation_id: "GameConfiguration.PerformanceModeDropdown".to_string(),
+                    };
+                    mode_dd.draw(canvas, DipRect::new(card.x + pad, py, rw, 34.0), theme, loc)?;
+                    py += 40.0;
+
+                    let boost_sw = SettingSwitchRow {
+                        title: ctx.tr(StringKey::Game_Override_CPU_Boost).to_string(),
+                        icon_key: Some("Lucide.Rocket"),
+                        warning_tooltip: None,
+                        switch: RectangularSwitch {
+                            checked: self.editor.draft.cpu_boost_override.is_some(),
+                            on_text: None,
+                            off_text: None,
+                            state: Default::default(),
+                            automation_id: "GameConfiguration.OverrideCpuBoostSwitch".to_string(),
+                        },
+                    };
+                    boost_sw.draw(canvas, DipRect::new(card.x + pad, py, rw, 28.0), theme, loc)?;
+                    py += 34.0;
+
+                    let cpu_limits_sw = SettingSwitchRow {
+                        title: ctx.tr(StringKey::Game_Override_CPU_Limits).to_string(),
+                        icon_key: Some("Lucide.Cpu"),
+                        warning_tooltip: None,
+                        switch: RectangularSwitch {
+                            checked: self.editor.draft.cpu_pl1_watts.is_some()
+                                || self.editor.draft.cpu_pl2_watts.is_some(),
+                            on_text: None,
+                            off_text: None,
+                            state: Default::default(),
+                            automation_id: "GameConfiguration.OverrideCpuLimitsSwitch".to_string(),
+                        },
+                    };
+                    cpu_limits_sw.draw(
                         canvas,
-                        DipRect::new(card.x + pad, card.y + pad + 40.0, rw, 22.0),
-                        DipRect::new(card.x + pad, card.y + pad + 62.0, rw, 30.0),
+                        DipRect::new(card.x + pad, py, rw, 28.0),
                         theme,
                         loc,
                     )?;
-                    self.pl2_row.slider.draw(
+                    py += 32.0;
+
+                    let mut pl1 = self.pl1_row.slider.clone();
+                    pl1.title = ctx.tr(StringKey::Sustained_Long_Power_PL1).to_string();
+                    pl1.draw(
                         canvas,
-                        DipRect::new(card.x + pad, card.y + pad + 98.0, rw, 22.0),
-                        DipRect::new(card.x + pad, card.y + pad + 120.0, rw, 30.0),
+                        DipRect::new(card.x + pad, py, rw, 20.0),
+                        DipRect::new(card.x + pad, py + 20.0, rw, 28.0),
                         theme,
                         loc,
                     )?;
+                    py += 50.0;
+
+                    let mut pl2 = self.pl2_row.slider.clone();
+                    pl2.title = ctx.tr(StringKey::Burst_Peak_Power_PL2).to_string();
+                    pl2.draw(
+                        canvas,
+                        DipRect::new(card.x + pad, py, rw, 20.0),
+                        DipRect::new(card.x + pad, py + 20.0, rw, 28.0),
+                        theme,
+                        loc,
+                    )?;
+                    py += 52.0;
+
+                    let tau_fmt = TextFormatKey::new(
+                        TypographyTokens::FONT_FAMILY,
+                        TypographyTokens::FONT_SIZE_CAPTION,
+                        TextWeight::Normal,
+                        loc,
+                    )
+                    .with_tabular(true)
+                    .with_align(TextAlign::Leading, VerticalAlign::Center);
+                    let tau_text = match self.editor.draft.cpu_tau_seconds {
+                        Some(s) => format!("{}: {s} s", ctx.tr(StringKey::Turbo_Time_Limit_Tau)),
+                        None => format!("{}: —", ctx.tr(StringKey::Turbo_Time_Limit_Tau)),
+                    };
+                    canvas.draw_text(
+                        &tau_text,
+                        DipRect::new(card.x + pad, py, rw, 18.0),
+                        &tau_fmt,
+                        theme.text_secondary,
+                        None,
+                    )?;
+                    py += 22.0;
+
+                    let gpu_sw = SettingSwitchRow {
+                        title: ctx.tr(StringKey::Game_Override_GPU_Limit).to_string(),
+                        icon_key: Some("Lucide.CircuitBoard"),
+                        warning_tooltip: None,
+                        switch: RectangularSwitch {
+                            checked: self.editor.draft.gpu_power_limit_watts.is_some(),
+                            on_text: None,
+                            off_text: None,
+                            state: Default::default(),
+                            automation_id: "GameConfiguration.OverrideGpuLimitSwitch".to_string(),
+                        },
+                    };
+                    gpu_sw.draw(canvas, DipRect::new(card.x + pad, py, rw, 28.0), theme, loc)?;
+                    py += 34.0;
+
+                    let fan_hdr_fmt = TextFormatKey::new(
+                        TypographyTokens::FONT_FAMILY,
+                        TypographyTokens::FONT_SIZE_BODY,
+                        TextWeight::Medium,
+                        loc,
+                    )
+                    .with_align(TextAlign::Leading, VerticalAlign::Center);
+                    canvas.draw_text(
+                        ctx.tr(StringKey::Game_Override_Fan_Control),
+                        DipRect::new(card.x + pad, py, rw, 20.0),
+                        &fan_hdr_fmt,
+                        theme.text_primary,
+                        None,
+                    )?;
+                    py += 24.0;
+
                     let fan_tabs = SegmentedTabs {
                         labels: vec![
                             ctx.tr(StringKey::Auto).to_string(),
@@ -519,12 +806,7 @@ impl HwViewSurface for GameConfigView {
                         gap_dip: 0.0,
                         states: vec![Default::default(); 3],
                     };
-                    fan_tabs.draw(
-                        canvas,
-                        DipRect::new(card.x + pad, card.y + pad + 162.0, rw, 38.0),
-                        theme,
-                        loc,
-                    )?;
+                    fan_tabs.draw(canvas, DipRect::new(card.x + pad, py, rw, 38.0), theme, loc)?;
                 }
             }
         }

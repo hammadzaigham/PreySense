@@ -14,7 +14,7 @@ use preysense_ui::renderer::{
 };
 use preysense_ui::theme::{Rgba, SpacingTokens, ThemeTokens, TypographyTokens};
 use preysense_ui::uia::{UiaControlKind, UiaNodeSnapshot, UiaRangeState, UiaTreeStore};
-use preysense_ui::window::{BackdropMode, WindowConfig};
+use preysense_ui::window::{BackdropMode, MouseButton, WindowConfig};
 
 use crate::game_config_state::GameConfigDraft;
 use crate::window_specs::{WindowSurfaceId, WindowSurfaceSpec, spec_for};
@@ -325,6 +325,54 @@ pub trait HwViewSurface {
         bounds: DipRect,
         ctx: &HwViewContext,
     ) -> Result<(), RenderError>;
+
+    /// Handles pointer motion in window DIP coordinates. Return `true` to repaint.
+    fn handle_pointer_move(
+        &mut self,
+        _pt: DipPoint,
+        _bounds: DipRect,
+        _ctx: &HwViewContext,
+    ) -> bool {
+        false
+    }
+
+    /// Handles pointer press in window DIP coordinates. Return `true` to repaint.
+    fn handle_pointer_down(
+        &mut self,
+        _pt: DipPoint,
+        _button: MouseButton,
+        _bounds: DipRect,
+        _ctx: &HwViewContext,
+    ) -> bool {
+        false
+    }
+
+    /// Handles pointer release in window DIP coordinates. Return `true` to repaint.
+    fn handle_pointer_up(
+        &mut self,
+        _pt: DipPoint,
+        _button: MouseButton,
+        _bounds: DipRect,
+        _ctx: &HwViewContext,
+    ) -> bool {
+        false
+    }
+
+    /// Handles mouse-wheel scrolling in window DIP coordinates. Return `true` to repaint.
+    fn handle_mouse_wheel(
+        &mut self,
+        _pt: DipPoint,
+        _delta_notches: f32,
+        _bounds: DipRect,
+        _ctx: &HwViewContext,
+    ) -> bool {
+        false
+    }
+
+    /// Handles virtual-key press. Return `true` to repaint.
+    fn handle_key_down(&mut self, _vk: u16, _ctx: &HwViewContext) -> bool {
+        false
+    }
 
     /// Invoked whenever the window hides or closes so lazy caches/timers/surfaces drop.
     fn on_hidden(&mut self) {}
