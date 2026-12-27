@@ -207,7 +207,7 @@ impl HidTransportOpener for FakeHidOpener {
         &self,
         _name: &str,
         _timeout: Duration,
-    ) -> Result<Option<Box<dyn Send>>, LightingDeviceError> {
+    ) -> Result<Option<Box<dyn std::any::Any>>, LightingDeviceError> {
         self.mutex_lookups.fetch_add(1, Ordering::Relaxed);
         match self.mutex_result.lock().unwrap().clone() {
             Some(Ok(true)) => Ok(Some(Box::new(()))),
@@ -503,8 +503,17 @@ fn sha256_stable_id_and_config_validation() {
     assert_eq!(stable_id_hex16("test").len(), 16);
     assert_eq!(hid_path_hash12("PATH"), hid_path_hash12("path"));
     assert_eq!(hid_path_hash12("path").len(), 12);
-    // Known FIPS 180-4 prefix of SHA-256("abc") = BA7816BF8F01CFEA...
+    // Known FIPS 180-4 SHA-256 prefixes across empty, single-block, and multi-block padding boundaries.
+    assert_eq!(stable_id_hex16(""), "E3B0C44298FC1C14");
     assert_eq!(stable_id_hex16("abc"), "BA7816BF8F01CFEA");
+    assert_eq!(
+        stable_id_hex16("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+        "248D6A61D20638B8"
+    );
+    assert_eq!(stable_id_hex16(&"a".repeat(55)), "9F4390F8D30C2DD9");
+    assert_eq!(stable_id_hex16(&"a".repeat(56)), "B35439A4AC6F0948");
+    assert_eq!(stable_id_hex16(&"a".repeat(64)), "FFE054FE7AE0CB6D");
+    assert_eq!(stable_id_hex16(&"a".repeat(120)), "2F3D335432C70B58");
 
     let mut cfg = DeviceLightingConfig::default();
     assert!(validate_device_lighting_config(&cfg).is_ok());
@@ -1408,6 +1417,286 @@ fn windows_hid_cap_struct_layouts_match_72_byte_abi() {
     };
     assert_eq!(std::mem::size_of::<HIDP_VALUE_CAPS>(), 72);
     assert_eq!(std::mem::size_of::<HIDP_BUTTON_CAPS>(), 72);
+    assert_eq!(std::mem::offset_of!(HIDP_VALUE_CAPS, UsagePage), 0);
+    assert_eq!(std::mem::offset_of!(HIDP_VALUE_CAPS, ReportID), 2);
+    assert_eq!(std::mem::offset_of!(HIDP_BUTTON_CAPS, UsagePage), 0);
+    assert_eq!(std::mem::offset_of!(HIDP_BUTTON_CAPS, ReportID), 2);
+}
+
+#[test]
+fn acer_ec_keyboard_rolls_back_psee_on_partial_write_failure() {
+    let mem = Arc::new(FakePhysMem::default());
+    mem.bytes
+        .lock()
+        .unwrap()
+        .insert(AcerEcLightingProtocol::CLUBMAN_PSEE_PHYSICAL_ADDRESS, 0x00);
+    let ec_tx = Arc::new(FakeEcTransport::default());
+    // Reject SetGamingRgbKb after SetGamingLED and SetGamingKBBacklight already succeeded.
+    *ec_tx.reject_method.lock().unwrap() = Some("SetGamingRgbKb".into());
+
+    let caps = AcerEcLightingCapabilities {
+        major: 2,
+        minor: 91,
+        keyboard: true,
+        lightbars: false,
+        keyboard_zone_count: 4,
+    };
+    let kb = AcerEcLightingDevice::new(
+        caps,
+        0,
+        4,
+        EcWmiSchema::default(),
+        ec_tx.clone(),
+        Some(mem.clone()),
+        true,
+        false,
+        Some(Arc::new(FakeTiming::default())),
+    )
+    .unwrap();
+    kb.reset_platform_enablement_verification();
+
+    // First failed apply_colors did not previously own PSEE -> bit 4 must roll back to 0x00.
+    assert!(matches!(
+        kb.apply_colors(&[0xFF, 0, 0, 0], 100),
+        Err(LightingDeviceError::Rejected(_))
+    ));
+    assert_eq!(
+        mem.read_physical_byte(AcerEcLightingProtocol::CLUBMAN_PSEE_PHYSICAL_ADDRESS),
+        Some(0x00)
+    );
+    assert!(!kb.verify_psee_readback().verified);
+
+    // First failed apply_mode also rolls back PSEE when not previously owned.
+    *ec_tx.reject_method.lock().unwrap() = Some("SetGamingKBBacklight".into());
+    assert!(matches!(
+        kb.apply_mode(1, 5, 100, 0, 10, 20, 30),
+        Err(LightingDeviceError::Rejected(_))
+    ));
+    assert_eq!(
+        mem.read_physical_byte(AcerEcLightingProtocol::CLUBMAN_PSEE_PHYSICAL_ADDRESS),
+        Some(0x00)
+    );
+
+    // Once a write succeeds and establishes ownership, a later transient failure keeps bit 4 until dispose.
+    *ec_tx.reject_method.lock().unwrap() = None;
+    kb.apply_colors(&[0xFF, 0, 0, 0], 100).unwrap();
+    assert_eq!(
+        mem.read_physical_byte(AcerEcLightingProtocol::CLUBMAN_PSEE_PHYSICAL_ADDRESS),
+        Some(AcerEcLightingProtocol::CLUBMAN_PSEE_BIT_MASK)
+    );
+    *ec_tx.reject_method.lock().unwrap() = Some("SetGamingRgbKb".into());
+    assert!(kb.apply_colors(&[0x00FF00, 0, 0, 0], 100).is_err());
+    assert_eq!(
+        mem.read_physical_byte(AcerEcLightingProtocol::CLUBMAN_PSEE_PHYSICAL_ADDRESS),
+        Some(AcerEcLightingProtocol::CLUBMAN_PSEE_BIT_MASK)
+    );
+    kb.dispose();
+    assert_eq!(
+        mem.read_physical_byte(AcerEcLightingProtocol::CLUBMAN_PSEE_PHYSICAL_ADDRESS),
+        Some(0x00)
+    );
+}
+
+#[test]
+fn pipe_client_guards_oversized_chunk_and_controller_off_identity_mismatch() {
+    #[derive(Debug)]
+    struct OversizedChunkSession;
+    impl PipeSession for OversizedChunkSession {
+        fn write_all(&mut self, _data: &[u8]) -> Result<(), LightingDeviceError> {
+            Ok(())
+        }
+        fn read_chunk(&mut self, buf: &mut [u8]) -> Result<(usize, bool), LightingDeviceError> {
+            Ok((buf.len() + 1, true))
+        }
+    }
+    #[derive(Debug)]
+    struct OversizedChunkTransport;
+    impl PipeTransport for OversizedChunkTransport {
+        fn connect(
+            &self,
+            _pipe_name: &str,
+            _timeout: Duration,
+        ) -> Result<Box<dyn PipeSession>, LightingDeviceError> {
+            Ok(Box::new(OversizedChunkSession))
+        }
+        fn is_service_running(&self, _service_name: &str) -> bool {
+            true
+        }
+    }
+
+    let bad_client = AcerLightingPipeClient::new(Arc::new(OversizedChunkTransport), None).unwrap();
+    assert!(matches!(
+        bad_client.get_device_count(),
+        Err(LightingDeviceError::Io(_))
+    ));
+
+    // Controller pipe apply_off rejects same-name device with mismatched device_type or LED count.
+    let pipe = Arc::new(FakePipeTransport::new(true));
+    pipe.push_response(&[&1i32.to_le_bytes()]);
+    let initial = make_device_info_blocks("Predator Bar", 7, &[("Static", 2, 0x40, 0, 50)]);
+    let initial_refs: Vec<&[u8]> = initial.iter().map(Vec::as_slice).collect();
+    pipe.push_response(&initial_refs);
+    pipe.push_response(&[&2i32.to_le_bytes(), &[0u8; 8]]);
+
+    let controller = OemLightingController::new(LightingControllerBackends {
+        pipe_transport: Some(pipe.clone()),
+        ..Default::default()
+    });
+    let devs = controller.discover(false).unwrap();
+    assert_eq!(devs.len(), 1);
+    let dev_id = devs[0].id.clone();
+
+    // Hotplug swap: same name, different device_type (5 instead of 7).
+    let wrong_type = make_device_info_blocks("Predator Bar", 5, &[("Static", 2, 0x40, 0, 50)]);
+    let wrong_type_refs: Vec<&[u8]> = wrong_type.iter().map(Vec::as_slice).collect();
+    pipe.push_response(&wrong_type_refs);
+    pipe.push_response(&[&2i32.to_le_bytes(), &[0u8; 8]]);
+    let off_cfg = DeviceLightingConfig {
+        enabled: false,
+        ..Default::default()
+    };
+    assert!(matches!(
+        controller.apply(&dev_id, &off_cfg),
+        Err(LightingDeviceError::Io(_))
+    ));
+
+    // Valid Static-only device off call sends SetDeviceMode(0) and does NOT send SetDeviceLeds.
+    pipe.requests.lock().unwrap().clear();
+    pipe.push_response(&initial_refs);
+    pipe.push_response(&[&2i32.to_le_bytes(), &[0u8; 8]]);
+    pipe.push_response(&[&0i32.to_le_bytes()]);
+    assert!(!controller.apply(&dev_id, &off_cfg).unwrap());
+    let reqs = pipe.requests.lock().unwrap().clone();
+    assert_eq!(reqs.len(), 3); // GetDeviceInfo + GetDeviceLeds + SetDeviceMode only
+    assert_eq!(u16::from_le_bytes([reqs[2][0], reqs[2][1]]), 2);
+}
+
+#[test]
+fn enek_client_backs_off_missing_split_logo_without_re_enumerating() {
+    #[derive(Debug)]
+    struct CountingOpener {
+        inner: FakeHidOpener,
+        enums: AtomicUsize,
+    }
+    impl HidTransportOpener for CountingOpener {
+        fn enumerate_paths(&self) -> Result<Vec<String>, LightingDeviceError> {
+            self.enums.fetch_add(1, Ordering::Relaxed);
+            self.inner.enumerate_paths()
+        }
+        fn inspect_collection(
+            &self,
+            path: &str,
+        ) -> Result<Option<HidCollectionMetadata>, LightingDeviceError> {
+            self.inner.inspect_collection(path)
+        }
+        fn open_collection(
+            &self,
+            path: &str,
+            writable: bool,
+        ) -> Result<Box<dyn HidReportTransport>, LightingDeviceError> {
+            self.inner.open_collection(path, writable)
+        }
+    }
+
+    let kb_path = r"\\?\hid#enek5130#col01".to_string();
+    let opener = Arc::new(CountingOpener {
+        inner: FakeHidOpener::default(),
+        enums: AtomicUsize::new(0),
+    });
+    opener.inner.paths.lock().unwrap().push(kb_path.clone());
+    opener.inner.meta.lock().unwrap().insert(
+        kb_path.clone(),
+        HidCollectionMetadata {
+            path: kb_path.clone(),
+            usage_page: EnekRgbProtocol::EXPECTED_USAGE_PAGE,
+            feature_report_len: EnekRgbProtocol::REPORT_LENGTH,
+            has_report_a1: true,
+            has_report_a4: true,
+            ..Default::default()
+        },
+    );
+    opener.inner.log.lock().unwrap().feature_replies.insert(
+        (kb_path, EnekRgbProtocol::ATTRIBUTE_REPORT_ID),
+        vec![0xA1, 1, 0x21, 0, 0, 0, 0, 0, 0, 0, 0],
+    );
+
+    let timing = Arc::new(FakeTiming::default());
+    let enek = EnekRgbClient::new(opener.clone(), Some(timing.clone()));
+    assert!(enek.is_keyboard_available());
+    let after_kb = opener.enums.load(Ordering::Relaxed);
+
+    // Logo is absent while keyboard is open: must return false and back off for 1000 ms.
+    assert!(!enek.is_logo_available());
+    assert_eq!(opener.enums.load(Ordering::Relaxed), after_kb + 1);
+    assert!(!enek.is_logo_available());
+    assert_eq!(opener.enums.load(Ordering::Relaxed), after_kb + 1);
+
+    timing.advance(1000);
+    assert!(!enek.is_logo_available());
+    assert_eq!(opener.enums.load(Ordering::Relaxed), after_kb + 2);
+}
+
+#[test]
+fn acer_hid_rejects_out_of_range_led_count() {
+    let opener = FakeHidOpener::default();
+    let widths = acer_hid_widths().remove(&0xA4).unwrap();
+    for bad_count in [0usize, 17usize] {
+        let res = AcerHidLightingDevice::new(
+            r"\\?\hid#kyd100#col01",
+            opener
+                .open_collection(r"\\?\hid#kyd100#col01", false)
+                .unwrap(),
+            11,
+            widths.clone(),
+            AcerHidLightingBaseInfo {
+                target: 0x21,
+                version: 1,
+                maximum_speed: 10,
+                led_count: bad_count,
+                effect_mask: 0x02,
+            },
+        );
+        assert!(matches!(res, Err(LightingDeviceError::InvalidArgument(_))));
+    }
+}
+
+#[test]
+fn key_event_ring_concurrent_spsc_preserves_order_and_bounded_len() {
+    const TOTAL: usize = 2000;
+    let ring = Arc::new(KeyEventRing::new());
+    let producer_ring = Arc::clone(&ring);
+    let producer = std::thread::spawn(move || {
+        let mut pushed = 0usize;
+        while pushed < TOTAL {
+            let ev = KeyHookEvent {
+                scan_code: (pushed & 0xFFFF) as u16,
+                vk_code: pushed as u32,
+                extended: (pushed & 1) != 0,
+                is_up: (pushed & 2) != 0,
+            };
+            if producer_ring.try_push(ev) {
+                pushed += 1;
+            } else {
+                std::thread::yield_now();
+            }
+        }
+    });
+
+    let mut received = 0usize;
+    while received < TOTAL {
+        assert!(ring.len() <= KEY_EVENT_RING_CAPACITY);
+        if let Some(ev) = ring.try_pop() {
+            assert_eq!(ev.vk_code, received as u32);
+            assert_eq!(ev.scan_code, (received & 0xFFFF) as u16);
+            assert_eq!(ev.extended, (received & 1) != 0);
+            assert_eq!(ev.is_up, (received & 2) != 0);
+            received += 1;
+        } else {
+            std::thread::yield_now();
+        }
+    }
+    producer.join().unwrap();
+    assert!(ring.is_empty());
 }
 
 #[cfg(windows)]

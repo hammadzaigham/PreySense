@@ -549,11 +549,14 @@ pub trait HidTransportOpener: Send + Sync + fmt::Debug {
     ) -> Result<Box<dyn HidReportTransport>, LightingDeviceError>;
     /// Attempts to acquire a named cross-process vendor mutex (e.g. `Global\ECHIDFeatureVID_04F2&PID_XXXX`).
     /// Returns `Ok(Some(guard))` if acquired, `Ok(None)` if the mutex does not exist, or `Err(Busy)` on timeout.
+    ///
+    /// The guard is intentionally not required to be `Send` because Win32 mutexes are thread-owned
+    /// and must be released on the acquiring thread.
     fn acquire_vendor_mutex(
         &self,
         _name: &str,
         _timeout: Duration,
-    ) -> Result<Option<Box<dyn Send>>, LightingDeviceError> {
+    ) -> Result<Option<Box<dyn std::any::Any>>, LightingDeviceError> {
         Ok(None)
     }
 }
@@ -1027,6 +1030,11 @@ impl AcerLightingPipeClient {
             if read == 0 {
                 return Err(LightingDeviceError::Io(
                     "Acer lighting service closed the pipe.".into(),
+                ));
+            }
+            if read > chunk.len() {
+                return Err(LightingDeviceError::Io(
+                    "Acer lighting service pipe read exceeded buffer length.".into(),
                 ));
             }
             let new_len = message.len().saturating_add(read);
@@ -1747,34 +1755,51 @@ impl AcerEcLightingDevice {
         }
 
         if self.is_keyboard() {
-            let first_visible =
-                st.awaiting_visible_frame && brightness > 0 && colors.iter().any(|&c| c != 0);
-            if first_visible {
-                st.psee_verified_applied = false;
-            }
-            self.ensure_keyboard_ready_locked(&mut st, commit_multiple_rounds || first_visible);
-            let mask_payload = encode_kb_led_mask_payload(
-                self.capabilities.major,
-                self.capabilities.minor,
-                colors,
-                self.schema.led_mask_as_u64,
-            )?;
-            let bri_pkt = AcerEcLightingProtocol::create_keyboard_brightness(brightness).to_vec();
+            let was_owned = st.psee_owned_by_us;
+            let was_awaiting_write = st.awaiting_keyboard_write;
+            let result = (|| -> Result<(), LightingDeviceError> {
+                let first_visible =
+                    st.awaiting_visible_frame && brightness > 0 && colors.iter().any(|&c| c != 0);
+                if first_visible {
+                    st.psee_verified_applied = false;
+                }
+                self.ensure_keyboard_ready_locked(&mut st, commit_multiple_rounds || first_visible);
+                let mask_payload = encode_kb_led_mask_payload(
+                    self.capabilities.major,
+                    self.capabilities.minor,
+                    colors,
+                    self.schema.led_mask_as_u64,
+                )?;
+                let bri_pkt =
+                    AcerEcLightingProtocol::create_keyboard_brightness(brightness).to_vec();
 
-            self.write_keyboard_zones(&mask_payload, &bri_pkt, colors)?;
-            st.awaiting_keyboard_write = false;
-            if self.requires_psee_enable && (commit_multiple_rounds || first_visible) {
-                let reenabled = self.verify_psee_after_wmi_write_locked(&mut st);
-                if first_visible && reenabled {
-                    // EC can ignore colors received while PSEE was disabled; replay once.
-                    self.write_keyboard_zones(&mask_payload, &bri_pkt, colors)?;
-                    st.awaiting_keyboard_write = self.verify_psee_after_wmi_write_locked(&mut st);
+                self.write_keyboard_zones(&mask_payload, &bri_pkt, colors)?;
+                if self.requires_psee_enable && (commit_multiple_rounds || first_visible) {
+                    let reenabled = self.verify_psee_after_wmi_write_locked(&mut st);
+                    if first_visible && reenabled {
+                        // EC can ignore colors received while PSEE was disabled; replay once.
+                        self.write_keyboard_zones(&mask_payload, &bri_pkt, colors)?;
+                        st.awaiting_keyboard_write =
+                            self.verify_psee_after_wmi_write_locked(&mut st);
+                    } else {
+                        st.awaiting_keyboard_write = false;
+                    }
+                } else {
+                    st.awaiting_keyboard_write = false;
+                }
+                if first_visible {
+                    st.awaiting_visible_frame = false;
+                }
+                Ok(())
+            })();
+            if result.is_err() {
+                st.awaiting_keyboard_write = was_awaiting_write;
+                st.psee_verified_applied = false;
+                if !was_owned {
+                    self.restore_psee_locked(&mut st);
                 }
             }
-            if first_visible {
-                st.awaiting_visible_frame = false;
-            }
-            return Ok(());
+            return result;
         }
 
         if self.is_logo() {
@@ -1862,27 +1887,39 @@ impl AcerEcLightingDevice {
         }
 
         if self.is_keyboard() {
-            self.ensure_keyboard_ready_locked(&mut st, true);
-            if self.schema.led_mask_as_u64 && self.led_count > 0 {
-                let all_enabled = vec![1u32; self.led_count.min(4)];
-                let mask = encode_kb_led_mask_payload(
-                    self.capabilities.major,
-                    self.capabilities.minor,
-                    &all_enabled,
-                    true,
-                )?;
-                self.invoke_checked("SetGamingLED", mask)?;
+            let was_owned = st.psee_owned_by_us;
+            let was_awaiting_write = st.awaiting_keyboard_write;
+            let result = (|| -> Result<(), LightingDeviceError> {
+                self.ensure_keyboard_ready_locked(&mut st, true);
+                if self.schema.led_mask_as_u64 && self.led_count > 0 {
+                    let all_enabled = vec![1u32; self.led_count.min(4)];
+                    let mask = encode_kb_led_mask_payload(
+                        self.capabilities.major,
+                        self.capabilities.minor,
+                        &all_enabled,
+                        true,
+                    )?;
+                    self.invoke_checked("SetGamingLED", mask)?;
+                }
+                let pkt = AcerEcLightingProtocol::create_keyboard_mode(
+                    mode, speed, brightness, direction, red, green, blue,
+                )
+                .to_vec();
+                self.invoke_checked("SetGamingKBBacklight", EcWmiPayload::Bytes(pkt))?;
+                if self.requires_psee_enable {
+                    let _ = self.verify_psee_after_wmi_write_locked(&mut st);
+                }
+                st.awaiting_keyboard_write = false;
+                Ok(())
+            })();
+            if result.is_err() {
+                st.awaiting_keyboard_write = was_awaiting_write;
+                st.psee_verified_applied = false;
+                if !was_owned {
+                    self.restore_psee_locked(&mut st);
+                }
             }
-            let pkt = AcerEcLightingProtocol::create_keyboard_mode(
-                mode, speed, brightness, direction, red, green, blue,
-            )
-            .to_vec();
-            self.invoke_checked("SetGamingKBBacklight", EcWmiPayload::Bytes(pkt))?;
-            if self.requires_psee_enable {
-                let _ = self.verify_psee_after_wmi_write_locked(&mut st);
-            }
-            st.awaiting_keyboard_write = false;
-            return Ok(());
+            return result;
         }
 
         if self.is_logo() {
@@ -2502,6 +2539,12 @@ impl AcerHidLightingDevice {
         update_widths: HashMap<u16, usize>,
         info: AcerHidLightingBaseInfo,
     ) -> Result<Self, LightingDeviceError> {
+        if info.led_count == 0 || info.led_count > 16 {
+            return Err(LightingDeviceError::InvalidArgument(format!(
+                "Acer HID led_count {} out of range 1..=16",
+                info.led_count
+            )));
+        }
         // Validate descriptor widths before exposing a writable target.
         let _ = AcerHidLightingProtocol::create_update_report(
             report_length,
@@ -3662,7 +3705,7 @@ impl OemUsbLightingDevice {
     fn try_acquire_acer_mutex(
         &self,
         inner: &mut OemUsbInner,
-    ) -> Result<Option<Box<dyn Send>>, LightingDeviceError> {
+    ) -> Result<Option<Box<dyn std::any::Any>>, LightingDeviceError> {
         if self.family != OemUsbKeyboardFamily::Acer || inner.mutex_inaccessible {
             return Ok(None);
         }
@@ -4095,14 +4138,26 @@ impl EnekRgbClient {
         }
         let now = self.timing.now_ms();
         if !inner.force_enumerate && now < inner.next_enumerate_ms {
-            return kb_open || logo_open;
+            return if require_kb && !require_logo {
+                kb_open
+            } else if require_logo && !require_kb {
+                logo_open
+            } else {
+                kb_open || logo_open
+            };
         }
         inner.force_enumerate = false;
 
         let selection = self.find_compatible_enek_devices();
         if selection.keyboard.is_none() && selection.cover_logo.is_none() {
             inner.next_enumerate_ms = now.saturating_add(Self::ENUMERATE_BACKOFF_MS);
-            return kb_open || logo_open;
+            return if require_kb && !require_logo {
+                kb_open
+            } else if require_logo && !require_kb {
+                logo_open
+            } else {
+                kb_open || logo_open
+            };
         }
 
         let same_path = !kb_open
@@ -4146,13 +4201,25 @@ impl EnekRgbClient {
             }
         }
 
-        let any_open = has_open_handle(&inner.keyboard) || has_open_handle(&inner.logo);
-        inner.next_enumerate_ms = if any_open {
-            0
+        let kb_open_after = has_open_handle(&inner.keyboard);
+        let logo_open_after = if inner.handles_shared {
+            kb_open_after
         } else {
-            now.saturating_add(Self::ENUMERATE_BACKOFF_MS)
+            has_open_handle(&inner.logo)
         };
-        any_open
+        let missing_requested = (need_kb && !kb_open_after) || (need_logo && !logo_open_after);
+        inner.next_enumerate_ms = if missing_requested {
+            now.saturating_add(Self::ENUMERATE_BACKOFF_MS)
+        } else {
+            0
+        };
+        if require_kb && !require_logo {
+            kb_open_after
+        } else if require_logo && !require_kb {
+            logo_open_after
+        } else {
+            kb_open_after || logo_open_after
+        }
     }
 
     fn find_compatible_enek_devices(&self) -> EnekTargetSelection {
@@ -5545,12 +5612,17 @@ impl OemLightingController {
                                         read_brightness: None,
                                         apply_off: Some(Box::new(move || {
                                             let live = client_off.get_device_info(idx)?;
-                                            if live.name != expected_name_off {
+                                            let live_colors = client_off.get_device_leds(idx)?;
+                                            if live.name != expected_name_off
+                                                || live.device_type != expected_type
+                                                || live_colors.len() != expected_leds
+                                            {
                                                 return Err(LightingDeviceError::Io(
-                                                    "The lighting device changed identity.".into(),
+                                                    "The lighting device changed identity or LED count.".into(),
                                                 ));
                                             }
                                             let off_mode = direct_value
+                                                .filter(|&v| live.modes.iter().any(|m| m.value == v))
                                                 .or_else(|| {
                                                     live.modes
                                                         .iter()
@@ -5566,10 +5638,15 @@ impl OemLightingController {
                                                     )
                                                 })?;
                                             client_off.set_device_mode(idx, off_mode, 0, 0, 0, 0)?;
-                                            client_off.set_device_leds(
-                                                idx,
-                                                &vec![0u32; expected_leds],
-                                            )
+                                            if direct_value
+                                                .is_some_and(|v| v == off_mode)
+                                            {
+                                                client_off.set_device_leds(
+                                                    idx,
+                                                    &vec![0u32; expected_leds],
+                                                )?;
+                                            }
+                                            Ok(())
                                         })),
                                     },
                                 );
@@ -5934,16 +6011,30 @@ pub fn is_windows_service_running(service_name: &str) -> bool {
 }
 
 /// Owned Win32 named mutex guard (`Global\ECHIDFeatureVID_04F2&PID_XXXX`).
+/// Marked `!Send` because Win32 mutex ownership is bound to the acquiring thread.
 #[cfg(windows)]
-struct Win32MutexGuard(preysense_platform::win32::OwnedHandle);
+struct Win32MutexGuard {
+    handle: preysense_platform::win32::OwnedHandle,
+    _not_send: std::marker::PhantomData<*mut ()>,
+}
+
+#[cfg(windows)]
+impl Win32MutexGuard {
+    const fn new(handle: preysense_platform::win32::OwnedHandle) -> Self {
+        Self {
+            handle,
+            _not_send: std::marker::PhantomData,
+        }
+    }
+}
 
 #[cfg(windows)]
 impl Drop for Win32MutexGuard {
     fn drop(&mut self) {
         use preysense_platform::windows::Win32::System::Threading::ReleaseMutex;
-        // SAFETY: Mutex was acquired by WaitForSingleObject on this guard.
+        // SAFETY: Mutex was acquired by WaitForSingleObject on this thread and cannot be sent across threads.
         unsafe {
-            let _ = ReleaseMutex(self.0.as_raw());
+            let _ = ReleaseMutex(self.handle.as_raw());
         }
     }
 }
@@ -6019,14 +6110,12 @@ impl HidReportTransport for Win32HidReportTransport {
                 "feature report buffer cannot be empty".into(),
             ));
         }
-        // SAFETY: `report` is valid writable memory for `report.len()` bytes.
-        let ok = unsafe {
-            HidD_GetFeature(
-                handle.as_raw(),
-                report.as_mut_ptr().cast(),
-                report.len() as u32,
-            )
-        };
+        let report_len = u32::try_from(report.len()).map_err(|_| {
+            LightingDeviceError::InvalidArgument("feature report buffer exceeds u32::MAX".into())
+        })?;
+        // SAFETY: `report` is valid writable memory for `report_len` bytes.
+        let ok =
+            unsafe { HidD_GetFeature(handle.as_raw(), report.as_mut_ptr().cast(), report_len) };
         if ok == 0 {
             return Err(LightingDeviceError::Io(format!(
                 "HidD_GetFeature failed: {}",
@@ -6046,10 +6135,11 @@ impl HidReportTransport for Win32HidReportTransport {
                 "feature report payload cannot be empty".into(),
             ));
         }
-        // SAFETY: `report` is valid readable memory for `report.len()` bytes.
-        let ok = unsafe {
-            HidD_SetFeature(handle.as_raw(), report.as_ptr().cast(), report.len() as u32)
-        };
+        let report_len = u32::try_from(report.len()).map_err(|_| {
+            LightingDeviceError::InvalidArgument("feature report payload exceeds u32::MAX".into())
+        })?;
+        // SAFETY: `report` is valid readable memory for `report_len` bytes.
+        let ok = unsafe { HidD_SetFeature(handle.as_raw(), report.as_ptr().cast(), report_len) };
         if ok == 0 {
             return Err(LightingDeviceError::Io(format!(
                 "HidD_SetFeature failed: {}",
@@ -6134,11 +6224,22 @@ impl HidTransportOpener for Win32HidTransportOpener {
         if unsafe { HidD_GetAttributes(handle.as_raw(), &mut attrs) } == 0 {
             return Ok(None);
         }
+        struct OwnedPreparsedData(PHIDP_PREPARSED_DATA);
+        impl Drop for OwnedPreparsedData {
+            fn drop(&mut self) {
+                // SAFETY: Balances successful `HidD_GetPreparsedData`.
+                unsafe {
+                    let _ = HidD_FreePreparsedData(self.0);
+                }
+            }
+        }
+
         let mut preparsed = PHIDP_PREPARSED_DATA::default();
-        // SAFETY: Paired with `HidD_FreePreparsedData` below.
+        // SAFETY: Wrapped immediately in `OwnedPreparsedData` so `HidD_FreePreparsedData` always runs.
         if unsafe { HidD_GetPreparsedData(handle.as_raw(), &mut preparsed) } == 0 {
             return Ok(None);
         }
+        let preparsed = OwnedPreparsedData(preparsed);
         let mut meta = HidCollectionMetadata {
             path: path.to_string(),
             vendor_id: attrs.VendorID,
@@ -6146,8 +6247,8 @@ impl HidTransportOpener for Win32HidTransportOpener {
             ..Default::default()
         };
         let mut caps = HIDP_CAPS::default();
-        // SAFETY: `preparsed` was returned by `HidD_GetPreparsedData`.
-        let status = unsafe { HidP_GetCaps(preparsed, &mut caps) };
+        // SAFETY: `preparsed.0` was returned by `HidD_GetPreparsedData`.
+        let status = unsafe { HidP_GetCaps(preparsed.0, &mut caps) };
         if status == HIDP_STATUS_SUCCESS {
             meta.usage = caps.Usage;
             meta.usage_page = caps.UsagePage;
@@ -6159,12 +6260,13 @@ impl HidTransportOpener for Win32HidTransportOpener {
             if v_count > 0 && v_count <= 256 {
                 let mut len = v_count;
                 let mut vcaps = vec![HIDP_VALUE_CAPS::default(); len as usize];
-                // SAFETY: `vcaps` has capacity `len` elements matching `preparsed`.
+                // SAFETY: `vcaps` has capacity `len` elements matching `preparsed.0`.
                 if unsafe {
-                    HidP_GetValueCaps(HidP_Feature, vcaps.as_mut_ptr(), &mut len, preparsed)
+                    HidP_GetValueCaps(HidP_Feature, vcaps.as_mut_ptr(), &mut len, preparsed.0)
                 } == HIDP_STATUS_SUCCESS
                 {
-                    for vc in &vcaps[..len as usize] {
+                    let actual = (len as usize).min(vcaps.len());
+                    for vc in &vcaps[..actual] {
                         if vc.UsagePage == EnekRgbProtocol::EXPECTED_USAGE_PAGE {
                             match vc.ReportID {
                                 EnekRgbProtocol::ATTRIBUTE_REPORT_ID => meta.has_report_a1 = true,
@@ -6177,7 +6279,7 @@ impl HidTransportOpener for Win32HidTransportOpener {
                                 && vc.BitSize <= 32
                                 && vc.BitSize % 8 == 0
                             {
-                                // SAFETY: `!vc.IsRange` guarantees `NotRange` union variant is active.
+                                // SAFETY: `vc.IsRange == 0` guarantees `NotRange` union variant is active.
                                 let usage = unsafe { vc.Anonymous.NotRange.Usage };
                                 let entry =
                                     meta.feature_value_widths.entry(vc.ReportID).or_default();
@@ -6196,12 +6298,13 @@ impl HidTransportOpener for Win32HidTransportOpener {
             if b_count > 0 && b_count <= 256 {
                 let mut len = b_count;
                 let mut bcaps = vec![HIDP_BUTTON_CAPS::default(); len as usize];
-                // SAFETY: `bcaps` has capacity `len` elements matching `preparsed`.
+                // SAFETY: `bcaps` has capacity `len` elements matching `preparsed.0`.
                 if unsafe {
-                    HidP_GetButtonCaps(HidP_Feature, bcaps.as_mut_ptr(), &mut len, preparsed)
+                    HidP_GetButtonCaps(HidP_Feature, bcaps.as_mut_ptr(), &mut len, preparsed.0)
                 } == HIDP_STATUS_SUCCESS
                 {
-                    for bc in &bcaps[..len as usize] {
+                    let actual = (len as usize).min(bcaps.len());
+                    for bc in &bcaps[..actual] {
                         if bc.UsagePage == EnekRgbProtocol::EXPECTED_USAGE_PAGE {
                             match bc.ReportID {
                                 EnekRgbProtocol::ATTRIBUTE_REPORT_ID => meta.has_report_a1 = true,
@@ -6213,10 +6316,7 @@ impl HidTransportOpener for Win32HidTransportOpener {
                 }
             }
         }
-        // SAFETY: Balances successful `HidD_GetPreparsedData`.
-        unsafe {
-            let _ = HidD_FreePreparsedData(preparsed);
-        }
+        drop(preparsed);
         Ok((status == HIDP_STATUS_SUCCESS).then_some(meta))
     }
 
@@ -6232,10 +6332,10 @@ impl HidTransportOpener for Win32HidTransportOpener {
         &self,
         name: &str,
         timeout: Duration,
-    ) -> Result<Option<Box<dyn Send>>, LightingDeviceError> {
+    ) -> Result<Option<Box<dyn std::any::Any>>, LightingDeviceError> {
         use preysense_platform::win32::{OwnedHandle, to_wide_null};
         use preysense_platform::windows::Win32::Foundation::{
-            ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, WAIT_ABANDONED, WAIT_OBJECT_0,
+            ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
         };
         use preysense_platform::windows::Win32::System::Threading::{
             OpenMutexW, SYNCHRONIZATION_ACCESS_RIGHTS, WaitForSingleObject,
@@ -6255,11 +6355,10 @@ impl HidTransportOpener for Win32HidTransportOpener {
         } {
             Ok(h) => h,
             Err(e) => {
-                let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32;
-                if code == ERROR_FILE_NOT_FOUND.0 {
+                if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() {
                     return Ok(None);
                 }
-                if code == ERROR_ACCESS_DENIED.0 {
+                if e.code() == ERROR_ACCESS_DENIED.to_hresult() {
                     return Err(LightingDeviceError::Io("access denied".into()));
                 }
                 return Err(LightingDeviceError::Io(format!("OpenMutexW: {e}")));
@@ -6272,11 +6371,17 @@ impl HidTransportOpener for Win32HidTransportOpener {
         // SAFETY: `handle` is a valid mutex handle.
         let wait = unsafe { WaitForSingleObject(handle.as_raw(), ms) };
         if wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED {
-            Ok(Some(Box::new(Win32MutexGuard(handle))))
-        } else {
+            Ok(Some(Box::new(Win32MutexGuard::new(handle))))
+        } else if wait == WAIT_TIMEOUT {
             Err(LightingDeviceError::Busy(
                 "Acer USB lighting mutex busy.".into(),
             ))
+        } else {
+            Err(LightingDeviceError::Io(format!(
+                "WaitForSingleObject(mutex) failed (status=0x{:08X}): {}",
+                wait.0,
+                std::io::Error::last_os_error()
+            )))
         }
     }
 }

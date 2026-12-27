@@ -144,8 +144,9 @@ impl KeyEventRing {
     }
 
     pub fn len(&self) -> usize {
-        let head = self.head.load(Ordering::Acquire);
+        // Load `tail` before `head` so a concurrent pop cannot make `head - tail` underflow to `usize::MAX`.
         let tail = self.tail.load(Ordering::Acquire);
+        let head = self.head.load(Ordering::Acquire);
         head.wrapping_sub(tail).min(KEY_EVENT_RING_CAPACITY)
     }
 
@@ -358,9 +359,20 @@ impl WindowsKeyHook {
         use preysense_platform::windows::Win32::System::LibraryLoader::GetModuleHandleW;
         use preysense_platform::windows::Win32::System::Threading::GetCurrentThreadId;
         use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
-            DispatchMessageW, GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, SetWindowsHookExW,
-            TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_QUIT,
+            DispatchMessageW, GetMessageW, HHOOK, MSG, PM_NOREMOVE, PeekMessageW,
+            SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_QUIT,
         };
+
+        struct OwnedHook(HHOOK);
+        impl Drop for OwnedHook {
+            fn drop(&mut self) {
+                HOOK_ACCEPTING.store(false, Ordering::Release);
+                // SAFETY: `self.0` was installed on this thread and is unhooked exactly once here.
+                unsafe {
+                    let _ = UnhookWindowsHookEx(self.0);
+                }
+            }
+        }
 
         let slot = HookSlotGuard::try_acquire().ok_or(KeyHookError::AlreadyActive)?;
         HOOK_RING.clear();
@@ -404,6 +416,7 @@ impl WindowsKeyHook {
                         return;
                     }
                 };
+                let _hook = OwnedHook(hook);
                 let _ = ready_tx.send(Ok(tid));
 
                 // Pump messages until WM_QUIT is posted during Drop.
@@ -418,12 +431,6 @@ impl WindowsKeyHook {
                         let _ = TranslateMessage(&msg);
                         DispatchMessageW(&msg);
                     }
-                }
-
-                HOOK_ACCEPTING.store(false, Ordering::Release);
-                // SAFETY: `hook` was installed on this thread and is unhooked exactly once here.
-                unsafe {
-                    let _ = UnhookWindowsHookEx(hook);
                 }
             }) {
             Ok(t) => t,
@@ -487,17 +494,32 @@ impl WindowsKeyHook {
         self.active = false;
         #[cfg(windows)]
         {
-            use preysense_platform::windows::Win32::Foundation::{LPARAM, WPARAM};
+            use preysense_platform::windows::Win32::Foundation::{
+                ERROR_INVALID_THREAD_ID, ERROR_NOT_ENOUGH_QUOTA, LPARAM, WPARAM,
+            };
             use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
                 PostThreadMessageW, WM_QUIT,
             };
 
             HOOK_ACCEPTING.store(false, Ordering::Release);
             if self.thread_id != 0 {
-                // SAFETY: `thread_id` belongs to our hook thread whose message queue was
-                // initialized before `ready_tx.send`.
-                let _ =
-                    unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) };
+                for attempt in 0..10 {
+                    // SAFETY: `thread_id` belongs to our hook thread whose message queue was
+                    // initialized before `ready_tx.send`.
+                    let res = unsafe {
+                        PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0))
+                    };
+                    match res {
+                        Ok(()) => break,
+                        Err(e) if e.code() == ERROR_INVALID_THREAD_ID.to_hresult() => break,
+                        Err(e)
+                            if e.code() == ERROR_NOT_ENOUGH_QUOTA.to_hresult() && attempt < 9 =>
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(1));
+                        }
+                        Err(_) => break,
+                    }
+                }
             }
             if let Some(handle) = self.thread.take() {
                 let _ = handle.join();
@@ -533,13 +555,13 @@ unsafe extern "system" fn low_level_keyboard_proc(
     lparam: preysense_platform::windows::Win32::Foundation::LPARAM,
 ) -> preysense_platform::windows::Win32::Foundation::LRESULT {
     use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_UP,
+        CallNextHookEx, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_UP,
     };
 
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if code >= 0 && HOOK_ACCEPTING.load(Ordering::Acquire) && lparam.0 != 0 {
-            // SAFETY: For WH_KEYBOARD_LL with code >= 0, Win32 guarantees `lparam` points
-            // to a valid `KBDLLHOOKSTRUCT` for the duration of the callback.
+        if code == HC_ACTION as i32 && HOOK_ACCEPTING.load(Ordering::Acquire) && lparam.0 != 0 {
+            // SAFETY: For WH_KEYBOARD_LL with `code == HC_ACTION`, Win32 guarantees `lparam`
+            // points to a valid `KBDLLHOOKSTRUCT` for the duration of the callback.
             let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
             if kb.scanCode != ALTGR_FAKE_CTRL_SCAN_CODE {
                 let flags = kb.flags.0;
