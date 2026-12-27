@@ -9,6 +9,10 @@ authors.workspace = true
 name = "PreySense"
 path = "src/main.rs"
 
+[features]
+default = []
+experimental = []
+
 [dependencies]
 preysense-defs.workspace = true
 preysense-contracts.workspace = true

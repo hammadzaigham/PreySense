@@ -1,0 +1,722 @@
+//! Scan-code, HID, and ACPI/WMI hotkey tables, cross-transport deduplication,
+//! and Predator modifier chord state matching `HotkeyCodeTable.cs`,
+//! `HotkeyCoordinator.cs`, `HidModeKeyWatcher.DashboardActivationDeduplicator`,
+//! and `PredatorShortcutState.cs`.
+
+use std::sync::Mutex;
+
+pub const PREDATOR_SCAN_CODE: u32 = 0x75;
+pub const MODE_KEY_SCAN_CODE: u32 = 0x85;
+pub const COPILOT_SCAN_CODE: u32 = 0x6E;
+
+pub const ACPI_MODE_KEY_CATEGORY: u8 = 0x07;
+pub const ACPI_TURBO_KEY_ID: u8 = 0x04;
+pub const ACPI_MODE_KEY_ID: u8 = 0x05;
+
+pub const DEFAULT_DASHBOARD_WINDOW_MS: i64 = 400;
+pub const KEYBOARD_HOLD_TIMEOUT_MS: i64 = 5000;
+pub const DEFAULT_MODE_COOLDOWN_MS: i64 = 350;
+pub const DEFAULT_BRIGHTNESS_COOLDOWN_MS: i64 = 150;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeyTransportSource {
+    KeyboardHook,
+    Hid,
+    AcpiWmi,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeyAction {
+    Dashboard,
+    Games,
+    Overlay,
+    Eco,
+    Quiet,
+    Balanced,
+    Performance,
+    Turbo,
+    ModeKey,
+}
+
+impl HotkeyAction {
+    pub const fn power_mode(self) -> Option<u8> {
+        match self {
+            Self::Eco => Some(0x06),
+            Self::Quiet => Some(0x00),
+            Self::Balanced => Some(0x01),
+            Self::Performance => Some(0x04),
+            Self::Turbo => Some(0x05),
+            _ => None,
+        }
+    }
+}
+
+pub const fn is_brightness_down_code(code: u32) -> bool {
+    matches!(
+        code,
+        0x11 | 0x1A | 0x44 | 0x57 | 0x78 | 0x7A | 0x7D | 0x8B | 0xC5
+    )
+}
+
+pub const fn is_brightness_up_code(code: u32) -> bool {
+    matches!(
+        code,
+        0x12 | 0x1B | 0x45 | 0x58 | 0x07 | 0x79 | 0x7C | 0x8C | 0xC4
+    )
+}
+
+pub const fn try_get_brightness_delta(code: u32) -> Option<i32> {
+    if is_brightness_down_code(code) {
+        Some(-1)
+    } else if is_brightness_up_code(code) {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+pub const fn is_known_brightness_scan_code(scan_code: u32) -> bool {
+    matches!(scan_code, 0x02 | 0x84)
+        || is_brightness_down_code(scan_code)
+        || is_brightness_up_code(scan_code)
+}
+
+pub const fn is_chassis_mode_scan_code(scan_code: u32) -> bool {
+    scan_code != COPILOT_SCAN_CODE
+        && scan_code != PREDATOR_SCAN_CODE
+        && !is_known_brightness_scan_code(scan_code)
+        && matches!(scan_code, MODE_KEY_SCAN_CODE | 0x6A | 0x6B | 0x7E)
+}
+
+const fn is_acpi_brightness_code(code: u32) -> bool {
+    code != 0x07
+        && (matches!(code, 0x02 | 0x84)
+            || is_brightness_down_code(code)
+            || is_brightness_up_code(code))
+}
+
+pub const fn is_acpi_brightness_event(category: u8, sub_event_id: u8, param: u16) -> bool {
+    if is_acpi_brightness_code(sub_event_id as u32) {
+        return true;
+    }
+    if category == 0x01
+        && matches!(
+            sub_event_id,
+            0x11 | 0x12 | 0x02 | 0x1A | 0x1B | 0x44 | 0x45 | 0x57 | 0x58
+        )
+    {
+        return true;
+    }
+    is_acpi_brightness_code(param as u32)
+}
+
+pub const fn is_acpi_mode_key_event(category: u8, sub_event_id: u8, param: u16) -> bool {
+    if is_acpi_brightness_event(category, sub_event_id, param) {
+        return false;
+    }
+    if category == ACPI_MODE_KEY_CATEGORY
+        && (matches!(sub_event_id, ACPI_MODE_KEY_ID | ACPI_TURBO_KEY_ID)
+            || param == ACPI_MODE_KEY_ID as u16)
+    {
+        return true;
+    }
+    if category == ACPI_MODE_KEY_CATEGORY && sub_event_id == 0 && param == 0 {
+        return true;
+    }
+    if category == ACPI_MODE_KEY_ID && sub_event_id <= 1 {
+        return true;
+    }
+    if sub_event_id == ACPI_MODE_KEY_ID && category <= 1 {
+        return true;
+    }
+    category == 0x03 && (sub_event_id == 0x01 || param == ACPI_MODE_KEY_CATEGORY as u16)
+}
+
+/// Virtual-key bindings paired with the fixed Predator modifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PredatorShortcutBindings {
+    pub games: u32,
+    pub overlay: u32,
+    pub eco: u32,
+    pub quiet: u32,
+    pub balanced: u32,
+    pub performance: u32,
+    pub turbo: u32,
+}
+
+impl Default for PredatorShortcutBindings {
+    fn default() -> Self {
+        Self {
+            games: b'G' as u32,
+            overlay: b'R' as u32,
+            eco: b'1' as u32,
+            quiet: b'2' as u32,
+            balanced: b'3' as u32,
+            performance: b'4' as u32,
+            turbo: b'5' as u32,
+        }
+    }
+}
+
+impl PredatorShortcutBindings {
+    fn find_exact(&self, key: u32) -> Option<HotkeyAction> {
+        if self.games == key {
+            Some(HotkeyAction::Games)
+        } else if self.overlay == key {
+            Some(HotkeyAction::Overlay)
+        } else if self.eco == key {
+            Some(HotkeyAction::Eco)
+        } else if self.quiet == key {
+            Some(HotkeyAction::Quiet)
+        } else if self.balanced == key {
+            Some(HotkeyAction::Balanced)
+        } else if self.performance == key {
+            Some(HotkeyAction::Performance)
+        } else if self.turbo == key {
+            Some(HotkeyAction::Turbo)
+        } else {
+            None
+        }
+    }
+
+    pub fn find_action(&self, key: u32) -> Option<HotkeyAction> {
+        self.find_exact(key).or_else(|| {
+            if (0x61..=0x65).contains(&key) {
+                self.find_exact(key - 0x30)
+            } else {
+                None
+            }
+        })
+    }
+}
+
+#[derive(Debug, Default)]
+struct DedupState {
+    keyboard_down_ms: Option<i64>,
+    unpaired_hid_ms: Option<i64>,
+    keyboard_release_awaiting_hid_ms: Option<i64>,
+    hid_paired: bool,
+    suppress_keyboard_tap: bool,
+    hid_down_ms: Option<i64>,
+    hid_used_in_combo: bool,
+    hid_handled_by_keyboard: bool,
+}
+
+#[derive(Debug)]
+pub struct DashboardActivationDeduplicator {
+    window_ms: i64,
+    state: Mutex<DedupState>,
+}
+
+impl Default for DashboardActivationDeduplicator {
+    fn default() -> Self {
+        Self::new(DEFAULT_DASHBOARD_WINDOW_MS)
+    }
+}
+
+impl DashboardActivationDeduplicator {
+    pub fn new(window_ms: i64) -> Self {
+        Self {
+            window_ms: window_ms.max(0),
+            state: Mutex::new(DedupState::default()),
+        }
+    }
+
+    fn is_active_hold(ts: Option<i64>, now_ms: i64) -> bool {
+        matches!(ts, Some(down) if now_ms >= down && now_ms - down <= KEYBOARD_HOLD_TIMEOUT_MS)
+    }
+
+    fn within_window(&self, ts: Option<i64>, now_ms: i64) -> bool {
+        matches!(ts, Some(then) if now_ms >= then && now_ms - then < self.window_ms)
+    }
+
+    pub fn keyboard_pressed(&self, now_ms: i64) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.keyboard_down_ms = Some(now_ms);
+        s.suppress_keyboard_tap = self.within_window(s.unpaired_hid_ms, now_ms);
+        s.hid_paired = s.suppress_keyboard_tap;
+        if Self::is_active_hold(s.hid_down_ms, now_ms) {
+            s.hid_handled_by_keyboard = true;
+            s.suppress_keyboard_tap |= s.hid_used_in_combo;
+            s.hid_paired = true;
+        }
+        s.unpaired_hid_ms = None;
+        s.keyboard_release_awaiting_hid_ms = None;
+    }
+
+    pub fn keyboard_released(&self, now_ms: i64, tap: bool) -> bool {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.keyboard_down_ms.is_none() {
+            return false;
+        }
+        s.keyboard_down_ms = None;
+        s.keyboard_release_awaiting_hid_ms = if s.hid_paired { None } else { Some(now_ms) };
+        tap && !s.suppress_keyboard_tap
+    }
+
+    pub fn cancel_keyboard_press(&self) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.keyboard_down_ms = None;
+    }
+
+    pub fn hid_pressed(&self, now_ms: i64) -> bool {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if Self::is_active_hold(s.hid_down_ms, now_ms) {
+            return false;
+        }
+        s.hid_down_ms = Some(now_ms);
+        s.hid_used_in_combo = false;
+        if Self::is_active_hold(s.keyboard_down_ms, now_ms) {
+            s.hid_paired = true;
+            s.hid_handled_by_keyboard = true;
+        } else {
+            s.hid_handled_by_keyboard = false;
+        }
+        true
+    }
+
+    pub fn is_hid_pressed(&self, now_ms: i64) -> bool {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if Self::is_active_hold(s.hid_down_ms, now_ms) {
+            return true;
+        }
+        s.hid_down_ms = None;
+        s.hid_used_in_combo = false;
+        s.hid_handled_by_keyboard = false;
+        false
+    }
+
+    pub fn mark_hid_used_in_combo(&self, now_ms: i64) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if Self::is_active_hold(s.hid_down_ms, now_ms) {
+            s.hid_used_in_combo = true;
+        }
+    }
+
+    pub fn hid_released(&self, now_ms: i64) -> bool {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(_) = s.hid_down_ms else {
+            return false;
+        };
+        let tap = Self::is_active_hold(s.hid_down_ms, now_ms)
+            && !s.hid_used_in_combo
+            && !s.hid_handled_by_keyboard;
+        s.hid_down_ms = None;
+        s.hid_used_in_combo = false;
+        s.hid_handled_by_keyboard = false;
+
+        if !tap {
+            return false;
+        }
+        if Self::is_active_hold(s.keyboard_down_ms, now_ms) {
+            s.hid_paired = true;
+            return false;
+        }
+        s.keyboard_down_ms = None;
+        if self.within_window(s.keyboard_release_awaiting_hid_ms, now_ms) {
+            s.keyboard_release_awaiting_hid_ms = None;
+            return false;
+        }
+        s.keyboard_release_awaiting_hid_ms = None;
+        s.unpaired_hid_ms = Some(now_ms);
+        true
+    }
+
+    pub fn cancel_hid_press(&self) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.hid_down_ms = None;
+        s.hid_used_in_combo = false;
+        s.hid_handled_by_keyboard = false;
+    }
+
+    pub fn try_activate_hid(&self, now_ms: i64) -> bool {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if Self::is_active_hold(s.keyboard_down_ms, now_ms) {
+            s.hid_paired = true;
+            return false;
+        }
+        s.keyboard_down_ms = None;
+        if self.within_window(s.keyboard_release_awaiting_hid_ms, now_ms) {
+            s.keyboard_release_awaiting_hid_ms = None;
+            return false;
+        }
+        s.keyboard_release_awaiting_hid_ms = None;
+        s.unpaired_hid_ms = Some(now_ms);
+        true
+    }
+}
+
+#[derive(Debug)]
+struct CoordinatorCooldowns {
+    last_mode_tick_ms: Option<i64>,
+    last_brightness_tick_ms: Option<i64>,
+    last_brightness_delta: i32,
+}
+
+#[derive(Debug)]
+pub struct HotkeyCoordinator {
+    mode_cooldown_ms: i64,
+    brightness_cooldown_ms: i64,
+    cooldowns: Mutex<CoordinatorCooldowns>,
+    pub dashboard: DashboardActivationDeduplicator,
+}
+
+impl Default for HotkeyCoordinator {
+    fn default() -> Self {
+        Self::new(
+            DEFAULT_DASHBOARD_WINDOW_MS,
+            DEFAULT_MODE_COOLDOWN_MS,
+            DEFAULT_BRIGHTNESS_COOLDOWN_MS,
+        )
+    }
+}
+
+impl HotkeyCoordinator {
+    pub fn new(
+        dashboard_window_ms: i64,
+        mode_cooldown_ms: i64,
+        brightness_cooldown_ms: i64,
+    ) -> Self {
+        Self {
+            mode_cooldown_ms: mode_cooldown_ms.max(0),
+            brightness_cooldown_ms: brightness_cooldown_ms.max(0),
+            cooldowns: Mutex::new(CoordinatorCooldowns {
+                last_mode_tick_ms: None,
+                last_brightness_tick_ms: None,
+                last_brightness_delta: 0,
+            }),
+            dashboard: DashboardActivationDeduplicator::new(dashboard_window_ms),
+        }
+    }
+
+    pub fn try_accept_mode_key(&self, _source: HotkeyTransportSource, now_ms: i64) -> bool {
+        let mut c = self.cooldowns.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(last) = c.last_mode_tick_ms
+            && now_ms >= last
+            && now_ms - last < self.mode_cooldown_ms
+        {
+            return false;
+        }
+        c.last_mode_tick_ms = Some(now_ms);
+        true
+    }
+
+    pub fn try_accept_brightness(
+        &self,
+        _source: HotkeyTransportSource,
+        delta: i32,
+        now_ms: i64,
+    ) -> bool {
+        let mut c = self.cooldowns.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(last) = c.last_brightness_tick_ms
+            && c.last_brightness_delta == delta
+            && now_ms >= last
+            && now_ms - last < self.brightness_cooldown_ms
+        {
+            return false;
+        }
+        c.last_brightness_tick_ms = Some(now_ms);
+        c.last_brightness_delta = delta;
+        true
+    }
+
+    pub fn reset(&self) {
+        let mut c = self.cooldowns.lock().unwrap_or_else(|e| e.into_inner());
+        c.last_mode_tick_ms = None;
+        c.last_brightness_tick_ms = None;
+        c.last_brightness_delta = 0;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct KeyPress {
+    last_down: i64,
+    consumed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShortcutDecision {
+    pub consumed: bool,
+    pub action: Option<HotkeyAction>,
+}
+
+#[derive(Debug)]
+struct ShortcutInner {
+    hook_presses: Box<[Option<KeyPress>; 0x300]>,
+    raw_presses: Box<[Option<KeyPress>; 0x300]>,
+    owner: Option<isize>,
+    pressed_at: i64,
+    used: bool,
+}
+
+#[derive(Debug)]
+pub struct PredatorShortcutState<'a> {
+    dashboard: Option<&'a DashboardActivationDeduplicator>,
+    inner: Mutex<ShortcutInner>,
+}
+
+impl<'a> PredatorShortcutState<'a> {
+    pub fn new(dashboard: Option<&'a DashboardActivationDeduplicator>) -> Self {
+        Self {
+            dashboard,
+            inner: Mutex::new(ShortcutInner {
+                hook_presses: Box::new([None; 0x300]),
+                raw_presses: Box::new([None; 0x300]),
+                owner: None,
+                pressed_at: 0,
+                used: false,
+            }),
+        }
+    }
+
+    pub const fn is_modifier(vk: u32, scan: u32, extended: bool) -> bool {
+        extended && scan == PREDATOR_SCAN_CODE && (vk == 0 || vk == 0xFF)
+    }
+
+    pub fn reset_input(&self, focus_changed: bool) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.raw_presses.fill(None);
+        if !focus_changed {
+            s.hook_presses.fill(None);
+        }
+        if s.owner.is_some() {
+            s.owner = None;
+            if let Some(d) = self.dashboard {
+                d.cancel_keyboard_press();
+            }
+        }
+        if !focus_changed && let Some(d) = self.dashboard {
+            d.cancel_hid_press();
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn transition(
+        &self,
+        device: isize,
+        vk: u32,
+        scan: u32,
+        extended: bool,
+        down: bool,
+        now: i64,
+        bindings: Option<&PredatorShortcutBindings>,
+    ) -> ShortcutDecision {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if s.owner.is_some() && now - s.pressed_at > KEYBOARD_HOLD_TIMEOUT_MS {
+            s.owner = None;
+            if let Some(d) = self.dashboard {
+                d.cancel_keyboard_press();
+            }
+        }
+
+        if Self::is_modifier(vk, scan, extended) {
+            if down && s.owner.is_none() {
+                s.owner = Some(device);
+                s.pressed_at = now;
+                s.used = false;
+                if let Some(d) = self.dashboard {
+                    d.keyboard_pressed(now);
+                }
+            } else if !down && s.owner == Some(device) {
+                s.owner = None;
+                let fire = self
+                    .dashboard
+                    .map(|d| d.keyboard_released(now, !s.used))
+                    .unwrap_or(!s.used);
+                if fire {
+                    return ShortcutDecision {
+                        consumed: true,
+                        action: Some(HotkeyAction::Dashboard),
+                    };
+                }
+            }
+            return ShortcutDecision {
+                consumed: true,
+                action: None,
+            };
+        }
+
+        if vk == 0 || vk >= 0xFF {
+            return ShortcutDecision {
+                consumed: false,
+                action: None,
+            };
+        }
+        if device != 0 && s.owner.is_some_and(|o| o != 0 && o != device) {
+            return ShortcutDecision {
+                consumed: false,
+                action: None,
+            };
+        }
+
+        let is_hook = device == 0;
+        let slot = if scan > 0 && scan <= 0xFF {
+            (scan + if extended { 0x100 } else { 0 }) as usize
+        } else {
+            (0x200 + vk) as usize
+        };
+
+        let existing = if is_hook {
+            s.hook_presses[slot]
+        } else {
+            s.raw_presses[slot]
+        };
+
+        if !down {
+            let consumed = existing.is_some_and(|p| p.consumed);
+            if is_hook {
+                s.hook_presses[slot] = None;
+            } else {
+                s.raw_presses[slot] = None;
+            }
+            return ShortcutDecision {
+                consumed,
+                action: None,
+            };
+        }
+
+        if let Some(held) = existing
+            && now - held.last_down <= KEYBOARD_HOLD_TIMEOUT_MS
+        {
+            let updated = Some(KeyPress {
+                last_down: now,
+                consumed: held.consumed,
+            });
+            if is_hook {
+                s.hook_presses[slot] = updated;
+            } else {
+                s.raw_presses[slot] = updated;
+            }
+            return ShortcutDecision {
+                consumed: held.consumed,
+                action: None,
+            };
+        }
+
+        let mut modifier = s.owner == Some(device);
+        if s.owner.is_none() && self.dashboard.is_some_and(|d| d.is_hid_pressed(now)) {
+            let other = if is_hook {
+                s.raw_presses[slot]
+            } else {
+                s.hook_presses[slot]
+            };
+            modifier = !matches!(
+                other,
+                Some(prev) if prev.consumed && now - prev.last_down <= KEYBOARD_HOLD_TIMEOUT_MS
+            );
+        }
+
+        if modifier && let Some(action) = bindings.and_then(|b| b.find_action(vk)) {
+            let press = Some(KeyPress {
+                last_down: now,
+                consumed: true,
+            });
+            if is_hook {
+                s.hook_presses[slot] = press;
+            } else {
+                s.raw_presses[slot] = press;
+            }
+            s.used = true;
+            if let Some(d) = self.dashboard {
+                d.mark_hid_used_in_combo(now);
+            }
+            return ShortcutDecision {
+                consumed: true,
+                action: Some(action),
+            };
+        }
+
+        let press = Some(KeyPress {
+            last_down: now,
+            consumed: false,
+        });
+        if is_hook {
+            s.hook_presses[slot] = press;
+        } else {
+            s.raw_presses[slot] = press;
+        }
+        ShortcutDecision {
+            consumed: false,
+            action: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deduplicates_predator_tap_across_keyboard_and_hid() {
+        let dedup = DashboardActivationDeduplicator::default();
+        let state = PredatorShortcutState::new(Some(&dedup));
+
+        // Keyboard make -> HID report while held -> Keyboard release fires once.
+        let _ = state.transition(0, 0xFF, PREDATOR_SCAN_CODE, true, true, 1000, None);
+        assert!(!dedup.try_activate_hid(1050));
+        let rel = state.transition(0, 0xFF, PREDATOR_SCAN_CODE, true, false, 1100, None);
+        assert_eq!(rel.action, Some(HotkeyAction::Dashboard));
+
+        // Keyboard make -> release -> trailing HID report within 400ms is suppressed.
+        let dedup2 = DashboardActivationDeduplicator::default();
+        let state2 = PredatorShortcutState::new(Some(&dedup2));
+        let _ = state2.transition(0, 0xFF, PREDATOR_SCAN_CODE, true, true, 2000, None);
+        let rel2 = state2.transition(0, 0xFF, PREDATOR_SCAN_CODE, true, false, 2050, None);
+        assert_eq!(rel2.action, Some(HotkeyAction::Dashboard));
+        assert!(!dedup2.try_activate_hid(2150));
+    }
+
+    #[test]
+    fn chord_with_g_and_numpad_digits_matches_bindings() {
+        let dedup = DashboardActivationDeduplicator::default();
+        let state = PredatorShortcutState::new(Some(&dedup));
+        let bindings = PredatorShortcutBindings::default();
+
+        let _ = state.transition(
+            0,
+            0xFF,
+            PREDATOR_SCAN_CODE,
+            true,
+            true,
+            2000,
+            Some(&bindings),
+        );
+        let g = state.transition(0, b'G' as u32, 0x22, false, true, 2020, Some(&bindings));
+        assert_eq!(g.action, Some(HotkeyAction::Games));
+        assert!(g.consumed);
+        let rel = state.transition(
+            0,
+            0xFF,
+            PREDATOR_SCAN_CODE,
+            true,
+            false,
+            2060,
+            Some(&bindings),
+        );
+        assert_eq!(rel.action, None);
+
+        // Numpad 5 resolves to Turbo.
+        assert_eq!(bindings.find_action(0x65), Some(HotkeyAction::Turbo));
+    }
+
+    #[test]
+    fn coordinator_enforces_mode_and_brightness_cooldowns() {
+        let coord = HotkeyCoordinator::default();
+        assert!(coord.try_accept_mode_key(HotkeyTransportSource::KeyboardHook, 1000));
+        assert!(!coord.try_accept_mode_key(HotkeyTransportSource::Hid, 1200));
+        assert!(coord.try_accept_mode_key(HotkeyTransportSource::AcpiWmi, 1350));
+
+        assert!(coord.try_accept_brightness(HotkeyTransportSource::KeyboardHook, 1, 1000));
+        assert!(!coord.try_accept_brightness(HotkeyTransportSource::Hid, 1, 1100));
+        assert!(coord.try_accept_brightness(HotkeyTransportSource::Hid, -1, 1100));
+    }
+
+    #[test]
+    fn brightness_and_mode_scan_codes_do_not_overlap_copilot_or_predator() {
+        assert!(!is_chassis_mode_scan_code(COPILOT_SCAN_CODE));
+        assert!(!is_chassis_mode_scan_code(PREDATOR_SCAN_CODE));
+        assert!(is_chassis_mode_scan_code(MODE_KEY_SCAN_CODE));
+        assert!(!is_acpi_mode_key_event(0x01, 0x11, 0));
+        assert!(is_acpi_mode_key_event(0x07, 0x05, 0));
+    }
+}

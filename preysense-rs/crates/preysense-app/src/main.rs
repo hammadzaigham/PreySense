@@ -1,8 +1,57 @@
 //! PreySense native Windows composition root, tray host, lifecycle coordinator,
 //! and all 23 window/dialog surfaces (`MainWindow` + 22 `Views/`).
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+pub mod cli;
+pub mod diagnostic_sanitizer;
+pub mod hotkey_codes;
+pub mod markdown_notes;
+pub mod navigation_focus;
+pub mod slider_debounce;
+pub mod startup_task;
+pub mod visibility;
+pub mod window_specs;
+
+/// Embedded canonical Predator Neo logo SVG (`PreySense.Frontend/Assets/predator_neo_logo.svg`).
+pub const PREDATOR_NEO_LOGO_SVG: &str =
+    include_str!(concat!(env!("OUT_DIR"), "/predator_neo_logo.svg"));
+
+/// Embedded canonical application icon (`PreySense.Frontend/appicon.ico`).
+pub const APP_ICON_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/appicon.ico"));
+
 fn main() {
-    // Phase 2 wires the tray-only Win32 message loop (zero graphics devices initialized),
-    // single-instance guard, hooks, HID watchers, coordinator thread, and Dashboard.
-    let _version = preysense_defs::BASELINE_VERSION;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let action = cli::parse_startup_args(&args, cfg!(feature = "experimental"));
+    match action {
+        cli::StartupAction::Version => {
+            println!("PreySense {}", preysense_defs::BASELINE_VERSION);
+        }
+        cli::StartupAction::Help => {
+            println!(
+                "PreySense {} — native Windows hardware and gaming utility\n\
+                 Usage: PreySense.exe [--minimized] [--version] [--help]\n\
+                 \x20      PreySense.exe --tune [--pl1 W] [--pl2 W] [--tau S] [--gpu-power-limit W | --clear-gpu-power-limit]",
+                preysense_defs::BASELINE_VERSION
+            );
+        }
+        cli::StartupAction::InvalidTune => {
+            eprintln!("Invalid --tune arguments.");
+            std::process::exit(64);
+        }
+        cli::StartupAction::UnsupportedExperimentalDiagnostic(flag) => {
+            eprintln!("Use the experimental executable for diagnostic command {flag}.");
+            std::process::exit(64);
+        }
+        cli::StartupAction::Tune(_) | cli::StartupAction::Diagnostic(_) => {
+            // Wired in Phase 2/3 once driver/GPU/core integration merges.
+            eprintln!("Command not yet wired in Phase 0/1 shell.");
+            std::process::exit(2);
+        }
+        cli::StartupAction::RunApp { start_minimized: _ } => {
+            // Phase 2 wires the tray-only Win32 message loop (zero graphics devices initialized),
+            // single-instance guard, hooks, HID watchers, coordinator thread, and Dashboard.
+            let _version = preysense_defs::BASELINE_VERSION;
+        }
+    }
 }

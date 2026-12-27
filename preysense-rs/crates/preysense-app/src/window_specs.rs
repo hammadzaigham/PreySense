@@ -1,0 +1,395 @@
+//! Canonical window metadata for all 23 PreySense window/dialog surfaces
+//! (`MainWindow` + 22 `Views/`), aligned with `DESIGN.md` and `parity-ledger.md`.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WindowSurfaceId {
+    Dashboard,
+    Battery,
+    CustomModalDialog,
+    CustomTheme,
+    Diagnostics,
+    FanCurve,
+    FanSettings,
+    GameConfig,
+    GameDiscovery,
+    Games,
+    Hotkeys,
+    Keyboard,
+    LightingSettings,
+    Metrics,
+    ModeSettings,
+    ModeToast,
+    NativeEcStageEditor,
+    OverlaySettings,
+    Personalization,
+    QuickGaming,
+    Settings,
+    TuningSettings,
+    Update,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowGroup {
+    /// Dashboard and primary feature subwindows (at most one active subwindow alongside Dashboard).
+    GroupA,
+    /// Game Launcher / Game Tuning flyout (mutually exclusive with Group A).
+    GroupB,
+    /// Child modal or modeless configuration dialog owned by a parent feature window.
+    ChildDialog,
+    /// Non-activating transient toast.
+    Toast,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SizePolicy {
+    ContentHeight,
+    ContentWidthAndHeight,
+    FixedViewport,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct WindowSurfaceSpec {
+    pub id: WindowSurfaceId,
+    pub automation_id: &'static str,
+    pub group: WindowGroup,
+    pub width_dip: u32,
+    pub min_width_dip: Option<u32>,
+    pub max_width_dip: Option<u32>,
+    pub height_dip: Option<u32>,
+    pub size_policy: SizePolicy,
+    pub is_primary_subwindow: bool,
+    pub has_inset_footer: bool,
+    pub activates_on_show: bool,
+}
+
+pub const ALL_WINDOW_SURFACES: &[WindowSurfaceSpec] = &[
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::Dashboard,
+        automation_id: "MainWindow",
+        group: WindowGroup::GroupA,
+        width_dip: 500,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentHeight,
+        is_primary_subwindow: false,
+        has_inset_footer: false,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::Battery,
+        automation_id: "BatteryWindow",
+        group: WindowGroup::GroupA,
+        width_dip: 480,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentHeight,
+        is_primary_subwindow: true,
+        has_inset_footer: false,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::CustomModalDialog,
+        automation_id: "CustomModalDialog",
+        group: WindowGroup::ChildDialog,
+        width_dip: 420,
+        min_width_dip: Some(380),
+        max_width_dip: Some(560),
+        height_dip: None,
+        size_policy: SizePolicy::ContentWidthAndHeight,
+        is_primary_subwindow: false,
+        has_inset_footer: true,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::CustomTheme,
+        automation_id: "CustomThemeWindow",
+        group: WindowGroup::ChildDialog,
+        width_dip: 440,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentHeight,
+        is_primary_subwindow: false,
+        has_inset_footer: true,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::Diagnostics,
+        automation_id: "DiagnosticsWindow",
+        group: WindowGroup::GroupA,
+        width_dip: 640,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentHeight,
+        is_primary_subwindow: true,
+        has_inset_footer: true,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::FanCurve,
+        automation_id: "FanCurveWindow",
+        group: WindowGroup::GroupA,
+        width_dip: 620,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentHeight,
+        is_primary_subwindow: true,
+        has_inset_footer: false,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::FanSettings,
+        automation_id: "FanSettingsWindow",
+        group: WindowGroup::ChildDialog,
+        width_dip: 460,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentHeight,
+        is_primary_subwindow: false,
+        has_inset_footer: false,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::GameConfig,
+        automation_id: "GameConfigWindow",
+        group: WindowGroup::ChildDialog,
+        width_dip: 600,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentHeight,
+        is_primary_subwindow: false,
+        has_inset_footer: true,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::GameDiscovery,
+        automation_id: "GameDiscoveryDialog",
+        group: WindowGroup::ChildDialog,
+        width_dip: 620,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: Some(560),
+        size_policy: SizePolicy::FixedViewport,
+        is_primary_subwindow: false,
+        has_inset_footer: true,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::Games,
+        automation_id: "GamesWindow",
+        group: WindowGroup::GroupA,
+        width_dip: 920,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentHeight,
+        is_primary_subwindow: true,
+        has_inset_footer: false,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::Hotkeys,
+        automation_id: "HotkeysWindow",
+        group: WindowGroup::ChildDialog,
+        width_dip: 500,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentHeight,
+        is_primary_subwindow: false,
+        has_inset_footer: false,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::Keyboard,
+        automation_id: "KeyboardWindow",
+        group: WindowGroup::GroupA,
+        width_dip: 940,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentHeight,
+        is_primary_subwindow: true,
+        has_inset_footer: false,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::LightingSettings,
+        automation_id: "LightingSettingsWindow",
+        group: WindowGroup::ChildDialog,
+        width_dip: 500,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentHeight,
+        is_primary_subwindow: false,
+        has_inset_footer: false,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::Metrics,
+        automation_id: "MetricsWindow",
+        group: WindowGroup::GroupA,
+        width_dip: 520,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentHeight,
+        is_primary_subwindow: true,
+        has_inset_footer: false,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::ModeSettings,
+        automation_id: "ModeSettingsWindow",
+        group: WindowGroup::GroupA,
+        width_dip: 540,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentHeight,
+        is_primary_subwindow: true,
+        has_inset_footer: true,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::ModeToast,
+        automation_id: "ModeToastWindow",
+        group: WindowGroup::Toast,
+        width_dip: 260,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentWidthAndHeight,
+        is_primary_subwindow: false,
+        has_inset_footer: false,
+        activates_on_show: false,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::NativeEcStageEditor,
+        automation_id: "NativeEcStageEditorWindow",
+        group: WindowGroup::ChildDialog,
+        width_dip: 720,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentHeight,
+        is_primary_subwindow: false,
+        has_inset_footer: true,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::OverlaySettings,
+        automation_id: "OverlaySettingsWindow",
+        group: WindowGroup::ChildDialog,
+        width_dip: 480,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentHeight,
+        is_primary_subwindow: false,
+        has_inset_footer: false,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::Personalization,
+        automation_id: "PersonalizationWindow",
+        group: WindowGroup::ChildDialog,
+        width_dip: 480,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentHeight,
+        is_primary_subwindow: false,
+        has_inset_footer: false,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::QuickGaming,
+        automation_id: "QuickGamingWindow",
+        group: WindowGroup::GroupB,
+        width_dip: 560,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentHeight,
+        is_primary_subwindow: false,
+        has_inset_footer: false,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::Settings,
+        automation_id: "SettingsWindow",
+        group: WindowGroup::GroupA,
+        width_dip: 480,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentHeight,
+        is_primary_subwindow: true,
+        has_inset_footer: true,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::TuningSettings,
+        automation_id: "TuningSettingsWindow",
+        group: WindowGroup::ChildDialog,
+        width_dip: 480,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentHeight,
+        is_primary_subwindow: false,
+        has_inset_footer: false,
+        activates_on_show: true,
+    },
+    WindowSurfaceSpec {
+        id: WindowSurfaceId::Update,
+        automation_id: "UpdateWindow",
+        group: WindowGroup::ChildDialog,
+        width_dip: 520,
+        min_width_dip: None,
+        max_width_dip: None,
+        height_dip: None,
+        size_policy: SizePolicy::ContentHeight,
+        is_primary_subwindow: false,
+        has_inset_footer: true,
+        activates_on_show: true,
+    },
+];
+
+pub fn spec_for(id: WindowSurfaceId) -> &'static WindowSurfaceSpec {
+    ALL_WINDOW_SURFACES
+        .iter()
+        .find(|s| s.id == id)
+        .expect("every WindowSurfaceId has a registered spec")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn registers_all_23_distinct_surfaces() {
+        assert_eq!(ALL_WINDOW_SURFACES.len(), 23);
+        let ids: HashSet<_> = ALL_WINDOW_SURFACES.iter().map(|s| s.id).collect();
+        let auto_ids: HashSet<_> = ALL_WINDOW_SURFACES
+            .iter()
+            .map(|s| s.automation_id)
+            .collect();
+        assert_eq!(ids.len(), 23);
+        assert_eq!(auto_ids.len(), 23);
+        assert!(!spec_for(WindowSurfaceId::ModeToast).activates_on_show);
+        assert_eq!(spec_for(WindowSurfaceId::Keyboard).width_dip, 940);
+        assert_eq!(spec_for(WindowSurfaceId::Games).width_dip, 920);
+        assert_eq!(spec_for(WindowSurfaceId::QuickGaming).width_dip, 560);
+        assert_eq!(spec_for(WindowSurfaceId::Dashboard).width_dip, 500);
+    }
+}
