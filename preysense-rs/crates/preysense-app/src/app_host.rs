@@ -12,8 +12,8 @@
 //!     otherwise, resolving read-only SMBIOS `AcerSystemIdentity` only on first live hardware command.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use preysense_config::schema::{
@@ -22,13 +22,15 @@ use preysense_config::schema::{
 use preysense_contracts::{
     ApplicationTheme, CommandEnvelope, FanCommand, HardwareBackendError, HardwareCommand,
     HardwareEvent, PowerMode, PowerSourceKind, RequestId, RuntimeCapabilityState, SystemClock,
-    TransportHealthState,
+    TransportDomain, TransportHealthState,
 };
 use preysense_core::hardware_runtime::{
     HardwareRuntime, HardwareRuntimeConfig, HardwareRuntimeFactory, RuntimeSubsystems,
     ThreadedMtaWmiSession,
 };
+use preysense_core::telemetry::TelemetryDemandTracker;
 use preysense_i18n::Locale;
+use preysense_platform::hid::{DeviceChangeKind, HidArrivalHub};
 use preysense_platform::windows::Win32::Foundation::WAIT_OBJECT_0;
 use preysense_platform::windows::Win32::System::Threading::INFINITE;
 use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
@@ -53,7 +55,11 @@ use crate::services::boot_logo::{
 use crate::services::config_sync::{
     apply_config_to_app_state, portable_config_path_for_exe, sync_app_state_to_config,
 };
+use crate::services::fan_window_telemetry::FanWindowTelemetry;
+use crate::services::game_launch_watcher::ForegroundWinEventHook;
+use crate::services::hid_arrival_watcher::HidDeviceArrivalWatcher;
 use crate::services::http_client::ParsedHttpsUrl;
+use crate::services::keyboard_activity::KeyboardActivityMonitor;
 use crate::services::overlay_bridge::OverlayServiceBridge;
 use crate::services::simulator::{HardwareSimulator, SimulatorScenario};
 use crate::tray_host::{
@@ -328,6 +334,13 @@ pub struct AppRuntimeCore {
     pub backend: HardwareBackendSlot,
     pub locale: Locale,
     pub windows: WindowHostManager,
+    pub demand_tracker: Arc<Mutex<TelemetryDemandTracker>>,
+    pub fan_window_telemetry: FanWindowTelemetry,
+    pub keyboard_activity: Arc<KeyboardActivityMonitor>,
+    pub hid_hub: Arc<HidArrivalHub>,
+    pub hid_arrival: HidDeviceArrivalWatcher,
+    game_hook: Option<ForegroundWinEventHook>,
+    simulate_mode: bool,
     next_request_id: u64,
     shut_down: bool,
 }
@@ -382,10 +395,20 @@ impl AppRuntimeCore {
         apply_config_to_app_state(&cfg, &mut state);
         let locale = parse_locale(&cfg.general.language);
         let overlay = OverlayServiceBridge::new(Arc::clone(&store));
+        let simulate_mode = options.simulate.is_some();
         let backend = match options.simulate {
             Some(scenario) => HardwareBackendSlot::Simulator(HardwareSimulator::new(scenario)),
             None => HardwareBackendSlot::open_production_lazy(),
         };
+        let demand_tracker = Arc::new(Mutex::new(TelemetryDemandTracker::new()));
+        let demand_sink: Arc<dyn crate::services::fan_window_telemetry::TelemetryDemandSink> =
+            demand_tracker.clone();
+        let fan_window_telemetry = FanWindowTelemetry::new(demand_sink);
+        let keyboard_activity = Arc::new(KeyboardActivityMonitor::new(
+            crate::services::keyboard_activity::Win32InputClock,
+        ));
+        let hid_hub = Arc::new(HidArrivalHub::new());
+        let hid_arrival = HidDeviceArrivalWatcher::new_passive(Arc::clone(&hid_hub));
 
         Ok(Self {
             store,
@@ -395,9 +418,48 @@ impl AppRuntimeCore {
             backend,
             locale,
             windows: WindowHostManager::new(),
+            demand_tracker,
+            fan_window_telemetry,
+            keyboard_activity,
+            hid_hub,
+            hid_arrival,
+            game_hook: None,
+            simulate_mode,
             next_request_id: 1,
             shut_down: false,
         })
+    }
+
+    fn sync_fan_window_demand(&self) {
+        let visible = self
+            .windows
+            .fan_curve
+            .as_ref()
+            .is_some_and(|w| w.is_visible())
+            || self
+                .windows
+                .native_ec_stage_editor
+                .as_ref()
+                .is_some_and(|w| w.is_visible());
+        self.fan_window_telemetry.set_visible(visible);
+    }
+
+    fn sync_game_watcher_lifecycle(&mut self) {
+        if self.simulate_mode {
+            return;
+        }
+        let has_profiles = !self.store.snapshot().games.profiles.is_empty();
+        if has_profiles && self.game_hook.is_none() {
+            match ForegroundWinEventHook::install() {
+                Ok(hook) => self.game_hook = Some(hook),
+                Err(err) => self
+                    .log
+                    .logger()
+                    .warn(&format!("Game foreground watcher unavailable: {err}")),
+            }
+        } else if !has_profiles && self.game_hook.is_some() {
+            self.game_hook = None;
+        }
     }
 
     pub fn has_dashboard_graphics(&self) -> bool {
@@ -496,6 +558,12 @@ impl AppRuntimeCore {
             },
         );
         self.sync_open_window_snapshots(surface);
+        if matches!(
+            surface,
+            WindowSurfaceId::FanCurve | WindowSurfaceId::NativeEcStageEditor
+        ) {
+            self.sync_fan_window_demand();
+        }
     }
 
     fn sync_open_window_snapshots(&mut self, surface: WindowSurfaceId) {
@@ -772,6 +840,7 @@ impl AppRuntimeCore {
     pub fn hide_dashboard(&mut self) {
         self.windows
             .hide_dashboard(&mut self.state.window_coordinator);
+        self.sync_fan_window_demand();
     }
 
     /// Routes a `TrayEvent` into lifecycle, hotkey, power-mode, or power-state handling.
@@ -819,11 +888,23 @@ impl AppRuntimeCore {
                 self.refresh_telemetry_if_simulated();
                 self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
             }
+            TrayEvent::HidDeviceChanged { arrived } => {
+                let kind = if arrived {
+                    DeviceChangeKind::Arrived
+                } else {
+                    DeviceChangeKind::Removed
+                };
+                self.hid_arrival.notify_kind(kind);
+                if arrived && let HardwareBackendSlot::Production { runtime, .. } = &self.backend {
+                    runtime
+                        .transport_health()
+                        .clear_unavailable(TransportDomain::Hid);
+                }
+            }
             TrayEvent::TaskbarCreated
             | TrayEvent::BrightnessDelta(_)
             | TrayEvent::ShortcutCaptured(_)
-            | TrayEvent::DisplaySessionStatus(_)
-            | TrayEvent::HidDeviceChanged { .. } => {}
+            | TrayEvent::DisplaySessionStatus(_) => {}
         }
         false
     }
@@ -837,6 +918,12 @@ impl AppRuntimeCore {
             ViewAction::CloseWindow(id) => {
                 self.windows
                     .close_surface(id, &mut self.state.window_coordinator);
+                if matches!(
+                    id,
+                    WindowSurfaceId::FanCurve | WindowSurfaceId::NativeEcStageEditor
+                ) {
+                    self.sync_fan_window_demand();
+                }
             }
             ViewAction::OpenWindow(id) => {
                 self.open_window(id);
@@ -1101,6 +1188,12 @@ impl AppRuntimeCore {
             HwViewAction::CloseWindow(id) => {
                 self.windows
                     .close_surface(id, &mut self.state.window_coordinator);
+                if matches!(
+                    id,
+                    WindowSurfaceId::FanCurve | WindowSurfaceId::NativeEcStageEditor
+                ) {
+                    self.sync_fan_window_demand();
+                }
             }
             HwViewAction::OpenWindow(id) => {
                 self.open_window(id);
@@ -1320,6 +1413,7 @@ impl AppRuntimeCore {
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     cfg.games.profiles.retain(|g| g.id != game_id);
                 });
+                self.sync_game_watcher_lifecycle();
                 self.sync_open_window_snapshots(WindowSurfaceId::Games);
             }
             HwViewAction::SetLightingBrightness { percent, .. } => {
@@ -1399,6 +1493,8 @@ impl AppRuntimeCore {
             return;
         }
         self.shut_down = true;
+        self.game_hook = None;
+        self.fan_window_telemetry.dispose();
         self.windows.close_all();
         self.overlay.shutdown();
         match &mut self.backend {
@@ -1445,6 +1541,7 @@ pub fn run_native_app(options: AppHostOptions) -> i32 {
         }
     };
     core.log.install_panic_hook();
+    core.sync_game_watcher_lifecycle();
 
     let is_light_theme = matches!(
         core.state.theme,
