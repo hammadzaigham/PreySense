@@ -10,5 +10,6 @@ pub mod display_platform;
 pub mod game_launch_watcher;
 pub mod game_platform;
 pub mod http_client;
+pub mod overlay_bridge;
 pub mod simulator;
 pub mod startup_service;
