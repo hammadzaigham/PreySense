@@ -77,7 +77,7 @@ PreySense checks your laptop model, BIOS version, and supported controls before 
 
 | Model | What works |
 | --- | --- |
-| **Predator PHN16S-71** | Main test laptop: Firmware & Software fan curves, zero-RPM, Advanced Stage Editor, power/temperature tuning, charger presets, lighting, display, and diagnostics. |
+| **Predator PHN16S-71** | Firmware & Software fan curves, zero-RPM, Advanced Stage Editor, power/temperature tuning, charger presets, lighting, display, and diagnostics. |
 | **Predator PHN16-73** | Firmware & Software fan curves, zero-RPM, Advanced Stage Editor, power/temperature tuning, lighting, and read-only charger info. |
 | **Predator PHN16-71** | Firmware & Software fan curves, Advanced Stage Editor, power tuning, and diagnostics. |
 | **Predator PH16-71 / PH18-71** | Firmware & Software fan curves, Advanced Stage Editor, power tuning, and charger presets (`PH18-71` write testing pending). |
