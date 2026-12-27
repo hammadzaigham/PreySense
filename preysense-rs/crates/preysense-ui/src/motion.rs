@@ -432,6 +432,7 @@ impl WindowTransitionState {
         self.generation = self.generation.wrapping_add(1);
         self.is_exiting = false;
         self.opacity = 1.0;
+        motion.cancel_property(TrackKey::new(self.node_id, AnimatedProperty::Opacity));
         motion.start_float(
             TrackKey::new(self.node_id, AnimatedProperty::Scale),
             self.scale,
