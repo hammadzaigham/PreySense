@@ -159,6 +159,7 @@ pub struct ViewContext {
     pub glass_supported: bool,
     pub reduced_motion: bool,
     pub app_version: &'static str,
+    pub max_work_height_dip: f32,
 }
 
 impl ViewContext {
@@ -172,6 +173,7 @@ impl ViewContext {
             glass_supported,
             reduced_motion: false,
             app_version: preysense_defs::BASELINE_VERSION,
+            max_work_height_dip: 900.0,
         }
     }
 
@@ -624,6 +626,7 @@ struct SharedViewState<V: NativeView> {
     actions: Vec<ViewAction>,
     last_frame: Option<ViewFrame>,
     surface_active: bool,
+    visible: bool,
 }
 
 impl<V: NativeView> WindowEventHandler for NativeViewHandler<V> {
@@ -638,6 +641,7 @@ impl<V: NativeView> WindowEventHandler for NativeViewHandler<V> {
                     .or_else(primary_work_area)
                     .map(|w| work_area_max_dip(w, dpi, 16.0).height)
                     .unwrap_or(900.0);
+                state.ctx.max_work_height_dip = max_h;
                 let frame = state.view.build_frame(&state.ctx, max_h);
                 let win_size = frame.window_size;
                 state.last_frame = Some(frame);
@@ -650,6 +654,7 @@ impl<V: NativeView> WindowEventHandler for NativeViewHandler<V> {
                     .or_else(primary_work_area)
                     .map(|w| work_area_max_dip(w, dpi, 16.0).height)
                     .unwrap_or(900.0);
+                state.ctx.max_work_height_dip = max_h;
                 let frame = state.view.build_frame(&state.ctx, max_h);
                 let win_size = frame.window_size;
                 state.last_frame = Some(frame);
@@ -664,6 +669,7 @@ impl<V: NativeView> WindowEventHandler for NativeViewHandler<V> {
                 let id = state.view.surface_id();
                 state.actions.push(ViewAction::CloseWindow(id));
                 state.surface_active = false;
+                state.visible = false;
                 host.hide_and_release_surfaces();
             }
             WindowEvent::PointerMove { pt } => {
@@ -750,6 +756,7 @@ impl<V: NativeView> WindowEventHandler for NativeViewHandler<V> {
                     .or_else(primary_work_area)
                     .map(|w| work_area_max_dip(w, dpi, 16.0).height)
                     .unwrap_or(900.0);
+                state.ctx.max_work_height_dip = max_h;
                 let frame = state.view.build_frame(&state.ctx, max_h);
                 let backdrop = state.ctx.backdrop_mode();
                 let transparent = backdrop != BackdropMode::Solid;
@@ -823,13 +830,12 @@ fn sync_uia_from_hwnd<V: NativeView>(host: &WindowHost, state: &SharedViewState<
 pub struct NativeViewWindow<V: NativeView> {
     shared: Arc<Mutex<SharedViewState<V>>>,
     hwnd: Option<HWND>,
-    visible: bool,
 }
 
 impl<V: NativeView> core::fmt::Debug for NativeViewWindow<V> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("NativeViewWindow")
-            .field("visible", &self.visible)
+            .field("visible", &self.is_visible())
             .field("has_hwnd", &self.hwnd.is_some())
             .field("has_graphics_surface", &self.has_graphics_surface())
             .finish()
@@ -846,14 +852,14 @@ impl<V: NativeView> NativeViewWindow<V> {
                 actions: Vec::new(),
                 last_frame: None,
                 surface_active: false,
+                visible: false,
             })),
             hwnd: None,
-            visible: false,
         }
     }
 
     pub fn is_visible(&self) -> bool {
-        self.visible
+        self.shared.lock().ok().is_some_and(|s| s.visible)
     }
 
     pub fn has_hwnd(&self) -> bool {
@@ -897,11 +903,15 @@ impl<V: NativeView> NativeViewWindow<V> {
     pub fn show(&mut self) -> bool {
         if self.hwnd.is_none() {
             let (config, activates) = {
-                let Ok(state) = self.shared.lock() else {
+                let Ok(mut state) = self.shared.lock() else {
                     return false;
                 };
+                let max_h = primary_work_area()
+                    .map(|w| work_area_max_dip(w, state.ctx.dpi, 16.0).height)
+                    .unwrap_or(900.0);
+                state.ctx.max_work_height_dip = max_h;
                 let spec = state.ctx.spec;
-                let init_frame = state.view.build_frame(&state.ctx, 900.0);
+                let init_frame = state.view.build_frame(&state.ctx, max_h);
                 let cfg = WindowConfig {
                     title: state.view.title(&state.ctx),
                     width_dip: init_frame.window_size.width,
@@ -965,7 +975,9 @@ impl<V: NativeView> NativeViewWindow<V> {
                 );
             }
             self.hwnd = Some(hwnd);
-            self.visible = true;
+            if let Ok(mut state) = self.shared.lock() {
+                state.visible = true;
+            }
             invalidate_all(hwnd);
             return true;
         }
@@ -989,7 +1001,9 @@ impl<V: NativeView> NativeViewWindow<V> {
                     hwnd, cmd,
                 );
             }
-            self.visible = true;
+            if let Ok(mut state) = self.shared.lock() {
+                state.visible = true;
+            }
             invalidate_all(hwnd);
             true
         } else {
@@ -1012,8 +1026,8 @@ impl<V: NativeView> NativeViewWindow<V> {
         }
         if let Ok(mut state) = self.shared.lock() {
             state.surface_active = false;
+            state.visible = false;
         }
-        self.visible = false;
     }
 
     /// Destroys the native window handle and releases all graphics/DWrite resources.
@@ -1029,8 +1043,8 @@ impl<V: NativeView> NativeViewWindow<V> {
         if let Ok(mut state) = self.shared.lock() {
             state.surface_active = false;
             state.last_frame = None;
+            state.visible = false;
         }
-        self.visible = false;
     }
 }
 

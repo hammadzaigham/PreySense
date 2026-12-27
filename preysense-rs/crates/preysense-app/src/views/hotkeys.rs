@@ -415,7 +415,7 @@ impl NativeView for HotkeysView {
         frame: &ViewFrame,
         ctx: &ViewContext,
     ) -> Result<(), RenderError> {
-        let (_, l) = self.compute_layout(ctx, frame.window_size.height + 100.0);
+        let (_, l) = self.compute_layout(ctx, frame.window_size.height);
         draw_title_bar(
             canvas,
             frame.title_bar_rect,
@@ -582,7 +582,7 @@ impl NativeView for HotkeysView {
     }
 
     fn handle_pointer_move(&mut self, pt: DipPoint, ctx: &ViewContext) -> bool {
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let next = frame.hit_control(pt).map(|c| c.automation_id.clone());
         if next != self.hovered_id {
             self.hovered_id = next;
@@ -599,7 +599,7 @@ impl NativeView for HotkeysView {
         ctx: &ViewContext,
     ) -> Vec<ViewAction> {
         if button == MouseButton::Left {
-            let frame = self.build_frame(ctx, 900.0);
+            let frame = self.build_frame(ctx, ctx.max_work_height_dip);
             self.pressed_id = frame.hit_control(pt).map(|c| c.automation_id.clone());
         }
         Vec::new()
@@ -615,7 +615,7 @@ impl NativeView for HotkeysView {
         if button != MouseButton::Left {
             return Vec::new();
         }
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let Some(hit) = frame.hit_control(pt) else {
             return Vec::new();
         };
@@ -678,7 +678,7 @@ impl NativeView for HotkeysView {
     }
 
     fn handle_mouse_wheel(&mut self, _pt: DipPoint, delta_notches: f32, ctx: &ViewContext) -> bool {
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         if let Some(vp) = frame.scroll_viewport {
             self.scroll.viewport_height = vp.height;
             self.scroll.content_height = frame.content_height;

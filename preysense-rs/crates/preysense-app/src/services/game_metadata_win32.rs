@@ -44,13 +44,23 @@ fn query_string(block: &[u8], sub_block: &str) -> Option<String> {
     let slice_addr = ptr as usize;
     let base = block.as_ptr() as usize;
     let byte_len = (len as usize).saturating_mul(2);
-    if slice_addr < base || slice_addr.saturating_add(byte_len) > base.saturating_add(block.len()) {
+    if slice_addr < base {
         return None;
     }
-    // SAFETY: Bounds within `block` were verified immediately above; `len` UTF-16 code units.
-    let utf16 = unsafe { std::slice::from_raw_parts(ptr.cast::<u16>(), len as usize) };
-    let end = utf16.iter().position(|&c| c == 0).unwrap_or(utf16.len());
-    let text = String::from_utf16_lossy(&utf16[..end]);
+    let offset = slice_addr - base;
+    if byte_len > block.len().saturating_sub(offset) {
+        return None;
+    }
+    // Decode UTF-16LE bytes directly from `block` to avoid creating an unaligned `&[u16]`
+    // if a malformed PE version resource returns an odd offset.
+    let utf16: Vec<u16> = block[offset..offset + byte_len]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| u16::from_le_bytes(c))
+        .take_while(|&c| c != 0)
+        .collect();
+    let text = String::from_utf16_lossy(&utf16);
     let trimmed = text.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
@@ -73,11 +83,14 @@ fn first_translation_tag(block: &[u8]) -> Option<(u16, u16)> {
     }
     let addr = ptr as usize;
     let base = block.as_ptr() as usize;
-    if addr < base || addr.saturating_add(4) > base.saturating_add(block.len()) {
+    if addr < base {
         return None;
     }
-    // SAFETY: 4 bytes strictly within `block` were verified above.
-    let bytes = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), 4) };
+    let offset = addr - base;
+    if 4 > block.len().saturating_sub(offset) {
+        return None;
+    }
+    let bytes = &block[offset..offset + 4];
     let lang = u16::from_le_bytes([bytes[0], bytes[1]]);
     let code_page = u16::from_le_bytes([bytes[2], bytes[3]]);
     Some((lang, code_page))

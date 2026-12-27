@@ -408,7 +408,7 @@ impl NativeView for CustomModalView {
         frame: &ViewFrame,
         ctx: &ViewContext,
     ) -> Result<(), RenderError> {
-        let (_, l) = self.compute_layout(ctx, frame.window_size.height + 100.0);
+        let (_, l) = self.compute_layout(ctx, frame.window_size.height);
         let subtitle = if self.spec.subtitle.is_empty() {
             String::new()
         } else {
@@ -544,7 +544,7 @@ impl NativeView for CustomModalView {
     }
 
     fn handle_pointer_move(&mut self, pt: DipPoint, ctx: &ViewContext) -> bool {
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let next = frame.hit_control(pt).map(|c| c.automation_id.clone());
         if next != self.hovered_id {
             self.hovered_id = next;
@@ -561,7 +561,7 @@ impl NativeView for CustomModalView {
         ctx: &ViewContext,
     ) -> Vec<ViewAction> {
         if button == MouseButton::Left {
-            let frame = self.build_frame(ctx, 900.0);
+            let frame = self.build_frame(ctx, ctx.max_work_height_dip);
             self.pressed_id = frame.hit_control(pt).map(|c| c.automation_id.clone());
         }
         Vec::new()
@@ -577,7 +577,7 @@ impl NativeView for CustomModalView {
         if button != MouseButton::Left {
             return Vec::new();
         }
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let Some(hit) = frame.hit_control(pt) else {
             return Vec::new();
         };

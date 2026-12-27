@@ -3,15 +3,13 @@
 //! - Preloaded off-UI snapshot state (single-pass height, zero layout jump).
 //! - Shared read-only `BatteryMeter`.
 //! - Health / design / full-charge capacity / cycle / wear / chemistry / signed power (`0.0 W` / `—`).
-//! - Independent 80% Charge Limit switch (never mutated by calibration!).
+//! - No editable charge-limit controls inside `BatteryWindow` (per `DESIGN.md` and `BatteryWindow.xaml`).
 //! - Battery Calibration gated strictly by `uFunctionList & 0x02` + AC power +
-//!   `RuntimeCapabilityState::Available`.
+//!   `RuntimeCapabilityState::Available` (never mutates `charge_limit_enabled`).
 
 use preysense_contracts::{PowerSourceKind, RuntimeCapabilityState};
 use preysense_i18n::{EM_DASH, StringKey};
-use preysense_ui::controls::{
-    BatteryMeter, Button, InteractionState, RectangularSwitch, ScrollViewState, SettingSwitchRow,
-};
+use preysense_ui::controls::{BatteryMeter, Button, InteractionState, ScrollViewState};
 use preysense_ui::dpi::{DipPoint, DipRect, DipSize};
 use preysense_ui::renderer::{
     Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign,
@@ -21,7 +19,7 @@ use preysense_ui::window::MouseButton;
 
 use crate::automation_ids::battery as ids;
 use crate::battery_view_state::{BATTERY_CALIBRATION_FUNCTION_BIT, CalibrationActionState};
-use crate::formatting::{format_live_power_watts_localized, format_temperature};
+use crate::formatting::{format_signed_watts, format_temperature};
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
@@ -116,8 +114,6 @@ struct BatteryLayout {
     health_meter_rect: DipRect,
     live_card: DipRect,
     info_card: Option<DipRect>,
-    charge_limit_card: DipRect,
-    charge_limit_row: DipRect,
     maint_card: DipRect,
     cal_header: DipRect,
     cal_badge_rect: DipRect,
@@ -201,7 +197,7 @@ impl BatteryWindowView {
             ),
             (
                 ctx.tr(StringKey::Battery_Power).to_string(),
-                format_live_power_watts_localized(ctx.locale, self.snapshot.signed_power_watts),
+                format_signed_watts(ctx.locale, self.snapshot.signed_power_watts),
             ),
         ];
         if let Some(rem) = self.snapshot.remaining_mwh {
@@ -318,7 +314,6 @@ impl BatteryWindowView {
         } else {
             0.0
         };
-        let limit_h = cp * 2.0 + 34.0;
         let cal_state = self.snapshot.calibration_action_state();
         let has_cal_btn = cal_state != CalibrationActionState::Hidden;
         let maint_h = cp * 2.0
@@ -337,7 +332,7 @@ impl BatteryWindowView {
         if info_h > 0.0 {
             content_height += info_h + gap;
         }
-        content_height += limit_h + gap + maint_h + 12.0;
+        content_height += maint_h + 12.0;
 
         let win_size = ctx.clamp_content_size(
             win_w,
@@ -369,14 +364,6 @@ impl BatteryWindowView {
         } else {
             None
         };
-        let charge_limit_card = DipRect::new(pad_x, y, card_w, limit_h);
-        let charge_limit_row = DipRect::new(
-            charge_limit_card.x + cp,
-            charge_limit_card.y + cp,
-            inner_w,
-            34.0,
-        );
-        y += limit_h + gap;
 
         let maint_card = DipRect::new(pad_x, y, card_w, maint_h);
         let cal_header = DipRect::new(maint_card.x + cp, maint_card.y + cp, inner_w, 22.0);
@@ -400,8 +387,6 @@ impl BatteryWindowView {
                 health_meter_rect,
                 live_card,
                 info_card,
-                charge_limit_card,
-                charge_limit_row,
                 maint_card,
                 cal_header,
                 cal_badge_rect,
@@ -494,21 +479,10 @@ impl NativeView for BatteryWindowView {
             "Battery.PowerValue",
             ctx.tr(StringKey::Battery_Power),
             l.live_card,
-            Some(format_live_power_watts_localized(
+            Some(format_signed_watts(
                 ctx.locale,
                 self.snapshot.signed_power_watts,
             )),
-        ));
-        id += 1;
-
-        frame.controls.push(ControlRecord::toggle(
-            id,
-            "Battery.ChargeLimitSwitch",
-            ctx.tr(StringKey::Battery_Charge_Limit),
-            l.charge_limit_row,
-            self.snapshot.charge_limit_enabled,
-            self.snapshot.charge_limit_capability == RuntimeCapabilityState::Available
-                && !self.snapshot.calibration_active,
         ));
         id += 1;
 
@@ -570,7 +544,7 @@ impl NativeView for BatteryWindowView {
         frame: &ViewFrame,
         ctx: &ViewContext,
     ) -> Result<(), RenderError> {
-        let (_, l) = self.compute_layout(ctx, frame.window_size.height + 100.0);
+        let (_, l) = self.compute_layout(ctx, frame.window_size.height);
         let cp = SpacingTokens::CARD_PADDING;
         draw_title_bar(
             canvas,
@@ -658,26 +632,7 @@ impl NativeView for BatteryWindowView {
             )?;
         }
 
-        // Charge limit card (independent of Battery Calibration!)
-        canvas.fill_rounded_rect(l.charge_limit_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
-        let limit_enabled = self.snapshot.charge_limit_capability
-            == RuntimeCapabilityState::Available
-            && !self.snapshot.calibration_active;
-        SettingSwitchRow {
-            title: ctx.tr(StringKey::Battery_Charge_Limit).to_string(),
-            icon_key: None,
-            warning_tooltip: None,
-            switch: RectangularSwitch {
-                checked: self.snapshot.charge_limit_enabled,
-                on_text: Some("80%".to_string()),
-                off_text: Some("100%".to_string()),
-                state: self.state_for("Battery.ChargeLimitSwitch", limit_enabled),
-                automation_id: "Battery.ChargeLimitSwitch".to_string(),
-            },
-        }
-        .draw(canvas, l.charge_limit_row, &ctx.theme, ctx.locale.code())?;
-
-        // Battery Calibration card
+        // Battery Calibration card (never includes editable charge-limit controls)
         canvas.fill_rounded_rect(l.maint_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
         draw_section_header(
             canvas,
@@ -728,7 +683,7 @@ impl NativeView for BatteryWindowView {
     }
 
     fn handle_pointer_move(&mut self, pt: DipPoint, ctx: &ViewContext) -> bool {
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let next = frame.hit_control(pt).map(|c| c.automation_id.clone());
         if next != self.hovered_id {
             self.hovered_id = next;
@@ -745,7 +700,7 @@ impl NativeView for BatteryWindowView {
         ctx: &ViewContext,
     ) -> Vec<ViewAction> {
         if button == MouseButton::Left {
-            let frame = self.build_frame(ctx, 900.0);
+            let frame = self.build_frame(ctx, ctx.max_work_height_dip);
             self.pressed_id = frame.hit_control(pt).map(|c| c.automation_id.clone());
         }
         Vec::new()
@@ -761,7 +716,7 @@ impl NativeView for BatteryWindowView {
         if button != MouseButton::Left {
             return Vec::new();
         }
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let Some(hit) = frame.hit_control(pt) else {
             return Vec::new();
         };
@@ -770,12 +725,6 @@ impl NativeView for BatteryWindowView {
         }
         match hit.automation_id.as_str() {
             "BtnClose" => vec![ViewAction::CloseWindow(WindowSurfaceId::Battery)],
-            "Battery.ChargeLimitSwitch" => {
-                self.snapshot.charge_limit_enabled = !self.snapshot.charge_limit_enabled;
-                vec![ViewAction::SetBatteryChargeLimit(
-                    self.snapshot.charge_limit_enabled,
-                )]
-            }
             ids::START_CALIBRATION
                 if self.snapshot.calibration_action_state()
                     == CalibrationActionState::StartEnabled =>
@@ -795,7 +744,7 @@ impl NativeView for BatteryWindowView {
     }
 
     fn handle_mouse_wheel(&mut self, _pt: DipPoint, delta_notches: f32, ctx: &ViewContext) -> bool {
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         if let Some(vp) = frame.scroll_viewport {
             self.scroll.viewport_height = vp.height;
             self.scroll.content_height = frame.content_height;
@@ -876,9 +825,11 @@ mod tests {
             CalibrationActionState::Hidden
         );
 
-        // On AC + bit 0x02 + Available enables Start and preserves charge_limit_enabled.
+        // On AC + bit 0x02 + Available enables Start and preserves charge_limit_enabled,
+        // and no editable charge-limit switch exists inside BatteryWindow.
         let mut v_ok = BatteryWindowView::new(BatterySnapshot {
             power_source: PowerSourceKind::Ac,
+            signed_power_watts: Some(12.5),
             calibration_capability: RuntimeCapabilityState::Available,
             charge_limit_capability: RuntimeCapabilityState::Available,
             function_list_flags: BATTERY_CALIBRATION_FUNCTION_BIT,
@@ -886,6 +837,14 @@ mod tests {
             ..Default::default()
         });
         let f_ok = v_ok.build_frame(&ctx, 900.0);
+        assert!(f_ok.find_control("Battery.ChargeLimitSwitch").is_none());
+        assert_eq!(
+            f_ok.find_control("Battery.PowerValue")
+                .unwrap()
+                .value
+                .as_deref(),
+            Some("+12.5 W")
+        );
         let btn = f_ok.find_control(ids::START_CALIBRATION).unwrap().rect;
         let pt = DipPoint::new(btn.center_x(), btn.center_y());
         let _ = v_ok.handle_pointer_down(pt, MouseButton::Left, &ctx);

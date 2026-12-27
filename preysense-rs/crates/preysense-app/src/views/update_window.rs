@@ -429,9 +429,8 @@ impl UpdateWindowView {
 
 fn is_safe_https_url(url: &str) -> bool {
     let trimmed = url.trim();
-    trimmed.len() > 8
-        && trimmed[..8].eq_ignore_ascii_case("https://")
-        && !trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+    !trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+        && crate::services::http_client::ParsedHttpsUrl::parse(trimmed).is_ok()
 }
 
 fn collect_https_links(inlines: &[MarkdownInline], out: &mut Vec<(String, String)>) {
@@ -588,7 +587,7 @@ impl NativeView for UpdateWindowView {
         frame: &ViewFrame,
         ctx: &ViewContext,
     ) -> Result<(), RenderError> {
-        let (_, l) = self.compute_layout(ctx, frame.window_size.height + 100.0);
+        let (_, l) = self.compute_layout(ctx, frame.window_size.height);
         draw_title_bar(
             canvas,
             frame.title_bar_rect,
@@ -810,7 +809,7 @@ impl NativeView for UpdateWindowView {
     }
 
     fn handle_pointer_move(&mut self, pt: DipPoint, ctx: &ViewContext) -> bool {
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let next = frame.hit_control(pt).map(|c| c.automation_id.clone());
         if next != self.hovered_id {
             self.hovered_id = next;
@@ -827,7 +826,7 @@ impl NativeView for UpdateWindowView {
         ctx: &ViewContext,
     ) -> Vec<ViewAction> {
         if button == MouseButton::Left {
-            let frame = self.build_frame(ctx, 900.0);
+            let frame = self.build_frame(ctx, ctx.max_work_height_dip);
             self.pressed_id = frame.hit_control(pt).map(|c| c.automation_id.clone());
         }
         Vec::new()
@@ -843,8 +842,8 @@ impl NativeView for UpdateWindowView {
         if button != MouseButton::Left {
             return Vec::new();
         }
-        let (_, l) = self.compute_layout(ctx, 900.0);
-        let frame = self.build_frame(ctx, 900.0);
+        let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let Some(hit) = frame.hit_control(pt) else {
             return Vec::new();
         };
@@ -902,7 +901,7 @@ impl NativeView for UpdateWindowView {
     }
 
     fn handle_mouse_wheel(&mut self, _pt: DipPoint, delta_notches: f32, ctx: &ViewContext) -> bool {
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         if let Some(vp) = frame.scroll_viewport {
             self.scroll.viewport_height = vp.height;
             self.scroll.content_height = frame.content_height;
@@ -953,7 +952,7 @@ mod tests {
                 tag_name: "v3.4.8.6".to_string(),
                 published_at: None,
                 html_url: "https://github.com/hammadzaigham/PreySense/releases/tag/v3.4.8.6".to_string(),
-                release_notes: "## Notes\n- [Safe](https://github.com/hammadzaigham/PreySense)\n- [BadHttp](http://evil.example/x)\n- [BadJs](javascript:alert(1))\n<script>boom()</script>".to_string(),
+                release_notes: "## Notes\n- [Safe](https://github.com/hammadzaigham/PreySense)\n- [BadHttp](http://evil.example/x)\n- [BadJs](javascript:alert(1))\n- [BadFile](file:///C:/Windows/System32/cmd.exe)\n- [BadUserinfo](https://user@evil.example/x)\n- [BadPort](https://evil.example:8443/x)\n<script>boom()</script>".to_string(),
                 asset_name: "PreySense.exe".to_string(),
                 download_url: "https://github.com/hammadzaigham/PreySense/releases/download/v3.4.8.6/PreySense.exe".to_string(),
                 asset_size_bytes: Some(8_192_000),

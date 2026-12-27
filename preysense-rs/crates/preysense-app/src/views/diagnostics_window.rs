@@ -644,7 +644,7 @@ impl NativeView for DiagnosticsWindowView {
         frame: &ViewFrame,
         ctx: &ViewContext,
     ) -> Result<(), RenderError> {
-        let (_, l) = self.compute_layout(ctx, frame.window_size.height + 100.0);
+        let (_, l) = self.compute_layout(ctx, frame.window_size.height);
         let cp = SpacingTokens::CARD_PADDING;
         draw_title_bar(
             canvas,
@@ -853,7 +853,7 @@ impl NativeView for DiagnosticsWindowView {
     }
 
     fn handle_pointer_move(&mut self, pt: DipPoint, ctx: &ViewContext) -> bool {
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let next = frame.hit_control(pt).map(|c| c.automation_id.clone());
         if next != self.hovered_id {
             self.hovered_id = next;
@@ -870,7 +870,7 @@ impl NativeView for DiagnosticsWindowView {
         ctx: &ViewContext,
     ) -> Vec<ViewAction> {
         if button == MouseButton::Left {
-            let frame = self.build_frame(ctx, 900.0);
+            let frame = self.build_frame(ctx, ctx.max_work_height_dip);
             self.pressed_id = frame.hit_control(pt).map(|c| c.automation_id.clone());
         }
         Vec::new()
@@ -886,7 +886,7 @@ impl NativeView for DiagnosticsWindowView {
         if button != MouseButton::Left {
             return Vec::new();
         }
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let Some(hit) = frame.hit_control(pt) else {
             return Vec::new();
         };
@@ -932,7 +932,7 @@ impl NativeView for DiagnosticsWindowView {
     }
 
     fn handle_mouse_wheel(&mut self, _pt: DipPoint, delta_notches: f32, ctx: &ViewContext) -> bool {
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         if let Some(vp) = frame.scroll_viewport {
             self.scroll.viewport_height = vp.height;
             self.scroll.content_height = frame.content_height;
@@ -1008,6 +1008,42 @@ mod tests {
         assert!(
             view.expansion
                 .is_expanded(DiagnosticsSection::FansAndThermal)
+        );
+
+        // Refreshing with a failure auto-expands InitializationFailures while preserving Fans & Thermal.
+        let report_with_failure = HardwareDiagnosticsReport {
+            manufacturer: String::new(),
+            model: String::new(),
+            bios_version: String::new(),
+            motherboard: String::new(),
+            ec_firmware_version: String::new(),
+            windows_version: String::new(),
+            preysense_version: String::new(),
+            cpu_model: String::new(),
+            gpu_models: Vec::new(),
+            driver_status: String::new(),
+            active_performance_mode: String::new(),
+            power_source: String::new(),
+            capabilities: Vec::new(),
+            runtime_warnings: Vec::new(),
+            failures: vec!["Sensor read timeout".to_string()],
+            cpu_power: Default::default(),
+            gpu_display: Default::default(),
+            fans_thermal: Default::default(),
+            battery_ac: Default::default(),
+            lighting_ec: Default::default(),
+        };
+        view.apply_report_snapshot(DiagnosticsSnapshot {
+            report: Some(report_with_failure),
+            ..Default::default()
+        });
+        assert!(
+            view.expansion
+                .is_expanded(DiagnosticsSection::FansAndThermal)
+        );
+        assert!(
+            view.expansion
+                .is_expanded(DiagnosticsSection::InitializationFailures)
         );
 
         // Verify UIA node registration for root + all 7 expanders + footer buttons.

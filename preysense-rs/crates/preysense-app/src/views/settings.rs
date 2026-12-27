@@ -600,7 +600,7 @@ impl NativeView for SettingsWindowView {
         frame: &ViewFrame,
         ctx: &ViewContext,
     ) -> Result<(), RenderError> {
-        let (_, l) = self.compute_layout(ctx, frame.window_size.height + 100.0);
+        let (_, l) = self.compute_layout(ctx, frame.window_size.height);
         draw_title_bar(
             canvas,
             frame.title_bar_rect,
@@ -941,14 +941,14 @@ impl NativeView for SettingsWindowView {
 
     fn handle_pointer_move(&mut self, pt: DipPoint, ctx: &ViewContext) -> bool {
         if self.dragging_usb {
-            let (_, l) = self.compute_layout(ctx, 900.0);
+            let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
             let next = self
                 .usb_slider
                 .drag_to_x(l.usb_slider_track, pt.x, Instant::now());
             self.snapshot.usb_charging_cutoff_percent = next.round() as u8;
             return true;
         }
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let next = frame.hit_control(pt).map(|c| c.automation_id.clone());
         if next != self.hovered_id {
             self.hovered_id = next;
@@ -967,7 +967,7 @@ impl NativeView for SettingsWindowView {
         if button != MouseButton::Left {
             return Vec::new();
         }
-        let (_, l) = self.compute_layout(ctx, 900.0);
+        let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
         if self.snapshot.can_change_usb_charging && l.usb_slider_track.contains(pt) {
             self.dragging_usb = true;
             let next = self
@@ -976,7 +976,7 @@ impl NativeView for SettingsWindowView {
             self.snapshot.usb_charging_cutoff_percent = next.round() as u8;
             return Vec::new();
         }
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         self.pressed_id = frame.hit_control(pt).map(|c| c.automation_id.clone());
         Vec::new()
     }
@@ -1000,7 +1000,7 @@ impl NativeView for SettingsWindowView {
         if button != MouseButton::Left {
             return Vec::new();
         }
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let Some(hit) = frame.hit_control(pt) else {
             return Vec::new();
         };
@@ -1105,7 +1105,7 @@ impl NativeView for SettingsWindowView {
     }
 
     fn handle_mouse_wheel(&mut self, _pt: DipPoint, delta_notches: f32, ctx: &ViewContext) -> bool {
-        let frame = self.build_frame(ctx, 900.0);
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         if let Some(vp) = frame.scroll_viewport {
             self.scroll.viewport_height = vp.height;
             self.scroll.content_height = frame.content_height;
@@ -1214,6 +1214,19 @@ mod tests {
         let _ = view.handle_pointer_down(qp, MouseButton::Left, &ctx);
         assert_eq!(
             view.handle_pointer_up(qp, MouseButton::Left, &ctx),
+            vec![ViewAction::QuitApplication]
+        );
+
+        // At clamped work-area height (e.g., 1080p @ 150% DPI), footer hit-testing matches clamped frame.
+        let mut clamped_ctx = ctx.clone();
+        clamped_ctx.max_work_height_dip = 620.0;
+        let clamped_frame = view.build_frame(&clamped_ctx, clamped_ctx.max_work_height_dip);
+        assert_eq!(clamped_frame.window_size.height, 620.0);
+        let cq = clamped_frame.find_control(ids::QUIT).unwrap().rect;
+        let cqp = DipPoint::new(cq.center_x(), cq.center_y());
+        let _ = view.handle_pointer_down(cqp, MouseButton::Left, &clamped_ctx);
+        assert_eq!(
+            view.handle_pointer_up(cqp, MouseButton::Left, &clamped_ctx),
             vec![ViewAction::QuitApplication]
         );
     }
