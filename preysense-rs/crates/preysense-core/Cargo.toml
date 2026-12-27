@@ -1,0 +1,20 @@
+[package]
+name = "preysense-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+preysense-defs.workspace = true
+preysense-contracts.workspace = true
+preysense-platform.workspace = true
+preysense-config.workspace = true
+preysense-driver.workspace = true
+preysense-gpu.workspace = true
+preysense-lighting.workspace = true
+thiserror.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

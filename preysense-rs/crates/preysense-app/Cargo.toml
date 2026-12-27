@@ -1,0 +1,26 @@
+[package]
+name = "preysense-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "PreySense"
+path = "src/main.rs"
+
+[dependencies]
+preysense-defs.workspace = true
+preysense-contracts.workspace = true
+preysense-platform.workspace = true
+preysense-config.workspace = true
+preysense-i18n.workspace = true
+preysense-driver.workspace = true
+preysense-gpu.workspace = true
+preysense-core.workspace = true
+preysense-lighting.workspace = true
+preysense-overlay.workspace = true
+preysense-ui.workspace = true
+
+[lints]
+workspace = true
