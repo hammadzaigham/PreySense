@@ -26,6 +26,9 @@ use std::path::{Path, PathBuf};
 
 use preysense_contracts::RuntimeCapabilityState;
 use preysense_core::updater::sha256::sha256_bytes;
+use preysense_platform::windows::Win32::Graphics::Gdi::{
+    DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW,
+};
 use preysense_platform::windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use preysense_platform::windows::Win32::System::SystemInformation::{
     FIRMWARE_TABLE_PROVIDER, GetSystemFirmwareTable,
@@ -700,10 +703,70 @@ pub fn pick_boot_logo_file() -> Option<PathBuf> {
     Some(PathBuf::from(String::from_utf16_lossy(&file_buf[..nul])))
 }
 
+/// Parses raw SMBIOS (`RSMB`) bytes to determine whether Acer Type 172 header version
+/// supports independent Boot Sound Mute (`version >= 2.96`, i.e. `major > 2 || (major == 2 && minor >= 0x60)`),
+/// matching `AcerHardwareService.exe` `0x1400113b0`.
+pub fn parse_smbios_type172_boot_sound_switch(raw_rsmb: &[u8]) -> bool {
+    if raw_rsmb.len() < RAW_SMBIOS_HEADER_LEN {
+        return false;
+    }
+    let table_len =
+        u32::from_le_bytes([raw_rsmb[4], raw_rsmb[5], raw_rsmb[6], raw_rsmb[7]]) as usize;
+    let table_end = RAW_SMBIOS_HEADER_LEN
+        .saturating_add(table_len)
+        .min(raw_rsmb.len());
+    let data = &raw_rsmb[RAW_SMBIOS_HEADER_LEN..table_end];
+    let mut offset = 0usize;
+
+    while offset + 4 <= data.len() {
+        let struct_type = data[offset];
+        let struct_len = data[offset + 1] as usize;
+        if struct_len < 4 || offset + struct_len > data.len() {
+            break;
+        }
+        if struct_type == SMBIOS_TYPE_ACER_FEATURE && struct_len >= 6 {
+            let major = data[offset + 4];
+            let minor = data[offset + 5];
+            return major > 2 || (major == 2 && minor >= 0x60);
+        }
+        if struct_type == SMBIOS_TYPE_END_OF_TABLE {
+            break;
+        }
+        let mut next = offset + struct_len;
+        if next + 2 > data.len() {
+            break;
+        }
+        while next + 1 < data.len() {
+            if data[next] == 0 && data[next + 1] == 0 {
+                next += 2;
+                break;
+            }
+            next += 1;
+        }
+        if next <= offset {
+            break;
+        }
+        offset = next;
+    }
+    false
+}
+
 fn current_screen_dimensions() -> (u32, u32) {
-    // SAFETY: `GetSystemMetrics` is a pure read-only Win32 query.
+    let mut dm = DEVMODEW {
+        dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+        ..Default::default()
+    };
+    // SAFETY: `dmSize` matches `DEVMODEW` and `EnumDisplaySettingsW(None, ...)` queries
+    // the primary display's native physical resolution without DPI virtualization.
+    if unsafe { EnumDisplaySettingsW(PCWSTR::null(), ENUM_CURRENT_SETTINGS, &mut dm) }.as_bool()
+        && dm.dmPelsWidth > 0
+        && dm.dmPelsHeight > 0
+    {
+        return (dm.dmPelsWidth, dm.dmPelsHeight);
+    }
+    // SAFETY: `GetSystemMetrics` is a pure read-only Win32 fallback query.
     let w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    // SAFETY: `GetSystemMetrics` is a pure read-only Win32 query.
+    // SAFETY: `GetSystemMetrics` is a pure read-only Win32 fallback query.
     let h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
     (w.max(0) as u32, h.max(0) as u32)
 }
@@ -928,5 +991,20 @@ mod tests {
         restore_boot_logo_in(&store).expect("restore");
         assert_eq!(store.read_file(ACER_LOGO_GIF).unwrap(), None);
         assert_eq!(store.read_file(ACER_LOGO_JPG).unwrap(), None);
+    }
+
+    #[test]
+    fn parses_smbios_type172_boot_sound_switch_version_threshold() {
+        let build = |major: u8, minor: u8| {
+            let mut tbl = vec![0u8; 8];
+            let rec = [172u8, 6, 0, 0, major, minor, 0, 0];
+            tbl[4..8].copy_from_slice(&(rec.len() as u32).to_le_bytes());
+            tbl.extend_from_slice(&rec);
+            tbl
+        };
+        assert!(!parse_smbios_type172_boot_sound_switch(&build(2, 0x5F)));
+        assert!(parse_smbios_type172_boot_sound_switch(&build(2, 0x60)));
+        assert!(parse_smbios_type172_boot_sound_switch(&build(3, 0x00)));
+        assert!(!parse_smbios_type172_boot_sound_switch(&[]));
     }
 }
