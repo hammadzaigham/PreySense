@@ -218,6 +218,11 @@ pub struct LayoutTree {
     nodes: HashMap<NodeId, LayoutNode>,
     root: Option<NodeId>,
     next_id: u64,
+    any_dirty: bool,
+    scratch_children: Vec<NodeId>,
+    scratch_flex_measure: Vec<(NodeId, f32)>,
+    scratch_flex_arrange: Vec<(NodeId, f32, DipSize)>,
+    scratch_grid_row: Vec<(NodeId, f32)>,
     pub stats: LayoutStats,
 }
 
@@ -257,6 +262,7 @@ impl LayoutTree {
             paint_tag: 0,
         };
         self.nodes.insert(id, node);
+        self.any_dirty = true;
         if let Some(pid) = parent {
             if let Some(p) = self.nodes.get_mut(&pid) {
                 p.children.push(id);
@@ -273,7 +279,9 @@ impl LayoutTree {
     }
 
     pub fn get_mut(&mut self, id: NodeId) -> Option<&mut LayoutNode> {
-        self.nodes.get_mut(&id)
+        let node = self.nodes.get_mut(&id)?;
+        self.any_dirty = true;
+        Some(node)
     }
 
     pub fn remove_subtree(&mut self, id: NodeId) {
@@ -332,6 +340,9 @@ impl LayoutTree {
         let Some(node) = self.nodes.get_mut(&id) else {
             return;
         };
+        if flags.0 != 0 {
+            self.any_dirty = true;
+        }
         node.dirty = node.dirty.union(flags);
         let mut bubble = DirtyFlags::NONE;
         if flags.needs_measure() {
@@ -371,7 +382,8 @@ impl LayoutTree {
     where
         F: FnMut(NodeId, LayoutConstraints) -> DipSize,
     {
-        let (kind, style, children) = {
+        let children_start = self.scratch_children.len();
+        let (kind, style) = {
             let Some(node) = self.nodes.get(&id) else {
                 return DipSize::ZERO;
             };
@@ -389,8 +401,12 @@ impl LayoutTree {
                     .without(DirtyFlags::MEASURE.union(DirtyFlags::SUBTREE_MEASURE));
                 return DipSize::ZERO;
             }
-            (node.kind, node.style, node.children.clone())
+            if !matches!(node.kind, LayoutKind::Leaf) {
+                self.scratch_children.extend_from_slice(&node.children);
+            }
+            (node.kind, node.style)
         };
+        let children_end = self.scratch_children.len();
 
         let m = style.margin;
         let p = style.padding;
@@ -418,15 +434,16 @@ impl LayoutTree {
                 let mut main = 0.0_f32;
                 let mut cross = 0.0_f32;
                 let mut visible_count = 0usize;
-                for cid in &children {
-                    if self.nodes.get(cid).is_some_and(|c| c.style.collapsed) {
+                for idx in children_start..children_end {
+                    let cid = self.scratch_children[idx];
+                    if self.nodes.get(&cid).is_some_and(|c| c.style.collapsed) {
                         continue;
                     }
                     let cc = match axis {
                         Axis::Vertical => LayoutConstraints::loose(inner_max_w, f32::INFINITY),
                         Axis::Horizontal => LayoutConstraints::loose(f32::INFINITY, inner_max_h),
                     };
-                    let sz = self.measure(*cid, cc, measure_leaf);
+                    let sz = self.measure(cid, cc, measure_leaf);
                     match axis {
                         Axis::Vertical => {
                             main += sz.height;
@@ -451,17 +468,19 @@ impl LayoutTree {
                 let mut fixed_main = 0.0_f32;
                 let mut total_grow = 0.0_f32;
                 let mut cross = 0.0_f32;
-                let mut visible = Vec::new();
-                for &cid in &children {
+                let flex_start = self.scratch_flex_measure.len();
+                for idx in children_start..children_end {
+                    let cid = self.scratch_children[idx];
                     let Some(c) = self.nodes.get(&cid) else {
                         continue;
                     };
                     if c.style.collapsed {
                         continue;
                     }
-                    visible.push((cid, c.style.flex_grow));
-                    if c.style.flex_grow > 0.0 {
-                        total_grow += c.style.flex_grow;
+                    let grow = c.style.flex_grow;
+                    self.scratch_flex_measure.push((cid, grow));
+                    if grow > 0.0 {
+                        total_grow += grow;
                     } else {
                         let cc = match axis {
                             Axis::Horizontal => {
@@ -482,8 +501,10 @@ impl LayoutTree {
                         }
                     }
                 }
-                let gap_total = if visible.len() > 1 {
-                    gap * (visible.len() - 1) as f32
+                let flex_end = self.scratch_flex_measure.len();
+                let visible_len = flex_end - flex_start;
+                let gap_total = if visible_len > 1 {
+                    gap * (visible_len - 1) as f32
                 } else {
                     0.0
                 };
@@ -493,7 +514,8 @@ impl LayoutTree {
                 };
                 let remaining = (avail_main - fixed_main - gap_total).max(0.0);
                 let mut grow_main = 0.0_f32;
-                for (cid, grow) in visible {
+                for idx in flex_start..flex_end {
+                    let (cid, grow) = self.scratch_flex_measure[idx];
                     if grow <= 0.0 {
                         continue;
                     }
@@ -518,6 +540,7 @@ impl LayoutTree {
                         }
                     }
                 }
+                self.scratch_flex_measure.truncate(flex_start);
                 let total_main = fixed_main + grow_main + gap_total;
                 match axis {
                     Axis::Horizontal => DipSize::new(total_main, cross),
@@ -536,7 +559,8 @@ impl LayoutTree {
                 let mut total_h = 0.0_f32;
                 let mut col_idx = 0usize;
                 let mut row_count = 0usize;
-                for &cid in &children {
+                for idx in children_start..children_end {
+                    let cid = self.scratch_children[idx];
                     if self.nodes.get(&cid).is_some_and(|c| c.style.collapsed) {
                         continue;
                     }
@@ -563,7 +587,8 @@ impl LayoutTree {
             LayoutKind::Overlay => {
                 let mut max_w = 0.0_f32;
                 let mut max_h = 0.0_f32;
-                for &cid in &children {
+                for idx in children_start..children_end {
+                    let cid = self.scratch_children[idx];
                     if self.nodes.get(&cid).is_some_and(|c| c.style.collapsed) {
                         continue;
                     }
@@ -580,7 +605,8 @@ impl LayoutTree {
             LayoutKind::ScrollViewport { scroll_y, .. } => {
                 let mut content_h = 0.0_f32;
                 let mut max_w = 0.0_f32;
-                for &cid in &children {
+                for idx in children_start..children_end {
+                    let cid = self.scratch_children[idx];
                     if self.nodes.get(&cid).is_some_and(|c| c.style.collapsed) {
                         continue;
                     }
@@ -601,6 +627,7 @@ impl LayoutTree {
                 DipSize::new(max_w, content_h.min(inner_max_h))
             }
         };
+        self.scratch_children.truncate(children_start);
 
         let box_w = style
             .width
@@ -621,13 +648,15 @@ impl LayoutTree {
                 .dirty
                 .without(DirtyFlags::MEASURE.union(DirtyFlags::SUBTREE_MEASURE));
             n.dirty = n.dirty.union(DirtyFlags::ARRANGE);
+            self.any_dirty = true;
         }
         desired
     }
 
     /// Runs arrange pass starting at `id`, skipping unchanged subtrees.
     pub fn arrange(&mut self, id: NodeId, rect: DipRect) {
-        let (kind, style, children) = {
+        let children_start = self.scratch_children.len();
+        let (kind, style) = {
             let Some(node) = self.nodes.get(&id) else {
                 return;
             };
@@ -644,8 +673,12 @@ impl LayoutTree {
                     .without(DirtyFlags::ARRANGE.union(DirtyFlags::SUBTREE_ARRANGE));
                 return;
             }
-            (node.kind, node.style, node.children.clone())
+            if !matches!(node.kind, LayoutKind::Leaf) {
+                self.scratch_children.extend_from_slice(&node.children);
+            }
+            (node.kind, node.style)
         };
+        let children_end = self.scratch_children.len();
 
         let border_rect = rect.inset(style.margin);
         let inner = border_rect.inset(style.padding);
@@ -656,13 +689,15 @@ impl LayoutTree {
                 .dirty
                 .without(DirtyFlags::ARRANGE.union(DirtyFlags::SUBTREE_ARRANGE))
                 .union(DirtyFlags::PAINT);
+            self.any_dirty = true;
         }
 
         match kind {
             LayoutKind::Leaf => {}
             LayoutKind::Stack { axis, gap } => {
                 let mut offset = 0.0_f32;
-                for &cid in &children {
+                for idx in children_start..children_end {
+                    let cid = self.scratch_children[idx];
                     let Some(c) = self.nodes.get(&cid) else {
                         continue;
                     };
@@ -695,8 +730,9 @@ impl LayoutTree {
             } => {
                 let mut fixed_main = 0.0_f32;
                 let mut total_grow = 0.0_f32;
-                let mut visible = Vec::new();
-                for &cid in &children {
+                let flex_start = self.scratch_flex_arrange.len();
+                for idx in children_start..children_end {
+                    let cid = self.scratch_children[idx];
                     let Some(c) = self.nodes.get(&cid) else {
                         continue;
                     };
@@ -704,18 +740,22 @@ impl LayoutTree {
                         self.arrange(cid, DipRect::ZERO);
                         continue;
                     }
-                    visible.push((cid, c.style.flex_grow, c.desired_size));
-                    if c.style.flex_grow > 0.0 {
-                        total_grow += c.style.flex_grow;
+                    let grow = c.style.flex_grow;
+                    let ds = c.desired_size;
+                    self.scratch_flex_arrange.push((cid, grow, ds));
+                    if grow > 0.0 {
+                        total_grow += grow;
                     } else {
                         fixed_main += match axis {
-                            Axis::Horizontal => c.desired_size.width,
-                            Axis::Vertical => c.desired_size.height,
+                            Axis::Horizontal => ds.width,
+                            Axis::Vertical => ds.height,
                         };
                     }
                 }
-                let gap_total = if visible.len() > 1 {
-                    gap * (visible.len() - 1) as f32
+                let flex_end = self.scratch_flex_arrange.len();
+                let visible_len = flex_end - flex_start;
+                let gap_total = if visible_len > 1 {
+                    gap * (visible_len - 1) as f32
                 } else {
                     0.0
                 };
@@ -725,7 +765,8 @@ impl LayoutTree {
                 };
                 let rem = (avail_main - fixed_main - gap_total).max(0.0);
                 let mut cursor = 0.0_f32;
-                for (cid, grow, ds) in visible {
+                for idx in flex_start..flex_end {
+                    let (cid, grow, ds) = self.scratch_flex_arrange[idx];
                     let main_len = if grow > 0.0 && total_grow > 0.0 {
                         rem * (grow / total_grow)
                     } else {
@@ -747,6 +788,7 @@ impl LayoutTree {
                     cursor += main_len + gap;
                     self.arrange(cid, child_rect);
                 }
+                self.scratch_flex_arrange.truncate(flex_start);
             }
             LayoutKind::Grid {
                 columns,
@@ -756,22 +798,27 @@ impl LayoutTree {
                 let cols = columns.max(1);
                 let total_col_gap = col_gap * (cols - 1) as f32;
                 let cell_w = ((inner.width - total_col_gap) / cols as f32).max(0.0);
-                let mut row_items: Vec<(NodeId, f32)> = Vec::with_capacity(cols);
+                let grid_start = self.scratch_grid_row.len();
                 let mut y = inner.y;
-                let flush_row =
-                    |tree: &mut Self, items: &mut Vec<(NodeId, f32)>, y_pos: &mut f32| {
-                        if items.is_empty() {
-                            return;
-                        }
-                        let row_h = items.iter().map(|(_, h)| *h).fold(0.0_f32, f32::max);
-                        for (col, (cid, _)) in items.iter().enumerate() {
-                            let x = inner.x + col as f32 * (cell_w + col_gap);
-                            tree.arrange(*cid, DipRect::new(x, *y_pos, cell_w, row_h));
-                        }
-                        *y_pos += row_h + row_gap;
-                        items.clear();
-                    };
-                for &cid in &children {
+                let flush_row = |tree: &mut Self, y_pos: &mut f32| {
+                    let grid_end = tree.scratch_grid_row.len();
+                    if grid_end == grid_start {
+                        return;
+                    }
+                    let row_h = tree.scratch_grid_row[grid_start..grid_end]
+                        .iter()
+                        .map(|(_, h)| *h)
+                        .fold(0.0_f32, f32::max);
+                    for (col, idx) in (grid_start..grid_end).enumerate() {
+                        let cid = tree.scratch_grid_row[idx].0;
+                        let x = inner.x + col as f32 * (cell_w + col_gap);
+                        tree.arrange(cid, DipRect::new(x, *y_pos, cell_w, row_h));
+                    }
+                    *y_pos += row_h + row_gap;
+                    tree.scratch_grid_row.truncate(grid_start);
+                };
+                for idx in children_start..children_end {
+                    let cid = self.scratch_children[idx];
                     let Some(c) = self.nodes.get(&cid) else {
                         continue;
                     };
@@ -779,15 +826,17 @@ impl LayoutTree {
                         self.arrange(cid, DipRect::ZERO);
                         continue;
                     }
-                    row_items.push((cid, c.desired_size.height));
-                    if row_items.len() == cols {
-                        flush_row(self, &mut row_items, &mut y);
+                    let h = c.desired_size.height;
+                    self.scratch_grid_row.push((cid, h));
+                    if self.scratch_grid_row.len() - grid_start == cols {
+                        flush_row(self, &mut y);
                     }
                 }
-                flush_row(self, &mut row_items, &mut y);
+                flush_row(self, &mut y);
             }
             LayoutKind::Overlay => {
-                for &cid in &children {
+                for idx in children_start..children_end {
+                    let cid = self.scratch_children[idx];
                     let Some(c) = self.nodes.get(&cid) else {
                         continue;
                     };
@@ -810,7 +859,8 @@ impl LayoutTree {
                 scroll_y,
                 content_height,
             } => {
-                for &cid in &children {
+                for idx in children_start..children_end {
+                    let cid = self.scratch_children[idx];
                     let Some(c) = self.nodes.get(&cid) else {
                         continue;
                     };
@@ -826,6 +876,7 @@ impl LayoutTree {
                 }
             }
         }
+        self.scratch_children.truncate(children_start);
     }
 
     /// Single-pass `SizeToContent="Height"` measurement clamped to monitor work area
@@ -897,9 +948,13 @@ impl LayoutTree {
     }
 
     pub fn clear_dirty_flags(&mut self) {
+        if !self.any_dirty {
+            return;
+        }
         for node in self.nodes.values_mut() {
             node.dirty = DirtyFlags::NONE;
         }
+        self.any_dirty = false;
     }
 
     /// Reverse paint-order hit-test respecting `collapsed`, `hit_testable`, `z_index`,
@@ -911,7 +966,7 @@ impl LayoutTree {
 
     fn hit_test_node(&self, id: NodeId, pt: DipPoint, clip: Option<DipRect>) -> Option<NodeId> {
         let node = self.nodes.get(&id)?;
-        if node.style.collapsed {
+        if node.style.collapsed || !node.arranged_rect.contains(pt) {
             return None;
         }
         if let Some(c) = clip
@@ -929,10 +984,6 @@ impl LayoutTree {
         } else {
             clip
         };
-
-        if !node.arranged_rect.contains(pt) {
-            return None;
-        }
 
         // Check children in reverse draw order (highest z_index / last child wins).
         // Avoid allocating/sorting when children are already ordered by z_index (common case).

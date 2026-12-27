@@ -2,7 +2,7 @@
 //! `LabeledTabSwitcher`, `SegmentedTabs`, `ModeTile`, and `CompactModeTile`.
 
 use crate::dpi::DipRect;
-use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign};
+use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatSpec, TextWeight, VerticalAlign};
 use crate::theme::{RadiiTokens, Rgba, SpacingTokens, ThemeTokens, TypographyTokens};
 
 use super::primitives::{InteractionState, ThemedIcon, draw_focus_ring};
@@ -129,23 +129,23 @@ impl LabeledTabSwitcher {
                 self.selected_index == 1,
             ),
         ];
+        let fmt = TextFormatSpec::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_BODY,
+            TextWeight::Medium,
+            locale,
+        )
+        .with_align(TextAlign::Center, VerticalAlign::Center)
+        .with_ellipsis(true);
         for (seg, (label, icon, st, selected)) in segs.into_iter().zip(items) {
             let (bg, fg) = tab_colors(st, selected, Rgba::TRANSPARENT, theme);
             if bg.a > 0 {
                 canvas.fill_rounded_rect(seg, RadiiTokens::CONTROL, bg)?;
             }
-            let fmt = TextFormatKey::new(
-                TypographyTokens::FONT_FAMILY,
-                TypographyTokens::FONT_SIZE_BODY,
-                TextWeight::Medium,
-                locale,
-            )
-            .with_align(TextAlign::Center, VerticalAlign::Center)
-            .with_ellipsis(true);
             if let Some(icon_key) = icon {
                 let m = canvas
                     .text_cache_mut()
-                    .measure_text(label, &fmt, seg.width, seg.height, None)?;
+                    .measure_text_spec(label, fmt, seg.width, seg.height, None)?;
                 let total_w = 16.0 + 8.0 + m.width;
                 let sx = seg.center_x() - total_w * 0.5;
                 ThemedIcon::stroke(icon_key).draw(
@@ -154,9 +154,9 @@ impl LabeledTabSwitcher {
                     fg,
                 )?;
                 let tr = DipRect::new(sx + 24.0, seg.y, m.width + 2.0, seg.height);
-                canvas.draw_text(label, tr, &fmt, fg, None)?;
+                canvas.draw_text_spec(label, tr, fmt, fg, None)?;
             } else {
-                canvas.draw_text(label, seg, &fmt, fg, None)?;
+                canvas.draw_text_spec(label, seg, fmt, fg, None)?;
             }
             draw_selection_underline(canvas, seg, theme.accent, if selected { 1.0 } else { 0.0 })?;
             draw_focus_ring(
@@ -223,6 +223,14 @@ impl SegmentedTabs {
         locale: &str,
     ) -> Result<(), RenderError> {
         let (count, w) = self.segment_metrics(rect);
+        let fmt = TextFormatSpec::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_CONTROL,
+            TextWeight::Medium,
+            locale,
+        )
+        .with_align(TextAlign::Center, VerticalAlign::Center)
+        .with_ellipsis(true);
         for i in 0..count {
             let seg = DipRect::new(
                 rect.x + i as f32 * (w + self.gap_dip),
@@ -234,15 +242,7 @@ impl SegmentedTabs {
             let selected = i == self.selected_index;
             let (bg, fg) = tab_colors(st, selected, theme.button_main, theme);
             canvas.fill_rounded_rect(seg, RadiiTokens::CONTROL, bg)?;
-            let fmt = TextFormatKey::new(
-                TypographyTokens::FONT_FAMILY,
-                TypographyTokens::FONT_SIZE_CONTROL,
-                TextWeight::Medium,
-                locale,
-            )
-            .with_align(TextAlign::Center, VerticalAlign::Center)
-            .with_ellipsis(true);
-            canvas.draw_text(&self.labels[i], seg, &fmt, fg, None)?;
+            canvas.draw_text_spec(&self.labels[i], seg, fmt, fg, None)?;
             draw_selection_underline(canvas, seg, theme.accent, if selected { 1.0 } else { 0.0 })?;
             draw_focus_ring(
                 canvas,
@@ -286,7 +286,7 @@ impl ModeTile {
             DipRect::new(tile.center_x() - 9.0, top, 18.0, 18.0),
             fg,
         )?;
-        let fmt = TextFormatKey::new(
+        let fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_TILE,
             TextWeight::Medium,
@@ -294,10 +294,10 @@ impl ModeTile {
         )
         .with_align(TextAlign::Center, VerticalAlign::Center)
         .with_ellipsis(true);
-        canvas.draw_text(
+        canvas.draw_text_spec(
             &self.label,
             DipRect::new(tile.x + 6.0, top + 22.0, (tile.width - 12.0).max(0.0), 16.0),
-            &fmt,
+            fmt,
             fg,
             None,
         )?;
@@ -346,7 +346,7 @@ impl CompactModeTile {
         );
         let (bg, fg) = tile_colors(self.state, theme);
         canvas.fill_rounded_rect(tile, RadiiTokens::CONTROL, bg)?;
-        let fmt = TextFormatKey::new(
+        let fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_TILE,
             TextWeight::Medium,
@@ -354,7 +354,7 @@ impl CompactModeTile {
         )
         .with_align(TextAlign::Center, VerticalAlign::Center)
         .with_ellipsis(true);
-        canvas.draw_text(
+        canvas.draw_text_spec(
             &self.label,
             DipRect::new(
                 tile.x + 6.0,
@@ -362,7 +362,7 @@ impl CompactModeTile {
                 (tile.width - 12.0).max(0.0),
                 tile.height,
             ),
-            &fmt,
+            fmt,
             fg,
             None,
         )?;

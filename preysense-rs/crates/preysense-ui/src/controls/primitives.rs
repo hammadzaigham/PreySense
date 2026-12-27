@@ -3,8 +3,11 @@
 //! `DashboardNavigation`, `Icon`), `Checkbox`, `Tooltip`, `Modal`,
 //! `CollapsibleSection`, `ScrollView`, `ThemedIcon`, and `BatteryMeter`.
 
+use core::fmt::Write as _;
+
+use crate::controls::StackText;
 use crate::dpi::{DipPoint, DipRect, DipSize};
-use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign};
+use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatSpec, TextWeight, VerticalAlign};
 use crate::theme::{RadiiTokens, Rgba, SpacingTokens, ThemeTokens, TypographyTokens};
 
 /// Shared focus ring helper drawn ONLY when keyboard/controller navigation is active.
@@ -128,7 +131,7 @@ impl WindowTitleBar {
         theme: &ThemeTokens,
         locale: &str,
     ) -> Result<(), RenderError> {
-        let title_fmt = TextFormatKey::new(
+        let title_fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_TITLE,
             TextWeight::SemiBold,
@@ -142,12 +145,22 @@ impl WindowTitleBar {
             (bar_rect.width - SpacingTokens::CLOSE_BUTTON_WIDTH - 20.0).max(0.0),
             bar_rect.height,
         );
-        let combined: std::borrow::Cow<'_, str> = if self.subtitle.is_empty() {
-            std::borrow::Cow::Borrowed(self.title.as_str())
+        if self.subtitle.is_empty() {
+            canvas.draw_text_spec(&self.title, title_rect, title_fmt, theme.text_primary, None)?;
+        } else if self.title.len() + 1 + self.subtitle.len() <= 256 {
+            let mut buf = StackText::<256>::new();
+            let _ = write!(buf, "{} {}", self.title, self.subtitle);
+            canvas.draw_text_spec(
+                buf.as_str(),
+                title_rect,
+                title_fmt,
+                theme.text_primary,
+                None,
+            )?;
         } else {
-            std::borrow::Cow::Owned(format!("{} {}", self.title, self.subtitle))
-        };
-        canvas.draw_text(&combined, title_rect, &title_fmt, theme.text_primary, None)?;
+            let combined = format!("{} {}", self.title, self.subtitle);
+            canvas.draw_text_spec(&combined, title_rect, title_fmt, theme.text_primary, None)?;
+        }
 
         let close_rect = self.close_button_rect(bar_rect);
         let (bg, fg) = if self.close_state.pressed {
@@ -387,7 +400,7 @@ impl Button {
                     (rect.width - 40.0).max(0.0),
                     rect.height,
                 );
-                let fmt = TextFormatKey::new(
+                let fmt = TextFormatSpec::new(
                     TypographyTokens::FONT_FAMILY,
                     TypographyTokens::FONT_SIZE_BODY,
                     weight,
@@ -395,10 +408,10 @@ impl Button {
                 )
                 .with_align(TextAlign::Leading, VerticalAlign::Center)
                 .with_ellipsis(true);
-                canvas.draw_text(&self.label, tr, &fmt, fg, None)?;
+                canvas.draw_text_spec(&self.label, tr, fmt, fg, None)?;
             }
         } else {
-            let fmt = TextFormatKey::new(
+            let fmt = TextFormatSpec::new(
                 TypographyTokens::FONT_FAMILY,
                 TypographyTokens::FONT_SIZE_BODY,
                 weight,
@@ -406,7 +419,7 @@ impl Button {
             )
             .with_align(TextAlign::Center, VerticalAlign::Center)
             .with_ellipsis(true);
-            canvas.draw_text(&self.label, rect, &fmt, fg, None)?;
+            canvas.draw_text_spec(&self.label, rect, fmt, fg, None)?;
         }
 
         draw_focus_ring(
@@ -540,7 +553,7 @@ impl Checkbox {
         } else {
             theme.text_primary
         };
-        let fmt = TextFormatKey::new(
+        let fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_BODY,
             TextWeight::Normal,
@@ -548,7 +561,7 @@ impl Checkbox {
         )
         .with_align(TextAlign::Leading, VerticalAlign::Center)
         .with_wrap(true);
-        canvas.draw_text(&self.label, label_rect, &fmt, fg, None)?;
+        canvas.draw_text_spec(&self.label, label_rect, fmt, fg, None)?;
         draw_focus_ring(
             canvas,
             box_rect,
@@ -577,16 +590,16 @@ impl Tooltip {
         if self.text.is_empty() {
             return Ok(());
         }
-        let fmt = TextFormatKey::new(
+        let fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_CAPTION,
             TextWeight::Normal,
             locale,
         )
         .with_wrap(true);
-        let m = canvas.text_cache_mut().measure_text(
+        let m = canvas.text_cache_mut().measure_text_spec(
             &self.text,
-            &fmt,
+            fmt,
             max_width.max(40.0),
             400.0,
             None,
@@ -600,7 +613,7 @@ impl Tooltip {
         canvas.fill_rounded_rect(rect, RadiiTokens::TOOLTIP, theme.popup_bg)?;
         canvas.stroke_rounded_rect(rect, RadiiTokens::TOOLTIP, theme.popup_border, 1.0)?;
         let tr = DipRect::new(rect.x + 8.0, rect.y + 5.0, m.width + 1.0, m.height + 1.0);
-        canvas.draw_text(&self.text, tr, &fmt, theme.text_primary, None)
+        canvas.draw_text_spec(&self.text, tr, fmt, theme.text_primary, None)
     }
 }
 

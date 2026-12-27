@@ -2,11 +2,13 @@
 //! `SettingDropdownRow`, `SettingSliderRow`, `CpuPowerLimitSliderRow`,
 //! `SettingActionRow`, `SettingValueRow`, and `SettingProgressIndicator`.
 
+use core::fmt::Write as _;
 use std::time::Instant;
 
+use crate::controls::StackText;
 use crate::dpi::{DipPoint, DipRect};
 use crate::motion::SliderDebounceState;
-use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign};
+use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatSpec, TextWeight, VerticalAlign};
 use crate::theme::{RadiiTokens, SpacingTokens, ThemeTokens, TypographyTokens};
 
 use super::primitives::{Button, ButtonVariant, InteractionState, ThemedIcon, draw_focus_ring};
@@ -69,7 +71,7 @@ impl RectangularSwitch {
                 (rect.height - 4.0).max(0.0),
             );
             let on_rect = DipRect::new(off_rect.right(), rect.y + 2.0, seg_w, off_rect.height);
-            let fmt = TextFormatKey::new(
+            let fmt = TextFormatSpec::new(
                 TypographyTokens::FONT_FAMILY,
                 TypographyTokens::FONT_SIZE_CONTROL,
                 TextWeight::Medium,
@@ -91,17 +93,17 @@ impl RectangularSwitch {
             } else {
                 theme.text_secondary
             };
-            canvas.draw_text(
+            canvas.draw_text_spec(
                 self.off_text.as_deref().unwrap_or("Off"),
                 off_rect,
-                &fmt,
+                fmt,
                 off_fg,
                 None,
             )?;
-            canvas.draw_text(
+            canvas.draw_text_spec(
                 self.on_text.as_deref().unwrap_or("On"),
                 on_rect,
-                &fmt,
+                fmt,
                 on_fg,
                 None,
             )?;
@@ -209,7 +211,7 @@ impl SettingSwitchRow {
         } else {
             theme.text_primary
         };
-        let fmt = TextFormatKey::new(
+        let fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_BODY,
             TextWeight::Medium,
@@ -217,7 +219,7 @@ impl SettingSwitchRow {
         )
         .with_align(TextAlign::Leading, VerticalAlign::Center)
         .with_wrap(true);
-        canvas.draw_text(&self.title, label_rect, &fmt, fg, None)?;
+        canvas.draw_text_spec(&self.title, label_rect, fmt, fg, None)?;
         if self.warning_tooltip.is_some() {
             let wr = DipRect::new(
                 row_rect.right() - sw_w - 22.0,
@@ -290,7 +292,7 @@ impl SettingDropdownRow {
         } else {
             theme.text_primary
         };
-        let fmt = TextFormatKey::new(
+        let fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_BODY,
             TextWeight::Medium,
@@ -298,7 +300,7 @@ impl SettingDropdownRow {
         )
         .with_align(TextAlign::Leading, VerticalAlign::Center)
         .with_ellipsis(true);
-        canvas.draw_text(&self.title, label_rect, &fmt, fg, None)?;
+        canvas.draw_text_spec(&self.title, label_rect, fmt, fg, None)?;
 
         let bg = if self.state.disabled {
             theme.disabled_control
@@ -313,7 +315,7 @@ impl SettingDropdownRow {
             .get(self.selected_index)
             .map(String::as_str)
             .unwrap_or("");
-        let item_fmt = TextFormatKey::new(
+        let item_fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_CONTROL,
             TextWeight::Normal,
@@ -327,7 +329,7 @@ impl SettingDropdownRow {
             (combo_rect.width - 38.0).max(0.0),
             combo_rect.height,
         );
-        canvas.draw_text(selected_label, text_rect, &item_fmt, fg, None)?;
+        canvas.draw_text_spec(selected_label, text_rect, item_fmt, fg, None)?;
         let arrow_rect = DipRect::new(
             combo_rect.right() - 22.0,
             combo_rect.center_y() - 6.0,
@@ -535,14 +537,14 @@ impl SettingSliderRow {
         } else {
             theme.text_primary
         };
-        let label_fmt = TextFormatKey::new(
+        let label_fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_BODY,
             TextWeight::Medium,
             locale,
         )
         .with_align(TextAlign::Leading, VerticalAlign::Center);
-        let val_fmt = TextFormatKey::new(
+        let val_fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_BODY,
             TextWeight::SemiBold,
@@ -550,14 +552,22 @@ impl SettingSliderRow {
         )
         .with_tabular(true)
         .with_align(TextAlign::Trailing, VerticalAlign::Center);
-        canvas.draw_text(&self.title, header_rect, &label_fmt, fg, None)?;
-        canvas.draw_text(
-            &self.format_display_value(),
-            header_rect,
-            &val_fmt,
-            fg,
-            None,
-        )?;
+        canvas.draw_text_spec(&self.title, header_rect, label_fmt, fg, None)?;
+        let rounded = self.draft_value.round() as i64;
+        if rounded == 0
+            && let Some(zero) = &self.zero_value_text
+            && !zero.is_empty()
+        {
+            canvas.draw_text_spec(zero, header_rect, val_fmt, fg, None)?;
+        } else {
+            let mut val_buf = StackText::<64>::new();
+            if self.unit.is_empty() {
+                let _ = write!(val_buf, "{rounded}");
+            } else {
+                let _ = write!(val_buf, "{rounded} {}", self.unit);
+            }
+            canvas.draw_text_spec(val_buf.as_str(), header_rect, val_fmt, fg, None)?;
+        }
 
         let inset = SpacingTokens::SLIDER_HIT_TARGET * 0.5;
         let rail_y = track_rect.center_y() - SpacingTokens::SLIDER_RAIL_HEIGHT * 0.5;
@@ -700,7 +710,7 @@ impl SettingActionRow {
             (btn_rect.x - row_rect.x - 12.0).max(0.0),
             row_rect.height,
         );
-        let fmt = TextFormatKey::new(
+        let fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_BODY,
             TextWeight::Medium,
@@ -708,7 +718,7 @@ impl SettingActionRow {
         )
         .with_align(TextAlign::Leading, VerticalAlign::Center)
         .with_wrap(true);
-        canvas.draw_text(&self.title, label_rect, &fmt, theme.text_primary, None)?;
+        canvas.draw_text_spec(&self.title, label_rect, fmt, theme.text_primary, None)?;
         self.button.draw(canvas, btn_rect, theme, locale)
     }
 }
@@ -750,14 +760,14 @@ impl SettingValueRow {
         } else {
             theme.text_primary
         };
-        let fmt = TextFormatKey::new(
+        let fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_BODY,
             TextWeight::Medium,
             locale,
         )
         .with_align(TextAlign::Leading, VerticalAlign::Center);
-        canvas.draw_text(&self.title, label_rect, &fmt, fg, None)?;
+        canvas.draw_text_spec(&self.title, label_rect, fmt, fg, None)?;
 
         let bg = if self.state.disabled {
             theme.disabled_control
@@ -767,7 +777,7 @@ impl SettingValueRow {
             theme.input_bg
         };
         canvas.fill_rounded_rect(box_rect, RadiiTokens::CONTROL, bg)?;
-        let val_fmt = TextFormatKey::new(
+        let val_fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_BODY,
             TextWeight::Medium,
@@ -775,7 +785,7 @@ impl SettingValueRow {
         )
         .with_tabular(true)
         .with_align(TextAlign::Trailing, VerticalAlign::Center);
-        canvas.draw_text(
+        canvas.draw_text_spec(
             &self.value_text,
             DipRect::new(
                 box_rect.x + 8.0,
@@ -783,7 +793,7 @@ impl SettingValueRow {
                 box_rect.width - 16.0,
                 box_rect.height,
             ),
-            &val_fmt,
+            val_fmt,
             fg,
             None,
         )?;
@@ -794,14 +804,14 @@ impl SettingValueRow {
                 unit_w - 6.0,
                 row_rect.height,
             );
-            let ufmt = TextFormatKey::new(
+            let ufmt = TextFormatSpec::new(
                 TypographyTokens::FONT_FAMILY,
                 TypographyTokens::FONT_SIZE_BODY,
                 TextWeight::SemiBold,
                 locale,
             )
             .with_align(TextAlign::Leading, VerticalAlign::Center);
-            canvas.draw_text(&self.unit, ur, &ufmt, fg, None)?;
+            canvas.draw_text_spec(&self.unit, ur, ufmt, fg, None)?;
         }
         draw_focus_ring(
             canvas,
@@ -830,7 +840,7 @@ impl SettingProgressIndicator {
         theme: &ThemeTokens,
         locale: &str,
     ) -> Result<(), RenderError> {
-        let fmt = TextFormatKey::new(
+        let fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_CAPTION,
             TextWeight::Normal,
@@ -838,10 +848,10 @@ impl SettingProgressIndicator {
         )
         .with_wrap(true);
         let text_rect = DipRect::new(rect.x, rect.y, rect.width, (rect.height - 10.0).max(12.0));
-        canvas.draw_text(
+        canvas.draw_text_spec(
             &self.status_text,
             text_rect,
-            &fmt,
+            fmt,
             theme.text_secondary,
             None,
         )?;

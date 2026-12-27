@@ -5,7 +5,7 @@
 use preysense_contracts::LightingRgb;
 
 use crate::dpi::{DipPoint, DipRect};
-use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign};
+use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatSpec, TextWeight, VerticalAlign};
 use crate::theme::{Rgba, ThemeTokens, TypographyTokens};
 
 use super::primitives::ThemedIcon;
@@ -88,7 +88,11 @@ impl RgbKeyboardCanvas {
 
     pub fn update_live_frame(&mut self, cells: &[LightingRgb]) -> bool {
         let len = cells.len().min(CELL_COUNT);
-        if self.live_frame[..len] == cells[..len] {
+        if self.live_frame[..len] == cells[..len]
+            && self.live_frame[len..]
+                .iter()
+                .all(|&c| c == LightingRgb::BLACK)
+        {
             return false;
         }
         self.live_frame[..len].copy_from_slice(&cells[..len]);
@@ -208,7 +212,7 @@ impl RgbKeyboardCanvas {
         locale: &str,
     ) -> Result<(), RenderError> {
         let (scale, ox, oy) = self.fit_transform(rect);
-        let key_fmt = TextFormatKey::new(
+        let key_fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             (10.0 * scale).clamp(6.5, 11.0),
             TextWeight::Medium,
@@ -275,7 +279,7 @@ impl RgbKeyboardCanvas {
                 }
                 .draw(canvas, er, fg)?;
             } else {
-                canvas.draw_text(p.label, kr, &key_fmt, fg, None)?;
+                canvas.draw_text_spec(p.label, kr, key_fmt, fg, None)?;
             }
         }
 

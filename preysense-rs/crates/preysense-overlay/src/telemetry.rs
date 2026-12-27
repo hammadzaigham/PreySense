@@ -8,9 +8,11 @@
 //! - `PreySense.Overlay/TelemetryGraphValue.cs`
 //! - `PreySense.Overlay/HardwareControl.cs`
 
-use std::cell::RefCell;
+use std::fmt::Write as _;
 
 use preysense_contracts::{GpuSensorSupply, TelemetrySnapshot, TemperatureUnit};
+
+use crate::config::OverlayTelemetrySelection;
 
 /// Unavailable reading glyph (em dash U+2014).
 pub const UNAVAILABLE_TEXT: &str = "—";
@@ -42,58 +44,38 @@ const GPU_THROTTLE_REASONS: [(u64, &str); 11] = [
     (0x001, "Idle"),
 ];
 
-#[derive(Default)]
-struct CachedMaskText {
-    last_mask: Option<u64>,
-    last_text: Option<String>,
-}
-
-thread_local! {
-    static CPU_THROTTLE_CACHE: RefCell<CachedMaskText> = RefCell::new(CachedMaskText::default());
-    static GPU_THROTTLE_CACHE: RefCell<CachedMaskText> = RefCell::new(CachedMaskText::default());
-}
-
-fn format_bitmask(
-    mask: Option<u64>,
-    table: &[(u64, &str)],
-    cache: &'static std::thread::LocalKey<RefCell<CachedMaskText>>,
-) -> String {
+fn write_bitmask(mask: Option<u64>, table: &[(u64, &str)], out: &mut String) {
     let Some(bits) = mask else {
-        return "-".to_owned();
+        out.push('-');
+        return;
     };
-    cache.with(|cell| {
-        let mut guard = cell.borrow_mut();
-        if guard.last_mask == Some(bits)
-            && let Some(ref cached) = guard.last_text
-        {
-            return cached.clone();
+    if bits == 0 {
+        out.push_str("None");
+        return;
+    }
+    let mut remaining = bits;
+    let start_len = out.len();
+    for &(reason_mask, label) in table {
+        if (remaining & reason_mask) != 0 {
+            if out.len() > start_len {
+                out.push('/');
+            }
+            out.push_str(label);
+            remaining &= !reason_mask;
         }
-        let text = if bits == 0 {
-            "None".to_owned()
-        } else {
-            let mut remaining = bits;
-            let mut out = String::new();
-            for &(reason_mask, label) in table {
-                if (remaining & reason_mask) != 0 {
-                    if !out.is_empty() {
-                        out.push('/');
-                    }
-                    out.push_str(label);
-                    remaining &= !reason_mask;
-                }
-            }
-            if remaining != 0 {
-                if !out.is_empty() {
-                    out.push('/');
-                }
-                out.push_str("Other");
-            }
-            out
-        };
-        guard.last_mask = Some(bits);
-        guard.last_text = Some(text.clone());
-        text
-    })
+    }
+    if remaining != 0 {
+        if out.len() > start_len {
+            out.push('/');
+        }
+        out.push_str("Other");
+    }
+}
+
+fn format_bitmask(mask: Option<u64>, table: &[(u64, &str)]) -> String {
+    let mut out = String::new();
+    write_bitmask(mask, table, &mut out);
+    out
 }
 
 /// Masks out sticky log bits from raw `IA32_PACKAGE_THERM_STATUS` (MSR `0x1B1`).
@@ -107,7 +89,11 @@ pub struct CpuThrottleReasonText;
 
 impl CpuThrottleReasonText {
     pub fn format(mask: Option<u64>) -> String {
-        format_bitmask(mask, &CPU_THROTTLE_REASONS, &CPU_THROTTLE_CACHE)
+        format_bitmask(mask, &CPU_THROTTLE_REASONS)
+    }
+
+    pub(crate) fn write(mask: Option<u64>, out: &mut String) {
+        write_bitmask(mask, &CPU_THROTTLE_REASONS, out);
     }
 }
 
@@ -117,7 +103,11 @@ pub struct GpuThrottleReasonText;
 
 impl GpuThrottleReasonText {
     pub fn format(mask: Option<u64>) -> String {
-        format_bitmask(mask, &GPU_THROTTLE_REASONS, &GPU_THROTTLE_CACHE)
+        format_bitmask(mask, &GPU_THROTTLE_REASONS)
+    }
+
+    pub(crate) fn write(mask: Option<u64>, out: &mut String) {
+        write_bitmask(mask, &GPU_THROTTLE_REASONS, out);
     }
 }
 
@@ -137,19 +127,34 @@ impl TelemetryText {
         format!("{v:.decimals$}{unit}")
     }
 
+    pub(crate) fn write_parts(
+        value: Option<f64>,
+        unit: &'static str,
+        decimals: usize,
+        allow_zero: bool,
+        out: &mut String,
+    ) -> &'static str {
+        let Some(v) = value else {
+            out.push_str(UNAVAILABLE_TEXT);
+            return "";
+        };
+        if !v.is_finite() || v < 0.0 || (!allow_zero && v == 0.0) {
+            out.push_str(UNAVAILABLE_TEXT);
+            return "";
+        }
+        let _ = write!(out, "{v:.decimals$}");
+        unit
+    }
+
     pub fn format_parts(
         value: Option<f64>,
         unit: &'static str,
         decimals: usize,
         allow_zero: bool,
     ) -> (String, &'static str) {
-        let Some(v) = value else {
-            return (UNAVAILABLE_TEXT.to_owned(), "");
-        };
-        if !v.is_finite() || v < 0.0 || (!allow_zero && v == 0.0) {
-            return (UNAVAILABLE_TEXT.to_owned(), "");
-        }
-        (format!("{v:.decimals$}"), unit)
+        let mut out = String::new();
+        let u = Self::write_parts(value, unit, decimals, allow_zero, &mut out);
+        (out, u)
     }
 
     /// Formats live power readings with 1 decimal place (`0.0 W`), or `—` when unavailable.
@@ -162,31 +167,57 @@ impl TelemetryText {
         Self::format(watts, " W", 1, true)
     }
 
-    /// Formats a temperature in Celsius or Fahrenheit; `0` is treated as unavailable.
-    pub fn format_temperature_parts(
+    pub(crate) fn write_temperature_parts(
         celsius: Option<f64>,
         unit: TemperatureUnit,
-    ) -> (String, &'static str) {
+        out: &mut String,
+    ) -> &'static str {
         let suffix = temperature_unit_suffix(unit);
         let Some(c) = celsius else {
-            return (UNAVAILABLE_TEXT.to_owned(), "");
+            out.push_str(UNAVAILABLE_TEXT);
+            return "";
         };
         if !c.is_finite() || c <= 0.0 {
-            return (UNAVAILABLE_TEXT.to_owned(), "");
+            out.push_str(UNAVAILABLE_TEXT);
+            return "";
         }
         let converted = match unit {
             TemperatureUnit::Celsius => c,
             TemperatureUnit::Fahrenheit => c * 9.0 / 5.0 + 32.0,
         };
-        (format!("{converted:.0}"), suffix)
+        let _ = write!(out, "{converted:.0}");
+        suffix
+    }
+
+    /// Formats a temperature in Celsius or Fahrenheit; `0` is treated as unavailable.
+    pub fn format_temperature_parts(
+        celsius: Option<f64>,
+        unit: TemperatureUnit,
+    ) -> (String, &'static str) {
+        let mut out = String::new();
+        let suffix = Self::write_temperature_parts(celsius, unit, &mut out);
+        (out, suffix)
+    }
+
+    pub(crate) fn write_fan_parts(rpm: Option<i32>, out: &mut String) -> &'static str {
+        match rpm {
+            Some(r) if r >= 0 => {
+                let mut buf = [0u8; 16];
+                out.push_str(crate::layout::format_nonneg_i32(r, &mut buf));
+                "RPM"
+            }
+            _ => {
+                out.push_str(UNAVAILABLE_TEXT);
+                ""
+            }
+        }
     }
 
     /// Formats fan RPM; `0 RPM` is a valid reading while negative/`None` renders as `—`.
     pub fn format_fan_parts(rpm: Option<i32>) -> (String, &'static str) {
-        match rpm {
-            Some(r) if r >= 0 => (r.to_string(), "RPM"),
-            _ => (UNAVAILABLE_TEXT.to_owned(), ""),
-        }
+        let mut out = String::new();
+        let unit = Self::write_fan_parts(rpm, &mut out);
+        (out, unit)
     }
 }
 
@@ -488,26 +519,146 @@ impl OverlayHardwareState {
         self.gpu_throttle_reasons = snapshot.gpu_throttle_reasons;
     }
 
-    /// Formats a metric slot value and unit suffix for layout & rendering.
-    pub fn metric_text_parts(
+    /// Returns `true` only if a sensor selected by `selection` changed between `self` and `other`.
+    pub(crate) fn differs_in_selection(
+        &self,
+        other: &Self,
+        selection: OverlayTelemetrySelection,
+    ) -> bool {
+        if selection.contains(OverlayTelemetrySelection::CPU_TEMPERATURE)
+            && opt_f32_ne(self.cpu_temp, other.cpu_temp)
+        {
+            return true;
+        }
+        if selection.contains(OverlayTelemetrySelection::CPU_FAN_RPM)
+            && self.cpu_fan_rpm != other.cpu_fan_rpm
+        {
+            return true;
+        }
+        if selection.contains(OverlayTelemetrySelection::GPU_TEMPERATURE)
+            && opt_f32_ne(self.gpu_temp, other.gpu_temp)
+        {
+            return true;
+        }
+        if selection.contains(OverlayTelemetrySelection::GPU_FAN_RPM)
+            && self.gpu_fan_rpm != other.gpu_fan_rpm
+        {
+            return true;
+        }
+        if selection.contains(OverlayTelemetrySelection::CPU_USAGE)
+            && self.cpu_usage != other.cpu_usage
+        {
+            return true;
+        }
+        if selection.contains(OverlayTelemetrySelection::CPU_CLOCK)
+            && self.cpu_active_mhz != other.cpu_active_mhz
+        {
+            return true;
+        }
+        if selection.contains(OverlayTelemetrySelection::CPU_VOLTAGE)
+            && opt_f32_ne(self.cpu_voltage, other.cpu_voltage)
+        {
+            return true;
+        }
+        if selection.contains(OverlayTelemetrySelection::CPU_POWER)
+            && opt_f32_ne(self.cpu_power, other.cpu_power)
+        {
+            return true;
+        }
+        if selection.contains(OverlayTelemetrySelection::RAM_USAGE)
+            && (self.ram_usage != other.ram_usage || self.ram_used_mb != other.ram_used_mb)
+        {
+            return true;
+        }
+        if selection.contains(OverlayTelemetrySelection::RAM_SPEED)
+            && self.ram_speed_mhz != other.ram_speed_mhz
+        {
+            return true;
+        }
+        if selection.contains(OverlayTelemetrySelection::GPU_USAGE)
+            && self.gpu_usage != other.gpu_usage
+        {
+            return true;
+        }
+        if selection.contains(OverlayTelemetrySelection::GPU_VOLTAGE)
+            && opt_f32_ne(self.gpu_voltage, other.gpu_voltage)
+        {
+            return true;
+        }
+        if selection.contains(OverlayTelemetrySelection::GPU_POWER)
+            && opt_f32_ne(self.gpu_power, other.gpu_power)
+        {
+            return true;
+        }
+        if selection.contains(OverlayTelemetrySelection::GPU_MEMORY)
+            && self.vram_used_mb != other.vram_used_mb
+        {
+            return true;
+        }
+        if selection.contains(OverlayTelemetrySelection::GPU_MEMORY_CLOCK)
+            && self.vram_speed_mhz != other.vram_speed_mhz
+        {
+            return true;
+        }
+        if selection.contains(OverlayTelemetrySelection::GPU_THROTTLE_REASONS)
+            && self.gpu_throttle_reasons != other.gpu_throttle_reasons
+        {
+            return true;
+        }
+        if selection.contains(OverlayTelemetrySelection::GPU_POWER_LIMIT)
+            && opt_f32_ne(self.gpu_power_limit, other.gpu_power_limit)
+        {
+            return true;
+        }
+        if selection.contains(OverlayTelemetrySelection::CPU_EFFECTIVE_CLOCK)
+            && self.cpu_effective_mhz != other.cpu_effective_mhz
+        {
+            return true;
+        }
+        if selection.contains(OverlayTelemetrySelection::CPU_POWER_LIMIT)
+            && self.cpu_pl1_watts != other.cpu_pl1_watts
+        {
+            return true;
+        }
+        if selection.contains(OverlayTelemetrySelection::GPU_ACTIVE_CLOCK)
+            && self.gpu_active_mhz != other.gpu_active_mhz
+        {
+            return true;
+        }
+        if selection.contains(OverlayTelemetrySelection::CPU_THROTTLE_REASONS)
+            && self.cpu_throttle_reasons != other.cpu_throttle_reasons
+        {
+            return true;
+        }
+        false
+    }
+
+    /// Formats a metric slot value directly into `out` (reusing its capacity) and returns its unit.
+    pub(crate) fn write_metric_text_parts(
         &self,
         metric: &str,
         gpu: bool,
         temp_unit: TemperatureUnit,
-    ) -> (String, &'static str) {
+        out: &mut String,
+    ) -> &'static str {
+        out.clear();
         match metric {
-            "Fan Speed" => TelemetryText::format_fan_parts(if gpu {
-                self.gpu_fan_rpm
-            } else {
-                self.cpu_fan_rpm
-            }),
-            "Usage" => TelemetryText::format_parts(
+            "Fan Speed" => TelemetryText::write_fan_parts(
+                if gpu {
+                    self.gpu_fan_rpm
+                } else {
+                    self.cpu_fan_rpm
+                },
+                out,
+            ),
+            "Usage" => TelemetryText::write_parts(
                 if gpu { self.gpu_usage } else { self.cpu_usage }.map(f64::from),
                 "%",
                 0,
                 true,
+                out,
             ),
-            "Clock" => TelemetryText::format_parts(
+            "Clock" => TelemetryText::write_parts(
                 if gpu {
                     self.gpu_active_mhz.map(f64::from)
                 } else {
@@ -516,8 +667,9 @@ impl OverlayHardwareState {
                 "MHz",
                 0,
                 true,
+                out,
             ),
-            "Effective Clock" => TelemetryText::format_parts(
+            "Effective Clock" => TelemetryText::write_parts(
                 if gpu {
                     None
                 } else {
@@ -526,8 +678,9 @@ impl OverlayHardwareState {
                 "MHz",
                 0,
                 true,
+                out,
             ),
-            "Voltage" => TelemetryText::format_parts(
+            "Voltage" => TelemetryText::write_parts(
                 if gpu {
                     self.gpu_voltage
                 } else {
@@ -537,6 +690,7 @@ impl OverlayHardwareState {
                 "v",
                 3,
                 true,
+                out,
             ),
             "Memory" => {
                 let mb = if gpu {
@@ -544,9 +698,9 @@ impl OverlayHardwareState {
                 } else {
                     self.ram_used_mb
                 };
-                TelemetryText::format_parts(mb.map(|v| f64::from(v) / 1024.0), "GB", 1, true)
+                TelemetryText::write_parts(mb.map(|v| f64::from(v) / 1024.0), "GB", 1, true, out)
             }
-            "Memory Speed" => TelemetryText::format_parts(
+            "Memory Speed" => TelemetryText::write_parts(
                 if gpu {
                     self.vram_speed_mhz
                 } else {
@@ -556,12 +710,14 @@ impl OverlayHardwareState {
                 "MHz",
                 0,
                 true,
+                out,
             ),
-            "Temperature" => TelemetryText::format_temperature_parts(
+            "Temperature" => TelemetryText::write_temperature_parts(
                 if gpu { self.gpu_temp } else { self.cpu_temp }.map(f64::from),
                 temp_unit,
+                out,
             ),
-            "Power Limit" => TelemetryText::format_parts(
+            "Power Limit" => TelemetryText::write_parts(
                 if gpu {
                     self.gpu_power_limit.map(f64::from)
                 } else {
@@ -570,22 +726,51 @@ impl OverlayHardwareState {
                 "W",
                 1,
                 true,
+                out,
             ),
-            "Power" => TelemetryText::format_parts(
+            "Power" => TelemetryText::write_parts(
                 if gpu { self.gpu_power } else { self.cpu_power }.map(f64::from),
                 "W",
                 1,
                 true,
+                out,
             ),
             "PerfCap Reason" | "Throttle Reason" => {
-                let text = if gpu {
-                    GpuThrottleReasonText::format(self.gpu_throttle_reasons)
+                if gpu {
+                    GpuThrottleReasonText::write(self.gpu_throttle_reasons, out);
                 } else {
-                    CpuThrottleReasonText::format(self.cpu_throttle_reasons)
-                };
-                (text, "")
+                    CpuThrottleReasonText::write(self.cpu_throttle_reasons, out);
+                }
+                ""
             }
-            _ => (String::new(), ""),
+            _ => "",
         }
+    }
+
+    /// Formats a metric slot value and unit suffix for layout & rendering.
+    pub fn metric_text_parts(
+        &self,
+        metric: &str,
+        gpu: bool,
+        temp_unit: TemperatureUnit,
+    ) -> (String, &'static str) {
+        let mut value = String::new();
+        let unit = self.write_metric_text_parts(metric, gpu, temp_unit, &mut value);
+        (value, unit)
+    }
+}
+
+#[inline]
+fn opt_f32_ne(a: Option<f32>, b: Option<f32>) -> bool {
+    match (a, b) {
+        (None, None) => false,
+        (Some(x), Some(y)) => {
+            if x.is_nan() && y.is_nan() {
+                false
+            } else {
+                x != y
+            }
+        }
+        _ => true,
     }
 }

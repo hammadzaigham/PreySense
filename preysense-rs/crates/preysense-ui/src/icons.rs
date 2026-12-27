@@ -2,6 +2,9 @@
 //!
 //! All paths are parsed once by `build.rs` with zero runtime XML parsing.
 
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
 use crate::svg_path::{FillRule, PathCommand};
 
 /// Default Lucide viewBox edge length in DIPs.
@@ -56,23 +59,33 @@ impl IconDef {
 
 include!(concat!(env!("OUT_DIR"), "/generated_icons.rs"));
 
-/// Looks up a compiled `Lucide.*` or brand/keyboard emblem icon by key.
+fn icon_index() -> &'static HashMap<&'static str, &'static IconDef> {
+    static INDEX: OnceLock<HashMap<&'static str, &'static IconDef>> = OnceLock::new();
+    INDEX.get_or_init(|| {
+        let mut map = HashMap::with_capacity(LUCIDE_ICONS.len() + 9);
+        for icon in LUCIDE_ICONS {
+            map.insert(icon.key, icon);
+        }
+        for emblem in [
+            &BRAND_PREDATOR_LOGO,
+            &BRAND_PREDATOR_NEO_LOGO,
+            &KEY_MEDIA_PREV,
+            &KEY_MEDIA_PLAY_PAUSE,
+            &KEY_MEDIA_NEXT,
+            &KEY_POWER,
+            &KEY_WINDOWS,
+            &KEY_MENU,
+            &KEY_COPILOT,
+        ] {
+            map.insert(emblem.key, emblem);
+        }
+        map
+    })
+}
+
+/// Looks up a compiled `Lucide.*` or brand/keyboard emblem icon by key in O(1).
 pub fn lookup(key: &str) -> Option<&'static IconDef> {
-    if let Some(found) = LUCIDE_ICONS.iter().find(|icon| icon.key == key) {
-        return Some(found);
-    }
-    match key {
-        "Brand.PredatorLogo" => Some(&BRAND_PREDATOR_LOGO),
-        "Brand.PredatorNeoLogo" => Some(&BRAND_PREDATOR_NEO_LOGO),
-        "Key.MediaPrev" => Some(&KEY_MEDIA_PREV),
-        "Key.MediaPlayPause" => Some(&KEY_MEDIA_PLAY_PAUSE),
-        "Key.MediaNext" => Some(&KEY_MEDIA_NEXT),
-        "Key.Power" => Some(&KEY_POWER),
-        "Key.Windows" => Some(&KEY_WINDOWS),
-        "Key.Menu" => Some(&KEY_MENU),
-        "Key.Copilot" => Some(&KEY_COPILOT),
-        _ => None,
-    }
+    icon_index().get(key).copied()
 }
 
 #[cfg(test)]

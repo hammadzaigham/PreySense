@@ -10,7 +10,7 @@
 //!   replacement, strict rejection without modifying rejected files, and `SchemaVersion = 4`
 //!   rollback export for returning to the C# application.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -453,29 +453,34 @@ impl PreySenseConfigV5 {
         self.overlay.ensure_device_metrics_visible();
 
         // Lighting mode color overrides: keep only custom non-default entries.
-        self.lighting.power_mode_colors = only_custom_mode_colors(&self.lighting.power_mode_colors);
+        if !is_already_custom_mode_colors(&self.lighting.power_mode_colors) {
+            self.lighting.power_mode_colors =
+                only_custom_mode_colors(&self.lighting.power_mode_colors);
+        }
 
         // Games profiles: strip any plaintext SteamGridDbApiKey captured in extra,
         // ensure IDs exist, and clamp user PL1/PL2 > 250 W.
-        let extra_plain_keys: Vec<String> = self
-            .games
-            .extra
-            .keys()
-            .filter(|k| k.eq_ignore_ascii_case("SteamGridDbApiKey"))
-            .cloned()
-            .collect();
-        for key in extra_plain_keys {
-            if let Some(val) = self.games.extra.remove(&key) {
-                if let Some(plain) = val.as_str().map(str::trim).filter(|s| !s.is_empty())
-                    && self.games.steam_grid_db_api_key_runtime.is_none()
-                {
-                    self.games.steam_grid_db_api_key_runtime =
-                        Some(SecretString::new(plain.to_owned()));
+        if !self.games.extra.is_empty() {
+            let extra_plain_keys: Vec<String> = self
+                .games
+                .extra
+                .keys()
+                .filter(|k| k.eq_ignore_ascii_case("SteamGridDbApiKey"))
+                .cloned()
+                .collect();
+            for key in extra_plain_keys {
+                if let Some(val) = self.games.extra.remove(&key) {
+                    if let Some(plain) = val.as_str().map(str::trim).filter(|s| !s.is_empty())
+                        && self.games.steam_grid_db_api_key_runtime.is_none()
+                    {
+                        self.games.steam_grid_db_api_key_runtime =
+                            Some(SecretString::new(plain.to_owned()));
+                    }
+                    warnings.push(
+                        "Detected plaintext Games.SteamGridDbApiKey in extension fields; it will never be written back unencrypted."
+                            .to_owned(),
+                    );
                 }
-                warnings.push(
-                    "Detected plaintext Games.SteamGridDbApiKey in extension fields; it will never be written back unencrypted."
-                        .to_owned(),
-                );
             }
         }
         self.games.enabled = true;
@@ -790,7 +795,20 @@ impl Default for GeneralPreferences {
 
 impl GeneralPreferences {
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        self.language == "en-US"
+            && self.temperature_unit == TemperatureUnit::Celsius
+            && self.theme == DEFAULT_APPLICATION_THEME
+            && self.accent_mode == AccentColorMode::ThemeDefault
+            && self.custom_accent_color == DEFAULT_ACCENT_HEX
+            && self.custom_theme.is_none()
+            && self.mode_key_behavior == ModeKeyBehaviorConfig::Cycle
+            && self.update_check_frequency == UpdateCheckFrequency::Daily
+            && !self.hardware_tuning_enabled
+            && !self.debug_logging
+            && self.last_update_check_utc.is_absent()
+            && self.last_update_check_version.is_absent()
+            && self.skipped_update_version.is_absent()
+            && self.extra.is_empty()
     }
 }
 
@@ -809,7 +827,10 @@ pub struct DisplayPreferences {
 
 impl DisplayPreferences {
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        !self.auto_refresh_rate
+            && self.lcd_overdrive_supported.is_absent()
+            && !self.lcd_overdrive_enabled
+            && self.extra.is_empty()
     }
 }
 
@@ -842,7 +863,11 @@ impl Default for BatteryPreferences {
 
 impl BatteryPreferences {
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        self.usb_power_off_charging_cutoff_percent == 0
+            && self.charge_limit_enabled
+            && self.last_calibrated_utc.is_absent()
+            && !self.calibration_in_progress
+            && self.extra.is_empty()
     }
 }
 
@@ -881,7 +906,13 @@ impl Default for PredatorShortcutKeys {
 
 impl PredatorShortcutKeys {
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        self.games == pk_games()
+            && self.overlay == pk_overlay()
+            && self.eco == pk_eco()
+            && self.quiet == pk_quiet()
+            && self.balanced == pk_balanced()
+            && self.performance == pk_performance()
+            && self.turbo == pk_turbo()
     }
 
     pub fn is_valid(&self) -> bool {
@@ -894,9 +925,12 @@ impl PredatorShortcutKeys {
             self.performance,
             self.turbo,
         ];
-        let mut seen = BTreeSet::new();
-        keys.iter()
-            .all(|&vk| is_supported_vk(vk) && seen.insert(vk))
+        for (i, &vk) in keys.iter().enumerate() {
+            if !is_supported_vk(vk) || keys[..i].contains(&vk) {
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -929,15 +963,24 @@ pub struct HotkeyPreferences {
 
 impl HotkeyPreferences {
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        self.dashboard.is_absent()
+            && self.games.is_absent()
+            && self.overlay.is_absent()
+            && self.eco.is_absent()
+            && self.quiet.is_absent()
+            && self.balanced.is_absent()
+            && self.performance.is_absent()
+            && self.turbo.is_absent()
+            && self.mode_key.is_absent()
+            && self.predator_keys.is_default()
+            && self.extra.is_empty()
     }
 
     pub fn normalize(&mut self) {
         if !self.predator_keys.is_valid() {
             self.predator_keys = PredatorShortcutKeys::default();
         }
-        let mut used = BTreeSet::<String>::new();
-        for field in [
+        let mut fields = [
             &mut self.dashboard,
             &mut self.games,
             &mut self.overlay,
@@ -947,15 +990,30 @@ impl HotkeyPreferences {
             &mut self.performance,
             &mut self.turbo,
             &mut self.mode_key,
-        ] {
+        ];
+        if !fields.iter().any(|f| matches!(f, SparseField::Value(_))) {
+            return;
+        }
+        let mut used: [Option<String>; 9] = Default::default();
+        let mut used_len = 0usize;
+        for field in &mut fields {
             if let SparseField::Value(raw) = field {
                 let normalized = normalize_shortcut(raw);
                 match normalized {
-                    Some(norm) if used.insert(norm.to_ascii_uppercase()) => {
-                        *raw = norm;
+                    Some(norm)
+                        if !used[..used_len]
+                            .iter()
+                            .flatten()
+                            .any(|prev| prev.eq_ignore_ascii_case(&norm)) =>
+                    {
+                        if *raw != norm {
+                            *raw = norm.clone();
+                        }
+                        used[used_len] = Some(norm);
+                        used_len += 1;
                     }
                     _ => {
-                        *field = SparseField::Absent;
+                        **field = SparseField::Absent;
                     }
                 }
             }
@@ -1079,7 +1137,32 @@ impl Default for OverlayPreferences {
 
 impl OverlayPreferences {
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        self.theme == OverlayTheme::MatchApplication
+            && !self.enabled
+            && self.show_fps
+            && self.scale_percent == 100
+            && self.background_opacity_percent == 100
+            && self.text_opacity_percent == 100
+            && self.background_color_hex == "#000000"
+            && self.cpu_text_color_hex == "#F5F5F7"
+            && self.gpu_text_color_hex == "#F5F5F7"
+            && self.corner_radius_pixels == 6
+            && !self.show_background_shading
+            && self.position_horizontal == "Left"
+            && self.position_vertical == "Top"
+            && self.anchor == -1
+            && self.offset_x == 10
+            && self.offset_y == 10
+            && self.orientation == OverlayOrientation::Horizontal
+            && self.columns == 6
+            && self.rows == 2
+            && self.show_headers
+            && self.show_labels
+            && self.show_cpu_metrics
+            && self.show_gpu_metrics
+            && self.entry_gap_pixels == 6
+            && is_default_overlay_slots(&self.slots)
+            && self.extra.is_empty()
     }
 
     pub fn ensure_device_metrics_visible(&mut self) {
@@ -1090,7 +1173,27 @@ impl OverlayPreferences {
     }
 
     pub fn normalize_slots(&mut self) {
-        let mut normalized = Vec::new();
+        if !self.slots.is_empty()
+            && self.slots.len() <= MAX_OVERLAY_SLOTS
+            && self.slots.iter().enumerate().all(|(i, slot)| {
+                if matches!(slot.cpu_metric.as_str(), "Battery Temp" | "Hybrid Throttle")
+                    || matches!(slot.gpu_metric.as_str(), "Battery Temp" | "Hybrid Throttle")
+                {
+                    return false;
+                }
+                let (cpu, gpu) = couple_overlay_metrics(&slot.cpu_metric, &slot.gpu_metric);
+                slot.row == Some(0)
+                    && slot.column == Some(i as i32)
+                    && slot.cpu_metric == normalize_cpu_metric(cpu)
+                    && slot.gpu_metric == normalize_gpu_metric(gpu)
+            })
+        {
+            self.columns = self.slots.len().clamp(1, MAX_OVERLAY_SLOTS) as u32;
+            self.rows = 2;
+            return;
+        }
+
+        let mut normalized = Vec::with_capacity(self.slots.len().min(MAX_OVERLAY_SLOTS));
         for slot in &self.slots {
             if matches!(slot.cpu_metric.as_str(), "Battery Temp" | "Hybrid Throttle")
                 || matches!(slot.gpu_metric.as_str(), "Battery Temp" | "Hybrid Throttle")
@@ -1200,7 +1303,23 @@ impl Default for ProfilesSection {
 
 impl ProfilesSection {
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        self.custom_method == FanControlMethod::Software
+            && self.interpolation_mode.is_absent()
+            && self.hysteresis_celsius == 3
+            && self.decrease_delay_seconds == 0
+            && self.software_response_mode == SoftwareFanResponseMode::Balanced
+            && self.cool_boost_enabled.is_absent()
+            && !self.firmware_linked_targets
+            && self.adapter_power_limit_watts.is_absent()
+            && self.adapter_power_preset_version == 0
+            && self.adapter_power_limit_confirmed_watts.is_none()
+            && self.cpu_thermal_limit.is_none()
+            && self.quiet.is_default()
+            && self.eco.is_default()
+            && self.balanced.is_default()
+            && self.performance.is_default()
+            && self.turbo.is_default()
+            && self.extra.is_empty()
     }
 
     pub fn mode(&self, name: &str) -> &ModeProfile {
@@ -1239,7 +1358,7 @@ pub struct ModeProfile {
 
 impl ModeProfile {
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        self.tuning.is_default() && self.fan.is_default() && self.extra.is_empty()
     }
 }
 
@@ -1307,7 +1426,22 @@ impl Default for ModeTuningProfile {
 
 impl ModeTuningProfile {
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        !self.apply_cpu_limits
+            && self.cpu_pl1_watts.is_inherit()
+            && self.cpu_pl2_watts.is_inherit()
+            && self.tau_seconds.is_inherit()
+            && !self.apply_cpu_boost
+            && self.cpu_boost_mode.is_inherit()
+            && self.legacy_cpu_boost.is_absent()
+            && !self.apply_cpu_processor_policy
+            && self.cpu_p_core_max_frequency_mhz.is_inherit()
+            && self.cpu_e_core_max_frequency_mhz.is_inherit()
+            && !self.apply_gpu_limits
+            && self.gpu_power_cap_watts.is_inherit()
+            && self.gpu_nominal_power_watts.is_absent()
+            && self.apply_windows_power_mode
+            && self.windows_power_mode.is_inherit()
+            && self.extra.is_empty()
     }
 }
 
@@ -1359,7 +1493,17 @@ impl Default for ModeFanProfile {
 
 impl ModeFanProfile {
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        self.control_mode == FanControlMode::Auto
+            && self.wmi_cpu_boost_percent.is_inherit()
+            && self.wmi_gpu_boost_percent.is_inherit()
+            && self.software_curve.is_none()
+            && self.unified_native_points.is_none()
+            && self.native_lead_in_percent == 0
+            && self.native_hysteresis_celsius == 3
+            && self.native_transition_counter == 0xFF
+            && self.native_filter_enabled
+            && self.native_stages.is_none()
+            && self.extra.is_empty()
     }
 }
 
@@ -1580,7 +1724,13 @@ impl Default for SessionSection {
 
 impl SessionSection {
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        self.active_power_mode == 1
+            && self.ac_power_mode == 1
+            && self.battery_power_mode == 6
+            && self.gpu_mode_preference == 1
+            && self.processor_policy_snapshot.is_none()
+            && self.intel_epo_override.is_none()
+            && self.extra.is_empty()
     }
 }
 
@@ -1759,7 +1909,12 @@ impl Default for LightingSection {
 
 impl LightingSection {
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        self.mode_brightness == 100
+            && self.power_mode_colors.is_empty()
+            && self.keyboard.is_default()
+            && self.cover.is_default()
+            && self.devices.is_empty()
+            && self.extra.is_empty()
     }
 }
 
@@ -1888,7 +2043,35 @@ impl Default for KeyboardLightingConfig {
 
 impl KeyboardLightingConfig {
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        self.enabled
+            && self.direction.is_none()
+            && self.brightness == 100
+            && self.speed == 50
+            && self.backlight_timeout_seconds == 30
+            && self.selected_color_hex == DEFAULT_ACCENT_HEX
+            && self.selected_zone == 1
+            && !self.sync_zones
+            && self.zone1_color_hex == DEFAULT_ACCENT_HEX
+            && self.zone2_color_hex == DEFAULT_ACCENT_HEX
+            && self.zone3_color_hex == "#00E5FF"
+            && self.zone4_color_hex == "#00E5FF"
+            && self.zone_brightness.is_none()
+            && self.zone_base_colors.is_none()
+            && self.effect_tag == "MODE"
+            && self.preset_theme == "Mode"
+            && self.secondary_color_hex == "#FF0080"
+            && self.third_color_hex == "#8C00FF"
+            && self.fourth_color_hex == "#00FF3C"
+            && !self.auto_color
+            && self.overlay_effect_id.is_none()
+            && self.overlay_color_hex == "#FF0080"
+            && self.overlay_secondary_color_hex == DEFAULT_ACCENT_HEX
+            && self.overlay_third_color_hex == "#8C00FF"
+            && self.overlay_fourth_color_hex == "#00FF3C"
+            && !self.overlay_auto_color
+            && self.animation_name.is_none()
+            && self.painted_keys.is_none()
+            && self.extra.is_empty()
     }
 }
 
@@ -1930,7 +2113,13 @@ impl Default for CoverLightingConfig {
 
 impl CoverLightingConfig {
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        self.enabled
+            && self.mode == 4
+            && self.color_hex == DEFAULT_ACCENT_HEX
+            && self.brightness == 100
+            && self.speed == 50
+            && !self.sync_with_keyboard
+            && self.extra.is_empty()
     }
 }
 
@@ -2218,20 +2407,18 @@ pub fn parse_config_str(
     json: &str,
 ) -> Result<(PreySenseConfigV5, Option<ConfigMigrationReport>), ConfigError> {
     let text = json.strip_prefix('\u{FEFF}').unwrap_or(json);
-    let schema_version = detect_schema_version_strict(text)?;
-    let root_value: Value = serde_json::from_str(text)?;
-    let Some(root_obj) = root_value.as_object() else {
-        return Err(ConfigError::RootNotObject);
-    };
+    let (schema_version, root_value) = detect_schema_version_and_parse(text)?;
 
     match schema_version {
         v if v == i64::from(CONFIG_SCHEMA_VERSION) => {
-            let mut cfg: PreySenseConfigV5 =
-                serde_json::from_value(Value::Object(root_obj.clone()))?;
+            let mut cfg: PreySenseConfigV5 = serde_json::from_value(root_value)?;
             let _ = cfg.normalize_and_validate()?;
             Ok((cfg, None))
         }
         v if v == i64::from(LEGACY_CONFIG_SCHEMA_VERSION) => {
+            let Some(root_obj) = root_value.as_object() else {
+                return Err(ConfigError::RootNotObject);
+            };
             let (cfg, report) = migrate_v4_object(root_obj)?;
             Ok((cfg, Some(report)))
         }
@@ -2314,14 +2501,13 @@ pub fn migrate_v4_str(
     json: &str,
 ) -> Result<(PreySenseConfigV5, ConfigMigrationReport), ConfigError> {
     let text = json.strip_prefix('\u{FEFF}').unwrap_or(json);
-    let version = detect_schema_version_strict(text)?;
+    let (version, val) = detect_schema_version_and_parse(text)?;
     if version < i64::from(LEGACY_CONFIG_SCHEMA_VERSION) {
         return Err(ConfigError::UnsupportedOlderSchema(version));
     }
     if version > i64::from(LEGACY_CONFIG_SCHEMA_VERSION) {
         return Err(ConfigError::UnsupportedFutureSchema(version));
     }
-    let val: Value = serde_json::from_str(text)?;
     let obj = val.as_object().ok_or(ConfigError::RootNotObject)?;
     migrate_v4_object(obj)
 }
@@ -4194,6 +4380,7 @@ struct StoreInner {
     coalescer: CoalescedSaver,
     revision: u64,
     persisted_revision: u64,
+    last_persisted_json: Option<String>,
 }
 
 impl ConfigurationStore {
@@ -4219,6 +4406,7 @@ impl ConfigurationStore {
                 coalescer: CoalescedSaver::default(),
                 revision: rev,
                 persisted_revision: rev,
+                last_persisted_json: None,
             }),
         };
         Ok((store, report))
@@ -4234,6 +4422,13 @@ impl ConfigurationStore {
             .unwrap_or_else(|e| e.into_inner())
             .config
             .clone()
+    }
+
+    /// Reads fields from the in-memory config under the store lock without cloning
+    /// the entire `PreySenseConfigV5` document.
+    pub fn read<R>(&self, reader: impl FnOnce(&PreySenseConfigV5) -> R) -> R {
+        let inner = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        reader(&inner.config)
     }
 
     pub fn revision(&self) -> u64 {
@@ -4263,22 +4458,29 @@ impl ConfigurationStore {
     /// Updates and durably persists the SteamGridDB API key via Windows DPAPI (`CurrentUser`).
     pub fn set_steam_grid_db_api_key(&self, api_key: Option<&str>) -> Result<(), ConfigError> {
         let mut inner = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        match api_key.map(str::trim).filter(|s| !s.is_empty()) {
+        let changed = match api_key.map(str::trim).filter(|s| !s.is_empty()) {
             None => {
                 inner.credentials.invalidate();
+                let had_protected = inner.config.games.steam_grid_db_api_key_protected.is_some();
                 inner.config.games.steam_grid_db_api_key_protected = None;
                 inner.config.games.steam_grid_db_api_key_runtime = None;
+                had_protected
             }
             Some(plain) => {
                 let existing = inner.config.games.steam_grid_db_api_key_protected.clone();
                 let sealed = inner
                     .credentials
                     .seal_plaintext(plain, existing.as_deref())?;
+                let changed = existing.as_deref() != Some(sealed.as_str());
                 inner.config.games.steam_grid_db_api_key_protected = Some(sealed);
                 inner.config.games.steam_grid_db_api_key_runtime = None;
+                changed
             }
+        };
+        if changed {
+            inner.last_persisted_json = None;
         }
-        self.persist_locked(&mut inner)?;
+        self.persist_locked(&mut inner, false)?;
         Ok(())
     }
 
@@ -4299,8 +4501,12 @@ impl ConfigurationStore {
             )?;
             draft.games.steam_grid_db_api_key_protected = Some(sealed);
         }
-        inner.config = draft;
-        self.persist_locked(&mut inner)
+        let unchanged = draft == inner.config;
+        if !unchanged {
+            inner.config = draft;
+            inner.last_persisted_json = None;
+        }
+        self.persist_locked(&mut inner, true)
     }
 
     /// Mutates config in memory and marks dirty for scheduler-driven coalesced flushing.
@@ -4317,7 +4523,11 @@ impl ConfigurationStore {
         mutator(&mut draft);
         draft.schema_version = CONFIG_SCHEMA_VERSION;
         let _ = draft.normalize_and_validate()?;
+        if draft == inner.config && inner.persisted_revision > 0 {
+            return Ok(());
+        }
         inner.config = draft;
+        inner.last_persisted_json = None;
         inner.revision = inner.revision.saturating_add(1);
         inner.coalescer.mark_dirty(now);
         Ok(())
@@ -4329,7 +4539,7 @@ impl ConfigurationStore {
         if !inner.coalescer.is_pending() && inner.revision == inner.persisted_revision {
             return Ok(AtomicWriteOutcome::SkippedUnchanged);
         }
-        self.persist_locked(&mut inner)
+        self.persist_locked(&mut inner, true)
     }
 
     /// Exports current config to a C#-compatible `SchemaVersion 4` file.
@@ -4337,15 +4547,27 @@ impl ConfigurationStore {
         self.snapshot().export_to_v4_file(path)
     }
 
-    fn persist_locked(&self, inner: &mut StoreInner) -> Result<AtomicWriteOutcome, ConfigError> {
-        inner.config.validate()?;
-        let json = inner.config.to_pretty_json()?;
+    fn persist_locked(
+        &self,
+        inner: &mut StoreInner,
+        already_validated: bool,
+    ) -> Result<AtomicWriteOutcome, ConfigError> {
+        if !already_validated {
+            inner.config.validate()?;
+        }
         let prefix = self
             .path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or(CONFIG_FILE_NAME);
-        let outcome = atomic::write_atomic(&self.path, json.as_bytes(), prefix)?;
+        let outcome = if let Some(ref cached_json) = inner.last_persisted_json {
+            atomic::write_atomic(&self.path, cached_json.as_bytes(), prefix)?
+        } else {
+            let json = inner.config.to_pretty_json()?;
+            let outcome = atomic::write_atomic(&self.path, json.as_bytes(), prefix)?;
+            inner.last_persisted_json = Some(json);
+            outcome
+        };
         inner.coalescer.mark_flushed();
         inner.revision = inner.revision.saturating_add(1);
         inner.persisted_revision = inner.revision;
@@ -4357,7 +4579,7 @@ impl ConfigurationStore {
 // Strict top-level SchemaVersion scanner (detects duplicate case-insensitive keys)
 // ---------------------------------------------------------------------------
 
-fn detect_schema_version_strict(json: &str) -> Result<i64, ConfigError> {
+fn detect_schema_version_and_parse(json: &str) -> Result<(i64, Value), ConfigError> {
     // Parse strictly once first to validate syntax & root type.
     let parsed: Value = serde_json::from_str(json)?;
     if !parsed.is_object() {
@@ -4414,7 +4636,7 @@ fn detect_schema_version_strict(json: &str) -> Result<i64, ConfigError> {
     }
 
     match found_version {
-        Some(v) if v >= 1 => Ok(v),
+        Some(v) if v >= 1 => Ok((v, parsed)),
         _ => Err(ConfigError::MissingSchemaVersion),
     }
 }
@@ -4512,7 +4734,9 @@ fn format_value_with_compact_tables(root: &Value) -> String {
 
 fn write_json_value(out: &mut Vec<u8>, value: &Value, indent: usize, compact_row: bool) {
     match value {
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {
+        Value::Null => out.extend_from_slice(b"null"),
+        Value::Bool(b) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
+        Value::Number(_) | Value::String(_) => {
             serde_json::to_writer(&mut *out, value).expect("serialize scalar");
         }
         Value::Array(items) => {
@@ -4534,10 +4758,7 @@ fn write_json_value(out: &mut Vec<u8>, value: &Value, indent: usize, compact_row
             out.extend_from_slice(b"[\n");
             for (i, item) in items.iter().enumerate() {
                 write_indent(out, indent + 1);
-                let is_numeric_row = item
-                    .as_array()
-                    .is_some_and(|a| a.iter().all(is_scalar_number));
-                write_json_value(out, item, indent + 1, is_numeric_row);
+                write_json_value(out, item, indent + 1, false);
                 if i + 1 < items.len() {
                     out.push(b',');
                 }
@@ -4571,8 +4792,12 @@ fn write_json_value(out: &mut Vec<u8>, value: &Value, indent: usize, compact_row
 }
 
 fn write_indent(out: &mut Vec<u8>, depth: usize) {
-    for _ in 0..depth {
-        out.extend_from_slice(b"  ");
+    const SPACES: &[u8] = b"                                ";
+    let mut remaining = depth * 2;
+    while remaining > 0 {
+        let chunk = remaining.min(SPACES.len());
+        out.extend_from_slice(&SPACES[..chunk]);
+        remaining -= chunk;
     }
 }
 
@@ -5182,6 +5407,37 @@ fn merge_power_mode_colors(target: &mut BTreeMap<String, String>, src: &Map<Stri
     }
 }
 
+fn is_already_custom_mode_colors(src: &BTreeMap<String, String>) -> bool {
+    if src.is_empty() {
+        return true;
+    }
+    for (k, v) in src {
+        let kb = k.as_bytes();
+        if kb.len() != 2 || !kb.iter().all(|&b| matches!(b, b'0'..=b'9' | b'A'..=b'F')) {
+            return false;
+        }
+        let Ok(mode) = u8::from_str_radix(k, 16) else {
+            return false;
+        };
+        let Some(default_hex) = themes::default_power_mode_color(mode) else {
+            return false;
+        };
+        let vb = v.as_bytes();
+        if vb.len() != 7
+            || vb[0] != b'#'
+            || !vb[1..]
+                .iter()
+                .all(|&b| matches!(b, b'0'..=b'9' | b'A'..=b'F'))
+        {
+            return false;
+        }
+        if v.eq_ignore_ascii_case(default_hex) {
+            return false;
+        }
+    }
+    true
+}
+
 fn only_custom_mode_colors(src: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     for (k, v) in src {
@@ -5298,25 +5554,37 @@ fn is_supported_vk(vk: u32) -> bool {
 }
 
 fn normalize_shortcut(raw: &str) -> Option<String> {
-    let parts: Vec<&str> = raw.split('+').map(str::trim).collect();
-    if !(2..=5).contains(&parts.len()) {
+    let mut parts = [""; 5];
+    let mut count = 0usize;
+    for part in raw.split('+') {
+        if count >= parts.len() {
+            return None;
+        }
+        parts[count] = part.trim();
+        count += 1;
+    }
+    if !(2..=5).contains(&count) {
         return None;
     }
     let mut mods = 0u32;
-    for part in &parts[..parts.len() - 1] {
-        let flag = match part.to_ascii_uppercase().as_str() {
-            "ALT" => 1,
-            "CTRL" => 2,
-            "SHIFT" => 4,
-            "WIN" => 8,
-            _ => return None,
+    for part in &parts[..count - 1] {
+        let flag = if part.eq_ignore_ascii_case("ALT") {
+            1
+        } else if part.eq_ignore_ascii_case("CTRL") {
+            2
+        } else if part.eq_ignore_ascii_case("SHIFT") {
+            4
+        } else if part.eq_ignore_ascii_case("WIN") {
+            8
+        } else {
+            return None;
         };
         if mods & flag != 0 {
             return None;
         }
         mods |= flag;
     }
-    let key = parts[parts.len() - 1];
+    let key = parts[count - 1];
     let key_upper = key.to_ascii_uppercase();
     let vk = if key_upper.len() == 1 {
         let b = key_upper.as_bytes()[0];
@@ -5351,21 +5619,28 @@ fn normalize_shortcut(raw: &str) -> Option<String> {
         return None;
     }
 
-    let mut out = Vec::new();
+    let key_label = key_name(vk)?;
+    let mut out = String::with_capacity(24);
+    let mut push_part = |s: &str| {
+        if !out.is_empty() {
+            out.push('+');
+        }
+        out.push_str(s);
+    };
     if mods & 8 != 0 {
-        out.push("Win".to_owned());
+        push_part("Win");
     }
     if mods & 2 != 0 {
-        out.push("Ctrl".to_owned());
+        push_part("Ctrl");
     }
     if mods & 1 != 0 {
-        out.push("Alt".to_owned());
+        push_part("Alt");
     }
     if mods & 4 != 0 {
-        out.push("Shift".to_owned());
+        push_part("Shift");
     }
-    out.push(key_name(vk)?);
-    Some(out.join("+"))
+    push_part(&key_label);
+    Some(out)
 }
 
 fn named_vk(upper: &str) -> Option<u32> {
@@ -5659,4 +5934,121 @@ fn pk_performance() -> u32 {
 }
 fn pk_turbo() -> u32 {
     u32::from(b'5')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn zero_alloc_is_default_matches_structural_equality() {
+        assert!(GeneralPreferences::default().is_default());
+        assert!(DisplayPreferences::default().is_default());
+        assert!(BatteryPreferences::default().is_default());
+        assert!(PredatorShortcutKeys::default().is_default());
+        assert!(HotkeyPreferences::default().is_default());
+        assert!(OverlayPreferences::default().is_default());
+        assert!(ProfilesSection::default().is_default());
+        assert!(ModeProfile::default().is_default());
+        assert!(ModeTuningProfile::default().is_default());
+        assert!(ModeFanProfile::default().is_default());
+        assert!(SessionSection::default().is_default());
+        assert!(LightingSection::default().is_default());
+        assert!(KeyboardLightingConfig::default().is_default());
+        assert!(CoverLightingConfig::default().is_default());
+
+        let g = GeneralPreferences {
+            debug_logging: true,
+            ..Default::default()
+        };
+        assert!(!g.is_default());
+
+        let mut o = OverlayPreferences::default();
+        o.slots[0].show_graph = true;
+        assert!(!o.is_default());
+
+        let k = KeyboardLightingConfig {
+            zone4_color_hex: "#112233".to_owned(),
+            ..Default::default()
+        };
+        assert!(!k.is_default());
+
+        let mut l = LightingSection::default();
+        l.cover.sync_with_keyboard = true;
+        assert!(!l.is_default());
+
+        let mut p = ProfilesSection::default();
+        p.turbo.fan.native_filter_enabled = false;
+        assert!(!p.is_default());
+    }
+
+    #[test]
+    fn coalesced_store_skips_noop_and_reverted_preference_updates() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "preysense-cfg-unit-{}-{nanos:x}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join(CONFIG_FILE_NAME);
+
+        let (store, _) = ConfigurationStore::open(&path).expect("open store");
+        let t0 = Instant::now();
+        store
+            .mark_dirty_update(t0, |cfg| {
+                cfg.general.theme = ApplicationTheme::Midnight;
+            })
+            .expect("initial dirty update");
+        assert_eq!(
+            store.flush().expect("flush initial"),
+            AtomicWriteOutcome::Written
+        );
+        let rev_after_flush = store.revision();
+        assert_eq!(rev_after_flush, store.persisted_revision());
+        assert_eq!(store.read(|c| c.general.theme), ApplicationTheme::Midnight);
+
+        // No-op preference update must not dirty the coalescer or write to disk.
+        store
+            .mark_dirty_update(t0, |cfg| {
+                cfg.general.theme = ApplicationTheme::Midnight;
+            })
+            .expect("noop dirty update");
+        assert_eq!(store.revision(), rev_after_flush);
+        assert_eq!(
+            store.flush().expect("noop flush"),
+            AtomicWriteOutcome::SkippedUnchanged
+        );
+
+        // A -> B -> A before flush must produce byte-identical JSON and skip disk write.
+        store
+            .mark_dirty_update(t0, |cfg| {
+                cfg.general.theme = ApplicationTheme::Nord;
+            })
+            .expect("change to Nord");
+        store
+            .mark_dirty_update(t0, |cfg| {
+                cfg.general.theme = ApplicationTheme::Midnight;
+            })
+            .expect("revert to Midnight");
+        assert_eq!(
+            store.flush().expect("reverted flush"),
+            AtomicWriteOutcome::SkippedUnchanged
+        );
+
+        // Direct no-op update() also reuses cached JSON and skips writing to disk.
+        assert_eq!(
+            store
+                .update(|cfg| {
+                    cfg.general.theme = ApplicationTheme::Midnight;
+                })
+                .expect("noop update"),
+            AtomicWriteOutcome::SkippedUnchanged
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

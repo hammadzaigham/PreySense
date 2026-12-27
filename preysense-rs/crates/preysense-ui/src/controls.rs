@@ -28,3 +28,44 @@ pub use settings::{
     SettingProgressIndicator, SettingSliderRow, SettingSwitchRow, SettingValueRow,
 };
 pub use tabs::{CompactModeTile, LabeledTabSwitcher, ModeTile, SegmentedTabs};
+
+/// Fixed-capacity stack UTF-8 formatter for hot paint paths (zero heap allocations
+/// when formatted text fits within `N` bytes, truncating cleanly on char boundaries).
+pub(crate) struct StackText<const N: usize> {
+    buf: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> StackText<N> {
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            buf: [0u8; N],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.buf[..self.len]).expect("StackText only writes valid UTF-8")
+    }
+}
+
+impl<const N: usize> core::fmt::Write for StackText<N> {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let avail = N.saturating_sub(self.len);
+        let bytes = s.as_bytes();
+        let copy_len = if bytes.len() <= avail {
+            bytes.len()
+        } else {
+            let mut end = avail;
+            while end > 0 && !s.is_char_boundary(end) {
+                end -= 1;
+            }
+            end
+        };
+        self.buf[self.len..self.len + copy_len].copy_from_slice(&bytes[..copy_len]);
+        self.len += copy_len;
+        Ok(())
+    }
+}

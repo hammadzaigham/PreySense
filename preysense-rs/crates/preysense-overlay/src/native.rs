@@ -739,13 +739,23 @@ pub fn process_name_for_pid(pid: u32) -> Option<String> {
         if !ok || len == 0 {
             return None;
         }
-        let full = String::from_utf16_lossy(&buf[..len as usize]);
-        let file = full.rsplit(['\\', '/']).next()?;
-        let stem = file
-            .strip_suffix(".exe")
-            .or_else(|| file.strip_suffix(".EXE"))
-            .unwrap_or(file);
-        Some(stem.to_owned())
+        let slice = &buf[..len as usize];
+        let start = slice
+            .iter()
+            .rposition(|&c| c == b'\\' as u16 || c == b'/' as u16)
+            .map_or(0, |pos| pos + 1);
+        let file = &slice[start..];
+        let stem = if file.len() >= 4
+            && file[file.len() - 4] == b'.' as u16
+            && (file[file.len() - 3] | 0x20) == b'e' as u16
+            && (file[file.len() - 2] | 0x20) == b'x' as u16
+            && (file[file.len() - 1] | 0x20) == b'e' as u16
+        {
+            &file[..file.len() - 4]
+        } else {
+            file
+        };
+        Some(String::from_utf16_lossy(stem))
     }
 }
 

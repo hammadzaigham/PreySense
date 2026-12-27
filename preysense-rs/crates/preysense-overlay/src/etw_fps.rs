@@ -15,7 +15,7 @@ use std::ffi::c_void;
 use std::mem::{offset_of, size_of};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
@@ -137,8 +137,43 @@ impl FrameTimestampBuffer {
     }
 
     /// Computes instantaneous trailing 1 s FPS, matching `EtwFpsMonitor.SampleFps()`.
+    /// Avoids allocating/sorting per-frame deltas when only FPS is needed.
     pub fn sample_fps(&self, now_qpc: i64, qpc_frequency: i64) -> Option<f64> {
-        self.sample_metrics(now_qpc, qpc_frequency).map(|m| m.fps)
+        if self.filled < 2 || qpc_frequency <= 0 {
+            return None;
+        }
+
+        let newest_idx = (self.head + ROLLING_WINDOW_SIZE - 1) % ROLLING_WINDOW_SIZE;
+        let newest = self.frame_times[newest_idx];
+        let max_age = MAX_SAMPLE_AGE_SECONDS.saturating_mul(qpc_frequency);
+        if now_qpc.saturating_sub(newest) > max_age {
+            return None;
+        }
+
+        let cutoff = newest.saturating_sub(qpc_frequency);
+        let mut count = 1usize;
+        let mut oldest = newest;
+
+        for i in 2..=self.filled {
+            let idx = (self.head + ROLLING_WINDOW_SIZE - i) % ROLLING_WINDOW_SIZE;
+            let t = self.frame_times[idx];
+            if t < cutoff {
+                break;
+            }
+            oldest = t;
+            count += 1;
+        }
+
+        if count < 2 {
+            return None;
+        }
+        let elapsed = (newest - oldest) as f64 / (qpc_frequency as f64);
+        if !elapsed.is_finite() || elapsed <= 0.0 {
+            return None;
+        }
+
+        let fps = (count - 1) as f64 / elapsed;
+        (fps.is_finite() && fps > 0.0).then_some(fps)
     }
 
     /// Computes trailing 1 s FPS, frametime (ms), and 1% low FPS from QPC timestamps.
@@ -157,8 +192,9 @@ impl FrameTimestampBuffer {
         let cutoff = newest.saturating_sub(qpc_frequency);
         let mut count = 1usize;
         let mut oldest = newest;
-        let mut deltas_ms = [0.0_f64; ROLLING_WINDOW_SIZE];
+        let mut delta_ticks = [0_i64; ROLLING_WINDOW_SIZE];
         let mut delta_count = 0usize;
+        let mut sum_ticks = 0_i128;
         let mut prev = newest;
         let freq_f = qpc_frequency as f64;
 
@@ -169,8 +205,10 @@ impl FrameTimestampBuffer {
                 break;
             }
             if prev > t {
-                deltas_ms[delta_count] = ((prev - t) as f64 * 1000.0) / freq_f;
+                let dt = prev - t;
+                delta_ticks[delta_count] = dt;
                 delta_count += 1;
+                sum_ticks += i128::from(dt);
             }
             prev = t;
             oldest = t;
@@ -190,17 +228,18 @@ impl FrameTimestampBuffer {
             return None;
         }
         let frame_time_ms = 1000.0 / fps;
-        let deltas = &mut deltas_ms[..delta_count];
+        let inv_freq_ms = 1000.0 / freq_f;
+        let deltas = &mut delta_ticks[..delta_count];
         let avg_frame_time_ms = if !deltas.is_empty() {
-            deltas.iter().sum::<f64>() / deltas.len() as f64
+            ((sum_ticks as f64) * inv_freq_ms) / deltas.len() as f64
         } else {
             frame_time_ms
         };
 
         let one_percent_low_fps = if deltas.len() >= 2 {
-            deltas.sort_unstable_by(f64::total_cmp);
-            let idx = (((deltas.len() - 1) as f64) * 0.99).ceil() as usize;
-            let p99_ms = deltas[idx.min(deltas.len() - 1)];
+            let idx = ((((deltas.len() - 1) as f64) * 0.99).ceil() as usize).min(deltas.len() - 1);
+            let (_, &mut p99_ticks, _) = deltas.select_nth_unstable(idx);
+            let p99_ms = (p99_ticks as f64) * inv_freq_ms;
             if p99_ms.is_finite() && p99_ms > 0.0 {
                 Some(1000.0 / p99_ms)
             } else {
@@ -232,16 +271,18 @@ pub unsafe fn classify_event_record(record: &EVENT_RECORD, target_pid: u32) -> O
     }
 
     let hdr = &record.EventHeader;
+    if hdr.ProcessId != target_pid {
+        return None;
+    }
+
     let is_dxgi_present =
         hdr.ProviderId == DXGI_PROVIDER_ID && hdr.EventDescriptor.Id == EVENT_DXGI_PRESENT_START;
-    let is_dxgkrnl_present = hdr.ProviderId == DXGKRNL_PROVIDER_ID
+    let is_dxgkrnl_present = !is_dxgi_present
+        && hdr.ProviderId == DXGKRNL_PROVIDER_ID
         && hdr.EventDescriptor.Task == DXGKRNL_TASK_FLIP
         && hdr.EventDescriptor.Opcode == DXGKRNL_OPCODE_START;
 
     if !is_dxgi_present && !is_dxgkrnl_present {
-        return None;
-    }
-    if hdr.ProcessId != target_pid {
         return None;
     }
 
@@ -493,13 +534,13 @@ impl EtwFpsMonitor {
             };
 
             if status == ERROR_ALREADY_EXISTS {
-                let mut query_buf = build_session_properties_buffer();
-                // SAFETY: `query_buf` is a properly sized, 8-byte-aligned `EVENT_TRACE_PROPERTIES` buffer.
+                reset_session_properties_buffer(&mut props_buf);
+                // SAFETY: `props_buf` is a properly sized, 8-byte-aligned `EVENT_TRACE_PROPERTIES` buffer.
                 let query_status = unsafe {
                     ControlTraceW(
                         CONTROLTRACE_HANDLE { Value: 0 },
                         SESSION_NAME_PCWSTR,
-                        &mut query_buf.props,
+                        &mut props_buf.props,
                         EVENT_TRACE_CONTROL_QUERY,
                     )
                 };
@@ -507,7 +548,7 @@ impl EtwFpsMonitor {
                     // SAFETY: `ControlTraceW(EVENT_TRACE_CONTROL_QUERY)` populates
                     // `Wnode.HistoricalContext` in the aligned `EVENT_TRACE_PROPERTIES` struct.
                     let historical_ctx =
-                        unsafe { query_buf.props.Wnode.Anonymous1.HistoricalContext };
+                        unsafe { props_buf.props.Wnode.Anonymous1.HistoricalContext };
                     session_handle = CONTROLTRACE_HANDLE {
                         Value: historical_ctx,
                     };
@@ -546,10 +587,10 @@ impl EtwFpsMonitor {
                 unsafe {
                     drop(Arc::from_raw(raw_ctx as *const EtwSharedState));
                 }
-                let mut stop_buf = build_session_properties_buffer();
+                reset_session_properties_buffer(&mut props_buf);
                 // SAFETY: Stops the session we just acquired so nothing leaks.
                 unsafe {
-                    let _ = StopTraceW(session_handle, SESSION_NAME_PCWSTR, &mut stop_buf.props);
+                    let _ = StopTraceW(session_handle, SESSION_NAME_PCWSTR, &mut props_buf.props);
                 }
                 return Err(ERROR_WMI_INSTANCE_NOT_FOUND.0);
             }
@@ -583,11 +624,11 @@ impl EtwFpsMonitor {
                         let _ = CloseTrace(trace_handle);
                         drop(Arc::from_raw(raw_ctx as *const EtwSharedState));
                     }
-                    let mut stop_buf = build_session_properties_buffer();
+                    reset_session_properties_buffer(&mut props_buf);
                     // SAFETY: Clean up the orphaned session handle.
                     unsafe {
                         let _ =
-                            StopTraceW(session_handle, SESSION_NAME_PCWSTR, &mut stop_buf.props);
+                            StopTraceW(session_handle, SESSION_NAME_PCWSTR, &mut props_buf.props);
                     }
                     return Err(ERROR_WMI_INSTANCE_NOT_FOUND.0);
                 }
@@ -629,7 +670,9 @@ impl EtwFpsMonitor {
 
     /// Samples instantaneous FPS using the system QPC clock.
     pub fn sample_fps(&self) -> Option<f64> {
-        self.sample_metrics().map(|m| m.fps)
+        let (now, freq) = query_qpc_now_and_freq()?;
+        let ring = self.shared.ring.lock().unwrap_or_else(|e| e.into_inner());
+        ring.sample_fps(now, freq)
     }
 
     /// Samples full FPS / frametime / 1% low metrics using the system QPC clock.
@@ -917,13 +960,23 @@ unsafe extern "system" {
 }
 
 fn query_qpc_now_and_freq() -> Option<(i64, i64)> {
+    static CACHED_QPC_FREQ: AtomicI64 = AtomicI64::new(0);
     let mut now = 0i64;
-    let mut freq = 0i64;
-    // SAFETY: Writes into valid stack-allocated `i64` outputs.
+    // SAFETY: Writes into valid stack-allocated `i64` output.
     unsafe {
-        if QueryPerformanceCounter(&mut now) == 0 || QueryPerformanceFrequency(&mut freq) == 0 {
+        if QueryPerformanceCounter(&mut now) == 0 {
             return None;
         }
     }
-    (freq > 0).then_some((now, freq))
+    let mut freq = CACHED_QPC_FREQ.load(Ordering::Relaxed);
+    if freq <= 0 {
+        // SAFETY: `QueryPerformanceFrequency` is constant for the entire Windows boot session.
+        unsafe {
+            if QueryPerformanceFrequency(&mut freq) == 0 || freq <= 0 {
+                return None;
+            }
+        }
+        CACHED_QPC_FREQ.store(freq, Ordering::Relaxed);
+    }
+    Some((now, freq))
 }

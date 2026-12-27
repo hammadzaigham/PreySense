@@ -365,37 +365,61 @@ pub fn parse_rgb_hex(color: &str) -> Option<(u8, u8, u8)> {
 /// Computes WCAG relative luminance (`0.0..=1.0`) for `#RRGGBB`.
 pub fn relative_luminance(hex: &str) -> Option<f64> {
     let (r, g, b) = parse_rgb_hex(hex)?;
-    let linear = |v: u8| {
-        let c = f64::from(v) / 255.0;
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    Some(0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b))
+    let lut = srgb_linear_lut();
+    Some(0.2126 * lut[usize::from(r)] + 0.7152 * lut[usize::from(g)] + 0.0722 * lut[usize::from(b)])
+}
+
+fn srgb_linear_lut() -> &'static [f64; 256] {
+    static LUT: std::sync::OnceLock<[f64; 256]> = std::sync::OnceLock::new();
+    LUT.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let c = (i as f64) / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        })
+    })
 }
 
 /// Computes WCAG contrast ratio (`1.0..=21.0`) between two `#RRGGBB` colors.
 pub fn contrast_ratio(hex_a: &str, hex_b: &str) -> Option<f64> {
     let a = relative_luminance(hex_a)?;
     let b = relative_luminance(hex_b)?;
+    Some(contrast_ratio_luminances(a, b))
+}
+
+#[inline]
+fn contrast_ratio_luminances(a: f64, b: f64) -> f64 {
     let (light, dark) = if a >= b { (a, b) } else { (b, a) };
-    Some((light + 0.05) / (dark + 0.05))
+    (light + 0.05) / (dark + 0.05)
 }
 
 /// Checks WCAG AA readability (`>= 4.5:1`) for all `{Background, Surface, Control} x {Text, Secondary}` pairs.
 pub fn is_readable(palette: &ApplicationPalette) -> bool {
-    if !palette.is_valid() {
+    let Some(bg) = relative_luminance(&palette.background) else {
+        return false;
+    };
+    let Some(surface) = relative_luminance(&palette.surface) else {
+        return false;
+    };
+    let Some(control) = relative_luminance(&palette.control) else {
+        return false;
+    };
+    let Some(text) = relative_luminance(&palette.text) else {
+        return false;
+    };
+    let Some(secondary) = relative_luminance(&palette.secondary) else {
+        return false;
+    };
+    if !is_rgb_hex(&palette.border) || !is_rgb_hex(&palette.accent) {
         return false;
     }
-    let surfaces = [&palette.background, &palette.surface, &palette.control];
-    let texts = [&palette.text, &palette.secondary];
-    for surface in surfaces {
-        for text in texts {
-            match contrast_ratio(surface, text) {
-                Some(ratio) if ratio >= 4.5 => {}
-                _ => return false,
+    for s in [bg, surface, control] {
+        for t in [text, secondary] {
+            if contrast_ratio_luminances(s, t) < 4.5 {
+                return false;
             }
         }
     }
@@ -405,11 +429,15 @@ pub fn is_readable(palette: &ApplicationPalette) -> bool {
 /// Normalizes a lighting hex string (`RRGGBB` or `#rrggbb`) to uppercase `#RRGGBB`.
 pub fn normalize_hex_color(input: &str) -> Option<String> {
     let trimmed = input.trim();
-    let candidate = if trimmed.len() == 6 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
-        format!("#{trimmed}")
-    } else {
-        trimmed.to_owned()
-    };
-    let (r, g, b) = parse_rgb_hex(&candidate)?;
-    Some(format!("#{r:02X}{g:02X}{b:02X}"))
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    let bytes = hex.as_bytes();
+    if bytes.len() != 6 || !bytes.iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+    let mut out = String::with_capacity(7);
+    out.push('#');
+    for &b in bytes {
+        out.push(b.to_ascii_uppercase() as char);
+    }
+    Some(out)
 }

@@ -129,7 +129,7 @@ impl LoggerConfig {
 enum WorkerMsg {
     Entry {
         seq: u64,
-        timestamp: String,
+        timestamp: [u8; 23],
         level: LogLevel,
         message: String,
     },
@@ -311,16 +311,15 @@ impl BoundedFileLogger {
             return;
         }
 
-        let mut text = message.to_owned();
-        if level >= LogLevel::Warning && !self.rate_limit_window.is_zero() {
-            match self.check_rate_limit(level, &text) {
+        let text = if level >= LogLevel::Warning && !self.rate_limit_window.is_zero() {
+            match self.check_rate_limit(level, message) {
                 None => return,
-                Some(0) => {}
-                Some(suppressed) => {
-                    text = format!("{text} (suppressed {suppressed} similar)");
-                }
+                Some(0) => message.to_owned(),
+                Some(suppressed) => format!("{message} (suppressed {suppressed} similar)"),
             }
-        }
+        } else {
+            message.to_owned()
+        };
 
         let mut guard = self.worker.lock().unwrap_or_else(|e| e.into_inner());
         if self.disposed.load(Ordering::Acquire) {
@@ -451,7 +450,7 @@ impl BoundedFileLogger {
                             message,
                         } => {
                             sink.flush_dropped();
-                            sink.write_entry(&timestamp, level, &message);
+                            sink.write_entry(timestamp_as_str(&timestamp), level, &message);
                             let mut latest_seq = seq;
 
                             // Drain immediately available messages in one flush batch.
@@ -466,7 +465,7 @@ impl BoundedFileLogger {
                                         message: m,
                                     } => {
                                         sink.flush_dropped();
-                                        sink.write_entry(&ts, lv, &m);
+                                        sink.write_entry(timestamp_as_str(&ts), lv, &m);
                                         latest_seq = next_seq;
                                     }
                                     WorkerMsg::Clear { seq: next_seq } => {
@@ -566,6 +565,7 @@ struct FileSink {
     file: Option<File>,
     current_bytes: u64,
     disabled: bool,
+    line_buf: String,
 }
 
 impl FileSink {
@@ -575,6 +575,7 @@ impl FileSink {
             file: None,
             current_bytes: 0,
             disabled: false,
+            line_buf: String::with_capacity(256),
         }
     }
 
@@ -582,13 +583,22 @@ impl FileSink {
         let dropped = self.shared.dropped_count.swap(0, Ordering::Relaxed);
         if dropped > 0 {
             let msg = format!("Log queue overflow: dropped {dropped} entries.");
-            self.write_entry(&format_local_timestamp(), LogLevel::Warning, &msg);
+            let ts = format_local_timestamp();
+            self.write_entry(timestamp_as_str(&ts), LogLevel::Warning, &msg);
         }
     }
 
     fn write_entry(&mut self, timestamp: &str, level: LogLevel, message: &str) {
         let sanitized = sanitize_log_message_cow(message, &self.shared.sanitize_context);
-        let line = format!("[{timestamp}] [{}] {sanitized}\r\n", level.tag());
+        let tag = level.tag();
+        self.line_buf.clear();
+        self.line_buf.push('[');
+        self.line_buf.push_str(timestamp);
+        self.line_buf.push_str("] [");
+        self.line_buf.push_str(tag);
+        self.line_buf.push_str("] ");
+        self.line_buf.push_str(&sanitized);
+        self.line_buf.push_str("\r\n");
 
         if level >= LogLevel::Warning {
             let mut recent = self
@@ -599,19 +609,24 @@ impl FileSink {
             if recent.len() >= MAX_RECENT_ISSUES {
                 recent.pop_front();
             }
-            recent.push_back(format!("[{}] {sanitized}", level.tag()));
+            let mut issue = String::with_capacity(tag.len() + sanitized.len() + 3);
+            issue.push('[');
+            issue.push_str(tag);
+            issue.push_str("] ");
+            issue.push_str(&sanitized);
+            recent.push_back(issue);
         }
 
         if self.disabled {
             return;
         }
 
-        let line_len = line.len() as u64;
+        let line_len = self.line_buf.len() as u64;
         if !self.ensure_open(line_len) {
             return;
         }
         if let Some(ref mut file) = self.file {
-            if file.write_all(line.as_bytes()).is_ok() {
+            if file.write_all(self.line_buf.as_bytes()).is_ok() {
                 self.current_bytes = self.current_bytes.saturating_add(line_len);
                 return;
             }
@@ -619,7 +634,7 @@ impl FileSink {
             if self.switch_to_fallback()
                 && self.ensure_open(line_len)
                 && let Some(ref mut fb_file) = self.file
-                && fb_file.write_all(line.as_bytes()).is_ok()
+                && fb_file.write_all(self.line_buf.as_bytes()).is_ok()
             {
                 self.current_bytes = self.current_bytes.saturating_add(line_len);
                 return;
@@ -752,7 +767,7 @@ fn trim_oldest_entries(path: &Path, retain_bytes: u64) -> u64 {
         return 0;
     }
 
-    let mut tail = Vec::new();
+    let mut tail = Vec::with_capacity((len - start_offset) as usize);
     if reader.read_to_end(&mut tail).is_err() {
         return 0;
     }
@@ -789,13 +804,45 @@ fn truncate_log_file(path: &Path) {
     }
 }
 
-fn format_local_timestamp() -> String {
+fn format_local_timestamp() -> [u8; 23] {
     // SAFETY: `GetLocalTime` writes into a valid stack-allocated `SYSTEMTIME` struct.
     let st = unsafe { GetLocalTime() };
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
-        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds
-    )
+    let y = st.wYear;
+    let mo = st.wMonth;
+    let d = st.wDay;
+    let h = st.wHour;
+    let mi = st.wMinute;
+    let s = st.wSecond;
+    let ms = st.wMilliseconds;
+    [
+        b'0' + ((y / 1000) % 10) as u8,
+        b'0' + ((y / 100) % 10) as u8,
+        b'0' + ((y / 10) % 10) as u8,
+        b'0' + (y % 10) as u8,
+        b'-',
+        b'0' + ((mo / 10) % 10) as u8,
+        b'0' + (mo % 10) as u8,
+        b'-',
+        b'0' + ((d / 10) % 10) as u8,
+        b'0' + (d % 10) as u8,
+        b' ',
+        b'0' + ((h / 10) % 10) as u8,
+        b'0' + (h % 10) as u8,
+        b':',
+        b'0' + ((mi / 10) % 10) as u8,
+        b'0' + (mi % 10) as u8,
+        b':',
+        b'0' + ((s / 10) % 10) as u8,
+        b'0' + (s % 10) as u8,
+        b'.',
+        b'0' + ((ms / 100) % 10) as u8,
+        b'0' + ((ms / 10) % 10) as u8,
+        b'0' + (ms % 10) as u8,
+    ]
+}
+
+fn timestamp_as_str(buf: &[u8; 23]) -> &str {
+    std::str::from_utf8(buf).expect("ASCII timestamp")
 }
 
 /// Redacts personal paths, API keys, secrets, Bearer tokens, serial/UUID identifiers,
