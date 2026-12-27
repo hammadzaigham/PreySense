@@ -14,5 +14,6 @@ pub mod game_metadata_win32;
 pub mod game_platform;
 pub mod http_client;
 pub mod overlay_bridge;
+pub mod shortcut_win32;
 pub mod simulator;
 pub mod startup_service;
