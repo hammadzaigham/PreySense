@@ -14,10 +14,9 @@
 //!   bounded lock-free SPSC ring buffer guarded by an `AtomicBool` active flag
 //!   and single-owner `HOOK_SLOT_OWNED` reservation.
 //! - Zero allocation and zero locking inside `WH_KEYBOARD_LL`.
-//! - Clean teardown: `Drop` marks inactive, posts `WM_QUIT` via
-//!   `PostThreadMessageW`, joins the dedicated message-loop thread (which calls
-//!   `UnhookWindowsHookEx` on the owning thread), clears the ring, and releases
-//!   the hook slot.
+//! - Shutdown signals a private event and waits for a bounded acknowledgement.
+//!   Only the owning hook thread unhooks. The slot remains reserved while
+//!   either the worker or its consumer could still access the ring.
 
 use std::fmt;
 use std::sync::Arc;
@@ -207,7 +206,11 @@ impl KeyPressDecoder {
 
     /// Drains all currently queued events from `ring`, appending newly pressed cells to `out`.
     pub fn drain_ring(&mut self, ring: &KeyEventRing, out: &mut Vec<usize>) {
-        while let Some(event) = ring.try_pop() {
+        // Bound a drain even if the producer refills the ring continuously.
+        for _ in 0..ring.len() {
+            let Some(event) = ring.try_pop() else {
+                break;
+            };
             if let Some(cell) = self.process(event) {
                 out.push(cell);
             }
@@ -292,15 +295,42 @@ static HOOK_ACCEPTING: AtomicBool = AtomicBool::new(false);
 static HOOK_RING: KeyEventRing = KeyEventRing::new();
 
 #[cfg(windows)]
-struct HookSlotGuard;
+struct HookSlotGuard {
+    shutdown: std::sync::Mutex<preysense_platform::win32::OwnedHandle>,
+}
 
 #[cfg(windows)]
 impl HookSlotGuard {
-    fn try_acquire() -> Option<Self> {
+    fn try_acquire() -> Result<Arc<Self>, KeyHookError> {
+        use preysense_platform::win32::OwnedHandle;
+        use preysense_platform::windows::Win32::System::Threading::CreateEventW;
+        // SAFETY: Private, unnamed, manual-reset event with default security.
+        let event = unsafe { CreateEventW(None, true, false, None) }
+            .map_err(|e| KeyHookError::ThreadSpawnFailed(e.to_string()))?;
+        let shutdown = OwnedHandle::new(event)
+            .ok_or_else(|| KeyHookError::ThreadSpawnFailed("invalid shutdown event".into()))?;
         HOOK_SLOT_OWNED
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .ok()
-            .map(|_| Self)
+            .map_err(|_| KeyHookError::AlreadyActive)?;
+        Ok(Arc::new(Self {
+            shutdown: std::sync::Mutex::new(shutdown),
+        }))
+    }
+
+    fn event(&self) -> preysense_platform::windows::Win32::Foundation::HANDLE {
+        self.shutdown
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_raw()
+    }
+
+    fn stop(&self) {
+        use preysense_platform::windows::Win32::System::Threading::SetEvent;
+        HOOK_ACCEPTING.store(false, Ordering::Release);
+        // SAFETY: Both the worker and the consumer retain this event until teardown.
+        unsafe {
+            let _ = SetEvent(self.event());
+        }
     }
 }
 
@@ -323,9 +353,9 @@ pub struct WindowsKeyHook {
     thread_id: u32,
     active: bool,
     #[cfg(windows)]
-    thread: Option<std::thread::JoinHandle<()>>,
+    finished: std::sync::mpsc::Receiver<()>,
     #[cfg(windows)]
-    _slot: Option<HookSlotGuard>,
+    slot: Arc<HookSlotGuard>,
 }
 
 impl fmt::Debug for WindowsKeyHook {
@@ -356,11 +386,13 @@ impl WindowsKeyHook {
     pub fn start() -> Result<Self, KeyHookError> {
         use std::sync::mpsc;
 
+        use preysense_platform::windows::Win32::Foundation::WAIT_OBJECT_0;
         use preysense_platform::windows::Win32::System::LibraryLoader::GetModuleHandleW;
-        use preysense_platform::windows::Win32::System::Threading::GetCurrentThreadId;
+        use preysense_platform::windows::Win32::System::Threading::{GetCurrentThreadId, INFINITE};
         use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
-            DispatchMessageW, GetMessageW, HHOOK, MSG, PM_NOREMOVE, PeekMessageW,
-            SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_QUIT,
+            DispatchMessageW, HHOOK, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx,
+            PM_REMOVE, PeekMessageW, QS_ALLINPUT, SetWindowsHookExW, TranslateMessage,
+            UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_QUIT,
         };
 
         struct OwnedHook(HHOOK);
@@ -374,21 +406,20 @@ impl WindowsKeyHook {
             }
         }
 
-        let slot = HookSlotGuard::try_acquire().ok_or(KeyHookError::AlreadyActive)?;
+        let slot = HookSlotGuard::try_acquire()?;
+        let worker_slot = Arc::clone(&slot);
         HOOK_RING.clear();
         HOOK_ACCEPTING.store(true, Ordering::Release);
 
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<u32, KeyHookError>>(1);
-        let thread = match std::thread::Builder::new()
+        let (done_tx, finished) = mpsc::sync_channel::<()>(1);
+        std::thread::Builder::new()
             .name("PreySense lighting key hook".into())
             .spawn(move || {
+                // Drop the completion sender after unhooking and releasing the worker's slot.
+                let _finished = done_tx;
+                let slot = worker_slot;
                 let mut msg = MSG::default();
-                // Ensure the thread message queue exists before advertising thread_id
-                // so PostThreadMessageW(WM_QUIT) from Drop can never race queue creation.
-                // SAFETY: `msg` is initialized valid output storage.
-                unsafe {
-                    let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
-                }
                 // SAFETY: No pointer arguments.
                 let tid = unsafe { GetCurrentThreadId() };
                 // SAFETY: Passing `None` returns the current executable module handle.
@@ -417,48 +448,52 @@ impl WindowsKeyHook {
                     }
                 };
                 let _hook = OwnedHook(hook);
-                let _ = ready_tx.send(Ok(tid));
-
-                // Pump messages until WM_QUIT is posted during Drop.
+                if ready_tx.send(Ok(tid)).is_err() {
+                    return;
+                }
+                let handles = [slot.event()];
                 loop {
-                    // SAFETY: `msg` is valid writable storage for GetMessageW.
-                    let ret = unsafe { GetMessageW(&mut msg, None, 0, 0) };
-                    if ret.0 <= 0 || msg.message == WM_QUIT {
+                    // SAFETY: The worker retains the event throughout this wait.
+                    let wake = unsafe {
+                        MsgWaitForMultipleObjectsEx(
+                            Some(&handles),
+                            INFINITE,
+                            QS_ALLINPUT,
+                            MWMO_INPUTAVAILABLE,
+                        )
+                    };
+                    if wake.0 != WAIT_OBJECT_0.0 + 1 {
                         break;
                     }
-                    // SAFETY: `msg` was just filled by GetMessageW on this thread.
+                    // SAFETY: PeekMessageW services sent hook callbacks even when
+                    // no posted message is returned. Recheck shutdown after each message.
                     unsafe {
-                        let _ = TranslateMessage(&msg);
-                        DispatchMessageW(&msg);
+                        if PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                            if msg.message == WM_QUIT {
+                                break;
+                            }
+                            let _ = TranslateMessage(&msg);
+                            DispatchMessageW(&msg);
+                        }
                     }
                 }
-            }) {
-            Ok(t) => t,
-            Err(e) => {
-                drop(slot);
-                return Err(KeyHookError::ThreadSpawnFailed(e.to_string()));
-            }
-        };
+            })
+            .map_err(|e| KeyHookError::ThreadSpawnFailed(e.to_string()))?;
 
-        match ready_rx.recv() {
+        match ready_rx.recv_timeout(std::time::Duration::from_secs(1)) {
             Ok(Ok(thread_id)) => Ok(Self {
                 decoder: KeyPressDecoder::new(),
                 thread_id,
                 active: true,
-                thread: Some(thread),
-                _slot: Some(slot),
+                finished,
+                slot,
             }),
-            Ok(Err(err)) => {
-                let _ = thread.join();
-                drop(slot);
-                Err(err)
-            }
-            Err(_) => {
-                let _ = thread.join();
-                drop(slot);
-                Err(KeyHookError::ThreadSpawnFailed(
-                    "hook thread exited before reporting readiness".into(),
-                ))
+            Ok(Err(err)) => Err(err),
+            Err(err) => {
+                slot.stop();
+                Err(KeyHookError::ThreadSpawnFailed(format!(
+                    "hook readiness: {err}"
+                )))
             }
         }
     }
@@ -494,37 +529,10 @@ impl WindowsKeyHook {
         self.active = false;
         #[cfg(windows)]
         {
-            use preysense_platform::windows::Win32::Foundation::{
-                ERROR_INVALID_THREAD_ID, ERROR_NOT_ENOUGH_QUOTA, LPARAM, WPARAM,
-            };
-            use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
-                PostThreadMessageW, WM_QUIT,
-            };
-
-            HOOK_ACCEPTING.store(false, Ordering::Release);
-            if self.thread_id != 0 {
-                for attempt in 0..10 {
-                    // SAFETY: `thread_id` belongs to our hook thread whose message queue was
-                    // initialized before `ready_tx.send`.
-                    let res = unsafe {
-                        PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0))
-                    };
-                    match res {
-                        Ok(()) => break,
-                        Err(e) if e.code() == ERROR_INVALID_THREAD_ID.to_hresult() => break,
-                        Err(e)
-                            if e.code() == ERROR_NOT_ENOUGH_QUOTA.to_hresult() && attempt < 9 =>
-                        {
-                            std::thread::sleep(std::time::Duration::from_millis(1));
-                        }
-                        Err(_) => break,
-                    }
-                }
-            }
-            if let Some(handle) = self.thread.take() {
-                let _ = handle.join();
-            }
-            self._slot = None;
+            self.slot.stop();
+            let _ = self
+                .finished
+                .recv_timeout(std::time::Duration::from_millis(250));
         }
         self.decoder.reset();
     }

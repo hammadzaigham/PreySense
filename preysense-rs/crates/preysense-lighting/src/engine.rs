@@ -6,7 +6,11 @@
 //! strict `SubsystemLifecycleState` demand-driven lifecycle, and `FrameProjection`.
 
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+mod delivery;
+use delivery::{Delivery, Output};
+use preysense_contracts::transport_health::{TransportHealthState, TransportLaneSnapshot};
 
 use preysense_contracts::lifecycle::SubsystemLifecycleState;
 use preysense_contracts::lighting::{
@@ -122,37 +126,16 @@ struct LastHardwareState {
     random_colors: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct LastStaticState {
-    brightness: u8,
-    colors: Vec<LightingRgb>,
-}
-
 struct SinkEntry {
-    sink: Box<dyn LightingTransportSink>,
+    delivery: Delivery,
     config: EngineSinkConfig,
-    last_sent_cells: [LightingRgb; FRAME_CELL_COUNT],
-    has_last_frame: bool,
-    last_brightness: i32,
+    last: Option<Output>,
     last_send_at: f64,
     next_allowed_at: f64,
-    last_hardware: Option<LastHardwareState>,
-    last_static: Option<LastStaticState>,
-    last_off: bool,
     independent_phase: f64,
     consecutive_failures: u32,
-}
-
-impl fmt::Debug for SinkEntry {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SinkEntry")
-            .field("device_id", &self.sink.device_id())
-            .field("kind", &self.sink.kind())
-            .field("max_fps", &self.sink.max_target_fps())
-            .field("has_last_frame", &self.has_last_frame)
-            .field("consecutive_failures", &self.consecutive_failures)
-            .finish()
-    }
+    invalidated: bool,
+    submitted: bool,
 }
 
 impl SinkEntry {
@@ -162,87 +145,109 @@ impl SinkEntry {
 
     fn new(sink: Box<dyn LightingTransportSink>, config: EngineSinkConfig) -> Self {
         Self {
-            sink,
+            delivery: Delivery::new(sink),
             config,
-            last_sent_cells: [RGB_BLACK; FRAME_CELL_COUNT],
-            has_last_frame: false,
-            last_brightness: -1,
+            last: None,
             last_send_at: f64::NEG_INFINITY,
             next_allowed_at: f64::NEG_INFINITY,
-            last_hardware: None,
-            last_static: None,
-            last_off: false,
             independent_phase: 0.0,
             consecutive_failures: 0,
+            invalidated: false,
+            submitted: false,
         }
     }
 
-    fn has_any_last_state(&self) -> bool {
-        self.has_last_frame
-            || self.last_static.is_some()
-            || self.last_hardware.is_some()
-            || self.last_off
+    fn streaming(&self, keyboard_streaming: bool, idle: bool) -> bool {
+        !idle
+            && match self.config.base.sync_mode {
+                LightingSinkSyncMode::SyncWithKeyboard => keyboard_streaming,
+                LightingSinkSyncMode::IndependentSoftwareEffect => self
+                    .config
+                    .software_effect
+                    .as_deref()
+                    .is_some_and(|fx| fx.is_continuous()),
+                _ => false,
+            }
     }
 
     fn invalidate(&mut self) {
-        self.has_last_frame = false;
-        self.last_brightness = -1;
-        self.last_hardware = None;
-        self.last_static = None;
-        self.last_off = false;
+        self.last = None;
+        self.invalidated = self.delivery.pending();
         self.consecutive_failures = 0;
+        self.next_allowed_at = f64::NEG_INFINITY;
     }
 
-    fn should_rate_limit(&self, now: f64, min_interval: f64) -> Option<f64> {
-        let retry_pending = self.consecutive_failures > 0
-            && self.consecutive_failures
-                <= Self::MAX_RETRY_ATTEMPTS + Self::MAX_SLOW_RECOVERY_ATTEMPTS;
-        if !(self.has_any_last_state() || retry_pending) {
+    fn failed(&mut self, now: f64) -> Option<f64> {
+        self.last = None;
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        let backoff = if self.consecutive_failures <= Self::MAX_RETRY_ATTEMPTS {
+            0.05 * (1u32 << (self.consecutive_failures - 1)) as f64
+        } else if self.consecutive_failures
+            <= Self::MAX_RETRY_ATTEMPTS + Self::MAX_SLOW_RECOVERY_ATTEMPTS
+        {
+            Self::SLOW_RECOVERY_INTERVAL_SECONDS
+        } else {
+            // Exhausted sinks stay parked until explicit invalidation or re-registration.
             return None;
+        };
+        self.next_allowed_at = self.next_allowed_at.max(now + backoff);
+        Some(self.next_allowed_at)
+    }
+
+    fn collect(&mut self, wait: Duration, now: f64) -> (usize, Option<f64>) {
+        let Some(result) = self.delivery.collect(wait) else {
+            let health = self.delivery.health();
+            let delay = match health.state {
+                TransportHealthState::Stalled => 1.0,
+                TransportHealthState::Slow => 0.1,
+                _ => 1.0 / self.delivery.max_fps as f64,
+            };
+            return (0, Some(now + delay));
+        };
+        if self.invalidated {
+            // An older config finished after a reset, suspend or mode switch.
+            self.invalidated = false;
+            return (0, None);
         }
+        match result {
+            Ok(output) => {
+                self.last = Some(output);
+                self.consecutive_failures = 0;
+                (1, None)
+            }
+            Err(()) => (0, self.failed(now)),
+        }
+    }
+
+    fn submit(&mut self, output: Output, now: f64) -> Option<f64> {
+        let interval = 1.0 / self.delivery.max_fps as f64;
         let jitter = if self.consecutive_failures == 0 {
-            0.0025_f64.min(min_interval * 0.15)
+            0.0025_f64.min(interval * 0.15)
         } else {
             0.0
         };
         if now + jitter < self.next_allowed_at {
-            Some(self.next_allowed_at)
-        } else {
-            None
+            return Some(self.next_allowed_at);
         }
-    }
-
-    fn advance_rate_window(&mut self, now: f64, min_interval: f64) {
-        let next_grid = self.next_allowed_at + min_interval;
+        if !self.delivery.submit(output) {
+            // A previous registration can still own this device. Its eventual
+            // completion must allow recovery even after a long outage.
+            if self.delivery.health().in_flight {
+                self.next_allowed_at = now + 1.0;
+                return Some(self.next_allowed_at);
+            }
+            return self.failed(now);
+        }
+        self.submitted = true;
+        self.last_send_at = now;
+        let next_grid = self.next_allowed_at + interval;
         self.next_allowed_at =
-            if next_grid >= now + min_interval * 0.25 && next_grid <= now + min_interval * 1.25 {
+            if next_grid >= now + interval * 0.25 && next_grid <= now + interval * 1.25 {
                 next_grid
             } else {
-                now + min_interval
+                now + interval
             };
-    }
-
-    fn complete_delivery(&mut self, ok: bool, now: f64) {
-        if ok {
-            self.consecutive_failures = 0;
-            return;
-        }
-        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
-        self.has_last_frame = false;
-        self.last_brightness = -1;
-        self.last_hardware = None;
-        self.last_static = None;
-        self.last_off = false;
-        if self.consecutive_failures <= Self::MAX_RETRY_ATTEMPTS {
-            let backoff = (0.05 * (1u32 << (self.consecutive_failures - 1)) as f64).min(1.0);
-            self.next_allowed_at = self.next_allowed_at.max(now + backoff);
-        } else if self.consecutive_failures
-            <= Self::MAX_RETRY_ATTEMPTS + Self::MAX_SLOW_RECOVERY_ATTEMPTS
-        {
-            self.next_allowed_at = self
-                .next_allowed_at
-                .max(now + Self::SLOW_RECOVERY_INTERVAL_SECONDS);
-        }
+        None
     }
 
     fn try_send_frame(
@@ -251,120 +256,49 @@ impl SinkEntry {
         brightness: u8,
         now: f64,
         keep_alive: Duration,
-    ) -> (bool, Option<f64>) {
+    ) -> Option<f64> {
         let keep_alive_due =
             !keep_alive.is_zero() && (now - self.last_send_at) >= keep_alive.as_secs_f64();
-        let changed = !self.has_last_frame
-            || self.last_brightness != brightness as i32
-            || &self.last_sent_cells != cells;
-        if !changed && !keep_alive_due {
-            return (false, None);
-        }
-        let min_interval = 1.0 / self.sink.max_target_fps().max(1) as f64;
-        if let Some(retry_at) = self.should_rate_limit(now, min_interval) {
-            return (false, Some(retry_at));
-        }
-
-        let ok = self.sink.apply_frame(cells, brightness);
-        self.last_send_at = now;
-        self.advance_rate_window(now, min_interval);
-        if ok {
-            self.last_sent_cells = *cells;
-            self.last_brightness = brightness as i32;
-            self.has_last_frame = true;
-            self.last_hardware = None;
-            self.last_static = None;
-            self.last_off = false;
-        }
-        self.complete_delivery(ok, now);
-        (ok, None)
-    }
-
-    fn try_send_static(&mut self, colors: &[Rgb], brightness: u8, now: f64) -> (bool, Option<f64>) {
-        if let Some(prev) = &self.last_static
-            && prev.brightness == brightness
-            && prev.colors.as_slice() == colors
+        if !keep_alive_due
+            && let Some(Output::Frame(previous, level)) = &self.last
+            && previous == cells
+            && *level == brightness
         {
-            return (false, None);
+            return None;
         }
-        let min_interval = 1.0 / self.sink.max_target_fps().max(1) as f64;
-        if let Some(retry_at) = self.should_rate_limit(now, min_interval) {
-            return (false, Some(retry_at));
-        }
-
-        let ok = self.sink.apply_static(colors, brightness);
-        self.last_send_at = now;
-        self.advance_rate_window(now, min_interval);
-        if ok {
-            match &mut self.last_static {
-                Some(prev) => {
-                    prev.brightness = brightness;
-                    prev.colors.clear();
-                    prev.colors.extend_from_slice(colors);
-                }
-                None => {
-                    self.last_static = Some(LastStaticState {
-                        brightness,
-                        colors: colors.to_vec(),
-                    });
-                }
-            }
-            self.has_last_frame = false;
-            self.last_hardware = None;
-            self.last_off = false;
-        }
-        self.complete_delivery(ok, now);
-        (ok, None)
+        self.submit(Output::Frame(*cells, brightness), now)
     }
 
-    fn try_send_hardware(&mut self, req: LastHardwareState, now: f64) -> (bool, Option<f64>) {
-        if self.last_hardware == Some(req) {
-            return (false, None);
+    fn try_send_static(&mut self, brightness: u8, now: f64) -> Option<f64> {
+        let base = &self.config.base;
+        let colors = if base.sync_mode == LightingSinkSyncMode::IndependentHardwareEffect {
+            std::slice::from_ref(&base.hardware_color)
+        } else {
+            base.static_led_colors
+                .as_deref()
+                .unwrap_or_else(|| std::slice::from_ref(&base.static_color))
+        };
+        if let Some(Output::Static(previous, level)) = &self.last
+            && previous == colors
+            && *level == brightness
+        {
+            return None;
         }
-        let min_interval = 1.0 / self.sink.max_target_fps().max(1) as f64;
-        if let Some(retry_at) = self.should_rate_limit(now, min_interval) {
-            return (false, Some(retry_at));
-        }
-        let ok = self.sink.apply_hardware_effect(
-            req.mode_id,
-            req.color,
-            req.speed,
-            req.brightness,
-            req.direction,
-            req.random_colors,
-        );
-        self.last_send_at = now;
-        self.advance_rate_window(now, min_interval);
-        if ok {
-            self.last_hardware = Some(req);
-            self.has_last_frame = false;
-            self.last_static = None;
-            self.last_off = false;
-        }
-        self.complete_delivery(ok, now);
-        (ok, None)
+        self.submit(Output::Static(colors.to_vec(), brightness), now)
     }
 
-    fn try_send_off(&mut self, now: f64) -> (bool, Option<f64>) {
-        if self.last_off {
-            return (false, None);
+    fn try_send_hardware(&mut self, req: LastHardwareState, now: f64) -> Option<f64> {
+        if self.last == Some(Output::Hardware(req)) {
+            return None;
         }
-        let min_interval = 1.0 / self.sink.max_target_fps().max(1) as f64;
-        if let Some(retry_at) = self.should_rate_limit(now, min_interval) {
-            return (false, Some(retry_at));
+        self.submit(Output::Hardware(req), now)
+    }
+
+    fn try_send_off(&mut self, now: f64) -> Option<f64> {
+        if self.last == Some(Output::Off) {
+            return None;
         }
-        const BLACK_ONE: [Rgb; 1] = [RGB_BLACK];
-        let ok = self.sink.apply_static(&BLACK_ONE, 0);
-        self.last_send_at = now;
-        self.advance_rate_window(now, min_interval);
-        if ok {
-            self.last_off = true;
-            self.has_last_frame = false;
-            self.last_hardware = None;
-            self.last_static = None;
-        }
-        self.complete_delivery(ok, now);
-        (ok, None)
+        self.submit(Output::Off, now)
     }
 }
 
@@ -372,7 +306,9 @@ impl SinkEntry {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EngineTickOutcome {
     pub has_continuous_work: bool,
+    /// Engine clock deadline for the next delivery attempt or outstanding reply.
     pub min_next_retry_at: Option<f64>,
+    /// Successful acknowledgements received this tick, including late replies.
     pub frames_sent: usize,
     pub effective_fps: u32,
 }
@@ -388,7 +324,8 @@ type ScreenFactory = Box<dyn FnMut() -> Result<Box<dyn ScreenCapture>, String> +
 /// - Zero hot-path allocations during steady-state ticks
 /// - Frame change detection skips redundant transport writes
 /// - Per-sink FPS rate limiting (60 USB per-key / 60 ENE / 10 EC-WMI / 60 HID bars/logos)
-/// - Strict demand-driven lifecycle: zero threads, timers, WASAPI, screen capture, or key hooks when idle/Off/Stopped
+/// - Workers retire when streaming stops. A blocked native call retains only
+///   its original worker and device until the operating system returns.
 pub struct UnifiedLightingEngine {
     lifecycle: SubsystemLifecycleState,
     effect: Box<dyn Effect>,
@@ -414,8 +351,6 @@ pub struct UnifiedLightingEngine {
     sink_working_frame: Frame,
     pending_presses: Vec<usize>,
     presses_scratch: Vec<usize>,
-    single_static_scratch: [Rgb; 1],
-    static_colors_scratch: Vec<Rgb>,
 
     sinks: Vec<SinkEntry>,
 
@@ -423,8 +358,10 @@ pub struct UnifiedLightingEngine {
     override_audio: Option<Box<dyn AudioSpectrum>>,
     owned_audio: Option<Box<dyn AudioSpectrum>>,
     audio_factory: Option<AudioFactory>,
+    retry_audio_at: f64,
     owned_key_source: Option<Box<dyn KeyPressSource>>,
     key_source_factory: Option<KeySourceFactory>,
+    retry_keys_at: f64,
     screen: Option<ScreenGrid>,
     dark_screen: ScreenGrid,
     screen_factory: Option<ScreenFactory>,
@@ -483,14 +420,14 @@ impl UnifiedLightingEngine {
             sink_working_frame: Frame::new(),
             pending_presses: Vec::with_capacity(16),
             presses_scratch: Vec::with_capacity(16),
-            single_static_scratch: [RGB_BLACK; 1],
-            static_colors_scratch: Vec::with_capacity(16),
             sinks: Vec::new(),
             override_audio: None,
             owned_audio: None,
             audio_factory: None,
+            retry_audio_at: 0.0,
             owned_key_source: None,
             key_source_factory: None,
+            retry_keys_at: 0.0,
             screen: None,
             dark_screen: ScreenGrid::new(),
             screen_factory: None,
@@ -525,6 +462,7 @@ impl UnifiedLightingEngine {
         F: FnMut() -> Result<Box<dyn AudioSpectrum>, String> + Send + 'static,
     {
         self.audio_factory = Some(Box::new(factory));
+        self.retry_audio_at = 0.0;
         self.reconcile_lazy_resources();
     }
 
@@ -533,6 +471,7 @@ impl UnifiedLightingEngine {
         F: FnMut() -> Result<Box<dyn KeyPressSource>, String> + Send + 'static,
     {
         self.key_source_factory = Some(Box::new(factory));
+        self.retry_keys_at = 0.0;
         self.reconcile_lazy_resources();
     }
 
@@ -629,6 +568,9 @@ impl UnifiedLightingEngine {
             self.invalidate_all_sinks();
         } else {
             self.release_screen();
+            for entry in &mut self.sinks {
+                entry.delivery.retire();
+            }
         }
     }
 
@@ -686,15 +628,15 @@ impl UnifiedLightingEngine {
     }
 
     pub fn add_sink(&mut self, sink: Box<dyn LightingTransportSink>, config: EngineSinkConfig) {
-        let id = sink.device_id().to_string();
-        self.sinks.retain(|s| s.sink.device_id() != id);
+        let id = sink.device_id();
+        self.sinks.retain(|s| s.delivery.id != id);
         self.sinks.push(SinkEntry::new(sink, config));
         self.reconcile_lazy_resources();
     }
 
     pub fn remove_sink(&mut self, device_id: &str) -> bool {
         let before = self.sinks.len();
-        self.sinks.retain(|s| s.sink.device_id() != device_id);
+        self.sinks.retain(|s| s.delivery.id != device_id);
         let removed = self.sinks.len() != before;
         if removed {
             self.reconcile_lazy_resources();
@@ -702,16 +644,20 @@ impl UnifiedLightingEngine {
         removed
     }
 
+    /// Per-device health remains readable even while the native call is stalled.
+    pub fn sink_health(&self, device_id: &str) -> Option<TransportLaneSnapshot> {
+        self.sinks
+            .iter()
+            .find(|s| s.delivery.id == device_id)
+            .map(|s| s.delivery.health())
+    }
+
     pub fn sink_count(&self) -> usize {
         self.sinks.len()
     }
 
     pub fn set_sink_config(&mut self, device_id: &str, config: EngineSinkConfig) {
-        if let Some(entry) = self
-            .sinks
-            .iter_mut()
-            .find(|s| s.sink.device_id() == device_id)
-        {
+        if let Some(entry) = self.sinks.iter_mut().find(|s| s.delivery.id == device_id) {
             entry.config = config;
             entry.invalidate();
             self.reconcile_lazy_resources();
@@ -823,23 +769,13 @@ impl UnifiedLightingEngine {
         if self.live_preview_demand_count > 0 || !self.output_enabled {
             return fps;
         }
-        let kb_streaming = self.has_keyboard_continuous_work() && !self.is_idle_dimmed;
+        let kb_streaming = self.has_keyboard_continuous_work();
         let mut max_sink_fps = 0u32;
         for entry in &self.sinks {
-            let streaming = match entry.config.base.sync_mode {
-                LightingSinkSyncMode::SyncWithKeyboard => kb_streaming,
-                LightingSinkSyncMode::IndependentSoftwareEffect => {
-                    !self.is_idle_dimmed
-                        && entry
-                            .config
-                            .software_effect
-                            .as_deref()
-                            .is_some_and(|fx| fx.is_continuous())
-                }
-                _ => false,
-            };
-            if streaming && entry.sink.max_target_fps() > max_sink_fps {
-                max_sink_fps = entry.sink.max_target_fps();
+            if entry.streaming(kb_streaming, self.is_idle_dimmed)
+                && entry.delivery.max_fps > max_sink_fps
+            {
+                max_sink_fps = entry.delivery.max_fps;
             }
         }
         if max_sink_fps > 0 {
@@ -849,10 +785,14 @@ impl UnifiedLightingEngine {
         }
     }
 
-    /// Renders one frame synchronously and dispatches to any rate-limit-ready sinks.
-    /// Zero allocations in steady state.
+    /// Dispatch all ready sinks before waiting a single bounded interval for
+    /// acknowledgements. A slow device cannot hold up submission to its peers.
     pub fn step_once(&mut self, delta_seconds: f64) -> EngineTickOutcome {
-        let delta = delta_seconds.max(0.0);
+        let delta = if delta_seconds.is_finite() {
+            delta_seconds.max(0.0)
+        } else {
+            0.0
+        };
         self.clock_seconds += delta;
         let now = self.clock_seconds;
         self.reconcile_lazy_resources();
@@ -889,10 +829,8 @@ impl UnifiedLightingEngine {
             .as_ref()
             .or_else(|| self.screen_factory.as_ref().map(|_| &self.dark_screen));
 
-        if self.is_idle_dimmed {
-            self.working_frame.fill(RGB_BLACK);
-        } else {
-            self.working_frame.fill(RGB_BLACK);
+        self.working_frame.fill(RGB_BLACK);
+        if !self.is_idle_dimmed {
             let audio_ref: Option<&mut (dyn AudioSpectrum + '_)> =
                 pick_audio(&mut self.override_audio, &mut self.owned_audio);
             let mut ctx = EffectContext {
@@ -935,7 +873,12 @@ impl UnifiedLightingEngine {
 
         let mut frames_sent = 0usize;
         let mut min_retry_at: Option<f64> = None;
-        if self.output_enabled {
+        if self.output_enabled
+            && !matches!(
+                self.lifecycle,
+                SubsystemLifecycleState::Stopped | SubsystemLifecycleState::Suspended
+            )
+        {
             let built_in = self.effect.built_in_effect();
             let kb_speed_pct = (((self.settings.speed - 0.1) / 3.9) * 100.0)
                 .round()
@@ -947,9 +890,36 @@ impl UnifiedLightingEngine {
             let keep_alive = self.keep_alive_interval;
             let primary_color = self.settings.color;
 
+            let streaming = self.has_keyboard_continuous_work();
+            let mut note_retry = |retry: Option<f64>| {
+                if let Some(r) = retry {
+                    min_retry_at = Some(min_retry_at.map_or(r, |cur| cur.min(r)));
+                }
+            };
             for entry in &mut self.sinks {
+                if entry.delivery.pending() {
+                    let (sent, retry) = entry.collect(Duration::ZERO, now);
+                    frames_sent += sent;
+                    note_retry(retry);
+                    if entry.delivery.pending() {
+                        continue;
+                    }
+                }
                 if entry.config.base.sync_mode == LightingSinkSyncMode::External {
+                    entry.delivery.retire();
                     continue;
+                }
+                if entry.consecutive_failures > 0 {
+                    if entry.consecutive_failures
+                        > SinkEntry::MAX_RETRY_ATTEMPTS + SinkEntry::MAX_SLOW_RECOVERY_ATTEMPTS
+                    {
+                        entry.delivery.retire();
+                        continue;
+                    }
+                    if now < entry.next_allowed_at {
+                        note_retry(Some(entry.next_allowed_at));
+                        continue;
+                    }
                 }
                 let eff_bri = entry
                     .config
@@ -958,21 +928,12 @@ impl UnifiedLightingEngine {
                     .unwrap_or(global_bri)
                     .min(100);
 
-                let (sent, retry) = match entry.config.base.sync_mode {
-                    LightingSinkSyncMode::External => (false, None),
+                let retry = match entry.config.base.sync_mode {
+                    LightingSinkSyncMode::External => None,
                     LightingSinkSyncMode::Off => entry.try_send_off(now),
-                    LightingSinkSyncMode::IndependentStatic => {
-                        if let Some(list) = entry.config.base.static_led_colors.as_deref() {
-                            self.static_colors_scratch.clear();
-                            self.static_colors_scratch.extend_from_slice(list);
-                            entry.try_send_static(&self.static_colors_scratch, eff_bri, now)
-                        } else {
-                            self.single_static_scratch[0] = entry.config.base.static_color;
-                            entry.try_send_static(&self.single_static_scratch, eff_bri, now)
-                        }
-                    }
+                    LightingSinkSyncMode::IndependentStatic => entry.try_send_static(eff_bri, now),
                     LightingSinkSyncMode::IndependentHardwareEffect => {
-                        if entry.sink.supports_hardware_effects() {
+                        if entry.delivery.supports_hardware {
                             entry.try_send_hardware(
                                 LastHardwareState {
                                     mode_id: entry.config.base.hardware_mode_id,
@@ -986,8 +947,7 @@ impl UnifiedLightingEngine {
                                 now,
                             )
                         } else {
-                            self.single_static_scratch[0] = entry.config.base.hardware_color;
-                            entry.try_send_static(&self.single_static_scratch, eff_bri, now)
+                            entry.try_send_static(eff_bri, now)
                         }
                     }
                     LightingSinkSyncMode::IndependentSoftwareEffect => {
@@ -997,8 +957,8 @@ impl UnifiedLightingEngine {
                             let sink_settings = entry
                                 .config
                                 .software_settings
-                                .clone()
-                                .unwrap_or_else(|| self.settings.clone());
+                                .as_ref()
+                                .unwrap_or(&self.settings);
                             let spd = if sink_settings.speed.is_finite() {
                                 sink_settings.speed.clamp(0.1, 4.0)
                             } else {
@@ -1012,7 +972,7 @@ impl UnifiedLightingEngine {
                                 time: entry.independent_phase,
                                 real_time: now,
                                 delta_time: delta,
-                                settings: &sink_settings,
+                                settings: sink_settings,
                                 audio: audio_ref,
                                 presses: &self.presses_scratch,
                                 screen: screen_ref,
@@ -1025,14 +985,14 @@ impl UnifiedLightingEngine {
                                 keep_alive,
                             )
                         } else {
-                            (false, None)
+                            None
                         }
                     }
                     LightingSinkSyncMode::SyncWithKeyboard => {
                         if idle {
                             entry.try_send_frame(self.working_frame.cells(), 0, now, keep_alive)
                         } else if let Some((bi, uses_color)) = built_in
-                            && entry.sink.supports_hardware_effects()
+                            && entry.delivery.supports_hardware
                         {
                             entry.try_send_hardware(
                                 LastHardwareState {
@@ -1056,11 +1016,20 @@ impl UnifiedLightingEngine {
                         }
                     }
                 };
-                if sent {
-                    frames_sent += 1;
+                note_retry(retry);
+                if !entry.streaming(streaming, idle) {
+                    entry.delivery.retire();
                 }
-                if let Some(r) = retry {
-                    min_retry_at = Some(min_retry_at.map_or(r, |cur| cur.min(r)));
+            }
+            // Only new submissions may spend this budget. Already outstanding
+            // calls are checked without waiting, even on a much later tick.
+            let deadline = Instant::now() + Duration::from_millis(5);
+            for entry in &mut self.sinks {
+                if std::mem::take(&mut entry.submitted) {
+                    let (sent, retry) =
+                        entry.collect(deadline.saturating_duration_since(Instant::now()), now);
+                    frames_sent += sent;
+                    note_retry(retry);
                 }
             }
         }
@@ -1117,6 +1086,10 @@ impl UnifiedLightingEngine {
 
     fn screen_fps(&self) -> u32 {
         if self.screen_factory.is_none()
+            || matches!(
+                self.lifecycle,
+                SubsystemLifecycleState::Stopped | SubsystemLifecycleState::Suspended
+            )
             || self.display_off
             || !self.output_enabled
             || self.is_idle_dimmed
@@ -1143,7 +1116,7 @@ impl UnifiedLightingEngine {
                 _ => false,
             };
             if uses_screen {
-                fps = fps.max(entry.sink.max_target_fps());
+                fps = fps.max(entry.delivery.max_fps);
             }
         }
         fps.min(ScreenGrid::MAX_FPS).min(self.target_fps)
@@ -1157,10 +1130,15 @@ impl UnifiedLightingEngine {
         let need_keys = active && self.needs_keys();
 
         if need_audio && self.owned_audio.is_none() {
-            if let Some(factory) = self.audio_factory.as_mut() {
+            if self.clock_seconds >= self.retry_audio_at
+                && let Some(factory) = self.audio_factory.as_mut()
+            {
                 match factory() {
                     Ok(a) => self.owned_audio = Some(a),
-                    Err(e) => self.last_error = Some(e),
+                    Err(e) => {
+                        self.last_error = Some(e);
+                        self.retry_audio_at = self.clock_seconds + 5.0;
+                    }
                 }
             }
         } else if !need_audio && self.owned_audio.is_some() {
@@ -1168,10 +1146,15 @@ impl UnifiedLightingEngine {
         }
 
         if need_keys && self.owned_key_source.is_none() {
-            if let Some(factory) = self.key_source_factory.as_mut() {
+            if self.clock_seconds >= self.retry_keys_at
+                && let Some(factory) = self.key_source_factory.as_mut()
+            {
                 match factory() {
                     Ok(k) => self.owned_key_source = Some(k),
-                    Err(e) => self.last_error = Some(e),
+                    Err(e) => {
+                        self.last_error = Some(e);
+                        self.retry_keys_at = self.clock_seconds + 5.0;
+                    }
                 }
             }
         } else if !need_keys && self.owned_key_source.is_some() {
@@ -1186,6 +1169,10 @@ impl UnifiedLightingEngine {
     }
 
     fn release_lazy_resources(&mut self) {
+        for entry in &mut self.sinks {
+            entry.delivery.retire();
+            entry.invalidate();
+        }
         self.release_screen();
         self.owned_audio = None;
         self.owned_key_source = None;

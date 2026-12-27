@@ -2120,7 +2120,7 @@ pub struct FallingBlocksEffect {
     rng: Rng,
     board: [[f64; KeyGrid::ROWS]; KeyGrid::COLUMNS],
     clearing: [f64; KeyGrid::ROWS],
-    col: i32,
+    col: Option<usize>,
     row: f64,
     tone: f64,
     wipe: f64,
@@ -2132,7 +2132,7 @@ impl Default for FallingBlocksEffect {
             rng: Rng::new(0x8888_9999),
             board: [[0.0; KeyGrid::ROWS]; KeyGrid::COLUMNS],
             clearing: [0.0; KeyGrid::ROWS],
-            col: -1,
+            col: None,
             row: 0.0,
             tone: 0.0,
             wipe: 0.0,
@@ -2144,7 +2144,7 @@ impl FallingBlocksEffect {
     fn reset(&mut self) {
         self.board = [[0.0; KeyGrid::ROWS]; KeyGrid::COLUMNS];
         self.clearing = [0.0; KeyGrid::ROWS];
-        self.col = -1;
+        self.col = None;
         self.wipe = 0.0;
     }
     fn height(&self, c: usize) -> usize {
@@ -2155,14 +2155,21 @@ impl FallingBlocksEffect {
         h
     }
     fn spawn(&mut self) {
-        let lowest = (0..KeyGrid::COLUMNS)
-            .map(|c| self.height(c))
-            .min()
-            .unwrap_or(0);
-        let choices: Vec<usize> = (0..KeyGrid::COLUMNS)
-            .filter(|&c| self.height(c) == lowest)
-            .collect();
-        self.col = choices[self.rng.next_usize(choices.len())] as i32;
+        let mut lowest = KeyGrid::ROWS;
+        let mut choices = [0; KeyGrid::COLUMNS];
+        let mut count = 0;
+        for c in 0..KeyGrid::COLUMNS {
+            let height = self.height(c);
+            if height < lowest {
+                lowest = height;
+                count = 0;
+            }
+            if height == lowest {
+                choices[count] = c;
+                count += 1;
+            }
+        }
+        self.col = Some(choices[self.rng.next_usize(count)]);
         self.row = -1.0;
         self.tone = self.rng.next_f64();
     }
@@ -2206,22 +2213,26 @@ impl Effect for FallingBlocksEffect {
                     col[0] = 0.0;
                 }
             }
-            if self.col < 0 {
+            if self.col.is_none() {
                 self.spawn();
             }
             let mut rem = dt * 14.0;
-            while rem > 0.0 && self.col >= 0 {
+            while rem > 0.0 {
+                let Some(col) = self.col else {
+                    break;
+                };
                 let step = rem.min(0.5);
                 rem -= step;
                 self.row += step;
-                let below = self.row.floor() as i32 + 1;
-                let col_u = self.col as usize;
-                let hit = below >= KeyGrid::ROWS as i32
-                    || (below >= 0 && self.board[col_u][below as usize] > 0.0);
-                if hit {
-                    let landed = (below - 1).clamp(0, KeyGrid::ROWS as i32 - 1) as usize;
-                    self.board[col_u][landed] = 1.0 + self.tone;
-                    self.col = -1;
+                let below = (self.row.floor() + 1.0) as usize;
+                if self.board[col].get(below).is_none_or(|&v| v > 0.0) {
+                    self.col = None;
+                    let Some(landed) = below.checked_sub(1) else {
+                        // The spawn row is occupied. Never overwrite the settled block.
+                        self.wipe = 1.0;
+                        break;
+                    };
+                    self.board[col][landed] = 1.0 + self.tone;
                     if landed == 0 {
                         self.wipe = 1.0;
                     }
@@ -2249,7 +2260,7 @@ impl Effect for FallingBlocksEffect {
                 }
                 color = rgb_scale(block, wipe_lvl);
             }
-            if c as i32 == self.col && r as i32 == self.row.floor() as i32 {
+            if self.col == Some(c) && r as i32 == self.row.floor() as i32 {
                 color = if ctx.settings.auto_color {
                     rgb_from_hsv(self.tone * 360.0, 1.0, 1.0)
                 } else {
@@ -2505,33 +2516,26 @@ impl SnakeHuntEffect {
             (head.0, head.1 + 1),
             (head.0, head.1 - 1),
         ];
-        let free: Vec<(i32, i32)> = candidates
+        let best = candidates
             .into_iter()
             .filter(|&p| self.is_free(p))
-            .collect();
-        if free.is_empty() {
+            .min_by_key(|p| {
+                let room = [
+                    (p.0 + 1, p.1),
+                    (p.0 - 1, p.1),
+                    (p.0, p.1 + 1),
+                    (p.0, p.1 - 1),
+                ]
+                .into_iter()
+                .filter(|&q| self.is_free(q))
+                .count();
+                let dist = (p.0 - self.food.0).abs() + (p.1 - self.food.1).abs();
+                (room == 0, dist)
+            });
+        let Some(best) = best else {
             self.start();
             return;
-        }
-        let mut best = free[0];
-        let mut best_key = (1i32, i32::MAX);
-        for p in free {
-            let room = [
-                (p.0 + 1, p.1),
-                (p.0 - 1, p.1),
-                (p.0, p.1 + 1),
-                (p.0, p.1 - 1),
-            ]
-            .into_iter()
-            .filter(|&q| self.is_free(q))
-            .count();
-            let dist = (p.0 - self.food.0).abs() + (p.1 - self.food.1).abs();
-            let key = (if room == 0 { 1 } else { 0 }, dist);
-            if key < best_key {
-                best = p;
-                best_key = key;
-            }
-        }
+        };
         self.body.push_front(best);
         if best == self.food {
             self.ate = 0.0;

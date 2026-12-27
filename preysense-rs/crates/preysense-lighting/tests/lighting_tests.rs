@@ -119,6 +119,14 @@ fn led_curve_gamma_is_monotonic_and_matches_floored_2_2() {
 
 #[test]
 fn keymap_physical_layout_zones_and_projection() {
+    let mut projected = [LightingRgb::PREDATOR_TEAL; 5];
+    OemKeyBridge::map_frame_to_oem_buffer(
+        &[LightingRgb::PREDATOR_TEAL],
+        &[0, -1, 128],
+        &mut projected,
+    );
+    assert_eq!(projected[0], LightingRgb::PREDATOR_TEAL);
+    assert_eq!(projected[1..], [LightingRgb::BLACK; 4]);
     assert!(KeyMap::KEYS.len() >= 100);
     assert_eq!(KeyMap::find("Esc").unwrap().cell, 5);
     assert_eq!(KeyMap::find("space").unwrap().cell, 24);
@@ -335,6 +343,58 @@ fn all_registered_effects_have_unique_ids_valid_categories_and_render_cleanly() 
             bi.preview_id()
         );
     }
+}
+
+#[test]
+fn retro_grid_effects_survive_long_runs_large_steps_and_clock_resets() {
+    let mut frame = Frame::new();
+    let settings = EffectSettings {
+        speed: 4.0,
+        ..Default::default()
+    };
+    for id in ["ret-blocks", "ret-sort", "ret-snake-hunt", "ret-life"] {
+        let mut fx = EffectRegistry::create(id).unwrap();
+        let mut changed = false;
+        let mut time = 0.0;
+        for tick in 0..3200 {
+            let dt = if tick % 97 == 0 { 60.0 } else { 0.1 };
+            time = if tick == 2500 { 0.0 } else { time + dt };
+            let before = *frame.cells();
+            fx.render(
+                &mut frame,
+                &mut EffectContext {
+                    time,
+                    real_time: time,
+                    delta_time: dt,
+                    settings: &settings,
+                    audio: None,
+                    presses: &[],
+                    screen: None,
+                },
+            );
+            changed |= tick > 3000 && before != *frame.cells();
+        }
+        assert!(changed, "{id} stopped updating");
+    }
+}
+
+#[test]
+fn failed_key_source_is_retried_on_cooldown_instead_of_every_frame() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let count = attempts.clone();
+    let mut engine = UnifiedLightingEngine::new();
+    engine.set_key_source_factory(move || {
+        count.fetch_add(1, Ordering::Relaxed);
+        Err("hook unavailable".into())
+    });
+    engine.set_effect(EffectRegistry::create("reactive").unwrap());
+    engine.start();
+    for _ in 0..240 {
+        engine.step_once(1.0 / 60.0);
+    }
+    assert_eq!(attempts.load(Ordering::Relaxed), 1);
+    engine.step_once(1.1);
+    assert_eq!(attempts.load(Ordering::Relaxed), 2);
 }
 
 #[test]

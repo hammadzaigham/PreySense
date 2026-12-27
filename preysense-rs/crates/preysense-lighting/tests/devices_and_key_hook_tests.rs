@@ -255,6 +255,12 @@ impl PipeSession for FakePipeSession {
 #[derive(Debug)]
 struct FakePipeTransport {
     running: AtomicBool,
+    block_next: Mutex<
+        Option<(
+            std::sync::mpsc::SyncSender<()>,
+            std::sync::mpsc::Receiver<()>,
+        )>,
+    >,
     requests: Arc<Mutex<Vec<Vec<u8>>>>,
     responses: Arc<Mutex<VecDeque<Vec<Vec<u8>>>>>,
 }
@@ -263,6 +269,7 @@ impl FakePipeTransport {
     fn new(running: bool) -> Self {
         Self {
             running: AtomicBool::new(running),
+            block_next: Mutex::new(None),
             requests: Arc::new(Mutex::new(Vec::new())),
             responses: Arc::new(Mutex::new(VecDeque::new())),
         }
@@ -297,6 +304,11 @@ impl PipeTransport for FakePipeTransport {
         _timeout: Duration,
     ) -> Result<Box<dyn PipeSession>, LightingDeviceError> {
         assert_eq!(pipe_name, AcerLightingPipeProtocol::PIPE_NAME);
+        let block = self.block_next.lock().unwrap().take();
+        if let Some((entered, release)) = block {
+            entered.send(()).unwrap();
+            release.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
         Ok(Box::new(FakePipeSession {
             requests: Arc::clone(&self.requests),
             responses: Arc::clone(&self.responses),
@@ -936,6 +948,21 @@ fn oem_usb_device_handles_init_batch_mutex_backoff_and_resume() {
     opener.log.lock().unwrap().short_output = Some(10);
     assert!(dev.apply_colors(&[LightingRgb::BLACK], 0).is_err());
 
+    // A denied mutex must not silently disable coordination on later frames.
+    timing.advance(2500);
+    *opener.mutex_result.lock().unwrap() =
+        Some(Err(LightingDeviceError::Io("access denied".into())));
+    opener.log.lock().unwrap().outputs.clear();
+    assert!(dev.apply_colors(&[LightingRgb::BLACK], 0).is_err());
+    *opener.mutex_result.lock().unwrap() = Some(Ok(true));
+    assert!(dev.apply_colors(&[LightingRgb::BLACK], 0).is_err());
+    assert_eq!(dev.try_read_brightness(), None);
+    assert_eq!(opener.mutex_lookups.load(Ordering::Relaxed), 3);
+    assert!(opener.log.lock().unwrap().outputs.is_empty());
+    timing.advance(2000);
+    dev.apply_colors(&[LightingRgb::BLACK], 0).unwrap();
+    assert_eq!(opener.log.lock().unwrap().outputs.len(), 9);
+
     // Advance past mutex cooldown -> mutex queried again; Busy error aborts apply.
     timing.advance(2500);
     *opener.mutex_result.lock().unwrap() = Some(Err(LightingDeviceError::Busy("busy".into())));
@@ -1281,6 +1308,14 @@ fn key_event_ring_decoder_and_lazy_reactive_source() {
 
 #[test]
 fn pipe_client_rejects_truncation_eof_and_trailing_data() {
+    let mut blocks = make_device_info_blocks("fake", 5, &[("Direct", 1, 0, 0, 100)]);
+    for count in [-1i32, i32::MIN, i32::MAX] {
+        blocks[3] = count.to_le_bytes().to_vec();
+        assert!(matches!(
+            AcerLightingPipeClient::decode_device_info(0, &blocks),
+            Err(LightingDeviceError::Protocol(_))
+        ));
+    }
     let pipe = Arc::new(FakePipeTransport::new(true));
     let client = AcerLightingPipeClient::new(pipe.clone(), None).unwrap();
 
@@ -1569,6 +1604,49 @@ fn pipe_client_guards_oversized_chunk_and_controller_off_identity_mismatch() {
     let reqs = pipe.requests.lock().unwrap().clone();
     assert_eq!(reqs.len(), 3); // GetDeviceInfo + GetDeviceLeds + SetDeviceMode only
     assert_eq!(u16::from_le_bytes([reqs[2][0], reqs[2][1]]), 2);
+}
+
+#[test]
+fn blocked_pipe_transaction_keeps_controller_snapshot_available_and_rejects_competing_apply() {
+    let pipe = Arc::new(FakePipeTransport::new(true));
+    pipe.push_response(&[&1i32.to_le_bytes()]);
+    let info = make_device_info_blocks("Test Bar", 7, &[("Static", 2, 0x40, 0, 50)]);
+    let fields: Vec<_> = info.iter().map(Vec::as_slice).collect();
+    for _ in 0..2 {
+        pipe.push_response(&fields);
+        pipe.push_response(&[&2i32.to_le_bytes(), &[0u8; 8]]);
+    }
+    pipe.push_response(&[&0i32.to_le_bytes()]);
+    let controller = Arc::new(OemLightingController::new(LightingControllerBackends {
+        pipe_transport: Some(pipe.clone()),
+        ..Default::default()
+    }));
+    let id = controller.discover(false).unwrap()[0].id.clone();
+    let mut sinks = controller.create_lighting_sinks(None, None).unwrap();
+    let (entered, started) = std::sync::mpsc::sync_channel(1);
+    let (unblock, release) = std::sync::mpsc::sync_channel(1);
+    *pipe.block_next.lock().unwrap() = Some((entered, release));
+    let runner = controller.clone();
+    let worker = std::thread::spawn(move || {
+        runner.apply(
+            &id,
+            &DeviceLightingConfig {
+                enabled: false,
+                ..Default::default()
+            },
+        )
+    });
+    started.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(controller.cached_devices().len(), 1);
+    assert_eq!(
+        controller.discovery_state(),
+        LightingDiscoveryState::Supported
+    );
+    assert!(!sinks[0].apply_static(&[LightingRgb::BLACK], 0));
+    assert_eq!(pipe.requests.lock().unwrap().len(), 3);
+    unblock.send(()).unwrap();
+    assert!(!worker.join().unwrap().unwrap());
+    assert_eq!(pipe.requests.lock().unwrap().len(), 6);
 }
 
 #[test]

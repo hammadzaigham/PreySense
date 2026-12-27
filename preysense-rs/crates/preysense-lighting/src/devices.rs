@@ -24,9 +24,13 @@
 //!     sibling `preysense-driver` crate, which `preysense-lighting` does not
 //!     depend on.
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
 use std::time::{Duration, Instant};
 
 use preysense_config::schema::DeviceLightingConfig;
@@ -125,6 +129,72 @@ pub fn default_timing() -> Arc<dyn DeviceTiming> {
 pub fn ec_transport_gate() -> &'static Mutex<()> {
     static GATE: OnceLock<Mutex<()>> = OnceLock::new();
     GATE.get_or_init(|| Mutex::new(()))
+}
+
+// Native calls can outlive their caller's deadline. Never queue another caller
+// behind a wedged device, or resume a partially mutated session after a panic.
+fn try_state<T>(state: &Mutex<T>) -> Result<MutexGuard<'_, T>, LightingDeviceError> {
+    state.try_lock().map_err(|err| match err {
+        TryLockError::WouldBlock => {
+            LightingDeviceError::Busy("Lighting transaction in progress.".into())
+        }
+        TryLockError::Poisoned(_) => {
+            LightingDeviceError::Io("Lighting session interrupted. Reopen the device.".into())
+        }
+    })
+}
+
+// Shared gates protect ordering only. A poisoned unit value has no mutable
+// state to recover. Allow short, normal HID/EC transactions to finish, with
+// a bounded sleeping backoff for contention across devices.
+fn enter_gate(gate: &Mutex<()>) -> Result<MutexGuard<'_, ()>, LightingDeviceError> {
+    for delay in [0, 1, 2, 4, 8, 16] {
+        if delay != 0 {
+            std::thread::sleep(Duration::from_millis(delay));
+        }
+        match gate.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(TryLockError::Poisoned(err)) => {
+                gate.clear_poison();
+                return Ok(err.into_inner());
+            }
+            Err(TryLockError::WouldBlock) => {}
+        }
+    }
+    Err(LightingDeviceError::Busy(
+        "Shared lighting transport in use.".into(),
+    ))
+}
+
+/// Closing a session revokes new access immediately. If the handle is still in
+/// use it remains owned by that call until the device can safely drop it.
+struct DeviceState<T> {
+    value: Mutex<T>,
+    closed: AtomicBool,
+}
+
+impl<T> DeviceState<T> {
+    fn new(value: T) -> Self {
+        Self {
+            value: Mutex::new(value),
+            closed: AtomicBool::new(false),
+        }
+    }
+
+    fn acquire(&self) -> Result<MutexGuard<'_, T>, LightingDeviceError> {
+        let guard = try_state(&self.value)?;
+        if self.closed.load(Ordering::Acquire) {
+            return Err(LightingDeviceError::Closed("Lighting device"));
+        }
+        Ok(guard)
+    }
+
+    fn close(&self) -> Option<MutexGuard<'_, T>> {
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return None;
+        }
+        self.value.try_lock().ok()
+    }
 }
 
 /// Computes uppercase hex SHA-256 prefix matching C# `LightingSinkHelpers.StableId`.
@@ -259,11 +329,7 @@ fn unpack_rrggbb(packed: u32) -> LightingRgb {
 }
 
 fn scale_range(percent: i32, minimum: i32, maximum: i32) -> i32 {
-    if maximum > minimum {
-        minimum + ((maximum as f64 - minimum as f64) * percent as f64 / 100.0).round() as i32
-    } else {
-        minimum
-    }
+    LightingModeInfo::native_speed(percent, minimum, maximum)
 }
 
 fn resolve_animation_speed(
@@ -654,7 +720,7 @@ where
             EcWmiPayload::U32(v) => WmiValue::U32(v),
             EcWmiPayload::U64(v) => WmiValue::U64(v),
         };
-        let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        let mut session = try_state(&self.session)?;
         let out = session
             .exec_method(&self.object_path, method, &[("gmInput", wmi_val)])
             .map_err(|e| LightingDeviceError::Io(format!("Acer EC {method}: {e}")))?;
@@ -669,12 +735,10 @@ where
     fn get_backlight(&self, slot: Option<u32>) -> Result<Option<Vec<u8>>, LightingDeviceError> {
         use preysense_platform::wmi::WmiValue;
 
-        let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
-        let inputs: Vec<(&str, WmiValue)> = match slot {
-            Some(s) => vec![("gmInput", WmiValue::U32(s))],
-            None => Vec::new(),
-        };
-        let Ok(out) = session.exec_method(&self.object_path, "GetGamingKBBacklight", &inputs)
+        let mut session = try_state(&self.session)?;
+        let input = slot.map(|s| ("gmInput", WmiValue::U32(s)));
+        let Ok(out) =
+            session.exec_method(&self.object_path, "GetGamingKBBacklight", input.as_slice())
         else {
             return Ok(None);
         };
@@ -688,7 +752,7 @@ where
     fn invoke_sys_info(&self, query: u32) -> Result<(), LightingDeviceError> {
         use preysense_platform::wmi::WmiValue;
 
-        let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        let mut session = try_state(&self.session)?;
         let _ = session.exec_method(
             &self.object_path,
             "GetGamingSysInfo",
@@ -700,7 +764,7 @@ where
     fn read_logo(&self, method: &str) -> Result<Option<u64>, LightingDeviceError> {
         use preysense_platform::wmi::WmiValue;
 
-        let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        let mut session = try_state(&self.session)?;
         let Ok(out) =
             session.exec_method(&self.object_path, method, &[("gmInput", WmiValue::U32(1))])
         else {
@@ -813,20 +877,36 @@ pub struct AcerPipeModeInfo {
 pub struct AcerLightingPipeClient {
     transport: Arc<dyn PipeTransport>,
     timeout: Duration,
+    transactions: [Mutex<()>; Self::MAX_DEVICES],
 }
 
 impl AcerLightingPipeClient {
+    const MAX_DEVICES: usize = 64;
+
+    // Hold one endpoint through identity readback and the complete mode/LED
+    // update. Other endpoints use independent connections to the service.
+    fn transaction(&self, index: usize) -> Result<MutexGuard<'_, ()>, LightingDeviceError> {
+        let gate = self.transactions.get(index).ok_or_else(|| {
+            LightingDeviceError::InvalidArgument("Invalid lighting service index.".into())
+        })?;
+        try_state(gate)
+    }
+
     pub fn new(
         transport: Arc<dyn PipeTransport>,
         timeout: Option<Duration>,
     ) -> Result<Self, LightingDeviceError> {
         let timeout = timeout.unwrap_or(DEFAULT_PIPE_TIMEOUT);
-        if timeout.is_zero() || timeout.as_millis() > i32::MAX as u128 {
+        if !(1..=i32::MAX as u128).contains(&timeout.as_millis()) {
             return Err(LightingDeviceError::InvalidArgument(
                 "pipe timeout must be positive and fit in i32 ms".into(),
             ));
         }
-        Ok(Self { transport, timeout })
+        Ok(Self {
+            transport,
+            timeout,
+            transactions: [const { Mutex::new(()) }; Self::MAX_DEVICES],
+        })
     }
 
     pub fn is_service_running(&self) -> bool {
@@ -960,12 +1040,14 @@ impl AcerLightingPipeClient {
         }
         let count = read_i32_block(&blocks[3])?;
         let max_modes = (AcerLightingPipeProtocol::MAXIMUM_MESSAGE_BYTES / 108) as i32;
-        let expected_valid = if count == 0 {
+        let expected_valid = if !(0..=max_modes).contains(&count) {
+            false
+        } else if count == 0 {
             blocks.len() == 6
         } else {
             blocks.len() == 7 && blocks[6].len() == (count as usize) * 108
         };
-        if count < 0 || count > max_modes || !expected_valid {
+        if !expected_valid {
             return Err(LightingDeviceError::Protocol(
                 "Invalid Acer mode count or payload length.".into(),
             ));
@@ -1018,15 +1100,28 @@ impl AcerLightingPipeClient {
     ) -> Result<Vec<Vec<u8>>, LightingDeviceError> {
         let encoded = AcerLightingPipeProtocol::encode_request(command, arguments)
             .map_err(LightingDeviceError::Protocol)?;
+        let start = Instant::now();
+        let check_timeout = || {
+            if start.elapsed() >= self.timeout {
+                Err(LightingDeviceError::Busy(
+                    "Lighting pipe request timed out.".into(),
+                ))
+            } else {
+                Ok(())
+            }
+        };
         let mut session = self
             .transport
             .connect(AcerLightingPipeProtocol::PIPE_NAME, self.timeout)?;
+        check_timeout()?;
         session.write_all(&encoded)?;
 
         let mut message = Vec::new();
         let mut chunk = [0u8; 4096];
         loop {
+            check_timeout()?;
             let (read, complete) = session.read_chunk(&mut chunk)?;
+            check_timeout()?;
             if read == 0 {
                 return Err(LightingDeviceError::Io(
                     "Acer lighting service closed the pipe.".into(),
@@ -1192,6 +1287,9 @@ impl LightingTransportSink for AcerPipeLightingSink {
         let Some(idx) = self.device_index() else {
             return false;
         };
+        let Ok(_transaction) = self.client.transaction(idx) else {
+            return false;
+        };
         let Some(mode_val) = self.direct_mode_value else {
             return false;
         };
@@ -1224,6 +1322,9 @@ impl LightingTransportSink for AcerPipeLightingSink {
             return false;
         }
         let Some(idx) = self.device_index() else {
+            return false;
+        };
+        let Ok(_transaction) = self.client.transaction(idx) else {
             return false;
         };
         let Some(mode_val) = self.direct_mode_value.or(self.static_mode_value) else {
@@ -1272,6 +1373,9 @@ impl LightingTransportSink for AcerPipeLightingSink {
         let Some(idx) = self.device_index() else {
             return false;
         };
+        let Ok(_transaction) = self.client.transaction(idx) else {
+            return false;
+        };
         let Ok(live) = self.verify_live_index(idx) else {
             return false;
         };
@@ -1309,7 +1413,6 @@ pub struct PseeVerificationResult {
 
 #[derive(Debug)]
 struct AcerEcState {
-    disposed: bool,
     keyboard_initialized: bool,
     psee_verified_applied: bool,
     awaiting_keyboard_write: bool,
@@ -1318,6 +1421,48 @@ struct AcerEcState {
     psee_owned_by_us: bool,
     next_psee_retry_ms: u64,
     last_logo_behavior: Option<u8>,
+}
+
+// A blocked WMI call may still be establishing or rolling back PSEE ownership.
+// Defer only the ownership check and restoration, never a pending lighting write.
+struct PendingRestore {
+    state: Arc<Mutex<AcerEcState>>,
+    memory: Arc<dyn PhysicalMemoryByteAccess>,
+}
+
+static PENDING_RESTORES: Mutex<Vec<PendingRestore>> = Mutex::new(Vec::new());
+
+struct EcGate(Option<MutexGuard<'static, ()>>);
+
+impl EcGate {
+    fn enter() -> Result<Self, LightingDeviceError> {
+        let mut gate = Self(Some(enter_gate(ec_transport_gate())?));
+        gate.drain(false);
+        Ok(gate)
+    }
+
+    fn drain(&mut self, release: bool) {
+        loop {
+            let mut queue = PENDING_RESTORES.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(request) = queue.pop() else {
+                // Release under the queue lock so disposal cannot enqueue a
+                // restore just after the last check but before gate release.
+                if release {
+                    self.0.take();
+                }
+                return;
+            };
+            drop(queue);
+            let mut state = request.state.lock().unwrap_or_else(|e| e.into_inner());
+            AcerEcLightingDevice::restore_owned_psee(&mut state, request.memory.as_ref());
+        }
+    }
+}
+
+impl Drop for EcGate {
+    fn drop(&mut self) {
+        self.drain(true);
+    }
 }
 
 /// Direct WMI EC lighting device (keyboard zones, lightbars, base/cover logos)
@@ -1334,7 +1479,9 @@ pub struct AcerEcLightingDevice {
     transport: Arc<dyn EcWmiTransport>,
     physical_memory: Option<Arc<dyn PhysicalMemoryByteAccess>>,
     timing: Arc<dyn DeviceTiming>,
-    state: Mutex<AcerEcState>,
+    state: Arc<Mutex<AcerEcState>>,
+    disposed: AtomicBool,
+    reset_pending: AtomicBool,
 }
 
 impl fmt::Debug for AcerEcLightingDevice {
@@ -1399,8 +1546,9 @@ impl AcerEcLightingDevice {
             transport,
             physical_memory,
             timing: timing.unwrap_or_else(default_timing),
-            state: Mutex::new(AcerEcState {
-                disposed: false,
+            disposed: AtomicBool::new(false),
+            reset_pending: AtomicBool::new(false),
+            state: Arc::new(Mutex::new(AcerEcState {
                 keyboard_initialized: false,
                 psee_verified_applied: false,
                 awaiting_keyboard_write: false,
@@ -1409,7 +1557,7 @@ impl AcerEcLightingDevice {
                 psee_owned_by_us: false,
                 next_psee_retry_ms: 0,
                 last_logo_behavior: None,
-            }),
+            })),
         })
     }
 
@@ -1746,13 +1894,8 @@ impl AcerEcLightingDevice {
                 "Supply exactly one color per confirmed zone or LED.".into(),
             ));
         }
-        let _gate = ec_transport_gate()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if st.disposed {
-            return Err(LightingDeviceError::Closed("AcerEcLightingDevice"));
-        }
+        let _gate = EcGate::enter()?;
+        let mut st = self.acquire_state()?;
 
         if self.is_keyboard() {
             let was_owned = st.psee_owned_by_us;
@@ -1770,8 +1913,7 @@ impl AcerEcLightingDevice {
                     colors,
                     self.schema.led_mask_as_u64,
                 )?;
-                let bri_pkt =
-                    AcerEcLightingProtocol::create_keyboard_brightness(brightness).to_vec();
+                let bri_pkt = AcerEcLightingProtocol::create_keyboard_brightness(brightness);
 
                 self.write_keyboard_zones(&mask_payload, &bri_pkt, colors)?;
                 if self.requires_psee_enable && (commit_multiple_rounds || first_visible) {
@@ -1878,13 +2020,8 @@ impl AcerEcLightingDevice {
         green: u8,
         blue: u8,
     ) -> Result<(), LightingDeviceError> {
-        let _gate = ec_transport_gate()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if st.disposed {
-            return Err(LightingDeviceError::Closed("AcerEcLightingDevice"));
-        }
+        let _gate = EcGate::enter()?;
+        let mut st = self.acquire_state()?;
 
         if self.is_keyboard() {
             let was_owned = st.psee_owned_by_us;
@@ -2054,13 +2191,8 @@ impl AcerEcLightingDevice {
     }
 
     pub fn try_read_brightness(&self) -> Option<u8> {
-        let _gate = ec_transport_gate()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if st.disposed {
-            return None;
-        }
+        let _gate = EcGate::enter().ok()?;
+        let _st = self.acquire_state().ok()?;
         let slots: &[Option<u32>] = if !self.schema.get_backlight_takes_input {
             &[None]
         } else if self.is_keyboard() {
@@ -2080,12 +2212,16 @@ impl AcerEcLightingDevice {
 
     /// Clears sleep-volatile state so the next write re-verifies initialization and PSEE.
     pub fn reset_platform_enablement_verification(&self) {
-        let _gate = ec_transport_gate()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if st.disposed {
-            return;
+        self.reset_pending.store(true, Ordering::Release);
+    }
+
+    fn acquire_state(&self) -> Result<MutexGuard<'_, AcerEcState>, LightingDeviceError> {
+        let mut st = try_state(&self.state)?;
+        if self.disposed.load(Ordering::Acquire) {
+            return Err(LightingDeviceError::Closed("AcerEcLightingDevice"));
+        }
+        if !self.reset_pending.swap(false, Ordering::AcqRel) {
+            return Ok(st);
         }
         st.keyboard_initialized = false;
         let awaiting = self.is_keyboard() && self.requires_psee_enable;
@@ -2094,14 +2230,23 @@ impl AcerEcLightingDevice {
         st.psee_verified_applied = false;
         st.next_psee_retry_ms = 0;
         st.last_logo_behavior = None;
+        Ok(st)
     }
 
     pub fn verify_psee_readback(&self) -> PseeVerificationResult {
-        let _gate = ec_transport_gate()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if st.disposed || !self.is_keyboard() || !self.requires_psee_enable {
+        let inaccessible = || PseeVerificationResult {
+            supported: self.is_keyboard() && self.requires_psee_enable,
+            verified: false,
+            register_value: None,
+            summary: "EC transport inaccessible".into(),
+        };
+        let Ok(_gate) = EcGate::enter() else {
+            return inaccessible();
+        };
+        let Ok(mut st) = self.acquire_state() else {
+            return inaccessible();
+        };
+        if !self.is_keyboard() || !self.requires_psee_enable {
             return PseeVerificationResult {
                 supported: false,
                 verified: false,
@@ -2153,19 +2298,29 @@ impl AcerEcLightingDevice {
     }
 
     pub fn dispose(&self) {
-        let _gate = ec_transport_gate()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if st.disposed {
+        if self.disposed.swap(true, Ordering::AcqRel) || !self.requires_psee_enable {
             return;
         }
-        self.restore_psee_locked(&mut st);
-        st.disposed = true;
+        let Some(memory) = &self.physical_memory else {
+            return;
+        };
+        if self.state.try_lock().is_ok_and(|st| !st.psee_owned_by_us) {
+            return;
+        }
+        PENDING_RESTORES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(PendingRestore {
+                state: Arc::clone(&self.state),
+                memory: Arc::clone(memory),
+            });
+        // An existing transaction drains the request on exit. Otherwise
+        // acquire now to finish normal disposal synchronously.
+        drop(EcGate::enter());
     }
 
     fn ensure_keyboard_ready_locked(&self, st: &mut AcerEcState, allow_immediate_retry: bool) {
-        if !self.is_keyboard() || st.disposed {
+        if !self.is_keyboard() {
             return;
         }
         if self.schema.led_mask_as_u64 && !st.keyboard_initialized {
@@ -2250,12 +2405,15 @@ impl AcerEcLightingDevice {
     }
 
     fn restore_psee_locked(&self, st: &mut AcerEcState) {
+        if let Some(mem) = &self.physical_memory {
+            Self::restore_owned_psee(st, mem.as_ref());
+        }
+    }
+
+    fn restore_owned_psee(st: &mut AcerEcState, mem: &dyn PhysicalMemoryByteAccess) {
         if !st.psee_owned_by_us || st.initial_psee_was_set != Some(false) {
             return;
         }
-        let Some(mem) = &self.physical_memory else {
-            return;
-        };
         let addr = AcerEcLightingProtocol::CLUBMAN_PSEE_PHYSICAL_ADDRESS;
         let mask = AcerEcLightingProtocol::CLUBMAN_PSEE_BIT_MASK;
         let Some(current) = mem.read_physical_byte(addr) else {
@@ -2516,7 +2674,7 @@ pub struct AcerHidLightingDevice {
     pub maximum_speed: u8,
     pub modes: Vec<AcerHidLightingMode>,
     update_widths: HashMap<u16, usize>,
-    inner: Mutex<AcerHidInner>,
+    inner: DeviceState<AcerHidInner>,
 }
 
 impl fmt::Debug for AcerHidLightingDevice {
@@ -2592,7 +2750,7 @@ impl AcerHidLightingDevice {
             maximum_speed: info.maximum_speed,
             modes: AcerHidLightingProtocol::get_modes(info.effect_mask),
             update_widths,
-            inner: Mutex::new(AcerHidInner {
+            inner: DeviceState::new(AcerHidInner {
                 transport,
                 report_buffer: vec![0u8; report_length],
             }),
@@ -2661,7 +2819,10 @@ impl AcerHidLightingDevice {
             let mut attr = vec![0u8; len];
             attr[0] = 0xA1;
             let attr_ok = {
-                let _gate = transport_gate().lock().unwrap_or_else(|e| e.into_inner());
+                let Ok(_gate) = enter_gate(transport_gate()) else {
+                    errors.push("HID lighting transport busy.".into());
+                    break;
+                };
                 probe.get_feature(&mut attr).is_ok()
             };
             if !attr_ok {
@@ -2669,7 +2830,10 @@ impl AcerHidLightingDevice {
             }
             for target in AcerHidLightingCapabilities::parse_attribute_report(&attr) {
                 let info = {
-                    let _gate = transport_gate().lock().unwrap_or_else(|e| e.into_inner());
+                    let Ok(_gate) = enter_gate(transport_gate()) else {
+                        errors.push("HID lighting transport busy.".into());
+                        break;
+                    };
                     let mut req = vec![0u8; len];
                     req[0] = 0xA2;
                     req[1] = target;
@@ -2734,8 +2898,8 @@ impl AcerHidLightingDevice {
                 group_count += 1;
             }
         }
-        let _gate = transport_gate().lock().unwrap_or_else(|e| e.into_inner());
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let _gate = enter_gate(transport_gate())?;
+        let mut inner = self.inner.acquire()?;
         for &(color, mask) in &groups[..group_count] {
             let (mut r, mut g, mut b) = unpack_bbggrr(color);
             let mut bri = brightness;
@@ -2779,8 +2943,8 @@ impl AcerHidLightingDevice {
             (red, green, blue, bri) =
                 AcerHidLightingProtocol::bake_static_brightness(bri, red, green, blue);
         }
-        let _gate = transport_gate().lock().unwrap_or_else(|e| e.into_inner());
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let _gate = enter_gate(transport_gate())?;
+        let mut inner = self.inner.acquire()?;
         self.send_locked(
             &mut inner, mode, speed, direction, bri, red, green, blue, zone_mask,
         )
@@ -2820,9 +2984,9 @@ impl AcerHidLightingDevice {
     }
 
     pub fn dispose(&self) {
-        let _gate = transport_gate().lock().unwrap_or_else(|e| e.into_inner());
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.transport.close();
+        if let Some(mut inner) = self.inner.close() {
+            inner.transport.close();
+        }
     }
 }
 
@@ -3008,7 +3172,6 @@ struct DarfonInner {
     secondary_buffer: [u8; DarfonCoverLogoProtocol::FEATURE_REPORT_LENGTH],
     static_header_synced: bool,
     last_static_brightness: u8,
-    disposed: bool,
     last_error: Option<String>,
 }
 
@@ -3017,7 +3180,8 @@ struct DarfonInner {
 pub struct DarfonCoverLogoDevice {
     pub id: String,
     pub name: &'static str,
-    inner: Mutex<DarfonInner>,
+    reset_pending: AtomicBool,
+    inner: DeviceState<DarfonInner>,
 }
 
 impl fmt::Debug for DarfonCoverLogoDevice {
@@ -3034,13 +3198,13 @@ impl DarfonCoverLogoDevice {
         Self {
             id: path.into(),
             name: "Cover Logo",
-            inner: Mutex::new(DarfonInner {
+            reset_pending: AtomicBool::new(false),
+            inner: DeviceState::new(DarfonInner {
                 transport,
                 report_buffer: [0u8; DarfonCoverLogoProtocol::FEATURE_REPORT_LENGTH],
                 secondary_buffer: [0u8; DarfonCoverLogoProtocol::FEATURE_REPORT_LENGTH],
                 static_header_synced: false,
                 last_static_brightness: 0,
-                disposed: false,
                 last_error: None,
             }),
         }
@@ -3051,11 +3215,7 @@ impl DarfonCoverLogoDevice {
     }
 
     pub fn last_error(&self) -> Option<String> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .last_error
-            .clone()
+        self.inner.acquire().ok()?.last_error.clone()
     }
 
     /// Discovers standalone `0D62:BA51` cover logos (skips when a HID Keyboard collection is present).
@@ -3099,13 +3259,13 @@ impl DarfonCoverLogoDevice {
                 "at least one segment color required".into(),
             ));
         }
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.disposed {
-            inner.last_error = Some("Device is closed.".into());
-            return Err(LightingDeviceError::Closed("DarfonCoverLogoDevice"));
-        }
+        let mut inner = self.inner.acquire()?;
         let clamped = brightness.min(100);
-        if force_header || !inner.static_header_synced || inner.last_static_brightness != clamped {
+        if self.reset_pending.swap(false, Ordering::AcqRel)
+            || force_header
+            || !inner.static_header_synced
+            || inner.last_static_brightness != clamped
+        {
             let mut report = inner.report_buffer;
             DarfonCoverLogoProtocol::write_brightness_report(&mut report, clamped)
                 .map_err(LightingDeviceError::Protocol)?;
@@ -3173,11 +3333,7 @@ impl DarfonCoverLogoDevice {
         if mode == DarfonCoverLogoProtocol::MODE_STATIC {
             return self.apply_uniform_color(red, green, blue, brightness, true);
         }
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.disposed {
-            inner.last_error = Some("Device is closed.".into());
-            return Err(LightingDeviceError::Closed("DarfonCoverLogoDevice"));
-        }
+        let mut inner = self.inner.acquire()?;
         inner.static_header_synced = false;
         let mut first = inner.report_buffer;
         let mut second = inner.secondary_buffer;
@@ -3203,16 +3359,13 @@ impl DarfonCoverLogoDevice {
 
     /// Clears cached brightness header sync so the next write re-sends it after sleep/resume.
     pub fn reset_session_state(&self) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.static_header_synced = false;
+        self.reset_pending.store(true, Ordering::Release);
     }
 
     pub fn dispose(&self) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.disposed {
+        let Some(mut inner) = self.inner.close() else {
             return;
-        }
-        inner.disposed = true;
+        };
         inner.transport.close();
     }
 }
@@ -3345,9 +3498,8 @@ struct OemUsbInner {
     feature_buffer: [u8; 9],
     rgb_scratch: Vec<LightingRgb>,
     initialized: bool,
-    disposed: bool,
     next_mutex_lookup_ms: u64,
-    mutex_inaccessible: bool,
+    mutex_blocked: bool,
     last_error: Option<String>,
 }
 
@@ -3361,7 +3513,9 @@ pub struct OemUsbLightingDevice {
     pub keys: &'static [OemUsbKey],
     opener: Option<Arc<dyn HidTransportOpener>>,
     timing: Arc<dyn DeviceTiming>,
-    inner: Mutex<OemUsbInner>,
+    mutex_name: String,
+    reset_pending: AtomicBool,
+    inner: DeviceState<OemUsbInner>,
 }
 
 impl fmt::Debug for OemUsbLightingDevice {
@@ -3399,16 +3553,20 @@ impl OemUsbLightingDevice {
             keys,
             opener,
             timing: timing.unwrap_or_else(default_timing),
-            inner: Mutex::new(OemUsbInner {
+            mutex_name: format!(
+                "Global\\ECHIDFeatureVID_{:04X}&PID_{product_id:04X}",
+                Self::ACER_VENDOR_ID
+            ),
+            reset_pending: AtomicBool::new(false),
+            inner: DeviceState::new(OemUsbInner {
                 transport,
                 frame_buffer: [0u8; 512],
                 output_buffer: [0u8; 65],
                 feature_buffer: [0u8; 9],
                 rgb_scratch: vec![LightingRgb::BLACK; max_index + 1],
                 initialized: false,
-                disposed: false,
                 next_mutex_lookup_ms: 0,
-                mutex_inaccessible: false,
+                mutex_blocked: false,
                 last_error: None,
             }),
         })
@@ -3423,11 +3581,7 @@ impl OemUsbLightingDevice {
     }
 
     pub fn last_error(&self) -> Option<String> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .last_error
-            .clone()
+        self.inner.acquire().ok()?.last_error.clone()
     }
 
     /// Reads identity and capabilities only; discovery sends zero reports.
@@ -3501,10 +3655,7 @@ impl OemUsbLightingDevice {
         if self.family != OemUsbKeyboardFamily::Acer {
             return None;
         }
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.disposed {
-            return None;
-        }
+        let mut inner = self.inner.acquire().ok()?;
         let _mutex_guard = self.try_acquire_acer_mutex(&mut inner).ok()?;
         let query = [0x00u8, 0x88, 0, 0, 0, 0, 0, 0, 0x77];
         if inner.transport.set_feature(&query).is_err() {
@@ -3526,20 +3677,14 @@ impl OemUsbLightingDevice {
         colors: &[LightingRgb],
         brightness: u8,
     ) -> Result<(), LightingDeviceError> {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.disposed {
-            inner.last_error = Some("Device is closed.".into());
-            return Err(LightingDeviceError::Closed("OemUsbLightingDevice"));
-        }
-        let mut frame = inner.frame_buffer;
+        let mut inner = self.inner.acquire()?;
         let frame_len = OemUsbLightingProtocol::fill_static_frame(
             self.family,
             self.product_id,
             colors,
-            &mut frame,
+            &mut inner.frame_buffer,
         )
         .map_err(LightingDeviceError::Protocol)?;
-        inner.frame_buffer = frame;
         self.write_frame_locked(&mut inner, frame_len, brightness)
     }
 
@@ -3549,11 +3694,7 @@ impl OemUsbLightingDevice {
         packed_rgb: &[u32],
         brightness: u8,
     ) -> Result<(), LightingDeviceError> {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.disposed {
-            inner.last_error = Some("Device is closed.".into());
-            return Err(LightingDeviceError::Closed("OemUsbLightingDevice"));
-        }
+        let mut inner = self.inner.acquire()?;
         let count = packed_rgb.len().min(inner.rgb_scratch.len());
         if packed_rgb.len() > inner.rgb_scratch.len() {
             return Err(LightingDeviceError::Protocol(
@@ -3566,15 +3707,18 @@ impl OemUsbLightingDevice {
         {
             *dst = unpack_rrggbb(src);
         }
-        let mut frame = inner.frame_buffer;
+        let OemUsbInner {
+            frame_buffer,
+            rgb_scratch,
+            ..
+        } = &mut *inner;
         let frame_len = OemUsbLightingProtocol::fill_static_frame(
             self.family,
             self.product_id,
-            &inner.rgb_scratch[..count],
-            &mut frame,
+            &rgb_scratch[..count],
+            frame_buffer,
         )
         .map_err(LightingDeviceError::Protocol)?;
-        inner.frame_buffer = frame;
         self.write_frame_locked(&mut inner, frame_len, brightness)
     }
 
@@ -3608,21 +3752,9 @@ impl OemUsbLightingDevice {
             random_colors,
         )
         .map_err(LightingDeviceError::Protocol)?;
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.disposed {
-            inner.last_error = Some("Device is closed.".into());
-            return Err(LightingDeviceError::Closed("OemUsbLightingDevice"));
-        }
+        let mut inner = self.inner.acquire()?;
         let _mutex_guard = self.try_acquire_acer_mutex(&mut inner)?;
-        if !inner.initialized {
-            let init = OemUsbLightingProtocol::build_initialization_report();
-            if let Err(e) = write_padded_output(&mut inner, &init) {
-                inner.last_error = Some(e.to_string());
-                return Err(e);
-            }
-            self.timing.sleep(Duration::from_millis(2));
-            inner.initialized = true;
-        }
+        self.ensure_initialized(&mut inner)?;
         for step in steps {
             if let Err(e) = inner.transport.set_feature(&step.report) {
                 inner.last_error = Some(e.to_string());
@@ -3639,8 +3771,7 @@ impl OemUsbLightingDevice {
 
     /// Marks the keyboard uninitialized so the next write re-sends the init report after sleep/resume.
     pub fn reset_session_state(&self) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.initialized = false;
+        self.reset_pending.store(true, Ordering::Release);
     }
 
     fn write_frame_locked(
@@ -3651,15 +3782,7 @@ impl OemUsbLightingDevice {
     ) -> Result<(), LightingDeviceError> {
         let level = OemUsbLightingProtocol::map_brightness_percent(brightness);
         let _mutex_guard = self.try_acquire_acer_mutex(inner)?;
-        if !inner.initialized {
-            let init = OemUsbLightingProtocol::build_initialization_report();
-            if let Err(e) = write_padded_output(inner, &init) {
-                inner.last_error = Some(e.to_string());
-                return Err(e);
-            }
-            self.timing.sleep(Duration::from_millis(2));
-            inner.initialized = true;
-        }
+        self.ensure_initialized(inner)?;
         inner.feature_buffer = OemUsbLightingProtocol::BEGIN_FEATURE_REPORT;
         let begin = inner.feature_buffer;
         if let Err(e) = inner.transport.set_feature(&begin) {
@@ -3702,11 +3825,28 @@ impl OemUsbLightingDevice {
         Ok(())
     }
 
+    fn ensure_initialized(&self, inner: &mut OemUsbInner) -> Result<(), LightingDeviceError> {
+        if !inner.initialized {
+            let init = OemUsbLightingProtocol::build_initialization_report();
+            if let Err(e) = write_padded_output(inner, &init) {
+                inner.last_error = Some(e.to_string());
+                return Err(e);
+            }
+            self.timing.sleep(Duration::from_millis(2));
+            inner.initialized = true;
+        }
+        Ok(())
+    }
+
     fn try_acquire_acer_mutex(
         &self,
         inner: &mut OemUsbInner,
     ) -> Result<Option<Box<dyn std::any::Any>>, LightingDeviceError> {
-        if self.family != OemUsbKeyboardFamily::Acer || inner.mutex_inaccessible {
+        if self.reset_pending.swap(false, Ordering::AcqRel) {
+            inner.initialized = false;
+            inner.next_mutex_lookup_ms = 0;
+        }
+        if self.family != OemUsbKeyboardFamily::Acer {
             return Ok(None);
         }
         let Some(opener) = &self.opener else {
@@ -3714,25 +3854,30 @@ impl OemUsbLightingDevice {
         };
         let now = self.timing.now_ms();
         if now < inner.next_mutex_lookup_ms {
-            return Ok(None);
+            return if inner.mutex_blocked {
+                Err(LightingDeviceError::Busy(
+                    "Acer USB lighting mutex unavailable.".into(),
+                ))
+            } else {
+                Ok(None)
+            };
         }
-        let name = format!(
-            "Global\\ECHIDFeatureVID_{:04X}&PID_{:04X}",
-            Self::ACER_VENDOR_ID,
-            self.product_id
-        );
-        match opener.acquire_vendor_mutex(&name, Self::MUTEX_WAIT_TIMEOUT) {
+        match opener.acquire_vendor_mutex(&self.mutex_name, Self::MUTEX_WAIT_TIMEOUT) {
             Ok(guard) => {
+                inner.mutex_blocked = false;
                 if guard.is_none() {
                     inner.next_mutex_lookup_ms = now.saturating_add(Self::MUTEX_RETRY_COOLDOWN_MS);
                 }
                 Ok(guard)
             }
-            Err(LightingDeviceError::Io(msg)) if contains_ci(&msg, "denied") => {
-                inner.mutex_inaccessible = true;
-                Ok(None)
-            }
             Err(e) => {
+                // A denied, abandoned or busy mutex is never equivalent to absence.
+                inner.mutex_blocked = true;
+                inner.initialized = false;
+                inner.next_mutex_lookup_ms = self
+                    .timing
+                    .now_ms()
+                    .saturating_add(Self::MUTEX_RETRY_COOLDOWN_MS);
                 inner.last_error = Some(e.to_string());
                 Err(e)
             }
@@ -3740,11 +3885,9 @@ impl OemUsbLightingDevice {
     }
 
     pub fn dispose(&self) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.disposed {
+        let Some(mut inner) = self.inner.close() else {
             return;
-        }
-        inner.disposed = true;
+        };
         inner.transport.close();
     }
 }
@@ -3940,9 +4083,7 @@ struct EnekInner {
     keyboard_targets: BTreeSet<u8>,
     logo_targets: BTreeSet<u8>,
     feature_buffer: [u8; EnekRgbProtocol::REPORT_LENGTH],
-    disposed: bool,
     next_enumerate_ms: u64,
-    force_enumerate: bool,
 }
 
 /// Direct HID client for the ENEK5130 4-zone RGB keyboard (`0x21`) and cover logo (`0x83`).
@@ -3950,7 +4091,9 @@ struct EnekInner {
 pub struct EnekRgbClient {
     opener: Arc<dyn HidTransportOpener>,
     timing: Arc<dyn DeviceTiming>,
-    inner: Mutex<EnekInner>,
+    force_enumerate: AtomicBool,
+    reconnect_pending: AtomicBool,
+    inner: DeviceState<EnekInner>,
 }
 
 impl fmt::Debug for EnekRgbClient {
@@ -3966,43 +4109,51 @@ impl EnekRgbClient {
         Self {
             opener,
             timing: timing.unwrap_or_else(default_timing),
-            inner: Mutex::new(EnekInner {
+            force_enumerate: AtomicBool::new(false),
+            reconnect_pending: AtomicBool::new(false),
+            inner: DeviceState::new(EnekInner {
                 keyboard: None,
                 logo: None,
                 handles_shared: false,
                 keyboard_targets: BTreeSet::new(),
                 logo_targets: BTreeSet::new(),
                 feature_buffer: [0u8; EnekRgbProtocol::REPORT_LENGTH],
-                disposed: false,
                 next_enumerate_ms: 0,
-                force_enumerate: false,
             }),
         }
     }
 
     pub fn notify_hid_arrived(&self) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if !inner.disposed {
-            inner.force_enumerate = true;
-            inner.next_enumerate_ms = 0;
-        }
+        self.force_enumerate.store(true, Ordering::Release);
     }
 
     pub fn is_available(&self) -> bool {
-        let _gate = transport_gate().lock().unwrap_or_else(|e| e.into_inner());
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(_gate) = enter_gate(transport_gate()) else {
+            return false;
+        };
+        let Ok(mut inner) = self.inner.acquire() else {
+            return false;
+        };
         self.ensure_open_locked(&mut inner, false, false)
     }
 
     pub fn is_keyboard_available(&self) -> bool {
-        let _gate = transport_gate().lock().unwrap_or_else(|e| e.into_inner());
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(_gate) = enter_gate(transport_gate()) else {
+            return false;
+        };
+        let Ok(mut inner) = self.inner.acquire() else {
+            return false;
+        };
         self.ensure_open_locked(&mut inner, true, false) && has_open_handle(&inner.keyboard)
     }
 
     pub fn is_logo_available(&self) -> bool {
-        let _gate = transport_gate().lock().unwrap_or_else(|e| e.into_inner());
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(_gate) = enter_gate(transport_gate()) else {
+            return false;
+        };
+        let Ok(mut inner) = self.inner.acquire() else {
+            return false;
+        };
         self.ensure_open_locked(&mut inner, false, true)
             && (inner.handles_shared && has_open_handle(&inner.keyboard)
                 || has_open_handle(&inner.logo))
@@ -4010,9 +4161,14 @@ impl EnekRgbClient {
 
     /// Closes cached handles under [`transport_gate`] so the next write reopens fresh handles (resume recovery).
     pub fn force_reconnect(&self) {
-        let _gate = transport_gate().lock().unwrap_or_else(|e| e.into_inner());
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if !inner.disposed {
+        self.reconnect_pending.store(true, Ordering::Release);
+        let Ok(_gate) = enter_gate(transport_gate()) else {
+            return;
+        };
+        let Ok(mut inner) = self.inner.acquire() else {
+            return;
+        };
+        if self.reconnect_pending.swap(false, Ordering::AcqRel) {
             close_enek_handles(&mut inner);
         }
     }
@@ -4047,12 +4203,16 @@ impl EnekRgbClient {
     }
 
     pub fn set_zone_colors(&self, zones: &[LightingRgb; 4], brightness: u8) -> bool {
-        let _gate = transport_gate().lock().unwrap_or_else(|e| e.into_inner());
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(_gate) = enter_gate(transport_gate()) else {
+            return false;
+        };
+        let Ok(mut inner) = self.inner.acquire() else {
+            return false;
+        };
         if !self.ensure_open_locked(&mut inner, true, false) || !has_open_handle(&inner.keyboard) {
             return false;
         }
-        let reports = EnekRgbProtocol::encode_static_zones(zones, brightness);
+        let reports = EnekRgbProtocol::static_zone_reports(zones, brightness);
         for report in reports {
             if !self.send_report_locked(&mut inner, EnekRgbProtocol::TARGET_KEYBOARD, &report) {
                 return false;
@@ -4072,8 +4232,8 @@ impl EnekRgbClient {
         let report =
             EnekRgbProtocol::encode_dynamic_effect(mode, color, brightness, speed, direction)
                 .map_err(LightingDeviceError::InvalidArgument)?;
-        let _gate = transport_gate().lock().unwrap_or_else(|e| e.into_inner());
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let _gate = enter_gate(transport_gate())?;
+        let mut inner = self.inner.acquire()?;
         if !self.ensure_open_locked(&mut inner, true, false) || !has_open_handle(&inner.keyboard) {
             return Ok(false);
         }
@@ -4092,8 +4252,12 @@ impl EnekRgbClient {
             0,
             0x0F,
         );
-        let _gate = transport_gate().lock().unwrap_or_else(|e| e.into_inner());
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(_gate) = enter_gate(transport_gate()) else {
+            return false;
+        };
+        let Ok(mut inner) = self.inner.acquire() else {
+            return false;
+        };
         if !self.ensure_open_locked(&mut inner, true, false) || !has_open_handle(&inner.keyboard) {
             return false;
         }
@@ -4108,8 +4272,12 @@ impl EnekRgbClient {
         speed: u8,
     ) -> bool {
         let report = EnekRgbProtocol::encode_logo_lighting(mode, color, brightness, speed);
-        let _gate = transport_gate().lock().unwrap_or_else(|e| e.into_inner());
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(_gate) = enter_gate(transport_gate()) else {
+            return false;
+        };
+        let Ok(mut inner) = self.inner.acquire() else {
+            return false;
+        };
         if !self.ensure_open_locked(&mut inner, false, true) {
             return false;
         }
@@ -4122,8 +4290,8 @@ impl EnekRgbClient {
         require_kb: bool,
         require_logo: bool,
     ) -> bool {
-        if inner.disposed {
-            return false;
+        if self.reconnect_pending.swap(false, Ordering::AcqRel) {
+            close_enek_handles(inner);
         }
         let kb_open = has_open_handle(&inner.keyboard);
         let logo_open = if inner.handles_shared {
@@ -4137,7 +4305,7 @@ impl EnekRgbClient {
             return true;
         }
         let now = self.timing.now_ms();
-        if !inner.force_enumerate && now < inner.next_enumerate_ms {
+        if !self.force_enumerate.swap(false, Ordering::AcqRel) && now < inner.next_enumerate_ms {
             return if require_kb && !require_logo {
                 kb_open
             } else if require_logo && !require_kb {
@@ -4146,7 +4314,6 @@ impl EnekRgbClient {
                 kb_open || logo_open
             };
         }
-        inner.force_enumerate = false;
 
         let selection = self.find_compatible_enek_devices();
         if selection.keyboard.is_none() && selection.cover_logo.is_none() {
@@ -4296,12 +4463,9 @@ impl EnekRgbClient {
     }
 
     pub fn dispose(&self) {
-        let _gate = transport_gate().lock().unwrap_or_else(|e| e.into_inner());
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.disposed {
+        let Some(mut inner) = self.inner.close() else {
             return;
-        }
-        inner.disposed = true;
+        };
         close_enek_handles(&mut inner);
     }
 }
@@ -4326,7 +4490,6 @@ fn close_enek_handles(inner: &mut EnekInner) {
     inner.handles_shared = false;
     inner.keyboard_targets.clear();
     inner.logo_targets.clear();
-    inner.force_enumerate = true;
     inner.next_enumerate_ms = 0;
 }
 
@@ -4548,7 +4711,6 @@ struct BacklightInner {
     transport: Option<Box<dyn HidReportTransport>>,
     feature_len: usize,
     next_probe_ms: u64,
-    disposed: bool,
 }
 
 /// Keyboard backlight auto-off channel over Acer EC HID feature report `0xA0`
@@ -4556,7 +4718,7 @@ struct BacklightInner {
 pub struct AcerEcHidBacklight {
     opener: Arc<dyn HidTransportOpener>,
     timing: Arc<dyn DeviceTiming>,
-    inner: Mutex<BacklightInner>,
+    inner: DeviceState<BacklightInner>,
 }
 
 impl fmt::Debug for AcerEcHidBacklight {
@@ -4581,11 +4743,10 @@ impl AcerEcHidBacklight {
         Self {
             opener,
             timing: timing.unwrap_or_else(default_timing),
-            inner: Mutex::new(BacklightInner {
+            inner: DeviceState::new(BacklightInner {
                 transport: None,
                 feature_len: 0,
                 next_probe_ms: 0,
-                disposed: false,
             }),
         }
     }
@@ -4634,14 +4795,18 @@ impl AcerEcHidBacklight {
     }
 
     pub fn is_available(&self) -> bool {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(mut inner) = self.inner.acquire() else {
+            return false;
+        };
         self.ensure_open_locked(&mut inner)
     }
 
     /// Sets brightness (`0..=100`) and auto-off timeout in seconds (`0` keeps backlight on).
     pub fn try_set(&self, brightness: i32, timeout_seconds: i32) -> bool {
         let payload = Self::build_set_payload(brightness, timeout_seconds);
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(mut inner) = self.inner.acquire() else {
+            return false;
+        };
         let Some(reply) = self.transact_locked(&mut inner, &payload) else {
             return false;
         };
@@ -4650,7 +4815,7 @@ impl AcerEcHidBacklight {
 
     pub fn try_get(&self) -> Option<EcBacklightStatus> {
         let payload = Self::build_get_payload();
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.acquire().ok()?;
         let reply = self.transact_locked(&mut inner, &payload)?;
         Self::try_parse_status(&reply)
     }
@@ -4694,9 +4859,6 @@ impl AcerEcHidBacklight {
     }
 
     fn ensure_open_locked(&self, inner: &mut BacklightInner) -> bool {
-        if inner.disposed {
-            return false;
-        }
         if has_open_handle(&inner.transport) {
             return true;
         }
@@ -4730,8 +4892,9 @@ impl AcerEcHidBacklight {
     }
 
     pub fn dispose(&self) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.disposed = true;
+        let Some(mut inner) = self.inner.close() else {
+            return;
+        };
         if let Some(mut t) = inner.transport.take() {
             t.close();
         }
@@ -4788,7 +4951,7 @@ struct ControllerDevice {
 
 #[derive(Default)]
 struct ControllerState {
-    devices: BTreeMap<String, ControllerDevice>,
+    devices: BTreeMap<String, Arc<ControllerDevice>>,
     usb_devices: Vec<Arc<OemUsbLightingDevice>>,
     darfon_logos: Vec<Arc<DarfonCoverLogoDevice>>,
     hid_devices: Vec<Arc<AcerHidLightingDevice>>,
@@ -4875,21 +5038,36 @@ impl OemLightingController {
         if st.disposed {
             return Err(LightingDeviceError::Closed("OemLightingController"));
         }
+        if st.discovering {
+            return Err(LightingDeviceError::Busy(
+                "Lighting discovery in progress.".into(),
+            ));
+        }
         if !st.discovered {
             st.discovering = true;
-            self.discover_core_locked(&mut st);
-            st.discovering = false;
-        }
-        if st.snapshot.is_none() {
-            let unique = LightingDeviceInfo::unique_targets(
-                st.devices.values().map(|d| d.info.clone()).collect(),
-            );
-            st.snapshot = Some(unique);
+            drop(st);
+            // Publish one complete snapshot. Enumeration, WMI and service
+            // queries must never run while holding the controller lock.
+            let mut discovered = ControllerState::default();
+            self.discover_core(&mut discovered);
+            discovered.snapshot = Some(LightingDeviceInfo::unique_targets(
+                discovered
+                    .devices
+                    .values()
+                    .map(|d| d.info.clone())
+                    .collect(),
+            ));
+            st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if st.disposed {
+                drop(st);
+                return Err(LightingDeviceError::Closed("OemLightingController"));
+            }
+            *st = discovered;
         }
         Ok(st.snapshot.clone().unwrap_or_default())
     }
 
-    fn discover_core_locked(&self, st: &mut ControllerState) {
+    fn discover_core(&self, st: &mut ControllerState) {
         st.discovered = true;
         st.last_diagnostics.clear();
         let timing = self.backends.timing.clone().unwrap_or_else(default_timing);
@@ -4982,7 +5160,7 @@ impl OemLightingController {
                 st.usb_devices.push(usb);
                 st.devices.insert(
                     info.id.clone(),
-                    ControllerDevice {
+                    Arc::new(ControllerDevice {
                         info,
                         apply: Box::new(move |settings| {
                             if settings.mode != -1
@@ -5037,7 +5215,7 @@ impl OemLightingController {
                             let off = vec![LightingRgb::BLACK; leds_off_len];
                             usb_off.apply_colors(&off, 0)
                         })),
-                    },
+                    }),
                 );
             }
 
@@ -5063,7 +5241,7 @@ impl OemLightingController {
                 st.darfon_logos.push(logo);
                 st.devices.insert(
                     info.id.clone(),
-                    ControllerDevice {
+                    Arc::new(ControllerDevice {
                         info,
                         apply: Box::new(move |settings| {
                             if settings.mode == ModeKeyLighting::FOLLOW_OPERATING_MODE
@@ -5089,7 +5267,7 @@ impl OemLightingController {
                         }),
                         read_brightness: None,
                         apply_off: Some(Box::new(move || logo_off.apply_off())),
-                    },
+                    }),
                 );
             }
         }
@@ -5190,7 +5368,7 @@ impl OemLightingController {
                 st.hid_devices.push(hid);
                 st.devices.insert(
                     info.id.clone(),
-                    ControllerDevice {
+                    Arc::new(ControllerDevice {
                         info,
                         apply: Box::new(move |settings| {
                             if settings.mode == -1 {
@@ -5257,7 +5435,7 @@ impl OemLightingController {
                         }),
                         read_brightness: None,
                         apply_off: Some(Box::new(move || hid_off.apply_mode(2, 0, 0, 0, 0, 0, 0))),
-                    },
+                    }),
                 );
             }
         }
@@ -5326,7 +5504,7 @@ impl OemLightingController {
                 let modes_apply = modes;
                 st.devices.insert(
                     info.id.clone(),
-                    ControllerDevice {
+                    Arc::new(ControllerDevice {
                         info,
                         apply: Box::new(move |settings| {
                             if ec_apply.is_logo() {
@@ -5411,7 +5589,7 @@ impl OemLightingController {
                             let zeros = vec![0u32; ec_off.led_count];
                             ec_off.apply_colors(&zeros, 0)
                         })),
-                    },
+                    }),
                 );
             }
         }
@@ -5427,7 +5605,7 @@ impl OemLightingController {
                 Ok(client) => {
                     let client = Arc::new(client);
                     match client.get_device_count() {
-                        Ok(count) if count <= 64 => {
+                        Ok(count) if count <= AcerLightingPipeClient::MAX_DEVICES => {
                             for idx in 0..count {
                                 let (Ok(device), Ok(colors)) =
                                     (client.get_device_info(idx), client.get_device_leds(idx))
@@ -5522,9 +5700,10 @@ impl OemLightingController {
                                 let expected_name_off = expected_name.clone();
                                 st.devices.insert(
                                     info.id.clone(),
-                                    ControllerDevice {
+                                    Arc::new(ControllerDevice {
                                         info,
                                         apply: Box::new(move |settings| {
+                                            let _transaction = client_apply.transaction(idx)?;
                                             let live = client_apply.get_device_info(idx)?;
                                             let live_colors = client_apply.get_device_leds(idx)?;
                                             if live.name != expected_name
@@ -5611,6 +5790,7 @@ impl OemLightingController {
                                         }),
                                         read_brightness: None,
                                         apply_off: Some(Box::new(move || {
+                                            let _transaction = client_off.transaction(idx)?;
                                             let live = client_off.get_device_info(idx)?;
                                             let live_colors = client_off.get_device_leds(idx)?;
                                             if live.name != expected_name_off
@@ -5648,7 +5828,7 @@ impl OemLightingController {
                                             }
                                             Ok(())
                                         })),
-                                    },
+                                    }),
                                 );
                             }
                         }
@@ -5679,9 +5859,10 @@ impl OemLightingController {
         if st.disposed {
             return Err(LightingDeviceError::Closed("OemLightingController"));
         }
-        let device = st.devices.get(device_id).ok_or_else(|| {
+        let device = st.devices.get(device_id).cloned().ok_or_else(|| {
             LightingDeviceError::NotFound("Lighting device is no longer available.".into())
         })?;
+        drop(st);
         let is_built_in_kb = device.info.kind == "Keyboard" && !device_id.starts_with("usb:");
         if !settings.enabled {
             if let Some(off) = &device.apply_off {
@@ -5735,7 +5916,8 @@ impl OemLightingController {
     pub fn try_get_device_brightness(&self, device_id: &str) -> Option<u8> {
         let _ = self.discover(false).ok()?;
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let dev = st.devices.get(device_id)?;
+        let dev = st.devices.get(device_id)?.clone();
+        drop(st);
         dev.read_brightness.as_ref().and_then(|f| f())
     }
 
@@ -5750,9 +5932,11 @@ impl OemLightingController {
             .ec_devices
             .iter()
             .find(|d| d.is_keyboard() && d.led_count > 0 && d.led_count <= colors.len())
+            .cloned()
         else {
             return Ok(false);
         };
+        drop(st);
         let packed: Vec<u32> = colors[..kb.led_count]
             .iter()
             .map(|&c| LightingSinkHelpers::pack_bbggrr(c))
@@ -5774,9 +5958,10 @@ impl OemLightingController {
         }
         self.discover(false)?;
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(kb) = st.ec_devices.iter().find(|d| d.is_keyboard()) else {
+        let Some(kb) = st.ec_devices.iter().find(|d| d.is_keyboard()).cloned() else {
             return Ok(false);
         };
+        drop(st);
         kb.apply_mode(
             mode as u8,
             speed.clamp(1, 9),
@@ -5837,7 +6022,9 @@ impl OemLightingController {
 
     pub fn verify_keyboard_psee_readback(&self) -> PseeVerificationResult {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        match st.ec_devices.iter().find(|d| d.is_keyboard()) {
+        let keyboard = st.ec_devices.iter().find(|d| d.is_keyboard()).cloned();
+        drop(st);
+        match keyboard {
             Some(kb) => kb.verify_psee_readback(),
             None => PseeVerificationResult {
                 supported: false,
@@ -5860,11 +6047,17 @@ impl OemLightingController {
         if st.disposed {
             return Err(LightingDeviceError::Closed("OemLightingController"));
         }
+        let usb_devices = st.usb_devices.clone();
+        let darfon_logos = st.darfon_logos.clone();
+        let hid_devices = st.hid_devices.clone();
+        let ec_devices = st.ec_devices.clone();
+        let pipe_devices = st.pipe_devices.clone();
+        drop(st);
         let mut sinks: Vec<Box<dyn LightingTransportSink>> = Vec::new();
         let mut has_keyboard = false;
         let mut has_cover_logo = false;
 
-        for usb in &st.usb_devices {
+        for usb in &usb_devices {
             sinks.push(Box::new(OemUsbPerKeySink::new(Arc::clone(usb))));
             has_keyboard = true;
         }
@@ -5878,11 +6071,11 @@ impl OemLightingController {
             )));
             has_keyboard = true;
         }
-        for logo in &st.darfon_logos {
+        for logo in &darfon_logos {
             sinks.push(Box::new(DarfonCoverLogoSink::new(Arc::clone(logo))));
             has_cover_logo = true;
         }
-        for hid in &st.hid_devices {
+        for hid in &hid_devices {
             if hid.target == 0x21 {
                 if has_keyboard {
                     continue;
@@ -5897,7 +6090,7 @@ impl OemLightingController {
                 on_keyboard_hardware_applied.clone(),
             )));
         }
-        for ec in &st.ec_devices {
+        for ec in &ec_devices {
             if ec.is_keyboard() {
                 if has_keyboard {
                     continue;
@@ -5918,7 +6111,7 @@ impl OemLightingController {
         {
             sinks.push(Box::new(EnekCoverLogoSink::new(Arc::clone(client))));
         }
-        for (client, info, led_count) in &st.pipe_devices {
+        for (client, info, led_count) in &pipe_devices {
             sinks.push(Box::new(AcerPipeLightingSink::new(
                 Arc::clone(client),
                 info,
@@ -5933,27 +6126,26 @@ impl OemLightingController {
         if st.disposed {
             return;
         }
-        st.disposed = true;
-        for usb in &st.usb_devices {
+        let devices = std::mem::replace(
+            &mut *st,
+            ControllerState {
+                disposed: true,
+                ..Default::default()
+            },
+        );
+        drop(st);
+        for usb in &devices.usb_devices {
             usb.dispose();
         }
-        for logo in &st.darfon_logos {
+        for logo in &devices.darfon_logos {
             logo.dispose();
         }
-        for hid in &st.hid_devices {
+        for hid in &devices.hid_devices {
             hid.dispose();
         }
-        for ec in &st.ec_devices {
+        for ec in &devices.ec_devices {
             ec.dispose();
         }
-        st.usb_devices.clear();
-        st.darfon_logos.clear();
-        st.hid_devices.clear();
-        st.ec_devices.clear();
-        st.pipe_devices.clear();
-        st.devices.clear();
-        st.snapshot = None;
-        st.discovered = false;
     }
 }
 
@@ -6364,14 +6556,21 @@ impl HidTransportOpener for Win32HidTransportOpener {
                 return Err(LightingDeviceError::Io(format!("OpenMutexW: {e}")));
             }
         };
-        let Some(handle) = OwnedHandle::new(raw) else {
-            return Ok(None);
-        };
-        let ms = timeout.as_millis().min(u32::MAX as u128) as u32;
+        let handle = OwnedHandle::new(raw)
+            .ok_or_else(|| LightingDeviceError::Io("Invalid Acer USB mutex handle.".into()))?;
+        // u32::MAX means INFINITE to WaitForSingleObject.
+        let ms = timeout.as_millis().min((u32::MAX - 1) as u128) as u32;
         // SAFETY: `handle` is a valid mutex handle.
         let wait = unsafe { WaitForSingleObject(handle.as_raw(), ms) };
-        if wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED {
+        if wait == WAIT_OBJECT_0 {
             Ok(Some(Box::new(Win32MutexGuard::new(handle))))
+        } else if wait == WAIT_ABANDONED {
+            // Ownership was transferred, but the last HID batch may be partial.
+            // Release here on the acquiring thread and require a fresh init.
+            drop(Win32MutexGuard::new(handle));
+            Err(LightingDeviceError::Busy(
+                "Acer USB lighting mutex abandoned.".into(),
+            ))
         } else if wait == WAIT_TIMEOUT {
             Err(LightingDeviceError::Busy(
                 "Acer USB lighting mutex busy.".into(),
