@@ -8,10 +8,12 @@ pub mod compass_transition;
 pub mod controllers;
 pub mod coordinator;
 pub mod curve;
+pub mod discovery_controller;
 pub mod quanta;
 pub mod references;
 pub mod registry;
 pub mod types;
+pub mod zpc_controller;
 
 pub use controllers::{
     CompassFanTableCompiler, DirectEcBoostWmiAdapter, DirectEcFanBoostController, EcXramTransport,
