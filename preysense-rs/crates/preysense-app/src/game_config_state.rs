@@ -60,7 +60,8 @@ impl GameConfigEditor {
         self.draft
             .explicit_launch_target
             .as_deref()
-            .filter(|s| !s.trim().is_empty())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
             .unwrap_or(self.draft.game_executable.as_str())
     }
 
@@ -69,32 +70,66 @@ impl GameConfigEditor {
             .draft
             .explicit_working_directory
             .as_deref()
-            .filter(|s| !s.trim().is_empty())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
         {
             return wd.to_string();
         }
         let exe = self.draft.game_executable.trim();
-        if let Some(idx) = exe.rfind(['\\', '/'])
-            && idx > 0
-        {
-            return exe[..idx].to_string();
+        if let Some(idx) = exe.rfind(['\\', '/']) {
+            let bytes = exe.as_bytes();
+            if idx == 2 && bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+                return exe[..=idx].to_string();
+            }
+            if idx > 0 {
+                return exe[..idx].to_string();
+            }
         }
         self.draft.install_directory.clone()
     }
 
+    fn normalize_exe_key(path: &str) -> String {
+        let stripped = path.trim().trim_matches('"').trim();
+        let is_unc = stripped.starts_with(r"\\") || stripped.starts_with("//");
+        let mut out = String::with_capacity(stripped.len());
+        let mut prev_sep = false;
+        for ch in stripped.chars() {
+            let mapped = if ch == '/' { '\\' } else { ch };
+            if mapped == '\\' {
+                if !prev_sep || (is_unc && out.len() == 1) {
+                    out.push('\\');
+                }
+                prev_sep = true;
+            } else {
+                prev_sep = false;
+                for lower in mapped.to_lowercase() {
+                    out.push(lower);
+                }
+            }
+        }
+        while out.len() > 3 && out.ends_with('\\') {
+            out.pop();
+        }
+        out
+    }
+
     pub fn add_additional_executable(&mut self, path: &str) -> bool {
-        let trimmed = path.trim();
+        let trimmed = path.trim().trim_matches('"').trim();
         if trimmed.is_empty() {
             return false;
         }
-        if trimmed.eq_ignore_ascii_case(self.draft.game_executable.trim()) {
+        let candidate_key = Self::normalize_exe_key(trimmed);
+        if candidate_key.is_empty() {
+            return false;
+        }
+        if candidate_key == Self::normalize_exe_key(&self.draft.game_executable) {
             return false;
         }
         if self
             .draft
             .additional_executables
             .iter()
-            .any(|p| p.eq_ignore_ascii_case(trimmed))
+            .any(|p| Self::normalize_exe_key(p) == candidate_key)
         {
             return false;
         }
@@ -151,6 +186,16 @@ mod tests {
         );
         assert!(ed.add_additional_executable(r"D:\Games\Cyberpunk 2077\REDprelauncher.exe"));
         assert!(!ed.add_additional_executable(r"d:\games\cyberpunk 2077\redprelauncher.exe"));
+        assert!(!ed.add_additional_executable("D:/Games/Cyberpunk 2077/redprelauncher.exe"));
+        assert!(!ed.add_additional_executable(r#""D:\Games\\Cyberpunk 2077\REDprelauncher.exe""#));
+        assert!(ed.add_additional_executable(r"D:\Games\Café\Launch.exe"));
+        assert!(!ed.add_additional_executable(r"d:\games\café\launch.exe"));
+
+        let mut root_draft = sample();
+        root_draft.game_executable = r"C:\Game.exe".into();
+        let root_ed = GameConfigEditor::new(root_draft);
+        assert_eq!(root_ed.effective_working_directory(), r"C:\");
+        assert!(!ed.draft.run_as_admin);
 
         ed.draft.enable_game_profile = false;
         assert!(!ed.tuning_visible());

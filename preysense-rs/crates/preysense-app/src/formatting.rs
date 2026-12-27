@@ -18,15 +18,22 @@ pub fn format_temperature(celsius: Option<f64>, unit: TemperatureUnit, allow_zer
     if !c.is_finite() || c < 0.0 || (!allow_zero && c == 0.0) {
         return EM_DASH.to_string();
     }
+    let c = if c == 0.0 { 0.0 } else { c };
     preysense_i18n::format_temperature(Some(c), unit == TemperatureUnit::Fahrenheit)
 }
 
 pub fn format_temperature_diff(celsius_diff: f64, unit: TemperatureUnit) -> String {
+    if !celsius_diff.is_finite() {
+        return EM_DASH.to_string();
+    }
     let scaled = match unit {
         TemperatureUnit::Celsius => celsius_diff,
         TemperatureUnit::Fahrenheit => celsius_diff * 9.0 / 5.0,
     };
-    let rounded = (scaled * 10.0).round() / 10.0;
+    let mut rounded = (scaled * 10.0).round() / 10.0;
+    if rounded == 0.0 {
+        rounded = 0.0;
+    }
     let suffix = match unit {
         TemperatureUnit::Celsius => "°C",
         TemperatureUnit::Fahrenheit => "°F",
@@ -66,6 +73,18 @@ mod tests {
         assert_eq!(
             format_temperature(Some(0.0), TemperatureUnit::Celsius, false),
             "—"
+        );
+        assert_eq!(
+            format_temperature(Some(-0.0), TemperatureUnit::Celsius, true),
+            "0°C"
+        );
+        assert_eq!(
+            format_temperature_diff(f64::NAN, TemperatureUnit::Celsius),
+            "—"
+        );
+        assert_eq!(
+            format_temperature_diff(-0.01, TemperatureUnit::Celsius),
+            "0°C"
         );
         assert_eq!(
             format_temperature(Some(100.0), TemperatureUnit::Fahrenheit, true),

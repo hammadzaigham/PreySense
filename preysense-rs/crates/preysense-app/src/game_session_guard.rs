@@ -135,6 +135,9 @@ impl GameWatcherState {
         let Some(session) = self.active.as_mut() else {
             return WatcherTransition::None;
         };
+        if new_process_id == session.process_id {
+            return WatcherTransition::None;
+        }
         let path = new_executable_path.into();
         session.process_id = new_process_id;
         session.executable_path = path.clone();
@@ -197,6 +200,10 @@ mod tests {
         ));
         assert_eq!(w.on_process_exited(1234), WatcherTransition::None);
         assert!(w.is_session_active());
+        assert_eq!(
+            w.try_handoff(5678, "Cyberpunk2077.exe"),
+            WatcherTransition::None
+        );
 
         assert!(matches!(
             w.on_process_exited(5678),

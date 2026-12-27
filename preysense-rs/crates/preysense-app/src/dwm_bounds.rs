@@ -38,15 +38,41 @@ pub fn clamp_dip_size_to_work_area(
     dpi_scale_x: f64,
     dpi_scale_y: f64,
 ) -> (i32, i32) {
-    let sx = dpi_scale_x.max(0.5);
-    let sy = dpi_scale_y.max(0.5);
-    let work_w_dip = (work_px.width().max(1) as f64) / sx;
+    let sx = if dpi_scale_x.is_finite() {
+        dpi_scale_x.max(0.5)
+    } else {
+        1.0
+    };
+    let sy = if dpi_scale_y.is_finite() {
+        dpi_scale_y.max(0.5)
+    } else {
+        1.0
+    };
+    let work_w_dip = ((work_px.width().max(1) as f64) / sx).max(1.0);
     let work_h_dip = ((work_px.height().max(1) as f64) / sy - 16.0).max(1.0);
 
-    let cap_w = max_width_dip.unwrap_or(work_w_dip).min(work_w_dip);
-    let cap_h = max_height_dip.unwrap_or(work_h_dip).min(work_h_dip);
-    let final_w_px = (desired_width_dip.clamp(1.0, cap_w) * sx).round() as i32;
-    let final_h_px = (desired_height_dip.clamp(1.0, cap_h) * sy).round() as i32;
+    let cap_w = max_width_dip
+        .filter(|v| v.is_finite())
+        .unwrap_or(work_w_dip)
+        .min(work_w_dip)
+        .max(1.0);
+    let cap_h = max_height_dip
+        .filter(|v| v.is_finite())
+        .unwrap_or(work_h_dip)
+        .min(work_h_dip)
+        .max(1.0);
+    let dw = if desired_width_dip.is_finite() {
+        desired_width_dip
+    } else {
+        1.0
+    };
+    let dh = if desired_height_dip.is_finite() {
+        desired_height_dip
+    } else {
+        1.0
+    };
+    let final_w_px = (dw.clamp(1.0, cap_w) * sx).round() as i32;
+    let final_h_px = (dh.clamp(1.0, cap_h) * sy).round() as i32;
     (final_w_px.max(1), final_h_px.max(1))
 }
 
@@ -56,8 +82,14 @@ pub fn center_in_work_area(width_px: i32, height_px: i32, work_px: PxRect) -> Px
     let h = height_px.clamp(1, work_px.height().max(1));
     let max_left = work_px.right.saturating_sub(w).max(work_px.left);
     let max_top = work_px.bottom.saturating_sub(h).max(work_px.top);
-    let x = (work_px.left + (work_px.width() - w) / 2).clamp(work_px.left, max_left);
-    let y = (work_px.top + (work_px.height() - h) / 2).clamp(work_px.top, max_top);
+    let x = work_px
+        .left
+        .saturating_add((work_px.width().saturating_sub(w)) / 2)
+        .clamp(work_px.left, max_left);
+    let y = work_px
+        .top
+        .saturating_add((work_px.height().saturating_sub(h)) / 2)
+        .clamp(work_px.top, max_top);
     PxPlacement {
         x,
         y,
@@ -74,8 +106,10 @@ pub fn clamp_position_to_work_area(
     height_px: i32,
     work_px: PxRect,
 ) -> (i32, i32) {
-    let max_left = work_px.right.saturating_sub(width_px).max(work_px.left);
-    let max_top = work_px.bottom.saturating_sub(height_px).max(work_px.top);
+    let w = width_px.max(0);
+    let h = height_px.max(0);
+    let max_left = work_px.right.saturating_sub(w).max(work_px.left);
+    let max_top = work_px.bottom.saturating_sub(h).max(work_px.top);
     (
         left.clamp(work_px.left, max_left),
         top.clamp(work_px.top, max_top),
@@ -118,6 +152,28 @@ mod tests {
         assert_eq!(
             clamp_position_to_work_area(-50, -20, 500, 400, work),
             (0, 0)
+        );
+        assert_eq!(
+            clamp_position_to_work_area(2000, 1200, -100, -50, work),
+            (1920, 1040)
+        );
+        let tiny = PxRect {
+            left: 0,
+            top: 0,
+            right: 1,
+            bottom: 1,
+        };
+        assert_eq!(
+            clamp_dip_size_to_work_area(
+                500.0,
+                500.0,
+                Some(0.0),
+                Some(-5.0),
+                tiny,
+                1.5,
+                f64::INFINITY
+            ),
+            (2, 1)
         );
     }
 }

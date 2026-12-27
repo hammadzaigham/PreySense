@@ -16,6 +16,7 @@ pub fn escape_xml(input: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
+            '\u{00}'..='\u{08}' | '\u{0B}' | '\u{0C}' | '\u{0E}'..='\u{1F}' => {}
             _ => out.push(ch),
         }
     }
@@ -26,6 +27,9 @@ pub fn is_allowed_startup_executable_path(
     exe_path: &str,
     exists_fn: impl Fn(&Path) -> bool,
 ) -> bool {
+    if exe_path.chars().any(|c| c.is_control() || c == '"') {
+        return false;
+    }
     let trimmed = exe_path.trim();
     if trimmed.is_empty() {
         return false;
@@ -119,6 +123,15 @@ mod tests {
             r"D:\Applications\PreySense\PreySense.exe",
             |_| false
         ));
+        assert!(!is_allowed_startup_executable_path(
+            "D:\\Applications\\PreySense\\PreySense.exe\r\n",
+            |_| true
+        ));
+        assert!(!is_allowed_startup_executable_path(
+            r#""D:\Applications\PreySense\PreySense.exe""#,
+            |_| true
+        ));
+        assert_eq!(escape_xml("ok\x00bad\x07&<"), "okbad&amp;&lt;");
     }
 
     #[test]

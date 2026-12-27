@@ -26,8 +26,10 @@ impl OverlayAppearanceState {
     pub fn effective_panel_opacity(&self) -> f32 {
         if self.theme == OverlayTheme::Minimal {
             0.0
-        } else {
+        } else if self.saved_opacity.is_finite() {
             self.saved_opacity.clamp(0.0, 1.0)
+        } else {
+            0.88
         }
     }
 
@@ -36,19 +38,19 @@ impl OverlayAppearanceState {
     }
 
     pub fn resolve_theme_name(name: &str) -> OverlayTheme {
-        match name {
-            "MatchApplication" => OverlayTheme::MatchApplication,
-            "Dark" => OverlayTheme::Dark,
-            "Light" => OverlayTheme::Light,
-            "Grey" => OverlayTheme::Grey,
-            "Predator" => OverlayTheme::Predator,
-            "Cyberpunk" => OverlayTheme::Cyberpunk,
-            "Terminal" => OverlayTheme::Terminal,
-            "Nord" => OverlayTheme::Nord,
-            "Mocha" => OverlayTheme::Mocha,
-            "Amber" => OverlayTheme::Amber,
-            "Ice" => OverlayTheme::Ice,
-            "Minimal" => OverlayTheme::Minimal,
+        match name.trim().to_ascii_lowercase().as_str() {
+            "matchapplication" => OverlayTheme::MatchApplication,
+            "dark" => OverlayTheme::Dark,
+            "light" => OverlayTheme::Light,
+            "grey" => OverlayTheme::Grey,
+            "predator" => OverlayTheme::Predator,
+            "cyberpunk" => OverlayTheme::Cyberpunk,
+            "terminal" => OverlayTheme::Terminal,
+            "nord" => OverlayTheme::Nord,
+            "mocha" => OverlayTheme::Mocha,
+            "amber" => OverlayTheme::Amber,
+            "ice" => OverlayTheme::Ice,
+            "minimal" => OverlayTheme::Minimal,
             _ => OverlayTheme::MatchApplication,
         }
     }
@@ -71,5 +73,11 @@ mod tests {
         s.set_theme(OverlayAppearanceState::resolve_theme_name("LegacyAMOLED"));
         assert_eq!(s.theme, OverlayTheme::MatchApplication);
         assert_eq!(s.effective_panel_opacity(), 0.75);
+        assert_eq!(
+            OverlayAppearanceState::resolve_theme_name(" dark "),
+            OverlayTheme::Dark
+        );
+        s.saved_opacity = f32::NAN;
+        assert_eq!(s.effective_panel_opacity(), 0.88);
     }
 }

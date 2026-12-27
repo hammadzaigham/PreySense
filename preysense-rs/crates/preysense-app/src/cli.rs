@@ -147,8 +147,8 @@ pub fn parse_tuning_command(args: &[String]) -> Option<TuningCommand> {
         let number: u32 = value.parse().ok()?;
 
         match normalized.as_str() {
-            "--pl1" if (5..=300).contains(&number) => pl1 = Some(number),
-            "--pl2" if (5..=300).contains(&number) => pl2 = Some(number),
+            "--pl1" if (5..=250).contains(&number) => pl1 = Some(number),
+            "--pl2" if (5..=250).contains(&number) => pl2 = Some(number),
             "--tau" if number <= 449 => tau = Some(number),
             "--gpu-power-limit" if (5..=999).contains(&number) => gpu_cap = Some(number),
             _ => return None,
@@ -156,11 +156,6 @@ pub fn parse_tuning_command(args: &[String]) -> Option<TuningCommand> {
         index += 1;
     }
 
-    if let (Some(p1), Some(p2)) = (pl1, pl2)
-        && p2 < p1
-    {
-        return None;
-    }
     if pl1.is_none() && pl2.is_none() && tau.is_none() && gpu_cap.is_none() && !clear_gpu_cap {
         return None;
     }
@@ -246,10 +241,19 @@ mod tests {
     }
 
     #[test]
+    fn allows_independent_pl1_and_pl2_within_5_to_250w() {
+        let cmd = parse_tuning_command(&s(&["--tune", "--pl1", "120", "--pl2", "60"]))
+            .expect("independent PL2 < PL1 must parse");
+        assert_eq!(cmd.pl1_watts, Some(120));
+        assert_eq!(cmd.pl2_watts, Some(60));
+        assert!(parse_tuning_command(&s(&["--tune", "--pl1", "250", "--pl2", "5"])).is_some());
+    }
+
+    #[test]
     fn rejects_invalid_or_conflicting_tuning_commands() {
-        assert!(parse_tuning_command(&s(&["--tune", "--pl1", "90", "--pl2", "65"])).is_none());
         assert!(parse_tuning_command(&s(&["--tune", "--pl1", "4"])).is_none());
-        assert!(parse_tuning_command(&s(&["--tune", "--pl1", "301"])).is_none());
+        assert!(parse_tuning_command(&s(&["--tune", "--pl1", "251"])).is_none());
+        assert!(parse_tuning_command(&s(&["--tune", "--pl2", "251"])).is_none());
         assert!(parse_tuning_command(&s(&["--tune", "--tau", "450"])).is_none());
         assert!(
             parse_tuning_command(&s(&[

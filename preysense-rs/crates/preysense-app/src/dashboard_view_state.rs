@@ -3,9 +3,10 @@
 //! - 3×2 navigation grid: `Tuning`, `Fans`, `Lighting`, `Games`, `Overlay`, `Settings`.
 //! - Battery card pill with power source + signed `0.0 W` / em dash (`—`).
 
-use crate::formatting::{format_live_power_watts, format_rpm, format_temperature};
+use crate::formatting::{format_rpm, format_signed_watts, format_temperature};
 use crate::window_specs::WindowSurfaceId;
 use preysense_contracts::{GpuModeTile, PowerMode, PowerSourceKind, TemperatureUnit};
+use preysense_i18n::Locale;
 
 pub const DASHBOARD_GPU_TILE_ORDER: [GpuModeTile; 5] = [
     GpuModeTile::Auto,
@@ -63,7 +64,7 @@ pub fn build_dashboard_model(input: DashboardRawInputs) -> DashboardHeaderModel 
         cpu_rpm_text: format_rpm(input.cpu_rpm),
         gpu_rpm_text: format_rpm(input.gpu_rpm),
         battery_percent_text,
-        battery_power_text: format_live_power_watts(input.battery_power_watts),
+        battery_power_text: format_signed_watts(Locale::EnUs, input.battery_power_watts),
         power_source: input.power_source,
         update_dot_visible: input.update_available,
     }
@@ -97,7 +98,7 @@ mod tests {
         assert_eq!(model.gpu_temp_text, "—");
         assert_eq!(model.gpu_rpm_text, "—");
         assert_eq!(model.battery_percent_text, "· 80%");
-        assert_eq!(model.battery_power_text, "-18.4 W");
+        assert_eq!(model.battery_power_text, "−18.4 W");
         assert!(model.update_dot_visible);
     }
 }

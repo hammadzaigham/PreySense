@@ -3,7 +3,7 @@
 //! Tracks `DirtySections` so Direct2D repaints only changed surfaces per tick.
 
 use crate::battery_view_state::{
-    BatteryWindowInputs, BatteryWindowModel, build_battery_window_model,
+    BatteryWindowInputs, BatteryWindowModel, CalibrationActionState, build_battery_window_model,
 };
 use crate::dashboard_view_state::{
     DashboardHeaderModel, DashboardRawInputs, build_dashboard_model,
@@ -206,23 +206,26 @@ impl AppState {
     /// Applies an authoritative telemetry snapshot and marks ONLY the changed
     /// UI sections dirty (zero wasted repaints on unchanged values).
     pub fn apply_telemetry(&mut self, snap: TelemetrySnapshot) {
+        let battery_percent = snap
+            .battery
+            .percent
+            .value
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(0.0, 100.0).round() as u8);
         let next_dashboard = build_dashboard_model(DashboardRawInputs {
             active_mode: self.active_mode,
             cpu_temp_c: snap.cpu.temp_celsius.value.map(|v| v as f64),
             gpu_temp_c: snap.gpu.temp_celsius.value.map(|v| v as f64),
             cpu_rpm: snap.fans.cpu_rpm.value,
             gpu_rpm: snap.fans.gpu_rpm.value,
-            battery_percent: snap
-                .battery
-                .percent
-                .value
-                .map(|v| v.clamp(0.0, 100.0).round() as u8),
+            battery_percent,
             battery_power_watts: snap.battery.power_watts.value.map(|w| w as f64),
             power_source: snap.battery.power_source,
             unit: self.temperature_unit,
             update_available: self.update_available,
         });
 
+        let power_source_changed = next_dashboard.power_source != self.dashboard_model.power_source;
         if next_dashboard.cpu_temp_text != self.dashboard_model.cpu_temp_text
             || next_dashboard.cpu_rpm_text != self.dashboard_model.cpu_rpm_text
         {
@@ -235,24 +238,52 @@ impl AppState {
         }
         if next_dashboard.battery_percent_text != self.dashboard_model.battery_percent_text
             || next_dashboard.battery_power_text != self.dashboard_model.battery_power_text
-            || next_dashboard.power_source != self.dashboard_model.power_source
+            || power_source_changed
         {
             self.dirty = self
                 .dirty
                 .union(DirtySections::DASHBOARD_BATTERY)
                 .union(DirtySections::BATTERY_WINDOW);
         }
+        if power_source_changed {
+            self.dirty = self.dirty.union(DirtySections::DASHBOARD_MODE_TILES);
+        }
+        self.battery_model.percent_text = battery_percent
+            .map(|p| format!("{p}%"))
+            .unwrap_or_else(|| "—".to_string());
+        self.battery_model.power_text = next_dashboard.battery_power_text.clone();
+        self.sync_battery_calibration_for_power_source(snap.battery.power_source);
         self.power_source = snap.battery.power_source;
         self.dashboard_model = next_dashboard;
         self.latest_telemetry = Some(snap);
+    }
+
+    fn sync_battery_calibration_for_power_source(&mut self, source: PowerSourceKind) {
+        self.battery_model.calibration_action = match self.battery_model.calibration_action {
+            CalibrationActionState::StartEnabled | CalibrationActionState::StartDisabledNeedsAc => {
+                if source == PowerSourceKind::Ac {
+                    CalibrationActionState::StartEnabled
+                } else {
+                    CalibrationActionState::StartDisabledNeedsAc
+                }
+            }
+            other => other,
+        };
     }
 
     /// Processes confirmed hardware events from `preysense-core::orchestrator`.
     pub fn apply_hardware_event(&mut self, event: HardwareEvent, now_ms: u64) {
         match event {
             HardwareEvent::PowerModeChanged { mode, generation } => {
+                if generation < self.state_generation {
+                    return;
+                }
                 self.state_generation = generation;
-                if self.active_mode != mode {
+                let switched = self.active_mode != mode;
+                let _ = self
+                    .mode_scheduler
+                    .complete_apply(mode, switched, true, now_ms);
+                if switched {
                     self.active_mode = mode;
                     self.dashboard_model.active_mode = mode;
                     self.mode_toast.show(mode.config_key(), "gauge", now_ms);
@@ -268,6 +299,7 @@ impl AppState {
                 if self.power_source != source {
                     self.power_source = source;
                     self.dashboard_model.power_source = source;
+                    self.sync_battery_calibration_for_power_source(source);
                     self.dirty = self
                         .dirty
                         .union(DirtySections::DASHBOARD_BATTERY)
@@ -279,6 +311,9 @@ impl AppState {
                 self.apply_telemetry(*snapshot);
             }
             HardwareEvent::CommandFinished(result) => {
+                if result.state_generation < self.state_generation {
+                    return;
+                }
                 self.state_generation = result.state_generation;
                 self.dirty = self
                     .dirty
@@ -332,5 +367,73 @@ mod tests {
         assert!(d2.contains(DirtySections::DASHBOARD_MODE_TILES));
         assert!(d2.contains(DirtySections::TOAST));
         assert!(state.mode_toast.visible);
+    }
+
+    #[test]
+    fn rejects_stale_generations_filters_nan_battery_and_syncs_models() {
+        let mut state = AppState::new();
+        state.battery_model.calibration_action = CalibrationActionState::StartDisabledNeedsAc;
+        state.apply_hardware_event(
+            HardwareEvent::PowerModeChanged {
+                mode: PowerMode::Performance,
+                generation: StateGeneration(5),
+            },
+            1000,
+        );
+        let _ = state.take_dirty();
+
+        // Stale event must not revert generation or active mode.
+        state.apply_hardware_event(
+            HardwareEvent::PowerModeChanged {
+                mode: PowerMode::Eco,
+                generation: StateGeneration(4),
+            },
+            1100,
+        );
+        assert_eq!(state.state_generation, StateGeneration(5));
+        assert_eq!(state.active_mode, PowerMode::Performance);
+        assert!(state.take_dirty().is_empty());
+
+        // Stale CommandFinished must not revert generation.
+        state.apply_hardware_event(
+            HardwareEvent::CommandFinished(preysense_contracts::CommandResult::applied(
+                RequestId(1),
+                StateGeneration(3),
+                None,
+            )),
+            1200,
+        );
+        assert_eq!(state.state_generation, StateGeneration(5));
+
+        // NaN battery percent becomes "—" instead of "0%", and AC updates calibration + mode tiles.
+        let mut snap = TelemetrySnapshot::default();
+        snap.battery.percent.value = Some(f32::NAN);
+        snap.battery.power_watts.value = Some(-12.5);
+        snap.battery.power_source = PowerSourceKind::Ac;
+        state.apply_telemetry(snap);
+        let dirty = state.take_dirty();
+        assert!(dirty.contains(DirtySections::DASHBOARD_MODE_TILES));
+        assert!(dirty.contains(DirtySections::BATTERY_WINDOW));
+        assert_eq!(state.dashboard_model.battery_percent_text, "· —");
+        assert_eq!(state.battery_model.percent_text, "—");
+        assert_eq!(state.battery_model.power_text, "−12.5 W");
+        assert_eq!(
+            state.battery_model.calibration_action,
+            CalibrationActionState::StartEnabled
+        );
+
+        // Confirming the in-flight mode releases the scheduler for follow-up requests.
+        assert!(state.request_power_mode(PowerMode::Turbo, 2000).is_some());
+        state.apply_hardware_event(
+            HardwareEvent::PowerModeChanged {
+                mode: PowerMode::Turbo,
+                generation: StateGeneration(6),
+            },
+            2500,
+        );
+        assert!(matches!(
+            state.mode_scheduler.poll(4000),
+            ModeSchedulerAction::Idle
+        ));
     }
 }

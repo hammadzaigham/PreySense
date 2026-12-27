@@ -102,20 +102,23 @@ impl FnBrightnessEventFilter {
     }
 
     pub fn accept(&self, source: &'static str, direction: i32, now_ms: i64) -> bool {
+        if direction == 0 {
+            return false;
+        }
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(prev) = s.last_source
             && prev != source
             && s.last_direction == direction
+            && now_ms
+                .checked_sub(s.last_at_ms)
+                .is_some_and(|d| (0..FN_BRIGHTNESS_DEDUP_WINDOW_MS).contains(&d))
         {
-            let delta = now_ms - s.last_at_ms;
-            if (0..FN_BRIGHTNESS_DEDUP_WINDOW_MS).contains(&delta) {
-                return false;
-            }
+            return false;
         }
         s.last_source = Some(source);
         s.last_direction = direction;
         s.last_at_ms = now_ms;
-        direction != 0
+        true
     }
 }
 
@@ -146,7 +149,11 @@ mod tests {
         let f = FnBrightnessEventFilter::new();
         assert!(f.accept("HID", 1, 1000));
         assert!(!f.accept("Keyboard", 1, 1050));
+        assert!(!f.accept("Noise", 0, 1060));
+        assert!(!f.accept("Keyboard", 1, 1070));
         assert!(f.accept("Keyboard", 1, 1100));
         assert!(f.accept("HID", -1, 1120));
+        assert!(f.accept("Keyboard", -1, i64::MAX));
+        assert!(f.accept("HID", -1, i64::MIN));
     }
 }

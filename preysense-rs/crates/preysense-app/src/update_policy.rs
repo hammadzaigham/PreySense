@@ -33,11 +33,16 @@ impl ReleaseVersion {
             cleaned = &cleaned[..idx];
         }
         let mut parts = cleaned.split('.');
-        let major: u32 = parts.next()?.parse().ok()?;
-        let minor: u32 = parts.next()?.parse().ok()?;
-        let patch: u32 = parts.next()?.parse().ok()?;
+        let parse_digits = |s: &str| -> Option<u32> {
+            (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| s.parse().ok())
+                .flatten()
+        };
+        let major: u32 = parse_digits(parts.next()?)?;
+        let minor: u32 = parse_digits(parts.next()?)?;
+        let patch: u32 = parse_digits(parts.next()?)?;
         let revision: u32 = match parts.next() {
-            Some(r) => r.parse().ok()?,
+            Some(r) => parse_digits(r)?,
             None => 0,
         };
         if parts.next().is_some() {
@@ -86,7 +91,16 @@ pub enum ParsedRelease {
 
 pub fn is_trusted_github_url(url: &str) -> bool {
     let trimmed = url.trim();
-    if trimmed.len() <= 8 || !trimmed[..8].eq_ignore_ascii_case("https://") {
+    if trimmed
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    {
+        return false;
+    }
+    let Some(prefix) = trimmed.get(..8) else {
+        return false;
+    };
+    if trimmed.len() <= 8 || !prefix.eq_ignore_ascii_case("https://") {
         return false;
     }
     let rest = &trimmed[8..];
@@ -95,8 +109,21 @@ pub fn is_trusted_github_url(url: &str) -> bool {
     if authority.is_empty() || authority.contains('@') {
         return false;
     }
-    let host = authority.split(':').next().unwrap_or("");
-    if host.is_empty() {
+    let (host, port) = match authority.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (authority, None),
+    };
+    if let Some(p) = port
+        && p != "443"
+    {
+        return false;
+    }
+    if host.is_empty()
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || host.contains("..")
+        || host.contains(':')
+    {
         return false;
     }
     let host_lower = host.to_ascii_lowercase();
@@ -142,7 +169,8 @@ pub fn delay_until_next_auto_check_secs(
             if prev != curr || last > now_unix_secs {
                 return Some(0);
             }
-            let elapsed = (now_unix_secs - last) as u64;
+            let elapsed =
+                u64::try_from(i128::from(now_unix_secs) - i128::from(last)).unwrap_or(u64::MAX);
             if elapsed >= interval {
                 Some(0)
             } else {
@@ -218,7 +246,9 @@ pub fn parse_release_json(json: &str, current_version_text: &str) -> ParsedRelea
         };
         let asset_size_bytes = asset.get("size").and_then(Value::as_u64).filter(|&s| s > 0);
         let expected_sha256 = asset.get("digest").and_then(Value::as_str).and_then(|d| {
-            if d.len() >= 7 && d[..7].eq_ignore_ascii_case("sha256:") {
+            if d.get(..7)
+                .is_some_and(|p| p.eq_ignore_ascii_case("sha256:"))
+            {
                 let hex = d[7..].trim().to_ascii_lowercase();
                 is_valid_sha256_hex(&hex).then_some(hex)
             } else {
@@ -259,6 +289,28 @@ mod tests {
         assert!(!is_trusted_github_url(
             "https://github.com@evil.example/foo"
         ));
+        assert!(!is_trusted_github_url(
+            r"https://evil.example\.github.com/PreySense.exe"
+        ));
+        assert!(!is_trusted_github_url(
+            "https://evil.example\t.github.com/PreySense.exe"
+        ));
+        assert!(!is_trusted_github_url("https://github.com:8443/foo"));
+        assert!(is_trusted_github_url("https://github.com:443/foo"));
+        assert!(!is_trusted_github_url("https://.github.com/foo"));
+        assert!(!is_trusted_github_url("ééééé"));
+        assert!(ReleaseVersion::parse("v+3.4.5").is_none());
+        assert_eq!(
+            delay_until_next_auto_check_secs(
+                UpdateCheckFrequency::Daily,
+                Some(i64::MIN),
+                Some("3.4.8.5"),
+                2000,
+                false,
+                "3.4.8.5"
+            ),
+            Some(0)
+        );
     }
 
     #[test]
@@ -281,6 +333,21 @@ mod tests {
         assert_eq!(info.version.format_display(), "3.4.8.6");
         assert!(info.expected_sha256.is_some());
         assert_eq!(parse_release_json(json, "3.4.8.6"), ParsedRelease::UpToDate);
+
+        let multibyte_digest = r#"{
+            "tag_name": "v3.4.8.6",
+            "assets": [{
+                "name": "PreySense.exe",
+                "browser_download_url": "https://github.com/hammadzaigham/PreySense/releases/download/v3.4.8.6/PreySense.exe",
+                "digest": "€€€"
+            }]
+        }"#;
+        let ParsedRelease::UpdateAvailable(info_mb) =
+            parse_release_json(multibyte_digest, "3.4.8.5")
+        else {
+            panic!("expected UpdateAvailable");
+        };
+        assert!(info_mb.expected_sha256.is_none());
     }
 
     #[test]

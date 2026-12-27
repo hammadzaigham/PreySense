@@ -176,15 +176,43 @@ fn split_table_cells(line: &str) -> Vec<String> {
 
 fn is_safe_https_url(url: &str) -> bool {
     let trimmed = url.trim();
-    if trimmed.len() <= 8 || !trimmed[..8].eq_ignore_ascii_case("https://") {
+    if trimmed
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    {
         return false;
     }
-    !trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+    let Some(prefix) = trimmed.get(..8) else {
+        return false;
+    };
+    if trimmed.len() <= 8 || !prefix.eq_ignore_ascii_case("https://") {
+        return false;
+    }
+    let rest = &trimmed[8..];
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    !rest[..authority_end].is_empty()
+}
+
+fn find_closing_tag_end(lower: &str, from: usize, tag: &str) -> Option<usize> {
+    let close_prefix = format!("</{tag}");
+    let mut search = from;
+    while let Some(rel) = lower[search..].find(&close_prefix) {
+        let start = search + rel;
+        let mut cur = start + close_prefix.len();
+        let bytes = lower.as_bytes();
+        while cur < bytes.len() && bytes[cur].is_ascii_whitespace() {
+            cur += 1;
+        }
+        if cur < bytes.len() && bytes[cur] == b'>' {
+            return Some(cur + 1);
+        }
+        search = start + close_prefix.len();
+    }
+    None
 }
 
 fn strip_tag_blocks(input: &str, tag: &str) -> String {
     let open = format!("<{tag}");
-    let close = format!("</{tag}>");
     let lower = input.to_ascii_lowercase();
     let mut out = String::with_capacity(input.len());
     let mut cursor = 0;
@@ -201,8 +229,8 @@ fn strip_tag_blocks(input: &str, tag: &str) -> String {
             cursor = after_open;
             continue;
         }
-        if let Some(rel_end) = lower[after_open..].find(&close) {
-            cursor = after_open + rel_end + close.len();
+        if let Some(end) = find_closing_tag_end(&lower, after_open, tag) {
+            cursor = end;
         } else {
             cursor = input.len();
         }
@@ -247,14 +275,33 @@ fn strip_markdown_images(input: &str) -> String {
 }
 
 fn decode_html_entities(input: &str) -> String {
-    input
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&nbsp;", " ")
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while let Some(rel) = input[i..].find('&') {
+        let amp = i + rel;
+        out.push_str(&input[i..amp]);
+        let rest = &input[amp..];
+        let matched = [
+            ("&amp;", "&"),
+            ("&lt;", "<"),
+            ("&gt;", ">"),
+            ("&quot;", "\""),
+            ("&#39;", "'"),
+            ("&apos;", "'"),
+            ("&nbsp;", " "),
+        ]
+        .into_iter()
+        .find(|(entity, _)| rest.starts_with(entity));
+        if let Some((entity, decoded)) = matched {
+            out.push_str(decoded);
+            i = amp + entity.len();
+        } else {
+            out.push('&');
+            i = amp + 1;
+        }
+    }
+    out.push_str(&input[i..]);
+    out
 }
 
 fn sanitize_markup(raw: &str) -> String {
@@ -274,14 +321,20 @@ fn sanitize_markup(raw: &str) -> String {
         {
             let tag_inner = text[i + 1..i + rel_gt].trim();
             let lower = tag_inner.to_ascii_lowercase();
-            if lower.starts_with("br")
+            let is_br = lower
+                .strip_prefix("br")
+                .is_some_and(|r| r.is_empty() || r.starts_with([' ', '\t', '\n', '\r', '/']));
+            let is_anchor = lower
+                .strip_prefix('a')
+                .is_some_and(|r| r.starts_with([' ', '\t', '\n', '\r']));
+            if is_br
                 || matches!(
                     lower.as_str(),
                     "/p" | "/div" | "/li" | "/tr" | "/h1" | "/h2" | "/h3" | "/h4" | "/h5" | "/h6"
                 )
             {
                 out.push('\n');
-            } else if lower.starts_with("a ")
+            } else if is_anchor
                 && let Some(rel_close) = text[i + rel_gt + 1..].to_ascii_lowercase().find("</a>")
             {
                 let inner_raw = &text[i + rel_gt + 1..i + rel_gt + 1 + rel_close];
@@ -289,6 +342,8 @@ fn sanitize_markup(raw: &str) -> String {
                 if let Some(href) = extract_href(tag_inner)
                     && is_safe_https_url(&href)
                     && !inner.is_empty()
+                    && !inner.contains("](")
+                    && !href.contains(')')
                 {
                     out.push_str(&format!("[{inner}]({href})"));
                 } else {
@@ -323,16 +378,27 @@ fn strip_any_tags(input: &str) -> String {
 
 fn extract_href(tag_inner: &str) -> Option<String> {
     let lower = tag_inner.to_ascii_lowercase();
-    let idx = lower.find("href")?;
-    let after = tag_inner[idx + 4..].trim_start();
-    let after_eq = after.strip_prefix('=')?.trim_start();
-    let quote = after_eq.chars().next()?;
-    if quote != '"' && quote != '\'' {
-        return None;
+    let bytes = lower.as_bytes();
+    let mut search = 0;
+    while let Some(rel) = lower[search..].find("href") {
+        let idx = search + rel;
+        let boundary_ok = idx > 0 && bytes[idx - 1].is_ascii_whitespace();
+        if boundary_ok {
+            let after = tag_inner[idx + 4..].trim_start();
+            if let Some(after_eq) = after.strip_prefix('=') {
+                let after_eq = after_eq.trim_start();
+                let quote = after_eq.chars().next()?;
+                if quote != '"' && quote != '\'' {
+                    return None;
+                }
+                let rest = &after_eq[quote.len_utf8()..];
+                let end = rest.find(quote)?;
+                return Some(rest[..end].trim().to_string());
+            }
+        }
+        search = idx + 4;
     }
-    let rest = &after_eq[quote.len_utf8()..];
-    let end = rest.find(quote)?;
-    Some(rest[..end].trim().to_string())
+    None
 }
 
 fn parse_inlines(text: &str) -> Vec<MarkdownInline> {
@@ -433,5 +499,22 @@ mod tests {
         assert!(
             matches!(blocks.as_slice(), [MarkdownBlock::Table { rows, .. }] if rows.len() == 1)
         );
+    }
+
+    #[test]
+    fn guards_utf8_urls_tag_boundaries_and_single_pass_entities() {
+        assert!(!is_safe_https_url("ééééé"));
+        assert!(!is_safe_https_url(r"https://evil.example\.github.com/x"));
+        assert!(!is_safe_https_url("https:///empty-host"));
+
+        let md = "<script>alert(1)</script >\n<a\thref=\"https://github.com/org/repo\">OK</a>\n<a data-href=\"https://evil.example\">NoLink</a>\n<a href=\"https://github.com/org/repo\">spoof](https://evil.example)</a>\n&amp;lt;literal&amp;gt;\n<brcode>kept</brcode>";
+        let blocks = parse_release_notes(Some(md));
+        let rendered = format!("{blocks:?}");
+        assert!(!rendered.contains("alert(1)"));
+        assert!(rendered.contains("https://github.com/org/repo"));
+        assert!(!rendered.contains("url: \"https://evil.example\""));
+        assert!(rendered.contains("&lt;literal&gt;"));
+        assert!(rendered.contains("kept"));
+        assert!(!rendered.contains("Link { label: \"spoof\""));
     }
 }
