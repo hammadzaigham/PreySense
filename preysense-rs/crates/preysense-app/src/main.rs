@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+pub mod app_state;
 pub mod automation_ids;
 pub mod battery_view_state;
 pub mod cli;
