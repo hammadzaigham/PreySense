@@ -5,8 +5,11 @@
 
 pub mod cli;
 pub mod diagnostic_sanitizer;
+pub mod diagnostics_view_state;
 pub mod formatting;
+pub mod game_library_view_state;
 pub mod hotkey_codes;
+pub mod lighting_editor_state;
 pub mod manual_mode_scheduler;
 pub mod markdown_notes;
 pub mod navigation_focus;
