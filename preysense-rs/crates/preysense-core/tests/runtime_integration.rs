@@ -25,8 +25,12 @@ use preysense_core::display::{
     EXTERNAL_DISPLAY_PORT, PanelRoute,
 };
 use preysense_core::fans::controllers::{DirectEcBoostWmiAdapter, DirectEcFanBoostController};
-use preysense_core::fans::coordinator::Neo16SMacanFanAdapter;
-use preysense_core::fans::types::{FanCurveProfile, FanFamilyId, FanReferenceIdentity};
+use preysense_core::fans::coordinator::{
+    CompassFanAdapter, FanHardwareAdapter, Neo16SMacanFanAdapter,
+};
+use preysense_core::fans::types::{
+    FactoryFanTable, FanCurveProfile, FanFamilyId, FanReferenceIdentity,
+};
 use preysense_core::hardware_runtime::{
     BoxBatteryConfigStore, BoxBatterySleepGuard, BoxBatteryTelemetrySource, BoxBatteryWmiTransport,
     BoxDisplayOsAdapter, HardwareRuntime, HardwareRuntimeConfig, HardwareRuntimeFactory,
@@ -69,6 +73,11 @@ struct FakeWmi {
     current_mode: PowerMode,
     mux_firmware_byte: u8,
     overdrive_raw: u64,
+    cool_boost_kind_reply: u64,
+    cool_boost_state_reply: u64,
+    cool_boost_set_status: u64,
+    cool_boost_writes: Arc<AtomicUsize>,
+    misc_get_status_override: Option<u64>,
     mode_writes: Arc<AtomicUsize>,
     fan_behavior_writes: Arc<Mutex<Vec<u64>>>,
     mux_writes: Arc<Mutex<Vec<u64>>>,
@@ -84,6 +93,11 @@ impl FakeWmi {
             current_mode: mode,
             mux_firmware_byte: 1, // Optimus
             overdrive_raw: 0,
+            cool_boost_kind_reply: 1u64 << 16, // byte 2 == 1, status byte 0 == 0
+            cool_boost_state_reply: 0,         // byte 1 == 0, status byte 0 == 0
+            cool_boost_set_status: 0,
+            cool_boost_writes: Arc::new(AtomicUsize::new(0)),
+            misc_get_status_override: None,
             mode_writes: Arc::new(AtomicUsize::new(0)),
             fan_behavior_writes: Arc::new(Mutex::new(Vec::new())),
             mux_writes: Arc::new(Mutex::new(Vec::new())),
@@ -123,11 +137,15 @@ impl WmiSession for FakeWmi {
         let mut out = WmiObject::default();
         match method_name {
             "GetGamingMiscSetting" => {
-                let value = match arg {
-                    0x000A => (self.supported_mask as u64) << 8,
-                    0x000B => (self.current_mode.to_wmi_byte() as u64) << 8,
-                    0x0002 => (self.mux_firmware_byte as u64) << 8,
-                    _ => 0,
+                let value = if let Some(override_val) = self.misc_get_status_override {
+                    override_val
+                } else {
+                    match arg {
+                        0x000A => (self.supported_mask as u64) << 8,
+                        0x000B => (self.current_mode.to_wmi_byte() as u64) << 8,
+                        0x0002 => (self.mux_firmware_byte as u64) << 8,
+                        _ => 0,
+                    }
                 };
                 out.properties
                     .insert("gmOutput".into(), WmiValue::U64(value));
@@ -168,6 +186,24 @@ impl WmiSession for FakeWmi {
                 self.overdrive_writes.fetch_add(1, Ordering::SeqCst);
                 self.overdrive_raw = arg & (1u64 << 48);
                 out.properties.insert("gmOutput".into(), WmiValue::U64(0));
+            }
+            "GetFunction" => {
+                let value = match arg {
+                    0x0007 => self.cool_boost_kind_reply,
+                    0x0207 => self.cool_boost_state_reply,
+                    _ => 0,
+                };
+                out.properties
+                    .insert("uiOutput".into(), WmiValue::U64(value));
+            }
+            "SetFunction" => {
+                self.cool_boost_writes.fetch_add(1, Ordering::SeqCst);
+                if self.cool_boost_set_status == 0 {
+                    let enabled = u64::from(arg == 0x10007);
+                    self.cool_boost_state_reply = enabled << 8;
+                }
+                out.properties
+                    .insert("uiOutput".into(), WmiValue::U64(self.cool_boost_set_status));
             }
             _ => {
                 out.properties.insert("gmOutput".into(), WmiValue::U64(0));
@@ -1594,4 +1630,835 @@ fn owned_driver_service_is_stopped_on_shutdown_and_panther_lake_eram_guarded() {
     assert_eq!(g.close_device_call_count, 1);
     assert_eq!(g.stop_service_call_count, 1);
     assert_eq!(g.delete_service_call_count, 0);
+}
+
+#[test]
+fn wmi_nonzero_status_and_cool_boost_byte_offsets_enforced() {
+    let clock = Arc::new(FakeClock::new(0, 0));
+
+    // 1. Non-zero gmOutput status on GetGamingMiscSetting must fail (never decode Quiet).
+    let mut bad_wmi = FakeWmi::new(PowerMode::Quiet);
+    bad_wmi.misc_get_status_override = Some(0x0001);
+    bad_wmi.overdrive_raw = 0x0001; // non-zero status on GetGamingProfile
+    let mut sub_bad = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub_bad.wmi_session = Some(Box::new(bad_wmi));
+    let mut rt_bad = make_runtime(make_phn16s71_config(clock.clone()), sub_bad);
+    assert!(
+        rt_bad
+            .coordinator_mut()
+            .backend_mut()
+            .read_power_mode()
+            .is_err()
+    );
+    assert_eq!(
+        rt_bad
+            .handle_command(env(1, None, HardwareCommand::SetLcdOverdrive(true)))
+            .outcome,
+        CommandOutcome::Unsupported
+    );
+
+    // 2. CoolBoost kind lives in byte 2 (>>16), state lives in byte 1 (>>8), low byte must be 0.
+    let mut cb_wrong_kind = FakeWmi::new(PowerMode::Balanced);
+    cb_wrong_kind.cool_boost_kind_reply = 1u64 << 8; // wrong byte!
+    let cb_writes_wrong = cb_wrong_kind.cool_boost_writes.clone();
+    let mut sub_cb_wrong = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub_cb_wrong.wmi_session = Some(Box::new(cb_wrong_kind));
+    let mut cfg = make_phn16s71_config(clock.clone());
+    cfg.cool_boost_supported = true;
+    let mut rt_cb_wrong = make_runtime(cfg, sub_cb_wrong);
+    assert_eq!(
+        rt_cb_wrong
+            .handle_command(env(
+                2,
+                None,
+                HardwareCommand::Fan(FanCommand::SetCoolBoost(true))
+            ))
+            .outcome,
+        CommandOutcome::Unsupported
+    );
+    assert_eq!(cb_writes_wrong.load(Ordering::SeqCst), 0);
+
+    // Valid kind (byte 2 == 1), valid state (byte 1 == 0 -> enable -> byte 1 == 1), then NoOp.
+    let mut cb_wmi = FakeWmi::new(PowerMode::Balanced);
+    let cb_writes = cb_wmi.cool_boost_writes.clone();
+    cb_wmi.cool_boost_kind_reply = 1u64 << 16;
+    cb_wmi.cool_boost_state_reply = 0;
+    let mut sub_cb = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub_cb.wmi_session = Some(Box::new(cb_wmi));
+    let mut cfg_ok = make_phn16s71_config(clock.clone());
+    cfg_ok.cool_boost_supported = true;
+    let mut rt_cb = make_runtime(cfg_ok, sub_cb);
+    assert_eq!(
+        rt_cb
+            .handle_command(env(
+                3,
+                None,
+                HardwareCommand::Fan(FanCommand::SetCoolBoost(true))
+            ))
+            .outcome,
+        CommandOutcome::Applied
+    );
+    assert_eq!(cb_writes.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        rt_cb
+            .handle_command(env(
+                4,
+                None,
+                HardwareCommand::Fan(FanCommand::SetCoolBoost(true))
+            ))
+            .outcome,
+        CommandOutcome::Applied
+    );
+    assert_eq!(cb_writes.load(Ordering::SeqCst), 1);
+
+    // Non-zero APGE status byte fails cleanly.
+    let mut cb_err = FakeWmi::new(PowerMode::Balanced);
+    cb_err.cool_boost_kind_reply = (1u64 << 16) | 0x01;
+    let mut sub_cb_err = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub_cb_err.wmi_session = Some(Box::new(cb_err));
+    let mut cfg_err = make_phn16s71_config(clock);
+    cfg_err.cool_boost_supported = true;
+    let mut rt_cb_err = make_runtime(cfg_err, sub_cb_err);
+    assert_eq!(
+        rt_cb_err
+            .handle_command(env(
+                5,
+                None,
+                HardwareCommand::Fan(FanCommand::SetCoolBoost(true))
+            ))
+            .outcome,
+        CommandOutcome::Failed
+    );
+}
+
+#[test]
+fn gpu_power_cap_external_preservation_eco_mode_and_d3_shutdown_honesty() {
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let power_provider = Arc::new(FakePowerStateProvider::with_power_state(Some(
+        POWER_DEVICE_D0,
+    )));
+    // Existing external 80 W cap (80_000 mW).
+    let nvpcf = Arc::new(CountingRuntimeTransport::new(80_000));
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        power_provider.clone(),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.gpu_power_cap = Some(GpuPowerCap::new(
+        nvpcf.clone(),
+        Arc::new(FakeRuntimeRecovery),
+        clock.clone(),
+        Box::new(|| "Running".into()),
+    ));
+    sub.wmi_session = Some(Box::new(FakeWmi::new(PowerMode::Eco)));
+
+    let mut rt = make_runtime(make_phn16s71_config(clock.clone()), sub);
+
+    // 0 W rejected cleanly.
+    assert_eq!(
+        rt.handle_command(env(1, None, HardwareCommand::SetGpuPowerCapWatts(Some(0))))
+            .outcome,
+        CommandOutcome::Rejected
+    );
+
+    // Live Eco mode read from WMI blocks cap even before any mode write in this session.
+    assert_eq!(
+        rt.handle_command(env(2, None, HardwareCommand::SetGpuPowerCapWatts(Some(95))))
+            .outcome,
+        CommandOutcome::Rejected
+    );
+    assert_eq!(nvpcf.total_calls(), 0);
+
+    // Switch to Balanced, then external 80 W cap is preserved -> Rejected (not Applied!).
+    assert_eq!(
+        rt.handle_command(env(
+            3,
+            None,
+            HardwareCommand::SetPowerMode(PowerMode::Balanced)
+        ))
+        .outcome,
+        CommandOutcome::Applied
+    );
+    assert_eq!(
+        rt.handle_command(env(4, None, HardwareCommand::SetGpuPowerCapWatts(Some(95))))
+            .outcome,
+        CommandOutcome::Rejected
+    );
+    assert_eq!(nvpcf.set_calls.load(Ordering::SeqCst), 0);
+
+    // Clear external cap, apply owned 90 W cap, then replace externally with 75 W.
+    nvpcf.obs.lock().unwrap().pcf_runtime_mw = Some(0);
+    assert_eq!(
+        rt.handle_command(env(5, None, HardwareCommand::SetGpuPowerCapWatts(Some(90))))
+            .outcome,
+        CommandOutcome::Applied
+    );
+    nvpcf.obs.lock().unwrap().pcf_runtime_mw = Some(75_000);
+    assert_eq!(
+        rt.handle_command(env(6, None, HardwareCommand::SetGpuPowerCapWatts(None)))
+            .outcome,
+        CommandOutcome::Rejected
+    );
+    assert_eq!(nvpcf.clear_calls.load(Ordering::SeqCst), 0);
+
+    // Apply owned 90 W again, put dGPU into D3, then shutdown must NOT call NVPCF and must report PartialFailure.
+    nvpcf.obs.lock().unwrap().pcf_runtime_mw = Some(0);
+    assert_eq!(
+        rt.handle_command(env(7, None, HardwareCommand::SetGpuPowerCapWatts(Some(90))))
+            .outcome,
+        CommandOutcome::Applied
+    );
+    let calls_before_sleep = nvpcf.total_calls();
+    power_provider.set_power_state(Some(POWER_DEVICE_D3));
+    let shutdown = rt.shutdown_and_restore();
+    assert!(matches!(
+        shutdown,
+        Err(preysense_contracts::HardwareBackendError::PartialFailure(_))
+    ));
+    assert_eq!(nvpcf.total_calls(), calls_before_sleep);
+}
+
+#[test]
+fn gpu_mode_tile_igpu_safety_auto_recovery_and_dgpu_only_noop() {
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let power_provider = Arc::new(FakePowerStateProvider::with_power_state(Some(
+        POWER_DEVICE_D3,
+    )));
+    let wmi = FakeWmi::new(PowerMode::Balanced);
+    let mux_writes = wmi.mux_writes.clone();
+    let dds_state = Arc::new(Mutex::new(FakeDdsState::default()));
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        power_provider.clone(),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.wmi_session = Some(Box::new(wmi));
+    sub.dds = Some(preysense_gpu::dds::NvidiaDdsService::new(
+        SharedNvCplBackend(Arc::new(FakeDdsBackend(dds_state.clone()))),
+    ));
+    let mut rt = make_runtime(make_phn16s71_config(clock), sub);
+
+    // 1. IgpuOnly without DisplayManager fails closed without disabling adapter.
+    assert_eq!(
+        rt.handle_command(env(
+            1,
+            None,
+            HardwareCommand::SetGpuModeTile(GpuModeTile::IgpuOnly)
+        ))
+        .outcome,
+        CommandOutcome::Rejected
+    );
+    assert!(
+        power_provider
+            .state
+            .lock()
+            .unwrap()
+            .set_enabled_calls
+            .is_empty()
+    );
+
+    // 2. Auto while NVIDIA adapter is disabled re-enables adapter instead of calling DDS.
+    power_provider.state.lock().unwrap().nvidia_disabled = Some(true);
+    let reenable = rt.handle_command(env(
+        2,
+        None,
+        HardwareCommand::SetGpuModeTile(GpuModeTile::Auto),
+    ));
+    assert_eq!(reenable.outcome, CommandOutcome::Applied);
+    assert_eq!(
+        power_provider.state.lock().unwrap().set_enabled_calls,
+        vec![true]
+    );
+    assert_eq!(dds_state.lock().unwrap().open_count, 0);
+
+    // 3. Auto while BIOS discrete-only MUX is active stages BIOS Automatic MUX (NonReversible).
+    power_provider.state.lock().unwrap().discrete_only = true;
+    let bios_auto = rt.handle_command(env(
+        3,
+        None,
+        HardwareCommand::SetGpuModeTile(GpuModeTile::Auto),
+    ));
+    assert_eq!(bios_auto.outcome, CommandOutcome::Applied);
+    assert_eq!(mux_writes.lock().unwrap().len(), 1);
+    assert!(
+        !rt.coordinator()
+            .backend()
+            .last_transaction()
+            .unwrap()
+            .recovery_attempted
+    );
+    assert_eq!(dds_state.lock().unwrap().open_count, 0);
+
+    // 4. DgpuOnly skips redundant WMI write when read_gpu_mux already reports Discrete.
+    let dgpu_res = rt.handle_command(env(
+        4,
+        None,
+        HardwareCommand::SetGpuModeTile(GpuModeTile::DgpuOnly),
+    ));
+    assert_eq!(dgpu_res.outcome, CommandOutcome::Applied);
+    assert_eq!(mux_writes.lock().unwrap().len(), 2);
+    let dgpu_noop = rt.handle_command(env(
+        5,
+        None,
+        HardwareCommand::SetGpuModeTile(GpuModeTile::DgpuOnly),
+    ));
+    assert_eq!(dgpu_noop.outcome, CommandOutcome::NoOp);
+    assert_eq!(mux_writes.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn cpu_tau_validation_missing_platform_info_and_failed_baseline_hygiene() {
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let mut inner = FakeDriverDeviceOps::new_running();
+    // Seed RAPL unit, MSR 0x610, host bridge + locked MCHBAR MMIO (0x59A4 bit 31 = lock),
+    // and intentionally omit MSR_PLATFORM_INFO first.
+    inner
+        .msr_registers
+        .insert(MSR_RAPL_POWER_UNIT, (10 << 16) | 3);
+    inner
+        .msr_registers
+        .insert(MSR_PKG_POWER_LIMIT, 0x0000_8208_0000_8168);
+    inner
+        .msr_registers
+        .insert(MSR_TEMPERATURE_TARGET, (105u64 << 16) | (5u64 << 24));
+    inner.pci_registers.insert(0, 0x7D14_8086); // Arrow/Meteor layout
+    inner.pci_registers.insert(0x48u64 << 32, 0xFED1_0001);
+    inner.pci_registers.insert(0x4Cu64 << 32, 0);
+    inner.physical_dwords.insert(0xFED1_59A0, 0x0000_8168);
+    inner.physical_dwords.insert(0xFED1_59A4, 0x8000_8208); // locked!
+
+    let ops = Arc::new(Mutex::new(FakeDriverOps::new(inner)));
+    let driver = Arc::new(DriverBackend::new(DEFAULT_SERVICE_NAME, ops.clone(), None).unwrap());
+    driver.initialize(false).unwrap();
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.driver = Some(driver);
+    let mut rt = make_runtime(make_phn16s71_config(clock), sub);
+
+    // 1. Tau above TAU_INFINITE_SECONDS (449) is rejected.
+    let bad_tau = rt.handle_command(env(
+        1,
+        None,
+        HardwareCommand::SetCpuPowerLimits {
+            pl1_watts: Some(60),
+            pl2_watts: Some(80),
+            tau_seconds: Some(450),
+        },
+    ));
+    assert_eq!(bad_tau.outcome, CommandOutcome::Rejected);
+
+    // 2. Locked MMIO fails without mutating MSR 0x610 or retaining a baseline for shutdown.
+    let locked_mmio = rt.handle_command(env(
+        2,
+        None,
+        HardwareCommand::SetCpuPowerLimits {
+            pl1_watts: Some(60),
+            pl2_watts: Some(80),
+            tau_seconds: Some(28),
+        },
+    ));
+    assert_eq!(locked_mmio.outcome, CommandOutcome::Failed);
+
+    // 3. Missing MSR_PLATFORM_INFO fails closed as TemporarilyUnavailable.
+    let missing_info = rt.handle_command(env(
+        3,
+        None,
+        HardwareCommand::SetCpuThermalLimit {
+            enabled: true,
+            target_celsius: Some(90),
+        },
+    ));
+    assert_eq!(missing_info.outcome, CommandOutcome::TemporarilyUnavailable);
+
+    // Seed MSR_PLATFORM_INFO and inject readback mismatch -> rollback succeeds, baseline not retained.
+    ops.lock()
+        .unwrap()
+        .inner
+        .msr_registers
+        .insert(MSR_PLATFORM_INFO, PLATFORM_INFO_PROGRAMMABLE_TCC_OFFSET_BIT);
+    ops.lock().unwrap().corrupt_msr_readback =
+        Some((MSR_TEMPERATURE_TARGET, (105u64 << 16) | (2u64 << 24)));
+    let prochot_fail = rt.handle_command(env(
+        4,
+        None,
+        HardwareCommand::SetCpuThermalLimit {
+            enabled: true,
+            target_celsius: Some(90),
+        },
+    ));
+    assert_eq!(prochot_fail.outcome, CommandOutcome::Failed);
+
+    // Shutdown must issue ZERO MSR writes because neither baseline was retained.
+    let msr_writes_before = ops
+        .lock()
+        .unwrap()
+        .inner
+        .recorded_ioctls
+        .iter()
+        .filter(|i| i.code == IOCTL_MSR_WRITE)
+        .count();
+    rt.shutdown_and_restore().unwrap();
+    let msr_writes_after = ops
+        .lock()
+        .unwrap()
+        .inner
+        .recorded_ioctls
+        .iter()
+        .filter(|i| i.code == IOCTL_MSR_WRITE)
+        .count();
+    assert_eq!(msr_writes_after, msr_writes_before);
+
+    // Missing MSR_RAPL_POWER_UNIT returns TemporarilyUnavailable (never fabricates 0x000A0E03).
+    let mut inner2 = FakeDriverDeviceOps::new_running();
+    inner2
+        .msr_registers
+        .insert(MSR_PKG_POWER_LIMIT, 0x0000_8208_0000_8168);
+    let driver2 = Arc::new(
+        DriverBackend::new(
+            DEFAULT_SERVICE_NAME,
+            Arc::new(Mutex::new(FakeDriverOps::new(inner2))),
+            None,
+        )
+        .unwrap(),
+    );
+    driver2.initialize(false).unwrap();
+    let clock2 = Arc::new(FakeClock::new(0, 0));
+    let mut sub2 = RuntimeSubsystems::with_providers(
+        clock2.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub2.driver = Some(driver2);
+    let mut rt2 = make_runtime(make_phn16s71_config(clock2), sub2);
+    assert_eq!(
+        rt2.handle_command(env(
+            1,
+            None,
+            HardwareCommand::SetCpuPowerLimits {
+                pl1_watts: Some(60),
+                pl2_watts: Some(80),
+                tau_seconds: Some(28),
+            },
+        ))
+        .outcome,
+        CommandOutcome::TemporarilyUnavailable
+    );
+}
+
+#[test]
+fn fan_partial_failure_dirty_tracking_owned_mode_priority_and_family_mismatch() {
+    struct RecordingFanAdapter {
+        owned: bool,
+        restored_modes: Arc<Mutex<Vec<u8>>>,
+    }
+    impl FanHardwareAdapter for RecordingFanAdapter {
+        fn family(&self) -> FanFamilyId {
+            FanFamilyId::Neo16S
+        }
+        fn has_owned_table(&self) -> bool {
+            self.owned
+        }
+        fn requires_resume_ownership_proof(&self) -> bool {
+            false
+        }
+        fn try_read_live_factory_table(
+            &mut self,
+            wmi_mode: u8,
+            variant_bit: i32,
+        ) -> Result<FactoryFanTable, String> {
+            Neo16SMacanFanAdapter::new(FanFamilyId::Neo16S)?
+                .try_read_live_factory_table(wmi_mode, variant_bit)
+        }
+        fn try_verify_factory_table(
+            &mut self,
+            _wmi_mode: u8,
+            _variant_bit: i32,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn try_apply_table(&mut self, _wmi_mode: u8, _table132: &[u8]) -> Result<(), String> {
+            self.owned = true;
+            Ok(())
+        }
+        fn try_restore_factory_table(
+            &mut self,
+            wmi_mode: u8,
+            _variant_bit: i32,
+        ) -> Result<(), String> {
+            self.restored_modes.lock().unwrap().push(wmi_mode);
+            self.owned = false;
+            Ok(())
+        }
+        fn try_encode_firmware_profile(
+            &self,
+            profile: &FanCurveProfile,
+            factory: &FactoryFanTable,
+        ) -> Result<Vec<u8>, String> {
+            Neo16SMacanFanAdapter::new(FanFamilyId::Neo16S)?
+                .try_encode_firmware_profile(profile, factory)
+        }
+        fn verify_owned_table_after_resume(
+            &mut self,
+            _wmi_mode: u8,
+            _variant_bit: i32,
+            _expected_owned_table132: &[u8],
+        ) -> bool {
+            self.owned
+        }
+    }
+
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let mut inner = FakeDriverDeviceOps::new_running();
+    seed_phn16s71_eram(&mut inner);
+    let ops = Arc::new(Mutex::new(FakeDriverOps::new(inner)));
+    let driver = Arc::new(DriverBackend::new(DEFAULT_SERVICE_NAME, ops.clone(), None).unwrap());
+    driver.initialize(false).unwrap();
+    let wmi = FakeWmi::new(PowerMode::Balanced);
+    let fan_writes = wmi.fan_behavior_writes.clone();
+    let fail_wmi_fan = wmi.fail_fan_behavior.clone();
+    let restored_modes = Arc::new(Mutex::new(Vec::new()));
+
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.driver = Some(driver);
+    sub.wmi_session = Some(Box::new(wmi));
+    sub.direct_ec_fan_boost = Some(DirectEcFanBoostController::new(ERAM_PHN16S_71_BASE, false));
+    sub.direct_ec_wmi_adapter = Some(Box::new(FakeBoostWmiAdapter {
+        last: None,
+        identity: make_phn16s71_config(clock.clone()).fan_identity(),
+    }));
+    sub.fan_adapter = Some(Box::new(RecordingFanAdapter {
+        owned: false,
+        restored_modes: restored_modes.clone(),
+    }));
+
+    let mut rt = make_runtime(make_phn16s71_config(clock.clone()), sub);
+
+    // 1. Partial EC write + failed Auto restore MUST leave fans dirty so shutdown retries Auto.
+    ops.lock().unwrap().fail_phys_write_addr = Some(ERAM_PHN16S_71_BASE + 0x4A);
+    fail_wmi_fan.store(true, Ordering::SeqCst);
+    assert_eq!(
+        rt.handle_command(env(
+            1,
+            None,
+            HardwareCommand::Fan(FanCommand::SetBoostPercent { cpu: 50, gpu: 50 }),
+        ))
+        .outcome,
+        CommandOutcome::PartialFailure
+    );
+    fail_wmi_fan.store(false, Ordering::SeqCst);
+    ops.lock().unwrap().fail_phys_write_addr = None;
+    rt.shutdown_and_restore().unwrap();
+    assert!(fan_writes.lock().unwrap().contains(&0x41_0009));
+
+    // 2. Apply native table in Balanced (0x01), switch to Performance (0x04), then restore targets owned 0x01.
+    let restored2 = Arc::new(Mutex::new(Vec::new()));
+    let wmi2 = FakeWmi::new(PowerMode::Balanced);
+    let fan_writes2 = wmi2.fan_behavior_writes.clone();
+    let mut sub2 = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub2.wmi_session = Some(Box::new(wmi2));
+    sub2.fan_adapter = Some(Box::new(RecordingFanAdapter {
+        owned: false,
+        restored_modes: restored2.clone(),
+    }));
+    let mut rt2 = make_runtime(make_phn16s71_config(clock.clone()), sub2);
+    assert_eq!(
+        rt2.coordinator_mut()
+            .backend_mut()
+            .apply_native_fan_profile(
+                RequestId(1),
+                StateGeneration(0),
+                PowerMode::Balanced.to_wmi_byte(),
+                &FanCurveProfile::generic_default(),
+            )
+            .outcome,
+        CommandOutcome::Applied
+    );
+    assert_eq!(
+        rt2.handle_command(env(
+            2,
+            None,
+            HardwareCommand::SetPowerMode(PowerMode::Performance),
+        ))
+        .outcome,
+        CommandOutcome::Applied
+    );
+    assert_eq!(
+        rt2.handle_command(env(
+            3,
+            None,
+            HardwareCommand::Fan(FanCommand::RestoreFactory),
+        ))
+        .outcome,
+        CommandOutcome::Applied
+    );
+    assert_eq!(
+        *restored2.lock().unwrap(),
+        vec![PowerMode::Balanced.to_wmi_byte()]
+    );
+
+    // Missing adapter with owned table in set_fan_mode(Auto) still sends WMI Auto and returns PartialFailure.
+    assert_eq!(
+        rt2.coordinator_mut()
+            .backend_mut()
+            .apply_native_fan_profile(
+                RequestId(4),
+                StateGeneration(0),
+                PowerMode::Balanced.to_wmi_byte(),
+                &FanCurveProfile::generic_default(),
+            )
+            .outcome,
+        CommandOutcome::Applied
+    );
+    rt2.coordinator_mut()
+        .backend_mut()
+        .subsystems_mut()
+        .fan_adapter = None;
+    let writes_before = fan_writes2.lock().unwrap().len();
+    assert_eq!(
+        rt2.handle_command(env(
+            5,
+            None,
+            HardwareCommand::Fan(FanCommand::SetMode(
+                preysense_contracts::FanControlMode::Auto
+            )),
+        ))
+        .outcome,
+        CommandOutcome::PartialFailure
+    );
+    assert_eq!(fan_writes2.lock().unwrap().len(), writes_before + 1);
+    assert_eq!(*fan_writes2.lock().unwrap().last().unwrap(), 0x41_0009);
+
+    // 3. Mismatched adapter family is rejected.
+    let mut sub3 = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub3.fan_adapter = Some(Box::new(CompassFanAdapter::new()));
+    let mut rt3 = make_runtime(make_phn16s71_config(clock), sub3);
+    assert_eq!(
+        rt3.coordinator_mut()
+            .backend_mut()
+            .apply_native_fan_profile(
+                RequestId(1),
+                StateGeneration(0),
+                PowerMode::Balanced.to_wmi_byte(),
+                &FanCurveProfile::generic_default(),
+            )
+            .outcome,
+        CommandOutcome::Unsupported
+    );
+}
+
+#[test]
+fn display_internal_ambiguity_adapter_unverified_rollback_battery_and_cycle_probe() {
+    let clock = Arc::new(FakeClock::new(0, 0));
+
+    // 1. Ambiguous dual internal routes rejected for "internal".
+    let m60 = DisplayMode {
+        width: 2560,
+        height: 1600,
+        bits_per_pel: 32,
+        display_orientation: 0,
+        display_fixed_output: 0,
+        display_flags: 0,
+        display_frequency: 60,
+    };
+    let mut os = FakeDisplayOs {
+        active_routes: vec![
+            PanelRoute {
+                source: Some(r"\\.\DISPLAY1".into()),
+                technology: 11,
+                base_technology: 11,
+                device_path: Some(r"\\?\DISPLAY#INT#1#{g}".into()),
+                friendly_name: Some("Panel A".into()),
+                source_adapter: 1,
+                source_id: 0,
+                target_adapter: 1,
+                target_id: 10,
+                target_available: true,
+            },
+            PanelRoute {
+                source: Some(r"\\.\DISPLAY2".into()),
+                technology: 11,
+                base_technology: 11,
+                device_path: Some(r"\\?\DISPLAY#INT#2#{g}".into()),
+                friendly_name: Some("Panel B".into()),
+                source_adapter: 1,
+                source_id: 1,
+                target_adapter: 1,
+                target_id: 11,
+                target_available: true,
+            },
+        ],
+        ..Default::default()
+    };
+    os.modes.insert(r"\\.\DISPLAY1".into(), (m60, vec![m60]));
+    os.modes.insert(r"\\.\DISPLAY2".into(), (m60, vec![m60]));
+    let mut sub_disp = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub_disp.display_manager = Some(DisplayManager::new(BoxDisplayOsAdapter(Box::new(os))));
+    let mut rt_disp = make_runtime(make_phn16s71_config(clock.clone()), sub_disp);
+    assert_eq!(
+        rt_disp
+            .set_auto_display_refresh_hz(
+                RequestId(1),
+                "internal",
+                60,
+                DisplayWritePurpose::AutoPowerSource,
+            )
+            .outcome,
+        CommandOutcome::Rejected
+    );
+
+    // 2. Macan ACTP staging mismatch with unverified baseline staging returns PartialFailure.
+    let mut inner = FakeDriverDeviceOps::new_running();
+    seed_phn16s71_eram(&mut inner);
+    inner.enable_ite_super_io(0x5570, false);
+    inner.physical_bytes.insert(ACTP_PHYSICAL_ADDRESS, 0x09); // 330 W
+    inner.ec_xram.insert(0x05DE, 0x00); // wrong staging
+    inner.ec_xram.insert(0x05DF, 0x00);
+    let drv = Arc::new(
+        DriverBackend::new(
+            DEFAULT_SERVICE_NAME,
+            Arc::new(Mutex::new(FakeDriverOps::new(inner))),
+            None,
+        )
+        .unwrap(),
+    );
+    drv.initialize(false).unwrap();
+    let mut sub_actp = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub_actp.driver = Some(drv);
+    let mut macan_cfg = HardwareRuntimeConfig::new("Predator PHN16-73", clock.clone());
+    macan_cfg.board_product = Some("Macan_ARX".into());
+    macan_cfg.bios_version = Some("V1.28".into());
+    macan_cfg.ec_version = Some("1.08".into());
+    macan_cfg.rated_adapter_confirmed = true;
+    macan_cfg.epo_config_path = None;
+    let mut rt_actp = make_runtime(macan_cfg, sub_actp);
+    assert_eq!(
+        rt_actp
+            .handle_command(env(
+                1,
+                None,
+                HardwareCommand::SetAdapterPowerLimitWatts(Some(230)),
+            ))
+            .outcome,
+        CommandOutcome::PartialFailure
+    );
+
+    // 3. Battery calibration rejects when power_source_reader says Battery even if reader is stale AC.
+    let batt_state = Arc::new(Mutex::new(SharedBatteryState {
+        function_list_mask: 0x03,
+        health_state: BatteryHealthControlState::Optimized,
+        charge_limit_enabled: Some(true),
+        calibration_in_progress: Some(false),
+        ac_connected: true, // stale AC
+        ..Default::default()
+    }));
+    let mut sub_batt = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Battery),
+    );
+    sub_batt.battery_service = Some(BatteryService::new(
+        BoxBatteryWmiTransport(Box::new(SharedBatteryWmi(batt_state.clone()))),
+        BoxBatteryConfigStore(Box::new(SharedBatteryConfig(batt_state.clone()))),
+        BoxBatterySleepGuard(Box::new(SharedBatterySleepGuard(batt_state.clone()))),
+    ));
+    sub_batt.battery_power_reader = Some(BatteryPowerReader::new(BoxBatteryTelemetrySource(
+        Box::new(SharedBatteryTelemetry(batt_state.clone())),
+    )));
+    let mut batt_cfg = make_phn16s71_config(clock.clone());
+    batt_cfg.battery_calibration_write_qualified = true;
+    let mut rt_batt = make_runtime(batt_cfg, sub_batt);
+    assert_eq!(
+        rt_batt
+            .handle_command(env(1, None, HardwareCommand::SetBatteryCalibration(true)))
+            .outcome,
+        CommandOutcome::TemporarilyUnavailable
+    );
+    assert!(batt_state.lock().unwrap().commands.is_empty());
+
+    // 4. notify_power_source(Battery) reads live Turbo mode on already-open WMI session,
+    //    and CyclePowerMode probes 0x000A mask (skipping unsupported Eco).
+    let mut wmi_no_eco = FakeWmi::new(PowerMode::Turbo);
+    wmi_no_eco.supported_mask = 0x33; // Quiet (0), Balanced (1), Performance (4), Turbo (5); NO Eco (6)
+    let mut sub_cycle = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub_cycle.wmi_session = Some(Box::new(wmi_no_eco));
+    let mut rt_cycle = make_runtime(make_phn16s71_config(clock), sub_cycle);
+    assert_eq!(
+        rt_cycle.notify_power_source(PowerSourceKind::Battery),
+        Some(PowerMode::Quiet)
+    );
+    let cycled = rt_cycle.handle_command(env(1, None, HardwareCommand::CyclePowerMode));
+    assert_eq!(cycled.outcome, CommandOutcome::Applied);
+    assert_eq!(
+        cycled.verified_readback,
+        Some(serde_json::to_value(PowerMode::Performance).unwrap())
+    );
 }
