@@ -6,6 +6,7 @@
 
 pub mod atomic;
 pub mod dpapi;
+pub mod json_schema;
 pub mod lighting_doc;
 pub mod logger;
 pub mod schema;

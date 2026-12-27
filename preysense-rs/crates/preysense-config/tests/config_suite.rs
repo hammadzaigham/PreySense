@@ -15,6 +15,9 @@ use preysense_config::atomic::{
 use preysense_config::dpapi::{
     CredentialCache, SecretString, protect_to_base64, unprotect_from_base64,
 };
+use preysense_config::json_schema::{
+    generate_v5_json_schema, generate_v5_json_schema_pretty, validate_v5_document,
+};
 use preysense_config::lighting_doc::{
     LightBarMode, LightBarRequest, LightingAnimation, LightingAnimationFrame, LightingDocument,
     LightingDocumentStore, LightingProfile, safe_json_path,
@@ -1284,4 +1287,415 @@ fn logger_flush_does_not_hang_on_queue_overflow() {
         "flush must complete promptly even after queue overflow"
     );
     logger.shutdown();
+}
+
+#[test]
+fn v5_json_schema_file_matches_generator_byte_for_byte_and_enforces_contracts() {
+    let schema_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("preysense.v5.schema.json");
+    let on_disk = fs::read_to_string(&schema_path).expect("read preysense.v5.schema.json");
+    let generated = generate_v5_json_schema_pretty();
+    assert_eq!(
+        on_disk.as_bytes(),
+        generated.as_bytes(),
+        "preysense.v5.schema.json drifted from generate_v5_json_schema_pretty()"
+    );
+
+    let schema = generate_v5_json_schema();
+    assert_eq!(
+        schema["$schema"],
+        "https://json-schema.org/draft/2020-12/schema"
+    );
+    assert_eq!(schema["required"], json!(["SchemaVersion"]));
+    assert_eq!(schema["properties"]["SchemaVersion"]["const"], 5);
+    assert_eq!(schema["additionalProperties"], true);
+    assert!(
+        schema["$defs"]["GamesSection"]["properties"]["SteamGridDbApiKey"]
+            .get("not")
+            .is_some(),
+        "Games.SteamGridDbApiKey must be explicitly forbidden"
+    );
+    assert!(
+        schema["$defs"]["GamesSection"]["patternProperties"]
+            .as_object()
+            .is_some_and(|m| m.values().all(|v| v == &Value::Bool(false))),
+        "case-insensitive SteamGridDbApiKey pattern must be forbidden"
+    );
+
+    // Every struct WITH #[serde(flatten)] pub extra allows additionalProperties;
+    // every struct WITHOUT it forbids additionalProperties.
+    let defs = schema["$defs"].as_object().expect("$defs object");
+    for open_def in [
+        "GeneralPreferences",
+        "DisplayPreferences",
+        "BatteryPreferences",
+        "HotkeyPreferences",
+        "OverlayPreferences",
+        "ProfilesSection",
+        "ModeProfile",
+        "ModeTuningProfile",
+        "ModeFanProfile",
+        "FactoryModeRecord",
+        "CalibrationSection",
+        "SessionSection",
+        "GameProfile",
+        "GamesSection",
+        "LightingSection",
+        "KeyboardLightingConfig",
+        "CoverLightingConfig",
+        "DeviceLightingConfig",
+    ] {
+        assert_eq!(
+            defs[open_def]["additionalProperties"], true,
+            "{open_def} has serde(flatten) extra and must allow additionalProperties"
+        );
+    }
+    for closed_def in [
+        "ApplicationPalette",
+        "PredatorShortcutKeys",
+        "OverlaySlot",
+        "CpuThermalLimitBaseline",
+        "CpuThermalLimitSettings",
+        "CompactFanCurveTable",
+        "CompactFanPointTable",
+        "CompactNativeStageTable",
+        "CalibrationProvenance",
+        "FanCalibrationRecord",
+        "ProcessorPolicyOwnedValueState",
+        "ProcessorPolicySnapshotEntryState",
+        "ProcessorPolicySnapshotState",
+        "IntelEpoOverrideState",
+    ] {
+        assert_eq!(
+            defs[closed_def]["additionalProperties"], false,
+            "{closed_def} has no serde(flatten) extra and must forbid additionalProperties"
+        );
+    }
+
+    // Confirm user PL1/PL2 bounds are 5..=250 while Calibration factory bounds are 5..=1000.
+    let user_pl1 = &defs["ModeTuningProfile"]["properties"]["CpuPl1Watts"]["oneOf"][0];
+    assert_eq!(user_pl1["minimum"], 5);
+    assert_eq!(user_pl1["maximum"], 250);
+    let game_pl2 = &defs["GameProfile"]["properties"]["CpuPl2Watts"];
+    assert_eq!(game_pl2["minimum"], 5);
+    assert_eq!(game_pl2["maximum"], 250);
+    assert_eq!(
+        defs["CalibrationSection"]["properties"]["FactoryStaticCpuPl2Watts"]["maximum"],
+        1000
+    );
+    assert_eq!(
+        defs["FactoryModeRecord"]["properties"]["CpuPl2Watts"]["maximum"],
+        1000
+    );
+}
+
+#[test]
+fn validate_v5_document_accepts_default_customized_and_migrated_v4_docs() {
+    // 1. Default sparse v5 document.
+    let default_val: Value =
+        serde_json::from_str(&PreySenseConfigV5::default().to_pretty_json().unwrap()).unwrap();
+    let errs = validate_v5_document(&default_val);
+    assert!(errs.is_empty(), "default v5 errors: {errs:?}");
+
+    // 2. Customized sparse v5 document covering all sections, compact tables,
+    //    SparseOverride states, >250 W factory calibrations, and extension fields.
+    let mut cfg = PreySenseConfigV5::default();
+    cfg.extra
+        .insert("CustomRootExtension".to_owned(), json!({ "enabled": true }));
+    cfg.general.language = "tr-TR".to_owned();
+    cfg.general.theme = ApplicationTheme::Nord;
+    cfg.general.custom_theme = Some(application_palette(ApplicationTheme::Nord, None));
+    cfg.display.lcd_overdrive_supported = SparseField::Null;
+    cfg.battery.usb_power_off_charging_cutoff_percent = 20;
+    cfg.hotkeys.dashboard = SparseField::Value("Ctrl+Alt+D".to_owned());
+    cfg.overlay.theme = OverlayTheme::Amber;
+    cfg.profiles.balanced.tuning.cpu_pl1_watts = SparseOverride::Value(85);
+    cfg.profiles.balanced.tuning.cpu_pl2_watts = SparseOverride::Disabled;
+    cfg.profiles.balanced.tuning.tau_seconds = SparseOverride::ExplicitNull;
+    cfg.profiles.balanced.tuning.cpu_p_core_max_frequency_mhz = SparseOverride::Value(0);
+    cfg.profiles.balanced.tuning.windows_power_mode =
+        SparseOverride::Value(preysense_config::schema::WindowsPowerMode::Performance);
+    cfg.profiles.balanced.fan.software_curve = Some(
+        pack_software_curve(&[
+            V4SoftwareCoolingPoint {
+                cpu_temp_c: 45,
+                gpu_temp_c: 40,
+                cooling_percent: 0,
+                gpu_cooling_percent: None,
+                cpu_target_rpm: Some(0),
+                gpu_target_rpm: Some(0),
+            },
+            V4SoftwareCoolingPoint {
+                cpu_temp_c: 75,
+                gpu_temp_c: 70,
+                cooling_percent: 0,
+                gpu_cooling_percent: None,
+                cpu_target_rpm: Some(4200),
+                gpu_target_rpm: Some(4000),
+            },
+        ])
+        .unwrap(),
+    );
+    cfg.profiles.eco.fan.software_curve = Some(
+        pack_software_curve(&[V4SoftwareCoolingPoint {
+            cpu_temp_c: 50,
+            gpu_temp_c: 48,
+            cooling_percent: 35,
+            gpu_cooling_percent: Some(50),
+            cpu_target_rpm: None,
+            gpu_target_rpm: None,
+        }])
+        .unwrap(),
+    );
+    cfg.profiles.quiet.fan.unified_native_points =
+        Some(preysense_config::schema::CompactFanPointTable {
+            columns: [
+                "TempC".to_owned(),
+                "BoostPct".to_owned(),
+                "TargetRpm".to_owned(),
+            ],
+            rows: vec![[50, 20, -1], [75, 65, 4200]],
+        });
+    cfg.profiles.performance.fan.native_stages = Some(pack_native_stages(
+        &[V4NativeEcStage {
+            cpu_rise_c: 50,
+            cpu_fall_c: 0,
+            gpu_rise_c: 48,
+            gpu_fall_c: 0,
+            cpu_target_rpm: 2400,
+            gpu_target_rpm: 2200,
+            transition_counter: 3,
+            filter_enabled: true,
+        }],
+        Some(5600),
+        Some(5400),
+    ));
+    cfg.profiles.turbo.fan.native_stages = Some(pack_native_stages(&[], Some(5800), Some(5600)));
+    cfg.calibration.factory_static_cpu_pl1_watts = Some(140);
+    cfg.calibration.factory_static_cpu_pl2_watts = Some(280);
+    cfg.calibration.provenance.model = Some("SYNTH-MODEL".to_owned());
+    for core in ["Quiet", "Balanced", "Performance", "Turbo"] {
+        cfg.calibration.factory_defaults.insert(
+            core.to_owned(),
+            preysense_config::schema::FactoryModeRecord {
+                cpu_pl1_watts: Some(110),
+                cpu_pl2_watts: Some(280),
+                tau_seconds: Some(56),
+                ..Default::default()
+            },
+        );
+    }
+    cfg.session.intel_epo_override = Some(preysense_config::schema::IntelEpoOverrideState {
+        source_driver_store_path: "oem.inf".to_owned(),
+        source_oem_sha256: "abc".to_owned(),
+        generated_override_sha256: "def".to_owned(),
+        had_pre_existing_external_override: false,
+        pre_existing_external_override_base64: None,
+        pending_apply: false,
+    });
+    cfg.games.steam_grid_db_api_key_protected = Some("AQAA-SYNTHETIC".to_owned());
+    cfg.games
+        .profiles
+        .push(preysense_config::schema::GameProfile {
+            id: "00000000-0000-4000-8000-000000000099".to_owned(),
+            executable_path: "demo.exe".to_owned(),
+            display_name: "Demo".to_owned(),
+            power_mode: 5,
+            enabled: true,
+            is_favorite: false,
+            date_added_utc: None,
+            last_played_utc: None,
+            apply_fan_override: false,
+            fan_mode: preysense_contracts::FanControlMode::Custom,
+            apply_cpu_limits: true,
+            cpu_pl1_watts: Some(90),
+            cpu_pl2_watts: Some(250),
+            tau_seconds: Some(56),
+            apply_gpu_limits: false,
+            gpu_power_cap_watts: None,
+            apply_cpu_boost: false,
+            cpu_boost_mode: Some(2),
+            apply_cpu_processor_policy: false,
+            cpu_p_core_max_frequency_mhz: None,
+            cpu_e_core_max_frequency_mhz: None,
+            runtime_executables: vec![],
+            launch_target: None,
+            launch_arguments: None,
+            working_directory: None,
+            run_as_administrator: false,
+            steam_app_id: None,
+            store: Some(GameStorePlatform::Steam),
+            store_id: None,
+            install_directory: None,
+            custom_artwork_path: None,
+            cached_artwork_path: None,
+            cached_landscape_artwork_path: None,
+            extra: serde_json::Map::new(),
+        });
+    cfg.lighting
+        .power_mode_colors
+        .insert("01".to_owned(), "#22CCAA".to_owned());
+    let mut led_colors = BTreeMap::new();
+    led_colors.insert(0, "#00AEC7".to_owned());
+    led_colors.insert(4095, "#FF0080".to_owned());
+    cfg.lighting.devices.insert(
+        "dev-0".to_owned(),
+        preysense_config::schema::DeviceLightingConfig {
+            led_colors,
+            ..Default::default()
+        },
+    );
+    cfg.normalize_and_validate()
+        .expect("customized v5 normalizes");
+    let custom_val: Value = serde_json::from_str(&cfg.to_pretty_json().unwrap()).unwrap();
+    let errs = validate_v5_document(&custom_val);
+    assert!(errs.is_empty(), "customized v5 errors: {errs:?}");
+
+    // 3. v4-migrated sparse v5 document.
+    let dir = TempDir::new("validate-migrated-v5");
+    let cfg_path = dir.path().join(CONFIG_FILE_NAME);
+    fs::write(&cfg_path, build_synthetic_full_v4_json()).expect("write synthetic v4");
+    let (migrated, report) = load_or_migrate_file(&cfg_path).expect("migrate v4");
+    assert!(report.is_some());
+    let migrated_val: Value =
+        serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+    let errs = validate_v5_document(&migrated_val);
+    assert!(errs.is_empty(), "migrated v5 errors: {errs:?}");
+    assert_eq!(migrated.calibration.factory_static_cpu_pl2_watts, Some(280));
+}
+
+#[test]
+fn validate_v5_document_rejects_violations() {
+    // Future SchemaVersion 6.
+    let errs = validate_v5_document(&json!({ "SchemaVersion": 6 }));
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("SchemaVersion") && e.contains('6')),
+        "expected SchemaVersion 6 error, got: {errs:?}"
+    );
+
+    // Duplicate case-insensitive SchemaVersion.
+    let errs = validate_v5_document(&json!({ "SchemaVersion": 5, "schemaVersion": 5 }));
+    assert!(errs.iter().any(|e| e.contains("duplicate")));
+
+    // Plaintext SteamGridDbApiKey (exact, case-variant, and even null).
+    for key in ["SteamGridDbApiKey", "steamGridDbApiKey"] {
+        let doc = json!({
+            "SchemaVersion": 5,
+            "Games": { key: "secret-key" }
+        });
+        let errs = validate_v5_document(&doc);
+        assert!(
+            errs.iter().any(|e| e.contains("SteamGridDbApiKey")),
+            "expected plaintext key error for {key}, got: {errs:?}"
+        );
+    }
+    let errs = validate_v5_document(&json!({
+        "SchemaVersion": 5,
+        "Games": { "SteamGridDbApiKey": null }
+    }));
+    assert!(errs.iter().any(|e| e.contains("SteamGridDbApiKey")));
+
+    // Bad section type, bad enums, user PL1/PL2 out of 5..=250, factory > 1000,
+    // compact table column mismatches, and closed-object extra keys.
+    let bad_doc = json!({
+        "SchemaVersion": 5,
+        "Display": [],
+        "General": {
+            "Theme": "NotATheme",
+            "CustomTheme": {
+                "Background": "#000000",
+                "Surface": "#111111",
+                "Control": "#222222",
+                "Text": "#FFFFFF",
+                "Secondary": "#CCCCCC",
+                "Border": "#333333",
+                "Accent": "#00AEC7",
+                "Extra": true
+            }
+        },
+        "Profiles": {
+            "CustomMethod": "CarrierPigeon",
+            "Balanced": {
+                "Tuning": {
+                    "CpuPl1Watts": 4,
+                    "CpuPl2Watts": 251,
+                    "WindowsPowerMode": "Turbo"
+                },
+                "Fan": {
+                    "ControlMode": "Hyper",
+                    "SoftwareCurve": {
+                        "columns": ["CpuTempC", "GpuTempC", "CpuBoostPct"],
+                        "unit": "BoostPercent",
+                        "rows": [[50, 50, 120, 50]],
+                        "extra": 1
+                    },
+                    "UnifiedNativePoints": {
+                        "Columns": ["TempC", "BoostPct"],
+                        "Rows": [[50, 20]]
+                    },
+                    "NativeStages": {
+                        "layout_id": "discovery_12",
+                        "columns": ["a", "b", "c"],
+                        "rows": [[1, 2, 3]],
+                        "cpu_ceiling_rpm": null,
+                        "gpu_ceiling_rpm": null
+                    }
+                }
+            }
+        },
+        "Calibration": {
+            "FactoryStaticCpuPl1Watts": 140,
+            "FactoryStaticCpuPl2Watts": 1200
+        },
+        "Games": {
+            "Profiles": [
+                {
+                    "PowerMode": 99,
+                    "FanMode": "Silent",
+                    "Store": "Origin",
+                    "CpuPl2Watts": 280
+                }
+            ]
+        },
+        "Lighting": {
+            "Devices": {
+                "d0": {
+                    "LedColors": {
+                        "00": "#00AEC7",
+                        "4096": "#FF0080"
+                    }
+                }
+            }
+        }
+    });
+    let errs = validate_v5_document(&bad_doc);
+    for needle in [
+        "Display: must be a JSON object",
+        "General.Theme",
+        "General.CustomTheme.Extra",
+        "Profiles.CustomMethod",
+        "Profiles.Balanced.Tuning.CpuPl1Watts",
+        "Profiles.Balanced.Tuning.CpuPl2Watts",
+        "Profiles.Balanced.Tuning.WindowsPowerMode",
+        "Profiles.Balanced.Fan.ControlMode",
+        "SoftwareCurve.extra",
+        "SoftwareCurve.columns",
+        "SoftwareCurve.rows[0]: target values",
+        "UnifiedNativePoints.Columns",
+        "UnifiedNativePoints.Rows[0]: expected 3 columns",
+        "NativeStages.columns",
+        "NativeStages.rows[0]: expected 8 columns",
+        "Calibration.FactoryStaticCpuPl2Watts",
+        "Games.Profiles[0].PowerMode",
+        "Games.Profiles[0].FanMode",
+        "Games.Profiles[0].Store",
+        "Games.Profiles[0].CpuPl2Watts",
+        "LedColors.00",
+        "LedColors.4096",
+    ] {
+        assert!(
+            errs.iter().any(|e| e.contains(needle)),
+            "missing expected error containing '{needle}' in: {errs:#?}"
+        );
+    }
 }
