@@ -43,11 +43,11 @@ PreySense 主要基于 **Acer Predator Helios Neo 16S AI (PHN16S-71)** 开发与
 
 ## 界面预览
 
-### 散热与风扇
+### 性能与系统
 
-| 软件风扇曲线 | 固件原生风扇曲线 | 高级阶段编辑器 |
+| 性能调校 | 监控浮窗设置 | 设置 |
 | :---: | :---: | :---: |
-| <img src="pics/v3.4.8.2/Fans-Software-Custom.png" alt="软件风扇曲线" width="260"> | <img src="pics/v3.4.8.2/Fans-Firmware.png" alt="固件原生风扇曲线" width="260"> | <img src="pics/v3.4.8.2/Fans-Advanced-Stage-Editor.png" alt="高级阶段编辑器" width="260"> |
+| <img src="pics/v3.4.8.2/Tuning.png" alt="性能调校" width="260"> | <img src="pics/v3.4.8.2/Overlay-Settings.png" alt="监控浮窗设置" width="260"> | <img src="pics/v3.4.8.2/Settings.png" alt="设置" width="260"> |
 
 ### 游戏
 
@@ -55,11 +55,11 @@ PreySense 主要基于 **Acer Predator Helios Neo 16S AI (PHN16S-71)** 开发与
 | :---: | :---: | :---: |
 | <img src="pics/v3.4.8.2/Games.png" alt="游戏库" width="260"> | <img src="pics/v3.4.8.2/Game-Launcher.png" alt="游戏启动器" width="260"> | <img src="pics/v3.4.8.2/Game-Tuning.png" alt="游戏独立调校" width="260"> |
 
-### 性能与系统
+### 散热与风扇
 
-| 性能调校 | 监控浮窗设置 | 设置 |
+| 软件风扇曲线 | 固件原生风扇曲线 | 高级阶段编辑器 |
 | :---: | :---: | :---: |
-| <img src="pics/v3.4.8.2/Tuning.png" alt="性能调校" width="260"> | <img src="pics/v3.4.8.2/Overlay-Settings.png" alt="监控浮窗设置" width="260"> | <img src="pics/v3.4.8.2/Settings.png" alt="设置" width="260"> |
+| <img src="pics/v3.4.8.2/Fans-Software-Custom.png" alt="软件风扇曲线" width="260"> | <img src="pics/v3.4.8.2/Fans-Firmware.png" alt="固件原生风扇曲线" width="260"> | <img src="pics/v3.4.8.2/Fans-Advanced-Stage-Editor.png" alt="高级阶段编辑器" width="260"> |
 
 ### 灯光与主题
 

@@ -43,11 +43,11 @@ No installer is required. Settings live in `preysense.json` beside `PreySense.ex
 
 ## Screenshots
 
-### Cooling
+### Performance & System
 
-| Software fan curve | Firmware fan curve | Advanced Stage Editor |
+| Power &amp; Tuning | Metrics Overlay | Settings |
 | :---: | :---: | :---: |
-| <img src="pics/v3.4.8.2/Fans-Software-Custom.png" alt="Software fan curve" width="260"> | <img src="pics/v3.4.8.2/Fans-Firmware.png" alt="Firmware fan curve" width="260"> | <img src="pics/v3.4.8.2/Fans-Advanced-Stage-Editor.png" alt="Advanced Stage Editor" width="260"> |
+| <img src="pics/v3.4.8.2/Tuning.png" alt="Tuning" width="260"> | <img src="pics/v3.4.8.2/Overlay-Settings.png" alt="Metrics overlay settings" width="260"> | <img src="pics/v3.4.8.2/Settings.png" alt="Settings" width="260"> |
 
 ### Games
 
@@ -55,11 +55,11 @@ No installer is required. Settings live in `preysense.json` beside `PreySense.ex
 | :---: | :---: | :---: |
 | <img src="pics/v3.4.8.2/Games.png" alt="Games library with 15 covers" width="260"> | <img src="pics/v3.4.8.2/Game-Launcher.png" alt="Game Launcher with six complete covers" width="260"> | <img src="pics/v3.4.8.2/Game-Tuning.png" alt="Per-game tuning for Cyberpunk 2077" width="260"> |
 
-### Performance & System
+### Cooling
 
-| Power &amp; Tuning | Metrics Overlay | Settings |
+| Software fan curve | Firmware fan curve | Advanced Stage Editor |
 | :---: | :---: | :---: |
-| <img src="pics/v3.4.8.2/Tuning.png" alt="Tuning" width="260"> | <img src="pics/v3.4.8.2/Overlay-Settings.png" alt="Metrics overlay settings" width="260"> | <img src="pics/v3.4.8.2/Settings.png" alt="Settings" width="260"> |
+| <img src="pics/v3.4.8.2/Fans-Software-Custom.png" alt="Software fan curve" width="260"> | <img src="pics/v3.4.8.2/Fans-Firmware.png" alt="Firmware fan curve" width="260"> | <img src="pics/v3.4.8.2/Fans-Advanced-Stage-Editor.png" alt="Advanced Stage Editor" width="260"> |
 
 ### Lighting &amp; Themes
 
