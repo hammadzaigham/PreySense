@@ -19,12 +19,11 @@ use preysense_platform::windows::Win32::Graphics::Direct2D::{
     D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LINE_JOIN_ROUND,
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
-    D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE,
-    D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
-    D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory,
-    ID2D1DCRenderTarget, ID2D1Factory, ID2D1Factory1, ID2D1HwndRenderTarget,
-    ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1RenderTarget, ID2D1SolidColorBrush,
-    ID2D1StrokeStyle,
+    D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
+    D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory,
+    ID2D1Factory1, ID2D1HwndRenderTarget, ID2D1LinearGradientBrush, ID2D1PathGeometry,
+    ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
 };
 use preysense_platform::windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
@@ -1096,11 +1095,11 @@ impl DashboardRenderer {
             r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
             pixelFormat: D2D1_PIXEL_FORMAT {
                 format: preysense_platform::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-                alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
             },
             dpiX: dpi.dpi_x as f32,
             dpiY: dpi.dpi_y as f32,
-            usage: D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE,
+            usage: D2D1_RENDER_TARGET_USAGE_NONE,
             minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
         };
         // SAFETY: Creates a transient DC render target bound to the `WM_PRINTCLIENT` HDC.
@@ -1114,7 +1113,7 @@ impl DashboardRenderer {
         // SAFETY: `hdc` is a valid GDI DC supplied by `WM_PRINTCLIENT` with client rect `rc`.
         unsafe {
             dc_target.BindDC(hdc, &rc)?;
-            dc_target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+            dc_target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         }
         let round_props = D2D1_STROKE_STYLE_PROPERTIES {
             startCap: D2D1_CAP_STYLE_ROUND,
@@ -1981,5 +1980,77 @@ mod tests {
         assert_eq!(m_uniform, m_uniform_again);
         assert_eq!(cache.cached_layout_count(), 2);
         assert!(m_default.width > 0.0 && m_uniform.height > 0.0);
+    }
+
+    #[test]
+    fn print_dc_renders_non_uniform_direct2d_pixels() {
+        use preysense_platform::windows::Win32::Graphics::Gdi::{
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection,
+            DIB_RGB_COLORS, DeleteDC, DeleteObject, SelectObject,
+        };
+
+        let w = 64i32;
+        let h = 64i32;
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = core::ptr::null_mut();
+        // SAFETY: Creates a 64x64 32-bpp BGRA memory DIB section and compatible DC for testing.
+        let (hdc, hbmp, old) = unsafe {
+            let hdc = CreateCompatibleDC(None);
+            assert!(!hdc.is_invalid());
+            let hbmp =
+                CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
+            let old = SelectObject(hdc, hbmp.into());
+            (hdc, hbmp, old)
+        };
+
+        let mut renderer = DashboardRenderer::new(RendererBackendMode::Software);
+        renderer.set_print_dc(Some(hdc));
+        let draw_res = renderer.render_frame(
+            HWND::default(),
+            PxSize {
+                width: w,
+                height: h,
+            },
+            DpiScale::STANDARD,
+            false,
+            Rgba::from_rgb(0x18, 0x1A, 0x1D),
+            |canvas| {
+                canvas.fill_rounded_rect(
+                    DipRect::new(8.0, 8.0, 48.0, 48.0),
+                    6.0,
+                    Rgba::from_rgb(0x00, 0xAE, 0xC7),
+                )
+            },
+        );
+        renderer.set_print_dc(None);
+        assert!(draw_res.is_ok(), "BindDC render failed: {draw_res:?}");
+
+        // SAFETY: `bits` points to `w * h * 4` valid BGRA bytes owned by `hbmp` until deleted.
+        let (corner, center) = unsafe {
+            let slice = core::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize);
+            let corner = [slice[0], slice[1], slice[2]];
+            let mid = ((32 * w + 32) * 4) as usize;
+            let center = [slice[mid], slice[mid + 1], slice[mid + 2]];
+            let _ = SelectObject(hdc, old);
+            let _ = DeleteObject(hbmp.into());
+            let _ = DeleteDC(hdc);
+            (corner, center)
+        };
+        assert_ne!(
+            corner, center,
+            "center cyan rect must differ from background"
+        );
+        assert_eq!(center, [0xC7, 0xAE, 0x00]); // BGRA for #00AEC7
     }
 }
