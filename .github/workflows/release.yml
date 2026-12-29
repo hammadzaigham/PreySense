@@ -25,7 +25,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Verify draft authorization
@@ -36,10 +36,10 @@ jobs:
           [xml]$props = Get-Content Directory.Build.props
           $version = $props.Project.PropertyGroup.Version
           if ($env:AUTHORIZATION -cne "stage v$version") { throw 'Draft authorization did not match.' }
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/packages.lock.json', 'global.json') }}
@@ -47,7 +47,7 @@ jobs:
       - name: Run full Release tests
         if: inputs.full_validation
         run: dotnet test PreySense.slnx -c Release --nologo --blame-hang-timeout 30s --logger "trx;LogFilePrefix=release-tests" --results-directory test-results
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         if: inputs.full_validation
         with:
           python-version: '3.12'
@@ -63,7 +63,7 @@ jobs:
           $tests = @(Get-ChildItem test-results -Filter '*.trx')
           if (!$tests) { throw 'Release tests did not produce TRX evidence.' }
           $tests | Copy-Item -Destination dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: production-candidate
           path: |
@@ -78,10 +78,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: production-candidate
           path: dist
