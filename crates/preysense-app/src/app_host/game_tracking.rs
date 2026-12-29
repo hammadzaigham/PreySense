@@ -211,21 +211,23 @@ impl AppRuntimeCore {
             hook.watch_process_exit(None);
             return;
         }
-        if self
-            .game_tracking
-            .retry_at
-            .is_some_and(|due| due > Instant::now())
-        {
+        let now = Instant::now();
+        if self.game_tracking.retry_at.is_some_and(|due| due > now) {
             return;
         }
         let pid = self.game_session.process_id();
-        if self
+        let watched = self
             .game_session
             .process_start_time_unix_ms()
-            .is_some_and(|started| hook.watch_process_exit(Some((pid, started))))
-        {
+            .is_some_and(|started| hook.watch_process_exit(Some((pid, started))));
+        let alive = !watched && self.active_game_alive();
+        self.apply_game_wait_result(watched, alive, now);
+    }
+
+    fn apply_game_wait_result(&mut self, watched: bool, alive: bool, now: Instant) {
+        if watched {
             self.game_tracking.retry_at = None;
-        } else if !self.active_game_alive() {
+        } else if !alive {
             self.seek_game_replacement();
         } else {
             // Protected/anti-cheat games can deny PROCESS_SYNCHRONIZE while still
@@ -236,7 +238,7 @@ impl AppRuntimeCore {
                     "Game exit wait unavailable; falling back to periodic liveness check.",
                 );
             }
-            self.game_tracking.retry_at = Some(Instant::now() + Duration::from_secs(1));
+            self.game_tracking.retry_at = Some(now + Duration::from_secs(1));
         }
     }
 }
@@ -478,6 +480,41 @@ mod tests {
                 .as_deref(),
             Some("2023-11-14T22:13:20.125Z")
         );
+
+        core.shutdown();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn failed_exit_wait_keeps_alive_game_active_and_only_exits_when_gone() {
+        let (mut core, dir, event) = fixture(true);
+        core.handle_foreground_activation(&event);
+        assert_eq!(core.game_session.phase(), GameSessionPhase::Active);
+
+        let t0 = Instant::now();
+        // First failure while process is alive: keep active, schedule 1s fallback.
+        core.apply_game_wait_result(false, true, t0);
+        assert_eq!(core.game_session.phase(), GameSessionPhase::Active);
+        assert!(core.game_tracking.replacement.is_none());
+        assert_eq!(core.game_tracking.retry_at, Some(t0 + Duration::from_secs(1)));
+
+        // Repeated failure while process is still alive must NOT tear down the session.
+        let t1 = t0 + Duration::from_secs(1);
+        core.apply_game_wait_result(false, true, t1);
+        assert_eq!(core.game_session.phase(), GameSessionPhase::Active);
+        assert!(core.game_tracking.replacement.is_none());
+        assert_eq!(core.game_tracking.retry_at, Some(t1 + Duration::from_secs(1)));
+
+        // If watch registration later succeeds, clear fallback timer.
+        core.apply_game_wait_result(true, true, t1 + Duration::from_secs(1));
+        assert_eq!(core.game_tracking.retry_at, None);
+        assert_eq!(core.game_session.phase(), GameSessionPhase::Active);
+
+        // Failure while process is no longer alive initiates replacement/exit handling.
+        core.apply_game_wait_result(false, true, t1);
+        core.apply_game_wait_result(false, false, t1 + Duration::from_secs(1));
+        assert_eq!(core.game_tracking.retry_at, None);
+        assert!(core.game_tracking.replacement.is_some());
 
         core.shutdown();
         let _ = std::fs::remove_dir_all(dir);

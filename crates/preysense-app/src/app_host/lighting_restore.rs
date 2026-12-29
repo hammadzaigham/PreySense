@@ -327,7 +327,7 @@ impl AppRuntimeCore {
                 let Some(host) = self.lighting_host.as_ref() else {
                     return;
                 };
-                if host.in_flight_elapsed_ms(0).is_some() {
+                if host.restore_work_pending() {
                     let since = busy_since.unwrap_or(now);
                     if now < since + DISCOVERY_LIMIT {
                         self.lighting_restore.phase = Phase::Recovering {
@@ -346,7 +346,8 @@ impl AppRuntimeCore {
                     );
                     return;
                 }
-                let mut error = self.lighting_restore.host_error.take();
+                // The worker may have finished after the initial error check above.
+                let mut error = host.take_error().or(self.lighting_restore.host_error.take());
                 if error.is_none() && continuous && !host.is_continuous_effect_active() {
                     error = Some("software lighting effect is not running".to_owned());
                 }
@@ -2457,7 +2458,9 @@ mod tests {
             let target = self.rec.status_reads.load(Ordering::Acquire) + 1;
             assert!(host.submit(LightingHostCommand::RefreshBacklightStatus));
             let deadline = Instant::now() + Duration::from_secs(5);
-            while self.rec.status_reads.load(Ordering::Acquire) < target {
+            while self.rec.status_reads.load(Ordering::Acquire) < target
+                || host.restore_work_pending()
+            {
                 assert!(Instant::now() < deadline, "lighting host did not drain");
                 std::thread::sleep(Duration::from_millis(5));
             }

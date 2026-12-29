@@ -257,7 +257,7 @@ fn software_points_to_graph_points(
     points: &[SoftwareCoolingPoint],
     gpu: bool,
 ) -> Vec<FanGraphPoint> {
-    points
+    let mut graph: Vec<_> = points
         .iter()
         .enumerate()
         .map(|(i, pt)| {
@@ -265,7 +265,43 @@ fn software_points_to_graph_points(
             let value = pt.target_rpm(gpu).unwrap_or_else(|| pt.demand(gpu)).max(0);
             FanGraphPoint::software(i as i32, temp, value)
         })
-        .collect()
+        .collect();
+    // Generated absolute-RPM rows repeat the shorter channel's final target
+    // to pair it with the remaining stages on the other sensor.
+    if points.first().is_some_and(|p| p.target_rpm(gpu).is_some()) {
+        trim_stage_padding(&mut graph);
+    }
+    graph
+}
+
+fn trim_stage_padding(points: &mut Vec<FanGraphPoint>) {
+    while points.len() > 2 {
+        let last = points[points.len() - 1];
+        let prev = points[points.len() - 2];
+        if last.value != prev.value || last.temperature_c != prev.temperature_c + 1 {
+            break;
+        }
+        points.pop();
+    }
+}
+
+/// Align the runtime stages without adding handles to the editor.
+pub(crate) fn pair_software_stages(curve: &mut Vec<(i32, i32)>, count: usize) {
+    while curve.len() < count {
+        let Some(&(temp, rpm)) = curve.last() else { return };
+        if temp < 126 {
+            curve.push((temp + 1, rpm));
+        } else if let Some(i) = curve.windows(2).position(|w| w[1].0 - w[0].0 > 1) {
+            let (a, x) = curve[i];
+            let (b, y) = curve[i + 1];
+            let step = (f64::from(y - x) / f64::from(b - a)).round() as i32;
+            curve.insert(i + 1, (a + 1, x + step));
+        } else if curve[0].0 > 0 {
+            curve.insert(0, (curve[0].0 - 1, curve[0].1));
+        } else {
+            break;
+        }
+    }
 }
 
 /// Renders `FanCurveCanvas` with clean uniform RPM Y-axis ticks (preserving `max_y` ceiling)
@@ -1069,6 +1105,29 @@ impl FanCurveView {
         &self,
         fan: &preysense_config::schema::ModeFanProfile,
     ) -> [Vec<FanGraphPoint>; 2] {
+        let mut graphs = self.software_rows(fan);
+        if fan.software_curve.is_some()
+            && let Some(value) = fan.extra.get("SoftwareCurveAnchors")
+            && let Ok((gpu, temps)) = serde_json::from_value::<(bool, Vec<i32>)>(value.clone())
+        {
+            let graph = &mut graphs[usize::from(gpu)];
+            if !temps.is_empty() && temps.len() < graph.len()
+                && temps.windows(2).all(|w| w[0] < w[1])
+                && temps.iter().all(|t| graph.binary_search_by_key(t, |p| p.temperature_c).is_ok())
+            {
+                graph.retain(|p| temps.binary_search(&p.temperature_c).is_ok());
+                for (i, p) in graph.iter_mut().enumerate() {
+                    p.stage = i as i32;
+                }
+            }
+        }
+        graphs
+    }
+
+    fn software_rows(
+        &self,
+        fan: &preysense_config::schema::ModeFanProfile,
+    ) -> [Vec<FanGraphPoint>; 2] {
         if let Some(table) = fan.software_curve.as_ref()
             && let Ok(points) = preysense_config::schema::unpack_software_curve(table)
             && !points.is_empty()
@@ -1110,7 +1169,7 @@ impl FanCurveView {
                 .all(|p| p.cpu_target_rpm.is_some() && p.gpu_target_rpm.is_some())
             {
                 return [false, true].map(|gpu| {
-                    points
+                    let mut graph: Vec<_> = points
                         .iter()
                         .enumerate()
                         .map(|(i, p)| {
@@ -1125,7 +1184,24 @@ impl FanCurveView {
                                 i32::from(rpm.unwrap()),
                             )
                         })
-                        .collect()
+                        .collect();
+                    if let Some(table) = self.factory_table.as_ref()
+                        && !table.layout.uses_factory_boost()
+                        && !fan.extra.contains_key("SoftwareCurveAnchors")
+                    {
+                        let stages = table.get_editable_control_temperatures(gpu).len();
+                        let paired = table.get_editable_control_temperatures(!gpu).len();
+                        if graph.len() == paired && stages < paired && stages >= 2 {
+                            let last = graph[stages - 1];
+                            if graph[stages..].iter().enumerate().all(|(i, p)| {
+                                p.temperature_c == last.temperature_c + i as i32 + 1
+                                    && p.value == last.value
+                            }) {
+                                graph.truncate(stages);
+                            }
+                        }
+                    }
+                    graph
                 });
             }
             if let Some(factory) = self.factory_table.as_ref() {
@@ -1279,84 +1355,22 @@ impl FanCurveView {
             .push(HwViewAction::OpenNativeEcStageEditor);
     }
 
-    fn paired_canvases(&mut self) -> (&mut FanCurveCanvas, &mut FanCurveCanvas) {
-        match self.sensor_tab {
-            FanSensorTab::Cpu => (&mut self.cpu_canvas, &mut self.gpu_canvas),
-            FanSensorTab::Gpu => (&mut self.gpu_canvas, &mut self.cpu_canvas),
-        }
-    }
-
-    // The coordinator pairs CPU and GPU by row. Insert into the same slot
-    // on both graphs and interpolate the unedited fan's existing curve.
     pub fn add_software_point(&mut self, temp_c: i32, rpm: i32) -> bool {
-        let (active, other) = self.paired_canvases();
-        if active.mode == FanCurveMode::Firmware
-            || other.mode == FanCurveMode::Firmware
-            || !active.can_add
-            || !other.can_add
-            || active.points.len() != other.points.len()
-        {
-            return false;
-        }
-        let temp = temp_c.clamp(0, 100);
-        let i = active.points.partition_point(|p| p.temperature_c < temp);
-        let left = i.checked_sub(1).map(|idx| other.points[idx]);
-        let right = other.points.get(i).copied();
-        let min = left.map_or(0, |p| p.temperature_c + 1);
-        let max = right.map_or(100, |p| p.temperature_c - 1);
-        if min > max {
-            return false;
-        }
-        let t = temp.clamp(min, max);
-        let value = if let Some(table) = &other.discrete_headroom {
-            table.evaluate_curve_rpm(&other.points, t)
-        } else {
-            match (left, right) {
-                (Some(a), Some(b)) => {
-                    let fraction =
-                        (t - a.temperature_c) as f64 / (b.temperature_c - a.temperature_c) as f64;
-                    (a.value as f64 + fraction * (b.value - a.value) as f64).round() as i32
-                }
-                (Some(p), None) | (None, Some(p)) => p.value,
-                (None, None) => 0,
-            }
-        };
-        if !active.add_software_point(temp, rpm.max(0)) {
-            return false;
-        }
-        other.add_software_point(t, value);
-        active.selected_stage = Some(i as i32);
-        other.selected_stage = None;
-        true
+        self.active_canvas_mut().add_software_point(temp_c, rpm.max(0))
     }
 
     pub fn remove_point(&mut self, stage: i32) -> bool {
-        if self.fan_method == FanControlMethod::NativeEc {
-            if !(1..=10).contains(&stage) || !self.active_canvas_mut().remove_point(stage) {
-                return false;
-            }
-            for (i, point) in self.active_canvas_mut().points.iter_mut().enumerate() {
-                point.stage = i as i32;
-            }
-            return true;
-        }
-        let (active, other) = self.paired_canvases();
-        if !other.can_remove || active.points.len() != other.points.len() {
+        if self.fan_method == FanControlMethod::NativeEc && !(1..=10).contains(&stage) {
             return false;
         }
-        let Some(i) = active.points.iter().position(|p| p.stage == stage) else {
-            return false;
-        };
+        let active = self.active_canvas_mut();
         if !active.remove_point(stage) {
             return false;
         }
-        other.points.remove(i);
-        for canvas in [active, other] {
-            canvas.selected_stage = None;
-            canvas.hover_stage = None;
-            for (index, point) in canvas.points.iter_mut().enumerate() {
-                point.stage = index as i32;
-            }
+        active.selected_stage = None;
+        active.hover_stage = None;
+        for (index, point) in active.points.iter_mut().enumerate() {
+            point.stage = index as i32;
         }
         true
     }
@@ -1369,43 +1383,18 @@ impl FanCurveView {
 
     pub fn click_save(&mut self) {
         let curves = self.supports_software_curve || self.supports_native_ec;
-        let (cpu_curve, gpu_curve) = if curves
-            && self.fan_method == FanControlMethod::Software
-            && self.cpu_canvas.points.len() == self.gpu_canvas.points.len()
-        {
-            // Software rows are stored as CPU/GPU pairs, so keep both sides together
-            // even when one temperature lies beyond the plotted range.
-            self.cpu_canvas
-                .points
-                .iter()
-                .zip(&self.gpu_canvas.points)
-                .filter(|(cpu, gpu)| {
-                    (0..=125).contains(&cpu.temperature_c) && (0..=125).contains(&gpu.temperature_c)
+        let collect = |canvas: &FanCurveCanvas| {
+            canvas.points.iter()
+                .filter(|p| curves && if self.fan_method == FanControlMethod::Software {
+                    (0..=126).contains(&p.temperature_c)
+                } else {
+                    canvas.is_plottable(p)
                 })
-                .map(|(cpu, gpu)| {
-                    (
-                        (cpu.temperature_c, cpu.value.max(0)),
-                        (gpu.temperature_c, gpu.value.max(0)),
-                    )
-                })
-                .unzip()
-        } else {
-            let cpu_curve = self
-                .cpu_canvas
-                .points
-                .iter()
-                .filter(|p| curves && self.cpu_canvas.is_plottable(p))
                 .map(|p| (p.temperature_c, p.value.max(0)))
-                .collect();
-            let gpu_curve = self
-                .gpu_canvas
-                .points
-                .iter()
-                .filter(|p| curves && self.gpu_canvas.is_plottable(p))
-                .map(|p| (p.temperature_c, p.value.max(0)))
-                .collect();
-            (cpu_curve, gpu_curve)
+                .collect()
         };
+        let cpu_curve = collect(&self.cpu_canvas);
+        let gpu_curve = collect(&self.gpu_canvas);
         self.pending_actions.push(HwViewAction::SaveFanProfile {
             mode: self.selected_mode,
             fan_mode: self.fan_mode,
@@ -1667,10 +1656,15 @@ impl FanCurveView {
                     0.0
                 };
                 let max_graph_h = (editor.bottom() - pad - graph.y - advanced_reserve).max(160.0);
-                let plot = self.active_canvas().plot_rect(graph);
-                let desired_h = (graph.height + (plot.width - plot.height)).min(max_graph_h);
-                graph.height = desired_h.max(160.0);
+                graph.height = max_graph_h;
             }
+            // Fit the grid after reserving both label gutters. Rendering and
+            // pointer handling share these bounds, including on wide displays.
+            let plot = self.active_canvas().plot_rect(graph);
+            let side = plot.width.min(plot.height);
+            graph.x += (plot.width - side) * 0.5;
+            graph.width -= plot.width - side;
+            graph.height -= plot.height - side;
             (sensors, graph)
         } else {
             (DipRect::ZERO, DipRect::ZERO)
@@ -3670,7 +3664,7 @@ mod tests {
         );
         assert!(v.handle_pointer_down(end, MouseButton::Right, bounds, &ctx));
         assert_eq!(v.cpu_canvas.points.len(), 2);
-        assert_eq!(v.gpu_canvas.points.len(), 2);
+        assert_eq!(v.gpu_canvas.points.len(), 3);
         let new_point = DipPoint::new(
             v.cpu_canvas.temp_to_x(plot, 75),
             v.cpu_canvas.value_to_y(plot, 3400),
@@ -3681,7 +3675,7 @@ mod tests {
         }
         // As in C#, insertion preserves the current curve regardless of pointer height.
         assert_eq!(v.cpu_canvas.points[1], FanGraphPoint::software(1, 75, 4300));
-        assert_eq!(v.gpu_canvas.points[1], FanGraphPoint::software(1, 75, 4000));
+        assert_eq!(v.gpu_canvas.points[1], FanGraphPoint::software(1, 65, 2600));
         click(
             &mut v,
             bounds,
@@ -3742,7 +3736,8 @@ mod tests {
         assert_eq!(view.gpu_canvas.points[0], original);
         assert!(view.handle_key_down(0x2e, &ctx));
         assert_eq!(view.cpu_canvas.points.len(), 1);
-        assert_eq!(view.gpu_canvas.points.len(), 1);
+        assert_eq!(view.gpu_canvas.points.len(), 2);
+        assert_eq!(view.gpu_canvas.points[0], original);
         assert!(view.drain_actions().is_empty());
     }
 
@@ -3921,6 +3916,20 @@ mod tests {
     }
 
     #[test]
+    fn discovery_quiet_shows_only_real_stages_on_each_channel() {
+        use preysense_core::fans::references::DiscoveryFanReference;
+        for group in 0..4 {
+            let table = DiscoveryFanReference::get_factory_table(PowerMode::Quiet.to_wmi_byte(), group).unwrap();
+            let mut view = FanCurveView::new();
+            view.set_factory_table(Some(&table), None);
+            let [cpu, gpu] = view.software_points(&Default::default());
+            assert_eq!(cpu.len(), table.get_editable_control_temperatures(false).len());
+            assert_eq!(gpu.len(), table.get_editable_control_temperatures(true).len());
+            assert!(cpu.len() < gpu.len());
+        }
+    }
+
+    #[test]
     fn default_software_cooling_points_and_clean_rpm_ticks_match_contract() {
         // Generic defaults match C# FanCurveProfile.GenericDefaultTemperatures ([50,60,70,80,90], 0% / 0 RPM).
         let generic = create_default_software_cooling_points(None, None);
@@ -4005,7 +4014,7 @@ mod tests {
     fn embedded_curve_plot_is_square_and_aligned_with_the_sensor_switch() {
         let mut view = FanCurveView::new();
         view.embedded = true;
-        for width in [353.0, 404.0] {
+        for width in [353.0, 404.0, 548.0, 780.0, 1000.0] {
             let right = DipRect::new(480.0, 112.0, width, 580.0);
             view.slots.set(Some(FanSlots {
                 controls: DipRect::ZERO,

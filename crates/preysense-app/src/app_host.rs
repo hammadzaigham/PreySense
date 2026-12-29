@@ -8977,8 +8977,8 @@ impl AppRuntimeCore {
                 method,
                 cpu_boost_pct,
                 gpu_boost_pct,
-                cpu_curve,
-                gpu_curve,
+                mut cpu_curve,
+                mut gpu_curve,
                 native_stages,
                 hysteresis_c,
                 response_level,
@@ -9001,6 +9001,20 @@ impl AppRuntimeCore {
                     }
                     HardwareBackendSlot::Simulator(_) => (None, None),
                 };
+                let mut anchors = None;
+                if method == preysense_contracts::FanControlMethod::Software
+                    && cpu_curve.len() != gpu_curve.len()
+                {
+                    if cpu_curve.is_empty() || gpu_curve.is_empty() {
+                        return;
+                    }
+                    let count = cpu_curve.len().max(gpu_curve.len());
+                    let gpu = gpu_curve.len() < cpu_curve.len();
+                    let shorter = if gpu { &mut gpu_curve } else { &mut cpu_curve };
+                    let temps: Vec<_> = shorter.iter().map(|p| p.0).collect();
+                    anchors = Some(serde_json::json!([gpu, temps]));
+                    crate::views_hw::fan_curve::pair_software_stages(shorter, count);
+                }
                 let packed = (fan_mode == preysense_contracts::FanControlMode::Custom
                     && method == preysense_contracts::FanControlMethod::Software
                     && !cpu_curve.is_empty())
@@ -9008,10 +9022,8 @@ impl AppRuntimeCore {
                     use preysense_core::fans::types::FanBoostReference as _;
                     let pts: Vec<V4SoftwareCoolingPoint> = cpu_curve
                         .iter()
-                        .enumerate()
-                        .map(|(idx, &(cpu_t, cpu_rpm))| {
-                            let (gpu_t, gpu_rpm) =
-                                gpu_curve.get(idx).copied().unwrap_or((cpu_t, cpu_rpm));
+                        .zip(&gpu_curve)
+                        .map(|(&(cpu_t, cpu_rpm), &(gpu_t, gpu_rpm))| {
                             if let Some(ref rom) = rom_boost_curve {
                                 let cpu_boost =
                                     rom.estimate_boost_percent_at_temp(cpu_t, cpu_rpm, false);
@@ -9075,6 +9087,11 @@ impl AppRuntimeCore {
                     }
                     if let Some(Some(table)) = packed {
                         fan.software_curve = Some(table);
+                        if let Some(anchors) = anchors {
+                            fan.extra.insert("SoftwareCurveAnchors".into(), anchors);
+                        } else {
+                            fan.extra.remove("SoftwareCurveAnchors");
+                        }
                     }
                 });
                 if saved_firmware && let Some(win) = self.windows.mode_settings.as_ref() {
@@ -10817,14 +10834,14 @@ impl AppRuntimeCore {
             self.built_in_dimmed_flag.store(false, Ordering::Release);
             if !self.simulate_mode
                 && self.tray_hwnd_raw != 0
-                && self.built_in_keyboard_watcher.is_registered()
-                && let Err(err) = self
-                    .built_in_keyboard_watcher
-                    .recover_after_wake(self.tray_hwnd_raw)
             {
-                self.log
-                    .logger()
-                    .warn(&format!("Built-in keyboard wake recovery failed: {err}"));
+                if !self.built_in_keyboard_watcher.is_registered() {
+                    // A previous registration failure also removed the tray callback.
+                    self.built_in_watcher_dirty = true;
+                } else if let Err(err) = self.built_in_keyboard_watcher.recover_after_wake(self.tray_hwnd_raw) {
+                    self.log.logger().warn(&format!("Built-in keyboard wake recovery failed: {err}"));
+                    self.built_in_watcher_dirty = true;
+                }
             }
         }
     }
@@ -13813,6 +13830,36 @@ mod tests {
         assert!(core.has_active_software_fan_curve());
         core.shutdown();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn software_curve_keeps_unequal_editor_counts_through_save_and_reload() {
+        let (mut core, dir) = simulated_test_core("software_counts");
+        for (cpu, gpu) in [(2, 4), (4, 2), (3, 3)] {
+            let points = [(40, 0), (55, 1600), (70, 2800), (85, 4200)];
+            core.handle_hw_view_action(HwViewAction::SaveFanProfile {
+                mode: PowerMode::Balanced,
+                fan_mode: preysense_contracts::FanControlMode::Custom,
+                method: preysense_contracts::FanControlMethod::Software,
+                cpu_boost_pct: 0,
+                gpu_boost_pct: 0,
+                cpu_curve: points[..cpu].to_vec(),
+                gpu_curve: points[..gpu].to_vec(),
+                native_stages: None,
+                hysteresis_c: 3,
+                response_level: 1,
+            });
+            let fan = core.store.snapshot().profiles.balanced.fan.clone();
+            assert_eq!(fan.software_curve.as_ref().unwrap().rows.len(), cpu.max(gpu));
+            let json = serde_json::to_string(&fan).unwrap();
+            let mut view = crate::views_hw::FanCurveView::new();
+            view.fan_method = preysense_contracts::FanControlMethod::Software;
+            view.load_profile_points(&serde_json::from_str(&json).unwrap());
+            assert_eq!(view.cpu_canvas.points.len(), cpu);
+            assert_eq!(view.gpu_canvas.points.len(), gpu);
+        }
+        core.shutdown();
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

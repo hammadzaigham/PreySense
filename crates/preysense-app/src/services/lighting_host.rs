@@ -2149,6 +2149,17 @@ impl LightingHost {
             .discovered_revision
     }
 
+    /// Covers queued work and gaps between commands, unlike the per-call stall timer.
+    pub fn restore_work_pending(&self) -> bool {
+        self.worker.is_running()
+            || self
+                .status
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .pending_after_runner_stop
+                .is_some()
+    }
+
     pub fn take_error(&self) -> Option<String> {
         self.status
             .lock()
@@ -2288,6 +2299,21 @@ mod tests {
     }
 
     #[test]
+    fn pending_runner_handoff_prevents_premature_resume_success() {
+        let host = LightingHost::new(Arc::new(OemLightingController::new(
+            LightingControllerBackends::default(),
+        )));
+        assert!(!host.restore_work_pending());
+        host.status.lock().unwrap().pending_after_runner_stop =
+            Some(LightingHostCommand::ReassertResume);
+        assert_eq!(host.in_flight_elapsed_ms(0), None);
+        assert!(host.restore_work_pending());
+        host.status.lock().unwrap().pending_after_runner_stop = None;
+        assert!(!host.restore_work_pending());
+        assert!(host.shutdown());
+    }
+
+    #[test]
     fn lazy_startup_and_idle_shutdown_never_discover() {
         let backend = Arc::new(OemLightingController::new(
             LightingControllerBackends::default(),
@@ -2392,6 +2418,7 @@ mod tests {
         host.submit(apply("kb", 1));
         seen.recv_timeout(WAIT).unwrap();
         let start = host.status.lock().unwrap().started_ms.unwrap();
+        assert!(host.restore_work_pending());
         assert!(!host.is_stalled(start + 99, 100));
         assert!(host.is_stalled(start + 100, 100));
         host.submit(apply("kb", 2));

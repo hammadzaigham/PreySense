@@ -1,5 +1,9 @@
 # Firmware Equivalence Evidence
 
+The Software editor allows different CPU and GPU point counts across the compatibility inventory. Saving retains the original handle temperatures and expands the shorter channel into the paired rows required by the existing controller. Both fans still use the higher thermal demand. The PH16-71 and PH18-71 Discovery/EQS Quiet tables cover all four cooling groups in tests. Native stage tables, factory limits, ROM boost steps and hardware access rules are unchanged.
+
+For issue #184, the PT314-51s wake log showed a successful lighting enable check while Rainbow Typing still failed. Across the compatibility inventory, the shared Windows recovery path now waits for queued lighting work and effect handoffs before reporting success. It retries keyboard registration through the existing tray setup after a transient failure. These are host changes only. EC, USB and WMI protocols are unchanged. Physical sleep and wake reproduction remains pending.
+
 This document records the static binary and physical hardware evidence used to group Acer Predator and Nitro models by equivalent EC handlers. All static counts below were measured with `tools/hardware-research/analyze_ec_batch.py` against deduplicated EC images.
 
 ## Game power limits and adapter preset persistence

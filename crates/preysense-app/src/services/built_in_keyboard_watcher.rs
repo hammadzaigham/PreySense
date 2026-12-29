@@ -1050,6 +1050,21 @@ mod tests {
     }
 
     #[test]
+    fn wake_registration_can_recover_after_a_transient_failure() {
+        let clock = Arc::new(FakeClock(AtomicU64::new(10_000)));
+        let monitor = Arc::new(KeyboardActivityMonitor::new(clock));
+        let transport = FakeTransport::default();
+        let watcher = BuiltInKeyboardWatcher::with_transport(monitor, transport.clone());
+        watcher.initialize(42).unwrap();
+        transport.0.lock().unwrap().fail_register = true;
+        assert!(watcher.recover_after_wake(42).is_err());
+        assert!(!watcher.is_registered());
+        transport.0.lock().unwrap().fail_register = false;
+        watcher.initialize(42).unwrap();
+        assert!(watcher.is_registered());
+    }
+
+    #[test]
     fn watcher_isolates_external_keyboards_caches_and_recovers_after_wake() {
         let clock = Arc::new(FakeClock(AtomicU64::new(10_000)));
         let monitor = Arc::new(KeyboardActivityMonitor::new(Arc::clone(&clock)));
