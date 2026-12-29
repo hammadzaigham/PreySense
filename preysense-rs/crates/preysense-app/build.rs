@@ -21,6 +21,22 @@ fn find_windows_sdk_rc() -> Option<PathBuf> {
     versions.pop()
 }
 
+/// Parses `pub const APP_FILE_VERSION: &str = "...";` from `preysense-defs/src/lib.rs`
+/// so 4-part hotfix versions (e.g. `4.0.0.1`) stay in sync with PE `VERSIONINFO`
+/// while `Cargo.toml` remains valid 3-part SemVer.
+fn read_app_file_version(defs_lib_path: &Path) -> Option<String> {
+    let contents = fs::read_to_string(defs_lib_path).ok()?;
+    for line in contents.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("pub const APP_FILE_VERSION: &str = \"")
+            && let Some(ver) = rest.strip_suffix("\";")
+        {
+            return Some(ver.to_owned());
+        }
+    }
+    None
+}
+
 fn rc_escape(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
@@ -58,9 +74,17 @@ fn main() {
         .join("predator_neo_logo.svg");
     let app_manifest = manifest_dir.join("res").join("PreySense.manifest");
 
+    let defs_lib_path = repo_root
+        .join("preysense-rs")
+        .join("crates")
+        .join("preysense-defs")
+        .join("src")
+        .join("lib.rs");
+
     println!("cargo:rerun-if-changed={}", icon_path.display());
     println!("cargo:rerun-if-changed={}", logo_path.display());
     println!("cargo:rerun-if-changed={}", app_manifest.display());
+    println!("cargo:rerun-if-changed={}", defs_lib_path.display());
 
     // Copy canonical logo SVG into OUT_DIR for compile-time embedding.
     let logo_bytes = fs::read(&logo_path)
@@ -73,10 +97,22 @@ fn main() {
         .unwrap_or_else(|e| panic!("Failed to read {}: {e}", icon_path.display()));
     fs::write(out_dir.join("appicon.ico"), icon_bytes).expect("Failed to write appicon.ico copy");
 
-    let pkg_version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".to_owned());
-    let (v_maj, v_min, v_pat, v_rev) = parse_windows_version_quad(&pkg_version);
+    let raw_version = read_app_file_version(&defs_lib_path)
+        .or_else(|| env::var("CARGO_PKG_VERSION").ok())
+        .unwrap_or_else(|| "0.0.0.0".to_owned());
+    let (v_maj, v_min, v_pat, v_rev) = parse_windows_version_quad(&raw_version);
     let version_comma = format!("{v_maj},{v_min},{v_pat},{v_rev}");
     let version_dot = format!("{v_maj}.{v_min}.{v_pat}.{v_rev}");
+
+    let manifest_xml = fs::read_to_string(&app_manifest)
+        .unwrap_or_else(|e| panic!("Failed to read {}: {e}", app_manifest.display()));
+    let manifest_out = out_dir.join("PreySense.manifest");
+    let patched_manifest = manifest_xml.replacen(
+        r#"assemblyIdentity version="4.0.0.0""#,
+        &format!(r#"assemblyIdentity version="{version_dot}""#),
+        1,
+    );
+    fs::write(&manifest_out, patched_manifest).expect("Failed to write PreySense.manifest");
 
     // Embed icon, VERSIONINFO, and PerMonitorV2 + requireAdministrator manifest into PreySense.exe.
     let rc_content = format!(
@@ -112,7 +148,7 @@ BEGIN
 END
 "#,
         icon = rc_escape(&icon_path),
-        manifest = rc_escape(&app_manifest),
+        manifest = rc_escape(&manifest_out),
         version_comma = version_comma,
         version_dot = version_dot,
     );

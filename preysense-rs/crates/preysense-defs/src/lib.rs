@@ -1,13 +1,13 @@
 //! Canonical hardware definitions generated at build time from
-//! `PreySense.Core/Resources/HardwareDefinitions.json`, plus byte-for-byte
+//! `preysense-rs/resources/HardwareDefinitions.json`, plus byte-for-byte
 //! embedded `PreySenseDriver.sys` and decompressed OEM USB keyboard layouts.
 
 include!(concat!(env!("OUT_DIR"), "/generated_hardware_defs.rs"));
 
-/// Current native Rust application version (`PreySense v4.0.0 — The Native Rust Rewrite`).
-pub const APP_VERSION: &str = "4.0.0";
-/// 4-part numeric Win32 `FileVersion` / manifest `assemblyIdentity` matching `4.0.0`.
-pub const APP_FILE_VERSION: &str = "4.0.0.0";
+/// Current native Rust application version.
+pub const APP_VERSION: &str = "4.0.0.1";
+/// 4-part numeric Win32 `FileVersion` / manifest `assemblyIdentity` matching [`APP_VERSION`].
+pub const APP_FILE_VERSION: &str = "4.0.0.1";
 /// Release version metadata matching the PreySense v3.4.8.5 C# baseline.
 pub const BASELINE_VERSION: &str = "3.4.8.5";
 pub const BASELINE_COMMIT: &str = "f6ddc88be338c9af3998cd7cb30c0b65926d4cbd";
