@@ -116,6 +116,40 @@ pub fn clamp_position_to_work_area(
     )
 }
 
+/// Returns `true` when `current_rect` is still at the last programmatic auto-placed origin
+/// (within 2 px tolerance), meaning the user has not manually dragged the window away.
+pub fn should_auto_recenter(last_auto_pos: Option<(i32, i32)>, current_rect: PxRect) -> bool {
+    last_auto_pos.is_some_and(|(ax, ay)| {
+        (current_rect.left - ax).abs() <= 2 && (current_rect.top - ay).abs() <= 2
+    })
+}
+
+/// Computes placement when a content-sized window changes dimensions.
+///
+/// When `recenter` is `true`, the window stays centered inside `work_px`. Otherwise its
+/// top-left origin is preserved and clamped into `work_px` so growing content never pushes
+/// the window off-screen or behind the taskbar.
+pub fn reposition_for_content_resize(
+    current_rect: PxRect,
+    target_width_px: i32,
+    target_height_px: i32,
+    work_px: PxRect,
+    recenter: bool,
+) -> PxPlacement {
+    if recenter {
+        return center_in_work_area(target_width_px, target_height_px, work_px);
+    }
+    let w = target_width_px.clamp(1, work_px.width().max(1));
+    let h = target_height_px.clamp(1, work_px.height().max(1));
+    let (x, y) = clamp_position_to_work_area(current_rect.left, current_rect.top, w, h, work_px);
+    PxPlacement {
+        x,
+        y,
+        width: w,
+        height: h,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,6 +208,62 @@ mod tests {
                 f64::INFINITY
             ),
             (2, 1)
+        );
+    }
+
+    #[test]
+    fn reposition_for_content_resize_recenters_untouched_and_clamps_dragged_windows() {
+        let work = PxRect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1032,
+        };
+        let initial = center_in_work_area(480, 200, work);
+        assert!(should_auto_recenter(
+            Some((initial.x, initial.y)),
+            PxRect {
+                left: initial.x,
+                top: initial.y,
+                right: initial.x + 480,
+                bottom: initial.y + 200,
+            },
+        ));
+        let grown = reposition_for_content_resize(
+            PxRect {
+                left: initial.x,
+                top: initial.y,
+                right: initial.x + 480,
+                bottom: initial.y + 200,
+            },
+            480,
+            720,
+            work,
+            true,
+        );
+        assert_eq!(grown.x, (1920 - 480) / 2);
+        assert_eq!(grown.y, (1032 - 720) / 2);
+
+        let dragged = PxRect {
+            left: 1400,
+            top: 800,
+            right: 1880,
+            bottom: 1000,
+        };
+        assert!(!should_auto_recenter(Some((initial.x, initial.y)), dragged));
+        let clamped = reposition_for_content_resize(dragged, 480, 600, work, false);
+        assert_eq!(clamped.x, 1400);
+        assert_eq!(clamped.y, 1032 - 600);
+
+        let huge = reposition_for_content_resize(dragged, 2400, 1400, work, false);
+        assert_eq!(
+            huge,
+            PxPlacement {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1032,
+            }
         );
     }
 }

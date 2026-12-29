@@ -967,7 +967,9 @@ impl MotionEngine {
                 bg,
             };
         }
-        if let Some(spring) = self.switch_springs.get(&node_id) {
+        if let Some(spring) = self.switch_springs.get(&node_id)
+            && (spring.active || spring.checked == checked)
+        {
             SwitchVisual {
                 pos: spring.pos,
                 vel: spring.vel,
@@ -1037,7 +1039,9 @@ impl MotionEngine {
         if !self.animations_allowed {
             return resting;
         }
-        if let Some(spring) = self.switch_springs.get(&node_id) {
+        if let Some(spring) = self.switch_springs.get(&node_id)
+            && (spring.active || spring.checked == checked)
+        {
             return spring.pos.clamp(0.0, 1.0);
         }
         self.current_float(TrackKey::new(node_id, AnimatedProperty::TranslateX))
@@ -1896,5 +1900,18 @@ mod tests {
         assert_eq!(sc_dis, 1.0);
         assert_eq!(motion.sync_slider(sl_id, true, true, true, t0), (0.0, 0.0));
         assert!(motion.is_idle());
+    }
+
+    #[test]
+    fn switch_visual_ignores_stale_inactive_spring_after_checked_change() {
+        let mut engine = MotionEngine::new(true);
+        let t0 = Instant::now();
+        engine.sync_switch(99, false, false, false, None, t0);
+        assert_eq!(engine.switch_visual(99, false, false, false).pos, 0.0);
+        assert_eq!(engine.switch_progress(99, false), 0.0);
+        assert_eq!(engine.switch_visual(99, true, false, false).pos, 1.0);
+        assert_eq!(engine.switch_progress(99, true), 1.0);
+        engine.trigger_switch_progress(99, false, true, t0);
+        assert!(engine.switch_visual(99, true, false, false).pos < 0.5);
     }
 }

@@ -284,6 +284,32 @@ impl SettingsWindowView {
     }
 
     pub fn set_snapshot(&mut self, mut snapshot: SettingsSnapshot) {
+        let now = Instant::now();
+        for (id, prev, next, enabled) in [
+            (
+                "Settings.RunOnStartup",
+                self.snapshot.run_on_startup,
+                snapshot.run_on_startup,
+                snapshot.can_change_run_on_startup,
+            ),
+            (
+                "Settings.BatteryChargeLimit",
+                self.snapshot.battery_charge_limit_enabled,
+                snapshot.battery_charge_limit_enabled,
+                true,
+            ),
+            (
+                "Settings.LcdOverdrive",
+                self.snapshot.lcd_overdrive_enabled,
+                snapshot.lcd_overdrive_enabled,
+                snapshot.can_change_lcd_overdrive,
+            ),
+        ] {
+            if prev != next && enabled {
+                self.motion
+                    .trigger_switch_progress(hash_control_id(id), prev, next, now);
+            }
+        }
         if self.dragging_usb && snapshot.can_change_usb_charging {
             snapshot.usb_charging_cutoff_percent = self.usb_slider.draft_value.round() as u8;
         } else {
@@ -1188,8 +1214,26 @@ impl NativeView for SettingsWindowView {
         match hit.automation_id.as_str() {
             "BtnClose" => vec![ViewAction::CloseWindow(WindowSurfaceId::Settings)],
             "Settings.RunOnStartup" => {
-                self.snapshot.run_on_startup = !self.snapshot.run_on_startup;
-                vec![ViewAction::SetRunOnStartup(self.snapshot.run_on_startup)]
+                let prev = self.snapshot.run_on_startup;
+                let next = !prev;
+                self.snapshot.run_on_startup = next;
+                let st = self.state_for("Settings.RunOnStartup", true);
+                let sw = RectangularSwitch {
+                    checked: next,
+                    on_text: None,
+                    off_text: None,
+                    state: st,
+                    automation_id: "Settings.RunOnStartup".to_string(),
+                };
+                sw.animate_interaction(
+                    &mut self.motion,
+                    hash_control_id("Settings.RunOnStartup"),
+                    prev,
+                    st,
+                    &ctx.theme,
+                    now,
+                );
+                vec![ViewAction::SetRunOnStartup(next)]
             }
             crate::automation_ids::personalization::LANGUAGE => {
                 self.popup.toggle(
@@ -1210,17 +1254,48 @@ impl NativeView for SettingsWindowView {
                 Vec::new()
             }
             "Settings.BatteryChargeLimit" => {
-                self.snapshot.battery_charge_limit_enabled =
-                    !self.snapshot.battery_charge_limit_enabled;
-                vec![ViewAction::SetBatteryChargeLimit(
-                    self.snapshot.battery_charge_limit_enabled,
-                )]
+                let prev = self.snapshot.battery_charge_limit_enabled;
+                let next = !prev;
+                self.snapshot.battery_charge_limit_enabled = next;
+                let st = self.state_for("Settings.BatteryChargeLimit", true);
+                let sw = RectangularSwitch {
+                    checked: next,
+                    on_text: Some("80%".to_string()),
+                    off_text: Some("100%".to_string()),
+                    state: st,
+                    automation_id: "Settings.BatteryChargeLimit".to_string(),
+                };
+                sw.animate_interaction(
+                    &mut self.motion,
+                    hash_control_id("Settings.BatteryChargeLimit"),
+                    prev,
+                    st,
+                    &ctx.theme,
+                    now,
+                );
+                vec![ViewAction::SetBatteryChargeLimit(next)]
             }
             "Settings.LcdOverdrive" => {
-                self.snapshot.lcd_overdrive_enabled = !self.snapshot.lcd_overdrive_enabled;
-                vec![ViewAction::SetLcdOverdrive(
-                    self.snapshot.lcd_overdrive_enabled,
-                )]
+                let prev = self.snapshot.lcd_overdrive_enabled;
+                let next = !prev;
+                self.snapshot.lcd_overdrive_enabled = next;
+                let st = self.state_for("Settings.LcdOverdrive", true);
+                let sw = RectangularSwitch {
+                    checked: next,
+                    on_text: None,
+                    off_text: None,
+                    state: st,
+                    automation_id: "Settings.LcdOverdrive".to_string(),
+                };
+                sw.animate_interaction(
+                    &mut self.motion,
+                    hash_control_id("Settings.LcdOverdrive"),
+                    prev,
+                    st,
+                    &ctx.theme,
+                    now,
+                );
+                vec![ViewAction::SetLcdOverdrive(next)]
             }
             "Settings.BatteryDefaultMode" if self.battery_modes().next().is_some() => {
                 self.popup.toggle(
@@ -1557,5 +1632,38 @@ mod tests {
             );
         }
         assert!(!view.dragging_usb);
+    }
+
+    #[test]
+    fn settings_switch_click_and_rollback_immediately_drive_switch_spring() {
+        let ctx = ViewContext::new(
+            WindowSurfaceId::Settings,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        let mut view = SettingsWindowView::default();
+        view.motion.set_animations_allowed(true);
+        let frame = view.build_frame(&ctx, 1000.0);
+        let run_rect = frame.find_control("Settings.RunOnStartup").unwrap().rect;
+        let pt = DipPoint::new(run_rect.center_x(), run_rect.center_y());
+        let nid = hash_control_id("Settings.RunOnStartup");
+
+        // Hover seeds an inactive spring at checked=false (0.0).
+        let _ = view.handle_pointer_move(pt, &ctx);
+        assert_eq!(view.motion.switch_visual(nid, false, false, false).pos, 0.0);
+
+        // Click immediately redirects the live spring toward checked=true (1.0).
+        let _ = view.handle_pointer_down(pt, MouseButton::Left, &ctx);
+        let actions = view.handle_pointer_up(pt, MouseButton::Left, &ctx);
+        assert_eq!(actions, vec![ViewAction::SetRunOnStartup(true)]);
+        assert_eq!(view.motion.switch_visual(nid, true, false, false).target, 1.0);
+        assert!(view.motion.has_active());
+
+        // Rollback via set_snapshot redirects back toward 0.0.
+        view.set_snapshot(SettingsSnapshot {
+            run_on_startup: false,
+            ..Default::default()
+        });
+        assert_eq!(view.motion.switch_visual(nid, false, false, false).target, 0.0);
     }
 }

@@ -1457,12 +1457,13 @@ impl ModeSettingsView {
                 self.dismiss_popup();
             }
             Windows => {
-                self.apply_windows_power_mode = !self.apply_windows_power_mode;
-                self.motion.trigger_content_reveal(
-                    NODE_WINDOWS_REVEAL,
-                    self.apply_windows_power_mode,
-                    now,
-                );
+                let prev = self.apply_windows_power_mode;
+                let next = !prev;
+                self.apply_windows_power_mode = next;
+                self.motion
+                    .trigger_switch_progress(NODE_TUNING_WINDOWS_SW, prev, next, now);
+                self.motion
+                    .trigger_content_reveal(NODE_WINDOWS_REVEAL, next, now);
             }
             WindowsChoice(i) => {
                 self.windows_power_mode = [
@@ -1472,27 +1473,43 @@ impl ModeSettingsView {
                 ][i]
             }
             Boost => {
-                self.apply_cpu_boost = !self.apply_cpu_boost;
-                if !self.apply_cpu_boost {
+                let prev = self.apply_cpu_boost;
+                let next = !prev;
+                self.apply_cpu_boost = next;
+                if !next {
                     self.boost_open = false;
                 }
                 self.motion
-                    .trigger_content_reveal(NODE_BOOST_REVEAL, self.apply_cpu_boost, now);
+                    .trigger_switch_progress(NODE_TUNING_BOOST_SW, prev, next, now);
+                self.motion
+                    .trigger_content_reveal(NODE_BOOST_REVEAL, next, now);
             }
             Limits => {
-                self.apply_cpu_limits = !self.apply_cpu_limits;
+                let prev = self.apply_cpu_limits;
+                let next = !prev;
+                self.apply_cpu_limits = next;
                 self.motion
-                    .trigger_content_reveal(NODE_LIMITS_REVEAL, self.apply_cpu_limits, now);
+                    .trigger_switch_progress(NODE_TUNING_LIMITS_SW, prev, next, now);
+                self.motion
+                    .trigger_content_reveal(NODE_LIMITS_REVEAL, next, now);
             }
             Policy => {
-                self.apply_cpu_policy = !self.apply_cpu_policy;
+                let prev = self.apply_cpu_policy;
+                let next = !prev;
+                self.apply_cpu_policy = next;
                 self.motion
-                    .trigger_content_reveal(NODE_POLICY_REVEAL, self.apply_cpu_policy, now);
+                    .trigger_switch_progress(NODE_TUNING_POLICY_SW, prev, next, now);
+                self.motion
+                    .trigger_content_reveal(NODE_POLICY_REVEAL, next, now);
             }
             Gpu => {
-                self.apply_gpu_limits = !self.apply_gpu_limits;
+                let prev = self.apply_gpu_limits;
+                let next = !prev;
+                self.apply_gpu_limits = next;
                 self.motion
-                    .trigger_content_reveal(NODE_GPU_REVEAL, self.apply_gpu_limits, now);
+                    .trigger_switch_progress(NODE_TUNING_GPU_SW, prev, next, now);
+                self.motion
+                    .trigger_content_reveal(NODE_GPU_REVEAL, next, now);
             }
             Settings => {
                 self.tuning_settings_expanded = !self.tuning_settings_expanded;
@@ -1503,14 +1520,22 @@ impl ModeSettingsView {
                 );
             }
             Epo => {
-                self.intel_epo_ownership_enabled = !self.intel_epo_ownership_enabled;
+                let prev = self.intel_epo_ownership_enabled;
+                let next = !prev;
+                self.intel_epo_ownership_enabled = next;
+                self.motion
+                    .trigger_switch_progress(NODE_TUNING_EPO_SW, prev, next, now);
                 self.pending_actions
-                    .push(HwViewAction::SetIntelEpoOwnership(
-                        self.intel_epo_ownership_enabled,
-                    ));
+                    .push(HwViewAction::SetIntelEpoOwnership(next));
             }
             Thermal => {
-                self.set_prochot_enabled(!self.thermal_limit_editor.ui_state().toggle_checked)
+                let prev = self.thermal_limit_editor.ui_state().toggle_checked;
+                self.set_prochot_enabled(!prev);
+                let next = self.thermal_limit_editor.ui_state().toggle_checked;
+                if prev != next {
+                    self.motion
+                        .trigger_switch_progress(NODE_TUNING_THERMAL_SW, prev, next, now);
+                }
             }
             ThermalReset => self.click_prochot_reset(),
             ThermalSave => self.click_prochot_save(),

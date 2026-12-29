@@ -1234,7 +1234,6 @@ impl AppRuntimeCore {
             }
             ViewAction::CheckForUpdates => {
                 let opened = self.windows.update.is_none();
-                self.open_window(WindowSurfaceId::Update);
                 if opened
                     && matches!(
                         self.update_snapshot().state,
@@ -1243,6 +1242,7 @@ impl AppRuntimeCore {
                 {
                     self.check_for_updates_now(now);
                 }
+                self.open_window(WindowSurfaceId::Update);
             }
             ViewAction::UpdateCheckNow => self.check_for_updates_now(now),
             ViewAction::UpdateRetry => {

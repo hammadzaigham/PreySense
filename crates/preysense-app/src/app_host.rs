@@ -1921,6 +1921,8 @@ pub struct AppRuntimeCore {
     battery_ec_rx: Option<Receiver<Option<CachedBatteryEc>>>,
     battery_write_rx: Vec<Receiver<(BatteryWriteKind, Result<ControlWriteOutcome, String>)>>,
     deferred_control_writes: Vec<(BatteryWriteKind, Result<ControlWriteOutcome, String>)>,
+    deferred_g1_actions: Vec<ViewAction>,
+    deferred_g2_actions: Vec<HwViewAction>,
     epo_query: OsQuery<EpoProbe>,
     epo_probe: Option<EpoProbe>,
     tuning_probe: TuningProbe,
@@ -2187,6 +2189,8 @@ impl AppRuntimeCore {
             battery_ec_rx: None,
             battery_write_rx: Vec::new(),
             deferred_control_writes: Vec::new(),
+            deferred_g1_actions: Vec::new(),
+            deferred_g2_actions: Vec::new(),
             epo_query: OsQuery::default(),
             epo_probe: None,
             tuning_probe: TuningProbe::default(),
@@ -8904,6 +8908,12 @@ impl AppRuntimeCore {
                             }),
                         )
                     }));
+                    if let Some(win) = self.windows.personalization.as_ref() {
+                        win.with_view_mut(|v| {
+                            v.snapshot.boot_animation_enabled = Some(enabled);
+                        });
+                        win.invalidate();
+                    }
                 } else if let Some(win) = self.windows.personalization.as_ref() {
                     win.with_view_mut(|v| {
                         v.snapshot.boot_animation_enabled = None;
@@ -11451,10 +11461,50 @@ impl AppRuntimeCore {
         }
     }
 
+    /// Drains actions from all open windows while `preysense-hw-owner` is busy.
+    /// Executes pure OS/config/UI actions immediately so controls never wait behind
+    /// unrelated hardware transactions, and defers hardware actions until resume.
+    fn drain_non_hardware_window_actions(&mut self) -> bool {
+        let (g1, g2) = self.windows.drain_actions();
+        self.deferred_g2_actions.extend(g2);
+        for action in g1 {
+            let safe_without_hw = matches!(
+                action,
+                ViewAction::SetRunOnStartup(_)
+                    | ViewAction::SetStartMinimized(_)
+                    | ViewAction::SetMinimizeToTrayOnClose(_)
+                    | ViewAction::SetDebugLogging(_)
+                    | ViewAction::SetUpdateCheckFrequency(_)
+                    | ViewAction::UpdateCancel
+                    | ViewAction::UpdateLater
+                    | ViewAction::UpdateSkipVersion(_)
+                    | ViewAction::QuitApplication
+            );
+            if safe_without_hw {
+                if self.handle_view_action(action) {
+                    return true;
+                }
+            } else {
+                self.deferred_g1_actions.push(action);
+            }
+        }
+        false
+    }
+
     /// Drains actions from all open Group-1 and Group-2 windows.
     /// Returns `true` when the application should exit cleanly.
     pub fn drain_window_actions(&mut self) -> bool {
-        let (g1, g2) = self.windows.drain_actions();
+        let (mut g1, mut g2) = self.windows.drain_actions();
+        if !self.deferred_g1_actions.is_empty() {
+            let mut combined = std::mem::take(&mut self.deferred_g1_actions);
+            combined.append(&mut g1);
+            g1 = combined;
+        }
+        if !self.deferred_g2_actions.is_empty() {
+            let mut combined = std::mem::take(&mut self.deferred_g2_actions);
+            combined.append(&mut g2);
+            g2 = combined;
+        }
         for action in g1 {
             if self.handle_view_action(action) {
                 return true;
@@ -12295,6 +12345,9 @@ pub fn run_native_app_with_options(
                     core.dashboard_sync_pending = true;
                 }
                 core.poll_non_hardware_os_queries();
+                if core.drain_non_hardware_window_actions() {
+                    quit = true;
+                }
                 if let Err(err) = core.store.flush_if_due(now_wait) {
                     core.log
                         .logger()

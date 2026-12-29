@@ -2017,9 +2017,13 @@ impl FanCurveView {
                 }
             }
             CoolBoost => {
-                self.coolboost_enabled = !self.coolboost_enabled;
+                let prev = self.coolboost_enabled;
+                let next = !prev;
+                self.coolboost_enabled = next;
+                self.motion
+                    .trigger_switch_progress(NODE_FAN_COOLBOOST_SW, prev, next, now);
                 self.pending_actions
-                    .push(HwViewAction::SetCoolBoost(self.coolboost_enabled));
+                    .push(HwViewAction::SetCoolBoost(next));
             }
             Footer(0) => self.click_reset(),
             Footer(1) => self.click_save(),

@@ -16,12 +16,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::views::common::{
-    append_actions, cursor_for_control, restore_uia_focus, uia_action_id, uia_slider_x,
+    append_actions, apply_content_resize_pos, cursor_for_control, restore_uia_focus, uia_action_id,
+    uia_slider_x,
 };
 use preysense_platform::windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use preysense_platform::windows::Win32::Graphics::Gdi::UpdateWindow;
 use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetClientRect, GetWindowRect, PostMessageW, SW_HIDE, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos, ShowWindow, WM_NULL,
+    DestroyWindow, GetClientRect, GetForegroundWindow, GetWindowRect, PostMessageW, SW_HIDE,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow, WM_NULL,
 };
 use preysense_ui::controls::ThemedIcon;
 use preysense_ui::dpi::{
@@ -115,6 +117,7 @@ struct SharedHwViewState<V: HwViewSurface + ?Sized> {
     uia_handler_bound: bool,
     uia_focus: Option<u64>,
     last_bounds: Option<DipRect>,
+    last_auto_pos: Option<(i32, i32)>,
     surface_active: bool,
     visible: bool,
     close_hovered: bool,
@@ -945,7 +948,15 @@ fn sync_height_to_content_host<V: HwViewSurface + ?Sized>(
     let current = state.current_bounds();
     if (target.height - current.height).abs() > 0.5 || (target.width - current.width).abs() > 0.5 {
         state.last_bounds = Some(DipRect::new(0.0, 0.0, target.width, target.height));
-        host.set_size_dip(target);
+        let target_px = state.ctx.dpi.dip_to_px_size(target);
+        state.last_auto_pos = apply_content_resize_pos(
+            host.hwnd(),
+            target_px,
+            Some(state.ctx.work_area),
+            state.last_auto_pos,
+            false,
+            false,
+        );
     }
 }
 
@@ -1037,6 +1048,7 @@ impl<V: HwViewSurface + 'static> HwViewWindow<V> {
                 uia_handler_bound: false,
                 uia_focus: None,
                 last_bounds: None,
+                last_auto_pos: None,
                 surface_active: false,
                 visible: false,
                 close_hovered: false,
@@ -1197,7 +1209,7 @@ impl<V: HwViewSurface + 'static> HwViewWindow<V> {
                 .ok()
                 .map(|()| (client.right - client.left, client.bottom - client.top))
         };
-        let (target_px, constraints, title) = {
+        let (target_px, constraints, title, work_area, last_auto_pos) = {
             let mut state = self.shared.borrow_mut();
             let spec = state.view.spec();
             if spec.height_dip.is_some() {
@@ -1226,22 +1238,19 @@ impl<V: HwViewSurface + 'static> HwViewWindow<V> {
                 set_title_for_hwnd(hwnd, &title);
                 return;
             }
-            (target_px, constraints, title)
+            (
+                target_px,
+                constraints,
+                title,
+                state.ctx.work_area,
+                state.last_auto_pos,
+            )
         };
         set_size_constraints_for_hwnd(hwnd, constraints.0, constraints.1, constraints.2);
         set_title_for_hwnd(hwnd, &title);
-        // SAFETY: Resizes owned window in place without activating or altering Z-order.
-        unsafe {
-            let _ = SetWindowPos(
-                hwnd,
-                None,
-                0,
-                0,
-                target_px.width.max(1),
-                target_px.height.max(1),
-                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-            );
-        }
+        let new_auto =
+            apply_content_resize_pos(hwnd, target_px, Some(work_area), last_auto_pos, false, false);
+        self.shared.borrow_mut().last_auto_pos = new_auto;
         invalidate_all(hwnd);
     }
 
@@ -1313,6 +1322,7 @@ impl<V: HwViewSurface + 'static> HwViewWindow<V> {
             };
 
             let pos = center_in_work_area(target_px.0, target_px.1);
+            self.shared.borrow_mut().last_auto_pos = Some((pos.x, pos.y));
             // SAFETY: Positions owned window centered inside its clamped monitor work area.
             unsafe {
                 let _ = SetWindowPos(
@@ -1336,6 +1346,11 @@ impl<V: HwViewSurface + 'static> HwViewWindow<V> {
             }
             self.hwnd = Some(hwnd);
             invalidate_all(hwnd);
+            // Paint first frame immediately instead of waiting for post-show work.
+            // SAFETY: Triggers synchronous `WM_PAINT` on our owned, just-shown window.
+            unsafe {
+                let _ = UpdateWindow(hwnd);
+            }
             if needs_tick {
                 let _ = request_motion_tick_for_hwnd(hwnd, 16);
             }
@@ -1345,12 +1360,39 @@ impl<V: HwViewSurface + 'static> HwViewWindow<V> {
         if let Some(hwnd) = self.hwnd
             && !hwnd.is_invalid()
         {
-            let (theme_update, activates, start_alpha, needs_tick, target_px, constraints, title) = {
+            let (
+                theme_update,
+                activates,
+                start_alpha,
+                needs_tick,
+                target_px,
+                constraints,
+                title,
+                work_area,
+                last_auto_pos,
+                force_recenter,
+            ) = {
                 let mut state = self.shared.borrow_mut();
                 let dpi = dpi_for_window(hwnd);
                 state.ctx.dpi = dpi;
-                let max_work_h = refresh_work_area_and_max_height(hwnd, &mut state.ctx);
                 let spec = state.view.spec();
+                let was_visible = state.visible;
+                let fg_work = (spec.id == crate::window_specs::WindowSurfaceId::QuickGaming
+                    && !was_visible)
+                    .then(|| {
+                        // SAFETY: Queries current foreground window handle for monitor lookup.
+                        let fg = unsafe { GetForegroundWindow() };
+                        (!fg.is_invalid())
+                            .then(|| monitor_work_area_for_window(fg))
+                            .flatten()
+                    })
+                    .flatten();
+                let max_work_h = if let Some(w) = fg_work {
+                    state.ctx.work_area = w;
+                    state.ctx.max_work_height_dip()
+                } else {
+                    refresh_work_area_and_max_height(hwnd, &mut state.ctx)
+                };
                 let size = clamp_hw_window_size_to_work(
                     spec,
                     state.view.measure_height_dip(&state.ctx),
@@ -1375,6 +1417,9 @@ impl<V: HwViewSurface + 'static> HwViewWindow<V> {
                     dpi.dip_to_px_size(size),
                     constraints,
                     title,
+                    state.ctx.work_area,
+                    state.last_auto_pos,
+                    fg_work.is_some(),
                 )
             };
             if let Some((bg, is_light, backdrop)) = theme_update {
@@ -1382,18 +1427,15 @@ impl<V: HwViewSurface + 'static> HwViewWindow<V> {
             }
             set_size_constraints_for_hwnd(hwnd, constraints.0, constraints.1, constraints.2);
             set_title_for_hwnd(hwnd, &title);
-            // SAFETY: Keeps re-shown window aligned to the view's current `spec()`.
-            unsafe {
-                let _ = SetWindowPos(
-                    hwnd,
-                    None,
-                    0,
-                    0,
-                    target_px.width.max(1),
-                    target_px.height.max(1),
-                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-                );
-            }
+            let new_auto = apply_content_resize_pos(
+                hwnd,
+                target_px,
+                Some(work_area),
+                last_auto_pos,
+                force_recenter,
+                false,
+            );
+            self.shared.borrow_mut().last_auto_pos = new_auto;
             set_transition_opacity_for_hwnd(hwnd, start_alpha);
             if activates {
                 bring_window_to_foreground(hwnd);
@@ -1404,6 +1446,11 @@ impl<V: HwViewSurface + 'static> HwViewWindow<V> {
                 }
             }
             invalidate_all(hwnd);
+            // Paint cached frame immediately on re-show instead of waiting for next loop tick.
+            // SAFETY: Triggers synchronous `WM_PAINT` on our owned, just-shown window.
+            unsafe {
+                let _ = UpdateWindow(hwnd);
+            }
             if needs_tick {
                 let _ = request_motion_tick_for_hwnd(hwnd, 16);
             }
@@ -1630,6 +1677,7 @@ mod tests {
             ctx: HwViewContext::default(),
             actions: Vec::new(),
             last_bounds: None,
+            last_auto_pos: None,
             surface_active: true,
             visible: false,
             close_hovered: false,

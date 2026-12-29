@@ -11,16 +11,17 @@ use preysense_contracts::{
     TemperatureUnit, UpdateCheckFrequency,
 };
 use preysense_i18n::{Locale, StringKey};
-use preysense_platform::windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use preysense_platform::windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use preysense_platform::windows::Win32::Graphics::Gdi::UpdateWindow;
 use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetClientRect, GetWindowRect, PostMessageW, SW_HIDE, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos, ShowWindow, WM_NULL,
+    DestroyWindow, GetClientRect, GetCursorPos, GetWindowRect, PostMessageW, SW_HIDE,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow, WM_NULL,
 };
 use preysense_ui::controls::{InteractionState, ScrollViewState, ThemedIcon, WindowTitleBar};
 use preysense_ui::dpi::{
-    DipPoint, DipRect, DipSize, DpiScale, PxPoint, PxRect, center_in_work_area,
-    monitor_work_area_for_window, primary_work_area, work_area_max_dip,
+    DipPoint, DipRect, DipSize, DpiScale, PxPoint, PxRect, PxSize, center_in_work_area,
+    dpi_for_window, monitor_work_area_for_point, monitor_work_area_for_window, primary_work_area,
+    work_area_max_dip,
 };
 use preysense_ui::layout::LayoutTree;
 use preysense_ui::motion::{MotionEngine, WindowTransitionState, animations_allowed_for};
@@ -604,6 +605,93 @@ impl ViewFrame {
     }
 }
 
+/// Returns the work area of the monitor under the pointer, falling back to primary.
+pub(crate) fn pointer_or_primary_work_area() -> Option<PxRect> {
+    let mut pt = POINT::default();
+    // SAFETY: Queries current desktop cursor position into stack-allocated `POINT`.
+    if unsafe { GetCursorPos(&mut pt).is_ok() } {
+        return monitor_work_area_for_point(PxPoint { x: pt.x, y: pt.y }).or_else(primary_work_area);
+    }
+    primary_work_area()
+}
+
+/// Resizes and positions `hwnd` after a content-size change.
+///
+/// If `force_recenter` is true OR the window is still sitting at `last_auto_pos`
+/// (meaning the user hasn't dragged it elsewhere), it stays dead-center inside
+/// `work_opt`. Otherwise its top-left origin is preserved and clamped into `work_opt`
+/// so growing content never pushes it off-screen or behind the taskbar.
+pub(crate) fn apply_content_resize_pos(
+    hwnd: HWND,
+    target_px: PxSize,
+    work_opt: Option<PxRect>,
+    last_auto_pos: Option<(i32, i32)>,
+    force_recenter: bool,
+    is_toast: bool,
+) -> Option<(i32, i32)> {
+    let work = work_opt
+        .or_else(|| monitor_work_area_for_window(hwnd))
+        .or_else(primary_work_area)?;
+    let w = target_px.width.max(1);
+    let h = target_px.height.max(1);
+    if is_toast {
+        let pos = crate::views::ModeToastView::bottom_center_position_px(target_px, work);
+        // SAFETY: Resizes and anchors owned ModeToast at bottom-center without activation.
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                pos.x,
+                pos.y,
+                w,
+                h,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        return None;
+    }
+    let mut rect = RECT::default();
+    // SAFETY: Queries current outer bounds of owned live HWND.
+    let current = if unsafe { GetWindowRect(hwnd, &mut rect).is_ok() } {
+        crate::dwm_bounds::PxRect {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+        }
+    } else {
+        crate::dwm_bounds::PxRect {
+            left: work.left,
+            top: work.top,
+            right: work.left.saturating_add(w),
+            bottom: work.top.saturating_add(h),
+        }
+    };
+    let recenter =
+        force_recenter || crate::dwm_bounds::should_auto_recenter(last_auto_pos, current);
+    let work_bounds = crate::dwm_bounds::PxRect {
+        left: work.left,
+        top: work.top,
+        right: work.right,
+        bottom: work.bottom,
+    };
+    let placement =
+        crate::dwm_bounds::reposition_for_content_resize(current, w, h, work_bounds, recenter);
+    // SAFETY: Positions/resizes owned window inside clamped monitor work area without activation.
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            placement.x,
+            placement.y,
+            placement.width.max(1),
+            placement.height.max(1),
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+    recenter.then_some((placement.x, placement.y))
+}
+
 /// Reuse the first batch's allocation and preserve the order of later input.
 pub(crate) fn append_actions<T>(out: &mut Vec<T>, batch: Vec<T>) {
     if batch.is_empty() {
@@ -752,6 +840,7 @@ struct SharedViewState<V: NativeView + ?Sized> {
     uia_handler_bound: bool,
     uia_focus: Option<u64>,
     last_frame: Option<ViewFrame>,
+    last_auto_pos: Option<(i32, i32)>,
     surface_active: bool,
     visible: bool,
     motion: MotionEngine,
@@ -1137,7 +1226,7 @@ impl WindowEventHandler for NativeViewHandler {
                 let prev_size = state.last_frame.as_ref().map(|f| f.window_size);
                 let emitted = state.view.handle_pointer_up(pt, button, ctx);
                 append_actions(&mut state.actions, emitted);
-                let resize_px = if ctx.spec.size_policy != SizePolicy::FixedViewport {
+                let resize_info = if ctx.spec.size_policy != SizePolicy::FixedViewport {
                     let frame = state.view.build_frame(ctx, ctx.max_work_height_dip);
                     let new_size = frame.window_size;
                     state.last_frame = Some(frame);
@@ -1145,7 +1234,13 @@ impl WindowEventHandler for NativeViewHandler {
                         (new_size.height - p.height).abs() > 0.5
                             || (new_size.width - p.width).abs() > 0.5
                     });
-                    changed.then(|| ctx.dpi.dip_to_px_size(new_size))
+                    changed.then(|| {
+                        (
+                            ctx.dpi.dip_to_px_size(new_size),
+                            state.last_auto_pos,
+                            ctx.spec.id == WindowSurfaceId::ModeToast,
+                        )
+                    })
                 } else {
                     None
                 };
@@ -1155,21 +1250,19 @@ impl WindowEventHandler for NativeViewHandler {
                 invalidate_all(hwnd);
                 state.sync_motion_timer(host);
                 drop(guard);
-                if let Some(target_px) = resize_px
+                if let Some((target_px, last_auto_pos, is_toast)) = resize_info
                     && !hwnd.is_invalid()
                 {
-                    // SAFETY: Resizes owned window outside `self.shared` lock so reentrant
-                    // `WM_SIZE` / `WM_WINDOWPOSCHANGING` cannot self-deadlock.
-                    unsafe {
-                        let _ = SetWindowPos(
-                            hwnd,
-                            None,
-                            0,
-                            0,
-                            target_px.width.max(1),
-                            target_px.height.max(1),
-                            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-                        );
+                    let new_auto = apply_content_resize_pos(
+                        hwnd,
+                        target_px,
+                        None,
+                        last_auto_pos,
+                        false,
+                        is_toast,
+                    );
+                    if let Ok(mut s) = self.shared.lock() {
+                        s.last_auto_pos = new_auto;
                     }
                 }
             }
@@ -1243,7 +1336,7 @@ impl WindowEventHandler for NativeViewHandler {
                     state.caret_blink_deadline = None;
                     caret_blink_fired = true;
                 }
-                let resize_px = if (had_resizing_motion || had_emitted)
+                let resize_info = if (had_resizing_motion || had_emitted)
                     && state.ctx.spec.size_policy != SizePolicy::FixedViewport
                 {
                     let ctx = &state.ctx;
@@ -1254,7 +1347,13 @@ impl WindowEventHandler for NativeViewHandler {
                         (new_size.height - p.height).abs() > 0.5
                             || (new_size.width - p.width).abs() > 0.5
                     });
-                    changed.then(|| ctx.dpi.dip_to_px_size(new_size))
+                    changed.then(|| {
+                        (
+                            ctx.dpi.dip_to_px_size(new_size),
+                            state.last_auto_pos,
+                            ctx.spec.id == WindowSurfaceId::ModeToast,
+                        )
+                    })
                 } else {
                     None
                 };
@@ -1269,20 +1368,19 @@ impl WindowEventHandler for NativeViewHandler {
                     invalidate_all(hwnd);
                 }
                 drop(guard);
-                if let Some(target_px) = resize_px
+                if let Some((target_px, last_auto_pos, is_toast)) = resize_info
                     && !hwnd.is_invalid()
                 {
-                    // SAFETY: Resizes owned window outside `self.shared` lock to avoid deadlock.
-                    unsafe {
-                        let _ = SetWindowPos(
-                            hwnd,
-                            None,
-                            0,
-                            0,
-                            target_px.width.max(1),
-                            target_px.height.max(1),
-                            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-                        );
+                    let new_auto = apply_content_resize_pos(
+                        hwnd,
+                        target_px,
+                        None,
+                        last_auto_pos,
+                        false,
+                        is_toast,
+                    );
+                    if let Ok(mut s) = self.shared.lock() {
+                        s.last_auto_pos = new_auto;
                     }
                 }
             }
@@ -1531,6 +1629,7 @@ impl<V: NativeView> NativeViewWindow<V> {
                 uia_handler_bound: false,
                 uia_focus: None,
                 last_frame: None,
+                last_auto_pos: None,
                 surface_active: false,
                 visible: false,
                 motion: MotionEngine::new(allowed),
@@ -1643,7 +1742,7 @@ impl<V: NativeView> NativeViewWindow<V> {
                 .map(|()| (client.right - client.left, client.bottom - client.top))
         };
         let work = monitor_work_area_for_window(hwnd).or_else(primary_work_area);
-        let (target_px, is_toast) = {
+        let (target_px, is_toast, last_auto_pos) = {
             let mut state = match self.shared.lock() {
                 Ok(s) => s,
                 Err(_) => return,
@@ -1674,49 +1773,16 @@ impl<V: NativeView> NativeViewWindow<V> {
             {
                 return;
             }
-            (target_px, spec.id == WindowSurfaceId::ModeToast)
+            (
+                target_px,
+                spec.id == WindowSurfaceId::ModeToast,
+                state.last_auto_pos,
+            )
         };
-        if is_toast && let Some(w) = work {
-            let pos = crate::views::ModeToastView::bottom_center_position_px(target_px, w);
-            // SAFETY: Resizes and anchors owned ModeToast at bottom-center without activation.
-            unsafe {
-                let _ = SetWindowPos(
-                    hwnd,
-                    None,
-                    pos.x,
-                    pos.y,
-                    target_px.width.max(1),
-                    target_px.height.max(1),
-                    SWP_NOZORDER | SWP_NOACTIVATE,
-                );
-            }
-        } else if recenter && let Some(w) = work {
-            let pos = center_in_work_area(target_px, w);
-            // SAFETY: Resizes and recenters owned window inside clamped monitor work area.
-            unsafe {
-                let _ = SetWindowPos(
-                    hwnd,
-                    None,
-                    pos.x,
-                    pos.y,
-                    target_px.width.max(1),
-                    target_px.height.max(1),
-                    SWP_NOZORDER | SWP_NOACTIVATE,
-                );
-            }
-        } else {
-            // SAFETY: Resizes owned window in place without activating or changing Z-order.
-            unsafe {
-                let _ = SetWindowPos(
-                    hwnd,
-                    None,
-                    0,
-                    0,
-                    target_px.width.max(1),
-                    target_px.height.max(1),
-                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-                );
-            }
+        let new_auto =
+            apply_content_resize_pos(hwnd, target_px, work, last_auto_pos, recenter, is_toast);
+        if let Ok(mut state) = self.shared.lock() {
+            state.last_auto_pos = new_auto;
         }
         invalidate_all(hwnd);
     }
@@ -1823,27 +1889,23 @@ impl<V: NativeView> NativeViewWindow<V> {
                 return false;
             };
             if let Some(work) = monitor_work_area_for_window(hwnd).or_else(primary_work_area)
-                && let Ok(state) = self.shared.lock()
+                && let Ok(mut state) = self.shared.lock()
             {
                 let is_toast = state.ctx.spec.id == WindowSurfaceId::ModeToast;
-                let px = state.ctx.dpi.dip_to_px_size(
-                    state
-                        .last_frame
-                        .as_ref()
-                        .map(|f| f.window_size)
-                        .unwrap_or_else(|| {
-                            state
-                                .view
-                                .build_frame(&state.ctx, state.ctx.max_work_height_dip)
-                                .window_size
-                        }),
-                );
-                drop(state);
+                let live_dpi = dpi_for_window(hwnd);
+                state.ctx.dpi = live_dpi;
+                let max_h = work_area_max_dip(work, live_dpi, 16.0).height;
+                state.ctx.max_work_height_dip = max_h;
+                let frame = state.view.build_frame(&state.ctx, max_h);
+                let px = live_dpi.dip_to_px_size(frame.window_size);
+                state.last_frame = Some(frame);
                 let pos = if is_toast {
                     crate::views::ModeToastView::bottom_center_position_px(px, work)
                 } else {
                     center_in_work_area(px, work)
                 };
+                state.last_auto_pos = (!is_toast).then_some((pos.x, pos.y));
+                drop(state);
                 // SAFETY: Positions owned window centered inside clamped monitor work area.
                 unsafe {
                     let _ = SetWindowPos(
@@ -1894,7 +1956,7 @@ impl<V: NativeView> NativeViewWindow<V> {
         if let Some(hwnd) = self.hwnd
             && !hwnd.is_invalid()
         {
-            let (theme_update, activates, is_toast, start_alpha, needs_tick) = {
+            let (theme_update, activates, is_toast, start_alpha, needs_tick, reshow_pos) = {
                 let Ok(mut state) = self.shared.lock() else {
                     return false;
                 };
@@ -1905,17 +1967,50 @@ impl<V: NativeView> NativeViewWindow<V> {
                         state.ctx.backdrop_mode(),
                     )
                 });
+                let spec_id = state.ctx.spec.id;
+                let is_toast = spec_id == WindowSurfaceId::ModeToast;
+                let was_visible = state.visible;
+                let work = if spec_id == WindowSurfaceId::Dashboard && !was_visible {
+                    pointer_or_primary_work_area()
+                } else {
+                    monitor_work_area_for_window(hwnd).or_else(primary_work_area)
+                };
+                let dpi = dpi_for_window(hwnd);
+                state.ctx.dpi = dpi;
+                let reshow_pos = if let Some(w) = work {
+                    let max_h = work_area_max_dip(w, dpi, 16.0).height;
+                    state.ctx.max_work_height_dip = max_h;
+                    let frame = state.view.build_frame(&state.ctx, max_h);
+                    let px = dpi.dip_to_px_size(frame.window_size);
+                    state.last_frame = Some(frame);
+                    Some((
+                        px,
+                        w,
+                        state.last_auto_pos,
+                        spec_id == WindowSurfaceId::Dashboard && !was_visible,
+                    ))
+                } else {
+                    None
+                };
                 let needs_tick = state.prepare_show(Instant::now());
                 (
                     theme_update,
                     state.ctx.spec.activates_on_show,
-                    state.ctx.spec.id == WindowSurfaceId::ModeToast,
+                    is_toast,
                     state.transition.window_alpha,
                     needs_tick,
+                    reshow_pos,
                 )
             };
             if let Some((bg, is_light, backdrop)) = theme_update {
                 set_theme_for_hwnd(hwnd, bg, is_light, backdrop);
+            }
+            if let Some((px, w, last_auto_pos, force_recenter)) = reshow_pos {
+                let new_auto =
+                    apply_content_resize_pos(hwnd, px, Some(w), last_auto_pos, force_recenter, is_toast);
+                if let Ok(mut state) = self.shared.lock() {
+                    state.last_auto_pos = new_auto;
+                }
             }
             if !is_toast {
                 set_transition_opacity_for_hwnd(hwnd, start_alpha);
@@ -2404,6 +2499,7 @@ mod tests {
             ctx,
             actions: Vec::new(),
             last_frame: None,
+            last_auto_pos: None,
             surface_active: true,
             visible: false,
             motion: MotionEngine::new(true),
@@ -2523,6 +2619,7 @@ mod tests {
                 ctx,
                 actions: Vec::new(),
                 last_frame: Some(frame),
+                last_auto_pos: None,
                 surface_active: false,
                 visible: true,
                 motion: MotionEngine::new(false),
@@ -2554,6 +2651,7 @@ mod tests {
                 ctx: toast_ctx,
                 actions: Vec::new(),
                 last_frame: None,
+                last_auto_pos: None,
                 surface_active: false,
                 visible: true,
                 motion: MotionEngine::new(false),
