@@ -21,20 +21,31 @@ fn find_windows_sdk_rc() -> Option<PathBuf> {
     versions.pop()
 }
 
-/// Parses `pub const APP_FILE_VERSION: &str = "...";` from `preysense-defs/src/lib.rs`
-/// so 4-part hotfix versions (e.g. `4.0.0.1`) stay in sync with PE `VERSIONINFO`
-/// while `Cargo.toml` remains valid 3-part SemVer.
-fn read_app_file_version(defs_lib_path: &Path) -> Option<String> {
+fn read_const_str(defs_lib_path: &Path, name: &str) -> Option<String> {
     let contents = fs::read_to_string(defs_lib_path).ok()?;
+    let prefix = format!("pub const {name}: &str = \"");
     for line in contents.lines() {
         let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("pub const APP_FILE_VERSION: &str = \"")
+        if let Some(rest) = trimmed.strip_prefix(&prefix)
             && let Some(ver) = rest.strip_suffix("\";")
         {
             return Some(ver.to_owned());
         }
     }
     None
+}
+
+/// Parses `pub const APP_FILE_VERSION: &str = "...";` from `preysense-defs/src/lib.rs`
+/// so 4-part hotfix versions (e.g. `4.0.0.1`) stay in sync with PE `VERSIONINFO`
+/// while `Cargo.toml` remains valid 3-part SemVer.
+fn read_app_file_version(defs_lib_path: &Path) -> Option<String> {
+    read_const_str(defs_lib_path, "APP_FILE_VERSION")
+}
+
+/// Parses `pub const APP_VERSION: &str = "...";` from `preysense-defs/src/lib.rs`
+/// so 3-part regular releases (`4.0.1`) match `ProductVersion` and `Publish-Release.ps1`.
+fn read_app_version(defs_lib_path: &Path) -> Option<String> {
+    read_const_str(defs_lib_path, "APP_VERSION")
 }
 
 fn rc_escape(path: &Path) -> String {
@@ -95,12 +106,13 @@ fn main() {
     let (v_maj, v_min, v_pat, v_rev) = parse_windows_version_quad(&raw_version);
     let version_comma = format!("{v_maj},{v_min},{v_pat},{v_rev}");
     let version_dot = format!("{v_maj}.{v_min}.{v_pat}.{v_rev}");
+    let app_version = read_app_version(&defs_lib_path).unwrap_or_else(|| version_dot.clone());
     println!("cargo:rerun-if-env-changed=PREYSENSE_GIT_SHA");
     let product_version = match env::var("PREYSENSE_GIT_SHA") {
         Ok(sha) if sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()) => {
-            format!("{version_dot}+{sha}")
+            format!("{app_version}+{sha}")
         }
-        _ => version_dot.clone(),
+        _ => app_version,
     };
 
     let manifest_xml = fs::read_to_string(&app_manifest)
