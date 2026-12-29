@@ -804,15 +804,25 @@ fn apply_draft_to_config_profile(target: &mut ConfigGameProfile, draft: &GameCon
         target.cpu_pl1_watts = draft
             .cpu_pl1_watts
             .and_then(|v| u32::try_from(v).ok())
-            .map(|w| w.clamp(5, 250));
+            .map(|w| {
+                w.clamp(
+                    preysense_defs::USER_POWER_LIMIT_MIN_WATTS,
+                    preysense_defs::USER_POWER_LIMIT_MAX_WATTS,
+                )
+            });
         target.cpu_pl2_watts = draft
             .cpu_pl2_watts
             .and_then(|v| u32::try_from(v).ok())
-            .map(|w| w.clamp(5, 250));
+            .map(|w| {
+                w.clamp(
+                    preysense_defs::USER_POWER_LIMIT_MIN_WATTS,
+                    preysense_defs::USER_POWER_LIMIT_MAX_WATTS,
+                )
+            });
         target.tau_seconds = draft
             .cpu_tau_seconds
             .and_then(|v| u32::try_from(v).ok())
-            .map(|t| t.min(449));
+            .map(|t| t.min(preysense_config::schema::MAX_TAU_SECONDS));
     }
     target.apply_gpu_limits = draft.gpu_power_limit_watts.is_some();
     if target.apply_gpu_limits {
@@ -845,15 +855,25 @@ fn core_profile_to_config(g: &CoreGameProfile) -> ConfigGameProfile {
         cpu_pl1_watts: g
             .cpu_pl1_watts
             .and_then(|v| u32::try_from(v).ok())
-            .map(|w| w.clamp(5, 250)),
+            .map(|w| {
+                w.clamp(
+                    preysense_defs::USER_POWER_LIMIT_MIN_WATTS,
+                    preysense_defs::USER_POWER_LIMIT_MAX_WATTS,
+                )
+            }),
         cpu_pl2_watts: g
             .cpu_pl2_watts
             .and_then(|v| u32::try_from(v).ok())
-            .map(|w| w.clamp(5, 250)),
+            .map(|w| {
+                w.clamp(
+                    preysense_defs::USER_POWER_LIMIT_MIN_WATTS,
+                    preysense_defs::USER_POWER_LIMIT_MAX_WATTS,
+                )
+            }),
         tau_seconds: g
             .tau_seconds
             .and_then(|v| u32::try_from(v).ok())
-            .map(|t| t.min(449)),
+            .map(|t| t.min(preysense_config::schema::MAX_TAU_SECONDS)),
         apply_gpu_limits: g.apply_gpu_limits,
         gpu_power_cap_watts: g
             .gpu_power_cap_watts
@@ -1667,6 +1687,9 @@ enum PendingGpuRequest {
 }
 
 const TELEMETRY_POLL_INTERVAL: Duration = Duration::from_secs(1);
+const SIMULATOR_GPU_CAP_RANGE_WATTS: (i32, i32) =
+    (preysense_defs::USER_POWER_LIMIT_MIN_WATTS as i32, 175);
+const SIMULATOR_ADAPTER_PRESET_WATTS: [u32; 3] = [180, 230, 330];
 const BATTERY_DETAILS_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const LIGHTING_ANIM_INTERVAL: Duration = Duration::from_nanos(33_333_333);
 const LIGHTING_EDITOR_PLAYBACK_INTERVAL: Duration = Duration::from_nanos(16_666_667);
@@ -3440,7 +3463,14 @@ impl AppRuntimeCore {
                     .map(|p| p.presets.iter().map(|pr| pr.watts.max(0) as u32).collect())
                     .unwrap_or_default()
             }
-            HardwareBackendSlot::Simulator(_) => vec![180, 230, 330],
+            HardwareBackendSlot::Simulator(_) => SIMULATOR_ADAPTER_PRESET_WATTS.to_vec(),
+        }
+    }
+
+    fn effective_gpu_cap_range(&self) -> Option<(i32, i32)> {
+        match &self.backend {
+            HardwareBackendSlot::Production { .. } => self.tuning_probe.gpu_range,
+            HardwareBackendSlot::Simulator(_) => Some(SIMULATOR_GPU_CAP_RANGE_WATTS),
         }
     }
 
@@ -5430,13 +5460,9 @@ impl AppRuntimeCore {
             let mut view = crate::views_hw::QuickGamingView::new();
             let cfg = self.store.shared_snapshot();
             let factory_tau_by_mode = self.resolve_factory_tau_by_mode(&cfg, false);
-            let gpu_range = match &self.backend {
-                HardwareBackendSlot::Production { .. } => self
-                    .tuning_probe
-                    .gpu_range
-                    .map(|(lo, hi)| (lo.max(1) as u32, hi.max(1) as u32)),
-                HardwareBackendSlot::Simulator(_) => Some((5, 175)),
-            };
+            let gpu_range = self
+                .effective_gpu_cap_range()
+                .map(|(lo, hi)| (lo.max(1) as u32, hi.max(1) as u32));
             view.set_tuning_context(factory_tau_by_mode, gpu_range);
             view.hydrate_launcher_from_config_profiles(&cfg.games.profiles);
             let now = Instant::now();
@@ -6530,10 +6556,7 @@ impl AppRuntimeCore {
                 };
                 let saved_thermal_enabled = saved_thermal.is_some_and(|s| s.enabled);
                 let factory_tau_by_mode = self.resolve_factory_tau_by_mode(&cfg, false);
-                let gpu_range = match &mut self.backend {
-                    HardwareBackendSlot::Production { .. } => self.tuning_probe.gpu_range,
-                    HardwareBackendSlot::Simulator(_) => Some((5, 175)),
-                };
+                let gpu_range = self.effective_gpu_cap_range();
                 let ctx = HwViewContext {
                     locale: self.locale,
                     theme: self.resolve_theme(),
@@ -6766,13 +6789,9 @@ impl AppRuntimeCore {
             }
             WindowSurfaceId::QuickGaming => {
                 let factory_tau_by_mode = self.resolve_factory_tau_by_mode(&cfg, false);
-                let gpu_range = match &self.backend {
-                    HardwareBackendSlot::Production { .. } => self
-                        .tuning_probe
-                        .gpu_range
-                        .map(|(lo, hi)| (lo.max(1) as u32, hi.max(1) as u32)),
-                    HardwareBackendSlot::Simulator(_) => Some((5, 175)),
-                };
+                let gpu_range = self
+                    .effective_gpu_cap_range()
+                    .map(|(lo, hi)| (lo.max(1) as u32, hi.max(1) as u32));
                 if let Some(win) = self.windows.quick_gaming.as_ref() {
                     win.with_view_mut(|v| {
                         v.set_tuning_context(factory_tau_by_mode, gpu_range);
@@ -6792,10 +6811,7 @@ impl AppRuntimeCore {
             }
             WindowSurfaceId::GameConfig => {
                 let reduced = self.reduced_motion;
-                let gpu_range = match &self.backend {
-                    HardwareBackendSlot::Production { .. } => self.tuning_probe.gpu_range,
-                    HardwareBackendSlot::Simulator(_) => Some((5, 175)),
-                };
+                let gpu_range = self.effective_gpu_cap_range();
                 let current_id = self
                     .windows
                     .game_config
@@ -8398,10 +8414,7 @@ impl AppRuntimeCore {
                     let game_id = g.id.clone();
                     let draft = game_draft(g);
                     let reduced = self.reduced_motion;
-                    let gpu_range = match &self.backend {
-                        HardwareBackendSlot::Production { .. } => self.tuning_probe.gpu_range,
-                        HardwareBackendSlot::Simulator(_) => Some((5, 175)),
-                    };
+                    let gpu_range = self.effective_gpu_cap_range();
                     win.with_view_mut(|v| {
                         v.set_reduced_motion(reduced);
                         v.hydrate_game(game_id, draft);
@@ -8452,12 +8465,18 @@ impl AppRuntimeCore {
                 gpu_mode_tile,
             } => {
                 let key = mode_config_key(mode);
-                let pl1_clamped = pl1_watts
-                    .and_then(|v| u32::try_from(v).ok())
-                    .map(|w| w.clamp(5, 250));
-                let pl2_clamped = pl2_watts
-                    .and_then(|v| u32::try_from(v).ok())
-                    .map(|w| w.clamp(5, 250));
+                let pl1_clamped = pl1_watts.and_then(|v| u32::try_from(v).ok()).map(|w| {
+                    w.clamp(
+                        preysense_defs::USER_POWER_LIMIT_MIN_WATTS,
+                        preysense_defs::USER_POWER_LIMIT_MAX_WATTS,
+                    )
+                });
+                let pl2_clamped = pl2_watts.and_then(|v| u32::try_from(v).ok()).map(|w| {
+                    w.clamp(
+                        preysense_defs::USER_POWER_LIMIT_MIN_WATTS,
+                        preysense_defs::USER_POWER_LIMIT_MAX_WATTS,
+                    )
+                });
                 let tau_s = tau_seconds;
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     let t = &mut cfg.profiles.mode_mut(key).tuning;
@@ -8502,7 +8521,14 @@ impl AppRuntimeCore {
                 if self.game_session.is_active() {
                     return;
                 }
-                let to_watts = |w: i32| u32::try_from(w).ok().map(|v| v.clamp(5, 250));
+                let to_watts = |w: i32| {
+                    u32::try_from(w).ok().map(|v| {
+                        v.clamp(
+                            preysense_defs::USER_POWER_LIMIT_MIN_WATTS,
+                            preysense_defs::USER_POWER_LIMIT_MAX_WATTS,
+                        )
+                    })
+                };
                 let mut draft = processor_policy.unwrap_or_else(|| {
                     self.store
                         .read(|cfg| Overrides::from_mode(cfg.profiles.mode(mode_config_key(mode))))

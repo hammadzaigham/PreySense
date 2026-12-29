@@ -114,7 +114,7 @@ impl ModeSettingsView {
         self.gpu_power_cap.set_value_from_code(f64::from(
             o.gpu_watts
                 .or(mode.gpu_watts.filter(|_| mode.gpu))
-                .unwrap_or(115),
+                .unwrap_or(crate::tuning_view_state::DEFAULT_GPU_POWER_CAP_WATTS),
         ));
     }
 

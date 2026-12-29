@@ -39,6 +39,9 @@ use super::overlay_settings::PopupLayout;
 use crate::automation_ids;
 use crate::game_config_state::{GameConfigDraft, GameConfigEditor};
 use crate::game_tuning::Overrides;
+use crate::tuning_view_state::{
+    DEFAULT_GPU_POWER_CAP_WATTS, DEFAULT_UNPROBED_GPU_MAX_WATTS, USER_PL_MIN_WATTS,
+};
 use crate::window_specs::WindowSurfaceId;
 use preysense_ui::window::MouseButton;
 
@@ -147,10 +150,6 @@ pub(super) fn fan_at(rect: DipRect, pt: DipPoint) -> Option<FanControlMode> {
     .zip(tabs.segment_rects(rect))
     .find_map(|(mode, seg)| seg.contains(pt).then_some(mode))
 }
-
-/// Fallback GPU slider ceiling used only while VBIOS/NVPCF range has not been probed yet.
-/// Real hardware writes are always validated and clamped by the driver against VBIOS bounds.
-const UNPROBED_GPU_MAX_WATTS: u32 = 250;
 
 pub(super) fn drag_power(row: &mut CpuPowerLimitSliderRow, track: DipRect, x: f32, commit: bool) {
     row.slider.state.pressed = !commit;
@@ -570,7 +569,9 @@ impl GameConfigView {
             true,
         );
 
-        let initial_gpu = initial.gpu_power_limit_watts.unwrap_or(115);
+        let initial_gpu = initial
+            .gpu_power_limit_watts
+            .unwrap_or(DEFAULT_GPU_POWER_CAP_WATTS as i32);
         let initial_fan_mode = initial.fan_mode_override.unwrap_or(FanControlMode::Auto);
         let initial_windows_mode = match initial.windows_power_mode_override {
             Some(w @ (WindowsPowerMode::Efficiency | WindowsPowerMode::Balanced | WindowsPowerMode::Performance)) => w,
@@ -595,9 +596,13 @@ impl GameConfigView {
         tau_slider.unit = "s".to_string();
         tau_slider.automation_id = "GameConfiguration.SliderTau".to_string();
 
-        let gpu_max = initial_gpu.max(UNPROBED_GPU_MAX_WATTS as i32) as f64;
-        let mut gpu_slider =
-            SettingSliderRow::new("GPU", 5.0, gpu_max, (initial_gpu as f64).clamp(5.0, gpu_max));
+        let gpu_max = initial_gpu.max(DEFAULT_UNPROBED_GPU_MAX_WATTS as i32) as f64;
+        let mut gpu_slider = SettingSliderRow::new(
+            "GPU",
+            f64::from(USER_PL_MIN_WATTS),
+            gpu_max,
+            (initial_gpu as f64).clamp(f64::from(USER_PL_MIN_WATTS), gpu_max),
+        );
         gpu_slider.small_change = 1.0;
         gpu_slider.large_change = 5.0;
         gpu_slider.drag_snap_step = 1.0;
@@ -866,7 +871,9 @@ impl GameConfigView {
             .set_watts(draft.cpu_pl1_watts.map(|w| w as u32));
         self.pl2_row
             .set_watts(draft.cpu_pl2_watts.map(|w| w as u32));
-        let hydrated_gpu = draft.gpu_power_limit_watts.unwrap_or(115);
+        let hydrated_gpu = draft
+            .gpu_power_limit_watts
+            .unwrap_or(DEFAULT_GPU_POWER_CAP_WATTS as i32);
         self.last_gpu = hydrated_gpu;
         let next_max = self.gpu_slider.max.max(hydrated_gpu as f64);
         self.gpu_slider.max = next_max;
@@ -991,9 +998,9 @@ impl GameConfigView {
         min_watts: Option<u32>,
         max_watts: Option<u32>,
     ) {
-        let lo = min_watts.unwrap_or(5).max(1) as f64;
+        let lo = min_watts.unwrap_or(USER_PL_MIN_WATTS as u32).max(1) as f64;
         let hi = max_watts
-            .unwrap_or(self.last_gpu.max(UNPROBED_GPU_MAX_WATTS as i32) as u32)
+            .unwrap_or(self.last_gpu.max(DEFAULT_UNPROBED_GPU_MAX_WATTS as i32) as u32)
             .max(lo as u32) as f64;
         self.gpu_slider.min = lo;
         self.gpu_slider.max = hi;

@@ -5,10 +5,16 @@
 //! - PROCHOT Save button is accented/enabled only while edits are pending.
 //! - Toggling off a saved PROCHOT override restores factory limit and collapses rows.
 
-pub const USER_PL_MIN_WATTS: i32 = 5;
-pub const USER_PL_MAX_WATTS: i32 = 250;
+pub const USER_PL_MIN_WATTS: i32 = preysense_defs::USER_POWER_LIMIT_MIN_WATTS as i32;
+pub const USER_PL_MAX_WATTS: i32 = preysense_defs::USER_POWER_LIMIT_MAX_WATTS as i32;
 pub const USER_PL_DRAG_SNAP_WATTS: i32 = 5;
 pub const PROCHOT_MIN_CELSIUS: i32 = 70;
+pub const PROCHOT_FALLBACK_MAX_CELSIUS: i32 = 105;
+/// Neutral display seed used before VBIOS/NVPCF discovery returns the real GPU cap.
+pub const DEFAULT_GPU_POWER_CAP_WATTS: u32 = 115;
+/// Fallback GPU slider ceiling used only while VBIOS/NVPCF range has not been probed yet.
+/// Real hardware writes are always validated and clamped by the driver against VBIOS bounds.
+pub const DEFAULT_UNPROBED_GPU_MAX_WATTS: u32 = USER_PL_MAX_WATTS as u32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowsPowerModeChoice {
@@ -69,7 +75,7 @@ impl CpuThermalLimitEditor {
     pub fn new(status: CpuThermalLimitStatus) -> Self {
         let max_c = status
             .tj_max_celsius
-            .unwrap_or(105)
+            .unwrap_or(PROCHOT_FALLBACK_MAX_CELSIUS)
             .max(status.minimum_celsius);
         let initial_target = status
             .target_celsius

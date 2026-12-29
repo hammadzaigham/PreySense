@@ -25,6 +25,19 @@ fn rc_escape(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+/// Parses a Cargo semver string (e.g. `4.0.0`, `4.0.1`, `4.0.0.1`, or `4.0.0-beta.1+sha`)
+/// into a 4-part Windows `VERSIONINFO` quad `(major, minor, patch, revision)`.
+fn parse_windows_version_quad(version: &str) -> (u16, u16, u16, u16) {
+    let core = version.split(['-', '+']).next().unwrap_or(version);
+    let mut parts = core.split('.').map(|s| s.parse::<u16>().unwrap_or(0));
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let repo_root = manifest_dir
@@ -60,14 +73,18 @@ fn main() {
         .unwrap_or_else(|e| panic!("Failed to read {}: {e}", icon_path.display()));
     fs::write(out_dir.join("appicon.ico"), icon_bytes).expect("Failed to write appicon.ico copy");
 
-    let _pkg_version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "4.0.0".to_owned());
+    let pkg_version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".to_owned());
+    let (v_maj, v_min, v_pat, v_rev) = parse_windows_version_quad(&pkg_version);
+    let version_comma = format!("{v_maj},{v_min},{v_pat},{v_rev}");
+    let version_dot = format!("{v_maj}.{v_min}.{v_pat}.{v_rev}");
+
     // Embed icon, VERSIONINFO, and PerMonitorV2 + requireAdministrator manifest into PreySense.exe.
     let rc_content = format!(
         r#"1 ICON "{icon}"
 1 24 "{manifest}"
 1 VERSIONINFO
-FILEVERSION 4,0,0,0
-PRODUCTVERSION 4,0,0,0
+FILEVERSION {version_comma}
+PRODUCTVERSION {version_comma}
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -80,12 +97,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "PreySense contributors"
             VALUE "FileDescription", "PreySense"
-            VALUE "FileVersion", "4.0.0.0"
+            VALUE "FileVersion", "{version_dot}"
             VALUE "InternalName", "PreySense.exe"
             VALUE "LegalCopyright", "GPL-3.0-or-later"
             VALUE "OriginalFilename", "PreySense.exe"
             VALUE "ProductName", "PreySense"
-            VALUE "ProductVersion", "4.0.0.0"
+            VALUE "ProductVersion", "{version_dot}"
         END
     END
     BLOCK "VarFileInfo"
@@ -96,6 +113,8 @@ END
 "#,
         icon = rc_escape(&icon_path),
         manifest = rc_escape(&app_manifest),
+        version_comma = version_comma,
+        version_dot = version_dot,
     );
 
     let rc_path = out_dir.join("PreySense.rc");

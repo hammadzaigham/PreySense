@@ -32,8 +32,9 @@ use preysense_ui::window::MouseButton;
 
 use crate::automation_ids;
 use crate::tuning_view_state::{
-    CpuThermalLimitEditor, CpuThermalLimitStatus, USER_PL_MAX_WATTS, USER_PL_MIN_WATTS,
-    WindowsPowerModeChoice, format_nullable_watts,
+    CpuThermalLimitEditor, CpuThermalLimitStatus, DEFAULT_GPU_POWER_CAP_WATTS,
+    PROCHOT_FALLBACK_MAX_CELSIUS, USER_PL_MAX_WATTS, USER_PL_MIN_WATTS, WindowsPowerModeChoice,
+    format_nullable_watts,
 };
 use crate::window_specs::WindowSurfaceId;
 
@@ -395,7 +396,12 @@ impl ModeSettingsView {
         e_core_max_freq.slider.automation_id = "Tuning.RowECoreMaxFrequency".to_string();
 
         // GPU power cap: 1 W precision per spec.
-        let mut gpu_power_cap = SettingSliderRow::new("", 5.0, 175.0, 115.0);
+        let mut gpu_power_cap = SettingSliderRow::new(
+            "",
+            f64::from(USER_PL_MIN_WATTS),
+            175.0,
+            f64::from(DEFAULT_GPU_POWER_CAP_WATTS),
+        );
         gpu_power_cap.small_change = 1.0;
         gpu_power_cap.large_change = 5.0;
         gpu_power_cap.drag_snap_step = 1.0;
@@ -800,7 +806,7 @@ impl ModeSettingsView {
             .or(status.factory_celsius);
         let max_c = status
             .tj_max_celsius
-            .unwrap_or(105)
+            .unwrap_or(PROCHOT_FALLBACK_MAX_CELSIUS)
             .max(status.minimum_celsius);
         self.thermal_slider.min = f64::from(status.minimum_celsius);
         self.thermal_slider.max = f64::from(max_c);
