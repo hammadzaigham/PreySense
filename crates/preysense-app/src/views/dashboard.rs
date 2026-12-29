@@ -54,12 +54,14 @@ pub struct DashboardSnapshot {
     pub supported_modes: Vec<PowerMode>,
     pub available_modes: Vec<PowerMode>,
     pub cpu_temp_c: Option<f64>,
+    pub cpu_power_watts: Option<f64>,
     pub cpu_rpm: Option<u32>,
 
     pub show_gpu_mode_section: bool,
     pub active_gpu_tile: Option<GpuModeTile>,
     pub enabled_gpu_tiles: Vec<GpuModeTile>,
     pub gpu_temp_c: Option<f64>,
+    pub gpu_power_watts: Option<f64>,
     pub gpu_rpm: Option<u32>,
 
     pub active_adapter_name: Option<String>,
@@ -90,11 +92,13 @@ impl Default for DashboardSnapshot {
             supported_modes: PowerMode::ALL.to_vec(),
             available_modes: PowerMode::ALL.to_vec(),
             cpu_temp_c: None,
+            cpu_power_watts: None,
             cpu_rpm: None,
             show_gpu_mode_section: true,
             active_gpu_tile: Some(GpuModeTile::Optimus),
             enabled_gpu_tiles: DASHBOARD_GPU_TILE_ORDER.to_vec(),
             gpu_temp_c: None,
+            gpu_power_watts: None,
             gpu_rpm: None,
             active_adapter_name: None,
             displays: Vec::new(),
@@ -405,6 +409,101 @@ impl DashboardView {
             self.snapshot.battery_percent.map(|p| p as f32),
             now,
         );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_odometer_triple_pill(
+        &self,
+        canvas: &mut Canvas<'_>,
+        rect: DipRect,
+        prefix: &str,
+        values: [(&str, u64); 3],
+        sep: &str,
+        fg: Rgba,
+        bg: Rgba,
+        ctx: &ViewContext,
+        now: Instant,
+    ) -> Result<(), RenderError> {
+        canvas.fill_rounded_rect(rect, RadiiTokens::TELEMETRY_PILL, bg)?;
+        let fmt = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_CONTROL,
+            TextWeight::Medium,
+            ctx.locale.code(),
+        )
+        .with_tabular(true)
+        .with_align(TextAlign::Leading, VerticalAlign::Center);
+        let inner_w = (rect.width - 12.0).max(0.0);
+        let full = format!(
+            "{prefix}{}{sep}{}{sep}{}",
+            values[0].0, values[1].0, values[2].0
+        );
+        let pipe_w = canvas
+            .text_cache_mut()
+            .measure_text("|", &fmt, inner_w + 64.0, rect.height, None)?
+            .width;
+        let seg_w = |c: &mut Canvas<'_>, s: &str| -> f32 {
+            if s.is_empty() {
+                return 0.0;
+            }
+            let marked = format!("{s}|");
+            c.text_cache_mut()
+                .measure_text(&marked, &fmt, inner_w + 64.0, rect.height, None)
+                .map(|m| (m.width - pipe_w).max(0.0))
+                .unwrap_or(0.0)
+        };
+        let total_w = seg_w(canvas, &full);
+        if total_w > inner_w + 1.0 {
+            let ell = fmt
+                .with_ellipsis(true)
+                .with_align(TextAlign::Center, VerticalAlign::Center);
+            return canvas.draw_text(
+                &full,
+                DipRect::new(rect.x + 6.0, rect.y, inner_w, rect.height),
+                &ell,
+                fg,
+                None,
+            );
+        }
+        let mut x = rect.x + (rect.width - total_w) * 0.5;
+        let p_w = seg_w(canvas, prefix);
+        let s_w = seg_w(canvas, sep);
+        if !prefix.is_empty() {
+            canvas.draw_text(
+                prefix,
+                DipRect::new(x, rect.y, p_w + 4.0, rect.height),
+                &fmt,
+                fg,
+                None,
+            )?;
+            x += p_w;
+        }
+        for (idx, (val, slot)) in values.iter().enumerate() {
+            if idx > 0 && !sep.is_empty() {
+                canvas.draw_text(
+                    sep,
+                    DipRect::new(x, rect.y, s_w + 4.0, rect.height),
+                    &fmt,
+                    fg,
+                    None,
+                )?;
+                x += s_w;
+            }
+            let v_w = seg_w(canvas, val);
+            if !val.is_empty() {
+                self.odometer.draw_text(
+                    canvas,
+                    DipRect::new(x, rect.y, v_w, rect.height),
+                    val,
+                    &fmt,
+                    fg,
+                    *slot,
+                    now,
+                )?;
+                x += v_w;
+            }
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -941,13 +1040,19 @@ impl NativeView for DashboardView {
             self.snapshot.temperature_unit,
             false,
         );
+        let cpu_power = preysense_i18n::format_watts(
+            ctx.locale,
+            self.snapshot
+                .cpu_power_watts
+                .filter(|v| v.is_finite() && *v >= 0.0),
+        );
         let cpu_rpm = format_rpm(self.snapshot.cpu_rpm);
         frame.controls.push(ControlRecord::text(
             next_id,
             "Dashboard.CpuTelemetry",
             ctx.tr(StringKey::Performance_Mode),
             layout.perf_header,
-            Some(format!("CPU: {cpu_temp}  •  {cpu_rpm}")),
+            Some(format!("CPU: {cpu_temp} • {cpu_power} • {cpu_rpm}")),
         ));
         next_id += 1;
 
@@ -974,13 +1079,19 @@ impl NativeView for DashboardView {
                 self.snapshot.temperature_unit,
                 false,
             );
+            let gpu_power = preysense_i18n::format_watts(
+                ctx.locale,
+                self.snapshot
+                    .gpu_power_watts
+                    .filter(|v| v.is_finite() && *v >= 0.0),
+            );
             let gpu_rpm = format_rpm(self.snapshot.gpu_rpm);
             frame.controls.push(ControlRecord::text(
                 next_id,
                 "Dashboard.GpuTelemetry",
                 ctx.tr(StringKey::GPU_Mode),
                 layout.gpu_header,
-                Some(format!("GPU: {gpu_temp}  •  {gpu_rpm}")),
+                Some(format!("GPU: {gpu_temp} • {gpu_power} • {gpu_rpm}")),
             ));
             next_id += 1;
             for (tile, rect) in &layout.gpu_rects {
@@ -1197,8 +1308,14 @@ impl NativeView for DashboardView {
             self.snapshot.temperature_unit,
             false,
         );
+        let cpu_power = preysense_i18n::format_watts(
+            ctx.locale,
+            self.snapshot
+                .cpu_power_watts
+                .filter(|v| v.is_finite() && *v >= 0.0),
+        );
         let cpu_rpm = format_rpm(self.snapshot.cpu_rpm);
-        let cpu_pill = format!("CPU: {cpu_temp}  •  {cpu_rpm}");
+        let cpu_pill = format!("CPU: {cpu_temp} • {cpu_power} • {cpu_rpm}");
         draw_section_header(
             canvas,
             layout.perf_header,
@@ -1218,25 +1335,22 @@ impl NativeView for DashboardView {
             .with_tabular(true);
             let pill_w = (canvas
                 .text_cache_mut()
-                .measure_text(&cpu_pill, &fmt, layout.perf_header.width * 0.65, 24.0, None)?
+                .measure_text(&cpu_pill, &fmt, layout.perf_header.width * 0.72, 24.0, None)?
                 .width
                 + 16.0)
-                .min(layout.perf_header.width * 0.68);
+                .min(layout.perf_header.width * 0.72);
             let pill_rect = DipRect::new(
                 layout.perf_header.right() - pill_w,
                 layout.perf_header.center_y() - 11.0,
                 pill_w,
                 22.0,
             );
-            self.draw_odometer_split_pill(
+            self.draw_odometer_triple_pill(
                 canvas,
                 pill_rect,
                 "CPU: ",
-                &cpu_temp,
-                1,
-                "  •  ",
-                &cpu_rpm,
-                2,
+                [(&cpu_temp, 1), (&cpu_power, 5), (&cpu_rpm, 2)],
+                " • ",
                 ctx.theme.text_primary,
                 ctx.theme.elevated_card_bg,
                 ctx,
@@ -1286,8 +1400,14 @@ impl NativeView for DashboardView {
                 self.snapshot.temperature_unit,
                 false,
             );
+            let gpu_power = preysense_i18n::format_watts(
+                ctx.locale,
+                self.snapshot
+                    .gpu_power_watts
+                    .filter(|v| v.is_finite() && *v >= 0.0),
+            );
             let gpu_rpm = format_rpm(self.snapshot.gpu_rpm);
-            let gpu_pill = format!("GPU: {gpu_temp}  •  {gpu_rpm}");
+            let gpu_pill = format!("GPU: {gpu_temp} • {gpu_power} • {gpu_rpm}");
             draw_section_header(
                 canvas,
                 layout.gpu_header,
@@ -1307,25 +1427,22 @@ impl NativeView for DashboardView {
                 .with_tabular(true);
                 let pill_w = (canvas
                     .text_cache_mut()
-                    .measure_text(&gpu_pill, &fmt, layout.gpu_header.width * 0.65, 24.0, None)?
+                    .measure_text(&gpu_pill, &fmt, layout.gpu_header.width * 0.72, 24.0, None)?
                     .width
                     + 16.0)
-                    .min(layout.gpu_header.width * 0.68);
+                    .min(layout.gpu_header.width * 0.72);
                 let pill_rect = DipRect::new(
                     layout.gpu_header.right() - pill_w,
                     layout.gpu_header.center_y() - 11.0,
                     pill_w,
                     22.0,
                 );
-                self.draw_odometer_split_pill(
+                self.draw_odometer_triple_pill(
                     canvas,
                     pill_rect,
                     "GPU: ",
-                    &gpu_temp,
-                    3,
-                    "  •  ",
-                    &gpu_rpm,
-                    4,
+                    [(&gpu_temp, 3), (&gpu_power, 6), (&gpu_rpm, 4)],
+                    " • ",
                     ctx.theme.text_primary,
                     ctx.theme.elevated_card_bg,
                     ctx,
@@ -2606,5 +2723,36 @@ mod tests {
         for id in nav_ids {
             assert!(after_tab.find_control(id).is_some(), "missing {id}");
         }
+    }
+
+    #[test]
+    fn cpu_and_gpu_pills_display_live_power_with_em_dash_when_unavailable() {
+        let ctx = ViewContext::new(
+            WindowSurfaceId::Dashboard,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        let view = DashboardView::new(DashboardSnapshot {
+            cpu_temp_c: Some(52.0),
+            cpu_power_watts: Some(18.4),
+            cpu_rpm: Some(1810),
+            gpu_temp_c: None,
+            gpu_power_watts: None,
+            gpu_rpm: Some(1855),
+            ..Default::default()
+        });
+        let frame = view.build_frame(&ctx, 900.0);
+        assert_eq!(
+            frame
+                .find_control("Dashboard.CpuTelemetry")
+                .and_then(|c| c.value.as_deref()),
+            Some("CPU: 52°C • 18.4 W • 1810 RPM")
+        );
+        assert_eq!(
+            frame
+                .find_control("Dashboard.GpuTelemetry")
+                .and_then(|c| c.value.as_deref()),
+            Some("GPU: — • — • 1855 RPM")
+        );
     }
 }

@@ -963,8 +963,20 @@ fn build_dashboard_snapshot(
             state.power_source,
         ),
         cpu_temp_c: snap.and_then(|s| s.cpu.temp_celsius.value).map(f64::from),
+        cpu_power_watts: snap
+            .and_then(|s| s.cpu.package_power_watts.value)
+            .map(f64::from),
         cpu_rpm: snap.and_then(|s| s.fans.cpu_rpm.value),
         gpu_temp_c: snap.and_then(|s| s.gpu.temp_celsius.value).map(f64::from),
+        gpu_power_watts: snap
+            .filter(|s| {
+                !matches!(
+                    s.gpu.supply,
+                    GpuSensorSupply::ConfirmedAsleep | GpuSensorSupply::IdleSuppressed
+                )
+            })
+            .and_then(|s| s.gpu.power_watts.value)
+            .map(f64::from),
         gpu_rpm: snap.and_then(|s| s.fans.gpu_rpm.value),
         battery_percent: snap
             .and_then(|s| s.battery.percent.value)

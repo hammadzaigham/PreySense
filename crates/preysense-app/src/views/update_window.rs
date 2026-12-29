@@ -6,6 +6,8 @@
 //!   (clickable HTTPS links ONLY; non-HTTPS / `javascript:` dropped completely).
 //! - Check / Download / Install / Later / Retry / Cancel actions.
 
+use std::cell::RefCell;
+
 use preysense_core::updater::UpdateState;
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{
@@ -13,7 +15,8 @@ use preysense_ui::controls::{
 };
 use preysense_ui::dpi::{DipPoint, DipRect, DipSize};
 use preysense_ui::renderer::{
-    Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign,
+    Canvas, RenderError, TextAlign, TextFormatKey, TextStyleSpan, TextWeight, VerticalAlign,
+    measure_styled_text_height,
 };
 use preysense_ui::theme::{RadiiTokens, SpacingTokens, TypographyTokens};
 use preysense_ui::window::MouseButton;
@@ -68,6 +71,158 @@ impl Default for UpdateSnapshot {
     }
 }
 
+const NOTE_BODY_SIZE: f32 = 12.5;
+const NOTE_BODY_LINE_H: f32 = 18.0;
+const NOTE_CODE_SIZE: f32 = 11.5;
+const NOTE_HEADING_TOP_GAP: f32 = 14.0;
+const NOTE_HEADING_BOTTOM_GAP: f32 = 5.0;
+const NOTE_LIST_ITEM_GAP: f32 = 6.0;
+const NOTE_PARAGRAPH_GAP: f32 = 7.0;
+const NOTE_BULLET_INDENT: f32 = 15.0;
+const NOTE_NUMBER_INDENT: f32 = 24.0;
+const NOTE_NUMBER_GUTTER: f32 = 18.0;
+const NOTE_HEADER_DIVIDER_TOP: f32 = 8.0;
+const NOTE_HEADER_DIVIDER_BOTTOM: f32 = 10.0;
+const NOTE_LINKS_DIVIDER_TOP: f32 = 10.0;
+const NOTE_LINKS_DIVIDER_BOTTOM: f32 = 8.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpanRole {
+    Bold,
+    Italic,
+    Code,
+    Link,
+}
+
+#[derive(Debug, Clone)]
+struct StyledRun {
+    start_utf16: u32,
+    length_utf16: u32,
+    role: SpanRole,
+}
+
+#[derive(Debug, Clone)]
+struct PreparedText {
+    text: String,
+    runs: Vec<StyledRun>,
+}
+
+impl PreparedText {
+    fn from_inlines(inlines: &[MarkdownInline]) -> Self {
+        let mut text = String::new();
+        let mut runs = Vec::new();
+        let mut cursor_utf16 = 0u32;
+        for inl in inlines {
+            let (piece, role) = match inl {
+                MarkdownInline::Text(t) => (t.as_str(), None),
+                MarkdownInline::Bold(t) => (t.as_str(), Some(SpanRole::Bold)),
+                MarkdownInline::Italic(t) => (t.as_str(), Some(SpanRole::Italic)),
+                MarkdownInline::Code(t) => (t.as_str(), Some(SpanRole::Code)),
+                MarkdownInline::Link { label, url } => (
+                    label.as_str(),
+                    is_safe_https_url(url).then_some(SpanRole::Link),
+                ),
+            };
+            let len_utf16 = piece.encode_utf16().count() as u32;
+            text.push_str(piece);
+            if let Some(role) = role
+                && len_utf16 > 0
+            {
+                runs.push(StyledRun {
+                    start_utf16: cursor_utf16,
+                    length_utf16: len_utf16,
+                    role,
+                });
+            }
+            cursor_utf16 += len_utf16;
+        }
+        Self { text, runs }
+    }
+
+    fn style_spans(&self, theme: Option<&preysense_ui::theme::ThemeTokens>) -> Vec<TextStyleSpan> {
+        self.runs
+            .iter()
+            .map(|r| match r.role {
+                SpanRole::Bold => TextStyleSpan {
+                    start_utf16: r.start_utf16,
+                    length_utf16: r.length_utf16,
+                    weight: Some(TextWeight::SemiBold),
+                    italic: false,
+                    monospace: false,
+                    font_size: None,
+                    color: theme.map(|t| t.text_primary),
+                },
+                SpanRole::Italic => TextStyleSpan {
+                    start_utf16: r.start_utf16,
+                    length_utf16: r.length_utf16,
+                    weight: None,
+                    italic: true,
+                    monospace: false,
+                    font_size: None,
+                    color: None,
+                },
+                SpanRole::Code => TextStyleSpan {
+                    start_utf16: r.start_utf16,
+                    length_utf16: r.length_utf16,
+                    weight: None,
+                    italic: false,
+                    monospace: true,
+                    font_size: Some(NOTE_CODE_SIZE),
+                    color: theme.map(|t| t.text_primary),
+                },
+                SpanRole::Link => TextStyleSpan {
+                    start_utf16: r.start_utf16,
+                    length_utf16: r.length_utf16,
+                    weight: Some(TextWeight::Medium),
+                    italic: false,
+                    monospace: false,
+                    font_size: None,
+                    color: theme.map(|t| t.accent),
+                },
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone)]
+enum NoteLineKind {
+    Heading {
+        level: u8,
+        content: PreparedText,
+    },
+    Paragraph {
+        secondary: bool,
+        content: PreparedText,
+    },
+    BulletItem {
+        content: PreparedText,
+    },
+    NumberedItem {
+        index: usize,
+        content: PreparedText,
+    },
+    TableRow {
+        is_header: bool,
+        cells: Vec<PreparedText>,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct NoteLineLayout {
+    kind: NoteLineKind,
+    rect: DipRect,
+    #[cfg(test)]
+    top_gap: f32,
+}
+
+#[derive(Debug, Clone)]
+struct MeasuredNotesCache {
+    rev: u64,
+    width_bits: u32,
+    locale: &'static str,
+    heights: Vec<f32>,
+}
+
 #[derive(Debug)]
 struct UpdateLayout {
     scroll_viewport: DipRect,
@@ -80,8 +235,10 @@ struct UpdateLayout {
     meta_rect: Option<DipRect>,
     notes_card: Option<DipRect>,
     notes_header: DipRect,
+    notes_header_divider_y: f32,
     view_full_btn: DipRect,
-    notes_body: DipRect,
+    notes_lines: Vec<NoteLineLayout>,
+    notes_links_divider_y: Option<f32>,
     link_rects: Vec<UpdateLinkTarget>,
     progress_card: Option<DipRect>,
     progress_bar_rect: DipRect,
@@ -94,7 +251,9 @@ pub struct UpdateWindowView {
     pub snapshot: UpdateSnapshot,
     parsed_blocks: Vec<MarkdownBlock>,
     notes_source: Option<String>,
-    notes_text: String,
+    note_items: Vec<(NoteLineKind, f32)>,
+    notes_rev: u64,
+    notes_cache: RefCell<Option<MeasuredNotesCache>>,
     notes_links: Vec<(String, String)>,
     #[cfg(test)]
     notes_render_count: usize,
@@ -115,7 +274,9 @@ impl UpdateWindowView {
             snapshot: UpdateSnapshot::default(),
             parsed_blocks: Vec::new(),
             notes_source: None,
-            notes_text: String::new(),
+            note_items: Vec::new(),
+            notes_rev: 0,
+            notes_cache: RefCell::new(None),
             notes_links: Vec::new(),
             #[cfg(test)]
             notes_render_count: 0,
@@ -134,7 +295,9 @@ impl UpdateWindowView {
             self.parsed_blocks = notes
                 .map(|n| parse_release_notes(Some(n)))
                 .unwrap_or_default();
-            self.notes_text = render_blocks_text(&self.parsed_blocks);
+            self.note_items = build_note_items(&self.parsed_blocks);
+            self.notes_rev = self.notes_rev.wrapping_add(1);
+            *self.notes_cache.borrow_mut() = None;
             self.notes_links = self.safe_links();
             #[cfg(test)]
             if notes.is_some() {
@@ -142,6 +305,29 @@ impl UpdateWindowView {
             }
         }
         self.snapshot = snapshot;
+    }
+
+    fn note_heights(&self, inner_w: f32, locale: &'static str) -> Vec<f32> {
+        let width_bits = inner_w.to_bits();
+        if let Some(cached) = self.notes_cache.borrow().as_ref()
+            && cached.rev == self.notes_rev
+            && cached.width_bits == width_bits
+            && cached.locale == locale
+        {
+            return cached.heights.clone();
+        }
+        let heights: Vec<f32> = self
+            .note_items
+            .iter()
+            .map(|(kind, _)| measure_note_item(kind, inner_w, locale))
+            .collect();
+        *self.notes_cache.borrow_mut() = Some(MeasuredNotesCache {
+            rev: self.notes_rev,
+            width_bits,
+            locale,
+            heights: heights.clone(),
+        });
+        heights
     }
 
     /// Returns all safe clickable HTTPS links extracted from the parsed release notes.
@@ -406,26 +592,37 @@ impl UpdateWindowView {
             estimate_wrapped_lines(&detail, status_w, 7.2) as f32 * 20.0
         };
         let status_h = cp * 2.0 + 22.0 + detail_h + if show_meta { 22.0 } else { 0.0 };
-        let notes_text = &self.notes_text;
-        let notes_text_h = if !show_notes || notes_text.trim().is_empty() {
-            0.0
+        let note_heights = if show_notes && !self.note_items.is_empty() {
+            self.note_heights(inner_w, ctx.locale.code())
         } else {
-            estimate_wrapped_lines(notes_text, inner_w, 6.8) as f32 * 18.0
+            Vec::new()
         };
+        let notes_body_h: f32 = self
+            .note_items
+            .iter()
+            .zip(note_heights.iter())
+            .map(|((_, gap), h)| gap + h)
+            .sum();
         let links = &self.notes_links;
         let links_h = if links.is_empty() {
             0.0
         } else {
-            24.0 * links.len() as f32
+            (if notes_body_h > 0.0 {
+                NOTE_LINKS_DIVIDER_TOP + 1.0 + NOTE_LINKS_DIVIDER_BOTTOM
+            } else {
+                0.0
+            }) + 24.0 * links.len() as f32
+                - 2.0
         };
         let notes_h = if show_notes {
             cp * 2.0
                 + 22.0
-                + if notes_text_h > 0.0 {
-                    6.0 + notes_text_h
+                + if notes_body_h > 0.0 || !links.is_empty() {
+                    NOTE_HEADER_DIVIDER_TOP + 1.0 + NOTE_HEADER_DIVIDER_BOTTOM
                 } else {
                     0.0
                 }
+                + notes_body_h
                 + links_h
         } else {
             0.0
@@ -488,33 +685,61 @@ impl UpdateWindowView {
         let meta_rect =
             show_meta.then(|| DipRect::new(status_x, detail_y + detail_h, status_w, 22.0));
         let mut y = status_card.bottom();
-        let (notes_card, notes_header, view_full_btn, notes_body, link_rects) = if show_notes {
+        let (
+            notes_card,
+            notes_header,
+            notes_header_divider_y,
+            view_full_btn,
+            notes_lines,
+            notes_links_divider_y,
+            link_rects,
+        ) = if show_notes {
             y += SpacingTokens::MAIN_SECTION_MARGIN;
             let nc = DipRect::new(pad_x, y, card_w, notes_h);
             let nh = DipRect::new(nc.x + cp, nc.y + cp, inner_w, 22.0);
             let vf = DipRect::new(nh.center_x(), nh.y, inner_w * 0.5, 22.0);
-            let nb = DipRect::new(
-                nc.x + cp,
-                nh.bottom() + if notes_text_h > 0.0 { 6.0 } else { 0.0 },
-                inner_w,
-                notes_text_h,
-            );
+            let divider_y = nh.bottom() + NOTE_HEADER_DIVIDER_TOP;
+            let mut cur_y = if notes_body_h > 0.0 || !links.is_empty() {
+                divider_y + 1.0 + NOTE_HEADER_DIVIDER_BOTTOM
+            } else {
+                nh.bottom()
+            };
+            let mut lines = Vec::with_capacity(self.note_items.len());
+            for ((kind, top_gap), h) in self.note_items.iter().zip(note_heights.iter()) {
+                cur_y += *top_gap;
+                lines.push(NoteLineLayout {
+                    kind: kind.clone(),
+                    rect: DipRect::new(nc.x + cp, cur_y, inner_w, *h),
+                    #[cfg(test)]
+                    top_gap: *top_gap,
+                });
+                cur_y += *h;
+            }
+            let links_div_y = if !links.is_empty() && notes_body_h > 0.0 {
+                let dy = cur_y + NOTE_LINKS_DIVIDER_TOP;
+                cur_y = dy + 1.0 + NOTE_LINKS_DIVIDER_BOTTOM;
+                Some(dy)
+            } else {
+                None
+            };
             let mut lrs = Vec::with_capacity(links.len());
             for (i, (label, url)) in links.iter().enumerate() {
                 lrs.push(UpdateLinkTarget {
                     label: label.clone(),
                     url: url.clone(),
-                    rect: DipRect::new(nc.x + cp, nb.bottom() + i as f32 * 24.0, inner_w, 22.0),
+                    rect: DipRect::new(nc.x + cp, cur_y + i as f32 * 24.0, inner_w, 22.0),
                 });
             }
             y += notes_h;
-            (Some(nc), nh, vf, nb, lrs)
+            (Some(nc), nh, divider_y, vf, lines, links_div_y, lrs)
         } else {
             (
                 None,
                 DipRect::ZERO,
+                0.0,
                 DipRect::ZERO,
-                DipRect::ZERO,
+                Vec::new(),
+                None,
                 Vec::new(),
             )
         };
@@ -560,8 +785,10 @@ impl UpdateWindowView {
                 meta_rect,
                 notes_card,
                 notes_header,
+                notes_header_divider_y,
                 view_full_btn,
-                notes_body,
+                notes_lines,
+                notes_links_divider_y,
                 link_rects,
                 progress_card,
                 progress_bar_rect,
@@ -639,48 +866,211 @@ fn collect_https_links(inlines: &[MarkdownInline], out: &mut Vec<(String, String
     }
 }
 
-fn render_blocks_text(blocks: &[MarkdownBlock]) -> String {
-    let mut lines = Vec::new();
-    for b in blocks {
-        match b {
-            MarkdownBlock::Heading { inlines, .. } | MarkdownBlock::Paragraph { inlines, .. } => {
-                lines.push(flatten_inlines(inlines));
+fn heading_font_size(level: u8) -> f32 {
+    match level {
+        1 => TypographyTokens::FONT_SIZE_TITLE,
+        2 => TypographyTokens::FONT_SIZE_SECTION,
+        _ => NOTE_BODY_SIZE,
+    }
+}
+
+fn note_format(size: f32, weight: TextWeight, locale: &str) -> TextFormatKey {
+    TextFormatKey::new(TypographyTokens::FONT_FAMILY, size, weight, locale)
+        .with_wrap(true)
+        .with_align(TextAlign::Leading, VerticalAlign::Top)
+}
+
+fn build_note_items(blocks: &[MarkdownBlock]) -> Vec<(NoteLineKind, f32)> {
+    let mut out: Vec<(NoteLineKind, f32)> = Vec::new();
+    for block in blocks {
+        let is_first = out.is_empty();
+        match block {
+            MarkdownBlock::Heading { level, inlines } => {
+                let gap = if is_first { 0.0 } else { NOTE_HEADING_TOP_GAP };
+                out.push((
+                    NoteLineKind::Heading {
+                        level: *level,
+                        content: PreparedText::from_inlines(inlines),
+                    },
+                    gap,
+                ));
+            }
+            MarkdownBlock::Paragraph { secondary, inlines } => {
+                let gap = if is_first {
+                    0.0
+                } else if matches!(out.last().map(|(k, _)| k), Some(NoteLineKind::Heading { .. }))
+                {
+                    NOTE_HEADING_BOTTOM_GAP
+                } else {
+                    NOTE_PARAGRAPH_GAP
+                };
+                out.push((
+                    NoteLineKind::Paragraph {
+                        secondary: *secondary,
+                        content: PreparedText::from_inlines(inlines),
+                    },
+                    gap,
+                ));
             }
             MarkdownBlock::BulletList(items) => {
-                for it in items {
-                    lines.push(format!("• {}", flatten_inlines(it)));
+                for (idx, it) in items.iter().enumerate() {
+                    let gap = if is_first && idx == 0 {
+                        0.0
+                    } else if idx == 0 {
+                        if matches!(
+                            out.last().map(|(k, _)| k),
+                            Some(NoteLineKind::Heading { .. })
+                        ) {
+                            NOTE_HEADING_BOTTOM_GAP
+                        } else {
+                            NOTE_PARAGRAPH_GAP
+                        }
+                    } else {
+                        NOTE_LIST_ITEM_GAP
+                    };
+                    out.push((
+                        NoteLineKind::BulletItem {
+                            content: PreparedText::from_inlines(it),
+                        },
+                        gap,
+                    ));
                 }
             }
             MarkdownBlock::NumberedList(items) => {
-                for (i, it) in items.iter().enumerate() {
-                    lines.push(format!("{}. {}", i + 1, flatten_inlines(it)));
+                for (idx, it) in items.iter().enumerate() {
+                    let gap = if is_first && idx == 0 {
+                        0.0
+                    } else if idx == 0 {
+                        if matches!(
+                            out.last().map(|(k, _)| k),
+                            Some(NoteLineKind::Heading { .. })
+                        ) {
+                            NOTE_HEADING_BOTTOM_GAP
+                        } else {
+                            NOTE_PARAGRAPH_GAP
+                        }
+                    } else {
+                        NOTE_LIST_ITEM_GAP
+                    };
+                    out.push((
+                        NoteLineKind::NumberedItem {
+                            index: idx + 1,
+                            content: PreparedText::from_inlines(it),
+                        },
+                        gap,
+                    ));
                 }
             }
             MarkdownBlock::Table { headers, rows } => {
-                let h: Vec<String> = headers.iter().map(|c| flatten_inlines(c)).collect();
-                lines.push(h.join(" | "));
+                let header_gap = if is_first {
+                    0.0
+                } else if matches!(out.last().map(|(k, _)| k), Some(NoteLineKind::Heading { .. }))
+                {
+                    NOTE_HEADING_BOTTOM_GAP
+                } else {
+                    NOTE_PARAGRAPH_GAP
+                };
+                out.push((
+                    NoteLineKind::TableRow {
+                        is_header: true,
+                        cells: headers
+                            .iter()
+                            .map(|c| PreparedText::from_inlines(c))
+                            .collect(),
+                    },
+                    header_gap,
+                ));
                 for r in rows {
-                    let cells: Vec<String> = r.iter().map(|c| flatten_inlines(c)).collect();
-                    lines.push(cells.join(" | "));
+                    out.push((
+                        NoteLineKind::TableRow {
+                            is_header: false,
+                            cells: r.iter().map(|c| PreparedText::from_inlines(c)).collect(),
+                        },
+                        4.0,
+                    ));
                 }
             }
         }
     }
-    lines.join("\n")
+    out
 }
 
-fn flatten_inlines(inlines: &[MarkdownInline]) -> String {
-    let mut out = String::new();
-    for inl in inlines {
-        match inl {
-            MarkdownInline::Text(t)
-            | MarkdownInline::Bold(t)
-            | MarkdownInline::Italic(t)
-            | MarkdownInline::Code(t) => out.push_str(t),
-            MarkdownInline::Link { label, .. } => out.push_str(label),
+fn measure_prepared(
+    prepared: &PreparedText,
+    width: f32,
+    size: f32,
+    weight: TextWeight,
+    line_height: Option<f32>,
+    locale: &str,
+) -> f32 {
+    if prepared.text.trim().is_empty() {
+        return 0.0;
+    }
+    let fmt = note_format(size, weight, locale);
+    let spans = prepared.style_spans(None);
+    measure_styled_text_height(&prepared.text, &fmt, width, &spans, line_height)
+        .unwrap_or_else(|| {
+            let lh = line_height.unwrap_or(size * 1.38);
+            estimate_wrapped_lines(&prepared.text, width, size * 0.49) as f32 * lh
+        })
+        .ceil()
+}
+
+fn measure_note_item(kind: &NoteLineKind, inner_w: f32, locale: &str) -> f32 {
+    match kind {
+        NoteLineKind::Heading { level, content } => {
+            let size = heading_font_size(*level);
+            measure_prepared(
+                content,
+                inner_w,
+                size,
+                TextWeight::SemiBold,
+                Some(size + 5.0),
+                locale,
+            )
+            .max(18.0)
+        }
+        NoteLineKind::Paragraph { content, .. } => measure_prepared(
+            content,
+            inner_w,
+            NOTE_BODY_SIZE,
+            TextWeight::Normal,
+            Some(NOTE_BODY_LINE_H),
+            locale,
+        ),
+        NoteLineKind::BulletItem { content } => measure_prepared(
+            content,
+            (inner_w - NOTE_BULLET_INDENT).max(40.0),
+            NOTE_BODY_SIZE,
+            TextWeight::Normal,
+            Some(NOTE_BODY_LINE_H),
+            locale,
+        ),
+        NoteLineKind::NumberedItem { content, .. } => measure_prepared(
+            content,
+            (inner_w - NOTE_NUMBER_INDENT).max(40.0),
+            NOTE_BODY_SIZE,
+            TextWeight::Normal,
+            Some(NOTE_BODY_LINE_H),
+            locale,
+        ),
+        NoteLineKind::TableRow { is_header, cells } => {
+            let cols = cells.len().max(1);
+            let col_w = ((inner_w - (cols - 1) as f32 * 8.0) / cols as f32).max(24.0);
+            let weight = if *is_header {
+                TextWeight::SemiBold
+            } else {
+                TextWeight::Normal
+            };
+            cells
+                .iter()
+                .map(|c| {
+                    measure_prepared(c, col_w, NOTE_CODE_SIZE, weight, Some(16.0), locale)
+                })
+                .fold(16.0_f32, f32::max)
+                + if *is_header { 4.0 } else { 0.0 }
         }
     }
-    out
 }
 
 impl NativeView for UpdateWindowView {
@@ -892,15 +1282,144 @@ impl NativeView for UpdateWindowView {
                     ctx.theme.accent,
                 )?;
             }
-            if !l.notes_body.is_empty() {
-                draw_wrapped_text(
-                    canvas,
-                    l.notes_body,
-                    &self.notes_text,
-                    TypographyTokens::FONT_SIZE_BODY,
-                    TextWeight::Normal,
-                    ctx.theme.text_primary,
-                    ctx,
+            if !l.notes_lines.is_empty() || !l.link_rects.is_empty() {
+                canvas.fill_rect(
+                    DipRect::new(
+                        l.notes_header.x,
+                        l.notes_header_divider_y,
+                        l.notes_header.width,
+                        1.0,
+                    ),
+                    ctx.theme.separator,
+                )?;
+            }
+            let body_fmt = note_format(NOTE_BODY_SIZE, TextWeight::Normal, ctx.locale.code());
+            let num_fmt = TextFormatKey::new(
+                TypographyTokens::FONT_FAMILY,
+                TypographyTokens::FONT_SIZE_CAPTION,
+                TextWeight::Medium,
+                ctx.locale.code(),
+            )
+            .with_tabular(true)
+            .with_align(TextAlign::Trailing, VerticalAlign::Top);
+            let bullet_color = ctx.theme.accent.with_alpha(210);
+            for line in &l.notes_lines {
+                match &line.kind {
+                    NoteLineKind::Heading { level, content } => {
+                        let size = heading_font_size(*level);
+                        let fmt = note_format(size, TextWeight::SemiBold, ctx.locale.code());
+                        let spans = content.style_spans(Some(&ctx.theme));
+                        canvas.draw_styled_text(
+                            &content.text,
+                            line.rect,
+                            &fmt,
+                            ctx.theme.text_primary,
+                            &spans,
+                            Some(size + 5.0),
+                        )?;
+                    }
+                    NoteLineKind::Paragraph { secondary, content } => {
+                        let base = if *secondary {
+                            ctx.theme.text_muted
+                        } else {
+                            ctx.theme.text_secondary
+                        };
+                        let spans = content.style_spans(Some(&ctx.theme));
+                        canvas.draw_styled_text(
+                            &content.text,
+                            line.rect,
+                            &body_fmt,
+                            base,
+                            &spans,
+                            Some(NOTE_BODY_LINE_H),
+                        )?;
+                    }
+                    NoteLineKind::BulletItem { content } => {
+                        canvas.fill_rounded_rect(
+                            DipRect::new(line.rect.x + 3.5, line.rect.y + 7.0, 4.0, 4.0),
+                            2.0,
+                            bullet_color,
+                        )?;
+                        let text_rect = DipRect::new(
+                            line.rect.x + NOTE_BULLET_INDENT,
+                            line.rect.y,
+                            (line.rect.width - NOTE_BULLET_INDENT).max(1.0),
+                            line.rect.height,
+                        );
+                        let spans = content.style_spans(Some(&ctx.theme));
+                        canvas.draw_styled_text(
+                            &content.text,
+                            text_rect,
+                            &body_fmt,
+                            ctx.theme.text_secondary,
+                            &spans,
+                            Some(NOTE_BODY_LINE_H),
+                        )?;
+                    }
+                    NoteLineKind::NumberedItem { index, content } => {
+                        canvas.draw_text(
+                            &format!("{index}."),
+                            DipRect::new(line.rect.x, line.rect.y + 1.5, NOTE_NUMBER_GUTTER, 16.0),
+                            &num_fmt,
+                            ctx.theme.text_muted,
+                            None,
+                        )?;
+                        let text_rect = DipRect::new(
+                            line.rect.x + NOTE_NUMBER_INDENT,
+                            line.rect.y,
+                            (line.rect.width - NOTE_NUMBER_INDENT).max(1.0),
+                            line.rect.height,
+                        );
+                        let spans = content.style_spans(Some(&ctx.theme));
+                        canvas.draw_styled_text(
+                            &content.text,
+                            text_rect,
+                            &body_fmt,
+                            ctx.theme.text_secondary,
+                            &spans,
+                            Some(NOTE_BODY_LINE_H),
+                        )?;
+                    }
+                    NoteLineKind::TableRow { is_header, cells } => {
+                        let cols = cells.len().max(1);
+                        let col_w =
+                            ((line.rect.width - (cols - 1) as f32 * 8.0) / cols as f32).max(24.0);
+                        let (weight, color) = if *is_header {
+                            (TextWeight::SemiBold, ctx.theme.text_primary)
+                        } else {
+                            (TextWeight::Normal, ctx.theme.text_secondary)
+                        };
+                        let fmt = note_format(NOTE_CODE_SIZE, weight, ctx.locale.code());
+                        for (c_idx, cell) in cells.iter().enumerate() {
+                            let cx = line.rect.x + c_idx as f32 * (col_w + 8.0);
+                            let spans = cell.style_spans(Some(&ctx.theme));
+                            canvas.draw_styled_text(
+                                &cell.text,
+                                DipRect::new(cx, line.rect.y, col_w, line.rect.height),
+                                &fmt,
+                                color,
+                                &spans,
+                                Some(16.0),
+                            )?;
+                        }
+                        if *is_header {
+                            canvas.fill_rect(
+                                DipRect::new(
+                                    line.rect.x,
+                                    line.rect.bottom() - 1.0,
+                                    line.rect.width,
+                                    1.0,
+                                ),
+                                ctx.theme.separator,
+                            )?;
+                        }
+                    }
+                }
+            }
+            if let Some(div_y) = l.notes_links_divider_y {
+                canvas.fill_rect(
+                    DipRect::new(l.notes_header.x, div_y, l.notes_header.width, 1.0),
+                    ctx.theme.separator,
                 )?;
             }
             let row_link_fmt = TextFormatKey::new(
@@ -1285,5 +1804,53 @@ mod tests {
             view.action_for("Update.SecondaryAction", &[]),
             vec![ViewAction::UpdateLater]
         );
+    }
+
+    #[test]
+    fn release_notes_preserve_headings_spacing_and_inline_styles() {
+        let ctx = ViewContext::new(
+            WindowSurfaceId::Update,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        let md = "## Hardware Overlay\n\n- Uses **Settings → Personalization** on startup.\n- Preserves `preysense.json` safely.\n\n## Fans & Cooling\n\n- Software curves reach full speed.\n- Supports [Docs](https://github.com/hammadzaigham/PreySense).";
+        let view = UpdateWindowView::new(UpdateSnapshot {
+            state: UpdateState::UpdateAvailable,
+            current_version: "4.0.0.5".to_string(),
+            release: Some(UpdateReleaseInfo {
+                version: ReleaseVersion::parse("4.0.0.7").unwrap(),
+                tag_name: "v4.0.0.7".to_string(),
+                published_at: Some("2026-12-29T17:20:00Z".to_string()),
+                html_url: RELEASES_URL.to_string(),
+                release_notes: md.to_string(),
+                asset_name: "PreySense.exe".to_string(),
+                download_url: "https://github.com/hammadzaigham/PreySense/releases/download/v4.0.0.7/PreySense.exe".to_string(),
+                asset_size_bytes: Some(8_600_000),
+                expected_sha256: None,
+            }),
+            ..Default::default()
+        });
+        let (_, layout) = view.compute_layout(&ctx, 1000.0);
+        assert_eq!(layout.notes_lines.len(), 6);
+        assert!(matches!(
+            layout.notes_lines[0].kind,
+            NoteLineKind::Heading { level: 2, .. }
+        ));
+        assert_eq!(layout.notes_lines[0].top_gap, 0.0);
+        assert_eq!(layout.notes_lines[1].top_gap, NOTE_HEADING_BOTTOM_GAP);
+        assert_eq!(layout.notes_lines[2].top_gap, NOTE_LIST_ITEM_GAP);
+        assert_eq!(layout.notes_lines[3].top_gap, NOTE_HEADING_TOP_GAP);
+        assert!(layout.notes_links_divider_y.is_some());
+
+        if let NoteLineKind::BulletItem { content } = &layout.notes_lines[1].kind {
+            assert!(content.runs.iter().any(|r| r.role == SpanRole::Bold));
+        } else {
+            panic!("expected bullet item");
+        }
+        if let NoteLineKind::BulletItem { content } = &layout.notes_lines[2].kind {
+            assert!(content.runs.iter().any(|r| r.role == SpanRole::Code));
+        } else {
+            panic!("expected bullet item");
+        }
     }
 }

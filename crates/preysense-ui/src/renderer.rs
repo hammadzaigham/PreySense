@@ -225,6 +225,131 @@ pub enum VerticalAlign {
     Bottom,
 }
 
+/// Optional per-range inline formatting applied to a DirectWrite text layout
+/// using UTF-16 code-unit offsets.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextStyleSpan {
+    pub start_utf16: u32,
+    pub length_utf16: u32,
+    pub weight: Option<TextWeight>,
+    pub italic: bool,
+    pub monospace: bool,
+    pub font_size: Option<f32>,
+    pub color: Option<Rgba>,
+}
+
+fn apply_style_spans(layout: &IDWriteTextLayout, total_utf16: u32, spans: &[TextStyleSpan]) {
+    let mono_family = HSTRING::from("Consolas");
+    for span in spans {
+        if span.length_utf16 == 0 || span.start_utf16 >= total_utf16 {
+            continue;
+        }
+        let len = span.length_utf16.min(total_utf16 - span.start_utf16);
+        let range = DWRITE_TEXT_RANGE {
+            startPosition: span.start_utf16,
+            length: len,
+        };
+        // SAFETY: `range` is clamped within `[0, total_utf16]` of this layout.
+        unsafe {
+            if let Some(weight) = span.weight {
+                let dw_weight = match weight {
+                    TextWeight::Normal => DWRITE_FONT_WEIGHT_NORMAL,
+                    TextWeight::Medium => DWRITE_FONT_WEIGHT_MEDIUM,
+                    TextWeight::SemiBold => DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    TextWeight::Bold => DWRITE_FONT_WEIGHT_BOLD,
+                };
+                let _ = layout.SetFontWeight(dw_weight, range);
+            }
+            if span.italic {
+                let _ = layout.SetFontStyle(DWRITE_FONT_STYLE_ITALIC, range);
+            }
+            if span.monospace {
+                let _ = layout.SetFontFamilyName(PCWSTR(mono_family.as_ptr()), range);
+            }
+            if let Some(size) = span.font_size.filter(|s| s.is_finite() && *s > 0.0) {
+                let _ = layout.SetFontSize(size, range);
+            }
+        }
+    }
+}
+
+/// Measures wrapped text height with inline DirectWrite style spans using a
+/// CPU-only shared DirectWrite factory (no D2D device target required).
+pub fn measure_styled_text_height(
+    text: &str,
+    base_key: &TextFormatKey,
+    max_width: f32,
+    spans: &[TextStyleSpan],
+    line_height: Option<f32>,
+) -> Option<f32> {
+    if text.is_empty() {
+        return Some(0.0);
+    }
+    // SAFETY: Creates/retrieves a shared stateless DirectWrite factory.
+    let factory: IDWriteFactory =
+        unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.ok()?;
+    let family = HSTRING::from(base_key.family.as_str());
+    let locale = HSTRING::from(base_key.locale.as_str());
+    let dw_weight = match base_key.weight {
+        TextWeight::Normal => DWRITE_FONT_WEIGHT_NORMAL,
+        TextWeight::Medium => DWRITE_FONT_WEIGHT_MEDIUM,
+        TextWeight::SemiBold => DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        TextWeight::Bold => DWRITE_FONT_WEIGHT_BOLD,
+    };
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    // SAFETY: Strings and buffer remain alive for the DirectWrite calls below.
+    let layout = unsafe {
+        let format = factory
+            .CreateTextFormat(
+                PCWSTR(family.as_ptr()),
+                None,
+                dw_weight,
+                if base_key.italic {
+                    DWRITE_FONT_STYLE_ITALIC
+                } else {
+                    DWRITE_FONT_STYLE_NORMAL
+                },
+                DWRITE_FONT_STRETCH_NORMAL,
+                f32::from_bits(base_key.size_dip_bits).max(1.0),
+                PCWSTR(locale.as_ptr()),
+            )
+            .ok()?;
+        format
+            .SetWordWrapping(if base_key.wrap {
+                DWRITE_WORD_WRAPPING_WRAP
+            } else {
+                DWRITE_WORD_WRAPPING_NO_WRAP
+            })
+            .ok()?;
+        format
+            .SetTextAlignment(match base_key.h_align {
+                TextAlign::Leading => DWRITE_TEXT_ALIGNMENT_LEADING,
+                TextAlign::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+                TextAlign::Trailing => DWRITE_TEXT_ALIGNMENT_TRAILING,
+            })
+            .ok()?;
+        format
+            .SetParagraphAlignment(match base_key.v_align {
+                VerticalAlign::Top => DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+                VerticalAlign::Center => DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                VerticalAlign::Bottom => DWRITE_PARAGRAPH_ALIGNMENT_FAR,
+            })
+            .ok()?;
+        let layout = factory
+            .CreateTextLayout(&wide, &format, max_width.max(1.0), 16_384.0)
+            .ok()?;
+        if let Some(lh) = line_height {
+            let _ = layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, lh, lh * 0.8);
+        }
+        layout
+    };
+    apply_style_spans(&layout, wide.len() as u32, spans);
+    let mut metrics = DWRITE_TEXT_METRICS::default();
+    // SAFETY: `metrics` is a valid stack struct receiving layout metrics.
+    unsafe { layout.GetMetrics(&mut metrics) }.ok()?;
+    Some(metrics.height)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TextFormatKey {
     pub family: String,
@@ -1719,6 +1844,76 @@ impl<'a> Canvas<'a> {
         line_height: Option<f32>,
     ) -> Result<(), RenderError> {
         self.draw_text_spec(text, rect, format_key.as_spec(), color, line_height)
+    }
+
+    /// Draws text with per-range DirectWrite weight, italic, monospace, font-size, and color spans.
+    pub fn draw_styled_text(
+        &mut self,
+        text: &str,
+        rect: DipRect,
+        base_key: &TextFormatKey,
+        base_color: Rgba,
+        spans: &[TextStyleSpan],
+        line_height: Option<f32>,
+    ) -> Result<(), RenderError> {
+        if text.is_empty() || base_color.a == 0 {
+            return Ok(());
+        }
+        let format = self
+            .text_cache
+            .get_or_create_format_spec(base_key.as_spec())?
+            .clone();
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        // SAFETY: `wide` and `format` are valid for the duration of `CreateTextLayout`.
+        let layout = unsafe {
+            self.text_cache.factory.CreateTextLayout(
+                &wide,
+                &format,
+                rect.width.max(1.0),
+                rect.height.max(1.0),
+            )?
+        };
+        if let Some(lh) = line_height {
+            // SAFETY: Uniform line spacing applied before span formatting and draw.
+            unsafe {
+                let _ = layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, lh, lh * 0.8);
+            }
+        }
+        apply_style_spans(&layout, wide.len() as u32, spans);
+        for span in spans {
+            let Some(color) = span.color else {
+                continue;
+            };
+            if span.length_utf16 == 0 || span.start_utf16 >= wide.len() as u32 {
+                continue;
+            }
+            let len = span.length_utf16.min(wide.len() as u32 - span.start_utf16);
+            let range = DWRITE_TEXT_RANGE {
+                startPosition: span.start_utf16,
+                length: len,
+            };
+            let brush_color = d2d_color(color);
+            // SAFETY: Creates a solid brush on the active target and binds it as the range drawing effect.
+            unsafe {
+                if let Ok(brush) = self.surface.target.CreateSolidColorBrush(&brush_color, None) {
+                    let _ = layout.SetDrawingEffect(&brush, range);
+                }
+            }
+        }
+        self.surface.prepare_brush(base_color);
+        // SAFETY: Valid origin, layout, and brush inside `BeginDraw`/`EndDraw`.
+        unsafe {
+            self.surface.target.DrawTextLayout(
+                D2D_POINT_2F {
+                    x: rect.x,
+                    y: rect.y,
+                },
+                &layout,
+                &self.surface.solid_brush,
+                preysense_platform::windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            );
+        }
+        Ok(())
     }
 
     /// Draws the cached premultiplied-BGRA HSV color wheel bitmap into `rect`.

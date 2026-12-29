@@ -69,7 +69,12 @@ impl TelemetryMetrics {
     );
 
     pub const MAIN_WINDOW_METRICS: Self = Self(
-        Self::TEMPERATURES.0 | Self::CPU_FAN_RPM.0 | Self::GPU_FAN_RPM.0 | Self::BATTERY_POWER.0,
+        Self::TEMPERATURES.0
+            | Self::CPU_POWER.0
+            | Self::GPU_POWER.0
+            | Self::CPU_FAN_RPM.0
+            | Self::GPU_FAN_RPM.0
+            | Self::BATTERY_POWER.0,
     );
     pub const METRICS_WINDOW_METRICS: Self = Self(
         Self::CPU_POWER.0
