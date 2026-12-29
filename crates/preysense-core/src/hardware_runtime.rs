@@ -7311,27 +7311,6 @@ impl ProductionHardwareBackend {
         Some(((raw >> 8) & 0xFFFF) as i32)
     }
 
-    /// Strictly read-only EC power-inlet snapshot (never starts a driver or writes hardware).
-    pub fn read_power_inlet_telemetry(
-        &mut self,
-    ) -> Option<preysense_driver::eram::EcPowerInletTelemetry> {
-        let driver = self.subsystems.driver.as_ref()?.clone();
-        if !driver.is_initialized() {
-            return None;
-        }
-        let permit = self.acquire_transport(TransportDomain::Driver).ok()?;
-        let model_hint = self.config.resolved_eram_model();
-        let res = EcDiagnosticsReader::try_read_power_inlet_telemetry(
-            driver.as_ref(),
-            self.subsystems.acpi_provider.as_ref(),
-            &mut self.eram_region,
-            Some(model_hint),
-        )
-        .ok();
-        permit.complete_ok(self.monotonic_ms());
-        res
-    }
-
     fn sample_gpu_telemetry(
         &mut self,
         demand: TelemetryDemand,
@@ -8823,13 +8802,6 @@ impl HardwareRuntime {
     /// Returns the provenance of the active cooling-group variant selector (`fan_variant_bit`).
     pub fn fan_variant_source(&self) -> FanVariantSource {
         self.coordinator.backend().fan_variant_source()
-    }
-
-    /// Strictly read-only EC power-inlet snapshot (never starts a driver or writes hardware).
-    pub fn read_power_inlet_telemetry(
-        &mut self,
-    ) -> Option<preysense_driver::eram::EcPowerInletTelemetry> {
-        self.coordinator.backend_mut().read_power_inlet_telemetry()
     }
 
     /// Strictly read-only lookup of the cached Compal ROM fan curve for `mode`.

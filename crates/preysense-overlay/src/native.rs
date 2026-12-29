@@ -470,7 +470,10 @@ impl OsdWindow {
 
     fn create_window_only(&mut self) -> bool {
         ensure_window_class();
-        let bounds = primary_monitor_bounds();
+        let bounds = monitor_bounds_at(crate::layout::PointI::new(
+            self.location.0.saturating_add(self.size.0 / 2),
+            self.location.1.saturating_add(self.size.1 / 2),
+        ));
         let (mut x, mut y) = self.location;
         let (w, h) = self.size;
         if x + w > bounds.right() {

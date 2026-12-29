@@ -9,6 +9,7 @@ pub(super) struct RestoreReport {
     saved: bool,
     source: PowerSourceKind,
     mode: Option<PowerMode>,
+    modes: Vec<PowerMode>,
     active_game: bool,
     calibration: Option<bool>,
     overdrive: Option<bool>,
@@ -116,11 +117,13 @@ fn requested_mode(
         .then_some(selected)
 }
 
+pub(super) fn adapter_authorized(cfg: &PreySenseConfigV5, watts: u32) -> bool {
+    watts < 330 || cfg.profiles.adapter_power_limit_confirmed_watts == Some(watts)
+}
+
 fn confirmed_adapter(cfg: &PreySenseConfigV5, source: PowerSourceKind) -> Option<u32> {
     let watts = *cfg.profiles.adapter_power_limit_watts.as_option()?;
-    (source == PowerSourceKind::Ac
-        && (watts != 330 || cfg.profiles.adapter_power_limit_confirmed_watts == Some(watts)))
-    .then_some(watts)
+    (source == PowerSourceKind::Ac && adapter_authorized(cfg, watts)).then_some(watts)
 }
 
 fn restore(
@@ -312,6 +315,7 @@ fn restore(
         source,
         mode,
         active_game,
+        modes,
         calibration,
         overdrive,
         prochot_restored,
@@ -386,7 +390,19 @@ impl AppRuntimeCore {
             }
         }
         self.state.power_source = report.source;
+        // Keep the last known list if a transient WMI failure returned no modes.
+        if !report.modes.is_empty() {
+            self.supported_modes = report.modes;
+            if let Some(win) = self.windows.settings.as_ref() {
+                win.with_view_mut(|view| self.sync_mode_defaults(&mut view.snapshot));
+                win.invalidate();
+            }
+        }
+        self.refresh_available_modes(report.source);
         self.last_power_source_for_mode = report.source;
+        if report.source == PowerSourceKind::Battery {
+            self.mode_key_previous_mode = None;
+        }
         if let Some(mode) = report.mode {
             self.state.active_mode = mode;
             self.state.dashboard_model.active_mode = mode;
@@ -491,6 +507,11 @@ mod tests {
         cfg.profiles.adapter_power_limit_confirmed_watts = Some(330);
         assert_eq!(confirmed_adapter(&cfg, PowerSourceKind::Battery), None);
         assert_eq!(confirmed_adapter(&cfg, PowerSourceKind::Ac), Some(330));
+        cfg.profiles.adapter_power_limit_watts = SparseField::Value(400);
+        assert_eq!(confirmed_adapter(&cfg, PowerSourceKind::Ac), None);
+        cfg.profiles.adapter_power_limit_confirmed_watts = Some(400);
+        assert_eq!(confirmed_adapter(&cfg, PowerSourceKind::Ac), Some(400));
+        assert!(!adapter_authorized(&cfg, 330));
     }
 
     #[test]
@@ -523,6 +544,7 @@ mod tests {
             saved: true,
             source: PowerSourceKind::Ac,
             mode: Some(PowerMode::Balanced),
+            modes: PowerMode::ALL.to_vec(),
             active_game: false,
             calibration: None,
             overdrive: None,

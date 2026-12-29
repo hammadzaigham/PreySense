@@ -261,7 +261,11 @@ impl GameSessionCoordinator {
         executable_path: Option<&str>,
     ) -> bool {
         let mut s = self.lock_state();
-        if s.phase != GameSessionPhase::Active || s.end_requested || s.process_id != previous_process_id {
+        if s.phase != GameSessionPhase::Active
+            || s.end_requested
+            || s.process_id != previous_process_id
+            || matches!(process_id, 0 | 4)
+        {
             return false;
         }
         s.process_id = process_id;
@@ -350,6 +354,7 @@ impl GameSessionCoordinator {
             s.process_name = None;
             s.executable_path = None;
             s.has_temporary_overrides = false;
+            s.mode = GameModeSession::new();
             (captured, was_active)
         };
         if was_active && let Some(cb) = &self.on_active_changed {
@@ -411,6 +416,8 @@ mod tests {
         assert!(!coord.accepts_commands(generation));
         coord.complete_activation();
         assert!(coord.accepts_commands(generation));
+        assert!(!coord.try_handoff(100, 0, Some(1500), None));
+        assert!(!coord.try_handoff(100, 4, Some(1500), None));
         assert!(coord.try_handoff(100, 101, Some(1500), Some(r"D:\Games\CP2077\game.exe")));
         assert!(!coord.matches_active_process(101, Some(9999))); // PID reuse rejected
         assert!(coord.matches_active_process(101, Some(1500)));
@@ -477,9 +484,10 @@ mod tests {
         coord.request_end();
         assert!(!coord.try_handoff(500, 501, Some(5100), None));
 
-        // Stale mode state from a session that ended without end_mode must not leak into the next session.
+        // Stale mode state from a session that ended without end_mode must not leak into the next session or while idle.
         assert!(coord.begin_mode(0x01, 0x05).is_ok());
         let _ = coord.end();
+        assert_eq!(coord.restore_mode(0x05), None);
         assert!(coord.try_begin(
             &profile,
             600,

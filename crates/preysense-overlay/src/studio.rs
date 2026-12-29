@@ -687,15 +687,35 @@ impl StudioTelemetry {
             fps_avg,
             fps_1low: snap.one_percent_low_fps,
             fps_01low: snap.point_one_percent_low_fps,
-            gpu_load: snap.gpu_usage.map(f64::from),
-            gpu_temp_c: snap.gpu_temp.map(f64::from),
-            gpu_power_w: snap.gpu_power_watts.map(f64::from),
-            gpu_clock_mhz: snap.gpu_active_clock_mhz.map(f64::from),
+            gpu_load: if snap.gpu_in_use {
+                snap.gpu_usage.map(f64::from)
+            } else {
+                None
+            },
+            gpu_temp_c: if snap.gpu_in_use {
+                snap.gpu_temp.map(f64::from)
+            } else {
+                None
+            },
+            gpu_power_w: if snap.gpu_in_use {
+                snap.gpu_power_watts.map(f64::from)
+            } else {
+                None
+            },
+            gpu_clock_mhz: if snap.gpu_in_use {
+                snap.gpu_active_clock_mhz.map(f64::from)
+            } else {
+                None
+            },
             cpu_load: snap.cpu_usage.map(f64::from),
             cpu_temp_c: snap.cpu_temp.map(f64::from),
             cpu_power_w: snap.cpu_pkg_power_watts.map(f64::from),
             cpu_clock_mhz: snap.cpu_effective_freq_mhz.map(f64::from),
-            vram_used_mb: snap.vram_used_mb.map(f64::from),
+            vram_used_mb: if snap.gpu_in_use {
+                snap.vram_used_mb.map(f64::from)
+            } else {
+                None
+            },
             ram_used_mb: snap.ram_used_mb.map(f64::from),
             cpu_fan_rpm: snap.cpu_rpm,
             gpu_fan_rpm: snap.gpu_rpm,

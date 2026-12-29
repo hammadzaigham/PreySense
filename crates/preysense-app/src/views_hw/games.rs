@@ -1197,38 +1197,7 @@ impl GamesLibraryView {
 }
 
 fn parse_iso_utc_unix_secs(raw: &str) -> Option<i64> {
-    let s = raw.trim();
-    if s.len() < 10 {
-        return None;
-    }
-    let bytes = s.as_bytes();
-    if bytes[4] != b'-' || bytes[7] != b'-' {
-        return None;
-    }
-    let year: i64 = s[0..4].parse().ok()?;
-    let month: i64 = s[5..7].parse().ok()?;
-    let day: i64 = s[8..10].parse().ok()?;
-    let (hour, min, sec) = if s.len() >= 19 && (bytes[10] == b'T' || bytes[10] == b' ') {
-        (
-            s[11..13].parse::<i64>().ok()?,
-            s[14..16].parse::<i64>().ok()?,
-            s[17..19].parse::<i64>().ok()?,
-        )
-    } else {
-        (0, 0, 0)
-    };
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    // Howard Hinnant's civil-from-days inverse (UTC seconds since 1970-01-01).
-    let y = year - i64::from(month <= 2);
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = month + if month > 2 { -3 } else { 9 };
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    Some(days * 86_400 + hour * 3600 + min * 60 + sec)
+    preysense_core::games::parse_iso_utc_unix_ms(raw).map(|ms| ms.div_euclid(1_000))
 }
 
 impl HwViewSurface for GamesLibraryView {
@@ -2377,6 +2346,11 @@ mod tests {
         assert_eq!(view.all_games[0].sort.store, GameStoreKind::Steam);
         assert!(view.all_games[0].sort.last_played_unix_secs > 1_700_000_000);
         assert!(view.all_games[0].sort.added_unix_secs > 1_700_000_000);
+        assert_eq!(
+            parse_iso_utc_unix_secs("2023-11-14T16:13:20-06:00"),
+            Some(1_700_000_000)
+        );
+        assert_eq!(parse_iso_utc_unix_secs("2023-02-29T00:00:00Z"), None);
         assert_eq!(
             view.all_games[0].artwork_path.as_deref(),
             Some(r"D:\Cache\portal2.jpg")

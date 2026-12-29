@@ -161,14 +161,13 @@ impl OverlayTextCache {
             )?;
             let fps_px = (BASE_LINE_HEIGHT * 2 + BASE_LINE_SPACING) as f32 * scale / 1.15;
             let fps = create_text_format(&self.dwrite_factory, DWRITE_FONT_WEIGHT_BOLD, fps_px)?;
-            let fps_cap_height_ratio =
+            let cap_height_ratio =
                 query_cap_height_ratio(&self.dwrite_factory, DWRITE_FONT_WEIGHT_BOLD);
             self.fonts = Some(FontSet {
                 scale_bits: bits,
                 fps_size_px: fps_px,
-                fps_cap_height_ratio,
-                value_cap_height: BASE_FONT_SIZE * scale
-                    * query_cap_height_ratio(&self.dwrite_factory, DWRITE_FONT_WEIGHT_BOLD),
+                fps_cap_height_ratio: cap_height_ratio,
+                value_cap_height: BASE_FONT_SIZE * scale * cap_height_ratio,
                 value,
                 unit,
                 rpm_unit,

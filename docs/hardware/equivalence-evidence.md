@@ -4,6 +4,12 @@ This document records the static binary and physical hardware evidence used to g
 
 ## Game power limits and adapter preset persistence
 
+The v4 importer applies the C# fan curve bounds before narrowing native point values and stage counters. The same import rules apply across the compatibility matrix. They do not enable native fan control on additional models or alter firmware ownership, terminal stage protection, measured RPM limits or write sequences. Coverage uses configuration fixtures.
+
+For all firmware families in the compatibility inventory, the Dashboard, Tuning selector, power-source fallback and physical mode key reuse the supported modes from the existing startup and resume probe. An empty probe result preserves the previous list. Battery operation removes AC-only choices. This changes app selection only and adds no firmware probes or new write paths.
+
+Across the compatibility inventory, manual selection and AC session restore require an exact saved rating for presets of 330 W or higher. This includes the ZPD 400 W preset. A saved rating alone does not select a preset. The app checks this before dispatch. Firmware eligibility, inlet checks and rollback remain unchanged. Regression tests cover mismatched ratings and battery restore without hardware writes.
+
 Game profiles resolve CPU and GPU limits before dispatch to the existing hardware backends. The same policy covers Quanta Predator (including FTYPE, Macan, ZPC, Discovery, ZGRJ and ZPD), Quanta Nitro and Compal ProjectHook. ERM4 factory readings and non-ERM4 vBIOS maxima can initialize an editor. Neither establishes a user cap. The GPU backend retains its existing power-source, sleep, ownership and restoration checks.
 
 A confirmed 330 W adapter selection survives the first configuration reload only with a matching 330 W confirmation. Each family still requires its existing preset qualification and source checks. ZPD 330 W remains blocked pending input-current calibration, and read-only Panther Lake paths remain read-only. No register layouts or write sequences changed. These changes have configuration and simulated GPU coverage.

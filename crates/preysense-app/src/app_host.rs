@@ -234,17 +234,17 @@ pub fn sanitize_local_text(raw: &str) -> String {
 fn next_mode_for_behavior(
     current: PowerMode,
     source: PowerSourceKind,
+    supported: &[PowerMode],
     behavior: ModeKeyBehaviorConfig,
     previous_mode: &mut Option<PowerMode>,
 ) -> PowerMode {
     if source == PowerSourceKind::Battery {
         *previous_mode = None;
-        return next_power_mode(current, source);
     }
-    let available: &[PowerMode] = &PowerMode::ALL;
+    let available = preysense_core::cpu::profile_manager::get_available_modes(supported, source);
     preysense_core::cpu::profile_manager::resolve_mode_key_target(
         current,
-        available,
+        &available,
         mode_key_behavior_from_config(behavior),
         previous_mode,
     )
@@ -906,16 +906,6 @@ fn core_profile_to_config(g: &CoreGameProfile) -> ConfigGameProfile {
     out
 }
 
-fn next_power_mode(current: PowerMode, power_source: PowerSourceKind) -> PowerMode {
-    let modes: &[PowerMode] = if power_source == PowerSourceKind::Battery {
-        &[PowerMode::Eco, PowerMode::Quiet, PowerMode::Balanced]
-    } else {
-        &PowerMode::ALL
-    };
-    let idx = modes.iter().position(|&m| m == current).unwrap_or(0);
-    modes[(idx + 1) % modes.len()]
-}
-
 fn enabled_gpu_tiles_from_caps(caps: &preysense_gpu::dds::GpuModeCapabilities) -> Vec<GpuModeTile> {
     let mut out = Vec::with_capacity(5);
     if caps.auto.is_enabled() {
@@ -938,6 +928,7 @@ fn enabled_gpu_tiles_from_caps(caps: &preysense_gpu::dds::GpuModeCapabilities) -
 
 fn build_dashboard_snapshot(
     state: &AppState,
+    supported: &[PowerMode],
     gpu_caps: Option<&preysense_gpu::dds::GpuModeCapabilities>,
     accepted_refresh_rate_hz: Option<u32>,
     auto_refresh_enabled: bool,
@@ -965,12 +956,11 @@ fn build_dashboard_snapshot(
     };
     DashboardSnapshot {
         active_mode: state.active_mode,
-        supported_modes: PowerMode::ALL.to_vec(),
-        available_modes: if state.power_source == PowerSourceKind::Battery {
-            vec![PowerMode::Eco, PowerMode::Quiet, PowerMode::Balanced]
-        } else {
-            PowerMode::ALL.to_vec()
-        },
+        supported_modes: supported.to_vec(),
+        available_modes: preysense_core::cpu::profile_manager::get_available_modes(
+            supported,
+            state.power_source,
+        ),
         cpu_temp_c: snap.and_then(|s| s.cpu.temp_celsius.value).map(f64::from),
         cpu_rpm: snap.and_then(|s| s.fans.cpu_rpm.value),
         gpu_temp_c: snap.and_then(|s| s.gpu.temp_celsius.value).map(f64::from),
@@ -1879,6 +1869,9 @@ pub struct AppRuntimeCore {
     last_power_source_for_mode: PowerSourceKind,
     pending_mode_source: PowerSourceKind,
     mode_key_previous_mode: Option<PowerMode>,
+    supported_modes: Vec<PowerMode>,
+    last_mode_key: Option<(Instant, PowerSourceKind)>,
+    deferred_mode_key: Option<PowerSourceKind>,
     pending_tuning: Option<Overrides>,
     staged_mode: Option<manual_mode::ModeWork>,
     manual_mode_rx: Option<Receiver<manual_mode::ModeReport>>,
@@ -2116,6 +2109,9 @@ impl AppRuntimeCore {
             manual_mode_rx: None,
             pending_mode_source: PowerSourceKind::Unknown,
             mode_key_previous_mode: None,
+            supported_modes: PowerMode::ALL.to_vec(),
+            last_mode_key: None,
+            deferred_mode_key: None,
             simulate_mode,
             next_request_id: 1,
             session_restore_rx: None,
@@ -5089,6 +5085,9 @@ impl AppRuntimeCore {
             return;
         }
         self.last_power_source_for_mode = live_source;
+        if live_source == PowerSourceKind::Battery {
+            self.mode_key_previous_mode = None;
+        }
         if self.game_restore_failures != 0 {
             self.game_restore_at = Some(Instant::now());
         }
@@ -5112,12 +5111,19 @@ impl AppRuntimeCore {
             }
             PowerSourceKind::Unknown => self.state.active_mode,
         });
+        let target = preysense_core::cpu::profile_manager::resolve_fallback_mode(
+            target,
+            &self.supported_modes,
+            live_source,
+        );
         let force_fallback = prev_source == PowerSourceKind::Unknown
             && live_source == PowerSourceKind::Battery
             && self.state.active_mode.requires_ac();
         let mut applied_mode = false;
         if (prev_source != PowerSourceKind::Unknown || force_fallback)
             && target != self.state.active_mode
+            && self.supported_modes.contains(&target)
+            && (!target.requires_ac() || live_source == PowerSourceKind::Ac)
         {
             let outcome =
                 self.send_command(HardwareCommand::SetPowerMode(target), Some("power_mode"));
@@ -5134,6 +5140,9 @@ impl AppRuntimeCore {
                 self.show_mode_toast(target);
             }
             self.persist_state();
+        }
+        if !applied_mode {
+            self.refresh_available_modes(live_source);
         }
         if prev_source != PowerSourceKind::Unknown {
             // Power source can change without a mode change. Reconcile just the
@@ -5242,6 +5251,25 @@ impl AppRuntimeCore {
         }
     }
 
+    fn sync_mode_defaults(&self, snapshot: &mut SettingsSnapshot) {
+        use preysense_core::cpu::profile_manager::resolve_fallback_mode;
+
+        let (ac, battery) = self
+            .store
+            .read(|cfg| (cfg.session.ac_power_mode, cfg.session.battery_power_mode));
+        snapshot.available_modes.clone_from(&self.supported_modes);
+        snapshot.ac_default_mode = resolve_fallback_mode(
+            power_mode_from_u8(ac).unwrap_or(PowerMode::Balanced),
+            &self.supported_modes,
+            PowerSourceKind::Ac,
+        );
+        snapshot.battery_default_mode = resolve_fallback_mode(
+            battery_mode_from_u8(battery),
+            &self.supported_modes,
+            PowerSourceKind::Battery,
+        );
+    }
+
     fn save_mode_preference(&self, source: PowerSourceKind, mode: PowerMode, active: bool) {
         let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
             if active {
@@ -5255,20 +5283,15 @@ impl AppRuntimeCore {
         });
         // Updating just these rows avoids running the startup-task query on a mode key.
         if let Some(win) = self.windows.settings.as_ref() {
-            let (ac, battery) = self
-                .store
-                .read(|cfg| (cfg.session.ac_power_mode, cfg.session.battery_power_mode));
-            win.with_view_mut(|view| {
-                view.snapshot.ac_default_mode =
-                    power_mode_from_u8(ac).unwrap_or(PowerMode::Balanced);
-                view.snapshot.battery_default_mode = battery_mode_from_u8(battery);
-            });
+            win.with_view_mut(|view| self.sync_mode_defaults(&mut view.snapshot));
             win.invalidate();
         }
     }
 
     fn set_default_mode(&mut self, source: PowerSourceKind, mode: PowerMode) {
-        if source == PowerSourceKind::Battery && mode.requires_ac() {
+        if !self.supported_modes.contains(&mode)
+            || (source == PowerSourceKind::Battery && mode.requires_ac())
+        {
             return;
         }
         if source == self.live_mode_power_source() {
@@ -5289,31 +5312,75 @@ impl AppRuntimeCore {
         draft: Option<Overrides>,
     ) {
         if self.game_session.is_active()
+            || !self.supported_modes.contains(&mode)
             || (source == PowerSourceKind::Battery && mode.requires_ac())
         {
             return;
         }
+        self.deferred_mode_key = None;
         self.pending_tuning = draft;
         self.pending_mode_source = source;
-        self.mode_key_previous_mode = None;
         let now_ms = now_ns() / 1_000_000;
         if let Some(env) = self.state.request_power_mode(mode, now_ms) {
-            self.stage_manual_mode(env, mode, source, now_ms);
+            self.stage_manual_mode(env, mode, source, now_ms, None);
         }
     }
 
     fn handle_mode_key(&mut self) {
-        if self.game_session.is_active() {
+        self.handle_mode_key_at(Instant::now());
+    }
+
+    fn handle_mode_key_at(&mut self, now: Instant) {
+        if self.game_session.is_active() || self.suspended || self.shut_down {
             return;
         }
         let source = self.live_mode_power_source();
+        // HID and the global hotkey can report the same physical press.
+        if self.last_mode_key.is_some_and(|(last, power)| {
+            power == source && now.duration_since(last) < Duration::from_millis(80)
+        }) {
+            return;
+        }
+        self.last_mode_key = Some((now, source));
+        // Resolve against confirmed firmware state after startup or an outstanding
+        // mode write. Coalesce repeated input while the hardware owner is busy.
+        self.deferred_mode_key = Some(source);
+        self.apply_deferred_mode_key();
+    }
+
+    fn apply_deferred_mode_key(&mut self) {
+        if self.session_restore_rx.is_some() || self.manual_mode_rx.is_some() {
+            return;
+        }
+        let Some(source) = self.deferred_mode_key.take() else {
+            return;
+        };
+        if self.suspended
+            || self.shut_down
+            || self.game_session.is_active()
+            || source != self.live_mode_power_source()
+        {
+            return;
+        }
+        let current = self
+            .state
+            .mode_scheduler
+            .pending_mode()
+            .or(self.state.mode_scheduler.in_flight_mode())
+            .filter(|_| self.pending_mode_source == source)
+            .unwrap_or(self.state.active_mode);
         let behavior = self.store.read(|cfg| cfg.general.mode_key_behavior);
+        let mut previous = self.mode_key_previous_mode;
         let mode = next_mode_for_behavior(
-            self.state.active_mode,
+            current,
             source,
+            &self.supported_modes,
             behavior,
-            &mut self.mode_key_previous_mode,
+            &mut previous,
         );
+        if mode == current {
+            return;
+        }
         self.pending_tuning = None;
         // The physical key applies immediately and supersedes an older queued click.
         if self.state.mode_scheduler.pending_mode().is_some() {
@@ -5325,7 +5392,7 @@ impl AppRuntimeCore {
             supersede_key: Some("power_mode".into()),
             command: HardwareCommand::SetPowerMode(mode),
         };
-        self.stage_manual_mode(env, mode, source, now_ns() / 1_000_000);
+        self.stage_manual_mode(env, mode, source, now_ns() / 1_000_000, previous);
     }
 
     fn finish_manual_mode(
@@ -5335,6 +5402,7 @@ impl AppRuntimeCore {
         outcome: Option<CommandOutcome>,
         now_ms: u64,
         draft: Option<Overrides>,
+        previous: Option<PowerMode>,
     ) {
         self.state
             .mode_scheduler
@@ -5354,6 +5422,7 @@ impl AppRuntimeCore {
         };
         if confirmed {
             // NoOp and recovery readback emit no PowerModeChanged event.
+            self.mode_key_previous_mode = previous;
             self.state.active_mode = mode;
             self.state.dashboard_model.active_mode = mode;
             if source == self.live_mode_power_source() {
@@ -5369,6 +5438,21 @@ impl AppRuntimeCore {
         }
         self.refresh_stale_tuning_workspace();
         self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+    }
+
+    // Update only the selector so a power change cannot discard unsaved tuning edits.
+    fn refresh_available_modes(&self, source: PowerSourceKind) {
+        if let Some(win) = self.windows.mode_settings.as_ref().filter(|w| w.is_visible()) {
+            let modes = preysense_core::cpu::profile_manager::get_available_modes(
+                &self.supported_modes,
+                source,
+            );
+            win.with_view_mut(|v| {
+                v.set_available_modes(modes);
+                v.tuning.on_battery = source == PowerSourceKind::Battery;
+            });
+            win.invalidate();
+        }
     }
 
     /// Reloads an open tuning workspace that still shows a previous performance mode.
@@ -5397,7 +5481,7 @@ impl AppRuntimeCore {
                 supersede_key: Some("power_mode".to_owned()),
                 command: HardwareCommand::SetPowerMode(mode),
             };
-            self.stage_manual_mode(env, mode, source, now_ms);
+            self.stage_manual_mode(env, mode, source, now_ms, None);
         }
     }
 
@@ -6299,6 +6383,7 @@ impl AppRuntimeCore {
                 if let Some(dash) = self.windows.dashboard.as_ref() {
                     let mut snap = build_dashboard_snapshot(
                         &self.state,
+                        &self.supported_modes,
                         self.last_gpu_capabilities.as_ref(),
                         self.accepted_refresh_rate_hz,
                         cfg.display.auto_refresh_rate,
@@ -6321,7 +6406,7 @@ impl AppRuntimeCore {
             }
             WindowSurfaceId::Settings => {
                 if let Some(win) = self.windows.settings.as_ref() {
-                    let snap = SettingsSnapshot {
+                    let mut snap = SettingsSnapshot {
                         run_on_startup: self.run_on_startup,
                         can_change_run_on_startup: !self.startup_query.pending()
                             && !cfg!(feature = "experimental"),
@@ -6353,12 +6438,10 @@ impl AppRuntimeCore {
                             .battery
                             .usb_power_off_charging_cutoff_percent
                             .min(100) as u8,
-                        ac_default_mode: power_mode_from_u8(cfg.session.ac_power_mode)
-                            .unwrap_or(PowerMode::Balanced),
-                        battery_default_mode: battery_mode_from_u8(cfg.session.battery_power_mode),
                         debug_logging_enabled: cfg.general.debug_logging,
                         ..SettingsSnapshot::default()
                     };
+                    self.sync_mode_defaults(&mut snap);
                     win.with_view_mut(|v| v.set_snapshot(snap));
                     win.sync_height_to_content();
                     win.invalidate();
@@ -6557,8 +6640,7 @@ impl AppRuntimeCore {
                     .profiles
                     .adapter_power_limit_watts
                     .as_option()
-                    .copied()
-                    .or(cfg.profiles.adapter_power_limit_confirmed_watts);
+                    .copied();
                 if let HardwareBackendSlot::Production {
                     runtime,
                     events,
@@ -6631,10 +6713,17 @@ impl AppRuntimeCore {
                     ..HwViewContext::default()
                 };
                 let adapter_presets = self.active_adapter_preset_watts();
-                let on_battery = self.live_mode_power_source() == PowerSourceKind::Battery;
+                let source = self.live_mode_power_source();
+                let on_battery = source == PowerSourceKind::Battery;
                 if let Some(win) = self.windows.mode_settings.as_ref() {
                     let reduced = self.reduced_motion;
                     win.with_view_mut(|v| {
+                        v.set_available_modes(
+                            preysense_core::cpu::profile_manager::get_available_modes(
+                                &self.supported_modes,
+                                source,
+                            ),
+                        );
                         v.sync_shared_mode(active_mode);
                         v.sync_locale(&ctx);
                         let v = &mut v.tuning;
@@ -6813,41 +6902,18 @@ impl AppRuntimeCore {
                     .profiles
                     .adapter_power_limit_watts
                     .as_option()
-                    .copied()
-                    .or(cfg.profiles.adapter_power_limit_confirmed_watts);
-                let (adapter_watts_effective, pd_active, pd_watts_text) = match &mut self.backend {
+                    .copied();
+                let adapter_watts_effective = match &self.backend {
                     HardwareBackendSlot::Production { runtime, .. } => {
                         let rt_cfg = runtime.coordinator().backend().config();
-                        let eff = adapter_watts_cfg.or_else(|| {
+                        adapter_watts_cfg.or_else(|| {
                             preysense_core::diagnostics::actp_profiles::try_get_profile(
                                 &rt_cfg.product_name,
                             )
                             .map(|p| p.factory_default_watts.max(0) as u32)
-                        });
-                        let inlet = runtime.read_power_inlet_telemetry();
-                        let (active, text) = match inlet {
-                            Some(i)
-                                if i.supported
-                                    && i.inlet
-                                        == preysense_driver::eram::PowerInletKind::UsbCPd =>
-                            {
-                                let txt = if i.contract.is_valid {
-                                    i.contract
-                                        .negotiated_watts
-                                        .filter(|&w| w > 0)
-                                        .map_or_else(|| "—".to_owned(), |w| format!("{w} W"))
-                                } else {
-                                    "—".to_owned()
-                                };
-                                (true, txt)
-                            }
-                            _ => (false, "—".to_owned()),
-                        };
-                        (eff, active, text)
+                        })
                     }
-                    HardwareBackendSlot::Simulator(_) => {
-                        (adapter_watts_cfg.or(Some(230)), false, "—".to_owned())
-                    }
+                    HardwareBackendSlot::Simulator(_) => adapter_watts_cfg.or(Some(230)),
                 };
                 if let Some(win) = self.windows.tuning_settings.as_ref() {
                     win.with_view_mut(|v| {
@@ -6860,10 +6926,7 @@ impl AppRuntimeCore {
                         v.adapter_limit_slider.max = max_idx as f64;
                         v.adapter_limit_slider
                             .set_value_from_code(sel_idx as f64);
-                        v.usb_c_pd_active = pd_active;
-                        v.usb_c_pd_watts_text = pd_watts_text;
-                        v.can_change_adapter_limit =
-                            !pd_active && !v.adapter_limit_presets_watts.is_empty();
+                        v.can_change_adapter_limit = !v.adapter_limit_presets_watts.is_empty();
                     });
                     win.invalidate();
                 }
@@ -8155,6 +8218,7 @@ impl AppRuntimeCore {
                 self.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
             }
             ViewAction::SetModeKeyBehavior(behavior) => {
+                self.mode_key_previous_mode = None;
                 let mapped = mode_key_behavior_to_config(behavior);
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     cfg.general.mode_key_behavior = mapped;
@@ -8162,6 +8226,7 @@ impl AppRuntimeCore {
                 self.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
             }
             ViewAction::ResetHotkeysToDefault => {
+                self.mode_key_previous_mode = None;
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     cfg.hotkeys = Default::default();
                     cfg.general.mode_key_behavior = ModeKeyBehaviorConfig::Cycle;
@@ -8715,12 +8780,7 @@ impl AppRuntimeCore {
                 else {
                     return;
                 };
-                let already_confirmed = self.store.read(|cfg| {
-                    cfg.profiles
-                        .adapter_power_limit_confirmed_watts
-                        .is_some_and(|c| c >= watts)
-                });
-                if watts >= 330 && !already_confirmed {
+                if !self.store.read(|cfg| session_restore::adapter_authorized(cfg, watts)) {
                     self.log.logger().warn(&format!(
                         "Refusing unconfirmed {watts} W adapter power limit preset; explicit rated-adapter confirmation required."
                     ));
@@ -10698,6 +10758,7 @@ impl AppRuntimeCore {
                 self.cancel_lighting_restore();
                 self.cancel_calibration_for_suspend();
                 self.session_restore_rx = None;
+                self.deferred_mode_key = None;
                 self.boot_animation_rx = None;
                 self.manual_mode_rx = None;
                 self.pending_gpu_cap = None;
@@ -11532,6 +11593,7 @@ pub fn run_native_app_with_options(
             core.receive_telemetry(Instant::now());
             core.finish_owner_mode();
             core.finish_session_restore();
+            core.apply_deferred_mode_key();
         }
         if std::mem::take(&mut show_requested) {
             core.show_dashboard();
@@ -11717,6 +11779,32 @@ mod tests {
     }
 
     #[test]
+    fn failed_mode_return_keeps_previous_mode_until_retry() {
+        let (mut core, dir) = simulated_test_core("mode_retry");
+        core.state.active_mode = PowerMode::Turbo;
+        core.mode_key_previous_mode = Some(PowerMode::Quiet);
+        let mut previous = core.mode_key_previous_mode;
+        let target = next_mode_for_behavior(
+            core.state.active_mode,
+            PowerSourceKind::Ac,
+            &PowerMode::ALL,
+            ModeKeyBehaviorConfig::ToggleTurbo,
+            &mut previous,
+        );
+        assert_eq!(target, PowerMode::Quiet);
+        for outcome in [CommandOutcome::Rejected, CommandOutcome::Applied] {
+            core.finish_manual_mode(target, PowerSourceKind::Ac, Some(outcome), 0, None, previous);
+            if outcome == CommandOutcome::Rejected {
+                assert_eq!(core.mode_key_previous_mode, Some(PowerMode::Quiet));
+            }
+        }
+        assert_eq!(core.mode_key_previous_mode, None);
+        assert_eq!(core.state.active_mode, PowerMode::Quiet);
+        core.shutdown();
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn mode_key_behavior_respects_toggle_and_battery_gating() {
         let mut prev = None;
         // Without prior mode memory, toggling back falls back to Balanced.
@@ -11724,6 +11812,7 @@ mod tests {
             next_mode_for_behavior(
                 PowerMode::Balanced,
                 PowerSourceKind::Ac,
+                &PowerMode::ALL,
                 ModeKeyBehaviorConfig::ToggleTurbo,
                 &mut prev,
             ),
@@ -11733,6 +11822,7 @@ mod tests {
             next_mode_for_behavior(
                 PowerMode::Turbo,
                 PowerSourceKind::Ac,
+                &PowerMode::ALL,
                 ModeKeyBehaviorConfig::ToggleTurbo,
                 &mut prev,
             ),
@@ -11743,6 +11833,7 @@ mod tests {
             next_mode_for_behavior(
                 PowerMode::Quiet,
                 PowerSourceKind::Ac,
+                &PowerMode::ALL,
                 ModeKeyBehaviorConfig::TogglePerformance,
                 &mut prev,
             ),
@@ -11753,6 +11844,7 @@ mod tests {
             next_mode_for_behavior(
                 PowerMode::Performance,
                 PowerSourceKind::Ac,
+                &PowerMode::ALL,
                 ModeKeyBehaviorConfig::TogglePerformance,
                 &mut prev,
             ),
@@ -11763,6 +11855,7 @@ mod tests {
             next_mode_for_behavior(
                 PowerMode::Quiet,
                 PowerSourceKind::Ac,
+                &PowerMode::ALL,
                 ModeKeyBehaviorConfig::ToggleTurbo,
                 &mut prev,
             ),
@@ -11772,6 +11865,7 @@ mod tests {
             next_mode_for_behavior(
                 PowerMode::Turbo,
                 PowerSourceKind::Ac,
+                &PowerMode::ALL,
                 ModeKeyBehaviorConfig::ToggleTurbo,
                 &mut prev,
             ),
@@ -11782,14 +11876,64 @@ mod tests {
         let batt_next = next_mode_for_behavior(
             PowerMode::Eco,
             PowerSourceKind::Battery,
+            &PowerMode::ALL,
             ModeKeyBehaviorConfig::ToggleTurbo,
             &mut prev,
         );
         assert_eq!(prev, None);
-        assert!(!matches!(
-            batt_next,
-            PowerMode::Turbo | PowerMode::Performance
-        ));
+        assert_eq!(batt_next, PowerMode::Eco);
+    }
+
+    #[test]
+    fn unavailable_mode_cannot_be_saved_or_dispatched_by_shortcut() {
+        let (mut core, dir) = simulated_test_core("mode_mask");
+        core.supported_modes = vec![PowerMode::Quiet, PowerMode::Balanced];
+        core.open_window(WindowSurfaceId::Settings);
+        core.windows.settings.as_ref().unwrap().with_view(|view| {
+            assert_eq!(view.snapshot.available_modes, core.supported_modes);
+            assert_eq!(view.snapshot.battery_default_mode, PowerMode::Quiet);
+        });
+        let before = core.store.read(|cfg| cfg.session.battery_power_mode);
+        core.set_default_mode(PowerSourceKind::Battery, PowerMode::Eco);
+        assert_eq!(core.store.read(|cfg| cfg.session.battery_power_mode), before);
+        core.handle_tray_event(TrayEvent::GlobalHotkey(HotkeyAction::Turbo));
+        assert_ne!(core.state.active_mode, PowerMode::Turbo);
+        assert!(!core.state.mode_scheduler.is_pending());
+        core.shutdown();
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn mode_key_waits_for_confirmed_startup_mode() {
+        let (mut core, dir) = simulated_test_core("mode_key_startup");
+        let (_tx, rx) = mpsc::channel();
+        core.session_restore_rx = Some(rx);
+        core.state.active_mode = PowerMode::Balanced;
+        core.handle_mode_key();
+        assert_eq!(core.state.active_mode, PowerMode::Balanced);
+        core.state.active_mode = PowerMode::Quiet;
+        core.session_restore_rx = None;
+        core.apply_deferred_mode_key();
+        assert_eq!(core.state.active_mode, PowerMode::Balanced);
+        assert!(core.deferred_mode_key.is_none());
+        core.shutdown();
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn mode_key_uses_supported_modes_and_ignores_duplicate_reports() {
+        let (mut core, dir) = simulated_test_core("mode_key_filter");
+        core.supported_modes = vec![PowerMode::Quiet, PowerMode::Balanced];
+        core.state.active_mode = PowerMode::Balanced;
+        let now = Instant::now();
+        core.handle_mode_key_at(now);
+        assert_eq!(core.state.active_mode, PowerMode::Quiet);
+        core.handle_mode_key_at(now + Duration::from_millis(79));
+        assert_eq!(core.state.active_mode, PowerMode::Quiet);
+        core.handle_mode_key_at(now + Duration::from_millis(80));
+        assert_eq!(core.state.active_mode, PowerMode::Balanced);
+        core.shutdown();
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -11827,11 +11971,15 @@ mod tests {
         // The OS source can change before telemetry or a power broadcast catches up.
         core.backend.simulator_mut().unwrap().power_source = PowerSourceKind::Battery;
         core.handle_tray_event(TrayEvent::GlobalHotkey(HotkeyAction::ModeKey));
-        assert_modes(&core, PowerMode::Turbo, PowerMode::Quiet);
+        // Turbo isn't available on battery, so C# falls back to Balanced.
+        assert_modes(&core, PowerMode::Turbo, PowerMode::Balanced);
         core.handle_tray_event(TrayEvent::PowerStatusChanged);
         core.handle_view_action(ViewAction::SetAcDefaultMode(PowerMode::Performance));
+        assert_eq!(core.state.active_mode, PowerMode::Balanced);
+        core.handle_view_action(ViewAction::SetBatteryDefaultMode(PowerMode::Quiet));
         assert_eq!(core.state.active_mode, PowerMode::Quiet);
         core.handle_view_action(ViewAction::SetBatteryDefaultMode(PowerMode::Balanced));
+        core.poll_pending_power_mode(core.state.mode_scheduler.cooldown_deadline_ms().unwrap());
         assert_eq!(core.state.active_mode, PowerMode::Balanced);
         assert_modes(&core, PowerMode::Performance, PowerMode::Balanced);
         core.handle_view_action(ViewAction::SetBatteryDefaultMode(PowerMode::Turbo));
@@ -13683,7 +13831,9 @@ mod tests {
         core.store
             .update(|cfg| cfg.session.battery_power_mode = PowerMode::Eco.to_wmi_byte())
             .expect("battery mode");
+        core.mode_key_previous_mode = Some(PowerMode::Quiet);
         core.reconcile_power_source_mode(PowerSourceKind::Battery);
+        assert_eq!(core.mode_key_previous_mode, None);
         assert_eq!(core.state.active_mode, PowerMode::Eco);
         assert_eq!(selected(&core), PowerMode::Eco);
 

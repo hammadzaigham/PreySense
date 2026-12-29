@@ -95,6 +95,13 @@ fn main() {
     let (v_maj, v_min, v_pat, v_rev) = parse_windows_version_quad(&raw_version);
     let version_comma = format!("{v_maj},{v_min},{v_pat},{v_rev}");
     let version_dot = format!("{v_maj}.{v_min}.{v_pat}.{v_rev}");
+    println!("cargo:rerun-if-env-changed=PREYSENSE_GIT_SHA");
+    let product_version = match env::var("PREYSENSE_GIT_SHA") {
+        Ok(sha) if sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            format!("{version_dot}+{sha}")
+        }
+        _ => version_dot.clone(),
+    };
 
     let manifest_xml = fs::read_to_string(&app_manifest)
         .unwrap_or_else(|e| panic!("Failed to read {}: {e}", app_manifest.display()));
@@ -130,7 +137,7 @@ BEGIN
             VALUE "LegalCopyright", "GPL-3.0-or-later"
             VALUE "OriginalFilename", "PreySense.exe"
             VALUE "ProductName", "PreySense"
-            VALUE "ProductVersion", "{version_dot}"
+            VALUE "ProductVersion", "{product_version}"
         END
     END
     BLOCK "VarFileInfo"

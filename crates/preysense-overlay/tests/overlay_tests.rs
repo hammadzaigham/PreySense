@@ -1063,3 +1063,56 @@ fn d2d_renderer_ignores_legacy_shading_and_keeps_graph_layer_masks() {
         assert_eq!(surface.pixel_bgra(0, 0).unwrap().3, 0);
     }
 }
+
+#[test]
+fn studio_from_overlay_snapshot_clears_gpu_fields_when_asleep() {
+    let asleep = OverlayTelemetrySnapshot {
+        is_valid: true,
+        gpu_in_use: false,
+        cpu_usage: Some(35),
+        gpu_usage: Some(90),
+        gpu_temp: Some(72.0),
+        gpu_power_watts: Some(85.0),
+        gpu_active_clock_mhz: Some(2100),
+        vram_used_mb: Some(4096),
+        ..Default::default()
+    };
+    let proj = preysense_overlay::studio::StudioTelemetry::from_overlay_snapshot(&asleep);
+    assert_eq!(proj.cpu_load, Some(35.0));
+    assert_eq!(proj.gpu_load, None);
+    assert_eq!(proj.gpu_temp_c, None);
+    assert_eq!(proj.gpu_power_w, None);
+    assert_eq!(proj.gpu_clock_mhz, None);
+    assert_eq!(proj.vram_used_mb, None);
+}
+
+#[test]
+fn contract_snapshot_rejects_overflowing_unsigned_metrics() {
+    let mut snap = TelemetrySnapshot::default();
+    snap.gpu.supply = GpuSensorSupply::Available;
+    snap.fans.cpu_rpm = TelemetrySample::fresh(u32::MAX, 10);
+    snap.fans.gpu_rpm = TelemetrySample::fresh(u32::MAX, 10);
+    snap.gpu.core_clock_mhz = TelemetrySample::fresh(u32::MAX, 10);
+    snap.gpu.mem_clock_mhz = TelemetrySample::fresh(u32::MAX, 10);
+    let converted = OverlayTelemetrySnapshot::from(&snap);
+    assert_eq!(converted.cpu_rpm, None);
+    assert_eq!(converted.gpu_rpm, None);
+    assert_eq!(converted.gpu_active_clock_mhz, None);
+    assert_eq!(converted.vram_speed_mhz, None);
+}
+
+#[test]
+fn fps_visibility_invalid_sample_clears_linger_state() {
+    let mut vis = FpsVisibilityState::new();
+    vis.update(120.0, 1_000);
+    vis.update(120.0, 4_000);
+    assert!(vis.is_visible(4_000));
+
+    // Expired/NaN sample must hide immediately and clear linger history.
+    vis.update(f64::NAN, 5_000);
+    assert!(!vis.is_visible(5_000));
+
+    // Subsequent 0 sample must NOT falsely linger.
+    vis.update(0.0, 5_500);
+    assert!(!vis.is_visible(5_500));
+}

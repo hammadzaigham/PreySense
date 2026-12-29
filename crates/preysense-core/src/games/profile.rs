@@ -255,8 +255,135 @@ pub fn find_matching_profile_exact<'a>(
         p.enabled
             && is_supported_power_mode(p.power_mode)
             && !p.executable_path.trim().is_empty()
-            && normalize_executable_path(&p.executable_path).eq_ignore_ascii_case(&path)
+            && normalize_executable_path(&p.executable_path).to_lowercase() == path.to_lowercase()
     })
+}
+
+/// Parses an ISO-8601 / RFC 3339 / C# `DateTimeOffset` timestamp string into UTC Unix milliseconds.
+///
+/// Accepts `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SS`, or `YYYY-MM-DD HH:MM:SS`, optional fractional
+/// seconds (truncated to millisecond precision), and optional `Z`/`z`, `±HH:MM`, or `±HHMM`
+/// timezone offsets. Rejects invalid calendar dates (including leap-year rules), out-of-range
+/// clock fields, malformed separators, and unexpected trailing text.
+pub fn parse_iso_utc_unix_ms(raw: &str) -> Option<i64> {
+    let s = raw.trim();
+    let b = s.as_bytes();
+    if b.len() < 10 || b[4] != b'-' || b[7] != b'-' {
+        return None;
+    }
+    let year = parse_ascii_digits_i64(&b[0..4])?;
+    let month = parse_ascii_digits_i64(&b[5..7])?;
+    let day = parse_ascii_digits_i64(&b[8..10])?;
+    if !is_valid_calendar_date(year, month, day) {
+        return None;
+    }
+
+    let mut rest = &b[10..];
+    let (hour, min, sec, millis, offset_secs) = if rest.is_empty() {
+        (0, 0, 0, 0, 0)
+    } else {
+        if rest.len() < 9 || (rest[0] != b'T' && rest[0] != b't' && rest[0] != b' ') {
+            return None;
+        }
+        if rest[3] != b':' || rest[6] != b':' {
+            return None;
+        }
+        let hour = parse_ascii_digits_i64(&rest[1..3])?;
+        let min = parse_ascii_digits_i64(&rest[4..6])?;
+        let sec = parse_ascii_digits_i64(&rest[7..9])?;
+        if !(0..=23).contains(&hour) || !(0..=59).contains(&min) || !(0..=59).contains(&sec) {
+            return None;
+        }
+        rest = &rest[9..];
+
+        let mut millis = 0i64;
+        if let Some(after_dot) = rest.strip_prefix(b".") {
+            let frac_len = after_dot
+                .iter()
+                .take_while(|ch| ch.is_ascii_digit())
+                .count();
+            if frac_len == 0 {
+                return None;
+            }
+            let frac = &after_dot[..frac_len];
+            let mut scale = 100i64;
+            for &digit in frac.iter().take(3) {
+                millis += i64::from(digit - b'0') * scale;
+                scale /= 10;
+            }
+            rest = &after_dot[frac_len..];
+        }
+
+        let offset_secs = parse_iso_utc_offset_secs(rest)?;
+        (hour, min, sec, millis, offset_secs)
+    };
+
+    // Howard Hinnant's civil-from-days inverse (UTC days since 1970-01-01).
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = month + if month > 2 { -3 } else { 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era.checked_mul(146_097)?.checked_add(doe)?.checked_sub(719_468)?;
+    let utc_secs = days
+        .checked_mul(86_400)?
+        .checked_add(hour * 3_600 + min * 60 + sec)?
+        .checked_sub(offset_secs)?;
+    utc_secs.checked_mul(1_000)?.checked_add(millis)
+}
+
+fn parse_ascii_digits_i64(bytes: &[u8]) -> Option<i64> {
+    if bytes.is_empty() || !bytes.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let mut value = 0i64;
+    for &b in bytes {
+        value = value.checked_mul(10)?.checked_add(i64::from(b - b'0'))?;
+    }
+    Some(value)
+}
+
+fn is_valid_calendar_date(year: i64, month: i64, day: i64) -> bool {
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+            if leap { 29 } else { 28 }
+        }
+        _ => return false,
+    };
+    (1..=max_day).contains(&day)
+}
+
+fn parse_iso_utc_offset_secs(rest: &[u8]) -> Option<i64> {
+    if rest.is_empty() || matches!(rest, [b'Z'] | [b'z']) {
+        return Some(0);
+    }
+    let sign = match rest[0] {
+        b'+' => 1i64,
+        b'-' => -1i64,
+        _ => return None,
+    };
+    let tail = &rest[1..];
+    let (oh, om) = if tail.len() == 5 && tail[2] == b':' {
+        (
+            parse_ascii_digits_i64(&tail[0..2])?,
+            parse_ascii_digits_i64(&tail[3..5])?,
+        )
+    } else if tail.len() == 4 {
+        (
+            parse_ascii_digits_i64(&tail[0..2])?,
+            parse_ascii_digits_i64(&tail[2..4])?,
+        )
+    } else {
+        return None;
+    };
+    if !(0..=23).contains(&oh) || !(0..=59).contains(&om) {
+        return None;
+    }
+    Some(sign * (oh * 3_600 + om * 60))
 }
 
 /// Preserves the pre-game power mode while respecting later manual or power-source changes.
@@ -297,5 +424,54 @@ impl GameModeSession {
             Some(applied) if applied == current_mode => self.before,
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_profile_matching_is_unicode_case_insensitive() {
+        let profile = GameProfile {
+            id: "cafe".into(),
+            executable_path: r"D:\Games\Café\Launch.exe".into(),
+            enabled: true,
+            power_mode: PowerMode::Turbo.to_wmi_byte(),
+            ..GameProfile::default()
+        };
+        assert_eq!(
+            find_matching_profile_exact(Some(r"d:\games\CAFÉ\launch.exe"), &[profile])
+                .map(|p| p.id.as_str()),
+            Some("cafe")
+        );
+    }
+
+    #[test]
+    fn parse_iso_utc_unix_ms_handles_csharp_offsets_fractions_and_rejects_invalid() {
+        let base = parse_iso_utc_unix_ms("2023-11-14T22:13:20Z").expect("base");
+        assert_eq!(base, 1_700_000_000_000);
+        assert_eq!(
+            parse_iso_utc_unix_ms("2023-11-14T22:13:20.5Z"),
+            Some(base + 500)
+        );
+        assert_eq!(
+            parse_iso_utc_unix_ms("2023-11-14T22:13:20.1254567+00:00"),
+            Some(base + 125)
+        );
+        assert_eq!(
+            parse_iso_utc_unix_ms("2023-11-14T16:13:20.125-06:00"),
+            Some(base + 125)
+        );
+        assert_eq!(
+            parse_iso_utc_unix_ms("2023-11-15T03:43:20+0530"),
+            Some(base)
+        );
+        assert!(parse_iso_utc_unix_ms("2024-02-29T00:00:00Z").is_some());
+        assert_eq!(parse_iso_utc_unix_ms("2023-02-29T00:00:00Z"), None);
+        assert_eq!(parse_iso_utc_unix_ms("2023-11-14T25:00:00Z"), None);
+        assert_eq!(parse_iso_utc_unix_ms("2023-11-14T22:13:20."), None);
+        assert_eq!(parse_iso_utc_unix_ms("2023-11-14T22-13-20Z"), None);
+        assert_eq!(parse_iso_utc_unix_ms("2023-11-14T22:13:20+06:99"), None);
     }
 }

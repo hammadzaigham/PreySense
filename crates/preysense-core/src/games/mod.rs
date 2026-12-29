@@ -42,7 +42,7 @@ pub use metadata::{
 };
 pub use profile::{
     GameModeSession, GameProfile, GameStorePlatform, find_matching_profile_exact,
-    is_supported_power_mode, normalize_executable_path,
+    is_supported_power_mode, normalize_executable_path, parse_iso_utc_unix_ms,
 };
 pub use scanner::{GameDirectoryScanner, ScannedGameCandidate, is_ignored_executable};
 pub use session::{GameSessionCoordinator, GameSessionPhase, GlobalTuningSnapshot};

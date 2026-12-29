@@ -16,18 +16,24 @@ impl AppRuntimeCore {
         };
         let stamp = format_utc_timestamp(ms / 1000);
         let stamp = format!("{}T{}.{:03}Z", &stamp[..10], &stamp[11..19], ms % 1000);
+        let is_newer = |old: Option<&str>| {
+            old.and_then(preysense_core::games::parse_iso_utc_unix_ms)
+                .is_none_or(|old_ms| old_ms < unix_ms)
+        };
         if !self.store.read(|cfg| {
             cfg.games
                 .profiles
                 .iter()
-                .any(|p| p.id == id && p.last_played_utc.as_ref().is_none_or(|old| old < &stamp))
+                .any(|p| p.id == id && is_newer(p.last_played_utc.as_deref()))
         }) {
             return;
         }
         if self
             .store
             .mark_dirty_update(Instant::now(), |cfg| {
-                if let Some(p) = cfg.games.profiles.iter_mut().find(|p| p.id == id) {
+                if let Some(p) = cfg.games.profiles.iter_mut().find(|p| p.id == id)
+                    && is_newer(p.last_played_utc.as_deref())
+                {
                     p.last_played_utc = Some(stamp);
                 }
             })
@@ -69,8 +75,9 @@ impl AppRuntimeCore {
         foreground: impl FnOnce() -> Option<ForegroundActivation>,
     ) {
         let candidate = direct.filter(|event| {
+            let path = event.executable_path.to_string_lossy();
             self.game_matcher
-                .match_executable(event.executable_path.to_str())
+                .match_executable(Some(path.as_ref()))
                 .is_some_and(|p| p.id == id)
         });
         if let Some(event) = candidate.or_else(foreground) {
@@ -127,7 +134,7 @@ impl AppRuntimeCore {
         if let Some(event) = event
             && let Some(matched) = self
                 .game_matcher
-                .match_executable(event.executable_path.to_str())
+                .match_executable(Some(event.executable_path.to_string_lossy().as_ref()))
             && self
                 .game_session
                 .active_profile()
@@ -175,7 +182,7 @@ impl AppRuntimeCore {
         for event in events {
             if self
                 .game_matcher
-                .match_executable(event.executable_path.to_str())
+                .match_executable(Some(event.executable_path.to_string_lossy().as_ref()))
                 .is_some()
                 && live(&event)
             {
@@ -405,6 +412,73 @@ mod tests {
         assert!(core.store.revision() > revision);
         assert!(!core.game_session.is_active());
         assert_eq!(core.backend.simulator().unwrap().generation, generation);
+        core.shutdown();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn record_game_played_compares_parsed_utc_instants_instead_of_strings() {
+        let (mut core, dir, _) = fixture(true);
+        // C# timestamp without fractional seconds ('Z' > '.' lexicographically) must advance.
+        core.store
+            .update(|cfg| {
+                cfg.games.profiles[0].last_played_utc = Some("2023-11-14T22:13:20Z".into());
+            })
+            .unwrap();
+        let rev0 = core.store.revision();
+        core.record_game_played("alpha", 1_700_000_000_125);
+        assert!(core.store.revision() > rev0);
+        assert_eq!(
+            core.store
+                .read(|cfg| cfg.games.profiles[0].last_played_utc.clone())
+                .as_deref(),
+            Some("2023-11-14T22:13:20.125Z")
+        );
+
+        // Equivalent 7-digit C# DateTimeOffset timestamp must not dirty config.
+        core.store
+            .update(|cfg| {
+                cfg.games.profiles[0].last_played_utc =
+                    Some("2023-11-14T22:13:20.1254567+00:00".into());
+            })
+            .unwrap();
+        let rev1 = core.store.revision();
+        core.record_game_played("alpha", 1_700_000_000_125);
+        assert_eq!(core.store.revision(), rev1);
+
+        // Negative-offset timestamp representing a later UTC instant must not be overwritten backward.
+        core.store
+            .update(|cfg| {
+                cfg.games.profiles[0].last_played_utc =
+                    Some("2023-11-14T16:13:20.500-06:00".into());
+            })
+            .unwrap();
+        let rev2 = core.store.revision();
+        core.record_game_played("alpha", 1_700_000_000_125);
+        assert_eq!(core.store.revision(), rev2);
+        assert_eq!(
+            core.store
+                .read(|cfg| cfg.games.profiles[0].last_played_utc.clone())
+                .as_deref(),
+            Some("2023-11-14T16:13:20.500-06:00")
+        );
+
+        // Malformed legacy timestamp self-heals.
+        core.store
+            .update(|cfg| {
+                cfg.games.profiles[0].last_played_utc = Some("invalid-date".into());
+            })
+            .unwrap();
+        let rev3 = core.store.revision();
+        core.record_game_played("alpha", 1_700_000_000_125);
+        assert!(core.store.revision() > rev3);
+        assert_eq!(
+            core.store
+                .read(|cfg| cfg.games.profiles[0].last_played_utc.clone())
+                .as_deref(),
+            Some("2023-11-14T22:13:20.125Z")
+        );
+
         core.shutdown();
         let _ = std::fs::remove_dir_all(dir);
     }

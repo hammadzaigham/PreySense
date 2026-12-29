@@ -1178,9 +1178,13 @@ impl FpsVisibilityState {
             if now_ms.saturating_sub(since) >= FPS_POSITIVE_SHOW_DELAY_MS {
                 self.was_visible = true;
             }
-        } else {
+        } else if fps == 0 {
             self.positive_since_ms = None;
             self.zero_since_ms.get_or_insert(now_ms);
+        } else {
+            self.positive_since_ms = None;
+            self.zero_since_ms = None;
+            self.was_visible = false;
         }
     }
 

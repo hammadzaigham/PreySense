@@ -298,7 +298,7 @@ impl From<&TelemetrySnapshot> for OverlayTelemetrySnapshot {
             cpu_voltage: snap.cpu.voltage.value,
             cpu_active_freq_mhz: snap.cpu.active_clock_mhz.value,
             cpu_effective_freq_mhz: snap.cpu.effective_clock_mhz.value,
-            cpu_rpm: snap.fans.cpu_rpm.value.map(|v| v as i32),
+            cpu_rpm: snap.fans.cpu_rpm.value.and_then(|v| i32::try_from(v).ok()),
             cpu_throttle_reasons: snap.cpu.throttle_reasons.value,
             ram_usage: None,
             ram_used_mb: None,
@@ -335,11 +335,14 @@ impl From<&TelemetrySnapshot> for OverlayTelemetrySnapshot {
                 None
             },
             gpu_active_clock_mhz: if gpu_in_use {
-                snap.gpu.core_clock_mhz.value.map(|v| v as i32)
+                snap.gpu
+                    .core_clock_mhz
+                    .value
+                    .and_then(|v| i32::try_from(v).ok())
             } else {
                 None
             },
-            gpu_rpm: snap.fans.gpu_rpm.value.map(|v| v as i32),
+            gpu_rpm: snap.fans.gpu_rpm.value.and_then(|v| i32::try_from(v).ok()),
             gpu_throttle_reasons: if gpu_in_use {
                 snap.gpu.throttle_reasons.value
             } else {
@@ -354,7 +357,10 @@ impl From<&TelemetrySnapshot> for OverlayTelemetrySnapshot {
                 None
             },
             vram_speed_mhz: if gpu_in_use {
-                snap.gpu.mem_clock_mhz.value.map(|v| v as i32)
+                snap.gpu
+                    .mem_clock_mhz
+                    .value
+                    .and_then(|v| i32::try_from(v).ok())
             } else {
                 None
             },

@@ -7,6 +7,7 @@ pub(super) struct ModeWork {
     mode: PowerMode,
     source: PowerSourceKind,
     draft: Option<Overrides>,
+    previous: Option<PowerMode>,
     scheduled: bool,
 }
 
@@ -23,6 +24,7 @@ impl AppRuntimeCore {
         mode: PowerMode,
         source: PowerSourceKind,
         now_ms: u64,
+        previous: Option<PowerMode>,
     ) {
         env.request_id = RequestId(self.next_request_id);
         self.next_request_id = self.next_request_id.wrapping_add(1);
@@ -31,7 +33,7 @@ impl AppRuntimeCore {
         let draft = self.pending_tuning.take();
         if self.simulate_mode {
             let outcome = self.dispatch_envelope(env, now_ms);
-            self.finish_manual_mode(mode, source, outcome, now_ms, draft);
+            self.finish_manual_mode(mode, source, outcome, now_ms, draft, previous);
             return;
         }
         self.staged_mode = Some(ModeWork {
@@ -39,6 +41,7 @@ impl AppRuntimeCore {
             mode,
             source,
             draft,
+            previous,
             scheduled,
         });
     }
@@ -149,6 +152,7 @@ impl AppRuntimeCore {
             Some(outcome),
             now_ns() / 1_000_000,
             work.draft,
+            work.previous,
         );
     }
 }

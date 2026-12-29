@@ -18,7 +18,7 @@ use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
     HwViewAction, HwViewContext, HwViewSurface, dip_rect_to_screen_px, draw_localized_title_bar,
-    finish_uia_root, power_mode_from_index, power_mode_label, power_mode_to_index,
+    finish_uia_root, power_mode_label, power_mode_to_index,
     push_close_button_uia, push_uia_node, standard_content_rect,
 };
 use super::fan_curve::FanCurveView;
@@ -64,6 +64,7 @@ pub struct TuningWorkspace {
     pub tuning: ModeSettingsView,
     pub fans: FanCurveView,
     pub mode_dropdown: SettingDropdownRow,
+    available_modes: Vec<PowerMode>,
     last_mode_popup: Option<preysense_ui::controls::DropdownPopup>,
     hover: Option<WorkspaceHit>,
     pressed: Option<WorkspaceHit>,
@@ -89,6 +90,7 @@ impl TuningWorkspace {
             title_bar: super::common::title_bar_for(automation_ids::tuning::WINDOW),
             tuning,
             fans,
+            available_modes: PowerMode::ALL.to_vec(),
             mode_dropdown: SettingDropdownRow {
                 title: String::new(),
                 state_text: String::new(),
@@ -113,6 +115,23 @@ impl TuningWorkspace {
         workspace
     }
 
+    pub fn set_available_modes(&mut self, modes: Vec<PowerMode>) {
+        if self.available_modes != modes {
+            self.dismiss_popup();
+            self.hover = None;
+            self.available_modes = modes;
+            self.mode_dropdown.selected_index = self.selector_index(self.selected_mode());
+            self.mode_dropdown.state.disabled = self.available_modes.is_empty();
+        }
+    }
+
+    fn selector_index(&self, mode: PowerMode) -> usize {
+        self.available_modes
+            .iter()
+            .position(|&m| m == mode)
+            .unwrap_or(0)
+    }
+
     pub fn selected_mode(&self) -> PowerMode {
         self.tuning.selected_mode
     }
@@ -124,15 +143,15 @@ impl TuningWorkspace {
         self.tuning.mode_dropdown.selected_index = power_mode_to_index(mode);
         self.fans.selected_mode = mode;
         self.fans.profile_dropdown.selected_index = power_mode_to_index(mode);
-        self.mode_dropdown.selected_index = power_mode_to_index(mode);
+        self.mode_dropdown.selected_index = self.selector_index(mode);
     }
 
     pub fn sync_locale(&mut self, ctx: &HwViewContext) {
         self.tuning.sync_locale(ctx);
         self.fans.sync_locale(ctx);
-        self.mode_dropdown.selected_index = power_mode_to_index(self.selected_mode());
+        self.mode_dropdown.selected_index = self.selector_index(self.selected_mode());
         self.mode_dropdown.title = ctx.tr(StringKey::Performance_Mode).to_string();
-        self.mode_dropdown.items = PowerMode::ALL
+        self.mode_dropdown.items = self.available_modes
             .iter()
             .map(|&mode| power_mode_label(mode, ctx).to_string())
             .collect();
@@ -220,12 +239,15 @@ impl TuningWorkspace {
         DropdownPopup::new(
             self.mode_dropdown.combo_rect(layout.selector_row),
             bounds,
-            PowerMode::ALL.len(),
+            self.available_modes.len(),
         )
     }
 
     fn select_shared_mode_index(&mut self, index: usize) {
-        let mode = power_mode_from_index(index);
+        let Some(&mode) = self.available_modes.get(index) else {
+            self.dismiss_popup();
+            return;
+        };
         if self.selected_mode() == mode {
             let _ = self.dismiss_popup();
             return;
@@ -418,7 +440,7 @@ impl HwViewSurface for TuningWorkspace {
         canvas.fill_rounded_rect(layout.selector_card, RadiiTokens::CARD, theme.card_bg)?;
         let mut dropdown = self.mode_dropdown.clone();
         dropdown.title = ctx.tr(StringKey::Performance_Mode).to_string();
-        dropdown.items = PowerMode::ALL
+        dropdown.items = self.available_modes
             .iter()
             .map(|&mode| power_mode_label(mode, ctx).to_string())
             .collect();
@@ -474,7 +496,7 @@ impl HwViewSurface for TuningWorkspace {
                     bounds,
                     0.0,
                     self.mode_dropdown.combo_rect(layout.selector_row).width,
-                    PowerMode::ALL.len(),
+                    self.available_modes.len(),
                     0.0,
                 )
             } else if let Some(cached) = self.last_mode_popup {
@@ -485,7 +507,7 @@ impl HwViewSurface for TuningWorkspace {
                     bounds,
                     0.0,
                     self.mode_dropdown.combo_rect(layout.selector_row).width,
-                    PowerMode::ALL.len(),
+                    self.available_modes.len(),
                     0.0,
                 )
             };
@@ -750,7 +772,7 @@ impl HwViewSurface for TuningWorkspace {
                         bounds,
                         0.0,
                         anchor.width,
-                        PowerMode::ALL.len(),
+                        self.available_modes.len(),
                         0.0,
                     ));
                     self.mode_dropdown.popup_open = true;
@@ -822,7 +844,9 @@ impl HwViewSurface for TuningWorkspace {
             match vk {
                 0x26 => self.hover = Some(WorkspaceHit::Item(i.saturating_sub(1))),
                 0x28 => {
-                    self.hover = Some(WorkspaceHit::Item((i + 1).min(PowerMode::ALL.len() - 1)))
+                    self.hover = Some(WorkspaceHit::Item(
+                        (i + 1).min(self.available_modes.len().saturating_sub(1)),
+                    ))
                 }
                 0x0d | 0x20 => self.select_shared_mode_index(i),
                 _ => return false,
@@ -1155,6 +1179,18 @@ mod tests {
                 HwViewAction::ResetFanProfile(PowerMode::Performance)
             ]
         );
+    }
+
+    #[test]
+    fn filtered_selector_maps_visible_rows_to_firmware_modes() {
+        let mut view = TuningWorkspace::new();
+        view.set_available_modes(vec![PowerMode::Quiet, PowerMode::Balanced]);
+        view.sync_shared_mode(PowerMode::Balanced);
+        assert_eq!(view.mode_dropdown.selected_index, 1);
+        view.select_shared_mode_index(0);
+        view.select_shared_mode_index(2);
+        assert_eq!(view.selected_mode(), PowerMode::Quiet);
+        assert_eq!(view.drain_actions(), [HwViewAction::SelectPerformanceMode(PowerMode::Quiet)]);
     }
 
     #[test]

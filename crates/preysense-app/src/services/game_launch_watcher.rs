@@ -12,11 +12,11 @@ use std::thread::{self, JoinHandle};
 
 use preysense_core::games::GameProfileMatcher;
 use preysense_platform::windows::Win32::Foundation::{
-    FILETIME, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
+    FILETIME, HANDLE, HWND, LPARAM, STILL_ACTIVE, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
 };
 use preysense_platform::windows::Win32::System::ProcessStatus::K32EnumProcesses;
 use preysense_platform::windows::Win32::System::Threading::{
-    CreateEventW, GetCurrentThreadId, GetProcessTimes, INFINITE, OpenProcess,
+    CreateEventW, GetCurrentThreadId, GetExitCodeProcess, GetProcessTimes, INFINITE, OpenProcess,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, SetEvent,
     WaitForMultipleObjects, WaitForSingleObject,
 };
@@ -170,16 +170,29 @@ pub fn query_process_activation(process_id: u32) -> Option<ForegroundActivation>
     if should_skip_process_id(process_id, std::process::id()) {
         return None;
     }
-    let process = open_process(process_id, true)?;
+    let (process, waitable) = match open_process(process_id, true) {
+        Some(process) => (process, true),
+        None => (open_process(process_id, false)?, false),
+    };
     let handle = HANDLE(process.as_raw_handle());
     let executable_path = image_path(handle)?;
     let start_time_unix_ms = creation_time_ms(handle)?;
-    // SAFETY: The handle is waitable and stays owned for this nonblocking check.
-    (unsafe { WaitForSingleObject(handle, 0) } == WAIT_TIMEOUT).then_some(ForegroundActivation {
+    process_alive(handle, waitable).then_some(ForegroundActivation {
         process_id,
         start_time_unix_ms,
         executable_path,
     })
+}
+
+fn process_alive(handle: HANDLE, waitable: bool) -> bool {
+    if waitable {
+        // SAFETY: The caller holds a synchronized process handle throughout the check.
+        return unsafe { WaitForSingleObject(handle, 0) } == WAIT_TIMEOUT;
+    }
+    // Some games grant limited query rights but deny SYNCHRONIZE.
+    let mut code = 0;
+    // SAFETY: The caller holds the query handle and the output is writable.
+    unsafe { GetExitCodeProcess(handle, &mut code) }.is_ok() && code == STILL_ACTIVE.0 as u32
 }
 
 fn window_pid(hwnd: HWND) -> u32 {
@@ -580,6 +593,8 @@ mod tests {
 
     #[test]
     fn process_exit_watcher_reports_exit_and_cancels_cleanly() {
+        let query = open_process(std::process::id(), false).unwrap();
+        assert!(process_alive(HANDLE(query.as_raw_handle()), false));
         let wake = Arc::new(AtomicIsize::new(0));
         let current_process = open_process(std::process::id(), true).unwrap();
         let started = creation_time_ms(HANDLE(current_process.as_raw_handle())).unwrap();
@@ -602,6 +617,7 @@ mod tests {
         )
         .expect("watch child");
         child.wait().expect("child exits");
+        assert!(!process_alive(HANDLE(child.as_raw_handle()), false));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
         while !watcher.exited.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
             thread::sleep(std::time::Duration::from_millis(5));

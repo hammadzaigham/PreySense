@@ -2998,7 +2998,7 @@ fn migrate_v4_object(
         if let Some(theme_val) = get_ci(general_obj, "Theme") {
             match theme_val {
                 Value::Null => cfg.general.theme = DEFAULT_APPLICATION_THEME,
-                v => cfg.general.theme = parse_app_theme_value(v, &mut warnings),
+                v => cfg.general.theme = parse_v4_app_theme_value(v, &mut warnings),
             }
         }
         if let Some(am_val) = get_ci(general_obj, "AccentMode") {
@@ -3105,8 +3105,10 @@ fn migrate_v4_object(
 
     // Battery
     if let Some(bat) = get_ci_obj(root, "Battery") {
-        if let Some(v) = get_ci_u64(bat, "UsbPowerOffChargingCutoffPercent") {
-            cfg.battery.usb_power_off_charging_cutoff_percent = v as u32;
+        if let Some(v) =
+            checked_u32_ci(bat, "UsbPowerOffChargingCutoffPercent", "Battery.UsbPowerOffChargingCutoffPercent")?
+        {
+            cfg.battery.usb_power_off_charging_cutoff_percent = v;
         }
         if let Some(b) = get_ci_bool(bat, "ChargeLimitEnabled") {
             cfg.battery.charge_limit_enabled = b;
@@ -3134,17 +3136,17 @@ fn migrate_v4_object(
 
     // Session
     if let Some(sess) = get_ci_obj(root, "Session") {
-        if let Some(v) = get_ci_u64(sess, "ActivePowerMode") {
-            cfg.session.active_power_mode = v as u8;
+        if let Some(v) = checked_u8_ci(sess, "ActivePowerMode", "Session.ActivePowerMode")? {
+            cfg.session.active_power_mode = v;
         }
-        if let Some(v) = get_ci_u64(sess, "AcPowerMode") {
-            cfg.session.ac_power_mode = v as u8;
+        if let Some(v) = checked_u8_ci(sess, "AcPowerMode", "Session.AcPowerMode")? {
+            cfg.session.ac_power_mode = v;
         }
-        if let Some(v) = get_ci_u64(sess, "BatteryPowerMode") {
-            cfg.session.battery_power_mode = v as u8;
+        if let Some(v) = checked_u8_ci(sess, "BatteryPowerMode", "Session.BatteryPowerMode")? {
+            cfg.session.battery_power_mode = v;
         }
-        if let Some(v) = get_ci_u64(sess, "GpuModePreference") {
-            cfg.session.gpu_mode_preference = v as u8;
+        if let Some(v) = checked_u8_ci(sess, "GpuModePreference", "Session.GpuModePreference")? {
+            cfg.session.gpu_mode_preference = v;
         }
         copy_unknown_fields(
             sess,
@@ -3161,22 +3163,30 @@ fn migrate_v4_object(
 
     // Tuning -> Profiles + Calibration + Session snapshots
     if let Some(tuning) = get_ci_obj(root, "Tuning") {
-        if let Some(w) = get_ci_u64(tuning, "GpuBasePowerWatts") {
-            cfg.calibration.gpu_base_power_watts = Some(w as u32);
+        if let Some(w) = checked_u32_ci(tuning, "GpuBasePowerWatts", "Tuning.GpuBasePowerWatts")? {
+            cfg.calibration.gpu_base_power_watts = Some(w);
         }
         if let Some(b) = get_ci_bool(tuning, "Erm4GpuProfilesSupported") {
             cfg.calibration.erm4_gpu_profiles_supported = Some(b);
         }
-        if let Some(w) = get_ci_u64(tuning, "FactoryStaticCpuPl1Watts") {
-            cfg.calibration.factory_static_cpu_pl1_watts = Some(w as u32);
+        if let Some(w) = checked_u32_ci(
+            tuning,
+            "FactoryStaticCpuPl1Watts",
+            "Tuning.FactoryStaticCpuPl1Watts",
+        )? {
+            cfg.calibration.factory_static_cpu_pl1_watts = Some(w);
         }
-        if let Some(w) = get_ci_u64(tuning, "FactoryStaticCpuPl2Watts") {
-            cfg.calibration.factory_static_cpu_pl2_watts = Some(w as u32);
+        if let Some(w) = checked_u32_ci(
+            tuning,
+            "FactoryStaticCpuPl2Watts",
+            "Tuning.FactoryStaticCpuPl2Watts",
+        )? {
+            cfg.calibration.factory_static_cpu_pl2_watts = Some(w);
         }
         if let Some(fd) = get_ci_obj(tuning, "FactoryDefaults") {
             for mode_name in CANONICAL_MODE_ORDER {
                 if let Some(mode_obj) = get_ci_obj(fd, mode_name) {
-                    let rec = import_v4_factory_mode(mode_obj, &mut unknown_count);
+                    let rec = import_v4_factory_mode(mode_obj, &mut unknown_count)?;
                     cfg.calibration
                         .factory_defaults
                         .insert(mode_name.to_owned(), rec);
@@ -3188,7 +3198,7 @@ fn migrate_v4_object(
                     .any(|m| m.eq_ignore_ascii_case(k))
                     && let Some(mode_obj) = v.as_object()
                 {
-                    let rec = import_v4_factory_mode(mode_obj, &mut unknown_count);
+                    let rec = import_v4_factory_mode(mode_obj, &mut unknown_count)?;
                     cfg.calibration.factory_defaults.insert(k.clone(), rec);
                 }
             }
@@ -3196,16 +3206,27 @@ fn migrate_v4_object(
         if let Some(val) = get_ci(tuning, "AdapterPowerLimitWatts") {
             cfg.profiles.adapter_power_limit_watts = match val {
                 Value::Null => SparseField::Null,
-                v => v
-                    .as_u64()
-                    .map_or(SparseField::Absent, |n| SparseField::Value(n as u32)),
+                v => match v.as_u64() {
+                    Some(n) => SparseField::Value(u32::try_from(n).map_err(|_| {
+                        validation("Tuning.AdapterPowerLimitWatts", "integer exceeds u32 range")
+                    })?),
+                    None => SparseField::Absent,
+                },
             };
         }
-        if let Some(v) = get_ci_u64(tuning, "AdapterPowerPresetVersion") {
-            cfg.profiles.adapter_power_preset_version = v as u32;
+        if let Some(v) = checked_u32_ci(
+            tuning,
+            "AdapterPowerPresetVersion",
+            "Tuning.AdapterPowerPresetVersion",
+        )? {
+            cfg.profiles.adapter_power_preset_version = v;
         }
-        if let Some(v) = get_ci_u64(tuning, "AdapterPowerLimitConfirmedWatts") {
-            cfg.profiles.adapter_power_limit_confirmed_watts = Some(v as u32);
+        if let Some(v) = checked_u32_ci(
+            tuning,
+            "AdapterPowerLimitConfirmedWatts",
+            "Tuning.AdapterPowerLimitConfirmedWatts",
+        )? {
+            cfg.profiles.adapter_power_limit_confirmed_watts = Some(v);
         }
         if let Some(ctl) = get_ci(tuning, "CpuThermalLimit")
             && !ctl.is_null()
@@ -3255,7 +3276,7 @@ fn migrate_v4_object(
 
         for mode_name in CANONICAL_MODE_ORDER {
             if let Some(mode_obj) = get_ci_obj(tuning, mode_name) {
-                let imported = import_v4_mode_tuning(mode_obj, &mut unknown_count);
+                let imported = import_v4_mode_tuning(mode_obj, &mut unknown_count)?;
                 cfg.profiles.mode_mut(mode_name).tuning = imported;
             }
         }
@@ -3297,13 +3318,17 @@ fn migrate_v4_object(
         if let Some(val) = get_ci(fans, "InterpolationMode") {
             cfg.profiles.interpolation_mode = match val {
                 Value::Null => SparseField::Null,
-                v => v
-                    .as_u64()
-                    .map_or(SparseField::Absent, |n| SparseField::Value(n as u32)),
+                v => match v.as_u64() {
+                    Some(n) => SparseField::Value(u32::try_from(n).map_err(|_| {
+                        validation("Fans.InterpolationMode", "integer exceeds u32 range")
+                    })?),
+                    None => SparseField::Absent,
+                },
             };
         }
         if let Some(h) = get_ci_u64(fans, "HysteresisCelsius") {
-            cfg.profiles.hysteresis_celsius = (h as u32).min(MAX_HYSTERESIS_CELSIUS);
+            cfg.profiles.hysteresis_celsius =
+                u32::try_from(h).unwrap_or(MAX_HYSTERESIS_CELSIUS).min(MAX_HYSTERESIS_CELSIUS);
         }
         if let Some(d) = get_ci_u64(fans, "DecreaseDelaySeconds")
             && d > 0
@@ -3331,8 +3356,16 @@ fn migrate_v4_object(
         }
         if let Some(cal) = get_ci_obj(fans, "Calibration") {
             let rec = FanCalibrationRecord {
-                cpu_measured_max_rpm: get_ci_u64(cal, "CpuMeasuredMaxRpm").map(|v| v as u32),
-                gpu_measured_max_rpm: get_ci_u64(cal, "GpuMeasuredMaxRpm").map(|v| v as u32),
+                cpu_measured_max_rpm: checked_u32_ci(
+                    cal,
+                    "CpuMeasuredMaxRpm",
+                    "Calibration.FanMaxRpm.CpuMeasuredMaxRpm",
+                )?,
+                gpu_measured_max_rpm: checked_u32_ci(
+                    cal,
+                    "GpuMeasuredMaxRpm",
+                    "Calibration.FanMaxRpm.GpuMeasuredMaxRpm",
+                )?,
                 model: get_ci_str(cal, "Model").map(ToOwned::to_owned),
                 bios_version: get_ci_str(cal, "BiosVersion").map(ToOwned::to_owned),
                 ec_version: get_ci_str(cal, "EcVersion").map(ToOwned::to_owned),
@@ -3370,7 +3403,7 @@ fn migrate_v4_object(
         for mode_name in CANONICAL_MODE_ORDER {
             if let Some(mode_obj) = get_ci_obj(fans, mode_name) {
                 cfg.profiles.mode_mut(mode_name).fan =
-                    import_v4_mode_fan(mode_name, mode_obj, &mut warnings, &mut unknown_count);
+                    import_v4_mode_fan(mode_name, mode_obj, &mut warnings, &mut unknown_count)?;
             }
         }
 
@@ -3404,17 +3437,17 @@ fn migrate_v4_object(
 
     // Lighting
     if let Some(lighting) = get_ci_obj(root, "Lighting") {
-        cfg.lighting = import_v4_lighting(lighting, &mut warnings, &mut unknown_count);
+        cfg.lighting = import_v4_lighting(lighting, &mut warnings, &mut unknown_count)?;
     }
 
     // Overlay
     if let Some(overlay) = get_ci_obj(root, "Overlay") {
-        cfg.overlay = import_v4_overlay(overlay, &mut warnings, &mut unknown_count);
+        cfg.overlay = import_v4_overlay(overlay, &mut warnings, &mut unknown_count)?;
     }
 
     // Games
     if let Some(games) = get_ci_obj(root, "Games") {
-        cfg.games = import_v4_games(games, &mut warnings, &mut unknown_count);
+        cfg.games = import_v4_games(games, &mut warnings, &mut unknown_count)?;
     }
 
     let mut norm_warnings = cfg.normalize_and_validate()?;
@@ -3449,45 +3482,48 @@ fn import_v4_hotkeys(hk: &Map<String, Value>, unknown_count: &mut usize) -> Hotk
 
     let mut predator = PredatorShortcutKeys::default();
     if let Some(pk) = get_ci_obj(hk, "PredatorKeys") {
-        if let Some(v) = get_ci_u64(pk, "Games") {
-            predator.games = v as u32;
+        if let Some(v) = get_ci_u64(pk, "Games").and_then(|v| u32::try_from(v).ok()) {
+            predator.games = v;
         }
-        if let Some(v) = get_ci_u64(pk, "Overlay") {
-            predator.overlay = v as u32;
+        if let Some(v) = get_ci_u64(pk, "Overlay").and_then(|v| u32::try_from(v).ok()) {
+            predator.overlay = v;
         }
-        if let Some(v) = get_ci_u64(pk, "Eco") {
-            predator.eco = v as u32;
+        if let Some(v) = get_ci_u64(pk, "Eco").and_then(|v| u32::try_from(v).ok()) {
+            predator.eco = v;
         }
-        if let Some(v) = get_ci_u64(pk, "Quiet") {
-            predator.quiet = v as u32;
+        if let Some(v) = get_ci_u64(pk, "Quiet").and_then(|v| u32::try_from(v).ok()) {
+            predator.quiet = v;
         }
-        if let Some(v) = get_ci_u64(pk, "Balanced") {
-            predator.balanced = v as u32;
+        if let Some(v) = get_ci_u64(pk, "Balanced").and_then(|v| u32::try_from(v).ok()) {
+            predator.balanced = v;
         }
-        if let Some(v) = get_ci_u64(pk, "Performance") {
-            predator.performance = v as u32;
+        if let Some(v) = get_ci_u64(pk, "Performance").and_then(|v| u32::try_from(v).ok()) {
+            predator.performance = v;
         }
-        if let Some(v) = get_ci_u64(pk, "Turbo") {
-            predator.turbo = v as u32;
+        if let Some(v) = get_ci_u64(pk, "Turbo").and_then(|v| u32::try_from(v).ok()) {
+            predator.turbo = v;
         }
     }
 
     // Legacy v3.4.0.7 PredatorEco..PredatorTurbo permutation migration.
     let legacy = [
-        get_ci_u64(hk, "PredatorEco").map_or(1, |v| v as u32),
-        get_ci_u64(hk, "PredatorQuiet").map_or(2, |v| v as u32),
-        get_ci_u64(hk, "PredatorBalanced").map_or(3, |v| v as u32),
-        get_ci_u64(hk, "PredatorPerformance").map_or(4, |v| v as u32),
-        get_ci_u64(hk, "PredatorTurbo").map_or(5, |v| v as u32),
+        get_ci_u64(hk, "PredatorEco").map_or(Some(1u32), |v| u32::try_from(v).ok()),
+        get_ci_u64(hk, "PredatorQuiet").map_or(Some(2u32), |v| u32::try_from(v).ok()),
+        get_ci_u64(hk, "PredatorBalanced").map_or(Some(3u32), |v| u32::try_from(v).ok()),
+        get_ci_u64(hk, "PredatorPerformance").map_or(Some(4u32), |v| u32::try_from(v).ok()),
+        get_ci_u64(hk, "PredatorTurbo").map_or(Some(5u32), |v| u32::try_from(v).ok()),
     ];
-    let mut sorted = legacy;
-    sorted.sort_unstable();
-    if predator.is_default() && sorted == [1, 2, 3, 4, 5] && legacy != [1, 2, 3, 4, 5] {
-        predator.eco = 0x30 + legacy[0];
-        predator.quiet = 0x30 + legacy[1];
-        predator.balanced = 0x30 + legacy[2];
-        predator.performance = 0x30 + legacy[3];
-        predator.turbo = 0x30 + legacy[4];
+    if let [Some(a), Some(b), Some(c), Some(d), Some(e)] = legacy {
+        let legacy_vals = [a, b, c, d, e];
+        let mut sorted = legacy_vals;
+        sorted.sort_unstable();
+        if predator.is_default() && sorted == [1, 2, 3, 4, 5] && legacy_vals != [1, 2, 3, 4, 5] {
+            predator.eco = 0x30 + legacy_vals[0];
+            predator.quiet = 0x30 + legacy_vals[1];
+            predator.balanced = 0x30 + legacy_vals[2];
+            predator.performance = 0x30 + legacy_vals[3];
+            predator.turbo = 0x30 + legacy_vals[4];
+        }
     }
     out.predator_keys = predator;
 
@@ -3516,20 +3552,25 @@ fn import_v4_hotkeys(hk: &Map<String, Value>, unknown_count: &mut usize) -> Hotk
     out
 }
 
-fn import_v4_mode_tuning(obj: &Map<String, Value>, unknown_count: &mut usize) -> ModeTuningProfile {
+fn import_v4_mode_tuning(
+    obj: &Map<String, Value>,
+    unknown_count: &mut usize,
+) -> Result<ModeTuningProfile, ConfigError> {
     let mut out = ModeTuningProfile::default();
     if let Some(b) = get_ci_bool(obj, "ApplyCpuLimits") {
         out.apply_cpu_limits = b;
     }
-    assign_sparse_override(&mut out.cpu_pl1_watts, obj, "CpuPl1Watts", |v| v as u32);
-    assign_sparse_override(&mut out.cpu_pl2_watts, obj, "CpuPl2Watts", |v| v as u32);
-    assign_sparse_override(&mut out.tau_seconds, obj, "CpuTurboTimeLimitSeconds", |v| {
-        v as u32
-    });
+    assign_sparse_override_saturating_u32(&mut out.cpu_pl1_watts, obj, "CpuPl1Watts");
+    assign_sparse_override_saturating_u32(&mut out.cpu_pl2_watts, obj, "CpuPl2Watts");
+    assign_sparse_override_checked(&mut out.tau_seconds, obj, "CpuTurboTimeLimitSeconds", "Tuning.CpuTurboTimeLimitSeconds", |v| {
+        u32::try_from(v).ok()
+    })?;
     if let Some(b) = get_ci_bool(obj, "ApplyCpuBoost") {
         out.apply_cpu_boost = b;
     }
-    assign_sparse_override(&mut out.cpu_boost_mode, obj, "CpuBoostMode", |v| v as u8);
+    assign_sparse_override_checked(&mut out.cpu_boost_mode, obj, "CpuBoostMode", "Tuning.CpuBoostMode", |v| {
+        u8::try_from(v).ok()
+    })?;
     if let Some(val) = get_ci(obj, "CpuBoost") {
         out.legacy_cpu_boost = match val {
             Value::Null => SparseField::Null,
@@ -3540,30 +3581,39 @@ fn import_v4_mode_tuning(obj: &Map<String, Value>, unknown_count: &mut usize) ->
     if let Some(b) = get_ci_bool(obj, "ApplyCpuProcessorPolicy") {
         out.apply_cpu_processor_policy = b;
     }
-    assign_sparse_override(
+    assign_sparse_override_checked(
         &mut out.cpu_p_core_max_frequency_mhz,
         obj,
         "CpuPCoreMaxFrequencyMhz",
-        |v| v as u32,
-    );
-    assign_sparse_override(
+        "Tuning.CpuPCoreMaxFrequencyMhz",
+        |v| u32::try_from(v).ok(),
+    )?;
+    assign_sparse_override_checked(
         &mut out.cpu_e_core_max_frequency_mhz,
         obj,
         "CpuECoreMaxFrequencyMhz",
-        |v| v as u32,
-    );
+        "Tuning.CpuECoreMaxFrequencyMhz",
+        |v| u32::try_from(v).ok(),
+    )?;
     if let Some(b) = get_ci_bool(obj, "ApplyGpuLimits") {
         out.apply_gpu_limits = b;
     }
-    assign_sparse_override(&mut out.gpu_power_cap_watts, obj, "GpuPowerCapWatts", |v| {
-        v as u32
-    });
+    assign_sparse_override_checked(
+        &mut out.gpu_power_cap_watts,
+        obj,
+        "GpuPowerCapWatts",
+        "Tuning.GpuPowerCapWatts",
+        |v| u32::try_from(v).ok(),
+    )?;
     if let Some(val) = get_ci(obj, "GpuNominalPowerWatts") {
         out.gpu_nominal_power_watts = match val {
             Value::Null => SparseField::Null,
-            v => v
-                .as_u64()
-                .map_or(SparseField::Absent, |n| SparseField::Value(n as u32)),
+            v => match v.as_u64() {
+                Some(n) => SparseField::Value(u32::try_from(n).map_err(|_| {
+                    validation("Tuning.GpuNominalPowerWatts", "integer exceeds u32 range")
+                })?),
+                None => SparseField::Absent,
+            },
         };
     }
     if let Some(b) = get_ci_bool(obj, "ApplyWindowsPowerMode") {
@@ -3613,28 +3663,28 @@ fn import_v4_mode_tuning(obj: &Map<String, Value>, unknown_count: &mut usize) ->
         &mut out.extra,
         unknown_count,
     );
-    out
+    Ok(out)
 }
 
 fn import_v4_factory_mode(
     obj: &Map<String, Value>,
     unknown_count: &mut usize,
-) -> FactoryModeRecord {
+) -> Result<FactoryModeRecord, ConfigError> {
     let mut rec = FactoryModeRecord {
         apply_cpu_limits: get_ci_bool(obj, "ApplyCpuLimits").unwrap_or(false),
-        cpu_pl1_watts: get_ci_u64(obj, "CpuPl1Watts").map(|v| v as u32),
-        cpu_pl2_watts: get_ci_u64(obj, "CpuPl2Watts").map(|v| v as u32),
-        tau_seconds: get_ci_u64(obj, "CpuTurboTimeLimitSeconds").map(|v| v as u32),
-        cpu_boost_mode: get_ci_u64(obj, "CpuBoostMode").map(|v| v as u8),
+        cpu_pl1_watts: checked_u32_ci(obj, "CpuPl1Watts", "Calibration.FactoryDefaults.CpuPl1Watts")?,
+        cpu_pl2_watts: checked_u32_ci(obj, "CpuPl2Watts", "Calibration.FactoryDefaults.CpuPl2Watts")?,
+        tau_seconds: checked_u32_ci(obj, "CpuTurboTimeLimitSeconds", "Calibration.FactoryDefaults.TauSeconds")?,
+        cpu_boost_mode: checked_u8_ci(obj, "CpuBoostMode", "Calibration.FactoryDefaults.CpuBoostMode")?,
         legacy_cpu_boost: get_ci_bool(obj, "CpuBoost"),
-        gpu_nominal_power_watts: get_ci_u64(obj, "GpuNominalPowerWatts").map(|v| v as u32),
-        gpu_power_cap_watts: get_ci_u64(obj, "GpuPowerCapWatts").map(|v| v as u32),
+        gpu_nominal_power_watts: checked_u32_ci(obj, "GpuNominalPowerWatts", "Calibration.FactoryDefaults.GpuNominalPowerWatts")?,
+        gpu_power_cap_watts: checked_u32_ci(obj, "GpuPowerCapWatts", "Calibration.FactoryDefaults.GpuPowerCapWatts")?,
         apply_windows_power_mode: get_ci_bool(obj, "ApplyWindowsPowerMode").unwrap_or(true),
         windows_power_mode: get_ci(obj, "WindowsPowerMode").and_then(parse_windows_power_mode),
         apply_cpu_boost: get_ci_bool(obj, "ApplyCpuBoost"),
         apply_cpu_processor_policy: get_ci_bool(obj, "ApplyCpuProcessorPolicy"),
-        cpu_p_core_max_frequency_mhz: get_ci_u64(obj, "CpuPCoreMaxFrequencyMhz").map(|v| v as u32),
-        cpu_e_core_max_frequency_mhz: get_ci_u64(obj, "CpuECoreMaxFrequencyMhz").map(|v| v as u32),
+        cpu_p_core_max_frequency_mhz: checked_u32_ci(obj, "CpuPCoreMaxFrequencyMhz", "Calibration.FactoryDefaults.CpuPCoreMaxFrequencyMhz")?,
+        cpu_e_core_max_frequency_mhz: checked_u32_ci(obj, "CpuECoreMaxFrequencyMhz", "Calibration.FactoryDefaults.CpuECoreMaxFrequencyMhz")?,
         apply_gpu_limits: get_ci_bool(obj, "ApplyGpuLimits"),
         extra: Map::new(),
     };
@@ -3665,7 +3715,7 @@ fn import_v4_factory_mode(
         &mut rec.extra,
         unknown_count,
     );
-    rec
+    Ok(rec)
 }
 
 fn import_v4_mode_fan(
@@ -3673,7 +3723,7 @@ fn import_v4_mode_fan(
     obj: &Map<String, Value>,
     warnings: &mut Vec<String>,
     unknown_count: &mut usize,
-) -> ModeFanProfile {
+) -> Result<ModeFanProfile, ConfigError> {
     let mut fan = ModeFanProfile::default();
     if let Some(m) = get_ci_u64(obj, "ControlMode") {
         fan.control_mode = match m {
@@ -3682,18 +3732,20 @@ fn import_v4_mode_fan(
             _ => FanControlMode::Auto,
         };
     }
-    assign_sparse_override(
+    assign_sparse_override_checked(
         &mut fan.wmi_cpu_boost_percent,
         obj,
         "WmiCpuBoostPercent",
-        |v| v as u32,
-    );
-    assign_sparse_override(
+        "Fans.WmiCpuBoostPercent",
+        |v| u32::try_from(v).ok(),
+    )?;
+    assign_sparse_override_checked(
         &mut fan.wmi_gpu_boost_percent,
         obj,
         "WmiGpuBoostPercent",
-        |v| v as u32,
-    );
+        "Fans.WmiGpuBoostPercent",
+        |v| u32::try_from(v).ok(),
+    )?;
 
     if let Some(arr) = get_ci(obj, "SoftwareCoolingPoints").and_then(Value::as_array) {
         let mut pts = Vec::with_capacity(arr.len());
@@ -3703,22 +3755,58 @@ fn import_v4_mode_fan(
                 valid = false;
                 break;
             };
-            let Some(cpu_t) = get_ci_u64(p, "CpuTempC") else {
+            let Some(cpu_t) = get_ci_u64(p, "CpuTempC").and_then(|v| u16::try_from(v).ok()) else {
                 valid = false;
                 break;
             };
-            let Some(gpu_t) = get_ci_u64(p, "GpuTempC") else {
+            let Some(gpu_t) = get_ci_u64(p, "GpuTempC").and_then(|v| u16::try_from(v).ok()) else {
                 valid = false;
                 break;
             };
-            let cool = get_ci_u64(p, "CoolingPercent").unwrap_or(0);
-            let gpu_cool = get_ci_u64(p, "GpuCoolingPercent").map(|v| v as u16);
-            let cpu_rpm = get_ci_u64(p, "CpuTargetRpm").map(|v| v as u16);
-            let gpu_rpm = get_ci_u64(p, "GpuTargetRpm").map(|v| v as u16);
+            let cool = match get_ci_u64(p, "CoolingPercent") {
+                Some(v) => match u16::try_from(v) {
+                    Ok(c) => c,
+                    Err(_) => {
+                        valid = false;
+                        break;
+                    }
+                },
+                None => 0,
+            };
+            let gpu_cool = match get_ci_u64(p, "GpuCoolingPercent") {
+                Some(v) => match u16::try_from(v) {
+                    Ok(c) => Some(c),
+                    Err(_) => {
+                        valid = false;
+                        break;
+                    }
+                },
+                None => None,
+            };
+            let cpu_rpm = match get_ci_u64(p, "CpuTargetRpm") {
+                Some(v) => match u16::try_from(v) {
+                    Ok(r) => Some(r),
+                    Err(_) => {
+                        valid = false;
+                        break;
+                    }
+                },
+                None => None,
+            };
+            let gpu_rpm = match get_ci_u64(p, "GpuTargetRpm") {
+                Some(v) => match u16::try_from(v) {
+                    Ok(r) => Some(r),
+                    Err(_) => {
+                        valid = false;
+                        break;
+                    }
+                },
+                None => None,
+            };
             pts.push(V4SoftwareCoolingPoint {
-                cpu_temp_c: cpu_t as u16,
-                gpu_temp_c: gpu_t as u16,
-                cooling_percent: cool as u16,
+                cpu_temp_c: cpu_t,
+                gpu_temp_c: gpu_t,
+                cooling_percent: cool,
                 gpu_cooling_percent: gpu_cool,
                 cpu_target_rpm: cpu_rpm,
                 gpu_target_rpm: gpu_rpm,
@@ -3735,6 +3823,10 @@ fn import_v4_mode_fan(
                     ));
                 }
             }
+        } else {
+            warnings.push(format!(
+                "Fans.{mode_name}.SoftwareCoolingPoints was invalid and omitted."
+            ));
         }
     }
 
@@ -3742,9 +3834,16 @@ fn import_v4_mode_fan(
         let mut rows = Vec::with_capacity(arr.len());
         for item in arr {
             if let Some(p) = item.as_object() {
-                let temp = get_ci_i64(p, "TempC").unwrap_or(0) as i32;
-                let boost = get_ci_i64(p, "BoostPercent").unwrap_or(0) as i32;
-                let rpm = get_ci_i64(p, "TargetRpm").map_or(-1, |v| v as i32);
+                let temp = get_ci_i64(p, "TempC")
+                    .and_then(|v| i32::try_from(v).ok())
+                    .unwrap_or(0)
+                    .clamp(1, i32::from(DISABLED_TRIP_CELSIUS) - 1);
+                let boost = get_ci_i64(p, "BoostPercent")
+                    .and_then(|v| i32::try_from(v).ok())
+                    .unwrap_or(0)
+                    .clamp(0, 100);
+                let rpm = get_ci_i64(p, "TargetRpm")
+                    .map_or(-1, |v| v.clamp(0, i64::from(u16::MAX)) as i32);
                 rows.push([temp, boost, rpm]);
             }
         }
@@ -3761,42 +3860,82 @@ fn import_v4_mode_fan(
     }
 
     if let Some(v) = get_ci_u64(obj, "NativeLeadInPercent") {
-        fan.native_lead_in_percent = v as u32;
+        fan.native_lead_in_percent = u32::try_from(v).unwrap_or(100).min(100);
     }
     if let Some(v) = get_ci_u64(obj, "NativeHysteresisCelsius") {
-        fan.native_hysteresis_celsius = (v as u32).min(MAX_HYSTERESIS_CELSIUS);
+        fan.native_hysteresis_celsius =
+            u32::try_from(v).unwrap_or(MAX_HYSTERESIS_CELSIUS).min(MAX_HYSTERESIS_CELSIUS);
     }
     if let Some(v) = get_ci_u64(obj, "NativeTransitionCounter") {
-        fan.native_transition_counter = v as u32;
+        fan.native_transition_counter = u32::try_from(v).unwrap_or(0xFF).min(0xFF);
     }
     if let Some(b) = get_ci_bool(obj, "NativeFilterEnabled") {
         fan.native_filter_enabled = b;
     }
 
-    let cpu_ceil = get_ci_u64(obj, "NativeCustomCpuCeilingRpm").map(|v| v as u32);
-    let gpu_ceil = get_ci_u64(obj, "NativeCustomGpuCeilingRpm").map(|v| v as u32);
+    let cpu_ceil = checked_u32_ci(
+        obj,
+        "NativeCustomCpuCeilingRpm",
+        "Fans.NativeCustomCpuCeilingRpm",
+    )?;
+    let gpu_ceil = checked_u32_ci(
+        obj,
+        "NativeCustomGpuCeilingRpm",
+        "Fans.NativeCustomGpuCeilingRpm",
+    )?;
 
     if let Some(arr) = get_ci(obj, "NativeStages").and_then(Value::as_array) {
         let mut stages = Vec::with_capacity(arr.len());
         for item in arr {
             if let Some(s) = item.as_object() {
                 stages.push(V4NativeEcStage {
-                    cpu_rise_c: get_ci_i64(s, "CpuRiseC").unwrap_or(0) as i32,
-                    cpu_fall_c: get_ci_i64(s, "CpuFallC").unwrap_or(0) as i32,
-                    gpu_rise_c: get_ci_i64(s, "GpuRiseC").unwrap_or(0) as i32,
-                    gpu_fall_c: get_ci_i64(s, "GpuFallC").unwrap_or(0) as i32,
-                    cpu_target_rpm: get_ci_i64(s, "CpuTargetRpm").unwrap_or(0) as i32,
-                    gpu_target_rpm: get_ci_i64(s, "GpuTargetRpm").unwrap_or(0) as i32,
-                    transition_counter: get_ci_i64(s, "TransitionCounter").unwrap_or(3) as i32,
+                    cpu_rise_c: checked_i32_ci(s, "CpuRiseC", "Fans.NativeStages.CpuRiseC")?
+                        .unwrap_or(0),
+                    cpu_fall_c: checked_i32_ci(s, "CpuFallC", "Fans.NativeStages.CpuFallC")?
+                        .unwrap_or(0),
+                    gpu_rise_c: checked_i32_ci(s, "GpuRiseC", "Fans.NativeStages.GpuRiseC")?
+                        .unwrap_or(0),
+                    gpu_fall_c: checked_i32_ci(s, "GpuFallC", "Fans.NativeStages.GpuFallC")?
+                        .unwrap_or(0),
+                    cpu_target_rpm: checked_i32_ci(
+                        s,
+                        "CpuTargetRpm",
+                        "Fans.NativeStages.CpuTargetRpm",
+                    )?
+                    .unwrap_or(0),
+                    gpu_target_rpm: checked_i32_ci(
+                        s,
+                        "GpuTargetRpm",
+                        "Fans.NativeStages.GpuTargetRpm",
+                    )?
+                    .unwrap_or(0),
+                    transition_counter: checked_i32_ci(
+                        s,
+                        "TransitionCounter",
+                        "Fans.NativeStages.TransitionCounter",
+                    )?
+                    .unwrap_or(3),
                     filter_enabled: get_ci_bool(s, "FilterEnabled").unwrap_or(true),
                 });
             }
         }
         if !stages.is_empty() {
             fan.native_stages = Some(pack_native_stages(&stages, cpu_ceil, gpu_ceil));
+        } else if cpu_ceil.is_some() || gpu_ceil.is_some() {
+            fan.native_stages = Some(pack_native_stages(&[], cpu_ceil, gpu_ceil));
         }
     } else if cpu_ceil.is_some() || gpu_ceil.is_some() {
         fan.native_stages = Some(pack_native_stages(&[], cpu_ceil, gpu_ceil));
+    }
+
+    // Match C# FanCurveProfile.Load: clamp transition counter to 1..=0xFF when native tables exist.
+    if fan.unified_native_points.is_some()
+        || fan
+            .native_stages
+            .as_ref()
+            .is_some_and(|t| !t.rows.is_empty())
+    {
+        fan.native_transition_counter = fan.native_transition_counter.clamp(1, 0xFF);
     }
 
     copy_unknown_fields(
@@ -3818,17 +3957,17 @@ fn import_v4_mode_fan(
         &mut fan.extra,
         unknown_count,
     );
-    fan
+    Ok(fan)
 }
 
 fn import_v4_lighting(
     obj: &Map<String, Value>,
     warnings: &mut Vec<String>,
     unknown_count: &mut usize,
-) -> LightingSection {
+) -> Result<LightingSection, ConfigError> {
     let mut out = LightingSection::default();
-    if let Some(b) = get_ci_u64(obj, "ModeBrightness") {
-        out.mode_brightness = b as u32;
+    if let Some(b) = checked_u32_ci(obj, "ModeBrightness", "Lighting.ModeBrightness")? {
+        out.mode_brightness = b;
     }
 
     // Merge global PowerModeColors deterministically (global -> Keyboard -> Devices sorted by ID).
@@ -3910,14 +4049,14 @@ fn import_v4_lighting(
         &mut out.extra,
         unknown_count,
     );
-    out
+    Ok(out)
 }
 
 fn import_v4_overlay(
     obj: &Map<String, Value>,
     warnings: &mut Vec<String>,
     unknown_count: &mut usize,
-) -> OverlayPreferences {
+) -> Result<OverlayPreferences, ConfigError> {
     let mut out = OverlayPreferences::default();
     if let Some(t) = get_ci(obj, "Theme") {
         out.theme = parse_overlay_theme(t, warnings);
@@ -3928,14 +4067,18 @@ fn import_v4_overlay(
     if let Some(b) = get_ci_bool(obj, "ShowFps") {
         out.show_fps = b;
     }
-    if let Some(v) = get_ci_u64(obj, "ScalePercent") {
-        out.scale_percent = v as u32;
+    if let Some(v) = checked_u32_ci(obj, "ScalePercent", "Overlay.ScalePercent")? {
+        out.scale_percent = v;
     }
-    if let Some(v) = get_ci_u64(obj, "BackgroundOpacityPercent") {
-        out.background_opacity_percent = v as u32;
+    if let Some(v) = checked_u32_ci(
+        obj,
+        "BackgroundOpacityPercent",
+        "Overlay.BackgroundOpacityPercent",
+    )? {
+        out.background_opacity_percent = v;
     }
-    if let Some(v) = get_ci_u64(obj, "TextOpacityPercent") {
-        out.text_opacity_percent = v as u32;
+    if let Some(v) = checked_u32_ci(obj, "TextOpacityPercent", "Overlay.TextOpacityPercent")? {
+        out.text_opacity_percent = v;
     }
     if let Some(s) = get_ci_str(obj, "BackgroundColorHex") {
         out.background_color_hex = s.to_owned();
@@ -3946,8 +4089,8 @@ fn import_v4_overlay(
     if let Some(s) = get_ci_str(obj, "GpuTextColorHex") {
         out.gpu_text_color_hex = s.to_owned();
     }
-    if let Some(v) = get_ci_u64(obj, "CornerRadiusPixels") {
-        out.corner_radius_pixels = v as u32;
+    if let Some(v) = checked_u32_ci(obj, "CornerRadiusPixels", "Overlay.CornerRadiusPixels")? {
+        out.corner_radius_pixels = v;
     }
     if let Some(b) = get_ci_bool(obj, "ShowBackgroundShading") {
         out.show_background_shading = b;
@@ -3958,14 +4101,14 @@ fn import_v4_overlay(
     if let Some(s) = get_ci_str(obj, "PositionVertical") {
         out.position_vertical = s.to_owned();
     }
-    if let Some(v) = get_ci_i64(obj, "Anchor") {
-        out.anchor = v as i32;
+    if let Some(v) = checked_i32_ci(obj, "Anchor", "Overlay.Anchor")? {
+        out.anchor = v;
     }
-    if let Some(v) = get_ci_i64(obj, "OffsetX") {
-        out.offset_x = v as i32;
+    if let Some(v) = checked_i32_ci(obj, "OffsetX", "Overlay.OffsetX")? {
+        out.offset_x = v;
     }
-    if let Some(v) = get_ci_i64(obj, "OffsetY") {
-        out.offset_y = v as i32;
+    if let Some(v) = checked_i32_ci(obj, "OffsetY", "Overlay.OffsetY")? {
+        out.offset_y = v;
     }
     if let Some(v) = get_ci(obj, "Orientation") {
         out.orientation = match v {
@@ -3974,11 +4117,11 @@ fn import_v4_overlay(
             _ => OverlayOrientation::Horizontal,
         };
     }
-    if let Some(v) = get_ci_u64(obj, "Columns") {
-        out.columns = v as u32;
+    if let Some(v) = checked_u32_ci(obj, "Columns", "Overlay.Columns")? {
+        out.columns = v;
     }
-    if let Some(v) = get_ci_u64(obj, "Rows") {
-        out.rows = v as u32;
+    if let Some(v) = checked_u32_ci(obj, "Rows", "Overlay.Rows")? {
+        out.rows = v;
     }
     if let Some(b) = get_ci_bool(obj, "ShowHeaders") {
         out.show_headers = b;
@@ -3992,21 +4135,21 @@ fn import_v4_overlay(
     if let Some(b) = get_ci_bool(obj, "ShowGpuMetrics") {
         out.show_gpu_metrics = b;
     }
-    if let Some(v) = get_ci_u64(obj, "EntryGapPixels") {
-        out.entry_gap_pixels = v as u32;
+    if let Some(v) = checked_u32_ci(obj, "EntryGapPixels", "Overlay.EntryGapPixels")? {
+        out.entry_gap_pixels = v;
     }
     if let Some(arr) = get_ci(obj, "Slots").and_then(Value::as_array) {
-        out.slots = arr
-            .iter()
-            .filter_map(Value::as_object)
-            .map(|s| OverlaySlot {
-                row: get_ci_i64(s, "Row").map(|v| v as i32),
-                column: get_ci_i64(s, "Column").map(|v| v as i32),
+        let mut slots = Vec::with_capacity(arr.len());
+        for s in arr.iter().filter_map(Value::as_object) {
+            slots.push(OverlaySlot {
+                row: checked_i32_ci(s, "Row", "Overlay.Slots.Row")?,
+                column: checked_i32_ci(s, "Column", "Overlay.Slots.Column")?,
                 cpu_metric: get_ci_str(s, "CpuMetric").unwrap_or("None").to_owned(),
                 gpu_metric: get_ci_str(s, "GpuMetric").unwrap_or("None").to_owned(),
                 show_graph: get_ci_bool(s, "ShowGraph").unwrap_or(false),
-            })
-            .collect();
+            });
+        }
+        out.slots = slots;
     }
 
     copy_unknown_fields(
@@ -4041,14 +4184,14 @@ fn import_v4_overlay(
         &mut out.extra,
         unknown_count,
     );
-    out
+    Ok(out)
 }
 
 fn import_v4_games(
     obj: &Map<String, Value>,
     warnings: &mut Vec<String>,
     unknown_count: &mut usize,
-) -> GamesSection {
+) -> Result<GamesSection, ConfigError> {
     let mut out = GamesSection::default();
     if let Some(b) = get_ci_bool(obj, "Enabled") {
         out.enabled = b;
@@ -4093,7 +4236,7 @@ fn import_v4_games(
     if let Some(arr) = get_ci(obj, "Profiles").and_then(Value::as_array) {
         for item in arr {
             if let Some(p) = item.as_object() {
-                out.profiles.push(import_v4_game_profile(p, unknown_count));
+                out.profiles.push(import_v4_game_profile(p, unknown_count)?);
             }
         }
     }
@@ -4115,15 +4258,18 @@ fn import_v4_games(
         &mut out.extra,
         unknown_count,
     );
-    out
+    Ok(out)
 }
 
-fn import_v4_game_profile(obj: &Map<String, Value>, unknown_count: &mut usize) -> GameProfile {
+fn import_v4_game_profile(
+    obj: &Map<String, Value>,
+    unknown_count: &mut usize,
+) -> Result<GameProfile, ConfigError> {
     let mut profile = GameProfile {
         id: get_ci_str(obj, "Id").unwrap_or("").to_owned(),
         executable_path: get_ci_str(obj, "ExecutablePath").unwrap_or("").to_owned(),
         display_name: get_ci_str(obj, "DisplayName").unwrap_or("").to_owned(),
-        power_mode: get_ci_u64(obj, "PowerMode").unwrap_or(5) as u8,
+        power_mode: checked_u8_ci(obj, "PowerMode", "Games.Profiles.PowerMode")?.unwrap_or(5),
         enabled: get_ci_bool(obj, "Enabled").unwrap_or(true),
         is_favorite: get_ci_bool(obj, "IsFavorite").unwrap_or(false),
         date_added_utc: get_ci_str(obj, "DateAddedUtc").map(ToOwned::to_owned),
@@ -4137,16 +4283,28 @@ fn import_v4_game_profile(obj: &Map<String, Value>, unknown_count: &mut usize) -
             _ => FanControlMode::Auto,
         },
         apply_cpu_limits: get_ci_bool(obj, "ApplyCpuLimits").unwrap_or(false),
-        cpu_pl1_watts: get_ci_u64(obj, "CpuPl1Watts").map(|v| v as u32),
-        cpu_pl2_watts: get_ci_u64(obj, "CpuPl2Watts").map(|v| v as u32),
-        tau_seconds: get_ci_u64(obj, "TauSeconds").map(|v| v as u32),
+        cpu_pl1_watts: get_ci_u64(obj, "CpuPl1Watts").map(|v| u32::try_from(v).unwrap_or(u32::MAX)),
+        cpu_pl2_watts: get_ci_u64(obj, "CpuPl2Watts").map(|v| u32::try_from(v).unwrap_or(u32::MAX)),
+        tau_seconds: checked_u32_ci(obj, "TauSeconds", "Games.Profiles.TauSeconds")?,
         apply_gpu_limits: get_ci_bool(obj, "ApplyGpuLimits").unwrap_or(false),
-        gpu_power_cap_watts: get_ci_u64(obj, "GpuPowerCapWatts").map(|v| v as u32),
+        gpu_power_cap_watts: checked_u32_ci(
+            obj,
+            "GpuPowerCapWatts",
+            "Games.Profiles.GpuPowerCapWatts",
+        )?,
         apply_cpu_boost: get_ci_bool(obj, "ApplyCpuBoost").unwrap_or(false),
-        cpu_boost_mode: get_ci_u64(obj, "CpuBoostMode").map(|v| v as u8),
+        cpu_boost_mode: checked_u8_ci(obj, "CpuBoostMode", "Games.Profiles.CpuBoostMode")?,
         apply_cpu_processor_policy: get_ci_bool(obj, "ApplyCpuProcessorPolicy").unwrap_or(false),
-        cpu_p_core_max_frequency_mhz: get_ci_u64(obj, "CpuPCoreMaxFrequencyMhz").map(|v| v as u32),
-        cpu_e_core_max_frequency_mhz: get_ci_u64(obj, "CpuECoreMaxFrequencyMhz").map(|v| v as u32),
+        cpu_p_core_max_frequency_mhz: checked_u32_ci(
+            obj,
+            "CpuPCoreMaxFrequencyMhz",
+            "Games.Profiles.FrequencyMhz",
+        )?,
+        cpu_e_core_max_frequency_mhz: checked_u32_ci(
+            obj,
+            "CpuECoreMaxFrequencyMhz",
+            "Games.Profiles.FrequencyMhz",
+        )?,
         runtime_executables: get_ci(obj, "RuntimeExecutables")
             .and_then(Value::as_array)
             .map(|a| {
@@ -4160,7 +4318,7 @@ fn import_v4_game_profile(obj: &Map<String, Value>, unknown_count: &mut usize) -
         launch_arguments: get_ci_str(obj, "LaunchArguments").map(ToOwned::to_owned),
         working_directory: get_ci_str(obj, "WorkingDirectory").map(ToOwned::to_owned),
         run_as_administrator: get_ci_bool(obj, "RunAsAdministrator").unwrap_or(false),
-        steam_app_id: get_ci_i64(obj, "SteamAppId").map(|v| v as i32),
+        steam_app_id: checked_i32_ci(obj, "SteamAppId", "Games.Profiles.SteamAppId")?,
         store: get_ci(obj, "Store").and_then(parse_store_platform),
         store_id: get_ci_str(obj, "StoreId").map(ToOwned::to_owned),
         install_directory: get_ci_str(obj, "InstallDirectory").map(ToOwned::to_owned),
@@ -4212,7 +4370,7 @@ fn import_v4_game_profile(obj: &Map<String, Value>, unknown_count: &mut usize) -
         &mut profile.extra,
         unknown_count,
     );
-    profile
+    Ok(profile)
 }
 
 // ---------------------------------------------------------------------------
@@ -4354,7 +4512,7 @@ impl PreySenseConfigV5 {
             "GpuModePreference".to_owned(),
             Value::from(self.session.gpu_mode_preference),
         );
-        merge_extra(&mut sess, &self.session.extra);
+        merge_v4_extra(&mut sess, &self.session.extra, &["_v4RawProcessorPolicySnapshot", "_v4RawIntelEpoOverride"]);
         root.insert("Session".to_owned(), Value::Object(sess));
 
         // Tuning (merges Profiles.*.tuning + Calibration + Session OS snapshots)
@@ -4418,14 +4576,28 @@ impl PreySenseConfigV5 {
                 "ProcessorPolicySnapshot".to_owned(),
                 serde_json::to_value(pps)?,
             );
+        } else if let Some(raw) = self.session.extra.get("_v4RawProcessorPolicySnapshot") {
+            tuning.insert("ProcessorPolicySnapshot".to_owned(), raw.clone());
         }
         if let Some(ref epo) = self.session.intel_epo_override {
             tuning.insert("IntelEpoOverride".to_owned(), serde_json::to_value(epo)?);
+        } else if let Some(raw) = self.session.extra.get("_v4RawIntelEpoOverride") {
+            tuning.insert("IntelEpoOverride".to_owned(), raw.clone());
         }
         if let Some(ref ctl) = self.profiles.cpu_thermal_limit {
             tuning.insert("CpuThermalLimit".to_owned(), serde_json::to_value(ctl)?);
+        } else if let Some(raw) = self.profiles.extra.get("_v4RawCpuThermalLimit") {
+            tuning.insert("CpuThermalLimit".to_owned(), raw.clone());
         }
-        merge_extra(&mut tuning, &self.profiles.extra);
+        merge_v4_extra(
+            &mut tuning,
+            &self.profiles.extra,
+            &[
+                "_v4FansExtra",
+                "_v4FansCalibrationExtra",
+                "_v4RawCpuThermalLimit",
+            ],
+        );
         root.insert("Tuning".to_owned(), Value::Object(tuning));
 
         // Fans
@@ -4469,6 +4641,11 @@ impl PreySenseConfigV5 {
                 "MeasuredAtUtc".to_owned(),
                 opt_str_to_json(&cal.measured_at_utc),
             );
+            if let Some(Value::Object(cal_extra)) =
+                self.profiles.extra.get("_v4FansCalibrationExtra")
+            {
+                merge_extra(&mut c, cal_extra);
+            }
             fans.insert("Calibration".to_owned(), Value::Object(c));
         }
         for mode_name in CANONICAL_MODE_ORDER {
@@ -4476,6 +4653,9 @@ impl PreySenseConfigV5 {
                 mode_name.to_owned(),
                 export_v4_mode_fan(&self.profiles.mode(mode_name).fan)?,
             );
+        }
+        if let Some(Value::Object(fans_extra)) = self.profiles.extra.get("_v4FansExtra") {
+            merge_extra(&mut fans, fans_extra);
         }
         root.insert("Fans".to_owned(), Value::Object(fans));
 
@@ -5019,74 +5199,102 @@ impl ConfigurationStore {
     }
 
     /// Updates and durably persists the SteamGridDB API key via Windows DPAPI (`CurrentUser`).
+    ///
+    /// Leaves in-memory config and credential cache unchanged if the disk write fails.
     pub fn set_steam_grid_db_api_key(&self, api_key: Option<&str>) -> Result<(), ConfigError> {
-        let _io = self.io_gate.lock().unwrap_or_else(|e| e.into_inner());
-        let (target_revision, json) = {
-            let mut inner = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let changed = match api_key.map(str::trim).filter(|s| !s.is_empty()) {
-                None => {
-                    inner.credentials.invalidate();
-                    let had_protected = inner.config.games.steam_grid_db_api_key_protected.is_some();
-                    if had_protected || inner.config.games.steam_grid_db_api_key_runtime.is_some() {
-                        let games = &mut Arc::make_mut(&mut inner.config).games;
-                        games.steam_grid_db_api_key_protected = None;
-                        games.steam_grid_db_api_key_runtime = None;
-                    }
-                    had_protected
-                }
-                Some(plain) => {
-                    let existing = inner.config.games.steam_grid_db_api_key_protected.clone();
-                    let sealed = inner
-                        .credentials
-                        .seal_plaintext(plain, existing.as_deref())?;
-                    let changed = existing.as_deref() != Some(sealed.as_str());
-                    if changed || inner.config.games.steam_grid_db_api_key_runtime.is_some() {
-                        let games = &mut Arc::make_mut(&mut inner.config).games;
-                        games.steam_grid_db_api_key_protected = Some(sealed);
-                        games.steam_grid_db_api_key_runtime = None;
-                    }
-                    changed
-                }
-            };
-            if !changed && inner.persisted_revision > 0 {
-                return Ok(());
+        self.update(|config| {
+            let games = &mut config.games;
+            games.steam_grid_db_api_key_runtime = api_key
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(|value| SecretString::new(value.to_owned()));
+            if games.steam_grid_db_api_key_runtime.is_none() {
+                games.steam_grid_db_api_key_protected = None;
             }
-            if changed {
-                inner.serialized_json = None;
-            }
-            Self::prepare_persist_locked(&mut inner, false)?
-        };
-        self.commit_persist_io(target_revision, &json, std::time::Instant::now())
-            .map(|_| ())
+        })
+        .map(|_| ())
     }
 
     /// Mutates config in memory and persists atomically & durably.
+    ///
+    /// Leaves in-memory config, credential cache, and dirty state unchanged if the disk write fails.
     pub fn update<F>(&self, mutator: F) -> Result<AtomicWriteOutcome, ConfigError>
     where
         F: FnOnce(&mut PreySenseConfigV5),
     {
         let _io = self.io_gate.lock().unwrap_or_else(|e| e.into_inner());
-        let (target_revision, json) = {
-            let mut inner = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let (base_rev, base_config, draft, unchanged, sealed_cred, json) = {
+            let inner = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let base_rev = inner.revision;
+            let base_config = Arc::clone(&inner.config);
             let mut draft = PreySenseConfigV5::clone(&inner.config);
             mutator(&mut draft);
             draft.schema_version = CONFIG_SCHEMA_VERSION;
             let _ = draft.normalize_and_validate()?;
-            if let Some(secret) = draft.games.steam_grid_db_api_key_runtime.take() {
-                let sealed = inner.credentials.seal_plaintext(
+            let sealed_cred = if let Some(secret) = draft.games.steam_grid_db_api_key_runtime.take()
+            {
+                let mut cache = CredentialCache::new();
+                let sealed = cache.seal_plaintext(
                     secret.as_str(),
                     draft.games.steam_grid_db_api_key_protected.as_deref(),
                 )?;
                 draft.games.steam_grid_db_api_key_protected = Some(sealed);
-            }
+                Some(cache)
+            } else {
+                None
+            };
             let unchanged = draft == *inner.config;
+            let json = if unchanged
+                && let Some(ref cached) = inner.serialized_json
+            {
+                Arc::clone(cached)
+            } else {
+                Arc::<str>::from(draft.to_pretty_json()?)
+            };
+            (base_rev, base_config, draft, unchanged, sealed_cred, json)
+        };
+
+        let prefix = self
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(CONFIG_FILE_NAME);
+        let outcome = atomic::write_atomic(&self.path, json.as_bytes(), prefix)?;
+
+        let mut inner = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        inner.retry_at = None;
+        if let Some(cache) = sealed_cred {
+            inner.credentials = cache;
+        } else if base_config.games.steam_grid_db_api_key_protected
+            != draft.games.steam_grid_db_api_key_protected
+        {
+            inner.credentials.invalidate();
+        }
+
+        if inner.revision == base_rev {
             if !unchanged {
                 inner.config = Arc::new(draft);
-                inner.serialized_json = None;
+                inner.serialized_json = Some(Arc::clone(&json));
+                inner.revision = inner.revision.saturating_add(1);
+            } else {
+                if inner.serialized_json.is_none() {
+                    inner.serialized_json = Some(Arc::clone(&json));
+                }
+                if outcome == AtomicWriteOutcome::Written && inner.persisted_revision == 0 {
+                    inner.revision = inner.revision.saturating_add(1);
+                }
             }
-            Self::prepare_persist_locked(&mut inner, true)?
-        };
-        self.commit_persist_io(target_revision, &json, std::time::Instant::now())
+            inner.persisted_revision = inner.revision;
+            inner.coalescer.mark_flushed();
+        } else if !unchanged
+            && let Some(merged) = merge_configs_three_way(&base_config, &draft, &inner.config)
+        {
+            inner.config = Arc::new(merged);
+            inner.serialized_json = None;
+            inner.revision = inner.revision.saturating_add(1);
+            inner.coalescer.mark_dirty(std::time::Instant::now());
+        }
+        Ok(outcome)
     }
 
     /// Mutates config in memory and marks dirty for scheduler-driven coalesced flushing.
@@ -5118,6 +5326,17 @@ impl ConfigurationStore {
         mutator(&mut draft);
         draft.schema_version = CONFIG_SCHEMA_VERSION;
         let _ = draft.normalize_and_validate()?;
+        if let Some(secret) = draft.games.steam_grid_db_api_key_runtime.take() {
+            let sealed = inner.credentials.seal_plaintext(
+                secret.as_str(),
+                draft.games.steam_grid_db_api_key_protected.as_deref(),
+            )?;
+            draft.games.steam_grid_db_api_key_protected = Some(sealed);
+        } else if draft.games.steam_grid_db_api_key_protected
+            != inner.config.games.steam_grid_db_api_key_protected
+        {
+            inner.credentials.invalidate();
+        }
         if draft == *inner.config && inner.persisted_revision > 0 {
             return Ok(());
         }
@@ -5750,6 +5969,161 @@ fn get_ci_str<'a>(map: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     get_ci(map, key).and_then(Value::as_str)
 }
 
+fn checked_u8_ci(
+    map: &Map<String, Value>,
+    key: &str,
+    field: &'static str,
+) -> Result<Option<u8>, ConfigError> {
+    let Some(v) = get_ci_u64(map, key) else {
+        return Ok(None);
+    };
+    u8::try_from(v)
+        .map(Some)
+        .map_err(|_| validation(field, "integer exceeds u8 range"))
+}
+
+fn checked_u32_ci(
+    map: &Map<String, Value>,
+    key: &str,
+    field: &'static str,
+) -> Result<Option<u32>, ConfigError> {
+    let Some(v) = get_ci_u64(map, key) else {
+        return Ok(None);
+    };
+    u32::try_from(v)
+        .map(Some)
+        .map_err(|_| validation(field, "integer exceeds u32 range"))
+}
+
+fn checked_i32_ci(
+    map: &Map<String, Value>,
+    key: &str,
+    field: &'static str,
+) -> Result<Option<i32>, ConfigError> {
+    let Some(v) = get_ci_i64(map, key) else {
+        return Ok(None);
+    };
+    i32::try_from(v)
+        .map(Some)
+        .map_err(|_| validation(field, "integer exceeds i32 range"))
+}
+
+fn assign_sparse_override_checked<T>(
+    target: &mut SparseOverride<T>,
+    map: &Map<String, Value>,
+    key: &str,
+    field: &'static str,
+    cast: impl FnOnce(u64) -> Option<T>,
+) -> Result<(), ConfigError> {
+    if let Some(val) = get_ci(map, key) {
+        *target = match val {
+            Value::Null => SparseOverride::ExplicitNull,
+            Value::String(s) if s.eq_ignore_ascii_case("disabled") => SparseOverride::Disabled,
+            Value::Number(n) => match n.as_u64() {
+                Some(v) => SparseOverride::Value(
+                    cast(v).ok_or_else(|| validation(field, "integer out of range"))?,
+                ),
+                None => SparseOverride::Inherit,
+            },
+            _ => SparseOverride::Inherit,
+        };
+    }
+    Ok(())
+}
+
+fn assign_sparse_override_saturating_u32(
+    target: &mut SparseOverride<u32>,
+    map: &Map<String, Value>,
+    key: &str,
+) {
+    if let Some(val) = get_ci(map, key) {
+        *target = match val {
+            Value::Null => SparseOverride::ExplicitNull,
+            Value::String(s) if s.eq_ignore_ascii_case("disabled") => SparseOverride::Disabled,
+            Value::Number(n) => n.as_u64().map_or(SparseOverride::Inherit, |v| {
+                SparseOverride::Value(u32::try_from(v).unwrap_or(u32::MAX))
+            }),
+            _ => SparseOverride::Inherit,
+        };
+    }
+}
+
+fn merge_configs_three_way(
+    base: &PreySenseConfigV5,
+    ours: &PreySenseConfigV5,
+    theirs: &PreySenseConfigV5,
+) -> Option<PreySenseConfigV5> {
+    let base_val = serde_json::to_value(base).ok()?;
+    let ours_val = serde_json::to_value(ours).ok()?;
+    let theirs_val = serde_json::to_value(theirs).ok()?;
+    let merged_val = merge_json_three_way(&base_val, &ours_val, &theirs_val);
+    let mut merged: PreySenseConfigV5 = serde_json::from_value(merged_val).ok()?;
+    merged.schema_version = CONFIG_SCHEMA_VERSION;
+    merged.normalize_and_validate().ok()?;
+    Some(merged)
+}
+
+fn merge_json_three_way(base: &Value, ours: &Value, theirs: &Value) -> Value {
+    if ours == base {
+        return theirs.clone();
+    }
+    if theirs == base {
+        return ours.clone();
+    }
+    if let (Value::Object(b), Value::Object(o), Value::Object(t)) = (base, ours, theirs) {
+        let mut out = Map::new();
+        for (k, bv) in b {
+            match (o.get(k), t.get(k)) {
+                (Some(ov), Some(tv)) => {
+                    out.insert(k.clone(), merge_json_three_way(bv, ov, tv));
+                }
+                (None, Some(tv)) => {
+                    if tv != bv {
+                        if bv.is_object() && tv.is_object() {
+                            let empty_obj = Value::Object(Map::new());
+                            out.insert(k.clone(), merge_json_three_way(bv, &empty_obj, tv));
+                        } else {
+                            out.insert(k.clone(), tv.clone());
+                        }
+                    }
+                }
+                (Some(ov), None) => {
+                    if ov != bv && bv.is_object() && ov.is_object() {
+                        let empty_obj = Value::Object(Map::new());
+                        let merged = merge_json_three_way(bv, ov, &empty_obj);
+                        if merged.as_object().is_some_and(|m| !m.is_empty()) {
+                            out.insert(k.clone(), merged);
+                        }
+                    }
+                }
+                (None, None) => {}
+            }
+        }
+        for (k, ov) in o {
+            if !b.contains_key(k) {
+                match t.get(k) {
+                    None => {
+                        out.insert(k.clone(), ov.clone());
+                    }
+                    Some(tv) => {
+                        let empty_obj = Value::Object(Map::new());
+                        if ov.is_object() && tv.is_object() {
+                            out.insert(k.clone(), merge_json_three_way(&empty_obj, ov, tv));
+                        }
+                    }
+                }
+            }
+        }
+        for (k, tv) in t {
+            if !b.contains_key(k) && !out.contains_key(k) {
+                out.insert(k.clone(), tv.clone());
+            }
+        }
+        return Value::Object(out);
+    }
+    theirs.clone()
+}
+
 fn get_ci_bool(map: &Map<String, Value>, key: &str) -> Option<bool> {
     get_ci(map, key).and_then(Value::as_bool)
 }
@@ -5797,24 +6171,6 @@ fn assign_sparse_string(target: &mut SparseField<String>, map: &Map<String, Valu
             Value::Null => SparseField::Null,
             Value::String(s) => SparseField::Value(s.clone()),
             _ => SparseField::Absent,
-        };
-    }
-}
-
-fn assign_sparse_override<T>(
-    target: &mut SparseOverride<T>,
-    map: &Map<String, Value>,
-    key: &str,
-    cast: impl FnOnce(u64) -> T,
-) {
-    if let Some(val) = get_ci(map, key) {
-        *target = match val {
-            Value::Null => SparseOverride::ExplicitNull,
-            Value::String(s) if s.eq_ignore_ascii_case("disabled") => SparseOverride::Disabled,
-            Value::Number(n) => n
-                .as_u64()
-                .map_or(SparseOverride::Inherit, |v| SparseOverride::Value(cast(v))),
-            _ => SparseOverride::Inherit,
         };
     }
 }
@@ -5925,6 +6281,46 @@ fn parse_enum_opt<T: Copy>(val: &Value, table: &[(&str, T)]) -> Option<T> {
         }
         _ => None,
     }
+}
+
+/// Parses `General.Theme` from C# `SchemaVersion = 4` (where `OledBlack` occupied index 9
+/// before being folded into `Dark` in v4.0.0; `Obsidian`..`Custom` are indices 10..=14).
+fn parse_v4_app_theme_value(val: &Value, warnings: &mut Vec<String>) -> ApplicationTheme {
+    const V4_ALL: [(&str, ApplicationTheme); 15] = [
+        ("Dark", ApplicationTheme::Dark),
+        ("Light", ApplicationTheme::Light),
+        ("Glass", ApplicationTheme::Glass),
+        ("Charcoal", ApplicationTheme::Charcoal),
+        ("Graphite", ApplicationTheme::Graphite),
+        ("Midnight", ApplicationTheme::Midnight),
+        ("Predator", ApplicationTheme::Predator),
+        ("Nord", ApplicationTheme::Nord),
+        ("Mocha", ApplicationTheme::Mocha),
+        ("OledBlack", ApplicationTheme::Dark),
+        ("Obsidian", ApplicationTheme::Obsidian),
+        ("Ember", ApplicationTheme::Ember),
+        ("Forest", ApplicationTheme::Forest),
+        ("Paper", ApplicationTheme::Paper),
+        ("Custom", ApplicationTheme::Custom),
+    ];
+    if matches!(val, Value::Number(n) if n.as_u64() == Some(9))
+        || matches!(val, Value::String(s) if s.trim().eq_ignore_ascii_case("OledBlack"))
+    {
+        warnings.push(
+            "Legacy General.Theme 'OledBlack' was folded into 'Dark' during v4 migration."
+                .to_owned(),
+        );
+        return ApplicationTheme::Dark;
+    }
+    parse_named_enum_with_warnings(
+        val,
+        &V4_ALL,
+        ApplicationTheme::Dark,
+        false,
+        "General.Theme",
+        "Dark",
+        warnings,
+    )
 }
 
 fn parse_app_theme_value(val: &Value, warnings: &mut Vec<String>) -> ApplicationTheme {
@@ -6936,5 +7332,242 @@ mod tests {
         let parsed: PreySenseConfigV5 =
             serde_json::from_str(&pretty).expect("deserialize lighting hotkeys");
         assert_eq!(parsed.hotkeys.lighting, cfg.hotkeys.lighting);
+    }
+
+    #[test]
+    fn v4_theme_migration_preserves_oled_black_fold_and_numeric_indices_9_to_14() {
+        let (oled_num, rep) = parse_config_str(r#"{"SchemaVersion":4,"General":{"Theme":9}}"#).unwrap();
+        assert_eq!(oled_num.general.theme, ApplicationTheme::Dark);
+        assert!(rep.unwrap().warnings.iter().any(|w| w.contains("OledBlack")));
+
+        let (oled_str, rep) =
+            parse_config_str(r#"{"SchemaVersion":4,"General":{"Theme":"OledBlack"}}"#).unwrap();
+        assert_eq!(oled_str.general.theme, ApplicationTheme::Dark);
+        assert!(rep.unwrap().warnings.iter().any(|w| w.contains("OledBlack")));
+
+        for (idx, expected) in [
+            (10, ApplicationTheme::Obsidian),
+            (11, ApplicationTheme::Ember),
+            (12, ApplicationTheme::Forest),
+            (13, ApplicationTheme::Paper),
+        ] {
+            let raw = format!(r#"{{"SchemaVersion":4,"General":{{"Theme":{idx}}}}}"#);
+            let (cfg, _) = parse_config_str(&raw).unwrap();
+            assert_eq!(cfg.general.theme, expected, "v4 theme index {idx}");
+        }
+
+        let custom_v4 = r##"{
+            "SchemaVersion": 4,
+            "General": {
+                "Theme": 14,
+                "CustomTheme": {
+                    "Background": "#101010",
+                    "Surface": "#181818",
+                    "Control": "#202020",
+                    "Text": "#F5F5F5",
+                    "Secondary": "#C0C0C0",
+                    "Border": "#333333",
+                    "Accent": "#00AEC7"
+                }
+            }
+        }"##;
+        let (custom_cfg, _) = parse_config_str(custom_v4).unwrap();
+        assert_eq!(custom_cfg.general.theme, ApplicationTheme::Custom);
+        assert!(custom_cfg.general.custom_theme.is_some());
+    }
+
+    #[test]
+    fn v4_migration_rejects_truncating_integers_and_normalizes_fan_bounds() {
+        assert!(parse_config_str(r#"{"SchemaVersion":4,"Session":{"ActivePowerMode":256}}"#).is_err());
+        assert!(
+            parse_config_str(
+                r#"{"SchemaVersion":4,"Games":{"Profiles":[{"Id":"1","PowerMode":256}]}}"#
+            )
+            .is_err()
+        );
+        assert!(
+            parse_config_str(r#"{"SchemaVersion":4,"Tuning":{"Balanced":{"CpuBoostMode":256}}}"#)
+                .is_err()
+        );
+        assert!(
+            parse_config_str(
+                r#"{"SchemaVersion":4,"Fans":{"Calibration":{"CpuMeasuredMaxRpm":4294970000}}}"#
+            )
+            .is_err()
+        );
+
+        let (sat_cfg, _) = parse_config_str(
+            r#"{"SchemaVersion":4,"Tuning":{"Balanced":{"CpuPl1Watts":4294967306}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            sat_cfg.profiles.balanced.tuning.cpu_pl1_watts,
+            SparseOverride::Value(USER_POWER_LIMIT_MAX_WATTS)
+        );
+
+        let bad_fan = r#"{
+            "SchemaVersion": 4,
+            "Fans": {
+                "Balanced": {
+                    "NativeLeadInPercent": 150,
+                    "NativeTransitionCounter": 0,
+                    "NativeStages": [{
+                        "CpuRiseC": 50, "CpuFallC": 45, "GpuRiseC": 50, "GpuFallC": 45,
+                        "CpuTargetRpm": 2500, "GpuTargetRpm": 2500,
+                        "TransitionCounter": 3, "FilterEnabled": true
+                    }],
+                    "SoftwareCoolingPoints": [{
+                        "CpuTempC": 65540, "GpuTempC": 60,
+                        "CpuTargetRpm": 70000, "GpuTargetRpm": 3000
+                    }]
+                }
+            }
+        }"#;
+        let (fan_cfg, report) = parse_config_str(bad_fan).unwrap();
+        assert!(fan_cfg.profiles.balanced.fan.software_curve.is_none());
+        assert_eq!(fan_cfg.profiles.balanced.fan.native_lead_in_percent, 100);
+        assert_eq!(fan_cfg.profiles.balanced.fan.native_transition_counter, 1);
+        assert!(
+            report
+                .unwrap()
+                .warnings
+                .iter()
+                .any(|w| w.contains("SoftwareCoolingPoints was invalid"))
+        );
+    }
+
+    #[test]
+    fn v4_rollback_export_unwraps_fans_extra_and_raw_tuning_fallbacks() {
+        let v4_in = r#"{
+            "SchemaVersion": 4,
+            "Tuning": {
+                "CpuThermalLimit": "not-an-object",
+                "ProcessorPolicySnapshot": "not-an-object",
+                "IntelEpoOverride": "not-an-object",
+                "KeepTuning": true
+            },
+            "Fans": {
+                "FutureFanFlag": "keep-in-fans",
+                "Calibration": {
+                    "CpuMeasuredMaxRpm": 5200,
+                    "FutureCalFlag": 7
+                }
+            }
+        }"#;
+        let (v5, _) = parse_config_str(v4_in).unwrap();
+        let exported = v5.export_to_v4_json().unwrap();
+        let val: Value = serde_json::from_str(&exported).unwrap();
+
+        assert_eq!(val["Fans"]["FutureFanFlag"], "keep-in-fans");
+        assert_eq!(val["Fans"]["Calibration"]["FutureCalFlag"], 7);
+        assert!(val["Tuning"].get("_v4FansExtra").is_none());
+        assert!(val["Tuning"].get("_v4FansCalibrationExtra").is_none());
+        assert!(val["Tuning"].get("_v4RawCpuThermalLimit").is_none());
+        assert_eq!(val["Tuning"]["CpuThermalLimit"], "not-an-object");
+        assert_eq!(val["Tuning"]["ProcessorPolicySnapshot"], "not-an-object");
+        assert_eq!(val["Tuning"]["IntelEpoOverride"], "not-an-object");
+        assert_eq!(val["Tuning"]["KeepTuning"], true);
+        assert!(val["Session"].get("_v4RawProcessorPolicySnapshot").is_none());
+        assert!(val["Session"].get("_v4RawIntelEpoOverride").is_none());
+    }
+
+    #[test]
+    fn durable_update_and_api_key_leave_memory_unchanged_on_io_failure() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("preysense-durable-fail-{}-{nanos}", std::process::id()));
+        let path = dir.join(CONFIG_FILE_NAME);
+        let (store, _) = ConfigurationStore::open(&path).unwrap();
+        // Make parent a regular file so atomic writes fail deterministically even when elevated.
+        fs::write(&dir, b"block").unwrap();
+
+        let before = store.shared_snapshot();
+        let before_rev = store.revision();
+        let before_persisted = store.persisted_revision();
+
+        assert!(store.update(|cfg| cfg.general.theme = ApplicationTheme::Ember).is_err());
+        assert!(Arc::ptr_eq(&before, &store.shared_snapshot()));
+        assert_eq!(store.read(|c| c.general.theme), DEFAULT_APPLICATION_THEME);
+        assert_eq!(store.revision(), before_rev);
+        assert_eq!(store.persisted_revision(), before_persisted);
+        assert_eq!(store.next_flush_deadline(), None);
+
+        assert!(store.set_steam_grid_db_api_key(Some("fail-secret-123")).is_err());
+        assert!(store.read(|c| c.games.steam_grid_db_api_key_protected.is_none()));
+        assert_eq!(store.read_steam_grid_db_api_key().unwrap(), None);
+        assert_eq!(store.next_flush_deadline(), None);
+
+        // Once writable again, a flush must NOT persist the previously failed updates.
+        fs::remove_file(&dir).unwrap();
+        assert_eq!(store.flush().unwrap(), AtomicWriteOutcome::SkippedUnchanged);
+        assert!(!path.exists());
+
+        // Succeed once, then ensure a failed clear preserves the existing encrypted key & cache.
+        store.set_steam_grid_db_api_key(Some("saved-secret-456")).unwrap();
+        assert_eq!(
+            store.read_steam_grid_db_api_key().unwrap().as_deref(),
+            Some("saved-secret-456")
+        );
+        let saved_blob = store.read(|c| c.games.steam_grid_db_api_key_protected.clone());
+        let saved_cfg = store.shared_snapshot();
+
+        fs::remove_dir_all(&dir).unwrap();
+        fs::write(&dir, b"block").unwrap();
+        assert!(store.set_steam_grid_db_api_key(None).is_err());
+        assert!(Arc::ptr_eq(&saved_cfg, &store.shared_snapshot()));
+        assert_eq!(
+            store.read(|c| c.games.steam_grid_db_api_key_protected.clone()),
+            saved_blob
+        );
+        assert_eq!(
+            store.read_steam_grid_db_api_key().unwrap().as_deref(),
+            Some("saved-secret-456")
+        );
+
+        let _ = fs::remove_file(&dir);
+    }
+
+    #[test]
+    fn mark_dirty_update_seals_plaintext_api_key_and_never_persists_plaintext() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("preysense-dirty-key-{}-{nanos}", std::process::id()));
+        let path = dir.join(CONFIG_FILE_NAME);
+        let (store, _) = ConfigurationStore::open(&path).unwrap();
+
+        store
+            .mark_dirty_update(Instant::now(), |cfg| {
+                cfg.games
+                    .extra
+                    .insert("SteamGridDbApiKey".to_owned(), Value::from("dirty-secret-789"));
+            })
+            .unwrap();
+        assert_eq!(store.flush().unwrap(), AtomicWriteOutcome::Written);
+
+        let on_disk = fs::read_to_string(&path).unwrap();
+        assert!(!on_disk.contains("dirty-secret-789"));
+        assert!(on_disk.contains("SteamGridDbApiKeyProtected"));
+        assert_eq!(
+            store.read_steam_grid_db_api_key().unwrap().as_deref(),
+            Some("dirty-secret-789")
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn three_way_merge_preserves_concurrent_update_and_dirty_edits() {
+        let base = PreySenseConfigV5::default();
+        let mut ours = base.clone();
+        ours.general.theme = ApplicationTheme::Midnight;
+        ours.overlay.active_preset = Some("compact".to_owned());
+
+        let mut theirs = base.clone();
+        theirs.display.auto_refresh_rate = true;
+        theirs.overlay.enabled = true;
+
+        let merged = merge_configs_three_way(&base, &ours, &theirs).expect("merge succeeds");
+        assert_eq!(merged.general.theme, ApplicationTheme::Midnight);
+        assert_eq!(merged.overlay.active_preset.as_deref(), Some("compact"));
+        assert!(merged.display.auto_refresh_rate);
+        assert!(merged.overlay.enabled);
     }
 }

@@ -972,6 +972,7 @@ impl HardwareOverlay {
             }
             if self.renderer.is_none() {
                 self.renderer = OverlayRenderer::new();
+                self.width_cache.clear();
             }
         }
     }
@@ -1021,7 +1022,6 @@ impl HardwareOverlay {
         self.apply_colors(prefs, app_theme, custom_app_palette);
         self.sync_renderer_for_active_mode();
         self.etw_start_failed_code = None;
-        self.ensure_fps_monitor(spawn_native_fps);
 
         if self.active {
             self.foreground.clear_keep_after_ui_hide();
@@ -1031,10 +1031,16 @@ impl HardwareOverlay {
                     let _ = win.show();
                 }
             }
+            if self.ensure_fps_monitor(spawn_native_fps) && self.window.is_some() {
+                let (_, fg_pid) = foreground_window_and_pid();
+                let _ = self.handle_foreground_pid(fg_pid, process_name_for_pid);
+            }
             self.sync_demand_state();
             if self.has_renderer() {
                 self.paint_now();
             }
+        } else {
+            let _ = self.ensure_fps_monitor(spawn_native_fps);
         }
 
         position_update
@@ -1055,7 +1061,10 @@ impl HardwareOverlay {
         self.apply_colors(prefs, app_theme, custom_app_palette);
         self.sync_renderer_for_active_mode();
         self.etw_start_failed_code = None;
-        self.ensure_fps_monitor(self.window.is_some());
+        if self.ensure_fps_monitor(self.window.is_some()) && self.window.is_some() {
+            let (_, fg_pid) = foreground_window_and_pid();
+            let _ = self.handle_foreground_pid(fg_pid, process_name_for_pid);
+        }
         self.sync_demand_state();
         self.size = self.calculate_size(self.scale_percent);
         self.restore_position(prefs, screen_bounds);
@@ -1160,9 +1169,12 @@ impl HardwareOverlay {
         let Some(ref fps) = self.fps_monitor else {
             return FrameTelemetry::default();
         };
-        fps.flush_pending_frames();
         let pid = fps.target_pid();
-        let process_id = (pid > 0).then_some(pid);
+        if pid == 0 {
+            return FrameTelemetry::default();
+        }
+        fps.flush_pending_frames();
+        let process_id = Some(pid);
         if let Some(metrics) = fps.sample_metrics() {
             let valid_fps = (metrics.fps.is_finite() && metrics.fps >= 0.0).then_some(metrics.fps);
             let valid_ft = (metrics.frame_time_ms.is_finite() && metrics.frame_time_ms >= 0.0)
@@ -1207,7 +1219,14 @@ impl HardwareOverlay {
         let current_target = self
             .fps_monitor
             .as_deref()
-            .map(EtwFpsMonitor::target_pid);
+            .map(EtwFpsMonitor::target_pid)
+            .or_else(|| {
+                (self.window.is_some()
+                    && self.show_fps
+                    && !self.hidden
+                    && self.etw_start_failed_code.is_none())
+                .then_some(0)
+            });
         let transition = self
             .foreground
             .evaluate(fg_pid, current_target, resolve_name);
@@ -1228,12 +1247,6 @@ impl HardwareOverlay {
         if transition.reset_fps_display {
             self.fps_visibility.reset();
         }
-        if let Some(target_pid) = transition.target_pid_update
-            && let Some(ref fps) = self.fps_monitor
-        {
-            fps.set_target_pid(target_pid);
-        }
-
         if !self.hidden
             && let Some(ref mut win) = self.window
         {
@@ -1241,11 +1254,11 @@ impl HardwareOverlay {
         }
         if self.window.is_some() {
             self.ensure_fps_monitor(true);
-            if let Some(target_pid) = transition.target_pid_update
-                && let Some(ref fps) = self.fps_monitor
-            {
-                fps.set_target_pid(target_pid);
-            }
+        }
+        if let Some(target_pid) = transition.target_pid_update
+            && let Some(ref fps) = self.fps_monitor
+        {
+            fps.set_target_pid(target_pid);
         }
         self.sync_demand_state();
         transition
@@ -1530,7 +1543,7 @@ impl HardwareOverlay {
         ok
     }
 
-    fn ensure_fps_monitor(&mut self, spawn_native: bool) {
+    fn ensure_fps_monitor(&mut self, spawn_native: bool) -> bool {
         if !self.show_fps || !self.is_showing() {
             if let Some(fps) = self.fps_monitor.take() {
                 fps.request_stop();
@@ -1539,7 +1552,7 @@ impl HardwareOverlay {
             self.etw_error_slot.store(0, Ordering::Release);
             self.etw_start_failed_code = None;
             self.fps_visibility.reset();
-            return;
+            return false;
         }
         if self.fps_monitor.is_none()
             && self.active
@@ -1551,7 +1564,9 @@ impl HardwareOverlay {
             let fps = Arc::new(EtwFpsMonitor::new());
             enqueue_etw_start(Arc::clone(&fps), Arc::clone(&self.etw_error_slot));
             self.fps_monitor = Some(fps);
+            return true;
         }
+        false
     }
 
     fn start_foreground_events(&mut self) {
@@ -2620,5 +2635,44 @@ mod tests {
         overlay.stop();
         assert!(!overlay.has_renderer());
         assert!(overlay.studio_history().is_empty(crate::studio::StudioMetricId::FrameMs));
+    }
+
+    #[test]
+    fn sample_frame_telemetry_skips_zero_target_pid() {
+        let mut overlay = HardwareOverlay::new();
+        overlay.start_headless(
+            &OverlayPreferences::default(),
+            ApplicationTheme::Dark,
+            None,
+            RectI::new(0, 0, 1920, 1080),
+        );
+        overlay.attach_idle_fps_monitor_for_test();
+        // Record synthetic frames under PID 77 while monitor target_pid is still 0.
+        if let Some(ref fps) = overlay.fps_monitor {
+            fps.record_present_timestamp(77, true, 1_000_000);
+            fps.record_present_timestamp(77, true, 1_166_667);
+        }
+        assert_eq!(overlay.sample_frame_telemetry(), FrameTelemetry::default());
+    }
+
+    #[test]
+    fn foreground_tracker_reacquires_target_pid_after_screenshot_return() {
+        let mut tracker = ForegroundStateTracker::new(1000);
+        let first = tracker.evaluate(2000, Some(0), |_| Some("game".to_owned()));
+        assert_eq!(first.target_pid_update, Some(2000));
+
+        let shot = tracker.evaluate(4000, Some(2000), |_| Some("SnippingTool".to_owned()));
+        assert!(shot.screenshot_hidden);
+
+        // Returning to the same game with a freshly created monitor (target_pid = 0)
+        // must re-emit target_pid_update so the new ETW session binds PID 2000.
+        let back = tracker.evaluate(2000, Some(0), |_| Some("game".to_owned()));
+        assert!(!back.screenshot_hidden);
+        assert_eq!(back.target_pid_update, Some(2000));
+        assert!(!back.reset_fps_display);
+
+        // Returning to own window with a freshly created monitor keeps shown_pid (2000).
+        let back_own = tracker.evaluate(1000, Some(0), |_| Some("PreySense".to_owned()));
+        assert_eq!(back_own.target_pid_update, Some(2000));
     }
 }
