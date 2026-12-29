@@ -1,0 +1,122 @@
+{
+  "pill": {
+    "bg": "#000000",
+    "panel": "#12171A",
+    "line": "#38464E",
+    "text": "#FFFFFF",
+    "muted": "#CAD4D8",
+    "accent": "#9EE9DF",
+    "cpu": "#88A6F1",
+    "gpu": "#80A2B3"
+  },
+  "carbon": {
+    "bg": "#101518F3",
+    "panel": "#20282DEB",
+    "line": "#45535C",
+    "text": "#F4F7F8",
+    "muted": "#B0BCC2",
+    "accent": "#C3F29A",
+    "cpu": "#FFBF79",
+    "gpu": "#76D6EB"
+  },
+  "minimal": {
+    "bg": "#12171AEB",
+    "panel": "#263039FF",
+    "line": "#46525B",
+    "text": "#F8FFFF",
+    "muted": "#C3CBD0",
+    "accent": "#C9F4AB",
+    "cpu": "#F1C17E",
+    "gpu": "#98D9F9"
+  },
+  "studio": {
+    "bg": "#161C26F5",
+    "panel": "#242F40F2",
+    "line": "#48536A",
+    "text": "#F6F8FC",
+    "muted": "#ACBDD5",
+    "accent": "#89B8FA",
+    "cpu": "#F9BD79",
+    "gpu": "#78E0CF"
+  },
+  "amber": {
+    "bg": "#161509F4",
+    "panel": "#292412E9",
+    "line": "#524524",
+    "text": "#FFF5D7",
+    "muted": "#D6C39B",
+    "accent": "#FFC66D",
+    "cpu": "#FF9F68",
+    "gpu": "#F6D980"
+  },
+  "terminal": {
+    "bg": "#0B1511F0",
+    "panel": "#11231DF2",
+    "line": "#2D5746",
+    "text": "#D9F9E8",
+    "muted": "#8AB9A3",
+    "accent": "#7CF6B9",
+    "cpu": "#F3D38C",
+    "gpu": "#8EF2F0"
+  },
+  "aurora": {
+    "bg": "#141326F2",
+    "panel": "#252140F0",
+    "line": "#52476D",
+    "text": "#F8F2FF",
+    "muted": "#C2B5DC",
+    "accent": "#C5A7FF",
+    "cpu": "#FFABDD",
+    "gpu": "#73F4DA"
+  },
+  "contrast": {
+    "bg": "#050607FA",
+    "panel": "#181A1CFF",
+    "line": "#EAF1F5",
+    "text": "#FFFFFF",
+    "muted": "#E0E4E6",
+    "accent": "#F4E34F",
+    "cpu": "#FFB864",
+    "gpu": "#86E9FF"
+  },
+  "paper": {
+    "bg": "#F0F4F8F5",
+    "panel": "#DDE7F0FF",
+    "line": "#A4B5C2",
+    "text": "#182938",
+    "muted": "#435867",
+    "accent": "#185D8A",
+    "cpu": "#8C471D",
+    "gpu": "#086E63"
+  },
+  "obsidian": {
+    "bg": "#161618F2",
+    "panel": "#232326EB",
+    "line": "#3A3A3F",
+    "text": "#F5F5F7",
+    "muted": "#9A9AA2",
+    "accent": "#30D158",
+    "cpu": "#3A9BFF",
+    "gpu": "#C77DFF"
+  },
+  "frost": {
+    "bg": "#E8E8EAF2",
+    "panel": "#D8D8DCEB",
+    "line": "#B8B8BE",
+    "text": "#141416",
+    "muted": "#5A5A62",
+    "accent": "#248A3D",
+    "cpu": "#0071E3",
+    "gpu": "#8944AB"
+  },
+  "clear": {
+    "bg": "#141416A6",
+    "panel": "#2A2A2E55",
+    "line": "#FFFFFF2E",
+    "text": "#FFFFFF",
+    "muted": "#C7C7CC",
+    "accent": "#30D158",
+    "cpu": "#4DA3FF",
+    "gpu": "#CF88FF"
+  }
+}

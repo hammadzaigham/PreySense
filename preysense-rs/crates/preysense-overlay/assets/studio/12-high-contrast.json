@@ -1,0 +1,135 @@
+{
+    "preset_version":  1,
+    "id":  "12-high-contrast",
+    "name":  "High Contrast",
+    "category":  "Accessible",
+    "description":  "Extra-large labels and values; not reliant on color alone.",
+    "size_dip":  {
+                     "width":  298,
+                     "height":  149
+                 },
+    "anchor":  "top_left",
+    "margin_dip":  14,
+    "theme_id":  "contrast",
+    "font_family":  "Segoe UI",
+    "font_fallback":  "Arial",
+    "background":  true,
+    "corner_radius_dip":  8,
+    "unavailable_policy":  "dash",
+    "elements":  [
+                     {
+                         "kind":  "metric",
+                         "x":  12,
+                         "y":  10,
+                         "color":  "accent",
+                         "metric":  "fps",
+                         "size":  36,
+                         "weight":  "semibold",
+                         "align":  "left",
+                         "show_unit":  false
+                     },
+                     {
+                         "kind":  "text",
+                         "x":  85,
+                         "y":  33,
+                         "color":  "text",
+                         "text":  "FPS",
+                         "size":  11,
+                         "weight":  "regular",
+                         "align":  "left"
+                     },
+                     {
+                         "kind":  "text",
+                         "x":  186,
+                         "y":  10,
+                         "color":  "muted",
+                         "text":  "FRAME TIME",
+                         "size":  11,
+                         "weight":  "regular",
+                         "align":  "left"
+                     },
+                     {
+                         "kind":  "metric",
+                         "x":  186,
+                         "y":  27,
+                         "color":  "text",
+                         "metric":  "frame_ms",
+                         "size":  22,
+                         "weight":  "semibold",
+                         "align":  "left",
+                         "show_unit":  true
+                     },
+                     {
+                         "kind":  "line",
+                         "x":  12,
+                         "y":  61,
+                         "color":  "line",
+                         "x2":  286,
+                         "y2":  61
+                     },
+                     {
+                         "kind":  "text",
+                         "x":  12,
+                         "y":  74,
+                         "color":  "text",
+                         "text":  "CPU",
+                         "size":  14,
+                         "weight":  "semibold",
+                         "align":  "left"
+                     },
+                     {
+                         "kind":  "metric",
+                         "x":  152,
+                         "y":  71,
+                         "color":  "text",
+                         "metric":  "cpu_load",
+                         "size":  20,
+                         "weight":  "semibold",
+                         "align":  "right",
+                         "show_unit":  true
+                     },
+                     {
+                         "kind":  "metric",
+                         "x":  286,
+                         "y":  71,
+                         "color":  "text",
+                         "metric":  "cpu_temp",
+                         "size":  20,
+                         "weight":  "semibold",
+                         "align":  "right",
+                         "show_unit":  true
+                     },
+                     {
+                         "kind":  "text",
+                         "x":  12,
+                         "y":  109,
+                         "color":  "text",
+                         "text":  "GPU",
+                         "size":  14,
+                         "weight":  "semibold",
+                         "align":  "left"
+                     },
+                     {
+                         "kind":  "metric",
+                         "x":  152,
+                         "y":  106,
+                         "color":  "text",
+                         "metric":  "gpu_load",
+                         "size":  20,
+                         "weight":  "semibold",
+                         "align":  "right",
+                         "show_unit":  true
+                     },
+                     {
+                         "kind":  "metric",
+                         "x":  286,
+                         "y":  106,
+                         "color":  "text",
+                         "metric":  "gpu_temp",
+                         "size":  20,
+                         "weight":  "semibold",
+                         "align":  "right",
+                         "show_unit":  true
+                     }
+                 ]
+}

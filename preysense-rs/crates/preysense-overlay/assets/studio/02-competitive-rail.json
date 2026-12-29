@@ -1,0 +1,158 @@
+{
+  "preset_version": 1,
+  "id": "02-competitive-rail",
+  "name": "Competitive Rail",
+  "category": "Horizontal",
+  "description": "A narrow top-center HUD for competitive play.",
+  "size_dip": {
+    "width": 558,
+    "height": 66
+  },
+  "anchor": "top_center",
+  "margin_dip": 14,
+  "theme_id": "carbon",
+  "font_family": "Segoe UI",
+  "font_fallback": "Arial",
+  "background": true,
+  "corner_radius_dip": 8,
+  "unavailable_policy": "dash",
+  "elements": [
+    {
+      "kind": "text",
+      "x": 15,
+      "y": 12,
+      "color": "muted",
+      "text": "FPS",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 15,
+      "y": 26,
+      "color": "accent",
+      "metric": "fps",
+      "size": 20,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": false
+    },
+    {
+      "kind": "text",
+      "x": 125,
+      "y": 12,
+      "color": "muted",
+      "text": "1% LOW",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 125,
+      "y": 26,
+      "color": "text",
+      "metric": "fps_1low",
+      "size": 20,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": false
+    },
+    {
+      "kind": "line",
+      "x": 116,
+      "y": 12,
+      "color": "line",
+      "x2": 116,
+      "y2": 53
+    },
+    {
+      "kind": "text",
+      "x": 235,
+      "y": 12,
+      "color": "muted",
+      "text": "FRAME TIME",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 235,
+      "y": 26,
+      "color": "text",
+      "metric": "frame_ms",
+      "size": 20,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "line",
+      "x": 226,
+      "y": 12,
+      "color": "line",
+      "x2": 226,
+      "y2": 53
+    },
+    {
+      "kind": "text",
+      "x": 345,
+      "y": 12,
+      "color": "muted",
+      "text": "CPU",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 345,
+      "y": 26,
+      "color": "cpu",
+      "metric": "cpu_load",
+      "size": 20,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "line",
+      "x": 336,
+      "y": 12,
+      "color": "line",
+      "x2": 336,
+      "y2": 53
+    },
+    {
+      "kind": "text",
+      "x": 455,
+      "y": 12,
+      "color": "muted",
+      "text": "GPU",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 455,
+      "y": 26,
+      "color": "gpu",
+      "metric": "gpu_load",
+      "size": 20,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "line",
+      "x": 446,
+      "y": 12,
+      "color": "line",
+      "x2": 446,
+      "y2": 53
+    }
+  ]
+}

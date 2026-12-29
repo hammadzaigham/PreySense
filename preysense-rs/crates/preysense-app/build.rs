@@ -1,0 +1,123 @@
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn find_windows_sdk_rc() -> Option<PathBuf> {
+    if let Ok(path) = env::var("RC") {
+        let p = PathBuf::from(path);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let kits_bin = Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
+    let entries = fs::read_dir(kits_bin).ok()?;
+    let mut versions: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path().join("x64").join("rc.exe"))
+        .filter(|p| p.is_file())
+        .collect();
+    versions.sort();
+    versions.pop()
+}
+
+fn rc_escape(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+fn main() {
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let repo_root = manifest_dir
+        .join("..")
+        .join("..")
+        .join("..")
+        .canonicalize()
+        .expect("Failed to locate PreySense repository root");
+    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+
+    let icon_path = repo_root.join("PreySense.Frontend").join("appicon.ico");
+    let logo_path = repo_root
+        .join("PreySense.Frontend")
+        .join("Assets")
+        .join("predator_neo_logo.svg");
+    let app_manifest = manifest_dir.join("res").join("PreySense.manifest");
+
+    println!("cargo:rerun-if-changed={}", icon_path.display());
+    println!("cargo:rerun-if-changed={}", logo_path.display());
+    println!("cargo:rerun-if-changed={}", app_manifest.display());
+
+    // Copy canonical logo SVG into OUT_DIR for compile-time embedding.
+    let logo_bytes = fs::read(&logo_path)
+        .unwrap_or_else(|e| panic!("Failed to read {}: {e}", logo_path.display()));
+    fs::write(out_dir.join("predator_neo_logo.svg"), logo_bytes)
+        .expect("Failed to write predator_neo_logo.svg copy");
+
+    // Copy appicon.ico into OUT_DIR for fallback loading tests.
+    let icon_bytes = fs::read(&icon_path)
+        .unwrap_or_else(|e| panic!("Failed to read {}: {e}", icon_path.display()));
+    fs::write(out_dir.join("appicon.ico"), icon_bytes).expect("Failed to write appicon.ico copy");
+
+    let _pkg_version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "4.0.0".to_owned());
+    // Embed icon, VERSIONINFO, and PerMonitorV2 + requireAdministrator manifest into PreySense.exe.
+    let rc_content = format!(
+        r#"1 ICON "{icon}"
+1 24 "{manifest}"
+1 VERSIONINFO
+FILEVERSION 4,0,0,0
+PRODUCTVERSION 4,0,0,0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "PreySense contributors"
+            VALUE "FileDescription", "PreySense"
+            VALUE "FileVersion", "4.0.0.0"
+            VALUE "InternalName", "PreySense.exe"
+            VALUE "LegalCopyright", "GPL-3.0-or-later"
+            VALUE "OriginalFilename", "PreySense.exe"
+            VALUE "ProductName", "PreySense"
+            VALUE "ProductVersion", "4.0.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+"#,
+        icon = rc_escape(&icon_path),
+        manifest = rc_escape(&app_manifest),
+    );
+
+    let rc_path = out_dir.join("PreySense.rc");
+    let res_path = out_dir.join("PreySense.res");
+    fs::write(&rc_path, rc_content).expect("Failed to write PreySense.rc");
+
+    let rc_exe = find_windows_sdk_rc().expect("Could not locate Windows SDK x64 rc.exe");
+    let status = Command::new(&rc_exe)
+        .args(["/nologo", "/fo"])
+        .arg(&res_path)
+        .arg(&rc_path)
+        .status()
+        .unwrap_or_else(|e| panic!("Failed to invoke {}: {e}", rc_exe.display()));
+    assert!(
+        status.success(),
+        "rc.exe failed with exit code {status:?} compiling {}",
+        rc_path.display()
+    );
+
+    println!("cargo:rustc-link-arg-bin=PreySense={}", res_path.display());
+    println!("cargo:rerun-if-env-changed=PREYSENSE_EMIT_PDB");
+    if env::var("PROFILE").as_deref() == Ok("release")
+        && env::var_os("PREYSENSE_EMIT_PDB").is_none()
+    {
+        // Suppress standalone PreySense.pdb beside the single-file release executable.
+        println!("cargo:rustc-link-arg-bin=PreySense=/DEBUG:NONE");
+    }
+}

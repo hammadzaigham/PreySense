@@ -1,0 +1,129 @@
+{
+  "Name": "Ping Pong",
+  "Frames": [
+    {
+      "Hold": 0.5,
+      "Fade": 0.0,
+      "Keys": {
+        "Ctrl": "0300C7",
+        "Fn": "0300C7",
+        "Win": "005AFF",
+        "Z": "FFFFFF"
+      }
+    },
+    {
+      "Hold": 0.5,
+      "Fade": 0.0,
+      "Keys": {
+        "Fn": "005AFF",
+        "Win": "005AFF",
+        "Alt": "005AFF",
+        "S": "FFFFFF"
+      }
+    },
+    {
+      "Hold": 0.5,
+      "Fade": 0.0,
+      "Keys": {
+        "Space": "005AFF",
+        "E": "FFFFFF"
+      }
+    },
+    {
+      "Hold": 0.5,
+      "Fade": 0.0,
+      "Keys": {
+        "Space": "005AFF",
+        "4": "FFFFFF"
+      }
+    },
+    {
+      "Hold": 0.5,
+      "Fade": 0.0,
+      "Keys": {
+        "Space": "005AFF",
+        "F5": "FFFFFF"
+      }
+    },
+    {
+      "Hold": 0.5,
+      "Fade": 0.0,
+      "Keys": {
+        "6": "FFFFFF",
+        "AltGr": "005AFF",
+        "Menu": "005AFF",
+        "RCtrl": "005AFF"
+      }
+    },
+    {
+      "Hold": 0.5,
+      "Fade": 0.0,
+      "Keys": {
+        "AltGr": "005AFF",
+        "K": "FFFFFF",
+        "Menu": "005AFF",
+        "RCtrl": "005AFF"
+      }
+    },
+    {
+      "Hold": 0.5,
+      "Fade": 0.0,
+      "Keys": {
+        "AltGr": "005AFF",
+        ".": "FFFFFF",
+        "Menu": "005AFF",
+        "RCtrl": "005AFF"
+      }
+    },
+    {
+      "Hold": 0.5,
+      "Fade": 0.0,
+      "Keys": {
+        "Menu": "005AFF",
+        "RCtrl": "005AFF",
+        "'": "FFFFFF",
+        "Left": "005AFF"
+      }
+    },
+    {
+      "Hold": 0.5,
+      "Fade": 0.0,
+      "Keys": {
+        "RCtrl": "005AFF",
+        "]": "FFFFFF",
+        "Left": "005AFF",
+        "Down": "005AFF"
+      }
+    },
+    {
+      "Hold": 0.5,
+      "Fade": 0.0,
+      "Keys": {
+        "Bksp": "FFFFFF",
+        "Left": "005AFF",
+        "Down": "005AFF",
+        "Right": "005AFF"
+      }
+    },
+    {
+      "Hold": 0.5,
+      "Fade": 0.0,
+      "Keys": {
+        "Down": "005AFF",
+        "Right": "005AFF",
+        "Prev": "FFFFFF",
+        "Num0": "005AFF"
+      }
+    },
+    {
+      "Hold": 0.5,
+      "Fade": 0.0,
+      "Keys": {
+        "Right": "005AFF",
+        "Num0": "005AFF",
+        "Num.": "005AFF",
+        "Num9": "FFFFFF"
+      }
+    }
+  ]
+}

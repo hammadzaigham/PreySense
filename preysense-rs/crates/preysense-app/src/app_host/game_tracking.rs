@@ -1,0 +1,408 @@
+//! Foreground changes and one process wait drive game detection. A replacement
+//! search runs only on exit, never as a periodic scan.
+use super::*;
+
+#[derive(Default)]
+pub(super) struct Tracking {
+    replacement: Option<Receiver<Option<ForegroundActivation>>>,
+    pub(super) resume_pending: bool,
+    pub(super) retry_at: Option<Instant>,
+}
+
+impl AppRuntimeCore {
+    pub(super) fn record_game_played(&mut self, id: &str, unix_ms: i64) {
+        let Ok(ms) = u64::try_from(unix_ms) else {
+            return;
+        };
+        let stamp = format_utc_timestamp(ms / 1000);
+        let stamp = format!("{}T{}.{:03}Z", &stamp[..10], &stamp[11..19], ms % 1000);
+        if !self.store.read(|cfg| {
+            cfg.games
+                .profiles
+                .iter()
+                .any(|p| p.id == id && p.last_played_utc.as_ref().is_none_or(|old| old < &stamp))
+        }) {
+            return;
+        }
+        if self
+            .store
+            .mark_dirty_update(Instant::now(), |cfg| {
+                if let Some(p) = cfg.games.profiles.iter_mut().find(|p| p.id == id) {
+                    p.last_played_utc = Some(stamp);
+                }
+            })
+            .is_ok()
+            && self.windows.is_visible(WindowSurfaceId::Games)
+        {
+            self.sync_open_window_snapshots(WindowSurfaceId::Games);
+        }
+    }
+
+    pub(super) fn game_launched(&mut self, id: &str, pid: Option<u32>) {
+        self.record_game_played(id, (now_ns() / 1_000_000) as i64);
+        if self.windows.is_visible(WindowSurfaceId::QuickGaming)
+            && self
+                .windows
+                .quick_gaming
+                .as_ref()
+                .is_some_and(|w| {
+                    w.with_view(|v| v.mode == crate::views_hw::QuickGamingMode::Launcher)
+                })
+        {
+            self.windows
+                .close_surface(WindowSurfaceId::QuickGaming, &mut self.state.window_coordinator);
+        }
+        if self.suspended || self.session_restore_rx.is_some() || self.game_hook.is_none() {
+            return;
+        }
+        self.activate_launch_candidate(
+            id,
+            pid.and_then(query_process_activation),
+            foreground_activation,
+        );
+    }
+
+    fn activate_launch_candidate(
+        &mut self,
+        id: &str,
+        direct: Option<ForegroundActivation>,
+        foreground: impl FnOnce() -> Option<ForegroundActivation>,
+    ) {
+        let candidate = direct.filter(|event| {
+            self.game_matcher
+                .match_executable(event.executable_path.to_str())
+                .is_some_and(|p| p.id == id)
+        });
+        if let Some(event) = candidate.or_else(foreground) {
+            self.handle_foreground_activation(&event);
+        }
+    }
+
+    pub(super) fn active_game_alive(&self) -> bool {
+        query_process_activation(self.game_session.process_id()).is_some_and(|event| {
+            self.game_session
+                .matches_active_process(event.process_id, Some(event.start_time_unix_ms))
+        })
+    }
+
+    pub(super) fn recheck_foreground(&mut self) {
+        if self.game_hook.is_some()
+            && let Some(event) = foreground_activation()
+        {
+            self.handle_foreground_activation(&event);
+        }
+    }
+
+    pub(super) fn seek_game_replacement(&mut self) {
+        if self.game_tracking.replacement.is_some() {
+            return;
+        }
+        let Some(profile) = self.game_session.active_profile() else {
+            return;
+        };
+        let pid = self.game_session.process_id();
+        let matcher = self.game_matcher.clone();
+        let wake = self.tray_hwnd_raw;
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.game_tracking.retry_at = None;
+        if std::thread::Builder::new()
+            .name("PreySenseGameHandoff".to_owned())
+            .spawn(move || {
+                let candidate = find_replacement(pid, &matcher, &profile.id);
+                if tx.send(candidate).is_ok() {
+                    crate::tray_host::post_tray_wake(wake);
+                }
+            })
+            .is_ok()
+        {
+            // Handing off or ending the session drops the receiver and invalidates stale results.
+            self.game_tracking.replacement = Some(rx);
+        } else {
+            self.handle_game_process_exit(pid);
+        }
+    }
+
+    fn finish_game_replacement(&mut self, event: Option<ForegroundActivation>) {
+        let pid = self.game_session.process_id();
+        if let Some(event) = event
+            && let Some(matched) = self
+                .game_matcher
+                .match_executable(event.executable_path.to_str())
+            && self
+                .game_session
+                .active_profile()
+                .is_some_and(|p| p.id == matched.id)
+            && event.process_id != pid
+        {
+            self.handle_foreground_activation(&event);
+            if self.game_session.process_id() != pid {
+                return;
+            }
+        }
+        self.handle_game_process_exit(pid);
+    }
+
+    pub fn poll_game_events(&mut self) {
+        if self.suspended || self.session_restore_rx.is_some() {
+            return;
+        }
+        if self
+            .game_restore_at
+            .is_some_and(|due| due <= Instant::now())
+        {
+            self.game_restore_at = None;
+            self.handle_game_process_exit(self.game_session.process_id());
+        }
+        let Some(hook) = self.game_hook.as_mut() else {
+            return;
+        };
+        let exited = hook.take_exited_process();
+        let events = hook.drain();
+        self.process_game_events(events, exited, |event| {
+            query_process_activation(event.process_id).as_ref() == Some(event)
+        });
+        self.arm_game_wait();
+    }
+
+    fn process_game_events(
+        &mut self,
+        events: Vec<ForegroundActivation>,
+        exited: Option<(u32, i64)>,
+        live: impl Fn(&ForegroundActivation) -> bool,
+    ) {
+        // Prefer a queued handoff. A stale exit cannot end the new process, even
+        // if Windows has already recycled its PID.
+        for event in events {
+            if self
+                .game_matcher
+                .match_executable(event.executable_path.to_str())
+                .is_some()
+                && live(&event)
+            {
+                self.handle_foreground_activation(&event);
+            }
+        }
+        if self.game_restore_failures == 0
+            && let Some((pid, started)) = exited
+            && self.game_session.matches_active_process(pid, Some(started))
+        {
+            self.seek_game_replacement();
+        }
+        if let Some(event) = take_ready(&mut self.game_tracking.replacement) {
+            self.finish_game_replacement(event.filter(live));
+        }
+    }
+
+    fn arm_game_wait(&mut self) {
+        let Some(hook) = self.game_hook.as_mut() else {
+            return;
+        };
+        if self.game_restore_failures != 0
+            || !self.game_session.is_active()
+            || self.game_tracking.replacement.is_some()
+        {
+            hook.watch_process_exit(None);
+            return;
+        }
+        if self
+            .game_tracking
+            .retry_at
+            .is_some_and(|due| due > Instant::now())
+        {
+            return;
+        }
+        let pid = self.game_session.process_id();
+        if self
+            .game_session
+            .process_start_time_unix_ms()
+            .is_some_and(|started| hook.watch_process_exit(Some((pid, started))))
+        {
+            self.game_tracking.retry_at = None;
+        } else if !self.active_game_alive() {
+            self.seek_game_replacement();
+        } else if self.game_tracking.retry_at.is_none() {
+            self.game_tracking.retry_at = Some(Instant::now() + Duration::from_millis(250));
+        } else {
+            self.log
+                .logger()
+                .warn("Game exit wait unavailable. Restoring the saved settings.");
+            self.handle_game_process_exit(pid);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_host::tests::simulated_test_core;
+    use preysense_contracts::FanControlMode;
+    use preysense_core::games::GameSessionPhase;
+
+    fn fixture(enabled: bool) -> (AppRuntimeCore, PathBuf, ForegroundActivation) {
+        let (mut core, dir) = simulated_test_core("game_tracking");
+        core.state.active_mode = PowerMode::Balanced;
+        core.store
+            .update(|cfg| {
+                cfg.games.profiles.push(serde_json::from_value(serde_json::json!({
+                "Id": "alpha", "DisplayName": "Alpha", "ExecutablePath": r"C:\Games\Alpha.exe",
+                "RuntimeExecutables": [r"C:\Games\Child.exe"],
+                "Enabled": enabled, "PowerMode": PowerMode::Turbo.to_wmi_byte(),
+                "ApplyCpuLimits": true, "CpuPl1Watts": 100,
+                "ApplyFanOverride": true
+            })).unwrap());
+                cfg.games.profiles[0].fan_mode = FanControlMode::Custom;
+            })
+            .unwrap();
+        core.sync_game_watcher_lifecycle();
+        let event = ForegroundActivation {
+            process_id: 101,
+            start_time_unix_ms: 1_700_000_000_125,
+            executable_path: PathBuf::from(r"C:\Games\Alpha.exe"),
+        };
+        (core, dir, event)
+    }
+
+    #[test]
+    fn failed_custom_activation_restores_mode_and_cpu_without_claiming_fans() {
+        let (mut core, dir, event) = fixture(true);
+        let pl1 = core.backend.simulator().unwrap().cpu_pl1_watts;
+        core.backend.simulator_mut().unwrap().fail_next_ec_write = true;
+        core.handle_foreground_activation(&event);
+        assert_eq!(core.game_session.phase(), GameSessionPhase::Idle);
+        assert_eq!(core.state.active_mode, PowerMode::Balanced);
+        assert_eq!(core.backend.simulator().unwrap().cpu_pl1_watts, pl1);
+        assert_eq!(core.session_applied, Overrides::default());
+        assert!(!core.game_fans_pending);
+        core.shutdown();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn rejected_cpu_and_failed_mode_fan_recovery_retain_the_original_baseline() {
+        let (mut core, dir, event) = fixture(true);
+        let sim = core.backend.simulator_mut().unwrap();
+        sim.driver_loaded = false;
+        sim.fail_next_ec_write = true;
+        core.handle_foreground_activation(&event);
+        assert_eq!(
+            core.game_session.phase(),
+            GameSessionPhase::RecoveryRequired
+        );
+        assert_eq!(
+            core.game_session
+                .captured_global_config()
+                .unwrap()
+                .power_mode,
+            PowerMode::Balanced.to_wmi_byte()
+        );
+        assert_eq!(core.session_applied.fans, None);
+        assert!(core.game_fans_pending);
+        assert!(core.game_restore_at.is_some());
+        core.game_restore_at = Some(Instant::now());
+        core.poll_game_events();
+        assert_eq!(core.game_session.phase(), GameSessionPhase::Idle);
+        assert!(!core.game_fans_pending);
+        core.shutdown();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn rejected_edits_keep_the_live_game_and_previously_applied_settings() {
+        let (mut core, dir, event) = fixture(true);
+        core.handle_foreground_activation(&event);
+        let generation = core.game_session.generation();
+        let mut tuning = core
+            .store
+            .read(|cfg| GameTuning::read(&cfg.games.profiles[0]));
+        tuning.overrides.pl1 = Some(70);
+        tuning.overrides.fans = Some(FanControlMode::Max);
+        for save in [false, true] {
+            core.backend.simulator_mut().unwrap().fail_next_ec_write = true;
+            core.edit_game_tuning(
+                GameEdit {
+                    game_id: "alpha".into(),
+                    generation,
+                    tuning,
+                },
+                save,
+            );
+            assert!(core.game_session.accepts_commands(generation));
+            assert!(!core.game_session.has_temporary_overrides());
+            assert!(core.session_edit.is_none());
+            assert_eq!(core.backend.simulator().unwrap().cpu_pl1_watts, 100);
+            assert_eq!(
+                core.backend.simulator().unwrap().fan_mode,
+                FanControlMode::Custom
+            );
+            assert_eq!(
+                core.store.read(|cfg| cfg.games.profiles[0].cpu_pl1_watts),
+                Some(100)
+            );
+        }
+        core.shutdown();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn direct_launch_queued_exit_and_background_child_keep_one_baseline() {
+        let (mut core, dir, event) = fixture(true);
+        core.activate_launch_candidate("alpha", Some(event.clone()), || {
+            panic!("unexpected fallback")
+        });
+        let generation = core.game_session.generation();
+        let baseline = core.game_session.captured_global_config();
+        let mut child = event.clone();
+        child.executable_path = PathBuf::from(r"C:\Games\Child.exe");
+        child.start_time_unix_ms += 100;
+        core.process_game_events(
+            vec![child.clone()],
+            Some((event.process_id, event.start_time_unix_ms)),
+            |_| true,
+        );
+        assert!(core.game_tracking.replacement.is_none());
+        assert!(
+            !core
+                .game_session
+                .matches_active_process(event.process_id, Some(event.start_time_unix_ms))
+        );
+        assert!(
+            core.game_session
+                .matches_active_process(child.process_id, Some(child.start_time_unix_ms))
+        );
+        child.process_id += 1;
+        let (tx, rx) = mpsc::channel();
+        core.game_tracking.replacement = Some(rx);
+        tx.send(Some(child.clone())).unwrap();
+        core.process_game_events(Vec::new(), None, |_| true);
+        assert_eq!(core.game_session.process_id(), child.process_id);
+        assert_eq!(core.game_session.generation(), generation);
+        assert_eq!(core.game_session.captured_global_config(), baseline);
+        core.finish_game_replacement(None);
+        assert_eq!(core.game_session.phase(), GameSessionPhase::Idle);
+        assert_eq!(core.state.active_mode, PowerMode::Balanced);
+        core.shutdown();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn uri_fallback_and_untuned_detection_record_history_once_without_writes_to_hardware() {
+        let (mut core, dir, event) = fixture(false);
+        let generation = core.backend.simulator().unwrap().generation;
+        core.activate_launch_candidate("alpha", None, || Some(event.clone()));
+        let revision = core.store.revision();
+        assert_eq!(
+            core.store
+                .read(|cfg| cfg.games.profiles[0].last_played_utc.clone())
+                .as_deref(),
+            Some("2023-11-14T22:13:20.125Z")
+        );
+        core.handle_foreground_activation(&event);
+        assert_eq!(core.store.revision(), revision);
+        core.game_launched("alpha", None);
+        assert!(core.store.revision() > revision);
+        assert!(!core.game_session.is_active());
+        assert_eq!(core.backend.simulator().unwrap().generation, generation);
+        core.shutdown();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

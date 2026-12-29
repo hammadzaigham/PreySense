@@ -289,6 +289,9 @@
   <data name="GPU_power_limit_control_is_unavailable" xml:space="preserve">
     <value>GPU güç üst sınırı denetimi şu anda kullanılamıyor.</value>
   </data>
+  <data name="GPU_power_limit_control_is_unavailable_on_battery" xml:space="preserve">
+    <value>GPU güç üst sınırı denetimi pil gücündeyken kullanılamaz.</value>
+  </data>
   <data name="Game_Configuration" xml:space="preserve">
     <value>Oyun Yapılandırması</value>
   </data>
@@ -495,6 +498,15 @@
   </data>
   <data name="Overlay_Metric_Slots" xml:space="preserve">
     <value>Katman Metrik Yuvaları</value>
+  </data>
+  <data name="Overlay_Position" xml:space="preserve">
+    <value>Konum</value>
+  </data>
+  <data name="Overlay_Offset_X" xml:space="preserve">
+    <value>X Ofseti (px)</value>
+  </data>
+  <data name="Overlay_Offset_Y" xml:space="preserve">
+    <value>Y Ofseti (px)</value>
   </data>
   <data name="Overlay_Settings" xml:space="preserve">
     <value>Kaplama Ayarları</value>
@@ -1395,9 +1407,7 @@
     <value>Fan Hızı Düşüş Gecikmesi</value>
   </data>
   <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
-    <value>Yalnızca iGPU moduna geçmek güç tüketimini azaltmak için NVIDIA GPU'yu devre dışı bırakır.
-
-Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsiniz. Yeniden başlatma gerekmez.</value>
+    <value>Yalnızca iGPU moduna geçmek NVIDIA GPU'yu devre dışı bırakır.</value>
   </data>
   <data name="Diag_Label_DdsMux" xml:space="preserve">
     <value>DDS / BIOS MUX</value>
@@ -1724,6 +1734,18 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="GpuMode_ActiveAppsWarningNotice" xml:space="preserve">
     <value>Aşağıdaki uygulamalar kesintiye uğrayabilir:</value>
   </data>
+  <data name="GpuMode_RestartAuto" xml:space="preserve">
+    <value>Auto moduna geçip şimdi yeniden başlatılsın mı?</value>
+  </data>
+  <data name="GpuMode_RestartDgpuOnly" xml:space="preserve">
+    <value>dGPU Only moduna geçip şimdi yeniden başlatılsın mı?</value>
+  </data>
+  <data name="GpuMode_ApplyAndRestart" xml:space="preserve">
+    <value>Uygula ve şimdi yeniden başlat</value>
+  </data>
+  <data name="GpuMode_SwitchFailed" xml:space="preserve">
+    <value>PreySense GPU modu değişikliğini doğrulayamadı. Etkin ekranı kontrol edip yeniden deneyin.</value>
+  </data>
   <data name="GpuMode_IgpuOnly_ConfirmTitle" xml:space="preserve">
     <value>Yalnızca iGPU'ya geçilsin mi?</value>
   </data>
@@ -1782,6 +1804,7 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
     <value>Bu ön ayarı uygulamadan önce bağlı AC adaptörünün en az {0} W anma gücüne sahip olduğunu doğrulayın.</value>
   </data>
   <data name="Windows_Power_Mode" xml:space="preserve"><value>Windows güç modu</value></data>
+  <data name="Game_Override_Windows_Power_Mode" xml:space="preserve"><value>Windows güç modunu özelleştir</value></data>
   <data name="Windows_Power_Efficiency" xml:space="preserve"><value>En iyi güç verimliliği</value></data>
   <data name="Windows_Power_Performance" xml:space="preserve"><value>En iyi performans</value></data>
   <data name="Battery_Live_Information" xml:space="preserve"><value>Canlı pil bilgileri</value></data>
@@ -2031,6 +2054,9 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="CPU_Thermal_Limit" xml:space="preserve">
     <value>CPU Sıcaklık Sınırı [PROCHOT]</value>
   </data>
+  <data name="CPU_Thermal_Limit_Title" xml:space="preserve">
+    <value>CPU Sıcaklık Sınırı</value>
+  </data>
   <data name="CPU_Thermal_Limit_Target" xml:space="preserve">
     <value>PROCHOT</value>
   </data>
@@ -2038,7 +2064,7 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
     <value>PROCHOT: {0}</value>
   </data>
   <data name="CPU_Thermal_Limit_Tj_Max_0" xml:space="preserve">
-    <value>Tj-Max: {0}</value>
+    <value>Tj-Max {0}</value>
   </data>
   <data name="CPU_Thermal_Limit_Read_Only" xml:space="preserve">
     <value>Bu bellenimde CPU sıcaklık sınırı salt okunurdur.</value>
@@ -3089,5 +3115,75 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   </data>
   <data name="Lighting_Fx_typing_splash" xml:space="preserve">
     <value>Sıçrama</value>
+  </data>
+  <data name="Confirmation_Notice" xml:space="preserve">
+    <value>Bildirim</value>
+  </data>
+  <data name="Confirmation_Warning_Items" xml:space="preserve">
+    <value>Uyarı öğeleri</value>
+  </data>
+  <data name="Diag_Configured_Adapter_Limit" xml:space="preserve">
+    <value>Yapılandırılan Adaptör Sınırı</value>
+  </data>
+  <data name="Diag_Configured_Brightness" xml:space="preserve">
+    <value>Yapılandırılan Parlaklık</value>
+  </data>
+  <data name="Diag_Cpu_Boost_Policy" xml:space="preserve">
+    <value>CPU Hızlandırma İlkesi</value>
+  </data>
+  <data name="Diag_Ec_Brightness" xml:space="preserve">
+    <value>EC Parlaklığı</value>
+  </data>
+  <data name="Diag_Ec_Requested" xml:space="preserve">
+    <value>EC İstenen</value>
+  </data>
+  <data name="Hotkey_Already_Assigned_Format" xml:space="preserve">
+    <value>{0} kısayolu zaten {1} için atanmış.</value>
+  </data>
+  <data name="Hotkey_Invalid_Combination" xml:space="preserve">
+    <value>Geçersiz kısayol bileşimi (F12, Win+G veya yalnızca Shift içeren metin tuşları ayrılmıştır).</value>
+  </data>
+  <data name="Hotkey_Key_Chord_Format" xml:space="preserve">
+    <value>{0} Tuşu + {1}</value>
+  </data>
+  <data name="Hotkey_Key_Format" xml:space="preserve">
+    <value>{0} Tuşu</value>
+  </data>
+  <data name="Hotkey_Predator_Chord_Swapped" xml:space="preserve">
+    <value>Predator kısayolu güncellendi (çakışan tuş değiştirildi).</value>
+  </data>
+  <data name="Hotkey_Predator_Key_Unsupported" xml:space="preserve">
+    <value>Desteklenmeyen Predator kısayol tuşu.</value>
+  </data>
+  <data name="Lighting_Brightness" xml:space="preserve">
+    <value>Aydınlatma Parlaklığı</value>
+  </data>
+  <data name="Lighting_Fn_Brightness_Sync" xml:space="preserve">
+    <value>Fn Parlaklık Eşitleme</value>
+  </data>
+  <data name="Personalization_Backdrop_Fallback" xml:space="preserve">
+    <value>Acrylic/Mica için Windows 11 22H2+ (yapı 22621+) gerekir. Düz arka plan kullanılıyor.</value>
+  </data>
+  <data name="Personalization_Boot" xml:space="preserve">
+    <value>Başlangıç</value>
+  </data>
+  <data name="Personalization_Boot_Animation_Sound" xml:space="preserve">
+    <value>Açılış Animasyonu ve Sesi</value>
+  </data>
+  <data name="Personalization_Boot_Logo" xml:space="preserve">
+    <value>Açılış Logosu</value>
+  </data>
+  <data name="Personalization_Boot_Logo_Tooltip_Format" xml:space="preserve">
+    <value>JPEG veya GIF, en fazla {0} × {1} px
+Maks. 35 MB, 32-bit altı renk</value>
+  </data>
+  <data name="Personalization_Window_Backdrop" xml:space="preserve">
+    <value>Pencere Arka Planı</value>
+  </data>
+  <data name="Theme_Low_Contrast_Warning" xml:space="preserve">
+    <value>Metin ve yüzey renkleri arasında düşük kontrast.</value>
+  </data>
+  <data name="Working_Directory_Default_Placeholder" xml:space="preserve">
+    <value>Varsayılan (yürütülebilir dosya klasörü)</value>
   </data>
 </root>

@@ -289,6 +289,9 @@
   <data name="GPU_power_limit_control_is_unavailable" xml:space="preserve">
     <value>Le réglage du plafond de puissance GPU est indisponible.</value>
   </data>
+  <data name="GPU_power_limit_control_is_unavailable_on_battery" xml:space="preserve">
+    <value>Le réglage du plafond de puissance GPU est indisponible sur batterie.</value>
+  </data>
   <data name="Game_Configuration" xml:space="preserve">
     <value>Configuration du jeu</value>
   </data>
@@ -495,6 +498,15 @@
   </data>
   <data name="Overlay_Metric_Slots" xml:space="preserve">
     <value>Emplacements de mesures</value>
+  </data>
+  <data name="Overlay_Position" xml:space="preserve">
+    <value>Position</value>
+  </data>
+  <data name="Overlay_Offset_X" xml:space="preserve">
+    <value>Décalage X (px)</value>
+  </data>
+  <data name="Overlay_Offset_Y" xml:space="preserve">
+    <value>Décalage Y (px)</value>
   </data>
   <data name="Overlay_Settings" xml:space="preserve">
     <value>Paramètres de superposition</value>
@@ -1395,9 +1407,7 @@
     <value>Délai de baisse des ventilateurs</value>
   </data>
   <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
-    <value>Passer en iGPU seul désactive le GPU NVIDIA pour réduire la consommation d'énergie.
-
-Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarrage n'est requis.</value>
+    <value>Passer en iGPU seul désactive le GPU NVIDIA.</value>
   </data>
   <data name="Diag_Label_DdsMux" xml:space="preserve">
     <value>DDS / MUX BIOS</value>
@@ -1724,6 +1734,18 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="GpuMode_ActiveAppsWarningNotice" xml:space="preserve">
     <value>Les applications suivantes peuvent être interrompues :</value>
   </data>
+  <data name="GpuMode_RestartAuto" xml:space="preserve">
+    <value>Passer en mode Auto et redémarrer maintenant ?</value>
+  </data>
+  <data name="GpuMode_RestartDgpuOnly" xml:space="preserve">
+    <value>Passer en mode dGPU Only et redémarrer maintenant ?</value>
+  </data>
+  <data name="GpuMode_ApplyAndRestart" xml:space="preserve">
+    <value>Appliquer et redémarrer maintenant</value>
+  </data>
+  <data name="GpuMode_SwitchFailed" xml:space="preserve">
+    <value>PreySense n’a pas pu confirmer le changement de mode GPU. Vérifiez l’écran actif et réessayez.</value>
+  </data>
   <data name="GpuMode_IgpuOnly_ConfirmTitle" xml:space="preserve">
     <value>Passer en iGPU seul ?</value>
   </data>
@@ -1782,6 +1804,7 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
     <value>Avant d’appliquer ce préréglage, confirmez que la puissance nominale de l’adaptateur secteur connecté est d’au moins {0} W.</value>
   </data>
   <data name="Windows_Power_Mode" xml:space="preserve"><value>Mode d’alimentation Windows</value></data>
+  <data name="Game_Override_Windows_Power_Mode" xml:space="preserve"><value>Personnaliser le mode d’alimentation Windows</value></data>
   <data name="Windows_Power_Efficiency" xml:space="preserve"><value>Meilleure efficacité énergétique</value></data>
   <data name="Windows_Power_Performance" xml:space="preserve"><value>Performances optimales</value></data>
   <data name="Battery_Live_Information" xml:space="preserve"><value>Données de batterie en direct</value></data>
@@ -2031,6 +2054,9 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="CPU_Thermal_Limit" xml:space="preserve">
     <value>Limite thermique du CPU [PROCHOT]</value>
   </data>
+  <data name="CPU_Thermal_Limit_Title" xml:space="preserve">
+    <value>Limite thermique du CPU</value>
+  </data>
   <data name="CPU_Thermal_Limit_Target" xml:space="preserve">
     <value>PROCHOT</value>
   </data>
@@ -2038,7 +2064,7 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
     <value>PROCHOT: {0}</value>
   </data>
   <data name="CPU_Thermal_Limit_Tj_Max_0" xml:space="preserve">
-    <value>Tj-Max : {0}</value>
+    <value>Tj-Max {0}</value>
   </data>
   <data name="CPU_Thermal_Limit_Read_Only" xml:space="preserve">
     <value>La limite thermique du CPU est en lecture seule sur ce micrologiciel.</value>
@@ -3089,5 +3115,75 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   </data>
   <data name="Lighting_Fx_typing_splash" xml:space="preserve">
     <value>Éclaboussure</value>
+  </data>
+  <data name="Confirmation_Notice" xml:space="preserve">
+    <value>Avis</value>
+  </data>
+  <data name="Confirmation_Warning_Items" xml:space="preserve">
+    <value>Éléments d'avertissement</value>
+  </data>
+  <data name="Diag_Configured_Adapter_Limit" xml:space="preserve">
+    <value>Limite configurée de l'adaptateur</value>
+  </data>
+  <data name="Diag_Configured_Brightness" xml:space="preserve">
+    <value>Luminosité configurée</value>
+  </data>
+  <data name="Diag_Cpu_Boost_Policy" xml:space="preserve">
+    <value>Stratégie de boost CPU</value>
+  </data>
+  <data name="Diag_Ec_Brightness" xml:space="preserve">
+    <value>Luminosité EC</value>
+  </data>
+  <data name="Diag_Ec_Requested" xml:space="preserve">
+    <value>Demandé par l'EC</value>
+  </data>
+  <data name="Hotkey_Already_Assigned_Format" xml:space="preserve">
+    <value>Le raccourci {0} est déjà attribué à {1}.</value>
+  </data>
+  <data name="Hotkey_Invalid_Combination" xml:space="preserve">
+    <value>Combinaison de raccourci non valide (F12, Win+G ou touches texte avec Maj seul sont réservées).</value>
+  </data>
+  <data name="Hotkey_Key_Chord_Format" xml:space="preserve">
+    <value>Touche {0} + {1}</value>
+  </data>
+  <data name="Hotkey_Key_Format" xml:space="preserve">
+    <value>Touche {0}</value>
+  </data>
+  <data name="Hotkey_Predator_Chord_Swapped" xml:space="preserve">
+    <value>Combinaison Predator mise à jour (touche en conflit échangée).</value>
+  </data>
+  <data name="Hotkey_Predator_Key_Unsupported" xml:space="preserve">
+    <value>Touche de combinaison Predator non prise en charge.</value>
+  </data>
+  <data name="Lighting_Brightness" xml:space="preserve">
+    <value>Luminosité de l'éclairage</value>
+  </data>
+  <data name="Lighting_Fn_Brightness_Sync" xml:space="preserve">
+    <value>Synchronisation de luminosité Fn</value>
+  </data>
+  <data name="Personalization_Backdrop_Fallback" xml:space="preserve">
+    <value>Acrylic/Mica nécessite Windows 11 22H2+ (build 22621+). Utilisation du fond uni.</value>
+  </data>
+  <data name="Personalization_Boot" xml:space="preserve">
+    <value>Démarrage</value>
+  </data>
+  <data name="Personalization_Boot_Animation_Sound" xml:space="preserve">
+    <value>Animation et son de démarrage</value>
+  </data>
+  <data name="Personalization_Boot_Logo" xml:space="preserve">
+    <value>Logo de démarrage</value>
+  </data>
+  <data name="Personalization_Boot_Logo_Tooltip_Format" xml:space="preserve">
+    <value>JPEG ou GIF, jusqu'à {0} × {1} px
+Max 35 MB, moins de 32-bit de couleur</value>
+  </data>
+  <data name="Personalization_Window_Backdrop" xml:space="preserve">
+    <value>Arrière-plan de la fenêtre</value>
+  </data>
+  <data name="Theme_Low_Contrast_Warning" xml:space="preserve">
+    <value>Contraste faible entre les couleurs du texte et de la surface.</value>
+  </data>
+  <data name="Working_Directory_Default_Placeholder" xml:space="preserve">
+    <value>Par défaut (dossier de l'exécutable)</value>
   </data>
 </root>

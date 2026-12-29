@@ -1,0 +1,128 @@
+{
+  "preset_version": 1,
+  "id": "04-frametime-lab",
+  "name": "Frametime Lab",
+  "category": "Graph",
+  "description": "Auto-scaling frame-time graph for stutter and pacing inspection.",
+  "size_dip": {
+    "width": 352,
+    "height": 176
+  },
+  "anchor": "top_left",
+  "margin_dip": 14,
+  "theme_id": "studio",
+  "font_family": "Segoe UI",
+  "font_fallback": "Arial",
+  "background": true,
+  "corner_radius_dip": 8,
+  "unavailable_policy": "dash",
+  "elements": [
+    {
+      "kind": "text",
+      "x": 13,
+      "y": 10,
+      "color": "muted",
+      "text": "FPS",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 13,
+      "y": 24,
+      "color": "accent",
+      "metric": "fps",
+      "size": 23,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": false
+    },
+    {
+      "kind": "text",
+      "x": 115,
+      "y": 10,
+      "color": "muted",
+      "text": "1% LOW",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 115,
+      "y": 24,
+      "color": "text",
+      "metric": "fps_1low",
+      "size": 23,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": false
+    },
+    {
+      "kind": "text",
+      "x": 229,
+      "y": 10,
+      "color": "muted",
+      "text": "FRAME TIME",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 229,
+      "y": 24,
+      "color": "text",
+      "metric": "frame_ms",
+      "size": 23,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "text",
+      "x": 13,
+      "y": 64,
+      "color": "muted",
+      "text": "FRAME TIME",
+      "size": 9,
+      "weight": "semibold",
+      "align": "left"
+    },
+    {
+      "kind": "text",
+      "x": 278,
+      "y": 64,
+      "color": "muted",
+      "text": "AVG",
+      "size": 9,
+      "weight": "semibold",
+      "align": "right"
+    },
+    {
+      "kind": "metric",
+      "x": 339,
+      "y": 64,
+      "color": "text",
+      "metric": "frame_ms_avg",
+      "size": 9,
+      "weight": "semibold",
+      "align": "right",
+      "show_unit": true
+    },
+    {
+      "kind": "graph",
+      "x": 13,
+      "y": 81,
+      "color": "accent",
+      "w": 326,
+      "h": 82,
+      "metric": "frame_ms",
+      "min": 0,
+      "max": 16,
+      "target": 0,
+      "history_seconds": 15
+    }
+  ]
+}

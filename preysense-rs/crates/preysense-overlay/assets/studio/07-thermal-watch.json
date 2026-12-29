@@ -1,0 +1,127 @@
+{
+  "preset_version": 1,
+  "id": "07-thermal-watch",
+  "name": "Thermal Watch",
+  "category": "Laptop",
+  "description": "Monitor laptop cooling and power during fan tuning.",
+  "size_dip": {
+    "width": 326,
+    "height": 120
+  },
+  "anchor": "top_left",
+  "margin_dip": 14,
+  "theme_id": "amber",
+  "font_family": "Segoe UI",
+  "font_fallback": "Arial",
+  "background": true,
+  "corner_radius_dip": 8,
+  "unavailable_policy": "dash",
+  "elements": [
+    {
+      "kind": "text",
+      "x": 12,
+      "y": 22,
+      "color": "cpu",
+      "text": "CPU",
+      "size": 12,
+      "weight": "semibold",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 58,
+      "y": 12,
+      "color": "cpu",
+      "metric": "cpu_temp",
+      "size": 24,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "metric",
+      "x": 210,
+      "y": 21,
+      "color": "text",
+      "metric": "cpu_power",
+      "size": 14,
+      "weight": "semibold",
+      "align": "right",
+      "show_unit": true
+    },
+    {
+      "kind": "metric",
+      "x": 313,
+      "y": 21,
+      "color": "text",
+      "metric": "cpu_fan",
+      "size": 14,
+      "weight": "semibold",
+      "align": "right",
+      "show_unit": true
+    },
+    {
+      "kind": "bar",
+      "x": 12,
+      "y": 48,
+      "color": "cpu",
+      "w": 302,
+      "h": 5,
+      "metric": "cpu_temp",
+      "max": 110
+    },
+    {
+      "kind": "text",
+      "x": 12,
+      "y": 77,
+      "color": "gpu",
+      "text": "GPU",
+      "size": 12,
+      "weight": "semibold",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 58,
+      "y": 67,
+      "color": "gpu",
+      "metric": "gpu_temp",
+      "size": 24,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "metric",
+      "x": 210,
+      "y": 76,
+      "color": "text",
+      "metric": "gpu_power",
+      "size": 14,
+      "weight": "semibold",
+      "align": "right",
+      "show_unit": true
+    },
+    {
+      "kind": "metric",
+      "x": 313,
+      "y": 76,
+      "color": "text",
+      "metric": "gpu_fan",
+      "size": 14,
+      "weight": "semibold",
+      "align": "right",
+      "show_unit": true
+    },
+    {
+      "kind": "bar",
+      "x": 12,
+      "y": 103,
+      "color": "gpu",
+      "w": 302,
+      "h": 5,
+      "metric": "gpu_temp",
+      "max": 110
+    }
+  ]
+}

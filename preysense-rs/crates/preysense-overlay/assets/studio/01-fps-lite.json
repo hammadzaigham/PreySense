@@ -1,0 +1,53 @@
+{
+  "preset_version": 1,
+  "id": "01-fps-lite",
+  "name": "FPS Lite",
+  "category": "Minimal",
+  "description": "One-glance FPS and frametime with no GPU sensor demand.",
+  "size_dip": {
+    "width": 142,
+    "height": 64
+  },
+  "anchor": "top_left",
+  "margin_dip": 14,
+  "theme_id": "minimal",
+  "font_family": "Segoe UI",
+  "font_fallback": "Arial",
+  "background": true,
+  "corner_radius_dip": 8,
+  "unavailable_policy": "dash",
+  "elements": [
+    {
+      "kind": "text",
+      "x": 12,
+      "y": 7,
+      "color": "muted",
+      "text": "FRAMES / SEC",
+      "size": 8,
+      "weight": "semibold",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 12,
+      "y": 19,
+      "color": "accent",
+      "metric": "fps",
+      "size": 28,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": false
+    },
+    {
+      "kind": "metric",
+      "x": 130,
+      "y": 36,
+      "color": "text",
+      "metric": "frame_ms",
+      "size": 11,
+      "weight": "semibold",
+      "align": "right",
+      "show_unit": true
+    }
+  ]
+}

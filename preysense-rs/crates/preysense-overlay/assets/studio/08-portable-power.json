@@ -1,0 +1,94 @@
+{
+  "preset_version": 1,
+  "id": "08-portable-power",
+  "name": "Portable Power",
+  "category": "Laptop",
+  "description": "Battery-first view; does not demand GPU metrics.",
+  "size_dip": {
+    "width": 258,
+    "height": 113
+  },
+  "anchor": "top_right",
+  "margin_dip": 14,
+  "theme_id": "carbon",
+  "font_family": "Segoe UI",
+  "font_fallback": "Arial",
+  "background": true,
+  "corner_radius_dip": 8,
+  "unavailable_policy": "dash",
+  "elements": [
+    {
+      "kind": "text",
+      "x": 12,
+      "y": 10,
+      "color": "muted",
+      "text": "ON BATTERY",
+      "size": 9,
+      "weight": "semibold",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 12,
+      "y": 24,
+      "color": "accent",
+      "metric": "battery_percent",
+      "size": 27,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "bar",
+      "x": 12,
+      "y": 60,
+      "color": "accent",
+      "w": 234,
+      "h": 5,
+      "metric": "battery_percent",
+      "max": 100
+    },
+    {
+      "kind": "text",
+      "x": 12,
+      "y": 76,
+      "color": "muted",
+      "text": "DISCHARGE",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 12,
+      "y": 88,
+      "color": "text",
+      "metric": "battery_discharge",
+      "size": 13,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "text",
+      "x": 146,
+      "y": 76,
+      "color": "muted",
+      "text": "FPS",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 146,
+      "y": 88,
+      "color": "text",
+      "metric": "fps",
+      "size": 13,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": false
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/preysense-defs",
+    "crates/preysense-contracts",
+    "crates/preysense-platform",
+    "crates/preysense-config",
+    "crates/preysense-i18n",
+    "crates/preysense-driver",
+    "crates/preysense-gpu",
+    "crates/preysense-core",
+    "crates/preysense-lighting",
+    "crates/preysense-overlay",
+    "crates/preysense-ui",
+    "crates/preysense-app",
+]
+
+[workspace.package]
+version = "4.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+authors = ["Hammad Ahmed", "aaronparayil", "PreySense contributors"]
+
+[workspace.dependencies]
+# Internal crates
+preysense-defs = { path = "crates/preysense-defs" }
+preysense-contracts = { path = "crates/preysense-contracts" }
+preysense-platform = { path = "crates/preysense-platform" }
+preysense-config = { path = "crates/preysense-config" }
+preysense-i18n = { path = "crates/preysense-i18n" }
+preysense-driver = { path = "crates/preysense-driver" }
+preysense-gpu = { path = "crates/preysense-gpu" }
+preysense-core = { path = "crates/preysense-core" }
+preysense-lighting = { path = "crates/preysense-lighting" }
+preysense-overlay = { path = "crates/preysense-overlay" }
+preysense-ui = { path = "crates/preysense-ui" }
+
+# Minimal vetted external dependencies (coordinator-managed)
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+thiserror = "2.0.24"
+base64 = "0.23.1"
+flate2 = "1.1.11"
+quick-xml = "0.43.0"
+windows-core = "0.101.0"
+windows = { version = "0.101.0", default-features = false }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = "warn"
+undocumented_unsafe_blocks = "warn"
+
+# Keep unwinding enabled (default) so explicit transactional cleanup and FFI
+# catch_unwind boundaries remain sound. Do NOT switch to panic = "abort".
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "unwind"
