@@ -649,6 +649,7 @@ impl HwViewSurface for LightingSettingsView {
                     off_text: None,
                     state: InteractionState {
                         hovered: self.hovered_fn_device == Some(device),
+                        pressed: self.pressed_fn_device == Some(device),
                         ..Default::default()
                     },
                     automation_id: aid.to_string(),
@@ -913,6 +914,11 @@ impl HwViewSurface for LightingSettingsView {
 
     fn handle_key_down(&mut self, vk: u16, _ctx: &HwViewContext) -> bool {
         if !self.hex_input.focused {
+            if vk == 0x1B {
+                self.pending_actions
+                    .push(HwViewAction::CloseWindow(WindowSurfaceId::LightingSettings));
+                return true;
+            }
             return false;
         }
         match vk {

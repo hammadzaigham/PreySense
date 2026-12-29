@@ -11,7 +11,7 @@
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use preysense_config::themes::{
     ApplicationPalette, DEFAULT_APPLICATION_THEME, application_palette, is_rgb_hex,
@@ -205,8 +205,6 @@ const BOOT_LOGO_POLL_INTERVAL: Duration = Duration::from_millis(16);
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct BootLogoFileStamp {
     path: PathBuf,
-    file_len: u64,
-    mtime: Option<SystemTime>,
     target_w_px: u32,
     target_h_px: u32,
 }
@@ -322,36 +320,24 @@ impl BootLogoPreviewCache {
         };
         let target_w_px = target_w_px.max(1);
         let target_h_px = target_h_px.max(1);
-        let stamp = match std::fs::metadata(path) {
-            Ok(meta) if meta.is_file() => BootLogoFileStamp {
-                path: path.to_path_buf(),
-                file_len: meta.len(),
-                mtime: meta.modified().ok(),
-                target_w_px,
-                target_h_px,
-            },
-            _ => {
-                let missing = BootLogoFileStamp {
-                    path: path.to_path_buf(),
-                    file_len: 0,
-                    mtime: None,
-                    target_w_px,
-                    target_h_px,
-                };
-                self.slot = BootLogoDecodeSlot::Failed { stamp: missing };
-                return;
-            }
-        };
+        let key = (path.to_path_buf(), target_w_px, target_h_px);
         let matches_current = match &self.slot {
             BootLogoDecodeSlot::Empty => false,
             BootLogoDecodeSlot::Decoding { stamp: cur, .. }
             | BootLogoDecodeSlot::Ready { stamp: cur, .. }
-            | BootLogoDecodeSlot::Failed { stamp: cur } => cur == &stamp,
+            | BootLogoDecodeSlot::Failed { stamp: cur } => {
+                cur.path == key.0 && cur.target_w_px == key.1 && cur.target_h_px == key.2
+            }
         };
         if matches_current {
             return;
         }
-        if !is_supported_boot_logo_extension(path) {
+        let stamp = BootLogoFileStamp {
+            path: key.0,
+            target_w_px: key.1,
+            target_h_px: key.2,
+        };
+        if !is_supported_boot_logo_extension(&stamp.path) {
             self.slot = BootLogoDecodeSlot::Failed { stamp };
             return;
         }
@@ -367,7 +353,12 @@ impl BootLogoPreviewCache {
         let spawn_res = std::thread::Builder::new()
             .name("boot-logo-preview".to_owned())
             .spawn(move || {
-                let decoded = decode_boot_logo_frame(&worker_path, target_w_px, target_h_px);
+                let decoded = match std::fs::metadata(&worker_path) {
+                    Ok(meta) if meta.is_file() => {
+                        decode_boot_logo_frame(&worker_path, target_w_px, target_h_px)
+                    }
+                    _ => None,
+                };
                 if let Ok(mut guard) = worker_result.lock() {
                     *guard = Some(decoded);
                 }

@@ -453,7 +453,7 @@ impl DashboardView {
         );
         let pipe_w = canvas
             .text_cache_mut()
-            .measure_text("|", &fmt, inner_w + 64.0, rect.height, None)?
+            .measure_text("|", &fmt, 4096.0, rect.height, None)?
             .width;
         let seg_w = |c: &mut Canvas<'_>, s: &str| -> f32 {
             if s.is_empty() {
@@ -461,7 +461,7 @@ impl DashboardView {
             }
             let marked = format!("{s}|");
             c.text_cache_mut()
-                .measure_text(&marked, &fmt, inner_w + 64.0, rect.height, None)
+                .measure_text(&marked, &fmt, 4096.0, rect.height, None)
                 .map(|m| (m.width - pipe_w).max(0.0))
                 .unwrap_or(0.0)
         };
@@ -548,7 +548,7 @@ impl DashboardView {
         let full = format!("{prefix}{first_text}{sep}{second_text}");
         let pipe_w = canvas
             .text_cache_mut()
-            .measure_text("|", &fmt, inner_w + 64.0, rect.height, None)?
+            .measure_text("|", &fmt, 4096.0, rect.height, None)?
             .width;
         let seg_w = |c: &mut Canvas<'_>, s: &str| -> f32 {
             if s.is_empty() {
@@ -556,7 +556,7 @@ impl DashboardView {
             }
             let marked = format!("{s}|");
             c.text_cache_mut()
-                .measure_text(&marked, &fmt, inner_w + 64.0, rect.height, None)
+                .measure_text(&marked, &fmt, 4096.0, rect.height, None)
                 .map(|m| (m.width - pipe_w).max(0.0))
                 .unwrap_or(0.0)
         };
@@ -2236,10 +2236,24 @@ impl NativeView for DashboardView {
                     .map(|(i, _)| i)
                     .collect();
                 if !enabled_indices.is_empty() {
+                    let reverse = crate::views_hw::common::is_shift_held();
                     let next_pos = self
                         .focused_index
                         .and_then(|cur| enabled_indices.iter().position(|&idx| idx == cur))
-                        .map_or(0, |pos| (pos + 1) % enabled_indices.len());
+                        .map_or(
+                            if reverse {
+                                enabled_indices.len() - 1
+                            } else {
+                                0
+                            },
+                            |pos| {
+                                if reverse {
+                                    (pos + enabled_indices.len() - 1) % enabled_indices.len()
+                                } else {
+                                    (pos + 1) % enabled_indices.len()
+                                }
+                            },
+                        );
                     self.focused_index = Some(enabled_indices[next_pos]);
                 }
                 Vec::new()

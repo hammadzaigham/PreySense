@@ -6824,7 +6824,10 @@ impl AppRuntimeCore {
                     if self.preview_monitor.as_ref() == Some(display_id)
                         && self.state.pending_refresh_rate_hz == Some(*refresh_hz)
                     {
-                        self.revert_pending_refresh_rate();
+                        self.clear_or_revert_pending_refresh_rate(matches!(
+                            outcome,
+                            O::Partial { .. }
+                        ));
                     }
                 }
             }
@@ -8522,8 +8525,10 @@ impl AppRuntimeCore {
                         .logger()
                         .warn(&format!("Failed to reset configuration to defaults: {err}"));
                 }
+                if !self.startup_query_is_write {
+                    self.run_on_startup_rollback = Some(self.run_on_startup);
+                }
                 self.run_on_startup = false;
-                self.run_on_startup_rollback = None;
                 self.startup_query_is_write = true;
                 self.pending_charge_limit = None;
                 self.pending_usb_cutoff = None;
@@ -11912,15 +11917,22 @@ impl AppRuntimeCore {
     }
 
     fn revert_pending_refresh_rate(&mut self) {
+        self.clear_or_revert_pending_refresh_rate(true);
+    }
+
+    fn clear_or_revert_pending_refresh_rate(&mut self, revert_hardware: bool) {
         let target = self.previous_refresh_rate_hz.take();
         let selected = self.state.pending_refresh_rate_hz.take();
+        let monitor = self.preview_monitor.take();
         self.refresh_confirm_deadline = None;
         self.active_modal = ActiveModalKind::Generic;
-        if let (Some(prev_hz), Some(hz), Some(monitor)) =
-            (target, selected, self.preview_monitor.take())
-        {
+        if let Some(prev_hz) = target {
             self.accepted_refresh_rate_hz = Some(prev_hz);
-            self.write_display_refresh(monitor, prev_hz, hz);
+            if revert_hardware
+                && let (Some(hz), Some(monitor)) = (selected, monitor)
+            {
+                self.write_display_refresh(monitor, prev_hz, hz);
+            }
         }
         self.windows.close_surface(
             WindowSurfaceId::CustomModalDialog,
@@ -11967,8 +11979,12 @@ impl AppRuntimeCore {
             HardwareBackendSlot::Production { runtime, .. } => runtime.is_locally_owned(),
             HardwareBackendSlot::Simulator(_) => true,
         };
-        if can_restore_game && self.game_session.is_active() {
-            let _ = self.restore_active_game_session();
+        if self.game_session.is_active() {
+            if can_restore_game {
+                let _ = self.restore_active_game_session();
+            } else {
+                self.restore_os_game_overrides_on_shutdown();
+            }
         }
         self.shut_down = true;
         self.mode_policy = None;

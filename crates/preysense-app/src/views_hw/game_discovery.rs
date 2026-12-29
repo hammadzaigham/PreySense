@@ -93,6 +93,7 @@ pub struct GameDiscoveryView {
     pressed_browse: bool,
     hovered_browse: bool,
     hovered_candidate: Option<usize>,
+    pressed_candidate: Option<usize>,
     motion: MotionEngine,
     status_kind: DiscoveryStatus,
     last_auto_status: String,
@@ -124,6 +125,7 @@ impl GameDiscoveryView {
             pressed_browse: false,
             hovered_browse: false,
             hovered_candidate: None,
+            pressed_candidate: None,
             motion: MotionEngine::default(),
             status_kind: DiscoveryStatus::Ready,
             last_auto_status: ready,
@@ -627,25 +629,7 @@ impl HwViewSurface for GameDiscoveryView {
         let idx = (rel_y / CANDIDATE_ROW_STRIDE_DIP).floor() as usize;
         let offset_in_stride = rel_y - idx as f32 * CANDIDATE_ROW_STRIDE_DIP;
         if idx < self.candidates.len() && offset_in_stride <= CANDIDATE_ROW_HEIGHT_DIP {
-            let prev_checked = Some(self.candidates[idx].selected);
-            self.toggle_candidate(idx);
-            let next_checked = Some(self.candidates[idx].selected);
-            let cb = Checkbox {
-                label: String::new(),
-                checked: next_checked,
-                state: InteractionState {
-                    hovered: self.hovered_candidate == Some(idx),
-                    ..Default::default()
-                },
-                automation_id: String::new(),
-            };
-            cb.animate_toggle(
-                &mut self.motion,
-                0x5100 + idx as u64,
-                prev_checked,
-                &_ctx.theme,
-                std::time::Instant::now(),
-            );
+            self.pressed_candidate = Some(idx);
             return true;
         }
         false
@@ -660,6 +644,44 @@ impl HwViewSurface for GameDiscoveryView {
     ) -> bool {
         if button != MouseButton::Left {
             return false;
+        }
+        if let Some(pressed_idx) = self.pressed_candidate.take() {
+            let list_rect = self.candidate_list_rect(bounds);
+            if list_rect.contains(pt) {
+                let content_h = self.candidate_content_height();
+                let max_scroll = (content_h - list_rect.height).max(0.0);
+                let sy = self.scroll.scroll_y.clamp(0.0, max_scroll);
+                let rel_y = pt.y - list_rect.y - CANDIDATE_LIST_PAD_V_DIP + sy;
+                if rel_y >= 0.0 {
+                    let idx = (rel_y / CANDIDATE_ROW_STRIDE_DIP).floor() as usize;
+                    let offset_in_stride = rel_y - idx as f32 * CANDIDATE_ROW_STRIDE_DIP;
+                    if idx == pressed_idx
+                        && idx < self.candidates.len()
+                        && offset_in_stride <= CANDIDATE_ROW_HEIGHT_DIP
+                    {
+                        let prev_checked = Some(self.candidates[idx].selected);
+                        self.toggle_candidate(idx);
+                        let next_checked = Some(self.candidates[idx].selected);
+                        let cb = Checkbox {
+                            label: String::new(),
+                            checked: next_checked,
+                            state: InteractionState {
+                                hovered: self.hovered_candidate == Some(idx),
+                                ..Default::default()
+                            },
+                            automation_id: String::new(),
+                        };
+                        cb.animate_toggle(
+                            &mut self.motion,
+                            0x5100 + idx as u64,
+                            prev_checked,
+                            &_ctx.theme,
+                            std::time::Instant::now(),
+                        );
+                    }
+                }
+            }
+            return true;
         }
         if self.pressed_browse {
             self.pressed_browse = false;
@@ -697,6 +719,7 @@ impl HwViewSurface for GameDiscoveryView {
         self.hovered_browse = false;
         self.pressed_browse = false;
         self.hovered_candidate = None;
+        self.pressed_candidate = None;
         self.motion.clear_all();
     }
 
@@ -999,17 +1022,23 @@ mod tests {
         );
         assert_eq!(visible.end, 25);
 
-        // Clicking the bottom-most visible row toggles candidate #24 (not row #0).
+        // Pressing on row #24 and dragging away cancels without toggling; releasing on row #24 toggles it.
         let row24_y = list_rect.y + CANDIDATE_LIST_PAD_V_DIP + 24.0 * CANDIDATE_ROW_STRIDE_DIP
             - view.scroll.scroll_y
             + 10.0;
         let ctx = HwViewContext::default();
-        assert!(view.handle_pointer_down(
-            DipPoint::new(list_rect.x + 24.0, row24_y),
+        let row24_pt = DipPoint::new(list_rect.x + 24.0, row24_y);
+        assert!(view.handle_pointer_down(row24_pt, MouseButton::Left, bounds, &ctx));
+        assert!(view.candidates[24].selected);
+        assert!(view.handle_pointer_up(
+            DipPoint::new(list_rect.x + 24.0, row24_y - CANDIDATE_ROW_STRIDE_DIP),
             MouseButton::Left,
             bounds,
             &ctx,
         ));
+        assert!(view.candidates[24].selected);
+        assert!(view.handle_pointer_down(row24_pt, MouseButton::Left, bounds, &ctx));
+        assert!(view.handle_pointer_up(row24_pt, MouseButton::Left, bounds, &ctx));
         assert!(!view.candidates[24].selected);
         assert!(view.candidates[0].selected);
 

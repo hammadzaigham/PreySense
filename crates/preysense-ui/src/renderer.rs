@@ -239,7 +239,8 @@ pub struct TextStyleSpan {
 }
 
 fn apply_style_spans(layout: &IDWriteTextLayout, total_utf16: u32, spans: &[TextStyleSpan]) {
-    let mono_family = HSTRING::from("Consolas");
+    static MONO_FAMILY: std::sync::OnceLock<HSTRING> = std::sync::OnceLock::new();
+    let mono_family = MONO_FAMILY.get_or_init(|| HSTRING::from("Consolas"));
     for span in spans {
         if span.length_utf16 == 0 || span.start_utf16 >= total_utf16 {
             continue;
@@ -726,6 +727,13 @@ impl DirectWriteTextCache {
             })
         });
         if let Some(idx) = found_idx {
+            // Promote hit entry to the back of `layout_order` for true LRU eviction.
+            if self.layout_order.back().copied() != Some(hash) {
+                if let Some(pos) = self.layout_order.iter().position(|&h| h == hash) {
+                    self.layout_order.remove(pos);
+                }
+                self.layout_order.push_back(hash);
+            }
             return Ok(&mut self.layouts.get_mut(&hash).expect("bucket exists")[idx]);
         }
 
@@ -949,6 +957,7 @@ struct AttachedSurface {
     dpi: DpiScale,
     solid_brush: ID2D1SolidColorBrush,
     last_brush_color: Rgba,
+    styled_brushes: HashMap<Rgba, ID2D1SolidColorBrush>,
     gradient_brushes: Vec<(Vec<(u32, Rgba)>, ID2D1LinearGradientBrush)>,
     geometries: HashMap<&'static str, CachedIconGeometry>,
     wheel_bitmaps: HashMap<(u32, u32, u32), ID2D1Bitmap>,
@@ -1174,6 +1183,7 @@ impl DashboardRenderer {
             dpi,
             solid_brush,
             last_brush_color: init_color,
+            styled_brushes: HashMap::new(),
             gradient_brushes: Vec::new(),
             geometries: HashMap::new(),
             wheel_bitmaps: HashMap::new(),
@@ -1344,6 +1354,7 @@ impl DashboardRenderer {
                 dpi,
                 solid_brush,
                 last_brush_color: init_color,
+                styled_brushes: HashMap::new(),
                 gradient_brushes: Vec::new(),
                 geometries: HashMap::new(),
                 wheel_bitmaps: HashMap::new(),
@@ -1892,11 +1903,23 @@ impl<'a> Canvas<'a> {
                 startPosition: span.start_utf16,
                 length: len,
             };
-            let brush_color = d2d_color(color);
-            // SAFETY: Creates a solid brush on the active target and binds it as the range drawing effect.
-            unsafe {
-                if let Ok(brush) = self.surface.target.CreateSolidColorBrush(&brush_color, None) {
-                    let _ = layout.SetDrawingEffect(&brush, range);
+            if !self.surface.styled_brushes.contains_key(&color) {
+                let brush_color = d2d_color(color);
+                // SAFETY: Creates a cached solid brush on the active target (dropped with surface).
+                let Ok(brush) =
+                    (unsafe { self.surface.target.CreateSolidColorBrush(&brush_color, None) })
+                else {
+                    continue;
+                };
+                if self.surface.styled_brushes.len() >= 32 {
+                    self.surface.styled_brushes.clear();
+                }
+                self.surface.styled_brushes.insert(color, brush);
+            }
+            if let Some(brush) = self.surface.styled_brushes.get(&color) {
+                // SAFETY: Binds the cached solid brush as the drawing effect for this range.
+                unsafe {
+                    let _ = layout.SetDrawingEffect(brush, range);
                 }
             }
         }

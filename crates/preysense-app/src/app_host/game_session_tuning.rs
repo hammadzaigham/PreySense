@@ -604,4 +604,32 @@ impl AppRuntimeCore {
         }
         restored
     }
+
+    /// Restores OS-level game overrides (display refresh, Windows power mode, and processor
+    /// policy) during shutdown when the background hardware owner thread holds `runtime`.
+    pub(super) fn restore_os_game_overrides_on_shutdown(&mut self) {
+        let transition = self.begin_game_exit_display_return();
+        let baseline = self.game_session.captured_global_config();
+        if let Some(base) = baseline.as_ref()
+            && let Some(raw_mode) = power_mode_from_u8(base.power_mode)
+        {
+            let mode = if raw_mode.requires_ac()
+                && self.live_mode_power_source() == PowerSourceKind::Battery
+            {
+                self.store
+                    .read(|cfg| battery_mode_from_u8(cfg.session.battery_power_mode))
+            } else {
+                raw_mode
+            };
+            if !self.simulate_mode {
+                let _ = windows_power::apply(mode, None, self.live_mode_power_source());
+            }
+            let request = policy(Overrides::default());
+            if self.owns_processor_policy() {
+                let _ = self.write_processor_policy(&request);
+            }
+        }
+        self.complete_display_return(transition);
+        self.sync_display_return_context();
+    }
 }

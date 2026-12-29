@@ -793,17 +793,17 @@ impl Layout {
             bounds.y + SpacingTokens::TITLE_BAR_HEIGHT + 10.0,
             56.0,
         );
-        let y = toolbar.y + 12.0;
+        let y = toolbar.y + 11.0;
         let search = DipRect::new(
             toolbar.x + 12.0,
-            y - 1.0,
+            y,
             (toolbar.width - 430.0).max(120.0),
             34.0,
         );
-        let sort = DipRect::new(search.right() + 8.0, y, 150.0, 32.0);
-        let import = DipRect::new(sort.right() + 6.0, y, 92.0, 32.0);
-        let add = DipRect::new(import.right() + 6.0, y, 106.0, 32.0);
-        let gear = DipRect::new(add.right() + 6.0, y, 32.0, 32.0);
+        let sort = DipRect::new(search.right() + 8.0, y, 150.0, 34.0);
+        let import = DipRect::new(sort.right() + 6.0, y, 92.0, 34.0);
+        let add = DipRect::new(import.right() + 6.0, y, 106.0, 34.0);
+        let gear = DipRect::new(add.right() + 6.0, y, 34.0, 34.0);
         let top = toolbar.bottom() + 10.0;
         let grid = DipRect::new(
             bounds.x + 16.0,
@@ -892,6 +892,7 @@ pub struct GamesLibraryView {
     pub sort_order: GameSortOrder,
     pub settings_popover_open: bool,
     pub steam_grid_db_key_box: PasswordBox,
+    steam_grid_db_key_dirty: bool,
     pub grid: VirtualPortraitGrid,
     pub artwork_cache: PortraitArtworkCache,
     rounded_artwork_cache: RefCell<RoundedArtworkCache>,
@@ -924,6 +925,7 @@ impl GamesLibraryView {
             sort_order: GameSortOrder::LastPlayed,
             settings_popover_open: false,
             steam_grid_db_key_box: key_box,
+            steam_grid_db_key_dirty: false,
             grid: VirtualPortraitGrid::games_library(),
             artwork_cache: PortraitArtworkCache::default(),
             rounded_artwork_cache: RefCell::new(RoundedArtworkCache::default()),
@@ -988,7 +990,7 @@ impl GamesLibraryView {
             self.pointer.reset(&mut self.grid);
             self.settings_popover_open = false;
             self.search_box.inner.focused = false;
-            self.steam_grid_db_key_box.focused = false;
+            self.flush_steam_grid_db_key();
             self.menu = None;
             self.hover = None;
             self.pressed = None;
@@ -1074,13 +1076,26 @@ impl GamesLibraryView {
         self.pending_actions.push(HwViewAction::AddGameManual);
     }
 
+    fn flush_steam_grid_db_key(&mut self) {
+        self.steam_grid_db_key_box.focused = false;
+        if !self.steam_grid_db_key_dirty {
+            return;
+        }
+        self.steam_grid_db_key_dirty = false;
+        let key = self.steam_grid_db_key_box.secret().trim().to_string();
+        self.steam_grid_db_key_box.set_secret(key.clone());
+        self.pending_actions
+            .push(HwViewAction::UpdateSteamGridDbApiKey(key));
+    }
+
     pub fn toggle_settings_popover(&mut self) {
         self.pointer.reset(&mut self.grid);
-        self.steam_grid_db_key_box.focused = false;
+        self.flush_steam_grid_db_key();
         self.settings_popover_open = !self.settings_popover_open;
     }
 
     pub fn update_steam_grid_db_key(&mut self, key: String) {
+        self.steam_grid_db_key_dirty = false;
         self.steam_grid_db_key_box.set_secret(key.clone());
         self.pending_actions
             .push(HwViewAction::UpdateSteamGridDbApiKey(key));
@@ -1261,7 +1276,7 @@ impl HwViewSurface for GamesLibraryView {
         let shift = super::common::is_shift_held();
         match self.pressed {
             Some(Target::Search) => {
-                self.steam_grid_db_key_box.focused = false;
+                self.flush_steam_grid_db_key();
                 if self.search_box.handle_pointer_down(l.search, pt, shift) {
                     self.rebuild_grid();
                 }
@@ -1275,12 +1290,12 @@ impl HwViewSurface for GamesLibraryView {
             }
             Some(_) => {
                 self.search_box.inner.focused = false;
-                self.steam_grid_db_key_box.focused = false;
+                self.flush_steam_grid_db_key();
                 return true;
             }
             None => {
                 self.search_box.inner.focused = false;
-                self.steam_grid_db_key_box.focused = false;
+                self.flush_steam_grid_db_key();
             }
         }
         if self.menu.take().is_some() {
@@ -1347,6 +1362,14 @@ impl HwViewSurface for GamesLibraryView {
     }
 
     fn handle_key_down(&mut self, vk: u16, _ctx: &HwViewContext) -> bool {
+        if vk == 0x46 && super::common::is_ctrl_held() {
+            self.menu = None;
+            if self.settings_popover_open {
+                self.toggle_settings_popover();
+            }
+            self.search_box.inner.focus_for_typing();
+            return true;
+        }
         if vk == 0x1b {
             if self.settings_popover_open {
                 self.toggle_settings_popover();
@@ -1380,16 +1403,20 @@ impl HwViewSurface for GamesLibraryView {
         }
         if self.steam_grid_db_key_box.focused {
             if vk == 0x0D {
-                let key = self.steam_grid_db_key_box.secret().trim().to_string();
-                self.update_steam_grid_db_key(key);
-                self.steam_grid_db_key_box.focused = false;
+                self.steam_grid_db_key_dirty = true;
+                self.flush_steam_grid_db_key();
                 return true;
             }
-            return self.steam_grid_db_key_box.handle_key_down(
+            let before = self.steam_grid_db_key_box.secret().to_owned();
+            let handled = self.steam_grid_db_key_box.handle_key_down(
                 vk,
                 super::common::is_ctrl_held(),
                 super::common::is_shift_held(),
             );
+            if handled && self.steam_grid_db_key_box.secret() != before {
+                self.steam_grid_db_key_dirty = true;
+            }
+            return handled;
         }
         false
     }
@@ -1405,6 +1432,7 @@ impl HwViewSurface for GamesLibraryView {
         }
         if self.steam_grid_db_key_box.focused {
             self.steam_grid_db_key_box.insert_char(ch);
+            self.steam_grid_db_key_dirty = true;
             return true;
         }
         false
@@ -1545,6 +1573,10 @@ impl HwViewSurface for GamesLibraryView {
             None,
             None,
         );
+        let sort_selected = SORTS
+            .iter()
+            .position(|(order, _)| *order == self.sort_order)
+            .unwrap_or(0);
         push_uia_node(
             store,
             root_id,
@@ -1555,7 +1587,7 @@ impl HwViewSurface for GamesLibraryView {
             UiaControlKind::ComboBox,
             screen(layout.sort),
             true,
-            Some(format!("{:?}", self.sort_order)),
+            Some(ctx.tr(SORTS[sort_selected].1).to_owned()),
             None,
             None,
             None,
@@ -1600,6 +1632,21 @@ impl HwViewSurface for GamesLibraryView {
                 ctx.tr(StringKey::SteamGridDB_API_Key),
                 UiaControlKind::PasswordEdit,
                 screen(layout.input),
+                true,
+                None,
+                None,
+                None,
+                None,
+            );
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1707,
+                "Games.ClearCache",
+                ctx.tr(StringKey::Clear_Cache),
+                UiaControlKind::Button,
+                screen(layout.clear),
                 true,
                 None,
                 None,
@@ -2388,5 +2435,38 @@ mod tests {
             view.grid.layout.fit_complete_rows(l.grid.height, GAMES_WINDOW_DEFAULT_ROWS),
             3
         );
+    }
+
+    #[test]
+    fn steam_grid_db_key_auto_persists_on_dismiss_and_toolbar_rows_align() {
+        let mut view = GamesLibraryView::new();
+        let bounds = DipRect::new(0.0, 0.0, 920.0, 800.0);
+        let l = Layout::new(bounds);
+        assert_eq!(l.search.height, 34.0);
+        assert_eq!(l.sort.height, 34.0);
+        assert_eq!(l.import.height, 34.0);
+        assert_eq!(l.add.height, 34.0);
+        assert_eq!(l.gear.height, 34.0);
+        assert_eq!(l.search.y, l.sort.y);
+
+        // Open popover, focus key box, type key, and dismiss without pressing Enter.
+        view.settings_popover_open = true;
+        view.steam_grid_db_key_box.focus_for_typing();
+        assert!(view.handle_char('a'));
+        assert!(view.handle_char('b'));
+        view.toggle_settings_popover();
+        assert!(!view.settings_popover_open);
+        assert!(
+            view.pending_actions
+                .iter()
+                .any(|a| matches!(a, HwViewAction::UpdateSteamGridDbApiKey(k) if k == "ab"))
+        );
+
+        // Unmodified click-away does not emit a duplicate write.
+        view.pending_actions.clear();
+        view.settings_popover_open = true;
+        view.steam_grid_db_key_box.focus_for_typing();
+        view.toggle_settings_popover();
+        assert!(view.pending_actions.is_empty());
     }
 }

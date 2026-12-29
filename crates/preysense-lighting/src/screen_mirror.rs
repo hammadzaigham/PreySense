@@ -296,6 +296,9 @@ pub struct WindowsScreenCapture {
     shader: Option<preysense_platform::windows::Win32::Graphics::Direct3D11::ID3D11ComputeShader>,
     shader_linear_scrgb: Option<bool>,
     copy_tex: Option<preysense_platform::windows::Win32::Graphics::Direct3D11::ID3D11Texture2D>,
+    copy_srv: Option<
+        preysense_platform::windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView,
+    >,
     copy_tex_key: Option<(
         u32,
         u32,
@@ -490,6 +493,7 @@ impl WindowsScreenCapture {
                     shader: None,
                     shader_linear_scrgb: None,
                     copy_tex: None,
+                    copy_srv: None,
                     copy_tex_key: None,
                     rotation,
                     _d3d11_lib: d3d11_lib,
@@ -621,10 +625,13 @@ impl ScreenCapture for WindowsScreenCapture {
             self.shader_linear_scrgb = Some(linear_scrgb);
         }
 
-        let srv_source: &ID3D11Texture2D =
+        let srv: preysense_platform::windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView =
             if (desc.BindFlags & (D3D11_BIND_SHADER_RESOURCE.0 as u32)) == 0 {
                 let copy_key = (desc.Width, desc.Height, desc.Format);
-                if self.copy_tex.is_none() || self.copy_tex_key != Some(copy_key) {
+                if self.copy_tex.is_none()
+                    || self.copy_srv.is_none()
+                    || self.copy_tex_key != Some(copy_key)
+                {
                     let copy_desc = D3D11_TEXTURE2D_DESC {
                         Width: desc.Width,
                         Height: desc.Height,
@@ -644,25 +651,32 @@ impl ScreenCapture for WindowsScreenCapture {
                             .CreateTexture2D(&copy_desc, None, Some(&mut copy))
                     }
                     .map_err(|e| format!("CreateTexture2D copy failed: {e}"))?;
-                    self.copy_tex = copy;
+                    let copy = copy.ok_or_else(|| "copy texture was null".to_string())?;
+                    let mut cached_srv = None;
+                    // SAFETY: Create cached SRV matching the persistent copy texture.
+                    unsafe {
+                        self.device
+                            .CreateShaderResourceView(&copy, None, Some(&mut cached_srv))
+                    }
+                    .map_err(|e| format!("CreateShaderResourceView failed: {e}"))?;
+                    self.copy_tex = Some(copy);
+                    self.copy_srv = cached_srv;
                     self.copy_tex_key = Some(copy_key);
                 }
                 let copy = self.copy_tex.as_ref().expect("copy texture initialized");
                 // SAFETY: Copy desktop surface to shader-readable texture.
                 unsafe { self.context.CopyResource(copy, &texture) };
-                copy
+                self.copy_srv.clone().expect("copy SRV initialized")
             } else {
-                &texture
+                let mut srv = None;
+                // SAFETY: Create SRV for the rotating shader-readable desktop texture.
+                unsafe {
+                    self.device
+                        .CreateShaderResourceView(&texture, None, Some(&mut srv))
+                }
+                .map_err(|e| format!("CreateShaderResourceView failed: {e}"))?;
+                srv.ok_or_else(|| "SRV was null".to_string())?
             };
-
-        let mut srv = None;
-        // SAFETY: Create SRV for the shader-readable texture.
-        unsafe {
-            self.device
-                .CreateShaderResourceView(srv_source, None, Some(&mut srv))
-        }
-        .map_err(|e| format!("CreateShaderResourceView failed: {e}"))?;
-        let srv = srv.ok_or_else(|| "SRV was null".to_string())?;
 
         let shader = self.shader.as_ref().expect("shader compiled");
         let srvs = [Some(srv)];

@@ -215,7 +215,10 @@ impl AcerEcLightingProtocol {
         board_product: Option<&str>,
     ) -> bool {
         let mut model = product_name.unwrap_or("").trim();
-        if model.len() >= 9 && model[..9].eq_ignore_ascii_case("Predator ") {
+        if model
+            .get(..9)
+            .is_some_and(|p| p.eq_ignore_ascii_case("Predator "))
+        {
             model = model[9..].trim_start();
         }
         let board = board_product.unwrap_or("").trim();
@@ -3122,6 +3125,18 @@ mod tests {
         assert!(!should_defer_to_windows_dynamic_lighting(
             Some("Predator PHN16S-71"),
             true
+        ));
+    }
+
+    #[test]
+    fn requires_psee_ec_enable_handles_multibyte_utf8_boundary() {
+        assert!(!AcerEcLightingProtocol::requires_psee_ec_enable(
+            Some("Predatoré"),
+            None
+        ));
+        assert!(AcerEcLightingProtocol::requires_psee_ec_enable(
+            Some("Predator PT314-51s"),
+            Some("Clubman_TLM")
         ));
     }
 }

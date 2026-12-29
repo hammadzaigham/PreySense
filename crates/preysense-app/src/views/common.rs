@@ -839,6 +839,7 @@ struct SharedViewState<V: NativeView + ?Sized> {
     uia_queue: Arc<Mutex<Vec<UiaAction>>>,
     uia_handler_bound: bool,
     uia_focus: Option<u64>,
+    last_uia_digest: std::cell::Cell<Option<u64>>,
     last_frame: Option<ViewFrame>,
     last_auto_pos: Option<(i32, i32)>,
     surface_active: bool,
@@ -1576,6 +1577,56 @@ pub(crate) fn restore_uia_focus(store: &mut UiaTreeStore, focus: Option<u64>) {
     }
 }
 
+fn compute_uia_digest(
+    frame: &ViewFrame,
+    spec: &WindowSurfaceSpec,
+    origin: PxPoint,
+    dpi: DpiScale,
+    focus: Option<u64>,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    spec.automation_id.hash(&mut h);
+    origin.x.hash(&mut h);
+    origin.y.hash(&mut h);
+    dpi.dpi_x.hash(&mut h);
+    dpi.dpi_y.hash(&mut h);
+    focus.hash(&mut h);
+    frame.window_size.width.to_bits().hash(&mut h);
+    frame.window_size.height.to_bits().hash(&mut h);
+    frame.uia_root_name.hash(&mut h);
+    frame.controls.len().hash(&mut h);
+    for c in &frame.controls {
+        c.id.hash(&mut h);
+        c.automation_id.hash(&mut h);
+        c.name.hash(&mut h);
+        c.help_text.hash(&mut h);
+        (c.kind as u8).hash(&mut h);
+        c.rect.x.to_bits().hash(&mut h);
+        c.rect.y.to_bits().hash(&mut h);
+        c.rect.width.to_bits().hash(&mut h);
+        c.rect.height.to_bits().hash(&mut h);
+        c.is_enabled.hash(&mut h);
+        c.is_offscreen.hash(&mut h);
+        c.is_keyboard_focusable.hash(&mut h);
+        c.has_keyboard_focus.hash(&mut h);
+        c.value.hash(&mut h);
+        c.is_read_only.hash(&mut h);
+        c.toggle_state.hash(&mut h);
+        c.is_selected.hash(&mut h);
+        if let Some(r) = c.range_value {
+            r.value.to_bits().hash(&mut h);
+            r.min.to_bits().hash(&mut h);
+            r.max.to_bits().hash(&mut h);
+            r.small_change.to_bits().hash(&mut h);
+            r.large_change.to_bits().hash(&mut h);
+        } else {
+            0u8.hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
 fn sync_uia_from_hwnd<V: NativeView + ?Sized>(host: &WindowHost, state: &SharedViewState<V>) {
     let Some(frame) = state.last_frame.as_ref() else {
         return;
@@ -1592,9 +1643,14 @@ fn sync_uia_from_hwnd<V: NativeView + ?Sized>(host: &WindowHost, state: &SharedV
     } else {
         PxPoint { x: 0, y: 0 }
     };
+    let digest = compute_uia_digest(frame, state.ctx.spec, origin, state.ctx.dpi, state.uia_focus);
+    if state.last_uia_digest.get() == Some(digest) {
+        return;
+    }
     if let Ok(mut store) = host.uia_store().lock() {
         frame.sync_uia_store(&mut store, state.ctx.spec, origin, state.ctx.dpi);
         restore_uia_focus(&mut store, state.uia_focus);
+        state.last_uia_digest.set(Some(digest));
     }
 }
 
@@ -1628,6 +1684,7 @@ impl<V: NativeView> NativeViewWindow<V> {
                 uia_queue: Arc::new(Mutex::new(Vec::new())),
                 uia_handler_bound: false,
                 uia_focus: None,
+                last_uia_digest: std::cell::Cell::new(None),
                 last_frame: None,
                 last_auto_pos: None,
                 surface_active: false,
@@ -2498,6 +2555,7 @@ mod tests {
             view: DummyView,
             ctx,
             actions: Vec::new(),
+            last_uia_digest: std::cell::Cell::new(None),
             last_frame: None,
             last_auto_pos: None,
             surface_active: true,
@@ -2634,6 +2692,7 @@ mod tests {
                 uia_queue: Arc::new(Mutex::new(Vec::new())),
                 uia_handler_bound: false,
                 uia_focus: None,
+                last_uia_digest: std::cell::Cell::new(None),
             })),
         };
         assert!(handler.is_title_bar_drag_hit(DipPoint::new(100.0, 12.0)));
@@ -2650,6 +2709,7 @@ mod tests {
                 view: DummyView,
                 ctx: toast_ctx,
                 actions: Vec::new(),
+                last_uia_digest: std::cell::Cell::new(None),
                 last_frame: None,
                 last_auto_pos: None,
                 surface_active: false,

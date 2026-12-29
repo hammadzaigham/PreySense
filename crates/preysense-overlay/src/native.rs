@@ -671,11 +671,15 @@ pub fn foreground_window_and_pid() -> (isize, u32) {
 pub fn process_name_for_pid(pid: u32) -> Option<String> {
     let path = preysense_platform::win32::query_process_image_path_by_pid(pid)?;
     let name = path.file_name()?.to_string_lossy();
-    let stem = if name.len() >= 4 && name[name.len() - 4..].eq_ignore_ascii_case(".exe") {
-        &name[..name.len() - 4]
-    } else {
-        &name
-    };
+    let stem = name
+        .len()
+        .checked_sub(4)
+        .and_then(|i| {
+            name.get(i..)
+                .filter(|ext| ext.eq_ignore_ascii_case(".exe"))
+                .map(|_| &name[..i])
+        })
+        .unwrap_or(&name);
     Some(stem.to_owned())
 }
 

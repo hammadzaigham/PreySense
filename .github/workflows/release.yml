@@ -29,15 +29,24 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify draft authorization
+        id: version
         shell: pwsh
         env:
           AUTHORIZATION: ${{ inputs.authorize_draft }}
         run: |
-          $toml = Get-Content -LiteralPath 'Cargo.toml' -Raw
-          if ($toml -notmatch '(?m)^version\s*=\s*"([^"]+)"') { throw 'Could not read workspace version from Cargo.toml.' }
+          $defs = Get-Content -LiteralPath 'crates/preysense-defs/src/lib.rs' -Raw
+          if ($defs -notmatch '(?m)^pub const APP_VERSION:\s*&str\s*=\s*"([^"]+)";') {
+            throw 'Could not read APP_VERSION from crates/preysense-defs/src/lib.rs.'
+          }
           $version = $Matches[1]
+          if ($defs -notmatch '(?m)^pub const APP_FILE_VERSION:\s*&str\s*=\s*"([^"]+)";') {
+            throw 'Could not read APP_FILE_VERSION from crates/preysense-defs/src/lib.rs.'
+          }
+          $fileVersion = $Matches[1]
           if ($env:AUTHORIZATION -cne "stage v$version") { throw "Draft authorization did not match stage v$version." }
-      - uses: dtolnay/rust-toolchain@master
+          "app_version=$version" >> $env:GITHUB_OUTPUT
+          "app_file_version=$fileVersion" >> $env:GITHUB_OUTPUT
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: '1.100.0'
           targets: x86_64-pc-windows-msvc
@@ -57,10 +66,19 @@ jobs:
         run: python -m unittest discover -s tools/hardware-research -p 'test_*.py'
       - name: Build release PreySense.exe
         shell: pwsh
+        env:
+          PREYSENSE_GIT_SHA: ${{ github.sha }}
         run: |
           cargo build --release --locked --bin PreySense
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item -LiteralPath 'target/release/PreySense.exe' -Destination 'dist/PreySense.exe' -Force
+          $exe = [Diagnostics.FileVersionInfo]::GetVersionInfo((Get-Item -LiteralPath 'dist/PreySense.exe').FullName)
+          $expectedVersion = '${{ steps.version.outputs.app_version }}'
+          $expectedFileVersion = '${{ steps.version.outputs.app_file_version }}'
+          $expectedProductVersion = "$expectedVersion+$env:PREYSENSE_GIT_SHA"
+          if ($exe.ProductName -cne 'PreySense' -or $exe.FileVersion -ne $expectedFileVersion -or $exe.ProductVersion -ne $expectedProductVersion) {
+            throw "PE metadata mismatch: ProductName=$($exe.ProductName) FileVersion=$($exe.FileVersion) ProductVersion=$($exe.ProductVersion)"
+          }
           $hash = (Get-FileHash -LiteralPath 'dist/PreySense.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
           Set-Content -LiteralPath 'dist/PreySense.exe.sha256' -Value "$hash  PreySense.exe" -Encoding ascii
       - name: Run simulated self-test

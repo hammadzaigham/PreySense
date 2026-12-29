@@ -403,10 +403,14 @@ pub fn is_valid_slug(slug: &str) -> bool {
 pub fn slug_from_link(link: &str) -> Option<String> {
     let trimmed = link.trim();
     let prefix = "raptorsense://add-animation/";
-    if trimmed.len() <= prefix.len() || !trimmed[..prefix.len()].eq_ignore_ascii_case(prefix) {
+    let head = trimmed.get(..prefix.len())?;
+    if !head.eq_ignore_ascii_case(prefix) {
         return None;
     }
     let mut slug = trimmed[prefix.len()..].trim_end_matches('/');
+    if slug.is_empty() {
+        return None;
+    }
     if let Some(cut) = slug.find(['?', '#']) {
         slug = &slug[..cut];
     }
@@ -1011,5 +1015,15 @@ mod tests {
             "Custom (Paint Keys)"
         );
         assert_eq!(normalize_lighting_display_name("Moiré"), "Moiré");
+    }
+
+    #[test]
+    fn slug_from_link_handles_multibyte_utf8_prefix_boundary() {
+        assert_eq!(slug_from_link("raptorsense://add-animationé"), None);
+        assert_eq!(slug_from_link("raptorsense://add-animation/"), None);
+        assert_eq!(
+            slug_from_link("raptorsense://add-animation/aurora-wave.json"),
+            Some("aurora-wave".to_string())
+        );
     }
 }

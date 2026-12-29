@@ -130,6 +130,8 @@ pub struct SettingsWindowView {
     dragging_usb: bool,
     popup: DropdownPopupState,
     motion: MotionEngine,
+    #[cfg(test)]
+    ignore_os_reduced_motion: bool,
 }
 
 impl Default for SettingsWindowView {
@@ -157,12 +159,21 @@ impl SettingsWindowView {
             dragging_usb: false,
             popup: DropdownPopupState::default(),
             motion: MotionEngine::default(),
+            #[cfg(test)]
+            ignore_os_reduced_motion: false,
         }
     }
 
     fn sync_motion_allowed(&mut self, ctx: &ViewContext) {
-        self.motion
-            .set_animations_allowed(animations_allowed_for(ctx.reduced_motion));
+        #[cfg(test)]
+        let allowed = if self.ignore_os_reduced_motion {
+            !ctx.reduced_motion
+        } else {
+            animations_allowed_for(ctx.reduced_motion)
+        };
+        #[cfg(not(test))]
+        let allowed = animations_allowed_for(ctx.reduced_motion);
+        self.motion.set_animations_allowed(allowed);
     }
 
     fn battery_modes(&self) -> impl Iterator<Item = PowerMode> + '_ {
@@ -1641,7 +1652,10 @@ mod tests {
             ThemeTokens::default(),
             Locale::EnUs,
         );
-        let mut view = SettingsWindowView::default();
+        let mut view = SettingsWindowView {
+            ignore_os_reduced_motion: true,
+            ..Default::default()
+        };
         view.motion.set_animations_allowed(true);
         let frame = view.build_frame(&ctx, 1000.0);
         let run_rect = frame.find_control("Settings.RunOnStartup").unwrap().rect;
