@@ -27,6 +27,25 @@ jobs:
       - run: dotnet restore PreySense.slnx --nologo
       - run: dotnet test PreySense.slnx -c Release --no-restore --nologo --blame-hang-timeout 30s
 
+  rust-tests:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.0'
+          targets: x86_64-pc-windows-msvc
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: preysense-rs -> target
+      - run: cargo clippy --manifest-path preysense-rs/Cargo.toml --workspace --locked --all-targets -- -D warnings
+      - run: cargo test --manifest-path preysense-rs/Cargo.toml --workspace --locked
+      - run: cargo build --release --manifest-path preysense-rs/Cargo.toml --locked --bin PreySense
+
   collector-tests:
     runs-on: windows-latest
     timeout-minutes: 5

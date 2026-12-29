@@ -810,6 +810,7 @@ impl ModeSettingsView {
         ));
     }
 
+    #[cfg(test)]
     fn active_thermal_limit_text(&self) -> String {
         self.thermal_limit_prochot_celsius
             .map(|c| format!("{c} °C"))
@@ -3226,13 +3227,13 @@ impl HwViewSurface for ModeSettingsView {
                     .with_tabular(true)
                     .with_ellipsis(true)
                     .with_align(TextAlign::Center, VerticalAlign::Center);
-                    let cur_text = self.active_thermal_limit_text();
+                    let cur_text = self.tj_max_label(ctx);
                     let cur_w = canvas
                         .text_cache_mut()
-                        .measure_text(&cur_text, &badge_fmt, 120.0, 20.0, None)?
+                        .measure_text(&cur_text, &badge_fmt, 160.0, 20.0, None)?
                         .width
                         .ceil()
-                        .clamp(48.0, 96.0)
+                        .clamp(48.0, 148.0)
                         + 12.0;
                     let sw_left = row.right() - sw_w;
                     let cur_pill =
@@ -3293,7 +3294,7 @@ impl HwViewSurface for ModeSettingsView {
                     }
                     canvas.fill_rounded_rect(cur_pill, 4.0, theme.elevated_card_bg)?;
                     canvas.draw_text(
-                        &self.active_thermal_limit_text(),
+                        &cur_text,
                         cur_pill,
                         &badge_fmt,
                         theme.text_primary,
@@ -3345,7 +3346,7 @@ impl HwViewSurface for ModeSettingsView {
                             theme.text_primary
                         };
                         canvas.draw_text(
-                            &format!("{} °C  ·  {}", prochot_ui.draft_target_c, self.tj_max_label(ctx)),
+                            &format!("{} °C", prochot_ui.draft_target_c),
                             th_hdr,
                             &hdr_val_fmt,
                             hdr_fg,

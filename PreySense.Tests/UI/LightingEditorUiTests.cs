@@ -978,7 +978,7 @@ public class LightingEditorUiTests
             var host = new LocalLightingEditorHost(tempRoot);
             var effects = host.GetEffects(LightingKeyboardTopology.FourZone);
             Assert.AreEqual("Northern Lights", effects.Single(e => e.Id == "nitro-aurora").DefaultName);
-            Assert.AreEqual("Colour Drift", effects.Single(e => e.Id == "nitro-drift").DefaultName);
+            Assert.AreEqual("Color Drift", effects.Single(e => e.Id == "nitro-drift").DefaultName);
             Assert.AreEqual("Two-Tone Sweep", effects.Single(e => e.Id == "nitro-sweep").DefaultName);
             Assert.AreEqual("Fill And Empty", effects.Single(e => e.Id == "nitro-fill").DefaultName);
             Assert.AreEqual("Static Color", effects.Single(e => e.Id == "static").ToString());
