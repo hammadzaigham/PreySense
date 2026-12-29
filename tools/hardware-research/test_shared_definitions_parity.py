@@ -13,7 +13,7 @@ from probe_definitions import load_probe_definitions, parse_hex_int
 class SharedDefinitionsParityTests(unittest.TestCase):
     def test_probe_definitions_matches_canonical_core_json(self) -> None:
         research_dir = Path(__file__).resolve().parent
-        core_json_path = research_dir.parent.parent / "preysense-rs" / "resources" / "HardwareDefinitions.json"
+        core_json_path = research_dir.parent.parent / "resources" / "HardwareDefinitions.json"
         probe_json_path = research_dir / "probe-definitions.json"
         self.assertTrue(core_json_path.is_file(), f"Missing canonical JSON: {core_json_path}")
         self.assertTrue(probe_json_path.is_file(), f"Missing probe JSON: {probe_json_path}")

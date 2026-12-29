@@ -1994,7 +1994,7 @@ mod tests {
     fn background_artwork_decode_wakes_the_view_and_is_shared() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../pics/v4.0.0/Games.png"
+            "/../../pics/v4.0.0/Games.png"
         );
         let rect = DipRect::new(0.0, 0.0, 40.0, 60.0);
         let mut view = GamesLibraryView::new();

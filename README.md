@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="preysense-rs/assets/appicon.svg" alt="PreySense" width="76" height="76">
+<img src="assets/appicon.svg" alt="PreySense" width="76" height="76">
 
 # PreySense
 
@@ -141,15 +141,15 @@ Follow the form instructions and attach the requested files (use [PreySense Prob
 
 ## Build from source
 
-Requires Windows x64, Rust (`x86_64-pc-windows-msvc`, pinned in `preysense-rs/rust-toolchain.toml`), and Visual Studio C++ build tools.
+Requires Windows x64, Rust (`x86_64-pc-windows-msvc`, pinned in `rust-toolchain.toml`), and Visual Studio C++ build tools.
 
 ```powershell
 git clone https://github.com/hammadzaigham/PreySense.git; cd PreySense
-cargo build --release --manifest-path preysense-rs/Cargo.toml --bin PreySense
-cargo test --manifest-path preysense-rs/Cargo.toml --workspace
+cargo build --release --locked --bin PreySense
+cargo test --workspace --locked
 ```
 
-The standalone executable is written to `preysense-rs/target/release/PreySense.exe`. The legacy C#/.NET solution (`PreySense.slnx`) remains in the repository for reference.
+The standalone executable is written to `target/release/PreySense.exe`. The legacy C#/.NET codebase (`v3.4.8.5`) is preserved in Git history.
 
 See [Contributing](CONTRIBUTING.md) and [Developer Docs](docs/developer/README.md).
 

@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$source = Join-Path (Split-Path -Parent $PSScriptRoot) 'preysense-rs\resources\Rgb\OemUsbKeyboardLayouts.json'
+$source = Join-Path (Split-Path -Parent $PSScriptRoot) 'resources\Rgb\OemUsbKeyboardLayouts.json'
 $bytes = [System.IO.File]::ReadAllBytes($source)
 $output = [System.IO.File]::Create($source + '.gz')
 try {

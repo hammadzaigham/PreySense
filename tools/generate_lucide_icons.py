@@ -17,7 +17,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-WPF_OUT = REPO_ROOT / "preysense-rs" / "assets" / "LucideIcons.xaml"
+WPF_OUT = REPO_ROOT / "assets" / "LucideIcons.xaml"
 PACKAGE_SHA256 = "b37abd0bdede67442ed031fa9f9748b949fa15bcfa1dd92616628dacc44dc09b"
 KEYS = [
     "Activity",

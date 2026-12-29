@@ -795,7 +795,7 @@ fn lighting_library_round_trips_favorites_swatches_and_pulse_without_overwriting
     };
 
     let directory =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.artifacts/dev");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.artifacts/dev");
     std::fs::create_dir_all(&directory).unwrap();
     let store = LightingDocumentStore::open(
         directory.join(format!("lighting-reference-{}.json", std::process::id())),

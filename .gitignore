@@ -1,68 +1,29 @@
-.vs/
-**/.vs/
-.idea/
+# Rust build outputs
+/target/
+*.pdb
+*.tmp
 
-bin/
-obj/
-**/bin/
-**/obj/
-
+# Release & packaging outputs
 dist/
-publish/
-**/publish/
 
-TestResults/
-**/TestResults/
-*.trx
-
-*.user
-*.suo
-*.userosscache
-*.sln.docstates
-
+# Local app config & logs
+preysense.json
+preysense*.bak.json
+preysense.v4.export.json
 debug.log
 *.log
-*.tmp
 *.cache
 
+# Local development artifacts & temp directories
+.artifacts/
 scratch/
 tmp/
-.pytest_cache/
-**/.pytest_cache/
+
+# Python (Probe & research scripts)
 __pycache__/
 **/__pycache__/
+.pytest_cache/
+**/.pytest_cache/
 
-# Local settings and nested checkouts
-preysense.json
-preysense-linux/
-Throttlestop/
-.cursor/
-CURSOR.md
-
-# Local development builds, test results, captures and benchmark reports
-.artifacts/
-
-# Older generated agent output locations
-.artifacts-final-store/
-outputs/
-window-lifecycle-audit/
-
-# Local reverse-engineering tool drop folders (relocated outside the repo when present)
-tools/rea/
-tools/rw/
-
-# Runtime validation captures and benchmark JSON
-tools/ui/bin/
-tools/ui/captures/
-tools/ui/perf_results.json
-tools/ui/memory_stability_results.json
-
-# Root one-shot validation / session reports (archive outside the repo)
-ELEVATED_VALIDATION_REPORT.md
-LOCALIZATION_VALIDATION.md
-PERFORMANCE_REPORT.md
-RELEASE_READINESS.md
-UPDATER_VALIDATION.md
-WHITE_FLASH_VALIDATION.md
-NAVIGATION_REPORT.json
-WINDOW_LIFECYCLE_MATRIX.csv
+# Editor state
+.idea/

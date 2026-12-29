@@ -22,11 +22,9 @@ jobs:
           targets: x86_64-pc-windows-msvc
           components: clippy
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: preysense-rs -> target
-      - run: cargo clippy --manifest-path preysense-rs/Cargo.toml --workspace --locked --all-targets -- -D warnings
-      - run: cargo test --manifest-path preysense-rs/Cargo.toml --workspace --locked
-      - run: cargo build --release --manifest-path preysense-rs/Cargo.toml --locked --bin PreySense
+      - run: cargo clippy --workspace --locked --all-targets -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked --bin PreySense
 
   collector-tests:
     runs-on: windows-latest

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="preysense-rs/assets/appicon.svg" alt="PreySense" width="76" height="76">
+<img src="assets/appicon.svg" alt="PreySense" width="76" height="76">
 
 # PreySense
 
@@ -140,15 +140,15 @@ PreySense 会先检测您的笔记本型号、BIOS/EC 版本与固件接口，�
 
 ## 从源码编译
 
-需要 Windows x64、Rust（`x86_64-pc-windows-msvc`，版本固定于 `preysense-rs/rust-toolchain.toml`）和 Visual Studio C++ 生成工具。
+需要 Windows x64、Rust（`x86_64-pc-windows-msvc`，版本固定于 `rust-toolchain.toml`）和 Visual Studio C++ 生成工具。
 
 ```powershell
 git clone https://github.com/hammadzaigham/PreySense.git; cd PreySense
-cargo build --release --manifest-path preysense-rs/Cargo.toml --bin PreySense
-cargo test --manifest-path preysense-rs/Cargo.toml --workspace
+cargo build --release --locked --bin PreySense
+cargo test --workspace --locked
 ```
 
-生成的独立可执行文件位于 `preysense-rs/target/release/PreySense.exe`。旧版 C#/.NET 解决方案（`PreySense.slnx`）暂保留在仓库中供参考。
+生成的独立可执行文件位于 `target/release/PreySense.exe`。旧版 C#/.NET 代码（`v3.4.8.5`）已保留在 Git 历史记录中。
 
 详情见 [贡献指南](CONTRIBUTING.md) 与 [开发文档](docs/developer/README.md)。
 

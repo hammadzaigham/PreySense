@@ -59,23 +59,15 @@ fn main() {
     let repo_root = manifest_dir
         .join("..")
         .join("..")
-        .join("..")
         .canonicalize()
         .expect("Failed to locate PreySense repository root");
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
 
-    let icon_path = repo_root
-        .join("preysense-rs")
-        .join("assets")
-        .join("appicon.ico");
-    let logo_path = repo_root
-        .join("preysense-rs")
-        .join("assets")
-        .join("predator_neo_logo.svg");
+    let icon_path = repo_root.join("assets").join("appicon.ico");
+    let logo_path = repo_root.join("assets").join("predator_neo_logo.svg");
     let app_manifest = manifest_dir.join("res").join("PreySense.manifest");
 
     let defs_lib_path = repo_root
-        .join("preysense-rs")
         .join("crates")
         .join("preysense-defs")
         .join("src")

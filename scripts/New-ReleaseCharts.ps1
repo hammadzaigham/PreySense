@@ -6,8 +6,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$ComparisonPath = (Join-Path $PSScriptRoot '..\..\.artifacts\dev\bench-results\comparison.json'),
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\..\pics\v4.0.0')
+    [string]$ComparisonPath = (Join-Path $PSScriptRoot '..\.artifacts\dev\bench-results\comparison.json'),
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\pics\v4.0.0')
 )
 
 Set-StrictMode -Version Latest

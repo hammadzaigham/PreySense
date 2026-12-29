@@ -138,18 +138,11 @@ fn main() {
     let repo_root = manifest_dir
         .join("..")
         .join("..")
-        .join("..")
         .canonicalize()
         .expect("Failed to locate PreySense repository root");
 
-    let lucide_path = repo_root
-        .join("preysense-rs")
-        .join("assets")
-        .join("LucideIcons.xaml");
-    let neo_logo_path = repo_root
-        .join("preysense-rs")
-        .join("assets")
-        .join("predator_neo_logo.svg");
+    let lucide_path = repo_root.join("assets").join("LucideIcons.xaml");
+    let neo_logo_path = repo_root.join("assets").join("predator_neo_logo.svg");
 
     println!("cargo:rerun-if-changed={}", lucide_path.display());
     println!("cargo:rerun-if-changed={}", neo_logo_path.display());

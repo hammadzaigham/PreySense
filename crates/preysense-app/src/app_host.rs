@@ -12253,7 +12253,7 @@ mod tests {
 
         let _ = enable_per_monitor_v2_dpi_awareness();
         let out_dir =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.artifacts/dev/visual-audit");
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.artifacts/dev/visual-audit");
         fs::create_dir_all(&out_dir).expect("visual-audit dir");
         let cfg_dir = out_dir.join(format!("cfg-{}", now_ns()));
         fs::create_dir_all(&cfg_dir).expect("cfg dir");

@@ -33,8 +33,8 @@ jobs:
         env:
           AUTHORIZATION: ${{ inputs.authorize_draft }}
         run: |
-          $toml = Get-Content -LiteralPath 'preysense-rs/Cargo.toml' -Raw
-          if ($toml -notmatch '(?m)^version\s*=\s*"([^"]+)"') { throw 'Could not read workspace version from preysense-rs/Cargo.toml.' }
+          $toml = Get-Content -LiteralPath 'Cargo.toml' -Raw
+          if ($toml -notmatch '(?m)^version\s*=\s*"([^"]+)"') { throw 'Could not read workspace version from Cargo.toml.' }
           $version = $Matches[1]
           if ($env:AUTHORIZATION -cne "stage v$version") { throw "Draft authorization did not match stage v$version." }
       - uses: dtolnay/rust-toolchain@master
@@ -43,13 +43,11 @@ jobs:
           targets: x86_64-pc-windows-msvc
           components: clippy
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: preysense-rs -> target
       - name: Run Rust clippy and tests
         if: inputs.full_validation
         run: |
-          cargo clippy --manifest-path preysense-rs/Cargo.toml --workspace --locked --all-targets -- -D warnings
-          cargo test --manifest-path preysense-rs/Cargo.toml --workspace --locked
+          cargo clippy --workspace --locked --all-targets -- -D warnings
+          cargo test --workspace --locked
       - uses: actions/setup-python@v7
         if: inputs.full_validation
         with:
@@ -60,9 +58,9 @@ jobs:
       - name: Build release PreySense.exe
         shell: pwsh
         run: |
-          cargo build --release --manifest-path preysense-rs/Cargo.toml --locked --bin PreySense
+          cargo build --release --locked --bin PreySense
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item -LiteralPath 'preysense-rs/target/release/PreySense.exe' -Destination 'dist/PreySense.exe' -Force
+          Copy-Item -LiteralPath 'target/release/PreySense.exe' -Destination 'dist/PreySense.exe' -Force
           $hash = (Get-FileHash -LiteralPath 'dist/PreySense.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
           Set-Content -LiteralPath 'dist/PreySense.exe.sha256' -Value "$hash  PreySense.exe" -Encoding ascii
       - name: Run simulated self-test

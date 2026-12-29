@@ -19,7 +19,7 @@ use preysense_core::hardware_runtime::{
 use preysense_gpu::power_gate::FakePowerStateProvider;
 use serde_json::Value;
 
-const INVENTORY: &str = include_str!("../../../../docs/hardware/compatibility-inventory.json");
+const INVENTORY: &str = include_str!("../../../docs/hardware/compatibility-inventory.json");
 const VERIFIED: &str = "actp_verified_wmi_fans";
 const STATIC: &str = "actp_static_wmi_fans";
 
