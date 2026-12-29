@@ -48,6 +48,20 @@ pub enum BatteryCardState {
     Unavailable,
 }
 
+fn format_pill_temperature(
+    celsius: Option<f64>,
+    unit: preysense_contracts::TemperatureUnit,
+) -> String {
+    let raw = format_temperature(celsius, unit, false);
+    if let Some(val) = raw.strip_suffix("°C") {
+        format!("{val} °C")
+    } else if let Some(val) = raw.strip_suffix("°F") {
+        format!("{val} °F")
+    } else {
+        raw
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct DashboardSnapshot {
     pub active_mode: PowerMode,
@@ -358,10 +372,9 @@ impl DashboardView {
         const ODOM_GPU_RPM: u64 = 4;
         const ODOM_BATT_PCT: u64 = 5;
         const ODOM_BATT_WATTS: u64 = 6;
-        let cpu_temp = format_temperature(
+        let cpu_temp = format_pill_temperature(
             self.snapshot.cpu_temp_c,
             self.snapshot.temperature_unit,
-            false,
         );
         let cpu_rpm = format_rpm(self.snapshot.cpu_rpm);
         let gpu_temp = format_temperature(
@@ -1035,10 +1048,9 @@ impl NativeView for DashboardView {
             .push(title_bar_close_record(next_id, frame.title_bar_rect, ctx));
         next_id += 1;
 
-        let cpu_temp = format_temperature(
+        let cpu_temp = format_pill_temperature(
             self.snapshot.cpu_temp_c,
             self.snapshot.temperature_unit,
-            false,
         );
         let cpu_power = preysense_i18n::format_watts(
             ctx.locale,
@@ -1074,10 +1086,9 @@ impl NativeView for DashboardView {
         }
 
         if layout.gpu_card.is_some() {
-            let gpu_temp = format_temperature(
+            let gpu_temp = format_pill_temperature(
                 self.snapshot.gpu_temp_c,
                 self.snapshot.temperature_unit,
-                false,
             );
             let gpu_power = preysense_i18n::format_watts(
                 ctx.locale,
@@ -1303,10 +1314,9 @@ impl NativeView for DashboardView {
         // 1. Performance Mode card
         let odom_now = Instant::now();
         canvas.fill_rounded_rect(layout.perf_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
-        let cpu_temp = format_temperature(
+        let cpu_temp = format_pill_temperature(
             self.snapshot.cpu_temp_c,
             self.snapshot.temperature_unit,
-            false,
         );
         let cpu_power = preysense_i18n::format_watts(
             ctx.locale,
@@ -1395,10 +1405,9 @@ impl NativeView for DashboardView {
         // 2. GPU Mode card
         if let Some(gpu_card) = layout.gpu_card {
             canvas.fill_rounded_rect(gpu_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
-            let gpu_temp = format_temperature(
+            let gpu_temp = format_pill_temperature(
                 self.snapshot.gpu_temp_c,
                 self.snapshot.temperature_unit,
-                false,
             );
             let gpu_power = preysense_i18n::format_watts(
                 ctx.locale,
@@ -2746,7 +2755,7 @@ mod tests {
             frame
                 .find_control("Dashboard.CpuTelemetry")
                 .and_then(|c| c.value.as_deref()),
-            Some("CPU: 52°C • 18.4 W • 1810 RPM")
+            Some("CPU: 52 °C • 18.4 W • 1810 RPM")
         );
         assert_eq!(
             frame
