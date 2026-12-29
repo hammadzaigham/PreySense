@@ -125,7 +125,7 @@ public sealed class ColourFestivalEffect : SteppedEffect
     double next, time;
 
     public override string Id => "cel-colour-festival";
-    public override string Name => "Colour festival";
+    public override string Name => "Color festival";
     public override string Category => EffectCategory.Celebrations;
 
     protected override void Reset() { Array.Clear(keys); puffs.Clear(); next = time = 0; }

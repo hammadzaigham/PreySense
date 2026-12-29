@@ -362,6 +362,12 @@ public static class UpdateCheckService
                 AppLogger.Error($"Failed to record update check timestamp: {ex.Message}");
             }
 
+            if (!userInitiated &&
+                ConfigurationService.Instance.GetGeneralSettings().UpdateCheckFrequency == UpdateCheckFrequency.OnStartup)
+            {
+                _hasCheckedOnStartup = true;
+            }
+
             if (isUpToDate || parsed is null)
             {
                 AvailableRelease = null;

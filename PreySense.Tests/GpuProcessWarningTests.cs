@@ -114,7 +114,7 @@ public sealed class GpuProcessWarningTests
         };
 
         const string expectedBody =
-            "Switching to iGPU Only disables the NVIDIA GPU to reduce power consumption.\n\nYou can re-enable it at any time by selecting Auto. No restart is required.";
+            "Switching to iGPU Only disables the NVIDIA GPU.";
 
         // 1. Detected active applications
         vm.GpuProcessDetector = () => new MainViewModel.GpuProcessSnapshot(true, new[] { "Blender", "Google Chrome" });

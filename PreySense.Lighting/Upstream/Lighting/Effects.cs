@@ -195,7 +195,7 @@ public sealed class KeyboardEffect(BuiltInEffect effect, string previewId) : IEf
 public sealed class StaticEffect : IEffect
 {
     public string Id => "static";
-    public string Name => "Static colour";
+    public string Name => "Static color";
 
     public void Render(Frame frame, in EffectContext ctx)
     {

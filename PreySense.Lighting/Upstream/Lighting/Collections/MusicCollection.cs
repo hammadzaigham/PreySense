@@ -298,7 +298,7 @@ public sealed class MoodColourEffect : MusicEffect
     double hue = 200, time;
 
     public override string Id => "mus-mood";
-    public override string Name => "Mood colour";
+    public override string Name => "Mood color";
 
     protected override void Draw(Frame frame, in EffectContext ctx, float[] bands, bool beat, double dt, double real)
     {
@@ -320,7 +320,7 @@ public sealed class MoodColourEffect : MusicEffect
 public sealed class RowEqualiserEffect : MusicEffect
 {
     public override string Id => "mus-row-eq";
-    public override string Name => "Row equaliser";
+    public override string Name => "Row equalizer";
     protected override int BandCount => KeyGrid.Rows;
 
     protected override void Draw(Frame frame, in EffectContext ctx, float[] bands, bool beat, double dt, double real)

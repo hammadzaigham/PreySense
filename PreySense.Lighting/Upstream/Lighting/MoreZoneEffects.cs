@@ -30,7 +30,7 @@ public sealed class ZoneBreathingWaveEffect : ZoneEffect
 public sealed class ColourChaseEffect : ZoneEffect
 {
     public override string Id => "nitro-chase";
-    public override string Name => "Colour chase";
+    public override string Name => "Color chase";
 
     protected override void RenderZones(Rgb[] zones, in EffectContext ctx)
     {

@@ -58,7 +58,7 @@ public abstract class ZoneEffect : IEffect
 public sealed class ColourDriftEffect : ZoneEffect
 {
     public override string Id => "nitro-drift";
-    public override string Name => "Colour drift";
+    public override string Name => "Color drift";
 
     protected override void RenderZones(Rgb[] zones, in EffectContext ctx)
     {
@@ -326,7 +326,7 @@ public sealed class BeatColourEffect : ZoneEffect
     double hue, flash;
 
     public override string Id => "nitro-beat";
-    public override string Name => "Beat colour";
+    public override string Name => "Beat color";
     public override string Category => EffectCategory.Music;
     public override bool UsesAudio => true;
 

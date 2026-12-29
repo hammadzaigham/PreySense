@@ -30,7 +30,7 @@ public sealed class GradientEffect : IEffect
 public sealed class ColorWaveEffect : IEffect
 {
     public string Id => "wave";
-    public string Name => "Colour wave";
+    public string Name => "Color wave";
     public string Category => EffectCategory.Animated;
 
     public void Render(Frame frame, in EffectContext ctx)
