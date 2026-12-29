@@ -42,18 +42,29 @@ PreySense **v4.0.0** 已全面重写为原生 Rust 应用，仅需单个独立�
   <img src="pics/v4.0.0/benchmark-runtime.svg" alt="启动时间、线程数、句柄数与托盘空闲 CPU 对比：PreySense v3.4.8.5 与 v4.0.0" width="48%">
 </p>
 
-| 指标 | v3.4.8.5 (.NET 10) | v4.0.0 (Native Rust) | 变化 |
-| --- | ---: | ---: | --- |
-| 可执行文件大小 | 7.81 MiB (8.19 MB) | 8.10 MiB (8.49 MB) | 增大 3.6% |
-| 启动至首屏窗口 | 1,500.4 ms | 18.9 ms | 快 79.4× |
-| 托盘空闲内存（私有 / 工作集） | 92.19 / 171.13 MiB | 4.95 / 25.80 MiB | 降低 18.6× / 6.6× |
-| 托盘空闲线程 / 句柄 | 38.3 / 793.2 | 16.4 / 419.4 | 减少 57.2% / 47.1% |
-| 托盘空闲 CPU | 0.44% | 0.01% | 更低的后台占用 |
-| 主面板打开内存（私有 / 工作集） | 97.68 / 190.75 MiB | 48.48 / 76.05 MiB | 降低 2.0× / 2.5× |
-| 主面板线程 / 句柄 | 38.4 / 825.6 | 32.7 / 558.9 | 减少 14.8% / 32.3% |
-| 主面板 CPU | 0.16% | 0.43% | 含 60 Hz 实时动画 |
-
-*在同一台 Windows 11 笔记本上使用独立临时配置实测。*
+<div align="center">
+<table>
+<thead>
+<tr>
+<th align="left">指标</th>
+<th align="center">v3.4.8.5 (.NET 10)</th>
+<th align="center">v4.0.0 (Native Rust)</th>
+<th align="center">对比结果</th>
+</tr>
+</thead>
+<tbody>
+<tr><td align="left"><b>可执行文件大小</b></td><td align="center">7.81 MiB (8.19 MB)</td><td align="center">8.10 MiB (8.49 MB)</td><td align="center">增大 3.6%</td></tr>
+<tr><td align="left"><b>启动至首屏窗口</b></td><td align="center">1,500.4 ms</td><td align="center"><b>18.9 ms</b></td><td align="center"><b>快 79.4×</b></td></tr>
+<tr><td align="left"><b>托盘空闲内存（私有 / 工作集）</b></td><td align="center">92.19 / 171.13 MiB</td><td align="center"><b>4.95 / 25.80 MiB</b></td><td align="center"><b>降低 18.6× / 6.6×</b></td></tr>
+<tr><td align="left"><b>托盘空闲线程 / 句柄</b></td><td align="center">38.3 / 793.2</td><td align="center"><b>16.4 / 419.4</b></td><td align="center"><b>减少 57.2% / 47.1%</b></td></tr>
+<tr><td align="left"><b>托盘空闲 CPU</b></td><td align="center">0.44%</td><td align="center"><b>0.01%</b></td><td align="center"><b>降低 44×</b></td></tr>
+<tr><td align="left"><b>主面板内存（私有 / 工作集）</b></td><td align="center">97.68 / 190.75 MiB</td><td align="center"><b>48.48 / 76.05 MiB</b></td><td align="center"><b>降低 2.0× / 2.5×</b></td></tr>
+<tr><td align="left"><b>主面板线程 / 句柄</b></td><td align="center">38.4 / 825.6</td><td align="center"><b>32.7 / 558.9</b></td><td align="center"><b>减少 14.8% / 32.3%</b></td></tr>
+<tr><td align="left"><b>主面板 CPU</b></td><td align="center">0.16%</td><td align="center">0.43%</td><td align="center">含 60 Hz 实时动画</td></tr>
+</tbody>
+</table>
+<sub><i>在同一台 Windows 11 笔记本上使用独立临时配置实测。</i></sub>
+</div>
 
 ## 主要功能
 

@@ -42,18 +42,29 @@ Moving from .NET/WPF to native Rust cuts memory footprint, startup latency, bina
   <img src="pics/v4.0.0/benchmark-runtime.svg" alt="Startup, threads, handles, and tray idle CPU comparison: PreySense v3.4.8.5 vs v4.0.0" width="48%">
 </p>
 
-| Metric | v3.4.8.5 (.NET 10) | v4.0.0 (Native Rust) | Change |
-| --- | ---: | ---: | --- |
-| Executable size | 7.81 MiB (8.19 MB) | 8.10 MiB (8.49 MB) | +3.6% larger |
-| Startup (first window) | 1,500.4 ms | 18.9 ms | 79.4× faster |
-| Tray idle memory (private / working set) | 92.19 / 171.13 MiB | 4.95 / 25.80 MiB | 18.6× / 6.6× lower |
-| Tray idle threads / handles | 38.3 / 793.2 | 16.4 / 419.4 | 57.2% / 47.1% fewer |
-| Tray idle CPU | 0.44% | 0.01% | Lower background activity |
-| Dashboard memory (private / working set) | 97.68 / 190.75 MiB | 48.48 / 76.05 MiB | 2.0× / 2.5× lower |
-| Dashboard threads / handles | 38.4 / 825.6 | 32.7 / 558.9 | 14.8% / 32.3% fewer |
-| Dashboard CPU | 0.16% | 0.43% | Live animations at 60 Hz |
-
-*Measured on the same Windows 11 laptop using isolated disposable configs.*
+<div align="center">
+<table>
+<thead>
+<tr>
+<th align="left">Metric</th>
+<th align="center">v3.4.8.5 (.NET 10)</th>
+<th align="center">v4.0.0 (Native Rust)</th>
+<th align="center">Result</th>
+</tr>
+</thead>
+<tbody>
+<tr><td align="left"><b>Executable size</b></td><td align="center">7.81 MiB (8.19 MB)</td><td align="center">8.10 MiB (8.49 MB)</td><td align="center">+3.6% larger</td></tr>
+<tr><td align="left"><b>Startup (first window)</b></td><td align="center">1,500.4 ms</td><td align="center"><b>18.9 ms</b></td><td align="center"><b>79.4× faster</b></td></tr>
+<tr><td align="left"><b>Tray idle RAM (private / WS)</b></td><td align="center">92.19 / 171.13 MiB</td><td align="center"><b>4.95 / 25.80 MiB</b></td><td align="center"><b>18.6× / 6.6× lower</b></td></tr>
+<tr><td align="left"><b>Tray idle threads / handles</b></td><td align="center">38.3 / 793.2</td><td align="center"><b>16.4 / 419.4</b></td><td align="center"><b>57.2% / 47.1% fewer</b></td></tr>
+<tr><td align="left"><b>Tray idle CPU</b></td><td align="center">0.44%</td><td align="center"><b>0.01%</b></td><td align="center"><b>44× lower</b></td></tr>
+<tr><td align="left"><b>Dashboard RAM (private / WS)</b></td><td align="center">97.68 / 190.75 MiB</td><td align="center"><b>48.48 / 76.05 MiB</b></td><td align="center"><b>2.0× / 2.5× lower</b></td></tr>
+<tr><td align="left"><b>Dashboard threads / handles</b></td><td align="center">38.4 / 825.6</td><td align="center"><b>32.7 / 558.9</b></td><td align="center"><b>14.8% / 32.3% fewer</b></td></tr>
+<tr><td align="left"><b>Dashboard CPU</b></td><td align="center">0.16%</td><td align="center">0.43%</td><td align="center">Live 60 Hz animations</td></tr>
+</tbody>
+</table>
+<sub><i>Measured on the same Windows 11 laptop using isolated disposable configs.</i></sub>
+</div>
 
 ## Features
 
