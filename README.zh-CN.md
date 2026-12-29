@@ -70,39 +70,40 @@ PreySense **v4.0.0** 已全面重写为原生 Rust 应用，仅需单个独立�
 
 ## 界面预览
 
-### 性能与系统
+### 性能调校与散热
 
-| 性能调校 | 监控浮窗设置 | 设置 |
-| :---: | :---: | :---: |
-| <img src="pics/v4.0.0/Tuning.png" alt="性能调校 (v4.0.0)" width="260"> | <img src="pics/v4.0.0/Overlay-Settings.png" alt="监控浮窗设置 (v4.0.0)" width="260"> | <img src="pics/v4.0.0/Settings.png" alt="设置 (v4.0.0)" width="260"> |
-
-### 散热与风扇
-
-| 风扇控制 (v4.0.0) | 软件风扇曲线 |
+| 性能调校 · 风扇（自动） | 性能调校 · 风扇（自定义曲线） |
 | :---: | :---: |
-| <img src="pics/v4.0.0/Fans.png" alt="风扇控制 (v4.0.0)" width="320"> | <img src="pics/v4.0.0/Fans-Custom.png" alt="软件风扇曲线 (v4.0.0)" width="320"> |
+| <img src="pics/v4.0.0/Tuning.png" alt="性能调校与风扇窗口 (v4.0.0)" width="410"> | <img src="pics/v4.0.0/Fans-Custom.png" alt="软件自定义风扇曲线 (v4.0.0)" width="410"> |
 
-| 固件原生风扇曲线 | 高级阶段编辑器 (v4.0.0) |
+<p align="center">
+  <strong>高级阶段编辑器</strong><br>
+  <img src="pics/v4.0.0/Fans-Advanced-Stage-Editor.png" alt="高级阶段编辑器 (v4.0.0)" width="380">
+</p>
+
+### 灯光与个性化
+
+| 灯光工作室 | 个性化与启动设置 |
 | :---: | :---: |
-| <img src="pics/v3.4.8.2/Fans-Firmware.png" alt="固件原生风扇曲线 (v3.4.8.2)" width="320"> | <img src="pics/v4.0.0/Fans-Advanced-Stage-Editor.png" alt="高级阶段编辑器 (v4.0.0)" width="320"> |
-
-### 灯光、个性化与主题
-
-| 灯光工作室 (v4.0.0) | 个性化 (v4.0.0) | 效果库 |
-| :---: | :---: | :---: |
-| <img src="pics/v4.0.0/Lighting.png" alt="灯光工作室与实时预览 (v4.0.0)" width="260"> | <img src="pics/v4.0.0/Personalization.png" alt="个性化与启动设置 (v4.0.0)" width="260"> | <img src="pics/v3.4.5/Lighting-Gallery.png" alt="可搜索灯光效果库 (v3.4.5)" width="260"> |
-
-| 自定义动画 | 顶盖 Logo | 掠夺者主题 |
-| :---: | :---: | :---: |
-| <img src="pics/v3.4.5/Lighting-Animations.png" alt="自定义动画时间轴编辑器 (v3.4.5)" width="260"> | <img src="pics/v3.4.5/Lighting-Cover-Logo.png" alt="顶盖 Logo 编辑器 (v3.4.5)" width="260"> | <img src="pics/Theme-Predator.png" alt="Predator 主题" width="260"> |
+| <img src="pics/v4.0.0/Lighting.png" alt="灯光工作室 (v4.0.0)" width="480"> | <img src="pics/v4.0.0/Personalization.png" alt="个性化与启动设置 (v4.0.0)" width="346"> |
 
 ### 游戏
 
-| 游戏库 (v4.0.0) | 游戏启动器 (v4.0.0) | 游戏独立调校 |
-| :---: | :---: | :---: |
-| <img src="pics/v4.0.0/Games.png" alt="游戏库 (v4.0.0)" width="260"> | <img src="pics/v4.0.0/Game-Launcher.png" alt="游戏启动器 (v4.0.0)" width="260"> | <img src="pics/v3.4.8.2/Game-Tuning.png" alt="游戏独立调校 (v3.4.8.2)" width="260"> |
+| 游戏库（25 款示例游戏） | 游戏启动器（收藏） |
+| :---: | :---: |
+| <img src="pics/v4.0.0/Games.png" alt="游戏库 (v4.0.0)" width="360"> | <img src="pics/v4.0.0/Game-Launcher.png" alt="游戏启动器 (v4.0.0)" width="313"> |
 
-> 未标注 `(v4.0.0)` 的截图暂保留自 `v3.4.x` 版本，待后续刷新。
+### 监控浮窗与系统
+
+| 监控浮窗工作室（18 种布局） | 设置 | 硬件诊断 |
+| :---: | :---: | :---: |
+| <img src="pics/v4.0.0/Overlay-Settings.png" alt="监控浮窗工作室设置 (v4.0.0)" width="235"> | <img src="pics/v4.0.0/Settings.png" alt="设置 (v4.0.0)" width="265"> | <img src="pics/v4.0.0/Diagnostics.png" alt="硬件诊断 (v4.0.0)" width="270"> |
+
+### 电池与快捷键
+
+| 电池 | 快捷键 |
+| :---: | :---: |
+| <img src="pics/v4.0.0/Battery.png" alt="电池信息与校准 (v4.0.0)" width="210"> | <img src="pics/v4.0.0/Hotkeys.png" alt="快捷键 (v4.0.0)" width="298"> |
 
 ## 硬件兼容性
 

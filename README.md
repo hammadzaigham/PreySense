@@ -71,39 +71,40 @@ Moving from .NET/WPF to native Rust cuts memory footprint, startup latency, bina
 
 ## Screenshots
 
-### Performance & System
+### Performance &amp; Cooling
 
-| Power &amp; Tuning | Metrics Overlay | Settings |
-| :---: | :---: | :---: |
-| <img src="pics/v4.0.0/Tuning.png" alt="Tuning (v4.0.0)" width="260"> | <img src="pics/v4.0.0/Overlay-Settings.png" alt="Metrics overlay settings (v4.0.0)" width="260"> | <img src="pics/v4.0.0/Settings.png" alt="Settings (v4.0.0)" width="260"> |
-
-### Cooling
-
-| Fan Control (v4.0.0) | Software fan curve |
+| Tuning · Fans (Auto) | Tuning · Fans (Custom Curve) |
 | :---: | :---: |
-| <img src="pics/v4.0.0/Fans.png" alt="Fan Control (v4.0.0)" width="320"> | <img src="pics/v4.0.0/Fans-Custom.png" alt="Software fan curve (v4.0.0)" width="320"> |
+| <img src="pics/v4.0.0/Tuning.png" alt="Tuning and Fans window (v4.0.0)" width="410"> | <img src="pics/v4.0.0/Fans-Custom.png" alt="Software custom fan curve (v4.0.0)" width="410"> |
 
-| Firmware fan curve | Advanced Stage Editor |
+<p align="center">
+  <strong>Advanced Stage Editor</strong><br>
+  <img src="pics/v4.0.0/Fans-Advanced-Stage-Editor.png" alt="Advanced Stage Editor (v4.0.0)" width="380">
+</p>
+
+### Lighting &amp; Personalization
+
+| Lighting Studio | Personalization &amp; Boot |
 | :---: | :---: |
-| <img src="pics/v3.4.8.2/Fans-Firmware.png" alt="Firmware fan curve (v3.4.8.2)" width="320"> | <img src="pics/v4.0.0/Fans-Advanced-Stage-Editor.png" alt="Advanced Stage Editor (v4.0.0)" width="320"> |
-
-### Lighting, Personalization &amp; Themes
-
-| Lighting Studio (v4.0.0) | Personalization (v4.0.0) | Effect Gallery |
-| :---: | :---: | :---: |
-| <img src="pics/v4.0.0/Lighting.png" alt="Unified Lighting Studio (v4.0.0)" width="260"> | <img src="pics/v4.0.0/Personalization.png" alt="Personalization and Boot settings (v4.0.0)" width="260"> | <img src="pics/v3.4.5/Lighting-Gallery.png" alt="Lighting Effect Gallery (v3.4.5)" width="260"> |
-
-| Custom Animations | Cover Logo | Predator Theme |
-| :---: | :---: | :---: |
-| <img src="pics/v3.4.5/Lighting-Animations.png" alt="Custom Animation Timeline Editor (v3.4.5)" width="260"> | <img src="pics/v3.4.5/Lighting-Cover-Logo.png" alt="Cover Logo editor (v3.4.5)" width="260"> | <img src="pics/Theme-Predator.png" alt="Predator theme" width="260"> |
+| <img src="pics/v4.0.0/Lighting.png" alt="Lighting Studio (v4.0.0)" width="480"> | <img src="pics/v4.0.0/Personalization.png" alt="Personalization and Boot settings (v4.0.0)" width="346"> |
 
 ### Games
 
-| Games (v4.0.0) | Game Launcher (v4.0.0) | Game Tuning |
-| :---: | :---: | :---: |
-| <img src="pics/v4.0.0/Games.png" alt="Games library with 25 seeded games (v4.0.0)" width="260"> | <img src="pics/v4.0.0/Game-Launcher.png" alt="Game Launcher with six favorite games (v4.0.0)" width="260"> | <img src="pics/v3.4.8.2/Game-Tuning.png" alt="Per-game tuning for Cyberpunk 2077 (v3.4.8.2)" width="260"> |
+| Games Library (25 Seeded Games) | Game Launcher (Favorites) |
+| :---: | :---: |
+| <img src="pics/v4.0.0/Games.png" alt="Games library with 25 seeded games (v4.0.0)" width="360"> | <img src="pics/v4.0.0/Game-Launcher.png" alt="Game Launcher with six favorite games (v4.0.0)" width="313"> |
 
-> Captures without `(v4.0.0)` are preserved from previous `v3.4.x` releases until refreshed for v4.0.0.
+### Overlay &amp; System
+
+| Overlay Studio (18 Layouts) | Settings | Hardware Diagnostics |
+| :---: | :---: | :---: |
+| <img src="pics/v4.0.0/Overlay-Settings.png" alt="Overlay Studio settings (v4.0.0)" width="235"> | <img src="pics/v4.0.0/Settings.png" alt="Settings (v4.0.0)" width="265"> | <img src="pics/v4.0.0/Diagnostics.png" alt="Hardware Diagnostics (v4.0.0)" width="270"> |
+
+### Battery &amp; Hotkeys
+
+| Battery | Hotkeys |
+| :---: | :---: |
+| <img src="pics/v4.0.0/Battery.png" alt="Battery details and calibration (v4.0.0)" width="210"> | <img src="pics/v4.0.0/Hotkeys.png" alt="Hotkeys (v4.0.0)" width="298"> |
 
 ## Hardware compatibility
 
