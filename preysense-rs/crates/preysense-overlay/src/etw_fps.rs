@@ -408,6 +408,7 @@ unsafe extern "system" {
 struct EtwSharedState {
     target_pid: AtomicU32,
     stopped: AtomicBool,
+    cancel_requested: AtomicBool,
     ring: Mutex<FrameTimestampBuffer>,
 }
 
@@ -464,6 +465,7 @@ impl EtwFpsMonitor {
             shared: Arc::new(EtwSharedState {
                 target_pid: AtomicU32::new(0),
                 stopped: AtomicBool::new(false),
+                cancel_requested: AtomicBool::new(false),
                 ring: Mutex::new(FrameTimestampBuffer::new()),
             }),
             session_gate: Mutex::new(SessionHandles::default()),
@@ -484,6 +486,17 @@ impl EtwFpsMonitor {
 
     pub fn is_stopped(&self) -> bool {
         self.shared.stopped.load(Ordering::Acquire)
+    }
+
+    /// Marks this monitor for cancellation so a queued or in-flight [`start`](Self::start)
+    /// aborts promptly without blocking the UI thread. [`stop`](Self::stop) still performs
+    /// full handle teardown when invoked.
+    pub fn request_stop(&self) {
+        self.shared.cancel_requested.store(true, Ordering::Release);
+    }
+
+    pub fn is_cancel_requested(&self) -> bool {
+        self.shared.cancel_requested.load(Ordering::Acquire)
     }
 
     pub fn target_pid(&self) -> u32 {
@@ -534,7 +547,9 @@ impl EtwFpsMonitor {
     {
         {
             let mut handles = self.session_gate.lock().unwrap_or_else(|e| e.into_inner());
-            if self.shared.stopped.load(Ordering::Acquire) {
+            if self.shared.stopped.load(Ordering::Acquire)
+                || self.shared.cancel_requested.load(Ordering::Acquire)
+            {
                 return Err(ERROR_WMI_INSTANCE_NOT_FOUND.0);
             }
             if handles.worker.is_some() || handles.trace_handle.Value != 0 {
@@ -545,6 +560,12 @@ impl EtwFpsMonitor {
             }
 
             force_stop_stale_session();
+
+            if self.shared.stopped.load(Ordering::Acquire)
+                || self.shared.cancel_requested.load(Ordering::Acquire)
+            {
+                return Err(ERROR_WMI_INSTANCE_NOT_FOUND.0);
+            }
 
             let mut props_buf = build_session_properties_buffer();
             let mut session_handle = CONTROLTRACE_HANDLE { Value: 0 };
@@ -586,6 +607,17 @@ impl EtwFpsMonitor {
 
             if status != ERROR_SUCCESS {
                 return Err(status.0);
+            }
+
+            if self.shared.stopped.load(Ordering::Acquire)
+                || self.shared.cancel_requested.load(Ordering::Acquire)
+            {
+                reset_session_properties_buffer(&mut props_buf);
+                // SAFETY: Stops the session we just started before returning early on cancellation.
+                unsafe {
+                    let _ = StopTraceW(session_handle, SESSION_NAME_PCWSTR, &mut props_buf.props);
+                }
+                return Err(ERROR_WMI_INSTANCE_NOT_FOUND.0);
             }
 
             let active_pid = self.shared.target_pid.load(Ordering::Acquire);
@@ -730,6 +762,7 @@ impl EtwFpsMonitor {
     pub fn stop(&self) {
         let (trace_handle, session_handle, worker, flush_props) = {
             let mut handles = self.session_gate.lock().unwrap_or_else(|e| e.into_inner());
+            self.shared.cancel_requested.store(true, Ordering::Release);
             if self.shared.stopped.swap(true, Ordering::AcqRel) {
                 return;
             }
@@ -950,6 +983,10 @@ struct SessionPropertiesBuffer {
     logger_name: [u16; MAX_SESSION_NAME_CHARS],
     log_file_name: [u16; MAX_SESSION_NAME_CHARS],
 }
+
+// SAFETY: `SessionPropertiesBuffer` is an owned POD scratch buffer passed to ETW Win32 APIs.
+// Its `EVENT_TRACE_PROPERTIES` fields contain no Rust-owned pointers or thread-affine handles.
+unsafe impl Send for SessionPropertiesBuffer {}
 
 const _: () = {
     assert!(

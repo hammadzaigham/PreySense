@@ -4234,12 +4234,28 @@ impl AppRuntimeCore {
                 }
                 if self.tuning_probe.gpu_range.is_none()
                     && self.tuning_probe_rx.is_none()
-                    && self.windows.is_visible(WindowSurfaceId::ModeSettings)
+                    && (self.windows.is_visible(WindowSurfaceId::ModeSettings)
+                        || self.windows.is_visible(WindowSurfaceId::GameConfig)
+                        || self.windows.is_visible(WindowSurfaceId::QuickGaming))
                 {
                     self.request_tuning_probe();
                 }
             }
             self.present_telemetry(now);
+        }
+    }
+
+    fn push_cached_telemetry_to_overlay(&self) {
+        if !self.overlay.demand_state().is_active() {
+            return;
+        }
+        if !self.overlay.telemetry_demand().is_empty()
+            && let Some(t) = self.state.latest_telemetry.as_ref()
+        {
+            self.overlay.on_telemetry_snapshot(t);
+        } else {
+            let empty = preysense_contracts::TelemetrySnapshot::default();
+            self.overlay.on_telemetry_snapshot(&empty);
         }
     }
 
@@ -5342,6 +5358,9 @@ impl AppRuntimeCore {
                     self.tuning_probe = TuningProbe::default();
                     self.request_tuning_probe();
                     self.request_epo_probe();
+                }
+                WindowSurfaceId::GameConfig => {
+                    self.request_tuning_probe();
                 }
                 WindowSurfaceId::QuickGaming if self.game_session.is_active() => {
                     self.request_tuning_probe();
@@ -7133,6 +7152,7 @@ impl AppRuntimeCore {
                     HotkeyAction::Overlay => {
                         let _ = self.overlay.toggle();
                         let _ = self.sync_telemetry_demand();
+                        self.push_cached_telemetry_to_overlay();
                         self.sync_open_window_snapshots(WindowSurfaceId::Metrics);
                         self.sync_open_window_snapshots(WindowSurfaceId::OverlaySettings);
                     }
@@ -8378,9 +8398,17 @@ impl AppRuntimeCore {
                     let game_id = g.id.clone();
                     let draft = game_draft(g);
                     let reduced = self.reduced_motion;
+                    let gpu_range = match &self.backend {
+                        HardwareBackendSlot::Production { .. } => self.tuning_probe.gpu_range,
+                        HardwareBackendSlot::Simulator(_) => Some((5, 175)),
+                    };
                     win.with_view_mut(|v| {
                         v.set_reduced_motion(reduced);
                         v.hydrate_game(game_id, draft);
+                        v.set_gpu_power_cap_range(
+                            gpu_range.map(|(lo, _)| lo.max(1) as u32),
+                            gpu_range.map(|(_, hi)| hi.max(1) as u32),
+                        );
                         v.set_artwork_cache_active(true);
                         v.set_artwork_path(resolved_art);
                     });
@@ -8864,6 +8892,9 @@ impl AppRuntimeCore {
                     cfg.overlay.enabled = enabled;
                 });
                 let _ = self.sync_telemetry_demand();
+                if enabled {
+                    self.push_cached_telemetry_to_overlay();
+                }
                 self.sync_open_window_snapshots(WindowSurfaceId::Metrics);
             }
             HwViewAction::SetOverlayTheme(theme) => {
@@ -10395,6 +10426,7 @@ impl AppRuntimeCore {
             HwViewAction::TriggerOverlayHotkey => {
                 let _ = self.overlay.toggle();
                 let _ = self.sync_telemetry_demand();
+                self.push_cached_telemetry_to_overlay();
                 self.sync_open_window_snapshots(WindowSurfaceId::Metrics);
                 self.sync_open_window_snapshots(WindowSurfaceId::OverlaySettings);
             }
@@ -10904,6 +10936,7 @@ impl AppRuntimeCore {
         }
         self.windows.close_all();
         self.overlay.shutdown();
+        self.overlay.wait_for_pending_etw_ops();
         match &mut self.backend {
             HardwareBackendSlot::Simulator(sim) => {
                 let _ = sim.handle_command(CommandEnvelope {

@@ -30,8 +30,8 @@ pub use graphs::{
 };
 pub use hud::{
     DESKTOP_APPS, ForegroundStateTracker, ForegroundTransition, HardwareOverlay,
-    HardwareOverlayManager, OverlayPositionUpdate, SCREENSHOT_APPS,
-    is_desktop_app, is_screenshot_app,
+    HardwareOverlayManager, OverlayPositionUpdate, SCREENSHOT_APPS, is_desktop_app,
+    is_screenshot_app, wait_for_pending_etw_ops,
 };
 pub use layout::{
     BASE_SCALE, EstimatedTextMeasurer, FpsVisibilityState, GridCell, LayoutInputs,

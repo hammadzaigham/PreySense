@@ -10,8 +10,10 @@
 //! - `PreySense.Overlay/HardwareOverlayManager.cs`
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Instant;
 
 use preysense_config::schema::{ConfigurationStore, OverlayOrientation, OverlayPreferences};
@@ -365,7 +367,8 @@ pub struct HardwareOverlay {
     size: SizeI,
 
     start_instant: Instant,
-    fps_monitor: Option<EtwFpsMonitor>,
+    fps_monitor: Option<Arc<EtwFpsMonitor>>,
+    etw_error_slot: Arc<AtomicU32>,
     etw_start_failed_code: Option<u32>,
     last_etw_error: Option<u32>,
     foreground_events: Option<ForegroundWindowEvents>,
@@ -446,6 +449,7 @@ impl HardwareOverlay {
             size: SizeI::new(350, 50),
             start_instant: Instant::now(),
             fps_monitor: None,
+            etw_error_slot: Arc::new(AtomicU32::new(0)),
             etw_start_failed_code: None,
             last_etw_error: None,
             foreground_events: None,
@@ -516,6 +520,11 @@ impl HardwareOverlay {
     }
 
     pub fn take_last_etw_error(&mut self) -> Option<u32> {
+        let async_err = self.etw_error_slot.swap(0, Ordering::AcqRel);
+        if async_err != 0 {
+            self.etw_start_failed_code = Some(async_err);
+            return Some(async_err);
+        }
         self.last_etw_error.take()
     }
 
@@ -917,9 +926,15 @@ impl HardwareOverlay {
         self.active = false;
         self.hidden = false;
         self.stop_foreground_events();
-        if let Some(fps) = self.fps_monitor.take() {
-            fps.stop();
+        if let Some(mut win) = self.window.take() {
+            win.hide();
+            win.destroy();
         }
+        if let Some(fps) = self.fps_monitor.take() {
+            fps.request_stop();
+            enqueue_etw_stop(fps);
+        }
+        self.etw_error_slot.store(0, Ordering::Release);
         self.etw_start_failed_code = None;
         self.last_etw_error = None;
         self.fps_visibility.reset();
@@ -934,10 +949,6 @@ impl HardwareOverlay {
         self.studio_history.clear();
         self.studio_telemetry = StudioTelemetry::default();
         self.last_painted_studio_telemetry = StudioTelemetry::default();
-        if let Some(mut win) = self.window.take() {
-            win.hide();
-            win.destroy();
-        }
         self.has_painted = false;
         self.last_painted_hw = OverlayHardwareState::default();
         self.last_painted_fps = None;
@@ -1193,7 +1204,10 @@ impl HardwareOverlay {
                 demand_changed: false,
             };
         }
-        let current_target = self.fps_monitor.as_ref().map(EtwFpsMonitor::target_pid);
+        let current_target = self
+            .fps_monitor
+            .as_deref()
+            .map(EtwFpsMonitor::target_pid);
         let transition = self
             .foreground
             .evaluate(fg_pid, current_target, resolve_name);
@@ -1203,7 +1217,8 @@ impl HardwareOverlay {
                 win.hide();
             }
             if let Some(fps) = self.fps_monitor.take() {
-                fps.stop();
+                fps.request_stop();
+                enqueue_etw_stop(fps);
             }
             self.fps_visibility.reset();
             self.sync_demand_state();
@@ -1518,8 +1533,10 @@ impl HardwareOverlay {
     fn ensure_fps_monitor(&mut self, spawn_native: bool) {
         if !self.show_fps || !self.is_showing() {
             if let Some(fps) = self.fps_monitor.take() {
-                fps.stop();
+                fps.request_stop();
+                enqueue_etw_stop(fps);
             }
+            self.etw_error_slot.store(0, Ordering::Release);
             self.etw_start_failed_code = None;
             self.fps_visibility.reset();
             return;
@@ -1530,18 +1547,10 @@ impl HardwareOverlay {
             && self.etw_start_failed_code.is_none()
         {
             self.fps_visibility.reset();
-            let fps = EtwFpsMonitor::new();
-            match fps.start(0, None::<fn()>) {
-                Ok(()) => {
-                    self.etw_start_failed_code = None;
-                    self.last_etw_error = None;
-                    self.fps_monitor = Some(fps);
-                }
-                Err(code) => {
-                    self.etw_start_failed_code = Some(code);
-                    self.last_etw_error = Some(code);
-                }
-            }
+            self.etw_error_slot.store(0, Ordering::Release);
+            let fps = Arc::new(EtwFpsMonitor::new());
+            enqueue_etw_start(Arc::clone(&fps), Arc::clone(&self.etw_error_slot));
+            self.fps_monitor = Some(fps);
         }
     }
 
@@ -1648,7 +1657,7 @@ impl HardwareOverlay {
 
     #[cfg(test)]
     pub(crate) fn attach_idle_fps_monitor_for_test(&mut self) {
-        self.fps_monitor = Some(EtwFpsMonitor::new());
+        self.fps_monitor = Some(Arc::new(EtwFpsMonitor::new()));
     }
 
     #[cfg(test)]
@@ -1870,6 +1879,119 @@ impl Drop for HardwareOverlayManager {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+enum EtwLifecycleOp {
+    Start {
+        monitor: Arc<EtwFpsMonitor>,
+        error_slot: Arc<AtomicU32>,
+    },
+    Stop(Arc<EtwFpsMonitor>),
+}
+
+struct EtwQueueState {
+    ops: VecDeque<EtwLifecycleOp>,
+    worker_running: bool,
+}
+
+struct EtwLifecycleQueue {
+    state: Mutex<EtwQueueState>,
+    idle: Condvar,
+}
+
+impl EtwLifecycleQueue {
+    fn enqueue(&self, op: EtwLifecycleOp) {
+        let spawn = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.ops.push_back(op);
+            if st.worker_running {
+                false
+            } else {
+                st.worker_running = true;
+                true
+            }
+        };
+        if spawn {
+            let queue = etw_lifecycle_queue();
+            let spawned = std::thread::Builder::new()
+                .name("preysense-etw-ctrl".to_owned())
+                .spawn(move || queue.drain_loop());
+            if spawned.is_err() {
+                // Fall back inline only if spawning a thread fails so state stays consistent.
+                queue.drain_loop();
+            }
+        }
+    }
+
+    fn drain_loop(&self) {
+        loop {
+            let op = {
+                let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                match st.ops.pop_front() {
+                    Some(op) => op,
+                    None => {
+                        st.worker_running = false;
+                        self.idle.notify_all();
+                        return;
+                    }
+                }
+            };
+            match op {
+                EtwLifecycleOp::Start {
+                    monitor,
+                    error_slot,
+                } => {
+                    if monitor.is_stopped() || monitor.is_cancel_requested() {
+                        continue;
+                    }
+                    if let Err(code) = monitor.start(0, None::<fn()>)
+                        && !monitor.is_stopped()
+                        && !monitor.is_cancel_requested()
+                    {
+                        error_slot.store(code, Ordering::Release);
+                    }
+                }
+                EtwLifecycleOp::Stop(monitor) => {
+                    monitor.stop();
+                }
+            }
+        }
+    }
+
+    fn wait_idle(&self) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        while st.worker_running || !st.ops.is_empty() {
+            st = self.idle.wait(st).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+fn etw_lifecycle_queue() -> &'static EtwLifecycleQueue {
+    static QUEUE: OnceLock<EtwLifecycleQueue> = OnceLock::new();
+    QUEUE.get_or_init(|| EtwLifecycleQueue {
+        state: Mutex::new(EtwQueueState {
+            ops: VecDeque::new(),
+            worker_running: false,
+        }),
+        idle: Condvar::new(),
+    })
+}
+
+fn enqueue_etw_start(monitor: Arc<EtwFpsMonitor>, error_slot: Arc<AtomicU32>) {
+    etw_lifecycle_queue().enqueue(EtwLifecycleOp::Start {
+        monitor,
+        error_slot,
+    });
+}
+
+fn enqueue_etw_stop(monitor: Arc<EtwFpsMonitor>) {
+    etw_lifecycle_queue().enqueue(EtwLifecycleOp::Stop(monitor));
+}
+
+/// Blocks until all queued background ETW start/stop operations have completed.
+/// Intended for application shutdown so no orphaned ETW session remains active.
+pub fn wait_for_pending_etw_ops() {
+    etw_lifecycle_queue().wait_idle();
 }
 
 fn place_aligned_position(
@@ -2114,6 +2236,21 @@ mod tests {
         assert!(!overlay.has_native_window());
         assert!(!overlay.has_renderer());
         assert_eq!(overlay.demand_state(), OverlayDemandState::INACTIVE);
+        wait_for_pending_etw_ops();
+    }
+
+    #[test]
+    fn etw_cancel_before_start_skips_session_and_drains_cleanly() {
+        let fps = Arc::new(EtwFpsMonitor::new());
+        let err = Arc::new(AtomicU32::new(0));
+        fps.request_stop();
+        assert!(fps.is_cancel_requested());
+        enqueue_etw_start(Arc::clone(&fps), Arc::clone(&err));
+        enqueue_etw_stop(Arc::clone(&fps));
+        wait_for_pending_etw_ops();
+        assert!(fps.is_stopped());
+        assert!(!fps.is_running());
+        assert_eq!(err.load(Ordering::Acquire), 0);
     }
 
     #[test]

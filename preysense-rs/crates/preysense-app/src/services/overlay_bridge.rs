@@ -151,6 +151,13 @@ impl OverlayServiceBridge {
     pub fn shutdown(&self) {
         self.manager.shutdown();
     }
+
+    /// Waits for any queued background ETW start/stop operations to complete.
+    /// Call on application exit after [`shutdown`](Self::shutdown) so no orphaned
+    /// ETW session remains active.
+    pub fn wait_for_pending_etw_ops(&self) {
+        preysense_overlay::wait_for_pending_etw_ops();
+    }
 }
 
 #[cfg(test)]

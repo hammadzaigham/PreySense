@@ -148,6 +148,10 @@ pub(super) fn fan_at(rect: DipRect, pt: DipPoint) -> Option<FanControlMode> {
     .find_map(|(mode, seg)| seg.contains(pt).then_some(mode))
 }
 
+/// Fallback GPU slider ceiling used only while VBIOS/NVPCF range has not been probed yet.
+/// Real hardware writes are always validated and clamped by the driver against VBIOS bounds.
+const UNPROBED_GPU_MAX_WATTS: u32 = 250;
+
 pub(super) fn drag_power(row: &mut CpuPowerLimitSliderRow, track: DipRect, x: f32, commit: bool) {
     row.slider.state.pressed = !commit;
     let watts = row.slider.drag_to_x(track, x, Instant::now());
@@ -591,7 +595,7 @@ impl GameConfigView {
         tau_slider.unit = "s".to_string();
         tau_slider.automation_id = "GameConfiguration.SliderTau".to_string();
 
-        let gpu_max = initial_gpu.max(175) as f64;
+        let gpu_max = initial_gpu.max(UNPROBED_GPU_MAX_WATTS as i32) as f64;
         let mut gpu_slider =
             SettingSliderRow::new("GPU", 5.0, gpu_max, (initial_gpu as f64).clamp(5.0, gpu_max));
         gpu_slider.small_change = 1.0;
@@ -862,6 +866,12 @@ impl GameConfigView {
             .set_watts(draft.cpu_pl1_watts.map(|w| w as u32));
         self.pl2_row
             .set_watts(draft.cpu_pl2_watts.map(|w| w as u32));
+        let hydrated_gpu = draft.gpu_power_limit_watts.unwrap_or(115);
+        self.last_gpu = hydrated_gpu;
+        let next_max = self.gpu_slider.max.max(hydrated_gpu as f64);
+        self.gpu_slider.max = next_max;
+        self.gpu_slider
+            .set_value_from_code((hydrated_gpu as f64).clamp(self.gpu_slider.min, next_max));
         self.artwork_path = None;
         self.artwork_preview = PortraitGameCard::new(
             GameCardItem {
@@ -983,7 +993,7 @@ impl GameConfigView {
     ) {
         let lo = min_watts.unwrap_or(5).max(1) as f64;
         let hi = max_watts
-            .unwrap_or(self.last_gpu.max(175) as u32)
+            .unwrap_or(self.last_gpu.max(UNPROBED_GPU_MAX_WATTS as i32) as u32)
             .max(lo as u32) as f64;
         self.gpu_slider.min = lo;
         self.gpu_slider.max = hi;
@@ -2924,6 +2934,40 @@ mod tests {
         assert_eq!(draft.power_mode, PowerMode::ALL[0]);
         assert!(draft.cpu_boost_override.is_some() && draft.gpu_power_limit_watts.is_some());
         assert_eq!(draft.fan_mode_override, Some(FanControlMode::Max));
+    }
+
+    #[test]
+    fn gpu_power_slider_uses_250w_unprobed_fallback_and_respects_probed_vbios_range() {
+        let mut view = GameConfigView::new(
+            "g-gpu",
+            GameConfigView::default_draft("Demo", r"D:\demo.exe"),
+        );
+        assert_eq!(view.gpu_slider.min, 5.0);
+        assert_eq!(view.gpu_slider.max, 250.0);
+
+        view.set_gpu_power_cap_range(None, None);
+        assert_eq!(view.gpu_slider.min, 5.0);
+        assert_eq!(view.gpu_slider.max, 250.0);
+
+        view.set_gpu_power_cap_range(Some(50), Some(140));
+        assert_eq!(view.gpu_slider.min, 50.0);
+        assert_eq!(view.gpu_slider.max, 140.0);
+        assert_eq!(view.gpu_slider.draft_value, 115.0);
+
+        let mut high = GameConfigView::default_draft("High", r"D:\high.exe");
+        high.gpu_power_limit_watts = Some(210);
+        view.hydrate_game("g-high", high);
+        assert_eq!(view.last_gpu, 210);
+        assert_eq!(view.gpu_slider.max, 210.0);
+        assert_eq!(view.gpu_slider.draft_value, 210.0);
+
+        let mut normal = GameConfigView::default_draft("Normal", r"D:\normal.exe");
+        normal.gpu_power_limit_watts = Some(100);
+        view.set_gpu_power_cap_range(Some(50), Some(140));
+        view.hydrate_game("g-norm", normal);
+        assert_eq!(view.last_gpu, 100);
+        assert_eq!(view.gpu_slider.max, 140.0);
+        assert_eq!(view.gpu_slider.draft_value, 100.0);
     }
 
     #[test]
