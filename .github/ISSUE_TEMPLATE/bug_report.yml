@@ -9,7 +9,7 @@ body:
       value: |
         Is this about fans, lights, charging or another laptop control? [Use the hardware form](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml).
 
-        **I won’t reply without steps and an attachment.** Remove personal details before uploading. Never share `preysense.json` or passwords.
+        **I won’t reply without steps and both attachments.** Remove personal details before uploading. Never share `preysense.json` or passwords.
 
   - type: input
     id: preysense_version
@@ -49,6 +49,18 @@ body:
         3. I expected the new cover to appear, but the window closed and the old cover stayed.
     validations:
       required: true
+
+  - type: upload
+    id: diagnostics_report
+    attributes:
+      label: Attach your Hardware Diagnostics report
+      description: |
+        1. Open PreySense and go to **Settings → Hardware Diagnostics**.
+        2. Click **Generate Report** and save the file (`preysense-diagnostics.md`).
+        3. Attach the saved report here. If the app never started, attach a screenshot of the error instead.
+    validations:
+      required: true
+      accept: ".md,.txt,.zip,.png,.jpg,.jpeg"
 
   - type: upload
     id: log

@@ -1925,3 +1925,103 @@ fn windows_key_hook_lifecycle_enforces_single_owner_and_clean_teardown() {
     assert!(hook2.is_active());
     drop(hook2);
 }
+
+#[test]
+fn acer_ec_sink_reverifies_psee_after_post_wake_drop_and_power_toggle() {
+    // Regression test for issue #184 (PT314-51s Clubman_TLM 3-zone EC WMI):
+    // firmware may drop PSEE bit 4 a few seconds after wake, after a power toggle,
+    // or during effect reselection.
+    let mem = Arc::new(FakePhysMem::default());
+    mem.bytes
+        .lock()
+        .unwrap()
+        .insert(AcerEcLightingProtocol::CLUBMAN_PSEE_PHYSICAL_ADDRESS, 0x00);
+    let ec_tx = Arc::new(FakeEcTransport {
+        drop_psee_on_write: Some(Arc::clone(&mem)),
+        ..Default::default()
+    });
+    let timing = Arc::new(FakeTiming::default());
+    let caps = AcerEcLightingCapabilities {
+        major: 2,
+        minor: 91,
+        keyboard: true,
+        lightbars: false,
+        keyboard_zone_count: 3,
+    };
+    let kb = Arc::new(
+        AcerEcLightingDevice::new(
+            caps,
+            0,
+            3,
+            EcWmiSchema::default(),
+            ec_tx.clone(),
+            Some(mem.clone()),
+            true,
+            false,
+            Some(timing.clone()),
+        )
+        .unwrap(),
+    );
+    let frame = [LightingRgb::new(0x00, 0xAE, 0xC7); FRAME_CELL_COUNT];
+
+    // 1. Wake + first visible frame succeeds and verifies PSEE bit 4.
+    kb.reset_platform_enablement_verification();
+    let mut sink1 = AcerEcTransportSink::new(Arc::clone(&kb), None);
+    assert!(sink1.apply_frame(&frame, 100));
+    assert_eq!(
+        mem.read_physical_byte(AcerEcLightingProtocol::CLUBMAN_PSEE_PHYSICAL_ADDRESS),
+        Some(AcerEcLightingProtocol::CLUBMAN_PSEE_BIT_MASK)
+    );
+    assert!(kb.verify_psee_readback().verified);
+
+    // 2. Simulate firmware clearing PSEE bit 4 a few seconds after wake while the
+    // typing effect is still running; the next visible frame after the cooldown
+    // must re-enable PSEE before writing the zone colors.
+    mem.bytes
+        .lock()
+        .unwrap()
+        .insert(AcerEcLightingProtocol::CLUBMAN_PSEE_PHYSICAL_ADDRESS, 0x00);
+    timing.advance(2500);
+    let calls_before = ec_tx.calls.lock().unwrap().len();
+    assert!(sink1.apply_frame(&frame, 100));
+    assert_eq!(
+        mem.read_physical_byte(AcerEcLightingProtocol::CLUBMAN_PSEE_PHYSICAL_ADDRESS),
+        Some(AcerEcLightingProtocol::CLUBMAN_PSEE_BIT_MASK)
+    );
+    assert!(
+        ec_tx.calls.lock().unwrap().len() - calls_before >= 5,
+        "expected full 3-zone write after re-enabling PSEE on post-wake drop"
+    );
+
+    // 3. Explicit power-off re-arms visible-frame verification; turning back on with
+    // a fresh sink (e.g. Rainbow Typing or reselecting another typing effect) must
+    // immediately re-enable PSEE even without waiting for the 2s cooldown.
+    kb.apply_colors(&[0, 0, 0], 0).unwrap();
+    mem.bytes
+        .lock()
+        .unwrap()
+        .insert(AcerEcLightingProtocol::CLUBMAN_PSEE_PHYSICAL_ADDRESS, 0x00);
+    let mut sink2 = AcerEcTransportSink::new(Arc::clone(&kb), None);
+    let calls_before_on = ec_tx.calls.lock().unwrap().len();
+    ec_tx.drop_psee_once.store(true, Ordering::Relaxed);
+    assert!(sink2.apply_frame(&frame, 100));
+    assert_eq!(
+        mem.read_physical_byte(AcerEcLightingProtocol::CLUBMAN_PSEE_PHYSICAL_ADDRESS),
+        Some(AcerEcLightingProtocol::CLUBMAN_PSEE_BIT_MASK)
+    );
+    assert!(
+        ec_tx.calls.lock().unwrap().len() - calls_before_on >= 10,
+        "expected initial + replayed 3-zone write when toggling back on"
+    );
+
+    // 4. Transient physical-memory read failure on a new sink returns false so
+    // UnifiedLightingEngine retries instead of caching a dark frame.
+    let mut sink3 = AcerEcTransportSink::new(Arc::clone(&kb), None);
+    mem.fail_reads.store(true, Ordering::Relaxed);
+    assert!(!sink3.apply_frame(&frame, 100));
+    mem.fail_reads.store(false, Ordering::Relaxed);
+    timing.advance(2500);
+    assert!(sink3.apply_frame(&frame, 100));
+    assert!(kb.verify_psee_readback().verified);
+    kb.dispose();
+}

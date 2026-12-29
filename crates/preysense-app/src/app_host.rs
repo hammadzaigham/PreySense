@@ -1743,6 +1743,44 @@ struct CachedLightingDoc {
     animations: Vec<crate::views_hw::keyboard::AnimationDocumentEntry>,
 }
 
+const FACTORY_LIMITS_RETRY_COOLDOWN: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TrayAppearanceTracker {
+    locale: Locale,
+    theme: ApplicationTheme,
+    is_light: bool,
+}
+
+impl TrayAppearanceTracker {
+    fn new(locale: Locale, theme: ApplicationTheme, is_light: bool) -> Self {
+        Self {
+            locale,
+            theme,
+            is_light,
+        }
+    }
+
+    fn sync(&mut self, core: &mut AppRuntimeCore, mut apply: impl FnMut(Locale, bool)) -> bool {
+        if !core.take_tray_appearance_dirty()
+            && core.locale == self.locale
+            && core.state.theme == self.theme
+        {
+            return false;
+        }
+        let next_locale = core.locale;
+        let next_is_light = core.resolve_theme().is_light;
+        let changed = next_locale != self.locale || next_is_light != self.is_light;
+        self.locale = next_locale;
+        self.theme = core.state.theme;
+        self.is_light = next_is_light;
+        if changed {
+            apply(next_locale, next_is_light);
+        }
+        changed
+    }
+}
+
 pub struct AppRuntimeCore {
     pub store: Arc<ConfigurationStore>,
     pub log: AppLogSession,
@@ -1821,10 +1859,11 @@ pub struct AppRuntimeCore {
     epo_query: OsQuery<EpoProbe>,
     epo_probe: Option<EpoProbe>,
     tuning_probe: TuningProbe,
-    tuning_probe_rx: Option<Receiver<TuningProbe>>,
+    tuning_probe_rx: Option<Receiver<(bool, TuningProbe)>>,
     preferred_backdrop: BackdropMode,
     reduced_motion: bool,
     hotkeys_dirty: bool,
+    tray_appearance_dirty: bool,
     recording_hotkey: Option<(HotkeyAction, bool)>,
     pending_capture_cmd: Option<Option<bool>>,
     registered_hotkeys: std::collections::HashSet<HotkeyAction>,
@@ -1843,6 +1882,7 @@ pub struct AppRuntimeCore {
     last_diagnostics_report: Option<HardwareDiagnosticsReport>,
     cached_factory_limits: Option<crate::services::factory_limits::FactoryLimits>,
     factory_limits_probed: bool,
+    factory_limits_retry_after: Option<Instant>,
     last_gpu_capabilities: Option<preysense_gpu::dds::GpuModeCapabilities>,
     /// In-flight background GPU job (readout, dialog preparation, or mode switch).
     gpu_job: Option<GpuJobHandle>,
@@ -1852,6 +1892,12 @@ pub struct AppRuntimeCore {
     gpu_readout: Option<preysense_core::gpu_switch::GpuDisplayReadout>,
     /// Last DDS selection reported by NVIDIA; kept while the dGPU sleeps.
     last_dds_status: Option<preysense_gpu::dds::DdsStatus>,
+    /// Ensures the one-time startup DDS/routing capability probe wakes the dGPU.
+    gpu_startup_routing_wake_done: bool,
+    /// Ensures the one-time startup NVPCF/NVML capability probe wakes the dGPU.
+    gpu_startup_cap_probe_done: bool,
+    /// Defers the startup waking tuning probe if a passive probe is already in flight.
+    tuning_probe_wake_pending: bool,
     display_writer: Option<DisplayWriter>,
     display_summary: Option<ActiveDisplaySummary>,
     /// Background summary read tagged with the epoch it started in.
@@ -1878,6 +1924,10 @@ pub struct AppRuntimeCore {
     manual_mode_rx: Option<Receiver<manual_mode::ModeReport>>,
     simulate_mode: bool,
     next_request_id: u64,
+    cool_boost_supported: Option<bool>,
+    cool_boost_probe_rx: Option<Receiver<Option<bool>>>,
+    lcd_overdrive_probe_rx: Option<Receiver<Option<session_restore::OverdriveRestore>>>,
+    session_restore_pending_source: bool,
     session_restore_rx: Option<Receiver<session_restore::RestoreReport>>,
     shut_down: bool,
 }
@@ -2064,6 +2114,7 @@ impl AppRuntimeCore {
             preferred_backdrop,
             reduced_motion,
             hotkeys_dirty: false,
+            tray_appearance_dirty: false,
             recording_hotkey: None,
             pending_capture_cmd: None,
             registered_hotkeys: std::collections::HashSet::new(),
@@ -2082,12 +2133,16 @@ impl AppRuntimeCore {
             last_diagnostics_report: None,
             cached_factory_limits: None,
             factory_limits_probed: false,
+            factory_limits_retry_after: None,
             last_gpu_capabilities: None,
             gpu_job: None,
             pending_gpu_request: None,
             gpu_cancel: Arc::new(AtomicBool::new(false)),
             gpu_readout: None,
             last_dds_status: None,
+            gpu_startup_routing_wake_done: false,
+            gpu_startup_cap_probe_done: false,
+            tuning_probe_wake_pending: false,
             display_writer: None,
             display_summary: None,
             display_summary_rx: None,
@@ -2111,6 +2166,10 @@ impl AppRuntimeCore {
             deferred_mode_key: None,
             simulate_mode,
             next_request_id: 1,
+            cool_boost_supported: None,
+            cool_boost_probe_rx: None,
+            lcd_overdrive_probe_rx: None,
+            session_restore_pending_source: false,
             session_restore_rx: None,
             shut_down: false,
         })
@@ -2695,6 +2754,10 @@ impl AppRuntimeCore {
         std::mem::take(&mut self.hotkeys_dirty)
     }
 
+    pub fn take_tray_appearance_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.tray_appearance_dirty)
+    }
+
     pub fn take_capture_cmd(&mut self) -> Option<Option<bool>> {
         self.pending_capture_cmd.take()
     }
@@ -3014,19 +3077,62 @@ impl AppRuntimeCore {
         }
     }
 
+    fn can_probe_factory_limits(&self, now: Instant) -> bool {
+        !self.factory_limits_probed && !self.factory_limits_retry_after.is_some_and(|at| now < at)
+    }
+
+    fn record_factory_limits_probe_result(
+        &mut self,
+        limits: &Option<crate::services::factory_limits::FactoryLimits>,
+        now: Instant,
+    ) {
+        if let Some(found) = limits {
+            self.cached_factory_limits = Some(found.clone());
+            self.factory_limits_probed = true;
+            self.factory_limits_retry_after = None;
+        } else {
+            self.factory_limits_probed = false;
+            self.factory_limits_retry_after = Some(now + FACTORY_LIMITS_RETRY_COOLDOWN);
+        }
+    }
+
+    fn calibration_provenance_matches(
+        &self,
+        cfg: &preysense_config::schema::PreySenseConfigV5,
+    ) -> bool {
+        match &self.backend {
+            HardwareBackendSlot::Production { runtime, .. } => {
+                crate::services::factory_limits::provenance_matches(
+                    &cfg.calibration,
+                    runtime.coordinator().backend().config(),
+                )
+            }
+            HardwareBackendSlot::Simulator(_) => false,
+        }
+    }
+
     fn resolve_factory_limits(
         &mut self,
         cfg: &preysense_config::schema::PreySenseConfigV5,
         allow_driver_start: bool,
     ) -> Option<crate::services::factory_limits::FactoryLimits> {
-        if let Some(limits) = crate::services::factory_limits::from_config(cfg) {
+        if let Some(limits) = match &self.backend {
+            HardwareBackendSlot::Production { runtime, .. } => {
+                crate::services::factory_limits::from_config(
+                    cfg,
+                    runtime.coordinator().backend().config(),
+                )
+            }
+            HardwareBackendSlot::Simulator(_) => None,
+        } {
             self.cached_factory_limits = Some(limits.clone());
             return Some(limits);
         }
         if let Some(cached) = self.cached_factory_limits.clone() {
             return Some(cached);
         }
-        if self.factory_limits_probed {
+        let now = Instant::now();
+        if !self.can_probe_factory_limits(now) {
             return None;
         }
         let pair = match &mut self.backend {
@@ -3040,11 +3146,8 @@ impl AppRuntimeCore {
             HardwareBackendSlot::Simulator(_) => return None,
         };
         let (driver, acpi) = pair?;
-        self.factory_limits_probed = true;
         let limits = crate::services::factory_limits::read_erm4(driver.as_ref(), acpi.as_ref());
-        if limits.is_some() {
-            self.cached_factory_limits = limits.clone();
-        }
+        self.record_factory_limits_probe_result(&limits, now);
         limits
     }
 
@@ -3065,13 +3168,15 @@ impl AppRuntimeCore {
                 }
             }
         }
-        for (idx, &mode) in PowerMode::ALL.iter().enumerate() {
-            if out[idx].is_none() {
-                out[idx] = cfg
-                    .calibration
-                    .factory_defaults
-                    .get(mode_config_key(mode))
-                    .and_then(|r| r.tau_seconds);
+        if self.calibration_provenance_matches(cfg) {
+            for (idx, &mode) in PowerMode::ALL.iter().enumerate() {
+                if out[idx].is_none() {
+                    out[idx] = cfg
+                        .calibration
+                        .factory_defaults
+                        .get(mode_config_key(mode))
+                        .and_then(|r| r.tau_seconds);
+                }
             }
         }
         out
@@ -3152,13 +3257,17 @@ impl AppRuntimeCore {
             }
         });
         let active_mode_key = mode_config_key(self.state.active_mode);
-        let factory_gpu_power_limit_watts = cfg
-            .calibration
-            .factory_defaults
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(active_mode_key))
-            .and_then(|(_, r)| r.gpu_nominal_power_watts.or(r.gpu_power_cap_watts))
-            .and_then(|w| i32::try_from(w).ok());
+        let factory_gpu_power_limit_watts = self
+            .calibration_provenance_matches(&cfg)
+            .then(|| {
+                cfg.calibration
+                    .factory_defaults
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(active_mode_key))
+                    .and_then(|(_, r)| r.gpu_nominal_power_watts.or(r.gpu_power_cap_watts))
+                    .and_then(|w| i32::try_from(w).ok())
+            })
+            .flatten();
         let cpu_boost_policy_ac_dc = if self.simulate_mode {
             None
         } else {
@@ -4312,9 +4421,7 @@ impl AppRuntimeCore {
                 }
                 if self.tuning_probe.gpu_range.is_none()
                     && self.tuning_probe_rx.is_none()
-                    && (self.windows.is_visible(WindowSurfaceId::ModeSettings)
-                        || self.windows.is_visible(WindowSurfaceId::GameConfig)
-                        || self.windows.is_visible(WindowSurfaceId::QuickGaming))
+                    && self.any_tuning_window_visible()
                 {
                     self.request_tuning_probe();
                 }
@@ -4624,7 +4731,28 @@ impl AppRuntimeCore {
         });
     }
 
+    fn any_tuning_window_visible(&self) -> bool {
+        self.windows.is_visible(WindowSurfaceId::ModeSettings)
+            || self.windows.is_visible(WindowSurfaceId::GameConfig)
+            || self.windows.is_visible(WindowSurfaceId::QuickGaming)
+    }
+
+    fn apply_tuning_probe(&mut self, gpu_probed: bool, probe: TuningProbe) {
+        self.tuning_probe.thermal = probe.thermal;
+        if gpu_probed {
+            self.tuning_probe.gpu_range = probe.gpu_range;
+        }
+    }
+
     fn request_tuning_probe(&mut self) {
+        self.request_tuning_probe_with_wake(false);
+    }
+
+    fn request_tuning_probe_with_wake(&mut self, allow_wake: bool) {
+        if allow_wake && self.tuning_probe_rx.is_some() {
+            self.tuning_probe_wake_pending = true;
+            return;
+        }
         let gpu_allowed = !self.should_defer_background_nvidia_access()
             && !self.gpu_switch_in_progress()
             && self.state.active_gpu_tile != Some(GpuModeTile::IgpuOnly);
@@ -4642,13 +4770,21 @@ impl AppRuntimeCore {
             events,
             identity_loaded,
         );
-        self.tuning_probe_rx = Some(runtime.query(move |rt| TuningProbe {
-            thermal: rt.read_cpu_thermal_limit_status(),
-            gpu_range: if gpu_allowed {
-                rt.probe_gpu_power_cap_range_watts()
-            } else {
-                None
-            },
+        if allow_wake {
+            self.tuning_probe_wake_pending = false;
+        }
+        self.tuning_probe_rx = Some(runtime.query(move |rt| {
+            (
+                gpu_allowed,
+                TuningProbe {
+                    thermal: rt.read_cpu_thermal_limit_status(),
+                    gpu_range: if gpu_allowed {
+                        rt.probe_gpu_power_cap_range_watts_with_wake(allow_wake)
+                    } else {
+                        None
+                    },
+                },
+            )
         }));
     }
 
@@ -4693,8 +4829,17 @@ impl AppRuntimeCore {
             self.frequency_limits = Some(limits);
             self.sync_frequency_limits();
         }
-        if let Some(probe) = take_ready(&mut self.tuning_probe_rx) {
-            self.tuning_probe = probe;
+        if let Some(Some(supported)) = take_ready(&mut self.cool_boost_probe_rx) {
+            self.apply_cool_boost_support(supported);
+        }
+        if let Some(Some(state)) = take_ready(&mut self.lcd_overdrive_probe_rx) {
+            self.apply_lcd_overdrive_restore(state);
+        }
+        if let Some((gpu_probed, probe)) = take_ready(&mut self.tuning_probe_rx) {
+            self.apply_tuning_probe(gpu_probed, probe);
+            if self.tuning_probe_wake_pending {
+                self.request_tuning_probe_with_wake(true);
+            }
             if self.windows.is_visible(WindowSurfaceId::ModeSettings) {
                 let draft = self.windows.mode_settings.as_ref().map(|win| {
                     win.with_view(|v| (v.tuning.cpu_frequency_caps(), v.tuning.apply_cpu_policy))
@@ -4712,7 +4857,8 @@ impl AppRuntimeCore {
             {
                 let cfg = self.store.shared_snapshot();
                 let factory_tau = self.resolve_factory_tau_by_mode(&cfg, false);
-                let gpu_range = probe
+                let gpu_range = self
+                    .tuning_probe
                     .gpu_range
                     .map(|(lo, hi)| (lo.max(1) as u32, hi.max(1) as u32));
                 if let Some(win) = self.windows.quick_gaming.as_ref() {
@@ -4723,7 +4869,7 @@ impl AppRuntimeCore {
             if self.windows.is_visible(WindowSurfaceId::GameConfig)
                 && let Some(win) = self.windows.game_config.as_ref()
             {
-                let gpu_range = probe.gpu_range;
+                let gpu_range = self.tuning_probe.gpu_range;
                 win.with_view_mut(|v| {
                     v.set_gpu_power_cap_range(
                         gpu_range.map(|(lo, _)| lo.max(1) as u32),
@@ -4840,23 +4986,24 @@ impl AppRuntimeCore {
                 self.sync_open_window_snapshots(WindowSurfaceId::Settings);
             }
         }
-        if let Some(probe) = self.epo_query.take()
-            && self.windows.is_visible(WindowSurfaceId::ModeSettings)
-            && let Some(win) = self.windows.mode_settings.as_ref()
-        {
+        if let Some(probe) = self.epo_query.take() {
             self.epo_probe = Some(probe);
-            let ui = self.epo_ui();
-            win.with_view_mut(|v| {
-                let t = &mut v.tuning;
-                t.intel_epo_supported = ui.supported;
-                t.intel_epo_blocking = ui.blocking;
-                t.intel_epo_ownership_enabled = ui.ownership_enabled;
-                t.intel_epo_override_stale = ui.override_stale;
-                t.intel_epo_conflict_warning = ui.warning;
-                t.intel_epo_status_text = ui.status_text;
-            });
-            win.sync_height_to_content();
-            win.invalidate();
+            if self.windows.is_visible(WindowSurfaceId::ModeSettings)
+                && let Some(win) = self.windows.mode_settings.as_ref()
+            {
+                let ui = self.epo_ui();
+                win.with_view_mut(|v| {
+                    let t = &mut v.tuning;
+                    t.intel_epo_supported = ui.supported;
+                    t.intel_epo_blocking = ui.blocking;
+                    t.intel_epo_ownership_enabled = ui.ownership_enabled;
+                    t.intel_epo_override_stale = ui.override_stale;
+                    t.intel_epo_conflict_warning = ui.warning;
+                    t.intel_epo_status_text = ui.status_text;
+                });
+                win.sync_height_to_content();
+                win.invalidate();
+            }
         }
         if let Some(probe) = self.boot_query.take()
             && self.windows.is_visible(WindowSurfaceId::Personalization)
@@ -5079,6 +5226,30 @@ impl AppRuntimeCore {
         }
         let prev_source = self.last_power_source_for_mode;
         if live_source == prev_source {
+            return;
+        }
+        if prev_source == PowerSourceKind::Unknown
+            && self.session_restore_pending_source
+            && matches!(self.backend, HardwareBackendSlot::Production { .. })
+        {
+            self.session_restore_pending_source = false;
+            if self.session_restore_rx.is_none() {
+                self.last_power_source_for_mode = live_source;
+                if live_source == PowerSourceKind::Battery {
+                    self.mode_key_previous_mode = None;
+                }
+                if let HardwareBackendSlot::Production {
+                    runtime, events, ..
+                } = &mut self.backend
+                {
+                    let _ = runtime.notify_power_source(live_source);
+                    let now_ms = now_ns() / 1_000_000;
+                    while let Ok(ev) = events.try_recv() {
+                        self.state.apply_hardware_event(ev, now_ms);
+                    }
+                }
+                self.begin_session_restore(false);
+            }
             return;
         }
         self.last_power_source_for_mode = live_source;
@@ -5505,9 +5676,18 @@ impl AppRuntimeCore {
                 self.request_frequency_limits();
             }
             match surface {
-                WindowSurfaceId::Settings if !self.startup_query.pending() => self
-                    .startup_query
-                    .request(self.tray_hwnd_raw, || startup_task(None)),
+                WindowSurfaceId::Settings => {
+                    if !self.startup_query.pending() {
+                        self.startup_query
+                            .request(self.tray_hwnd_raw, || startup_task(None));
+                    }
+                    if self
+                        .store
+                        .read(|cfg| cfg.display.lcd_overdrive_supported.is_absent())
+                    {
+                        self.request_lcd_overdrive_probe();
+                    }
+                }
                 WindowSurfaceId::Personalization => {
                     self.boot_query
                         .request(self.tray_hwnd_raw, probe_boot_logo_capability);
@@ -5528,9 +5708,17 @@ impl AppRuntimeCore {
                     }
                 }
                 WindowSurfaceId::ModeSettings => {
+                    self.factory_limits_retry_after = None;
                     self.tuning_probe = TuningProbe::default();
                     self.request_tuning_probe();
                     self.request_epo_probe();
+                    self.request_cool_boost_probe();
+                }
+                WindowSurfaceId::Diagnostics => {
+                    self.factory_limits_retry_after = None;
+                }
+                WindowSurfaceId::FanSettings => {
+                    self.request_cool_boost_probe();
                 }
                 WindowSurfaceId::GameConfig => {
                     self.request_tuning_probe();
@@ -6078,12 +6266,17 @@ impl AppRuntimeCore {
             }
         }
         self.apply_gpu_readout(readout);
-        if switch.as_ref().is_some_and(|sw| sw.topology_changed)
-            && self.windows.is_visible(WindowSurfaceId::ModeSettings)
-        {
+        if matches!(job, GpuJob::Refresh { allow_wake: true, .. }) {
+            self.request_startup_gpu_cap_probe();
+        }
+        if switch.as_ref().is_some_and(|sw| sw.topology_changed) {
             self.tuning_probe.gpu_range = None;
-            self.request_tuning_probe();
-            self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+            if self.any_tuning_window_visible() {
+                self.request_tuning_probe();
+                if self.windows.is_visible(WindowSurfaceId::ModeSettings) {
+                    self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+                }
+            }
         }
         if matches!(job, GpuJob::SwitchConfirmedBios(_))
             && let Some(tile) = reboot_tile
@@ -6212,9 +6405,39 @@ impl AppRuntimeCore {
             self.refresh_gpu_routing(now);
         } else if self.display_return_guard.is_engaged()
             && !self.should_defer_background_nvidia_access()
-            && self.windows.is_visible(WindowSurfaceId::ModeSettings)
+            && self.any_tuning_window_visible()
         {
             self.request_tuning_probe();
+        }
+    }
+
+    fn begin_startup_gpu_capability_probe(&mut self) {
+        if self.simulate_mode
+            || self.shut_down
+            || self.suspended
+            || self.gpu_startup_routing_wake_done
+        {
+            return;
+        }
+        self.refresh_gpu_routing(Instant::now());
+    }
+
+    fn request_startup_gpu_cap_probe(&mut self) {
+        if self.simulate_mode
+            || self.shut_down
+            || self.suspended
+            || self.gpu_startup_cap_probe_done
+            || self.should_defer_background_nvidia_access()
+        {
+            return;
+        }
+        let has_eligible_nvidia = self.gpu_readout.is_some_and(|r| {
+            r.nvidia_disabled != Some(true)
+                && (r.nvidia_adapter_present || r.bios_discrete_active())
+        });
+        self.gpu_startup_cap_probe_done = true;
+        if has_eligible_nvidia {
+            self.request_tuning_probe_with_wake(true);
         }
     }
 
@@ -6223,16 +6446,21 @@ impl AppRuntimeCore {
         if self.should_defer_background_nvidia_access() {
             return;
         }
-        if was_deferred && self.windows.is_visible(WindowSurfaceId::ModeSettings) {
+        if was_deferred && self.any_tuning_window_visible() {
             self.request_tuning_probe();
         }
-        let first = self
-            .gpu_readout
-            .is_none_or(|r| r.firmware_mux_supported.is_none());
-        self.start_gpu_job(GpuJob::Refresh {
-            allow_wake: false,
+        let allow_wake = !self.gpu_startup_routing_wake_done;
+        let first = allow_wake
+            || self
+                .gpu_readout
+                .is_none_or(|r| r.firmware_mux_supported.is_none());
+        if self.start_gpu_job(GpuJob::Refresh {
+            allow_wake,
             read_firmware_mux: first,
-        });
+        }) && allow_wake
+        {
+            self.gpu_startup_routing_wake_done = true;
+        }
     }
 
     fn request_display_summary(&mut self) {
@@ -6801,11 +7029,13 @@ impl AppRuntimeCore {
                 let gpu_boost = fan.wmi_gpu_boost_percent.as_option().copied();
                 let supports_coolboost = match &self.backend {
                     HardwareBackendSlot::Production { runtime, .. } => {
-                        runtime
-                            .coordinator()
-                            .backend()
-                            .config()
-                            .cool_boost_supported
+                        self.cool_boost_supported.unwrap_or_else(|| {
+                            runtime
+                                .coordinator()
+                                .backend()
+                                .config()
+                                .cool_boost_supported
+                        })
                     }
                     HardwareBackendSlot::Simulator(_) => true,
                 };
@@ -6887,11 +7117,13 @@ impl AppRuntimeCore {
                 let coolboost = cfg.profiles.cool_boost_enabled.as_option().copied();
                 let supports_coolboost = match &self.backend {
                     HardwareBackendSlot::Production { runtime, .. } => {
-                        runtime
-                            .coordinator()
-                            .backend()
-                            .config()
-                            .cool_boost_supported
+                        self.cool_boost_supported.unwrap_or_else(|| {
+                            runtime
+                                .coordinator()
+                                .backend()
+                                .config()
+                                .cool_boost_supported
+                        })
                     }
                     HardwareBackendSlot::Simulator(_) => true,
                 };
@@ -7474,47 +7706,7 @@ impl AppRuntimeCore {
             TrayEvent::BrightnessDelta(delta) => {
                 if delta != 0 {
                     let dir = delta.signum() as i8;
-                    if !self.step_fn_mode_brightness(dir) {
-                        let mut next_kb_bri = None;
-                        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                            let current = cfg
-                                .lighting
-                                .devices
-                                .get("keyboard")
-                                .map(|d| d.brightness)
-                                .unwrap_or(cfg.lighting.keyboard.brightness);
-                            let next = step_fn_brightness(current as i32, i32::from(dir)) as u8;
-                            if u32::from(next) != current
-                                || cfg.lighting.keyboard.brightness != u32::from(next)
-                            {
-                                let entry = cfg
-                                    .lighting
-                                    .devices
-                                    .entry("keyboard".to_owned())
-                                    .or_default();
-                                entry.brightness = u32::from(next);
-                                entry.enabled = next > 0;
-                                cfg.lighting.keyboard.brightness = u32::from(next);
-                                cfg.lighting.keyboard.enabled = next > 0;
-                                next_kb_bri = Some(next);
-                            }
-                        });
-                        if let Some(next) = next_kb_bri {
-                            if let Some(host) = self.lighting_host.as_ref()
-                                && host.is_continuous_effect_active()
-                            {
-                                let _ =
-                                    host.submit(LightingHostCommand::SetContinuousBrightness(next));
-                            }
-                            if let Some(win) = self.windows.keyboard.as_ref() {
-                                win.with_view_mut(|v| {
-                                    v.apply_hardware_brightness_readback(next);
-                                    v.keyboard_off = next == 0;
-                                });
-                                win.invalidate();
-                            }
-                        }
-                    }
+                    self.step_fn_keyboard_brightness(dir);
                     self.apply_lighting_brightness_step(
                         LightingBrightnessTarget::Linked,
                         dir,
@@ -7695,14 +7887,19 @@ impl AppRuntimeCore {
                 self.set_default_mode(PowerSourceKind::Battery, mode);
             }
             ViewAction::SetLcdOverdrive(enabled) => {
-                if matches!(
-                    self.send_command(HardwareCommand::SetLcdOverdrive(enabled), Some("lcd_od")),
-                    Some(CommandOutcome::Applied | CommandOutcome::NoOp)
-                ) {
-                    let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                        cfg.display.lcd_overdrive_enabled = enabled;
-                        cfg.display.lcd_overdrive_supported = SparseField::Value(true);
-                    });
+                match self.send_command(HardwareCommand::SetLcdOverdrive(enabled), Some("lcd_od")) {
+                    Some(CommandOutcome::Applied | CommandOutcome::NoOp) => {
+                        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                            cfg.display.lcd_overdrive_enabled = enabled;
+                            cfg.display.lcd_overdrive_supported = SparseField::Value(true);
+                        });
+                    }
+                    Some(CommandOutcome::Unsupported) => {
+                        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                            cfg.display.lcd_overdrive_supported = SparseField::Value(false);
+                        });
+                    }
+                    _ => {}
                 }
                 self.sync_open_window_snapshots(WindowSurfaceId::Settings);
             }
@@ -7768,6 +7965,7 @@ impl AppRuntimeCore {
                 self.state.temperature_unit = unit;
                 self.persist_state();
                 self.refresh_open_contexts();
+                self.overlay.refresh_appearance();
                 self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
                 if self.windows.is_visible(WindowSurfaceId::Battery) {
                     self.sync_open_window_snapshots(WindowSurfaceId::Battery);
@@ -7775,6 +7973,7 @@ impl AppRuntimeCore {
             }
             ViewAction::SetApplicationTheme(theme) => {
                 self.state.theme = theme;
+                self.tray_appearance_dirty = true;
                 self.persist_state();
                 self.refresh_open_contexts();
                 self.overlay.refresh_appearance();
@@ -7831,6 +8030,7 @@ impl AppRuntimeCore {
             }
             ViewAction::SetLanguage(locale) => {
                 self.locale = locale;
+                self.tray_appearance_dirty = true;
                 let code = locale.code();
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     cfg.general.language = code.to_owned();
@@ -7939,6 +8139,7 @@ impl AppRuntimeCore {
                     cfg.general.theme = ApplicationTheme::Custom;
                 });
                 self.state.theme = ApplicationTheme::Custom;
+                self.tray_appearance_dirty = true;
                 self.refresh_open_contexts();
                 self.overlay.refresh_appearance();
                 self.sync_open_window_snapshots(WindowSurfaceId::Personalization);
@@ -7952,6 +8153,7 @@ impl AppRuntimeCore {
                 });
                 if self.state.theme == ApplicationTheme::Custom {
                     self.state.theme = ApplicationTheme::Graphite;
+                    self.tray_appearance_dirty = true;
                 }
                 self.refresh_open_contexts();
                 self.overlay.refresh_appearance();
@@ -8038,6 +8240,7 @@ impl AppRuntimeCore {
                 if let Some(host) = self.lighting_host.as_ref() {
                     host.configure_backlight_timeout(0);
                 }
+                self.request_lcd_overdrive_probe();
                 for surface in [
                     WindowSurfaceId::Dashboard,
                     WindowSurfaceId::Settings,
@@ -8840,12 +9043,11 @@ impl AppRuntimeCore {
                 let eff_target = if reset { None } else { target_celsius };
                 // Persist factory baseline + restore_pending BEFORE the first enabling write
                 // so an interrupted run can recover the original TCC offset on next startup.
-                let mut baseline_offset = self.store.read(|cfg| {
+                let mut baseline = self.store.read(|cfg| {
                     cfg.profiles
                         .cpu_thermal_limit
                         .as_ref()
-                        .and_then(|s| s.baseline.as_ref())
-                        .map(|b| b.offset_celsius)
+                        .and_then(|s| s.baseline.clone())
                 });
                 if eff_enabled {
                     let captured_baseline = self.tuning_probe.thermal.map(|p| {
@@ -8853,9 +9055,7 @@ impl AppRuntimeCore {
                             HardwareBackendSlot::Production { runtime, .. } => runtime
                                 .coordinator()
                                 .backend()
-                                .config()
-                                .intel_cpu_family_model
-                                .map(|(f, m)| format!("{f:x}:{m:x}"))
+                                .cpu_thermal_limit_hardware_key()
                                 .unwrap_or_default(),
                             HardwareBackendSlot::Simulator(_) => "sim".to_owned(),
                         };
@@ -8865,9 +9065,21 @@ impl AppRuntimeCore {
                             offset_celsius: (p.tj_max_celsius - p.factory_celsius).max(0),
                         }
                     });
-                    if let Some(ref b) = captured_baseline {
-                        baseline_offset.get_or_insert(b.offset_celsius);
-                    }
+                    let matches_captured = |saved: &preysense_config::schema::CpuThermalLimitBaseline,
+                                            captured: &preysense_config::schema::CpuThermalLimitBaseline| {
+                        !saved.hardware_key.is_empty()
+                            && saved.hardware_key == captured.hardware_key
+                            && saved.tj_max_celsius == captured.tj_max_celsius
+                    };
+                    let effective_baseline = match (baseline.as_ref(), captured_baseline.as_ref()) {
+                        (Some(saved), Some(captured)) if matches_captured(saved, captured) => {
+                            Some(saved.clone())
+                        }
+                        (_, Some(captured)) => Some(captured.clone()),
+                        (Some(saved), None) => Some(saved.clone()),
+                        (None, None) => None,
+                    };
+                    baseline.clone_from(&effective_baseline);
                     let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                         let entry = cfg.profiles.cpu_thermal_limit.get_or_insert(
                             preysense_config::schema::CpuThermalLimitSettings {
@@ -8877,14 +9089,19 @@ impl AppRuntimeCore {
                                 restore_pending: false,
                             },
                         );
-                        if entry.baseline.is_none() {
-                            entry.baseline = captured_baseline;
-                        }
+                        entry.baseline = effective_baseline;
                         entry.restore_pending = true;
                     });
                 }
                 if let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend {
-                    runtime.set_persisted_cpu_thermal_limit_baseline(baseline_offset);
+                    let persisted = baseline.as_ref().map(|b| {
+                        preysense_core::hardware_runtime::PersistedProchotBaseline {
+                            hardware_key: b.hardware_key.clone(),
+                            tj_max_celsius: b.tj_max_celsius,
+                            offset_celsius: b.offset_celsius,
+                        }
+                    });
+                    runtime.set_persisted_cpu_thermal_limit_baseline(persisted);
                 }
                 let outcome = self.send_command(
                     HardwareCommand::SetCpuThermalLimit {
@@ -10805,6 +11022,8 @@ impl AppRuntimeCore {
                 self.policy_write_gen
                     .store(self.session_policy_gen, Ordering::Release);
                 self.frequency_limits_rx = None;
+                self.cool_boost_probe_rx = None;
+                self.lcd_overdrive_probe_rx = None;
                 self.state.mode_scheduler.cancel();
                 self.suspended = true;
             }
@@ -10845,8 +11064,14 @@ impl AppRuntimeCore {
             }
         }
         if resumed {
+            self.factory_limits_retry_after = None;
             self.display_changed(Instant::now());
             self.begin_session_restore(true);
+            if self.windows.is_visible(WindowSurfaceId::GameConfig)
+                || self.windows.is_visible(WindowSurfaceId::QuickGaming)
+            {
+                self.request_tuning_probe();
+            }
             self.keyboard_activity.reset_on_wake();
             self.software_idle_dimmed = false;
             self.built_in_dimmed_flag.store(false, Ordering::Release);
@@ -11345,10 +11570,9 @@ pub fn run_native_app_with_options(
 
     core.sync_game_watcher_lifecycle();
 
-    let is_light_theme = matches!(
-        core.state.theme,
-        ApplicationTheme::Light | ApplicationTheme::Paper
-    );
+    let is_light_theme = core.resolve_theme().is_light;
+    let mut tray_appearance =
+        TrayAppearanceTracker::new(core.locale, core.state.theme, is_light_theme);
     let tray_cfg = TrayHostConfig {
         tooltip: format!("PreySense • v{}", preysense_defs::APP_VERSION),
         locale: core.locale,
@@ -11454,6 +11678,9 @@ pub fn run_native_app_with_options(
                 .request(core.tray_hwnd_raw, || startup_task(None));
         }
         core.begin_session_restore(false);
+        // Always wake the dGPU once at startup to probe fresh DDS/NVPCF/NVML capabilities
+        // (even when starting minimized to tray or when cached defaults exist).
+        core.begin_startup_gpu_capability_probe();
         // Start lighting discovery immediately instead of waiting on WMI session restore;
         // finish_session_restore keeps mode-linked repaint active if the mode changes.
         core.begin_startup_lighting_restore(Instant::now());
@@ -11687,6 +11914,9 @@ pub fn run_native_app_with_options(
         if core.drain_window_actions() {
             quit = true;
         }
+        tray_appearance.sync(&mut core, |locale, is_light| {
+            tray.update_theme_and_locale(locale, is_light);
+        });
         if let Some(capture_cmd) = core.take_capture_cmd()
             && let Some(hook) = tray.keyboard_hook()
         {
@@ -13702,6 +13932,44 @@ mod tests {
     }
 
     #[test]
+    fn startup_gpu_cap_probe_skips_igpu_only_and_marks_once() {
+        let (mut core, dir) = simulated_test_core("startup_gpu_cap_probe");
+        assert!(!core.gpu_startup_routing_wake_done);
+        assert!(!core.gpu_startup_cap_probe_done);
+
+        // Simulate mode keeps hardware untouched and never starts a waking probe.
+        core.request_startup_gpu_cap_probe();
+        assert!(!core.gpu_startup_cap_probe_done);
+        assert!(core.tuning_probe_rx.is_none());
+
+        // On production, iGPU-only readout marks the startup probe complete without waking.
+        core.simulate_mode = false;
+        core.gpu_readout = Some(preysense_core::gpu_switch::GpuDisplayReadout {
+            nvidia_disabled: Some(true),
+            nvidia_adapter_present: true,
+            ..Default::default()
+        });
+        core.request_startup_gpu_cap_probe();
+        assert!(core.gpu_startup_cap_probe_done);
+        assert!(core.tuning_probe_rx.is_none());
+        assert!(!core.tuning_probe_wake_pending);
+
+        // Re-evaluating eligibility for a hybrid readout recognizes it as eligible,
+        // and passive follow-up probes remain non-waking once the startup flag is set.
+        core.gpu_readout = Some(preysense_core::gpu_switch::GpuDisplayReadout {
+            nvidia_disabled: Some(false),
+            nvidia_adapter_present: true,
+            ..Default::default()
+        });
+        core.request_startup_gpu_cap_probe();
+        assert!(core.tuning_probe_rx.is_none());
+
+        core.simulate_mode = true;
+        core.shutdown();
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn unconfirmed_auto_switch_in_bios_discrete_prompts_instead_of_rebooting() {
         let (mut core, dir) = simulated_test_core("bios_auto_confirm");
         core.last_dds_status = Some(preysense_gpu::dds::DdsStatus {
@@ -14273,6 +14541,246 @@ mod tests {
             core.backend.simulator().expect("sim").gpu_power_cap_watts,
             Some(100)
         );
+        core.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn factory_limits_failed_probe_retries_after_cooldown_and_latches_on_success() {
+        let (mut core, dir) = simulated_test_core("factory_limits_retry");
+        let t0 = Instant::now();
+        assert!(core.can_probe_factory_limits(t0));
+
+        core.record_factory_limits_probe_result(&None, t0);
+        assert!(!core.factory_limits_probed);
+        assert!(core.cached_factory_limits.is_none());
+        assert!(!core.can_probe_factory_limits(t0 + Duration::from_secs(1)));
+        assert!(core.can_probe_factory_limits(t0 + FACTORY_LIMITS_RETRY_COOLDOWN));
+
+        // Explicit reopen / resume clears cooldown immediately.
+        core.factory_limits_retry_after = None;
+        assert!(core.can_probe_factory_limits(t0 + Duration::from_secs(1)));
+
+        let found = crate::services::factory_limits::FactoryLimits {
+            factory_mode_limit_source: Some("ERM4".to_owned()),
+            ..Default::default()
+        };
+        core.record_factory_limits_probe_result(&Some(found), t0 + Duration::from_secs(2));
+        assert!(core.factory_limits_probed);
+        assert!(core.cached_factory_limits.is_some());
+        assert!(core.factory_limits_retry_after.is_none());
+        assert!(!core.can_probe_factory_limits(t0 + FACTORY_LIMITS_RETRY_COOLDOWN * 10));
+
+        core.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tray_appearance_tracker_updates_only_on_locale_or_lightness_changes() {
+        let (mut core, dir) = simulated_test_core("tray_appearance");
+        core.state.theme = ApplicationTheme::Graphite;
+        core.locale = Locale::EnUs;
+        let initial_light = core.resolve_theme().is_light;
+        assert!(!initial_light);
+        let mut tracker = TrayAppearanceTracker::new(core.locale, core.state.theme, initial_light);
+        let mut updates = Vec::new();
+        let sync =
+            |c: &mut AppRuntimeCore, t: &mut TrayAppearanceTracker, log: &mut Vec<(Locale, bool)>| {
+                t.sync(c, |locale, is_light| log.push((locale, is_light)))
+            };
+
+        assert!(!sync(&mut core, &mut tracker, &mut updates));
+        core.handle_view_action(ViewAction::SetApplicationTheme(ApplicationTheme::Midnight));
+        assert!(!sync(&mut core, &mut tracker, &mut updates));
+
+        core.handle_view_action(ViewAction::SetApplicationTheme(ApplicationTheme::Light));
+        assert!(sync(&mut core, &mut tracker, &mut updates));
+        assert_eq!(updates.last(), Some(&(Locale::EnUs, true)));
+
+        core.handle_view_action(ViewAction::SetLanguage(Locale::EsEs));
+        assert!(sync(&mut core, &mut tracker, &mut updates));
+        assert_eq!(updates.last(), Some(&(Locale::EsEs, true)));
+
+        let dark_palette = preysense_config::themes::ApplicationPalette::from_static(
+            "#101214", "#181C20", "#22272E", "#F0F4F8", "#9CA3AF", "#30363D", "#00AEC7",
+        );
+        core.handle_view_action(ViewAction::ApplyCustomTheme(dark_palette));
+        assert!(sync(&mut core, &mut tracker, &mut updates));
+        assert_eq!(updates.last(), Some(&(Locale::EsEs, false)));
+
+        let light_palette = preysense_config::themes::ApplicationPalette::from_static(
+            "#F5F6F8", "#FFFFFF", "#ECEEF2", "#111418", "#4D5562", "#D5DAE2", "#007A8C",
+        );
+        core.handle_view_action(ViewAction::ApplyCustomTheme(light_palette));
+        assert!(sync(&mut core, &mut tracker, &mut updates));
+        assert_eq!(updates.last(), Some(&(Locale::EsEs, true)));
+
+        core.handle_view_action(ViewAction::ResetCustomTheme);
+        assert!(sync(&mut core, &mut tracker, &mut updates));
+        assert_eq!(updates.last(), Some(&(Locale::EsEs, false)));
+        assert_eq!(updates.len(), 5);
+
+        core.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tuning_probe_preserves_cached_gpu_range_while_gated() {
+        let (mut core, dir) = simulated_test_core("tuning_probe_gated");
+        core.tuning_probe.gpu_range = Some((50, 140));
+        let thermal = preysense_core::hardware_runtime::CpuProchotStatusSnapshot {
+            tj_max_celsius: 105,
+            effective_celsius: 92,
+            factory_celsius: 100,
+            can_write: true,
+            locked: false,
+            minimum_celsius: 70,
+        };
+
+        let (tx, rx) = mpsc::channel();
+        tx.send((
+            false,
+            TuningProbe {
+                thermal: Some(thermal),
+                gpu_range: None,
+            },
+        ))
+        .unwrap();
+        core.tuning_probe_rx = Some(rx);
+        core.poll_os_queries();
+        assert_eq!(core.tuning_probe.gpu_range, Some((50, 140)));
+        assert_eq!(
+            core.tuning_probe.thermal.map(|t| t.effective_celsius),
+            Some(92)
+        );
+
+        let (tx, rx) = mpsc::channel();
+        tx.send((
+            true,
+            TuningProbe {
+                thermal: None,
+                gpu_range: Some((60, 115)),
+            },
+        ))
+        .unwrap();
+        core.tuning_probe_rx = Some(rx);
+        core.poll_os_queries();
+        assert_eq!(core.tuning_probe.gpu_range, Some((60, 115)));
+        assert_eq!(core.tuning_probe.thermal, None);
+
+        core.tuning_probe.gpu_range = None;
+        core.apply_tuning_probe(
+            false,
+            TuningProbe {
+                thermal: Some(thermal),
+                gpu_range: Some((50, 140)),
+            },
+        );
+        assert_eq!(core.tuning_probe.gpu_range, None);
+
+        core.tuning_probe.gpu_range = Some((60, 115));
+        core.apply_tuning_probe(true, TuningProbe::default());
+        assert_eq!(core.tuning_probe.gpu_range, None);
+
+        core.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn epo_probe_result_is_cached_when_mode_settings_closes_in_flight() {
+        let (mut core, dir) = simulated_test_core("epo_probe_closed");
+        assert!(!core.windows.is_visible(WindowSurfaceId::ModeSettings));
+        let expected = EpoProbe {
+            status: preysense_driver::epo::IntelEpoOverrideStatus::ActiveUpToDate,
+            installed: true,
+            running: true,
+            header_ok: true,
+            header_invalid: false,
+        };
+        core.epo_query.request(0, move || expected);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while core.epo_probe.is_none() {
+            assert!(Instant::now() < deadline, "epo probe did not complete");
+            core.poll_os_queries();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let cached = core.epo_probe.expect("epo probe cached");
+        assert_eq!(cached.status, expected.status);
+        assert_eq!(cached.installed, expected.installed);
+        assert_eq!(cached.running, expected.running);
+        assert_eq!(cached.header_ok, expected.header_ok);
+        assert_eq!(cached.header_invalid, expected.header_invalid);
+
+        core.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lcd_overdrive_unsupported_write_downgrades_flag_and_resets_without_stale_true() {
+        let dir = std::env::temp_dir().join(format!("preysense_lcd_od_unsup_{}", now_ns()));
+        fs::create_dir_all(&dir).expect("temp dir");
+        let opts = AppHostOptions {
+            start_minimized: true,
+            simulate: Some(SimulatorScenario::UnsupportedLaptop),
+            config_path: dir.join("preysense.json"),
+            log_dir: Some(dir.clone()),
+        };
+        let mut core = AppRuntimeCore::open(&opts).expect("open unsupported simulator");
+        core.store
+            .update(|cfg| {
+                cfg.display.lcd_overdrive_supported = SparseField::Value(true);
+                cfg.display.lcd_overdrive_enabled = true;
+            })
+            .expect("seed overdrive");
+        core.open_window(WindowSurfaceId::Settings);
+        core.handle_view_action(ViewAction::SetLcdOverdrive(false));
+        core.store.read(|cfg| {
+            assert_eq!(cfg.display.lcd_overdrive_supported, SparseField::Value(false));
+            assert!(cfg.display.lcd_overdrive_enabled);
+        });
+        core.windows.settings.as_ref().unwrap().with_view(|v| {
+            assert!(!v.snapshot.lcd_overdrive_available);
+            assert!(!v.snapshot.can_change_lcd_overdrive);
+        });
+        core.handle_view_action(ViewAction::ResetConfigToDefaults);
+        core.store.read(|cfg| {
+            assert!(cfg.display.lcd_overdrive_supported.is_absent());
+        });
+        core.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pending_source_restore_triggers_once_on_unknown_to_ac_transition() {
+        let dir = std::env::temp_dir().join(format!("preysense_pending_src_{}", now_ns()));
+        fs::create_dir_all(&dir).expect("temp dir");
+        let opts = AppHostOptions {
+            start_minimized: true,
+            simulate: None,
+            config_path: dir.join("preysense.json"),
+            log_dir: Some(dir.clone()),
+        };
+        let mut core = AppRuntimeCore::open(&opts).expect("open production core");
+        let config = HardwareRuntimeConfig::new("PH16-71", Arc::new(SystemClock::new()));
+        let mut subsystems = RuntimeSubsystems::production_lazy(&config);
+        subsystems.wmi_session = Some(Box::new(preysense_platform::wmi::MockWmiSession::new(
+            "root\\wmi",
+        )));
+        subsystems.power_source_reader = Arc::new(|| PowerSourceKind::Unknown);
+        let (rt, events) = HardwareRuntimeFactory::open_with_subsystems(config, subsystems);
+        core.backend = HardwareBackendSlot::Production {
+            runtime: crate::services::hardware_owner::RuntimeSlot::new(Box::new(rt)),
+            events,
+            identity_loaded: true,
+        };
+        core.last_power_source_for_mode = PowerSourceKind::Unknown;
+        core.session_restore_pending_source = true;
+
+        core.reconcile_power_source_mode(PowerSourceKind::Ac);
+        assert!(!core.session_restore_pending_source);
+        assert_eq!(core.last_power_source_for_mode, PowerSourceKind::Ac);
+        assert!(core.session_restore_rx.is_some());
+
         core.shutdown();
         let _ = fs::remove_dir_all(&dir);
     }

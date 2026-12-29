@@ -3698,13 +3698,13 @@ impl FanHardwareAdapter for LiveCompassFanAdapter {
         gpu_rpm: i32,
         _stage: usize,
         _preserve_cooling_demand: bool,
-        factory: &FactoryFanTable,
+        _factory: &FactoryFanTable,
     ) -> Result<Option<Vec<u8>>, String> {
         let slot = CompassFanReference::factory_slot_for_mode(wmi_mode)
             .ok_or_else(|| format!("Unsupported ZGRJ mode 0x{wmi_mode:02X}."))?;
         let mut stages = CompassFanReference::load_table(slot)?;
-        let cpu = cpu_rpm.clamp(0, factory.max_cpu_rpm().max(0));
-        let gpu = gpu_rpm.clamp(0, factory.max_gpu_rpm().max(0));
+        let cpu = cpu_rpm.clamp(0, CompassFanReference::MAX_DEFENSIBLE_CPU_RPM);
+        let gpu = gpu_rpm.clamp(0, CompassFanReference::MAX_DEFENSIBLE_GPU_RPM);
         for stage in &mut stages {
             stage.cpu_target_rpm = cpu;
             stage.gpu_target_rpm = gpu;
@@ -5675,6 +5675,30 @@ mod tests {
             read_xram_slice(&faulty.lock().unwrap().inner, QUANTA_TABLE_BASE, 132),
             initial132
         );
+
+        // Regression for #199: Balanced factory max is 3350/3400, but Software targets
+        // must reach CompassFanReference::MAX_DEFENSIBLE_{CPU,GPU}_RPM (6436/6100).
+        let balanced = PowerMode::Balanced.to_wmi_byte();
+        let balanced_factory =
+            FactoryFanReference::create_compass_table(balanced, None).expect("balanced compass");
+        assert_eq!(balanced_factory.max_cpu_rpm(), 3350);
+        assert_eq!(balanced_factory.max_gpu_rpm(), 3400);
+        let maxed_table = adapter
+            .try_apply_software_rpm_targets(
+                balanced,
+                7000,
+                7000,
+                0,
+                false,
+                &balanced_factory,
+            )
+            .unwrap()
+            .expect("encoded maxed software table");
+        let decoded = CompassFanReference::try_decode_table(&maxed_table).unwrap();
+        for stage in &decoded {
+            assert_eq!(stage.cpu_target_rpm, CompassFanReference::MAX_DEFENSIBLE_CPU_RPM);
+            assert_eq!(stage.gpu_target_rpm, CompassFanReference::MAX_DEFENSIBLE_GPU_RPM);
+        }
     }
 
     #[test]
@@ -6124,16 +6148,20 @@ mod tests {
 
         let mut backend = ProductionHardwareBackend::new(cfg, sub);
         // Before syncing, factory_fan_table would wrongly return Variant 0 (6800/6400).
-        let (before_table, _) = backend.factory_fan_table(PowerMode::Turbo).unwrap();
+        let (before_table, before_caps) = backend.factory_fan_table(PowerMode::Turbo).unwrap();
         assert_eq!(before_table.max_cpu_rpm(), 6800);
         assert_eq!(before_table.max_gpu_rpm(), 6400);
+        assert_eq!(before_caps.selectable_max_rpm(false), 6800);
+        assert_eq!(before_caps.selectable_max_rpm(true), 6400);
 
         // Live sync reads XRAM[0x054E] == 0x01 and switches to Variant 1 (4850/4900).
         assert!(backend.sync_live_fan_variant_bit());
         assert_eq!(backend.config().fan_variant_bit, 1);
-        let (after_table, _) = backend.factory_fan_table(PowerMode::Turbo).unwrap();
+        let (after_table, after_caps) = backend.factory_fan_table(PowerMode::Turbo).unwrap();
         assert_eq!(after_table.max_cpu_rpm(), 4850);
         assert_eq!(after_table.max_gpu_rpm(), 4900);
+        assert_eq!(after_caps.selectable_max_rpm(false), 4850);
+        assert_eq!(after_caps.selectable_max_rpm(true), 4900);
 
         // Reading and encoding the live factory table now succeeds with Variant 1.
         let variant_bit = backend.config().fan_variant_bit;

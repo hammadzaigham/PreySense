@@ -228,6 +228,7 @@ impl WmiSession for FakeWmi {
 #[derive(Debug)]
 struct CountingRuntimeTransport {
     read_calls: AtomicUsize,
+    last_allow_wake: Mutex<Option<bool>>,
     set_calls: AtomicUsize,
     clear_calls: AtomicUsize,
     sleep_set_calls: AtomicUsize,
@@ -239,6 +240,7 @@ impl CountingRuntimeTransport {
     fn new(pcf_mw: u32) -> Self {
         Self {
             read_calls: AtomicUsize::new(0),
+            last_allow_wake: Mutex::new(None),
             set_calls: AtomicUsize::new(0),
             clear_calls: AtomicUsize::new(0),
             sleep_set_calls: AtomicUsize::new(0),
@@ -284,7 +286,16 @@ impl CountingRuntimeTransport {
 
 impl RuntimeTransport for CountingRuntimeTransport {
     fn read(&self, _identity: Option<&str>) -> Result<RuntimeObservation, String> {
+        self.read_with_wake(_identity, false)
+    }
+
+    fn read_with_wake(
+        &self,
+        _identity: Option<&str>,
+        allow_wake: bool,
+    ) -> Result<RuntimeObservation, String> {
         self.read_calls.fetch_add(1, Ordering::SeqCst);
+        *self.last_allow_wake.lock().unwrap() = Some(allow_wake);
         Ok(self.obs.lock().unwrap().clone())
     }
 
@@ -4930,6 +4941,142 @@ fn native_software_fans_use_live_mode_and_skip_unsupported_adapters() {
 }
 
 #[test]
+fn phn1671_compass_software_curve_reaches_capability_max_in_balanced_mode() {
+    use preysense_contracts::TelemetrySample;
+    use preysense_core::fans::curve::SoftwareFanResponseMode;
+    use preysense_core::fans::references::{CompassFanReference, FactoryFanReference};
+    use preysense_core::fans::types::{FanCurveProfile, FanFamilyId, SoftwareCoolingPoint};
+
+    struct CapturingCompassAdapter {
+        applied: Arc<Mutex<Vec<(i32, i32)>>>,
+        owned: bool,
+    }
+    impl FanHardwareAdapter for CapturingCompassAdapter {
+        fn family(&self) -> FanFamilyId {
+            FanFamilyId::Compass
+        }
+        fn has_owned_table(&self) -> bool {
+            self.owned
+        }
+        fn requires_resume_ownership_proof(&self) -> bool {
+            false
+        }
+        fn try_read_live_factory_table(
+            &mut self,
+            wmi_mode: u8,
+            _variant_bit: i32,
+        ) -> Result<preysense_core::fans::types::FactoryFanTable, String> {
+            FactoryFanReference::create_compass_table(wmi_mode, None)
+                .ok_or_else(|| "missing compass table".into())
+        }
+        fn try_verify_factory_table(
+            &mut self,
+            _wmi_mode: u8,
+            _variant_bit: i32,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn try_apply_table(&mut self, _wmi_mode: u8, _table: &[u8]) -> Result<(), String> {
+            self.owned = true;
+            Ok(())
+        }
+        fn try_restore_factory_table(
+            &mut self,
+            _wmi_mode: u8,
+            _variant_bit: i32,
+        ) -> Result<(), String> {
+            self.owned = false;
+            Ok(())
+        }
+        fn try_encode_firmware_profile(
+            &self,
+            _profile: &FanCurveProfile,
+            _factory: &preysense_core::fans::types::FactoryFanTable,
+        ) -> Result<Vec<u8>, String> {
+            Err("unused".into())
+        }
+        fn verify_owned_table_after_resume(
+            &mut self,
+            _wmi_mode: u8,
+            _variant_bit: i32,
+            _expected: &[u8],
+        ) -> bool {
+            false
+        }
+        fn supports_software_rpm_targets(&self) -> bool {
+            true
+        }
+        fn try_apply_software_rpm_targets(
+            &mut self,
+            _wmi_mode: u8,
+            cpu_rpm: i32,
+            gpu_rpm: i32,
+            _stage: usize,
+            _preserve_cooling_demand: bool,
+            _factory: &preysense_core::fans::types::FactoryFanTable,
+        ) -> Result<Option<Vec<u8>>, String> {
+            self.applied.lock().unwrap().push((cpu_rpm, gpu_rpm));
+            Ok(None)
+        }
+    }
+
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let mut cfg = HardwareRuntimeConfig::new("Predator PHN16-71", clock.clone());
+    cfg.ec_version = Some("1.05".into());
+    cfg.epo_config_path = None;
+    let applied = Arc::new(Mutex::new(Vec::new()));
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock,
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.wmi_session = Some(Box::new(FakeWmi::new(PowerMode::Balanced)));
+    sub.fan_adapter = Some(Box::new(CapturingCompassAdapter {
+        applied: applied.clone(),
+        owned: false,
+    }));
+    let mut rt = make_runtime(cfg, sub);
+
+    let (mut profile, mut snap) = software_fan_fixture();
+    profile.software_cooling_points = vec![
+        SoftwareCoolingPoint {
+            cpu_temp_c: 40,
+            gpu_temp_c: 40,
+            cooling_percent: 100,
+            gpu_cooling_percent: None,
+            cpu_target_rpm: Some(CompassFanReference::MAX_DEFENSIBLE_CPU_RPM),
+            gpu_target_rpm: Some(CompassFanReference::MAX_DEFENSIBLE_GPU_RPM),
+        },
+        SoftwareCoolingPoint {
+            cpu_temp_c: 90,
+            gpu_temp_c: 90,
+            cooling_percent: 100,
+            gpu_cooling_percent: None,
+            cpu_target_rpm: Some(CompassFanReference::MAX_DEFENSIBLE_CPU_RPM),
+            gpu_target_rpm: Some(CompassFanReference::MAX_DEFENSIBLE_GPU_RPM),
+        },
+    ];
+    snap.cpu.temp_celsius = TelemetrySample::fresh(75, snap.captured_at_ns);
+    snap.gpu.temp_celsius = TelemetrySample::fresh(70, snap.captured_at_ns);
+
+    rt.configure_software_fan_curve(Some(profile), SoftwareFanResponseMode::Fast);
+    rt.coordinator_mut()
+        .backend_mut()
+        .tick_software_fan_controller(&snap);
+
+    assert_eq!(
+        applied.lock().unwrap().as_slice(),
+        &[(
+            CompassFanReference::MAX_DEFENSIBLE_CPU_RPM,
+            CompassFanReference::MAX_DEFENSIBLE_GPU_RPM
+        )],
+        "PHN16-71 ZGRJ Balanced software curve must not clamp to factory 3350/3400 RPM"
+    );
+}
+
+#[test]
 fn cool_boost_stub_model_blocklist_and_lazy_probe() {
     use preysense_core::hardware_runtime::{RuntimeDiagnosticsInput, is_known_cool_boost_stub_model};
 
@@ -5277,18 +5424,214 @@ fn prochot_read_write_masks_minimum_floor_persisted_baseline_and_tcc_width() {
         .count();
     assert_eq!(before_writes, after_writes);
 
-    // Disable WITH persisted factory baseline offset 5 -> restores 100 C (NOT TjMax 105 C).
+    // Mismatched hardware_key, empty hardware_key, or mismatched tj_max_celsius must
+    // refuse restoration with zero MSR 0x1A2 writes and must not alter factory_celsius.
+    for (label, bad_baseline) in [
+        (
+            "wrong hardware key",
+            preysense_core::hardware_runtime::PersistedProchotBaseline {
+                hardware_key: "6:c5".into(),
+                tj_max_celsius: 105,
+                offset_celsius: 5,
+            },
+        ),
+        (
+            "empty hardware key",
+            preysense_core::hardware_runtime::PersistedProchotBaseline {
+                hardware_key: String::new(),
+                tj_max_celsius: 105,
+                offset_celsius: 5,
+            },
+        ),
+        (
+            "wrong tj_max",
+            preysense_core::hardware_runtime::PersistedProchotBaseline {
+                hardware_key: "6:3f".into(),
+                tj_max_celsius: 100,
+                offset_celsius: 5,
+            },
+        ),
+    ] {
+        rt_hx.set_persisted_cpu_thermal_limit_baseline(Some(bad_baseline.clone()));
+        let status = rt_hx.read_cpu_thermal_limit_status().expect("status");
+        // Current live activation is 95 C (offset 10); mismatched baseline must not report 100 C.
+        assert_eq!(status.factory_celsius, 95, "{label} status must ignore mismatched baseline");
+        let rejected = rt_hx.set_cpu_thermal_limit_with_baseline(
+            RequestId(20),
+            StateGeneration(0),
+            false,
+            None,
+            Some(&bad_baseline),
+        );
+        assert_eq!(
+            rejected.outcome,
+            CommandOutcome::Rejected,
+            "{label} must reject restore"
+        );
+        let after_bad_writes = ops_hx
+            .lock()
+            .unwrap()
+            .inner
+            .recorded_ioctls
+            .iter()
+            .filter(|i| i.code == IOCTL_MSR_WRITE)
+            .count();
+        assert_eq!(before_writes, after_bad_writes, "{label} must not write MSR 0x1A2");
+    }
+
+    // Matching hardware_key + TjMax + valid offset restores 100 C (NOT TjMax 105 C).
+    let matching = preysense_core::hardware_runtime::PersistedProchotBaseline {
+        hardware_key: "6:3f".into(),
+        tj_max_celsius: 105,
+        offset_celsius: 5,
+    };
+    rt_hx.set_persisted_cpu_thermal_limit_baseline(Some(matching.clone()));
+    assert_eq!(
+        rt_hx
+            .read_cpu_thermal_limit_status()
+            .expect("status")
+            .factory_celsius,
+        100
+    );
     let restored = rt_hx.set_cpu_thermal_limit_with_baseline(
         RequestId(3),
         StateGeneration(0),
         false,
         None,
-        Some(5),
+        Some(&matching),
     );
     assert_eq!(restored.outcome, CommandOutcome::Applied);
     let rb = CpuProchotReadback::read(drv_hx.as_ref(), Some(IntelTccTempMasks::HASWELL_X)).unwrap();
     assert_eq!(rb.offset_celsius, 5);
     assert_eq!(rb.activation_temperature_celsius(), 100);
+
+    // Unknown CPU family/model (no hardware_key) must also refuse restoration with zero MSR writes.
+    let mut cfg_no_key = HardwareRuntimeConfig::new("Predator PH16-72", Arc::new(FakeClock::new(0, 0)));
+    cfg_no_key.intel_cpu_family_model = None;
+    cfg_no_key.epo_config_path = None;
+    let mut sub_no_key = RuntimeSubsystems::with_providers(
+        Arc::new(FakeClock::new(0, 0)),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(POWER_DEVICE_D3))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub_no_key.driver = Some(drv_hx);
+    let mut rt_no_key = make_runtime(cfg_no_key, sub_no_key);
+    let writes_before_no_key = ops_hx
+        .lock()
+        .unwrap()
+        .inner
+        .recorded_ioctls
+        .iter()
+        .filter(|i| i.code == IOCTL_MSR_WRITE)
+        .count();
+    let res_no_key = rt_no_key.set_cpu_thermal_limit_with_baseline(
+        RequestId(4),
+        StateGeneration(0),
+        false,
+        None,
+        Some(&matching),
+    );
+    assert!(matches!(
+        res_no_key.outcome,
+        CommandOutcome::Unsupported | CommandOutcome::Rejected
+    ));
+    let writes_after_no_key = ops_hx
+        .lock()
+        .unwrap()
+        .inner
+        .recorded_ioctls
+        .iter()
+        .filter(|i| i.code == IOCTL_MSR_WRITE)
+        .count();
+    assert_eq!(writes_before_no_key, writes_after_no_key);
+}
+
+#[test]
+fn startup_gpu_cap_probe_always_wakes_and_bypasses_cached_defaults() {
+    use preysense_gpu::power_gate::GpuPowerStateProvider;
+    #[derive(Debug)]
+    struct SwitchableProvider {
+        inner: FakePowerStateProvider,
+        disabled: Mutex<Option<bool>>,
+    }
+    impl GpuPowerStateProvider for SwitchableProvider {
+        fn query_display_power_state(&self, token: &str) -> Option<i32> {
+            self.inner.query_display_power_state(token)
+        }
+        fn read_nvidia_display_disabled(&self) -> Option<bool> {
+            *self.disabled.lock().unwrap()
+        }
+        fn is_discrete_gpu_only_display(&self) -> bool {
+            false
+        }
+        fn has_single_nvidia_display_adapter(&self) -> bool {
+            true
+        }
+        fn set_nvidia_display_enabled(&self, _enabled: bool) -> Result<(), String> {
+            Ok(())
+        }
+        fn read_windows_nvidia_adapters(
+            &self,
+        ) -> Result<Vec<preysense_gpu::power_gate::WindowsAdapterInfo>, String> {
+            Ok(Vec::new())
+        }
+    }
+
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let power = Arc::new(SwitchableProvider {
+        inner: FakePowerStateProvider::with_power_state(Some(POWER_DEVICE_D3)),
+        disabled: Mutex::new(Some(false)),
+    });
+    let transport = Arc::new(CountingRuntimeTransport::new(0));
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        power.clone(),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.gpu_power_cap = Some(GpuPowerCap::new(
+        transport.clone(),
+        Arc::new(FakeRuntimeRecovery),
+        clock.clone(),
+        Box::new(|| "Running".into()),
+    ));
+    let config = make_phn16s71_config(clock);
+    let mut rt = make_runtime(config, sub);
+
+    // Passive probe refuses to wake a sleeping D3 adapter.
+    assert_eq!(rt.probe_gpu_power_cap_range_watts(), None);
+    assert_eq!(transport.read_calls.load(Ordering::SeqCst), 0);
+
+    // Startup waking probe ALWAYS wakes a sleeping D3 adapter with allow_wake = true.
+    assert_eq!(
+        rt.probe_gpu_power_cap_range_watts_with_wake(true),
+        Some((15, 150))
+    );
+    assert_eq!(transport.read_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(*transport.last_allow_wake.lock().unwrap(), Some(true));
+
+    // Even when previous cached defaults exist, a fresh startup probe bypasses them.
+    {
+        let mut obs = transport.obs.lock().unwrap();
+        obs.minimum_watts = Some(20.0);
+        obs.maximum_watts = Some(175.0);
+    }
+    // Passive probe keeps returning cached (15, 150) without waking.
+    assert_eq!(rt.probe_gpu_power_cap_range_watts(), Some((15, 150)));
+    assert_eq!(transport.read_calls.load(Ordering::SeqCst), 1);
+
+    // Waking startup probe queries again with allow_wake = true and picks up (20, 175).
+    assert_eq!(
+        rt.probe_gpu_power_cap_range_watts_with_wake(true),
+        Some((20, 175))
+    );
+    assert_eq!(transport.read_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(*transport.last_allow_wake.lock().unwrap(), Some(true));
+
+    // Disabled iGPU-only adapter is never woken even when allow_wake = true.
+    *power.disabled.lock().unwrap() = Some(true);
+    assert_eq!(rt.probe_gpu_power_cap_range_watts_with_wake(true), None);
+    assert_eq!(transport.read_calls.load(Ordering::SeqCst), 2);
+    rt.shutdown_and_restore().unwrap();
 }
 
 #[test]
@@ -5441,4 +5784,364 @@ fn fan_variant_source_provenance_tracks_default_vs_live_selector() {
         .backend_mut()
         .refresh_identity(None, None, Some("1.08".into()));
     assert_eq!(rt.fan_variant_source(), FanVariantSource::None);
+}
+
+#[test]
+fn cool_boost_readonly_retries_after_transient_wmi_error_and_resume() {
+    use preysense_core::hardware_runtime::RuntimeDiagnosticsInput;
+
+    struct CoolBoostState {
+        kind_reply: Result<u64, String>,
+        state_reply: Result<u64, String>,
+        kind_calls: usize,
+        state_calls: usize,
+    }
+
+    struct ScriptedCoolBoostWmi(Arc<Mutex<CoolBoostState>>);
+    impl WmiSession for ScriptedCoolBoostWmi {
+        fn namespace(&self) -> &str {
+            r"root\wmi"
+        }
+        fn get_object(&mut self, object_path: &str) -> Result<WmiObject, WmiError> {
+            Err(WmiError::NotFound(object_path.to_string()))
+        }
+        fn exec_query(&mut self, _wql: &str) -> Result<Vec<WmiObject>, WmiError> {
+            Ok(Vec::new())
+        }
+        fn exec_method(
+            &mut self,
+            _object_path: &str,
+            method_name: &str,
+            inputs: &[(&str, WmiValue)],
+        ) -> Result<WmiObject, WmiError> {
+            let arg = inputs
+                .first()
+                .and_then(|(_, v)| v.as_u64())
+                .unwrap_or_default();
+            let mut out = WmiObject::default();
+            if method_name == "GetFunction" {
+                let mut st = self.0.lock().unwrap();
+                let res = match arg {
+                    0x0007 => {
+                        st.kind_calls += 1;
+                        st.kind_reply.clone()
+                    }
+                    0x0207 => {
+                        st.state_calls += 1;
+                        st.state_reply.clone()
+                    }
+                    _ => Ok(0),
+                };
+                match res {
+                    Ok(v) => {
+                        out.properties.insert("uiOutput".into(), WmiValue::U64(v));
+                        Ok(out)
+                    }
+                    Err(message) => Err(WmiError::Operation {
+                        operation: "ExecMethod",
+                        message,
+                    }),
+                }
+            } else {
+                out.properties.insert("gmOutput".into(), WmiValue::U64(0));
+                Ok(out)
+            }
+        }
+    }
+
+    let state = Arc::new(Mutex::new(CoolBoostState {
+        kind_reply: Err("transient APGE kind error".into()),
+        state_reply: Ok(1u64 << 8),
+        kind_calls: 0,
+        state_calls: 0,
+    }));
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.wmi_session = Some(Box::new(ScriptedCoolBoostWmi(state.clone())));
+    let mut cfg = make_phn16s71_config(clock);
+    cfg.product_name = "Predator PH16-72".into();
+    cfg.cool_boost_supported = true;
+    let mut rt = make_runtime(cfg, sub);
+    let diag_input = RuntimeDiagnosticsInput {
+        is_mock_hardware: false,
+        allow_lazy_probe: true,
+        ..Default::default()
+    };
+
+    // 1. Transient kind-query WMI error must leave probe uncached (None), never latch Unsupported.
+    let d1 = rt.collect_diagnostics_report(&diag_input);
+    assert_eq!(d1.fans_thermal.cool_boost_status, None);
+    assert_eq!(state.lock().unwrap().kind_calls, 1);
+
+    // 2. Kind succeeds, state query hits transient WMI error -> still must not latch Unsupported.
+    {
+        let mut st = state.lock().unwrap();
+        st.kind_reply = Ok(1u64 << 16);
+        st.state_reply = Err("transient APGE state error".into());
+    }
+    let d2 = rt.collect_diagnostics_report(&diag_input);
+    assert_eq!(d2.fans_thermal.cool_boost_status, None);
+    assert_eq!(state.lock().unwrap().kind_calls, 2);
+    assert_eq!(state.lock().unwrap().state_calls, 1);
+
+    // 3. Recovery: retries succeed and report Supported (On).
+    state.lock().unwrap().state_reply = Ok(1u64 << 8);
+    let d3 = rt.collect_diagnostics_report(&diag_input);
+    assert_eq!(
+        d3.fans_thermal.cool_boost_status.as_deref(),
+        Some("Supported (On)")
+    );
+    assert_eq!(state.lock().unwrap().kind_calls, 3);
+    assert_eq!(state.lock().unwrap().state_calls, 2);
+
+    // 4. Resume clears cache; valid non-CoolBoost kind byte latches Some(false) without retrying.
+    state.lock().unwrap().kind_reply = Ok(2u64 << 16);
+    rt.notify_resume().unwrap();
+    let d4 = rt.collect_diagnostics_report(&diag_input);
+    assert_eq!(
+        d4.fans_thermal.cool_boost_status.as_deref(),
+        Some("Unsupported")
+    );
+    assert_eq!(state.lock().unwrap().kind_calls, 4);
+    let d5 = rt.collect_diagnostics_report(&diag_input);
+    assert_eq!(
+        d5.fans_thermal.cool_boost_status.as_deref(),
+        Some("Unsupported")
+    );
+    assert_eq!(state.lock().unwrap().kind_calls, 4);
+
+    // 5. Subsequent resume clears the latched false so firmware can re-qualify.
+    state.lock().unwrap().kind_reply = Ok(1u64 << 16);
+    rt.notify_resume().unwrap();
+    let d6 = rt.collect_diagnostics_report(&diag_input);
+    assert_eq!(
+        d6.fans_thermal.cool_boost_status.as_deref(),
+        Some("Supported (On)")
+    );
+    assert_eq!(state.lock().unwrap().kind_calls, 5);
+}
+
+#[test]
+fn gpu_power_cap_probe_retries_nvpcf_after_nvml_fallback() {
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let nvml_api = Arc::new(Mutex::new(FakeNvmlApi {
+        min_mw: 50_000,
+        max_mw: 115_000,
+        ..Default::default()
+    }));
+    let nvpcf = Arc::new(CountingRuntimeTransport::new(0));
+    let attempts = Arc::new(AtomicUsize::new(0));
+
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D0,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.nvml = Some(Arc::new(NvmlManager::new(SharedNvmlApi(nvml_api))));
+    let factory_attempts = attempts.clone();
+    let factory_nvpcf = nvpcf.clone();
+    let factory_clock = clock.clone();
+    sub.gpu_power_cap_factory = Some(Box::new(move || {
+        if factory_attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Err("transient NVPCF initialization busy".into());
+        }
+        Ok(GpuPowerCap::new(
+            factory_nvpcf.clone(),
+            Arc::new(FakeRuntimeRecovery),
+            factory_clock.clone(),
+            Box::new(|| "Running".into()),
+        ))
+    }));
+    let mut rt = make_runtime(make_phn16s71_config(clock), sub);
+
+    // 1. NVPCF init fails -> NVML supplies fallback range (50, 115), state remains unqualified.
+    assert_eq!(rt.probe_gpu_power_cap_range_watts(), Some((50, 115)));
+    assert_eq!(
+        rt.coordinator_mut()
+            .backend_mut()
+            .cached_gpu_power_cap_range_watts(),
+        Some((50, 115))
+    );
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(nvpcf.read_calls.load(Ordering::SeqCst), 0);
+
+    // 2. Fallback range must NOT block retrying NVPCF qualification.
+    assert_eq!(rt.probe_gpu_power_cap_range_watts(), Some((15, 150)));
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    assert_eq!(nvpcf.read_calls.load(Ordering::SeqCst), 1);
+
+    // 3. Once NVPCF qualified (cached_gpu_cap_state is Some), subsequent probes short-circuit.
+    assert_eq!(rt.probe_gpu_power_cap_range_watts(), Some((15, 150)));
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    assert_eq!(nvpcf.read_calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn cached_supported_modes_invalidated_on_refresh_identity_and_fallback_resume() {
+    struct SupportedModesState {
+        mask_reply: Result<u64, String>,
+        mask_calls: usize,
+        power_mode_calls: usize,
+    }
+
+    struct ScriptedSupportedModesWmi(Arc<Mutex<SupportedModesState>>);
+    impl WmiSession for ScriptedSupportedModesWmi {
+        fn namespace(&self) -> &str {
+            r"root\wmi"
+        }
+        fn get_object(&mut self, object_path: &str) -> Result<WmiObject, WmiError> {
+            Err(WmiError::NotFound(object_path.to_string()))
+        }
+        fn exec_query(&mut self, _wql: &str) -> Result<Vec<WmiObject>, WmiError> {
+            Ok(Vec::new())
+        }
+        fn exec_method(
+            &mut self,
+            _object_path: &str,
+            method_name: &str,
+            inputs: &[(&str, WmiValue)],
+        ) -> Result<WmiObject, WmiError> {
+            let arg = inputs
+                .first()
+                .and_then(|(_, v)| v.as_u64())
+                .unwrap_or_default();
+            let mut out = WmiObject::default();
+            if method_name == "GetGamingMiscSetting" {
+                let mut st = self.0.lock().unwrap();
+                match arg {
+                    0x000A => {
+                        st.mask_calls += 1;
+                        match &st.mask_reply {
+                            Ok(v) => {
+                                out.properties.insert("gmOutput".into(), WmiValue::U64(*v));
+                                return Ok(out);
+                            }
+                            Err(message) => {
+                                return Err(WmiError::Operation {
+                                    operation: "ExecMethod",
+                                    message: message.clone(),
+                                });
+                            }
+                        }
+                    }
+                    0x000B => {
+                        st.power_mode_calls += 1;
+                        out.properties.insert(
+                            "gmOutput".into(),
+                            WmiValue::U64((PowerMode::Balanced.to_wmi_byte() as u64) << 8),
+                        );
+                        return Ok(out);
+                    }
+                    _ => {}
+                }
+            }
+            out.properties.insert("gmOutput".into(), WmiValue::U64(0));
+            Ok(out)
+        }
+    }
+
+    let expected_no_eco = vec![
+        PowerMode::Quiet,
+        PowerMode::Balanced,
+        PowerMode::Performance,
+        PowerMode::Turbo,
+    ];
+    let clock = Arc::new(FakeClock::new(0, 0));
+
+    // Part A: Authoritative mask survives notify_resume(), but refresh_identity() clears it.
+    let st_a = Arc::new(Mutex::new(SupportedModesState {
+        mask_reply: Ok(0x33u64 << 8),
+        mask_calls: 0,
+        power_mode_calls: 0,
+    }));
+    let mut sub_a = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub_a.wmi_session = Some(Box::new(ScriptedSupportedModesWmi(st_a.clone())));
+    let mut rt_a = make_runtime(make_phn16s71_config(clock.clone()), sub_a);
+
+    assert_eq!(
+        rt_a.coordinator_mut()
+            .backend_mut()
+            .probe_supported_power_modes(),
+        expected_no_eco
+    );
+    assert_eq!(st_a.lock().unwrap().mask_calls, 1);
+
+    st_a.lock().unwrap().mask_reply = Ok(0x73u64 << 8);
+    rt_a.notify_resume().unwrap();
+    assert_eq!(
+        rt_a.coordinator_mut()
+            .backend_mut()
+            .probe_supported_power_modes(),
+        expected_no_eco
+    );
+    assert_eq!(st_a.lock().unwrap().mask_calls, 1);
+
+    rt_a.coordinator_mut()
+        .backend_mut()
+        .refresh_identity(None, None, Some("1.09".into()));
+    assert_eq!(
+        rt_a.coordinator_mut()
+            .backend_mut()
+            .probe_supported_power_modes(),
+        PowerMode::ALL.to_vec()
+    );
+    assert_eq!(st_a.lock().unwrap().mask_calls, 2);
+
+    // Part B: Fallback PowerMode::ALL is cleared on notify_resume() so 0x000A is retried.
+    let st_b = Arc::new(Mutex::new(SupportedModesState {
+        mask_reply: Err("transient 0x000A failure".into()),
+        mask_calls: 0,
+        power_mode_calls: 0,
+    }));
+    let mut sub_b = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub_b.wmi_session = Some(Box::new(ScriptedSupportedModesWmi(st_b.clone())));
+    let mut rt_b = make_runtime(make_phn16s71_config(clock), sub_b);
+
+    assert_eq!(
+        rt_b.coordinator_mut()
+            .backend_mut()
+            .probe_supported_power_modes(),
+        PowerMode::ALL.to_vec()
+    );
+    assert_eq!(st_b.lock().unwrap().mask_calls, 1);
+    assert_eq!(st_b.lock().unwrap().power_mode_calls, 1);
+
+    st_b.lock().unwrap().mask_reply = Ok(0x33u64 << 8);
+    // Cached fallback stays until resume/refresh.
+    assert_eq!(
+        rt_b.coordinator_mut()
+            .backend_mut()
+            .probe_supported_power_modes(),
+        PowerMode::ALL.to_vec()
+    );
+    assert_eq!(st_b.lock().unwrap().mask_calls, 1);
+
+    rt_b.notify_resume().unwrap();
+    assert_eq!(
+        rt_b.coordinator_mut()
+            .backend_mut()
+            .probe_supported_power_modes(),
+        expected_no_eco
+    );
+    assert_eq!(st_b.lock().unwrap().mask_calls, 2);
 }

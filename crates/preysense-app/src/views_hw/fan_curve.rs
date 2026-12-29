@@ -123,7 +123,7 @@ pub fn create_default_software_cooling_points(
     let build_channel = |thresholds: &[i32], gpu: bool| -> Vec<(i32, i32)> {
         let min_rpm = capabilities.map_or(0, |c| c.selectable_software_min_rpm(gpu));
         let max_rpm = capabilities
-            .map(|c| c.selectable_max_rpm(gpu))
+            .map(|c| c.for_factory_table(table).selectable_max_rpm(gpu))
             .filter(|&m| m > 0)
             .unwrap_or_else(|| table.max_rpm(gpu).max(1));
         let clamp_rpm = |rpm: i32| rpm.clamp(min_rpm, max_rpm);
@@ -985,11 +985,14 @@ impl FanCurveView {
         self.factory_table = table.cloned();
         self.factory_capabilities = capabilities.cloned();
         if let Some(t) = table {
-            let max_cpu = capabilities
+            let effective_caps = capabilities.map(|c| c.for_factory_table(t));
+            let max_cpu = effective_caps
+                .as_ref()
                 .map(|c| c.selectable_max_rpm(false))
                 .filter(|&m| m > 0)
                 .unwrap_or_else(|| t.max_cpu_rpm().max(1000));
-            let max_gpu = capabilities
+            let max_gpu = effective_caps
+                .as_ref()
                 .map(|c| c.selectable_max_rpm(true))
                 .filter(|&m| m > 0)
                 .unwrap_or_else(|| t.max_gpu_rpm().max(1000));
@@ -3963,6 +3966,73 @@ mod tests {
                 assert!(((pair[1].1 - pair[0].1) as f32 - ceiling as f32 / 10.0).abs() < 1.0);
             }
         }
+    }
+
+    #[test]
+    fn factory_table_sets_real_component_max_rpm_across_families() {
+        use preysense_core::fans::references::{
+            CompassFanReference, DiscoveryFanReference, FactoryFanReference, MacanFanReference,
+        };
+        let mut view = FanCurveView::new();
+
+        // PHN16S-71 Variant 0 and Variant 1 resolve from table terminal ceilings.
+        for (variant, exp_cpu, exp_gpu) in [(0, 6800, 6400), (1, 4850, 4900)] {
+            let table = FactoryFanReference::get_table(PowerMode::Turbo.to_wmi_byte(), variant)
+                .unwrap();
+            view.set_factory_table(
+                Some(&table),
+                Some(&FanHardwareCapabilities::phn16s71_ec108()),
+            );
+            assert_eq!(view.cpu_canvas.max_rpm, exp_cpu);
+            assert_eq!(view.gpu_canvas.max_rpm, exp_gpu);
+            assert_eq!(view.cpu_canvas.max_editable_y, Some(exp_cpu));
+            assert_eq!(view.gpu_canvas.max_editable_y, Some(exp_gpu));
+        }
+
+        // PHN16-73 Macan groups resolve their distinct real ceilings.
+        for (group, exp_cpu, exp_gpu) in [
+            (0, 6350, 6150),
+            (1, 6400, 6150),
+            (2, 5100, 5150),
+            (3, 5070, 5120),
+        ] {
+            let table =
+                MacanFanReference::get_factory_table(PowerMode::Turbo.to_wmi_byte(), group)
+                    .unwrap();
+            view.set_factory_table(
+                Some(&table),
+                Some(&FanHardwareCapabilities::phn1673_ec108()),
+            );
+            assert_eq!(view.cpu_canvas.max_rpm, exp_cpu);
+            assert_eq!(view.gpu_canvas.max_rpm, exp_gpu);
+        }
+
+        // Compass (PHN16-71 ZGRJ) Balanced preserves 6436/6100 instead of 3350/3400.
+        let compass =
+            FactoryFanReference::create_compass_table(PowerMode::Balanced.to_wmi_byte(), None)
+                .unwrap();
+        view.set_factory_table(
+            Some(&compass),
+            Some(&FanHardwareCapabilities::phn1671_ec105()),
+        );
+        assert_eq!(
+            view.cpu_canvas.max_rpm,
+            CompassFanReference::MAX_DEFENSIBLE_CPU_RPM
+        );
+        assert_eq!(
+            view.gpu_canvas.max_rpm,
+            CompassFanReference::MAX_DEFENSIBLE_GPU_RPM
+        );
+
+        // Discovery Quiet preserves 5900/6100.
+        let discovery =
+            DiscoveryFanReference::get_factory_table(PowerMode::Quiet.to_wmi_byte(), 0).unwrap();
+        view.set_factory_table(
+            Some(&discovery),
+            Some(&FanHardwareCapabilities::discovery_ec106()),
+        );
+        assert_eq!(view.cpu_canvas.max_rpm, DiscoveryFanReference::MAX_CPU_RPM);
+        assert_eq!(view.gpu_canvas.max_rpm, DiscoveryFanReference::MAX_GPU_RPM);
     }
 
     #[test]

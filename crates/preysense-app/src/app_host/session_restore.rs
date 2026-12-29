@@ -3,19 +3,104 @@
 use super::*;
 use preysense_config::schema::PreySenseConfigV5;
 use preysense_core::cpu::profile_manager::resolve_fallback_mode;
+use preysense_core::hardware_runtime::is_known_cool_boost_stub_model;
+use preysense_platform::wmi::{WmiError, WmiSession, WmiValue};
+
+const WMI_APGE_COOL_BOOST_KIND_QUERY: u64 = 0x0007;
+const WMI_APGE_COOL_BOOST_STATE_QUERY: u64 = 0x0207;
+const WMI_APGE_KIND_COOL_BOOST: u8 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OverdriveRestore {
+    Unsupported,
+    Supported(bool),
+}
 
 pub(super) struct RestoreReport {
     resume: bool,
     saved: bool,
     source: PowerSourceKind,
     mode: Option<PowerMode>,
+    mode_written: bool,
     modes: Vec<PowerMode>,
     active_game: bool,
     calibration: Option<bool>,
-    overdrive: Option<bool>,
+    overdrive: Option<OverdriveRestore>,
+    cool_boost_supported: Option<bool>,
     prochot_restored: bool,
+    prochot_clear_pending: bool,
     failures: Vec<String>,
     skipped: Vec<String>,
+}
+
+fn exec_apge_get_function(
+    session: &mut dyn WmiSession,
+    path: &str,
+    input: u64,
+) -> Result<Option<u64>, WmiError> {
+    let out = session.exec_method(path, "GetFunction", &[("uiInput", WmiValue::U64(input))])?;
+    Ok(out.get_u64("uiOutput"))
+}
+
+fn probe_cool_boost_with(
+    product_name: &str,
+    apge_path: Option<&str>,
+    session: &mut dyn WmiSession,
+) -> Option<bool> {
+    if is_known_cool_boost_stub_model(product_name) {
+        return Some(false);
+    }
+    let path = apge_path?;
+    match exec_apge_get_function(session, path, WMI_APGE_COOL_BOOST_KIND_QUERY) {
+        Ok(Some(kind))
+            if (kind & 0xFF) == 0 && ((kind >> 16) & 0xFF) as u8 == WMI_APGE_KIND_COOL_BOOST => {}
+        Err(WmiError::Stalled { .. } | WmiError::ComInit(_) | WmiError::Connect { .. }) => {
+            return None;
+        }
+        Ok(_) | Err(_) => return Some(false),
+    }
+    match exec_apge_get_function(session, path, WMI_APGE_COOL_BOOST_STATE_QUERY) {
+        Ok(Some(val)) => Some((val & 0xFF) == 0),
+        Err(WmiError::Stalled { .. } | WmiError::ComInit(_) | WmiError::Connect { .. }) => None,
+        Ok(None) | Err(_) => Some(false),
+    }
+}
+
+pub(super) fn probe_cool_boost_on(rt: &mut HardwareRuntime) -> Option<bool> {
+    if rt.coordinator().backend().config().cool_boost_supported {
+        return Some(true);
+    }
+    let product_name = rt.coordinator().backend().config().product_name.clone();
+    if is_known_cool_boost_stub_model(&product_name) {
+        return Some(false);
+    }
+    let Some(apge_path) = rt
+        .coordinator()
+        .backend()
+        .config()
+        .wmi_apge_object_path
+        .clone()
+    else {
+        return Some(false);
+    };
+    let subsystems = rt.coordinator_mut().backend_mut().subsystems_mut();
+    if subsystems.wmi_session.is_none() {
+        let factory = subsystems.wmi_session_factory.as_mut()?;
+        subsystems.wmi_session = Some(factory().ok()?);
+    }
+    let session = subsystems.wmi_session.as_mut()?;
+    probe_cool_boost_with(&product_name, Some(&apge_path), session.as_mut())
+}
+
+fn read_overdrive_restore(rt: &mut HardwareRuntime) -> Result<OverdriveRestore, HardwareBackendError> {
+    match rt.coordinator_mut().backend_mut().read_lcd_overdrive()? {
+        Some(actual) => Ok(OverdriveRestore::Supported(actual)),
+        None => Ok(OverdriveRestore::Unsupported),
+    }
+}
+
+pub(super) fn probe_lcd_overdrive_on(rt: &mut HardwareRuntime) -> Option<OverdriveRestore> {
+    read_overdrive_restore(rt).ok()
 }
 
 fn compact_log_reason(raw: &str) -> String {
@@ -132,6 +217,7 @@ fn restore(
     saved: bool,
     resume: bool,
     game_mode: Option<PowerMode>,
+    probe_cool_boost: bool,
     id: u64,
 ) -> RestoreReport {
     let mut failures = Vec::new();
@@ -183,12 +269,14 @@ fn restore(
         && game_mode.is_some_and(|m| {
             modes.contains(&m) && (!m.requires_ac() || source == PowerSourceKind::Ac)
         });
+    let mut mode_written = false;
     if saved
         && game_mode.is_none()
         && mode.is_some()
         && let Some(target) = requested_mode(cfg, source, &modes)
         && mode != Some(target)
     {
+        mode_written = true;
         let res = command(rt, HardwareCommand::SetPowerMode(target));
         record_command_result(
             "power mode",
@@ -201,14 +289,21 @@ fn restore(
         rt.coordinator_mut().sync_power_mode(mode);
     }
     let mut prochot_restored = false;
+    let mut prochot_clear_pending = false;
     if saved
         && game_mode.is_none()
         && let Some(thermal) = &cfg.profiles.cpu_thermal_limit
     {
-        let baseline_offset = thermal.baseline.as_ref().map(|b| b.offset_celsius);
-        rt.set_persisted_cpu_thermal_limit_baseline(baseline_offset);
+        let baseline = thermal.baseline.as_ref().map(|b| {
+            preysense_core::hardware_runtime::PersistedProchotBaseline {
+                hardware_key: b.hardware_key.clone(),
+                tj_max_celsius: b.tj_max_celsius,
+                offset_celsius: b.offset_celsius,
+            }
+        });
+        rt.set_persisted_cpu_thermal_limit_baseline(baseline.clone());
         if thermal.restore_pending {
-            if let Some(baseline) = &thermal.baseline {
+            if let Some(baseline) = baseline.as_ref() {
                 let next = id.get().wrapping_add(1);
                 id.set(next);
                 let res = rt.set_cpu_thermal_limit_with_baseline(
@@ -216,7 +311,7 @@ fn restore(
                     rt.coordinator().state().generation,
                     false,
                     None,
-                    Some(baseline.offset_celsius),
+                    Some(baseline),
                 );
                 record_command_result(
                     "CPU thermal limit recovery",
@@ -230,6 +325,7 @@ fn restore(
                 }
             } else {
                 skipped.push("CPU thermal limit recovery (no saved factory baseline)".to_owned());
+                prochot_clear_pending = true;
             }
         } else if thermal.enabled
             && let Some(target) = thermal.target_celsius.and_then(|v| u8::try_from(v).ok())
@@ -279,9 +375,9 @@ fn restore(
         }
     }
     if game_mode.is_none() {
-        match rt.coordinator_mut().backend_mut().read_lcd_overdrive() {
-            Ok(Some(actual)) => {
-                overdrive = Some(actual);
+        match read_overdrive_restore(rt) {
+            Ok(OverdriveRestore::Supported(actual)) => {
+                overdrive = Some(OverdriveRestore::Supported(actual));
                 if saved
                     && matches!(
                         cfg.display.lcd_overdrive_supported,
@@ -297,34 +393,111 @@ fn restore(
                         &mut failures,
                         &mut skipped,
                     ) {
-                        overdrive = Some(!actual);
+                        overdrive = Some(OverdriveRestore::Supported(!actual));
+                    } else if res.outcome == CommandOutcome::Unsupported {
+                        overdrive = Some(OverdriveRestore::Unsupported);
                     } else {
                         overdrive = None;
                     }
                 }
             }
-            Ok(None) => (),
+            Ok(OverdriveRestore::Unsupported) => {
+                overdrive = Some(OverdriveRestore::Unsupported);
+            }
             Err(err) => {
                 record_backend_error("LCD overdrive detection", err, &mut failures, &mut skipped);
             }
         }
     }
+    let cool_boost_supported = probe_cool_boost.then(|| probe_cool_boost_on(rt)).flatten();
     RestoreReport {
         resume,
         saved,
         source,
         mode,
+        mode_written,
         active_game,
         modes,
         calibration,
         overdrive,
+        cool_boost_supported,
         prochot_restored,
+        prochot_clear_pending,
         failures,
         skipped,
     }
 }
 
 impl AppRuntimeCore {
+    pub(super) fn request_cool_boost_probe(&mut self) {
+        if self.simulate_mode
+            || self.cool_boost_supported.is_some()
+            || self.cool_boost_probe_rx.is_some()
+        {
+            return;
+        }
+        self.ensure_backend_identity();
+        if let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend {
+            self.cool_boost_probe_rx = Some(runtime.query(probe_cool_boost_on));
+        }
+    }
+
+    pub(super) fn apply_cool_boost_support(&mut self, supported: bool) {
+        let changed = self.cool_boost_supported != Some(supported);
+        self.cool_boost_supported = Some(supported);
+        if changed {
+            if self.windows.is_visible(WindowSurfaceId::ModeSettings) {
+                self.sync_open_window_snapshots(WindowSurfaceId::FanCurve);
+            }
+            if self.windows.is_visible(WindowSurfaceId::FanSettings) {
+                self.sync_open_window_snapshots(WindowSurfaceId::FanSettings);
+            }
+        }
+    }
+
+    pub(super) fn request_lcd_overdrive_probe(&mut self) {
+        if self.simulate_mode || self.lcd_overdrive_probe_rx.is_some() {
+            return;
+        }
+        self.ensure_backend_identity();
+        if let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend {
+            self.lcd_overdrive_probe_rx = Some(runtime.query(probe_lcd_overdrive_on));
+        }
+    }
+
+    pub(super) fn apply_lcd_overdrive_restore(&mut self, state: OverdriveRestore) {
+        let needs_write = self.store.read(|cfg| match state {
+            OverdriveRestore::Supported(enabled) => {
+                !matches!(cfg.display.lcd_overdrive_supported, SparseField::Value(true))
+                    || cfg.display.lcd_overdrive_enabled != enabled
+            }
+            OverdriveRestore::Unsupported => {
+                !matches!(
+                    cfg.display.lcd_overdrive_supported,
+                    SparseField::Value(false)
+                )
+            }
+        });
+        if needs_write {
+            if let Err(err) = self.store.mark_dirty_update(Instant::now(), |cfg| match state {
+                OverdriveRestore::Supported(enabled) => {
+                    cfg.display.lcd_overdrive_supported = SparseField::Value(true);
+                    cfg.display.lcd_overdrive_enabled = enabled;
+                }
+                OverdriveRestore::Unsupported => {
+                    cfg.display.lcd_overdrive_supported = SparseField::Value(false);
+                }
+            }) {
+                self.log.logger().warn(&format!(
+                    "Failed to persist LCD overdrive detection: {err}"
+                ));
+            }
+            if self.windows.is_visible(WindowSurfaceId::Settings) {
+                self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+            }
+        }
+    }
+
     pub(super) fn begin_session_restore(&mut self, resume: bool) {
         if self.simulate_mode || self.shut_down || self.suspended || self.session_restore_rx.is_some()
         {
@@ -337,12 +510,13 @@ impl AppRuntimeCore {
             .then_some(self.state.active_mode);
         let cfg = self.store.shared_snapshot();
         let saved = self.has_saved_session || (resume && self.store.persisted_revision() > 0);
+        let probe_cool_boost = self.cool_boost_supported.is_none();
         let id = self.next_request_id;
         self.next_request_id = id.wrapping_add(8);
         if let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend {
-            self.session_restore_rx = Some(
-                runtime.transaction(move |rt| restore(rt, &cfg, saved, resume, game_mode, id)),
-            );
+            self.session_restore_rx = Some(runtime.transaction(move |rt| {
+                restore(rt, &cfg, saved, resume, game_mode, probe_cool_boost, id)
+            }));
         }
     }
 
@@ -363,11 +537,13 @@ impl AppRuntimeCore {
         if let Some(active) = report.calibration {
             self.battery_calibration_active = active;
         }
-        if report.prochot_restored
+        if (report.prochot_restored || report.prochot_clear_pending)
             && let Err(err) = self.store.mark_dirty_update(Instant::now(), |cfg| {
                 if let Some(entry) = cfg.profiles.cpu_thermal_limit.as_mut() {
-                    entry.enabled = false;
-                    entry.target_celsius = None;
+                    if report.prochot_restored {
+                        entry.enabled = false;
+                        entry.target_celsius = None;
+                    }
                     entry.restore_pending = false;
                 }
             })
@@ -376,18 +552,16 @@ impl AppRuntimeCore {
                 "Failed to clear recovered CPU thermal limit restore flag: {err}"
             ));
         }
-        if let Some(enabled) = report.overdrive {
-            if let Err(err) = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                cfg.display.lcd_overdrive_supported = SparseField::Value(true);
-                cfg.display.lcd_overdrive_enabled = enabled;
-            }) {
-                self.log.logger().warn(&format!(
-                    "Failed to persist LCD overdrive detection: {err}"
-                ));
-            }
-            if self.windows.is_visible(WindowSurfaceId::Settings) {
-                self.sync_open_window_snapshots(WindowSurfaceId::Settings);
-            }
+        if let Some(state) = report.overdrive {
+            self.apply_lcd_overdrive_restore(state);
+        }
+        if let Some(supported) = report.cool_boost_supported {
+            self.apply_cool_boost_support(supported);
+        }
+        if report.saved && report.source == PowerSourceKind::Unknown {
+            self.session_restore_pending_source = true;
+        } else if report.source != PowerSourceKind::Unknown {
+            self.session_restore_pending_source = false;
         }
         self.state.power_source = report.source;
         // Keep the last known list if a transient WMI failure returned no modes.
@@ -435,12 +609,13 @@ impl AppRuntimeCore {
         }
         self.recheck_foreground();
         self.sync_telemetry_demand();
-        if !self.lighting_restore.restored_once {
-            self.mode_lighting_seen = report.mode;
-        }
+        let now = Instant::now();
         if report.resume {
+            if !self.lighting_restore.restored_once {
+                self.mode_lighting_seen = report.mode;
+            }
             if report.saved {
-                self.begin_resume_lighting_restore(Instant::now());
+                self.begin_resume_lighting_restore(now);
             }
             if self.windows.is_visible(WindowSurfaceId::ModeSettings) {
                 self.request_frequency_limits();
@@ -448,7 +623,8 @@ impl AppRuntimeCore {
                 self.request_epo_probe();
             }
         } else {
-            self.begin_startup_lighting_restore(Instant::now());
+            self.sync_startup_mode_lighting(report.mode, report.mode_written, now);
+            self.begin_startup_lighting_restore(now);
         }
         self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
     }
@@ -544,11 +720,14 @@ mod tests {
             saved: true,
             source: PowerSourceKind::Ac,
             mode: Some(PowerMode::Balanced),
+            mode_written: false,
             modes: PowerMode::ALL.to_vec(),
             active_game: false,
             calibration: None,
             overdrive: None,
+            cool_boost_supported: None,
             prochot_restored: false,
+            prochot_clear_pending: false,
             failures,
             skipped,
         };
@@ -578,5 +757,246 @@ mod tests {
             format_command_issue(CommandOutcome::Failed, Some("readback mismatch")),
             "Failed: readback mismatch"
         );
+    }
+
+    #[test]
+    fn cool_boost_probe_matches_apge_contract() {
+        use preysense_platform::wmi::{MockWmiSession, WmiObject};
+
+        struct SeqWmi {
+            responses: std::collections::VecDeque<Result<WmiObject, WmiError>>,
+            calls: Vec<u64>,
+        }
+        impl WmiSession for SeqWmi {
+            fn namespace(&self) -> &str {
+                "root\\wmi"
+            }
+            fn get_object(&mut self, _: &str) -> Result<WmiObject, WmiError> {
+                Err(WmiError::NotFound("unused".into()))
+            }
+            fn exec_query(&mut self, _: &str) -> Result<Vec<WmiObject>, WmiError> {
+                Ok(Vec::new())
+            }
+            fn exec_method(
+                &mut self,
+                _: &str,
+                _: &str,
+                inputs: &[(&str, WmiValue)],
+            ) -> Result<WmiObject, WmiError> {
+                if let Some((_, WmiValue::U64(v))) = inputs.first() {
+                    self.calls.push(*v);
+                }
+                self.responses
+                    .pop_front()
+                    .unwrap_or_else(|| Err(WmiError::NotFound("empty".into())))
+            }
+        }
+
+        let wmi_out = |val: u64| {
+            let mut obj = WmiObject::default();
+            obj.properties.insert("uiOutput".into(), WmiValue::U64(val));
+            Ok(obj)
+        };
+
+        let mut mock = MockWmiSession::new("root\\wmi");
+        assert_eq!(
+            probe_cool_boost_with("PHN16S-71", Some("apgeAction"), &mut mock),
+            Some(false)
+        );
+        assert!(mock.recorded_calls.is_empty());
+
+        let mut seq = SeqWmi {
+            responses: std::collections::VecDeque::from([
+                wmi_out(u64::from(WMI_APGE_KIND_COOL_BOOST) << 16),
+                wmi_out(0x0100),
+            ]),
+            calls: Vec::new(),
+        };
+        assert_eq!(
+            probe_cool_boost_with("PH16-71", Some("apgeAction"), &mut seq),
+            Some(true)
+        );
+        assert_eq!(
+            seq.calls,
+            vec![WMI_APGE_COOL_BOOST_KIND_QUERY, WMI_APGE_COOL_BOOST_STATE_QUERY]
+        );
+
+        let mut wrong_kind = SeqWmi {
+            responses: std::collections::VecDeque::from([wmi_out(2 << 16)]),
+            calls: Vec::new(),
+        };
+        assert_eq!(
+            probe_cool_boost_with("PH16-71", Some("apgeAction"), &mut wrong_kind),
+            Some(false)
+        );
+        assert_eq!(wrong_kind.calls, vec![WMI_APGE_COOL_BOOST_KIND_QUERY]);
+
+        let mut stalled = SeqWmi {
+            responses: std::collections::VecDeque::from([Err(WmiError::Stalled {
+                operation: "ExecMethod",
+            })]),
+            calls: Vec::new(),
+        };
+        assert_eq!(
+            probe_cool_boost_with("PH16-71", Some("apgeAction"), &mut stalled),
+            None
+        );
+
+        let mut non_zero_status = SeqWmi {
+            responses: std::collections::VecDeque::from([
+                wmi_out(u64::from(WMI_APGE_KIND_COOL_BOOST) << 16),
+                wmi_out(0x01),
+            ]),
+            calls: Vec::new(),
+        };
+        assert_eq!(
+            probe_cool_boost_with("PH16-71", Some("apgeAction"), &mut non_zero_status),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn finish_session_restore_tracks_unknown_source_clears_overdrive_and_prochot_pending() {
+        let dir = std::env::temp_dir().join(format!("preysense_restore_fixes_{}", now_ns()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let opts = AppHostOptions {
+            start_minimized: true,
+            simulate: Some(SimulatorScenario::Phn16s71),
+            config_path: dir.join("preysense.json"),
+            log_dir: Some(dir.clone()),
+        };
+        let mut core = AppRuntimeCore::open(&opts).expect("open core");
+        core.store
+            .update(|cfg| {
+                cfg.display.lcd_overdrive_supported = SparseField::Value(true);
+                cfg.display.lcd_overdrive_enabled = true;
+                cfg.profiles.cpu_thermal_limit = Some(
+                    preysense_config::schema::CpuThermalLimitSettings {
+                        enabled: true,
+                        target_celsius: Some(90),
+                        restore_pending: true,
+                        baseline: None,
+                    },
+                );
+            })
+            .expect("seed config");
+        core.open_window(WindowSurfaceId::Settings);
+
+        let send_report = |core: &mut AppRuntimeCore, report: RestoreReport| {
+            let (tx, rx) = mpsc::channel();
+            tx.send(report).expect("send report");
+            core.session_restore_rx = Some(rx);
+            core.finish_session_restore();
+        };
+
+        send_report(
+            &mut core,
+            RestoreReport {
+                resume: false,
+                saved: true,
+                source: PowerSourceKind::Unknown,
+                mode: Some(PowerMode::Balanced),
+                mode_written: false,
+                modes: PowerMode::ALL.to_vec(),
+                active_game: false,
+                calibration: None,
+                overdrive: Some(OverdriveRestore::Unsupported),
+                cool_boost_supported: Some(true),
+                prochot_restored: false,
+                prochot_clear_pending: true,
+                failures: Vec::new(),
+                skipped: vec!["CPU thermal limit recovery (no saved factory baseline)".to_owned()],
+            },
+        );
+
+        assert!(core.session_restore_pending_source);
+        assert_eq!(core.cool_boost_supported, Some(true));
+        core.store.read(|cfg| {
+            assert_eq!(cfg.display.lcd_overdrive_supported, SparseField::Value(false));
+            let thermal = cfg.profiles.cpu_thermal_limit.as_ref().expect("thermal");
+            assert!(!thermal.restore_pending);
+            assert!(thermal.enabled);
+            assert_eq!(thermal.target_celsius, Some(90));
+        });
+        core.windows.settings.as_ref().unwrap().with_view(|v| {
+            assert!(!v.snapshot.lcd_overdrive_available);
+            assert!(!v.snapshot.can_change_lcd_overdrive);
+        });
+
+        send_report(
+            &mut core,
+            RestoreReport {
+                resume: false,
+                saved: true,
+                source: PowerSourceKind::Ac,
+                mode: Some(PowerMode::Balanced),
+                mode_written: false,
+                modes: PowerMode::ALL.to_vec(),
+                active_game: false,
+                calibration: None,
+                overdrive: None,
+                cool_boost_supported: None,
+                prochot_restored: false,
+                prochot_clear_pending: false,
+                failures: Vec::new(),
+                skipped: Vec::new(),
+            },
+        );
+        assert!(!core.session_restore_pending_source);
+        core.store.read(|cfg| {
+            assert_eq!(cfg.display.lcd_overdrive_supported, SparseField::Value(false));
+        });
+
+        core.shutdown();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn restore_clears_prochot_pending_without_baseline_and_reports_unsupported_overdrive() {
+        let config = HardwareRuntimeConfig::new("PH16-71", Arc::new(SystemClock::new()));
+        let mut subsystems = RuntimeSubsystems::production_lazy(&config);
+        let mut mock_wmi = preysense_platform::wmi::MockWmiSession::new("root\\wmi");
+        let mut od_out = preysense_platform::wmi::WmiObject::default();
+        od_out.properties.insert(
+            "gmOutput".into(),
+            preysense_platform::wmi::WmiValue::U64(0xFFu64 << 48),
+        );
+        mock_wmi.method_responses.insert(
+            ("AcerGamingFunction".into(), "GetGamingProfile".into()),
+            od_out,
+        );
+        subsystems.wmi_session = Some(Box::new(mock_wmi));
+        subsystems.power_source_reader = Arc::new(|| PowerSourceKind::Ac);
+        let (mut rt, _rx) = HardwareRuntimeFactory::open_with_subsystems(config, subsystems);
+        let mut cfg = PreySenseConfigV5::default();
+        cfg.display.lcd_overdrive_supported = SparseField::Value(true);
+        cfg.profiles.cpu_thermal_limit = Some(preysense_config::schema::CpuThermalLimitSettings {
+            enabled: true,
+            target_celsius: Some(90),
+            restore_pending: true,
+            baseline: None,
+        });
+
+        let report = restore(&mut rt, &cfg, true, false, None, false, 1);
+        assert!(report.prochot_clear_pending);
+        assert!(!report.prochot_restored);
+        assert_eq!(report.overdrive, Some(OverdriveRestore::Unsupported));
+        assert!(
+            report
+                .skipped
+                .iter()
+                .any(|s| s.contains("no saved factory baseline"))
+        );
+
+        let err_config = HardwareRuntimeConfig::new("PH16-71", Arc::new(SystemClock::new()));
+        let mut err_subsystems = RuntimeSubsystems::production_lazy(&err_config);
+        err_subsystems.wmi_session = Some(Box::new(preysense_platform::wmi::MockWmiSession::new(
+            "root\\wmi",
+        )));
+        err_subsystems.power_source_reader = Arc::new(|| PowerSourceKind::Ac);
+        let (mut err_rt, _rx) =
+            HardwareRuntimeFactory::open_with_subsystems(err_config, err_subsystems);
+        let err_report = restore(&mut err_rt, &cfg, true, false, None, false, 10);
+        assert_eq!(err_report.overdrive, None);
     }
 }

@@ -1539,6 +1539,7 @@ struct AcerEcState {
     initial_psee_was_set: Option<bool>,
     psee_owned_by_us: bool,
     next_psee_retry_ms: u64,
+    next_psee_check_ms: u64,
     last_logo_behavior: Option<u8>,
 }
 
@@ -1675,6 +1676,7 @@ impl AcerEcLightingDevice {
                 initial_psee_was_set: None,
                 psee_owned_by_us: false,
                 next_psee_retry_ms: 0,
+                next_psee_check_ms: 0,
                 last_logo_behavior: None,
             })),
         })
@@ -2018,7 +2020,8 @@ impl AcerEcLightingDevice {
 
     /// Multi-round color commit (`0x00BBGGRR`, exactly `led_count` entries).
     pub fn apply_colors(&self, colors: &[u32], brightness: u8) -> Result<(), LightingDeviceError> {
-        self.apply_colors_core(colors, brightness, true)
+        self.apply_colors_core(colors, brightness, true, false)
+            .map(|_| ())
     }
 
     /// Single-round animation frame update without 3×65 ms lightbar commit sleeps.
@@ -2027,7 +2030,8 @@ impl AcerEcLightingDevice {
         colors: &[u32],
         brightness: u8,
     ) -> Result<(), LightingDeviceError> {
-        self.apply_colors_core(colors, brightness, false)
+        self.apply_colors_core(colors, brightness, false, false)
+            .map(|_| ())
     }
 
     fn apply_colors_core(
@@ -2035,7 +2039,8 @@ impl AcerEcLightingDevice {
         colors: &[u32],
         brightness: u8,
         commit_multiple_rounds: bool,
-    ) -> Result<(), LightingDeviceError> {
+        verify_visible: bool,
+    ) -> Result<bool, LightingDeviceError> {
         if colors.len() != self.led_count {
             return Err(LightingDeviceError::InvalidArgument(
                 "Supply exactly one color per confirmed zone or LED.".into(),
@@ -2047,13 +2052,25 @@ impl AcerEcLightingDevice {
         if self.is_keyboard() {
             let was_owned = st.psee_owned_by_us;
             let was_awaiting_write = st.awaiting_keyboard_write;
-            let result = (|| -> Result<(), LightingDeviceError> {
-                let first_visible =
-                    st.awaiting_visible_frame && brightness > 0 && colors.iter().any(|&c| c != 0);
-                if first_visible {
+            let was_awaiting_visible = st.awaiting_visible_frame;
+            let result = (|| -> Result<bool, LightingDeviceError> {
+                let visible = brightness > 0 && colors.iter().any(|&c| c != 0);
+                let now_ms = self.timing.now_ms();
+                let periodic_check_due = self.requires_psee_enable
+                    && visible
+                    && !commit_multiple_rounds
+                    && now_ms >= st.next_psee_check_ms;
+                let should_verify_visible =
+                    (st.awaiting_visible_frame || verify_visible || periodic_check_due) && visible;
+                if should_verify_visible && self.requires_psee_enable {
+                    // Do not trust a cached true across wake resets, power toggles,
+                    // effect switches, or firmware dropping PSEE bit 4 after wake.
                     st.psee_verified_applied = false;
                 }
-                self.ensure_keyboard_ready_locked(&mut st, commit_multiple_rounds || first_visible);
+                let allow_immediate_retry = commit_multiple_rounds
+                    || (st.awaiting_visible_frame && visible)
+                    || (verify_visible && visible && now_ms >= st.next_psee_retry_ms);
+                self.ensure_keyboard_ready_locked(&mut st, allow_immediate_retry);
                 let mask_payload = encode_kb_led_mask_payload(
                     self.capabilities.major,
                     self.capabilities.minor,
@@ -2063,26 +2080,46 @@ impl AcerEcLightingDevice {
                 let bri_pkt = AcerEcLightingProtocol::create_keyboard_brightness(brightness);
 
                 self.write_keyboard_zones(&mask_payload, &bri_pkt, colors)?;
-                if self.requires_psee_enable && (commit_multiple_rounds || first_visible) {
+                let psee_verified = if self.requires_psee_enable
+                    && (commit_multiple_rounds || should_verify_visible)
+                {
                     let reenabled = self.verify_psee_after_wmi_write_locked(&mut st);
-                    if first_visible && reenabled {
+                    let verified = if visible && reenabled {
                         // EC can ignore colors received while PSEE was disabled; replay once.
                         self.write_keyboard_zones(&mask_payload, &bri_pkt, colors)?;
-                        st.awaiting_keyboard_write =
-                            self.verify_psee_after_wmi_write_locked(&mut st);
+                        let still_dropped = self.verify_psee_after_wmi_write_locked(&mut st);
+                        st.psee_verified_applied && !still_dropped
                     } else {
-                        st.awaiting_keyboard_write = false;
-                    }
+                        st.psee_verified_applied
+                    };
+                    st.awaiting_keyboard_write = !verified;
+                    st.next_psee_check_ms = now_ms.saturating_add(Self::FRAME_PSEE_RETRY_COOLDOWN_MS);
+                    verified
                 } else {
-                    st.awaiting_keyboard_write = false;
-                }
-                if first_visible {
+                    let verified = !self.requires_psee_enable || st.psee_verified_applied;
+                    st.awaiting_keyboard_write = !verified;
+                    verified
+                };
+                if commit_multiple_rounds && brightness == 0 {
+                    // Re-verify PSEE on the next visible frame after an explicit power-off.
+                    st.awaiting_visible_frame = true;
+                } else if should_verify_visible && psee_verified {
                     st.awaiting_visible_frame = false;
                 }
-                Ok(())
+                if self.requires_psee_enable
+                    && should_verify_visible
+                    && !psee_verified
+                    && self.physical_memory.is_some()
+                {
+                    return Err(LightingDeviceError::Io(
+                        "Acer EC keyboard enablement could not be verified.".into(),
+                    ));
+                }
+                Ok(psee_verified)
             })();
             if result.is_err() {
                 st.awaiting_keyboard_write = was_awaiting_write;
+                st.awaiting_visible_frame = was_awaiting_visible;
                 st.psee_verified_applied = false;
                 if !was_owned {
                     self.restore_psee_locked(&mut st);
@@ -2093,7 +2130,7 @@ impl AcerEcLightingDevice {
 
         if self.is_logo() {
             let (r, g, b) = unpack_bbggrr(colors[0]);
-            return self.apply_logo_locked(
+            self.apply_logo_locked(
                 &mut st,
                 r,
                 g,
@@ -2102,7 +2139,8 @@ impl AcerEcLightingDevice {
                 0,
                 1,
                 commit_multiple_rounds,
-            );
+            )?;
+            return Ok(true);
         }
 
         let bar_mask = AcerEcLightingProtocol::create_lightbar_led_mask(
@@ -2135,7 +2173,7 @@ impl AcerEcLightingDevice {
                 self.invoke_checked("SetGamingRgbKb", EcWmiPayload::U64(payload))?;
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     fn write_keyboard_zones(
@@ -2376,6 +2414,7 @@ impl AcerEcLightingDevice {
         st.awaiting_visible_frame = awaiting;
         st.psee_verified_applied = false;
         st.next_psee_retry_ms = 0;
+        st.next_psee_check_ms = 0;
         st.last_logo_behavior = None;
         Ok(st)
     }
@@ -2646,6 +2685,7 @@ pub struct AcerEcTransportSink {
     led_count: usize,
     leds_scratch: Vec<LightingRgb>,
     packed_scratch: Vec<u32>,
+    verify_next_visible_frame: bool,
 }
 
 impl fmt::Debug for AcerEcTransportSink {
@@ -2671,6 +2711,7 @@ impl AcerEcTransportSink {
         } else {
             LightingSinkKind::LightBar
         };
+        let verify_next_visible_frame = device.is_keyboard() && device.requires_psee_enable;
         Self {
             device,
             on_hardware_applied,
@@ -2678,6 +2719,7 @@ impl AcerEcTransportSink {
             led_count,
             leds_scratch: vec![LightingRgb::BLACK; led_count],
             packed_scratch: vec![0u32; led_count],
+            verify_next_visible_frame,
         }
     }
 
@@ -2761,9 +2803,21 @@ impl LightingTransportSink for AcerEcTransportSink {
         for (dst, &c) in self.packed_scratch.iter_mut().zip(&self.leds_scratch) {
             *dst = LightingSinkHelpers::pack_bbggrr(c);
         }
-        self.device
-            .apply_frame_colors(&self.packed_scratch, brightness_percent.min(100))
-            .is_ok()
+        let bri = brightness_percent.min(100);
+        let visible = bri > 0 && self.packed_scratch.iter().any(|&c| c != 0);
+        let verify = self.verify_next_visible_frame && visible;
+        match self
+            .device
+            .apply_colors_core(&self.packed_scratch, bri, false, verify)
+        {
+            Ok(verified) => {
+                if verify && verified {
+                    self.verify_next_visible_frame = false;
+                }
+                true
+            }
+            Err(_) => false,
+        }
     }
 
     fn apply_static(&mut self, led_colors: &[LightingRgb], brightness_percent: u8) -> bool {

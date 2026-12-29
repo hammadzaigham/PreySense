@@ -1438,7 +1438,7 @@ struct SessionBaselines {
     limit_writes: game_limits::LimitWrites,
     static_cpu_limits: Option<(i32, i32)>,
     cpu_prochot_msr_1a2: Option<u64>,
-    persisted_prochot_baseline_offset: Option<i32>,
+    persisted_prochot_baseline: Option<PersistedProchotBaseline>,
     cool_boost_probe_cached: Option<bool>,
     fan_variant_source: FanVariantSource,
     owned_gpu_cap: Option<GpuPowerCapState>,
@@ -1450,6 +1450,7 @@ struct SessionBaselines {
     last_fan_mode: Option<FanControlMode>,
     last_power_mode: Option<PowerMode>,
     cached_supported_modes: Option<Vec<PowerMode>>,
+    cached_supported_modes_is_fallback: bool,
     cached_mchbar: Option<u64>,
     verified_eram_base: Option<u64>,
     last_lighting_tick_ms: Option<u64>,
@@ -2010,6 +2011,8 @@ impl ProductionHardwareBackend {
         self.etron_fan_adapter = None;
         self.baselines.fan_variant_source = FanVariantSource::None;
         self.baselines.cool_boost_probe_cached = None;
+        self.baselines.cached_supported_modes = None;
+        self.baselines.cached_supported_modes_is_fallback = false;
         if is_known_cool_boost_stub_model(&self.config.product_name) {
             self.config.cool_boost_supported = false;
         }
@@ -2253,23 +2256,23 @@ impl ProductionHardwareBackend {
 
     fn try_query_supported_modes_slice(&mut self) -> Result<&[PowerMode], HardwareBackendError> {
         if self.baselines.cached_supported_modes.is_none() {
-            let parsed = match self
+            let (parsed, is_fallback) = match self
                 .exec_gaming_wmi(wmi_defs::METHOD_GET_MISC_SETTING, WMI_MISC_SUPPORTED_MODES)
             {
                 Ok(out) => {
                     let mask = ((out >> 8) & 0xFF) as u8;
                     let modes = parse_supported_profiles_mask(mask);
                     if !modes.is_empty() {
-                        modes
+                        (modes, false)
                     } else {
                         match self
                             .exec_gaming_wmi(wmi_defs::METHOD_GET_MISC_SETTING, WMI_MISC_POWER_MODE)
                         {
-                            Ok(_) => PowerMode::ALL.to_vec(),
+                            Ok(_) => (PowerMode::ALL.to_vec(), true),
                             Err(e @ HardwareBackendError::TemporarilyUnavailable(_)) => {
                                 return Err(e);
                             }
-                            Err(_) => Vec::new(),
+                            Err(_) => (Vec::new(), true),
                         }
                     }
                 }
@@ -2278,14 +2281,15 @@ impl ProductionHardwareBackend {
                     match self
                         .exec_gaming_wmi(wmi_defs::METHOD_GET_MISC_SETTING, WMI_MISC_POWER_MODE)
                     {
-                        Ok(_) => PowerMode::ALL.to_vec(),
+                        Ok(_) => (PowerMode::ALL.to_vec(), true),
                         Err(e @ HardwareBackendError::TemporarilyUnavailable(_)) => return Err(e),
-                        Err(_) => Vec::new(),
+                        Err(_) => (Vec::new(), true),
                     }
                 }
             };
             if !parsed.is_empty() {
                 self.baselines.cached_supported_modes = Some(parsed);
+                self.baselines.cached_supported_modes_is_fallback = is_fallback;
             }
         }
         Ok(self
@@ -2871,13 +2875,21 @@ impl ProductionHardwareBackend {
         }
     }
 
-    /// Stores a persisted factory TCC offset baseline (in °C) so disabling PROCHOT
-    /// across restarts restores the verified factory offset instead of resetting to TjMax.
+    /// Returns the CPU hardware identity key used to guard persisted PROCHOT baselines.
+    #[must_use]
+    pub fn cpu_thermal_limit_hardware_key(&self) -> Option<String> {
+        self.config
+            .intel_cpu_family_model
+            .map(|(f, m)| format!("{f:x}:{m:x}"))
+    }
+
+    /// Stores a persisted factory TCC offset baseline (with hardware identity and TjMax)
+    /// so disabling PROCHOT across restarts restores the verified factory offset safely.
     pub fn set_persisted_cpu_thermal_limit_baseline(
         &mut self,
-        baseline_offset_celsius: Option<i32>,
+        baseline: Option<PersistedProchotBaseline>,
     ) {
-        self.baselines.persisted_prochot_baseline_offset = baseline_offset_celsius;
+        self.baselines.persisted_prochot_baseline = baseline;
     }
 
     /// Writes CPU PROCHOT thermal activation limit via `MSR_TEMPERATURE_TARGET` (`0x1A2`).
@@ -2899,14 +2911,14 @@ impl ProductionHardwareBackend {
     }
 
     /// Same as [`Self::set_cpu_thermal_limit`], accepting an explicit persisted factory
-    /// TCC offset baseline (in °C) for restoring the verified factory limit on disable.
+    /// baseline that must match the current CPU `hardware_key` and `tj_max_celsius`.
     pub fn set_cpu_thermal_limit_with_baseline(
         &mut self,
         request_id: RequestId,
         generation: StateGeneration,
         enabled: bool,
         target_celsius: Option<u8>,
-        baseline_offset_celsius: Option<i32>,
+        baseline: Option<&PersistedProchotBaseline>,
     ) -> CommandResult<serde_json::Value> {
         let read_masks = self.config.resolved_tcc_masks();
         let Some(masks) = self
@@ -2974,7 +2986,9 @@ impl ProductionHardwareBackend {
 
         let target_offset = if !enabled {
             match self.baselines.cpu_prochot_msr_1a2 {
-                Some(orig) => match CpuProchotReadback::try_decode(orig, read_masks) {
+                Some(orig) => match CpuProchotReadback::try_decode(orig, read_masks)
+                    .filter(|s| s.tj_max_celsius == snapshot.tj_max_celsius)
+                {
                     Some(s) => s.offset_celsius,
                     None => {
                         driver_permit.complete_ok(self.monotonic_ms());
@@ -2986,8 +3000,8 @@ impl ProductionHardwareBackend {
                     }
                 },
                 None => {
-                    let Some(persisted) = baseline_offset_celsius
-                        .or(self.baselines.persisted_prochot_baseline_offset)
+                    let Some(persisted) = baseline
+                        .or(self.baselines.persisted_prochot_baseline.as_ref())
                     else {
                         driver_permit.complete_ok(self.monotonic_ms());
                         return CommandResult::rejected(
@@ -2996,18 +3010,20 @@ impl ProductionHardwareBackend {
                             "The verified thermal limit baseline is unavailable for the current firmware.",
                         );
                     };
-                    if persisted < 0
-                        || (persisted as u32) > snapshot.tcc_offset_mask
-                        || snapshot.tj_max_celsius - persisted < CpuProchotReadback::MIN_THERMAL_C
-                    {
+                    let current_key = self.cpu_thermal_limit_hardware_key();
+                    let Some(offset) = match_persisted_prochot_baseline(
+                        persisted,
+                        current_key.as_deref(),
+                        &snapshot,
+                    ) else {
                         driver_permit.complete_ok(self.monotonic_ms());
                         return CommandResult::rejected(
                             request_id,
                             generation,
-                            "Persisted thermal limit baseline offset is outside the verified range.",
+                            "Persisted thermal limit baseline does not match the current hardware identity, TjMax, or verified offset range.",
                         );
-                    }
-                    persisted
+                    };
+                    offset
                 }
             }
         } else {
@@ -4241,21 +4257,22 @@ impl ProductionHardwareBackend {
         };
 
         let actuator = if native_table_software && let Some(ref factory) = factory_table {
-            use crate::fans::references::DiscoveryFanReference;
-            let discovery = factory.layout == crate::fans::types::NativeFanTableLayout::discovery();
+            let effective_caps = caps.as_ref().map(|c| c.for_factory_table(factory));
+            let max_cpu_rpm = effective_caps
+                .as_ref()
+                .map(|c| c.selectable_max_rpm(false))
+                .filter(|&m| m > 0)
+                .unwrap_or_else(|| factory.max_cpu_rpm());
+            let max_gpu_rpm = effective_caps
+                .as_ref()
+                .map(|c| c.selectable_max_rpm(true))
+                .filter(|&m| m > 0)
+                .unwrap_or_else(|| factory.max_gpu_rpm());
             SoftwareFanActuatorMode::AbsoluteRpm {
                 min_cpu_rpm: 0,
-                max_cpu_rpm: if discovery {
-                    DiscoveryFanReference::MAX_CPU_RPM
-                } else {
-                    factory.max_cpu_rpm()
-                },
+                max_cpu_rpm,
                 min_gpu_rpm: 0,
-                max_gpu_rpm: if discovery {
-                    DiscoveryFanReference::MAX_GPU_RPM
-                } else {
-                    factory.max_gpu_rpm()
-                },
+                max_gpu_rpm,
             }
         } else {
             SoftwareFanActuatorMode::Percent {
@@ -4645,6 +4662,7 @@ impl ProductionHardwareBackend {
         self.software_last_applied_percent = None;
         self.software_last_applied_rpm = None;
         self.software_last_native_recheck_ms = 0;
+        self.software_live_factory = None;
         self.baselines.lighting_was_active_before_suspend =
             self.subsystems.lighting.lifecycle_state() == SubsystemLifecycleState::Active;
         self.subsystems.lighting.suspend();
@@ -4659,8 +4677,20 @@ impl ProductionHardwareBackend {
         self.software_last_applied_percent = None;
         self.software_last_applied_rpm = None;
         self.software_last_native_recheck_ms = 0;
+        self.software_live_factory = None;
         self.cpu_clock_worker.invalidate();
         self.baselines.verified_eram_base = None;
+        self.baselines.cool_boost_probe_cached = None;
+        if self.baselines.cached_supported_modes_is_fallback
+            || self
+                .baselines
+                .cached_supported_modes
+                .as_ref()
+                .is_none_or(Vec::is_empty)
+        {
+            self.baselines.cached_supported_modes = None;
+            self.baselines.cached_supported_modes_is_fallback = false;
+        }
         self.subsystems.power_gate.invalidate_cache();
         if let Some(mgr) = self.subsystems.display_manager.as_mut() {
             mgr.invalidate_primary_display_gpu_name_cache();
@@ -4914,18 +4944,19 @@ impl ProductionHardwareBackend {
                 })
         })?;
         let effective_celsius = decoded.tj_max_celsius - decoded.offset_celsius;
+        let current_key = self.cpu_thermal_limit_hardware_key();
         let factory_celsius = self
             .baselines
             .cpu_prochot_msr_1a2
             .and_then(|orig| CpuProchotReadback::try_decode(orig, read_masks))
+            .filter(|s| s.tj_max_celsius == decoded.tj_max_celsius)
             .map(|s| s.tj_max_celsius - s.offset_celsius)
             .or_else(|| {
                 self.baselines
-                    .persisted_prochot_baseline_offset
-                    .filter(|&off| {
-                        off >= 0
-                            && (off as u32) <= decoded.tcc_offset_mask
-                            && decoded.tj_max_celsius - off >= CpuProchotReadback::MIN_THERMAL_C
+                    .persisted_prochot_baseline
+                    .as_ref()
+                    .and_then(|b| {
+                        match_persisted_prochot_baseline(b, current_key.as_deref(), &decoded)
                     })
                     .map(|off| decoded.tj_max_celsius - off)
             })
@@ -4969,14 +5000,24 @@ impl ProductionHardwareBackend {
     /// Probes and caches the GPU power-cap state and VBIOS `(min, max)` range in watts.
     /// Only qualify during a natural D0. A sleeping adapter can still use its cached range.
     pub fn probe_gpu_power_cap_range_watts(&mut self) -> Option<(i32, i32)> {
-        if let Some(cached) = self.baselines.cached_gpu_cap_range_watts {
+        self.probe_gpu_power_cap_range_watts_with_wake(false)
+    }
+
+    /// Probes the GPU power-cap state and VBIOS `(min, max)` range in watts.
+    /// When `allow_wake` is `true` (startup capability detection only), bypasses
+    /// cached defaults and the passive D0 gate so a sleeping NVIDIA adapter is
+    /// woken for fresh qualification. Disabled (`iGPU Only`) adapters are never woken.
+    pub fn probe_gpu_power_cap_range_watts_with_wake(
+        &mut self,
+        allow_wake: bool,
+    ) -> Option<(i32, i32)> {
+        if !allow_wake
+            && self.baselines.cached_gpu_cap_state.is_some()
+            && let Some(cached) = self.baselines.cached_gpu_cap_range_watts
+        {
             return Some(cached);
         }
         if self.should_defer_background_nvidia_access() {
-            return None;
-        }
-        self.subsystems.power_gate.invalidate_cache();
-        if !self.subsystems.power_gate.can_query_nvidia(false).0 {
             return None;
         }
         if self
@@ -4988,8 +5029,16 @@ impl ProductionHardwareBackend {
         {
             return None;
         }
+        self.subsystems.power_gate.invalidate_cache();
+        if !allow_wake && !self.subsystems.power_gate.can_query_nvidia(false).0 {
+            return None;
+        }
+        if allow_wake {
+            // Never stay stuck with previous cached defaults during startup capability detection.
+            self.invalidate_gpu_cap_qualification();
+        }
         match self.ensure_gpu_power_cap() {
-            Ok(cap) => match cap.read_for_discovery() {
+            Ok(cap) => match cap.read_for_discovery_with_wake(allow_wake) {
                 Ok(Some(state)) => {
                     self.baselines.cached_gpu_cap_error = None;
                     if state.maximum_watts > 0 {
@@ -5011,7 +5060,7 @@ impl ProductionHardwareBackend {
             }
         }
         if let Some(nvml) = &self.subsystems.nvml
-            && let Some(lease) = nvml.acquire_if_awake(&self.subsystems.power_gate, false)
+            && let Some(lease) = nvml.acquire_if_awake(&self.subsystems.power_gate, allow_wake)
             && let Some(r) = lease.get_power_limit_range_watts(0)
             && r.min_watts.is_finite()
             && r.max_watts.is_finite()
@@ -5070,12 +5119,7 @@ impl ProductionHardwareBackend {
         if self.baselines.cool_boost_probe_cached.is_none() {
             let kind = match self.exec_apge_wmi("GetFunction", WMI_APGE_COOL_BOOST_KIND_QUERY) {
                 Ok(val) => val,
-                Err(HardwareBackendError::TemporarilyUnavailable(_)) => return (None, None),
-                Err(_) => {
-                    self.baselines.cool_boost_probe_cached = Some(false);
-                    self.config.cool_boost_supported = false;
-                    return (Some(false), None);
-                }
+                Err(_) => return (None, None),
             };
             if ((kind >> 16) & 0xFF) as u8 != WMI_APGE_KIND_COOL_BOOST {
                 self.baselines.cool_boost_probe_cached = Some(false);
@@ -5094,18 +5138,7 @@ impl ProductionHardwareBackend {
                     _ => (Some(true), None),
                 }
             }
-            Err(HardwareBackendError::TemporarilyUnavailable(_)) => {
-                (self.baselines.cool_boost_probe_cached, None)
-            }
-            Err(_) => {
-                if self.baselines.cool_boost_probe_cached.is_none() {
-                    self.baselines.cool_boost_probe_cached = Some(false);
-                    self.config.cool_boost_supported = false;
-                    (Some(false), None)
-                } else {
-                    (Some(true), None)
-                }
-            }
+            Err(_) => (self.baselines.cool_boost_probe_cached, None),
         }
     }
 
@@ -5930,7 +5963,8 @@ impl ProductionHardwareBackend {
     )> {
         let profile = self.fan_profile.as_ref()?;
         let table = profile.get_factory_table(mode.to_wmi_byte(), self.config.fan_variant_bit)?;
-        Some((table, profile.capabilities.clone()))
+        let caps = profile.capabilities.for_factory_table(&table);
+        Some((table, caps))
     }
 
     /// Strictly read-only lookup of the cached Compal ROM fan curve for `mode`.
@@ -8733,6 +8767,17 @@ impl HardwareRuntime {
             .probe_gpu_power_cap_range_watts()
     }
 
+    /// Probes GPU power-cap state and VBIOS `(min, max)` range in watts, optionally waking
+    /// a sleeping NVIDIA adapter (`allow_wake = true` is for one-time startup detection only).
+    pub fn probe_gpu_power_cap_range_watts_with_wake(
+        &mut self,
+        allow_wake: bool,
+    ) -> Option<(i32, i32)> {
+        self.coordinator
+            .backend_mut()
+            .probe_gpu_power_cap_range_watts_with_wake(allow_wake)
+    }
+
     /// Strictly read-only CPU PROCHOT (`MSR_TEMPERATURE_TARGET` `0x1A2`) status query.
     pub fn read_cpu_thermal_limit_status(&mut self) -> Option<CpuProchotStatusSnapshot> {
         self.coordinator
@@ -8740,26 +8785,34 @@ impl HardwareRuntime {
             .read_cpu_thermal_limit_status()
     }
 
-    /// Stores a persisted factory TCC offset baseline (in °C) for safe PROCHOT restoration
-    /// when disabling after restart.
+    /// Returns the CPU hardware identity key used to guard persisted PROCHOT baselines.
+    #[must_use]
+    pub fn cpu_thermal_limit_hardware_key(&self) -> Option<String> {
+        self.coordinator
+            .backend()
+            .cpu_thermal_limit_hardware_key()
+    }
+
+    /// Stores a persisted factory TCC offset baseline (with hardware identity and TjMax)
+    /// for safe PROCHOT restoration when disabling after restart.
     pub fn set_persisted_cpu_thermal_limit_baseline(
         &mut self,
-        baseline_offset_celsius: Option<i32>,
+        baseline: Option<PersistedProchotBaseline>,
     ) {
         self.coordinator
             .backend_mut()
-            .set_persisted_cpu_thermal_limit_baseline(baseline_offset_celsius);
+            .set_persisted_cpu_thermal_limit_baseline(baseline);
     }
 
     /// Applies or disables CPU PROCHOT thermal limit with an explicit persisted factory
-    /// TCC offset baseline (in °C) used when disabling without an in-memory baseline.
+    /// baseline that must match the current CPU `hardware_key` and `tj_max_celsius`.
     pub fn set_cpu_thermal_limit_with_baseline(
         &mut self,
         request_id: RequestId,
         generation: StateGeneration,
         enabled: bool,
         target_celsius: Option<u8>,
-        baseline_offset_celsius: Option<i32>,
+        baseline: Option<&PersistedProchotBaseline>,
     ) -> CommandResult<serde_json::Value> {
         self.coordinator
             .backend_mut()
@@ -8768,7 +8821,7 @@ impl HardwareRuntime {
                 generation,
                 enabled,
                 target_celsius,
-                baseline_offset_celsius,
+                baseline,
             )
     }
 
@@ -9277,6 +9330,37 @@ fn read_windows_version_from_registry() -> Option<String> {
 }
 
 /// Read-only snapshot of CPU PROCHOT / `MSR_TEMPERATURE_TARGET` (`0x1A2`) state.
+/// Persisted factory CPU PROCHOT (`MSR_TEMPERATURE_TARGET` `0x1A2`) baseline
+/// paired with the CPU identity key and TjMax that authorized it (matching C#
+/// `CpuThermalLimitController.MatchBaseline`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersistedProchotBaseline {
+    pub hardware_key: String,
+    pub tj_max_celsius: i32,
+    pub offset_celsius: i32,
+}
+
+fn match_persisted_prochot_baseline(
+    baseline: &PersistedProchotBaseline,
+    current_key: Option<&str>,
+    snapshot: &preysense_driver::msr::ProchotSnapshot,
+) -> Option<i32> {
+    let key = current_key.filter(|k| !k.is_empty())?;
+    if baseline.hardware_key.is_empty() || baseline.hardware_key != key {
+        return None;
+    }
+    if baseline.tj_max_celsius != snapshot.tj_max_celsius {
+        return None;
+    }
+    if baseline.offset_celsius < 0
+        || (baseline.offset_celsius as u32) > snapshot.tcc_offset_mask
+        || snapshot.tj_max_celsius - baseline.offset_celsius < CpuProchotReadback::MIN_THERMAL_C
+    {
+        return None;
+    }
+    Some(baseline.offset_celsius)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CpuProchotStatusSnapshot {
     pub tj_max_celsius: i32,

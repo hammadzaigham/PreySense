@@ -93,6 +93,12 @@ fn epo_refs(
     Some(if hybrid { [p, e] } else { [e.or(p), None] })
 }
 
+fn limits_complete(limits: CpuTurboFrequencyLimits, hybrid: bool) -> bool {
+    limits.performance_base_mhz.is_some()
+        && limits.performance_mhz.is_some()
+        && (!hybrid || (limits.efficiency_base_mhz.is_some() && limits.efficiency_mhz.is_some()))
+}
+
 impl AppRuntimeCore {
     pub(super) fn request_frequency_limits(&mut self) {
         if self.frequency_limits_rx.is_some() || self.simulate_mode {
@@ -102,8 +108,8 @@ impl AppRuntimeCore {
         let service = self.build_intel_epo_override_service();
         let cached = self
             .frequency_limits
-            .map(|probe| probe.limits)
-            .filter(|l| l.performance_mhz.is_some());
+            .filter(|probe| limits_complete(probe.limits, probe.hybrid))
+            .map(|probe| probe.limits);
         let snapshot = self.session_policy.clone().or_else(|| {
             self.store.read(|cfg| {
                 processor_snapshot::snapshot_from_state(
@@ -189,5 +195,54 @@ impl AppRuntimeCore {
             win.sync_height_to_content();
             win.invalidate();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limits_complete_requires_all_fields_for_topology() {
+        let non_hybrid_partial = CpuTurboFrequencyLimits {
+            performance_base_mhz: None,
+            performance_mhz: Some(5000),
+            efficiency_base_mhz: None,
+            efficiency_mhz: None,
+        };
+        assert!(!limits_complete(non_hybrid_partial, false));
+
+        let non_hybrid_full = CpuTurboFrequencyLimits {
+            performance_base_mhz: Some(2400),
+            performance_mhz: Some(5000),
+            efficiency_base_mhz: None,
+            efficiency_mhz: None,
+        };
+        assert!(limits_complete(non_hybrid_full, false));
+        assert!(!limits_complete(non_hybrid_full, true));
+
+        let hybrid_missing_e_base = CpuTurboFrequencyLimits {
+            performance_base_mhz: Some(2400),
+            performance_mhz: Some(5000),
+            efficiency_base_mhz: None,
+            efficiency_mhz: Some(3800),
+        };
+        assert!(!limits_complete(hybrid_missing_e_base, true));
+
+        let hybrid_missing_e_max = CpuTurboFrequencyLimits {
+            performance_base_mhz: Some(2400),
+            performance_mhz: Some(5000),
+            efficiency_base_mhz: Some(1800),
+            efficiency_mhz: None,
+        };
+        assert!(!limits_complete(hybrid_missing_e_max, true));
+
+        let hybrid_full = CpuTurboFrequencyLimits {
+            performance_base_mhz: Some(2400),
+            performance_mhz: Some(5000),
+            efficiency_base_mhz: Some(1800),
+            efficiency_mhz: Some(3800),
+        };
+        assert!(limits_complete(hybrid_full, true));
     }
 }

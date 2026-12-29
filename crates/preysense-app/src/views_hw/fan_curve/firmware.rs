@@ -11,9 +11,23 @@ use preysense_core::fans::{
 impl FanCurveView {
     fn qualified_factory(&self) -> Option<&FactoryFanTable> {
         let table = self.factory_table.as_ref()?;
+        let expected = FanHardwareCapabilities::phn16s71_ec108();
+        let caps_match = self.factory_capabilities.as_ref().is_some_and(|c| {
+            c.model == expected.model
+                && c.ec_version == expected.ec_version
+                && c.factory_cpu_lead_in_zero == expected.factory_cpu_lead_in_zero
+                && c.factory_gpu_lead_in_zero == expected.factory_gpu_lead_in_zero
+                && c.below_factory_supported == expected.below_factory_supported
+                && c.absolute_rpm_supported == expected.absolute_rpm_supported
+                && c.hybrid_absolute_software_supported
+                    == expected.hybrid_absolute_software_supported
+                && c.native_table_software_supported == expected.native_table_software_supported
+                && c.firmware_table_supported == expected.firmware_table_supported
+                && c.direct_ec_boost_supported == expected.direct_ec_boost_supported
+                && c.ec_gpu_temp_telemetry_qualified == expected.ec_gpu_temp_telemetry_qualified
+        });
         (self.supports_native_ec
-            && self.factory_capabilities.as_ref()
-                == Some(&FanHardwareCapabilities::phn16s71_ec108())
+            && caps_match
             && table.layout == NativeFanTableLayout::neo16s()
             && table.wmi_mode == self.selected_mode.to_wmi_byte()
             && table.stages.len() == 12)
@@ -271,6 +285,25 @@ mod tests {
         assert_eq!(view.cpu_canvas.max_editable_y, Some(6800));
         view.select_fan_method(FanControlMethod::NativeEc);
         assert_eq!(view.cpu_canvas.max_editable_y, Some(0));
+    }
+
+    #[test]
+    fn phn16s71_variant_1_keeps_real_max_rpm_and_firmware_editor() {
+        let mut view = FanCurveView::new();
+        view.embedded = true;
+        view.selected_mode = PowerMode::Turbo;
+        let table = FactoryFanReference::get_table(PowerMode::Turbo.to_wmi_byte(), 1).unwrap();
+        let caps = FanHardwareCapabilities::phn16s71_ec108().for_factory_table(&table);
+        view.apply_hardware_capabilities(Some(&caps), true);
+        view.set_factory_table(Some(&table), Some(&caps));
+        view.fan_mode = FanControlMode::Custom;
+        view.fan_method = FanControlMethod::NativeEc;
+        view.load_profile_points(&Default::default());
+        assert_eq!(view.cpu_canvas.max_rpm, 4850);
+        assert_eq!(view.gpu_canvas.max_rpm, 4900);
+        assert_eq!(view.cpu_canvas.max_editable_y, Some(4850));
+        assert_eq!(view.gpu_canvas.max_editable_y, Some(4900));
+        assert!(view.stage_editor().is_some());
     }
 
     #[test]

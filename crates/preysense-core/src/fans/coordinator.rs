@@ -95,9 +95,11 @@ fn uniform_software_native_stages(
     cpu_rpm: i32,
     gpu_rpm: i32,
     writable_count: usize,
+    max_cpu_rpm: i32,
+    max_gpu_rpm: i32,
 ) -> Vec<crate::fans::types::NativeEcStageConfig> {
-    let clamped_cpu = cpu_rpm.clamp(0, factory.max_cpu_rpm().max(0));
-    let clamped_gpu = gpu_rpm.clamp(0, factory.max_gpu_rpm().max(0));
+    let clamped_cpu = cpu_rpm.clamp(0, max_cpu_rpm.max(0));
+    let clamped_gpu = gpu_rpm.clamp(0, max_gpu_rpm.max(0));
     factory
         .stages
         .iter()
@@ -594,6 +596,8 @@ impl FanHardwareAdapter for ZpcFanAdapter {
             cpu_rpm,
             gpu_rpm,
             ZpcFanTableCompiler::WRITABLE_STAGE_COUNT,
+            factory.max_cpu_rpm(),
+            factory.max_gpu_rpm(),
         );
         if stages.len() < ZpcFanTableCompiler::WRITABLE_STAGE_COUNT {
             return Err("ZPC Software requires all normal stages.".into());
@@ -697,7 +701,14 @@ impl FanHardwareAdapter for DiscoveryFanAdapter {
         factory: &FactoryFanTable,
     ) -> Result<Option<Vec<u8>>, String> {
         let writable = factory.stages.len().saturating_sub(1);
-        let stages = uniform_software_native_stages(factory, cpu_rpm, gpu_rpm, writable);
+        let stages = uniform_software_native_stages(
+            factory,
+            cpu_rpm,
+            gpu_rpm,
+            writable,
+            DiscoveryFanReference::MAX_CPU_RPM,
+            DiscoveryFanReference::MAX_GPU_RPM,
+        );
         DiscoveryFanReference::try_compile(&stages).map(Some)
     }
 }
@@ -1002,15 +1013,15 @@ impl<T: ZgrjFanTableTransport + Send> FanHardwareAdapter for ZgrjFanAdapter<T> {
         gpu_rpm: i32,
         stage: usize,
         preserve_cooling_demand: bool,
-        factory: &FactoryFanTable,
+        _factory: &FactoryFanTable,
     ) -> Result<Option<Vec<u8>>, String> {
         let res = self.controller.apply_targets(
             wmi_mode,
             cpu_rpm,
             gpu_rpm,
             stage,
-            factory.max_cpu_rpm(),
-            factory.max_gpu_rpm(),
+            CompassFanReference::MAX_DEFENSIBLE_CPU_RPM,
+            CompassFanReference::MAX_DEFENSIBLE_GPU_RPM,
             preserve_cooling_demand,
         );
         if res.succeeded {
@@ -2028,7 +2039,14 @@ mod tests {
             layout: crate::fans::types::NativeFanTableLayout::neo16s(),
         };
 
-        let uniform = uniform_software_native_stages(&factory, 3200, 3400, 11);
+        let uniform = uniform_software_native_stages(
+            &factory,
+            3200,
+            3400,
+            11,
+            factory.max_cpu_rpm(),
+            factory.max_gpu_rpm(),
+        );
         assert_eq!(uniform.len(), 12);
         for st in &uniform[..11] {
             assert_eq!(st.cpu_target_rpm, 3200);
@@ -2043,6 +2061,24 @@ mod tests {
             .expect("discovery software compile")
             .expect("discovery returns table");
         assert_eq!(disc_table.len(), 120);
+
+        // Discovery Quiet factory table has lower max RPMs, but Software targets allow 5900/6100.
+        let disc_quiet =
+            crate::fans::references::DiscoveryFanReference::get_factory_table(0x00, 0)
+                .expect("discovery quiet table");
+        assert!(disc_quiet.max_cpu_rpm() < DiscoveryFanReference::MAX_CPU_RPM);
+        let disc_maxed = discovery
+            .try_apply_software_rpm_targets(0x00, 7000, 7000, 0, false, &disc_quiet)
+            .expect("discovery maxed software compile")
+            .expect("discovery maxed returns table");
+        assert_eq!(
+            u16::from_be_bytes([disc_maxed[6], disc_maxed[7]]) as i32,
+            DiscoveryFanReference::MAX_CPU_RPM
+        );
+        assert_eq!(
+            u16::from_be_bytes([disc_maxed[8], disc_maxed[9]]) as i32,
+            DiscoveryFanReference::MAX_GPU_RPM
+        );
 
         let mut zpc = ZpcFanAdapter::new();
         let zpc_ref = crate::fans::references::ZpcFanReference::get_factory_table(1, 0)

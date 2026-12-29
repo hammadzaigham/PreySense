@@ -9,25 +9,32 @@ use preysense_driver::driver_abi::{CpuDriverBackend, DriverBackend};
 use preysense_driver::eram::{AcerErm4Table, AcpiTableProvider};
 use preysense_driver::msr::DriverFactoryCalibration;
 
-/// The shared static MSR pair is independent of firmware's per-mode MMIO defaults.
-pub fn apply_static_floors(
-    runtime: &mut preysense_core::hardware_runtime::HardwareRuntimeConfig,
-    cfg: &PreySenseConfigV5,
-) {
-    let c = &cfg.calibration;
-    let p = &c.provenance;
+pub(crate) fn provenance_matches(
+    calibration: &preysense_config::schema::CalibrationSection,
+    runtime: &preysense_core::hardware_runtime::HardwareRuntimeConfig,
+) -> bool {
+    let p = &calibration.provenance;
     let identity = [
         (p.model.as_deref(), Some(runtime.product_name.as_str())),
         (p.board_product.as_deref(), runtime.board_product.as_deref()),
         (p.bios_version.as_deref(), runtime.bios_version.as_deref()),
         (p.ec_version.as_deref(), runtime.ec_version.as_deref()),
     ];
-    let compatible = identity.into_iter().all(|(saved, live)| {
+    identity.into_iter().all(|(saved, live)| {
         saved
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .is_none_or(|s| live.is_some_and(|v| v.trim().eq_ignore_ascii_case(s)))
-    });
+    })
+}
+
+/// The shared static MSR pair is independent of firmware's per-mode MMIO defaults.
+pub fn apply_static_floors(
+    runtime: &mut preysense_core::hardware_runtime::HardwareRuntimeConfig,
+    cfg: &PreySenseConfigV5,
+) {
+    let c = &cfg.calibration;
+    let compatible = provenance_matches(c, runtime);
     let valid = FACTORY_POWER_LIMIT_MIN_WATTS..=FACTORY_POWER_LIMIT_MAX_WATTS;
     let pair = c
         .factory_static_cpu_pl1_watts
@@ -61,8 +68,15 @@ impl FactoryLimits {
 
 /// Match the C# factory calibration contract. Four core modes are required,
 /// and platforms without Eco can supply a four-mode MMIO capture.
-pub fn from_config(cfg: &PreySenseConfigV5) -> Option<FactoryLimits> {
+/// Cached defaults and source metadata are only trusted when provenance matches.
+pub fn from_config(
+    cfg: &PreySenseConfigV5,
+    runtime: &preysense_core::hardware_runtime::HardwareRuntimeConfig,
+) -> Option<FactoryLimits> {
     let calibration = &cfg.calibration;
+    if !provenance_matches(calibration, runtime) {
+        return None;
+    }
     let mut limits = FactoryLimits::default();
     let watts = FACTORY_POWER_LIMIT_MIN_WATTS..=FACTORY_POWER_LIMIT_MAX_WATTS;
     for &(name, _) in DriverFactoryCalibration::MODE_LIST {
@@ -170,10 +184,22 @@ mod tests {
         cfg
     }
 
+    fn test_runtime() -> preysense_core::hardware_runtime::HardwareRuntimeConfig {
+        let mut runtime = preysense_core::hardware_runtime::HardwareRuntimeConfig::new(
+            "Predator PHN16S-71",
+            std::sync::Arc::new(preysense_contracts::FakeClock::new(0, 0)),
+        );
+        runtime.board_product = Some("Board-A".into());
+        runtime.bios_version = Some("V1.28".into());
+        runtime.ec_version = Some("1.08".into());
+        runtime
+    }
+
     #[test]
     fn saved_modes_keep_factory_watts_tau_order_and_source() {
+        let runtime = test_runtime();
         let mut cfg = saved_calibration();
-        let saved = from_config(&cfg).unwrap();
+        let saved = from_config(&cfg, &runtime).unwrap();
         assert_eq!(saved.factory_mode_limit_source, None);
         assert_eq!(saved.factory_mode_limits[0].pl1_watts, Some(310));
         assert_eq!(saved.factory_mode_limits[0].pl2_watts, Some(290));
@@ -188,7 +214,7 @@ mod tests {
         );
         cfg.calibration.erm4_gpu_profiles_supported = Some(false);
         assert_eq!(
-            from_config(&cfg)
+            from_config(&cfg, &runtime)
                 .unwrap()
                 .factory_mode_limit_source
                 .as_deref(),
@@ -197,19 +223,55 @@ mod tests {
         let eco = cfg.calibration.factory_defaults["Quiet"].clone();
         cfg.calibration.factory_defaults.insert("Eco".into(), eco);
         cfg.calibration.erm4_gpu_profiles_supported = Some(true);
-        let saved = from_config(&cfg).unwrap();
+        let saved = from_config(&cfg, &runtime).unwrap();
         assert_eq!(saved.factory_mode_limit_source.as_deref(), Some("ERM4"));
         assert_eq!(saved.factory_mode_limits[0].mode, "Eco");
         assert_eq!(saved.factory_mode_tau_seconds[0].0, "Eco");
     }
 
     #[test]
+    fn from_config_requires_matching_provenance_for_defaults_and_source() {
+        let runtime = test_runtime();
+        let mut cfg = saved_calibration();
+        cfg.calibration.erm4_gpu_profiles_supported = Some(true);
+        cfg.calibration.provenance.model = Some("  predator phn16s-71  ".into());
+        cfg.calibration.provenance.board_product = Some("board-a".into());
+        cfg.calibration.provenance.bios_version = Some("v1.28".into());
+        cfg.calibration.provenance.ec_version = Some("1.08".into());
+
+        let matched = from_config(&cfg, &runtime).unwrap();
+        assert_eq!(matched.factory_mode_limit_source.as_deref(), Some("ERM4"));
+        assert_eq!(matched.factory_mode_limits.len(), 4);
+
+        let mut wrong_model = cfg.clone();
+        wrong_model.calibration.provenance.model = Some("Predator PH16-72".into());
+        assert!(from_config(&wrong_model, &runtime).is_none());
+
+        let mut wrong_board = cfg.clone();
+        wrong_board.calibration.provenance.board_product = Some("Board-B".into());
+        assert!(from_config(&wrong_board, &runtime).is_none());
+
+        let mut wrong_bios = cfg.clone();
+        wrong_bios.calibration.provenance.bios_version = Some("V1.29".into());
+        assert!(from_config(&wrong_bios, &runtime).is_none());
+
+        let mut wrong_ec = cfg.clone();
+        wrong_ec.calibration.provenance.ec_version = Some("1.09".into());
+        assert!(from_config(&wrong_ec, &runtime).is_none());
+
+        let mut missing_live = test_runtime();
+        missing_live.ec_version = None;
+        assert!(from_config(&cfg, &missing_live).is_none());
+    }
+
+    #[test]
     fn missing_or_invalid_calibration_is_not_reported_as_factory_data() {
-        assert!(from_config(&PreySenseConfigV5::default()).is_none());
+        let runtime = test_runtime();
+        assert!(from_config(&PreySenseConfigV5::default(), &runtime).is_none());
         let mut cfg = saved_calibration();
         let records = &mut cfg.calibration.factory_defaults;
         let mut turbo = records.remove("Turbo").unwrap();
-        assert!(from_config(&cfg).is_none());
+        assert!(from_config(&cfg, &runtime).is_none());
         for (pl1, pl2, tau) in [(4, 80, 28), (50, 1001, 28), (50, 80, 450)] {
             turbo.cpu_pl1_watts = Some(pl1);
             turbo.cpu_pl2_watts = Some(pl2);
@@ -217,7 +279,7 @@ mod tests {
             cfg.calibration
                 .factory_defaults
                 .insert("Turbo".into(), turbo.clone());
-            assert!(from_config(&cfg).is_none());
+            assert!(from_config(&cfg, &runtime).is_none());
         }
     }
 

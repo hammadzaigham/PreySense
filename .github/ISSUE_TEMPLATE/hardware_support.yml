@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        **I won’t reply without both files and a description of what you tried.** Remove personal details before uploading. Never share `preysense.json` or passwords.
+        **I won’t reply without all three files and a description of what you tried.** Remove personal details before uploading. Never share `preysense.json` or passwords.
 
   - type: input
     id: laptop_model
@@ -45,6 +45,18 @@ body:
     validations:
       required: true
       accept: ".zip"
+
+  - type: upload
+    id: diagnostics_report
+    attributes:
+      label: Attach your Hardware Diagnostics report
+      description: |
+        1. Open PreySense and go to **Settings → Hardware Diagnostics**.
+        2. Click **Generate Report** and save the file (`preysense-diagnostics.md`).
+        3. Attach the saved report here. If the app never started, attach a screenshot of the error instead.
+    validations:
+      required: true
+      accept: ".md,.txt,.zip,.png,.jpg,.jpeg"
 
   - type: upload
     id: log

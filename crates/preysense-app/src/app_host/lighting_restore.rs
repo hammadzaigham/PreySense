@@ -53,6 +53,8 @@ pub(super) struct LightingRestoreState {
     suspended_lighting: Option<(u64, Box<LightingSection>)>,
     /// Startup's delayed mode repaint and the edit revision it was scheduled at.
     startup_repaint: Option<(Instant, u64)>,
+    /// User lighting edit revision captured when startup lighting restore began.
+    startup_edits: Option<u64>,
     adopted_legacy: bool,
     deferred: Vec<LightingTargetDevice>,
     deferred_since: Option<Instant>,
@@ -123,7 +125,41 @@ impl AppRuntimeCore {
             return;
         }
         self.lighting_restore.startup_ran = true;
+        self.lighting_restore.startup_edits = Some(self.lighting_restore.user_edits);
         self.begin_lighting_restore(false, now);
+    }
+
+    /// Reconciles startup mode-linked and Turbo/Mode key lighting after WMI session restore
+    /// finishes. Ensures a repaint occurs after the EC finishes its transition flash even when
+    /// lighting discovery won the startup race or WMI rewrote the same mode byte as config.
+    pub(super) fn sync_startup_mode_lighting(
+        &mut self,
+        mode: Option<PowerMode>,
+        mode_written: bool,
+        now: Instant,
+    ) {
+        if self.shut_down || self.suspended {
+            return;
+        }
+        if !self.lighting_restore.restored_once {
+            self.mode_lighting_seen = mode;
+            return;
+        }
+        if self.lighting_restore.startup_edits != Some(self.lighting_restore.user_edits) {
+            return;
+        }
+        let mode_changed = mode.is_some() && mode != self.mode_lighting_seen;
+        if mode_changed || mode_written || self.lighting_restore.startup_repaint.is_some() {
+            if let Some(m) = mode {
+                self.mode_lighting_seen = Some(m);
+            }
+            if mode_changed {
+                self.reapply_saved_mode_lighting(true);
+            }
+            let at = now + ModeKeyLighting::EC_MODE_TRANSITION_DELAY;
+            self.mode_lighting_restore_at = Some(at);
+            self.lighting_restore.startup_repaint = Some((at, self.lighting_restore.user_edits));
+        }
     }
 
     /// Restores every saved lighting device after resume and schedules verified retries.
@@ -258,7 +294,9 @@ impl AppRuntimeCore {
                 let discovered = (current != revision)
                     .then(|| host.discovered_devices())
                     .flatten();
-                let Some(devices) = discovered else {
+                let Some(devices) =
+                    discovered.filter(|d| !d.is_empty() || now >= started + DISCOVERY_LIMIT)
+                else {
                     if now >= started + DISCOVERY_LIMIT {
                         self.log
                             .logger()
@@ -417,7 +455,7 @@ impl AppRuntimeCore {
             let _ = host.submit(LightingHostCommand::SetSoftwareIdleDimmed(false));
         }
         let revision = host.discovered_revision();
-        let known = host.discovered_devices().is_some();
+        let known = host.discovered_devices().is_some_and(|d| !d.is_empty());
         if !known && !host.request_discovery() {
             return;
         }
@@ -1184,6 +1222,60 @@ impl AppRuntimeCore {
             self.set_mode_brightness(next as u8);
         }
         true
+    }
+
+    /// Handles a native Fn brightness step (`Fn+F11` / `Fn+F12`) for the keyboard,
+    /// persisting the new rung and writing it to hardware (or the continuous runner).
+    pub(super) fn step_fn_keyboard_brightness(&mut self, delta: i8) {
+        if delta == 0 {
+            return;
+        }
+        let dir = delta.signum();
+        if self.step_fn_mode_brightness(dir) {
+            return;
+        }
+        let devices = self.discovered_lighting();
+        let mut update: Option<(u8, bool, bool)> = None;
+        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+            let legacy_bri = cfg.lighting.keyboard.brightness;
+            let legacy_enabled = cfg.lighting.keyboard.enabled;
+            let entry = keyboard_entry(&mut cfg.lighting, &devices);
+            let current = entry.brightness.min(100);
+            let was_enabled = entry.enabled;
+            let next = step_fn_brightness(current as i32, i32::from(dir)) as u8;
+            let next_enabled = if !was_enabled && dir > 0 && next > 0 {
+                true
+            } else {
+                next > 0
+            };
+            let enabled_changed = next_enabled != was_enabled;
+            if u32::from(next) != current
+                || legacy_bri != u32::from(next)
+                || enabled_changed
+                || legacy_enabled != next_enabled
+            {
+                entry.brightness = u32::from(next);
+                entry.enabled = next_enabled;
+                cfg.lighting.keyboard.brightness = u32::from(next);
+                cfg.lighting.keyboard.enabled = next_enabled;
+                update = Some((next, next_enabled, enabled_changed));
+            }
+        });
+        let Some((next, next_enabled, enabled_changed)) = update else {
+            return;
+        };
+        if enabled_changed {
+            self.apply_saved_lighting_device(LightingTargetDevice::Keyboard);
+        } else {
+            self.apply_device_brightness(LightingTargetDevice::Keyboard, next);
+        }
+        if let Some(win) = self.windows.keyboard.as_ref() {
+            win.with_view_mut(|v| {
+                v.apply_hardware_brightness_readback(next);
+                v.keyboard_off = !next_enabled;
+            });
+            win.invalidate();
+        }
     }
 
     // ---- View hydration ----
@@ -2366,6 +2458,8 @@ mod tests {
         writes: Mutex<Vec<String>>,
         fail: AtomicBool,
         status_reads: AtomicUsize,
+        discover_calls: AtomicUsize,
+        discover_empty_remaining: AtomicUsize,
     }
 
     impl LightingBackend for Recorder {
@@ -2396,6 +2490,13 @@ mod tests {
             &self,
             _: &CancellationToken,
         ) -> Result<Vec<LightingDeviceInfo>, String> {
+            self.discover_calls.fetch_add(1, Ordering::AcqRel);
+            let remaining = self.discover_empty_remaining.load(Ordering::Acquire);
+            if remaining > 0 {
+                self.discover_empty_remaining
+                    .store(remaining - 1, Ordering::Release);
+                return Ok(Vec::new());
+            }
             Ok(devices())
         }
     }
@@ -2796,6 +2897,79 @@ mod tests {
     }
 
     #[test]
+    fn fn_brightness_steps_persist_and_write_hardware_for_static_and_migrated_keyboard() {
+        // Regression test for issue #200: Fn+F11 / Fn+F12 on non-mode-follow keyboards
+        // previously updated preysense.json and the slider without writing hardware.
+        let mut f = Fixture::new("fn_static");
+        f.edit(|l| {
+            l.keyboard.effect_tag = "static".into();
+            l.keyboard.brightness = 100;
+            l.keyboard.enabled = true;
+            l.devices.insert(
+                "keyboard".into(),
+                DeviceLightingConfig {
+                    mode: -1,
+                    brightness: 100,
+                    enabled: true,
+                    ..Default::default()
+                },
+            );
+        });
+        let t0 = Instant::now();
+        f.core.begin_startup_lighting_restore(t0);
+        f.wait_for(t0, |c| c.lighting_restore.restored_once);
+        let _ = f.settle();
+
+        f.core.step_fn_keyboard_brightness(-1);
+        assert_eq!(f.lighting().devices["keyboard"].brightness, 75);
+        assert!(f.lighting().devices["keyboard"].enabled);
+        let writes = f.settle();
+        assert!(
+            writes.iter().any(|w| w == "kb:75"),
+            "expected hardware write kb:75, got {writes:?}"
+        );
+
+        for expected in [50u32, 25, 0] {
+            f.core.step_fn_keyboard_brightness(-1);
+            assert_eq!(f.lighting().devices["keyboard"].brightness, expected);
+        }
+        assert!(!f.lighting().devices["keyboard"].enabled);
+        let off_writes = f.settle();
+        assert!(
+            off_writes.iter().any(|w| w == "kb:off"),
+            "expected hardware off write at 0%, got {off_writes:?}"
+        );
+
+        f.core.step_fn_keyboard_brightness(1);
+        assert_eq!(f.lighting().devices["keyboard"].brightness, 25);
+        assert!(f.lighting().devices["keyboard"].enabled);
+        let on_writes = f.settle();
+        assert!(
+            on_writes.iter().any(|w| w == "kb:25"),
+            "expected hardware write kb:25 when re-enabling, got {on_writes:?}"
+        );
+
+        // Pre-adoption migrated v4->v5 config (no `devices["keyboard"]` entry yet)
+        // must preserve its `static` mode instead of defaulting to follow-mode (-2).
+        f.edit(|l| {
+            l.devices.remove("keyboard");
+            l.keyboard.effect_tag = "static".into();
+            l.keyboard.brightness = 100;
+            l.keyboard.enabled = true;
+        });
+        let _ = f.settle();
+        f.core.step_fn_keyboard_brightness(-1);
+        let migrated = &f.lighting().devices["keyboard"];
+        assert_eq!(migrated.mode, -1);
+        assert_eq!(migrated.brightness, 75);
+        let migrated_writes = f.settle();
+        assert!(
+            migrated_writes.iter().any(|w| w == "kb:75"),
+            "expected hardware write kb:75 after migration, got {migrated_writes:?}"
+        );
+    }
+
+    #[test]
     fn restore_plan_orders_synced_devices_and_skips_unsupported_modes() {
         let mut lighting = LightingSection::default();
         lighting.devices.insert(
@@ -2975,5 +3149,118 @@ mod tests {
                 .unwrap_or_else(|| panic!("{tag} must resolve on Acer HID"));
             assert_eq!(resolved.mode, expected_mode, "{tag} -> {expected_mode}");
         }
+    }
+
+    #[test]
+    fn startup_session_restore_reschedules_mode_key_repaint_after_ec_write() {
+        let mut f = Fixture::new("startup_mode_race");
+        f.core.state.active_mode = PowerMode::Turbo;
+        let t0 = Instant::now();
+        f.core.begin_startup_lighting_restore(t0);
+        f.wait_for(t0, |c| c.lighting_restore.restored_once);
+        let _ = f.settle();
+
+        // Simulate startup repaint already having fired before slow WMI session restore returned.
+        f.core.mode_lighting_restore_at = None;
+        f.core.lighting_restore.startup_repaint = None;
+        assert_eq!(f.core.mode_lighting_seen, Some(PowerMode::Turbo));
+
+        // Even when WMI rewrote the SAME mode byte as config (e.g. cold boot Balanced -> Turbo),
+        // the EC transition flash requires a fresh repaint after EC_MODE_TRANSITION_DELAY.
+        let t_restore = t0 + Duration::from_secs(3);
+        f.core
+            .sync_startup_mode_lighting(Some(PowerMode::Turbo), true, t_restore);
+        let expected_at = t_restore + ModeKeyLighting::EC_MODE_TRANSITION_DELAY;
+        assert_eq!(f.core.mode_lighting_restore_at, Some(expected_at));
+        assert!(f.core.lighting_restore.startup_repaint.is_some());
+
+        f.core.poll_mode_lighting_restore(expected_at);
+        let writes = f.settle();
+        assert!(
+            writes.iter().any(|w| w.starts_with("hotkey:")),
+            "expected Turbo/Mode key repaint after delayed WMI mode write, got {writes:?}"
+        );
+
+        // If WMI changed the active mode relative to what discovery saw, repaint immediately
+        // AND schedule the post-flash repaint.
+        f.core.state.active_mode = PowerMode::Performance;
+        let t_change = expected_at + Duration::from_secs(1);
+        f.core
+            .sync_startup_mode_lighting(Some(PowerMode::Performance), true, t_change);
+        let writes = f.settle();
+        assert!(
+            writes.iter().any(|w| w.starts_with("hotkey:")),
+            "expected immediate Turbo/Mode key repaint on mode change, got {writes:?}"
+        );
+        assert_eq!(
+            f.core.mode_lighting_restore_at,
+            Some(t_change + ModeKeyLighting::EC_MODE_TRANSITION_DELAY)
+        );
+
+        // A user lighting edit after startup prevents session restore from overwriting it.
+        f.core.mode_lighting_restore_at = None;
+        f.core.lighting_restore.startup_repaint = None;
+        f.core.note_user_lighting_edit();
+        f.core.sync_startup_mode_lighting(
+            Some(PowerMode::Balanced),
+            true,
+            t_change + Duration::from_secs(1),
+        );
+        assert_eq!(f.core.mode_lighting_restore_at, None);
+    }
+
+    #[test]
+    fn startup_session_restore_before_discovery_records_seen_mode() {
+        let mut f = Fixture::new("startup_mode_first");
+        f.core.state.active_mode = PowerMode::Turbo;
+        f.core
+            .sync_startup_mode_lighting(Some(PowerMode::Turbo), true, Instant::now());
+        assert_eq!(f.core.mode_lighting_seen, Some(PowerMode::Turbo));
+        assert_eq!(f.core.mode_lighting_restore_at, None);
+    }
+
+    #[test]
+    fn empty_initial_discovery_retries_until_devices_appear_and_gives_up_at_limit() {
+        let mut f = Fixture::new("empty_retry");
+        f.rec.discover_empty_remaining.store(1, Ordering::Release);
+        let t0 = Instant::now();
+        f.core.begin_startup_lighting_restore(t0);
+        let wait_discover = |rec: &Recorder, target: usize| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while rec.discover_calls.load(Ordering::Acquire) < target {
+                assert!(Instant::now() < deadline, "discovery did not run");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait_discover(&f.rec, 1);
+        let _ = f.settle();
+        f.core.poll_lighting_restore(t0 + Duration::from_millis(100));
+        assert!(
+            matches!(f.core.lighting_restore.phase, Phase::Discovering { .. }),
+            "empty discovery before DISCOVERY_LIMIT must keep retrying"
+        );
+        assert!(!f.core.lighting_restore.restored_once);
+
+        let t1 = t0 + DISCOVERY_RETRY;
+        f.core.poll_lighting_restore(t1);
+        wait_discover(&f.rec, 2);
+        f.wait_for(t1, |c| c.lighting_restore.restored_once);
+        let writes = f.settle();
+        assert!(writes.iter().any(|w| w == "kb:100"), "{writes:?}");
+
+        let mut g = Fixture::new("empty_limit");
+        g.rec.discover_empty_remaining.store(100, Ordering::Release);
+        let g0 = Instant::now();
+        g.core.begin_startup_lighting_restore(g0);
+        wait_discover(&g.rec, 1);
+        let _ = g.settle();
+        g.core.poll_lighting_restore(g0 + Duration::from_millis(100));
+        assert!(matches!(
+            g.core.lighting_restore.phase,
+            Phase::Discovering { .. }
+        ));
+        g.core.poll_lighting_restore(g0 + DISCOVERY_LIMIT);
+        assert!(matches!(g.core.lighting_restore.phase, Phase::Idle));
+        assert!(!g.core.lighting_restore.restored_once);
     }
 }

@@ -1930,6 +1930,9 @@ impl LightingHost {
                     if stop_prev {
                         let prev = {
                             let mut state = working.lock().unwrap_or_else(|e| e.into_inner());
+                            if matches!(&command, LightingHostCommand::ReassertResume) {
+                                state.backlight_status = None;
+                            }
                             state.keyboard_spec = None;
                             state.continuous_runner.take()
                         };
@@ -2580,6 +2583,29 @@ mod tests {
         assert!(host.submit(LightingHostCommand::SetIdleTimeoutSeconds(0)));
         assert!(host.worker.wait_idle_timeout(WAIT));
         assert!(!host.is_software_idle_dimmed());
+        assert!(host.shutdown());
+    }
+
+    #[test]
+    fn resume_reassert_clears_cached_backlight_status() {
+        let (writes, _seen) = mpsc::channel();
+        let (_tx, release) = mpsc::channel();
+        let bl = FakeBacklight::new(true);
+        let host = LightingHost::with_backlight_backend(
+            Arc::new(Fake {
+                writes,
+                release: Mutex::new(release),
+            }),
+            bl.clone(),
+        );
+        assert!(host.submit(LightingHostCommand::RefreshBacklightStatus));
+        assert!(host.worker.wait_idle_timeout(WAIT));
+        assert!(host.cached_backlight_status().is_some());
+
+        assert!(host.submit(LightingHostCommand::ReassertResume));
+        assert!(host.worker.wait_idle_timeout(WAIT));
+        assert_eq!(host.cached_backlight_status(), None);
+        assert_eq!(*bl.gets.lock().unwrap(), 1);
         assert!(host.shutdown());
     }
 

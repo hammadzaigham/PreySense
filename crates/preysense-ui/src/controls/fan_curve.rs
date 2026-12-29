@@ -220,7 +220,7 @@ impl FanCurveCanvas {
     pub fn plot_rect(&self, bounds: DipRect) -> DipRect {
         let left_gutter = match self.mode {
             FanCurveMode::Software { use_rpm: false, .. } => 34.0,
-            _ => 30.0,
+            _ => 46.0,
         };
         DipRect::new(
             bounds.x + left_gutter,
@@ -1342,5 +1342,26 @@ mod tests {
             .unwrap();
         assert!(moved.temperature_c > 50);
         assert!(moved.value > 3000);
+    }
+
+    #[test]
+    fn rpm_plot_reserves_gutter_for_four_digit_max_labels() {
+        let bounds = DipRect::new(10.0, 20.0, 400.0, 300.0);
+        let rpm_canvas = FanCurveCanvas::new(
+            FanCurveMode::Software {
+                use_rpm: true,
+                linear: true,
+            },
+            6800,
+        );
+        let pct_canvas = FanCurveCanvas::new(
+            FanCurveMode::Software {
+                use_rpm: false,
+                linear: true,
+            },
+            100,
+        );
+        assert_eq!(rpm_canvas.plot_rect(bounds).x - bounds.x, 46.0);
+        assert_eq!(pct_canvas.plot_rect(bounds).x - bounds.x, 34.0);
     }
 }

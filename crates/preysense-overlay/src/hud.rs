@@ -544,6 +544,10 @@ impl HardwareOverlay {
         self.scale_percent
     }
 
+    pub const fn temperature_unit(&self) -> TemperatureUnit {
+        self.temp_unit
+    }
+
     pub const fn demand_state(&self) -> OverlayDemandState {
         self.last_demand
     }
@@ -1795,26 +1799,51 @@ impl HardwareOverlayManager {
     }
 
     pub fn sync_running_state(&self) -> OverlayDemandState {
+        self.sync_running_state_with(
+            HardwareOverlay::start,
+            HardwareOverlay::current_monitor_bounds,
+        )
+    }
+
+    fn sync_running_state_with(
+        &self,
+        start_overlay: impl FnOnce(
+            &Rc<RefCell<HardwareOverlay>>,
+            &OverlayPreferences,
+            ApplicationTheme,
+            Option<&ApplicationPalette>,
+        ) -> OverlayDemandState,
+        monitor_bounds: impl FnOnce(&HardwareOverlay) -> RectI,
+    ) -> OverlayDemandState {
         let Some(ref store) = self.store else {
             return OverlayDemandState::INACTIVE;
         };
         let active_cfg = store.read(|cfg| {
-            cfg.overlay.enabled.then(|| (
-                cfg.overlay.clone(),
-                cfg.general.theme,
-                cfg.general.custom_theme.clone(),
-            ))
+            cfg.overlay.enabled.then(|| {
+                (
+                    cfg.overlay.clone(),
+                    cfg.general.theme,
+                    cfg.general.custom_theme.clone(),
+                    cfg.general.temperature_unit,
+                )
+            })
         });
-        let Some((prefs, theme, custom)) = active_cfg else {
+        let Some((prefs, theme, custom, temp_unit)) = active_cfg else {
             self.shutdown();
             return OverlayDemandState::INACTIVE;
         };
-        let owner = self.overlay.borrow_mut().get_or_insert_with(|| Rc::new(RefCell::new(HardwareOverlay::new()))).clone();
+        let owner = self
+            .overlay
+            .borrow_mut()
+            .get_or_insert_with(|| Rc::new(RefCell::new(HardwareOverlay::new())))
+            .clone();
         if !owner.borrow().is_active() {
-            return HardwareOverlay::start(&owner, &prefs, theme, custom.as_ref());
+            owner.borrow_mut().set_temperature_unit(temp_unit);
+            return start_overlay(&owner, &prefs, theme, custom.as_ref());
         }
         let mut overlay = owner.borrow_mut();
-        let bounds = overlay.current_monitor_bounds();
+        overlay.set_temperature_unit(temp_unit);
+        let bounds = monitor_bounds(&overlay);
         overlay.apply_preset_config(&prefs, theme, custom.as_ref(), bounds);
         overlay.demand_state()
     }
@@ -2674,5 +2703,170 @@ mod tests {
         // Returning to own window with a freshly created monitor keeps shown_pid (2000).
         let back_own = tracker.evaluate(1000, Some(0), |_| Some("PreySense".to_owned()));
         assert_eq!(back_own.target_pid_update, Some(2000));
+    }
+
+    #[test]
+    fn manager_sync_applies_saved_temperature_unit_on_startup_and_live_changes() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("preysense_overlay_temp_unit_{nanos}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let (store, _) =
+            ConfigurationStore::open(dir.join("preysense.json")).expect("open store");
+        let store = Arc::new(store);
+        let bounds = RectI::new(0, 0, 1920, 1080);
+
+        store
+            .update(|cfg| {
+                cfg.general.temperature_unit = TemperatureUnit::Fahrenheit;
+                cfg.overlay.enabled = false;
+                cfg.overlay.active_preset = Some("classic".to_owned());
+                cfg.overlay.show_fps = false;
+                cfg.overlay.show_cpu_metrics = true;
+                cfg.overlay.show_gpu_metrics = true;
+                cfg.overlay.slots = vec![OverlaySlot {
+                    row: Some(0),
+                    column: Some(0),
+                    cpu_metric: "Temperature".to_owned(),
+                    gpu_metric: "Temperature".to_owned(),
+                    show_graph: false,
+                }];
+            })
+            .expect("update config");
+
+        let manager = HardwareOverlayManager::with_store(Arc::clone(&store));
+        // Stopped overlay stays unallocated across appearance refreshes.
+        manager.refresh_appearance();
+        assert!(!manager.is_allocated());
+
+        // Enable overlay with Fahrenheit already persisted -> starts in Fahrenheit.
+        store
+            .update(|cfg| cfg.overlay.enabled = true)
+            .expect("enable overlay");
+        let demand = manager.sync_running_state_with(
+            |owner, prefs, theme, custom| {
+                let mut hud = owner.borrow_mut();
+                hud.start_headless(prefs, theme, custom, bounds);
+                hud.demand_state()
+            },
+            |_| bounds,
+        );
+        assert!(demand.is_active());
+
+        let snap = OverlayTelemetrySnapshot {
+            is_valid: true,
+            gpu_in_use: true,
+            cpu_temp: Some(54.0),
+            gpu_temp: Some(45.0),
+            ..Default::default()
+        };
+        let owner = manager.current().expect("allocated overlay");
+        {
+            let mut hud = owner.borrow_mut();
+            assert_eq!(hud.temperature_unit(), TemperatureUnit::Fahrenheit);
+            assert!(hud.apply_snapshot_needs_repaint_for_test(&snap, 100));
+            let layout = hud.compute_layout(2.0, 100);
+            let texts: Vec<_> = layout
+                .cell_texts
+                .iter()
+                .map(|c| (c.value.as_str(), c.unit))
+                .collect();
+            assert_eq!(texts, vec![("129", "°F"), ("113", "°F")]);
+            hud.mark_painted_for_test(None);
+        }
+
+        // Live toggle Fahrenheit -> Celsius invalidates paint state and updates layout immediately.
+        store
+            .update(|cfg| cfg.general.temperature_unit = TemperatureUnit::Celsius)
+            .expect("set celsius");
+        let _ = manager.sync_running_state_with(
+            |_, _, _, _| panic!("active overlay must not restart"),
+            |_| bounds,
+        );
+        {
+            let mut hud = owner.borrow_mut();
+            assert_eq!(hud.temperature_unit(), TemperatureUnit::Celsius);
+            assert!(!hud.has_painted);
+            let layout = hud.compute_layout(2.0, 200);
+            let texts: Vec<_> = layout
+                .cell_texts
+                .iter()
+                .map(|c| (c.value.as_str(), c.unit))
+                .collect();
+            assert_eq!(texts, vec![("54", "°C"), ("45", "°C")]);
+            hud.mark_painted_for_test(None);
+        }
+
+        // Live toggle Celsius -> Fahrenheit switches back and also applies to Studio formatting.
+        store
+            .update(|cfg| cfg.general.temperature_unit = TemperatureUnit::Fahrenheit)
+            .expect("set fahrenheit");
+        let _ = manager.sync_running_state_with(
+            |_, _, _, _| panic!("active overlay must not restart"),
+            |_| bounds,
+        );
+        {
+            let mut hud = owner.borrow_mut();
+            assert_eq!(hud.temperature_unit(), TemperatureUnit::Fahrenheit);
+            assert!(!hud.has_painted);
+            let layout = hud.compute_layout(2.0, 300);
+            let texts: Vec<_> = layout
+                .cell_texts
+                .iter()
+                .map(|c| (c.value.as_str(), c.unit))
+                .collect();
+            assert_eq!(texts, vec![("129", "°F"), ("113", "°F")]);
+        }
+
+        // Studio preset inherits the same synced temperature unit.
+        store
+            .update(|cfg| cfg.overlay.active_preset = Some("studio:07-thermal-watch".to_owned()))
+            .expect("switch to studio");
+        let _ = manager.sync_running_state_with(
+            |_, _, _, _| panic!("active overlay must not restart"),
+            |_| bounds,
+        );
+        {
+            let mut hud = owner.borrow_mut();
+            assert!(hud.is_studio_mode());
+            assert_eq!(hud.temperature_unit(), TemperatureUnit::Fahrenheit);
+            assert!(hud.apply_snapshot_needs_repaint_for_test(&snap, 400));
+            assert_eq!(
+                hud.studio_telemetry().format_metric(
+                    crate::studio::StudioMetricId::CpuTemp,
+                    true,
+                    hud.temperature_unit(),
+                ),
+                "129°F"
+            );
+            assert_eq!(
+                hud.studio_telemetry().format_metric(
+                    crate::studio::StudioMetricId::GpuTemp,
+                    true,
+                    hud.temperature_unit(),
+                ),
+                "113°F"
+            );
+        }
+
+        // Stopping resets allocation; restarting reads the persisted unit again.
+        store
+            .update(|cfg| {
+                cfg.overlay.enabled = false;
+                cfg.general.temperature_unit = TemperatureUnit::Celsius;
+            })
+            .expect("disable overlay");
+        manager.sync_running_state_with(
+            |_, _, _, _| panic!("disabled overlay must shut down"),
+            |_| bounds,
+        );
+        assert!(!manager.is_allocated());
+
+        manager.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
