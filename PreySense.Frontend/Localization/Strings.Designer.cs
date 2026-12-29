@@ -150,6 +150,7 @@ public static class Strings
     public static string CPU_Thermal_Limit_Reset => Get(nameof(CPU_Thermal_Limit_Reset));
     public static string CPU_Thermal_Limit_Save => Get(nameof(CPU_Thermal_Limit_Save));
     public static string CPU_Thermal_Limit_Target => Get(nameof(CPU_Thermal_Limit_Target));
+    public static string CPU_Thermal_Limit_Title => Get(nameof(CPU_Thermal_Limit_Title));
     public static string CPU_Thermal_Limit_Tj_Max_0 => Get(nameof(CPU_Thermal_Limit_Tj_Max_0));
     public static string CPU_limits_are_out_of_range => Get(nameof(CPU_limits_are_out_of_range));
     public static string Calibrate => Get(nameof(Calibrate));
@@ -171,6 +172,8 @@ public static class Strings
     public static string Color_Wave => Get(nameof(Color_Wave));
     public static string Columns => Get(nameof(Columns));
     public static string Configure => Get(nameof(Configure));
+    public static string Confirmation_Notice => Get(nameof(Confirmation_Notice));
+    public static string Confirmation_Warning_Items => Get(nameof(Confirmation_Warning_Items));
     public static string CoolBoost => Get(nameof(CoolBoost));
     public static string Could_not_apply => Get(nameof(Could_not_apply));
     public static string Could_not_apply_CPU_boost => Get(nameof(Could_not_apply_CPU_boost));
@@ -203,10 +206,15 @@ public static class Strings
     public static string Diag_CellVoltageDelta => Get(nameof(Diag_CellVoltageDelta));
     public static string Diag_Configured => Get(nameof(Diag_Configured));
     public static string Diag_ConfiguredTau => Get(nameof(Diag_ConfiguredTau));
+    public static string Diag_Configured_Adapter_Limit => Get(nameof(Diag_Configured_Adapter_Limit));
+    public static string Diag_Configured_Brightness => Get(nameof(Diag_Configured_Brightness));
+    public static string Diag_Cpu_Boost_Policy => Get(nameof(Diag_Cpu_Boost_Policy));
     public static string Diag_CurrentRefresh => Get(nameof(Diag_CurrentRefresh));
     public static string Diag_CurrentRpm => Get(nameof(Diag_CurrentRpm));
     public static string Diag_DisplayRefresh => Get(nameof(Diag_DisplayRefresh));
     public static string Diag_EcRequested => Get(nameof(Diag_EcRequested));
+    public static string Diag_Ec_Brightness => Get(nameof(Diag_Ec_Brightness));
+    public static string Diag_Ec_Requested => Get(nameof(Diag_Ec_Requested));
     public static string Diag_FactoryAdapter => Get(nameof(Diag_FactoryAdapter));
     public static string Diag_FactoryHeadroom => Get(nameof(Diag_FactoryHeadroom));
     public static string Diag_FactoryModeLimits => Get(nameof(Diag_FactoryModeLimits));
@@ -349,6 +357,7 @@ public static class Strings
     public static string GPU_Models => Get(nameof(GPU_Models));
     public static string GPU_Power_Limit => Get(nameof(GPU_Power_Limit));
     public static string GPU_power_limit_control_is_unavailable => Get(nameof(GPU_power_limit_control_is_unavailable));
+    public static string GPU_power_limit_control_is_unavailable_on_battery => Get(nameof(GPU_power_limit_control_is_unavailable_on_battery));
     public static string GPU_power_limit_is_out_of_range => Get(nameof(GPU_power_limit_is_out_of_range));
     public static string Game_Configuration => Get(nameof(Game_Configuration));
     public static string Game_Configuration_Open_Failed => Get(nameof(Game_Configuration_Open_Failed));
@@ -362,6 +371,7 @@ public static class Strings
     public static string Game_Override_CPU_Limits => Get(nameof(Game_Override_CPU_Limits));
     public static string Game_Override_Fan_Control => Get(nameof(Game_Override_Fan_Control));
     public static string Game_Override_GPU_Limit => Get(nameof(Game_Override_GPU_Limit));
+    public static string Game_Override_Windows_Power_Mode => Get(nameof(Game_Override_Windows_Power_Mode));
     public static string Game_Profile_Saved => Get(nameof(Game_Profile_Saved));
     public static string Game_Tuning => Get(nameof(Game_Tuning));
     public static string Games => Get(nameof(Games));
@@ -374,8 +384,12 @@ public static class Strings
     public static string Glitch_Storm => Get(nameof(Glitch_Storm));
     public static string GpuMode_ActiveAppsWarningNotice => Get(nameof(GpuMode_ActiveAppsWarningNotice));
     public static string GpuMode_ActiveAppsWarningTitle => Get(nameof(GpuMode_ActiveAppsWarningTitle));
+    public static string GpuMode_ApplyAndRestart => Get(nameof(GpuMode_ApplyAndRestart));
     public static string GpuMode_IgpuOnly_ConfirmMessage => Get(nameof(GpuMode_IgpuOnly_ConfirmMessage));
     public static string GpuMode_IgpuOnly_ConfirmTitle => Get(nameof(GpuMode_IgpuOnly_ConfirmTitle));
+    public static string GpuMode_RestartAuto => Get(nameof(GpuMode_RestartAuto));
+    public static string GpuMode_RestartDgpuOnly => Get(nameof(GpuMode_RestartDgpuOnly));
+    public static string GpuMode_SwitchFailed => Get(nameof(GpuMode_SwitchFailed));
     public static string Graphite => Get(nameof(Graphite));
     public static string Grey => Get(nameof(Grey));
     public static string Gruvbox => Get(nameof(Gruvbox));
@@ -388,9 +402,15 @@ public static class Strings
     public static string Horizontal => Get(nameof(Horizontal));
     public static string Horizontal_Position => Get(nameof(Horizontal_Position));
     public static string Hotkey_Add => Get(nameof(Hotkey_Add));
+    public static string Hotkey_Already_Assigned_Format => Get(nameof(Hotkey_Already_Assigned_Format));
     public static string Hotkey_Conflict => Get(nameof(Hotkey_Conflict));
     public static string Hotkey_Dashboard => Get(nameof(Hotkey_Dashboard));
     public static string Hotkey_Invalid => Get(nameof(Hotkey_Invalid));
+    public static string Hotkey_Invalid_Combination => Get(nameof(Hotkey_Invalid_Combination));
+    public static string Hotkey_Key_Chord_Format => Get(nameof(Hotkey_Key_Chord_Format));
+    public static string Hotkey_Key_Format => Get(nameof(Hotkey_Key_Format));
+    public static string Hotkey_Predator_Chord_Swapped => Get(nameof(Hotkey_Predator_Chord_Swapped));
+    public static string Hotkey_Predator_Key_Unsupported => Get(nameof(Hotkey_Predator_Key_Unsupported));
     public static string Hotkey_Reassign_0 => Get(nameof(Hotkey_Reassign_0));
     public static string Hotkey_Record => Get(nameof(Hotkey_Record));
     public static string Hotkey_Record_Key => Get(nameof(Hotkey_Record_Key));
@@ -480,6 +500,7 @@ public static class Strings
     public static string Lighting_Anim_Undo_Tooltip => Get(nameof(Lighting_Anim_Undo_Tooltip));
     public static string Lighting_Auto_Color => Get(nameof(Lighting_Auto_Color));
     public static string Lighting_Badge_Audio => Get(nameof(Lighting_Badge_Audio));
+    public static string Lighting_Brightness => Get(nameof(Lighting_Brightness));
     public static string Lighting_CatDesc_Ambient => Get(nameof(Lighting_CatDesc_Ambient));
     public static string Lighting_CatDesc_Animated => Get(nameof(Lighting_CatDesc_Animated));
     public static string Lighting_CatDesc_Basic => Get(nameof(Lighting_CatDesc_Basic));
@@ -526,6 +547,7 @@ public static class Strings
     public static string Lighting_Favorites => Get(nameof(Lighting_Favorites));
     public static string Lighting_Fill_All => Get(nameof(Lighting_Fill_All));
     public static string Lighting_Fill_Gradient => Get(nameof(Lighting_Fill_Gradient));
+    public static string Lighting_Fn_Brightness_Sync => Get(nameof(Lighting_Fn_Brightness_Sync));
     public static string Lighting_Four_Zone_Badge => Get(nameof(Lighting_Four_Zone_Badge));
     public static string Lighting_Frames_Header => Get(nameof(Lighting_Frames_Header));
     public static string Lighting_Fx_amb_breath_wave => Get(nameof(Lighting_Fx_amb_breath_wave));
@@ -851,6 +873,9 @@ public static class Strings
     public static string Orientation => Get(nameof(Orientation));
     public static string Overlay => Get(nameof(Overlay));
     public static string Overlay_Metric_Slots => Get(nameof(Overlay_Metric_Slots));
+    public static string Overlay_Offset_X => Get(nameof(Overlay_Offset_X));
+    public static string Overlay_Offset_Y => Get(nameof(Overlay_Offset_Y));
+    public static string Overlay_Position => Get(nameof(Overlay_Position));
     public static string Overlay_Settings => Get(nameof(Overlay_Settings));
     public static string PCore_Max_Frequency => Get(nameof(PCore_Max_Frequency));
     public static string Paint_on_Drag => Get(nameof(Paint_on_Drag));
@@ -860,6 +885,12 @@ public static class Strings
     public static string Performance => Get(nameof(Performance));
     public static string Performance_Mode => Get(nameof(Performance_Mode));
     public static string Personalization => Get(nameof(Personalization));
+    public static string Personalization_Backdrop_Fallback => Get(nameof(Personalization_Backdrop_Fallback));
+    public static string Personalization_Boot => Get(nameof(Personalization_Boot));
+    public static string Personalization_Boot_Animation_Sound => Get(nameof(Personalization_Boot_Animation_Sound));
+    public static string Personalization_Boot_Logo => Get(nameof(Personalization_Boot_Logo));
+    public static string Personalization_Boot_Logo_Tooltip_Format => Get(nameof(Personalization_Boot_Logo_Tooltip_Format));
+    public static string Personalization_Window_Backdrop => Get(nameof(Personalization_Window_Backdrop));
     public static string Plasma_Orb => Get(nameof(Plasma_Orb));
     public static string Police_Strobe => Get(nameof(Police_Strobe));
     public static string Power => Get(nameof(Power));
@@ -982,6 +1013,7 @@ public static class Strings
     public static string Theme_Border => Get(nameof(Theme_Border));
     public static string Theme_Control => Get(nameof(Theme_Control));
     public static string Theme_Format => Get(nameof(Theme_Format));
+    public static string Theme_Low_Contrast_Warning => Get(nameof(Theme_Low_Contrast_Warning));
     public static string Theme_Secondary_Text => Get(nameof(Theme_Secondary_Text));
     public static string Theme_Surface => Get(nameof(Theme_Surface));
     public static string Theme_Text => Get(nameof(Theme_Text));
@@ -1066,6 +1098,7 @@ public static class Strings
     public static string Windows_Power_Performance => Get(nameof(Windows_Power_Performance));
     public static string Windows_Version => Get(nameof(Windows_Version));
     public static string Working_Directory => Get(nameof(Working_Directory));
+    public static string Working_Directory_Default_Placeholder => Get(nameof(Working_Directory_Default_Placeholder));
     public static string Zone_Keyboard => Get(nameof(Zone_Keyboard));
     public static string Zoom => Get(nameof(Zoom));
     public static string dGPU_Only => Get(nameof(dGPU_Only));
