@@ -287,7 +287,10 @@ pub enum HwViewAction {
     SetTypingOverlayColor(Rgba),
     SetSyncAllZones(bool),
     SetSyncAllBarLeds(bool),
-    SetRandomColors(bool),
+    SetRandomColors {
+        device: LightingTargetDevice,
+        enabled: bool,
+    },
     FillAllKeys(Rgba),
     ClearAllKeys,
     PaintCell {

@@ -122,6 +122,8 @@ pub struct GpuTelemetry {
     pub core_clock_mhz: TelemetrySample<u32>,
     pub mem_clock_mhz: TelemetrySample<u32>,
     pub mem_used_mb: TelemetrySample<u32>,
+    /// GPU core voltage in volts (`V`), converted from NVAPI `GetCurrentVoltage` microvolts.
+    pub voltage: TelemetrySample<f32>,
     pub throttle_reasons: TelemetrySample<u64>,
 }
 
@@ -161,12 +163,14 @@ mod tests {
         let gpu = GpuTelemetry::default();
         assert_eq!(gpu.power_limit_watts.value, None);
         assert_eq!(gpu.mem_used_mb.value, None);
+        assert_eq!(gpu.voltage.value, None);
         assert_eq!(gpu.throttle_reasons.value, None);
         assert_eq!(
             gpu.power_limit_watts.freshness,
             TelemetryFreshness::Unavailable
         );
         assert_eq!(gpu.mem_used_mb.freshness, TelemetryFreshness::Unavailable);
+        assert_eq!(gpu.voltage.freshness, TelemetryFreshness::Unavailable);
         assert_eq!(
             gpu.throttle_reasons.freshness,
             TelemetryFreshness::Unavailable

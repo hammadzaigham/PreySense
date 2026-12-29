@@ -17,11 +17,19 @@ pub const NVAPI_ID_INITIALIZE: u32 = 0x0150_E828;
 pub const NVAPI_ID_ENUM_PHYSICAL_GPUS: u32 = 0xE5AC_921F;
 pub const NVAPI_ID_READ_SENSORS: u32 = 0x2EB3_C140;
 pub const NVAPI_ID_READ_THERMAL_CHANNELS: u32 = 0x65FE_3AAD;
+/// `NvAPI_GPU_ClientVoltRailsGetStatus` (`GPUApi.GetCurrentVoltage` in `NvAPIWrapper`).
+pub const NVAPI_ID_GET_CURRENT_VOLTAGE: u32 = 0x465F_9BCF;
 
 pub const HOTSPOT_REQUEST_LEN: usize = 0x1808;
 pub const HOTSPOT_REQUEST_VERSION: u32 = 0x11808;
 pub const CHANNEL_REQUEST_LEN: usize = 0x34C8;
 pub const CHANNEL_REQUEST_VERSION: u32 = 0x334C8;
+/// `PrivateVoltageStatusV1` / `NV_GPU_CLIENT_VOLT_RAILS_STATUS_V1` size (`0x4C` bytes).
+pub const VOLTAGE_REQUEST_LEN: usize = 0x4C;
+/// `MAKE_NVAPI_VERSION(PrivateVoltageStatusV1, 1)` = `(1 << 16) | 0x4C`.
+pub const VOLTAGE_REQUEST_VERSION: u32 = 0x0001_004C;
+/// Byte offset of `_ValueInuV` (`ValueInMicroVolt`) inside `PrivateVoltageStatusV1`.
+pub const VOLTAGE_VALUE_OFFSET: usize = 0x28;
 pub const SENSOR_IDS: &[u32; 6] = &[0xAD0A90, 0xAD0A94, 0xAD0A98, 0xAD0A9C, 0xAD0AA0, 0xAD0AA4];
 
 /// Decodes a fixed-point hotspot sample (bit 30 valid flag, 1/256 °C scale).
@@ -89,11 +97,38 @@ pub fn decode_channel_memory_reply(buf: &[u8]) -> Option<f32> {
     (raw > 0 && raw < 38_400 && raw != 0xFF00).then_some(raw as f32 / 256.0)
 }
 
+/// Builds the exact `0x4C`-byte `PrivateVoltageStatusV1` request buffer.
+pub fn build_voltage_request(buf: &mut [u8]) {
+    buf.fill(0);
+    buf[0..4].copy_from_slice(&VOLTAGE_REQUEST_VERSION.to_le_bytes());
+}
+
+/// Decodes GPU core voltage in volts (`V`) from a completed `0x4C`-byte `PrivateVoltageStatusV1`
+/// reply, matching `NvidiaGpuControl.GetGpuVoltage` (`status.ValueInMicroVolt / 1_000_000.0`).
+pub fn decode_voltage_reply(buf: &[u8]) -> Option<f32> {
+    if buf.len() < VOLTAGE_REQUEST_LEN {
+        return None;
+    }
+    let version = u32::from_le_bytes(buf[0..4].try_into().ok()?);
+    if version != VOLTAGE_REQUEST_VERSION {
+        return None;
+    }
+    let microvolts = u32::from_le_bytes(
+        buf[VOLTAGE_VALUE_OFFSET..VOLTAGE_VALUE_OFFSET + 4]
+            .try_into()
+            .ok()?,
+    );
+    crate::power_gate::volts_from_microvolts(Some(microvolts), Some(0)).map(|v| v as f32)
+}
+
 /// Low-level NVAPI thermal API behind a safe trait for deterministic testing.
 pub trait NvapiThermalApi: Send + fmt::Debug {
     fn initialize(&mut self) -> Result<Option<usize>, String>;
     fn read_sensors(&mut self, gpu: usize, buf: &mut [u8]) -> i32;
     fn read_channels(&mut self, gpu: usize, buf: &mut [u8]) -> i32;
+    fn read_voltage(&mut self, _gpu: usize, _buf: &mut [u8]) -> i32 {
+        -1
+    }
     fn reset(&mut self);
 }
 
@@ -103,6 +138,7 @@ pub struct WindowsNvapiThermalApi {
     handles: Vec<usize>,
     fn_sensors: Option<unsafe extern "C" fn(usize, *mut u8) -> i32>,
     fn_channels: Option<unsafe extern "C" fn(usize, *mut u8) -> i32>,
+    fn_voltage: Option<unsafe extern "C" fn(usize, *mut u8) -> i32>,
 }
 
 impl fmt::Debug for WindowsNvapiThermalApi {
@@ -125,6 +161,7 @@ impl WindowsNvapiThermalApi {
             handles: Vec::new(),
             fn_sensors: None,
             fn_channels: None,
+            fn_voltage: None,
         }
     }
 }
@@ -174,14 +211,16 @@ impl NvapiThermalApi for WindowsNvapiThermalApi {
             return Ok(None);
         }
 
-        // SAFETY: Only non-null, pinned NVAPI thermal entry points with this ABI.
+        // SAFETY: Only non-null, pinned NVAPI thermal/voltage entry points with this ABI.
         unsafe {
             self.fn_sensors = query(NVAPI_ID_READ_SENSORS).map(|p| std::mem::transmute(p));
             self.fn_channels =
                 query(NVAPI_ID_READ_THERMAL_CHANNELS).map(|p| std::mem::transmute(p));
+            self.fn_voltage =
+                query(NVAPI_ID_GET_CURRENT_VOLTAGE).map(|p| std::mem::transmute(p));
         }
-        // Match NvapiThermal.cs: do not mark initialized if neither thermal interface exists.
-        if self.fn_sensors.is_none() && self.fn_channels.is_none() {
+        // Match NvapiThermal.cs: do not mark initialized if no supported interface exists.
+        if self.fn_sensors.is_none() && self.fn_channels.is_none() && self.fn_voltage.is_none() {
             return Ok(None);
         }
         self.handles.extend_from_slice(&handles[..count as usize]);
@@ -218,10 +257,26 @@ impl NvapiThermalApi for WindowsNvapiThermalApi {
         guard_ffi_call(-1, || unsafe { func(gpu, buf.as_mut_ptr()) })
     }
 
+    fn read_voltage(&mut self, gpu: usize, buf: &mut [u8]) -> i32 {
+        let Some(func) = self.fn_voltage else {
+            return -1;
+        };
+        if gpu == 0
+            || !self.handles.contains(&gpu)
+            || buf.len() < VOLTAGE_REQUEST_LEN
+            || !native_nvidia_awake()
+        {
+            return -1;
+        }
+        // SAFETY: `gpu` is valid and `buf` is at least `VOLTAGE_REQUEST_LEN` writable bytes.
+        guard_ffi_call(-1, || unsafe { func(gpu, buf.as_mut_ptr()) })
+    }
+
     fn reset(&mut self) {
         self.handles.clear();
         self.fn_sensors = None;
         self.fn_channels = None;
+        self.fn_voltage = None;
     }
 }
 
@@ -238,6 +293,7 @@ struct ReaderState<A: NvapiThermalApi> {
     gpu_handle: Option<usize>,
     hotspot_buf: Vec<u8>,
     channel_buf: Vec<u8>,
+    voltage_buf: Vec<u8>,
 }
 
 /// Deferred NVAPI thermal reader with passive D0 gating and sleep-safe reset.
@@ -264,6 +320,7 @@ impl<A: NvapiThermalApi> NvapiThermalReader<A> {
                 gpu_handle: None,
                 hotspot_buf: Vec::new(),
                 channel_buf: Vec::new(),
+                voltage_buf: Vec::new(),
             }),
         }
     }
@@ -367,6 +424,60 @@ impl<A: NvapiThermalApi> NvapiThermalReader<A> {
         }
         reading
     }
+
+    /// Reads GPU core voltage in volts (`V`) via NVAPI `GetCurrentVoltage` (`0x465F9BCF`)
+    /// ONLY if `power_gate` confirms D0 (or `allow_wake`).
+    /// When asleep in D3, resets state cleanly and performs ZERO NVAPI calls.
+    pub fn read_voltage_gated<P: GpuPowerStateProvider>(
+        &self,
+        power_gate: &PowerGate<P>,
+        allow_wake: bool,
+        explicit_handle: Option<usize>,
+    ) -> Option<f32> {
+        let mut st = try_lock_unpoisoned(&self.inner)?;
+        self.reset_if_requested(&mut st);
+        let allowed = || {
+            let awake = power_gate.can_query_nvidia(allow_wake).0;
+            if !awake {
+                self.reset_requested.store(true, Ordering::Release);
+            }
+            awake && !self.reset_requested.load(Ordering::Acquire)
+        };
+        if !allowed() {
+            self.reset_if_requested(&mut st);
+            return None;
+        }
+        if !st.initialized {
+            match st.api.initialize() {
+                Ok(Some(handle)) if handle != 0 => {
+                    st.gpu_handle = Some(handle);
+                    st.initialized = true;
+                }
+                _ => return None,
+            }
+        }
+        let gpu = explicit_handle.or(st.gpu_handle)?;
+
+        let state = &mut *st;
+        if state.voltage_buf.len() < VOLTAGE_REQUEST_LEN {
+            state.voltage_buf.resize(VOLTAGE_REQUEST_LEN, 0);
+        }
+        build_voltage_request(&mut state.voltage_buf);
+        if !allowed() {
+            self.reset_if_requested(state);
+            return None;
+        }
+        let rc = state.api.read_voltage(gpu, &mut state.voltage_buf);
+        if self.reset_requested.load(Ordering::Acquire) {
+            self.reset_if_requested(state);
+            return None;
+        }
+        if rc == 0 {
+            decode_voltage_reply(&state.voltage_buf)
+        } else {
+            None
+        }
+    }
 }
 
 /// Deterministic fake [`NvapiThermalApi`] for testing D3 gating and sample decoding.
@@ -375,9 +486,11 @@ pub struct FakeNvapiThermalApi {
     pub init_calls: usize,
     pub sensor_calls: usize,
     pub channel_calls: usize,
+    pub voltage_calls: usize,
     pub reset_calls: usize,
     pub hotspot_raw: Option<u32>,
     pub memory_raw: Option<i32>,
+    pub voltage_uv: Option<u32>,
 }
 
 impl NvapiThermalApi for FakeNvapiThermalApi {
@@ -402,6 +515,16 @@ impl NvapiThermalApi for FakeNvapiThermalApi {
         if let Some(raw) = self.memory_raw {
             buf[4..8].copy_from_slice(&2u32.to_le_bytes());
             buf[0x160..0x164].copy_from_slice(&raw.to_le_bytes());
+            0
+        } else {
+            -1
+        }
+    }
+
+    fn read_voltage(&mut self, _gpu: usize, buf: &mut [u8]) -> i32 {
+        self.voltage_calls += 1;
+        if let Some(uv) = self.voltage_uv {
+            buf[VOLTAGE_VALUE_OFFSET..VOLTAGE_VALUE_OFFSET + 4].copy_from_slice(&uv.to_le_bytes());
             0
         } else {
             -1
@@ -510,5 +633,50 @@ mod tests {
         assert_eq!(decode_hotspot_sample(70 * 256), None); // missing bit 30
         assert_eq!(decode_hotspot_sample(0xBADF_0001), None);
         assert_eq!(decode_hotspot_sample(0x4000_0000 | 40_000), None);
+    }
+
+    #[test]
+    fn d3_sleep_gate_guarantees_zero_nvapi_voltage_calls() {
+        let gate = PowerGate::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        )));
+        let reader = NvapiThermalReader::new(FakeNvapiThermalApi {
+            voltage_uv: Some(925_000),
+            ..Default::default()
+        });
+
+        assert_eq!(reader.read_voltage_gated(&gate, false, None), None);
+        let st = reader.inner.lock().unwrap();
+        assert_eq!(st.api.init_calls, 0);
+        assert_eq!(st.api.voltage_calls, 0);
+    }
+
+    #[test]
+    fn d0_decodes_voltage_in_volts_and_rejects_zero_or_bad_version() {
+        let gate = PowerGate::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D0,
+        )));
+        let reader = NvapiThermalReader::new(FakeNvapiThermalApi {
+            voltage_uv: Some(925_000),
+            ..Default::default()
+        });
+
+        assert_eq!(reader.read_voltage_gated(&gate, false, None), Some(0.925));
+
+        gate.provider().set_power_state(Some(POWER_DEVICE_D3));
+        assert_eq!(reader.read_voltage_gated(&gate, false, None), None);
+        assert!(!reader.is_initialized());
+        let st = reader.inner.lock().unwrap();
+        assert_eq!(st.api.voltage_calls, 1);
+        assert_eq!(st.api.reset_calls, 1);
+
+        let mut buf = [0u8; VOLTAGE_REQUEST_LEN];
+        build_voltage_request(&mut buf);
+        assert_eq!(decode_voltage_reply(&buf), None); // 0 uV rejected
+        buf[VOLTAGE_VALUE_OFFSET..VOLTAGE_VALUE_OFFSET + 4]
+            .copy_from_slice(&1_050_000u32.to_le_bytes());
+        assert_eq!(decode_voltage_reply(&buf), Some(1.05));
+        buf[0..4].copy_from_slice(&0x0002_004Cu32.to_le_bytes());
+        assert_eq!(decode_voltage_reply(&buf), None); // wrong version rejected
     }
 }

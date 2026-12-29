@@ -511,13 +511,27 @@ pub fn secondary_controls_visibility(
     let show_light_bar_gradient = device == SecondaryDeviceKind::LightBar && is_direct_multi_led;
     let show_auto_color_toggle =
         mode.kind == SecondaryLightingModeKind::SoftwareEffect && mode.supports_auto_color;
+    let label_l = mode.label.trim().to_ascii_lowercase();
+    let is_neon_or_rainbow =
+        label_l.contains("neon") || label_l.contains("rainbow") || label_l.contains("color cycle");
+    let is_static_like = if label_l.is_empty() {
+        !mode.supports_speed
+    } else {
+        !label_l.contains("off")
+            && !label_l.contains("breathing")
+            && !is_neon_or_rainbow
+            && (mode.value == SECONDARY_MODE_DIRECT_VALUE
+                || label_l == "mode"
+                || label_l.contains("static")
+                || label_l.contains("custom"))
+    };
     let show_primary_color = if mode.kind == SecondaryLightingModeKind::SoftwareEffect {
         mode.color_slot_count >= 1
     } else {
         mode.kind == SecondaryLightingModeKind::DeviceMode
             && mode.supports_color_fields
-            && !mode.label.eq_ignore_ascii_case("Neon")
-            && !mode.label.eq_ignore_ascii_case("Rainbow")
+            && !is_neon_or_rainbow
+            && !(device == SecondaryDeviceKind::CoverLogo && !is_static_like)
     };
     let show_secondary_color =
         mode.kind == SecondaryLightingModeKind::SoftwareEffect && mode.color_slot_count >= 2;
@@ -1500,6 +1514,41 @@ mod tests {
         assert!(!sync_vis.show_brightness);
         assert!(!sync_vis.show_color_editor);
 
+        // CoverLogo hides primary color on non-static modes while BaseLogo and Static keep it
+        // (matching C# MainViewModel.SecondaryLighting.cs ShowSecondaryPrimaryColor).
+        let cover_ec = cover_logo_modes(false, CoverLogoProtocol::EcLogo);
+        let cover_static = cover_ec.iter().find(|m| m.label == "Static").unwrap();
+        let cover_breathing = cover_ec.iter().find(|m| m.label == "Breathing").unwrap();
+        let cover_neon = cover_ec.iter().find(|m| m.label == "Neon").unwrap();
+        assert!(
+            secondary_controls_visibility(SecondaryDeviceKind::CoverLogo, cover_static, 1)
+                .show_primary_color
+        );
+        assert!(
+            !secondary_controls_visibility(SecondaryDeviceKind::CoverLogo, cover_breathing, 1)
+                .show_primary_color
+        );
+        assert!(
+            !secondary_controls_visibility(SecondaryDeviceKind::CoverLogo, cover_neon, 1)
+                .show_primary_color
+        );
+        let base_ec = base_logo_modes(false);
+        let base_static = base_ec.iter().find(|m| m.label == "Static").unwrap();
+        let base_breathing = base_ec.iter().find(|m| m.label == "Breathing").unwrap();
+        let base_neon = base_ec.iter().find(|m| m.label == "Neon").unwrap();
+        assert!(
+            secondary_controls_visibility(SecondaryDeviceKind::BaseLogo, base_static, 1)
+                .show_primary_color
+        );
+        assert!(
+            secondary_controls_visibility(SecondaryDeviceKind::BaseLogo, base_breathing, 1)
+                .show_primary_color
+        );
+        assert!(
+            !secondary_controls_visibility(SecondaryDeviceKind::BaseLogo, base_neon, 1)
+                .show_primary_color
+        );
+
         assert_eq!(
             resolve_synced_secondary_mode_value(
                 SecondaryDeviceKind::TurboKey,
@@ -1785,5 +1834,50 @@ mod tests {
         let mut single = DeviceLightingConfig::default();
         assert!(!apply_light_bar_gradient(&mut single, 1));
         assert_eq!(single, DeviceLightingConfig::default());
+    }
+
+    #[test]
+    fn secondary_visibility_reports_direction_and_random_colors_flags() {
+        let discovered = [
+            mode(7, "Wave", true, 0x06),
+            LightingModeInfo {
+                value: 10,
+                name: "Meteor".into(),
+                supports_speed: true,
+                supports_color: true,
+                supports_random_colors: true,
+                speed_min: 1,
+                speed_max: 9,
+                direction_flags: 0x02,
+                default_direction: 1,
+            },
+        ];
+        let options = discovered_secondary_modes(&discovered);
+        let wave = options.iter().find(|o| o.value == 7).unwrap();
+        let wave_vis = secondary_controls_visibility(SecondaryDeviceKind::TurboKey, wave, 1);
+        assert!(wave_vis.show_speed);
+        assert!(wave_vis.show_direction);
+        assert!(!wave_vis.show_random_colors);
+
+        let meteor = options.iter().find(|o| o.value == 10).unwrap();
+        let meteor_vis = secondary_controls_visibility(SecondaryDeviceKind::TurboKey, meteor, 1);
+        assert!(meteor_vis.show_speed);
+        assert!(meteor_vis.show_direction);
+        assert!(meteor_vis.show_random_colors);
+    }
+
+    #[test]
+    fn color_cycle_is_treated_like_neon_for_primary_color() {
+        let modes = [mode(3, "Color Cycle", true, 0)];
+        let options = discovered_secondary_modes(&modes);
+        let cycle = options.iter().find(|o| o.value == 3).unwrap();
+        assert!(
+            !secondary_controls_visibility(SecondaryDeviceKind::BaseLogo, cycle, 1)
+                .show_primary_color
+        );
+        assert!(
+            !secondary_controls_visibility(SecondaryDeviceKind::TurboKey, cycle, 1)
+                .show_primary_color
+        );
     }
 }

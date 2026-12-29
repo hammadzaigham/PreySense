@@ -220,13 +220,16 @@ impl AppRuntimeCore {
             self.game_tracking.retry_at = None;
         } else if !self.active_game_alive() {
             self.seek_game_replacement();
-        } else if self.game_tracking.retry_at.is_none() {
-            self.game_tracking.retry_at = Some(Instant::now() + Duration::from_millis(250));
         } else {
-            self.log
-                .logger()
-                .warn("Game exit wait unavailable. Restoring the saved settings.");
-            self.handle_game_process_exit(pid);
+            // Protected/anti-cheat games can deny PROCESS_SYNCHRONIZE while still
+            // allowing liveness queries; keep a low-frequency fallback instead of
+            // tearing down the active game session while the game is still running.
+            if self.game_tracking.retry_at.is_none() {
+                self.log.logger().warn(
+                    "Game exit wait unavailable; falling back to periodic liveness check.",
+                );
+            }
+            self.game_tracking.retry_at = Some(Instant::now() + Duration::from_secs(1));
         }
     }
 }

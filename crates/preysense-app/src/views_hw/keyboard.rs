@@ -250,6 +250,7 @@ enum ActiveDrag {
     AnimBrightness,
     Speed,
     SecondaryBrightness,
+    SecondarySpeed,
     SecondaryWheel,
     GalleryScrollbar,
     AnimStripScrollbar,
@@ -274,8 +275,13 @@ struct SecondaryDeviceState {
     color: Rgba,
     brightness: u8,
     speed: f64,
+    speed_percent: u8,
+    speed_level: f64,
+    direction: u8,
+    random_colors: bool,
     led_count: usize,
     is_neo: bool,
+    is_base_logo: bool,
     continuous_bar: bool,
 }
 
@@ -404,6 +410,8 @@ struct LightingCardLayout {
     preset_combo: Option<DipRect>,
     brightness_header: DipRect,
     brightness_track: DipRect,
+    direction_row: Option<DipRect>,
+    direction_combo: Option<DipRect>,
     speed_header: Option<DipRect>,
     speed_track: Option<DipRect>,
     typing_row: Option<DipRect>,
@@ -437,6 +445,11 @@ struct SecondaryLayout {
     mode_combo: DipRect,
     brightness_header: DipRect,
     brightness_track: DipRect,
+    speed_header: Option<DipRect>,
+    speed_track: Option<DipRect>,
+    direction_row: Option<DipRect>,
+    direction_combo: Option<DipRect>,
+    random_colors_row: Option<DipRect>,
     sync_leds_row: Option<DipRect>,
     gradient_btn: Option<DipRect>,
     wheel: Option<DipRect>,
@@ -478,6 +491,50 @@ fn device_tab_id(tab: LightingDeviceTab) -> &'static str {
         LightingDeviceTab::CoverLogo => "Lighting.DevCoverLogo",
         LightingDeviceTab::LightBar => "Lighting.DevLightBar",
     }
+}
+
+fn direction_options_for_flags(flags: u32) -> Vec<(u8, StringKey)> {
+    let mut out = Vec::new();
+    if (flags & 2) != 0 {
+        out.push((0, StringKey::Left));
+        out.push((1, StringKey::Right));
+    }
+    if (flags & 4) != 0 {
+        out.push((2, StringKey::Up));
+        out.push((3, StringKey::Down));
+    }
+    if (flags & 8) != 0 {
+        out.push((4, StringKey::Horizontal));
+        out.push((5, StringKey::Vertical));
+    }
+    out
+}
+
+fn secondary_speed_to_percent(level: f64, min: i32, max: i32) -> u8 {
+    if max > min {
+        let ratio = ((level - f64::from(min)) / f64::from(max - min)).clamp(0.0, 1.0);
+        (ratio * 100.0).round() as u8
+    } else {
+        50
+    }
+}
+
+fn secondary_speed_from_percent(percent: u32, min: i32, max: i32) -> f64 {
+    if max > min {
+        f64::from(
+            preysense_lighting::transports::LightingModeInfo::native_speed(
+                percent.min(100) as i32,
+                min,
+                max,
+            ),
+        )
+    } else {
+        f64::from(min)
+    }
+}
+
+fn secondary_speed_preview_multiplier(percent: u8) -> f64 {
+    (f64::from(percent) / 50.0).clamp(0.25, 3.0)
 }
 
 fn category_string_key(category: &str) -> StringKey {
@@ -703,6 +760,8 @@ pub struct KeyboardLightingView {
     pub secondary_off_by_device: [bool; 3],
     pub secondary_mode_popup_open: bool,
     pub secondary_mode_popup_scroll_y: f32,
+    pub secondary_direction_popup_open: bool,
+    pub secondary_direction_popup_scroll_y: f32,
     secondary_mode_selected_index: [usize; 3],
     secondary_wheel: ColorWheel,
     secondary_devices: [SecondaryDeviceState; 3],
@@ -725,6 +784,7 @@ pub struct KeyboardLightingView {
     pub mode_brightness_slider: SettingSliderRow,
     pub zone_brightness_slider: SettingSliderRow,
     pub secondary_brightness_slider: SettingSliderRow,
+    pub secondary_speed_slider: SettingSliderRow,
     pub speed_slider: SettingSliderRow,
 
     /// Hardware-discovered lighting device tabs shown in the primary selector.
@@ -733,6 +793,10 @@ pub struct KeyboardLightingView {
     /// Hardware-discovered native keyboard modes `(effect_id, label, supports_color)`.
     pub hardware_effects: Vec<(String, String, bool)>,
     hardware_effect_supports_speed: std::collections::HashMap<String, bool>,
+    hardware_effect_direction_flags: std::collections::HashMap<String, u32>,
+    pub keyboard_direction: u8,
+    pub direction_popup_open: bool,
+    pub direction_popup_scroll_y: f32,
     /// Uses synthetic `DemoAudio` beat signal for audio-reactive effects instead of live loopback.
     pub demo_beat_enabled: bool,
 
@@ -841,6 +905,17 @@ impl KeyboardLightingView {
         secondary_brightness_slider.automation_id =
             "Lighting.SliderSecondaryBrightness".to_string();
 
+        let mut secondary_speed_slider = SettingSliderRow::new(
+            preysense_i18n::get(preysense_i18n::Locale::EnUs, StringKey::Animation_Speed),
+            1.0,
+            5.0,
+            1.0,
+        );
+        secondary_speed_slider.small_change = 1.0;
+        secondary_speed_slider.large_change = 1.0;
+        secondary_speed_slider.drag_snap_step = 1.0;
+        secondary_speed_slider.automation_id = "Lighting.SliderSecondarySpeed".to_string();
+
         let mut speed_slider = SettingSliderRow::new(
             preysense_i18n::get(preysense_i18n::Locale::EnUs, StringKey::Animation_Speed),
             1.0,
@@ -921,6 +996,8 @@ impl KeyboardLightingView {
             secondary_off_by_device: [false; 3],
             secondary_mode_popup_open: false,
             secondary_mode_popup_scroll_y: 0.0,
+            secondary_direction_popup_open: false,
+            secondary_direction_popup_scroll_y: 0.0,
             secondary_mode_selected_index: [0; 3],
             secondary_mode_options: std::array::from_fn(|_| discovered_secondary_modes(&[])),
             secondary_wheel: ColorWheel::default(),
@@ -928,8 +1005,13 @@ impl KeyboardLightingView {
                 color: Rgba::from_rgb(0, 180, 216),
                 brightness: 100,
                 speed: 1.0,
+                speed_percent: 50,
+                speed_level: 1.0,
+                direction: 1,
+                random_colors: false,
                 led_count: 1,
                 is_neo: false,
+                is_base_logo: false,
                 continuous_bar: false,
             }),
             sync_all_zones: false,
@@ -946,10 +1028,15 @@ impl KeyboardLightingView {
             mode_brightness_slider,
             zone_brightness_slider,
             secondary_brightness_slider,
+            secondary_speed_slider,
             speed_slider,
             available_devices: vec![LightingDeviceTab::Keyboard],
             hardware_effects: Vec::new(),
             hardware_effect_supports_speed: std::collections::HashMap::new(),
+            hardware_effect_direction_flags: std::collections::HashMap::new(),
+            keyboard_direction: 1,
+            direction_popup_open: false,
+            direction_popup_scroll_y: 0.0,
             demo_beat_enabled: false,
             preview_active: false,
             has_lightbar_gradient: true,
@@ -1515,6 +1602,91 @@ impl KeyboardLightingView {
         for (id, supports_speed) in caps {
             self.hardware_effect_supports_speed
                 .insert(id.to_ascii_lowercase(), supports_speed);
+        }
+    }
+
+    /// Stores per-mode `direction_flags` capability bitmasks from discovered keyboard modes.
+    pub fn set_hardware_effect_direction_flags(
+        &mut self,
+        caps: impl IntoIterator<Item = (String, u32)>,
+    ) {
+        self.hardware_effect_direction_flags.clear();
+        for (id, flags) in caps {
+            self.hardware_effect_direction_flags
+                .insert(id.to_ascii_lowercase(), flags);
+        }
+    }
+
+    fn keyboard_direction_flags(&self, id: &str) -> u32 {
+        let lower = id.trim().to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "mode" | "hw:mode" | "static" | "custom" | "hw:0" | "hw:-1"
+        ) || self.static_alias(id)
+        {
+            return 0;
+        }
+        if let Some(&flags) = self.hardware_effect_direction_flags.get(&lower) {
+            return flags;
+        }
+        if let Some(resolved) = self.resolve_zone_gallery_hw_id(id)
+            && let Some(&flags) = self
+                .hardware_effect_direction_flags
+                .get(&resolved.to_ascii_lowercase())
+        {
+            return flags;
+        }
+        // Fallback matching C# MainViewModel.LightingDirection.cs when no keyboard metadata
+        // has been registered for HW:3 (Wave) or HW:4 (Shifting/Ripple).
+        match lower.as_str() {
+            "hw:3" => 0x06,
+            "hw:4" => 0x02,
+            _ => 0,
+        }
+    }
+
+    pub fn keyboard_lighting_directions(&self) -> Vec<(u8, StringKey)> {
+        if self.is_mode_effect()
+            || !matches!(self.active_effect, KeyboardEffectKind::HardwareNative { .. })
+        {
+            return Vec::new();
+        }
+        direction_options_for_flags(self.keyboard_direction_flags(&self.selected_effect_id))
+    }
+
+    pub fn show_keyboard_direction_selector(&self) -> bool {
+        !self.keyboard_lighting_directions().is_empty()
+    }
+
+    fn keyboard_direction_automation_id(&self) -> &'static str {
+        if self.keyboard_canvas.zone_count == 0 {
+            "Lighting.ComboPerKeyDirection"
+        } else {
+            "Lighting.ComboDirection"
+        }
+    }
+
+    pub fn select_keyboard_direction_by_index(&mut self, idx: usize) -> bool {
+        let dirs = self.keyboard_lighting_directions();
+        let Some(&(direction, _)) = dirs.get(idx) else {
+            return false;
+        };
+        self.keyboard_direction = direction;
+        self.direction_popup_open = false;
+        self.direction_popup_scroll_y = 0.0;
+        self.pending_actions
+            .push(HwViewAction::SelectLightingDirection {
+                device: LightingTargetDevice::Keyboard,
+                direction,
+            });
+        true
+    }
+
+    fn resolved_device_tab_label(&self, tab: LightingDeviceTab, ctx: &HwViewContext) -> &'static str {
+        if tab == LightingDeviceTab::CoverLogo && self.secondary_devices[1].is_base_logo {
+            ctx.tr(StringKey::Base_Logo)
+        } else {
+            device_tab_label(tab, ctx)
         }
     }
 
@@ -2241,6 +2413,9 @@ impl KeyboardLightingView {
         self.selected_effect_id = next_id.clone();
         self.active_effect = self.effect_kind_for_id(&next_id);
         self.auto_color = cfg.keyboard.auto_color;
+        if let Some(dir) = cfg.keyboard.direction {
+            self.keyboard_direction = dir.clamp(0, 5) as u8;
+        }
         let level = (f64::from(cfg.keyboard.speed) / 10.0)
             .round()
             .clamp(1.0, 10.0);
@@ -2312,12 +2487,33 @@ impl KeyboardLightingView {
             .unwrap_or(0);
             self.secondary_mode_selected_index[dev_idx] = sel;
             self.secondary_off_by_device[dev_idx] = is_off;
+            let (s_min, s_max) = self.secondary_mode_options[dev_idx]
+                .get(sel)
+                .map_or((1, 5), |o| {
+                    if o.kind == SecondaryLightingModeKind::SoftwareEffect {
+                        (0, 100)
+                    } else if o.speed_max > o.speed_min {
+                        (o.speed_min, o.speed_max)
+                    } else {
+                        (1, 5)
+                    }
+                });
             let device = &mut self.secondary_devices[dev_idx];
             device.color = dev_cfg
                 .and_then(|c| Rgba::from_hex(&c.color_hex))
                 .unwrap_or(Rgba::from_rgb(0, 180, 216));
             device.brightness = dev_cfg.map_or(100, |c| c.brightness.min(100) as u8);
-            device.speed = dev_cfg.map_or(1.0, |c| (c.speed as f64 / 50.0).clamp(0.25, 3.0));
+            let raw_speed = dev_cfg.map_or(50, |c| c.speed.min(100) as u8);
+            device.speed_percent = raw_speed;
+            device.speed = secondary_speed_preview_multiplier(raw_speed);
+            device.speed_level = dev_cfg
+                .and_then(|c| c.animation_speed_level)
+                .map(|l| f64::from(l.clamp(s_min, s_max)))
+                .unwrap_or_else(|| secondary_speed_from_percent(u32::from(raw_speed), s_min, s_max));
+            device.direction = dev_cfg
+                .and_then(|c| c.direction)
+                .map_or(1, |d| d.clamp(0, 5) as u8);
+            device.random_colors = dev_cfg.is_some_and(|c| c.random_colors);
         }
         self.sync_all_bar_leds = cfg.devices.get("light_bar").is_some_and(|c| c.sync_leds);
         self.bar_colors.clear();
@@ -2641,6 +2837,7 @@ impl KeyboardLightingView {
         let vis = self.visibility();
         let show_typing_ov = self.show_typing_overlay();
         let show_presets = self.active_effect == KeyboardEffectKind::StaticColor;
+        let show_direction = self.show_keyboard_direction_selector();
         let effect_caps = self.effect_color_caps();
         let col_gap = 10.0_f32;
         let total_w = bounds.width - SpacingTokens::WINDOW_CONTENT_MARGIN.horizontal();
@@ -2655,6 +2852,9 @@ impl KeyboardLightingView {
             left_body_h += 10.0 + 30.0;
         }
         left_body_h += 10.0 + 22.0 + 30.0; // brightness header + track
+        if show_direction {
+            left_body_h += 10.0 + 30.0;
+        }
         if vis.show_speed_slider {
             left_body_h += 8.0 + 22.0 + 30.0;
         }
@@ -2679,12 +2879,19 @@ impl KeyboardLightingView {
         let brightness_header = DipRect::new(left_card.x + pad, after_top_y + 10.0, rw, 22.0);
         let brightness_track =
             DipRect::new(left_card.x + pad, brightness_header.bottom(), rw, 30.0);
+        let (direction_row, direction_combo, after_dir_bottom) = if show_direction {
+            let dr = DipRect::new(left_card.x + pad, brightness_track.bottom() + 10.0, rw, 30.0);
+            let dc = combo_rect_for_row(dr, 175.0);
+            (Some(dr), Some(dc), dr.bottom())
+        } else {
+            (None, None, brightness_track.bottom())
+        };
         let (speed_header, speed_track, last_slider_bottom) = if vis.show_speed_slider {
-            let sh = DipRect::new(left_card.x + pad, brightness_track.bottom() + 8.0, rw, 22.0);
+            let sh = DipRect::new(left_card.x + pad, after_dir_bottom + 8.0, rw, 22.0);
             let st = DipRect::new(left_card.x + pad, sh.bottom(), rw, 30.0);
             (Some(sh), Some(st), st.bottom())
         } else {
-            (None, None, brightness_track.bottom())
+            (None, None, after_dir_bottom)
         };
         let (typing_row, typing_combo, overlay_settings_btn) = if show_typing_ov {
             let tr = DipRect::new(left_card.x + pad, last_slider_bottom + 10.0, rw, 30.0);
@@ -2831,6 +3038,8 @@ impl KeyboardLightingView {
             preset_combo,
             brightness_header,
             brightness_track,
+            direction_row,
+            direction_combo,
             speed_header,
             speed_track,
             typing_row,
@@ -3077,7 +3286,8 @@ impl KeyboardLightingView {
     fn show_sync_all_leds(&self) -> bool {
         let tab = self.editor.device_tab;
         tab == LightingDeviceTab::LightBar
-            && Self::secondary_device_kind(tab)
+            && self
+                .secondary_device_kind(tab)
                 .zip(self.selected_secondary_mode(tab))
                 .is_some_and(|(kind, opt)| {
                     secondary_controls_visibility(kind, opt, self.secondary_preview.led_colors.len())
@@ -3090,6 +3300,15 @@ impl KeyboardLightingView {
         let mut body = 22.0 + 8.0 + 30.0; // device title + gap + Effect row
         if self.current_secondary_show_brightness() {
             body += 10.0 + 22.0 + 30.0; // gap + brightness header + slider track
+        }
+        if self.show_secondary_speed() {
+            body += 10.0 + 22.0 + 30.0; // gap + speed header + slider track
+        }
+        if self.show_secondary_direction() {
+            body += 10.0 + 30.0; // gap + direction dropdown row
+        }
+        if self.show_secondary_random_colors() {
+            body += 10.0 + 26.0; // gap + random colors switch row
         }
         if self.show_sync_all_leds() {
             body += 10.0 + 26.0; // gap + Sync All LEDs switch row
@@ -3165,18 +3384,41 @@ impl KeyboardLightingView {
             DipRect::new(controls_card.x + pad, mode_row.bottom() + 10.0, rw, 22.0);
         let brightness_track =
             DipRect::new(controls_card.x + pad, brightness_header.bottom(), rw, 30.0);
+        let mut cursor_bottom = if self.current_secondary_show_brightness() {
+            brightness_track.bottom()
+        } else {
+            mode_row.bottom()
+        };
+        let (speed_header, speed_track) = if self.show_secondary_speed() {
+            let sh = DipRect::new(controls_card.x + pad, cursor_bottom + 10.0, rw, 22.0);
+            let st = DipRect::new(controls_card.x + pad, sh.bottom(), rw, 30.0);
+            cursor_bottom = st.bottom();
+            (Some(sh), Some(st))
+        } else {
+            (None, None)
+        };
+        let (direction_row, direction_combo) = if self.show_secondary_direction() {
+            let dr = DipRect::new(controls_card.x + pad, cursor_bottom + 10.0, rw, 30.0);
+            let dc = combo_rect_for_row(dr, 175.0);
+            cursor_bottom = dr.bottom();
+            (Some(dr), Some(dc))
+        } else {
+            (None, None)
+        };
+        let random_colors_row = self.show_secondary_random_colors().then(|| {
+            let rr = DipRect::new(controls_card.x + pad, cursor_bottom + 10.0, rw, 26.0);
+            cursor_bottom = rr.bottom();
+            rr
+        });
         let sync_leds_row = self.show_sync_all_leds().then(|| {
-            let above = if self.current_secondary_show_brightness() {
-                brightness_track
-            } else {
-                mode_row
-            };
-            DipRect::new(controls_card.x + pad, above.bottom() + 10.0, rw, 26.0)
+            let sr = DipRect::new(controls_card.x + pad, cursor_bottom + 10.0, rw, 26.0);
+            cursor_bottom = sr.bottom();
+            sr
         });
         let gradient_btn = if self.show_bar_gradient() {
             Some(DipRect::new(
                 controls_card.x + pad,
-                controls_card.bottom() - pad - 32.0,
+                cursor_bottom + 10.0,
                 rw,
                 32.0,
             ))
@@ -3195,6 +3437,11 @@ impl KeyboardLightingView {
             mode_combo,
             brightness_header,
             brightness_track,
+            speed_header,
+            speed_track,
+            direction_row,
+            direction_combo,
+            random_colors_row,
             sync_leds_row,
             gradient_btn,
             wheel,
@@ -3364,6 +3611,10 @@ impl KeyboardLightingView {
             if !self.show_typing_overlay() {
                 self.typing_overlay_popup_open = false;
                 self.overlay_settings_popup_open = false;
+            }
+            if !self.show_keyboard_direction_selector() {
+                self.direction_popup_open = false;
+                self.direction_popup_scroll_y = 0.0;
             }
             self.sync_canvas_interactivity();
             self.pending_actions
@@ -3535,11 +3786,17 @@ impl KeyboardLightingView {
         }
     }
 
-    fn secondary_device_kind(tab: LightingDeviceTab) -> Option<SecondaryDeviceKind> {
+    fn secondary_device_kind(&self, tab: LightingDeviceTab) -> Option<SecondaryDeviceKind> {
         match tab {
             LightingDeviceTab::Keyboard => None,
             LightingDeviceTab::TurboKey => Some(SecondaryDeviceKind::TurboKey),
-            LightingDeviceTab::CoverLogo => Some(SecondaryDeviceKind::CoverLogo),
+            LightingDeviceTab::CoverLogo => {
+                if self.secondary_devices[1].is_base_logo {
+                    Some(SecondaryDeviceKind::BaseLogo)
+                } else {
+                    Some(SecondaryDeviceKind::CoverLogo)
+                }
+            }
             LightingDeviceTab::LightBar => Some(SecondaryDeviceKind::LightBar),
         }
     }
@@ -3557,15 +3814,154 @@ impl KeyboardLightingView {
         let device = &mut self.secondary_devices[idx];
         let name = info.name.to_ascii_lowercase();
         device.is_neo = name.contains("neo");
+        device.is_base_logo = info.is_base_logo();
         device.continuous_bar =
             (info.is_light_bar() && info.leds.len() >= 12) || name.contains("milky");
         device.led_count = info.leds.len().max(1);
+        let (s_min, s_max) = self.secondary_speed_bounds(tab);
+        let device = &mut self.secondary_devices[idx];
+        device.speed_level =
+            secondary_speed_from_percent(u32::from(device.speed_percent), s_min, s_max);
+        if self.editor.device_tab == tab {
+            self.refresh_secondary_preview();
+        }
+    }
+
+    fn secondary_speed_bounds(&self, tab: LightingDeviceTab) -> (i32, i32) {
+        let Some(opt) = self.selected_secondary_mode(tab) else {
+            return (1, 5);
+        };
+        if opt.kind == SecondaryLightingModeKind::SoftwareEffect {
+            (0, 100)
+        } else if opt.speed_max > opt.speed_min {
+            (opt.speed_min, opt.speed_max)
+        } else {
+            (1, 5)
+        }
+    }
+
+    pub fn show_secondary_speed(&self) -> bool {
+        let tab = self.editor.device_tab;
+        self.secondary_device_kind(tab)
+            .zip(self.selected_secondary_mode(tab))
+            .is_some_and(|(kind, opt)| {
+                secondary_controls_visibility(kind, opt, self.secondary_preview.led_colors.len())
+                    .show_speed
+            })
+    }
+
+    pub fn secondary_lighting_directions(&self, tab: LightingDeviceTab) -> Vec<(u8, StringKey)> {
+        let Some(opt) = self.selected_secondary_mode(tab) else {
+            return Vec::new();
+        };
+        if opt.kind != SecondaryLightingModeKind::DeviceMode || !opt.supports_direction {
+            return Vec::new();
+        }
+        direction_options_for_flags(opt.direction_flags)
+    }
+
+    pub fn show_secondary_direction(&self) -> bool {
+        let tab = self.editor.device_tab;
+        self.secondary_device_kind(tab)
+            .zip(self.selected_secondary_mode(tab))
+            .is_some_and(|(kind, opt)| {
+                secondary_controls_visibility(kind, opt, self.secondary_preview.led_colors.len())
+                    .show_direction
+            })
+            && !self.secondary_lighting_directions(tab).is_empty()
+    }
+
+    pub fn show_secondary_random_colors(&self) -> bool {
+        let tab = self.editor.device_tab;
+        self.secondary_device_kind(tab)
+            .zip(self.selected_secondary_mode(tab))
+            .is_some_and(|(kind, opt)| {
+                secondary_controls_visibility(kind, opt, self.secondary_preview.led_colors.len())
+                    .show_random_colors
+            })
+    }
+
+    fn sync_secondary_speed_slider(&mut self) {
+        let tab = self.editor.device_tab;
+        let Some(idx) = Self::secondary_device_index(tab) else {
+            return;
+        };
+        let (min, max) = self.secondary_speed_bounds(tab);
+        let pct = self.secondary_devices[idx].speed_percent;
+        let level = secondary_speed_from_percent(u32::from(pct), min, max);
+        self.secondary_devices[idx].speed_level = level;
+        self.secondary_speed_slider.min = f64::from(min);
+        self.secondary_speed_slider.max = f64::from(max);
+        self.secondary_speed_slider.large_change = if max - min > 20 { 5.0 } else { 1.0 };
+        if self.secondary_speed_slider.debounce.is_drag_active() {
+            self.secondary_speed_slider.committed_value = level;
+        } else {
+            self.secondary_speed_slider.set_value_from_code(level);
+        }
+    }
+
+    pub fn drag_secondary_speed_to(&mut self, track_rect: DipRect, x: f32, now: Instant) -> f64 {
+        let draft = self.secondary_speed_slider.drag_to_x(track_rect, x, now);
+        let tab = self.editor.device_tab;
+        let (min, max) = self.secondary_speed_bounds(tab);
+        let percent = secondary_speed_to_percent(draft, min, max);
+        let mult = secondary_speed_preview_multiplier(percent);
+        if let Some(idx) = Self::secondary_device_index(tab) {
+            self.secondary_devices[idx].speed_level = draft;
+            self.secondary_devices[idx].speed_percent = percent;
+            self.secondary_devices[idx].speed = mult;
+        }
+        self.secondary_preview.speed = mult;
+        self.secondary_preview.invalidate_cached_frame();
+        draft
+    }
+
+    pub fn select_secondary_direction_by_index(&mut self, idx: usize) -> bool {
+        let tab = self.editor.device_tab;
+        let Some(dev_idx) = Self::secondary_device_index(tab) else {
+            return false;
+        };
+        let dirs = self.secondary_lighting_directions(tab);
+        let Some(&(direction, _)) = dirs.get(idx) else {
+            return false;
+        };
+        self.secondary_devices[dev_idx].direction = direction;
+        self.secondary_direction_popup_open = false;
+        self.secondary_direction_popup_scroll_y = 0.0;
+        self.pending_actions
+            .push(HwViewAction::SelectLightingDirection {
+                device: to_lighting_target(tab),
+                direction,
+            });
+        true
+    }
+
+    pub fn set_secondary_random_colors(&mut self, enabled: bool) {
+        let tab = self.editor.device_tab;
+        let Some(dev_idx) = Self::secondary_device_index(tab) else {
+            return;
+        };
+        self.secondary_devices[dev_idx].random_colors = enabled;
+        self.popup_motion
+            .sync_switch(0x4503, enabled, false, false, None, Instant::now());
+        self.pending_actions.push(HwViewAction::SetRandomColors {
+            device: to_lighting_target(tab),
+            enabled,
+        });
     }
 
     fn refresh_secondary_preview(&mut self) {
         let Some(idx) = Self::secondary_device_index(self.editor.device_tab) else {
             return;
         };
+        if self.editor.device_tab == LightingDeviceTab::CoverLogo {
+            self.secondary_preview.device_kind = if self.secondary_devices[idx].is_base_logo {
+                SecondaryDevicePreviewKind::BaseLogo
+            } else {
+                SecondaryDevicePreviewKind::CoverLogo
+            };
+        }
+        self.sync_secondary_speed_slider();
         let dev = &self.secondary_devices[idx];
         self.secondary_off = self.secondary_off_by_device[idx];
         let (is_follow_mode, software_id, fallback_mode) = match self.selected_secondary_mode(self.editor.device_tab) {
@@ -3660,7 +4056,7 @@ impl KeyboardLightingView {
 
     fn secondary_has_color(&self) -> bool {
         let tab = self.editor.device_tab;
-        Self::secondary_device_kind(tab)
+        self.secondary_device_kind(tab)
             .zip(self.selected_secondary_mode(tab))
             .is_some_and(|(kind, opt)| {
                 secondary_controls_visibility(kind, opt, self.secondary_preview.led_colors.len())
@@ -3669,7 +4065,7 @@ impl KeyboardLightingView {
     }
 
     fn current_secondary_show_brightness(&self) -> bool {
-        let Some(kind) = Self::secondary_device_kind(self.editor.device_tab) else {
+        let Some(kind) = self.secondary_device_kind(self.editor.device_tab) else {
             return true;
         };
         let Some(opt) = self.selected_secondary_mode(self.editor.device_tab) else {
@@ -3735,6 +4131,8 @@ impl KeyboardLightingView {
         self.secondary_mode_selected_index[dev_idx] = idx;
         self.secondary_mode_popup_open = false;
         self.secondary_mode_popup_scroll_y = 0.0;
+        self.secondary_direction_popup_open = false;
+        self.secondary_direction_popup_scroll_y = 0.0;
         self.secondary_off_by_device[dev_idx] = false;
         self.refresh_secondary_preview();
         self.pending_actions
@@ -3783,7 +4181,7 @@ impl KeyboardLightingView {
                         SecondaryDevicePreviewKind::TurboKey
                     ) | (
                         LightingDeviceTab::CoverLogo,
-                        SecondaryDevicePreviewKind::CoverLogo
+                        SecondaryDevicePreviewKind::CoverLogo | SecondaryDevicePreviewKind::BaseLogo
                     ) | (
                         LightingDeviceTab::LightBar,
                         SecondaryDevicePreviewKind::LightBar
@@ -3814,6 +4212,10 @@ impl KeyboardLightingView {
         }
         self.secondary_mode_popup_open = false;
         self.secondary_mode_popup_scroll_y = 0.0;
+        self.secondary_direction_popup_open = false;
+        self.secondary_direction_popup_scroll_y = 0.0;
+        self.direction_popup_open = false;
+        self.direction_popup_scroll_y = 0.0;
         self.last_anim_now_ms = None;
         self.anim_origin_ms = None;
         if let Some(idx) = Self::secondary_device_index(tab) {
@@ -3830,7 +4232,13 @@ impl KeyboardLightingView {
                 self.gallery_search.inner.focused = false;
                 let next_kind = match tab {
                     LightingDeviceTab::TurboKey => SecondaryDevicePreviewKind::TurboKey,
-                    LightingDeviceTab::CoverLogo => SecondaryDevicePreviewKind::CoverLogo,
+                    LightingDeviceTab::CoverLogo => {
+                        if self.secondary_devices[1].is_base_logo {
+                            SecondaryDevicePreviewKind::BaseLogo
+                        } else {
+                            SecondaryDevicePreviewKind::CoverLogo
+                        }
+                    }
                     LightingDeviceTab::LightBar => SecondaryDevicePreviewKind::LightBar,
                     LightingDeviceTab::Keyboard => unreachable!(),
                 };
@@ -4028,6 +4436,10 @@ impl KeyboardLightingView {
         self.gallery_anim_custom_ms_box.focused = false;
         self.secondary_mode_popup_open = false;
         self.secondary_mode_popup_scroll_y = 0.0;
+        self.secondary_direction_popup_open = false;
+        self.secondary_direction_popup_scroll_y = 0.0;
+        self.direction_popup_open = false;
+        self.direction_popup_scroll_y = 0.0;
         self.hovered_popup_index = None;
     }
 
@@ -4946,6 +5358,9 @@ impl HwViewSurface for KeyboardLightingView {
                         left_body_h += 10.0 + 30.0;
                     }
                     left_body_h += 10.0 + 22.0 + 30.0;
+                    if self.show_keyboard_direction_selector() {
+                        left_body_h += 10.0 + 30.0;
+                    }
                     if vis.show_speed_slider {
                         left_body_h += 8.0 + 22.0 + 30.0;
                     }
@@ -5024,6 +5439,21 @@ impl HwViewSurface for KeyboardLightingView {
                     self.secondary_brightness_slider.committed_value.round() as u8;
                 self.secondary_preview.brightness = i32::from(self.secondary_brightness_internal);
                 self.secondary_preview.invalidate_cached_frame();
+            }
+            Some(ActiveDrag::SecondarySpeed) => {
+                self.secondary_speed_slider.cancel_drag();
+                let tab = self.editor.device_tab;
+                if let Some(idx) = Self::secondary_device_index(tab) {
+                    let (min, max) = self.secondary_speed_bounds(tab);
+                    let committed = self.secondary_speed_slider.committed_value;
+                    let pct = secondary_speed_to_percent(committed, min, max);
+                    let mult = secondary_speed_preview_multiplier(pct);
+                    self.secondary_devices[idx].speed_level = committed;
+                    self.secondary_devices[idx].speed_percent = pct;
+                    self.secondary_devices[idx].speed = mult;
+                    self.secondary_preview.speed = mult;
+                    self.secondary_preview.invalidate_cached_frame();
+                }
             }
             Some(ActiveDrag::Speed) => self.speed_slider.cancel_drag(),
             Some(ActiveDrag::ColorWheel | ActiveDrag::AnimColorWheel) => {
@@ -5105,7 +5535,7 @@ impl HwViewSurface for KeyboardLightingView {
                     &mut children,
                     1503 + idx as u64,
                     device_tab_id(dev_tab),
-                    device_tab_label(dev_tab, ctx),
+                    self.resolved_device_tab_label(dev_tab, ctx),
                     UiaControlKind::TabItem,
                     to_px(tab_rect(dt_rect, idx, count)),
                     true,
@@ -5220,7 +5650,7 @@ impl HwViewSurface for KeyboardLightingView {
             if self.editor.device_tab == LightingDeviceTab::Keyboard {
                 ctx.tr(StringKey::Lighting)
             } else {
-                device_tab_label(self.editor.device_tab, ctx)
+                self.resolved_device_tab_label(self.editor.device_tab, ctx)
             },
             ctx.tr(if is_on {
                 StringKey::Enabled
@@ -5300,6 +5730,101 @@ impl HwViewSurface for KeyboardLightingView {
                         true,
                         None,
                         Some(self.demo_beat_enabled),
+                        None,
+                        None,
+                    );
+                }
+                if let Some(dir_combo) = kl.direction_combo {
+                    let dirs = self.keyboard_lighting_directions();
+                    let cur_label = dirs
+                        .iter()
+                        .find(|(d, _)| *d == self.keyboard_direction)
+                        .or_else(|| dirs.first())
+                        .map(|&(_, k)| ctx.tr(k).to_string());
+                    push_uia_node(
+                        store,
+                        root_id,
+                        &mut children,
+                        1525,
+                        self.keyboard_direction_automation_id(),
+                        ctx.tr(StringKey::Direction),
+                        UiaControlKind::ComboBox,
+                        to_px(dir_combo),
+                        true,
+                        cur_label,
+                        None,
+                        None,
+                        None,
+                    );
+                }
+            } else {
+                let sl = self.secondary_layout(bounds, content_y);
+                if let Some(st) = sl.speed_track {
+                    let (min, max) = self.secondary_speed_bounds(self.editor.device_tab);
+                    let draft = self.secondary_speed_slider.draft_value;
+                    push_uia_node(
+                        store,
+                        root_id,
+                        &mut children,
+                        1526,
+                        "Lighting.SliderSecondarySpeed",
+                        ctx.tr(StringKey::Animation_Speed),
+                        UiaControlKind::Slider,
+                        to_px(st),
+                        true,
+                        Some(format!("{draft:.0}")),
+                        None,
+                        Some(UiaRangeState {
+                            value: draft,
+                            min: f64::from(min),
+                            max: f64::from(max),
+                            small_change: 1.0,
+                            large_change: 1.0,
+                        }),
+                        None,
+                    );
+                }
+                if let Some(dc) = sl.direction_combo {
+                    let dirs = self.secondary_lighting_directions(self.editor.device_tab);
+                    let cur_dir = Self::secondary_device_index(self.editor.device_tab)
+                        .map(|idx| self.secondary_devices[idx].direction)
+                        .unwrap_or(1);
+                    let cur_label = dirs
+                        .iter()
+                        .find(|(d, _)| *d == cur_dir)
+                        .or_else(|| dirs.first())
+                        .map(|&(_, k)| ctx.tr(k).to_string());
+                    push_uia_node(
+                        store,
+                        root_id,
+                        &mut children,
+                        1527,
+                        "Lighting.ComboSecondaryDirection",
+                        ctx.tr(StringKey::Direction),
+                        UiaControlKind::ComboBox,
+                        to_px(dc),
+                        true,
+                        cur_label,
+                        None,
+                        None,
+                        None,
+                    );
+                }
+                if let Some(rr) = sl.random_colors_row {
+                    let checked = Self::secondary_device_index(self.editor.device_tab)
+                        .is_some_and(|idx| self.secondary_devices[idx].random_colors);
+                    push_uia_node(
+                        store,
+                        root_id,
+                        &mut children,
+                        1528,
+                        "Lighting.SwitchSecondaryRandomColors",
+                        ctx.tr(StringKey::Random_colors),
+                        UiaControlKind::CheckBox,
+                        to_px(rr),
+                        true,
+                        None,
+                        Some(checked),
                         None,
                         None,
                     );
@@ -5558,7 +6083,7 @@ impl HwViewSurface for KeyboardLightingView {
             let labels: Vec<String> = self
                 .available_devices
                 .iter()
-                .map(|&tab| device_tab_label(tab, ctx).to_string())
+                .map(|&tab| self.resolved_device_tab_label(tab, ctx).to_string())
                 .collect();
             let mut dt = SegmentedTabs::lighting_device_tabs(labels);
             dt.selected_index = self
@@ -5797,6 +6322,35 @@ impl HwViewSurface for KeyboardLightingView {
                         theme,
                         loc,
                     )?;
+                    let kbd_dirs = self.keyboard_lighting_directions();
+                    let kbd_dir_items: Vec<String> = kbd_dirs
+                        .iter()
+                        .map(|&(_, k)| ctx.tr(k).to_string())
+                        .collect();
+                    let kbd_dir_sel = kbd_dirs
+                        .iter()
+                        .position(|(d, _)| *d == self.keyboard_direction)
+                        .unwrap_or(0);
+                    let kbd_dir_id = self.keyboard_direction_automation_id();
+                    if let (Some(dr), Some(dc)) = (layout.direction_row, layout.direction_combo) {
+                        let mut dir_dd = SettingDropdownRow {
+                            title: ctx.tr(StringKey::Direction).to_string(),
+                            state_text: kbd_dir_items
+                                .get(kbd_dir_sel)
+                                .cloned()
+                                .unwrap_or_else(|| ctx.tr(StringKey::Right).to_string()),
+                            is_overridden: false,
+                            items: kbd_dir_items.clone(),
+                            selected_index: kbd_dir_sel,
+                            min_dropdown_width: dc.width,
+                            popup_open: self.direction_popup_open,
+                            can_reset: false,
+                            state: Default::default(),
+                            automation_id: kbd_dir_id.to_string(),
+                        };
+                        dir_dd.state.hovered = self.hovered_id == Some(kbd_dir_id);
+                        dir_dd.draw(canvas, dr, theme, loc)?;
+                    }
                     if let (Some(sh), Some(st)) = (layout.speed_header, layout.speed_track) {
                         let mut s_slider = self.speed_slider.clone();
                         s_slider.title = ctx.tr(StringKey::Animation_Speed).to_string();
@@ -5972,6 +6526,27 @@ impl HwViewSurface for KeyboardLightingView {
                             self.hovered_popup_index,
                             theme,
                             loc,
+                            progress,
+                        )?;
+                    } else if self.direction_popup_open
+                        && let Some(dc) = layout.direction_combo
+                    {
+                        let popup = preysense_ui::controls::DropdownPopup::compute(
+                            dc,
+                            bounds,
+                            SpacingTokens::TITLE_BAR_HEIGHT,
+                            dc.width.max(175.0),
+                            kbd_dir_items.len(),
+                            self.direction_popup_scroll_y,
+                        );
+                        let progress = self.popup_motion.popup_progress(0x3303, true);
+                        popup.draw_animated(
+                            canvas,
+                            theme,
+                            loc,
+                            &kbd_dir_items,
+                            Some(kbd_dir_sel),
+                            self.hovered_popup_index,
                             progress,
                         )?;
                     } else if self.typing_overlay_popup_open
@@ -7092,7 +7667,7 @@ impl HwViewSurface for KeyboardLightingView {
             let preview_card = sec_layout.preview_card;
             canvas.fill_rounded_rect(preview_card, RadiiTokens::CARD, theme.card_bg)?;
 
-            let device_title = device_tab_label(self.editor.device_tab, ctx);
+            let device_title = self.resolved_device_tab_label(self.editor.device_tab, ctx);
             let header_icon_rect = DipRect::new(
                 sec_layout.header_row.x,
                 sec_layout.header_row.center_y() - 7.5,
@@ -7234,6 +7809,71 @@ impl HwViewSurface for KeyboardLightingView {
                     loc,
                 )?;
             }
+            if let (Some(sh), Some(st)) = (sec_layout.speed_header, sec_layout.speed_track) {
+                let mut spd_slider = self.secondary_speed_slider.clone();
+                spd_slider.title = ctx.tr(StringKey::Animation_Speed).to_string();
+                spd_slider.state.hovered = self.hovered_id == Some("Lighting.SliderSecondarySpeed");
+                spd_slider.state.pressed = self.active_drag == Some(ActiveDrag::SecondarySpeed);
+                spd_slider.draw(canvas, sh, st, theme, loc)?;
+            }
+            let sec_dirs = self.secondary_lighting_directions(self.editor.device_tab);
+            let sec_dir_items: Vec<String> = sec_dirs
+                .iter()
+                .map(|&(_, k)| ctx.tr(k).to_string())
+                .collect();
+            let sec_dir_cur = Self::secondary_device_index(self.editor.device_tab)
+                .map(|idx| self.secondary_devices[idx].direction)
+                .unwrap_or(1);
+            let sec_dir_sel = sec_dirs
+                .iter()
+                .position(|(d, _)| *d == sec_dir_cur)
+                .unwrap_or(0);
+            if let (Some(dr), Some(dc)) = (sec_layout.direction_row, sec_layout.direction_combo) {
+                let mut dir_dd = SettingDropdownRow {
+                    title: ctx.tr(StringKey::Direction).to_string(),
+                    state_text: sec_dir_items
+                        .get(sec_dir_sel)
+                        .cloned()
+                        .unwrap_or_else(|| ctx.tr(StringKey::Right).to_string()),
+                    is_overridden: false,
+                    items: sec_dir_items.clone(),
+                    selected_index: sec_dir_sel,
+                    min_dropdown_width: dc.width,
+                    popup_open: self.secondary_direction_popup_open,
+                    can_reset: false,
+                    state: Default::default(),
+                    automation_id: "Lighting.ComboSecondaryDirection".to_string(),
+                };
+                dir_dd.state.hovered = self.hovered_id == Some("Lighting.ComboSecondaryDirection");
+                dir_dd.draw(canvas, dr, theme, loc)?;
+            }
+            if let Some(rand_rect) = sec_layout.random_colors_row {
+                let checked = Self::secondary_device_index(self.editor.device_tab)
+                    .is_some_and(|idx| self.secondary_devices[idx].random_colors);
+                let rand_sw = SettingSwitchRow {
+                    title: ctx.tr(StringKey::Random_colors).to_string(),
+                    icon_key: None,
+                    warning_tooltip: None,
+                    switch: RectangularSwitch {
+                        checked,
+                        on_text: None,
+                        off_text: None,
+                        state: InteractionState {
+                            hovered: self.hovered_id == Some("Lighting.SwitchSecondaryRandomColors"),
+                            ..Default::default()
+                        },
+                        automation_id: "Lighting.SwitchSecondaryRandomColors".to_string(),
+                    },
+                };
+                rand_sw.draw_with_motion(
+                    canvas,
+                    rand_rect,
+                    theme,
+                    loc,
+                    &self.popup_motion,
+                    0x4503,
+                )?;
+            }
             if let Some(sync_rect) = sec_layout.sync_leds_row {
                 let sync_sw = SettingSwitchRow {
                     title: ctx.tr(StringKey::Sync_All_LEDs).to_string(),
@@ -7296,6 +7936,28 @@ impl HwViewSurface for KeyboardLightingView {
                     self.hovered_popup_index,
                     progress,
                 )?;
+            } else if self.secondary_direction_popup_open
+                && !sec_dir_items.is_empty()
+                && let Some(dc) = sec_layout.direction_combo
+            {
+                let popup = preysense_ui::controls::DropdownPopup::compute(
+                    dc,
+                    bounds,
+                    SpacingTokens::TITLE_BAR_HEIGHT,
+                    dc.width.max(175.0),
+                    sec_dir_items.len(),
+                    self.secondary_direction_popup_scroll_y,
+                );
+                let progress = self.popup_motion.popup_progress(0x3322, true);
+                popup.draw_animated(
+                    canvas,
+                    theme,
+                    loc,
+                    &sec_dir_items,
+                    Some(sec_dir_sel),
+                    self.hovered_popup_index,
+                    progress,
+                )?;
             }
         }
         Ok(())
@@ -7310,13 +7972,15 @@ impl HwViewSurface for KeyboardLightingView {
         }
         let popup_open = self.effect_popup_open
             || self.preset_popup_open
+            || self.direction_popup_open
             || self.typing_overlay_popup_open
             || self.anim_picker_open
             || self.anim_doc_menu_open
             || self.anim_frame_menu_open
             || self.anim_music_popup_open
             || self.anim_typing_popup_open
-            || self.secondary_mode_popup_open;
+            || self.secondary_mode_popup_open
+            || self.secondary_direction_popup_open;
         if popup_open {
             return false;
         }
@@ -7390,6 +8054,7 @@ impl HwViewSurface for KeyboardLightingView {
         }
         if self.effect_popup_open
             || self.preset_popup_open
+            || self.direction_popup_open
             || self.typing_overlay_popup_open
             || self.anim_picker_open
             || self.anim_doc_menu_open
@@ -7397,6 +8062,7 @@ impl HwViewSurface for KeyboardLightingView {
             || self.anim_music_popup_open
             || self.anim_typing_popup_open
             || self.secondary_mode_popup_open
+            || self.secondary_direction_popup_open
             || self.gallery_anim_menu_open
         {
             return Some(CursorKind::Arrow);
@@ -7548,6 +8214,14 @@ impl HwViewSurface for KeyboardLightingView {
                     self.drag_secondary_brightness_to(sec.brightness_track, pt.x, now);
                     return true;
                 }
+                ActiveDrag::SecondarySpeed => {
+                    let sec = self.secondary_layout(bounds, content_top);
+                    if let Some(st) = sec.speed_track {
+                        self.drag_secondary_speed_to(st, pt.x, now);
+                        return true;
+                    }
+                    return false;
+                }
                 ActiveDrag::GalleryScrollbar => {
                     let gl = self.gallery_layout(bounds, content_top, ctx);
                     self.gallery_scroll.viewport_height = gl.viewport.height;
@@ -7647,6 +8321,50 @@ impl HwViewSurface for KeyboardLightingView {
                 sec.mode_combo.width.max(200.0),
                 count,
                 self.secondary_mode_popup_scroll_y,
+            );
+            let next_idx = popup.hit(pt);
+            if next_idx != self.hovered_popup_index {
+                self.hovered_popup_index = next_idx;
+                return true;
+            }
+            return false;
+        }
+        if self.direction_popup_open {
+            let layout = self.lighting_card_layout(bounds, content_top);
+            let Some(dc) = layout.direction_combo else {
+                return false;
+            };
+            let count = self.keyboard_lighting_directions().len();
+            let popup = preysense_ui::controls::DropdownPopup::compute(
+                dc,
+                bounds,
+                SpacingTokens::TITLE_BAR_HEIGHT,
+                dc.width.max(175.0),
+                count,
+                self.direction_popup_scroll_y,
+            );
+            let next_idx = popup.hit(pt);
+            if next_idx != self.hovered_popup_index {
+                self.hovered_popup_index = next_idx;
+                return true;
+            }
+            return false;
+        }
+        if self.secondary_direction_popup_open {
+            let sec = self.secondary_layout(bounds, content_top);
+            let Some(dc) = sec.direction_combo else {
+                return false;
+            };
+            let count = self
+                .secondary_lighting_directions(self.editor.device_tab)
+                .len();
+            let popup = preysense_ui::controls::DropdownPopup::compute(
+                dc,
+                bounds,
+                SpacingTokens::TITLE_BAR_HEIGHT,
+                dc.width.max(175.0),
+                count,
+                self.secondary_direction_popup_scroll_y,
             );
             let next_idx = popup.hit(pt);
             if next_idx != self.hovered_popup_index {
@@ -7831,6 +8549,8 @@ impl HwViewSurface for KeyboardLightingView {
                                 next_hover = Some("Lighting.ComboPresetStatic");
                             } else if layout.brightness_track.contains(pt) {
                                 next_hover = Some("Lighting.SliderRgbBrightness");
+                            } else if layout.direction_combo.is_some_and(|r| r.contains(pt)) {
+                                next_hover = Some(self.keyboard_direction_automation_id());
                             } else if layout.speed_track.is_some_and(|r| r.contains(pt)) {
                                 next_hover = Some("Lighting.SliderKbdAnimSpeed");
                             } else if layout.typing_combo.is_some_and(|r| r.contains(pt)) {
@@ -8002,6 +8722,12 @@ impl HwViewSurface for KeyboardLightingView {
                     && sec.brightness_track.contains(pt)
                 {
                     next_hover = Some("Lighting.SliderSecondaryBrightness");
+                } else if sec.speed_track.is_some_and(|r| r.contains(pt)) {
+                    next_hover = Some("Lighting.SliderSecondarySpeed");
+                } else if sec.direction_combo.is_some_and(|r| r.contains(pt)) {
+                    next_hover = Some("Lighting.ComboSecondaryDirection");
+                } else if sec.random_colors_row.is_some_and(|r| r.contains(pt)) {
+                    next_hover = Some("Lighting.SwitchSecondaryRandomColors");
                 } else if sec.sync_leds_row.is_some_and(|r| r.contains(pt)) {
                     next_hover = Some("Lighting.SwitchSyncAllLeds");
                 } else if sec.gradient_btn.is_some_and(|r| r.contains(pt)) {
@@ -8272,6 +8998,58 @@ impl HwViewSurface for KeyboardLightingView {
             } else {
                 self.secondary_mode_popup_open = false;
                 self.secondary_mode_popup_scroll_y = 0.0;
+            }
+            self.hovered_popup_index = None;
+            return true;
+        }
+        if self.direction_popup_open {
+            let layout = self.lighting_card_layout(bounds, content_top);
+            if let Some(dc) = layout.direction_combo {
+                let count = self.keyboard_lighting_directions().len();
+                let popup = preysense_ui::controls::DropdownPopup::compute(
+                    dc,
+                    bounds,
+                    SpacingTokens::TITLE_BAR_HEIGHT,
+                    dc.width.max(175.0),
+                    count,
+                    self.direction_popup_scroll_y,
+                );
+                if let Some(idx) = popup.hit(pt) {
+                    let _ = self.select_keyboard_direction_by_index(idx);
+                } else {
+                    self.direction_popup_open = false;
+                    self.direction_popup_scroll_y = 0.0;
+                }
+            } else {
+                self.direction_popup_open = false;
+                self.direction_popup_scroll_y = 0.0;
+            }
+            self.hovered_popup_index = None;
+            return true;
+        }
+        if self.secondary_direction_popup_open {
+            let sec = self.secondary_layout(bounds, content_top);
+            if let Some(dc) = sec.direction_combo {
+                let count = self
+                    .secondary_lighting_directions(self.editor.device_tab)
+                    .len();
+                let popup = preysense_ui::controls::DropdownPopup::compute(
+                    dc,
+                    bounds,
+                    SpacingTokens::TITLE_BAR_HEIGHT,
+                    dc.width.max(175.0),
+                    count,
+                    self.secondary_direction_popup_scroll_y,
+                );
+                if let Some(idx) = popup.hit(pt) {
+                    let _ = self.select_secondary_direction_by_index(idx);
+                } else {
+                    self.secondary_direction_popup_open = false;
+                    self.secondary_direction_popup_scroll_y = 0.0;
+                }
+            } else {
+                self.secondary_direction_popup_open = false;
+                self.secondary_direction_popup_scroll_y = 0.0;
             }
             self.hovered_popup_index = None;
             return true;
@@ -8565,6 +9343,29 @@ impl HwViewSurface for KeyboardLightingView {
                 self.drag_secondary_brightness_to(sec.brightness_track, pt.x, Instant::now());
                 return true;
             }
+            if let Some(st) = sec.speed_track
+                && st.contains(pt)
+            {
+                self.active_drag = Some(ActiveDrag::SecondarySpeed);
+                self.drag_secondary_speed_to(st, pt.x, Instant::now());
+                return true;
+            }
+            if let Some(dc) = sec.direction_combo
+                && dc.contains(pt)
+            {
+                self.close_all_popups();
+                self.secondary_direction_popup_open = true;
+                self.secondary_direction_popup_scroll_y = 0.0;
+                self.popup_motion
+                    .trigger_popup_open(0x3322, true, Instant::now());
+                return true;
+            }
+            if sec.random_colors_row.is_some_and(|r| r.contains(pt)) {
+                let cur = Self::secondary_device_index(self.editor.device_tab)
+                    .is_some_and(|idx| self.secondary_devices[idx].random_colors);
+                self.set_secondary_random_colors(!cur);
+                return true;
+            }
             if sec.off_btn.contains(pt) {
                 let next = !self.is_current_device_off();
                 self.set_device_off(next);
@@ -8664,6 +9465,16 @@ impl HwViewSurface for KeyboardLightingView {
                 if layout.brightness_track.contains(pt) {
                     self.active_drag = Some(ActiveDrag::KeyboardBrightness);
                     self.drag_keyboard_brightness_to(layout.brightness_track, pt.x, Instant::now());
+                    return true;
+                }
+                if let Some(dc) = layout.direction_combo
+                    && dc.contains(pt)
+                {
+                    self.close_all_popups();
+                    self.direction_popup_open = true;
+                    self.direction_popup_scroll_y = 0.0;
+                    self.popup_motion
+                        .trigger_popup_open(0x3303, true, Instant::now());
                     return true;
                 }
                 if let Some(st) = layout.speed_track
@@ -9202,6 +10013,26 @@ impl HwViewSurface for KeyboardLightingView {
                     }
                     return true;
                 }
+                ActiveDrag::SecondarySpeed => {
+                    if let Some(val) = self.secondary_speed_slider.end_drag() {
+                        let tab = self.editor.device_tab;
+                        let (min, max) = self.secondary_speed_bounds(tab);
+                        let speed = secondary_speed_to_percent(val, min, max);
+                        let mult = secondary_speed_preview_multiplier(speed);
+                        if let Some(idx) = Self::secondary_device_index(tab) {
+                            self.secondary_devices[idx].speed_level = val;
+                            self.secondary_devices[idx].speed_percent = speed;
+                            self.secondary_devices[idx].speed = mult;
+                        }
+                        self.secondary_preview.speed = mult;
+                        self.secondary_preview.invalidate_cached_frame();
+                        self.pending_actions.push(HwViewAction::SetLightingSpeed {
+                            device: to_lighting_target(tab),
+                            speed,
+                        });
+                    }
+                    return true;
+                }
                 ActiveDrag::GalleryScrollbar => {
                     self.gallery_scrollbar_dragging = false;
                     self.gallery_scrollbar_drag_offset = 0.0;
@@ -9329,6 +10160,56 @@ impl HwViewSurface for KeyboardLightingView {
             }
             return false;
         }
+        if self.direction_popup_open {
+            let (_, _, _, content_top) = self.nav_geometry(bounds);
+            let layout = self.lighting_card_layout(bounds, content_top);
+            if let Some(dc) = layout.direction_combo {
+                let count = self.keyboard_lighting_directions().len();
+                let popup = preysense_ui::controls::DropdownPopup::compute(
+                    dc,
+                    bounds,
+                    SpacingTokens::TITLE_BAR_HEIGHT,
+                    dc.width.max(175.0),
+                    count,
+                    self.direction_popup_scroll_y,
+                );
+                if popup.rect.contains(pt) && popup.max_scroll() > 0.5 {
+                    let next = (self.direction_popup_scroll_y
+                        - delta_notches * popup.item_height * 2.0)
+                        .clamp(0.0, popup.max_scroll());
+                    let changed = (next - self.direction_popup_scroll_y).abs() > 0.1;
+                    self.direction_popup_scroll_y = next;
+                    return changed;
+                }
+            }
+            return false;
+        }
+        if self.secondary_direction_popup_open {
+            let (_, _, _, content_top) = self.nav_geometry(bounds);
+            let sec = self.secondary_layout(bounds, content_top);
+            if let Some(dc) = sec.direction_combo {
+                let count = self
+                    .secondary_lighting_directions(self.editor.device_tab)
+                    .len();
+                let popup = preysense_ui::controls::DropdownPopup::compute(
+                    dc,
+                    bounds,
+                    SpacingTokens::TITLE_BAR_HEIGHT,
+                    dc.width.max(175.0),
+                    count,
+                    self.secondary_direction_popup_scroll_y,
+                );
+                if popup.rect.contains(pt) && popup.max_scroll() > 0.5 {
+                    let next = (self.secondary_direction_popup_scroll_y
+                        - delta_notches * popup.item_height * 2.0)
+                        .clamp(0.0, popup.max_scroll());
+                    let changed = (next - self.secondary_direction_popup_scroll_y).abs() > 0.1;
+                    self.secondary_direction_popup_scroll_y = next;
+                    return changed;
+                }
+            }
+            return false;
+        }
         if self.editor.device_tab == LightingDeviceTab::Keyboard
             && self.editor.workspace_tab == LightingWorkspaceTab::Animations
             && !self.editor.frames.is_empty()
@@ -9399,10 +10280,12 @@ impl HwViewSurface for KeyboardLightingView {
         if vk == 0x1B
             && (self.effect_popup_open
                 || self.preset_popup_open
+                || self.direction_popup_open
                 || self.typing_overlay_popup_open
                 || self.overlay_settings_popup_open
                 || self.gallery_anim_menu_open
                 || self.secondary_mode_popup_open
+                || self.secondary_direction_popup_open
                 || self.anim_picker_open
                 || self.anim_doc_menu_open
                 || self.anim_frame_menu_open
@@ -12098,5 +12981,219 @@ mod tests {
             assert!(view.overlay_manual_colors_disabled());
             assert!(!view.commit_overlay_hex_input());
         }
+    }
+
+    #[test]
+    fn base_logo_preserves_identity_and_primary_color_on_breathing_unlike_cover_logo() {
+        use preysense_lighting::transports::LightingDeviceInfo;
+        let ctx = HwViewContext::default();
+        let mut view = KeyboardLightingView::new(0, true);
+        view.set_available_devices(vec![
+            LightingDeviceTab::Keyboard,
+            LightingDeviceTab::CoverLogo,
+        ]);
+
+        // Regular Cover Logo hides color editor on non-static modes like Breathing.
+        let cover = LightingDeviceInfo {
+            id: "ec-cover-logo".into(),
+            name: "Cover Logo".into(),
+            kind: "Logo".into(),
+            leds: vec![],
+            details: String::new(),
+            modes: preysense_lighting::build_ec_logo_modes(),
+        };
+        view.set_secondary_device(LightingDeviceTab::CoverLogo, &cover);
+        view.select_device_tab(LightingDeviceTab::CoverLogo);
+        assert!(!view.secondary_devices[1].is_base_logo);
+        assert_eq!(
+            view.secondary_preview.device_kind,
+            SecondaryDevicePreviewKind::CoverLogo
+        );
+        assert_eq!(
+            view.resolved_device_tab_label(LightingDeviceTab::CoverLogo, &ctx),
+            ctx.tr(StringKey::Cover_Logo)
+        );
+        let static_idx = view
+            .secondary_mode_options_for(LightingDeviceTab::CoverLogo)
+            .iter()
+            .position(|o| o.label == "Static")
+            .unwrap();
+        let breathing_idx = view
+            .secondary_mode_options_for(LightingDeviceTab::CoverLogo)
+            .iter()
+            .position(|o| o.label == "Breathing")
+            .unwrap();
+        view.select_secondary_mode_by_index(static_idx);
+        assert!(view.secondary_has_color());
+        view.select_secondary_mode_by_index(breathing_idx);
+        assert!(!view.secondary_has_color());
+
+        // Base Logo preserves is_base_logo, BaseLogo preview kind, label, and Breathing color.
+        let base = LightingDeviceInfo {
+            id: "ec-base-logo".into(),
+            name: "Base Logo".into(),
+            kind: "Logo".into(),
+            leds: vec![],
+            details: String::new(),
+            modes: preysense_lighting::build_ec_logo_modes(),
+        };
+        view.set_secondary_device(LightingDeviceTab::CoverLogo, &base);
+        assert!(view.secondary_devices[1].is_base_logo);
+        assert_eq!(
+            view.secondary_preview.device_kind,
+            SecondaryDevicePreviewKind::BaseLogo
+        );
+        assert_eq!(
+            view.resolved_device_tab_label(LightingDeviceTab::CoverLogo, &ctx),
+            ctx.tr(StringKey::Base_Logo)
+        );
+        let base_breathing_idx = view
+            .secondary_mode_options_for(LightingDeviceTab::CoverLogo)
+            .iter()
+            .position(|o| o.label == "Breathing")
+            .unwrap();
+        view.select_secondary_mode_by_index(base_breathing_idx);
+        assert!(view.secondary_has_color());
+        assert!(view.is_current_device_power_on());
+    }
+
+    #[test]
+    fn keyboard_direction_selector_gates_on_flags_and_emits_action() {
+        let ctx = HwViewContext::default();
+        let mut view = KeyboardLightingView::new(4, true);
+        view.set_hardware_effects(vec![
+            ("hw:1".into(), "Breathing".into(), true),
+            ("hw:3".into(), "Wave".into(), false),
+            ("hw:4".into(), "Shifting".into(), false),
+        ]);
+        let idx_of = |v: &KeyboardLightingView, id: &str| {
+            v.effect_choices().iter().position(|(k, _, _)| k == id).unwrap()
+        };
+
+        // Fallback flags match C# HW:3 (0x06 -> L/R/U/D) and HW:4 (0x02 -> L/R).
+        view.select_effect_by_index(idx_of(&view, "hw:1"));
+        assert!(!view.show_keyboard_direction_selector());
+        view.select_effect_by_index(idx_of(&view, "hw:3"));
+        assert!(view.show_keyboard_direction_selector());
+        assert_eq!(view.keyboard_lighting_directions().len(), 4);
+        let bounds = view.effective_bounds(&ctx);
+        let layout = view.lighting_card_layout(bounds, view.nav_geometry(bounds).3);
+        assert!(layout.direction_row.is_some());
+        assert!(layout.direction_combo.is_some());
+
+        view.drain_actions();
+        assert!(view.select_keyboard_direction_by_index(2)); // Up = 2
+        assert_eq!(view.keyboard_direction, 2);
+        assert_eq!(
+            view.drain_actions(),
+            [HwViewAction::SelectLightingDirection {
+                device: LightingTargetDevice::Keyboard,
+                direction: 2,
+            }]
+        );
+
+        view.select_effect_by_index(idx_of(&view, "hw:4"));
+        assert!(view.show_keyboard_direction_selector());
+        assert_eq!(view.keyboard_lighting_directions().len(), 2);
+
+        // Explicit discovered direction_flags = 0 overrides fallback.
+        view.set_hardware_effect_direction_flags([("hw:3".to_string(), 0), ("hw:4".to_string(), 0x08)]);
+        assert_eq!(
+            view.keyboard_lighting_directions(),
+            vec![(4, StringKey::Horizontal), (5, StringKey::Vertical)]
+        );
+        view.select_effect_by_index(idx_of(&view, "hw:3"));
+        assert!(!view.show_keyboard_direction_selector());
+    }
+
+    #[test]
+    fn secondary_speed_direction_and_random_colors_layout_and_emit() {
+        use preysense_lighting::transports::{LightingDeviceInfo, LightingModeInfo};
+        let ctx = HwViewContext::default();
+        let mut view = KeyboardLightingView::new(0, true);
+        let tab = LightingDeviceTab::TurboKey;
+        view.set_available_devices(vec![LightingDeviceTab::Keyboard, tab]);
+        let info = LightingDeviceInfo {
+            id: "turbo".into(),
+            name: "Mode Key".into(),
+            kind: "Hotkey".into(),
+            leds: vec![],
+            details: String::new(),
+            modes: vec![LightingModeInfo {
+                value: 7,
+                name: "Wave".into(),
+                supports_speed: true,
+                supports_color: true,
+                supports_random_colors: true,
+                speed_min: 1,
+                speed_max: 9,
+                direction_flags: 0x06,
+                default_direction: 1,
+            }],
+        };
+        view.set_secondary_device(tab, &info);
+        view.select_device_tab(tab);
+        let wave_idx = view
+            .secondary_mode_options_for(tab)
+            .iter()
+            .position(|o| o.value == 7)
+            .unwrap();
+        view.select_secondary_mode_by_index(wave_idx);
+
+        assert!(view.show_secondary_speed());
+        assert!(view.show_secondary_direction());
+        assert!(view.show_secondary_random_colors());
+        assert_eq!(view.secondary_speed_slider.min, 1.0);
+        assert_eq!(view.secondary_speed_slider.max, 9.0);
+
+        let bounds = view.effective_bounds(&ctx);
+        let sec = view.secondary_layout(bounds, view.nav_geometry(bounds).3);
+        let st = sec.speed_track.expect("speed track visible");
+        let dr = sec.direction_row.expect("direction row visible");
+        let dc = sec.direction_combo.expect("direction combo visible");
+        let rr = sec.random_colors_row.expect("random colors row visible");
+        assert!(sec.brightness_track.bottom() < st.y);
+        assert!(st.bottom() < dr.y);
+        assert!(dr.bottom() < rr.y);
+        assert!(rr.bottom() <= sec.controls_card.bottom() - SpacingTokens::CARD_PADDING + 0.5);
+
+        // Speed drag + release emits SetLightingSpeed for TurboKey.
+        view.drain_actions();
+        let down = DipPoint::new(st.right() - 1.0, st.center_y());
+        assert!(view.handle_pointer_down(down, MouseButton::Left, bounds, &ctx));
+        assert!(view.handle_pointer_up(down, MouseButton::Left, bounds, &ctx));
+        assert_eq!(
+            view.drain_actions(),
+            [HwViewAction::SetLightingSpeed {
+                device: LightingTargetDevice::TurboKey,
+                speed: 100,
+            }]
+        );
+
+        // Direction click opens popup and selection emits SelectLightingDirection.
+        let dc_pt = DipPoint::new(dc.center_x(), dc.center_y());
+        assert!(view.handle_pointer_down(dc_pt, MouseButton::Left, bounds, &ctx));
+        assert!(view.secondary_direction_popup_open);
+        assert!(view.select_secondary_direction_by_index(3)); // Down = 3
+        assert!(!view.secondary_direction_popup_open);
+        assert_eq!(
+            view.drain_actions(),
+            [HwViewAction::SelectLightingDirection {
+                device: LightingTargetDevice::TurboKey,
+                direction: 3,
+            }]
+        );
+
+        // Random Colors switch click emits SetRandomColors for TurboKey.
+        let rr_pt = DipPoint::new(rr.center_x(), rr.center_y());
+        assert!(view.handle_pointer_down(rr_pt, MouseButton::Left, bounds, &ctx));
+        assert!(view.secondary_devices[0].random_colors);
+        assert_eq!(
+            view.drain_actions(),
+            [HwViewAction::SetRandomColors {
+                device: LightingTargetDevice::TurboKey,
+                enabled: true,
+            }]
+        );
     }
 }

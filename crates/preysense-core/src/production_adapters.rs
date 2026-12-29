@@ -28,7 +28,9 @@ use preysense_driver::driver_abi::{
     CpuDriverBackend, DriverBackend, DriverDeviceOps, IOCTL_PORT_READ, IOCTL_PORT_WRITE,
     IteChipInfo, PhysicalMemoryByteAccess as DriverPhysMemAccess,
 };
-use preysense_driver::eram::{read_it5570_xram_byte, read_it5570_xram_bytes};
+use preysense_driver::eram::{
+    ERAM_PHN16_71_BASE, read_it5570_xram_byte, read_it5570_xram_bytes,
+};
 use preysense_gpu::nvml::{
     NVML_FI_DEV_POWER_AVERAGE, NVML_FI_DEV_POWER_CURRENT_LIMIT, NVML_FI_DEV_POWER_DEFAULT_LIMIT,
     NVML_FI_DEV_POWER_INSTANT, NVML_FI_DEV_POWER_MAX_LIMIT, NVML_FI_DEV_POWER_MIN_LIMIT,
@@ -69,15 +71,19 @@ use preysense_platform::windows::Win32::System::Services::{
 use preysense_platform::windows_core::PCWSTR;
 use serde_json::{Value, json};
 
+use crate::cpu::adapter_power_limit::PhysicalMemoryByteAccess as CorePhysMemAccess;
 use crate::diagnostics::zpc_validation::{
     ZPC_EXPECTED_CHIP_ID, ZPC_FAN_STAGE_ADDRESS, ZPC_FANM_ADDRESS, ZPC_SNAPSHOT_SIZE_BYTES,
     ZPC_TABLE_BASE_ADDRESS, ZPC_VARIANT_SELECTOR_ADDRESS, ZpcByteWriteStep, ZpcProbeSnapshot,
+};
+use crate::diagnostics::{
+    PhysicalMemoryByteAccess as DiagPhysMemAccess, has_predator_signature_for_telemetry,
 };
 use crate::fans::controllers::{
     CompassFanTableCompiler, DirectEcBoostWmiAdapter, NativeEcFanTableController,
     ZpcFanTableCompiler,
 };
-use crate::fans::coordinator::FanHardwareAdapter;
+use crate::fans::coordinator::{EtronFanAdapter, FanHardwareAdapter};
 use crate::fans::discovery_controller::{
     DiscoveryEcTransport, DiscoveryFirmwareFanController, DiscoverySnapshot,
 };
@@ -4297,6 +4303,265 @@ impl FanHardwareAdapter for LiveDiscoveryFanAdapter {
     ) -> bool {
         false
     }
+}
+
+/// Strictly lazy live Etron (`PH16-72 eTron_RTX ZGWB-E EC 1.05`) adapter matching C#
+/// `EtronFanAdapter.cs`. ZGWB-E owns its firmware table: table writes remain strictly disabled;
+/// only `EFN1`/`EFN2` headroom boost bytes and live `0x054E & 3` cooling-group qualification are
+/// exposed. Performs ZERO hardware I/O on construction.
+pub struct LiveEtronFanAdapter {
+    identity: FanReferenceIdentity,
+    get_driver: DriverResolver,
+    try_get_power_mode: PowerModeReader,
+    state: Mutex<EtronAdapterState>,
+}
+
+#[derive(Debug, Default)]
+struct EtronAdapterState {
+    qualified_driver_ptr: usize,
+    qualified_group: Option<i32>,
+    active_mode: Option<u8>,
+}
+
+struct EtronDriverMem<'a>(&'a DriverBackend);
+
+impl DiagPhysMemAccess for EtronDriverMem<'_> {
+    fn read_physical_byte(&self, address: u64) -> Option<u8> {
+        DriverPhysMemAccess::read_physical_byte(self.0, address)
+    }
+}
+
+impl fmt::Debug for LiveEtronFanAdapter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LiveEtronFanAdapter")
+            .field("identity", &self.identity)
+            .finish_non_exhaustive()
+    }
+}
+
+impl LiveEtronFanAdapter {
+    pub fn new(
+        identity: FanReferenceIdentity,
+        get_driver: DriverResolver,
+        try_get_power_mode: PowerModeReader,
+    ) -> Self {
+        Self {
+            identity,
+            get_driver,
+            try_get_power_mode,
+            state: Mutex::new(EtronAdapterState::default()),
+        }
+    }
+
+    pub fn is_available(&self) -> bool {
+        let Some(driver) = (self.get_driver)().filter(|d| d.is_initialized()) else {
+            return false;
+        };
+        let ptr = Arc::as_ptr(&driver) as usize;
+        try_lock_unpoisoned(&self.state)
+            .is_some_and(|st| st.qualified_group.is_some() && st.qualified_driver_ptr == ptr)
+    }
+
+    pub fn invalidate(&self) {
+        if let Some(mut st) = try_lock_unpoisoned(&self.state) {
+            st.active_mode = None;
+        }
+    }
+
+    fn read_factory(&self, driver: &DriverBackend, mode: u8) -> Result<i32, String> {
+        let (selectors, bytes) = QuantaEcSnapshotReader::try_read_coherent_snapshot(
+            || {
+                let current = (self.try_get_power_mode)()
+                    .ok_or_else(|| "Active WMI power mode unavailable.".to_string())?;
+                if current != mode {
+                    return Err("Active WMI power mode changed during ZGWB-E read.".to_string());
+                }
+                let selector = read_it5570_xram_byte(driver, VARIANT_SELECTOR_ADDR)?;
+                let fanm = read_it5570_xram_byte(driver, FANM_ADDR)?;
+                let slot = read_it5570_xram_byte(driver, LOADED_SLOT_ADDR)?;
+                Ok((selector, fanm, slot))
+            },
+            |len| {
+                let mut buf = vec![0u8; len];
+                read_it5570_xram_bytes(driver, QUANTA_TABLE_BASE, &mut buf)?;
+                Ok(buf)
+            },
+            EtronFanReference::TABLE_LENGTH,
+        )?;
+        let (selector, fanm, slot) = selectors;
+        let group = i32::from(selector & 3);
+        if !EtronFanReference::matches_factory(mode, group, fanm, slot, &bytes) {
+            return Err("ZGWB-E factory slot verification failed.".to_string());
+        }
+        Ok(group)
+    }
+
+    /// Strictly read-only qualification verifying identity, ITE IT5570 chip ID, verified
+    /// `0xFE708500` ERAM Predator signature, active WMI mode, and coherent factory slot bytes.
+    pub fn try_qualify(&self) -> Result<i32, String> {
+        let mut st = try_lock_unpoisoned(&self.state)
+            .ok_or_else(|| "ZGWB-E adapter lock busy.".to_string())?;
+        st.qualified_driver_ptr = 0;
+        st.qualified_group = None;
+        st.active_mode = None;
+
+        if !EtronFanReference::matches(Some(&self.identity)) {
+            return Err("ZGWB-E identity, ERAM or active factory slot unverified.".to_string());
+        }
+        let driver = (self.get_driver)()
+            .filter(|d| d.is_initialized())
+            .ok_or_else(|| "Driver not initialized.".to_string())?;
+        if driver
+            .try_read_ite_ec_chip_id()
+            .is_none_or(|info| info.chip_id != EXPECTED_ITE_CHIP_ID)
+        {
+            return Err("Expected ITE IT5570 EC chip ID for ZGWB-E.".to_string());
+        }
+        if !has_predator_signature_for_telemetry(&EtronDriverMem(driver.as_ref()), ERAM_PHN16_71_BASE)
+        {
+            return Err("ZGWB-E ERAM signature at 0xFE708400 unverified.".to_string());
+        }
+        let mode = (self.try_get_power_mode)()
+            .ok_or_else(|| "Active WMI power mode unavailable.".to_string())?;
+        let group = self.read_factory(driver.as_ref(), mode)?;
+        st.qualified_driver_ptr = Arc::as_ptr(&driver) as usize;
+        st.qualified_group = Some(group);
+        Ok(group)
+    }
+
+    /// Updates `EFN1`/`EFN2` headroom boost bytes after verifying Custom ownership and
+    /// active factory slot coherence. Invalidates cached Custom state on any failure.
+    pub fn try_set_boost(
+        &self,
+        memory: &mut dyn CorePhysMemAccess,
+        wmi: &mut dyn DirectEcBoostWmiAdapter,
+        mode: u8,
+        group: i32,
+        cpu: u8,
+        gpu: u8,
+    ) -> bool {
+        let Some(driver) = (self.get_driver)().filter(|d| d.is_initialized()) else {
+            return false;
+        };
+        let ptr = Arc::as_ptr(&driver) as usize;
+        let Some(mut st) = try_lock_unpoisoned(&self.state) else {
+            return false;
+        };
+        if st.qualified_group != Some(group) || st.qualified_driver_ptr != ptr {
+            return false;
+        }
+        let Some(fanm) = QuantaFanSlotMapping::balanced_first().slot_for_mode(mode) else {
+            return false;
+        };
+        if st.active_mode != Some(mode) || wmi.last_custom_speeds().is_none() {
+            st.active_mode = None;
+            if self.read_factory(driver.as_ref(), mode).ok() != Some(group)
+                || !wmi.ensure_custom_fan_behavior()
+            {
+                return false;
+            }
+        }
+        if !EtronFanAdapter::try_update_boost(memory, group, fanm, cpu, gpu) {
+            st.active_mode = None;
+            wmi.invalidate_fan_targets();
+            return false;
+        }
+        st.active_mode = Some(mode);
+        wmi.note_direct_fan_speeds(cpu, gpu);
+        true
+    }
+}
+
+impl FanHardwareAdapter for LiveEtronFanAdapter {
+    fn family(&self) -> FanFamilyId {
+        FanFamilyId::Etron
+    }
+
+    fn has_owned_table(&self) -> bool {
+        false
+    }
+
+    fn requires_resume_ownership_proof(&self) -> bool {
+        false
+    }
+
+    fn try_read_cooling_variant(&self) -> Option<i32> {
+        self.try_qualify().ok()
+    }
+
+    fn try_read_live_factory_table(
+        &mut self,
+        wmi_mode: u8,
+        variant_bit: i32,
+    ) -> Result<FactoryFanTable, String> {
+        self.try_verify_factory_table(wmi_mode, variant_bit)?;
+        EtronFanReference::get_factory_table(wmi_mode, variant_bit)
+            .ok_or_else(|| "ZGWB-E factory table unverified.".to_string())
+    }
+
+    fn try_verify_factory_table(&mut self, wmi_mode: u8, variant_bit: i32) -> Result<(), String> {
+        let driver = (self.get_driver)()
+            .filter(|d| d.is_initialized())
+            .ok_or_else(|| "Driver not initialized.".to_string())?;
+        let ptr = Arc::as_ptr(&driver) as usize;
+        let qualified = try_lock_unpoisoned(&self.state)
+            .is_some_and(|st| st.qualified_group == Some(variant_bit) && st.qualified_driver_ptr == ptr);
+        if !qualified {
+            return Err("ZGWB-E factory table unverified.".to_string());
+        }
+        let current = self.read_factory(driver.as_ref(), wmi_mode)?;
+        if current != variant_bit {
+            return Err("ZGWB-E cooling group changed.".to_string());
+        }
+        Ok(())
+    }
+
+    fn try_apply_table(&mut self, _wmi_mode: u8, _table132: &[u8]) -> Result<(), String> {
+        Err("ZGWB-E table writes are disabled.".to_string())
+    }
+
+    fn try_restore_factory_table(
+        &mut self,
+        wmi_mode: u8,
+        variant_bit: i32,
+    ) -> Result<(), String> {
+        self.try_verify_factory_table(wmi_mode, variant_bit)
+    }
+
+    fn try_encode_firmware_profile(
+        &self,
+        _profile: &FanCurveProfile,
+        _factory: &FactoryFanTable,
+    ) -> Result<Vec<u8>, String> {
+        Err("ZGWB-E table writes are disabled.".to_string())
+    }
+
+    fn verify_owned_table_after_resume(
+        &mut self,
+        _wmi_mode: u8,
+        _variant_bit: i32,
+        _expected_table132: &[u8],
+    ) -> bool {
+        false
+    }
+}
+
+/// Constructs a strictly lazy [`LiveEtronFanAdapter`] for verified `Etron` hardware.
+/// Native table writes remain strictly refused by [`build_production_fan_adapter`].
+pub fn build_production_etron_fan_adapter(
+    hw_profile: &FanHardwareProfile,
+    identity: FanReferenceIdentity,
+    get_driver: DriverResolver,
+    try_get_power_mode: PowerModeReader,
+) -> Option<LiveEtronFanAdapter> {
+    if hw_profile.family != FanFamilyId::Etron || !EtronFanReference::matches(Some(&identity)) {
+        return None;
+    }
+    Some(LiveEtronFanAdapter::new(
+        identity,
+        get_driver,
+        try_get_power_mode,
+    ))
 }
 
 /// Strictly lazy production [`FanHardwareAdapter`] factory routing every live-qualified

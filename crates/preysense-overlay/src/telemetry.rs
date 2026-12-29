@@ -10,7 +10,9 @@
 
 use std::fmt::Write as _;
 
-use preysense_contracts::{GpuSensorSupply, PowerSourceKind, TelemetrySnapshot, TemperatureUnit};
+use preysense_contracts::{
+    GpuSensorSupply, PowerSourceKind, TelemetryFreshness, TelemetrySnapshot, TemperatureUnit,
+};
 
 use crate::config::OverlayTelemetrySelection;
 
@@ -325,7 +327,13 @@ impl From<&TelemetrySnapshot> for OverlayTelemetrySnapshot {
             } else {
                 None
             },
-            gpu_voltage: None,
+            gpu_voltage: if gpu_in_use
+                && snap.gpu.voltage.freshness == TelemetryFreshness::Fresh
+            {
+                snap.gpu.voltage.value.filter(|v| v.is_finite() && *v > 0.0)
+            } else {
+                None
+            },
             gpu_active_clock_mhz: if gpu_in_use {
                 snap.gpu.core_clock_mhz.value.map(|v| v as i32)
             } else {
@@ -826,6 +834,7 @@ mod gpu_overlay_mapping_tests {
                 core_clock_mhz: TelemetrySample::fresh(2100, 10),
                 mem_clock_mhz: TelemetrySample::fresh(9000, 10),
                 mem_used_mb: TelemetrySample::fresh(2048, 10),
+                voltage: TelemetrySample::fresh(0.925, 10),
                 throttle_reasons: TelemetrySample::fresh(0x004, 10),
             },
             ..Default::default()
@@ -839,18 +848,25 @@ mod gpu_overlay_mapping_tests {
         assert!(converted.gpu_in_use);
         assert_eq!(converted.vram_used_mb, Some(2048));
         assert_eq!(converted.gpu_power_limit_watts, Some(115.0));
+        assert_eq!(converted.gpu_voltage, Some(0.925));
         assert_eq!(converted.gpu_throttle_reasons, Some(0x004));
         assert_eq!(read_graph_value(&converted, "Memory", true), 2048.0);
         assert_eq!(read_graph_value(&converted, "Power Limit", true), 115.0);
+        assert_eq!(read_graph_value(&converted, "Voltage", true), 0.925);
 
         let mut state = OverlayHardwareState::default();
         state.apply_snapshot(&converted);
         assert_eq!(state.vram_used_mb, Some(2048));
         assert_eq!(state.gpu_power_limit, Some(115.0));
+        assert_eq!(state.gpu_voltage, Some(0.925));
         assert_eq!(state.gpu_throttle_reasons, Some(0x004));
         assert_eq!(
             state.metric_text_parts("Memory", true, TemperatureUnit::Celsius),
             ("2.0".to_owned(), "GB")
+        );
+        assert_eq!(
+            state.metric_text_parts("Voltage", true, TemperatureUnit::Celsius),
+            ("0.925".to_owned(), "v")
         );
     }
 
@@ -879,5 +895,33 @@ mod gpu_overlay_mapping_tests {
         let converted_zero = OverlayTelemetrySnapshot::from(&zero_vram);
         assert_eq!(converted_zero.vram_used_mb, Some(0));
         assert_eq!(converted_zero.gpu_throttle_reasons, Some(0));
+    }
+
+    #[test]
+    fn gpu_voltage_forwards_only_when_fresh_positive_and_awake() {
+        let mut unavailable = live_gpu_snapshot();
+        unavailable.gpu.voltage = TelemetrySample::unavailable(10);
+        assert_eq!(OverlayTelemetrySnapshot::from(&unavailable).gpu_voltage, None);
+
+        let mut stale = live_gpu_snapshot();
+        stale.gpu.voltage = TelemetrySample::stale(0.925, 10);
+        assert_eq!(OverlayTelemetrySnapshot::from(&stale).gpu_voltage, None);
+
+        let mut asleep = live_gpu_snapshot();
+        asleep.gpu.supply = GpuSensorSupply::ConfirmedAsleep;
+        let asleep_overlay = OverlayTelemetrySnapshot::from(&asleep);
+        assert_eq!(asleep_overlay.gpu_voltage, None);
+
+        for invalid in [0.0, -0.5, f32::NAN, f32::INFINITY] {
+            let mut snap = live_gpu_snapshot();
+            snap.gpu.voltage = TelemetrySample::fresh(invalid, 10);
+            assert_eq!(OverlayTelemetrySnapshot::from(&snap).gpu_voltage, None);
+        }
+
+        let mut state = OverlayHardwareState::default();
+        state.apply_snapshot(&OverlayTelemetrySnapshot::from(&live_gpu_snapshot()));
+        assert_eq!(state.gpu_voltage, Some(0.925));
+        state.apply_snapshot(&asleep_overlay);
+        assert_eq!(state.gpu_voltage, None);
     }
 }

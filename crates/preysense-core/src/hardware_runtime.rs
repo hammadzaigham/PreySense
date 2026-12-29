@@ -100,7 +100,8 @@ use crate::cpu::adapter_power_limit::{
 };
 use crate::cpu::profile_manager::{parse_supported_profiles_mask, resolve_fallback_mode};
 use crate::diagnostics::{
-    PhysicalMemoryByteAccess as EcTelemetryMemAccess, try_read_macan_gpu_temperature,
+    EcThermalTelemetry, FanVariantSource, PhysicalMemoryByteAccess as EcTelemetryMemAccess,
+    prefer_cpu_temperature, prefer_fan_rpms, try_read_macan_gpu_temperature,
     try_read_thermal_telemetry_eram, try_select_qualified_ec_gpu_temperature,
 };
 use crate::display::{
@@ -127,11 +128,11 @@ use crate::orchestrator::{
 };
 use crate::policy::{PolicyResolutionInput, PolicyResolutionOutput, ProfileResolver};
 use crate::production_adapters::{
-    DriverPhysicalMemoryAccess, GamingWmiInvoker, ProductionFanAdapterDeps,
+    DriverPhysicalMemoryAccess, GamingWmiInvoker, LiveEtronFanAdapter, ProductionFanAdapterDeps,
     WmiDirectEcBoostAdapter, both_fans_auto_reader_from_wmi,
-    build_production_direct_ec_wmi_adapter, build_production_fan_adapter,
-    build_production_gpu_power_cap_factory, is_direct_ec_boost_qualified,
-    power_mode_reader_from_wmi,
+    build_production_direct_ec_wmi_adapter, build_production_etron_fan_adapter,
+    build_production_fan_adapter, build_production_gpu_power_cap_factory,
+    is_direct_ec_boost_qualified, power_mode_reader_from_wmi,
 };
 use crate::scheduler::DemandScheduler;
 use crate::telemetry::cpu_details::{
@@ -161,6 +162,56 @@ const DRIVER_RETRY_DELAY_MS: u64 = 5_000;
 const WMI_APGE_USB_CHARGING_QUERY: u64 = 0x04;
 const DEFAULT_GPU_SWITCH_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_FAN_DUTY_PERCENT: u8 = 100;
+
+/// Returns `true` for Acer models whose APGE `0x0007` CoolBoost handler is a known stub,
+/// matching C# `WmiController.IsKnownCoolBoostStubModel`:
+/// `(?<![A-Za-z0-9])(ANV16-[A-Za-z0-9]+|ANV16S-[A-Za-z0-9]+|ANV15-51|NL16-71G|PHN16-73|PHN16S-71|PT314-51s)(?![A-Za-z0-9])`
+/// (case-insensitive, culture-invariant ASCII alphanumeric boundaries).
+pub fn is_known_cool_boost_stub_model(model: &str) -> bool {
+    if model.trim().is_empty() {
+        return false;
+    }
+    const FIXED: &[&[u8]] = &[
+        b"ANV15-51",
+        b"NL16-71G",
+        b"PHN16-73",
+        b"PHN16S-71",
+        b"PT314-51S",
+    ];
+    const PREFIXES: &[&[u8]] = &[b"ANV16-", b"ANV16S-"];
+
+    let bytes = model.as_bytes();
+    let len = bytes.len();
+    for i in 0..len {
+        if i > 0 && bytes[i - 1].is_ascii_alphanumeric() {
+            continue;
+        }
+        let rest = &bytes[i..];
+        for &pat in FIXED {
+            if rest.len() >= pat.len() && rest[..pat.len()].eq_ignore_ascii_case(pat) {
+                let end = i + pat.len();
+                if end == len || !bytes[end].is_ascii_alphanumeric() {
+                    return true;
+                }
+            }
+        }
+        for &prefix in PREFIXES {
+            if rest.len() > prefix.len()
+                && rest[..prefix.len()].eq_ignore_ascii_case(prefix)
+                && rest[prefix.len()].is_ascii_alphanumeric()
+            {
+                let mut end = i + prefix.len();
+                while end < len && bytes[end].is_ascii_alphanumeric() {
+                    end += 1;
+                }
+                if end == len || !bytes[end].is_ascii_alphanumeric() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
 
 // ---------------------------------------------------------------------------
 // Object-safe newtype adapters for concrete non-generic RuntimeSubsystems
@@ -816,6 +867,12 @@ impl NvapiThermalApi for SharedNvapiThermalApi {
             .unwrap_or_else(|e| e.into_inner())
             .read_channels(gpu, buf)
     }
+    fn read_voltage(&mut self, gpu: usize, buf: &mut [u8]) -> i32 {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .read_voltage(gpu, buf)
+    }
     fn reset(&mut self) {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).reset();
     }
@@ -1182,6 +1239,23 @@ impl HardwareRuntimeConfig {
             .or_else(IntelTccTempMasks::try_get_intel_family_model)?;
         IntelTccTempMasks::resolve_writable(f, m)
     }
+
+    /// Derives `has_known_tcc_offset_width` from CPU masks matching C# `CpuTelemetryReader.cs`:
+    /// `resolved_tcc_masks() != DEFAULT || resolved_writable_tcc_masks().is_some()` once an
+    /// Intel family/model is known.
+    pub fn resolved_has_known_tcc_offset_width(&self) -> bool {
+        if self.has_known_tcc_offset_width {
+            return true;
+        }
+        if self.intel_cpu_family_model.is_some()
+            || IntelTccTempMasks::try_get_intel_family_model().is_some()
+        {
+            self.resolved_tcc_masks() != IntelTccTempMasks::DEFAULT
+                || self.resolved_writable_tcc_masks().is_some()
+        } else {
+            false
+        }
+    }
 }
 
 /// Pluggable subsystem bundle spanning driver, GPU, lighting, platform, and core services.
@@ -1364,6 +1438,9 @@ struct SessionBaselines {
     limit_writes: game_limits::LimitWrites,
     static_cpu_limits: Option<(i32, i32)>,
     cpu_prochot_msr_1a2: Option<u64>,
+    persisted_prochot_baseline_offset: Option<i32>,
+    cool_boost_probe_cached: Option<bool>,
+    fan_variant_source: FanVariantSource,
     owned_gpu_cap: Option<GpuPowerCapState>,
     pending_gpu_cap: Option<sleeping_cap::StagedCap>,
     cached_gpu_cap_state: Option<GpuPowerCapState>,
@@ -1595,6 +1672,7 @@ pub struct ProductionHardwareBackend {
     wmi_lane: Arc<WmiLane>,
     fan_profile: Option<FanHardwareProfile>,
     compal_fan_adapter: CompalFanAdapter,
+    etron_fan_adapter: Option<LiveEtronFanAdapter>,
     software_fan_loop: SoftwareFanLoop,
     software_hybrid_baseline_mode: Option<u8>,
     software_last_applied_percent: Option<(u8, u8)>,
@@ -1635,6 +1713,7 @@ impl ProductionHardwareBackend {
         {
             config.allow_driver_service_start = true;
         }
+        config.has_known_tcc_offset_width = config.resolved_has_known_tcc_offset_width();
         let masks = config.resolved_tcc_masks();
         let cpu_telemetry = CpuTelemetryReader::new(
             Arc::clone(&config.clock),
@@ -1703,6 +1782,7 @@ impl ProductionHardwareBackend {
             transport_health,
             fan_profile,
             compal_fan_adapter: CompalFanAdapter::new(),
+            etron_fan_adapter: None,
             software_fan_loop: SoftwareFanLoop::new(),
             software_hybrid_baseline_mode: None,
             software_last_applied_percent: None,
@@ -1768,12 +1848,23 @@ impl ProductionHardwareBackend {
                 .or_else(|| {
                     FanHardwareProfileRegistry::supports_rom_boost(Some(&identity)).then(|| {
                         Box::new(WmiDirectEcBoostAdapter::with_wmi_invoker(
-                            identity,
+                            identity.clone(),
                             Arc::clone(&invoker),
                         )) as Box<dyn SendDirectEcBoostWmiAdapter>
                     })
                 });
         }
+        let driver_slot = Arc::clone(&self.shared_driver);
+        self.etron_fan_adapter = self.fan_profile.as_ref().and_then(|profile| {
+            build_production_etron_fan_adapter(
+                profile,
+                identity,
+                Arc::new(move || {
+                    preysense_platform::try_lock_unpoisoned(&driver_slot).and_then(|g| g.clone())
+                }),
+                power_mode_reader_from_wmi(Arc::clone(&invoker)),
+            )
+        });
     }
 
     /// Syncs `config.fan_variant_bit` from the live EC cooling-group selector (`0x054E`)
@@ -1789,17 +1880,19 @@ impl ProductionHardwareBackend {
         {
             return false;
         }
-        let Some(live_variant) = self
+        let live_variant = self
             .subsystems
             .fan_adapter
             .as_ref()
             .and_then(|a| a.try_read_cooling_variant())
-        else {
+            .or_else(|| {
+                self.etron_fan_adapter
+                    .as_ref()
+                    .and_then(|a| a.try_read_cooling_variant())
+            });
+        let Some(live_variant) = live_variant else {
             return false;
         };
-        if live_variant == self.config.fan_variant_bit {
-            return false;
-        }
         let mode_byte = self
             .baselines
             .last_power_mode
@@ -1812,6 +1905,10 @@ impl ProductionHardwareBackend {
         if !valid {
             return false;
         }
+        self.baselines.fan_variant_source = FanVariantSource::DirectEcXramSelector;
+        if live_variant == self.config.fan_variant_bit {
+            return false;
+        }
         self.config.fan_variant_bit = live_variant;
         self.software_live_factory = None;
         self.software_last_applied_rpm = None;
@@ -1819,11 +1916,16 @@ impl ProductionHardwareBackend {
         true
     }
 
+    /// Provenance of the active cooling-group variant selector (`fan_variant_bit`).
+    pub fn fan_variant_source(&self) -> FanVariantSource {
+        self.baselines.fan_variant_source
+    }
+
     fn can_qualify_direct_ec_fan_boost(&self) -> bool {
         let identity = self.config.fan_identity();
-        self.fan_profile.as_ref().is_some_and(|profile| {
-            profile.profile_id != "Etron" && is_direct_ec_boost_qualified(profile, &identity)
-        })
+        self.fan_profile
+            .as_ref()
+            .is_some_and(|profile| is_direct_ec_boost_qualified(profile, &identity))
     }
 
     fn ensure_direct_ec_fan_boost(&mut self, driver: &DriverBackend) -> bool {
@@ -1905,6 +2007,12 @@ impl ProductionHardwareBackend {
             AdapterPowerLimitService::for_identity(&self.config.product_name, Some(&fan_identity));
         self.fan_profile = FanHardwareProfileRegistry::try_resolve(Some(&fan_identity));
         self.compal_fan_adapter = CompalFanAdapter::new();
+        self.etron_fan_adapter = None;
+        self.baselines.fan_variant_source = FanVariantSource::None;
+        self.baselines.cool_boost_probe_cached = None;
+        if is_known_cool_boost_stub_model(&self.config.product_name) {
+            self.config.cool_boost_supported = false;
+        }
         self.software_live_factory = None;
         self.software_last_applied_percent = None;
         self.software_last_applied_rpm = None;
@@ -2442,6 +2550,9 @@ impl ProductionHardwareBackend {
         if ok {
             self.baselines.last_fan_mode = Some(FanControlMode::Auto);
             self.baselines.direct_ec_boost_applied = false;
+            if let Some(etron) = self.etron_fan_adapter.as_ref() {
+                etron.invalidate();
+            }
             if let Some(wmi) = self.subsystems.direct_ec_wmi_adapter.as_mut() {
                 wmi.invalidate_fan_targets();
             }
@@ -2760,6 +2871,15 @@ impl ProductionHardwareBackend {
         }
     }
 
+    /// Stores a persisted factory TCC offset baseline (in °C) so disabling PROCHOT
+    /// across restarts restores the verified factory offset instead of resetting to TjMax.
+    pub fn set_persisted_cpu_thermal_limit_baseline(
+        &mut self,
+        baseline_offset_celsius: Option<i32>,
+    ) {
+        self.baselines.persisted_prochot_baseline_offset = baseline_offset_celsius;
+    }
+
     /// Writes CPU PROCHOT thermal activation limit via `MSR_TEMPERATURE_TARGET` (`0x1A2`).
     /// Strictly respects BIOS lock bit 31 and known writable TCC offset masks.
     pub fn set_cpu_thermal_limit(
@@ -2769,7 +2889,31 @@ impl ProductionHardwareBackend {
         enabled: bool,
         target_celsius: Option<u8>,
     ) -> CommandResult<serde_json::Value> {
-        let Some(masks) = self.config.resolved_writable_tcc_masks() else {
+        self.set_cpu_thermal_limit_with_baseline(
+            request_id,
+            generation,
+            enabled,
+            target_celsius,
+            None,
+        )
+    }
+
+    /// Same as [`Self::set_cpu_thermal_limit`], accepting an explicit persisted factory
+    /// TCC offset baseline (in °C) for restoring the verified factory limit on disable.
+    pub fn set_cpu_thermal_limit_with_baseline(
+        &mut self,
+        request_id: RequestId,
+        generation: StateGeneration,
+        enabled: bool,
+        target_celsius: Option<u8>,
+        baseline_offset_celsius: Option<i32>,
+    ) -> CommandResult<serde_json::Value> {
+        let read_masks = self.config.resolved_tcc_masks();
+        let Some(masks) = self
+            .config
+            .resolved_writable_tcc_masks()
+            .filter(|&w| w == read_masks)
+        else {
             return CommandResult::unsupported(
                 request_id,
                 generation,
@@ -2830,10 +2974,41 @@ impl ProductionHardwareBackend {
 
         let target_offset = if !enabled {
             match self.baselines.cpu_prochot_msr_1a2 {
-                Some(orig) => CpuProchotReadback::try_decode(orig, masks)
-                    .map(|s| s.offset_celsius)
-                    .unwrap_or(0),
-                None => 0,
+                Some(orig) => match CpuProchotReadback::try_decode(orig, read_masks) {
+                    Some(s) => s.offset_celsius,
+                    None => {
+                        driver_permit.complete_ok(self.monotonic_ms());
+                        return CommandResult::rejected(
+                            request_id,
+                            generation,
+                            "The verified thermal limit baseline is unavailable for the current firmware.",
+                        );
+                    }
+                },
+                None => {
+                    let Some(persisted) = baseline_offset_celsius
+                        .or(self.baselines.persisted_prochot_baseline_offset)
+                    else {
+                        driver_permit.complete_ok(self.monotonic_ms());
+                        return CommandResult::rejected(
+                            request_id,
+                            generation,
+                            "The verified thermal limit baseline is unavailable for the current firmware.",
+                        );
+                    };
+                    if persisted < 0
+                        || (persisted as u32) > snapshot.tcc_offset_mask
+                        || snapshot.tj_max_celsius - persisted < CpuProchotReadback::MIN_THERMAL_C
+                    {
+                        driver_permit.complete_ok(self.monotonic_ms());
+                        return CommandResult::rejected(
+                            request_id,
+                            generation,
+                            "Persisted thermal limit baseline offset is outside the verified range.",
+                        );
+                    }
+                    persisted
+                }
             }
         } else {
             let Some(target_c) = target_celsius else {
@@ -2845,14 +3020,14 @@ impl ProductionHardwareBackend {
                 );
             };
             let target_i = i32::from(target_c);
-            if !(CpuProchotReadback::MIN_THERMAL_C..=snapshot.tj_max_celsius).contains(&target_i) {
+            let minimum = snapshot.minimum_target_celsius();
+            if !(minimum..=snapshot.tj_max_celsius).contains(&target_i) {
                 driver_permit.complete_ok(self.monotonic_ms());
                 return CommandResult::rejected(
                     request_id,
                     generation,
                     format!(
-                        "Target thermal limit {target_c}°C outside {}–{}°C.",
-                        CpuProchotReadback::MIN_THERMAL_C,
+                        "Target thermal limit {target_c}°C outside {minimum}–{}°C.",
                         snapshot.tj_max_celsius
                     ),
                 );
@@ -4016,6 +4191,7 @@ impl ProductionHardwareBackend {
             .as_ref()
             .is_some_and(|c| c.hybrid_absolute_software_supported && c.absolute_rpm_supported);
         if self.subsystems.direct_ec_fan_boost.is_none()
+            && self.etron_fan_adapter.is_none()
             && wants_hybrid_absolute
             && self.can_qualify_direct_ec_fan_boost()
         {
@@ -4717,13 +4893,14 @@ impl ProductionHardwareBackend {
         &self,
         driver: &DriverBackend,
     ) -> Option<(CpuProchotStatusSnapshot, Option<i32>)> {
-        let masks = self.config.resolved_writable_tcc_masks();
+        let read_masks = self.config.resolved_tcc_masks();
+        let write_masks = self.config.resolved_writable_tcc_masks();
         let info = driver.read_msr(MSR_PLATFORM_INFO);
         let raw = driver.read_msr(MSR_TEMPERATURE_TARGET)?;
         let locked = (raw & TEMPERATURE_TARGET_LOCK_BIT) != 0;
         let programmable =
             info.is_some_and(|v| (v & PLATFORM_INFO_PROGRAMMABLE_TCC_OFFSET_BIT) != 0);
-        let known_decoded = masks.and_then(|m| CpuProchotReadback::try_decode(raw, m));
+        let known_decoded = CpuProchotReadback::try_decode(raw, read_masks);
         let tcc_offset_celsius = known_decoded.map(|d| d.offset_celsius);
         let decoded = known_decoded.or_else(|| {
             let tj = ((raw >> 16) & 0xFF) as i32;
@@ -4733,17 +4910,30 @@ impl ProductionHardwareBackend {
                     offset_celsius: 0,
                     tj_max_celsius: tj,
                     locked,
-                    tcc_offset_mask: 0,
+                    tcc_offset_mask: read_masks.tcc_offset,
                 })
         })?;
         let effective_celsius = decoded.tj_max_celsius - decoded.offset_celsius;
         let factory_celsius = self
             .baselines
             .cpu_prochot_msr_1a2
-            .and_then(|orig| masks.and_then(|m| CpuProchotReadback::try_decode(orig, m)))
+            .and_then(|orig| CpuProchotReadback::try_decode(orig, read_masks))
             .map(|s| s.tj_max_celsius - s.offset_celsius)
+            .or_else(|| {
+                self.baselines
+                    .persisted_prochot_baseline_offset
+                    .filter(|&off| {
+                        off >= 0
+                            && (off as u32) <= decoded.tcc_offset_mask
+                            && decoded.tj_max_celsius - off >= CpuProchotReadback::MIN_THERMAL_C
+                    })
+                    .map(|off| decoded.tj_max_celsius - off)
+            })
             .unwrap_or(effective_celsius);
-        let can_write = masks.is_some() && programmable && !locked;
+        let can_write = known_decoded.is_some()
+            && write_masks == Some(read_masks)
+            && programmable
+            && !locked;
         Some((
             CpuProchotStatusSnapshot {
                 tj_max_celsius: decoded.tj_max_celsius,
@@ -4751,7 +4941,7 @@ impl ProductionHardwareBackend {
                 factory_celsius,
                 can_write,
                 locked,
-                minimum_celsius: (decoded.tj_max_celsius - 35).max(70),
+                minimum_celsius: decoded.minimum_target_celsius(),
             },
             tcc_offset_celsius,
         ))
@@ -4863,31 +5053,40 @@ impl ProductionHardwareBackend {
     }
 
     fn read_cool_boost_readonly(&mut self) -> (Option<bool>, Option<bool>) {
+        if is_known_cool_boost_stub_model(&self.config.product_name) {
+            self.baselines.cool_boost_probe_cached = Some(false);
+            self.config.cool_boost_supported = false;
+            return (Some(false), None);
+        }
         if self.config.wmi_apge_object_path.is_none()
             || self.wmi_lane.stalled.get().is_some()
             || ACER_WMI_GATE.stalled.get().is_some()
         {
             return (self.config.cool_boost_supported.then_some(true), None);
         }
-        let kind = match self.exec_apge_wmi("GetFunction", WMI_APGE_COOL_BOOST_KIND_QUERY) {
-            Ok(val) => val,
-            Err(HardwareBackendError::TemporarilyUnavailable(_)) => return (None, None),
-            Err(_) => {
-                return (
-                    if self.config.cool_boost_supported {
-                        Some(true)
-                    } else {
-                        Some(false)
-                    },
-                    None,
-                );
-            }
-        };
-        if ((kind >> 16) & 0xFF) as u8 != WMI_APGE_KIND_COOL_BOOST {
+        if self.baselines.cool_boost_probe_cached == Some(false) {
             return (Some(false), None);
+        }
+        if self.baselines.cool_boost_probe_cached.is_none() {
+            let kind = match self.exec_apge_wmi("GetFunction", WMI_APGE_COOL_BOOST_KIND_QUERY) {
+                Ok(val) => val,
+                Err(HardwareBackendError::TemporarilyUnavailable(_)) => return (None, None),
+                Err(_) => {
+                    self.baselines.cool_boost_probe_cached = Some(false);
+                    self.config.cool_boost_supported = false;
+                    return (Some(false), None);
+                }
+            };
+            if ((kind >> 16) & 0xFF) as u8 != WMI_APGE_KIND_COOL_BOOST {
+                self.baselines.cool_boost_probe_cached = Some(false);
+                self.config.cool_boost_supported = false;
+                return (Some(false), None);
+            }
         }
         match self.exec_apge_wmi("GetFunction", WMI_APGE_COOL_BOOST_STATE_QUERY) {
             Ok(val) => {
+                self.baselines.cool_boost_probe_cached = Some(true);
+                self.config.cool_boost_supported = true;
                 let raw = (val >> 8) & 0xFF;
                 match raw {
                     0 => (Some(true), Some(false)),
@@ -4895,7 +5094,18 @@ impl ProductionHardwareBackend {
                     _ => (Some(true), None),
                 }
             }
-            Err(_) => (Some(true), None),
+            Err(HardwareBackendError::TemporarilyUnavailable(_)) => {
+                (self.baselines.cool_boost_probe_cached, None)
+            }
+            Err(_) => {
+                if self.baselines.cool_boost_probe_cached.is_none() {
+                    self.baselines.cool_boost_probe_cached = Some(false);
+                    self.config.cool_boost_supported = false;
+                    (Some(false), None)
+                } else {
+                    (Some(true), None)
+                }
+            }
         }
     }
 
@@ -5188,6 +5398,8 @@ impl ProductionHardwareBackend {
         let (cool_boost_supported, cool_boost_enabled) = if wmi_alive {
             let (sup, en) = self.read_cool_boost_readonly();
             (sup, en.or(input.configured_cool_boost_enabled))
+        } else if is_known_cool_boost_stub_model(&self.config.product_name) {
+            (Some(false), input.configured_cool_boost_enabled)
         } else {
             (
                 self.config.cool_boost_supported.then_some(true),
@@ -5272,18 +5484,13 @@ impl ProductionHardwareBackend {
                 }
             }
             prochot_snap = self.decode_prochot_status(drv.as_ref());
-            if let Some((family, cpu_model_id)) = self
+            if self
                 .config
                 .intel_cpu_family_model
                 .or_else(IntelTccTempMasks::try_get_intel_family_model)
+                .is_some()
             {
-                let is_hybrid = crate::cpu::windows_policy::detect_cpu_topology().is_hybrid();
-                freq_limits = CpuTurboFrequencyLimits::read_for_family_model(
-                    drv.as_ref(),
-                    family,
-                    cpu_model_id,
-                    is_hybrid,
-                );
+                freq_limits = crate::cpu::windows_policy::cpu_frequency_limits(Some(drv.as_ref()));
             }
             drv_permit.complete_ok(self.monotonic_ms());
         }
@@ -5640,9 +5847,12 @@ impl ProductionHardwareBackend {
             fan_factory_reference_source: fan_factory_ref,
             fan_cooling_variant_bit: variant_bit,
             fan_cooling_variant_source: if variant_bit.is_some() {
-                crate::diagnostics::FanVariantSource::AssumedDefaultVariant0
+                match self.baselines.fan_variant_source {
+                    FanVariantSource::None => FanVariantSource::AssumedDefaultVariant0,
+                    resolved => resolved,
+                }
             } else {
-                crate::diagnostics::FanVariantSource::None
+                FanVariantSource::None
             },
             fan_factory_max_cpu_rpm: fan_max_cpu,
             fan_factory_max_gpu_rpm: fan_max_gpu,
@@ -6039,6 +6249,130 @@ impl HardwareBackend for ProductionHardwareBackend {
         let clamped_cpu = EcFanPolicy::clamp_duty(i32::from(cpu.min(MAX_FAN_DUTY_PERCENT))) as u8;
         let clamped_gpu = EcFanPolicy::clamp_duty(i32::from(gpu.min(MAX_FAN_DUTY_PERCENT))) as u8;
 
+        struct TrackingWmi<'a> {
+            inner: &'a mut dyn SendDirectEcBoostWmiAdapter,
+            entered_custom: bool,
+        }
+        impl DirectEcBoostWmiAdapter for TrackingWmi<'_> {
+            fn ensure_custom_fan_behavior(&mut self) -> bool {
+                let ok = self.inner.ensure_custom_fan_behavior();
+                if ok {
+                    self.entered_custom = true;
+                }
+                ok
+            }
+            fn last_custom_speeds(&self) -> Option<(u8, u8)> {
+                self.inner.last_custom_speeds()
+            }
+            fn note_direct_fan_speeds(&mut self, cpu: u8, gpu: u8) {
+                self.inner.note_direct_fan_speeds(cpu, gpu);
+            }
+            fn invalidate_fan_targets(&mut self) {
+                self.inner.invalidate_fan_targets();
+            }
+            fn system_identity(&self) -> FanReferenceIdentity {
+                self.inner.system_identity()
+            }
+        }
+
+        if self
+            .fan_profile
+            .as_ref()
+            .is_some_and(|p| p.profile_id == "Etron")
+        {
+            let ec_permit = self.acquire_transport(TransportDomain::Ec)?;
+            let driver = match self.ensure_driver() {
+                Ok(d) => d,
+                Err(e) => {
+                    ec_permit.complete_err(self.monotonic_ms());
+                    return Err(e);
+                }
+            };
+            self.sync_shared_driver();
+            let Some(etron) = self.etron_fan_adapter.take() else {
+                ec_permit.complete_err(self.monotonic_ms());
+                return Err(HardwareBackendError::Unsupported(
+                    "Etron direct EC fan boost adapter absent.".to_string(),
+                ));
+            };
+            let group = match etron.try_qualify() {
+                Ok(g) => g,
+                Err(err) => {
+                    self.etron_fan_adapter = Some(etron);
+                    ec_permit.complete_err(self.monotonic_ms());
+                    return Err(HardwareBackendError::TemporarilyUnavailable(err));
+                }
+            };
+            self.baselines.fan_variant_source = FanVariantSource::DirectEcXramSelector;
+            if self.config.fan_variant_bit != group {
+                self.config.fan_variant_bit = group;
+                self.software_live_factory = None;
+                self.software_last_applied_rpm = None;
+                self.software_hybrid_baseline_mode = None;
+            }
+            let Some(mode) = self.current_power_mode_byte() else {
+                self.etron_fan_adapter = Some(etron);
+                ec_permit.complete_err(self.monotonic_ms());
+                return Err(HardwareBackendError::TemporarilyUnavailable(
+                    "Active WMI power mode unavailable for Etron direct EC fan boost.".to_string(),
+                ));
+            };
+            let Some(mut wmi_adapter) = self.subsystems.direct_ec_wmi_adapter.take() else {
+                self.etron_fan_adapter = Some(etron);
+                ec_permit.complete_err(self.monotonic_ms());
+                return Err(HardwareBackendError::Unsupported(
+                    "Etron direct EC WMI handoff adapter absent.".to_string(),
+                ));
+            };
+            let mut slot = DriverPhysMemSlot {
+                driver: driver.as_ref(),
+                writes: 0,
+            };
+            let (ok, wmi_entered_custom) = {
+                let mut tracked = TrackingWmi {
+                    inner: wmi_adapter.as_mut(),
+                    entered_custom: false,
+                };
+                let ok = etron.try_set_boost(
+                    &mut slot,
+                    &mut tracked,
+                    mode,
+                    group,
+                    clamped_cpu,
+                    clamped_gpu,
+                );
+                (ok, tracked.entered_custom)
+            };
+            let write_count = slot.writes;
+            self.etron_fan_adapter = Some(etron);
+            self.subsystems.direct_ec_wmi_adapter = Some(wmi_adapter);
+            if ok {
+                ec_permit.complete_ok(self.monotonic_ms());
+                self.baselines.direct_ec_boost_applied = true;
+                self.baselines.last_fan_mode = Some(FanControlMode::Custom);
+                return Ok((clamped_cpu, clamped_gpu));
+            }
+            ec_permit.complete_err(self.monotonic_ms());
+            if write_count > 0 || wmi_entered_custom {
+                let restored = self.restore_auto_fan_behavior();
+                if restored {
+                    return Err(HardwareBackendError::Failed(
+                        "Etron direct EC fan boost write failed; restored OEM Auto fan mode."
+                            .to_string(),
+                    ));
+                }
+                self.baselines.direct_ec_boost_applied = true;
+                self.baselines.last_fan_mode = Some(FanControlMode::Custom);
+                return Err(HardwareBackendError::PartialFailure(
+                    "Etron direct EC fan boost write failed mid-transaction and OEM Auto restore could not be confirmed."
+                        .to_string(),
+                ));
+            }
+            return Err(HardwareBackendError::Failed(
+                "Etron direct EC fan boost rejected before EC write.".to_string(),
+            ));
+        }
+
         if self.subsystems.direct_ec_fan_boost.is_none() && self.can_qualify_direct_ec_fan_boost() {
             let ec_permit = self.acquire_transport(TransportDomain::Ec)?;
             let driver = match self.ensure_driver() {
@@ -6140,32 +6474,6 @@ impl HardwareBackend for ProductionHardwareBackend {
             ));
         };
 
-        struct TrackingWmi<'a> {
-            inner: &'a mut dyn SendDirectEcBoostWmiAdapter,
-            entered_custom: bool,
-        }
-        impl DirectEcBoostWmiAdapter for TrackingWmi<'_> {
-            fn ensure_custom_fan_behavior(&mut self) -> bool {
-                let ok = self.inner.ensure_custom_fan_behavior();
-                if ok {
-                    self.entered_custom = true;
-                }
-                ok
-            }
-            fn last_custom_speeds(&self) -> Option<(u8, u8)> {
-                self.inner.last_custom_speeds()
-            }
-            fn note_direct_fan_speeds(&mut self, cpu: u8, gpu: u8) {
-                self.inner.note_direct_fan_speeds(cpu, gpu);
-            }
-            fn invalidate_fan_targets(&mut self) {
-                self.inner.invalidate_fan_targets();
-            }
-            fn system_identity(&self) -> FanReferenceIdentity {
-                self.inner.system_identity()
-            }
-        }
-
         let mut slot = DriverPhysMemSlot {
             driver: driver.as_ref(),
             writes: 0,
@@ -6222,13 +6530,22 @@ impl HardwareBackend for ProductionHardwareBackend {
     }
 
     fn set_cool_boost(&mut self, enabled: bool) -> Result<bool, HardwareBackendError> {
-        if !self.config.cool_boost_supported {
+        if is_known_cool_boost_stub_model(&self.config.product_name) {
+            self.baselines.cool_boost_probe_cached = Some(false);
+            self.config.cool_boost_supported = false;
+            return Err(HardwareBackendError::Unsupported(
+                "CoolBoost is not supported on this model.".to_string(),
+            ));
+        }
+        if self.baselines.cool_boost_probe_cached == Some(false) {
             return Err(HardwareBackendError::Unsupported(
                 "CoolBoost is not supported on this hardware.".to_string(),
             ));
         }
         let kind = self.exec_apge_wmi("GetFunction", WMI_APGE_COOL_BOOST_KIND_QUERY)?;
         if ((kind >> 16) & 0xFF) as u8 != WMI_APGE_KIND_COOL_BOOST {
+            self.baselines.cool_boost_probe_cached = Some(false);
+            self.config.cool_boost_supported = false;
             return Err(HardwareBackendError::Unsupported(
                 "Firmware APGE function 0x0007 does not advertise CoolBoost.".to_string(),
             ));
@@ -6240,6 +6557,8 @@ impl HardwareBackend for ProductionHardwareBackend {
                 "CoolBoost state query returned unsupported byte 0x{current_raw:02X}."
             )));
         }
+        self.baselines.cool_boost_probe_cached = Some(true);
+        self.config.cool_boost_supported = true;
         let current_enabled = current_raw == 1;
         if current_enabled == enabled {
             return Ok(enabled);
@@ -6396,6 +6715,10 @@ impl HardwareBackend for ProductionHardwareBackend {
         }
 
         let mut clock_driver = None;
+        let mut pkg_temp_c: Option<i32> = None;
+        let mut ec_thermal: Option<EcThermalTelemetry> = None;
+        let mut driver_or_ec_stalled = false;
+        let mut ec_lane_stalled = false;
         if need_driver {
             let driver = self
                 .acquire_transport(TransportDomain::Driver)
@@ -6412,6 +6735,7 @@ impl HardwareBackend for ProductionHardwareBackend {
                     let thermal = self
                         .cpu_telemetry
                         .read_package_thermal_status(driver.as_ref());
+                    pkg_temp_c = thermal.temperature_c;
                     if let Some(t) = thermal.temperature_c {
                         cpu.temp_celsius = TelemetrySample::fresh(t, now_ns);
                     }
@@ -6491,6 +6815,19 @@ impl HardwareBackend for ProductionHardwareBackend {
                                 .flatten();
                             if ec_cpu_temp.is_some() || ec_cpu_rpm.is_some() || ec_gpu_rpm.is_some()
                             {
+                                let stage = DriverPhysMemAccess::read_physical_byte(
+                                    driver.as_ref(),
+                                    base + registers::eram::FAN_STAGE_OFFSET as u64,
+                                )
+                                .filter(|&v| v <= 11);
+                                ec_thermal = Some(EcThermalTelemetry {
+                                    cpu_temp_c: ec_cpu_temp,
+                                    gpu_temp_c: None,
+                                    cpu_rpm: ec_cpu_rpm.map(|v| v as i32),
+                                    gpu_rpm: ec_gpu_rpm.map(|v| v as i32),
+                                    fan_stage: stage.map(i32::from),
+                                    dgpu_active: false,
+                                });
                                 if let Some(t) = ec_cpu_temp {
                                     cpu.temp_celsius = TelemetrySample::fresh(t, now_ns);
                                 }
@@ -6500,101 +6837,151 @@ impl HardwareBackend for ProductionHardwareBackend {
                                 if let Some(rpm) = ec_gpu_rpm {
                                     fans.gpu_rpm = TelemetrySample::fresh(rpm, now_ns);
                                 }
-                                if let Some(stage) = DriverPhysMemAccess::read_physical_byte(
-                                    driver.as_ref(),
-                                    base + registers::eram::FAN_STAGE_OFFSET as u64,
-                                )
-                                .filter(|&v| v <= 11)
-                                {
+                                if let Some(stage) = stage {
                                     fans.native_stage = TelemetrySample::fresh(stage, now_ns);
                                 }
                             }
                         }
                         ec_permit.complete_ok(self.monotonic_ms());
                     } else {
-                        // EC lane is in-flight/stalled: preserve prior EC readings as Stale.
-                        if need_eram_cpu_temp {
-                            cpu.temp_celsius = stale_or_unavailable(
-                                self.baselines
-                                    .last_valid_cpu
-                                    .as_ref()
-                                    .map(|c| c.temp_celsius),
-                                now_ns,
-                            );
-                        }
-                        if need_cpu_rpm {
-                            fans.cpu_rpm = stale_or_unavailable(
-                                self.baselines.last_valid_fans.as_ref().map(|f| f.cpu_rpm),
-                                now_ns,
-                            );
-                        }
-                        if need_gpu_rpm {
-                            fans.gpu_rpm = stale_or_unavailable(
-                                self.baselines.last_valid_fans.as_ref().map(|f| f.gpu_rpm),
-                                now_ns,
-                            );
-                        }
-                        if need_cpu_rpm || need_gpu_rpm {
-                            fans.native_stage = stale_or_unavailable(
-                                self.baselines
-                                    .last_valid_fans
-                                    .as_ref()
-                                    .map(|f| f.native_stage),
-                                now_ns,
-                            );
-                        }
+                        ec_lane_stalled = true;
                     }
                 }
                 driver_permit.complete_ok(self.monotonic_ms());
-                merge_fresh_fans(&mut self.baselines.last_valid_fans, &fans);
             } else {
-                // Driver lane is in-flight/stalled: never fabricate 0; downgrade prior readings to Stale.
-                if let Some(prev_cpu) = self.baselines.last_valid_cpu.as_ref() {
-                    if need_cpu_temp {
-                        cpu.temp_celsius =
-                            stale_or_unavailable(Some(prev_cpu.temp_celsius), now_ns);
-                    }
-                    if need_cpu_power {
-                        cpu.package_power_watts =
-                            stale_or_unavailable(Some(prev_cpu.package_power_watts), now_ns);
-                    }
-                    if need_cpu_thermal {
-                        cpu.tj_max_celsius =
-                            stale_or_unavailable(Some(prev_cpu.tj_max_celsius), now_ns);
-                        cpu.effective_thermal_limit_celsius = stale_or_unavailable(
-                            Some(prev_cpu.effective_thermal_limit_celsius),
-                            now_ns,
-                        );
-                        cpu.throttle_reasons =
-                            stale_or_unavailable(Some(prev_cpu.throttle_reasons), now_ns);
-                    }
-                    if need_cpu_voltage {
-                        cpu.voltage = stale_or_unavailable(Some(prev_cpu.voltage), now_ns);
-                    }
-                    if need_cpu_limits {
-                        cpu.pl1_watts = stale_or_unavailable(Some(prev_cpu.pl1_watts), now_ns);
-                        cpu.pl2_watts = stale_or_unavailable(Some(prev_cpu.pl2_watts), now_ns);
-                    }
-                    if need_cpu_clocks {
-                        cpu.active_clock_mhz =
-                            stale_or_unavailable(Some(prev_cpu.active_clock_mhz), now_ns);
-                        cpu.effective_clock_mhz =
-                            stale_or_unavailable(Some(prev_cpu.effective_clock_mhz), now_ns);
-                    }
+                driver_or_ec_stalled = true;
+            }
+        }
+
+        // Read-only WMI `GetGamingSysInfo` fallback ONLY for missing requested channels when
+        // driver/ERAM did not supply valid readings (never WMI fan-percentage writes).
+        if need_cpu_temp
+            && cpu.temp_celsius.value.is_none()
+            && let Some(t) = prefer_cpu_temperature(
+                ec_thermal.as_ref(),
+                pkg_temp_c,
+                Some(|| self.read_wmi_sysinfo_sensor(wmi_defs::SENSOR_CPU_TEMP)),
+            )
+        {
+            cpu.temp_celsius = TelemetrySample::fresh(t, now_ns);
+        }
+        if (need_cpu_rpm && fans.cpu_rpm.value.is_none())
+            || (need_gpu_rpm && fans.gpu_rpm.value.is_none())
+        {
+            let selected = prefer_fan_rpms(
+                ec_thermal.as_ref(),
+                need_cpu_rpm,
+                need_gpu_rpm,
+                |want_c, want_g| {
+                    let wc = want_c
+                        .then(|| {
+                            self.read_wmi_sysinfo_sensor(wmi_defs::SENSOR_CPU_FAN_RPM)
+                                .filter(|&v| (0..=15_000).contains(&v))
+                        })
+                        .flatten();
+                    let wg = want_g
+                        .then(|| {
+                            self.read_wmi_sysinfo_sensor(wmi_defs::SENSOR_GPU_FAN_RPM)
+                                .filter(|&v| (0..=15_000).contains(&v))
+                        })
+                        .flatten();
+                    (wc, wg)
+                },
+            );
+            if need_cpu_rpm
+                && fans.cpu_rpm.value.is_none()
+                && let Some(rpm) = selected.cpu
+            {
+                fans.cpu_rpm = TelemetrySample::fresh(rpm as u32, now_ns);
+            }
+            if need_gpu_rpm
+                && fans.gpu_rpm.value.is_none()
+                && let Some(rpm) = selected.gpu
+            {
+                fans.gpu_rpm = TelemetrySample::fresh(rpm as u32, now_ns);
+            }
+        }
+
+        // Preserve prior readings as Stale when EC/driver lane was in-flight/stalled and no
+        // fresh fallback sample was obtained.
+        if ec_lane_stalled {
+            if need_cpu_temp && cpu.temp_celsius.value.is_none() {
+                cpu.temp_celsius = stale_or_unavailable(
+                    self.baselines
+                        .last_valid_cpu
+                        .as_ref()
+                        .map(|c| c.temp_celsius),
+                    now_ns,
+                );
+            }
+            if need_cpu_rpm && fans.cpu_rpm.value.is_none() {
+                fans.cpu_rpm = stale_or_unavailable(
+                    self.baselines.last_valid_fans.as_ref().map(|f| f.cpu_rpm),
+                    now_ns,
+                );
+            }
+            if need_gpu_rpm && fans.gpu_rpm.value.is_none() {
+                fans.gpu_rpm = stale_or_unavailable(
+                    self.baselines.last_valid_fans.as_ref().map(|f| f.gpu_rpm),
+                    now_ns,
+                );
+            }
+            if need_cpu_rpm || need_gpu_rpm {
+                fans.native_stage = stale_or_unavailable(
+                    self.baselines
+                        .last_valid_fans
+                        .as_ref()
+                        .map(|f| f.native_stage),
+                    now_ns,
+                );
+            }
+        }
+        if driver_or_ec_stalled {
+            if let Some(prev_cpu) = self.baselines.last_valid_cpu.as_ref() {
+                if need_cpu_temp && cpu.temp_celsius.value.is_none() {
+                    cpu.temp_celsius = stale_or_unavailable(Some(prev_cpu.temp_celsius), now_ns);
                 }
-                if let Some(prev_fans) = self.baselines.last_valid_fans.as_ref() {
-                    if need_cpu_rpm {
-                        fans.cpu_rpm = stale_or_unavailable(Some(prev_fans.cpu_rpm), now_ns);
-                    }
-                    if need_gpu_rpm {
-                        fans.gpu_rpm = stale_or_unavailable(Some(prev_fans.gpu_rpm), now_ns);
-                    }
-                    if need_cpu_rpm || need_gpu_rpm {
-                        fans.native_stage =
-                            stale_or_unavailable(Some(prev_fans.native_stage), now_ns);
-                    }
+                if need_cpu_power {
+                    cpu.package_power_watts =
+                        stale_or_unavailable(Some(prev_cpu.package_power_watts), now_ns);
+                }
+                if need_cpu_thermal {
+                    cpu.tj_max_celsius =
+                        stale_or_unavailable(Some(prev_cpu.tj_max_celsius), now_ns);
+                    cpu.effective_thermal_limit_celsius =
+                        stale_or_unavailable(Some(prev_cpu.effective_thermal_limit_celsius), now_ns);
+                    cpu.throttle_reasons =
+                        stale_or_unavailable(Some(prev_cpu.throttle_reasons), now_ns);
+                }
+                if need_cpu_voltage {
+                    cpu.voltage = stale_or_unavailable(Some(prev_cpu.voltage), now_ns);
+                }
+                if need_cpu_limits {
+                    cpu.pl1_watts = stale_or_unavailable(Some(prev_cpu.pl1_watts), now_ns);
+                    cpu.pl2_watts = stale_or_unavailable(Some(prev_cpu.pl2_watts), now_ns);
+                }
+                if need_cpu_clocks {
+                    cpu.active_clock_mhz =
+                        stale_or_unavailable(Some(prev_cpu.active_clock_mhz), now_ns);
+                    cpu.effective_clock_mhz =
+                        stale_or_unavailable(Some(prev_cpu.effective_clock_mhz), now_ns);
                 }
             }
+            if let Some(prev_fans) = self.baselines.last_valid_fans.as_ref() {
+                if need_cpu_rpm && fans.cpu_rpm.value.is_none() {
+                    fans.cpu_rpm = stale_or_unavailable(Some(prev_fans.cpu_rpm), now_ns);
+                }
+                if need_gpu_rpm && fans.gpu_rpm.value.is_none() {
+                    fans.gpu_rpm = stale_or_unavailable(Some(prev_fans.gpu_rpm), now_ns);
+                }
+                if need_cpu_rpm || need_gpu_rpm {
+                    fans.native_stage =
+                        stale_or_unavailable(Some(prev_fans.native_stage), now_ns);
+                }
+            }
+        }
+        if need_cpu_rpm || need_gpu_rpm {
+            merge_fresh_fans(&mut self.baselines.last_valid_fans, &fans);
         }
 
         if need_cpu_clocks && !self.baselines.suspended {
@@ -6605,7 +6992,7 @@ impl HardwareBackend for ProductionHardwareBackend {
                     self.transport_health.clone(),
                     Arc::clone(&self.config.clock),
                     self.config.resolved_tcc_masks(),
-                    self.config.has_known_tcc_offset_width,
+                    self.config.resolved_has_known_tcc_offset_width(),
                 );
             }
             if let Some(clocks) = self.cpu_clock_worker.latest(
@@ -6908,6 +7295,43 @@ impl HardwareBackend for ProductionHardwareBackend {
 }
 
 impl ProductionHardwareBackend {
+    fn read_wmi_sysinfo_sensor(&mut self, sensor_id: u32) -> Option<i32> {
+        if !self.has_wmi_configured()
+            || self.wmi_lane.stalled.get().is_some()
+            || ACER_WMI_GATE.stalled.get().is_some()
+        {
+            return None;
+        }
+        let raw = self
+            .exec_gaming_wmi(
+                wmi_defs::METHOD_GET_SYSTEM_INFO,
+                0x0001u64 | (u64::from(sensor_id) << 8),
+            )
+            .ok()?;
+        Some(((raw >> 8) & 0xFFFF) as i32)
+    }
+
+    /// Strictly read-only EC power-inlet snapshot (never starts a driver or writes hardware).
+    pub fn read_power_inlet_telemetry(
+        &mut self,
+    ) -> Option<preysense_driver::eram::EcPowerInletTelemetry> {
+        let driver = self.subsystems.driver.as_ref()?.clone();
+        if !driver.is_initialized() {
+            return None;
+        }
+        let permit = self.acquire_transport(TransportDomain::Driver).ok()?;
+        let model_hint = self.config.resolved_eram_model();
+        let res = EcDiagnosticsReader::try_read_power_inlet_telemetry(
+            driver.as_ref(),
+            self.subsystems.acpi_provider.as_ref(),
+            &mut self.eram_region,
+            Some(model_hint),
+        )
+        .ok();
+        permit.complete_ok(self.monotonic_ms());
+        res
+    }
+
     fn sample_gpu_telemetry(
         &mut self,
         demand: TelemetryDemand,
@@ -6926,6 +7350,7 @@ impl ProductionHardwareBackend {
                     mem_clock_mhz: stale_or_unavailable(Some(prev.mem_clock_mhz), now_ns),
                     mem_used_mb: stale_or_unavailable(Some(prev.mem_used_mb), now_ns),
                     throttle_reasons: stale_or_unavailable(Some(prev.throttle_reasons), now_ns),
+                    voltage: stale_or_unavailable(Some(prev.voltage), now_ns),
                 },
                 None => gpu_telemetry_unavailable(GpuSensorSupply::Unavailable, now_ns),
             };
@@ -6988,6 +7413,18 @@ impl ProductionHardwareBackend {
         if want_nvapi && let Some(nvapi) = &self.subsystems.nvapi_thermal {
             self.baselines.last_nvapi_thermal =
                 nvapi.read_temperatures_gated(&self.subsystems.power_gate, false, None, true, true);
+        }
+        let want_voltage = if self.demand_tracker.has_overlay_selection() {
+            metrics.contains(TelemetryMetrics::GPU_VOLTAGE)
+        } else {
+            demand.contains(TelemetryDemand::OVERLAY)
+        };
+        if want_voltage
+            && let Some(nvapi) = &self.subsystems.nvapi_thermal
+            && let Some(volts) =
+                nvapi.read_voltage_gated(&self.subsystems.power_gate, false, None)
+        {
+            out.voltage = TelemetrySample::fresh(volts, now_ns);
         }
 
         if out.supply == GpuSensorSupply::Available {
@@ -7309,6 +7746,7 @@ fn gpu_telemetry_unavailable(supply: GpuSensorSupply, now_ns: u64) -> GpuTelemet
         mem_clock_mhz: TelemetrySample::unavailable(now_ns),
         mem_used_mb: TelemetrySample::unavailable(now_ns),
         throttle_reasons: TelemetrySample::unavailable(now_ns),
+        voltage: TelemetrySample::unavailable(now_ns),
     }
 }
 
@@ -8323,6 +8761,38 @@ impl HardwareRuntime {
             .read_cpu_thermal_limit_status()
     }
 
+    /// Stores a persisted factory TCC offset baseline (in °C) for safe PROCHOT restoration
+    /// when disabling after restart.
+    pub fn set_persisted_cpu_thermal_limit_baseline(
+        &mut self,
+        baseline_offset_celsius: Option<i32>,
+    ) {
+        self.coordinator
+            .backend_mut()
+            .set_persisted_cpu_thermal_limit_baseline(baseline_offset_celsius);
+    }
+
+    /// Applies or disables CPU PROCHOT thermal limit with an explicit persisted factory
+    /// TCC offset baseline (in °C) used when disabling without an in-memory baseline.
+    pub fn set_cpu_thermal_limit_with_baseline(
+        &mut self,
+        request_id: RequestId,
+        generation: StateGeneration,
+        enabled: bool,
+        target_celsius: Option<u8>,
+        baseline_offset_celsius: Option<i32>,
+    ) -> CommandResult<serde_json::Value> {
+        self.coordinator
+            .backend_mut()
+            .set_cpu_thermal_limit_with_baseline(
+                request_id,
+                generation,
+                enabled,
+                target_celsius,
+                baseline_offset_celsius,
+            )
+    }
+
     /// Returns `true` when the resolved hardware family supports full curve/table fan control.
     #[must_use]
     pub fn has_complete_custom_fan_authority(&self) -> bool {
@@ -8348,6 +8818,18 @@ impl HardwareRuntime {
     /// writes hardware.
     pub fn refresh_live_fan_variant(&mut self) -> bool {
         self.coordinator.backend_mut().sync_live_fan_variant_bit()
+    }
+
+    /// Returns the provenance of the active cooling-group variant selector (`fan_variant_bit`).
+    pub fn fan_variant_source(&self) -> FanVariantSource {
+        self.coordinator.backend().fan_variant_source()
+    }
+
+    /// Strictly read-only EC power-inlet snapshot (never starts a driver or writes hardware).
+    pub fn read_power_inlet_telemetry(
+        &mut self,
+    ) -> Option<preysense_driver::eram::EcPowerInletTelemetry> {
+        self.coordinator.backend_mut().read_power_inlet_telemetry()
     }
 
     /// Strictly read-only lookup of the cached Compal ROM fan curve for `mode`.

@@ -339,6 +339,7 @@ pub struct ModeSettingsView {
     // Collapsible Global Tuning Settings
     pub tuning_settings_expanded: bool,
     pub intel_epo_supported: bool,
+    pub intel_epo_blocking: bool,
     pub intel_epo_ownership_enabled: bool,
     pub intel_epo_override_stale: bool,
     pub intel_epo_status_text: String,
@@ -478,6 +479,7 @@ impl ModeSettingsView {
             selected_gpu_tile: GpuModeTile::Auto,
             tuning_settings_expanded: false,
             intel_epo_supported: false,
+            intel_epo_blocking: false,
             intel_epo_ownership_enabled: false,
             intel_epo_override_stale: false,
             intel_epo_status_text: String::new(),
@@ -920,7 +922,7 @@ impl ModeSettingsView {
                     WindowsPowerModeChoice::BestPerformance => WindowsPowerMode::Performance,
                 }
             } else {preysense_config::schema::WindowsPowerMode::Unchanged}),
-            frequency: self.apply_cpu_policy && self.cpu_policy_supported && self.intel_epo_conflict_warning.is_none(),
+            frequency: self.apply_cpu_policy && self.cpu_policy_supported && !self.intel_epo_blocking,
             p_core: self.frequency_caps[0],
             e_core: self.frequency_caps[1].filter(|_|self.hybrid_cpu),
             boost: self.apply_cpu_boost,
@@ -1384,7 +1386,7 @@ impl ModeSettingsView {
         {
             return Some(BoostMode);
         }
-        let policy_blocked = self.intel_epo_conflict_warning.is_some();
+        let policy_blocked = self.intel_epo_blocking;
         let thermal = self.tuning_settings_expanded
             && self.thermal_limit_supported
             && self.thermal_limit_editor.can_set();
@@ -1525,7 +1527,7 @@ impl ModeSettingsView {
         let cpu = self.cpu_limits_supported && self.apply_cpu_limits;
         let policy = self.cpu_policy_supported
             && self.apply_cpu_policy
-            && self.intel_epo_conflict_warning.is_none();
+            && !self.intel_epo_blocking;
         match id {
             Pl1 => cpu && !self.pl1_row.slider.state.disabled,
             Pl2 => cpu && !self.pl2_row.slider.state.disabled,
@@ -1767,7 +1769,7 @@ impl ModeSettingsView {
                         TuningHit::Policy => (
                             NODE_TUNING_POLICY_SW,
                             self.apply_cpu_policy,
-                            !enabled || self.intel_epo_conflict_warning.is_some(),
+                            !enabled || self.intel_epo_blocking,
                         ),
                         TuningHit::Gpu => (NODE_TUNING_GPU_SW, self.apply_gpu_limits, !enabled),
                         TuningHit::Epo => (
@@ -2457,7 +2459,7 @@ impl HwViewSurface for ModeSettingsView {
                 ctx.tr(StringKey::Game_Override_CPU_Frequency),
                 UiaControlKind::CheckBox,
                 body(switch_rect(l.policy), self.cpu_policy_supported),
-                enabled && self.cpu_policy_supported && self.intel_epo_conflict_warning.is_none(),
+                enabled && self.cpu_policy_supported && !self.intel_epo_blocking,
                 None,
                 Some(self.apply_cpu_policy),
                 None,
@@ -3007,7 +3009,7 @@ impl HwViewSurface for ModeSettingsView {
             if drew_cpu_section {
                 draw_separator(canvas, cpu_card.x + pad, l.policy.y - 8.0, cpu_rw, theme)?;
             }
-            let policy_blocked = self.intel_epo_conflict_warning.is_some();
+            let policy_blocked = self.intel_epo_blocking;
             let freq_sw = SettingSwitchRow {
                 title: ctx
                     .tr(if self.game.is_some() {
@@ -4256,6 +4258,7 @@ mod tests {
         view.hybrid_cpu = true;
         view.apply_cpu_policy = false;
         view.intel_epo_supported = true;
+        view.intel_epo_blocking = true;
         view.intel_epo_conflict_warning = Some("Intel EPO active".to_owned());
 
         let bounds = DipRect::new(0.0, 0.0, 540.0, view.measure_height_dip(&ctx));
@@ -4292,8 +4295,10 @@ mod tests {
             vec![HwViewAction::SetIntelEpoOwnership(false)]
         );
 
-        // Clearing warning immediately unlocks Policy switch, P-Core/E-Core sliders, and UIA.
-        view.intel_epo_conflict_warning = None;
+        // Clearing warning without clearing blocking stays locked until blocking clears;
+        // once blocking is false, warning text alone must NOT lock the sliders (#196).
+        view.intel_epo_conflict_warning = Some("Transient EPO error".to_owned());
+        view.intel_epo_blocking = false;
         let unlocked_bounds = DipRect::new(0.0, 0.0, 540.0, view.measure_height_dip(&ctx));
         let unlocked_policy_sw = switch_rect(view.layout(unlocked_bounds).policy);
         click(&mut view, unlocked_bounds, unlocked_policy_sw);
@@ -4304,6 +4309,7 @@ mod tests {
         view.register_uia(&mut unlocked_uia, &ctx, PxRect::new(0, 0, 540, 600));
         assert!(unlocked_uia.get(1015).unwrap().is_enabled);
         assert!(unlocked_uia.get(1016).unwrap().is_enabled);
+        view.intel_epo_conflict_warning = None;
     }
 
     fn probed(min: u32, max: u32, windows: Option<u32>) -> FrequencyBaseline {

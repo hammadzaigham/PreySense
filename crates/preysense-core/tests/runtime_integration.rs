@@ -78,6 +78,8 @@ struct FakeWmi {
     cool_boost_state_reply: u64,
     cool_boost_set_status: u64,
     cool_boost_writes: Arc<AtomicUsize>,
+    sysinfo_replies: HashMap<u64, u64>,
+    sysinfo_calls: Arc<Mutex<Vec<u64>>>,
     misc_get_status_override: Option<u64>,
     mode_writes: Arc<AtomicUsize>,
     fan_behavior_writes: Arc<Mutex<Vec<u64>>>,
@@ -98,6 +100,8 @@ impl FakeWmi {
             cool_boost_state_reply: 0,         // byte 1 == 0, status byte 0 == 0
             cool_boost_set_status: 0,
             cool_boost_writes: Arc::new(AtomicUsize::new(0)),
+            sysinfo_replies: HashMap::new(),
+            sysinfo_calls: Arc::new(Mutex::new(Vec::new())),
             misc_get_status_override: None,
             mode_writes: Arc::new(AtomicUsize::new(0)),
             fan_behavior_writes: Arc::new(Mutex::new(Vec::new())),
@@ -205,6 +209,13 @@ impl WmiSession for FakeWmi {
                 }
                 out.properties
                     .insert("uiOutput".into(), WmiValue::U64(self.cool_boost_set_status));
+            }
+            "GetGamingSysInfo" => {
+                self.sysinfo_calls.lock().unwrap().push(arg);
+                // Return non-zero firmware status (0x01) when unconfigured so tests do not
+                // fabricate valid 0 RPM fan readings on missing sensors.
+                let value = self.sysinfo_replies.get(&arg).copied().unwrap_or(0x01);
+                out.properties.insert("gmOutput".into(), WmiValue::U64(value));
             }
             _ => {
                 out.properties.insert("gmOutput".into(), WmiValue::U64(0));
@@ -2003,6 +2014,7 @@ fn wmi_nonzero_status_and_cool_boost_byte_offsets_enforced() {
     );
     sub_cb_wrong.wmi_session = Some(Box::new(cb_wrong_kind));
     let mut cfg = make_phn16s71_config(clock.clone());
+    cfg.product_name = "Predator PH16-72".into();
     cfg.cool_boost_supported = true;
     let mut rt_cb_wrong = make_runtime(cfg, sub_cb_wrong);
     assert_eq!(
@@ -2031,6 +2043,7 @@ fn wmi_nonzero_status_and_cool_boost_byte_offsets_enforced() {
     );
     sub_cb.wmi_session = Some(Box::new(cb_wmi));
     let mut cfg_ok = make_phn16s71_config(clock.clone());
+    cfg_ok.product_name = "Predator PH16-72".into();
     cfg_ok.cool_boost_supported = true;
     let mut rt_cb = make_runtime(cfg_ok, sub_cb);
     assert_eq!(
@@ -2068,6 +2081,7 @@ fn wmi_nonzero_status_and_cool_boost_byte_offsets_enforced() {
     );
     sub_cb_err.wmi_session = Some(Box::new(cb_err));
     let mut cfg_err = make_phn16s71_config(clock);
+    cfg_err.product_name = "Predator PH16-72".into();
     cfg_err.cool_boost_supported = true;
     let mut rt_cb_err = make_runtime(cfg_err, sub_cb_err);
     assert_eq!(
@@ -4913,4 +4927,518 @@ fn native_software_fans_use_live_mode_and_skip_unsupported_adapters() {
             .fan_coordinator
             .is_native_ec_table_applied()
     );
+}
+
+#[test]
+fn cool_boost_stub_model_blocklist_and_lazy_probe() {
+    use preysense_core::hardware_runtime::{RuntimeDiagnosticsInput, is_known_cool_boost_stub_model};
+
+    for stub in [
+        "Nitro ANV16-41",
+        "anv16s-51",
+        "Nitro ANV15-51",
+        "NL16-71G",
+        "Predator PHN16-73",
+        "Predator PHN16S-71",
+        "Predator PT314-51s",
+        "PT314-51S",
+    ] {
+        assert!(is_known_cool_boost_stub_model(stub), "expected stub: {stub}");
+    }
+    for allowed in [
+        "",
+        "   ",
+        "Predator PH16-72",
+        "Predator PHN16-71",
+        "XANV15-51",
+        "PHN16-73X",
+        "ANV16-",
+        "ANV16S-",
+    ] {
+        assert!(
+            !is_known_cool_boost_stub_model(allowed),
+            "expected allowed: {allowed}"
+        );
+    }
+
+    let clock = Arc::new(FakeClock::new(0, 0));
+
+    // Stub model PHN16S-71 is blocked even when cool_boost_supported is set true.
+    let stub_wmi = FakeWmi::new(PowerMode::Balanced);
+    let stub_writes = stub_wmi.cool_boost_writes.clone();
+    let stub_total = stub_wmi.total_calls.clone();
+    let mut sub_stub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub_stub.wmi_session = Some(Box::new(stub_wmi));
+    let mut cfg_stub = make_phn16s71_config(clock.clone());
+    cfg_stub.cool_boost_supported = true;
+    let mut rt_stub = make_runtime(cfg_stub, sub_stub);
+    assert_eq!(
+        rt_stub
+            .handle_command(env(
+                1,
+                None,
+                HardwareCommand::Fan(FanCommand::SetCoolBoost(true))
+            ))
+            .outcome,
+        CommandOutcome::Unsupported
+    );
+    assert_eq!(stub_writes.load(Ordering::SeqCst), 0);
+    assert_eq!(stub_total.load(Ordering::SeqCst), 0);
+    let stub_diag = rt_stub.collect_diagnostics_report(&RuntimeDiagnosticsInput {
+        is_mock_hardware: false,
+        allow_lazy_probe: true,
+        ..Default::default()
+    });
+    assert_eq!(
+        stub_diag.fans_thermal.cool_boost_status.as_deref(),
+        Some("Unsupported")
+    );
+
+    // Non-stub model starting with cool_boost_supported = false lazily probes APGE 0x0007 + 0x0207.
+    let ok_wmi = FakeWmi::new(PowerMode::Balanced);
+    let ok_writes = ok_wmi.cool_boost_writes.clone();
+    let mut sub_ok = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub_ok.wmi_session = Some(Box::new(ok_wmi));
+    let mut cfg_ok = HardwareRuntimeConfig::new("Predator PH16-72", clock);
+    cfg_ok.epo_config_path = None;
+    assert!(!cfg_ok.cool_boost_supported);
+    let mut rt_ok = make_runtime(cfg_ok, sub_ok);
+    assert_eq!(
+        rt_ok
+            .handle_command(env(
+                2,
+                None,
+                HardwareCommand::Fan(FanCommand::SetCoolBoost(true))
+            ))
+            .outcome,
+        CommandOutcome::Applied
+    );
+    assert!(rt_ok.coordinator().backend().config().cool_boost_supported);
+    assert_eq!(ok_writes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn etron_direct_ec_boost_and_live_cooling_variant_sync() {
+    use preysense_core::diagnostics::FanVariantSource;
+    use preysense_core::fans::quanta::{
+        EXPECTED_ITE_CHIP_ID, FANM_ADDR, LOADED_SLOT_ADDR, QUANTA_TABLE_BASE,
+        VARIANT_SELECTOR_ADDR,
+    };
+    use preysense_core::fans::references::EtronFanReference;
+    use preysense_core::fans::registry::FanHardwareProfileRegistry;
+    use preysense_core::production_adapters::{
+        ProductionFanAdapterDeps, build_production_fan_adapter,
+    };
+    use preysense_driver::eram::ERAM_PHN16_71_BASE;
+
+    const ETRON_SLOT10_HEX: &str = "00ff32003200000000000105462d352f06fe06fe0205493338330794079403054c453b36083e083e04054f483e390906090605ff524b413c0a3c0a3c06ff7f4e443f0b040b0407ff7f7f7f420c260c2608ff7f7f7f7f0c260c2609ff7f7f7f7f0c260c260aff7f7f7f7f0c260c260bff7f7f7f7f16b2173e";
+    let factory120: Vec<u8> = (0..ETRON_SLOT10_HEX.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&ETRON_SLOT10_HEX[i..i + 2], 16).unwrap())
+        .collect();
+    assert!(EtronFanReference::matches_factory(0x01, 2, 0, 10, &factory120));
+
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let mut cfg = HardwareRuntimeConfig::new("Predator PH16-72", clock.clone());
+    cfg.board_product = Some("eTron_RTX".into());
+    cfg.bios_version = Some("V1.11".into());
+    cfg.ec_version = Some("1.05".into());
+    cfg.epo_config_path = None;
+
+    // build_production_fan_adapter must still refuse table-write adapter for Etron.
+    let etron_profile = FanHardwareProfileRegistry::try_resolve(Some(&cfg.fan_identity())).unwrap();
+    assert!(
+        build_production_fan_adapter(
+            &etron_profile,
+            cfg.fan_identity(),
+            ProductionFanAdapterDeps {
+                get_driver: Arc::new(|| None),
+                try_get_power_mode: Arc::new(|| None),
+                read_both_fans_auto: Arc::new(|| false),
+                power_source_reader: Arc::new(|| PowerSourceKind::Ac),
+            },
+        )
+        .is_none()
+    );
+
+    let mut inner = FakeDriverDeviceOps::new_running();
+    inner.enable_ite_super_io(EXPECTED_ITE_CHIP_ID, false);
+    inner.seed_physical_bytes(ERAM_PHN16_71_BASE - 0x100, b"Predator");
+    inner.physical_bytes.insert(ERAM_PHN16_71_BASE + 0x49, 0);
+    inner.physical_bytes.insert(ERAM_PHN16_71_BASE + 0x4A, 0);
+    inner.physical_bytes.insert(ERAM_PHN16_71_BASE + 0x4E, 0x02); // group 2
+    inner.physical_bytes.insert(ERAM_PHN16_71_BASE + 0x54, 0x00); // balanced -> fanm 0
+    inner.physical_bytes.insert(ERAM_PHN16_71_BASE + 0x63, 0x00); // Max bit clear
+    inner.physical_bytes.insert(ERAM_PHN16_71_BASE + 0x64, 0x30); // Custom flags set
+    inner.physical_bytes.insert(ERAM_PHN16_71_BASE + 0x5F0, 0x0F); // Custom mirror
+    inner.ec_xram.insert(VARIANT_SELECTOR_ADDR, 0x02);
+    inner.ec_xram.insert(FANM_ADDR, 0x00);
+    inner.ec_xram.insert(LOADED_SLOT_ADDR, 10);
+    for (i, &b) in factory120.iter().enumerate() {
+        inner.ec_xram.insert(QUANTA_TABLE_BASE + i as u16, b);
+    }
+
+    let ops = Arc::new(Mutex::new(FakeDriverOps::new(inner)));
+    let driver = Arc::new(DriverBackend::new(DEFAULT_SERVICE_NAME, ops.clone(), None).unwrap());
+    driver.initialize(false).unwrap();
+
+    let wmi = FakeWmi::new(PowerMode::Balanced);
+    let fan_writes = wmi.fan_behavior_writes.clone();
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.driver = Some(driver);
+    sub.wmi_session = Some(Box::new(wmi));
+
+    let mut rt = make_runtime(cfg, sub);
+    assert!(rt.refresh_live_fan_variant());
+    assert_eq!(rt.coordinator().backend().config().fan_variant_bit, 2);
+    assert_eq!(rt.fan_variant_source(), FanVariantSource::DirectEcXramSelector);
+
+    // Direct EC boost routes through LiveEtronFanAdapter and writes EFN1/EFN2 at 0xFE708549/4A.
+    let res = rt.handle_command(env(
+        1,
+        None,
+        HardwareCommand::Fan(FanCommand::SetBoostPercent { cpu: 55, gpu: 65 }),
+    ));
+    assert_eq!(res.outcome, CommandOutcome::Applied);
+    {
+        let guard = ops.lock().unwrap();
+        assert_eq!(guard.inner.physical_bytes.get(&(ERAM_PHN16_71_BASE + 0x49)), Some(&55));
+        assert_eq!(guard.inner.physical_bytes.get(&(ERAM_PHN16_71_BASE + 0x4A)), Some(&65));
+        assert!(!guard.inner.physical_bytes.contains_key(&(ERAM_PHN16_71_BASE + 0x5F1)));
+        assert!(!guard.inner.physical_bytes.contains_key(&(ERAM_PHN16S_71_BASE + 0x49)));
+    }
+
+    // Ownership loss mid-transaction rolls back to OEM Auto.
+    ops.lock()
+        .unwrap()
+        .inner
+        .physical_bytes
+        .insert(ERAM_PHN16_71_BASE + 0x64, 0x00);
+    let failed = rt.handle_command(env(
+        2,
+        None,
+        HardwareCommand::Fan(FanCommand::SetBoostPercent { cpu: 70, gpu: 80 }),
+    ));
+    assert_eq!(failed.outcome, CommandOutcome::Failed);
+    assert_eq!(fan_writes.lock().unwrap().last().copied(), Some(0x41_0009));
+}
+
+#[test]
+fn prochot_read_write_masks_minimum_floor_persisted_baseline_and_tcc_width() {
+    use preysense_driver::msr::ProchotSnapshot;
+
+    // 1. Shared minimum_target_celsius formula: (tj_max - mask).max(60).
+    let tiger = ProchotSnapshot {
+        offset_celsius: 5,
+        tj_max_celsius: 105,
+        locked: false,
+        tcc_offset_mask: IntelTccTempMasks::TIGER_LAKE.tcc_offset, // 0x3F = 63
+    };
+    assert_eq!(tiger.minimum_target_celsius(), 60);
+    let haswell_x = ProchotSnapshot {
+        offset_celsius: 2,
+        tj_max_celsius: 105,
+        locked: false,
+        tcc_offset_mask: IntelTccTempMasks::HASWELL_X.tcc_offset, // 0x0F = 15
+    };
+    assert_eq!(haswell_x.minimum_target_celsius(), 90);
+
+    // 2. has_known_tcc_offset_width derivation.
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let mut cfg_unknown = HardwareRuntimeConfig::new("Predator PH16-72", clock.clone());
+    cfg_unknown.intel_cpu_family_model = Some((6, 0xFF)); // unknown DEFAULT
+    cfg_unknown.epo_config_path = None;
+    assert!(!cfg_unknown.resolved_has_known_tcc_offset_width());
+
+    let mut cfg_rpl = HardwareRuntimeConfig::new("Predator PH16-72", clock.clone());
+    cfg_rpl.intel_cpu_family_model = Some((6, 0xB7)); // non-DEFAULT TIGER_LAKE mask
+    cfg_rpl.epo_config_path = None;
+    assert!(cfg_rpl.resolved_has_known_tcc_offset_width());
+
+    let mut cfg_arl = HardwareRuntimeConfig::new("Predator PH16-72", clock.clone());
+    cfg_arl.intel_cpu_family_model = Some((6, 0xC6)); // known writable DEFAULT
+    cfg_arl.epo_config_path = None;
+    assert!(cfg_arl.resolved_has_known_tcc_offset_width());
+
+    // 3. decode_prochot_status uses read_masks even when write_masks is None (can_write = false).
+    let mut inner_unk = FakeDriverDeviceOps::new_running();
+    inner_unk
+        .msr_registers
+        .insert(MSR_PLATFORM_INFO, PLATFORM_INFO_PROGRAMMABLE_TCC_OFFSET_BIT);
+    inner_unk
+        .msr_registers
+        .insert(MSR_TEMPERATURE_TARGET, (105u64 << 16) | (5u64 << 24));
+    let drv_unk = Arc::new(
+        DriverBackend::new(
+            DEFAULT_SERVICE_NAME,
+            Arc::new(Mutex::new(FakeDriverOps::new(inner_unk))),
+            None,
+        )
+        .unwrap(),
+    );
+    drv_unk.initialize(false).unwrap();
+    let mut sub_unk = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub_unk.driver = Some(drv_unk);
+    let mut rt_unk = make_runtime(cfg_unknown, sub_unk);
+    let st_unk = rt_unk.read_cpu_thermal_limit_status().expect("decoded");
+    assert_eq!(st_unk.tj_max_celsius, 105);
+    assert_eq!(st_unk.effective_celsius, 100);
+    assert_eq!(st_unk.minimum_celsius, 60);
+    assert!(!st_unk.can_write);
+
+    // 4. Write validation enforces minimum_target_celsius() (HASWELL_X floor = 90 C) and
+    //    disable without an in-memory baseline restores persisted baseline instead of 0.
+    let mut inner_hx = FakeDriverDeviceOps::new_running();
+    inner_hx
+        .msr_registers
+        .insert(MSR_PLATFORM_INFO, PLATFORM_INFO_PROGRAMMABLE_TCC_OFFSET_BIT);
+    // Start at offset=10 (activation 95 C) simulating post-restart active limit.
+    inner_hx
+        .msr_registers
+        .insert(MSR_TEMPERATURE_TARGET, (105u64 << 16) | (10u64 << 24));
+    let ops_hx = Arc::new(Mutex::new(FakeDriverOps::new(inner_hx)));
+    let drv_hx = Arc::new(DriverBackend::new(DEFAULT_SERVICE_NAME, ops_hx.clone(), None).unwrap());
+    drv_hx.initialize(false).unwrap();
+    let mut sub_hx = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub_hx.driver = Some(drv_hx.clone());
+    let mut cfg_hx = HardwareRuntimeConfig::new("Predator PH16-72", clock);
+    cfg_hx.intel_cpu_family_model = Some((6, 0x3F)); // HASWELL_X (mask 0x0F -> min 90 C)
+    cfg_hx.epo_config_path = None;
+    let mut rt_hx = make_runtime(cfg_hx, sub_hx);
+
+    let st_hx = rt_hx.read_cpu_thermal_limit_status().expect("haswell-x status");
+    assert_eq!(st_hx.minimum_celsius, 90);
+    assert!(st_hx.can_write);
+
+    // Reject 85 C (below 90 C floor).
+    let too_low = rt_hx.set_cpu_thermal_limit_with_baseline(
+        RequestId(1),
+        StateGeneration(0),
+        true,
+        Some(85),
+        None,
+    );
+    assert_eq!(too_low.outcome, CommandOutcome::Rejected);
+
+    // Disable with NO in-memory or persisted baseline -> rejected (zero MSR writes, never 0).
+    let before_writes = ops_hx
+        .lock()
+        .unwrap()
+        .inner
+        .recorded_ioctls
+        .iter()
+        .filter(|i| i.code == IOCTL_MSR_WRITE)
+        .count();
+    let no_base = rt_hx.set_cpu_thermal_limit_with_baseline(
+        RequestId(2),
+        StateGeneration(0),
+        false,
+        None,
+        None,
+    );
+    assert_eq!(no_base.outcome, CommandOutcome::Rejected);
+    let after_writes = ops_hx
+        .lock()
+        .unwrap()
+        .inner
+        .recorded_ioctls
+        .iter()
+        .filter(|i| i.code == IOCTL_MSR_WRITE)
+        .count();
+    assert_eq!(before_writes, after_writes);
+
+    // Disable WITH persisted factory baseline offset 5 -> restores 100 C (NOT TjMax 105 C).
+    let restored = rt_hx.set_cpu_thermal_limit_with_baseline(
+        RequestId(3),
+        StateGeneration(0),
+        false,
+        None,
+        Some(5),
+    );
+    assert_eq!(restored.outcome, CommandOutcome::Applied);
+    let rb = CpuProchotReadback::read(drv_hx.as_ref(), Some(IntelTccTempMasks::HASWELL_X)).unwrap();
+    assert_eq!(rb.offset_celsius, 5);
+    assert_eq!(rb.activation_temperature_celsius(), 100);
+}
+
+#[test]
+fn wmi_get_gaming_sysinfo_fallback_only_for_missing_channels() {
+    use preysense_defs::{registers, wmi as wmi_defs};
+
+    let clock = Arc::new(FakeClock::new(0, 0));
+
+    // 1. Partial EC (CPU temp + CPU RPM present, GPU RPM missing) -> WMI queried ONLY for GPU RPM.
+    let mut inner = FakeDriverDeviceOps::new_running();
+    inner.seed_physical_bytes(ERM4_PHN16S_71_BASE, b"Predator");
+    inner
+        .physical_bytes
+        .insert(ERAM_PHN16S_71_BASE + registers::eram::CPU_TEMP_OFFSET as u64, 62);
+    inner.physical_bytes.insert(
+        ERAM_PHN16S_71_BASE + registers::eram::CPU_FAN_RPM_OFFSET as u64,
+        (2400u16 >> 8) as u8,
+    );
+    inner.physical_bytes.insert(
+        ERAM_PHN16S_71_BASE + registers::eram::CPU_FAN_RPM_OFFSET as u64 + 1,
+        (2400u16 & 0xFF) as u8,
+    );
+    let driver = Arc::new(
+        DriverBackend::new(
+            DEFAULT_SERVICE_NAME,
+            Arc::new(Mutex::new(FakeDriverOps::new(inner))),
+            None,
+        )
+        .unwrap(),
+    );
+    driver.initialize(false).unwrap();
+
+    let mut wmi = FakeWmi::new(PowerMode::Balanced);
+    let sysinfo_calls = wmi.sysinfo_calls.clone();
+    wmi.sysinfo_replies
+        .insert(0x0001 | (u64::from(wmi_defs::SENSOR_CPU_TEMP) << 8), 88u64 << 8);
+    wmi.sysinfo_replies
+        .insert(0x0001 | (u64::from(wmi_defs::SENSOR_CPU_FAN_RPM) << 8), 3100u64 << 8);
+    wmi.sysinfo_replies
+        .insert(0x0001 | (u64::from(wmi_defs::SENSOR_GPU_FAN_RPM) << 8), 2750u64 << 8);
+
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.driver = Some(driver);
+    sub.wmi_session = Some(Box::new(wmi));
+
+    let mut rt = make_runtime(make_phn16s71_config(clock.clone()), sub);
+    let snap = rt
+        .coordinator_mut()
+        .backend_mut()
+        .sample_telemetry(TelemetryDemand::MAIN_WINDOW, 1_000);
+    assert_eq!(snap.cpu.temp_celsius.value, Some(62));
+    assert_eq!(snap.fans.cpu_rpm.value, Some(2400));
+    assert_eq!(snap.fans.gpu_rpm.value, Some(2750));
+    assert_eq!(
+        sysinfo_calls.lock().unwrap().as_slice(),
+        &[0x0001 | (u64::from(wmi_defs::SENSOR_GPU_FAN_RPM) << 8)]
+    );
+
+    // 2. Full EC missing -> WMI supplies CPU temp, CPU RPM, and GPU RPM.
+    let inner_empty = FakeDriverDeviceOps::new_running();
+    let driver_empty = Arc::new(
+        DriverBackend::new(
+            DEFAULT_SERVICE_NAME,
+            Arc::new(Mutex::new(FakeDriverOps::new(inner_empty))),
+            None,
+        )
+        .unwrap(),
+    );
+    driver_empty.initialize(false).unwrap();
+    let mut wmi2 = FakeWmi::new(PowerMode::Balanced);
+    wmi2.sysinfo_replies
+        .insert(0x0001 | (u64::from(wmi_defs::SENSOR_CPU_TEMP) << 8), 71u64 << 8);
+    wmi2.sysinfo_replies
+        .insert(0x0001 | (u64::from(wmi_defs::SENSOR_CPU_FAN_RPM) << 8), 3200u64 << 8);
+    wmi2.sysinfo_replies
+        .insert(0x0001 | (u64::from(wmi_defs::SENSOR_GPU_FAN_RPM) << 8), 2900u64 << 8);
+    let mut sub2 = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub2.driver = Some(driver_empty);
+    sub2.wmi_session = Some(Box::new(wmi2));
+    let mut rt2 = make_runtime(make_phn16s71_config(clock), sub2);
+    let snap2 = rt2
+        .coordinator_mut()
+        .backend_mut()
+        .sample_telemetry(TelemetryDemand::MAIN_WINDOW, 2_000);
+    assert_eq!(snap2.cpu.temp_celsius.value, Some(71));
+    assert_eq!(snap2.fans.cpu_rpm.value, Some(3200));
+    assert_eq!(snap2.fans.gpu_rpm.value, Some(2900));
+}
+
+#[test]
+fn fan_variant_source_provenance_tracks_default_vs_live_selector() {
+    use preysense_core::diagnostics::FanVariantSource;
+    use preysense_core::fans::quanta::{EXPECTED_ITE_CHIP_ID, VARIANT_SELECTOR_ADDR};
+    use preysense_core::hardware_runtime::RuntimeDiagnosticsInput;
+
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let mut inner = FakeDriverDeviceOps::new_running();
+    inner.enable_ite_super_io(EXPECTED_ITE_CHIP_ID, false);
+    inner.ec_xram.insert(VARIANT_SELECTOR_ADDR, 0x00); // Live selector == 0 (same as default).
+    let driver = Arc::new(
+        DriverBackend::new(
+            DEFAULT_SERVICE_NAME,
+            Arc::new(Mutex::new(FakeDriverOps::new(inner))),
+            None,
+        )
+        .unwrap(),
+    );
+    driver.initialize(false).unwrap();
+
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.driver = Some(driver);
+    sub.wmi_session = Some(Box::new(FakeWmi::new(PowerMode::Balanced)));
+
+    let mut rt = make_runtime(make_phn16s71_config(clock), sub);
+    assert_eq!(rt.fan_variant_source(), FanVariantSource::None);
+
+    // Even when live selector matches default 0 (returns false), provenance must update.
+    assert!(!rt.refresh_live_fan_variant());
+    assert_eq!(rt.fan_variant_source(), FanVariantSource::DirectEcXramSelector);
+    let diag = rt.collect_diagnostics_report(&RuntimeDiagnosticsInput {
+        is_mock_hardware: false,
+        allow_lazy_probe: false,
+        ..Default::default()
+    });
+    assert_eq!(
+        diag.fans_thermal.cooling_variant_source,
+        FanVariantSource::DirectEcXramSelector
+    );
+
+    // Refreshing identity resets provenance until next live read.
+    rt.coordinator_mut()
+        .backend_mut()
+        .refresh_identity(None, None, Some("1.08".into()));
+    assert_eq!(rt.fan_variant_source(), FanVariantSource::None);
 }

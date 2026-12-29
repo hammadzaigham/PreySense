@@ -12,6 +12,7 @@ pub(super) struct RestoreReport {
     active_game: bool,
     calibration: Option<bool>,
     overdrive: Option<bool>,
+    prochot_restored: bool,
     failures: Vec<String>,
     skipped: Vec<String>,
 }
@@ -128,14 +129,16 @@ fn restore(
     saved: bool,
     resume: bool,
     game_mode: Option<PowerMode>,
-    mut id: u64,
+    id: u64,
 ) -> RestoreReport {
     let mut failures = Vec::new();
     let mut skipped = Vec::new();
-    let mut command = |rt: &mut HardwareRuntime, command| {
-        id = id.wrapping_add(1);
+    let id = std::cell::Cell::new(id);
+    let command = |rt: &mut HardwareRuntime, command| {
+        let next = id.get().wrapping_add(1);
+        id.set(next);
         rt.handle_command(CommandEnvelope {
-            request_id: RequestId(id),
+            request_id: RequestId(next),
             expected_generation: Some(rt.coordinator().state().generation),
             supersede_key: None,
             command,
@@ -194,27 +197,55 @@ fn restore(
         mode = rt.coordinator_mut().backend_mut().read_power_mode().ok();
         rt.coordinator_mut().sync_power_mode(mode);
     }
+    let mut prochot_restored = false;
     if saved
         && game_mode.is_none()
         && let Some(thermal) = &cfg.profiles.cpu_thermal_limit
-        && thermal.enabled
-        && !thermal.restore_pending
-        && let Some(target) = thermal.target_celsius.and_then(|v| u8::try_from(v).ok())
     {
-        let res = command(
-            rt,
-            HardwareCommand::SetCpuThermalLimit {
-                enabled: true,
-                target_celsius: Some(target),
-            },
-        );
-        record_command_result(
-            "CPU thermal limit",
-            res.outcome,
-            res.detail.as_deref(),
-            &mut failures,
-            &mut skipped,
-        );
+        let baseline_offset = thermal.baseline.as_ref().map(|b| b.offset_celsius);
+        rt.set_persisted_cpu_thermal_limit_baseline(baseline_offset);
+        if thermal.restore_pending {
+            if let Some(baseline) = &thermal.baseline {
+                let next = id.get().wrapping_add(1);
+                id.set(next);
+                let res = rt.set_cpu_thermal_limit_with_baseline(
+                    RequestId(next),
+                    rt.coordinator().state().generation,
+                    false,
+                    None,
+                    Some(baseline.offset_celsius),
+                );
+                record_command_result(
+                    "CPU thermal limit recovery",
+                    res.outcome,
+                    res.detail.as_deref(),
+                    &mut failures,
+                    &mut skipped,
+                );
+                if matches!(res.outcome, CommandOutcome::Applied | CommandOutcome::NoOp) {
+                    prochot_restored = true;
+                }
+            } else {
+                skipped.push("CPU thermal limit recovery (no saved factory baseline)".to_owned());
+            }
+        } else if thermal.enabled
+            && let Some(target) = thermal.target_celsius.and_then(|v| u8::try_from(v).ok())
+        {
+            let res = command(
+                rt,
+                HardwareCommand::SetCpuThermalLimit {
+                    enabled: true,
+                    target_celsius: Some(target),
+                },
+            );
+            record_command_result(
+                "CPU thermal limit",
+                res.outcome,
+                res.detail.as_deref(),
+                &mut failures,
+                &mut skipped,
+            );
+        }
     }
     let calibration = match rt.coordinator().backend().reconcile_battery_settings(
         (saved && game_mode.is_none() && source != PowerSourceKind::Unknown)
@@ -283,6 +314,7 @@ fn restore(
         active_game,
         calibration,
         overdrive,
+        prochot_restored,
         failures,
         skipped,
     }
@@ -327,15 +359,31 @@ impl AppRuntimeCore {
         if let Some(active) = report.calibration {
             self.battery_calibration_active = active;
         }
-        if let Some(enabled) = report.overdrive
+        if report.prochot_restored
             && let Err(err) = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                cfg.display.lcd_overdrive_supported = SparseField::Value(true);
-                cfg.display.lcd_overdrive_enabled = enabled;
+                if let Some(entry) = cfg.profiles.cpu_thermal_limit.as_mut() {
+                    entry.enabled = false;
+                    entry.target_celsius = None;
+                    entry.restore_pending = false;
+                }
             })
         {
             self.log.logger().warn(&format!(
-                "Failed to persist LCD overdrive detection: {err}"
+                "Failed to clear recovered CPU thermal limit restore flag: {err}"
             ));
+        }
+        if let Some(enabled) = report.overdrive {
+            if let Err(err) = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                cfg.display.lcd_overdrive_supported = SparseField::Value(true);
+                cfg.display.lcd_overdrive_enabled = enabled;
+            }) {
+                self.log.logger().warn(&format!(
+                    "Failed to persist LCD overdrive detection: {err}"
+                ));
+            }
+            if self.windows.is_visible(WindowSurfaceId::Settings) {
+                self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+            }
         }
         self.state.power_source = report.source;
         self.last_power_source_for_mode = report.source;
@@ -478,6 +526,7 @@ mod tests {
             active_game: false,
             calibration: None,
             overdrive: None,
+            prochot_restored: false,
             failures,
             skipped,
         };

@@ -254,8 +254,22 @@ pub struct ProchotSnapshot {
 }
 
 impl ProchotSnapshot {
+    /// Minimum user-selectable PROCHOT activation target (°C), matching
+    /// `CpuThermalLimitController.MinimumTargetCelsius`.
+    pub const MINIMUM_TARGET_CELSIUS: i32 = 60;
+
     pub const fn activation_temperature_celsius(self) -> i32 {
         self.tj_max_celsius - self.offset_celsius
+    }
+
+    /// Computes the shared PROCHOT target floor `(tj_max_celsius - tcc_offset_mask).max(60)`.
+    pub const fn minimum_target_celsius(self) -> i32 {
+        let floor = self.tj_max_celsius - self.tcc_offset_mask as i32;
+        if floor > Self::MINIMUM_TARGET_CELSIUS {
+            floor
+        } else {
+            Self::MINIMUM_TARGET_CELSIUS
+        }
     }
 }
 

@@ -235,27 +235,19 @@ fn next_mode_for_behavior(
     current: PowerMode,
     source: PowerSourceKind,
     behavior: ModeKeyBehaviorConfig,
+    previous_mode: &mut Option<PowerMode>,
 ) -> PowerMode {
     if source == PowerSourceKind::Battery {
+        *previous_mode = None;
         return next_power_mode(current, source);
     }
-    match behavior {
-        ModeKeyBehaviorConfig::Cycle => next_power_mode(current, source),
-        ModeKeyBehaviorConfig::ToggleTurbo => {
-            if current == PowerMode::Turbo {
-                PowerMode::Balanced
-            } else {
-                PowerMode::Turbo
-            }
-        }
-        ModeKeyBehaviorConfig::TogglePerformance => {
-            if current == PowerMode::Performance {
-                PowerMode::Balanced
-            } else {
-                PowerMode::Performance
-            }
-        }
-    }
+    let available: &[PowerMode] = &PowerMode::ALL;
+    preysense_core::cpu::profile_manager::resolve_mode_key_target(
+        current,
+        available,
+        mode_key_behavior_from_config(behavior),
+        previous_mode,
+    )
 }
 
 fn read_cpu_model_name() -> Option<String> {
@@ -468,6 +460,7 @@ struct TuningProbe {
 #[derive(Default)]
 struct EpoUiState {
     supported: bool,
+    blocking: bool,
     ownership_enabled: bool,
     override_stale: bool,
     warning: Option<String>,
@@ -489,6 +482,7 @@ fn compute_epo_ui_state(
     match status {
         IntelEpoOverrideStatus::ActiveUpToDate => EpoUiState {
             supported: true,
+            blocking: false,
             ownership_enabled: true,
             override_stale: false,
             warning: last_error.map(ToOwned::to_owned),
@@ -500,6 +494,7 @@ fn compute_epo_ui_state(
             });
             EpoUiState {
                 supported: true,
+                blocking: true,
                 ownership_enabled: status == IntelEpoOverrideStatus::StaleDriverUpdated,
                 override_stale: true,
                 warning: Some(warn.clone()),
@@ -507,8 +502,9 @@ fn compute_epo_ui_state(
             }
         }
         IntelEpoOverrideStatus::Inactive => {
+            let epo_active = epo_running || epo_header_ok;
             let warn = last_error.map(ToOwned::to_owned).or_else(|| {
-                if epo_running || epo_header_ok {
+                if epo_active {
                     Some(
                         preysense_i18n::get(locale, StringKey::Intel_EPO_Conflict_Warning)
                             .to_owned(),
@@ -528,6 +524,7 @@ fn compute_epo_ui_state(
                 .unwrap_or_default();
             EpoUiState {
                 supported: true,
+                blocking: epo_active,
                 ownership_enabled: false,
                 override_stale: false,
                 warning: warn,
@@ -537,8 +534,7 @@ fn compute_epo_ui_state(
         IntelEpoOverrideStatus::NotAvailable => {
             // Match C# (`HasIntelEpoSupport => status != NotAvailable`,
             // `IsIntelEpoBlockingFrequencyControls => HasIntelEpoSupport && IsIntelEpoActive && !IsIntelEpoOverrideActive`):
-            // when no overrideable OEM `epo.config` / EPO policy exists, do not show the
-            // override toggle or lock the P-Core/E-Core frequency sliders.
+            // never expose the override toggle or lock P-Core/E-Core sliders when unavailable.
             let warn = last_error.map(ToOwned::to_owned).or_else(|| {
                 epo_header_invalid.then(|| "Config header invalid or unrecognized.".to_owned())
             });
@@ -549,7 +545,8 @@ fn compute_epo_ui_state(
                 })
                 .unwrap_or_default();
             EpoUiState {
-                supported: epo_header_invalid || last_error.is_some(),
+                supported: false,
+                blocking: false,
                 ownership_enabled: false,
                 override_stale: false,
                 warning: warn,
@@ -1881,6 +1878,7 @@ pub struct AppRuntimeCore {
     last_telemetry_demand: TelemetryDemand,
     last_power_source_for_mode: PowerSourceKind,
     pending_mode_source: PowerSourceKind,
+    mode_key_previous_mode: Option<PowerMode>,
     pending_tuning: Option<Overrides>,
     staged_mode: Option<manual_mode::ModeWork>,
     manual_mode_rx: Option<Receiver<manual_mode::ModeReport>>,
@@ -2117,6 +2115,7 @@ impl AppRuntimeCore {
             staged_mode: None,
             manual_mode_rx: None,
             pending_mode_source: PowerSourceKind::Unknown,
+            mode_key_previous_mode: None,
             simulate_mode,
             next_request_id: 1,
             session_restore_rx: None,
@@ -3128,6 +3127,57 @@ impl AppRuntimeCore {
                     .collect()
             })
             .unwrap_or_default();
+        let lighting_transports_summary = discovered_lighting.as_ref().and_then(|devs| {
+            let mut transports: Vec<&str> = Vec::new();
+            for d in devs {
+                if let Some(prefix) = d.id.split(':').next().filter(|s| !s.is_empty())
+                    && !transports.contains(&prefix)
+                {
+                    transports.push(prefix);
+                }
+            }
+            (!transports.is_empty()).then(|| transports.join(", "))
+        });
+        let kbd_has_named_keys = discovered_lighting.as_ref().is_some_and(|devs| {
+            devs.iter()
+                .find(|d| d.kind.eq_ignore_ascii_case("Keyboard"))
+                .is_some_and(|d| d.leds.iter().any(|l| !l.name.trim().is_empty()))
+        });
+        let uses_ec_backlight_brightness = discovered_lighting
+            .as_ref()
+            .filter(|devs| devs.iter().any(|d| d.kind.eq_ignore_ascii_case("Keyboard")))
+            .map(|_| !kbd_has_named_keys);
+        let brightness_source_label = uses_ec_backlight_brightness.map(|uses_ec| {
+            if uses_ec {
+                if cached_backlight.is_some() {
+                    "EC HID Backlight".to_owned()
+                } else {
+                    "Configured Keyboard Brightness".to_owned()
+                }
+            } else {
+                "Separate RGB Transport".to_owned()
+            }
+        });
+        let active_mode_key = mode_config_key(self.state.active_mode);
+        let factory_gpu_power_limit_watts = cfg
+            .calibration
+            .factory_defaults
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(active_mode_key))
+            .and_then(|(_, r)| r.gpu_nominal_power_watts.or(r.gpu_power_cap_watts))
+            .and_then(|w| i32::try_from(w).ok());
+        let cpu_boost_policy_ac_dc = if self.simulate_mode {
+            None
+        } else {
+            use preysense_core::cpu::windows_policy::{
+                BOOST_MODE_GUID, PowerSchemeStore, PowrProfSchemeStore,
+            };
+            let store = PowrProfSchemeStore::new();
+            store
+                .active_scheme()
+                .and_then(|scheme| store.read_ac_dc(scheme, BOOST_MODE_GUID))
+                .map(|(ac, dc)| (Some(ac), Some(dc)))
+        };
         let is_rgb_available = discovered_lighting.as_ref().map(|devs| !devs.is_empty());
         let keyboard_lighting_capability_state = discovered_lighting.as_ref().map(|devs| {
             if devs.iter().any(|d| d.kind.eq_ignore_ascii_case("Keyboard")) {
@@ -3224,17 +3274,17 @@ impl AppRuntimeCore {
                     factory_mode_tau_seconds,
                     factory_mode_limit_source,
                     configured_adapter_limit_watts,
-                    factory_gpu_power_limit_watts: None,
+                    factory_gpu_power_limit_watts,
                     configured_gpu_power_limit_watts,
                     configured_fan_backend: Some(format!("{:?}", cfg.profiles.custom_method)),
                     configured_cool_boost_enabled,
                     is_rgb_available,
                     keyboard_lighting_capability_state,
                     lighting_device_summaries,
-                    lighting_transports_summary: None,
+                    lighting_transports_summary,
                     configured_rgb_brightness: Some(mode_brightness),
-                    brightness_source_label: None,
-                    uses_ec_backlight_brightness: None,
+                    brightness_source_label,
+                    uses_ec_backlight_brightness,
                     backlight_timeout_seconds: Some(backlight_timeout),
                     backlight_timeout_owner: Some(timeout_owner),
                     ec_reported_brightness,
@@ -3261,7 +3311,7 @@ impl AppRuntimeCore {
                         .map(|d| d.refresh_rates_hz.clone())
                         .unwrap_or_default(),
                     recent_errors: Vec::new(),
-                    cpu_boost_policy_ac_dc: None,
+                    cpu_boost_policy_ac_dc,
                     allow_lazy_probe: true,
                     is_mock_hardware: false,
                 };
@@ -3949,12 +3999,22 @@ impl AppRuntimeCore {
                     .collect()
             })
             .unwrap_or_default();
+        let hw_direction_flags: Vec<(String, u32)> = kb_dev
+            .map(|d| {
+                d.modes
+                    .iter()
+                    .filter(|m| m.value != 0 && m.value != -2)
+                    .map(|m| (format!("hw:{}", m.value), m.direction_flags))
+                    .collect()
+            })
+            .unwrap_or_default();
         if let Some(win) = self.windows.keyboard.as_ref() {
             win.with_view_mut(|v| {
                 v.set_available_devices(tabs);
                 v.set_keyboard_zone_count(kb_zone_count);
                 v.set_hardware_effects(hw_effects);
                 v.set_hardware_effect_speed_caps(hw_speed_caps);
+                v.set_hardware_effect_direction_flags(hw_direction_flags);
                 for (tab, info) in [
                     (LightingDeviceTab::TurboKey, turbo_dev),
                     (LightingDeviceTab::CoverLogo, logo_dev),
@@ -4796,6 +4856,7 @@ impl AppRuntimeCore {
             win.with_view_mut(|v| {
                 let t = &mut v.tuning;
                 t.intel_epo_supported = ui.supported;
+                t.intel_epo_blocking = ui.blocking;
                 t.intel_epo_ownership_enabled = ui.ownership_enabled;
                 t.intel_epo_override_stale = ui.override_stale;
                 t.intel_epo_conflict_warning = ui.warning;
@@ -5234,6 +5295,7 @@ impl AppRuntimeCore {
         }
         self.pending_tuning = draft;
         self.pending_mode_source = source;
+        self.mode_key_previous_mode = None;
         let now_ms = now_ns() / 1_000_000;
         if let Some(env) = self.state.request_power_mode(mode, now_ms) {
             self.stage_manual_mode(env, mode, source, now_ms);
@@ -5246,7 +5308,12 @@ impl AppRuntimeCore {
         }
         let source = self.live_mode_power_source();
         let behavior = self.store.read(|cfg| cfg.general.mode_key_behavior);
-        let mode = next_mode_for_behavior(self.state.active_mode, source, behavior);
+        let mode = next_mode_for_behavior(
+            self.state.active_mode,
+            source,
+            behavior,
+            &mut self.mode_key_previous_mode,
+        );
         self.pending_tuning = None;
         // The physical key applies immediately and supersedes an older queued click.
         if self.state.mode_scheduler.pending_mode().is_some() {
@@ -6277,6 +6344,10 @@ impl AppRuntimeCore {
                             cfg.display.lcd_overdrive_supported,
                             SparseField::Value(true)
                         ),
+                        can_change_lcd_overdrive: matches!(
+                            cfg.display.lcd_overdrive_supported,
+                            SparseField::Value(true)
+                        ),
                         lcd_overdrive_enabled: cfg.display.lcd_overdrive_enabled,
                         usb_charging_cutoff_percent: cfg
                             .battery
@@ -6511,6 +6582,7 @@ impl AppRuntimeCore {
                             .is_some_and(|s| !s.generated_override_sha256.is_empty());
                         EpoUiState {
                             supported: sim.scenario == SimulatorScenario::Phn16s71,
+                            blocking: false,
                             ownership_enabled: sim_active,
                             override_stale: false,
                             warning: self.last_intel_epo_error.clone(),
@@ -6600,6 +6672,7 @@ impl AppRuntimeCore {
                         );
                         v.set_adapter_presets(adapter_presets, adapter_watts_effective);
                         v.intel_epo_supported = epo_ui.supported;
+                        v.intel_epo_blocking = epo_ui.blocking;
                         v.intel_epo_ownership_enabled = epo_ui.ownership_enabled;
                         v.intel_epo_override_stale = epo_ui.override_stale;
                         v.intel_epo_conflict_warning = epo_ui.warning;
@@ -6705,6 +6778,16 @@ impl AppRuntimeCore {
             }
             WindowSurfaceId::FanSettings => {
                 let coolboost = cfg.profiles.cool_boost_enabled.as_option().copied();
+                let supports_coolboost = match &self.backend {
+                    HardwareBackendSlot::Production { runtime, .. } => {
+                        runtime
+                            .coordinator()
+                            .backend()
+                            .config()
+                            .cool_boost_supported
+                    }
+                    HardwareBackendSlot::Simulator(_) => true,
+                };
                 let ctx = HwViewContext {
                     locale: self.locale,
                     theme: self.resolve_theme(),
@@ -6713,6 +6796,7 @@ impl AppRuntimeCore {
                 };
                 if let Some(win) = self.windows.fan_settings.as_ref() {
                     win.with_view_mut(|v| {
+                        v.supports_coolboost = supports_coolboost;
                         if let Some(cb) = coolboost {
                             v.coolboost_enabled = cb;
                         }
@@ -6720,17 +6804,74 @@ impl AppRuntimeCore {
                             .tr(preysense_i18n::StringKey::AppTitle_Fan_Settings)
                             .to_string();
                     });
+                    win.invalidate();
+                }
+            }
+            WindowSurfaceId::TuningSettings => {
+                let adapter_presets = self.active_adapter_preset_watts();
+                let adapter_watts_cfg = cfg
+                    .profiles
+                    .adapter_power_limit_watts
+                    .as_option()
+                    .copied()
+                    .or(cfg.profiles.adapter_power_limit_confirmed_watts);
+                let (adapter_watts_effective, pd_active, pd_watts_text) = match &mut self.backend {
+                    HardwareBackendSlot::Production { runtime, .. } => {
+                        let rt_cfg = runtime.coordinator().backend().config();
+                        let eff = adapter_watts_cfg.or_else(|| {
+                            preysense_core::diagnostics::actp_profiles::try_get_profile(
+                                &rt_cfg.product_name,
+                            )
+                            .map(|p| p.factory_default_watts.max(0) as u32)
+                        });
+                        let inlet = runtime.read_power_inlet_telemetry();
+                        let (active, text) = match inlet {
+                            Some(i)
+                                if i.supported
+                                    && i.inlet
+                                        == preysense_driver::eram::PowerInletKind::UsbCPd =>
+                            {
+                                let txt = if i.contract.is_valid {
+                                    i.contract
+                                        .negotiated_watts
+                                        .filter(|&w| w > 0)
+                                        .map_or_else(|| "—".to_owned(), |w| format!("{w} W"))
+                                } else {
+                                    "—".to_owned()
+                                };
+                                (true, txt)
+                            }
+                            _ => (false, "—".to_owned()),
+                        };
+                        (eff, active, text)
+                    }
+                    HardwareBackendSlot::Simulator(_) => {
+                        (adapter_watts_cfg.or(Some(230)), false, "—".to_owned())
+                    }
+                };
+                if let Some(win) = self.windows.tuning_settings.as_ref() {
+                    win.with_view_mut(|v| {
+                        let max_idx = adapter_presets.len().saturating_sub(1);
+                        let sel_idx = adapter_watts_effective
+                            .and_then(|w| adapter_presets.iter().position(|&p| p == w))
+                            .unwrap_or(0)
+                            .min(max_idx);
+                        v.adapter_limit_presets_watts = adapter_presets;
+                        v.adapter_limit_slider.max = max_idx as f64;
+                        v.adapter_limit_slider
+                            .set_value_from_code(sel_idx as f64);
+                        v.usb_c_pd_active = pd_active;
+                        v.usb_c_pd_watts_text = pd_watts_text;
+                        v.can_change_adapter_limit =
+                            !pd_active && !v.adapter_limit_presets_watts.is_empty();
+                    });
+                    win.invalidate();
                 }
             }
             WindowSurfaceId::Keyboard => {
                 let kbd = &cfg.lighting.keyboard;
                 let bri = kbd.brightness.min(100) as u8;
                 let mode_bri = cfg.lighting.mode_brightness.min(100) as u8;
-                let speed = f64::from(
-                    preysense_lighting::transports::LightingSinkHelpers::to_hid_keyboard_speed(
-                        kbd.speed.min(100) as i32,
-                    ),
-                );
                 let off = !kbd.enabled;
                 let sync_zones = kbd.sync_zones;
                 let auto_color = kbd.auto_color;
@@ -6758,7 +6899,6 @@ impl AppRuntimeCore {
                         v.mode_brightness_slider
                             .set_value_from_code(f64::from(mode_bri));
                     });
-                    let _ = speed;
                     self.sync_lighting_brightness_view();
                 }
             }
@@ -8575,14 +8715,37 @@ impl AppRuntimeCore {
                 else {
                     return;
                 };
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    cfg.profiles.adapter_power_limit_watts = SparseField::Value(watts);
-                    cfg.profiles.adapter_power_limit_confirmed_watts = Some(watts);
+                let already_confirmed = self.store.read(|cfg| {
+                    cfg.profiles
+                        .adapter_power_limit_confirmed_watts
+                        .is_some_and(|c| c >= watts)
                 });
-                self.send_command(
+                if watts >= 330 && !already_confirmed {
+                    self.log.logger().warn(&format!(
+                        "Refusing unconfirmed {watts} W adapter power limit preset; explicit rated-adapter confirmation required."
+                    ));
+                    self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+                    self.sync_open_window_snapshots(WindowSurfaceId::TuningSettings);
+                    return;
+                }
+                let outcome = self.send_command(
                     HardwareCommand::SetAdapterPowerLimitWatts(Some(watts)),
                     Some("adapter_power_limit"),
                 );
+                if matches!(
+                    outcome,
+                    Some(CommandOutcome::Applied | CommandOutcome::NoOp)
+                ) {
+                    let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                        cfg.profiles.adapter_power_limit_watts = SparseField::Value(watts);
+                    });
+                } else {
+                    self.log.logger().warn(&format!(
+                        "Adapter power limit preset {watts} W did not apply (outcome={outcome:?}); keeping previous config."
+                    ));
+                }
+                self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+                self.sync_open_window_snapshots(WindowSurfaceId::TuningSettings);
             }
             HwViewAction::SetGpuPowerCapWatts(watts) => {
                 self.request_gpu_cap(watts);
@@ -8597,6 +8760,54 @@ impl AppRuntimeCore {
             } => {
                 let eff_enabled = enabled && !reset;
                 let eff_target = if reset { None } else { target_celsius };
+                // Persist factory baseline + restore_pending BEFORE the first enabling write
+                // so an interrupted run can recover the original TCC offset on next startup.
+                let mut baseline_offset = self.store.read(|cfg| {
+                    cfg.profiles
+                        .cpu_thermal_limit
+                        .as_ref()
+                        .and_then(|s| s.baseline.as_ref())
+                        .map(|b| b.offset_celsius)
+                });
+                if eff_enabled {
+                    let captured_baseline = self.tuning_probe.thermal.map(|p| {
+                        let hw_key = match &self.backend {
+                            HardwareBackendSlot::Production { runtime, .. } => runtime
+                                .coordinator()
+                                .backend()
+                                .config()
+                                .intel_cpu_family_model
+                                .map(|(f, m)| format!("{f:x}:{m:x}"))
+                                .unwrap_or_default(),
+                            HardwareBackendSlot::Simulator(_) => "sim".to_owned(),
+                        };
+                        preysense_config::schema::CpuThermalLimitBaseline {
+                            hardware_key: hw_key,
+                            tj_max_celsius: p.tj_max_celsius,
+                            offset_celsius: (p.tj_max_celsius - p.factory_celsius).max(0),
+                        }
+                    });
+                    if let Some(ref b) = captured_baseline {
+                        baseline_offset.get_or_insert(b.offset_celsius);
+                    }
+                    let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                        let entry = cfg.profiles.cpu_thermal_limit.get_or_insert(
+                            preysense_config::schema::CpuThermalLimitSettings {
+                                enabled: false,
+                                target_celsius: None,
+                                baseline: None,
+                                restore_pending: false,
+                            },
+                        );
+                        if entry.baseline.is_none() {
+                            entry.baseline = captured_baseline;
+                        }
+                        entry.restore_pending = true;
+                    });
+                }
+                if let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend {
+                    runtime.set_persisted_cpu_thermal_limit_baseline(baseline_offset);
+                }
                 let outcome = self.send_command(
                     HardwareCommand::SetCpuThermalLimit {
                         enabled: eff_enabled,
@@ -8619,7 +8830,9 @@ impl AppRuntimeCore {
                         );
                         entry.enabled = eff_enabled;
                         entry.target_celsius = eff_target;
-                        entry.restore_pending = false;
+                        if !eff_enabled {
+                            entry.restore_pending = false;
+                        }
                     });
                 } else {
                     self.log.logger().warn(&format!(
@@ -9812,6 +10025,9 @@ impl AppRuntimeCore {
                     entry.enabled = true;
                     if device == LightingTargetDevice::CoverLogo {
                         cover.enabled = true;
+                        if !sync_with_keyboard {
+                            cover.sync_with_keyboard = false;
+                        }
                     }
                     entry.sync_with_keyboard = sync_with_keyboard;
                     entry.mode =
@@ -9836,6 +10052,7 @@ impl AppRuntimeCore {
                 let clamped = u32::from(speed.min(100));
                 self.edit_lighting_device(device, |entry, keyboard, cover| {
                     entry.speed = clamped;
+                    entry.animation_speed_level = None;
                     if device == LightingTargetDevice::Keyboard {
                         keyboard.speed = clamped;
                     } else if device == LightingTargetDevice::CoverLogo {
@@ -9923,9 +10140,9 @@ impl AppRuntimeCore {
                     crate::lighting_device_state::apply_sync_all_bar_leds(entry, sync);
                 });
             }
-            HwViewAction::SetRandomColors(random) => {
-                self.edit_lighting_device(LightingTargetDevice::Keyboard, |entry, _, _| {
-                    entry.random_colors = random;
+            HwViewAction::SetRandomColors { device, enabled } => {
+                self.edit_lighting_device(device, |entry, _, _| {
+                    entry.random_colors = enabled;
                 });
             }
             HwViewAction::FillAllKeys(color) => {
@@ -11501,11 +11718,14 @@ mod tests {
 
     #[test]
     fn mode_key_behavior_respects_toggle_and_battery_gating() {
+        let mut prev = None;
+        // Without prior mode memory, toggling back falls back to Balanced.
         assert_eq!(
             next_mode_for_behavior(
                 PowerMode::Balanced,
                 PowerSourceKind::Ac,
-                ModeKeyBehaviorConfig::ToggleTurbo
+                ModeKeyBehaviorConfig::ToggleTurbo,
+                &mut prev,
             ),
             PowerMode::Turbo
         );
@@ -11513,32 +11733,59 @@ mod tests {
             next_mode_for_behavior(
                 PowerMode::Turbo,
                 PowerSourceKind::Ac,
-                ModeKeyBehaviorConfig::ToggleTurbo
+                ModeKeyBehaviorConfig::ToggleTurbo,
+                &mut prev,
             ),
             PowerMode::Balanced
         );
+        // Issue #197: Quiet -> Performance -> Quiet and Quiet -> Turbo -> Quiet preserve previous mode.
         assert_eq!(
             next_mode_for_behavior(
-                PowerMode::Balanced,
+                PowerMode::Quiet,
                 PowerSourceKind::Ac,
-                ModeKeyBehaviorConfig::TogglePerformance
+                ModeKeyBehaviorConfig::TogglePerformance,
+                &mut prev,
             ),
             PowerMode::Performance
         );
+        assert_eq!(prev, Some(PowerMode::Quiet));
         assert_eq!(
             next_mode_for_behavior(
                 PowerMode::Performance,
                 PowerSourceKind::Ac,
-                ModeKeyBehaviorConfig::TogglePerformance
+                ModeKeyBehaviorConfig::TogglePerformance,
+                &mut prev,
             ),
-            PowerMode::Balanced
+            PowerMode::Quiet
         );
-        // On battery, never toggle into AC-only Turbo/Performance modes.
+        assert_eq!(prev, None);
+        assert_eq!(
+            next_mode_for_behavior(
+                PowerMode::Quiet,
+                PowerSourceKind::Ac,
+                ModeKeyBehaviorConfig::ToggleTurbo,
+                &mut prev,
+            ),
+            PowerMode::Turbo
+        );
+        assert_eq!(
+            next_mode_for_behavior(
+                PowerMode::Turbo,
+                PowerSourceKind::Ac,
+                ModeKeyBehaviorConfig::ToggleTurbo,
+                &mut prev,
+            ),
+            PowerMode::Quiet
+        );
+        // On battery, never toggle into AC-only Turbo/Performance modes and clear memory.
+        prev = Some(PowerMode::Quiet);
         let batt_next = next_mode_for_behavior(
             PowerMode::Eco,
             PowerSourceKind::Battery,
             ModeKeyBehaviorConfig::ToggleTurbo,
+            &mut prev,
         );
+        assert_eq!(prev, None);
         assert!(!matches!(
             batt_next,
             PowerMode::Turbo | PowerMode::Performance
@@ -12130,7 +12377,17 @@ mod tests {
             snap.profiles.adapter_power_limit_watts,
             SparseField::Value(230)
         );
-        assert_eq!(snap.profiles.adapter_power_limit_confirmed_watts, Some(230));
+        // Must not fabricate user rated-adapter confirmation on a standard preset write.
+        assert_eq!(snap.profiles.adapter_power_limit_confirmed_watts, None);
+
+        // Unconfirmed 330 W preset must be refused without overwriting saved config.
+        core.handle_hw_view_action(HwViewAction::SetAdapterPowerLimitPreset(2));
+        let snap_330 = core.store.snapshot();
+        assert_eq!(
+            snap_330.profiles.adapter_power_limit_watts,
+            SparseField::Value(230)
+        );
+        assert_eq!(snap_330.profiles.adapter_power_limit_confirmed_watts, None);
 
         // Out-of-range preset index must be ignored without clearing config.
         core.handle_hw_view_action(HwViewAction::SetAdapterPowerLimitPreset(99));
@@ -12141,7 +12398,7 @@ mod tests {
         );
         assert_eq!(
             snap_after.profiles.adapter_power_limit_confirmed_watts,
-            Some(230)
+            None
         );
 
         core.shutdown();
@@ -12611,7 +12868,8 @@ mod tests {
             true,
             Some("Config header invalid or unrecognized."),
         );
-        assert!(err_state.supported);
+        assert!(!err_state.supported);
+        assert!(!err_state.blocking);
         assert!(!err_state.ownership_enabled);
         assert_eq!(
             err_state.warning.as_deref(),
@@ -12627,6 +12885,7 @@ mod tests {
             false,
             None,
         );
+        assert!(running_inactive.blocking);
         assert!(running_inactive.warning.is_some());
         assert!(running_inactive.status_text.is_empty());
 
@@ -12640,6 +12899,7 @@ mod tests {
             None,
         );
         assert!(!running_unavailable.supported);
+        assert!(!running_unavailable.blocking);
         assert!(running_unavailable.warning.is_none());
         assert!(running_unavailable.status_text.is_empty());
     }
