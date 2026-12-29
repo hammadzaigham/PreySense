@@ -59,8 +59,13 @@ jobs:
       - name: Smoke test simulated PHN16S-71
         shell: pwsh
         run: |
-          & .\target\release\PreySense.exe --selftest --simulate=phn16s-71
-          if ($LASTEXITCODE -ne 0) { throw "Self-test failed with exit code $LASTEXITCODE." }
+          $out = Join-Path $env:RUNNER_TEMP 'selftest.json'
+          $proc = Start-Process -FilePath '.\target\release\PreySense.exe' -ArgumentList '--selftest','--simulate=phn16s-71' -Wait -NoNewWindow -PassThru -RedirectStandardOutput $out
+          $raw = Get-Content -LiteralPath $out -Raw
+          Write-Host $raw
+          if ($proc.ExitCode -ne 0) { throw "Self-test failed with exit code $($proc.ExitCode)." }
+          $report = $raw | ConvertFrom-Json
+          if ($report.ok -isnot [bool] -or !$report.ok) { throw 'Self-test report did not pass.' }
 
   collector-tests:
     runs-on: windows-latest

@@ -84,8 +84,13 @@ jobs:
       - name: Run simulated self-test
         shell: pwsh
         run: |
-          & .\dist\PreySense.exe --selftest --simulate=phn16s-71
-          if ($LASTEXITCODE -ne 0) { throw "Self-test failed with exit code $LASTEXITCODE." }
+          $out = Join-Path $env:RUNNER_TEMP 'selftest.json'
+          $proc = Start-Process -FilePath '.\dist\PreySense.exe' -ArgumentList '--selftest','--simulate=phn16s-71' -Wait -NoNewWindow -PassThru -RedirectStandardOutput $out
+          $raw = Get-Content -LiteralPath $out -Raw
+          Write-Host $raw
+          if ($proc.ExitCode -ne 0) { throw "Self-test failed with exit code $($proc.ExitCode)." }
+          $report = $raw | ConvertFrom-Json
+          if ($report.ok -isnot [bool] -or !$report.ok) { throw 'Self-test report did not pass.' }
       - uses: actions/upload-artifact@v7
         with:
           name: production-candidate
