@@ -1,3 +1,4 @@
-# Preserve exact LF bytes for resources compared byte-for-byte against compressed archives.
+# Preserve exact LF bytes for resources compared byte-for-byte against compressed archives or generators.
 PreySense.Core/Resources/Rgb/OemUsbKeyboardLayouts.json text eol=lf
+preysense-rs/crates/preysense-config/preysense.v5.schema.json text eol=lf
 *.gz binary
