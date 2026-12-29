@@ -1742,9 +1742,47 @@ impl BatteryDetailsWorker {
 
 #[derive(Debug, Clone, Copy)]
 enum BatteryWriteKind {
-    ChargeLimit(bool),
-    UsbCutoff(u32),
+    ChargeLimit {
+        enabled: bool,
+        revision: u64,
+    },
+    UsbCutoff {
+        snapped: u32,
+        revision: u64,
+    },
     Calibration(bool),
+    LcdOverdrive {
+        enabled: bool,
+        revision: u64,
+    },
+    BootAnimation {
+        revision: u64,
+    },
+    CoolBoost {
+        enabled: bool,
+        revision: u64,
+    },
+    AdapterPowerLimit {
+        watts: u32,
+        revision: u64,
+    },
+    CpuThermalLimit {
+        enabled: bool,
+        target_celsius: Option<i32>,
+        reset: bool,
+        revision: u64,
+    },
+    ResetFanProfile,
+}
+
+#[derive(Debug, Clone)]
+enum ControlWriteOutcome {
+    Done,
+    Unsupported,
+    BootAnim {
+        enabled: Option<bool>,
+        cap: RuntimeCapabilityState,
+    },
 }
 
 #[derive(Debug)]
@@ -1862,12 +1900,27 @@ pub struct AppRuntimeCore {
     active_modal: ActiveModalKind,
     mode_toast_layered: Option<crate::views::mode_toast::ModeToastLayeredHost>,
     run_on_startup: bool,
+    run_on_startup_rollback: Option<bool>,
+    startup_query_is_write: bool,
+    startup_query_gen: u64,
+    pending_charge_limit: Option<bool>,
+    charge_limit_gen: u64,
+    pending_usb_cutoff: Option<u8>,
+    usb_cutoff_gen: u64,
+    pending_lcd_overdrive: Option<bool>,
+    lcd_overdrive_gen: u64,
+    boot_animation_gen: u64,
+    cool_boost_gen: u64,
+    adapter_power_limit_gen: u64,
+    cpu_thermal_limit_gen: u64,
+    dashboard_sync_pending: bool,
     startup_query: OsQuery<Result<bool, String>>,
     boot_query: OsQuery<BootLogoProbeResult>,
     boot_animation_rx: Option<Receiver<Result<bool, HardwareBackendError>>>,
     dashboard_mode_rx: Option<Receiver<Option<PowerMode>>>,
     battery_ec_rx: Option<Receiver<Option<CachedBatteryEc>>>,
-    battery_write_rx: Vec<Receiver<(BatteryWriteKind, Result<(), String>)>>,
+    battery_write_rx: Vec<Receiver<(BatteryWriteKind, Result<ControlWriteOutcome, String>)>>,
+    deferred_control_writes: Vec<(BatteryWriteKind, Result<ControlWriteOutcome, String>)>,
     epo_query: OsQuery<EpoProbe>,
     epo_probe: Option<EpoProbe>,
     tuning_probe: TuningProbe,
@@ -2113,12 +2166,27 @@ impl AppRuntimeCore {
             active_modal: ActiveModalKind::Generic,
             mode_toast_layered: None,
             run_on_startup: false,
+            run_on_startup_rollback: None,
+            startup_query_is_write: false,
+            startup_query_gen: 0,
+            pending_charge_limit: None,
+            charge_limit_gen: 0,
+            pending_usb_cutoff: None,
+            usb_cutoff_gen: 0,
+            pending_lcd_overdrive: None,
+            lcd_overdrive_gen: 0,
+            boot_animation_gen: 0,
+            cool_boost_gen: 0,
+            adapter_power_limit_gen: 0,
+            cpu_thermal_limit_gen: 0,
+            dashboard_sync_pending: false,
             startup_query: OsQuery::default(),
             boot_query: OsQuery::default(),
             boot_animation_rx: None,
             dashboard_mode_rx: None,
             battery_ec_rx: None,
             battery_write_rx: Vec::new(),
+            deferred_control_writes: Vec::new(),
             epo_query: OsQuery::default(),
             epo_probe: None,
             tuning_probe: TuningProbe::default(),
@@ -4904,55 +4972,225 @@ impl AppRuntimeCore {
             self.last_battery_ec = Some(sample);
             self.sync_open_window_snapshots(WindowSurfaceId::Battery);
         }
-        let mut ready_battery_writes = Vec::new();
+        self.drain_control_writes(true);
+        self.poll_startup_boot_and_epo_queries(true);
+    }
+
+    /// Polls non-hardware OS queries and pure-config async control completions so
+    /// switches like Run on Startup and Battery Charge Limit respond immediately
+    /// even while the hardware worker thread is busy.
+    fn poll_non_hardware_os_queries(&mut self) {
+        self.drain_control_writes(false);
+        self.poll_startup_boot_and_epo_queries(false);
+    }
+
+    fn drain_control_writes(&mut self, allow_hw_sync: bool) {
+        let mut ready = std::mem::take(&mut self.deferred_control_writes);
         self.battery_write_rx.retain_mut(|rx| match rx.try_recv() {
             Ok(item) => {
-                ready_battery_writes.push(item);
+                ready.push(item);
                 false
             }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
             Err(std::sync::mpsc::TryRecvError::Empty) => true,
         });
-        for (kind, result) in ready_battery_writes {
+        for (kind, result) in ready {
             match (kind, result) {
-                (BatteryWriteKind::ChargeLimit(enabled), Ok(())) => {
-                    let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                        cfg.battery.charge_limit_enabled = enabled;
-                    });
+                (BatteryWriteKind::ChargeLimit { enabled, revision }, Ok(ControlWriteOutcome::Done)) => {
+                    if revision == self.charge_limit_gen {
+                        self.pending_charge_limit = None;
+                        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                            cfg.battery.charge_limit_enabled = enabled;
+                        });
+                        self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+                        self.sync_open_window_snapshots(WindowSurfaceId::Battery);
+                    }
                 }
-                (BatteryWriteKind::ChargeLimit(_), Err(err)) => {
-                    self.log.logger().warn(&format!(
-                        "Battery charge limit hardware write failed: {err}"
-                    ));
+                (BatteryWriteKind::ChargeLimit { revision, .. }, Err(err)) => {
+                    if revision == self.charge_limit_gen {
+                        self.pending_charge_limit = None;
+                        self.log.logger().warn(&format!(
+                            "Battery charge limit hardware write failed: {err}"
+                        ));
+                        self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+                        self.sync_open_window_snapshots(WindowSurfaceId::Battery);
+                    }
                 }
-                (BatteryWriteKind::UsbCutoff(snapped), Ok(())) => {
-                    let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                        cfg.battery.usb_power_off_charging_cutoff_percent = snapped;
-                    });
+                (BatteryWriteKind::UsbCutoff { snapped, revision }, Ok(ControlWriteOutcome::Done)) => {
+                    if revision == self.usb_cutoff_gen {
+                        self.pending_usb_cutoff = None;
+                        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                            cfg.battery.usb_power_off_charging_cutoff_percent = snapped;
+                        });
+                        self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+                    }
                 }
-                (BatteryWriteKind::UsbCutoff(_), Err(err)) => {
-                    self.log.logger().warn(&format!(
-                        "USB Power-Off Charging hardware write failed: {err}"
-                    ));
+                (BatteryWriteKind::UsbCutoff { revision, .. }, Err(err)) => {
+                    if revision == self.usb_cutoff_gen {
+                        self.pending_usb_cutoff = None;
+                        self.log.logger().warn(&format!(
+                            "USB Power-Off Charging hardware write failed: {err}"
+                        ));
+                        self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+                    }
                 }
-                (BatteryWriteKind::Calibration(enable), Ok(())) => {
+                (BatteryWriteKind::LcdOverdrive { enabled, revision }, Ok(ControlWriteOutcome::Done)) => {
+                    if revision == self.lcd_overdrive_gen {
+                        self.pending_lcd_overdrive = None;
+                        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                            cfg.display.lcd_overdrive_enabled = enabled;
+                            cfg.display.lcd_overdrive_supported = SparseField::Value(true);
+                        });
+                        self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+                    }
+                }
+                (
+                    BatteryWriteKind::LcdOverdrive { revision, .. },
+                    Ok(ControlWriteOutcome::Unsupported),
+                ) => {
+                    if revision == self.lcd_overdrive_gen {
+                        self.pending_lcd_overdrive = None;
+                        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                            cfg.display.lcd_overdrive_supported = SparseField::Value(false);
+                        });
+                        self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+                    }
+                }
+                (BatteryWriteKind::LcdOverdrive { revision, .. }, Err(err)) => {
+                    if revision == self.lcd_overdrive_gen {
+                        self.pending_lcd_overdrive = None;
+                        self.log
+                            .logger()
+                            .warn(&format!("LCD Overdrive update failed: {err}"));
+                        self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+                    }
+                }
+                (
+                    BatteryWriteKind::BootAnimation { revision, .. },
+                    Ok(ControlWriteOutcome::BootAnim { enabled, cap }),
+                ) => {
+                    if revision == self.boot_animation_gen
+                        && let Some(win) = self.windows.personalization.as_ref()
+                    {
+                        win.with_view_mut(|v| {
+                            v.snapshot.boot_animation_enabled = enabled;
+                            v.snapshot.boot_animation_capability = cap;
+                        });
+                        win.invalidate();
+                    }
+                }
+                (kind @ (BatteryWriteKind::CoolBoost { .. }
+                | BatteryWriteKind::AdapterPowerLimit { .. }
+                | BatteryWriteKind::Calibration(_)
+                | BatteryWriteKind::CpuThermalLimit { .. }
+                | BatteryWriteKind::ResetFanProfile), result)
+                    if !allow_hw_sync =>
+                {
+                    self.deferred_control_writes.push((kind, result));
+                }
+                (BatteryWriteKind::CoolBoost { enabled, revision }, Ok(ControlWriteOutcome::Done)) => {
+                    if revision == self.cool_boost_gen {
+                        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                            cfg.profiles.cool_boost_enabled = SparseField::Value(enabled);
+                        });
+                        self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+                        self.sync_open_window_snapshots(WindowSurfaceId::FanSettings);
+                    }
+                }
+                (BatteryWriteKind::CoolBoost { revision, .. }, Err(err)) => {
+                    if revision == self.cool_boost_gen {
+                        self.log
+                            .logger()
+                            .warn(&format!("CoolBoost update failed: {err}"));
+                        self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+                        self.sync_open_window_snapshots(WindowSurfaceId::FanSettings);
+                    }
+                }
+                (
+                    BatteryWriteKind::AdapterPowerLimit { watts, revision },
+                    Ok(ControlWriteOutcome::Done),
+                ) => {
+                    if revision == self.adapter_power_limit_gen {
+                        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                            cfg.profiles.adapter_power_limit_watts = SparseField::Value(watts);
+                        });
+                        self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+                        self.sync_open_window_snapshots(WindowSurfaceId::TuningSettings);
+                    }
+                }
+                (BatteryWriteKind::AdapterPowerLimit { watts, revision }, Err(err)) => {
+                    if revision == self.adapter_power_limit_gen {
+                        self.log.logger().warn(&format!(
+                            "Adapter power limit preset {watts} W did not apply ({err}); keeping previous config."
+                        ));
+                        self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+                        self.sync_open_window_snapshots(WindowSurfaceId::TuningSettings);
+                    }
+                }
+                (BatteryWriteKind::Calibration(enable), Ok(_)) => {
                     self.battery_calibration_active = enable;
                     self.refresh_battery_calibration_cache();
+                    self.sync_open_window_snapshots(WindowSurfaceId::Battery);
                 }
                 (BatteryWriteKind::Calibration(_), Err(err)) => {
                     self.log.logger().warn(&format!(
                         "Battery calibration hardware write failed: {err}"
                     ));
                     self.refresh_battery_calibration_cache();
+                    self.sync_open_window_snapshots(WindowSurfaceId::Battery);
                 }
-            }
-            if matches!(kind, BatteryWriteKind::ChargeLimit(_) | BatteryWriteKind::UsbCutoff(_)) {
-                self.sync_open_window_snapshots(WindowSurfaceId::Settings);
-            }
-            if matches!(kind, BatteryWriteKind::ChargeLimit(_) | BatteryWriteKind::Calibration(_)) {
-                self.sync_open_window_snapshots(WindowSurfaceId::Battery);
+                (
+                    BatteryWriteKind::CpuThermalLimit {
+                        enabled,
+                        target_celsius,
+                        revision,
+                        ..
+                    },
+                    Ok(ControlWriteOutcome::Done),
+                ) if revision == self.cpu_thermal_limit_gen => {
+                    let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                        let entry = cfg.profiles.cpu_thermal_limit.get_or_insert(
+                            preysense_config::schema::CpuThermalLimitSettings {
+                                enabled: false,
+                                target_celsius: None,
+                                baseline: None,
+                                restore_pending: false,
+                            },
+                        );
+                        entry.enabled = enabled;
+                        entry.target_celsius = target_celsius;
+                        if !enabled {
+                            entry.restore_pending = false;
+                        }
+                    });
+                    self.request_tuning_probe();
+                    self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+                }
+                (
+                    BatteryWriteKind::CpuThermalLimit {
+                        enabled,
+                        reset,
+                        revision,
+                        ..
+                    },
+                    Err(err),
+                ) if revision == self.cpu_thermal_limit_gen => {
+                    self.log.logger().warn(&format!(
+                        "CPU thermal limit commit did not succeed (enabled={enabled}, reset={reset}, err={err})."
+                    ));
+                    self.request_tuning_probe();
+                    self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+                }
+                (BatteryWriteKind::ResetFanProfile, _) => {
+                    let _ = self.sync_telemetry_demand();
+                    self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+                }
+                _ => {}
             }
         }
+    }
+
+    fn poll_startup_boot_and_epo_queries(&mut self, allow_hw_sync: bool) {
         if let Some(result) = take_ready(&mut self.boot_animation_rx)
             && self.windows.is_visible(WindowSurfaceId::Personalization)
             && let Some(win) = self.windows.personalization.as_ref()
@@ -4971,9 +5209,14 @@ impl AppRuntimeCore {
             win.invalidate();
         }
         if let Some(result) = self.startup_query.take() {
+            let was_write = std::mem::take(&mut self.startup_query_is_write);
+            let rollback = self.run_on_startup_rollback.take();
             match result {
                 Ok(enabled) => self.run_on_startup = enabled,
                 Err(err) => {
+                    if was_write && let Some(prev) = rollback {
+                        self.run_on_startup = prev;
+                    }
                     let reason = sanitize_local_text(err.trim())
                         .split_whitespace()
                         .collect::<Vec<_>>()
@@ -4998,7 +5241,7 @@ impl AppRuntimeCore {
                 self.sync_open_window_snapshots(WindowSurfaceId::Settings);
             }
         }
-        if let Some(probe) = self.epo_query.take() {
+        if allow_hw_sync && let Some(probe) = self.epo_query.take() {
             self.epo_probe = Some(probe);
             if self.windows.is_visible(WindowSurfaceId::ModeSettings)
                 && let Some(win) = self.windows.mode_settings.as_ref()
@@ -6666,8 +6909,7 @@ impl AppRuntimeCore {
                 if let Some(win) = self.windows.settings.as_ref() {
                     let mut snap = SettingsSnapshot {
                         run_on_startup: self.run_on_startup,
-                        can_change_run_on_startup: !self.startup_query.pending()
-                            && !cfg!(feature = "experimental"),
+                        can_change_run_on_startup: !cfg!(feature = "experimental"),
                         start_minimized: cfg
                             .general
                             .extra
@@ -6682,7 +6924,9 @@ impl AppRuntimeCore {
                             .unwrap_or(true),
                         update_frequency: cfg.general.update_check_frequency,
                         update_available: self.state.update_available,
-                        battery_charge_limit_enabled: cfg.battery.charge_limit_enabled,
+                        battery_charge_limit_enabled: self
+                            .pending_charge_limit
+                            .unwrap_or(cfg.battery.charge_limit_enabled),
                         lcd_overdrive_available: matches!(
                             cfg.display.lcd_overdrive_supported,
                             SparseField::Value(true)
@@ -6691,11 +6935,14 @@ impl AppRuntimeCore {
                             cfg.display.lcd_overdrive_supported,
                             SparseField::Value(true)
                         ),
-                        lcd_overdrive_enabled: cfg.display.lcd_overdrive_enabled,
-                        usb_charging_cutoff_percent: cfg
-                            .battery
-                            .usb_power_off_charging_cutoff_percent
-                            .min(100) as u8,
+                        lcd_overdrive_enabled: self
+                            .pending_lcd_overdrive
+                            .unwrap_or(cfg.display.lcd_overdrive_enabled),
+                        usb_charging_cutoff_percent: self.pending_usb_cutoff.unwrap_or_else(|| {
+                            cfg.battery
+                                .usb_power_off_charging_cutoff_percent
+                                .min(100) as u8
+                        }),
                         debug_logging_enabled: cfg.general.debug_logging,
                         ..SettingsSnapshot::default()
                     };
@@ -7869,6 +8116,12 @@ impl AppRuntimeCore {
                     self.run_on_startup = enabled;
                     self.sync_open_window_snapshots(WindowSurfaceId::Settings);
                 } else {
+                    if !self.startup_query_is_write {
+                        self.run_on_startup_rollback = Some(self.run_on_startup);
+                    }
+                    self.startup_query_is_write = true;
+                    self.startup_query_gen = self.startup_query_gen.wrapping_add(1);
+                    self.run_on_startup = enabled;
                     self.startup_query
                         .request(self.tray_hwnd_raw, move || startup_task(Some(enabled)));
                     self.sync_open_window_snapshots(WindowSurfaceId::Settings);
@@ -7899,21 +8152,58 @@ impl AppRuntimeCore {
                 self.set_default_mode(PowerSourceKind::Battery, mode);
             }
             ViewAction::SetLcdOverdrive(enabled) => {
-                match self.send_command(HardwareCommand::SetLcdOverdrive(enabled), Some("lcd_od")) {
-                    Some(CommandOutcome::Applied | CommandOutcome::NoOp) => {
-                        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                            cfg.display.lcd_overdrive_enabled = enabled;
-                            cfg.display.lcd_overdrive_supported = SparseField::Value(true);
+                self.lcd_overdrive_gen = self.lcd_overdrive_gen.wrapping_add(1);
+                let revision = self.lcd_overdrive_gen;
+                if let HardwareBackendSlot::Production {
+                    runtime,
+                    events,
+                    identity_loaded,
+                } = &mut self.backend
+                {
+                    HardwareBackendSlot::ensure_production_identity(
+                        &self.store,
+                        runtime,
+                        events,
+                        identity_loaded,
+                    );
+                    self.pending_lcd_overdrive = Some(enabled);
+                    let id = RequestId(self.next_request_id);
+                    self.next_request_id = self.next_request_id.wrapping_add(1);
+                    self.battery_write_rx.push(runtime.transaction(move |rt| {
+                        let resp = rt.handle_command(CommandEnvelope {
+                            request_id: id,
+                            expected_generation: Some(rt.coordinator().state().generation),
+                            supersede_key: Some("lcd_od".into()),
+                            command: HardwareCommand::SetLcdOverdrive(enabled),
                         });
+                        let res = match resp.outcome {
+                            CommandOutcome::Applied | CommandOutcome::NoOp => {
+                                Ok(ControlWriteOutcome::Done)
+                            }
+                            CommandOutcome::Unsupported => Ok(ControlWriteOutcome::Unsupported),
+                            other => Err(format!("{other:?}")),
+                        };
+                        (BatteryWriteKind::LcdOverdrive { enabled, revision }, res)
+                    }));
+                } else {
+                    match self
+                        .send_command(HardwareCommand::SetLcdOverdrive(enabled), Some("lcd_od"))
+                    {
+                        Some(CommandOutcome::Applied | CommandOutcome::NoOp) => {
+                            let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                                cfg.display.lcd_overdrive_enabled = enabled;
+                                cfg.display.lcd_overdrive_supported = SparseField::Value(true);
+                            });
+                        }
+                        Some(CommandOutcome::Unsupported) => {
+                            let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                                cfg.display.lcd_overdrive_supported = SparseField::Value(false);
+                            });
+                        }
+                        _ => {}
                     }
-                    Some(CommandOutcome::Unsupported) => {
-                        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                            cfg.display.lcd_overdrive_supported = SparseField::Value(false);
-                        });
-                    }
-                    _ => {}
+                    self.sync_open_window_snapshots(WindowSurfaceId::Settings);
                 }
-                self.sync_open_window_snapshots(WindowSurfaceId::Settings);
             }
             ViewAction::StartBatteryCalibration | ViewAction::StopBatteryCalibration => {
                 let enable = matches!(action, ViewAction::StartBatteryCalibration);
@@ -7942,7 +8232,7 @@ impl AppRuntimeCore {
                             resp.outcome,
                             CommandOutcome::Applied | CommandOutcome::NoOp
                         ) {
-                            Ok(())
+                            Ok(ControlWriteOutcome::Done)
                         } else {
                             Err(format!("{:?}", resp.outcome))
                         };
@@ -8058,6 +8348,8 @@ impl AppRuntimeCore {
                 self.sync_open_window_snapshots(WindowSurfaceId::Diagnostics);
             }
             ViewAction::SetBatteryChargeLimit(enabled) => {
+                self.charge_limit_gen = self.charge_limit_gen.wrapping_add(1);
+                let revision = self.charge_limit_gen;
                 if let HardwareBackendSlot::Production {
                     runtime,
                     events,
@@ -8070,17 +8362,22 @@ impl AppRuntimeCore {
                         events,
                         identity_loaded,
                     );
+                    self.pending_charge_limit = Some(enabled);
                     self.battery_write_rx.push(runtime.transaction(move |rt| {
-                        let res = rt.set_battery_charge_limit(enabled).map_err(|e| e.to_string()).and_then(|applied| {
-                            if applied == enabled {
-                                Ok(())
-                            } else {
-                                Err("Battery charge limit readback mismatch.".to_owned())
-                            }
-                        });
-                        (BatteryWriteKind::ChargeLimit(enabled), res)
+                        let res = rt
+                            .set_battery_charge_limit(enabled)
+                            .map_err(|e| e.to_string())
+                            .and_then(|applied| {
+                                if applied == enabled {
+                                    Ok(ControlWriteOutcome::Done)
+                                } else {
+                                    Err("Battery charge limit readback mismatch.".to_owned())
+                                }
+                            });
+                        (BatteryWriteKind::ChargeLimit { enabled, revision }, res)
                     }));
                 } else {
+                    self.pending_charge_limit = None;
                     let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                         cfg.battery.charge_limit_enabled = enabled;
                     });
@@ -8090,6 +8387,8 @@ impl AppRuntimeCore {
             }
             ViewAction::SetUsbChargingCutoff(percent) => {
                 let snapped = snap_usb_cutoff(percent);
+                self.usb_cutoff_gen = self.usb_cutoff_gen.wrapping_add(1);
+                let revision = self.usb_cutoff_gen;
                 if let HardwareBackendSlot::Production {
                     runtime,
                     events,
@@ -8102,20 +8401,21 @@ impl AppRuntimeCore {
                         events,
                         identity_loaded,
                     );
+                    self.pending_usb_cutoff = Some(snapped as u8);
                     self.battery_write_rx.push(runtime.transaction(move |rt| {
                         let res = rt
                             .set_usb_power_off_charging_cutoff(snapped as u8)
                             .map_err(|e| e.to_string())
                             .and_then(|after| {
                                 if after == snapped as u8 {
-                                    Ok(())
+                                    Ok(ControlWriteOutcome::Done)
                                 } else {
                                     Err(format!(
                                         "USB Power-Off Charging readback mismatch: expected {snapped}%, got {after}%."
                                     ))
                                 }
                             });
-                        (BatteryWriteKind::UsbCutoff(snapped), res)
+                        (BatteryWriteKind::UsbCutoff { snapped, revision }, res)
                     }));
                 } else {
                     let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
@@ -8219,6 +8519,11 @@ impl AppRuntimeCore {
                         .warn(&format!("Failed to reset configuration to defaults: {err}"));
                 }
                 self.run_on_startup = false;
+                self.run_on_startup_rollback = None;
+                self.startup_query_is_write = true;
+                self.pending_charge_limit = None;
+                self.pending_usb_cutoff = None;
+                self.pending_lcd_overdrive = None;
                 if !self.simulate_mode {
                     self.startup_query
                         .request(self.tray_hwnd_raw, || startup_task(Some(false)));
@@ -8569,42 +8874,40 @@ impl AppRuntimeCore {
             }
             ViewAction::SetBootAnimationAndSound(enabled) => {
                 // Firmware readback is authoritative: never duplicate in preysense.json.
-                let (state, cap) = match &mut self.backend {
-                    HardwareBackendSlot::Production {
+                self.boot_animation_gen = self.boot_animation_gen.wrapping_add(1);
+                let revision = self.boot_animation_gen;
+                if let HardwareBackendSlot::Production {
+                    runtime,
+                    events,
+                    identity_loaded,
+                } = &mut self.backend
+                {
+                    HardwareBackendSlot::ensure_production_identity(
+                        &self.store,
                         runtime,
                         events,
                         identity_loaded,
-                    } => {
-                        HardwareBackendSlot::ensure_production_identity(
-                            &self.store,
-                            runtime,
-                            events,
-                            identity_loaded,
-                        );
-                        match runtime.set_boot_animation_and_sound(enabled) {
+                    );
+                    self.battery_write_rx.push(runtime.transaction(move |rt| {
+                        let (actual, cap) = match rt.set_boot_animation_and_sound(enabled) {
                             Ok(actual) => (Some(actual), RuntimeCapabilityState::Available),
-                            Err(HardwareBackendError::TemporarilyUnavailable(msg)) => {
-                                self.log.logger().warn(&format!(
-                                    "Boot Animation & Startup Sound temporarily unavailable: {msg}"
-                                ));
+                            Err(HardwareBackendError::TemporarilyUnavailable(_)) => {
                                 (None, RuntimeCapabilityState::TemporarilyInaccessible)
                             }
-                            Err(err) => {
-                                self.log.logger().warn(&format!(
-                                    "Boot Animation & Startup Sound update failed: {err}"
-                                ));
-                                (None, RuntimeCapabilityState::Unavailable)
-                            }
-                        }
-                    }
-                    HardwareBackendSlot::Simulator(_) => {
-                        (None, RuntimeCapabilityState::Unavailable)
-                    }
-                };
-                if let Some(win) = self.windows.personalization.as_ref() {
+                            Err(_) => (None, RuntimeCapabilityState::Unavailable),
+                        };
+                        (
+                            BatteryWriteKind::BootAnimation { revision },
+                            Ok(ControlWriteOutcome::BootAnim {
+                                enabled: actual,
+                                cap,
+                            }),
+                        )
+                    }));
+                } else if let Some(win) = self.windows.personalization.as_ref() {
                     win.with_view_mut(|v| {
-                        v.snapshot.boot_animation_enabled = state;
-                        v.snapshot.boot_animation_capability = cap;
+                        v.snapshot.boot_animation_enabled = None;
+                        v.snapshot.boot_animation_capability = RuntimeCapabilityState::Unavailable;
                     });
                 }
             }
@@ -9021,24 +9324,59 @@ impl AppRuntimeCore {
                     self.sync_open_window_snapshots(WindowSurfaceId::TuningSettings);
                     return;
                 }
-                let outcome = self.send_command(
-                    HardwareCommand::SetAdapterPowerLimitWatts(Some(watts)),
-                    Some("adapter_power_limit"),
-                );
-                if matches!(
-                    outcome,
-                    Some(CommandOutcome::Applied | CommandOutcome::NoOp)
-                ) {
-                    let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                        cfg.profiles.adapter_power_limit_watts = SparseField::Value(watts);
-                    });
+                self.adapter_power_limit_gen = self.adapter_power_limit_gen.wrapping_add(1);
+                let revision = self.adapter_power_limit_gen;
+                if let HardwareBackendSlot::Production {
+                    runtime,
+                    events,
+                    identity_loaded,
+                } = &mut self.backend
+                {
+                    HardwareBackendSlot::ensure_production_identity(
+                        &self.store,
+                        runtime,
+                        events,
+                        identity_loaded,
+                    );
+                    let id = RequestId(self.next_request_id);
+                    self.next_request_id = self.next_request_id.wrapping_add(1);
+                    self.battery_write_rx.push(runtime.transaction(move |rt| {
+                        let resp = rt.handle_command(CommandEnvelope {
+                            request_id: id,
+                            expected_generation: Some(rt.coordinator().state().generation),
+                            supersede_key: Some("adapter_power_limit".into()),
+                            command: HardwareCommand::SetAdapterPowerLimitWatts(Some(watts)),
+                        });
+                        let res = if matches!(
+                            resp.outcome,
+                            CommandOutcome::Applied | CommandOutcome::NoOp
+                        ) {
+                            Ok(ControlWriteOutcome::Done)
+                        } else {
+                            Err(format!("{:?}", resp.outcome))
+                        };
+                        (BatteryWriteKind::AdapterPowerLimit { watts, revision }, res)
+                    }));
                 } else {
-                    self.log.logger().warn(&format!(
-                        "Adapter power limit preset {watts} W did not apply (outcome={outcome:?}); keeping previous config."
-                    ));
+                    let outcome = self.send_command(
+                        HardwareCommand::SetAdapterPowerLimitWatts(Some(watts)),
+                        Some("adapter_power_limit"),
+                    );
+                    if matches!(
+                        outcome,
+                        Some(CommandOutcome::Applied | CommandOutcome::NoOp)
+                    ) {
+                        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                            cfg.profiles.adapter_power_limit_watts = SparseField::Value(watts);
+                        });
+                    } else {
+                        self.log.logger().warn(&format!(
+                            "Adapter power limit preset {watts} W did not apply (outcome={outcome:?}); keeping previous config."
+                        ));
+                    }
+                    self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+                    self.sync_open_window_snapshots(WindowSurfaceId::TuningSettings);
                 }
-                self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
-                self.sync_open_window_snapshots(WindowSurfaceId::TuningSettings);
             }
             HwViewAction::SetGpuPowerCapWatts(watts) => {
                 self.request_gpu_cap(watts);
@@ -9105,7 +9443,20 @@ impl AppRuntimeCore {
                         entry.restore_pending = true;
                     });
                 }
-                if let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend {
+                self.cpu_thermal_limit_gen = self.cpu_thermal_limit_gen.wrapping_add(1);
+                let revision = self.cpu_thermal_limit_gen;
+                if let HardwareBackendSlot::Production {
+                    runtime,
+                    events,
+                    identity_loaded,
+                } = &mut self.backend
+                {
+                    HardwareBackendSlot::ensure_production_identity(
+                        &self.store,
+                        runtime,
+                        events,
+                        identity_loaded,
+                    );
                     let persisted = baseline.as_ref().map(|b| {
                         preysense_core::hardware_runtime::PersistedProchotBaseline {
                             hardware_key: b.hardware_key.clone(),
@@ -9113,41 +9464,73 @@ impl AppRuntimeCore {
                             offset_celsius: b.offset_celsius,
                         }
                     });
-                    runtime.set_persisted_cpu_thermal_limit_baseline(persisted);
-                }
-                let outcome = self.send_command(
-                    HardwareCommand::SetCpuThermalLimit {
-                        enabled: eff_enabled,
-                        target_celsius: eff_target.and_then(|v| u8::try_from(v).ok()),
-                    },
-                    Some("cpu_thermal_limit"),
-                );
-                if matches!(
-                    outcome,
-                    Some(CommandOutcome::Applied | CommandOutcome::NoOp)
-                ) {
-                    let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                        let entry = cfg.profiles.cpu_thermal_limit.get_or_insert(
-                            preysense_config::schema::CpuThermalLimitSettings {
-                                enabled: false,
-                                target_celsius: None,
-                                baseline: None,
-                                restore_pending: false,
+                    let id = RequestId(self.next_request_id);
+                    self.next_request_id = self.next_request_id.wrapping_add(1);
+                    let target_u8 = eff_target.and_then(|v| u8::try_from(v).ok());
+                    self.battery_write_rx.push(runtime.transaction(move |rt| {
+                        rt.set_persisted_cpu_thermal_limit_baseline(persisted);
+                        let resp = rt.handle_command(CommandEnvelope {
+                            request_id: id,
+                            expected_generation: Some(rt.coordinator().state().generation),
+                            supersede_key: Some("cpu_thermal_limit".into()),
+                            command: HardwareCommand::SetCpuThermalLimit {
+                                enabled: eff_enabled,
+                                target_celsius: target_u8,
                             },
-                        );
-                        entry.enabled = eff_enabled;
-                        entry.target_celsius = eff_target;
-                        if !eff_enabled {
-                            entry.restore_pending = false;
-                        }
-                    });
+                        });
+                        let res = if matches!(
+                            resp.outcome,
+                            CommandOutcome::Applied | CommandOutcome::NoOp
+                        ) {
+                            Ok(ControlWriteOutcome::Done)
+                        } else {
+                            Err(format!("{:?}", resp.outcome))
+                        };
+                        (
+                            BatteryWriteKind::CpuThermalLimit {
+                                enabled: eff_enabled,
+                                target_celsius: eff_target,
+                                reset,
+                                revision,
+                            },
+                            res,
+                        )
+                    }));
                 } else {
-                    self.log.logger().warn(&format!(
-                        "CPU thermal limit commit did not succeed (enabled={eff_enabled}, reset={reset}, outcome={outcome:?})."
-                    ));
+                    let outcome = self.send_command(
+                        HardwareCommand::SetCpuThermalLimit {
+                            enabled: eff_enabled,
+                            target_celsius: eff_target.and_then(|v| u8::try_from(v).ok()),
+                        },
+                        Some("cpu_thermal_limit"),
+                    );
+                    if matches!(
+                        outcome,
+                        Some(CommandOutcome::Applied | CommandOutcome::NoOp)
+                    ) {
+                        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                            let entry = cfg.profiles.cpu_thermal_limit.get_or_insert(
+                                preysense_config::schema::CpuThermalLimitSettings {
+                                    enabled: false,
+                                    target_celsius: None,
+                                    baseline: None,
+                                    restore_pending: false,
+                                },
+                            );
+                            entry.enabled = eff_enabled;
+                            entry.target_celsius = eff_target;
+                            if !eff_enabled {
+                                entry.restore_pending = false;
+                            }
+                        });
+                    } else {
+                        self.log.logger().warn(&format!(
+                            "CPU thermal limit commit did not succeed (enabled={eff_enabled}, reset={reset}, outcome={outcome:?})."
+                        ));
+                    }
+                    self.request_tuning_probe();
+                    self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
                 }
-                self.request_tuning_probe();
-                self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
             }
             HwViewAction::SelectFanMode(mode) => {
                 if self.refresh_stale_tuning_workspace() {
@@ -9193,13 +9576,48 @@ impl AppRuntimeCore {
                 self.sync_effective_software_fan_curve();
             }
             HwViewAction::SetCoolBoost(enabled) => {
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    cfg.profiles.cool_boost_enabled = SparseField::Value(enabled);
-                });
-                self.send_command(
-                    HardwareCommand::Fan(FanCommand::SetCoolBoost(enabled)),
-                    Some("cool_boost"),
-                );
+                self.cool_boost_gen = self.cool_boost_gen.wrapping_add(1);
+                let revision = self.cool_boost_gen;
+                if let HardwareBackendSlot::Production {
+                    runtime,
+                    events,
+                    identity_loaded,
+                } = &mut self.backend
+                {
+                    HardwareBackendSlot::ensure_production_identity(
+                        &self.store,
+                        runtime,
+                        events,
+                        identity_loaded,
+                    );
+                    let id = RequestId(self.next_request_id);
+                    self.next_request_id = self.next_request_id.wrapping_add(1);
+                    self.battery_write_rx.push(runtime.transaction(move |rt| {
+                        let resp = rt.handle_command(CommandEnvelope {
+                            request_id: id,
+                            expected_generation: Some(rt.coordinator().state().generation),
+                            supersede_key: Some("cool_boost".into()),
+                            command: HardwareCommand::Fan(FanCommand::SetCoolBoost(enabled)),
+                        });
+                        let res = if matches!(
+                            resp.outcome,
+                            CommandOutcome::Applied | CommandOutcome::NoOp
+                        ) {
+                            Ok(ControlWriteOutcome::Done)
+                        } else {
+                            Err(format!("{:?}", resp.outcome))
+                        };
+                        (BatteryWriteKind::CoolBoost { enabled, revision }, res)
+                    }));
+                } else {
+                    let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                        cfg.profiles.cool_boost_enabled = SparseField::Value(enabled);
+                    });
+                    self.send_command(
+                        HardwareCommand::Fan(FanCommand::SetCoolBoost(enabled)),
+                        Some("cool_boost"),
+                    );
+                }
             }
             HwViewAction::SetFanHysteresis(c) => {
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
@@ -9360,15 +9778,52 @@ impl AppRuntimeCore {
                     cfg.profiles.mode_mut(key).fan = Default::default();
                 });
                 self.disarm_software_fan_loop();
-                self.send_command(
-                    HardwareCommand::Fan(FanCommand::RestoreFactory),
-                    Some("fan_mode"),
-                );
-                let _ = self.sync_telemetry_demand();
-                if let Some(win) = self.windows.mode_settings.as_ref() {
-                    win.with_view_mut(|v| v.fans.reset_to_factory_defaults());
+                if let HardwareBackendSlot::Production {
+                    runtime,
+                    events,
+                    identity_loaded,
+                } = &mut self.backend
+                {
+                    HardwareBackendSlot::ensure_production_identity(
+                        &self.store,
+                        runtime,
+                        events,
+                        identity_loaded,
+                    );
+                    let id = RequestId(self.next_request_id);
+                    self.next_request_id = self.next_request_id.wrapping_add(1);
+                    self.battery_write_rx.push(runtime.transaction(move |rt| {
+                        let resp = rt.handle_command(CommandEnvelope {
+                            request_id: id,
+                            expected_generation: Some(rt.coordinator().state().generation),
+                            supersede_key: Some("fan_mode".into()),
+                            command: HardwareCommand::Fan(FanCommand::RestoreFactory),
+                        });
+                        let res = if matches!(
+                            resp.outcome,
+                            CommandOutcome::Applied | CommandOutcome::NoOp
+                        ) {
+                            Ok(ControlWriteOutcome::Done)
+                        } else {
+                            Err(format!("{:?}", resp.outcome))
+                        };
+                        (BatteryWriteKind::ResetFanProfile, res)
+                    }));
+                    if let Some(win) = self.windows.mode_settings.as_ref() {
+                        win.with_view_mut(|v| v.fans.reset_to_factory_defaults());
+                    }
+                    self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+                } else {
+                    self.send_command(
+                        HardwareCommand::Fan(FanCommand::RestoreFactory),
+                        Some("fan_mode"),
+                    );
+                    let _ = self.sync_telemetry_demand();
+                    if let Some(win) = self.windows.mode_settings.as_ref() {
+                        win.with_view_mut(|v| v.fans.reset_to_factory_defaults());
+                    }
+                    self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
                 }
-                self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
             }
             HwViewAction::SaveNativeEcStages {
                 stages,
@@ -11837,7 +12292,9 @@ pub fn run_native_app_with_options(
                 }
                 if std::mem::take(&mut show_requested) {
                     core.show_dashboard_surface_only();
+                    core.dashboard_sync_pending = true;
                 }
+                core.poll_non_hardware_os_queries();
                 if let Err(err) = core.store.flush_if_due(now_wait) {
                     core.log
                         .logger()
@@ -11850,6 +12307,7 @@ pub fn run_native_app_with_options(
                         }
                         TrayEvent::ShowDashboard | TrayEvent::WakeEventSignaled => {
                             core.show_dashboard_surface_only();
+                            core.dashboard_sync_pending = true;
                         }
                         TrayEvent::TaskbarCreated if !tray.is_icon_added() => {
                             tray_retry_attempts = 0;
@@ -11864,6 +12322,9 @@ pub fn run_native_app_with_options(
                 continue;
             }
             core.poll_os_queries();
+            if std::mem::take(&mut core.dashboard_sync_pending) {
+                core.sync_dashboard_after_show();
+            }
             core.receive_telemetry(Instant::now());
             core.finish_owner_mode();
             core.finish_session_restore();
@@ -14792,6 +15253,87 @@ mod tests {
         assert!(!core.session_restore_pending_source);
         assert_eq!(core.last_power_source_for_mode, PowerSourceKind::Ac);
         assert!(core.session_restore_rx.is_some());
+
+        core.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn run_on_startup_updates_optimistically_and_rolls_back_on_error() {
+        let (mut core, dir) = simulated_test_core("startup_optimistic");
+        core.open_window(WindowSurfaceId::Settings);
+        core.run_on_startup = false;
+        core.startup_query_is_write = true;
+        core.run_on_startup_rollback = Some(false);
+        core.run_on_startup = true;
+        core.sync_open_window_snapshots(WindowSurfaceId::Settings);
+        core.windows.settings.as_ref().unwrap().with_view(|v| {
+            assert!(v.snapshot.run_on_startup);
+            assert!(v.snapshot.can_change_run_on_startup);
+        });
+
+        // Simulate failed Task Scheduler update -> rolls back cleanly.
+        core.startup_query
+            .request(0, || Err("access denied".to_owned()));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while core.startup_query.pending() {
+            assert!(Instant::now() < deadline, "startup_query did not finish");
+            core.poll_non_hardware_os_queries();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!core.run_on_startup);
+        core.windows.settings.as_ref().unwrap().with_view(|v| {
+            assert!(!v.snapshot.run_on_startup);
+        });
+        core.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn battery_charge_limit_pending_survives_refresh_and_ignores_stale_completion() {
+        let (mut core, dir) = simulated_test_core("charge_limit_pending");
+        core.store
+            .update(|cfg| cfg.battery.charge_limit_enabled = false)
+            .expect("seed false");
+        core.open_window(WindowSurfaceId::Settings);
+
+        // User flips ON (gen 1), then rapidly flips OFF (gen 2).
+        core.charge_limit_gen = 2;
+        core.pending_charge_limit = Some(false);
+        core.sync_open_window_snapshots(WindowSurfaceId::Settings);
+        core.windows.settings.as_ref().unwrap().with_view(|v| {
+            assert!(!v.snapshot.battery_charge_limit_enabled);
+        });
+
+        // Stale gen 1 completion claiming ON must be ignored.
+        let (tx1, rx1) = mpsc::channel();
+        tx1.send((
+            BatteryWriteKind::ChargeLimit {
+                enabled: true,
+                revision: 1,
+            },
+            Ok(ControlWriteOutcome::Done),
+        ))
+        .unwrap();
+        core.battery_write_rx.push(rx1);
+        core.poll_non_hardware_os_queries();
+        assert_eq!(core.pending_charge_limit, Some(false));
+        core.store.read(|cfg| assert!(!cfg.battery.charge_limit_enabled));
+
+        // Fresh gen 2 completion clears pending and persists OFF.
+        let (tx2, rx2) = mpsc::channel();
+        tx2.send((
+            BatteryWriteKind::ChargeLimit {
+                enabled: false,
+                revision: 2,
+            },
+            Ok(ControlWriteOutcome::Done),
+        ))
+        .unwrap();
+        core.battery_write_rx.push(rx2);
+        core.poll_non_hardware_os_queries();
+        assert_eq!(core.pending_charge_limit, None);
+        core.store.read(|cfg| assert!(!cfg.battery.charge_limit_enabled));
 
         core.shutdown();
         let _ = fs::remove_dir_all(&dir);

@@ -1093,6 +1093,94 @@ impl<T> OptionReplaceExt<T> for Option<T> {
 }
 
 impl Tooltip {
+    const PAD_X: f32 = 8.0;
+    const PAD_Y: f32 = 5.0;
+    const MAX_HEIGHT: f32 = 400.0;
+    pub const TARGET_GAP: f32 = 6.0;
+    pub const VIEWPORT_MARGIN: f32 = 12.0;
+
+    fn text_format(locale: &str) -> TextFormatSpec<'_> {
+        TextFormatSpec::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_CAPTION,
+            TextWeight::Normal,
+            locale,
+        )
+        .with_wrap(true)
+    }
+
+    /// Measures the rendered tooltip bubble size (`text + 16×10 DIP padding`) for `max_width`.
+    pub fn measure_size(
+        &self,
+        canvas: &mut Canvas<'_>,
+        max_width: f32,
+        locale: &str,
+    ) -> Result<DipSize, RenderError> {
+        if self.text.is_empty() {
+            return Ok(DipSize::ZERO);
+        }
+        let m = canvas.text_cache_mut().measure_text_spec(
+            &self.text,
+            Self::text_format(locale),
+            max_width.max(40.0),
+            Self::MAX_HEIGHT,
+            None,
+        )?;
+        Ok(DipSize::new(
+            m.width + Self::PAD_X * 2.0,
+            m.height + Self::PAD_Y * 2.0,
+        ))
+    }
+
+    /// Computes a tooltip origin right-aligned to `target.right()` and placed `6 DIP` above
+    /// `target.y` when it stays at or below `min_top`, otherwise flipping `6 DIP` below
+    /// `target.bottom()`. Clamped horizontally to `[bounds.x + 12, bounds.right() - tip_w - 12]`.
+    pub fn anchor_above_or_below(
+        target: DipRect,
+        tip_size: DipSize,
+        bounds: DipRect,
+        min_top: f32,
+    ) -> DipPoint {
+        let min_x = bounds.x + Self::VIEWPORT_MARGIN;
+        let max_x = (bounds.right() - tip_size.width - Self::VIEWPORT_MARGIN).max(min_x);
+        let x = (target.right() - tip_size.width).clamp(min_x, max_x);
+
+        let above_y = target.y - tip_size.height - Self::TARGET_GAP;
+        let below_y = target.bottom() + Self::TARGET_GAP;
+        let y = if above_y >= min_top {
+            above_y
+        } else {
+            let max_y = (bounds.bottom() - tip_size.height - Self::VIEWPORT_MARGIN).max(min_top);
+            below_y.min(max_y)
+        };
+        DipPoint::new(x, y)
+    }
+
+    /// Computes a tooltip origin right-aligned to `target.right()` and placed `6 DIP` below
+    /// `target.bottom()` when it fits inside `bounds`, otherwise flipping `6 DIP` above
+    /// `target.y` (clamped at `min_top`). Clamped horizontally to
+    /// `[bounds.x + 12, bounds.right() - tip_w - 12]`.
+    pub fn anchor_below_or_above(
+        target: DipRect,
+        tip_size: DipSize,
+        bounds: DipRect,
+        min_top: f32,
+    ) -> DipPoint {
+        let min_x = bounds.x + Self::VIEWPORT_MARGIN;
+        let max_x = (bounds.right() - tip_size.width - Self::VIEWPORT_MARGIN).max(min_x);
+        let x = (target.right() - tip_size.width).clamp(min_x, max_x);
+
+        let below_y = target.bottom() + Self::TARGET_GAP;
+        let max_y = bounds.bottom() - tip_size.height - Self::VIEWPORT_MARGIN;
+        let y = if below_y <= max_y {
+            below_y
+        } else {
+            let above_y = target.y - tip_size.height - Self::TARGET_GAP;
+            above_y.max(min_top)
+        };
+        DipPoint::new(x, y)
+    }
+
     pub fn draw(
         &self,
         canvas: &mut Canvas<'_>,
@@ -1116,25 +1204,19 @@ impl Tooltip {
         if self.text.is_empty() || p <= 0.005 {
             return Ok(());
         }
-        let fmt = TextFormatSpec::new(
-            TypographyTokens::FONT_FAMILY,
-            TypographyTokens::FONT_SIZE_CAPTION,
-            TextWeight::Normal,
-            locale,
-        )
-        .with_wrap(true);
+        let fmt = Self::text_format(locale);
         let m = canvas.text_cache_mut().measure_text_spec(
             &self.text,
             fmt,
             max_width.max(40.0),
-            400.0,
+            Self::MAX_HEIGHT,
             None,
         )?;
         let rect = DipRect::new(
             self.anchor.x,
             self.anchor.y,
-            m.width + 16.0,
-            m.height + 10.0,
+            m.width + Self::PAD_X * 2.0,
+            m.height + Self::PAD_Y * 2.0,
         );
         let animated = p < 0.999;
         let layered = if animated {
@@ -1166,7 +1248,12 @@ impl Tooltip {
                 alpha(theme.popup_border),
                 1.0,
             )?;
-            let tr = DipRect::new(rect.x + 8.0, rect.y + 5.0, m.width + 1.0, m.height + 1.0);
+            let tr = DipRect::new(
+                rect.x + Self::PAD_X,
+                rect.y + Self::PAD_Y,
+                m.width + 1.0,
+                m.height + 1.0,
+            );
             canvas.draw_text_spec(&self.text, tr, fmt, alpha(theme.text_primary), None)
         })();
         if layered {
@@ -1861,5 +1948,41 @@ mod tests {
         meter.sync_percent(&mut motion, Some(90.0), t0);
         tip.set_target(&mut motion, Some(3), t0 + Duration::from_secs(5));
         assert!(motion.is_idle());
+    }
+
+    #[test]
+    fn tooltip_anchor_helpers_align_right_flip_and_clamp() {
+        let bounds = DipRect::new(0.0, 0.0, 460.0, 400.0);
+        let tip = DipSize::new(200.0, 42.0);
+        let min_top = SpacingTokens::TITLE_BAR_HEIGHT + 6.0;
+
+        // Above when room exists; right-aligned to target.right().
+        let target = DipRect::new(254.0, 200.0, 16.0, 20.0);
+        let pt = Tooltip::anchor_above_or_below(target, tip, bounds, min_top);
+        assert_eq!(pt, DipPoint::new(70.0, 152.0));
+
+        // Near top: flips below target.bottom() + 6.0.
+        let top_target = DipRect::new(254.0, 40.0, 16.0, 20.0);
+        let pt_flip_down = Tooltip::anchor_above_or_below(top_target, tip, bounds, min_top);
+        assert_eq!(pt_flip_down, DipPoint::new(70.0, 66.0));
+
+        // Below when room exists; flips above near bottom.
+        let pt_below = Tooltip::anchor_below_or_above(target, tip, bounds, min_top);
+        assert_eq!(pt_below, DipPoint::new(70.0, 226.0));
+        let bot_target = DipRect::new(254.0, 350.0, 16.0, 20.0);
+        let pt_flip_up = Tooltip::anchor_below_or_above(bot_target, tip, bounds, min_top);
+        assert_eq!(pt_flip_up, DipPoint::new(70.0, 302.0));
+
+        // Clamps horizontally inside [12.0, bounds.right() - tip.width - 12.0].
+        let left_target = DipRect::new(20.0, 200.0, 16.0, 20.0);
+        assert_eq!(
+            Tooltip::anchor_below_or_above(left_target, tip, bounds, min_top).x,
+            12.0
+        );
+        let right_target = DipRect::new(500.0, 200.0, 16.0, 20.0);
+        assert_eq!(
+            Tooltip::anchor_below_or_above(right_target, tip, bounds, min_top).x,
+            bounds.width - tip.width - 12.0
+        );
     }
 }

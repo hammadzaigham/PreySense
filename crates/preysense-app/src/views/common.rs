@@ -1929,6 +1929,12 @@ impl<V: NativeView> NativeViewWindow<V> {
                 }
             }
             invalidate_all(hwnd);
+            // Paint the cached frame immediately on re-show instead of waiting for
+            // post-show hardware/mode sync work.
+            // SAFETY: Triggers synchronous `WM_PAINT` on our owned, just-shown window.
+            unsafe {
+                let _ = UpdateWindow(hwnd);
+            }
             if needs_tick {
                 let _ = request_motion_tick_for_hwnd(hwnd, 16);
             }

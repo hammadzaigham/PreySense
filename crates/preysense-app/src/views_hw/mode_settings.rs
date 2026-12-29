@@ -3481,32 +3481,30 @@ impl HwViewSurface for ModeSettingsView {
         let tip_p = self.tooltip_motion.progress(&self.motion);
         let active_tip = self.tooltip_motion.active_key().or(self.last_warning_tip);
         if tip_p > 0.005 {
-            if active_tip == Some(1)
-                && let Some(warn_text) = self.intel_epo_conflict_warning.as_deref()
-            {
-                let wr = policy_warning_rect(l.policy);
-                let tip_w = (bounds.width - 32.0).clamp(180.0, 320.0);
-                let tip = Tooltip {
-                    text: warn_text.to_string(),
-                    anchor: DipPoint::new(
-                        (wr.right() - tip_w).max(bounds.x + 12.0),
-                        (wr.y - 54.0).max(bounds.y + SpacingTokens::TITLE_BAR_HEIGHT + 4.0),
-                    ),
-                };
-                tip.draw_animated(canvas, tip_w, theme, loc, tip_p)?;
-            } else if active_tip == Some(2)
-                && let Some(warn_text) = self.gpu_warning(ctx)
-            {
-                let wr = policy_warning_rect(l.gpu);
-                let tip_w = (bounds.width - 32.0).clamp(180.0, 320.0);
-                let tip = Tooltip {
+            let warning_target = if active_tip == Some(1) {
+                self.intel_epo_conflict_warning
+                    .as_deref()
+                    .map(|text| (policy_warning_rect(l.policy), text.to_string()))
+            } else if active_tip == Some(2) {
+                self.gpu_warning(ctx)
+                    .map(|text| (policy_warning_rect(l.gpu), text))
+            } else {
+                None
+            };
+            if let Some((wr, warn_text)) = warning_target {
+                let tip_max_w = (bounds.width - 32.0).clamp(180.0, 320.0);
+                let mut tip = Tooltip {
                     text: warn_text,
-                    anchor: DipPoint::new(
-                        (wr.right() - tip_w).max(bounds.x + 12.0),
-                        (wr.y - 54.0).max(bounds.y + SpacingTokens::TITLE_BAR_HEIGHT + 4.0),
-                    ),
+                    anchor: DipPoint::default(),
                 };
-                tip.draw_animated(canvas, tip_w, theme, loc, tip_p)?;
+                let tip_size = tip.measure_size(canvas, tip_max_w, loc)?;
+                tip.anchor = Tooltip::anchor_above_or_below(
+                    wr,
+                    tip_size,
+                    bounds,
+                    viewport.rect.y + Tooltip::TARGET_GAP,
+                );
+                tip.draw_animated(canvas, tip_max_w, theme, loc, tip_p)?;
             }
         }
         viewport.draw_scrollbar(canvas, theme)?;

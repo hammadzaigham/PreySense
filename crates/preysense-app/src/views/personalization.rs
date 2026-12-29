@@ -1547,16 +1547,14 @@ impl NativeView for PersonalizationView {
                 &[&max_w.to_string(), &max_h.to_string()],
             );
             let tip_max_w = (frame.window_size.width - 32.0).clamp(180.0, 290.0);
-            let tip_y = (l.boot_logo_info_rect.y - 56.0).max(SpacingTokens::TITLE_BAR_HEIGHT + 6.0);
-            let tip_x = l
-                .boot_logo_text_rect
-                .x
-                .min((frame.window_size.width - tip_max_w - 24.0).max(12.0));
-            Tooltip {
+            let mut tip = Tooltip {
                 text: tip_text,
-                anchor: DipPoint::new(tip_x, tip_y),
-            }
-            .draw_animated(canvas, tip_max_w, &ctx.theme, ctx.locale.code(), tip_p)?;
+                anchor: DipPoint::default(),
+            };
+            let tip_size = tip.measure_size(canvas, tip_max_w, ctx.locale.code())?;
+            tip.anchor =
+                boot_logo_tooltip_anchor(l.boot_logo_info_rect, tip_size, frame.window_size);
+            tip.draw_animated(canvas, tip_max_w, &ctx.theme, ctx.locale.code(), tip_p)?;
         }
 
         if let Some((key, progress, _)) =
@@ -2010,6 +2008,22 @@ impl NativeView for PersonalizationView {
 /// Draws the dark framed `16:9` boot logo preview card using the decoded first
 /// frame of the custom GIF/JPG boot logo when available, or falling back to the
 /// PredatorSense default boot logo (`PredatorLogo.jpeg`) when unset or decode fails.
+/// Positions the Boot Logo `(i)` tooltip right-aligned to `info_rect.right()` with a
+/// `6 DIP` gap directly below `info_rect` so it never covers the `Boot Animation & Sound`
+/// toggle row immediately above it (flipping above only if it would clip past the bottom).
+fn boot_logo_tooltip_anchor(
+    info_rect: DipRect,
+    tip_size: DipSize,
+    window_size: DipSize,
+) -> DipPoint {
+    Tooltip::anchor_below_or_above(
+        info_rect,
+        tip_size,
+        DipRect::new(0.0, 0.0, window_size.width, window_size.height),
+        SpacingTokens::TITLE_BAR_HEIGHT + 6.0,
+    )
+}
+
 fn draw_boot_logo_preview(
     canvas: &mut Canvas<'_>,
     rect: DipRect,
@@ -2549,5 +2563,45 @@ mod tests {
             preysense_ui::motion::PRESS_SCALE
         );
         assert!(view.next_deadline().is_none());
+    }
+
+    #[test]
+    fn boot_logo_tooltip_anchors_to_info_icon_and_avoids_boot_toggle_row() {
+        let ctx = ViewContext::new(
+            WindowSurfaceId::Personalization,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        let tip_size = DipSize::new(196.0, 42.0);
+        for theme in [ApplicationTheme::Graphite, ApplicationTheme::Glass] {
+            for has_status in [false, true] {
+                let mut view = PersonalizationView::default();
+                view.snapshot.theme = theme;
+                if has_status {
+                    view.snapshot.boot_logo_status = Some("Restart to apply".to_owned());
+                }
+                let (win_size, l) = view.compute_layout(&ctx, 900.0);
+                let anchor = boot_logo_tooltip_anchor(l.boot_logo_info_rect, tip_size, win_size);
+                let tip_rect = DipRect::new(anchor.x, anchor.y, tip_size.width, tip_size.height);
+
+                assert!(
+                    (tip_rect.right() - l.boot_logo_info_rect.right()).abs() < 0.01,
+                    "tooltip right edge must align to info icon right edge"
+                );
+                assert!(
+                    (tip_rect.y - (l.boot_logo_info_rect.bottom() + Tooltip::TARGET_GAP)).abs()
+                        < 0.01,
+                    "tooltip must sit 6 DIP below info icon"
+                );
+                assert!(
+                    tip_rect.intersect(l.boot_toggle_row).is_none(),
+                    "tooltip {tip_rect:?} must not overlap boot_toggle_row {:?}",
+                    l.boot_toggle_row
+                );
+                assert!(tip_rect.x >= Tooltip::VIEWPORT_MARGIN);
+                assert!(tip_rect.right() <= win_size.width - Tooltip::VIEWPORT_MARGIN);
+                assert!(tip_rect.bottom() <= win_size.height - Tooltip::VIEWPORT_MARGIN);
+            }
+        }
     }
 }
