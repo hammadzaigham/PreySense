@@ -8,7 +8,7 @@
 
 集性能调校、散热风扇控制、RGB 灯光、游戏配置与硬件监控于一体的单文件便携式 Windows 应用。
 
-[**下载 PreySense**](https://github.com/hammadzaigham/PreySense/releases/latest) · [用户指南](docs/user-guide/README.md) · [更新日志](https://github.com/hammadzaigham/PreySense/releases) · [文档中心](docs/README.md) · [English](README.md)
+[**下载 PreySense**](https://github.com/hammadzaigham/PreySense/releases/latest) · [用户指南](docs/user-guide/README.md) · [更新日志](https://github.com/hammadzaigham/PreySense/releases) · [社区讨论](https://github.com/hammadzaigham/PreySense/discussions) · [文档中心](docs/README.md) · [English](README.md)
 
 [![Latest release](https://img.shields.io/github/v/release/hammadzaigham/PreySense?label=Release)](https://github.com/hammadzaigham/PreySense/releases/latest)
 ![Windows x64](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4)

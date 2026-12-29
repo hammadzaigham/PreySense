@@ -1,0 +1,39 @@
+title: ""
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Show off your Custom Theme palette, Overlay Studio layout, Lighting Studio animation, fan curve, or game setup!
+
+        **Before sharing screenshots or exports, remove personal paths, API keys, and never upload `preysense.json`.**
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What are you sharing?
+      options:
+        - Custom Theme
+        - Overlay Studio layout
+        - Lighting Studio effect or animation
+        - Fan curve / tuning setup
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Details & screenshots
+      description: Tell the community what you made, how it looks, and any tips for using it. Drag and drop screenshots here!
+      placeholder: "Here is my minimal FPS + temps Overlay Studio preset and matching Graphite accent palette..."
+    validations:
+      required: true
+
+  - type: input
+    id: laptop_model
+    attributes:
+      label: Laptop model (optional)
+      placeholder: "PHN16S-71"
+    validations:
+      required: false

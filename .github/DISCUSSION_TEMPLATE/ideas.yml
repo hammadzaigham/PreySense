@@ -1,0 +1,34 @@
+title: "[Idea]: "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share ideas for new features, quality-of-life improvements, or design tweaks before filing a feature request issue.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem or goal does this address?
+      description: Explain what is currently missing, awkward, or limiting.
+      placeholder: "I switch between two external setups and want quick access to..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed idea
+      description: Describe how you imagine it working or looking.
+      placeholder: "Add an option in Settings to..."
+    validations:
+      required: true
+
+  - type: input
+    id: laptop_model
+    attributes:
+      label: Laptop model (optional)
+      description: Helpful if your idea depends on specific hardware or firmware.
+      placeholder: "PHN16S-71"
+    validations:
+      required: false

@@ -12,3 +12,6 @@ contact_links:
   - name: Releases
     url: https://github.com/hammadzaigham/PreySense/releases
     about: Download the latest PreySense release and read release notes
+  - name: Discussions
+    url: https://github.com/hammadzaigham/PreySense/discussions
+    about: Ask questions, share ideas, and show off themes, layouts, and setups

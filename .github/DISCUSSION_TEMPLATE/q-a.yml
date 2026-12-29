@@ -1,0 +1,36 @@
+title: "[Q&A]: "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ask setup, tuning, fan curve, lighting, overlay, or compatibility questions here. For confirmed bugs or missing hardware controls, please open an [Issue](https://github.com/hammadzaigham/PreySense/issues/new/choose) with `preysense.log` and a Probe report instead.
+
+        **Never share `preysense.json`, passwords, API keys, serial numbers, or personal paths.**
+
+  - type: input
+    id: laptop_model
+    attributes:
+      label: Laptop model
+      description: Open System Information in Windows and look for System Model (if relevant).
+      placeholder: "PHN16S-71"
+    validations:
+      required: false
+
+  - type: input
+    id: preysense_version
+    attributes:
+      label: PreySense version
+      description: Check Settings or the Releases page for the version you are running.
+      placeholder: "v4.0.0"
+    validations:
+      required: false
+
+  - type: textarea
+    id: question
+    attributes:
+      label: What would you like help with?
+      description: Describe your question and anything you have already tried.
+      placeholder: "How do I keep my custom lighting effect synced across keyboard and lid logo?"
+    validations:
+      required: true
