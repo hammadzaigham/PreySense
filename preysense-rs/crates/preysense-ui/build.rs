@@ -143,12 +143,12 @@ fn main() {
         .expect("Failed to locate PreySense repository root");
 
     let lucide_path = repo_root
-        .join("PreySense.Frontend")
-        .join("Styles")
+        .join("preysense-rs")
+        .join("assets")
         .join("LucideIcons.xaml");
     let neo_logo_path = repo_root
-        .join("PreySense.Frontend")
-        .join("Assets")
+        .join("preysense-rs")
+        .join("assets")
         .join("predator_neo_logo.svg");
 
     println!("cargo:rerun-if-changed={}", lucide_path.display());

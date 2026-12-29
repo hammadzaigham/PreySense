@@ -62,9 +62,7 @@ fn main() {
     let loc_dir = manifest_dir
         .join("..")
         .join("..")
-        .join("..")
-        .join("PreySense.Frontend")
-        .join("Localization");
+        .join("locales");
 
     assert!(
         loc_dir.is_dir(),

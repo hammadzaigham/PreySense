@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="PreySense.Frontend/appicon.svg" alt="PreySense" width="76" height="76">
+<img src="preysense-rs/assets/appicon.svg" alt="PreySense" width="76" height="76">
 
 # PreySense
 

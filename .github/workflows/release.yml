@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       authorize_draft:
-        description: 'Type stage followed by the release tag, e.g. stage v3.3.4.1'
+        description: 'Type stage followed by the release tag, e.g. stage v4.0.1'
         required: true
         type: string
       full_validation:
-        description: 'Run the full Release and collector test suites before building the draft'
+        description: 'Run the full Rust and collector test suites before building the draft'
         default: false
         type: boolean
 
@@ -23,7 +23,7 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
@@ -33,20 +33,23 @@ jobs:
         env:
           AUTHORIZATION: ${{ inputs.authorize_draft }}
         run: |
-          [xml]$props = Get-Content Directory.Build.props
-          $version = $props.Project.PropertyGroup.Version
-          if ($env:AUTHORIZATION -cne "stage v$version") { throw 'Draft authorization did not match.' }
-      - uses: actions/setup-dotnet@v6
+          $toml = Get-Content -LiteralPath 'preysense-rs/Cargo.toml' -Raw
+          if ($toml -notmatch '(?m)^version\s*=\s*"([^"]+)"') { throw 'Could not read workspace version from preysense-rs/Cargo.toml.' }
+          $version = $Matches[1]
+          if ($env:AUTHORIZATION -cne "stage v$version") { throw "Draft authorization did not match stage v$version." }
+      - uses: dtolnay/rust-toolchain@master
         with:
-          dotnet-version: 10.0.x
-      - uses: actions/cache@v6
+          toolchain: '1.100.0'
+          targets: x86_64-pc-windows-msvc
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
         with:
-          path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/packages.lock.json', 'global.json') }}
-          restore-keys: nuget-${{ runner.os }}-
-      - name: Run full Release tests
+          workspaces: preysense-rs -> target
+      - name: Run Rust clippy and tests
         if: inputs.full_validation
-        run: dotnet test PreySense.slnx -c Release --nologo --blame-hang-timeout 30s --logger "trx;LogFilePrefix=release-tests" --results-directory test-results
+        run: |
+          cargo clippy --manifest-path preysense-rs/Cargo.toml --workspace --locked --all-targets -- -D warnings
+          cargo test --manifest-path preysense-rs/Cargo.toml --workspace --locked
       - uses: actions/setup-python@v7
         if: inputs.full_validation
         with:
@@ -54,45 +57,23 @@ jobs:
       - name: Run collector tests
         if: inputs.full_validation
         run: python -m unittest discover -s tools/hardware-research -p 'test_*.py'
-      # Publishing still needs its own RID-specific intermediates for WPF.
-      - run: ./tools/Prepare-ReleaseAssets.ps1
-      - name: Include full-suite results with the candidate
-        if: inputs.full_validation
+      - name: Build release PreySense.exe
         shell: pwsh
         run: |
-          $tests = @(Get-ChildItem test-results -Filter '*.trx')
-          if (!$tests) { throw 'Release tests did not produce TRX evidence.' }
-          $tests | Copy-Item -Destination dist
+          cargo build --release --manifest-path preysense-rs/Cargo.toml --locked --bin PreySense
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item -LiteralPath 'preysense-rs/target/release/PreySense.exe' -Destination 'dist/PreySense.exe' -Force
+          $hash = (Get-FileHash -LiteralPath 'dist/PreySense.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath 'dist/PreySense.exe.sha256' -Value "$hash  PreySense.exe" -Encoding ascii
+      - name: Run simulated self-test
+        shell: pwsh
+        run: |
+          & .\dist\PreySense.exe --selftest --simulate=phn16s-71
+          if ($LASTEXITCODE -ne 0) { throw "Self-test failed with exit code $LASTEXITCODE." }
       - uses: actions/upload-artifact@v7
         with:
           name: production-candidate
           path: |
             dist/PreySense.exe
-            dist/*.trx
+            dist/PreySense.exe.sha256
           if-no-files-found: error
-
-  stage-draft:
-    needs: build
-    runs-on: windows-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          name: production-candidate
-          path: dist
-      - name: Stage and verify the draft release
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          [xml]$props = Get-Content Directory.Build.props
-          $evidence = @{}
-          $tests = @(Get-ChildItem dist -Filter '*.trx' -File)
-          if ($tests.Count) { $evidence.TestResults = @($tests.Name) }
-          ./tools/Publish-Release.ps1 -Version $props.Project.PropertyGroup.Version -SourceCommit $env:GITHUB_SHA -ArtifactDirectory dist -StageDraft @evidence
-          'Draft staged. Download the production-candidate workflow artifact, complete any remaining validation warranted by the change, and use Publish-Release.ps1 -Publish when authorized.' >> $env:GITHUB_STEP_SUMMARY

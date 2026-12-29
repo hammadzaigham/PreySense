@@ -96,7 +96,7 @@ mod tests {
 
     #[test]
     fn all_lucide_icons_compiled_and_non_empty() {
-        let xaml = include_str!("../../../../PreySense.Frontend/Styles/LucideIcons.xaml");
+        let xaml = include_str!("../../../assets/LucideIcons.xaml");
         let expected_count = xaml.matches("<Geometry x:Key=\"").count();
         assert!(
             expected_count >= 50,
@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn runtime_parser_handles_every_raw_lucide_xaml_path() {
-        let xaml = include_str!("../../../../PreySense.Frontend/Styles/LucideIcons.xaml");
+        let xaml = include_str!("../../../assets/LucideIcons.xaml");
         let marker = "<Geometry x:Key=\"";
         let end_marker = "</Geometry>";
         let mut cursor = xaml;

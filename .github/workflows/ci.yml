@@ -9,24 +9,6 @@ permissions:
   contents: read
 
 jobs:
-  release-tests:
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 10.0.x
-      - uses: actions/cache@v6
-        with:
-          path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/packages.lock.json', 'global.json') }}
-          restore-keys: nuget-${{ runner.os }}-
-      - run: dotnet restore PreySense.slnx --nologo
-      - run: dotnet test PreySense.slnx -c Release --no-restore --nologo --blame-hang-timeout 30s
-
   rust-tests:
     runs-on: windows-latest
     timeout-minutes: 25
