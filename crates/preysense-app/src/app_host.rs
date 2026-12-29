@@ -477,7 +477,7 @@ struct EpoUiState {
 fn compute_epo_ui_state(
     locale: Locale,
     status: preysense_driver::epo::IntelEpoOverrideStatus,
-    epo_installed: bool,
+    _epo_installed: bool,
     epo_running: bool,
     epo_header_ok: bool,
     epo_header_invalid: bool,
@@ -535,17 +535,12 @@ fn compute_epo_ui_state(
             }
         }
         IntelEpoOverrideStatus::NotAvailable => {
+            // Match C# (`HasIntelEpoSupport => status != NotAvailable`,
+            // `IsIntelEpoBlockingFrequencyControls => HasIntelEpoSupport && IsIntelEpoActive && !IsIntelEpoOverrideActive`):
+            // when no overrideable OEM `epo.config` / EPO policy exists, do not show the
+            // override toggle or lock the P-Core/E-Core frequency sliders.
             let warn = last_error.map(ToOwned::to_owned).or_else(|| {
-                if epo_header_invalid {
-                    Some("Config header invalid or unrecognized.".to_owned())
-                } else if epo_installed && epo_running {
-                    Some(
-                        preysense_i18n::get(locale, StringKey::Intel_EPO_Conflict_Warning)
-                            .to_owned(),
-                    )
-                } else {
-                    None
-                }
+                epo_header_invalid.then(|| "Config header invalid or unrecognized.".to_owned())
             });
             let status_text = last_error
                 .map(ToOwned::to_owned)
@@ -554,7 +549,7 @@ fn compute_epo_ui_state(
                 })
                 .unwrap_or_default();
             EpoUiState {
-                supported: epo_installed || last_error.is_some(),
+                supported: epo_header_invalid || last_error.is_some(),
                 ownership_enabled: false,
                 override_stale: false,
                 warning: warn,
@@ -6639,6 +6634,7 @@ impl AppRuntimeCore {
                         let mut caps = None;
                         let tables = core::array::from_fn(|i| {
                             let mode = PowerMode::ALL[i];
+                            let _ = runtime.refresh_live_fan_variant();
                             let pair = runtime.factory_fan_table(mode);
                             if let Some((_, c)) = &pair {
                                 caps.get_or_insert_with(|| c.clone());
@@ -12639,11 +12635,12 @@ mod tests {
             IntelEpoOverrideStatus::NotAvailable,
             true,
             true,
-            true,
+            false,
             false,
             None,
         );
-        assert!(running_unavailable.warning.is_some());
+        assert!(!running_unavailable.supported);
+        assert!(running_unavailable.warning.is_none());
         assert!(running_unavailable.status_text.is_empty());
     }
 

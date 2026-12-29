@@ -1776,6 +1776,49 @@ impl ProductionHardwareBackend {
         }
     }
 
+    /// Syncs `config.fan_variant_bit` from the live EC cooling-group selector (`0x054E`)
+    /// when no native fan table is currently owned and the driver is already initialized.
+    /// Never starts a driver or writes hardware. Returns `true` if the variant changed.
+    pub fn sync_live_fan_variant_bit(&mut self) -> bool {
+        if self.subsystems.fan_coordinator.is_native_ec_table_applied()
+            || self
+                .subsystems
+                .fan_adapter
+                .as_ref()
+                .is_some_and(|a| a.has_owned_table())
+        {
+            return false;
+        }
+        let Some(live_variant) = self
+            .subsystems
+            .fan_adapter
+            .as_ref()
+            .and_then(|a| a.try_read_cooling_variant())
+        else {
+            return false;
+        };
+        if live_variant == self.config.fan_variant_bit {
+            return false;
+        }
+        let mode_byte = self
+            .baselines
+            .last_power_mode
+            .unwrap_or(PowerMode::Balanced)
+            .to_wmi_byte();
+        let valid = self
+            .fan_profile
+            .as_ref()
+            .is_some_and(|p| p.get_factory_table(mode_byte, live_variant).is_some());
+        if !valid {
+            return false;
+        }
+        self.config.fan_variant_bit = live_variant;
+        self.software_live_factory = None;
+        self.software_last_applied_rpm = None;
+        self.software_hybrid_baseline_mode = None;
+        true
+    }
+
     fn can_qualify_direct_ec_fan_boost(&self) -> bool {
         let identity = self.config.fan_identity();
         self.fan_profile.as_ref().is_some_and(|profile| {
@@ -3808,6 +3851,19 @@ impl ProductionHardwareBackend {
                 "No native EC fan hardware adapter attached.",
             );
         };
+        if !self.subsystems.fan_coordinator.is_native_ec_table_applied()
+            && !adapter.has_owned_table()
+        {
+            let _ = self.sync_live_fan_variant_bit();
+        }
+        let Some(adapter) = self.subsystems.fan_adapter.as_mut() else {
+            ec_permit.complete_err(self.config.clock.monotonic_nanos() / 1_000_000);
+            return CommandResult::unsupported(
+                request_id,
+                generation,
+                "No native EC fan hardware adapter attached.",
+            );
+        };
         if self.subsystems.fan_coordinator.is_native_ec_table_applied()
             && let Some(prev_mode) = self.subsystems.fan_coordinator.owned_mode()
             && prev_mode != wmi_mode
@@ -4201,6 +4257,7 @@ impl ProductionHardwareBackend {
         crate::fans::types::FactoryFanTable,
         crate::fans::types::FanHardwareCapabilities,
     )> {
+        let _ = self.sync_live_fan_variant_bit();
         let profile = self.fan_profile.as_ref()?;
         let caps = profile.capabilities.clone();
         if !caps.native_table_software_supported
@@ -4290,6 +4347,7 @@ impl ProductionHardwareBackend {
         } else {
             self.sync_shared_driver();
         }
+        let _ = self.sync_live_fan_variant_bit();
         let Some(adapter) = self.subsystems.fan_adapter.as_mut() else {
             ec_permit.complete_err(self.config.clock.monotonic_nanos() / 1_000_000);
             return false;
@@ -5455,6 +5513,7 @@ impl ProductionHardwareBackend {
         });
 
         // 8. Fans & thermal summary.
+        let _ = self.sync_live_fan_variant_bit();
         let mode_byte = active_power_mode
             .unwrap_or(PowerMode::Balanced)
             .to_wmi_byte();
@@ -8282,6 +8341,13 @@ impl HardwareRuntime {
         crate::fans::types::FanHardwareCapabilities,
     )> {
         self.coordinator.backend().factory_fan_table(mode)
+    }
+
+    /// Reads the live EC cooling-group selector into `fan_variant_bit` when the driver is
+    /// already initialized and no native table is currently owned. Never starts a driver or
+    /// writes hardware.
+    pub fn refresh_live_fan_variant(&mut self) -> bool {
+        self.coordinator.backend_mut().sync_live_fan_variant_bit()
     }
 
     /// Strictly read-only lookup of the cached Compal ROM fan curve for `mode`.

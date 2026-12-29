@@ -46,6 +46,13 @@ pub trait FanHardwareAdapter: Send {
         expected_owned_table132: &[u8],
     ) -> bool;
 
+    /// Reads the live EC cooling-group/variant selector (e.g. XRAM `0x054E`) when
+    /// supported and the driver is already initialized. Returns `None` if unsupported
+    /// or unavailable without starting a driver or writing hardware.
+    fn try_read_cooling_variant(&self) -> Option<i32> {
+        None
+    }
+
     /// Whether [`Self::try_apply_software_rpm_targets`] is implemented.
     fn supports_software_rpm_targets(&self) -> bool {
         false

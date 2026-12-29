@@ -244,7 +244,7 @@ impl EpoProbe {
         });
         Self {
             installed: exists || dtt.is_any_service_installed(),
-            running: dtt.is_any_service_running() && dtt.is_epo_policy_loaded() != Some(false),
+            running: service.is_epo_stack_running(),
             header_ok,
             header_invalid: exists && !header_ok,
             status: service.get_status(),

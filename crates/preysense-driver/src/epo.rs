@@ -15,10 +15,21 @@ use preysense_platform::windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_GETIDLIST_FILTER_SERVICE, CM_Get_Device_ID_List_SizeW, CM_Get_Device_ID_ListW,
     CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW, CR_SUCCESS,
 };
+use preysense_platform::windows::Win32::Foundation::{CloseHandle, HMODULE};
+use preysense_platform::windows::Win32::System::ProcessStatus::{
+    K32EnumProcessModules, K32EnumProcesses, K32GetModuleBaseNameW,
+};
+use preysense_platform::windows::Win32::System::Registry::{
+    HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE, RegCloseKey,
+    RegOpenKeyExW, RegQueryValueExW,
+};
 use preysense_platform::windows::Win32::System::Services::{
     CloseServiceHandle, ControlService, OpenSCManagerW, OpenServiceW, QueryServiceStatus,
     SC_MANAGER_CONNECT, SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START,
     SERVICE_STATUS, SERVICE_STOP, StartServiceW,
+};
+use preysense_platform::windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
 };
 use preysense_platform::windows_core::PCWSTR;
 
@@ -1792,6 +1803,52 @@ impl IntelDttServiceController for WindowsIntelDttServiceController {
             .all(|name| Self::query_service_running(name) == Some(true))
     }
 
+    /// Mirrors `WindowsIntelDttServiceController.IsEpoPolicyLoaded()` in C#: inspects
+    /// `WUDFHost.exe` loaded modules for `dptf.dll` and
+    /// `DptfPolicyEnergyPerformanceOptimizer.dll`.
+    fn is_epo_policy_loaded(&self) -> Option<bool> {
+        let mut pids = vec![0u32; 1024];
+        let mut bytes_returned = 0u32;
+        loop {
+            let cap_bytes = (pids.len() * std::mem::size_of::<u32>()) as u32;
+            // SAFETY: `pids` is valid writable storage of `cap_bytes` bytes.
+            let ok =
+                unsafe { K32EnumProcesses(pids.as_mut_ptr(), cap_bytes, &mut bytes_returned) }
+                    .as_bool();
+            if !ok {
+                return None;
+            }
+            if bytes_returned < cap_bytes || pids.len() >= 16_384 {
+                break;
+            }
+            pids.resize(pids.len() * 2, 0);
+        }
+        let count = (bytes_returned as usize) / std::mem::size_of::<u32>();
+        let mut saw_dptf_host = false;
+        let mut name_buf = [0u16; 260];
+
+        for &pid in &pids[..count.min(pids.len())] {
+            if pid == 0 {
+                continue;
+            }
+            // SAFETY: Read-only inspection of process modules; handle is always closed below.
+            let Ok(proc_handle) =
+                (unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid) })
+            else {
+                continue;
+            };
+            let result = inspect_wudfhost_for_epo(proc_handle, &mut name_buf);
+            // SAFETY: Closing valid process handle returned by OpenProcess.
+            let _ = unsafe { CloseHandle(proc_handle) };
+            match result {
+                Some(true) => return Some(true),
+                Some(false) => saw_dptf_host = true,
+                None => {}
+            }
+        }
+        saw_dptf_host.then_some(false)
+    }
+
     fn find_dtt_umdf_device_ids(&self) -> Vec<String> {
         let filter = to_wide_null("WUDFRd");
         let flags = CM_GETIDLIST_FILTER_SERVICE | CM_GETIDLIST_FILTER_PRESENT;
@@ -1907,6 +1964,14 @@ impl IntelEpoOverrideService {
     }
 
     pub fn find_installed_driver_store_epo_config(&self) -> Option<PathBuf> {
+        if self
+            .driver_store_root
+            .to_string_lossy()
+            .eq_ignore_ascii_case(DEFAULT_DRIVER_STORE_ROOT)
+            && let Some(active_path) = try_find_active_service_epo_config()
+        {
+            return Some(active_path);
+        }
         let entries = fs::read_dir(&self.driver_store_root).ok()?;
         let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
         for entry in entries.flatten() {
@@ -2324,6 +2389,164 @@ impl IntelEpoOverrideService {
     }
 }
 
+fn inspect_wudfhost_for_epo(
+    proc_handle: preysense_platform::windows::Win32::Foundation::HANDLE,
+    name_buf: &mut [u16; 260],
+) -> Option<bool> {
+    let mut needed = 0u32;
+    let mut modules = vec![HMODULE::default(); 256];
+    // SAFETY: Queries loaded module handles for a live process handle.
+    if !unsafe {
+        K32EnumProcessModules(
+            proc_handle,
+            modules.as_mut_ptr(),
+            (modules.len() * std::mem::size_of::<HMODULE>()) as u32,
+            &mut needed,
+        )
+    }
+    .as_bool()
+    {
+        return None;
+    }
+    let total_needed = (needed as usize) / std::mem::size_of::<HMODULE>();
+    if total_needed == 0 {
+        return None;
+    }
+    if total_needed > modules.len() {
+        modules.resize(total_needed.min(4096), HMODULE::default());
+        // SAFETY: Retries module enumeration with resized buffer.
+        if !unsafe {
+            K32EnumProcessModules(
+                proc_handle,
+                modules.as_mut_ptr(),
+                (modules.len() * std::mem::size_of::<HMODULE>()) as u32,
+                &mut needed,
+            )
+        }
+        .as_bool()
+        {
+            return None;
+        }
+    }
+    let mod_count = ((needed as usize) / std::mem::size_of::<HMODULE>()).min(modules.len());
+    if mod_count == 0 {
+        return None;
+    }
+    // Check main executable name first (`modules[0]`) so we only scan `WUDFHost.exe`.
+    // SAFETY: `modules[0]` is a valid HMODULE from `K32EnumProcessModules`.
+    let exe_len = unsafe { K32GetModuleBaseNameW(proc_handle, Some(modules[0]), name_buf) } as usize;
+    if exe_len == 0 {
+        return None;
+    }
+    let exe_name = String::from_utf16_lossy(&name_buf[..exe_len.min(name_buf.len())]);
+    if !exe_name.eq_ignore_ascii_case("WUDFHost.exe") {
+        return None;
+    }
+
+    let mut has_dptf = false;
+    let mut has_epo = false;
+    for &module in &modules[..mod_count] {
+        // SAFETY: `module` is a valid HMODULE returned above.
+        let len = unsafe { K32GetModuleBaseNameW(proc_handle, Some(module), name_buf) } as usize;
+        if len == 0 {
+            continue;
+        }
+        let mod_name = String::from_utf16_lossy(&name_buf[..len.min(name_buf.len())]);
+        if mod_name.eq_ignore_ascii_case("dptf.dll") {
+            has_dptf = true;
+        } else if mod_name.eq_ignore_ascii_case("DptfPolicyEnergyPerformanceOptimizer.dll") {
+            has_epo = true;
+        }
+        if has_dptf && has_epo {
+            return Some(true);
+        }
+    }
+    has_dptf.then_some(false)
+}
+
+fn epo_config_path_from_service_image_path(image_path: &str) -> Option<PathBuf> {
+    let trimmed = image_path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let expanded = crate::driver_abi::expand_env_strings(trimmed).unwrap_or_else(|| trimmed.into());
+    let cleaned = expanded.trim().trim_matches('"');
+    let dir = Path::new(cleaned).parent()?;
+    if dir.as_os_str().is_empty() {
+        return None;
+    }
+    Some(dir.join("configuration").join("epo.config"))
+}
+
+fn try_find_active_service_epo_config() -> Option<PathBuf> {
+    let subkey = to_wide_null(r"SYSTEM\CurrentControlSet\Services\dptftcs");
+    let value_name = to_wide_null("ImagePath");
+    let mut hkey = HKEY::default();
+    // SAFETY: Opens read-only handle to the dptftcs service registry key.
+    if unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(subkey.as_ptr()),
+            Some(0),
+            KEY_READ,
+            &mut hkey,
+        )
+    }
+    .is_err()
+    {
+        return None;
+    }
+    let mut val_type = REG_VALUE_TYPE::default();
+    let mut byte_len = 0u32;
+    // SAFETY: Queries required byte size for `ImagePath`.
+    let q1 = unsafe {
+        RegQueryValueExW(
+            hkey,
+            PCWSTR(value_name.as_ptr()),
+            None,
+            Some(&mut val_type),
+            None,
+            Some(&mut byte_len),
+        )
+    };
+    let image_path = if q1.is_ok()
+        && (val_type == REG_SZ || val_type == REG_EXPAND_SZ)
+        && (2..=8192).contains(&byte_len)
+    {
+        let mut buf = vec![0u8; byte_len as usize];
+        // SAFETY: `buf` matches the byte length returned by the sizing query.
+        let q2 = unsafe {
+            RegQueryValueExW(
+                hkey,
+                PCWSTR(value_name.as_ptr()),
+                None,
+                Some(&mut val_type),
+                Some(buf.as_mut_ptr()),
+                Some(&mut byte_len),
+            )
+        };
+        if q2.is_ok() {
+            let u16_len = (byte_len as usize).min(buf.len()) / 2;
+            let wide: Vec<u16> = buf[..u16_len * 2]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
+                .collect();
+            let end = wide.iter().position(|&w| w == 0).unwrap_or(wide.len());
+            Some(String::from_utf16_lossy(&wide[..end]))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    // SAFETY: Closing valid registry key handle.
+    let _ = unsafe { RegCloseKey(hkey) };
+    let candidate = epo_config_path_from_service_image_path(&image_path?)?;
+    candidate.is_file().then_some(candidate)
+}
+
 fn matches_pre_apply_backup(current: Option<&[u8]>, state: &IntelEpoOverrideState) -> bool {
     match (&state.pre_existing_external_override, current) {
         (None, None) => true,
@@ -2683,5 +2906,24 @@ mod tests {
         assert!(state_arc.lock().unwrap().is_none());
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn service_image_path_resolves_configuration_epo_config() {
+        assert_eq!(epo_config_path_from_service_image_path("   "), None);
+        let parsed = epo_config_path_from_service_image_path(
+            r#""%SystemRoot%\System32\DriverStore\FileRepository\dtt_custom.inf_amd64_1\ipf_uf.exe""#,
+        )
+        .expect("resolved epo.config path");
+        assert!(
+            parsed.ends_with(r"System32\DriverStore\FileRepository\dtt_custom.inf_amd64_1\configuration\epo.config"),
+            "unexpected path: {}",
+            parsed.display()
+        );
+        assert!(
+            !parsed.to_string_lossy().contains('%'),
+            "expected environment variable expansion: {}",
+            parsed.display()
+        );
     }
 }

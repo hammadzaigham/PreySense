@@ -3029,6 +3029,18 @@ impl FanHardwareAdapter for LiveNeo16SMacanFanAdapter {
         !self.owned_slots.is_empty()
     }
 
+    fn try_read_cooling_variant(&self) -> Option<i32> {
+        let driver = (self.get_driver)().filter(|d| d.is_initialized())?;
+        if driver
+            .try_read_ite_ec_chip_id()
+            .is_none_or(|info| info.chip_id != EXPECTED_ITE_CHIP_ID)
+        {
+            return None;
+        }
+        let selector = driver.try_read_ite_ec_xram_byte_fast(VARIANT_SELECTOR_ADDR)?;
+        self.decode_cooling_group(selector).ok()
+    }
+
     fn requires_resume_ownership_proof(&self) -> bool {
         true
     }
@@ -3878,9 +3890,17 @@ impl crate::fans::zpc_controller::ZpcEcTransport for DriverZpcEcTransport {
 
 /// Strictly lazy live [`FanHardwareAdapter`] for ZPC (PH16-73 EC 1.05) and ZPD (PH18-73 EC 1.09)
 /// backed by [`ZpcFirmwareFanController`].
-#[derive(Debug)]
 pub struct LiveZpcFanAdapter {
     controller: crate::fans::zpc_controller::ZpcFirmwareFanController<DriverZpcEcTransport>,
+    get_driver: DriverResolver,
+}
+
+impl fmt::Debug for LiveZpcFanAdapter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LiveZpcFanAdapter")
+            .field("controller", &self.controller)
+            .finish_non_exhaustive()
+    }
 }
 
 impl LiveZpcFanAdapter {
@@ -3893,13 +3913,14 @@ impl LiveZpcFanAdapter {
     ) -> Self {
         let transport = DriverZpcEcTransport {
             identity,
-            get_driver,
+            get_driver: Arc::clone(&get_driver),
             try_get_power_mode,
             read_both_fans_auto,
             power_source_reader,
         };
         Self {
             controller: crate::fans::zpc_controller::ZpcFirmwareFanController::new(transport),
+            get_driver,
         }
     }
 }
@@ -3911,6 +3932,19 @@ impl FanHardwareAdapter for LiveZpcFanAdapter {
 
     fn has_owned_table(&self) -> bool {
         self.controller.has_owned_table()
+    }
+
+    fn try_read_cooling_variant(&self) -> Option<i32> {
+        let driver = (self.get_driver)().filter(|d| d.is_initialized())?;
+        if driver
+            .try_read_ite_ec_chip_id()
+            .is_none_or(|info| info.chip_id != ZPC_EXPECTED_CHIP_ID)
+        {
+            return None;
+        }
+        driver
+            .try_read_ite_ec_xram_byte_fast(ZPC_VARIANT_SELECTOR_ADDRESS)
+            .map(|selector| i32::from(selector & 1))
     }
 
     fn requires_resume_ownership_proof(&self) -> bool {
@@ -4121,6 +4155,7 @@ impl DiscoveryEcTransport for DriverDiscoveryEcTransport {
 pub struct LiveDiscoveryFanAdapter {
     controller: DiscoveryFirmwareFanController<DriverDiscoveryEcTransport>,
     try_get_power_mode: PowerModeReader,
+    get_driver: DriverResolver,
 }
 
 impl fmt::Debug for LiveDiscoveryFanAdapter {
@@ -4140,13 +4175,14 @@ impl LiveDiscoveryFanAdapter {
     ) -> Self {
         let transport = DriverDiscoveryEcTransport {
             identity,
-            get_driver,
+            get_driver: Arc::clone(&get_driver),
             try_get_power_mode: Arc::clone(&try_get_power_mode),
             read_both_fans_auto,
         };
         Self {
             controller: DiscoveryFirmwareFanController::new(transport),
             try_get_power_mode,
+            get_driver,
         }
     }
 }
@@ -4158,6 +4194,19 @@ impl FanHardwareAdapter for LiveDiscoveryFanAdapter {
 
     fn has_owned_table(&self) -> bool {
         self.controller.has_owned_table()
+    }
+
+    fn try_read_cooling_variant(&self) -> Option<i32> {
+        let driver = (self.get_driver)().filter(|d| d.is_initialized())?;
+        if driver
+            .try_read_ite_ec_chip_id()
+            .is_none_or(|info| info.chip_id != DiscoveryFanReference::EXPECTED_CHIP_ID)
+        {
+            return None;
+        }
+        driver
+            .try_read_ite_ec_xram_byte_fast(VARIANT_SELECTOR_ADDR)
+            .map(|selector| i32::from(selector & 0x03))
     }
 
     fn requires_resume_ownership_proof(&self) -> bool {
@@ -5770,5 +5819,104 @@ mod tests {
             read_xram_slice(&ops.lock().unwrap(), QUANTA_TABLE_BASE, 132),
             factory_bytes
         );
+    }
+
+    #[test]
+    fn neo16s_variant_1_syncs_live_selector_and_resolves_4850_4900_ceiling() {
+        let clock = Arc::new(FakeClock::new(1_000_000, 0));
+        let mode = PowerMode::Turbo.to_wmi_byte();
+        let variant1 = FactoryFanReference::get_table(mode, 1).expect("variant 1 Turbo table");
+        assert_eq!(variant1.max_cpu_rpm(), 4850);
+        assert_eq!(variant1.max_gpu_rpm(), 4900);
+        let factory_bytes = NativeEcFanTableController::encode_factory_table(&variant1);
+
+        let mut fake = FakeDriverDeviceOps::new_running();
+        fake.enable_ite_super_io(EXPECTED_ITE_CHIP_ID, false);
+        fake.ec_xram.insert(FANM_ADDR, 0);
+        fake.ec_xram.insert(VARIANT_SELECTOR_ADDR, 0x01);
+        fake.ec_xram.insert(LOADED_SLOT_ADDR, 5);
+        fake.ec_xram.insert(STAGE_ADDR, 1);
+        seed_xram_slice(&mut fake, QUANTA_TABLE_BASE, &factory_bytes);
+
+        let ops = Arc::new(Mutex::new(fake));
+        let driver = Arc::new(DriverBackend::new(DEFAULT_SERVICE_NAME, ops.clone(), None).unwrap());
+        driver.initialize(false).unwrap();
+
+        let mut sub = RuntimeSubsystems::with_providers(
+            clock.clone(),
+            Arc::new(FakePowerStateProvider::with_power_state(Some(
+                POWER_DEVICE_D3,
+            ))),
+            Arc::new(|| PowerSourceKind::Ac),
+        );
+        sub.driver = Some(driver);
+        sub.wmi_session = Some(Box::new(SimpleFakeWmi::new(mode)));
+
+        let mut cfg = HardwareRuntimeConfig::new("Predator PHN16S-71", clock);
+        cfg.epo_config_path = None;
+        cfg.ec_version = Some("1.08".into());
+        assert_eq!(cfg.fan_variant_bit, 0);
+
+        let mut backend = ProductionHardwareBackend::new(cfg, sub);
+        // Before syncing, factory_fan_table would wrongly return Variant 0 (6800/6400).
+        let (before_table, _) = backend.factory_fan_table(PowerMode::Turbo).unwrap();
+        assert_eq!(before_table.max_cpu_rpm(), 6800);
+        assert_eq!(before_table.max_gpu_rpm(), 6400);
+
+        // Live sync reads XRAM[0x054E] == 0x01 and switches to Variant 1 (4850/4900).
+        assert!(backend.sync_live_fan_variant_bit());
+        assert_eq!(backend.config().fan_variant_bit, 1);
+        let (after_table, _) = backend.factory_fan_table(PowerMode::Turbo).unwrap();
+        assert_eq!(after_table.max_cpu_rpm(), 4850);
+        assert_eq!(after_table.max_gpu_rpm(), 4900);
+
+        // Reading and encoding the live factory table now succeeds with Variant 1.
+        let variant_bit = backend.config().fan_variant_bit;
+        let adapter = backend.subsystems_mut().fan_adapter.as_mut().unwrap();
+        assert_eq!(adapter.try_read_cooling_variant(), Some(1));
+        let live = adapter
+            .try_read_live_factory_table(mode, variant_bit)
+            .unwrap();
+        assert_eq!(live.max_cpu_rpm(), 4850);
+        assert_eq!(live.max_gpu_rpm(), 4900);
+    }
+
+    #[test]
+    fn macan_adapter_reports_live_cooling_group_selector() {
+        let mode = PowerMode::Turbo.to_wmi_byte();
+        let group = 2;
+        let factory = MacanFanReference::get_factory_table(mode, group).unwrap();
+        let factory_bytes = NativeEcFanTableController::encode_factory_table(&factory);
+        let mut fake = FakeDriverDeviceOps::new_running();
+        fake.enable_ite_super_io(EXPECTED_ITE_CHIP_ID, false);
+        fake.ec_xram.insert(FANM_ADDR, 0);
+        fake.ec_xram.insert(VARIANT_SELECTOR_ADDR, 0x02);
+        fake.ec_xram.insert(LOADED_SLOT_ADDR, 10);
+        fake.ec_xram.insert(STAGE_ADDR, 1);
+        seed_xram_slice(&mut fake, QUANTA_TABLE_BASE, &factory_bytes);
+
+        let ops = Arc::new(Mutex::new(fake));
+        let driver = Arc::new(DriverBackend::new(DEFAULT_SERVICE_NAME, ops, None).unwrap());
+        driver.initialize(false).unwrap();
+
+        let id = FanReferenceIdentity::new(
+            "Predator PHN16-73",
+            Some("V1.28"),
+            Some("1.08"),
+            Some("Macan_ARX"),
+        );
+        let profile = FanHardwareProfileRegistry::try_resolve(Some(&id)).unwrap();
+        let adapter = build_production_fan_adapter(
+            &profile,
+            id,
+            ProductionFanAdapterDeps {
+                get_driver: Arc::new(move || Some(Arc::clone(&driver))),
+                try_get_power_mode: Arc::new(move || Some(mode)),
+                read_both_fans_auto: Arc::new(|| true),
+                power_source_reader: Arc::new(|| PowerSourceKind::Ac),
+            },
+        )
+        .expect("Macan live adapter");
+        assert_eq!(adapter.try_read_cooling_variant(), Some(2));
     }
 }

@@ -277,7 +277,7 @@ impl Default for Win32DriverDeviceOps {
     }
 }
 
-fn expand_env_strings(raw: &str) -> Option<String> {
+pub(crate) fn expand_env_strings(raw: &str) -> Option<String> {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn ExpandEnvironmentStringsW(src: PCWSTR, dst: *mut u16, size: u32) -> u32;
