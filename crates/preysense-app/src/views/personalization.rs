@@ -2,8 +2,8 @@
 //! matching `PersonalizationWindow.xaml` and Worker E2 requirements:
 //! - Language selector (all 7 autonyms).
 //! - Temperature unit toggle (°C / °F).
-//! - All 13 built-in themes + `Custom` entry (14 total).
-//! - Window Backdrop selector (Acrylic / Mica) and Accent Color control shown only for `Glass`,
+//! - All built-in themes plus `Custom`.
+//! - Window Backdrop selector (Acrylic / Mica / Mica Alt) and Accent Color control shown only for `Glass`,
 //!   with Windows 11 22H2+ availability fallback note.
 //! - Inline animated `CustomThemeView` editor revealed below the theme selector only when `Custom` is selected.
 //! - Collapsible Boot section with custom boot logo WIC first-frame preview.
@@ -51,15 +51,15 @@ use super::common::{
 };
 use super::custom_theme::{CustomThemeView, EmbeddedCustomThemeLayout};
 
-/// All 13 built-in themes + Custom entry (14 choices total).
-pub const PERSONALIZATION_THEME_CHOICES: [ApplicationTheme; 14] = {
-    let mut arr = [ApplicationTheme::Graphite; 14];
+/// All built-in themes plus `Custom`.
+pub const PERSONALIZATION_THEME_CHOICES: [ApplicationTheme; BUILTIN_THEMES.len() + 1] = {
+    let mut arr = [ApplicationTheme::Graphite; BUILTIN_THEMES.len() + 1];
     let mut i = 0;
-    while i < 13 {
+    while i < BUILTIN_THEMES.len() {
         arr[i] = BUILTIN_THEMES[i];
         i += 1;
     }
-    arr[13] = ApplicationTheme::Custom;
+    arr[BUILTIN_THEMES.len()] = ApplicationTheme::Custom;
     arr
 };
 
@@ -74,6 +74,7 @@ pub const fn theme_label_key(theme: ApplicationTheme) -> StringKey {
         ApplicationTheme::Predator => StringKey::Predator,
         ApplicationTheme::Nord => StringKey::Nord,
         ApplicationTheme::Mocha => StringKey::Mocha,
+        ApplicationTheme::Dusk => StringKey::Dusk,
         ApplicationTheme::Obsidian => StringKey::Obsidian,
         ApplicationTheme::Ember => StringKey::Ember,
         ApplicationTheme::Forest => StringKey::Forest,
@@ -93,6 +94,7 @@ pub const fn theme_display_name(theme: ApplicationTheme) -> &'static str {
         ApplicationTheme::Predator => "Predator",
         ApplicationTheme::Nord => "Nord",
         ApplicationTheme::Mocha => "Mocha",
+        ApplicationTheme::Dusk => "Dusk",
         ApplicationTheme::Obsidian => "Obsidian",
         ApplicationTheme::Ember => "Ember",
         ApplicationTheme::Forest => "Forest",
@@ -738,7 +740,7 @@ impl PersonalizationView {
             _ => (
                 combo(l.backdrop_row.unwrap_or(l.theme_row), 150.0),
                 150.0,
-                Self::backdrop_items(),
+                Self::backdrop_items(ctx),
                 Self::backdrop_index(self.snapshot.backdrop_mode),
             ),
         };
@@ -753,15 +755,23 @@ impl PersonalizationView {
         (popup, items, sel)
     }
 
-    fn backdrop_items() -> Vec<String> {
-        vec!["Acrylic".to_string(), "Mica".to_string()]
-    }
+    const BACKDROPS: [(BackdropMode, StringKey); 3] = [
+        (
+            BackdropMode::GlassAcrylic,
+            StringKey::Personalization_Backdrop_Acrylic,
+        ),
+        (BackdropMode::Mica, StringKey::Personalization_Backdrop_Mica),
+        (
+            BackdropMode::MicaAlt,
+            StringKey::Personalization_Backdrop_MicaAlt,
+        ),
+    ];
 
-    fn backdrop_label(mode: BackdropMode) -> &'static str {
-        match mode {
-            BackdropMode::Solid | BackdropMode::GlassAcrylic => "Acrylic",
-            BackdropMode::Mica | BackdropMode::MicaAlt => "Mica",
-        }
+    fn backdrop_items(ctx: &ViewContext) -> Vec<String> {
+        Self::BACKDROPS
+            .iter()
+            .map(|&(_, key)| ctx.tr(key).to_owned())
+            .collect()
     }
 
     fn boot_capabilities(&self) -> (bool, bool, bool) {
@@ -882,7 +892,9 @@ impl PersonalizationView {
                 if self.snapshot.theme != ApplicationTheme::Glass {
                     return Vec::new();
                 }
-                let next = Self::backdrop_from_index(idx);
+                let Some(&(next, _)) = Self::BACKDROPS.get(idx) else {
+                    return Vec::new();
+                };
                 if self.snapshot.backdrop_mode != next {
                     self.snapshot.backdrop_mode = next;
                     vec![ViewAction::SetBackdropMode(next)]
@@ -911,17 +923,10 @@ impl PersonalizationView {
     }
 
     fn backdrop_index(mode: BackdropMode) -> usize {
-        match mode {
-            BackdropMode::Solid | BackdropMode::GlassAcrylic => 0,
-            BackdropMode::Mica | BackdropMode::MicaAlt => 1,
-        }
-    }
-
-    fn backdrop_from_index(idx: usize) -> BackdropMode {
-        match idx {
-            0 => BackdropMode::GlassAcrylic,
-            _ => BackdropMode::Mica,
-        }
+        Self::BACKDROPS
+            .iter()
+            .position(|&(m, _)| m == mode)
+            .unwrap_or(0)
     }
 
     fn compute_layout(
@@ -1182,7 +1187,7 @@ impl NativeView for PersonalizationView {
                 "Personalization.Backdrop",
                 ctx.tr(StringKey::Personalization_Window_Backdrop),
                 backdrop_row,
-                Self::backdrop_label(self.snapshot.backdrop_mode),
+                ctx.tr(Self::BACKDROPS[Self::backdrop_index(self.snapshot.backdrop_mode)].1),
                 true,
             ));
             id += 1;
@@ -1332,7 +1337,7 @@ impl NativeView for PersonalizationView {
                 title: ctx.tr(StringKey::Personalization_Window_Backdrop).to_string(),
                 state_text: String::new(),
                 is_overridden: false,
-                items: Self::backdrop_items(),
+                items: Self::backdrop_items(ctx),
                 selected_index: Self::backdrop_index(self.snapshot.backdrop_mode),
                 min_dropdown_width: 150.0,
                 popup_open: self.popup.is_open(PERS_POPUP_BACKDROP),
@@ -2086,10 +2091,11 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn exposes_all_13_builtin_themes_plus_custom_and_glass_only_backdrop() {
-        assert_eq!(PERSONALIZATION_THEME_CHOICES.len(), 14);
+    fn exposes_all_builtin_themes_plus_custom_and_glass_only_backdrop() {
+        assert_eq!(PERSONALIZATION_THEME_CHOICES.len(), 15);
         let uniq: HashSet<_> = PERSONALIZATION_THEME_CHOICES.iter().copied().collect();
-        assert_eq!(uniq.len(), 14);
+        assert_eq!(uniq.len(), 15);
+        assert!(uniq.contains(&ApplicationTheme::Dusk));
         assert!(uniq.contains(&ApplicationTheme::Obsidian));
         assert!(uniq.contains(&ApplicationTheme::Custom));
 
@@ -2126,29 +2132,14 @@ mod tests {
         assert!(ng_l.backdrop_note_rect.is_none());
         assert!(ng_l.custom_theme_layout.is_none());
 
-        // Glass theme shows Backdrop (Acrylic, Mica — no Mica Alt, no Solid) and Accent Color.
         assert_eq!(
-            PersonalizationView::backdrop_items(),
-            vec!["Acrylic", "Mica"]
-        );
-        assert_eq!(
-            PersonalizationView::backdrop_from_index(0),
-            BackdropMode::GlassAcrylic
-        );
-        assert_eq!(
-            PersonalizationView::backdrop_from_index(1),
-            BackdropMode::Mica
+            PersonalizationView::backdrop_items(&ctx),
+            vec!["Acrylic", "Mica", "Mica Alt"]
         );
         assert_eq!(PersonalizationView::backdrop_index(BackdropMode::Solid), 0);
-        assert_eq!(
-            PersonalizationView::backdrop_index(BackdropMode::GlassAcrylic),
-            0
-        );
-        assert_eq!(PersonalizationView::backdrop_index(BackdropMode::Mica), 1);
-        assert_eq!(
-            PersonalizationView::backdrop_index(BackdropMode::MicaAlt),
-            1
-        );
+        for (idx, &(mode, _)) in PersonalizationView::BACKDROPS.iter().enumerate() {
+            assert_eq!(PersonalizationView::backdrop_index(mode), idx);
+        }
 
         let view = PersonalizationView::new(PersonalizationSnapshot {
             theme: ApplicationTheme::Glass,
@@ -2170,7 +2161,7 @@ mod tests {
                 .unwrap()
                 .value
                 .as_deref(),
-            Some("Mica")
+            Some("Mica Alt")
         );
         assert!(
             gframe
@@ -2317,6 +2308,12 @@ mod tests {
             vec![ViewAction::SetBackdropMode(BackdropMode::Mica)]
         );
         assert_eq!(view.snapshot.backdrop_mode, BackdropMode::Mica);
+        assert_eq!(
+            view.apply_popup_selection(PERS_POPUP_BACKDROP, 2),
+            vec![ViewAction::SetBackdropMode(BackdropMode::MicaAlt)]
+        );
+        assert!(view.apply_popup_selection(PERS_POPUP_BACKDROP, 3).is_empty());
+        assert_eq!(view.snapshot.backdrop_mode, BackdropMode::MicaAlt);
 
         // Editing Glass accent hex emits SetGlassAccentHex immediately on valid #RRGGBB;
         // reset restores default #00AEC7.

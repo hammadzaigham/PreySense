@@ -107,7 +107,7 @@
         },
         "Theme": {
           "type": ["string", "null"],
-          "enum": ["Dark", "Light", "Glass", "Charcoal", "Graphite", "Midnight", "Predator", "Nord", "Mocha", "OledBlack", "Obsidian", "Ember", "Forest", "Paper", "Custom", null],
+          "enum": ["Dark", "Light", "Glass", "Charcoal", "Graphite", "Midnight", "Predator", "Nord", "Mocha", "Dusk", "Obsidian", "Ember", "Forest", "Paper", "Custom", null],
           "title": "Theme",
           "description": "Built-in application appearance. Graphite is the default palette. Dark is true black. Charcoal is an optional darker-gray palette. Glass uses Windows 11 Desktop Acrylic."
         },

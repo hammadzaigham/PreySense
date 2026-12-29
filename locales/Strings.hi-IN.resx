@@ -1889,8 +1889,17 @@
   <data name="Paper" xml:space="preserve">
     <value>पेपर</value>
   </data>
-  <data name="OledBlack" xml:space="preserve">
-    <value>OLED ब्लैक</value>
+  <data name="Dusk" xml:space="preserve">
+    <value>संध्या</value>
+  </data>
+  <data name="Personalization_Backdrop_Acrylic" xml:space="preserve">
+    <value>Acrylic</value>
+  </data>
+  <data name="Personalization_Backdrop_Mica" xml:space="preserve">
+    <value>Mica</value>
+  </data>
+  <data name="Personalization_Backdrop_MicaAlt" xml:space="preserve">
+    <value>Mica Alt</value>
   </data>
   <data name="Ember" xml:space="preserve">
     <value>एम्बर</value>
@@ -3162,7 +3171,7 @@
     <value>Fn चमक सिंक</value>
   </data>
   <data name="Personalization_Backdrop_Fallback" xml:space="preserve">
-    <value>Acrylic/Mica के लिए Windows 11 22H2+ (बिल्ड 22621+) आवश्यक है। सॉलिड फ़ॉलबैक का उपयोग हो रहा है।</value>
+    <value>ग्लास के लिए Windows 11 22H2+ (बिल्ड 22621+) आवश्यक है। सॉलिड फ़ॉलबैक का उपयोग हो रहा है।</value>
   </data>
   <data name="Personalization_Boot" xml:space="preserve">
     <value>बूट</value>

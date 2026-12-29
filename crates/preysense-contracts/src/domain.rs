@@ -140,6 +140,7 @@ pub enum ApplicationTheme {
     Forest,
     Paper,
     Custom,
+    Dusk,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]

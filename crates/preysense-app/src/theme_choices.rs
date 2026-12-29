@@ -13,6 +13,7 @@ pub const APPLICATION_THEME_ORDER: &[ApplicationTheme] = &[
     ApplicationTheme::Graphite,
     ApplicationTheme::Dark,
     ApplicationTheme::Charcoal,
+    ApplicationTheme::Dusk,
     ApplicationTheme::Obsidian,
     ApplicationTheme::Light,
     ApplicationTheme::Paper,
@@ -61,7 +62,7 @@ mod tests {
 
     #[test]
     fn lists_all_themes_with_graphite_default_and_valid_hex() {
-        assert_eq!(APPLICATION_THEME_ORDER.len(), 14);
+        assert_eq!(APPLICATION_THEME_ORDER.len(), 15);
         assert_eq!(APPLICATION_THEME_ORDER[0], ApplicationTheme::Graphite);
         assert_eq!(OVERLAY_THEME_ORDER.len(), 12);
         assert_eq!(OVERLAY_THEME_ORDER[0], OverlayTheme::MatchApplication);

@@ -40,7 +40,7 @@ const KNOWN_ROOT_SECTIONS: [&str; 10] = [
     "Lighting",
 ];
 
-const APP_THEMES: [&str; 14] = [
+const APP_THEMES: [&str; 15] = [
     "Dark",
     "Light",
     "Glass",
@@ -50,6 +50,7 @@ const APP_THEMES: [&str; 14] = [
     "Predator",
     "Nord",
     "Mocha",
+    "Dusk",
     "Obsidian",
     "Ember",
     "Forest",

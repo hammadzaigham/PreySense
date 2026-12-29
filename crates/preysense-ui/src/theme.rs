@@ -328,8 +328,8 @@ impl SpacingTokens {
     pub const MODAL_MAX_WIDTH: f32 = 560.0;
 }
 
-/// Complete canonical ordering of the 13 built-in themes (excluding `Custom`).
-pub const BUILTIN_THEMES: [ApplicationTheme; 13] = [
+/// Complete canonical ordering of the 14 built-in themes (excluding `Custom`).
+pub const BUILTIN_THEMES: [ApplicationTheme; 14] = [
     ApplicationTheme::Dark,
     ApplicationTheme::Light,
     ApplicationTheme::Glass,
@@ -339,6 +339,7 @@ pub const BUILTIN_THEMES: [ApplicationTheme; 13] = [
     ApplicationTheme::Predator,
     ApplicationTheme::Nord,
     ApplicationTheme::Mocha,
+    ApplicationTheme::Dusk,
     ApplicationTheme::Obsidian,
     ApplicationTheme::Ember,
     ApplicationTheme::Forest,
@@ -524,6 +525,17 @@ fn builtin_seed(theme: ApplicationTheme) -> ThemeSeed {
             accent: rgb(0xF5C2B8),
             chart_cpu: rgb(0x94E2D5),
             chart_gpu: rgb(0xCBA6F7),
+        },
+        ApplicationTheme::Dusk => ThemeSeed {
+            background: rgb(0x19131F),
+            surface: rgb(0x251C2E),
+            control: rgb(0x34273F),
+            text: rgb(0xFAF3FC),
+            secondary: rgb(0xD0BCD7),
+            border: rgb(0x54405F),
+            accent: rgb(0xF49BB6),
+            chart_cpu: rgb(0xF49BB6),
+            chart_gpu: rgb(0x81D8CF),
         },
         ApplicationTheme::Obsidian => ThemeSeed {
             background: rgb(0x0F1014),

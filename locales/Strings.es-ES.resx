@@ -1889,8 +1889,17 @@
   <data name="Paper" xml:space="preserve">
     <value>Papel</value>
   </data>
-  <data name="OledBlack" xml:space="preserve">
-    <value>Negro OLED</value>
+  <data name="Dusk" xml:space="preserve">
+    <value>Crepúsculo</value>
+  </data>
+  <data name="Personalization_Backdrop_Acrylic" xml:space="preserve">
+    <value>Acrylic</value>
+  </data>
+  <data name="Personalization_Backdrop_Mica" xml:space="preserve">
+    <value>Mica</value>
+  </data>
+  <data name="Personalization_Backdrop_MicaAlt" xml:space="preserve">
+    <value>Mica Alt</value>
   </data>
   <data name="Ember" xml:space="preserve">
     <value>Brasa</value>
@@ -3162,7 +3171,7 @@
     <value>Sincronización de brillo Fn</value>
   </data>
   <data name="Personalization_Backdrop_Fallback" xml:space="preserve">
-    <value>Acrylic/Mica requiere Windows 11 22H2+ (compilación 22621+). Usando fondo sólido.</value>
+    <value>El efecto de cristal requiere Windows 11 22H2+ (compilación 22621+). Usando fondo sólido.</value>
   </data>
   <data name="Personalization_Boot" xml:space="preserve">
     <value>Arranque</value>

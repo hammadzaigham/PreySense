@@ -1889,8 +1889,17 @@
   <data name="Paper" xml:space="preserve">
     <value>Kağıt</value>
   </data>
-  <data name="OledBlack" xml:space="preserve">
-    <value>OLED Siyah</value>
+  <data name="Dusk" xml:space="preserve">
+    <value>Alacakaranlık</value>
+  </data>
+  <data name="Personalization_Backdrop_Acrylic" xml:space="preserve">
+    <value>Acrylic</value>
+  </data>
+  <data name="Personalization_Backdrop_Mica" xml:space="preserve">
+    <value>Mica</value>
+  </data>
+  <data name="Personalization_Backdrop_MicaAlt" xml:space="preserve">
+    <value>Mica Alt</value>
   </data>
   <data name="Ember" xml:space="preserve">
     <value>Kor</value>
@@ -3162,7 +3171,7 @@
     <value>Fn Parlaklık Eşitleme</value>
   </data>
   <data name="Personalization_Backdrop_Fallback" xml:space="preserve">
-    <value>Acrylic/Mica için Windows 11 22H2+ (yapı 22621+) gerekir. Düz arka plan kullanılıyor.</value>
+    <value>Cam efekti için Windows 11 22H2+ (yapı 22621+) gerekir. Düz arka plan kullanılıyor.</value>
   </data>
   <data name="Personalization_Boot" xml:space="preserve">
     <value>Başlangıç</value>

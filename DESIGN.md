@@ -19,7 +19,7 @@ The interface is a compact, native Windows hardware and gaming utility. Prioriti
 | Predator | `#100F1B` | `#19172A` | `#68E4E5` |
 | Nord | `#252B36` | `#2E3440` | `#88C0D0` |
 | Mocha | `#181825` | `#1E1E2E` | `#F5C2B8` |
-| OLED Black | `#000000` | `#08080A` | `#38BDF8` |
+| Dusk | `#19131F` | `#251C2E` | `#F49BB6` |
 | Obsidian | `#0F1014` | `#171920` | `#A78BFA` |
 | Ember | `#171110` | `#221917` | `#F97316` |
 | Forest | `#0F1713` | `#16221C` | `#34D399` |
@@ -34,7 +34,7 @@ Fresh configurations and Reset to Defaults use Graphite. Existing configurations
 | Hover | `#222222` | `#D7DBE1` |
 | Pressed | `#2A2A2A` | `#C9CED6` |
 
-Glass uses native backdrop support with a readable solid fallback where necessary. Preserve existing performance-mode colors. Pair color-coded states with labels or values. Aim for WCAG AA text contrast (4.5:1 for normal text) and distinguishable interactive states, including the Light-theme slider thumb.
+Glass offers Acrylic (default), Mica and Mica Alt. If Windows rejects Mica Alt, try Mica before falling back to a solid background. Preserve existing performance-mode colors. Pair color-coded states with labels or values. Aim for WCAG AA text contrast (4.5:1 for normal text) and distinguishable interactive states, including the Light-theme slider thumb.
 
 ### Semantic resources
 

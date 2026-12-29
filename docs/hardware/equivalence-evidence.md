@@ -137,6 +137,10 @@ Stored factory records on a Predator-signature-qualified ERM4 path are read and 
 - Battery Details uses the same Windows battery and demand-driven sampling across families. Pack temperature, current and cell voltages reuse the existing read-only ERAM battery block only where the Predator resolver qualifies it. Unsupported layouts continue to use the Windows battery data alone. No firmware tables or write permissions are extended.
 - Live Metrics uses the existing CPU and GPU providers. GPU power and limiting reasons are obtained only on the active NVIDIA telemetry path, and idle GPU telemetry remains passive.
 
+## Dashboard GPU selection after restart
+
+[Issue #198](https://github.com/hammadzaigham/PreySense/issues/198) was reported on PH16-71. Across the Predator and Nitro inventory, firmware Auto alone cannot distinguish NVIDIA Automatic from Optimus. Until DDS responds, the Dashboard can show a saved Optimus preference when Windows confirms an enabled NVIDIA adapter, DDS is installed and the BIOS is not in discrete mode. A driver response takes precedence, including an unsupported result. This changes only the displayed selection. All families retain their existing passive read gates, display-return protection and switch paths. Restart coverage uses a simulated switch and saved configuration. Physical PH16-71 confirmation remains pending.
+
 ## Advanced Optimus during performance-mode changes
 
 - The guard uses Windows internal-panel routing and NVIDIA DDS capability across firmware families. BIOS dGPU Only, a disabled NVIDIA adapter, and confirmed DDS-unsupported systems retain their own mode handling. PHN16S-I51 reported the failure with GPU tuning disabled, in both automatic Quiet restoration and manual Quiet selection. Its hardware report was generated after manual DDS recovery. [Issue #154](https://github.com/hammadzaigham/PreySense/issues/154)

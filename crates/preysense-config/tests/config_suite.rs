@@ -892,14 +892,14 @@ fn lighting_doc_lazy_creation_cleaning_and_reserved_names() {
 }
 
 #[test]
-fn all_13_builtin_themes_custom_fallback_and_overlay_palettes() {
-    assert_eq!(BUILTIN_APPLICATION_THEMES.len(), 13);
+fn all_14_builtin_themes_custom_fallback_and_overlay_palettes() {
+    assert_eq!(BUILTIN_APPLICATION_THEMES.len(), 14);
     assert_eq!(DEFAULT_APPLICATION_THEME, ApplicationTheme::Graphite);
-    // Removed OledBlack theme in an existing v5 config falls back cleanly to Graphite.
+    // An unknown theme in an existing v5 config falls back cleanly to Graphite.
     let v5_legacy: PreySenseConfigV5 = serde_json::from_str(
-        r#"{"SchemaVersion": 5, "General": {"Theme": "OledBlack"}}"#,
+        r#"{"SchemaVersion": 5, "General": {"Theme": "UnknownTheme"}}"#,
     )
-    .expect("legacy OledBlack v5 config should deserialize cleanly");
+    .expect("v5 config with an unknown theme should deserialize cleanly");
     assert_eq!(v5_legacy.general.theme, ApplicationTheme::Graphite);
     assert!(uses_dwm_backdrop(ApplicationTheme::Glass));
     assert!(!uses_dwm_backdrop(ApplicationTheme::Graphite));

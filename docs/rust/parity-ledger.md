@@ -576,7 +576,7 @@ The cross-model review covers all 25 inventory entries. Live checks below apply 
 | [R] | `PreySense.Frontend/Themes/Graphite.xaml` | 16 | preysense-ui::theme / preysense-config::themes | Audited Phase 4 (fc901f1c, 40019059) |
 | [R] | `PreySense.Frontend/Themes/Midnight.xaml` | 16 | preysense-ui::theme / preysense-config::themes | Audited Phase 4 (fc901f1c, 40019059) |
 | [R] | `PreySense.Frontend/Themes/Obsidian.xaml` | 16 | preysense-ui::theme / preysense-config::themes | Audited Phase 4 (fc901f1c, 40019059) |
-| [R] | `PreySense.Frontend/Themes/OledBlack.xaml` | 16 | preysense-ui::theme / preysense-config::themes | Audited Phase 4 (fc901f1c, 40019059) |
+| [R] | Retired application palette | 16 | preysense-ui::theme / preysense-config::themes | Audited Phase 4 (fc901f1c, 40019059) |
 | [R] | `PreySense.Frontend/Themes/Paper.xaml` | 16 | preysense-ui::theme / preysense-config::themes | Audited Phase 4 (fc901f1c, 40019059) |
 
 ## Localization RESX (7 locales -> `preysense-i18n`)

@@ -1885,8 +1885,17 @@
   <data name="Paper" xml:space="preserve">
     <value>Paper</value>
   </data>
-  <data name="OledBlack" xml:space="preserve">
-    <value>OLED Black</value>
+  <data name="Dusk" xml:space="preserve">
+    <value>Dusk</value>
+  </data>
+  <data name="Personalization_Backdrop_Acrylic" xml:space="preserve">
+    <value>Acrylic</value>
+  </data>
+  <data name="Personalization_Backdrop_Mica" xml:space="preserve">
+    <value>Mica</value>
+  </data>
+  <data name="Personalization_Backdrop_MicaAlt" xml:space="preserve">
+    <value>Mica Alt</value>
   </data>
   <data name="Ember" xml:space="preserve">
     <value>Ember</value>
@@ -3158,7 +3167,7 @@
     <value>Fn Brightness Sync</value>
   </data>
   <data name="Personalization_Backdrop_Fallback" xml:space="preserve">
-    <value>Acrylic/Mica requires Windows 11 22H2+ (build 22621+). Using solid fallback.</value>
+    <value>Glass requires Windows 11 22H2+ (build 22621+). Using solid fallback.</value>
   </data>
   <data name="Personalization_Boot" xml:space="preserve">
     <value>Boot</value>

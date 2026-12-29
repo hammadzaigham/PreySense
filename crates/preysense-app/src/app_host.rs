@@ -930,6 +930,7 @@ fn build_dashboard_snapshot(
     state: &AppState,
     supported: &[PowerMode],
     gpu_caps: Option<&preysense_gpu::dds::GpuModeCapabilities>,
+    dashboard_gpu_tile: Option<GpuModeTile>,
     accepted_refresh_rate_hz: Option<u32>,
     auto_refresh_enabled: bool,
     disp: Option<&ActiveDisplaySummary>,
@@ -976,7 +977,7 @@ fn build_dashboard_snapshot(
         battery_state,
         temperature_unit: state.temperature_unit,
         update_available: state.update_available,
-        active_gpu_tile: state.active_gpu_tile,
+        active_gpu_tile: dashboard_gpu_tile,
         enabled_gpu_tiles: if let Some(caps) = gpu_caps {
             enabled_gpu_tiles_from_caps(caps)
         } else {
@@ -1971,20 +1972,16 @@ impl AppRuntimeCore {
         let game_matcher = build_game_matcher(&cfg.games.profiles);
         // Always follow the Windows client-area animation setting (`SPI_GETCLIENTAREAANIMATION`).
         let reduced_motion = false;
-        let preferred_backdrop = if !is_glass_backdrop_supported() {
-            BackdropMode::Solid
-        } else {
-            match cfg
-                .general
-                .extra
-                .get("BackdropMode")
-                .and_then(|v| v.as_str())
-            {
-                Some("GlassMica") | Some("Mica") | Some("GlassMicaAlt") | Some("MicaAlt") => {
-                    BackdropMode::Mica
-                }
-                _ => BackdropMode::GlassAcrylic,
-            }
+        // Keep the requested material even when this Windows build needs a solid fallback.
+        let preferred_backdrop = match cfg
+            .general
+            .extra
+            .get("BackdropMode")
+            .and_then(|v| v.as_str())
+        {
+            Some("GlassMica" | "Mica") => BackdropMode::Mica,
+            Some("GlassMicaAlt" | "MicaAlt") => BackdropMode::MicaAlt,
+            _ => BackdropMode::GlassAcrylic,
         };
 
         Ok(Self {
@@ -5873,6 +5870,26 @@ impl AppRuntimeCore {
         self.gpu_job.as_ref().is_some_and(|j| j.job.is_switch())
     }
 
+    /// Firmware Auto describes the hybrid MUX, not the NVIDIA selection. Until
+    /// the first DDS response, show the saved Optimus choice on that route.
+    /// Keep the hardware state and display-return guard independent of this hint.
+    fn dashboard_gpu_tile(&self, preference: u8) -> Option<GpuModeTile> {
+        let active = self.state.active_gpu_tile;
+        if matches!(active, None | Some(GpuModeTile::Auto))
+            && self.last_dds_status.is_none()
+            && preference == preysense_gpu::dds::DdsDisplayMode::Optimus as u8
+            && self.gpu_readout.is_some_and(|r| {
+                r.dds_installed
+                    && r.nvidia_adapter_present
+                    && r.nvidia_disabled == Some(false)
+                    && !r.bios_discrete_active()
+            })
+        {
+            return Some(GpuModeTile::Optimus);
+        }
+        active
+    }
+
     fn refresh_gpu_capabilities(&mut self) {
         use preysense_gpu::dds::{
             DdsActiveMux, DdsStatus, GpuModeCapabilityEvaluator, GpuModeEvalInput,
@@ -6385,6 +6402,7 @@ impl AppRuntimeCore {
                         &self.state,
                         &self.supported_modes,
                         self.last_gpu_capabilities.as_ref(),
+                        self.dashboard_gpu_tile(cfg.session.gpu_mode_preference),
                         self.accepted_refresh_rate_hz,
                         cfg.display.auto_refresh_rate,
                         self.display_summary.as_ref(),
@@ -7767,14 +7785,14 @@ impl AppRuntimeCore {
                     BackdropMode::Solid if is_glass_backdrop_supported() => {
                         BackdropMode::GlassAcrylic
                     }
-                    BackdropMode::MicaAlt => BackdropMode::Mica,
                     other => other,
                 };
                 self.preferred_backdrop = effective;
                 let mode_str = match effective {
                     BackdropMode::Solid => "Solid",
                     BackdropMode::GlassAcrylic => "GlassAcrylic",
-                    BackdropMode::Mica | BackdropMode::MicaAlt => "Mica",
+                    BackdropMode::Mica => "Mica",
+                    BackdropMode::MicaAlt => "MicaAlt",
                 };
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     cfg.general.extra.insert(
@@ -13574,6 +13592,116 @@ mod tests {
     }
 
     #[test]
+    fn dashboard_keeps_saved_optimus_until_dds_reports_a_selection() {
+        use preysense_core::gpu_switch::{GpuDisplayReadout, GpuSwitchOutcome, GpuSwitchReport};
+        use preysense_gpu::dds::{DdsActiveMux, DdsStatus};
+
+        let (mut core, dir) = simulated_test_core("optimus_restart");
+        let hybrid = GpuDisplayReadout {
+            firmware_mux: Some(GpuMuxMode::Automatic),
+            firmware_mux_supported: Some(true),
+            nvidia_disabled: Some(false),
+            nvidia_adapter_present: true,
+            dds_installed: true,
+            ..Default::default()
+        };
+        let optimus = DdsStatus {
+            is_supported: true,
+            is_automatic: false,
+            active_mux: DdsActiveMux::Optimus,
+            kmd_response: 0,
+            sr_type: 0,
+        };
+        core.apply_gpu_job_report(GpuJobReport {
+            job: GpuJob::Switch(GpuModeTile::Optimus),
+            readout: hybrid,
+            switch: Some(GpuSwitchReport {
+                tile: GpuModeTile::Optimus,
+                outcome: GpuSwitchOutcome::Applied,
+                dds_status: Some(optimus),
+                topology_changed: false,
+                applied_refresh_hz: None,
+            }),
+            active_apps: None,
+            display: None,
+        });
+        core.shutdown();
+        drop(core);
+
+        let mut core = open_simulated_core(&dir);
+        let preference = core.store.snapshot().session.gpu_mode_preference;
+        assert_eq!(preference, 0);
+        core.apply_gpu_readout(hybrid);
+        assert_eq!(
+            core.dashboard_gpu_tile(preference),
+            Some(GpuModeTile::Optimus)
+        );
+        assert_eq!(core.dashboard_gpu_tile(1), Some(GpuModeTile::Auto));
+        assert_eq!(core.last_dds_status, None);
+        assert!(core.display_return_routing().dds_automatic);
+
+        for (readout, expected) in [
+            (
+                GpuDisplayReadout {
+                    dds_installed: false,
+                    ..hybrid
+                },
+                GpuModeTile::Auto,
+            ),
+            (
+                GpuDisplayReadout {
+                    nvidia_disabled: Some(true),
+                    ..hybrid
+                },
+                GpuModeTile::IgpuOnly,
+            ),
+            (
+                GpuDisplayReadout {
+                    bios_discrete: true,
+                    ..hybrid
+                },
+                GpuModeTile::DgpuOnly,
+            ),
+            (
+                GpuDisplayReadout {
+                    dds_status: Some(DdsStatus {
+                        is_supported: false,
+                        ..optimus
+                    }),
+                    ..hybrid
+                },
+                GpuModeTile::Auto,
+            ),
+            (
+                GpuDisplayReadout {
+                    dds_status: Some(DdsStatus {
+                        is_automatic: true,
+                        ..optimus
+                    }),
+                    ..hybrid
+                },
+                GpuModeTile::Auto,
+            ),
+            (hybrid, GpuModeTile::Auto),
+            (
+                GpuDisplayReadout {
+                    dds_status: Some(DdsStatus {
+                        active_mux: DdsActiveMux::Dgpu,
+                        ..optimus
+                    }),
+                    ..hybrid
+                },
+                GpuModeTile::Dgpu,
+            ),
+        ] {
+            core.apply_gpu_readout(readout);
+            assert_eq!(core.dashboard_gpu_tile(preference), Some(expected));
+        }
+        core.shutdown();
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn unconfirmed_auto_switch_in_bios_discrete_prompts_instead_of_rebooting() {
         let (mut core, dir) = simulated_test_core("bios_auto_confirm");
         core.last_dds_status = Some(preysense_gpu::dds::DdsStatus {
@@ -13719,14 +13847,17 @@ mod tests {
             now_ns()
         ));
         fs::create_dir_all(&dir).expect("temp dir");
-        let core = AppRuntimeCore::open(&AppHostOptions {
+        (open_simulated_core(&dir), dir)
+    }
+
+    fn open_simulated_core(dir: &std::path::Path) -> AppRuntimeCore {
+        AppRuntimeCore::open(&AppHostOptions {
             start_minimized: true,
             simulate: Some(SimulatorScenario::Phn16s71),
             config_path: dir.join("preysense.json"),
-            log_dir: Some(dir.clone()),
+            log_dir: Some(dir.to_owned()),
         })
-        .expect("open core");
-        (core, dir)
+        .expect("open core")
     }
 
     fn seed_software_curve(core: &AppRuntimeCore, mode: PowerMode) {
@@ -13830,6 +13961,23 @@ mod tests {
         assert!(core.has_active_software_fan_curve());
         core.shutdown();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mica_alt_survives_theme_changes_and_restart() {
+        let (mut core, dir) = simulated_test_core("mica_alt");
+        core.handle_view_action(ViewAction::SetApplicationTheme(ApplicationTheme::Glass));
+        core.handle_view_action(ViewAction::SetBackdropMode(BackdropMode::MicaAlt));
+        core.handle_view_action(ViewAction::SetApplicationTheme(ApplicationTheme::Dusk));
+        core.shutdown();
+        drop(core);
+
+        let mut core = open_simulated_core(&dir);
+        assert_eq!(core.state.theme, ApplicationTheme::Dusk);
+        core.handle_view_action(ViewAction::SetApplicationTheme(ApplicationTheme::Glass));
+        assert_eq!(core.preferred_backdrop, BackdropMode::MicaAlt);
+        core.shutdown();
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

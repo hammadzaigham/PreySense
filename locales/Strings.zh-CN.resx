@@ -1889,8 +1889,17 @@
   <data name="Paper" xml:space="preserve">
     <value>纸张</value>
   </data>
-  <data name="OledBlack" xml:space="preserve">
-    <value>OLED 纯黑</value>
+  <data name="Dusk" xml:space="preserve">
+    <value>暮色</value>
+  </data>
+  <data name="Personalization_Backdrop_Acrylic" xml:space="preserve">
+    <value>Acrylic</value>
+  </data>
+  <data name="Personalization_Backdrop_Mica" xml:space="preserve">
+    <value>Mica</value>
+  </data>
+  <data name="Personalization_Backdrop_MicaAlt" xml:space="preserve">
+    <value>Mica Alt</value>
   </data>
   <data name="Ember" xml:space="preserve">
     <value>余烬</value>
@@ -3162,7 +3171,7 @@
     <value>Fn 亮度同步</value>
   </data>
   <data name="Personalization_Backdrop_Fallback" xml:space="preserve">
-    <value>Acrylic/Mica 需要 Windows 11 22H2+（内部版本 22621+）。当前使用纯色回退。</value>
+    <value>玻璃效果 需要 Windows 11 22H2+（内部版本 22621+）。当前使用纯色回退。</value>
   </data>
   <data name="Personalization_Boot" xml:space="preserve">
     <value>开机</value>

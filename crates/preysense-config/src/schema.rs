@@ -6283,8 +6283,7 @@ fn parse_enum_opt<T: Copy>(val: &Value, table: &[(&str, T)]) -> Option<T> {
     }
 }
 
-/// Parses `General.Theme` from C# `SchemaVersion = 4` (where `OledBlack` occupied index 9
-/// before being folded into `Dark` in v4.0.0; `Obsidian`..`Custom` are indices 10..=14).
+/// Keep v4 numeric slots separate from the v5 theme order.
 fn parse_v4_app_theme_value(val: &Value, warnings: &mut Vec<String>) -> ApplicationTheme {
     const V4_ALL: [(&str, ApplicationTheme); 15] = [
         ("Dark", ApplicationTheme::Dark),
@@ -6296,22 +6295,13 @@ fn parse_v4_app_theme_value(val: &Value, warnings: &mut Vec<String>) -> Applicat
         ("Predator", ApplicationTheme::Predator),
         ("Nord", ApplicationTheme::Nord),
         ("Mocha", ApplicationTheme::Mocha),
-        ("OledBlack", ApplicationTheme::Dark),
+        ("Dusk", ApplicationTheme::Dusk),
         ("Obsidian", ApplicationTheme::Obsidian),
         ("Ember", ApplicationTheme::Ember),
         ("Forest", ApplicationTheme::Forest),
         ("Paper", ApplicationTheme::Paper),
         ("Custom", ApplicationTheme::Custom),
     ];
-    if matches!(val, Value::Number(n) if n.as_u64() == Some(9))
-        || matches!(val, Value::String(s) if s.trim().eq_ignore_ascii_case("OledBlack"))
-    {
-        warnings.push(
-            "Legacy General.Theme 'OledBlack' was folded into 'Dark' during v4 migration."
-                .to_owned(),
-        );
-        return ApplicationTheme::Dark;
-    }
     parse_named_enum_with_warnings(
         val,
         &V4_ALL,
@@ -6324,7 +6314,7 @@ fn parse_v4_app_theme_value(val: &Value, warnings: &mut Vec<String>) -> Applicat
 }
 
 fn parse_app_theme_value(val: &Value, warnings: &mut Vec<String>) -> ApplicationTheme {
-    const ALL: [(&str, ApplicationTheme); 14] = [
+    const ALL: [(&str, ApplicationTheme); 15] = [
         ("Dark", ApplicationTheme::Dark),
         ("Light", ApplicationTheme::Light),
         ("Glass", ApplicationTheme::Glass),
@@ -6339,6 +6329,7 @@ fn parse_app_theme_value(val: &Value, warnings: &mut Vec<String>) -> Application
         ("Forest", ApplicationTheme::Forest),
         ("Paper", ApplicationTheme::Paper),
         ("Custom", ApplicationTheme::Custom),
+        ("Dusk", ApplicationTheme::Dusk),
     ];
     parse_named_enum_with_warnings(
         val,
@@ -7335,17 +7326,24 @@ mod tests {
     }
 
     #[test]
-    fn v4_theme_migration_preserves_oled_black_fold_and_numeric_indices_9_to_14() {
-        let (oled_num, rep) = parse_config_str(r#"{"SchemaVersion":4,"General":{"Theme":9}}"#).unwrap();
-        assert_eq!(oled_num.general.theme, ApplicationTheme::Dark);
-        assert!(rep.unwrap().warnings.iter().any(|w| w.contains("OledBlack")));
-
-        let (oled_str, rep) =
-            parse_config_str(r#"{"SchemaVersion":4,"General":{"Theme":"OledBlack"}}"#).unwrap();
-        assert_eq!(oled_str.general.theme, ApplicationTheme::Dark);
-        assert!(rep.unwrap().warnings.iter().any(|w| w.contains("OledBlack")));
-
+    fn dusk_round_trips_without_renumbering_existing_v5_themes() {
         for (idx, expected) in [
+            (9, ApplicationTheme::Obsidian),
+            (12, ApplicationTheme::Paper),
+            (14, ApplicationTheme::Dusk),
+        ] {
+            let raw = format!(r#"{{"SchemaVersion":5,"General":{{"Theme":{idx}}}}}"#);
+            let (cfg, _) = parse_config_str(&raw).unwrap();
+            assert_eq!(cfg.general.theme, expected);
+            let saved = serde_json::to_string(&cfg).unwrap();
+            assert_eq!(parse_config_str(&saved).unwrap().0.general.theme, expected);
+        }
+    }
+
+    #[test]
+    fn v4_theme_migration_preserves_numeric_indices_9_to_14() {
+        for (idx, expected) in [
+            (9, ApplicationTheme::Dusk),
             (10, ApplicationTheme::Obsidian),
             (11, ApplicationTheme::Ember),
             (12, ApplicationTheme::Forest),

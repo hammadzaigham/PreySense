@@ -365,8 +365,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_seven_locales_have_1082_keys_and_parity() {
-        assert_eq!(KEY_COUNT, 1082);
+    fn all_seven_locales_have_1085_keys_and_parity() {
+        assert_eq!(KEY_COUNT, 1085);
         assert_eq!(KEYS.len(), KEY_COUNT);
         assert_eq!(Locale::ALL.len(), SUPPORTED_LOCALES.len());
 
