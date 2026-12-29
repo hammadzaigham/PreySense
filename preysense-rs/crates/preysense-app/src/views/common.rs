@@ -762,6 +762,8 @@ struct SharedViewState<V: NativeView + ?Sized> {
     caret_blink_deadline: Option<Instant>,
     last_scrollbar_track: Option<DipRect>,
     scrollbar_hovered: bool,
+    #[cfg(test)]
+    ignore_os_reduced_motion: bool,
     // Keep the view last so the event handler can borrow this same allocation
     // as a trait object while the window retains typed access to the view.
     view: V,
@@ -769,6 +771,13 @@ struct SharedViewState<V: NativeView + ?Sized> {
 
 impl<V: NativeView + ?Sized> SharedViewState<V> {
     fn sync_animations_allowed(&mut self) {
+        #[cfg(test)]
+        let allowed = if self.ignore_os_reduced_motion {
+            !self.ctx.reduced_motion
+        } else {
+            animations_allowed_for(self.ctx.reduced_motion)
+        };
+        #[cfg(not(test))]
         let allowed = animations_allowed_for(self.ctx.reduced_motion);
         self.motion.set_animations_allowed(allowed);
         self.view.set_motion_allowed(allowed);
@@ -1532,6 +1541,8 @@ impl<V: NativeView> NativeViewWindow<V> {
             caret_blink_deadline: None,
             last_scrollbar_track: None,
             scrollbar_hovered: false,
+            #[cfg(test)]
+            ignore_os_reduced_motion: false,
             })),
             hwnd: None,
         }
@@ -2397,6 +2408,7 @@ mod tests {
             caret_blink_deadline: None,
             last_scrollbar_track: None,
             scrollbar_hovered: false,
+            ignore_os_reduced_motion: true,
             uia_queue: Arc::new(Mutex::new(Vec::new())),
             uia_handler_bound: false,
             uia_focus: None,
@@ -2515,6 +2527,7 @@ mod tests {
             caret_blink_deadline: None,
                 last_scrollbar_track: None,
                 scrollbar_hovered: false,
+                ignore_os_reduced_motion: false,
                 uia_queue: Arc::new(Mutex::new(Vec::new())),
                 uia_handler_bound: false,
                 uia_focus: None,
@@ -2545,6 +2558,7 @@ mod tests {
             caret_blink_deadline: None,
                 last_scrollbar_track: None,
                 scrollbar_hovered: false,
+                ignore_os_reduced_motion: false,
                 uia_queue: Arc::new(Mutex::new(Vec::new())),
                 uia_handler_bound: false,
                 uia_focus: None,

@@ -3010,7 +3010,7 @@ mod tests {
             "g-anim",
             GameConfigView::default_draft("Demo", r"D:\demo.exe"),
         );
-        view.set_reduced_motion(false);
+        view.popup_motion.set_animations_allowed(true);
         assert_eq!(view.launch_detection_reveal_progress(), 0.0);
 
         let t0 = Instant::now();
