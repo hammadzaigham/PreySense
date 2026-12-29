@@ -17,6 +17,108 @@ pub const DEFAULT_DASHBOARD_WINDOW_MS: i64 = 400;
 pub const KEYBOARD_HOLD_TIMEOUT_MS: i64 = 5000;
 pub const DEFAULT_MODE_COOLDOWN_MS: i64 = 350;
 pub const DEFAULT_BRIGHTNESS_COOLDOWN_MS: i64 = 150;
+pub const SOFTWARE_BRIGHTNESS_STEP: i32 = 10;
+
+/// Target device or device group for lighting brightness hotkeys (`Issue #189`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LightingBrightnessTarget {
+    Linked,
+    Keyboard,
+    DynamicBar,
+    CoverLogo,
+    TurboKey,
+}
+
+impl LightingBrightnessTarget {
+    pub const ALL: [Self; 5] = [
+        Self::Linked,
+        Self::Keyboard,
+        Self::DynamicBar,
+        Self::CoverLogo,
+        Self::TurboKey,
+    ];
+
+    pub const DEVICE_TARGETS: [Self; 4] = [
+        Self::Keyboard,
+        Self::DynamicBar,
+        Self::CoverLogo,
+        Self::TurboKey,
+    ];
+
+    pub const fn config_key(self) -> &'static str {
+        match self {
+            Self::Linked => "linked",
+            Self::Keyboard => "keyboard",
+            Self::DynamicBar => "light_bar",
+            Self::CoverLogo => "cover",
+            Self::TurboKey => "turbo_key",
+        }
+    }
+
+    pub const fn index(self) -> i32 {
+        match self {
+            Self::Linked => 0,
+            Self::Keyboard => 1,
+            Self::DynamicBar => 2,
+            Self::CoverLogo => 3,
+            Self::TurboKey => 4,
+        }
+    }
+
+    pub const fn from_index(idx: i32) -> Option<Self> {
+        match idx {
+            0 => Some(Self::Linked),
+            1 => Some(Self::Keyboard),
+            2 => Some(Self::DynamicBar),
+            3 => Some(Self::CoverLogo),
+            4 => Some(Self::TurboKey),
+            _ => None,
+        }
+    }
+}
+
+/// Steps brightness along the verified `[0, 25, 50, 75, 100]` firmware Fn ladder
+/// matching `MainViewModel.StepFnBrightness` in `FnBrightnessStepTests.cs`.
+pub fn step_fn_brightness(current: i32, steps: i32) -> i32 {
+    const RUNGS: [i32; 5] = [0, 25, 50, 75, 100];
+    let clamped = current.clamp(0, 100);
+    if steps == 0 {
+        return clamped;
+    }
+    if steps < 0 {
+        let mut idx = RUNGS.iter().rposition(|&r| r < clamped);
+        let mut remaining = steps.saturating_abs().saturating_sub(1);
+        while remaining > 0 {
+            match idx {
+                Some(i) if i > 0 => {
+                    idx = Some(i - 1);
+                    remaining -= 1;
+                }
+                _ => return 0,
+            }
+        }
+        idx.map_or(0, |i| RUNGS[i])
+    } else {
+        let mut idx = RUNGS.iter().position(|&r| r > clamped);
+        let mut remaining = steps.saturating_sub(1);
+        while remaining > 0 {
+            match idx {
+                Some(i) if i + 1 < RUNGS.len() => {
+                    idx = Some(i + 1);
+                    remaining -= 1;
+                }
+                _ => return 100,
+            }
+        }
+        idx.map_or(100, |i| RUNGS[i])
+    }
+}
+
+/// Steps brightness in finer software increments (`10%`), clamped to `0..=100`.
+pub fn step_software_brightness(current: i32, delta: i8) -> u8 {
+    let dir = i32::from(delta.signum());
+    (current.clamp(0, 100) + dir * SOFTWARE_BRIGHTNESS_STEP).clamp(0, 100) as u8
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HotkeyTransportSource {
@@ -25,7 +127,7 @@ pub enum HotkeyTransportSource {
     AcpiWmi,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HotkeyAction {
     Dashboard,
     Games,
@@ -36,6 +138,10 @@ pub enum HotkeyAction {
     Performance,
     Turbo,
     ModeKey,
+    LightingBrightness {
+        target: LightingBrightnessTarget,
+        delta: i8,
+    },
 }
 
 impl HotkeyAction {
@@ -46,6 +152,50 @@ impl HotkeyAction {
             Self::Balanced => Some(0x01),
             Self::Performance => Some(0x04),
             Self::Turbo => Some(0x05),
+            _ => None,
+        }
+    }
+
+    /// Stable Win32 `RegisterHotKey` ID offset relative to `HOTKEY_ID_BASE`.
+    pub const fn hotkey_id_offset(self) -> i32 {
+        match self {
+            Self::Dashboard => 0,
+            Self::Games => 1,
+            Self::Overlay => 2,
+            Self::Eco => 3,
+            Self::Quiet => 4,
+            Self::Balanced => 5,
+            Self::Performance => 6,
+            Self::Turbo => 7,
+            Self::ModeKey => 8,
+            Self::LightingBrightness { target, delta } => {
+                9 + target.index() * 2 + if delta > 0 { 1 } else { 0 }
+            }
+        }
+    }
+
+    /// Reverse mapping from `WM_HOTKEY` offset back to `HotkeyAction`.
+    pub const fn from_hotkey_id_offset(offset: i32) -> Option<Self> {
+        match offset {
+            0 => Some(Self::Dashboard),
+            1 => Some(Self::Games),
+            2 => Some(Self::Overlay),
+            3 => Some(Self::Eco),
+            4 => Some(Self::Quiet),
+            5 => Some(Self::Balanced),
+            6 => Some(Self::Performance),
+            7 => Some(Self::Turbo),
+            8 => Some(Self::ModeKey),
+            9..=18 => {
+                let rel = offset - 9;
+                match LightingBrightnessTarget::from_index(rel / 2) {
+                    Some(target) => Some(Self::LightingBrightness {
+                        target,
+                        delta: if rel % 2 == 1 { 1 } else { -1 },
+                    }),
+                    None => None,
+                }
+            }
             _ => None,
         }
     }
@@ -363,8 +513,7 @@ impl DashboardActivationDeduplicator {
 #[derive(Debug)]
 struct CoordinatorCooldowns {
     last_mode_tick_ms: Option<i64>,
-    last_brightness_tick_ms: Option<i64>,
-    last_brightness_delta: i32,
+    last_brightness: [Option<(HotkeyTransportSource, i64)>; 2],
 }
 
 #[derive(Debug)]
@@ -396,8 +545,7 @@ impl HotkeyCoordinator {
             brightness_cooldown_ms: brightness_cooldown_ms.max(0),
             cooldowns: Mutex::new(CoordinatorCooldowns {
                 last_mode_tick_ms: None,
-                last_brightness_tick_ms: None,
-                last_brightness_delta: 0,
+                last_brightness: [None; 2],
             }),
             dashboard: DashboardActivationDeduplicator::new(dashboard_window_ms),
         }
@@ -418,29 +566,30 @@ impl HotkeyCoordinator {
 
     pub fn try_accept_brightness(
         &self,
-        _source: HotkeyTransportSource,
+        source: HotkeyTransportSource,
         delta: i32,
         now_ms: i64,
     ) -> bool {
         let mut c = self.cooldowns.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(last) = c.last_brightness_tick_ms
-            && c.last_brightness_delta == delta
+        // The hook already suppresses held-key repeats until key-up. Only filter
+        // echoes from another transport, independently for each direction.
+        let previous = &mut c.last_brightness[usize::from(delta > 0)];
+        if let Some((last_source, last)) = *previous
+            && last_source != source
             && now_ms
                 .checked_sub(last)
                 .is_some_and(|d| d >= 0 && d < self.brightness_cooldown_ms)
         {
             return false;
         }
-        c.last_brightness_tick_ms = Some(now_ms);
-        c.last_brightness_delta = delta;
+        *previous = Some((source, now_ms));
         true
     }
 
     pub fn reset(&self) {
         let mut c = self.cooldowns.lock().unwrap_or_else(|e| e.into_inner());
         c.last_mode_tick_ms = None;
-        c.last_brightness_tick_ms = None;
-        c.last_brightness_delta = 0;
+        c.last_brightness = [None; 2];
     }
 }
 
@@ -738,6 +887,22 @@ mod tests {
     }
 
     #[test]
+    fn rapid_brightness_presses_accept_new_cycles_and_filter_transport_echoes() {
+        use HotkeyTransportSource::{AcpiWmi, Hid, KeyboardHook};
+
+        let coord = HotkeyCoordinator::default();
+        assert!(coord.try_accept_brightness(KeyboardHook, 1, 1000));
+        assert!(!coord.try_accept_brightness(Hid, 1, 1010));
+        assert!(coord.try_accept_brightness(KeyboardHook, 1, 1020));
+        assert!(coord.try_accept_brightness(KeyboardHook, -1, 1040));
+        assert!(!coord.try_accept_brightness(AcpiWmi, 1, 1169));
+        assert!(coord.try_accept_brightness(Hid, 1, 1170));
+        assert!(coord.try_accept_brightness(Hid, 1, 1180));
+        coord.reset();
+        assert!(coord.try_accept_brightness(KeyboardHook, 1, 1181));
+    }
+
+    #[test]
     fn brightness_and_mode_scan_codes_do_not_overlap_copilot_or_predator() {
         assert!(!is_chassis_mode_scan_code(COPILOT_SCAN_CODE));
         assert!(!is_chassis_mode_scan_code(PREDATOR_SCAN_CODE));
@@ -763,5 +928,45 @@ mod tests {
         let d = state.transition(0, b'G' as u32, 0x22, false, true, i64::MIN, Some(&bindings));
         assert_eq!(d.action, None);
         assert!(!d.consumed);
+    }
+
+    #[test]
+    fn fn_brightness_ladder_and_hotkey_offsets_match_oracle() {
+        let cases = [
+            (60, -1, 50),
+            (50, -1, 25),
+            (60, -2, 25),
+            (60, 1, 75),
+            (75, 1, 100),
+            (50, 1, 75),
+            (1, -1, 0),
+            (99, 1, 100),
+            (0, -1, 0),
+            (100, 1, 100),
+            (60, 0, 60),
+            (60, i32::MIN, 0),
+            (60, i32::MAX, 100),
+        ];
+        for (current, steps, expected) in cases {
+            assert_eq!(step_fn_brightness(current, steps), expected);
+        }
+        assert_eq!(step_software_brightness(60, -1), 50);
+        assert_eq!(step_software_brightness(60, 1), 70);
+        assert_eq!(step_software_brightness(5, -1), 0);
+        assert_eq!(step_software_brightness(95, 1), 100);
+
+        for target in LightingBrightnessTarget::ALL {
+            for delta in [-1i8, 1i8] {
+                let action = HotkeyAction::LightingBrightness { target, delta };
+                assert_eq!(
+                    HotkeyAction::from_hotkey_id_offset(action.hotkey_id_offset()),
+                    Some(action)
+                );
+            }
+        }
+        // Ordinary F11/F12 (non-0xFF/0x00/0x08 vk) are never treated as Fn brightness in tray_host;
+        // verify scan codes match the oracle vector (0x57 down, 0x58 up).
+        assert_eq!(try_get_brightness_delta(0x57), Some(-1));
+        assert_eq!(try_get_brightness_delta(0x58), Some(1));
     }
 }

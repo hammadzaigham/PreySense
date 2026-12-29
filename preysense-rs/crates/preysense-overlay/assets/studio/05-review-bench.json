@@ -1,0 +1,310 @@
+{
+  "preset_version": 1,
+  "id": "05-review-bench",
+  "name": "Review Bench",
+  "category": "Benchmark",
+  "description": "Large, camera-legible stats for recorded benchmark footage.",
+  "size_dip": {
+    "width": 424,
+    "height": 205
+  },
+  "anchor": "top_left",
+  "margin_dip": 14,
+  "theme_id": "studio",
+  "font_family": "Segoe UI",
+  "font_fallback": "Arial",
+  "background": true,
+  "corner_radius_dip": 8,
+  "unavailable_policy": "dash",
+  "elements": [
+    {
+      "kind": "panel",
+      "x": 10,
+      "y": 10,
+      "color": "panel",
+      "w": 404,
+      "h": 49,
+      "radius": 6
+    },
+    {
+      "kind": "text",
+      "x": 22,
+      "y": 15,
+      "color": "muted",
+      "text": "FPS",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 22,
+      "y": 29,
+      "color": "accent",
+      "metric": "fps",
+      "size": 19,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": false
+    },
+    {
+      "kind": "text",
+      "x": 116,
+      "y": 15,
+      "color": "muted",
+      "text": "AVERAGE",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 116,
+      "y": 29,
+      "color": "text",
+      "metric": "fps_avg",
+      "size": 19,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": false
+    },
+    {
+      "kind": "text",
+      "x": 215,
+      "y": 15,
+      "color": "muted",
+      "text": "1% LOW",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 215,
+      "y": 29,
+      "color": "text",
+      "metric": "fps_1low",
+      "size": 19,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": false
+    },
+    {
+      "kind": "text",
+      "x": 318,
+      "y": 15,
+      "color": "muted",
+      "text": "0.1% LOW",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 318,
+      "y": 29,
+      "color": "text",
+      "metric": "fps_01low",
+      "size": 19,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": false
+    },
+    {
+      "kind": "text",
+      "x": 14,
+      "y": 72,
+      "color": "cpu",
+      "text": "CPU",
+      "size": 11,
+      "weight": "semibold",
+      "align": "left"
+    },
+    {
+      "kind": "text",
+      "x": 89,
+      "y": 69,
+      "color": "muted",
+      "text": "LOAD",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 89,
+      "y": 83,
+      "color": "cpu",
+      "metric": "cpu_load",
+      "size": 15,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "text",
+      "x": 198,
+      "y": 69,
+      "color": "muted",
+      "text": "TEMP",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 198,
+      "y": 83,
+      "color": "cpu",
+      "metric": "cpu_temp",
+      "size": 15,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "text",
+      "x": 307,
+      "y": 69,
+      "color": "muted",
+      "text": "POWER",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 307,
+      "y": 83,
+      "color": "cpu",
+      "metric": "cpu_power",
+      "size": 15,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "text",
+      "x": 14,
+      "y": 119,
+      "color": "gpu",
+      "text": "GPU",
+      "size": 11,
+      "weight": "semibold",
+      "align": "left"
+    },
+    {
+      "kind": "text",
+      "x": 89,
+      "y": 116,
+      "color": "muted",
+      "text": "LOAD",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 89,
+      "y": 130,
+      "color": "gpu",
+      "metric": "gpu_load",
+      "size": 15,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "text",
+      "x": 198,
+      "y": 116,
+      "color": "muted",
+      "text": "TEMP",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 198,
+      "y": 130,
+      "color": "gpu",
+      "metric": "gpu_temp",
+      "size": 15,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "text",
+      "x": 307,
+      "y": 116,
+      "color": "muted",
+      "text": "POWER",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 307,
+      "y": 130,
+      "color": "gpu",
+      "metric": "gpu_power",
+      "size": 15,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "line",
+      "x": 13,
+      "y": 162,
+      "color": "line",
+      "x2": 411,
+      "y2": 162
+    },
+    {
+      "kind": "text",
+      "x": 14,
+      "y": 178,
+      "color": "muted",
+      "text": "RAM",
+      "size": 10,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 112,
+      "y": 173,
+      "color": "text",
+      "metric": "ram_used",
+      "size": 15,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "text",
+      "x": 209,
+      "y": 178,
+      "color": "muted",
+      "text": "VRAM",
+      "size": 10,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 410,
+      "y": 173,
+      "color": "text",
+      "metric": "vram_used",
+      "size": 15,
+      "weight": "semibold",
+      "align": "right",
+      "show_unit": true
+    }
+  ]
+}

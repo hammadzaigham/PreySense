@@ -2023,7 +2023,15 @@ impl IntelEpoOverrideService {
             };
         }
 
-        let driver_store_path = self.find_installed_driver_store_epo_config().unwrap();
+        let Some(driver_store_path) = self.find_installed_driver_store_epo_config() else {
+            return IntelEpoOverrideOperationResult {
+                success: false,
+                changed: false,
+                services_restarted: false,
+                status: IntelEpoOverrideStatus::NotAvailable,
+                message: "OEM epo.config disappeared before it could be read.".to_string(),
+            };
+        };
         let driver_store_bytes = match fs::read(&driver_store_path) {
             Ok(b) => b,
             Err(e) => {

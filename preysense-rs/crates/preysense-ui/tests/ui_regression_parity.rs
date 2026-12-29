@@ -46,6 +46,7 @@ fn entry_stays_opaque_with_or_without_scaling_and_cancel_releases_only_this_wind
         other.play_exit(&mut engine, now);
         window.prepare_enter(&mut engine, scale);
         assert_eq!(window.opacity, 1.0);
+        assert_eq!(window.window_alpha, WindowTransitionState::ENTER_START_ALPHA);
         window.play_enter(&mut engine, now);
         tick(&mut engine, &mut window, now + DURATION_WINDOW_ENTER / 3);
         assert_eq!(window.opacity, 1.0);
@@ -160,7 +161,7 @@ fn non_numeric_draft_restarts_debounce_and_only_latest_value_commits() {
     let now = Instant::now();
     let later = now + Duration::from_millis(90);
     assert_eq!(slider.step_by(-1, now, false), None);
-    assert_eq!(slider.format_display_value(), "5 %");
+    assert_eq!(slider.format_display_value(), "5%");
     assert_eq!(slider.step_by(-1, later, false), None);
     assert_eq!(slider.format_display_value(), "Off");
     assert_eq!(slider.poll_commit(now + SLIDER_DEBOUNCE_DELAY), None);

@@ -31,6 +31,14 @@ use crate::layouts::{FRAME_CELL_COUNT, ScanCodes};
 /// scan code; ignore it so the wrong key cell is never lit.
 pub const ALTGR_FAKE_CTRL_SCAN_CODE: u32 = 0x21D;
 
+/// `LLKHF_INJECTED` (`0x10`) matching C# `KeyboardHook` injected-key filtering.
+pub const KBD_LL_FLAG_INJECTED: u32 = 0x10;
+
+/// Returns `true` when a `WH_KEYBOARD_LL` flags field marks a software-injected event.
+pub const fn is_injected_ll_flags(flags: u32) -> bool {
+    (flags & KBD_LL_FLAG_INJECTED) != 0
+}
+
 /// Fixed power-of-two capacity of the bounded lock-free key-event ring queue.
 pub const KEY_EVENT_RING_CAPACITY: usize = 256;
 
@@ -228,6 +236,8 @@ impl KeyPressDecoder {
 #[derive(Debug)]
 pub struct SharedKeyPressFeed {
     active: AtomicBool,
+    producer_present: AtomicBool,
+    consumers: AtomicUsize,
     ring: KeyEventRing,
 }
 
@@ -241,19 +251,66 @@ impl SharedKeyPressFeed {
     pub const fn new() -> Self {
         Self {
             active: AtomicBool::new(false),
+            producer_present: AtomicBool::new(false),
+            consumers: AtomicUsize::new(0),
             ring: KeyEventRing::new(),
         }
     }
 
     pub fn set_active(&self, active: bool) {
         self.active.store(active, Ordering::Release);
+        self.producer_present.store(active, Ordering::Release);
+        if !active {
+            self.ring.clear();
+        }
     }
 
     pub fn is_active(&self) -> bool {
         self.active.load(Ordering::Acquire)
     }
 
+    /// Marks the host hook as the intended producer before `set_active(true)`.
+    /// Lighting reuses this feed instead of installing a second `WH_KEYBOARD_LL`.
+    pub fn set_producer_present(&self, present: bool) {
+        self.producer_present.store(present, Ordering::Release);
+        if !present {
+            self.active.store(false, Ordering::Release);
+            self.ring.clear();
+        }
+    }
+
+    pub fn is_producer_present(&self) -> bool {
+        self.producer_present.load(Ordering::Acquire)
+    }
+
+    /// True when a supplied feed should be reused instead of starting `WindowsKeyHook`.
+    pub fn should_reuse_as_external_source(&self) -> bool {
+        self.is_active() || self.is_producer_present()
+    }
+
+    pub fn has_consumer(&self) -> bool {
+        self.consumers.load(Ordering::Acquire) > 0
+    }
+
+    /// Drops queued events, then accepts subsequent hook keys until [`Self::end_consumer`].
+    pub fn begin_consumer(&self) {
+        self.ring.clear();
+        self.consumers.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub fn end_consumer(&self) {
+        let _ = self
+            .consumers
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                Some(count.saturating_sub(1))
+            });
+        if !self.has_consumer() {
+            self.ring.clear();
+        }
+    }
+
     /// Pushes a raw physical key event from an external hook. Safe and non-blocking.
+    /// Events are dropped unless the producer is active and a consumer is attached.
     pub fn push_physical_key(
         &self,
         scan_code: u32,
@@ -261,7 +318,23 @@ impl SharedKeyPressFeed {
         vk_code: u32,
         is_up: bool,
     ) -> bool {
-        if !self.is_active() || scan_code == ALTGR_FAKE_CTRL_SCAN_CODE {
+        self.push_hook_key(scan_code, extended, vk_code, is_up, false)
+    }
+
+    /// Same as [`Self::push_physical_key`], skipping software-injected hook events.
+    pub fn push_hook_key(
+        &self,
+        scan_code: u32,
+        extended: bool,
+        vk_code: u32,
+        is_up: bool,
+        injected: bool,
+    ) -> bool {
+        if injected
+            || !self.is_active()
+            || !self.has_consumer()
+            || scan_code == ALTGR_FAKE_CTRL_SCAN_CODE
+        {
             return false;
         }
         self.ring.try_push(KeyHookEvent {
@@ -355,6 +428,8 @@ pub struct WindowsKeyHook {
     #[cfg(windows)]
     finished: std::sync::mpsc::Receiver<()>,
     #[cfg(windows)]
+    join: Option<std::thread::JoinHandle<()>>,
+    #[cfg(windows)]
     slot: Arc<HookSlotGuard>,
 }
 
@@ -413,13 +488,18 @@ impl WindowsKeyHook {
 
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<u32, KeyHookError>>(1);
         let (done_tx, finished) = mpsc::sync_channel::<()>(1);
-        std::thread::Builder::new()
+        let join = std::thread::Builder::new()
             .name("PreySense lighting key hook".into())
             .spawn(move || {
                 // Drop the completion sender after unhooking and releasing the worker's slot.
                 let _finished = done_tx;
                 let slot = worker_slot;
                 let mut msg = MSG::default();
+                // SAFETY: Ensure the thread message queue exists before installing the
+                // hook or signaling readiness to the caller.
+                unsafe {
+                    let _ = PeekMessageW(&mut msg, None, 0, 0, Default::default());
+                }
                 // SAFETY: No pointer arguments.
                 let tid = unsafe { GetCurrentThreadId() };
                 // SAFETY: Passing `None` returns the current executable module handle.
@@ -465,15 +545,26 @@ impl WindowsKeyHook {
                     if wake.0 != WAIT_OBJECT_0.0 + 1 {
                         break;
                     }
-                    // SAFETY: PeekMessageW services sent hook callbacks even when
-                    // no posted message is returned. Recheck shutdown after each message.
-                    unsafe {
-                        if PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-                            if msg.message == WM_QUIT {
-                                break;
-                            }
+                    // Drain all queued messages and service sent WH_KEYBOARD_LL callbacks
+                    // promptly while rechecking shutdown between dispatches.
+                    loop {
+                        // SAFETY: PeekMessageW services sent hook callbacks even when no
+                        // posted message is returned.
+                        let has_msg =
+                            unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() };
+                        if !has_msg {
+                            break;
+                        }
+                        if msg.message == WM_QUIT {
+                            return;
+                        }
+                        // SAFETY: Dispatches the message dequeued from this thread's queue.
+                        unsafe {
                             let _ = TranslateMessage(&msg);
                             DispatchMessageW(&msg);
+                        }
+                        if !HOOK_ACCEPTING.load(Ordering::Acquire) {
+                            return;
                         }
                     }
                 }
@@ -486,11 +577,16 @@ impl WindowsKeyHook {
                 thread_id,
                 active: true,
                 finished,
+                join: Some(join),
                 slot,
             }),
-            Ok(Err(err)) => Err(err),
+            Ok(Err(err)) => {
+                let _ = join.join();
+                Err(err)
+            }
             Err(err) => {
                 slot.stop();
+                drop(join);
                 Err(KeyHookError::ThreadSpawnFailed(format!(
                     "hook readiness: {err}"
                 )))
@@ -530,9 +626,17 @@ impl WindowsKeyHook {
         #[cfg(windows)]
         {
             self.slot.stop();
-            let _ = self
+            let done = self
                 .finished
-                .recv_timeout(std::time::Duration::from_millis(250));
+                .recv_timeout(std::time::Duration::from_millis(1000))
+                .is_ok();
+            if let Some(handle) = self.join.take() {
+                if done || handle.is_finished() {
+                    let _ = handle.join();
+                } else {
+                    drop(handle);
+                }
+            }
         }
         self.decoder.reset();
     }
@@ -563,7 +667,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
     lparam: preysense_platform::windows::Win32::Foundation::LPARAM,
 ) -> preysense_platform::windows::Win32::Foundation::LRESULT {
     use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_UP,
+        CallNextHookEx, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_UP, WM_KEYUP, WM_SYSKEYUP,
     };
 
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -571,13 +675,14 @@ unsafe extern "system" fn low_level_keyboard_proc(
             // SAFETY: For WH_KEYBOARD_LL with `code == HC_ACTION`, Win32 guarantees `lparam`
             // points to a valid `KBDLLHOOKSTRUCT` for the duration of the callback.
             let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-            if kb.scanCode != ALTGR_FAKE_CTRL_SCAN_CODE {
-                let flags = kb.flags.0;
+            let flags = kb.flags.0;
+            if kb.scanCode != ALTGR_FAKE_CTRL_SCAN_CODE && !is_injected_ll_flags(flags) {
+                let msg = wparam.0 as u32;
                 let event = KeyHookEvent {
                     scan_code: (kb.scanCode & 0xFFFF) as u16,
                     vk_code: kb.vkCode,
                     extended: (flags & LLKHF_EXTENDED.0) != 0,
-                    is_up: (flags & LLKHF_UP.0) != 0,
+                    is_up: (flags & LLKHF_UP.0) != 0 || msg == WM_KEYUP || msg == WM_SYSKEYUP,
                 };
                 let _ = HOOK_RING.try_push(event);
             }
@@ -598,6 +703,7 @@ pub struct PreySenseKeyPressSource {
     decoder: KeyPressDecoder,
     external: Option<Arc<SharedKeyPressFeed>>,
     fallback: Option<Box<dyn KeyPressSource>>,
+    attached_consumer: bool,
     disposed: bool,
 }
 
@@ -606,14 +712,16 @@ impl fmt::Debug for PreySenseKeyPressSource {
         f.debug_struct("PreySenseKeyPressSource")
             .field("uses_external_feed", &self.external.is_some())
             .field("uses_fallback_hook", &self.fallback.is_some())
+            .field("attached_consumer", &self.attached_consumer)
             .field("disposed", &self.disposed)
             .finish()
     }
 }
 
 impl PreySenseKeyPressSource {
-    /// Creates a reactive source using `external` if active; otherwise installs
-    /// the fallback produced by `fallback_factory`.
+    /// Creates a reactive source using `external` when the host hook is present;
+    /// otherwise installs the fallback produced by `fallback_factory`.
+    /// Opening an external feed drops any keys queued before this consumer attached.
     pub fn open_with_fallback<F>(
         external: Option<Arc<SharedKeyPressFeed>>,
         fallback_factory: F,
@@ -622,12 +730,14 @@ impl PreySenseKeyPressSource {
         F: FnOnce() -> Result<Box<dyn KeyPressSource>, KeyHookError>,
     {
         if let Some(feed) = external
-            && feed.is_active()
+            && feed.should_reuse_as_external_source()
         {
+            feed.begin_consumer();
             return Ok(Self {
                 decoder: KeyPressDecoder::new(),
                 external: Some(feed),
                 fallback: None,
+                attached_consumer: true,
                 disposed: false,
             });
         }
@@ -636,12 +746,13 @@ impl PreySenseKeyPressSource {
             decoder: KeyPressDecoder::new(),
             external: None,
             fallback: Some(fallback),
+            attached_consumer: false,
             disposed: false,
         })
     }
 
-    /// Standard constructor that reuses `external` when active and falls back to
-    /// [`WindowsKeyHook::start`].
+    /// Standard constructor that reuses `external` when the host producer is
+    /// present and falls back to [`WindowsKeyHook::start`].
     pub fn open(external: Option<Arc<SharedKeyPressFeed>>) -> Result<Self, KeyHookError> {
         Self::open_with_fallback(external, || {
             WindowsKeyHook::start().map(|h| Box::new(h) as Box<dyn KeyPressSource>)
@@ -680,8 +791,157 @@ impl KeyPressSource for PreySenseKeyPressSource {
 impl Drop for PreySenseKeyPressSource {
     fn drop(&mut self) {
         self.disposed = true;
+        if self.attached_consumer
+            && let Some(feed) = self.external.as_ref()
+        {
+            feed.end_consumer();
+        }
+        self.attached_consumer = false;
         self.external = None;
         self.fallback = None;
         self.decoder.reset();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layouts::{KeyMap, ZoneLayout};
+
+    #[test]
+    fn decoder_maps_scan_vk_dedupes_altgr_and_projects_3_and_4_zones() {
+        let mut decoder = KeyPressDecoder::new();
+
+        // Standard letter 'A' (scan 0x1E) presses once, ignores repeat, re-fires after key-up.
+        let a_cell = KeyMap::find("A").unwrap().cell;
+        let down = KeyHookEvent {
+            scan_code: 0x1E,
+            vk_code: 0x41,
+            extended: false,
+            is_up: false,
+        };
+        let up = KeyHookEvent {
+            is_up: true,
+            ..down
+        };
+        assert_eq!(decoder.process(down), Some(a_cell));
+        assert_eq!(decoder.process(down), None);
+        assert_eq!(decoder.process(up), None);
+        assert_eq!(decoder.process(down), Some(a_cell));
+
+        // AltGr fake left-Ctrl is suppressed.
+        assert_eq!(
+            decoder.process(KeyHookEvent {
+                scan_code: ALTGR_FAKE_CTRL_SCAN_CODE as u16,
+                vk_code: 0xA2,
+                extended: false,
+                is_up: false,
+            }),
+            None
+        );
+
+        // Extended Right arrow and VK-only media Play/Pause resolve to real cells.
+        assert_eq!(
+            decoder.process(KeyHookEvent {
+                scan_code: 0x4D,
+                vk_code: 0x27,
+                extended: true,
+                is_up: false,
+            }),
+            KeyMap::find("Right").map(|k| k.cell)
+        );
+        assert_eq!(
+            decoder.process(KeyHookEvent {
+                scan_code: 0,
+                vk_code: 0xB3,
+                extended: false,
+                is_up: false,
+            }),
+            KeyMap::find("Play").map(|k| k.cell)
+        );
+
+        // Verify 3-zone and 4-zone projection spans left-to-right cleanly.
+        let esc = KeyMap::find("Esc").unwrap().cell;
+        let h = KeyMap::find("H").unwrap().cell;
+        let num_ent = KeyMap::find("NumEnt").unwrap().cell;
+        assert_eq!(ZoneLayout::zone_of(esc, 3), Some(0));
+        assert_eq!(ZoneLayout::zone_of(h, 3), Some(1));
+        assert_eq!(ZoneLayout::zone_of(num_ent, 3), Some(2));
+        assert_eq!(ZoneLayout::zone_of(esc, 4), Some(0));
+        assert_eq!(ZoneLayout::zone_of(num_ent, 4), Some(3));
+    }
+
+    #[test]
+    fn shared_feed_source_drains_presses_without_fallback_hook() {
+        let feed = Arc::new(SharedKeyPressFeed::new());
+        feed.set_active(true);
+        let mut source =
+            PreySenseKeyPressSource::open_with_fallback(Some(Arc::clone(&feed)), || {
+                panic!("active SharedKeyPressFeed must not install fallback WH_KEYBOARD_LL");
+            })
+            .unwrap();
+        assert!(source.uses_external_feed());
+        assert!(feed.push_physical_key(0x11, false, 0x57, false)); // W down
+        assert!(feed.push_physical_key(0x11, false, 0x57, false)); // W auto-repeat
+        assert!(feed.push_physical_key(0x11, false, 0x57, true)); // W up
+        assert!(feed.push_physical_key(0x11, false, 0x57, false)); // W down again
+
+        let mut out = Vec::new();
+        source.drain_presses(&mut out);
+        let w = KeyMap::find("W").unwrap().cell;
+        assert_eq!(out, vec![w, w]);
+    }
+
+    #[test]
+    fn opening_external_feed_discards_stale_presses_and_ignores_injected_keys() {
+        let feed = Arc::new(SharedKeyPressFeed::new());
+        feed.set_active(true);
+        feed.begin_consumer();
+        assert!(feed.push_physical_key(0x11, false, 0x57, false));
+        feed.end_consumer();
+
+        // Keys queued while no typing effect is open must not replay.
+        assert!(!feed.push_physical_key(0x1E, false, 0x41, false));
+        let mut source =
+            PreySenseKeyPressSource::open_with_fallback(Some(Arc::clone(&feed)), || {
+                panic!(
+                    "producer-present SharedKeyPressFeed must not install fallback WH_KEYBOARD_LL"
+                );
+            })
+            .unwrap();
+        let mut out = Vec::new();
+        source.drain_presses(&mut out);
+        assert!(out.is_empty());
+
+        assert!(!feed.push_hook_key(0x1E, false, 0x41, false, true));
+        assert!(feed.push_hook_key(0x1E, false, 0x41, false, false));
+        source.drain_presses(&mut out);
+        assert_eq!(out, vec![KeyMap::find("A").unwrap().cell]);
+        drop(source);
+        assert!(!feed.has_consumer());
+        assert!(!feed.push_physical_key(0x1E, false, 0x41, false));
+    }
+
+    #[test]
+    fn producer_present_feed_is_reused_before_active_flag() {
+        let feed = Arc::new(SharedKeyPressFeed::new());
+        feed.set_producer_present(true);
+        assert!(!feed.is_active());
+        let source = PreySenseKeyPressSource::open_with_fallback(Some(Arc::clone(&feed)), || {
+            panic!("installed host hook must reuse SharedKeyPressFeed even if set_active raced");
+        })
+        .unwrap();
+        assert!(source.uses_external_feed());
+        assert!(feed.has_consumer());
+        drop(source);
+        assert!(!feed.has_consumer());
+    }
+
+    #[test]
+    fn injected_ll_flags_are_rejected() {
+        assert!(is_injected_ll_flags(KBD_LL_FLAG_INJECTED));
+        assert!(is_injected_ll_flags(KBD_LL_FLAG_INJECTED | 0x01));
+        assert!(!is_injected_ll_flags(0));
+        assert!(!is_injected_ll_flags(0x01));
     }
 }

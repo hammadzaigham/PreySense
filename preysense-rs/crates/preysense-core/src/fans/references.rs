@@ -503,6 +503,28 @@ impl DiscoveryFanReference {
         })
     }
 
+    /// Encodes uniform Software targets (`DiscoveryFanReference.BuildSoftwareTargets`).
+    pub fn build_software_targets(
+        factory: &FactoryFanTable,
+        cpu_rpm: i32,
+        gpu_rpm: i32,
+    ) -> Result<Vec<u8>, String> {
+        if factory.layout != NativeFanTableLayout::discovery() {
+            return Err("Expected Discovery table.".into());
+        }
+        let slot = usize::try_from(factory.variant_bit * 5 + factory.ec_mode_code)
+            .map_err(|_| "Invalid Discovery slot.".to_string())?;
+        let mut bytes = Self::get_raw_slot(slot).ok_or("Invalid Discovery slot.")?;
+        let cpu = (cpu_rpm.clamp(0, Self::MAX_CPU_RPM) as u16).to_be_bytes();
+        let gpu = (gpu_rpm.clamp(0, Self::MAX_GPU_RPM) as u16).to_be_bytes();
+        for stage in 0..Self::STAGE_COUNT {
+            let off = stage * Self::RECORD_SIZE;
+            bytes[off + 6..off + 8].copy_from_slice(&cpu);
+            bytes[off + 8..off + 10].copy_from_slice(&gpu);
+        }
+        Ok(bytes)
+    }
+
     pub fn matches_factory(mode: u8, fanm: u8, loaded_slot: u8, snapshot: &[u8]) -> bool {
         if loaded_slot >= 20
             || QuantaFanSlotMapping::balanced_first().slot_for_mode(mode) != Some(fanm)
@@ -1162,9 +1184,41 @@ impl CompalFanCurve {
         self.alternate.is_some()
     }
 
+    fn channel(&self, gpu: bool) -> &CompalChannel {
+        if gpu { &self.gpu } else { &self.cpu }
+    }
+
+    pub fn max_rpm(&self, gpu: bool) -> i32 {
+        let primary = self.channel(gpu).maximum;
+        match &self.alternate {
+            Some(alt) => primary.max(alt.max_rpm(gpu)),
+            None => primary,
+        }
+    }
+
+    pub fn temperatures(&self, gpu: bool) -> Vec<i32> {
+        let mut temps = self.channel(gpu).temperatures.clone();
+        if let Some(alt) = &self.alternate {
+            temps.extend(alt.temperatures(gpu));
+            temps.sort_unstable();
+            temps.dedup();
+        }
+        temps
+    }
+
+    pub fn targets(&self, gpu: bool) -> Vec<i32> {
+        if self.alternate.is_none() {
+            return self.channel(gpu).rpms.clone();
+        }
+        self.temperatures(gpu)
+            .into_iter()
+            .map(|t| self.estimate_target_rpm_at_temp(t, 0, gpu))
+            .collect()
+    }
+
     pub fn create_default_points(&self) -> Vec<SoftwareCoolingPoint> {
-        let mut temps = self.cpu.temperatures.clone();
-        temps.extend_from_slice(&self.gpu.temperatures);
+        let mut temps = self.temperatures(false);
+        temps.extend(self.temperatures(true));
         temps.sort_unstable();
         temps.dedup();
         temps

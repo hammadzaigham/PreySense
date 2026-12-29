@@ -277,6 +277,27 @@ impl Default for Win32DriverDeviceOps {
     }
 }
 
+fn expand_env_strings(raw: &str) -> Option<String> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn ExpandEnvironmentStringsW(src: PCWSTR, dst: *mut u16, size: u32) -> u32;
+    }
+    let src = to_wide_null(raw);
+    // SAFETY: Queries required buffer length for expanding `src`.
+    let needed = unsafe { ExpandEnvironmentStringsW(PCWSTR(src.as_ptr()), std::ptr::null_mut(), 0) };
+    if needed == 0 || needed > 32_768 {
+        return None;
+    }
+    let mut dst = vec![0u16; needed as usize];
+    // SAFETY: `dst` holds `needed` UTF-16 code units matching the query above.
+    let written = unsafe { ExpandEnvironmentStringsW(PCWSTR(src.as_ptr()), dst.as_mut_ptr(), needed) };
+    if written == 0 || written as usize > dst.len() {
+        return None;
+    }
+    let end = dst.iter().position(|&w| w == 0).unwrap_or(dst.len());
+    Some(String::from_utf16_lossy(&dst[..end]))
+}
+
 impl Win32DriverDeviceOps {
     pub fn new() -> Self {
         Self {
@@ -693,11 +714,15 @@ impl DriverDeviceOps for Win32DriverDeviceOps {
                 .take_while(|&w| w != 0)
                 .collect();
             let s = String::from_utf16_lossy(&words);
-            let s = s.trim();
+            let s = if val_type == REG_EXPAND_SZ {
+                expand_env_strings(s.trim()).unwrap_or_else(|| s.trim().to_string())
+            } else {
+                s.trim().to_string()
+            };
             if s.is_empty() {
                 return None;
             }
-            let s = s.strip_prefix(r"\??\").unwrap_or(s);
+            let s = s.strip_prefix(r"\??\").unwrap_or(&s);
             let s = s.trim_matches('"');
             (!s.is_empty()).then(|| s.to_string())
         })();
@@ -1544,6 +1569,40 @@ impl DriverBackend {
         write_super_io_byte(&mut *ops, chip.index_port, chip.data_port, 0x2F, after)
             && try_read_super_io_byte(&mut *ops, chip.index_port, chip.data_port, 0x2F)
                 == Some(after)
+    }
+
+    /// Writes a single XRAM byte under one driver lock after freshly verifying the expected
+    /// chip ID and running a caller-provided guard callback (e.g. selector/FANM/slot checks).
+    pub fn try_write_ite_ec_xram_byte_guarded<F>(
+        &self,
+        address: u16,
+        value: u8,
+        chip_id: u16,
+        guard: F,
+    ) -> bool
+    where
+        F: FnOnce(&mut dyn DriverDeviceOps, IteChipInfo) -> bool,
+    {
+        let Ok((mut st, mut ops)) = self.open_device_guards() else {
+            return false;
+        };
+        let Some(chip) = detect_ite_chip_locked(&mut *ops, &mut st) else {
+            return false;
+        };
+        if chip.chip_id != chip_id {
+            return false;
+        }
+        if !guard(&mut *ops, chip) {
+            return false;
+        }
+        let hi = (address >> 8) as u8;
+        let lo = (address & 0xFF) as u8;
+        write_super_io_byte(&mut *ops, chip.index_port, chip.data_port, 0x2E, 0x11)
+            && write_super_io_byte(&mut *ops, chip.index_port, chip.data_port, 0x2F, hi)
+            && write_super_io_byte(&mut *ops, chip.index_port, chip.data_port, 0x2E, 0x10)
+            && write_super_io_byte(&mut *ops, chip.index_port, chip.data_port, 0x2F, lo)
+            && write_super_io_byte(&mut *ops, chip.index_port, chip.data_port, 0x2E, 0x12)
+            && write_super_io_byte(&mut *ops, chip.index_port, chip.data_port, 0x2F, value)
     }
 
     /// Explicit shutdown closing the device handle first and stopping the service

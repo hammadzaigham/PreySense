@@ -16,9 +16,9 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::thread::{self, JoinHandle};
-use std::time::Instant;
 
 use preysense_i18n::{Locale, StringKey};
+use preysense_lighting::key_hook::SharedKeyPressFeed;
 use preysense_platform::windows::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, FreeLibrary, GetLastError, HANDLE, HMODULE, HWND, LPARAM, LRESULT, POINT,
     WPARAM,
@@ -30,11 +30,6 @@ use preysense_platform::windows::Win32::Graphics::Gdi::{
 use preysense_platform::windows::Win32::System::LibraryLoader::{
     GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
-use preysense_platform::windows::Win32::System::Power::{
-    HPOWERNOTIFY, POWERBROADCAST_SETTING, RegisterPowerSettingNotification,
-    RegisterSuspendResumeNotification, UnregisterPowerSettingNotification,
-    UnregisterSuspendResumeNotification,
-};
 use preysense_platform::windows::Win32::System::Threading::{
     CreateEventW, CreateMutexW, GetCurrentThreadId, INFINITE, OpenEventW,
     SYNCHRONIZATION_ACCESS_RIGHTS, SetEvent, WaitForSingleObject,
@@ -44,7 +39,7 @@ use preysense_platform::windows::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey,
 };
 use preysense_platform::windows::Win32::UI::Shell::{
-    ExtractIconExW, NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE,
+    ExtractIconExW, NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
     NIM_SETVERSION, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
@@ -53,17 +48,16 @@ use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
     DEV_BROADCAST_DEVICEINTERFACE_W, DEV_BROADCAST_HDR, DEVICE_NOTIFY_WINDOW_HANDLE,
     DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
     GetCursorPos, GetIconInfo, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, HDEVNOTIFY, HHOOK,
-    HICON, HWND_MESSAGE, ICONINFO, IDI_APPLICATION, IMAGE_ICON, KBDLLHOOKSTRUCT, LR_DEFAULTCOLOR,
-    LR_LOADFROMFILE, LoadIconW, LoadImageW, MENUITEMINFOW, MF_SEPARATOR, MF_STRING, MIIM_BITMAP,
-    MSG, MSGFLT_ALLOW, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
-    PBT_APMRESUMECRITICAL, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE,
-    PeekMessageW, PostMessageW, PostThreadMessageW, RegisterClassExW, RegisterDeviceNotificationW,
-    RegisterWindowMessageW, SetForegroundWindow, SetMenuItemInfoW, SetWindowLongPtrW,
-    SetWindowsHookExW, SM_CXSMICON, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
-    TranslateMessage, UnhookWindowsHookEx, UnregisterDeviceNotification, WH_KEYBOARD_LL,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_DEVICECHANGE,
-    WM_KEYDOWN, WM_KEYUP, WM_NCCREATE, WM_NCDESTROY, WM_NULL, WM_POWERBROADCAST, WM_QUIT,
-    WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW,
+    HICON, HWND_MESSAGE, ICONINFO, IDI_APPLICATION, IMAGE_ICON, KBDLLHOOKSTRUCT, LLKHF_EXTENDED,
+    LR_DEFAULTCOLOR, LR_LOADFROMFILE, LoadIconW, LoadImageW, MENUITEMINFOW, MF_SEPARATOR,
+    MF_STRING, MIIM_BITMAP, MSG, MSGFLT_ALLOW, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMECRITICAL,
+    PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PeekMessageW, PostMessageW, PostThreadMessageW,
+    RegisterClassExW, RegisterDeviceNotificationW, RegisterWindowMessageW, SM_CXSMICON,
+    SetForegroundWindow, SetMenuItemInfoW, SetWindowLongPtrW, SetWindowsHookExW, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, TrackPopupMenuEx, TranslateMessage, UnhookWindowsHookEx,
+    UnregisterDeviceNotification, WH_KEYBOARD_LL, WINDOW_EX_STYLE, WINDOW_STYLE, WM_DEVICECHANGE,
+    WM_INPUT, WM_INPUT_DEVICE_CHANGE, WM_KEYDOWN, WM_KEYUP, WM_NCCREATE, WM_NCDESTROY, WM_NULL,
+    WM_POWERBROADCAST, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW,
 };
 use preysense_platform::windows_core::{GUID, HSTRING, PCWSTR};
 
@@ -72,10 +66,11 @@ use crate::hotkey_capture::{
     MOD_WIN as CAP_WIN,
 };
 use crate::hotkey_codes::{
-    DashboardActivationDeduplicator, HotkeyAction, HotkeyCoordinator, HotkeyTransportSource,
-    PredatorShortcutBindings, PredatorShortcutState, is_chassis_mode_scan_code,
-    is_known_brightness_scan_code, try_get_brightness_delta,
+    DEFAULT_MODE_COOLDOWN_MS, DashboardActivationDeduplicator, HotkeyAction, HotkeyCoordinator,
+    HotkeyTransportSource, PredatorShortcutBindings, PredatorShortcutState,
+    is_chassis_mode_scan_code, is_known_brightness_scan_code, try_get_brightness_delta,
 };
+use crate::services::system_events::{SystemEventSink, SystemEventWatcher};
 use crate::tray_model::{
     CMD_OPEN_DASHBOARD, CMD_QUIT, NOTIFYICON_VERSION_4, TRAY_ICON_ID, TRAY_MENU_ITEMS,
     TrayCallbackAction, WM_TRAY_CALLBACK, classify_tray_event, preferred_menu_app_mode,
@@ -87,6 +82,9 @@ pub const SINGLE_INSTANCE_MUTEX_NAME: &str = "PreySenseApp_Unique_System_Mutex_9
 pub const SHOW_APP_EVENT_NAME: &str = "PreySense_Show_App_Event";
 /// Bounded event channel capacity so callbacks never block.
 pub const TRAY_EVENT_CHANNEL_CAPACITY: usize = 64;
+/// Private window message posted by background input threads to wake the UI
+/// `MsgWaitForMultipleObjectsEx` / `GetMessageW` loop immediately with zero polling.
+pub const WM_TRAY_WAKE: u32 = 0x8000 + 0x0055;
 
 const TRAY_HOST_CLASS_NAME: &str = "PreySense.TrayHostWindow";
 const HOTKEY_ID_BASE: i32 = 0x5053;
@@ -103,20 +101,44 @@ pub const GUID_SESSION_DISPLAY_STATUS: GUID =
 
 static REGISTER_TRAY_CLASS: Once = Once::new();
 static HOOK_STATE_SLOT: OnceLock<Mutex<Option<Arc<HookSharedState>>>> = OnceLock::new();
-static SHARED_DASHBOARD_DEDUP: OnceLock<DashboardActivationDeduplicator> = OnceLock::new();
-static PROCESS_BOOT_INSTANT: OnceLock<Instant> = OnceLock::new();
+static SHARED_HOTKEY_COORD: OnceLock<Arc<HotkeyCoordinator>> = OnceLock::new();
+
+/// Returns the process-wide hotkey coordinator shared across `WH_KEYBOARD_LL`,
+/// `HidModeKeyLoop`, and `TurboKeyWatcher`.
+pub fn shared_hotkey_coordinator() -> &'static Arc<HotkeyCoordinator> {
+    SHARED_HOTKEY_COORD.get_or_init(|| Arc::new(HotkeyCoordinator::default()))
+}
 
 /// Returns the process-wide cross-transport Predator dashboard-tap deduplicator
 /// shared between the low-level keyboard hook and any HID watcher caller.
 pub fn shared_dashboard_deduplicator() -> &'static DashboardActivationDeduplicator {
-    SHARED_DASHBOARD_DEDUP.get_or_init(DashboardActivationDeduplicator::default)
+    &shared_hotkey_coordinator().dashboard
+}
+
+/// Posts a no-op wakeup message to the hidden tray message window so background
+/// input threads break an `INFINITE` UI wait immediately without polling.
+pub fn post_tray_wake(hwnd_raw: isize) {
+    if hwnd_raw == 0 {
+        return;
+    }
+    // SAFETY: `PostMessageW` is thread-safe; a destroyed HWND simply returns an error ignored here.
+    unsafe {
+        let _ = PostMessageW(
+            Some(HWND(hwnd_raw as *mut c_void)),
+            WM_TRAY_WAKE,
+            WPARAM(0),
+            LPARAM(0),
+        );
+    }
 }
 
 fn monotonic_ms() -> i64 {
-    PROCESS_BOOT_INSTANT
-        .get_or_init(Instant::now)
-        .elapsed()
-        .as_millis() as i64
+    // Share `GetTickCount64` with `HidModeKeyLoop` and `TurboKeyWatcher` so
+    // `HotkeyCoordinator` compares timestamps from the exact same clock.
+    // SAFETY: `GetTickCount64` has no preconditions and never fails.
+    let ms =
+        unsafe { preysense_platform::windows::Win32::System::SystemInformation::GetTickCount64() };
+    ms.min(i64::MAX as u64) as i64
 }
 
 /// Power lifecycle notifications delivered by `WM_POWERBROADCAST`.
@@ -153,8 +175,11 @@ pub enum TrayEvent {
     BrightnessDelta(i32),
     ShortcutCaptured(KeyboardShortcut),
     PowerEvent(SessionPowerEvent),
+    // The AC/battery power source changed.
     PowerStatusChanged,
     DisplaySessionStatus(i32),
+    // The display configuration, a monitor, or a display adapter changed.
+    DisplayChanged,
     HidDeviceChanged { arrived: bool },
 }
 
@@ -448,6 +473,30 @@ impl TrayIconHandle {
             }
         }
 
+        // Prefer embedded PE resource ID 1 (zero filesystem/shell extraction).
+        // SAFETY: Loads the embedded small application icon from the current module.
+        let res_icon = unsafe {
+            let hinst = GetModuleHandleW(None).unwrap_or_default();
+            let size = GetSystemMetrics(SM_CXSMICON).clamp(16, 64);
+            LoadImageW(
+                Some(hinst.into()),
+                PCWSTR(core::ptr::without_provenance::<u16>(1)),
+                IMAGE_ICON,
+                size,
+                size,
+                LR_DEFAULTCOLOR,
+            )
+            .ok()
+        };
+        if let Some(handle) = res_icon
+            && !handle.is_invalid()
+        {
+            return Self {
+                icon: HICON(handle.0),
+                owned: true,
+            };
+        }
+
         if let Ok(exe) = std::env::current_exe() {
             let h_exe = HSTRING::from(exe.to_string_lossy().as_ref());
             let mut small = HICON::default();
@@ -517,18 +566,7 @@ impl GlobalHotkeyRegistry {
     }
 
     fn hotkey_id(action: HotkeyAction) -> i32 {
-        let offset = match action {
-            HotkeyAction::Dashboard => 0,
-            HotkeyAction::Games => 1,
-            HotkeyAction::Overlay => 2,
-            HotkeyAction::Eco => 3,
-            HotkeyAction::Quiet => 4,
-            HotkeyAction::Balanced => 5,
-            HotkeyAction::Performance => 6,
-            HotkeyAction::Turbo => 7,
-            HotkeyAction::ModeKey => 8,
-        };
-        HOTKEY_ID_BASE + offset
+        HOTKEY_ID_BASE + action.hotkey_id_offset()
     }
 
     fn to_win32_mods(modifiers: u32) -> HOT_KEY_MODIFIERS {
@@ -669,11 +707,27 @@ impl Drop for GlobalHotkeyRegistry {
     }
 }
 
+/// Returns the process-wide lock-free key press feed populated by `KeyboardHookThread`
+/// so typing-reactive lighting reuses the existing `WH_KEYBOARD_LL` hook without installing a second one.
+pub fn shared_key_press_feed() -> &'static Arc<SharedKeyPressFeed> {
+    static FEED: OnceLock<Arc<SharedKeyPressFeed>> = OnceLock::new();
+    FEED.get_or_init(|| Arc::new(SharedKeyPressFeed::new()))
+}
+
+struct BacklightWake {
+    monitor: Arc<crate::services::keyboard_activity::KeyboardActivityMonitor>,
+    dimmed: Arc<AtomicBool>,
+    pending: Arc<AtomicBool>,
+}
+
 /// Shared state read by the low-level `WH_KEYBOARD_LL` hook callback.
 struct HookSharedState {
+    backlight: OnceLock<BacklightWake>,
+    track_idle: AtomicBool,
     hook_id: AtomicIsize,
+    wake_hwnd: AtomicIsize,
     tx: SyncSender<TrayEvent>,
-    coordinator: HotkeyCoordinator,
+    coordinator: Arc<HotkeyCoordinator>,
     bindings: Mutex<PredatorShortcutBindings>,
     shortcuts: PredatorShortcutState<'static>,
     capture_active: AtomicBool,
@@ -685,15 +739,35 @@ struct HookSharedState {
 }
 
 impl HookSharedState {
+    #[cfg(test)]
     fn new_with_deduplicator(
         tx: SyncSender<TrayEvent>,
         initial_bindings: PredatorShortcutBindings,
         dashboard: Option<&'static DashboardActivationDeduplicator>,
     ) -> Self {
+        Self::new_with_coordinator(
+            tx,
+            initial_bindings,
+            Arc::clone(shared_hotkey_coordinator()),
+            dashboard,
+            0,
+        )
+    }
+
+    fn new_with_coordinator(
+        tx: SyncSender<TrayEvent>,
+        initial_bindings: PredatorShortcutBindings,
+        coordinator: Arc<HotkeyCoordinator>,
+        dashboard: Option<&'static DashboardActivationDeduplicator>,
+        wake_hwnd: isize,
+    ) -> Self {
         Self {
             hook_id: AtomicIsize::new(0),
+            backlight: OnceLock::new(),
+            track_idle: AtomicBool::new(false),
+            wake_hwnd: AtomicIsize::new(wake_hwnd),
             tx,
-            coordinator: HotkeyCoordinator::default(),
+            coordinator,
             bindings: Mutex::new(initial_bindings),
             shortcuts: PredatorShortcutState::new(dashboard),
             capture_active: AtomicBool::new(false),
@@ -703,6 +777,11 @@ impl HookSharedState {
             brightness_key_down: AtomicBool::new(false),
             brightness_down_ms: AtomicIsize::new(0),
         }
+    }
+
+    fn send_and_wake(&self, evt: TrayEvent) {
+        let _ = self.tx.try_send(evt);
+        post_tray_wake(self.wake_hwnd.load(Ordering::Acquire));
     }
 
     fn process_key(&self, vk: u32, scan: u32, flags: u32, down: bool) -> bool {
@@ -717,6 +796,12 @@ impl HookSharedState {
                 return false;
             }
             let predator = self.capture_predator.load(Ordering::Acquire);
+            if matches!(
+                vk,
+                0x10 | 0x11 | 0x12 | 0x5B | 0x5C | 0xA0 | 0xA1 | 0xA2 | 0xA3 | 0xA4 | 0xA5
+            ) {
+                return true;
+            }
             self.capture_active.store(false, Ordering::Release);
             let modifiers = if predator {
                 0
@@ -748,18 +833,18 @@ impl HookSharedState {
                     alt | ctrl | shift | win
                 }
             };
-            let _ = self
-                .tx
-                .try_send(TrayEvent::ShortcutCaptured(KeyboardShortcut {
-                    modifiers,
-                    virtual_key: vk,
-                }));
+            self.send_and_wake(TrayEvent::ShortcutCaptured(KeyboardShortcut {
+                modifiers,
+                virtual_key: vk,
+            }));
             return true;
         }
 
-        // Guard stale held flags across sleep/resume.
+        // Guard stale held flags across sleep/resume or missed key-up on chassis keys.
         if self.mode_key_down.load(Ordering::Relaxed)
-            && now - self.mode_down_ms.load(Ordering::Relaxed) as i64 > KEY_HOLD_TIMEOUT_MS
+            && now
+                .checked_sub(self.mode_down_ms.load(Ordering::Relaxed) as i64)
+                .is_none_or(|d| !(0..DEFAULT_MODE_COOLDOWN_MS).contains(&d))
         {
             self.mode_key_down.store(false, Ordering::Relaxed);
         }
@@ -781,7 +866,7 @@ impl HookSharedState {
                         delta,
                         now,
                     ) {
-                        let _ = self.tx.try_send(TrayEvent::BrightnessDelta(delta));
+                        self.send_and_wake(TrayEvent::BrightnessDelta(delta));
                     }
                 } else if !down {
                     self.brightness_key_down.store(false, Ordering::Relaxed);
@@ -789,15 +874,17 @@ impl HookSharedState {
                 return true;
             }
             if is_chassis_mode_scan_code(scan) {
-                if down && !self.mode_key_down.swap(true, Ordering::Relaxed) {
+                if down {
+                    let prev_down = self.mode_key_down.swap(true, Ordering::Relaxed);
                     self.mode_down_ms.store(now as isize, Ordering::Relaxed);
-                    if self
-                        .coordinator
-                        .try_accept_mode_key(HotkeyTransportSource::KeyboardHook, now)
+                    if !prev_down
+                        && self
+                            .coordinator
+                            .try_accept_mode_key(HotkeyTransportSource::KeyboardHook, now)
                     {
-                        let _ = self.tx.try_send(TrayEvent::ModeKeyPressed);
+                        self.send_and_wake(TrayEvent::ModeKeyPressed);
                     }
-                } else if !down {
+                } else {
                     self.mode_key_down.store(false, Ordering::Relaxed);
                 }
                 return true;
@@ -809,12 +896,7 @@ impl HookSharedState {
             .shortcuts
             .transition(0, vk, scan, extended, down, now, Some(&bindings));
         if let Some(action) = decision.action {
-            let evt = if action == HotkeyAction::Dashboard {
-                TrayEvent::ShowDashboard
-            } else {
-                TrayEvent::PredatorChord(action)
-            };
-            let _ = self.tx.try_send(evt);
+            self.send_and_wake(TrayEvent::PredatorChord(action));
         }
         decision.consumed
     }
@@ -840,7 +922,34 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
             if is_down || is_up {
                 // SAFETY: `lparam` points to a valid `KBDLLHOOKSTRUCT` when `code >= 0`.
                 let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-                if state.process_key(kb.vkCode, kb.scanCode, kb.flags.0, is_down) {
+                let extended = (kb.flags.0 & LLKHF_EXTENDED.0) != 0;
+                let consumed = state.process_key(kb.vkCode, kb.scanCode, kb.flags.0, is_down);
+                shared_key_press_feed().push_hook_key(
+                    kb.scanCode,
+                    extended,
+                    kb.vkCode,
+                    is_up,
+                    kb.flags.0 & KBD_FLAG_INJECTED != 0,
+                );
+                if state.track_idle.load(Ordering::Acquire)
+                    && let Some(wake) = state.backlight.get()
+                    && wake
+                        .monitor
+                        .note_global_hook_transition(
+                            kb.scanCode,
+                            is_down,
+                            kb.vkCode,
+                            kb.flags.0,
+                            consumed,
+                            PredatorShortcutState::is_modifier(kb.vkCode, kb.scanCode, extended),
+                        )
+                        .published_built_in
+                    && wake.dimmed.load(Ordering::Acquire)
+                    && !wake.pending.swap(true, Ordering::AcqRel)
+                {
+                    post_tray_wake(state.wake_hwnd.load(Ordering::Acquire));
+                }
+                if consumed {
                     return LRESULT(1);
                 }
             }
@@ -849,7 +958,8 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
         // SAFETY: Forwards unconsumed hook events cleanly to the next hook in chain.
         unsafe { CallNextHookEx(hhk, code, wparam, lparam) }
     }));
-    result.unwrap_or(LRESULT(0))
+    // SAFETY: On caught panic, pass the event down the hook chain instead of dropping it.
+    result.unwrap_or_else(|_| unsafe { CallNextHookEx(None, code, wparam, lparam) })
 }
 
 /// Optional `WH_KEYBOARD_LL` background thread with `catch_unwind` and bounded channel dispatch.
@@ -873,7 +983,21 @@ impl KeyboardHookThread {
         tx: SyncSender<TrayEvent>,
         initial_bindings: PredatorShortcutBindings,
     ) -> Option<Self> {
-        Self::start_with_deduplicator(tx, initial_bindings, Some(shared_dashboard_deduplicator()))
+        Self::start_with_wake(tx, initial_bindings, 0)
+    }
+
+    pub fn start_with_wake(
+        tx: SyncSender<TrayEvent>,
+        initial_bindings: PredatorShortcutBindings,
+        wake_hwnd: isize,
+    ) -> Option<Self> {
+        Self::start_inner(
+            tx,
+            initial_bindings,
+            Arc::clone(shared_hotkey_coordinator()),
+            Some(shared_dashboard_deduplicator()),
+            wake_hwnd,
+        )
     }
 
     pub fn start_with_deduplicator(
@@ -881,10 +1005,28 @@ impl KeyboardHookThread {
         initial_bindings: PredatorShortcutBindings,
         dashboard: Option<&'static DashboardActivationDeduplicator>,
     ) -> Option<Self> {
-        let state = Arc::new(HookSharedState::new_with_deduplicator(
+        Self::start_inner(
             tx,
             initial_bindings,
+            Arc::clone(shared_hotkey_coordinator()),
             dashboard,
+            0,
+        )
+    }
+
+    fn start_inner(
+        tx: SyncSender<TrayEvent>,
+        initial_bindings: PredatorShortcutBindings,
+        coordinator: Arc<HotkeyCoordinator>,
+        dashboard: Option<&'static DashboardActivationDeduplicator>,
+        wake_hwnd: isize,
+    ) -> Option<Self> {
+        let state = Arc::new(HookSharedState::new_with_coordinator(
+            tx,
+            initial_bindings,
+            coordinator,
+            dashboard,
+            wake_hwnd,
         ));
         {
             let slot = HOOK_STATE_SLOT.get_or_init(|| Mutex::new(None));
@@ -934,7 +1076,9 @@ impl KeyboardHookThread {
                 if let Some(h) = hook
                     && !h.is_invalid()
                 {
+                    shared_key_press_feed().set_producer_present(true);
                     state_bg.hook_id.store(h.0 as isize, Ordering::Release);
+                    shared_key_press_feed().set_active(true);
                     let _ = ready_tx.try_send(true);
                 } else {
                     let _ = ready_tx.try_send(false);
@@ -956,6 +1100,10 @@ impl KeyboardHookThread {
                 }
 
                 let raw = state_bg.hook_id.swap(0, Ordering::AcqRel);
+                shared_key_press_feed().set_active(false);
+                if let Some(wake) = state_bg.backlight.get() {
+                    wake.monitor.unregister_scan_hook();
+                }
                 if raw != 0 {
                     // SAFETY: Unhooks the hook handle previously installed on this exact thread.
                     unsafe {
@@ -986,6 +1134,52 @@ impl KeyboardHookThread {
 
     pub fn is_active(&self) -> bool {
         self.state.hook_id.load(Ordering::Acquire) != 0
+    }
+
+    pub fn bind_backlight(
+        &self,
+        monitor: Arc<crate::services::keyboard_activity::KeyboardActivityMonitor>,
+        dimmed: Arc<AtomicBool>,
+        pending: Arc<AtomicBool>,
+    ) {
+        self.state.backlight.get_or_init(|| {
+            monitor.register_scan_hook();
+            BacklightWake {
+                monitor,
+                dimmed,
+                pending,
+            }
+        });
+    }
+
+    pub fn track_backlight_idle(&self, enabled: bool) {
+        self.state.track_idle.store(enabled, Ordering::Release);
+    }
+
+    /// Returns a thread-safe callback that forwards built-in keyboard `WM_INPUT`
+    /// transitions into `PredatorShortcutState` so Predator chords (e.g.
+    /// `Predator + R` / `Predator + G`) continue working when PreySense is
+    /// foreground and Windows skips `WH_KEYBOARD_LL`.
+    pub fn built_in_transition_handler(&self) -> Arc<dyn Fn(isize, u32, u32, bool, bool) + Send + Sync> {
+        let state = Arc::clone(&self.state);
+        Arc::new(move |device, vk, scan, extended, down| {
+            if device == 0 || state.hook_id.load(Ordering::Acquire) == 0 {
+                return;
+            }
+            let bindings = state.bindings.lock().ok().map(|g| *g).unwrap_or_default();
+            let decision = state.shortcuts.transition(
+                device,
+                vk,
+                scan,
+                extended,
+                down,
+                monotonic_ms(),
+                Some(&bindings),
+            );
+            if let Some(action) = decision.action {
+                state.send_and_wake(TrayEvent::PredatorChord(action));
+            }
+        })
     }
 
     pub fn update_bindings(&self, bindings: PredatorShortcutBindings) {
@@ -1065,6 +1259,9 @@ impl Default for TrayHostConfig {
     }
 }
 
+/// Thread-safe callback receiving Raw Input messages forwarded from the tray message window.
+pub type RawInputMessageHandler = Arc<dyn Fn(u32, isize) -> bool + Send + Sync>;
+
 struct TrayThunk {
     tx: SyncSender<TrayEvent>,
     taskbar_created_msg: u32,
@@ -1072,18 +1269,29 @@ struct TrayThunk {
     is_light_theme: bool,
     nid: NOTIFYICONDATAW,
     icon_added: bool,
+    raw_input_handler: Option<RawInputMessageHandler>,
+    system_events: Option<std::rc::Rc<SystemEventSink>>,
+}
+
+/// Adds the shell icon, or adopts it when the shell still holds it. Explorer also
+/// rebroadcasts `TaskbarCreated` on DPI and taskbar changes without dropping icons.
+fn register_tray_icon(nid: &mut NOTIFYICONDATAW) -> bool {
+    nid.Anonymous.uVersion = 0;
+    // SAFETY: `nid` is fully populated with valid `cbSize` and live HWND/HICON.
+    let registered = unsafe {
+        Shell_NotifyIconW(NIM_ADD, nid).as_bool() || Shell_NotifyIconW(NIM_MODIFY, nid).as_bool()
+    };
+    if registered {
+        nid.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+        // SAFETY: Requests `NOTIFYICON_VERSION_4` callbacks on the registered icon.
+        let _ = unsafe { Shell_NotifyIconW(NIM_SETVERSION, nid) };
+    }
+    registered
 }
 
 impl TrayThunk {
     fn add_tray_icon(&mut self) {
-        // SAFETY: `self.nid` is fully populated with valid `cbSize` and live HWND/HICON.
-        let added = unsafe { Shell_NotifyIconW(NIM_ADD, &self.nid).as_bool() };
-        if added {
-            self.nid.Anonymous.uVersion = NOTIFYICON_VERSION_4;
-            // SAFETY: Requests `NOTIFYICON_VERSION_4` callbacks on the added icon.
-            let _ = unsafe { Shell_NotifyIconW(NIM_SETVERSION, &self.nid) };
-        }
-        self.icon_added = added;
+        self.icon_added = register_tray_icon(&mut self.nid);
     }
 
     fn remove_tray_icon(&mut self) {
@@ -1185,7 +1393,11 @@ fn load_tray_menu_icon_bitmap() -> Option<HBITMAP> {
                     let mut bits: *mut c_void = std::ptr::null_mut();
                     match CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
                         Ok(hbmp) if !hbmp.is_invalid() && !bits.is_null() => {
-                            std::ptr::copy_nonoverlapping(bgra.as_ptr(), bits.cast::<u8>(), byte_len);
+                            std::ptr::copy_nonoverlapping(
+                                bgra.as_ptr(),
+                                bits.cast::<u8>(),
+                                byte_len,
+                            );
                             Some(hbmp)
                         }
                         Ok(hbmp) => {
@@ -1342,22 +1554,50 @@ unsafe fn dispatch_tray_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
     let thunk = unsafe { &mut *raw };
 
     if msg == WM_NCDESTROY {
-        thunk.remove_tray_icon();
-        // SAFETY: Zeroes pointer before dropping to prevent re-entrant double-free.
-        unsafe {
+        // End the `&mut TrayThunk` borrow, zero `GWLP_USERDATA`, and reclaim ownership
+        // before `Shell_NotifyIconW` can re-enter this window procedure.
+        let _ = thunk;
+        // SAFETY: Zeroes pointer before `Box::from_raw` and IPC to prevent re-entrant aliasing or double-free.
+        let mut owned = unsafe {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-            drop(Box::from_raw(raw));
-            return DefWindowProcW(hwnd, msg, wparam, lparam);
-        }
+            Box::from_raw(raw)
+        };
+        owned.remove_tray_icon();
+        drop(owned);
+        // SAFETY: Forward final destroy message after releasing owned thunk.
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
 
+    // `HWND_MESSAGE` windows never receive the broadcast; the system notification
+    // window forwards it here so the icon is re-added on the thunk that owns it.
     if thunk.taskbar_created_msg != 0 && msg == thunk.taskbar_created_msg {
-        thunk.add_tray_icon();
-        let _ = thunk.tx.try_send(TrayEvent::TaskbarCreated);
+        // Snapshot fields and end `&mut TrayThunk` before `Shell_NotifyIconW` IPC.
+        let mut nid = thunk.nid;
+        let tx = thunk.tx.clone();
+        let sink = thunk.system_events.clone();
+        let _ = thunk;
+        let added = register_tray_icon(&mut nid);
+        // SAFETY: Re-read `GWLP_USERDATA` in case re-entrant `WM_NCDESTROY` freed it during IPC.
+        let current = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut TrayThunk;
+        if !current.is_null() {
+            // SAFETY: `current` is still live and no other reference exists in this frame.
+            let thunk = unsafe { &mut *current };
+            thunk.icon_added = added;
+            if added {
+                thunk.nid.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+            }
+        }
+        match sink {
+            Some(sink) => sink.on_taskbar_created(),
+            None => {
+                let _ = tx.try_send(TrayEvent::TaskbarCreated);
+            }
+        }
         return LRESULT(0);
     }
 
     match msg {
+        WM_TRAY_WAKE => LRESULT(0),
         WM_TRAY_CALLBACK => {
             let low = (lparam.0 & 0xFFFF) as u32;
             match classify_tray_event(low) {
@@ -1378,20 +1618,22 @@ unsafe fn dispatch_tray_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             }
             LRESULT(0)
         }
+        WM_INPUT | WM_INPUT_DEVICE_CHANGE => {
+            // Clone Arc and drop `&mut TrayThunk` borrow before invoking callback so
+            // any re-entrant window message cannot violate aliasing rules.
+            let handler = thunk.raw_input_handler.clone();
+            let _ = thunk;
+            if let Some(cb) = handler {
+                let _ = catch_unwind(AssertUnwindSafe(|| cb(msg, lparam.0)));
+            }
+            // SAFETY: Forward Raw Input messages to default window procedure as required by Win32.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_POWERBROADCAST => {
-            if let Some(pe) = SessionPowerEvent::from_wparam(wparam.0) {
-                let _ = thunk.tx.try_send(TrayEvent::PowerEvent(pe));
-            } else if wparam.0 as u32 == PBT_APMPOWERSTATUSCHANGE {
-                let _ = thunk.tx.try_send(TrayEvent::PowerStatusChanged);
-            } else if wparam.0 as u32 == PBT_POWERSETTINGCHANGE && lparam.0 != 0 {
-                // SAFETY: `lparam` points to `POWERBROADCAST_SETTING` during `PBT_POWERSETTINGCHANGE`.
-                let setting = unsafe { &*(lparam.0 as *const POWERBROADCAST_SETTING) };
-                if setting.PowerSetting == GUID_SESSION_DISPLAY_STATUS && setting.DataLength >= 4 {
-                    // SAFETY: `DataLength >= 4` verifies the trailing flexible payload contains a 32-bit DWORD.
-                    let status =
-                        unsafe { core::ptr::read_unaligned(setting.Data.as_ptr().cast::<i32>()) };
-                    let _ = thunk.tx.try_send(TrayEvent::DisplaySessionStatus(status));
-                }
+            // Shares deduplication with the top-level notification window.
+            if let Some(sink) = thunk.system_events.as_ref() {
+                // SAFETY: Win32 supplies a valid `POWERBROADCAST_SETTING` for setting changes.
+                unsafe { sink.handle_power_broadcast(wparam, lparam) };
             }
             LRESULT(1)
         }
@@ -1410,19 +1652,7 @@ unsafe fn dispatch_tray_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         }
         preysense_platform::windows::Win32::UI::WindowsAndMessaging::WM_HOTKEY => {
             let id = wparam.0 as i32;
-            let action = match id - HOTKEY_ID_BASE {
-                0 => Some(HotkeyAction::Dashboard),
-                1 => Some(HotkeyAction::Games),
-                2 => Some(HotkeyAction::Overlay),
-                3 => Some(HotkeyAction::Eco),
-                4 => Some(HotkeyAction::Quiet),
-                5 => Some(HotkeyAction::Balanced),
-                6 => Some(HotkeyAction::Performance),
-                7 => Some(HotkeyAction::Turbo),
-                8 => Some(HotkeyAction::ModeKey),
-                _ => None,
-            };
-            if let Some(a) = action {
+            if let Some(a) = HotkeyAction::from_hotkey_id_offset(id - HOTKEY_ID_BASE) {
                 let _ = thunk.tx.try_send(TrayEvent::GlobalHotkey(a));
             }
             LRESULT(0)
@@ -1449,8 +1679,7 @@ pub struct TrayHost {
     keyboard_hook: Option<KeyboardHookThread>,
     _d3d11_retain: Option<D3d11ModuleRetain>,
     hid_notify: Option<HDEVNOTIFY>,
-    power_notify: Option<HPOWERNOTIFY>,
-    display_notify: Option<HPOWERNOTIFY>,
+    system_events: Option<SystemEventWatcher>,
     taskbar_created_msg: u32,
 }
 
@@ -1498,6 +1727,8 @@ impl TrayHost {
             is_light_theme: config.is_light_theme,
             nid,
             icon_added: false,
+            raw_input_handler: None,
+            system_events: None,
         });
         let raw_thunk = Box::into_raw(thunk);
 
@@ -1533,6 +1764,9 @@ impl TrayHost {
         // SAFETY: Allow elevated/unelevated tray callbacks and register initial shell icon.
         unsafe {
             let _ = ChangeWindowMessageFilterEx(hwnd, WM_TRAY_CALLBACK, MSGFLT_ALLOW, None);
+            if taskbar_created_msg != 0 {
+                let _ = ChangeWindowMessageFilterEx(hwnd, taskbar_created_msg, MSGFLT_ALLOW, None);
+            }
             let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut TrayThunk;
             if !ptr.is_null() {
                 (*ptr).add_tray_icon();
@@ -1557,20 +1791,16 @@ impl TrayHost {
             .ok()
         };
 
-        // Modern Standby suspend/resume + display session status notifications.
-        // SAFETY: Registers suspend/resume broadcasts on live `hwnd`.
-        let power_notify = unsafe {
-            RegisterSuspendResumeNotification(HANDLE(hwnd.0), DEVICE_NOTIFY_WINDOW_HANDLE).ok()
-        };
-        // SAFETY: Registers display session status notifications on live `hwnd`.
-        let display_notify = unsafe {
-            RegisterPowerSettingNotification(
-                HANDLE(hwnd.0),
-                &GUID_SESSION_DISPLAY_STATUS,
-                DEVICE_NOTIFY_WINDOW_HANDLE,
-            )
-            .ok()
-        };
+        // Power source, suspend/resume, display, and `TaskbarCreated` notifications arrive
+        // on a hidden top-level window, because `HWND_MESSAGE` windows miss broadcasts.
+        let system_events = SystemEventWatcher::attach(hwnd, tx.clone());
+        // SAFETY: `hwnd` is live and its `TrayThunk` is owned by this thread.
+        unsafe {
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut TrayThunk;
+            if !ptr.is_null() {
+                (*ptr).system_events = Some(std::rc::Rc::clone(system_events.sink()));
+            }
+        }
 
         let d3d11_retain = if config.retain_d3d11_module {
             D3d11ModuleRetain::try_load()
@@ -1578,7 +1808,11 @@ impl TrayHost {
             None
         };
         let keyboard_hook = if config.install_keyboard_hook {
-            KeyboardHookThread::start(tx.clone(), config.predator_bindings)
+            KeyboardHookThread::start_with_wake(
+                tx.clone(),
+                config.predator_bindings,
+                hwnd.0 as isize,
+            )
         } else {
             None
         };
@@ -1592,8 +1826,7 @@ impl TrayHost {
             keyboard_hook,
             _d3d11_retain: d3d11_retain,
             hid_notify,
-            power_notify,
-            display_notify,
+            system_events: Some(system_events),
             taskbar_created_msg,
         })
     }
@@ -1612,14 +1845,58 @@ impl TrayHost {
         self.taskbar_created_msg
     }
 
+    pub fn is_icon_added(&self) -> bool {
+        // SAFETY: `self.hwnd` owns its `TrayThunk` while `self` is alive.
+        let ptr = unsafe { GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) } as *const TrayThunk;
+        if ptr.is_null() {
+            return false;
+        }
+        // SAFETY: Non-null `GWLP_USERDATA` points to the live `TrayThunk`.
+        unsafe { (*ptr).icon_added }
+    }
+
+    /// Retries `Shell_NotifyIconW` registration when the initial shell call
+    /// failed (e.g. Explorer busy during logon or update restart).
+    pub fn retry_add_icon(&self) -> bool {
+        let mut nid = {
+            // SAFETY: Reads `TrayThunk` pointer owned by `self.hwnd`.
+            let ptr = unsafe { GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) } as *const TrayThunk;
+            if ptr.is_null() {
+                return false;
+            }
+            // SAFETY: Non-null `GWLP_USERDATA` points to the live `TrayThunk`.
+            unsafe { (*ptr).nid }
+        };
+        let added = register_tray_icon(&mut nid);
+        // SAFETY: Re-reads `GWLP_USERDATA` after IPC in case `WM_NCDESTROY` freed it.
+        let current = unsafe { GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) } as *mut TrayThunk;
+        if !current.is_null() {
+            // SAFETY: `current` is live and unaliased in this scope.
+            unsafe {
+                (*current).icon_added = added;
+                if added {
+                    (*current).nid.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+                }
+            }
+        }
+        added
+    }
+
     pub fn event_sender(&self) -> SyncSender<TrayEvent> {
         self.tx.clone()
+    }
+
+    pub fn wake_handle_raw(&self) -> isize {
+        self.hwnd.0 as isize
     }
 
     pub fn drain_events(&self) -> Vec<TrayEvent> {
         let mut out = Vec::new();
         while let Ok(evt) = self.rx.try_recv() {
             out.push(evt);
+        }
+        if let Some(watcher) = self.system_events.as_ref() {
+            watcher.sink().finish_drain(&mut out);
         }
         out
     }
@@ -1641,6 +1918,20 @@ impl TrayHost {
                 if !ptr.is_null() {
                     (*ptr).locale = locale;
                     (*ptr).is_light_theme = is_light_theme;
+                }
+            }
+        }
+    }
+
+    /// Installs or clears the Raw Input message callback (`WM_INPUT` / `WM_INPUT_DEVICE_CHANGE`)
+    /// on the hidden tray message window.
+    pub fn set_raw_input_handler(&mut self, handler: Option<RawInputMessageHandler>) {
+        if !self.hwnd.is_invalid() {
+            // SAFETY: Single-threaded UI owner updates live `TrayThunk` handler slot.
+            unsafe {
+                let ptr = GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) as *mut TrayThunk;
+                if !ptr.is_null() {
+                    (*ptr).raw_input_handler = handler;
                 }
             }
         }
@@ -1668,22 +1959,8 @@ impl Drop for TrayHost {
     fn drop(&mut self) {
         self.keyboard_hook = None;
         self.hotkeys.unregister_all();
-        if let Some(h) = self.display_notify.take()
-            && !h.is_invalid()
-        {
-            // SAFETY: Unregisters previously acquired power-setting notification handle.
-            unsafe {
-                let _ = UnregisterPowerSettingNotification(h);
-            }
-        }
-        if let Some(h) = self.power_notify.take()
-            && !h.is_invalid()
-        {
-            // SAFETY: Unregisters previously acquired suspend/resume notification handle.
-            unsafe {
-                let _ = UnregisterSuspendResumeNotification(h);
-            }
-        }
+        // Release system notifications while the tray wake target is still live.
+        self.system_events = None;
         if let Some(h) = self.hid_notify.take()
             && !h.is_invalid()
         {
@@ -1693,8 +1970,12 @@ impl Drop for TrayHost {
             }
         }
         if !self.hwnd.is_invalid() {
-            // SAFETY: Destroys owned tray message window; `WM_NCDESTROY` removes icon and frees thunk.
+            // SAFETY: Clear callback before destroying owned tray window.
             unsafe {
+                let ptr = GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) as *mut TrayThunk;
+                if !ptr.is_null() {
+                    (*ptr).raw_input_handler = None;
+                }
                 let _ = DestroyWindow(self.hwnd);
             }
             self.hwnd = HWND::default();
@@ -1777,6 +2058,167 @@ mod tests {
     }
 
     #[test]
+    fn tray_host_delivers_system_events_from_broadcast_window() {
+        use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
+            IsWindow, PBT_POWERSETTINGCHANGE, SendMessageW, WM_DISPLAYCHANGE,
+        };
+
+        let host = TrayHost::create(TrayHostConfig {
+            tooltip: "PreySense Test".to_string(),
+            ..Default::default()
+        })
+        .expect("TrayHost must be created");
+        let events_hwnd = host
+            .system_events
+            .as_ref()
+            .and_then(SystemEventWatcher::window_hwnd)
+            .expect("system notification window");
+        assert_ne!(events_hwnd, host.hwnd());
+        host.drain_events();
+
+        let send = |hwnd: HWND, msg: u32, wparam: u32| {
+            // SAFETY: Both windows live on this thread and no payload is passed.
+            unsafe { SendMessageW(hwnd, msg, Some(WPARAM(wparam as usize)), Some(LPARAM(0))) };
+        };
+        // Normalize to display-on so a screen-off test machine still treats the
+        // automatic resume below as attended.
+        #[repr(C)]
+        struct DisplayStatus {
+            guid: GUID,
+            len: u32,
+            value: u32,
+        }
+        let display_on = DisplayStatus {
+            guid: GUID_SESSION_DISPLAY_STATUS,
+            len: 4,
+            value: 1,
+        };
+        // SAFETY: `display_on` matches `POWERBROADCAST_SETTING` and outlives the call.
+        unsafe {
+            SendMessageW(
+                events_hwnd,
+                WM_POWERBROADCAST,
+                Some(WPARAM(PBT_POWERSETTINGCHANGE as usize)),
+                Some(LPARAM((&display_on as *const DisplayStatus) as isize)),
+            )
+        };
+        host.drain_events();
+        send(events_hwnd, WM_DISPLAYCHANGE, 32);
+        send(events_hwnd, WM_DISPLAYCHANGE, 32);
+        send(events_hwnd, WM_POWERBROADCAST, PBT_APMSUSPEND);
+        send(host.hwnd(), WM_POWERBROADCAST, PBT_APMSUSPEND);
+        send(events_hwnd, WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC);
+        send(events_hwnd, WM_POWERBROADCAST, PBT_APMRESUMESUSPEND);
+        let events: Vec<_> = host
+            .drain_events()
+            .into_iter()
+            .filter(|evt| !matches!(evt, TrayEvent::DisplaySessionStatus(_)))
+            .collect();
+        assert_eq!(
+            events,
+            vec![
+                TrayEvent::DisplayChanged,
+                TrayEvent::PowerEvent(SessionPowerEvent::Suspend),
+                TrayEvent::PowerEvent(SessionPowerEvent::ResumeAutomatic),
+            ]
+        );
+
+        send(events_hwnd, WM_DISPLAYCHANGE, 32);
+        assert!(host.drain_events().contains(&TrayEvent::DisplayChanged));
+
+        drop(host);
+        // SAFETY: Querying window liveness has no preconditions.
+        assert!(!unsafe { IsWindow(Some(events_hwnd)) }.as_bool());
+    }
+
+    #[test]
+    fn taskbar_created_broadcast_re_adds_tray_icon_once() {
+        use preysense_platform::windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+
+        let host = TrayHost::create(TrayHostConfig {
+            tooltip: "PreySense Test".to_string(),
+            ..Default::default()
+        })
+        .expect("TrayHost must be created");
+        let events_hwnd = host
+            .system_events
+            .as_ref()
+            .and_then(SystemEventWatcher::window_hwnd)
+            .expect("system notification window");
+        let msg = host.taskbar_created_msg();
+        assert_ne!(msg, 0);
+        let send = |hwnd: HWND| {
+            // SAFETY: Both windows live on this thread and no payload is passed.
+            unsafe { SendMessageW(hwnd, msg, Some(WPARAM(0)), Some(LPARAM(0))) };
+        };
+        let taskbar_events = |host: &TrayHost| {
+            host.drain_events()
+                .into_iter()
+                .filter(|evt| *evt == TrayEvent::TaskbarCreated)
+                .count()
+        };
+        let shell_available = host.is_tray_icon_active();
+        host.drain_events();
+
+        // Explorer restarts without our icon. Each broadcast reaches both the system
+        // window and, if ever top-level, the tray window; one event must result.
+        if shell_available {
+            // SAFETY: Reads the live thunk's icon data on its owning thread.
+            let nid = unsafe {
+                (*(GetWindowLongPtrW(host.hwnd(), GWLP_USERDATA) as *const TrayThunk)).nid
+            };
+            // SAFETY: `nid` identifies the icon this host registered.
+            assert!(unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) }.as_bool());
+        }
+        send(events_hwnd);
+        send(host.hwnd());
+        send(events_hwnd);
+        assert_eq!(taskbar_events(&host), 1);
+        assert_eq!(host.is_tray_icon_active(), shell_available);
+
+        // DPI and taskbar changes rebroadcast while the icon still exists.
+        send(events_hwnd);
+        assert_eq!(taskbar_events(&host), 1);
+        assert_eq!(host.is_tray_icon_active(), shell_available);
+        drop(host);
+    }
+
+    #[test]
+    fn hook_predator_tap_and_chord_with_vk_ff_and_00_work_and_ignore_injected() {
+        static TEST_DEDUP_PRED: OnceLock<DashboardActivationDeduplicator> = OnceLock::new();
+        let dedup = TEST_DEDUP_PRED.get_or_init(DashboardActivationDeduplicator::default);
+        let (tx, rx) = mpsc::sync_channel(8);
+        let hook = HookSharedState::new_with_deduplicator(
+            tx,
+            PredatorShortcutBindings::default(),
+            Some(dedup),
+        );
+        // Physical Predator key tap (E0 75, vk=0xFF) emits PredatorChord(Dashboard) on release.
+        assert!(hook.process_key(0xFF, 0x75, KBD_FLAG_EXTENDED, true));
+        assert!(rx.try_recv().is_err());
+        assert!(hook.process_key(0xFF, 0x75, KBD_FLAG_EXTENDED, false));
+        assert_eq!(
+            rx.try_recv().ok(),
+            Some(TrayEvent::PredatorChord(HotkeyAction::Dashboard))
+        );
+
+        // Predator + G chord emits Games and suppresses tap ShowDashboard.
+        assert!(hook.process_key(0x00, 0x75, KBD_FLAG_EXTENDED, true));
+        assert!(hook.process_key(b'G' as u32, 0x22, 0, true));
+        assert_eq!(
+            rx.try_recv().ok(),
+            Some(TrayEvent::PredatorChord(HotkeyAction::Games))
+        );
+        assert!(hook.process_key(b'G' as u32, 0x22, 0, false));
+        assert!(hook.process_key(0x00, 0x75, KBD_FLAG_EXTENDED, false));
+        assert!(rx.try_recv().is_err());
+
+        // Injected E0 75 must be ignored.
+        assert!(!hook.process_key(0xFF, 0x75, KBD_FLAG_EXTENDED | KBD_FLAG_INJECTED, true));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
     fn hook_shared_state_wires_dashboard_deduplicator_across_keyboard_and_hid() {
         static TEST_DEDUP: OnceLock<DashboardActivationDeduplicator> = OnceLock::new();
         let dedup = TEST_DEDUP.get_or_init(DashboardActivationDeduplicator::default);
@@ -1826,7 +2268,7 @@ mod tests {
         ));
         assert!(rx.try_recv().is_err());
 
-        // Verify a standalone keyboard Predator tap emits ShowDashboard and suppresses trailing HID.
+        // Verify a standalone keyboard Predator tap emits PredatorChord(Dashboard) and suppresses trailing HID.
         assert!(state.process_key(
             0xFF,
             crate::hotkey_codes::PREDATOR_SCAN_CODE,
@@ -1839,7 +2281,10 @@ mod tests {
             KBD_FLAG_EXTENDED,
             false
         ));
-        assert_eq!(rx.try_recv().ok(), Some(TrayEvent::ShowDashboard));
+        assert_eq!(
+            rx.try_recv().ok(),
+            Some(TrayEvent::PredatorChord(HotkeyAction::Dashboard))
+        );
         assert!(!dedup.try_activate_hid(monotonic_ms()));
     }
 

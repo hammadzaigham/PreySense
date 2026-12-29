@@ -21,6 +21,13 @@ use crate::hotkey_codes::PREDATOR_SCAN_CODE;
 pub const HOLD_RECOVERY_TIMEOUT_MS: u64 = 5000;
 /// Fake Left-Ctrl scan code emitted by Windows for AltGr chords.
 pub const ALT_GR_FAKE_CTRL_SCAN_CODE: u32 = 0x21D;
+/// `LLKHF_INJECTED` (`0x10`) matching C# `KeyboardHook` injected-key filtering.
+pub const KBD_LL_FLAG_INJECTED: u32 = 0x10;
+
+/// Returns `true` when a `WH_KEYBOARD_LL` flags field marks a software-injected event.
+pub const fn is_injected_ll_flags(flags: u32) -> bool {
+    (flags & KBD_LL_FLAG_INJECTED) != 0
+}
 /// Total held-key recovery slots (`0x000..0x0FF` base, `0x100..0x1FF` extended, `0x200..0x2FF` VK).
 const HELD_SCAN_SLOT_COUNT: usize = 768;
 
@@ -201,15 +208,15 @@ impl<C: InputClock> KeyboardActivityMonitor<C> {
     /// does not immediately trigger an idle backlight timeout.
     pub fn reset_on_wake(&self) {
         let now = self.clock.tick_count_ms();
-        self.wake_floor_ms.store(now, Ordering::Release);
-        self.last_key_tick_ms.store(now, Ordering::Release);
+        self.wake_floor_ms.fetch_max(now, Ordering::AcqRel);
+        self.last_key_tick_ms.fetch_max(now, Ordering::AcqRel);
         self.reset_held_scan_keys();
     }
 
     /// Records user keyboard activity at the current monotonic tick.
     pub fn note_activity(&self) {
         let now = self.clock.tick_count_ms();
-        self.last_key_tick_ms.store(now, Ordering::Release);
+        self.last_key_tick_ms.fetch_max(now, Ordering::AcqRel);
     }
 
     /// Computes total idle duration in milliseconds using `GetLastInputInfo` + `GetTickCount64`
@@ -368,6 +375,49 @@ impl<C: InputClock> KeyboardActivityMonitor<C> {
         }
         self.note_built_in_key_down(scan_code, extended, vk_code);
         true
+    }
+
+    /// True when built-in Raw Input isolation is unavailable and the global hook
+    /// must update idle state and wake a dimmed software backlight.
+    pub fn uses_global_keyboard_fallback(&self) -> bool {
+        !self.is_built_in_wake_isolation_active()
+    }
+
+    /// Records a low-level hook transition matching C# `KeyboardHook.HandleHookTransition`.
+    ///
+    /// Injected events are ignored. When isolation is off, hook keys update idle
+    /// and notify `KeyDown` subscribers. When isolation is on, unconsumed hook
+    /// keys are ignored so only built-in Raw Input can wake. Consumed shortcuts
+    /// still publish physical scan codes for reactive lighting; consumed Predator
+    /// modifiers use [`Self::note_predator_transition`].
+    pub fn note_global_hook_transition(
+        &self,
+        scan_code: u32,
+        is_key_down: bool,
+        vk_code: u32,
+        flags: u32,
+        consumed: bool,
+        predator_modifier: bool,
+    ) -> KeyTransitionOutcome {
+        if is_injected_ll_flags(flags) {
+            return KeyTransitionOutcome::default();
+        }
+        let extended = flags & 0x01 != 0; // LLKHF_EXTENDED
+        if consumed && predator_modifier {
+            return self.note_predator_transition(is_key_down);
+        }
+        if consumed && self.is_built_in_wake_isolation_active() {
+            let published_physical =
+                self.note_physical_scan_key(scan_code, extended, is_key_down, vk_code);
+            return KeyTransitionOutcome {
+                published_physical,
+                published_built_in: false,
+                masked_scan: scan_code & 0xFF,
+                extended,
+                vk_code,
+            };
+        }
+        self.note_keyboard_transition(scan_code, extended, is_key_down, vk_code, false, false)
     }
 
     /// Records a built-in key-down, updates the idle timestamp, and notifies subscribers.
@@ -546,9 +596,17 @@ mod tests {
         clock.set(Some(10_000), 610_000);
         assert!(monitor.is_backlight_idle_timed_out(Duration::from_secs(30)));
         monitor.reset_on_wake();
+        assert_eq!(monitor.last_key_tick_ms(), 610_000);
+        assert_eq!(monitor.last_key_tick_u32(), 610_000);
         assert_eq!(monitor.idle_duration_ms(), 0);
         assert_eq!(monitor.key_idle_duration_ms(), 0);
         assert!(!monitor.is_backlight_idle_timed_out(Duration::from_secs(30)));
+
+        // A delayed/stale note_activity tick never regresses last_key_tick_ms backward.
+        clock.set(Some(10_000), 605_000);
+        monitor.note_activity();
+        assert_eq!(monitor.last_key_tick_ms(), 610_000);
+        clock.set(Some(10_000), 610_000);
 
         clock.advance_now(12_000);
         assert_eq!(monitor.idle_duration_ms(), 12_000);
@@ -626,6 +684,87 @@ mod tests {
         assert!(monitor.has_active_scan_hook());
         monitor.unregister_scan_hook();
         assert!(!monitor.has_active_scan_hook());
+
+        monitor.unsubscribe(t1);
+        monitor.unsubscribe(t2);
+    }
+
+    #[test]
+    fn global_hook_fallback_updates_idle_and_wakes_when_isolation_unavailable() {
+        let clock = Arc::new(FakeInputClock::new(Some(1_000), 1_000));
+        let monitor = KeyboardActivityMonitor::new(Arc::clone(&clock));
+        let key_downs = Arc::new(AtomicU32::new(0));
+        let kd = Arc::clone(&key_downs);
+        let token = monitor.subscribe_key_down(move || {
+            kd.fetch_add(1, Ordering::Relaxed);
+        });
+
+        clock.advance_now(8_000);
+        assert_eq!(monitor.key_idle_duration_ms(), 8_000);
+        assert!(monitor.uses_global_keyboard_fallback());
+
+        let injected = monitor.note_global_hook_transition(
+            0x1E,
+            true,
+            0x41,
+            KBD_LL_FLAG_INJECTED,
+            false,
+            false,
+        );
+        assert!(!injected.published_built_in);
+        assert_eq!(monitor.key_idle_duration_ms(), 8_000);
+        assert_eq!(key_downs.load(Ordering::Relaxed), 0);
+
+        let wake = monitor.note_global_hook_transition(0x1E, true, 0x41, 0, false, false);
+        assert!(wake.published_built_in);
+        assert_eq!(monitor.key_idle_duration_ms(), 0);
+        assert_eq!(key_downs.load(Ordering::Relaxed), 1);
+
+        let _ = monitor.note_global_hook_transition(0x1E, false, 0x41, 0, false, false);
+        monitor.unsubscribe(token);
+    }
+
+    #[test]
+    fn built_in_isolation_ignores_global_hook_idle_and_wake() {
+        let clock = Arc::new(FakeInputClock::new(Some(2_000), 2_000));
+        let monitor = KeyboardActivityMonitor::new(Arc::clone(&clock));
+        let key_downs = Arc::new(AtomicU32::new(0));
+        let scan_downs = Arc::new(AtomicU32::new(0));
+        let kd = Arc::clone(&key_downs);
+        let sd = Arc::clone(&scan_downs);
+        let t1 = monitor.subscribe_key_down(move || {
+            kd.fetch_add(1, Ordering::Relaxed);
+        });
+        let t2 = monitor.subscribe_physical_scan_down(move |_s, _e| {
+            sd.fetch_add(1, Ordering::Relaxed);
+        });
+
+        monitor.set_built_in_wake_isolation_active(true);
+        assert!(!monitor.uses_global_keyboard_fallback());
+        clock.advance_now(5_000);
+
+        let ignored = monitor.note_global_hook_transition(0x20, true, 0x44, 0, false, false);
+        assert!(!ignored.published_built_in);
+        assert!(!ignored.published_physical);
+        assert_eq!(monitor.key_idle_duration_ms(), 5_000);
+        assert_eq!(key_downs.load(Ordering::Relaxed), 0);
+
+        // Consumed shortcuts never reach Raw Input; light the key without waking.
+        let consumed = monitor.note_global_hook_transition(0x22, true, 0x47, 0, true, false);
+        assert!(consumed.published_physical);
+        assert!(!consumed.published_built_in);
+        assert_eq!(scan_downs.load(Ordering::Relaxed), 1);
+        assert_eq!(key_downs.load(Ordering::Relaxed), 0);
+        assert_eq!(monitor.key_idle_duration_ms(), 5_000);
+
+        let predator = monitor.note_global_hook_transition(0x75, true, 0xFF, 0x01, true, true);
+        assert!(predator.published_built_in);
+        assert_eq!(key_downs.load(Ordering::Relaxed), 1);
+        assert_eq!(monitor.key_idle_duration_ms(), 0);
+
+        let built_in = monitor.note_keyboard_transition(0x20, false, true, 0x44, true, true);
+        assert!(built_in.published_built_in);
+        assert_eq!(key_downs.load(Ordering::Relaxed), 2);
 
         monitor.unsubscribe(t1);
         monitor.unsubscribe(t2);

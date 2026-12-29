@@ -9,18 +9,20 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, Once, OnceLock};
+use std::time::{Duration, Instant};
 
 use preysense_platform::windows::Win32::Foundation::{
     COLORREF, GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use preysense_platform::windows::Win32::Graphics::Dwm::{
-    DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_BORDER_COLOR,
-    DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
-    DWMWCP_ROUND, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+    DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TABBEDWINDOW, DWMSBT_TRANSIENTWINDOW,
+    DWMWA_BORDER_COLOR, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmExtendFrameIntoClientArea,
+    DwmSetWindowAttribute,
 };
 use preysense_platform::windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, HDC, PAINTSTRUCT,
-    ScreenToClient,
+    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, GetMonitorInfoW, HDC,
+    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, PAINTSTRUCT, ScreenToClient,
 };
 use preysense_platform::windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
@@ -29,27 +31,48 @@ use preysense_platform::windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use preysense_platform::windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
-use preysense_platform::windows::Win32::UI::Controls::MARGINS;
+use preysense_platform::windows::Win32::System::Threading::{
+    AttachThreadInput, GetCurrentThreadId,
+};
+use preysense_platform::windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
 use preysense_platform::windows::Win32::UI::Input::Ime::{
     CANDIDATEFORM, CFS_EXCLUDE, CFS_POINT, COMPOSITIONFORM, GCS_COMPSTR, GCS_RESULTSTR,
     ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext, ImmSetCandidateWindow,
     ImmSetCompositionWindow,
 };
+use preysense_platform::windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetCapture, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+};
+use preysense_platform::windows::Win32::UI::Shell::{
+    ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETSTATE, ABM_GETTASKBARPOS, ABS_AUTOHIDE,
+    APPBARDATA, SHAppBarMessage,
+};
 use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
-    CREATESTRUCTW, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW,
-    DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetClientRect, GetMessageW,
-    GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, HICON, HTCLIENT, HWND_MESSAGE, IDC_ARROW,
-    IMAGE_ICON, KillTimer, LR_DEFAULTCOLOR, LR_SHARED, LoadCursorW, LoadImageW, MINMAXINFO, MSG,
-    PostQuitMessage, RegisterClassExW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_HIDE,
-    SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetCursor,
-    SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WINDOWPOS, WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
-    WM_DWMCOMPOSITIONCHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_GETOBJECT, WM_IME_COMPOSITION,
-    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT,
-    WM_PRINT, WM_PRINTCLIENT, WM_RBUTTONUP, WM_SETCURSOR, WM_SHOWWINDOW, WM_SIZE, WM_THEMECHANGED,
-    WM_TIMER, WM_WINDOWPOSCHANGING, WNDCLASSEXW, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+    BringWindowToTop, CREATESTRUCTW, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, CreateWindowExW,
+    DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_EXSTYLE, GWLP_USERDATA, GetClassNameW,
+    GetClientRect, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
+    GetWindowRect, GetWindowThreadProcessId, HICON, HTCAPTION, HTCLIENT, HWND_MESSAGE,
+    HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_IBEAM, IMAGE_ICON, IsIconic,
+    IsWindowVisible, KillTimer,
+    LR_DEFAULTCOLOR,
+    LR_SHARED, LWA_ALPHA, LoadCursorW, LoadImageW, MA_NOACTIVATE, MINMAXINFO, MSG,
+    PostQuitMessage, RegisterClassExW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON,
+    SPI_SETCLIENTAREAANIMATION, SW_HIDE,
+    SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SetCursor, SetForegroundWindow, SetLayeredWindowAttributes, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, SIZE_MINIMIZED, TranslateMessage,
+    WINDOW_EX_STYLE, WINDOW_STYLE,
+    WINDOWPOS, WM_ACTIVATE, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_CREATE,
+    WM_DESTROY, WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED, WM_ERASEBKGND,
+    WM_GETMINMAXINFO,
+    WM_GETOBJECT, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
+    WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_MOVE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_PRINT, WM_PRINTCLIENT,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SIZE,
+    WM_THEMECHANGED, WM_TIMER,
+    WM_WINDOWPOSCHANGING, WNDCLASSEXW, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
 };
 use preysense_platform::windows_core::{HSTRING, PCWSTR, w};
 
@@ -66,7 +89,139 @@ const MESSAGE_CLASS_NAME: PCWSTR = w!("PreySense.MessageWindow");
 const DWM_COLOR_NONE: u32 = 0xFFFF_FFFE;
 const CF_UNICODETEXT_FMT: u32 = 13;
 const WM_TIMER_MOTION_ID: usize = 0x5053_0001;
+// Only the application's message pump opts in. Standalone windows and test
+// hosts keep their native WM_TIMER path.
+thread_local! {
+    static MOTION_WINDOWS: RefCell<Option<Vec<(HWND, Instant)>>> = const { RefCell::new(None) };
+}
+
+#[derive(Debug)]
+pub struct MotionPump(std::marker::PhantomData<std::rc::Rc<()>>);
+
+impl MotionPump {
+    pub fn install() -> Self {
+        MOTION_WINDOWS.with_borrow_mut(|windows| {
+            assert!(windows.is_none());
+            *windows = Some(Vec::new());
+        });
+        Self(std::marker::PhantomData)
+    }
+
+    pub fn deadline(&self) -> Option<Instant> {
+        MOTION_WINDOWS.with_borrow(|list| list.as_ref()?.iter().map(|&(_, at)| at).min())
+    }
+
+    pub fn dispatch_due(&self, now: Instant) {
+        // Release the list borrow before calling a window. It may rearm, close,
+        // or cancel another window during dispatch.
+        while let Some(hwnd) = MOTION_WINDOWS.with_borrow_mut(|list| {
+            let list = list.as_mut()?;
+            let index = list.iter().position(|&(_, at)| at <= now)?;
+            Some(list.swap_remove(index).0)
+        }) {
+            // SAFETY: This UI thread owns the window and removes it on WM_DESTROY.
+            let _ = unsafe {
+                preysense_platform::windows::Win32::UI::WindowsAndMessaging::SendMessageW(
+                    hwnd,
+                    WM_TIMER,
+                    Some(WPARAM(WM_TIMER_MOTION_ID)),
+                    None,
+                )
+            };
+        }
+    }
+}
+
+impl Drop for MotionPump {
+    fn drop(&mut self) {
+        MOTION_WINDOWS.with_borrow_mut(|list| *list = None);
+    }
+}
+
 const WHEEL_DELTA_NOTCH: i32 = 120;
+/// Minimum physical-pixel clearance preserved along an auto-hidden taskbar edge so
+/// borderless `WS_POPUP` windows never match `rcMonitor` or cover the taskbar trigger strip.
+const AUTOHIDE_TASKBAR_MARGIN_PX: i32 = 2;
+/// Offscreen DIP point for clearing hover when no drag is active.
+const POINTER_LEAVE_SENTINEL: DipPoint = DipPoint::new(-10_000.0, -10_000.0);
+
+/// Shrinks `work` by `AUTOHIDE_TASKBAR_MARGIN_PX` along the auto-hidden taskbar's edge
+/// when `work` reaches that monitor boundary (i.e. `rcWork == rcMonitor` on that edge).
+pub(crate) fn apply_autohide_taskbar_inset(
+    mut work: PxRect,
+    monitor: PxRect,
+    taskbar_edge: u32,
+    taskbar_rect: PxRect,
+) -> PxRect {
+    let on_this_monitor = taskbar_rect.right > monitor.left
+        && taskbar_rect.left < monitor.right
+        && taskbar_rect.bottom > monitor.top
+        && taskbar_rect.top < monitor.bottom;
+    if !on_this_monitor {
+        return work;
+    }
+    match taskbar_edge {
+        ABE_BOTTOM if work.bottom >= monitor.bottom => {
+            work.bottom = (monitor.bottom - AUTOHIDE_TASKBAR_MARGIN_PX).max(work.top + 1);
+        }
+        ABE_TOP if work.top <= monitor.top => {
+            work.top = (monitor.top + AUTOHIDE_TASKBAR_MARGIN_PX).min(work.bottom - 1);
+        }
+        ABE_LEFT if work.left <= monitor.left => {
+            work.left = (monitor.left + AUTOHIDE_TASKBAR_MARGIN_PX).min(work.right - 1);
+        }
+        ABE_RIGHT if work.right >= monitor.right => {
+            work.right = (monitor.right - AUTOHIDE_TASKBAR_MARGIN_PX).max(work.left + 1);
+        }
+        _ => {}
+    }
+    work
+}
+
+/// Returns the monitor work area for `proposed`, reserving a 2px strip along the
+/// auto-hidden taskbar edge when `ABS_AUTOHIDE` is active so borderless `WS_POPUP`
+/// windows never trigger Explorer's fullscreen suppression or block taskbar reveal.
+fn effective_work_area_for_rect(proposed: PxRect) -> Option<PxRect> {
+    let native = proposed.to_win32();
+    // SAFETY: Stack `RECT` and initialized `MONITORINFO` for `MonitorFromRect`/`GetMonitorInfoW`.
+    let (work, monitor) = unsafe {
+        let mon = MonitorFromRect(&native, MONITOR_DEFAULTTONEAREST);
+        if mon.is_invalid() {
+            return monitor_work_area_for_rect(proposed);
+        }
+        let mut info = MONITORINFO {
+            cbSize: core::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(mon, &mut info).as_bool() {
+            return monitor_work_area_for_rect(proposed);
+        }
+        (
+            PxRect::from_win32(info.rcWork),
+            PxRect::from_win32(info.rcMonitor),
+        )
+    };
+    let mut abd = APPBARDATA {
+        cbSize: core::mem::size_of::<APPBARDATA>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `abd.cbSize` is initialized to exact struct size for `SHAppBarMessage`.
+    let state = unsafe { SHAppBarMessage(ABM_GETSTATE, &mut abd) };
+    if (state & ABS_AUTOHIDE as usize) == 0 {
+        return Some(work);
+    }
+    // SAFETY: Queries auto-hide taskbar edge and bounding rectangle.
+    let got_pos = unsafe { SHAppBarMessage(ABM_GETTASKBARPOS, &mut abd) };
+    if got_pos == 0 {
+        return Some(work);
+    }
+    Some(apply_autohide_taskbar_inset(
+        work,
+        monitor,
+        abd.uEdge,
+        PxRect::from_win32(abd.rc),
+    ))
+}
 
 static REGISTER_CLASSES: Once = Once::new();
 
@@ -77,6 +232,7 @@ pub enum BackdropMode {
     Solid,
     GlassAcrylic,
     Mica,
+    MicaAlt,
 }
 
 /// Result of attempting to apply native DWM window attributes.
@@ -122,9 +278,35 @@ pub fn is_glass_backdrop_supported() -> bool {
     })
 }
 
+fn backdrop_margins(mode: BackdropMode) -> MARGINS {
+    match mode {
+        BackdropMode::Solid => MARGINS {
+            cxLeftWidth: 0,
+            cxRightWidth: 0,
+            cyTopHeight: 0,
+            cyBottomHeight: 1,
+        },
+        BackdropMode::GlassAcrylic | BackdropMode::Mica | BackdropMode::MicaAlt => MARGINS {
+            cxLeftWidth: -1,
+            cxRightWidth: -1,
+            cyTopHeight: -1,
+            cyBottomHeight: -1,
+        },
+    }
+}
+
+fn dwm_system_backdrop_type(mode: BackdropMode) -> i32 {
+    match mode {
+        BackdropMode::Solid => DWMSBT_NONE.0,
+        BackdropMode::GlassAcrylic => DWMSBT_TRANSIENTWINDOW.0,
+        BackdropMode::Mica => DWMSBT_MAINWINDOW.0,
+        BackdropMode::MicaAlt => DWMSBT_TABBEDWINDOW.0,
+    }
+}
+
 /// Applies Win11 rounded corners, immersive dark mode, no border outline,
-/// native DWM drop shadow (`DwmExtendFrameIntoClientArea`), and Glass/Mica
-/// backdrop with automatic solid fallback.
+/// native DWM drop shadow (`DwmExtendFrameIntoClientArea`), and Glass/Mica/MicaAlt
+/// backdrop with automatic Mica (for MicaAlt) / solid fallback.
 pub fn apply_dwm_attributes(
     hwnd: HWND,
     requested: BackdropMode,
@@ -157,30 +339,13 @@ pub fn apply_dwm_attributes(
         .is_ok()
     };
 
-    let margins = match effective {
-        BackdropMode::Solid => MARGINS {
-            cxLeftWidth: 0,
-            cxRightWidth: 0,
-            cyTopHeight: 0,
-            cyBottomHeight: 1,
-        },
-        BackdropMode::GlassAcrylic | BackdropMode::Mica => MARGINS {
-            cxLeftWidth: -1,
-            cxRightWidth: -1,
-            cyTopHeight: -1,
-            cyBottomHeight: -1,
-        },
-    };
+    let margins = backdrop_margins(effective);
     // SAFETY: `margins` is a valid stack `MARGINS` struct on a live HWND.
     let frame_ok = unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins).is_ok() };
 
-    let backdrop_val: i32 = match effective {
-        BackdropMode::Solid => DWMSBT_NONE.0,
-        BackdropMode::GlassAcrylic => DWMSBT_TRANSIENTWINDOW.0,
-        BackdropMode::Mica => DWMSBT_MAINWINDOW.0,
-    };
+    let backdrop_val: i32 = dwm_system_backdrop_type(effective);
     // SAFETY: Passing a 4-byte stack `i32` matching `DWMWA_SYSTEMBACKDROP_TYPE`.
-    let backdrop_ok = unsafe {
+    let mut backdrop_ok = unsafe {
         DwmSetWindowAttribute(
             hwnd,
             DWMWA_SYSTEMBACKDROP_TYPE,
@@ -189,6 +354,19 @@ pub fn apply_dwm_attributes(
         )
         .is_ok()
     };
+    if !backdrop_ok && frame_ok && effective == BackdropMode::MicaAlt {
+        let mica = DWMSBT_MAINWINDOW.0;
+        // SAFETY: Falls back from `DWMSBT_TABBEDWINDOW` to `DWMSBT_MAINWINDOW` when MicaAlt is rejected.
+        backdrop_ok = unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                (&mica as *const i32).cast(),
+                core::mem::size_of::<i32>() as u32,
+            )
+            .is_ok()
+        };
+    }
 
     let mut fell_back =
         requested != BackdropMode::Solid && (!can_material || !frame_ok || !backdrop_ok);
@@ -308,6 +486,8 @@ pub enum WindowEvent {
         pt: DipPoint,
         button: MouseButton,
     },
+    /// Capture was lost. Discard the gesture without committing its draft.
+    PointerCancelled,
     MouseWheel {
         pt: DipPoint,
         delta_notches: f32,
@@ -350,18 +530,48 @@ pub trait WindowEventHandler {
     fn ime_caret_rect(&self) -> Option<DipRect> {
         None
     }
+
+    /// Returns `true` when `pt` (client DIPs) lies inside a draggable title-bar
+    /// region so `WM_NCHITTEST` returns `HTCAPTION` for native OS window dragging.
+    fn is_title_bar_drag_hit(&self, _pt: DipPoint) -> bool {
+        false
+    }
 }
 
 /// Owned native Win32 window state + lazy Direct2D renderer + UIA provider store.
+/// Client-area mouse pointer shape managed by `WindowHost`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CursorKind {
+    #[default]
+    Arrow,
+    IBeam,
+    Hand,
+}
+
+impl CursorKind {
+    fn to_win32_id(self) -> PCWSTR {
+        match self {
+            Self::Arrow => IDC_ARROW,
+            Self::IBeam => IDC_IBEAM,
+            Self::Hand => IDC_HAND,
+        }
+    }
+}
+
 pub struct WindowHost {
     hwnd: HWND,
     config: WindowConfig,
     dpi: DpiScale,
     renderer: DashboardRenderer,
     uia_store: Arc<Mutex<UiaTreeStore>>,
-    timer_armed: bool,
+    motion_deadline: Option<Instant>,
     dwm_applied: bool,
     backdrop_report: BackdropApplyReport,
+    mouse_tracking: bool,
+    pointer_captured: bool,
+    high_surrogate: Option<u16>,
+    transition_layered_applied: bool,
+    cursor: CursorKind,
 }
 
 impl core::fmt::Debug for WindowHost {
@@ -369,7 +579,7 @@ impl core::fmt::Debug for WindowHost {
         f.debug_struct("WindowHost")
             .field("hwnd", &self.hwnd.0)
             .field("dpi", &self.dpi)
-            .field("timer_armed", &self.timer_armed)
+            .field("timer_armed", &self.is_timer_armed())
             .field("has_surface", &self.renderer.has_surface())
             .finish()
     }
@@ -408,6 +618,9 @@ impl WindowHost {
         {
             return;
         }
+        if backdrop != BackdropMode::Solid {
+            self.clear_transition_opacity();
+        }
         self.config.solid_background = solid_bg;
         self.config.is_light_theme = is_light;
         self.config.backdrop = backdrop;
@@ -430,24 +643,148 @@ impl WindowHost {
     }
 
     pub fn show(&mut self, activate: bool) {
-        // SAFETY: Shows the owned window; non-activating callers keep foreground focus intact.
-        unsafe {
-            let _ = ShowWindow(
-                self.hwnd,
-                if activate { SW_SHOW } else { SW_SHOWNOACTIVATE },
-            );
+        if activate {
+            bring_window_to_foreground(self.hwnd);
+        } else {
+            // SAFETY: Shows the owned window without activating foreground focus.
+            unsafe {
+                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            }
         }
+    }
+
+    /// Switches the client-area pointer shape (`Arrow`, `IBeam`, or `Hand`).
+    /// Applies immediately via `SetCursor` when the pointer is already inside the window.
+    pub fn set_cursor(&mut self, cursor: CursorKind) {
+        if self.cursor == cursor {
+            return;
+        }
+        self.cursor = cursor;
+        // SAFETY: Updates the active thread cursor immediately to match the hovered control.
+        unsafe {
+            if let Ok(hcursor) = LoadCursorW(None, cursor.to_win32_id()) {
+                let _ = SetCursor(Some(hcursor));
+            }
+        }
+    }
+
+    /// Switches the client-area pointer between standard arrow and I-beam text cursor.
+    /// Applies immediately via `SetCursor` when the pointer is already inside the window.
+    pub fn set_text_cursor(&mut self, use_text: bool) {
+        self.set_cursor(if use_text {
+            CursorKind::IBeam
+        } else {
+            CursorKind::Arrow
+        });
+    }
+
+    /// Applies temporary `WS_EX_LAYERED` window alpha strictly during open/close transitions.
+    /// Keeps `WS_EX_LAYERED` stable across fade frames on Solid windows and strips it only
+    /// after the window is hidden (`hide_and_release_surfaces`) or switches to a DWM material.
+    pub fn set_transition_opacity(&mut self, opacity: f32) {
+        let clamped = opacity.clamp(0.0, 1.0);
+        // Never toggle `WS_EX_LAYERED` on DWM Acrylic/Mica windows; Windows re-creates
+        // the compositor backdrop surface and flashes opaque during show/hide transitions.
+        // The initial alpha is applied before WM_SHOWWINDOW negotiates the backdrop.
+        let uses_dwm_material = self.config.backdrop != BackdropMode::Solid
+            && (!self.dwm_applied || self.backdrop_report.material_applied);
+        if uses_dwm_material || self.hwnd.is_invalid() {
+            self.clear_transition_opacity();
+            return;
+        }
+        if clamped >= 0.999 {
+            if self.transition_layered_applied {
+                // SAFETY: Restores opaque alpha while keeping `WS_EX_LAYERED` stable until hidden.
+                unsafe {
+                    let _ = SetLayeredWindowAttributes(self.hwnd, COLORREF(0), 255, LWA_ALPHA);
+                }
+            }
+            return;
+        }
+        if !self.transition_layered_applied {
+            // SAFETY: Reads extended style of owned live HWND.
+            let ex_style = unsafe { GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE) };
+            if (ex_style & WS_EX_LAYERED.0 as isize) != 0 {
+                return;
+            }
+            // SAFETY: Temporarily enables `WS_EX_LAYERED` for the open/close fade.
+            unsafe {
+                SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED.0 as isize);
+            }
+            // SAFETY: Confirms the OS accepted `WS_EX_LAYERED`.
+            let applied = (unsafe { GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE) }
+                & WS_EX_LAYERED.0 as isize)
+                != 0;
+            if !applied {
+                return;
+            }
+            self.transition_layered_applied = true;
+        }
+        let alpha = (clamped * 255.0).round().clamp(0.0, 255.0) as u8;
+        // SAFETY: Applies temporary alpha to our owned layered HWND.
+        if unsafe { SetLayeredWindowAttributes(self.hwnd, COLORREF(0), alpha, LWA_ALPHA) }.is_err()
+        {
+            self.clear_transition_opacity();
+        }
+    }
+
+    /// Restores full opacity and removes `WS_EX_LAYERED` when owned by transition fade.
+    pub fn clear_transition_opacity(&mut self) {
+        if !self.transition_layered_applied {
+            return;
+        }
+        if !self.hwnd.is_invalid() {
+            // SAFETY: Restores opaque alpha and removes temporary `WS_EX_LAYERED`.
+            unsafe {
+                let _ = SetLayeredWindowAttributes(self.hwnd, COLORREF(0), 255, LWA_ALPHA);
+                let ex_style = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+                SetWindowLongPtrW(
+                    self.hwnd,
+                    GWL_EXSTYLE,
+                    ex_style & !(WS_EX_LAYERED.0 as isize),
+                );
+            }
+        }
+        self.transition_layered_applied = false;
     }
 
     /// Hides the window and immediately releases all Direct2D/GPU surfaces so
     /// tray-only mode retains zero graphics allocations.
     pub fn hide_and_release_surfaces(&mut self) {
-        self.disarm_motion_timer();
-        self.renderer.release_surface();
-        // SAFETY: Hides the owned window handle.
+        // SAFETY: Hides before stripping `WS_EX_LAYERED` so the final frame never flashes opaque.
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
+        // WM_SHOWWINDOW is reentrant when hiding inside the event handler.
+        self.release_hidden_state();
+    }
+
+    fn release_hidden_state(&mut self) {
+        self.mouse_tracking = false;
+        self.cursor = CursorKind::Arrow;
+        self.high_surrogate = None;
+        if std::mem::take(&mut self.pointer_captured) {
+            // SAFETY: Only release capture belonging to this HWND.
+            unsafe {
+                if GetCapture() == self.hwnd {
+                    let _ = ReleaseCapture();
+                }
+            }
+        }
+        self.disarm_motion_timer();
+        self.renderer.release_surface();
+        self.clear_transition_opacity();
+    }
+
+    pub fn set_size_constraints(
+        &mut self,
+        min_width_dip: f32,
+        max_width_dip: f32,
+        max_height_dip: f32,
+    ) {
+        self.config.min_width_dip = min_width_dip.max(1.0);
+        self.config.max_width_dip = max_width_dip.max(self.config.min_width_dip);
+        self.config.max_height_dip = max_height_dip.max(1.0);
     }
 
     pub fn set_size_dip(&mut self, size: DipSize) {
@@ -461,7 +798,7 @@ impl WindowHost {
                 0,
                 px.width.max(1),
                 px.height.max(1),
-                SWP_NOMOVE | SWP_NOZORDER,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
             );
         }
     }
@@ -488,24 +825,327 @@ impl WindowHost {
 
     /// Arms a single demand-driven timer ONLY when animations/debounces are pending.
     pub fn arm_motion_timer(&mut self, interval_ms: u32) {
-        let ms = interval_ms.max(1);
-        // SAFETY: Valid HWND and timer ID; Windows coalesces repeated `SetTimer` calls.
+        self.arm_motion_deadline(
+            Instant::now() + Duration::from_millis(u64::from(interval_ms.max(1))),
+        );
+    }
+
+    pub fn arm_motion_deadline(&mut self, deadline: Instant) {
+        if !self.hwnd.is_invalid() && !is_window_visible_and_not_minimized(self.hwnd) {
+            self.disarm_motion_timer();
+            return;
+        }
+        let now = Instant::now();
+        let deadline = deadline.max(now + Duration::from_millis(1));
+        // SetTimer replaces an existing timer and restarts its countdown. Frequent
+        // input and paints must never postpone the next frame or debounce.
+        if self.motion_deadline.is_some_and(|armed| armed <= deadline) {
+            return;
+        }
+        if MOTION_WINDOWS.with_borrow_mut(|list| {
+            let Some(list) = list else { return false };
+            if let Some((_, at)) = list.iter_mut().find(|(hwnd, _)| *hwnd == self.hwnd) {
+                *at = deadline;
+            } else {
+                list.push((self.hwnd, deadline));
+            }
+            true
+        }) {
+            self.motion_deadline = Some(deadline);
+            return;
+        }
+        let ms = (deadline - now)
+            .as_nanos()
+            .div_ceil(1_000_000)
+            .min(u32::MAX as u128) as u32;
+        // SAFETY: Valid HWND and timer ID on the owning UI thread.
         let id = unsafe { SetTimer(Some(self.hwnd), WM_TIMER_MOTION_ID, ms, None) };
-        self.timer_armed = id != 0;
+        if id != 0 {
+            self.motion_deadline = Some(deadline);
+        }
     }
 
     /// Immediately kills the motion timer when idle so zero wakeups occur.
     pub fn disarm_motion_timer(&mut self) {
-        if self.timer_armed {
+        if self.motion_deadline.take().is_some() {
+            if MOTION_WINDOWS.with_borrow_mut(|list| {
+                let Some(list) = list else { return false };
+                list.retain(|(hwnd, _)| *hwnd != self.hwnd);
+                true
+            }) {
+                return;
+            }
             // SAFETY: Kills the previously armed timer on the owned HWND.
             let _ = unsafe { KillTimer(Some(self.hwnd), WM_TIMER_MOTION_ID) };
-            self.timer_armed = false;
         }
     }
 
     pub fn is_timer_armed(&self) -> bool {
-        self.timer_armed
+        self.motion_deadline.is_some()
     }
+}
+
+fn is_native_window_hwnd(hwnd: HWND) -> bool {
+    if hwnd.is_invalid() {
+        return false;
+    }
+    let mut buf = [0u16; 64];
+    // SAFETY: Queries the class name of `hwnd` into a fixed stack UTF-16 buffer.
+    let len = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
+    if len == 0 {
+        return false;
+    }
+    // SAFETY: `WINDOW_CLASS_NAME` is a valid static null-terminated wide string literal.
+    let expected = unsafe { WINDOW_CLASS_NAME.as_wide() };
+    buf[..len] == *expected
+}
+
+/// Returns `true` when `hwnd` is currently minimized (`IsIconic`).
+pub fn is_window_minimized(hwnd: HWND) -> bool {
+    if hwnd.is_invalid() {
+        return false;
+    }
+    // SAFETY: Read-only Win32 query on a live window handle.
+    unsafe { IsIconic(hwnd).as_bool() }
+}
+
+/// Returns `true` when `hwnd` is visible and not minimized.
+pub fn is_window_visible_and_not_minimized(hwnd: HWND) -> bool {
+    if hwnd.is_invalid() {
+        return false;
+    }
+    // SAFETY: Read-only Win32 queries on a live window handle.
+    unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() }
+}
+
+/// Returns `true` when the current foreground window belongs to this process.
+pub fn is_current_process_foreground() -> bool {
+    // SAFETY: Read-only query of the foreground HWND and its owning PID.
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_invalid() {
+            return false;
+        }
+        let mut pid: u32 = 0;
+        if GetWindowThreadProcessId(fg, Some(&mut pid)) == 0 || pid == 0 {
+            return false;
+        }
+        pid == std::process::id()
+    }
+}
+
+/// Shows/restores `hwnd` and raises it visibly to the front.
+///
+/// Tries plain `SetForegroundWindow` first; only when Windows' foreground lock
+/// blocks activation (e.g. background `WH_KEYBOARD_LL` / HID Predator key or
+/// second-instance wake) does it briefly attach input queues and pulse Z-order
+/// (`HWND_TOPMOST` -> `HWND_NOTOPMOST`, preserving existing topmost windows) so
+/// the window never appears only in the taskbar behind a maximized app and
+/// never remains stuck topmost over dialogs or subwindows.
+pub fn bring_window_to_foreground(hwnd: HWND) {
+    if hwnd.is_invalid() {
+        return;
+    }
+    struct AttachGuard {
+        fg_thread: u32,
+        cur_thread: u32,
+    }
+    impl Drop for AttachGuard {
+        fn drop(&mut self) {
+            // SAFETY: Balances the matching successful `AttachThreadInput(..., true)`.
+            unsafe {
+                let _ = AttachThreadInput(self.fg_thread, self.cur_thread, false);
+            }
+        }
+    }
+
+    let cmd = if is_window_minimized(hwnd) {
+        SW_RESTORE
+    } else {
+        SW_SHOW
+    };
+    // SAFETY: Operates strictly on a valid caller-owned window handle.
+    unsafe {
+        let _ = ShowWindow(hwnd, cmd);
+        let _ = SetForegroundWindow(hwnd);
+        if GetForegroundWindow() == hwnd {
+            return;
+        }
+
+        let is_already_topmost =
+            (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize) != 0;
+        let fg = GetForegroundWindow();
+        let fg_thread = if !fg.is_invalid() {
+            GetWindowThreadProcessId(fg, None)
+        } else {
+            0
+        };
+        let cur_thread = GetCurrentThreadId();
+        let _attach = if fg_thread != 0
+            && fg_thread != cur_thread
+            && AttachThreadInput(fg_thread, cur_thread, true).as_bool()
+        {
+            Some(AttachGuard {
+                fg_thread,
+                cur_thread,
+            })
+        } else {
+            None
+        };
+
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
+        if !is_already_topmost {
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+        }
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        if !is_already_topmost {
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_NOTOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
+/// Arms the one-shot demand-driven motion timer on an owned native window handle.
+/// Returns `false` if the handle is invalid, foreign, destroyed, or currently borrowed.
+pub fn request_motion_tick_for_hwnd(hwnd: HWND, delay_ms: u32) -> bool {
+    if !is_native_window_hwnd(hwnd) {
+        return false;
+    }
+    // SAFETY: `is_native_window_hwnd` confirmed `GWLP_USERDATA` belongs to `WindowCell`.
+    let raw = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut WindowCell;
+    if raw.is_null() {
+        return false;
+    }
+    // SAFETY: Valid `WindowCell` on the owning UI thread until `WM_NCDESTROY` zeroes user data.
+    let cell = unsafe { &*raw };
+    let Ok(mut thunk) = cell.inner.try_borrow_mut() else {
+        return false;
+    };
+    thunk.host.arm_motion_timer(delay_ms);
+    thunk.host.is_timer_armed()
+}
+
+/// Applies temporary transition alpha on an owned native window handle.
+pub fn set_transition_opacity_for_hwnd(hwnd: HWND, opacity: f32) {
+    if !is_native_window_hwnd(hwnd) {
+        return;
+    }
+    // SAFETY: `is_native_window_hwnd` confirmed `GWLP_USERDATA` belongs to `WindowCell`.
+    let raw = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut WindowCell;
+    if raw.is_null() {
+        return;
+    }
+    // SAFETY: Valid `WindowCell` on the owning UI thread until `WM_NCDESTROY`.
+    let cell = unsafe { &*raw };
+    if let Ok(mut thunk) = cell.inner.try_borrow_mut() {
+        thunk.host.set_transition_opacity(opacity);
+    }
+}
+
+/// Applies theme background and DWM backdrop attributes immediately on an owned native window
+/// handle (e.g. before re-showing a window after a Solid ↔ Glass theme switch).
+pub fn set_theme_for_hwnd(hwnd: HWND, solid_bg: Rgba, is_light: bool, backdrop: BackdropMode) {
+    if !is_native_window_hwnd(hwnd) {
+        return;
+    }
+    // SAFETY: `is_native_window_hwnd` confirmed `GWLP_USERDATA` belongs to `WindowCell`.
+    let raw = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut WindowCell;
+    if raw.is_null() {
+        return;
+    }
+    // SAFETY: Valid `WindowCell` on the owning UI thread until `WM_NCDESTROY`.
+    let cell = unsafe { &*raw };
+    if let Ok(mut thunk) = cell.inner.try_borrow_mut() {
+        thunk.host.set_theme(solid_bg, is_light, backdrop);
+    }
+}
+
+/// Updates `WM_GETMINMAXINFO` width/height constraints on an owned native window handle.
+pub fn set_size_constraints_for_hwnd(
+    hwnd: HWND,
+    min_width_dip: f32,
+    max_width_dip: f32,
+    max_height_dip: f32,
+) {
+    if !is_native_window_hwnd(hwnd) {
+        return;
+    }
+    // SAFETY: `is_native_window_hwnd` confirmed `GWLP_USERDATA` belongs to `WindowCell`.
+    let raw = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut WindowCell;
+    if raw.is_null() {
+        return;
+    }
+    // SAFETY: Valid `WindowCell` on the owning UI thread until `WM_NCDESTROY`.
+    let cell = unsafe { &*raw };
+    if let Ok(mut thunk) = cell.inner.try_borrow_mut() {
+        thunk
+            .host
+            .set_size_constraints(min_width_dip, max_width_dip, max_height_dip);
+    }
+}
+
+/// Updates the native Win32 title text on an owned window handle.
+pub fn set_title_for_hwnd(hwnd: HWND, title: &str) {
+    if !is_native_window_hwnd(hwnd) {
+        return;
+    }
+    // SAFETY: `is_native_window_hwnd` confirmed `GWLP_USERDATA` belongs to `WindowCell`.
+    let raw = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut WindowCell;
+    if raw.is_null() {
+        return;
+    }
+    // SAFETY: Valid `WindowCell` on the owning UI thread until `WM_NCDESTROY`.
+    let cell = unsafe { &*raw };
+    if let Ok(mut thunk) = cell.inner.try_borrow_mut() {
+        thunk.host.config.title = title.to_owned();
+    }
+    let wide = HSTRING::from(title);
+    // SAFETY: Valid owned window handle and null-terminated UTF-16 title string.
+    unsafe {
+        let _ = SetWindowTextW(hwnd, PCWSTR(wide.as_ptr()));
+    }
+}
+
+/// Disarms any active motion timer on an owned native window handle.
+pub fn disarm_motion_timer_for_hwnd(hwnd: HWND) {
+    if !is_native_window_hwnd(hwnd) {
+        return;
+    }
+    // SAFETY: `is_native_window_hwnd` confirmed `GWLP_USERDATA` belongs to `WindowCell`.
+    let raw = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut WindowCell;
+    if raw.is_null() {
+        return;
+    }
+    // SAFETY: Valid `WindowCell` on the owning UI thread until `WM_NCDESTROY` zeroes user data.
+    let cell = unsafe { &*raw };
+    if let Ok(mut thunk) = cell.inner.try_borrow_mut() {
+        thunk.host.disarm_motion_timer();
+    }
+}
+
+/// Returns whether the owned native window currently has `WM_TIMER_MOTION_ID` armed.
+pub fn is_motion_timer_armed_for_hwnd(hwnd: HWND) -> bool {
+    if !is_native_window_hwnd(hwnd) {
+        return false;
+    }
+    // SAFETY: `is_native_window_hwnd` confirmed `GWLP_USERDATA` belongs to `WindowCell`.
+    let raw = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut WindowCell;
+    if raw.is_null() {
+        return false;
+    }
+    // SAFETY: Valid `WindowCell` on the owning UI thread until `WM_NCDESTROY` zeroes user data.
+    let cell = unsafe { &*raw };
+    cell.inner
+        .try_borrow()
+        .is_ok_and(|thunk| thunk.host.is_timer_armed())
 }
 
 struct WindowThunk {
@@ -587,7 +1227,7 @@ pub fn create_window(
         dpi: DpiScale::STANDARD,
         renderer: DashboardRenderer::new(backend_mode),
         uia_store,
-        timer_armed: false,
+        motion_deadline: None,
         dwm_applied: false,
         backdrop_report: BackdropApplyReport {
             rounded_corners: false,
@@ -595,6 +1235,11 @@ pub fn create_window(
             material_applied: false,
             fell_back_to_solid: false,
         },
+        mouse_tracking: false,
+        pointer_captured: false,
+        high_surrogate: None,
+        transition_layered_applied: false,
+        cursor: CursorKind::Arrow,
     });
     let thunk = Box::new(WindowCell {
         inner: RefCell::new(WindowThunk { host, handler }),
@@ -602,7 +1247,7 @@ pub fn create_window(
     });
     let raw_thunk = Box::into_raw(thunk);
 
-    let mut style: WINDOW_STYLE =
+    let style: WINDOW_STYLE =
         WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS | WS_SYSMENU | WS_MINIMIZEBOX;
     let mut ex_style: WINDOW_EX_STYLE = if config.show_in_taskbar {
         WS_EX_APPWINDOW
@@ -611,13 +1256,19 @@ pub fn create_window(
     };
     if config.topmost {
         ex_style |= WS_EX_TOPMOST;
+        if !config.show_in_taskbar {
+            // Non-taskbar topmost transient surfaces (e.g. ModeToast) must stay
+            // click-through and non-activating so they never steal focus or interfere
+            // with taskbar auto-hide hover strips.
+            ex_style |= WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
+        }
     }
     let title = HSTRING::from(config.title.as_str());
     let init_px =
         DpiScale::STANDARD.dip_to_px_size(DipSize::new(config.width_dip, config.height_dip));
-    let _ = &mut style;
 
     // SAFETY: `raw_thunk` is transferred to `WM_NCCREATE` and reclaimed strictly in `WM_NCDESTROY`.
+    // Use explicit `(0, 0)` origin because `CW_USEDEFAULT` is invalid for `WS_POPUP`.
     let hwnd = unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         CreateWindowExW(
@@ -625,8 +1276,8 @@ pub fn create_window(
             WINDOW_CLASS_NAME,
             &title,
             style,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
+            0,
+            0,
             init_px.width.max(1),
             init_px.height.max(1),
             None,
@@ -939,6 +1590,12 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
 
     if msg == WM_NCDESTROY {
+        // Destruction can be reentrant while the host is already borrowed.
+        MOTION_WINDOWS.with_borrow_mut(|list| {
+            if let Some(list) = list {
+                list.retain(|(owner, _)| *owner != hwnd);
+            }
+        });
         // SAFETY: Zero `GWLP_USERDATA` immediately so re-entrant calls cannot reach `raw`.
         unsafe {
             (*raw).destroy_pending.set(true);
@@ -1023,12 +1680,17 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 let h = if sizing { pos.cy } else { cur.bottom - cur.top };
                 if w > 0 && h > 0 {
                     let proposed = PxRect::new(left, top, left + w, top + h);
-                    if let Some(work) = monitor_work_area_for_rect(proposed) {
+                    if let Some(work) = effective_work_area_for_rect(proposed) {
                         let clamped = clamp_rect_to_work_area(proposed, work);
                         if clamped.left != left || clamped.top != top {
                             pos.x = clamped.left;
                             pos.y = clamped.top;
                             pos.flags &= !SWP_NOMOVE;
+                        }
+                        if clamped.width() != w || clamped.height() != h {
+                            pos.cx = clamped.width().max(1);
+                            pos.cy = clamped.height().max(1);
+                            pos.flags &= !SWP_NOSIZE;
                         }
                     }
                 }
@@ -1046,7 +1708,7 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         );
         // SAFETY: `lparam` points to Windows-suggested `RECT` for the new monitor DPI.
         let suggested = unsafe { *(lparam.0 as *const RECT) };
-        let clamped = monitor_work_area_for_rect(PxRect::from_win32(suggested))
+        let clamped = effective_work_area_for_rect(PxRect::from_win32(suggested))
             .map_or(PxRect::from_win32(suggested), |work| {
                 clamp_rect_to_work_area(PxRect::from_win32(suggested), work)
             });
@@ -1066,7 +1728,7 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 clamped.top,
                 clamped.width().max(1),
                 clamped.height().max(1),
-                SWP_NOZORDER,
+                SWP_NOZORDER | SWP_NOACTIVATE,
             );
         }
         // Re-read `GWLP_USERDATA` in case `SetWindowPos` triggered synchronous `WM_NCDESTROY`.
@@ -1109,6 +1771,13 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         let thunk = &mut *thunk_guard;
 
         match msg {
+            WM_CREATE => {
+                let dpi = thunk.host.dpi;
+                thunk
+                    .handler
+                    .on_event(&mut thunk.host, WindowEvent::Created { dpi });
+                LRESULT(0)
+            }
             WM_ERASEBKGND => {
                 // Zero-flash erase: fill solid theme background directly; skip erase on Glass.
                 if thunk.host.config.backdrop != BackdropMode::Solid
@@ -1165,10 +1834,8 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             WM_SHOWWINDOW => {
                 if wparam.0 == 0 {
-                    // Hidden: release all GPU/Direct2D surfaces so tray-only mode stays zero-surface.
-                    thunk.host.disarm_motion_timer();
-                    thunk.host.renderer.release_surface();
-                } else {
+                    thunk.host.release_hidden_state();
+                } else if !thunk.host.dwm_applied {
                     thunk.host.backdrop_report = apply_dwm_attributes(
                         hwnd,
                         thunk.host.config.backdrop,
@@ -1185,9 +1852,34 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 mmi.ptMinTrackSize.x = dpi.dip_to_px_x(thunk.host.config.min_width_dip).max(1);
                 mmi.ptMaxTrackSize.x = dpi.dip_to_px_x(thunk.host.config.max_width_dip).max(1);
                 mmi.ptMaxTrackSize.y = dpi.dip_to_px_y(thunk.host.config.max_height_dip).max(1);
+                let mut wr = RECT::default();
+                // SAFETY: Queries current bounds to constrain maximize rect within auto-hide-safe work area.
+                if unsafe { GetWindowRect(hwnd, &mut wr).is_ok() }
+                    && let Some(work) = effective_work_area_for_rect(PxRect::from_win32(wr))
+                {
+                    mmi.ptMaxPosition.x = work.left;
+                    mmi.ptMaxPosition.y = work.top;
+                    mmi.ptMaxSize.x = work.width().max(1);
+                    mmi.ptMaxSize.y = work.height().max(1);
+                    mmi.ptMaxTrackSize.x = mmi.ptMaxTrackSize.x.min(work.width().max(1));
+                    mmi.ptMaxTrackSize.y = mmi.ptMaxTrackSize.y.min(work.height().max(1));
+                }
+                LRESULT(0)
+            }
+            WM_MOVE => {
+                let mut rect = RECT::default();
+                // SAFETY: Query the same physical screen origin used to build the UIA tree.
+                if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok()
+                    && let Ok(mut store) = thunk.host.uia_store.lock()
+                {
+                    store.move_to(rect.left, rect.top);
+                }
                 LRESULT(0)
             }
             WM_SIZE => {
+                if wparam.0 == SIZE_MINIMIZED as usize {
+                    thunk.host.disarm_motion_timer();
+                }
                 let size_px = PxSize {
                     width: (lparam.0 & 0xFFFF) as u16 as i32,
                     height: ((lparam.0 >> 16) & 0xFFFF) as u16 as i32,
@@ -1197,6 +1889,12 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 thunk
                     .handler
                     .on_event(&mut thunk.host, WindowEvent::Resized { size_px, dpi });
+                LRESULT(0)
+            }
+            WM_SETTINGCHANGE if wparam.0 == SPI_SETCLIENTAREAANIMATION.0 as usize => {
+                thunk
+                    .handler
+                    .on_event(&mut thunk.host, WindowEvent::ThemeChanged);
                 LRESULT(0)
             }
             WM_DWMCOMPOSITIONCHANGED | WM_THEMECHANGED => {
@@ -1214,10 +1912,14 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             WM_ACTIVATE => {
                 let active = (wparam.0 & 0xFFFF) != 0;
+                if !active {
+                    thunk.host.high_surrogate = None;
+                }
                 thunk
                     .handler
                     .on_event(&mut thunk.host, WindowEvent::Activated { active });
-                LRESULT(0)
+                // SAFETY: Default activation assigns keyboard focus to the active HWND.
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
             }
             WM_CLOSE => {
                 thunk
@@ -1226,22 +1928,70 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 LRESULT(0)
             }
             WM_DESTROY => {
+                thunk.host.mouse_tracking = false;
+                if thunk.host.pointer_captured {
+                    thunk.host.pointer_captured = false;
+                    // SAFETY: Releases capture only if this HWND currently holds it.
+                    unsafe {
+                        if GetCapture() == hwnd {
+                            let _ = ReleaseCapture();
+                        }
+                    }
+                }
                 thunk.host.disarm_motion_timer();
                 thunk.host.renderer.release_all();
                 LRESULT(0)
             }
+            WM_MOUSEACTIVATE => {
+                // SAFETY: Reads ex-style bit to preserve non-activating transient windows.
+                let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+                if (ex_style & WS_EX_NOACTIVATE.0 as isize) != 0 {
+                    LRESULT(MA_NOACTIVATE as isize)
+                } else {
+                    // SAFETY: Standard mouse activation for interactive windows.
+                    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+                }
+            }
             WM_TIMER if wparam.0 == WM_TIMER_MOTION_ID => {
+                // KillTimer does not remove an already queued WM_TIMER.
+                if !thunk.host.is_timer_armed() {
+                    return LRESULT(0);
+                }
+                // Strictly one-shot: kill before dispatch so idle windows or early returns
+                // never retain a repeating Win32 timer.
+                thunk.host.disarm_motion_timer();
                 thunk
                     .handler
                     .on_event(&mut thunk.host, WindowEvent::MotionTick);
                 LRESULT(0)
             }
+            WM_NCHITTEST => {
+                let mut pt = POINT {
+                    x: loword(lparam.0),
+                    y: hiword(lparam.0),
+                };
+                // SAFETY: `hwnd` is live and `pt` is a valid stack `POINT`.
+                if unsafe { ScreenToClient(hwnd, &mut pt).as_bool() } {
+                    let size_px = thunk.host.client_size_px();
+                    if pt.x >= 0 && pt.y >= 0 && pt.x < size_px.width && pt.y < size_px.height {
+                        let dpi = thunk.host.dpi;
+                        let dip_pt = DipPoint::new(dpi.px_to_dip_x(pt.x), dpi.px_to_dip_y(pt.y));
+                        if thunk.handler.is_title_bar_drag_hit(dip_pt) {
+                            return LRESULT(HTCAPTION as isize);
+                        }
+                    }
+                }
+                // SAFETY: Non-drag client regions fall through to `DefWindowProcW` (`HTCLIENT`).
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            }
             WM_SETCURSOR => {
                 if (lparam.0 & 0xFFFF) as u32 == HTCLIENT {
-                    // SAFETY: Explicitly assigns standard arrow cursor inside the client area
-                    // so Windows clears the launch `IDC_APPSTARTING` busy pointer.
+                    let cursor_id = thunk.host.cursor.to_win32_id();
+                    // SAFETY: Explicitly assigns arrow, I-beam, or hand pointer inside the
+                    // client area so Windows clears the launch `IDC_APPSTARTING` busy pointer
+                    // and switches cleanly over editable inputs, buttons, and dropdowns.
                     unsafe {
-                        if let Ok(cursor) = LoadCursorW(None, IDC_ARROW) {
+                        if let Ok(cursor) = LoadCursorW(None, cursor_id) {
                             let _ = SetCursor(Some(cursor));
                         }
                     }
@@ -1252,6 +2002,18 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 }
             }
             WM_MOUSEMOVE => {
+                if !thunk.host.mouse_tracking {
+                    let mut tme = TRACKMOUSEEVENT {
+                        cbSize: core::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    // SAFETY: Registers one-shot `WM_MOUSELEAVE` notification for this live HWND.
+                    if unsafe { TrackMouseEvent(&mut tme).is_ok() } {
+                        thunk.host.mouse_tracking = true;
+                    }
+                }
                 let dpi = thunk.host.dpi;
                 let pt = DipPoint::new(
                     dpi.px_to_dip_x(loword(lparam.0)),
@@ -1262,7 +2024,25 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     .on_event(&mut thunk.host, WindowEvent::PointerMove { pt });
                 LRESULT(0)
             }
+            WM_MOUSELEAVE => {
+                thunk.host.mouse_tracking = false;
+                if !thunk.host.pointer_captured {
+                    thunk.handler.on_event(
+                        &mut thunk.host,
+                        WindowEvent::PointerMove {
+                            pt: POINTER_LEAVE_SENTINEL,
+                        },
+                    );
+                }
+                LRESULT(0)
+            }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                // Capture mouse so slider/scrollbar/color-wheel drags stay smooth outside bounds.
+                thunk.host.pointer_captured = true;
+                // SAFETY: Valid live HWND capturing pointer during left-button drag.
+                unsafe {
+                    let _ = SetCapture(hwnd);
+                }
                 let dpi = thunk.host.dpi;
                 let pt = DipPoint::new(
                     dpi.px_to_dip_x(loword(lparam.0)),
@@ -1279,6 +2059,15 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 LRESULT(0)
             }
             WM_LBUTTONUP => {
+                if thunk.host.pointer_captured {
+                    thunk.host.pointer_captured = false;
+                    // SAFETY: Releases capture cleanly before delivering `PointerUp`.
+                    unsafe {
+                        if GetCapture() == hwnd {
+                            let _ = ReleaseCapture();
+                        }
+                    }
+                }
                 let dpi = thunk.host.dpi;
                 let pt = DipPoint::new(
                     dpi.px_to_dip_x(loword(lparam.0)),
@@ -1289,6 +2078,42 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     WindowEvent::PointerUp {
                         pt,
                         button: MouseButton::Left,
+                    },
+                );
+                LRESULT(0)
+            }
+            WM_CAPTURECHANGED => {
+                if thunk.host.pointer_captured && lparam.0 != (hwnd.0 as isize) {
+                    thunk.host.pointer_captured = false;
+                    thunk.handler.on_event(&mut thunk.host, WindowEvent::PointerCancelled);
+                }
+                LRESULT(0)
+            }
+            WM_CANCELMODE => {
+                if thunk.host.pointer_captured {
+                    thunk.host.pointer_captured = false;
+                    // SAFETY: Releases capture on OS cancel mode (e.g. modal dialog / Alt+Tab).
+                    unsafe {
+                        if GetCapture() == hwnd {
+                            let _ = ReleaseCapture();
+                        }
+                    }
+                    thunk.handler.on_event(&mut thunk.host, WindowEvent::PointerCancelled);
+                }
+                LRESULT(0)
+            }
+            WM_RBUTTONDOWN => {
+                let dpi = thunk.host.dpi;
+                let pt = DipPoint::new(
+                    dpi.px_to_dip_x(loword(lparam.0)),
+                    dpi.px_to_dip_y(hiword(lparam.0)),
+                );
+                thunk.handler.on_event(
+                    &mut thunk.host,
+                    WindowEvent::PointerDown {
+                        pt,
+                        button: MouseButton::Right,
+                        double_click: false,
                     },
                 );
                 LRESULT(0)
@@ -1352,7 +2177,19 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 LRESULT(0)
             }
             WM_CHAR => {
-                if let Some(ch) = char::from_u32(wparam.0 as u32) {
+                let unit = wparam.0 as u16;
+                let high = thunk.host.high_surrogate.take();
+                let ch = match unit {
+                    0xd800..=0xdbff => {
+                        thunk.host.high_surrogate = Some(unit);
+                        None
+                    }
+                    0xdc00..=0xdfff => high.and_then(|hi| {
+                        char::decode_utf16([hi, unit]).next()?.ok()
+                    }),
+                    _ => char::from_u32(u32::from(unit)),
+                };
+                if let Some(ch) = ch {
                     thunk
                         .handler
                         .on_event(&mut thunk.host, WindowEvent::TextChar { ch });
@@ -1370,9 +2207,14 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 if let Some(caret) = thunk.handler.ime_caret_rect() {
                     update_ime_position(hwnd, caret, thunk.host.dpi);
                 }
+                let mut remaining = lparam;
                 if (lparam.0 as u32 & GCS_RESULTSTR.0) != 0
                     && let Some(text) = read_ime_string(hwnd, GCS_RESULTSTR)
                 {
+                    // Consume the committed string exactly once. Default handling
+                    // would turn the same result into WM_IME_CHAR / WM_CHAR.
+                    remaining.0 &= !(GCS_RESULTSTR.0 as isize);
+                    thunk.host.high_surrogate = None;
                     thunk.handler.on_event(
                         &mut thunk.host,
                         WindowEvent::ImeComposition {
@@ -1392,16 +2234,26 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         },
                     );
                 }
-                // SAFETY: Let IMM32 continue standard TSF/composition handling.
-                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+                if remaining.0 == 0 && lparam.0 != 0 {
+                    return LRESULT(0);
+                }
+                // SAFETY: Let IMM32 manage pending composition and cancellation.
+                unsafe { DefWindowProcW(hwnd, msg, wparam, remaining) }
             }
             WM_IME_ENDCOMPOSITION => {
                 thunk.handler.on_event(&mut thunk.host, WindowEvent::ImeEnd);
                 // SAFETY: Standard cleanup in `DefWindowProcW`.
                 unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
             }
-            // SAFETY: Unhandled messages forward directly to `DefWindowProcW`.
-            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+            _ => {
+                // Default processing can run a modal move loop or synchronously send
+                // WM_CLOSE, WM_MOVE, WM_SIZE and WM_CHAR. Let those messages dispatch
+                // normally, even if they destroy the window before this call returns.
+                drop(thunk_guard);
+                drop(_destroy_guard);
+                // SAFETY: No outstanding borrow or deferred access to the window cell.
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            }
         }
     }
 }
@@ -1424,6 +2276,49 @@ mod tests {
         let a = is_glass_backdrop_supported();
         let b = is_glass_backdrop_supported();
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn mica_alt_maps_to_tabbedwindow_and_uses_extended_frame_margins() {
+        assert_eq!(dwm_system_backdrop_type(BackdropMode::Solid), DWMSBT_NONE.0);
+        assert_eq!(
+            dwm_system_backdrop_type(BackdropMode::GlassAcrylic),
+            DWMSBT_TRANSIENTWINDOW.0
+        );
+        assert_eq!(
+            dwm_system_backdrop_type(BackdropMode::Mica),
+            DWMSBT_MAINWINDOW.0
+        );
+        assert_eq!(
+            dwm_system_backdrop_type(BackdropMode::MicaAlt),
+            DWMSBT_TABBEDWINDOW.0
+        );
+        assert_eq!(DWMSBT_TABBEDWINDOW.0, 4);
+
+        let solid = backdrop_margins(BackdropMode::Solid);
+        assert_eq!(
+            (
+                solid.cxLeftWidth,
+                solid.cxRightWidth,
+                solid.cyTopHeight,
+                solid.cyBottomHeight
+            ),
+            (0, 0, 0, 1)
+        );
+        let mica_alt = backdrop_margins(BackdropMode::MicaAlt);
+        assert_eq!(
+            (
+                mica_alt.cxLeftWidth,
+                mica_alt.cxRightWidth,
+                mica_alt.cyTopHeight,
+                mica_alt.cyBottomHeight
+            ),
+            (-1, -1, -1, -1)
+        );
+
+        let invalid = apply_dwm_attributes(HWND::default(), BackdropMode::MicaAlt, false);
+        assert!(!invalid.material_applied);
+        assert!(invalid.fell_back_to_solid);
     }
 
     #[test]
@@ -1470,5 +2365,353 @@ mod tests {
         );
         // SAFETY: Queries cleared user-data slot on destroyed HWND (returns 0 if invalid).
         assert_eq!(unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) }, 0);
+    }
+
+    #[test]
+    fn system_close_reaches_handler_without_destroying_window() {
+        use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
+            SC_CLOSE, SendMessageW, WM_SYSCOMMAND,
+        };
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct CloseHandler(Arc<AtomicBool>);
+        impl WindowEventHandler for CloseHandler {
+            fn on_event(&mut self, _host: &mut WindowHost, event: WindowEvent) {
+                if event == WindowEvent::CloseRequested {
+                    self.0.store(true, Ordering::SeqCst);
+                }
+            }
+        }
+        let closed = Arc::new(AtomicBool::new(false));
+        let hwnd = create_window(
+            WindowConfig::default(),
+            RendererBackendMode::Software,
+            Box::new(CloseHandler(Arc::clone(&closed))),
+        )
+        .unwrap();
+        // SAFETY: Exercise the native system-menu close path on our own HWND.
+        unsafe {
+            let _ = SendMessageW(hwnd, WM_SYSCOMMAND, Some(WPARAM(SC_CLOSE as usize)), None);
+            let _ = DestroyWindow(hwnd);
+        }
+        assert!(closed.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn initial_glass_fade_does_not_install_layered_style_before_show() {
+        struct EmptyHandler;
+        impl WindowEventHandler for EmptyHandler {
+            fn on_event(&mut self, _host: &mut WindowHost, _event: WindowEvent) {}
+        }
+        let hwnd = create_window(
+            WindowConfig {
+                backdrop: BackdropMode::GlassAcrylic,
+                ..Default::default()
+            },
+            RendererBackendMode::Software,
+            Box::new(EmptyHandler),
+        )
+        .unwrap();
+        set_transition_opacity_for_hwnd(hwnd, 0.65);
+        // SAFETY: Read the ex-style of our newly created, still-hidden HWND.
+        let style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+        // SAFETY: Release the test HWND.
+        unsafe { let _ = DestroyWindow(hwnd); }
+        assert_eq!(style & WS_EX_LAYERED.0 as isize, 0);
+    }
+
+    #[test]
+    fn shared_motion_pump_dispatches_only_due_windows_and_cancels_on_destroy() {
+        struct Empty;
+        impl WindowEventHandler for Empty {
+            fn on_event(&mut self, _: &mut WindowHost, _: WindowEvent) {}
+        }
+        let pump = MotionPump::install();
+        let window = || {
+            create_window(
+                WindowConfig::default(),
+                RendererBackendMode::Software,
+                Box::new(Empty),
+            )
+            .unwrap()
+        };
+        let first = window();
+        let second = window();
+        // Hidden windows must refuse motion timer arming.
+        assert!(!request_motion_tick_for_hwnd(first, 15));
+        // SAFETY: Shows owned test windows without stealing focus.
+        unsafe {
+            let _ = ShowWindow(first, SW_SHOWNOACTIVATE);
+            let _ = ShowWindow(second, SW_SHOWNOACTIVATE);
+        }
+        assert!(request_motion_tick_for_hwnd(first, 15));
+        let due = pump.deadline().unwrap();
+        assert!(request_motion_tick_for_hwnd(first, 80));
+        assert!(request_motion_tick_for_hwnd(second, 100));
+        assert_eq!(pump.deadline(), Some(due));
+        pump.dispatch_due(due);
+        assert!(!is_motion_timer_armed_for_hwnd(first));
+        assert!(is_motion_timer_armed_for_hwnd(second));
+        // SAFETY: Both HWNDs are owned by this test on the calling thread.
+        unsafe {
+            let _ = DestroyWindow(first);
+            let _ = DestroyWindow(second);
+        }
+        assert!(pump.deadline().is_none());
+    }
+
+    #[test]
+    fn motion_timer_is_strictly_one_shot_and_cleared_after_tick() {
+        use preysense_platform::windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct OneShotHandler {
+            ticks: Arc<AtomicUsize>,
+        }
+        impl WindowEventHandler for OneShotHandler {
+            fn on_event(&mut self, _host: &mut WindowHost, event: WindowEvent) {
+                if matches!(event, WindowEvent::MotionTick) {
+                    self.ticks.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let hwnd = create_window(
+            WindowConfig::default(),
+            RendererBackendMode::Software,
+            Box::new(OneShotHandler {
+                ticks: Arc::clone(&ticks),
+            }),
+        )
+        .expect("window creation should succeed");
+
+        assert!(!is_motion_timer_armed_for_hwnd(hwnd));
+        // Hidden windows must refuse motion timer arming.
+        assert!(!request_motion_tick_for_hwnd(hwnd, 25));
+        // SAFETY: Shows owned test window without stealing focus.
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        assert!(request_motion_tick_for_hwnd(hwnd, 25));
+        assert!(is_motion_timer_armed_for_hwnd(hwnd));
+        let deadline = || {
+            // SAFETY: The test owns this window and reads its state between callbacks.
+            let cell = unsafe { &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowCell) };
+            cell.inner.borrow().host.motion_deadline
+        };
+        let first = deadline();
+        assert!(request_motion_tick_for_hwnd(hwnd, 500));
+        assert_eq!(deadline(), first, "a later frame request must not restart the timer");
+
+        // SAFETY: Dispatches the motion timer message synchronously to our owned test HWND.
+        unsafe {
+            let _ = SendMessageW(
+                hwnd,
+                WM_TIMER,
+                Some(WPARAM(WM_TIMER_MOTION_ID)),
+                Some(LPARAM(0)),
+            );
+        }
+        assert_eq!(ticks.load(Ordering::SeqCst), 1);
+        assert!(
+            !is_motion_timer_armed_for_hwnd(hwnd),
+            "one-shot WM_TIMER_MOTION_ID must be killed when handler does not re-arm"
+        );
+
+        // SAFETY: A second queued WM_TIMER can arrive even after KillTimer.
+        unsafe {
+            let _ = SendMessageW(hwnd, WM_TIMER, Some(WPARAM(WM_TIMER_MOTION_ID)), None);
+            let _ = DestroyWindow(hwnd);
+        }
+        assert_eq!(ticks.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn create_window_dispatches_created_event_with_dpi() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        struct CreatedHandler {
+            created_dpi_x: Arc<AtomicU32>,
+        }
+        impl WindowEventHandler for CreatedHandler {
+            fn on_event(&mut self, _host: &mut WindowHost, event: WindowEvent) {
+                if let WindowEvent::Created { dpi } = event {
+                    self.created_dpi_x.store(dpi.dpi_x, Ordering::SeqCst);
+                }
+            }
+        }
+
+        let created_dpi_x = Arc::new(AtomicU32::new(0));
+        let hwnd = create_window(
+            WindowConfig::default(),
+            RendererBackendMode::Software,
+            Box::new(CreatedHandler {
+                created_dpi_x: Arc::clone(&created_dpi_x),
+            }),
+        )
+        .expect("window creation should succeed");
+
+        assert!(
+            created_dpi_x.load(Ordering::SeqCst) > 0,
+            "WM_CREATE must dispatch WindowEvent::Created so handlers bind UIA callbacks"
+        );
+
+        // SAFETY: Cleans up the owned test window.
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn bring_window_to_foreground_shows_without_leaving_sticky_topmost() {
+        use preysense_platform::windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+
+        struct NoopHandler;
+        impl WindowEventHandler for NoopHandler {
+            fn on_event(&mut self, _host: &mut WindowHost, _event: WindowEvent) {}
+        }
+
+        let hwnd = create_window(
+            WindowConfig::default(),
+            RendererBackendMode::Software,
+            Box::new(NoopHandler),
+        )
+        .expect("window creation should succeed");
+
+        bring_window_to_foreground(hwnd);
+        // SAFETY: Read-only Win32 queries on our owned live test HWND.
+        unsafe {
+            assert!(IsWindowVisible(hwnd).as_bool());
+            let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            assert_eq!(
+                ex_style & WS_EX_TOPMOST.0 as isize,
+                0,
+                "bring_window_to_foreground must not leave non-topmost windows stuck WS_EX_TOPMOST"
+            );
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn autohide_taskbar_inset_reserves_edge_margin_without_shrinking_docked_work_area() {
+        let monitor = PxRect::new(0, 0, 1920, 1080);
+        let tb_bottom = PxRect::new(0, 1078, 1920, 1080);
+        // Auto-hide active: rcWork == rcMonitor -> reserve 2px at bottom edge.
+        let autohide_work = apply_autohide_taskbar_inset(monitor, monitor, ABE_BOTTOM, tb_bottom);
+        assert_eq!(autohide_work.bottom, 1080 - AUTOHIDE_TASKBAR_MARGIN_PX);
+        assert_eq!(autohide_work.top, 0);
+
+        // Normal docked taskbar: rcWork already stops at 1032 -> untouched.
+        let docked_work = PxRect::new(0, 0, 1920, 1032);
+        assert_eq!(
+            apply_autohide_taskbar_inset(docked_work, monitor, ABE_BOTTOM, tb_bottom),
+            docked_work
+        );
+
+        // Auto-hide on top/left/right edges reserves 2px on the matching edge.
+        assert_eq!(
+            apply_autohide_taskbar_inset(monitor, monitor, ABE_TOP, PxRect::new(0, 0, 1920, 2)).top,
+            AUTOHIDE_TASKBAR_MARGIN_PX
+        );
+        assert_eq!(
+            apply_autohide_taskbar_inset(monitor, monitor, ABE_LEFT, PxRect::new(0, 0, 2, 1080))
+                .left,
+            AUTOHIDE_TASKBAR_MARGIN_PX
+        );
+        assert_eq!(
+            apply_autohide_taskbar_inset(
+                monitor,
+                monitor,
+                ABE_RIGHT,
+                PxRect::new(1918, 0, 1920, 1080)
+            )
+            .right,
+            1920 - AUTOHIDE_TASKBAR_MARGIN_PX
+        );
+    }
+
+    #[test]
+    fn topmost_tool_window_sets_noactivate_transparent_and_rejects_mouse_activation() {
+        use preysense_platform::windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+
+        struct NoopHandler;
+        impl WindowEventHandler for NoopHandler {
+            fn on_event(&mut self, _host: &mut WindowHost, _event: WindowEvent) {}
+        }
+
+        let hwnd = create_window(
+            WindowConfig {
+                show_in_taskbar: false,
+                topmost: true,
+                ..WindowConfig::default()
+            },
+            RendererBackendMode::Software,
+            Box::new(NoopHandler),
+        )
+        .expect("toast window creation should succeed");
+
+        // SAFETY: Read-only ex-style query and `WM_MOUSEACTIVATE` check on owned test HWND.
+        unsafe {
+            let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            assert_ne!(ex_style & WS_EX_TOOLWINDOW.0 as isize, 0);
+            assert_ne!(ex_style & WS_EX_TOPMOST.0 as isize, 0);
+            assert_ne!(ex_style & WS_EX_NOACTIVATE.0 as isize, 0);
+            assert_ne!(ex_style & WS_EX_TRANSPARENT.0 as isize, 0);
+            let ma = SendMessageW(hwnd, WM_MOUSEACTIVATE, Some(WPARAM(0)), Some(LPARAM(0)));
+            assert_eq!(ma.0, MA_NOACTIVATE as isize);
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn mouse_leave_and_capture_changed_clear_hover_and_end_active_drag() {
+        use preysense_platform::windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+
+        struct PointerRecorder {
+            events: Arc<Mutex<Vec<WindowEvent>>>,
+        }
+        impl WindowEventHandler for PointerRecorder {
+            fn on_event(&mut self, _host: &mut WindowHost, event: WindowEvent) {
+                if matches!(
+                    event,
+                    WindowEvent::PointerMove { .. }
+                        | WindowEvent::PointerDown { .. }
+                        | WindowEvent::PointerUp { .. }
+                        | WindowEvent::PointerCancelled
+                ) {
+                    self.events.lock().unwrap().push(event);
+                }
+            }
+        }
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let hwnd = create_window(
+            WindowConfig::default(),
+            RendererBackendMode::Software,
+            Box::new(PointerRecorder {
+                events: Arc::clone(&events),
+            }),
+        )
+        .expect("window creation should succeed");
+
+        // SAFETY: Sends synthetic pointer messages to our owned test HWND.
+        unsafe {
+            let _ = SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(LPARAM(0x0010_0010)));
+            let _ = SendMessageW(hwnd, WM_MOUSELEAVE, Some(WPARAM(0)), Some(LPARAM(0)));
+            // Losing capture must never look like a release at the minimum slider position.
+            let _ = SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(0)), Some(LPARAM(0x0010_0010)));
+            let _ = SendMessageW(hwnd, WM_CAPTURECHANGED, Some(WPARAM(0)), Some(LPARAM(0)));
+            let _ = SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(0)), Some(LPARAM(0x0010_0010)));
+            let _ = SendMessageW(hwnd, WM_CANCELMODE, Some(WPARAM(0)), Some(LPARAM(0)));
+            let _ = SendMessageW(hwnd, WM_RBUTTONDOWN, Some(WPARAM(0)), Some(LPARAM(0x0012_0014)));
+            let _ = DestroyWindow(hwnd);
+        }
+
+        let log = events.lock().unwrap();
+        assert!(log.iter().any(|e| matches!(e, WindowEvent::PointerMove { pt } if *pt == POINTER_LEAVE_SENTINEL)));
+        assert_eq!(log.iter().filter(|e| matches!(e, WindowEvent::PointerCancelled)).count(), 2);
+        assert!(!log.iter().any(|e| matches!(e, WindowEvent::PointerUp { .. })));
+        assert!(log.iter().any(|e| matches!(e, WindowEvent::PointerDown { button: MouseButton::Right, double_click: false, .. })));
     }
 }

@@ -36,6 +36,33 @@ impl ColorWheel {
         (rect.width.min(rect.height) * 0.5 - Self::WHEEL_INSET).max(1.0)
     }
 
+    /// Canonical circular hit test including thumb radius and 4 DIP grab tolerance.
+    pub fn hit_test(rect: DipRect, pt: DipPoint) -> bool {
+        let dx = pt.x - rect.center_x();
+        let dy = pt.y - rect.center_y();
+        let hit_r = Self::radius(rect) + Self::THUMB_RADIUS + 4.0;
+        dx * dx + dy * dy <= hit_r * hit_r
+    }
+
+    /// Draws the HSV wheel bitmap, 2 DIP outer ring, and draggable thumb.
+    pub fn draw(
+        &self,
+        canvas: &mut Canvas<'_>,
+        rect: DipRect,
+        theme: &ThemeTokens,
+    ) -> Result<(), RenderError> {
+        let rad = Self::radius(rect);
+        canvas.draw_color_wheel(rect, rad)?;
+        canvas.stroke_ellipse(
+            DipPoint::new(rect.center_x(), rect.center_y()),
+            rad,
+            rad,
+            theme.border_main,
+            2.0,
+        )?;
+        self.draw_thumb(canvas, rect)
+    }
+
     pub fn pick_at(&mut self, rect: DipRect, pt: DipPoint, commit: bool) -> Rgba {
         let cx = rect.center_x();
         let cy = rect.center_y();
@@ -96,6 +123,18 @@ impl ColorWheel {
             1.5,
         )
     }
+}
+
+/// Draws a rounded color preview swatch with the standard theme border.
+pub fn draw_color_swatch(
+    canvas: &mut Canvas<'_>,
+    rect: DipRect,
+    color: Rgba,
+    radius: f32,
+    theme: &ThemeTokens,
+) -> Result<(), RenderError> {
+    canvas.fill_rounded_rect(rect, radius, color)?;
+    canvas.stroke_rounded_rect(rect, radius, theme.border_main, 1.0)
 }
 
 /// Named color swatch entry.

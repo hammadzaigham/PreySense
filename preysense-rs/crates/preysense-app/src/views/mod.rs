@@ -61,21 +61,21 @@ mod tests {
             ViewCase {
                 id: WindowSurfaceId::Personalization,
                 width_dip: 460,
-                show_in_taskbar: false,
+                show_in_taskbar: true,
                 automation_id: "Personalization.Window",
                 view: Box::new(PersonalizationView::default()),
             },
             ViewCase {
                 id: WindowSurfaceId::CustomTheme,
                 width_dip: 460,
-                show_in_taskbar: false,
+                show_in_taskbar: true,
                 automation_id: "CustomTheme.Window",
                 view: Box::new(CustomThemeView::default()),
             },
             ViewCase {
                 id: WindowSurfaceId::Hotkeys,
                 width_dip: 510,
-                show_in_taskbar: false,
+                show_in_taskbar: true,
                 automation_id: "Hotkeys.Window",
                 view: Box::new(HotkeysView::default()),
             },
@@ -110,7 +110,7 @@ mod tests {
             ViewCase {
                 id: WindowSurfaceId::Diagnostics,
                 width_dip: 620,
-                show_in_taskbar: false,
+                show_in_taskbar: true,
                 automation_id: "Diagnostics.Window",
                 view: Box::new(DiagnosticsWindowView::default()),
             },

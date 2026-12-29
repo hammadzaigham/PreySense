@@ -448,6 +448,9 @@ pub fn dpi_for_window(hwnd: HWND) -> DpiScale {
     DpiScale::uniform(dpi)
 }
 
+/// Capped software animation cadence (60 Hz) avoiding excessive WARP CPU rasterization.
+pub const MOTION_FRAME_HZ: u32 = 60;
+
 /// Queries effective DPI for a monitor handle, falling back to `96`.
 pub fn dpi_for_monitor(monitor: HMONITOR) -> DpiScale {
     if monitor.is_invalid() {

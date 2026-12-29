@@ -462,6 +462,7 @@ impl UnifiedLightingEngine {
         F: FnMut() -> Result<Box<dyn AudioSpectrum>, String> + Send + 'static,
     {
         self.audio_factory = Some(Box::new(factory));
+        self.owned_audio = None;
         self.retry_audio_at = 0.0;
         self.reconcile_lazy_resources();
     }
@@ -527,6 +528,8 @@ impl UnifiedLightingEngine {
             1.0
         };
         self.settings.zone_count = self.settings.zone_count.clamp(1, 16);
+        self.overlay_settings.speed = self.settings.speed;
+        self.overlay_settings.zone_count = self.settings.zone_count;
     }
 
     pub fn overlay_settings(&self) -> &EffectSettings {
@@ -545,6 +548,9 @@ impl UnifiedLightingEngine {
 
     pub fn set_brightness_percent(&mut self, percent: u8) {
         self.brightness_percent = percent.min(100);
+        if self.screen_fps() == 0 {
+            self.release_screen();
+        }
     }
 
     pub fn target_fps(&self) -> u32 {
@@ -576,6 +582,11 @@ impl UnifiedLightingEngine {
 
     pub fn is_idle_dimmed(&self) -> bool {
         self.is_idle_dimmed
+    }
+
+    /// Engine clock used by [`EngineTickOutcome::min_next_retry_at`].
+    pub fn clock_seconds(&self) -> f64 {
+        self.clock_seconds
     }
 
     pub fn set_idle_dimmed(&mut self, dimmed: bool) {
@@ -627,6 +638,10 @@ impl UnifiedLightingEngine {
         self.last_error.as_deref()
     }
 
+    pub fn take_last_error(&mut self) -> Option<String> {
+        self.last_error.take()
+    }
+
     pub fn add_sink(&mut self, sink: Box<dyn LightingTransportSink>, config: EngineSinkConfig) {
         let id = sink.device_id();
         self.sinks.retain(|s| s.delivery.id != id);
@@ -652,6 +667,15 @@ impl UnifiedLightingEngine {
             .map(|s| s.delivery.health())
     }
 
+    /// Last frame accepted by this device, excluding queued, failed and invalidated writes.
+    pub fn delivered_frame(&self, device_id: &str) -> Option<(&[Rgb; FRAME_CELL_COUNT], u8)> {
+        let sink = self.sinks.iter().find(|s| s.delivery.id == device_id)?;
+        match sink.last.as_ref()? {
+            Output::Frame(cells, brightness) => Some((cells, *brightness)),
+            _ => None,
+        }
+    }
+
     pub fn sink_count(&self) -> usize {
         self.sinks.len()
     }
@@ -662,6 +686,17 @@ impl UnifiedLightingEngine {
             entry.invalidate();
             self.reconcile_lazy_resources();
         }
+    }
+
+    /// Removes a sink's independent effect so a reconfiguration can keep its instance
+    /// and phase. Follow with `set_sink_config`.
+    pub fn take_sink_software_effect(&mut self, device_id: &str) -> Option<Box<dyn Effect>> {
+        self.sinks
+            .iter_mut()
+            .find(|s| s.delivery.id == device_id)?
+            .config
+            .software_effect
+            .take()
     }
 
     pub fn invalidate_all_sinks(&mut self) {
@@ -758,7 +793,7 @@ impl UnifiedLightingEngine {
         {
             let screen_fps = self.screen_fps();
             if screen_fps == 0 {
-                return fps.min(ScreenGrid::MAX_FPS);
+                return 1;
             }
             return if self.screen.as_ref().is_some_and(|s| s.is_still()) {
                 ScreenGrid::STILL_FPS.min(screen_fps)
@@ -828,6 +863,14 @@ impl UnifiedLightingEngine {
             .screen
             .as_ref()
             .or_else(|| self.screen_factory.as_ref().map(|_| &self.dark_screen));
+
+        // Keep overlay speed and zone_count synchronized even if callers mutated settings_mut().
+        self.overlay_settings.speed = if self.settings.speed.is_finite() {
+            self.settings.speed.clamp(0.1, 10.0)
+        } else {
+            1.0
+        };
+        self.overlay_settings.zone_count = self.settings.zone_count.clamp(1, 16);
 
         self.working_frame.fill(RGB_BLACK);
         if !self.is_idle_dimmed {
@@ -1034,12 +1077,7 @@ impl UnifiedLightingEngine {
             }
         }
 
-        let has_continuous = self.has_any_continuous_work(self.is_idle_dimmed)
-            && !(self.screen_factory.is_some()
-                && self.effect.uses_screen()
-                && self.overlay.is_none()
-                && !self.has_independent_software_effect(false)
-                && self.screen_fps() == 0);
+        let has_continuous = self.has_any_continuous_work(self.is_idle_dimmed);
 
         EngineTickOutcome {
             has_continuous_work: has_continuous,
@@ -1202,5 +1240,34 @@ fn pick_audio<'a>(
         Some(a.as_mut())
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::effects::EffectRegistry;
+
+    #[test]
+    fn overlay_syncs_zone_count_keeps_static_continuous_and_take_last_error_clears() {
+        let mut engine = UnifiedLightingEngine::new();
+        engine.update_overlay_settings(|s| {
+            s.color = Rgb::new(255, 0, 128);
+            s.zone_count = 4;
+        });
+        engine.settings_mut().zone_count = 3;
+        engine.set_effect(Box::new(StaticEffect));
+        engine.set_overlay(EffectRegistry::create("nitro-type-flash"));
+        engine.set_key_source_factory(|| Err("hook blocked".into()));
+        engine.start();
+
+        assert!(engine.needs_keys());
+        assert_eq!(engine.take_last_error().as_deref(), Some("hook blocked"));
+        assert_eq!(engine.last_error(), None);
+
+        let outcome = engine.step_once(0.016);
+        assert!(outcome.has_continuous_work);
+        assert_eq!(engine.overlay_settings().zone_count, 3);
+        assert_eq!(engine.overlay_settings().color, Rgb::new(255, 0, 128));
     }
 }

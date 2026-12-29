@@ -124,7 +124,6 @@ pub struct PowerSourcePolicyInput {
     pub ac_preferred_mode: Option<PowerMode>,
     pub battery_preferred_mode: Option<PowerMode>,
     pub block_gpu_power_cap_on_battery: bool,
-    pub block_gpu_power_cap_in_eco: bool,
 }
 
 impl Default for PowerSourcePolicyInput {
@@ -135,7 +134,6 @@ impl Default for PowerSourcePolicyInput {
             ac_preferred_mode: None,
             battery_preferred_mode: Some(PowerMode::Eco),
             block_gpu_power_cap_on_battery: true,
-            block_gpu_power_cap_in_eco: true,
         }
     }
 }
@@ -386,20 +384,14 @@ impl ProfileResolver {
             apply_override_u32(&mut adapter_limit, mode_cfg.adapter_power_limit_watts);
         }
 
-        // 4. Layer 2: PowerSource restrictions (battery / Eco GPU power-cap gating).
+        // 4. Layer 2: PowerSource restrictions (battery GPU power-cap gating).
         let gpu_blocked_by_battery = input.power_source.block_gpu_power_cap_on_battery
             && input.power_source.power_source == PowerSourceKind::Battery;
-        let gpu_blocked_by_eco =
-            input.power_source.block_gpu_power_cap_in_eco && effective_mode == PowerMode::Eco;
-        if (gpu_blocked_by_battery || gpu_blocked_by_eco) && gpu.apply_limits {
+        if gpu_blocked_by_battery && gpu.apply_limits {
             gpu.apply_limits = false;
             gpu.source_layer = Some(PolicyLayer::PowerSource);
             if let Some(w) = warnings.as_deref_mut() {
-                w.push(if gpu_blocked_by_battery {
-                    "GPU power cap disabled while running on battery.".into()
-                } else {
-                    "GPU power cap disabled in Eco mode.".into()
-                });
+                w.push("GPU power cap disabled while running on battery.".into());
             }
         }
 
@@ -435,7 +427,7 @@ impl ProfileResolver {
             }
 
             if game.apply_gpu_limits {
-                if gpu_blocked_by_battery || gpu_blocked_by_eco {
+                if gpu_blocked_by_battery {
                     if let Some(w) = warnings.as_deref_mut() {
                         w.push(
                             "Game GPU power cap override suppressed by power-source rule.".into(),
@@ -519,7 +511,7 @@ impl ProfileResolver {
             let mut gpu_touched = false;
             match session.apply_gpu_limits {
                 PolicyOverride::Value(true) => {
-                    if !gpu_blocked_by_battery && !gpu_blocked_by_eco {
+                    if !gpu_blocked_by_battery {
                         gpu.apply_limits = true;
                         gpu_touched = true;
                     } else if let Some(w) = warnings {

@@ -135,7 +135,10 @@ fn store_key(profile: &GameProfile) -> Option<String> {
         .map(str::to_string)
         .or_else(|| {
             if store == GameStorePlatform::Steam {
-                profile.steam_app_id.filter(|&id| id > 0).map(|id| id.to_string())
+                profile
+                    .steam_app_id
+                    .filter(|&id| id > 0)
+                    .map(|id| id.to_string())
             } else {
                 None
             }
@@ -192,10 +195,7 @@ mod tests {
         };
         let p_clone = steam_profile.clone();
         let discovery = GameStoreDiscovery::new(vec![
-            (
-                GameStorePlatform::Epic,
-                Box::new(|_| Err("boom".into())),
-            ),
+            (GameStorePlatform::Epic, Box::new(|_| Err("boom".into()))),
             (
                 GameStorePlatform::Steam,
                 Box::new(move |_| Ok(vec![p_clone.clone()])),
@@ -245,18 +245,31 @@ mod tests {
                 .map(|p| p.id.as_str()),
             Some("game-sub")
         );
-        assert!(matcher.match_executable(Some(r"C:\Games\GameA\unins000.exe")).is_none());
+        assert!(
+            matcher
+                .match_executable(Some(r"C:\Games\GameA\unins000.exe"))
+                .is_none()
+        );
 
         // Ordinary elevated launch drops admin via Explorer Shell COM -> Shell Token.
         let req = build_launch_request(&p1, None);
         let plan = plan_launch(req, true);
-        assert_eq!(plan.primary_strategy, LaunchPrivilegeStrategy::ExplorerShellCom);
-        assert_eq!(plan.fallback_strategy, Some(LaunchPrivilegeStrategy::ExplorerShellToken));
+        assert_eq!(
+            plan.primary_strategy,
+            LaunchPrivilegeStrategy::ExplorerShellCom
+        );
+        assert_eq!(
+            plan.fallback_strategy,
+            Some(LaunchPrivilegeStrategy::ExplorerShellToken)
+        );
 
         // Explicit run_as_administrator uses ElevatedRunAs for EXEs only.
         p1.run_as_administrator = true;
         let admin_plan = plan_launch(build_launch_request(&p1, None), true);
-        assert_eq!(admin_plan.primary_strategy, LaunchPrivilegeStrategy::ElevatedRunAs);
+        assert_eq!(
+            admin_plan.primary_strategy,
+            LaunchPrivilegeStrategy::ElevatedRunAs
+        );
 
         // URIs strip arguments and force non-admin even if run_as_administrator=true.
         p1.launch_target = Some("steam://rungameid/620".into());

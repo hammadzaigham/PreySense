@@ -1,6 +1,6 @@
 //! Dashboard presentation contract matching `DESIGN.md`:
 //! - Five GPU Mode tiles in canonical order: `Auto`, `Optimus`, `dGPU`, `iGPU Only`, `dGPU Only`.
-//! - 3×2 navigation grid: `Tuning`, `Fans`, `Lighting`, `Games`, `Overlay`, `Settings`.
+//! - Navigation: combined `Tuning & Fans` (spans two first-row cells), `Lighting`, then `Games`, `Overlay`, `Settings`.
 //! - Battery card pill with power source + signed `0.0 W` / em dash (`—`).
 
 use crate::formatting::{format_rpm, format_signed_watts, format_temperature};
@@ -16,12 +16,11 @@ pub const DASHBOARD_GPU_TILE_ORDER: [GpuModeTile; 5] = [
     GpuModeTile::DgpuOnly,
 ];
 
-pub const DASHBOARD_NAV_GRID: [(WindowSurfaceId, &str); 6] = [
-    (WindowSurfaceId::ModeSettings, "Nav_Tuning"),
-    (WindowSurfaceId::FanCurve, "Nav_Fans"),
+pub const DASHBOARD_NAV_GRID: [(WindowSurfaceId, &str); 5] = [
     (WindowSurfaceId::Keyboard, "Nav_Lighting"),
     (WindowSurfaceId::Games, "Nav_Games"),
     (WindowSurfaceId::Metrics, "Nav_Overlay"),
+    (WindowSurfaceId::ModeSettings, "Nav_Tuning"),
     (WindowSurfaceId::Settings, "Nav_Settings"),
 ];
 
@@ -78,9 +77,12 @@ mod tests {
     fn preserves_gpu_tile_order_nav_grid_and_em_dash_formatting() {
         assert_eq!(DASHBOARD_GPU_TILE_ORDER[0], GpuModeTile::Auto);
         assert_eq!(DASHBOARD_GPU_TILE_ORDER[4], GpuModeTile::DgpuOnly);
-        assert_eq!(DASHBOARD_NAV_GRID.len(), 6);
-        assert_eq!(DASHBOARD_NAV_GRID[0].0, WindowSurfaceId::ModeSettings);
-        assert_eq!(DASHBOARD_NAV_GRID[5].0, WindowSurfaceId::Settings);
+        assert_eq!(DASHBOARD_NAV_GRID.len(), 5);
+        assert_eq!(DASHBOARD_NAV_GRID[0].0, WindowSurfaceId::Keyboard);
+        assert_eq!(DASHBOARD_NAV_GRID[1].0, WindowSurfaceId::Games);
+        assert_eq!(DASHBOARD_NAV_GRID[2].0, WindowSurfaceId::Metrics);
+        assert_eq!(DASHBOARD_NAV_GRID[3].0, WindowSurfaceId::ModeSettings);
+        assert_eq!(DASHBOARD_NAV_GRID[4].0, WindowSurfaceId::Settings);
 
         let model = build_dashboard_model(DashboardRawInputs {
             active_mode: PowerMode::Balanced,

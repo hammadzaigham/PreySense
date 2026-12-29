@@ -1,4 +1,4 @@
-﻿//! Display topology routing, internal-panel EDID alias matching, exclusive
+//! Display topology routing, internal-panel EDID alias matching, exclusive
 //! binding revalidation, refresh-rate control, and RGB keyboard mode labels.
 //!
 //! Safety invariants:
@@ -9,7 +9,7 @@
 //!   lacks a valid EDID.
 //! - `DisplayRouteBinding` revalidates exact monitor path, adapter/source/target
 //!   IDs, `target_available`, exclusivity, and mode geometry before writing.
-//! - Auto AC/battery refresh and DDS restoration target ONLY the verified
+//! - Auto refresh and DDS restoration target ONLY the verified
 //!   built-in panel; external displays are manual refresh-rate only.
 //! - Redundant refresh-rate writes are skipped when the target rate is active.
 //!
@@ -80,7 +80,7 @@ pub enum DisplayWriteBlock {
 }
 
 /// Caller intent for a refresh-rate change.
-/// Auto AC/battery and DDS restoration strictly target only the verified built-in panel.
+/// Auto refresh and DDS restoration strictly target only the verified built-in panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DisplayWritePurpose {
     Manual,
@@ -283,7 +283,10 @@ pub fn select_internal_source(
         return None;
     }
     if let [panel] = embedded.as_slice()
-        && let Some(path) = panel.device_path.as_deref().filter(|p| !p.trim().is_empty())
+        && let Some(path) = panel
+            .device_path
+            .as_deref()
+            .filter(|p| !p.trim().is_empty())
     {
         *known_panel_path = Some(path.to_string());
     }
@@ -308,7 +311,10 @@ pub fn select_internal_source(
     let [candidate] = candidates.as_slice() else {
         return None;
     };
-    let source = candidate.source.as_deref().filter(|s| !s.trim().is_empty())?;
+    let source = candidate
+        .source
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())?;
 
     // A cloned source also drives another target; changing it would affect both panels.
     let same_source_count = routes
@@ -339,8 +345,13 @@ pub fn select_internal_alias(
 ) -> Option<String> {
     let mut references: Vec<&str> = Vec::new();
     for route in all.iter().filter(|r| r.is_embedded_route()) {
-        if let Some(path) = route.device_path.as_deref().filter(|p| !p.trim().is_empty())
-            && !references.iter().any(|existing| existing.eq_ignore_ascii_case(path))
+        if let Some(path) = route
+            .device_path
+            .as_deref()
+            .filter(|p| !p.trim().is_empty())
+            && !references
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(path))
         {
             references.push(path);
         }
@@ -353,7 +364,10 @@ pub fn select_internal_alias(
 
     let mut candidate: Option<&PanelRoute> = None;
     for route in active {
-        let path = route.device_path.as_deref().filter(|p| !p.trim().is_empty())?;
+        let path = route
+            .device_path
+            .as_deref()
+            .filter(|p| !p.trim().is_empty())?;
         // Fail closed if any active route's EDID cannot be read.
         let edid = read_edid(path)?;
         if edid != embedded_edid {
@@ -401,6 +415,9 @@ pub fn has_shared_source(routes: &[PanelRoute], candidate: &PanelRoute) -> bool 
 /// True iff `binding` uniquely matches one available, non-shared route with identical
 /// monitor path, adapter/source/target IDs, and GDI source name.
 pub fn is_exclusive_binding(routes: &[PanelRoute], binding: &DisplayRouteBinding) -> bool {
+    if binding.monitor_path.trim().is_empty() {
+        return false;
+    }
     let matches: Vec<&PanelRoute> = routes
         .iter()
         .filter(|r| {
@@ -615,7 +632,7 @@ impl<A: DisplayOsAdapter> DisplayManager<A> {
             };
 
             let binding = match (route.device_path.as_deref(), source_opt) {
-                (Some(path), Some(src)) if !path.is_empty() => Some(DisplayRouteBinding {
+                (Some(path), Some(src)) if !path.trim().is_empty() => Some(DisplayRouteBinding {
                     monitor_path: path.to_string(),
                     source_adapter: route.source_adapter,
                     source_id: route.source_id,
@@ -793,7 +810,7 @@ impl<A: DisplayOsAdapter> DisplayManager<A> {
             purpose,
             DisplayWritePurpose::AutoPowerSource | DisplayWritePurpose::DdsRestoration
         ) {
-            // Auto AC/battery refresh and DDS restoration strictly target only the built-in panel.
+            // Auto refresh and DDS restoration strictly target only the built-in panel.
             let Some(internal_source) = self.resolve_built_in_panel_from_routes(&active) else {
                 return false;
             };
@@ -831,7 +848,10 @@ impl<A: DisplayOsAdapter> DisplayManager<A> {
                         Some(trimmed.to_string())
                     }
                 };
-                return (name, (device.state_flags & DISPLAY_DEVICE_PRIMARY_DEVICE) != 0);
+                return (
+                    name,
+                    (device.state_flags & DISPLAY_DEVICE_PRIMARY_DEVICE) != 0,
+                );
             }
         }
         (None, false)
@@ -870,7 +890,7 @@ impl<A: DisplayOsAdapter> DisplayManager<A> {
                 rates.push(candidate.display_frequency);
             }
         }
-        rates.sort_unstable();
+        rates.sort_unstable_by(|a, b| b.cmp(a));
         rates
     }
 
@@ -894,7 +914,9 @@ impl<A: DisplayOsAdapter> DisplayManager<A> {
             .adapter
             .enumerate_display_modes(device_name)
             .into_iter()
-            .any(|candidate| is_same_display_mode(&current, &candidate) && candidate.display_frequency == hz);
+            .any(|candidate| {
+                is_same_display_mode(&current, &candidate) && candidate.display_frequency == hz
+            });
         if !supported {
             return false;
         }
@@ -905,6 +927,189 @@ impl<A: DisplayOsAdapter> DisplayManager<A> {
             .change_display_frequency(device_name, &current, hz)
             .is_ok()
     }
+}
+
+/// Result of [`apply_display_refresh`]; `display_id` is the bound CCD source name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DisplayRefreshOutcome {
+    Applied { display_id: String, refresh_hz: u32 },
+    NoOp { display_id: String, refresh_hz: u32 },
+    Partial { display_id: String, refresh_hz: u32, message: String },
+    Rejected(String),
+    TemporarilyUnavailable(String),
+    Failed(String),
+}
+
+/// Validates and writes one refresh rate with binding revalidation and readback.
+/// `display_id` is `"internal"` (verified built-in panel) or a CCD source/monitor path.
+pub fn apply_display_refresh<A: DisplayOsAdapter>(
+    mgr: &mut DisplayManager<A>,
+    display_id: &str,
+    refresh_hz: u32,
+    purpose: DisplayWritePurpose,
+) -> DisplayRefreshOutcome {
+    let targets = mgr.read_display_targets();
+    apply_target_refresh(mgr, &targets, display_id, refresh_hz, purpose, None)
+}
+
+/// A preview and its rollback are bound to the same physical monitor. Refuse
+/// stale selections if another application changed the rate in the meantime.
+pub fn apply_manual_preview<A: DisplayOsAdapter>(
+    mgr: &mut DisplayManager<A>,
+    monitor_path: &str,
+    refresh_hz: u32,
+    expected_hz: u32,
+) -> DisplayRefreshOutcome {
+    let targets = mgr.read_display_targets();
+    apply_target_refresh(mgr, &targets, monitor_path, refresh_hz, DisplayWritePurpose::Manual, Some(expected_hz))
+}
+
+pub fn apply_auto_refresh<A: DisplayOsAdapter>(
+    mgr: &mut DisplayManager<A>,
+    source: preysense_contracts::PowerSourceKind,
+) -> DisplayRefreshOutcome {
+    if source == preysense_contracts::PowerSourceKind::Unknown {
+        return DisplayRefreshOutcome::Rejected("Power source is unknown.".into());
+    }
+    let targets = mgr.read_display_targets();
+    match auto_refresh_target(&targets, source) {
+        Ok(hz) => apply_target_refresh(mgr, &targets, "internal", hz, DisplayWritePurpose::AutoPowerSource, None),
+        Err(reason) => DisplayRefreshOutcome::Rejected(reason),
+    }
+}
+
+fn apply_target_refresh<A: DisplayOsAdapter>(
+    mgr: &mut DisplayManager<A>,
+    targets: &[DisplayTarget],
+    display_id: &str,
+    refresh_hz: u32,
+    purpose: DisplayWritePurpose,
+    expected_hz: Option<u32>,
+) -> DisplayRefreshOutcome {
+    use DisplayRefreshOutcome as O;
+    let target = if expected_hz.is_none() && display_id.eq_ignore_ascii_case("internal") {
+        let mut matches = targets.iter().filter(|t| t.is_internal);
+        match (matches.next(), matches.next()) {
+            (Some(t), None) => Some(t),
+            (Some(_), Some(_)) => {
+                return O::Rejected(
+                    "Multiple displays report internal identity; refresh rate write disabled."
+                        .into(),
+                );
+            }
+            (None, _) => None,
+        }
+    } else {
+        let mut matches = targets.iter().filter(|t| {
+            t.binding.as_ref().is_some_and(|b| {
+                (expected_hz.is_none() && b.source_name.eq_ignore_ascii_case(display_id))
+                    || (!display_id.is_empty() && b.monitor_path.eq_ignore_ascii_case(display_id))
+            })
+        });
+        let first = matches.next();
+        if matches.next().is_some() {
+            return O::Rejected("Display identity is ambiguous.".into());
+        }
+        first
+    };
+    let Some(target) = target else {
+        return O::Rejected("The selected display is no longer active.".into());
+    };
+    match target.write_block {
+        DisplayWriteBlock::SharedSource => {
+            return O::Rejected(
+                "Display source is cloned/shared; refresh rate write disabled.".into(),
+            );
+        }
+        DisplayWriteBlock::IdentityUnavailable => {
+            return O::Rejected(
+                "Display identity/binding could not be exclusively verified.".into(),
+            );
+        }
+        DisplayWriteBlock::ModeUnavailable => {
+            return O::TemporarilyUnavailable("Display modes are currently unavailable.".into());
+        }
+        DisplayWriteBlock::None => {}
+    }
+    if matches!(
+        purpose,
+        DisplayWritePurpose::AutoPowerSource | DisplayWritePurpose::DdsRestoration
+    ) && !target.is_internal
+    {
+        return O::Rejected(
+            "Automatic refresh-rate changes target only the verified built-in panel.".into(),
+        );
+    }
+    let Some(binding) = target.binding.clone() else {
+        return O::Rejected("Display route binding is unavailable.".into());
+    };
+    if target.current_rate == refresh_hz {
+        return O::NoOp {
+            display_id: binding.source_name,
+            refresh_hz,
+        };
+    }
+    if expected_hz.is_some_and(|hz| hz != target.current_rate) {
+        return O::Rejected("The refresh rate changed during preview.".into());
+    }
+    if !target.compatible_rates.contains(&refresh_hz) {
+        return O::Rejected(format!(
+            "{refresh_hz} Hz is not compatible with active mode on '{}'.",
+            binding.source_name
+        ));
+    }
+    if !mgr.set_refresh_rate_for_purpose(&binding, refresh_hz, target.current_rate, purpose) {
+        return O::Failed(format!(
+            "Failed to apply {refresh_hz} Hz on '{}' (binding or policy check rejected).",
+            binding.source_name
+        ));
+    }
+    let readback = mgr.read_bound_display_rate(&binding);
+    if readback != refresh_hz {
+        return O::Partial {
+            display_id: binding.source_name,
+            refresh_hz: readback,
+            message: format!("Requested {refresh_hz} Hz, readback returned {readback} Hz."),
+        };
+    }
+    O::Applied {
+        display_id: binding.source_name,
+        refresh_hz: readback,
+    }
+}
+
+/// Auto AC/battery target for the verified built-in panel: highest rate on AC,
+/// lowest rate of at least 60 Hz on battery.
+pub fn auto_refresh_target(
+    targets: &[DisplayTarget],
+    source: preysense_contracts::PowerSourceKind,
+) -> Result<u32, String> {
+    use preysense_contracts::PowerSourceKind;
+    let mut internal_matches = targets.iter().filter(|t| t.is_internal);
+    let internal = match (internal_matches.next(), internal_matches.next()) {
+        (Some(t), None) => t,
+        (Some(_), Some(_)) => {
+            return Err(
+                "Multiple displays report internal identity; auto refresh rate disabled.".into(),
+            );
+        }
+        (None, _) => return Err("Verified built-in panel not found for auto refresh rate.".into()),
+    };
+    let rates = &internal.compatible_rates;
+    if rates.is_empty() {
+        return Err("No compatible refresh rates reported for built-in panel.".into());
+    }
+    Ok(match source {
+        PowerSourceKind::Battery => rates
+            .iter()
+            .copied()
+            .filter(|&hz| hz >= 60)
+            .min()
+            .or_else(|| rates.iter().copied().min())
+            .unwrap_or(60),
+        PowerSourceKind::Ac => rates.iter().copied().max().unwrap_or(60),
+        PowerSourceKind::Unknown => internal.current_rate,
+    })
 }
 
 #[cfg(test)]
@@ -990,7 +1195,15 @@ mod tests {
         }
     }
 
-    fn route(source: &str, tech: u32, base_tech: u32, path: &str, adapter: u64, src_id: u32, tgt_id: u32) -> PanelRoute {
+    fn route(
+        source: &str,
+        tech: u32,
+        base_tech: u32,
+        path: &str,
+        adapter: u64,
+        src_id: u32,
+        tgt_id: u32,
+    ) -> PanelRoute {
         PanelRoute {
             source: Some(source.to_string()),
             technology: tech,
@@ -1013,22 +1226,42 @@ mod tests {
 
         let mut os = FakeDisplayOs {
             active_routes: vec![
-                route(r"\\.\DISPLAY1", EXTERNAL_DISPLAY_PORT, EXTERNAL_DISPLAY_PORT, dp_alias_path, 1, 0, 10),
+                route(
+                    r"\\.\DISPLAY1",
+                    EXTERNAL_DISPLAY_PORT,
+                    EXTERNAL_DISPLAY_PORT,
+                    dp_alias_path,
+                    1,
+                    0,
+                    10,
+                ),
                 route(r"\\.\DISPLAY2", 5, 5, ext_path, 1, 1, 11),
             ],
             all_routes: vec![
                 route(r"\\.\DISPLAY5", 11, 11, edp_path, 2, 0, 20), // inactive embedded reference
-                route(r"\\.\DISPLAY1", EXTERNAL_DISPLAY_PORT, EXTERNAL_DISPLAY_PORT, dp_alias_path, 1, 0, 10),
+                route(
+                    r"\\.\DISPLAY1",
+                    EXTERNAL_DISPLAY_PORT,
+                    EXTERNAL_DISPLAY_PORT,
+                    dp_alias_path,
+                    1,
+                    0,
+                    10,
+                ),
                 route(r"\\.\DISPLAY2", 5, 5, ext_path, 1, 1, 11),
             ],
             ..FakeDisplayOs::default()
         };
         os.edids.insert(edp_path.into(), make_edid(0x42, 0, 0x11));
-        os.edids.insert(dp_alias_path.into(), make_edid(0x42, 1, 0x99)); // different ext/checksum
+        os.edids
+            .insert(dp_alias_path.into(), make_edid(0x42, 1, 0x99)); // different ext/checksum
         os.edids.insert(ext_path.into(), make_edid(0x77, 0, 0x22));
 
         let mut mgr = DisplayManager::new(os);
-        assert_eq!(mgr.get_built_in_panel_device_name().as_deref(), Some(r"\\.\DISPLAY1"));
+        assert_eq!(
+            mgr.get_built_in_panel_device_name().as_deref(),
+            Some(r"\\.\DISPLAY1")
+        );
 
         // Removing any active route's EDID must fail closed.
         mgr.adapter_mut().edids.remove(ext_path);
@@ -1059,29 +1292,68 @@ mod tests {
             ],
             ..FakeDisplayOs::default()
         };
-        os.modes.insert(r"\\.\DISPLAY1".into(), (m240, vec![m60, m240]));
-        os.modes.insert(r"\\.\DISPLAY2".into(), (m240, vec![m60, m240]));
+        os.modes
+            .insert(r"\\.\DISPLAY1".into(), (m240, vec![m60, m240]));
+        os.modes
+            .insert(r"\\.\DISPLAY2".into(), (m240, vec![m60, m240]));
 
         let mut mgr = DisplayManager::new(os);
         let targets = mgr.read_display_targets();
         let ext_binding = targets[1].binding.clone().unwrap();
         let int_binding = targets[0].binding.clone().unwrap();
 
-        assert!(!mgr.set_refresh_rate_for_purpose(&ext_binding, 60, 240, DisplayWritePurpose::AutoPowerSource));
-        assert!(!mgr.set_refresh_rate_for_purpose(&ext_binding, 60, 240, DisplayWritePurpose::DdsRestoration));
+        assert!(!mgr.set_refresh_rate_for_purpose(
+            &ext_binding,
+            60,
+            240,
+            DisplayWritePurpose::AutoPowerSource
+        ));
+        assert!(!mgr.set_refresh_rate_for_purpose(
+            &ext_binding,
+            60,
+            240,
+            DisplayWritePurpose::DdsRestoration
+        ));
         assert!(mgr.adapter().writes.is_empty());
 
         // Redundant write skipped when already 240 Hz.
-        assert!(mgr.set_refresh_rate_for_purpose(&int_binding, 240, 240, DisplayWritePurpose::AutoPowerSource));
+        assert!(mgr.set_refresh_rate_for_purpose(
+            &int_binding,
+            240,
+            240,
+            DisplayWritePurpose::AutoPowerSource
+        ));
+        assert!(mgr.adapter().writes.is_empty());
+
+        // A stale rollback cannot replace a third-party rate or follow a recycled source.
+        for (path, expected) in [(ext_path, 120), (r"\\.\DISPLAY2", 240)] {
+            assert!(matches!(
+                apply_manual_preview(&mut mgr, path, 60, expected),
+                DisplayRefreshOutcome::Rejected(_)
+            ));
+        }
         assert!(mgr.adapter().writes.is_empty());
 
         // Manual external write allowed when binding is exclusive.
-        assert!(mgr.set_refresh_rate_for_purpose(&ext_binding, 60, 240, DisplayWritePurpose::Manual));
-        assert_eq!(mgr.adapter().writes, vec![(r"\\.\DISPLAY2".to_string(), 60)]);
+        assert!(mgr.set_refresh_rate_for_purpose(
+            &ext_binding,
+            60,
+            240,
+            DisplayWritePurpose::Manual
+        ));
+        assert_eq!(
+            mgr.adapter().writes,
+            vec![(r"\\.\DISPLAY2".to_string(), 60)]
+        );
 
         // Changing target_id invalidates binding before write.
         mgr.adapter_mut().active_routes[0].target_id = 99;
-        assert!(!mgr.set_refresh_rate_for_purpose(&int_binding, 60, 240, DisplayWritePurpose::AutoPowerSource));
+        assert!(!mgr.set_refresh_rate_for_purpose(
+            &int_binding,
+            60,
+            240,
+            DisplayWritePurpose::AutoPowerSource
+        ));
         assert_eq!(RGB_UI_MODE_NAMES.len(), 26);
     }
 
@@ -1091,11 +1363,73 @@ mod tests {
             r"DISPLAY\BOE0A1F\4&1234&0&UID256_0",
             r"\\?\DISPLAY#BOE0A1F#4&1234&0&UID256#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}"
         ));
-        assert_eq!(read_panel_id(r"DISPLAY\BOE0A1F\4&1234_0").as_deref(), Some("BOE0A1F"));
+        assert_eq!(
+            read_panel_id(r"DISPLAY\BOE0A1F\4&1234_0").as_deref(),
+            Some("BOE0A1F")
+        );
         assert_eq!(extract_monitor_enum_instance("ééééééé"), None);
-        assert!(is_same_display_mode(&mode(1920, 1080, 60), &mode(1920, 1080, 165)));
+        assert!(is_same_display_mode(
+            &mode(1920, 1080, 60),
+            &mode(1920, 1080, 165)
+        ));
         let mut rotated = mode(1920, 1080, 165);
         rotated.display_orientation = 1;
         assert!(!is_same_display_mode(&mode(1920, 1080, 60), &rotated));
+    }
+
+    #[test]
+    fn binding_rejects_whitespace_path_and_orientation_change_and_reverts_cleanly() {
+        let m240 = mode(2560, 1600, 240);
+        let m60 = mode(2560, 1600, 60);
+        let ws_path = "   ";
+        let int_path = r"\\?\DISPLAY#INT#1#{g}";
+        let mut os = FakeDisplayOs {
+            active_routes: vec![
+                route(r"\\.\DISPLAY1", 11, 11, int_path, 1, 0, 10),
+                route(r"\\.\DISPLAY2", 5, 5, ws_path, 1, 1, 11),
+            ],
+            ..FakeDisplayOs::default()
+        };
+        os.modes
+            .insert(r"\\.\DISPLAY1".into(), (m240, vec![m60, m240]));
+        os.modes
+            .insert(r"\\.\DISPLAY2".into(), (m240, vec![m60, m240]));
+
+        let mut mgr = DisplayManager::new(os);
+        let targets = mgr.read_display_targets();
+        assert!(targets[1].binding.is_none());
+        assert_eq!(targets[1].write_block, DisplayWriteBlock::IdentityUnavailable);
+
+        let blank_binding = DisplayRouteBinding {
+            monitor_path: "   ".into(),
+            source_adapter: 1,
+            source_id: 1,
+            source_name: r"\\.\DISPLAY2".into(),
+            target_adapter: 1,
+            target_id: 11,
+            mode: Some(m240),
+        };
+        assert!(!is_exclusive_binding(&mgr.adapter().active_routes, &blank_binding));
+
+        // Apply manual change then revert cleanly back to prior mode.
+        let int_binding = targets[0].binding.clone().unwrap();
+        assert!(mgr.set_bound_display_rate(&int_binding, 60, 240));
+        assert!(mgr.set_bound_display_rate(&int_binding, 240, 60));
+        assert_eq!(
+            mgr.adapter().writes,
+            vec![
+                (r"\\.\DISPLAY1".to_string(), 60),
+                (r"\\.\DISPLAY1".to_string(), 240),
+            ]
+        );
+
+        // Orientation drift between bind and write rejects the write.
+        let mut rotated_current = m240;
+        rotated_current.display_orientation = 1;
+        mgr.adapter_mut()
+            .modes
+            .insert(r"\\.\DISPLAY1".into(), (rotated_current, vec![rotated_current]));
+        assert!(!mgr.set_bound_display_rate(&int_binding, 60, 240));
+        assert_eq!(mgr.adapter().writes.len(), 2);
     }
 }

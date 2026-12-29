@@ -1,0 +1,355 @@
+use super::*;
+use crate::game_tuning::{GameEdit, GameTuning, Overrides};
+use preysense_contracts::FanControlMode;
+
+#[derive(Debug, Clone)]
+pub(super) struct GamePanel {
+    pub edit: GameEdit,
+    pub saved: GameTuning,
+    pub modes: [Overrides; 5],
+    pub name: String,
+}
+
+impl ModeSettingsView {
+    pub(crate) fn for_game(
+        edit: GameEdit,
+        saved: GameTuning,
+        modes: [Overrides; 5],
+        name: String,
+    ) -> Self {
+        let mut view = Self::new();
+        view.windows_power_mode_supported = true;
+        view.gpu_mux_supported = false;
+        view.title_bar =
+            super::super::common::title_bar_for(automation_ids::games::QUICK_GAMING_WINDOW);
+        view.game = Some(Box::new(GamePanel {
+            edit,
+            saved,
+            modes,
+            name,
+        }));
+        view.load_game_values();
+        view
+    }
+
+    pub(crate) fn game_saved(&mut self, saved: GameTuning) {
+        if let Some(game) = self.game.as_mut() {
+            game.saved = saved;
+        }
+    }
+
+    pub(crate) fn revert_game_tuning(&mut self, previous: GameTuning) {
+        if let Some(game) = self.game.as_mut() {
+            game.edit.tuning = previous;
+            self.load_game_values();
+        }
+    }
+
+    pub(crate) fn hydrate_game_tuning_context(
+        &mut self,
+        factory_tau: [Option<u32>; 5],
+        gpu_range: Option<(u32, u32)>,
+    ) {
+        let Some(game) = self.game.as_ref() else {
+            return;
+        };
+        let t = game.edit.tuning;
+        let idx = power_mode_to_index(t.mode);
+        let mode = game.modes[idx];
+        let o = t.overrides;
+        self.set_factory_tau(factory_tau);
+        self.set_tau_seconds(o.tau.or(mode.tau.filter(|_| mode.limits)));
+        if let Some((lo, hi)) = gpu_range {
+            let current = o
+                .gpu_watts
+                .or(mode.gpu_watts.filter(|_| mode.gpu));
+            self.set_gpu_power_cap_range(
+                Some(lo.max(1)),
+                Some(hi.max(1)),
+                current,
+            );
+        }
+    }
+
+    fn load_game_values(&mut self) {
+        let game = self.game.as_ref().unwrap();
+        let t = game.edit.tuning;
+        self.hardware_tuning_enabled = t.enabled;
+        self.selected_mode = t.mode;
+        let idx = power_mode_to_index(t.mode);
+        self.mode_dropdown.selected_index = idx;
+        let o = t.overrides;
+        let mode = game.modes[idx];
+        self.apply_windows_power_mode = o.windows.is_some();
+        let win = o
+            .windows
+            .or(mode.windows)
+            .unwrap_or(match t.mode {
+                PowerMode::Eco | PowerMode::Quiet => {
+                    preysense_config::schema::WindowsPowerMode::Efficiency
+                }
+                PowerMode::Balanced => preysense_config::schema::WindowsPowerMode::Balanced,
+                PowerMode::Performance | PowerMode::Turbo => {
+                    preysense_config::schema::WindowsPowerMode::Performance
+                }
+            });
+        self.windows_power_mode = match win {
+            preysense_config::schema::WindowsPowerMode::Efficiency => {
+                WindowsPowerModeChoice::BestPowerEfficiency
+            }
+            preysense_config::schema::WindowsPowerMode::Performance => {
+                WindowsPowerModeChoice::BestPerformance
+            }
+            _ => WindowsPowerModeChoice::Balanced,
+        };
+        self.apply_cpu_limits = o.limits;
+        self.apply_cpu_policy = o.frequency;
+        self.apply_cpu_boost = o.boost;
+        self.apply_gpu_limits = o.gpu;
+        self.set_pl1_manual(o.pl1.or(mode.pl1.filter(|_| mode.limits)));
+        self.set_pl2_manual(o.pl2.or(mode.pl2.filter(|_| mode.limits)));
+        self.set_tau_seconds(o.tau.or(mode.tau.filter(|_| mode.limits)));
+        self.cpu_boost_mode = o.boost_mode.or(mode.boost_mode.filter(|_| mode.boost));
+        self.refresh_frequency_rows();
+        self.gpu_power_cap.set_value_from_code(f64::from(
+            o.gpu_watts
+                .or(mode.gpu_watts.filter(|_| mode.gpu))
+                .unwrap_or(115),
+        ));
+    }
+
+    pub(super) fn game_change(&mut self, change: impl FnOnce(&mut GameTuning)) {
+        let Some(game) = self.game.as_mut() else {
+            return;
+        };
+        let old = game.edit.tuning;
+        change(&mut game.edit.tuning);
+        if old == game.edit.tuning {
+            return;
+        }
+        if !game.edit.tuning.enabled || !game.edit.tuning.overrides.boost {
+            self.boost_open = false;
+        }
+        if game.edit.tuning.enabled && old.enabled {
+            self.pending_actions
+                .push(HwViewAction::ApplyQuickTuningSession(game.edit.clone()));
+        }
+        let before = old.overrides;
+        let after = game.edit.tuning.overrides;
+        for (node, prev, next) in [
+            (
+                NODE_WINDOWS_REVEAL,
+                before.windows.is_some(),
+                after.windows.is_some(),
+            ),
+            (NODE_BOOST_REVEAL, before.boost, after.boost),
+            (NODE_LIMITS_REVEAL, before.limits, after.limits),
+            (NODE_POLICY_REVEAL, before.frequency, after.frequency),
+            (NODE_GPU_REVEAL, before.gpu, after.gpu),
+        ] {
+            if prev != next {
+                self.motion
+                    .trigger_content_reveal(node, next, Instant::now());
+            }
+        }
+        self.load_game_values();
+    }
+
+    pub(super) fn game_slider(&mut self, id: TuningSlider, value: f64) {
+        let v = value.round() as u32;
+        let tau = self.tau_stops.get(v as usize).copied();
+        let p_core = self.frequency_cap_for(0, value);
+        let e_core = self.frequency_cap_for(1, value);
+        self.game_change(|t| match id {
+            TuningSlider::Pl1 => t.overrides.pl1 = Some(v),
+            TuningSlider::Pl2 => t.overrides.pl2 = Some(v),
+            TuningSlider::Tau => t.overrides.tau = tau,
+            TuningSlider::PCore => t.overrides.p_core = p_core,
+            TuningSlider::ECore => t.overrides.e_core = e_core,
+            TuningSlider::Gpu => t.overrides.gpu_watts = Some(v),
+            _ => {}
+        });
+        // An unchanged edit skips the reload, so snap the row back to its resolved value.
+        self.refresh_frequency_rows();
+    }
+
+    pub(super) fn game_action(&mut self, hit: TuningHit) {
+        use TuningHit::*;
+        match hit {
+            Profile => self.game_change(|t| t.enabled = !t.enabled),
+            Windows => {
+                let current = match self.windows_power_mode {
+                    WindowsPowerModeChoice::BestPowerEfficiency => {
+                        preysense_config::schema::WindowsPowerMode::Efficiency
+                    }
+                    WindowsPowerModeChoice::Balanced => {
+                        preysense_config::schema::WindowsPowerMode::Balanced
+                    }
+                    WindowsPowerModeChoice::BestPerformance => {
+                        preysense_config::schema::WindowsPowerMode::Performance
+                    }
+                };
+                self.game_change(|t| {
+                    t.overrides.windows = t.overrides.windows.is_none().then_some(current);
+                });
+            }
+            WindowsChoice(i) => {
+                let choice = [
+                    preysense_config::schema::WindowsPowerMode::Efficiency,
+                    preysense_config::schema::WindowsPowerMode::Balanced,
+                    preysense_config::schema::WindowsPowerMode::Performance,
+                ]
+                .get(i)
+                .copied();
+                self.game_change(|t| t.overrides.windows = choice);
+            }
+            FanOverride => self.game_change(|t| {
+                let o = &mut t.overrides;
+                o.fans = o.fans.is_none().then_some(FanControlMode::Auto);
+            }),
+            FanChoice(i) => self.game_change(|t| {
+                t.overrides.fans = [
+                    FanControlMode::Auto,
+                    FanControlMode::Max,
+                    FanControlMode::Custom,
+                ]
+                .get(i)
+                .copied();
+            }),
+            Boost => self.game_change(|t| t.overrides.boost = !t.overrides.boost),
+            Policy => self.game_change(|t| t.overrides.frequency = !t.overrides.frequency),
+            Limits => self.game_change(|t| t.overrides.limits = !t.overrides.limits),
+            Gpu => self.game_change(|t| t.overrides.gpu = !t.overrides.gpu),
+            Item(i) => {
+                let boost = self.boost_open;
+                self.dismiss_popup();
+                self.game_change(|t| {
+                    if boost {
+                        t.overrides.boost_mode = Some(i as u8);
+                    } else {
+                        t.mode = power_mode_from_index(i);
+                    }
+                });
+            }
+            Footer(0) => {
+                let game = self.game.as_ref().unwrap();
+                if game.edit.tuning != game.saved {
+                    self.pending_actions
+                        .push(HwViewAction::SaveQuickTuningProfile(game.edit.clone()));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn body_top(&self) -> f32 {
+        if self.embedded {
+            return 0.0;
+        }
+        if self.game.is_some() {
+            Self::BODY_TOP + 84.0 + SpacingTokens::MAIN_SECTION_MARGIN
+        } else {
+            Self::BODY_TOP
+        }
+    }
+
+    pub(super) fn game_header(bounds: DipRect) -> DipRect {
+        standard_content_rect(bounds, bounds.y + Self::BODY_TOP, 84.0)
+    }
+
+    pub(crate) fn game_cover(bounds: DipRect) -> DipRect {
+        let r = Self::game_header(bounds);
+        DipRect::new(r.x + 12.0, r.y + 12.0, 40.0, 60.0)
+    }
+
+    pub(super) fn game_switch(bounds: DipRect) -> DipRect {
+        let r = Self::game_header(bounds);
+        DipRect::new(r.x + 64.0, r.y + 41.0, r.width - 76.0, 27.0)
+    }
+
+    pub(super) fn draw_game_header(
+        &self,
+        canvas: &mut Canvas<'_>,
+        bounds: DipRect,
+        ctx: &HwViewContext,
+    ) -> Result<(), RenderError> {
+        let game = self.game.as_ref().unwrap();
+        let theme = &ctx.theme;
+        let loc = ctx.locale_code();
+        canvas.fill_rounded_rect(Self::game_header(bounds), RadiiTokens::CARD, theme.card_bg)?;
+        let row = Self::game_switch(bounds);
+        canvas.draw_text(
+            &game.name,
+            DipRect::new(row.x, row.y - 27.0, row.width, 24.0),
+            &TextFormatKey::new(
+                TypographyTokens::FONT_FAMILY,
+                16.0,
+                TextWeight::SemiBold,
+                loc,
+            )
+            .with_align(TextAlign::Leading, VerticalAlign::Center)
+            .with_ellipsis(true),
+            theme.text_primary,
+            None,
+        )?;
+        SettingSwitchRow {
+            title: ctx.tr(StringKey::Enable_Game_Profile).to_owned(),
+            icon_key: None,
+            warning_tooltip: None,
+            switch: RectangularSwitch {
+                checked: game.edit.tuning.enabled,
+                on_text: None,
+                off_text: None,
+                state: InteractionState {
+                    hovered: self.hover == Some(TuningHit::Profile),
+                    ..Default::default()
+                },
+                automation_id: "QuickGaming.ProfileEnabled".into(),
+            },
+        }
+        .draw(canvas, row, theme, loc)
+    }
+
+    pub(super) fn draw_game_fans(
+        &self,
+        canvas: &mut Canvas<'_>,
+        card: DipRect,
+        ctx: &HwViewContext,
+    ) -> Result<(), RenderError> {
+        let theme = &ctx.theme;
+        let loc = ctx.locale_code();
+        let game = self.game.as_ref().unwrap();
+        let fans = game.edit.tuning.overrides.fans;
+        let state = |hit| InteractionState {
+            disabled: !self.hardware_tuning_enabled || !ctx.can_write_hardware,
+            hovered: self.hover == Some(hit),
+            pressed: self.pressed == Some(hit),
+            keyboard_focused: false,
+        };
+        canvas.fill_rounded_rect(card, RadiiTokens::CARD, theme.card_bg)?;
+        SettingSwitchRow {
+            title: ctx.tr(StringKey::Game_Override_Fan_Control).to_string(),
+            icon_key: Some("Lucide.Fan"),
+            warning_tooltip: None,
+            switch: RectangularSwitch {
+                checked: fans.is_some(),
+                on_text: None,
+                off_text: None,
+                state: state(TuningHit::FanOverride),
+                automation_id: "QuickGaming.FanOverride".into(),
+            },
+        }
+        .draw(canvas, card_row(card, 12.0, 24.0), theme, loc)?;
+        if let Some(mode) = fans {
+            let mut tabs = SegmentedTabs::new(
+                [StringKey::Auto, StringKey::Max, StringKey::Custom]
+                    .map(|k| ctx.tr(k).to_owned())
+                    .to_vec(),
+            );
+            tabs.selected_index = mode as usize;
+            tabs.states = (0..3).map(|i| state(TuningHit::FanChoice(i))).collect();
+            tabs.draw(canvas, card_row(card, 48.0, 38.0), theme, loc)?;
+        }
+        Ok(())
+    }
+}

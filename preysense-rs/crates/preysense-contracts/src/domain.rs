@@ -135,7 +135,6 @@ pub enum ApplicationTheme {
     Predator,
     Nord,
     Mocha,
-    OledBlack,
     Obsidian,
     Ember,
     Forest,

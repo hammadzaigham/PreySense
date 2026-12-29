@@ -25,7 +25,7 @@ use preysense_lighting::{
     HidCollectionMetadata, HidReportTransport, HidTransportOpener, KeyMap,
     LightingControllerBackends, LightingDeviceError, OemKeyBridge, OemLightingController,
     PhysicalMemoryByteAccess, ScanCodes, UnifiedLightingEngine, ZoneLayout, profile_from_doc,
-    profile_to_doc, validate_device_lighting_config,
+    profile_to_doc, resolve_follow_mode_for_apply, validate_device_lighting_config,
 };
 
 // AllDeviceModeLightingTests, LightingFailureTests, LightingSyncEffectTests,
@@ -63,7 +63,7 @@ impl Recorder {
             .unwrap()
             .push((colors.to_vec(), brightness));
         self.failures_left
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
             .is_err()
     }
 
@@ -153,6 +153,43 @@ fn default_mode_and_fn_brightness_rungs_preserve_saved_device_choices() {
     assert_eq!(BrightnessSteps::next(60, false), 50);
     assert_eq!(BrightnessSteps::next(24, true), 25);
     assert_eq!(BrightnessSteps::next(37, false), 25);
+}
+
+#[test]
+fn follow_mode_resolves_active_mode_palette_and_leaves_other_profiles_alone() {
+    use std::collections::BTreeMap;
+    let follow = DeviceLightingConfig {
+        brightness: 40,
+        ..DeviceLightingConfig::default()
+    };
+    let resolved = resolve_follow_mode_for_apply(&follow, 0x01, &BTreeMap::new());
+    assert_eq!(resolved.color_hex, "#00AEC7");
+    assert_eq!(resolved.brightness, 40);
+    assert!((0..4).all(|i| resolved.led_colors[&i] == "#00AEC7"));
+
+    let custom = BTreeMap::from([("05".to_owned(), "#123456".to_owned())]);
+    let turbo = resolve_follow_mode_for_apply(&follow, 0x05, &custom);
+    assert_eq!(turbo.color_hex, "#123456");
+    assert!((0..4).all(|i| turbo.led_colors[&i] == "#123456"));
+    let eco = resolve_follow_mode_for_apply(&follow, 0x06, &custom);
+    assert_eq!(eco.color_hex, "#10FF10");
+
+    let fixed = DeviceLightingConfig {
+        mode: 1,
+        color_hex: "#ABCDEF".into(),
+        ..DeviceLightingConfig::default()
+    };
+    assert_eq!(resolve_follow_mode_for_apply(&fixed, 0x05, &custom), fixed);
+    let off = DeviceLightingConfig {
+        enabled: false,
+        ..DeviceLightingConfig::default()
+    };
+    assert_eq!(resolve_follow_mode_for_apply(&off, 0x05, &custom), off);
+    let animated = DeviceLightingConfig {
+        software_effect_id: Some("custom_animation".into()),
+        ..follow
+    };
+    assert_eq!(resolve_follow_mode_for_apply(&animated, 0x05, &custom), animated);
 }
 
 #[test]

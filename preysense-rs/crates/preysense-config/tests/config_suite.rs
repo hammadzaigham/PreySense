@@ -573,7 +573,12 @@ fn v4_to_v5_migration_backup_size_reduction_and_v4_rollback_export() {
         v5.profiles.balanced.fan.wmi_cpu_boost_percent,
         SparseOverride::Value(0)
     );
-    assert_eq!(v5.profiles.decrease_delay_seconds, 0);
+    assert!(
+        !v5.profiles
+            .extra
+            .keys()
+            .any(|k| k.eq_ignore_ascii_case("DecreaseDelaySeconds"))
+    );
     assert_eq!(v5.profiles.adapter_power_preset_version, 1);
     assert_eq!(v5.profiles.adapter_power_limit_watts, SparseField::Absent);
     assert_eq!(v5.overlay.theme, OverlayTheme::MatchApplication);
@@ -716,14 +721,23 @@ fn atomic_write_skips_identical_and_cleans_orphan_temps() {
     let dir = TempDir::new("atomic");
     let target = dir.path().join("preysense.json");
     let orphan = dir.path().join("preysense.json.deadbeef.tmp");
+    let fresh = dir.path().join("preysense.json.cafebabe.tmp");
     let unrelated = dir.path().join("other.tmp");
     fs::write(&orphan, b"stale").expect("write orphan");
+    fs::File::options()
+        .write(true)
+        .open(&orphan)
+        .expect("open orphan")
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(120))
+        .expect("backdate orphan");
+    fs::write(&fresh, b"active").expect("write fresh");
     fs::write(&unrelated, b"keep").expect("write unrelated");
 
     let first =
         write_atomic(&target, b"{\"SchemaVersion\":5}\n", "preysense.json").expect("initial write");
     assert_eq!(first, AtomicWriteOutcome::Written);
-    assert!(!orphan.exists(), "orphan temp must be cleaned");
+    assert!(!orphan.exists(), "aged orphan temp must be cleaned");
+    assert!(fresh.exists(), "fresh temp inside grace window must survive");
     assert!(unrelated.exists(), "unrelated file must survive");
 
     let second = write_atomic(&target, b"{\"SchemaVersion\":5}\n", "preysense.json")
@@ -878,9 +892,15 @@ fn lighting_doc_lazy_creation_cleaning_and_reserved_names() {
 }
 
 #[test]
-fn all_14_builtin_themes_custom_fallback_and_overlay_palettes() {
-    assert_eq!(BUILTIN_APPLICATION_THEMES.len(), 14);
+fn all_13_builtin_themes_custom_fallback_and_overlay_palettes() {
+    assert_eq!(BUILTIN_APPLICATION_THEMES.len(), 13);
     assert_eq!(DEFAULT_APPLICATION_THEME, ApplicationTheme::Graphite);
+    // Removed OledBlack theme in an existing v5 config falls back cleanly to Graphite.
+    let v5_legacy: PreySenseConfigV5 = serde_json::from_str(
+        r#"{"SchemaVersion": 5, "General": {"Theme": "OledBlack"}}"#,
+    )
+    .expect("legacy OledBlack v5 config should deserialize cleanly");
+    assert_eq!(v5_legacy.general.theme, ApplicationTheme::Graphite);
     assert!(uses_dwm_backdrop(ApplicationTheme::Glass));
     assert!(!uses_dwm_backdrop(ApplicationTheme::Graphite));
     assert!(is_light_theme(ApplicationTheme::Light));
@@ -1236,6 +1256,24 @@ fn v5_plaintext_api_key_in_extra_is_stripped_and_sealed_never_persisted() {
 }
 
 #[test]
+fn v5_removed_decrease_delay_is_dropped_on_load() {
+    let dir = TempDir::new("v5-decrease-delay");
+    let cfg_path = dir.path().join(CONFIG_FILE_NAME);
+    let raw = r#"{
+  "SchemaVersion": 5,
+  "Profiles": {
+    "DecreaseDelaySeconds": 4
+  }
+}"#;
+    fs::write(&cfg_path, raw).expect("write v5 with removed delay");
+
+    let (cfg, _) = load_or_migrate_file(&cfg_path).expect("load v5");
+    assert!(cfg.profiles.extra.is_empty());
+    let exported = cfg.export_to_v4_json().expect("export v4");
+    assert!(!exported.contains("DecreaseDelaySeconds"));
+}
+
+#[test]
 fn v4_rollback_export_preserves_all_factory_mode_fields() {
     let mut v5 = PreySenseConfigV5::default();
     let rec = preysense_config::schema::FactoryModeRecord {
@@ -1353,6 +1391,8 @@ fn v5_json_schema_file_matches_generator_byte_for_byte_and_enforces_contracts() 
         "ApplicationPalette",
         "PredatorShortcutKeys",
         "OverlaySlot",
+        "OverlayDesignOverride",
+        "CustomOverlayPreset",
         "CpuThermalLimitBaseline",
         "CpuThermalLimitSettings",
         "CompactFanCurveTable",
@@ -1530,6 +1570,8 @@ fn validate_v5_document_accepts_default_customized_and_migrated_v4_docs() {
             is_favorite: false,
             date_added_utc: None,
             last_played_utc: None,
+            apply_windows_power_mode: false,
+            windows_power_mode: None,
             apply_fan_override: false,
             fan_mode: preysense_contracts::FanControlMode::Custom,
             apply_cpu_limits: true,
@@ -1764,5 +1806,84 @@ fn validate_v5_document_rejects_violations() {
     assert!(
         validate_v5_document(&null_static).is_empty(),
         "both-null static factory limits must remain valid"
+    );
+}
+
+#[test]
+fn advanced_cpu_tuning_is_json_only_omitted_by_default_and_strictly_validated() {
+    let default_json = PreySenseConfigV5::default().to_pretty_json().unwrap();
+    assert!(
+        !default_json.contains(PreySenseConfigV5::ADVANCED_CPU_TUNING_KEY),
+        "default config must omit AdvancedCpuTuning"
+    );
+
+    let ok_doc = json!({
+        "SchemaVersion": 5,
+        "AdvancedCpuTuning": {
+            "PCores": {
+                "0": { "MaxRatio": 50 },
+                "7": { "MaxRatio": 48 },
+                "11": { "MaxRatio": 46 }
+            }
+        }
+    });
+    assert!(validate_v5_document(&ok_doc).is_empty());
+    let cfg: PreySenseConfigV5 = serde_json::from_value(ok_doc).unwrap();
+    let parsed = cfg.parse_advanced_cpu_tuning().unwrap().unwrap();
+    let p_cores = parsed.p_cores.unwrap();
+    assert_eq!(p_cores["7"].as_ref().unwrap().max_ratio, Some(48));
+    assert_eq!(p_cores["11"].as_ref().unwrap().max_ratio, Some(46));
+
+    // Null disables cleanly.
+    let null_doc = json!({ "SchemaVersion": 5, "AdvancedCpuTuning": null });
+    assert!(validate_v5_document(&null_doc).is_empty());
+    let null_cfg: PreySenseConfigV5 = serde_json::from_value(null_doc).unwrap();
+    assert!(null_cfg.parse_advanced_cpu_tuning().unwrap().is_none());
+
+    // Unknown nested fields (e.g. ThermalVelocityBoost) are rejected strictly without
+    // preventing the rest of preysense.json from loading.
+    let unknown_doc = json!({
+        "SchemaVersion": 5,
+        "AdvancedCpuTuning": {
+            "PCores": {
+                "7": { "MaxRatio": 48, "ThermalVelocityBoost": { "Temperature1": 65 } }
+            }
+        }
+    });
+    let unknown_cfg: PreySenseConfigV5 = serde_json::from_value(unknown_doc.clone()).unwrap();
+    assert!(unknown_cfg.parse_advanced_cpu_tuning().is_err());
+    assert!(!validate_v5_document(&unknown_doc).is_empty());
+
+    // Invalid ordinals, empty PCores, missing/out-of-range MaxRatio are rejected.
+    for bad in [
+        json!({ "SchemaVersion": 5, "AdvancedCpuTuning": { "PCores": {} } }),
+        json!({ "SchemaVersion": 5, "AdvancedCpuTuning": { "PCores": { "00": { "MaxRatio": 48 } } } }),
+        json!({ "SchemaVersion": 5, "AdvancedCpuTuning": { "PCores": { "16": { "MaxRatio": 48 } } } }),
+        json!({ "SchemaVersion": 5, "AdvancedCpuTuning": { "PCores": { "0": { "MaxRatio": 0 } } } }),
+        json!({ "SchemaVersion": 5, "AdvancedCpuTuning": { "PCores": { "0": {} } } }),
+    ] {
+        let bad_cfg: PreySenseConfigV5 = serde_json::from_value(bad.clone()).unwrap();
+        assert!(bad_cfg.parse_advanced_cpu_tuning().is_err(), "expected error for {bad}");
+        assert!(!validate_v5_document(&bad).is_empty(), "expected schema error for {bad}");
+    }
+
+    // SchemaVersion 4 -> 5 migration preserves AdvancedCpuTuning untouched.
+    let v4 = r#"{"SchemaVersion":4,"AdvancedCpuTuning":{"PCores":{"7":{"MaxRatio":48}}}}"#;
+    let tmp = TempDir::new("adv-cpu-migrate");
+    fs::write(tmp.path().join("preysense.json"), v4).unwrap();
+    let (store, report) = ConfigurationStore::open(tmp.path().join("preysense.json")).unwrap();
+    assert!(report.is_some());
+    let migrated = store.snapshot();
+    assert_eq!(
+        migrated
+            .parse_advanced_cpu_tuning()
+            .unwrap()
+            .unwrap()
+            .p_cores
+            .unwrap()["7"]
+            .as_ref()
+            .unwrap()
+            .max_ratio,
+        Some(48)
     );
 }

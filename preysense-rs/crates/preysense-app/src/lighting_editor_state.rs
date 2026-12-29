@@ -40,12 +40,15 @@ impl AnimationFrameState {
         if len == 0 || columns == 0 {
             return self.clone();
         }
+        let rows = len / columns;
+        if rows == 0 || rows * columns != len {
+            return self.clone();
+        }
+        // KeyMap cells are column-major: cell = col * rows + row.
         let mut next = vec![[0u8; 3]; len];
-        for (idx, &rgb) in self.cells.iter().enumerate() {
-            let col = idx % columns;
-            let row_start = idx - col;
-            if col + 1 < columns && row_start + col + 1 < len {
-                next[row_start + col + 1] = rgb;
+        for col in 0..columns.saturating_sub(1) {
+            for row in 0..rows {
+                next[(col + 1) * rows + row] = self.cells[col * rows + row];
             }
         }
         Self {
@@ -54,6 +57,12 @@ impl AnimationFrameState {
             cells: next,
         }
     }
+}
+
+#[derive(Debug, Clone)]
+struct UndoSnapshot {
+    frames: Vec<AnimationFrameState>,
+    selected_frame: usize,
 }
 
 #[derive(Debug)]
@@ -67,8 +76,8 @@ pub struct LightingEditorState {
     pub playing: bool,
     pub frames: Vec<AnimationFrameState>,
     pub selected_frame: usize,
-    undo_stack: Vec<Vec<AnimationFrameState>>,
-    redo_stack: Vec<Vec<AnimationFrameState>>,
+    undo_stack: Vec<UndoSnapshot>,
+    redo_stack: Vec<UndoSnapshot>,
 }
 
 const MAX_UNDO_DEPTH: usize = 64;
@@ -108,11 +117,27 @@ impl LightingEditorState {
         }
     }
 
-    fn snapshot_undo(&mut self) {
+    pub fn snapshot_undo(&mut self) {
         if self.undo_stack.len() >= MAX_UNDO_DEPTH {
             self.undo_stack.remove(0);
         }
-        self.undo_stack.push(self.frames.clone());
+        self.undo_stack.push(UndoSnapshot {
+            frames: self.frames.clone(),
+            selected_frame: self.selected_frame,
+        });
+        self.redo_stack.clear();
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
+
+    pub fn clear_history(&mut self) {
+        self.undo_stack.clear();
         self.redo_stack.clear();
     }
 
@@ -120,6 +145,18 @@ impl LightingEditorState {
         self.snapshot_undo();
         self.frames.push(frame);
         self.selected_frame = self.frames.len() - 1;
+    }
+
+    pub fn insert_frame_after_selected(&mut self, frame: AnimationFrameState) {
+        self.snapshot_undo();
+        if self.frames.is_empty() {
+            self.frames.push(frame);
+            self.selected_frame = 0;
+        } else {
+            let insert_at = (self.selected_frame + 1).min(self.frames.len());
+            self.frames.insert(insert_at, frame);
+            self.selected_frame = insert_at;
+        }
     }
 
     pub fn duplicate_selected_frame(&mut self, shift_one_key: bool, columns: usize) {
@@ -176,9 +213,14 @@ impl LightingEditorState {
         let Some(prev) = self.undo_stack.pop() else {
             return false;
         };
-        self.redo_stack
-            .push(std::mem::replace(&mut self.frames, prev));
-        self.selected_frame = self.selected_frame.min(self.frames.len().saturating_sub(1));
+        let prev_selected = self.selected_frame;
+        self.redo_stack.push(UndoSnapshot {
+            frames: std::mem::replace(&mut self.frames, prev.frames),
+            selected_frame: prev_selected,
+        });
+        self.selected_frame = prev
+            .selected_frame
+            .min(self.frames.len().saturating_sub(1));
         if self.frames.is_empty() {
             self.playing = false;
         }
@@ -189,9 +231,14 @@ impl LightingEditorState {
         let Some(next) = self.redo_stack.pop() else {
             return false;
         };
-        self.undo_stack
-            .push(std::mem::replace(&mut self.frames, next));
-        self.selected_frame = self.selected_frame.min(self.frames.len().saturating_sub(1));
+        let prev_selected = self.selected_frame;
+        self.undo_stack.push(UndoSnapshot {
+            frames: std::mem::replace(&mut self.frames, next.frames),
+            selected_frame: prev_selected,
+        });
+        self.selected_frame = next
+            .selected_frame
+            .min(self.frames.len().saturating_sub(1));
         if self.frames.is_empty() {
             self.playing = false;
         }
@@ -223,6 +270,7 @@ mod tests {
         });
         e.duplicate_selected_frame(true, 4);
         assert_eq!(e.frames.len(), 2);
+        assert_eq!(e.selected_frame, 1);
         assert_eq!(e.frames[1].cells[1], [255, 0, 0]);
         assert_eq!(e.frames[1].cells[0], [0, 0, 0]);
 
@@ -230,15 +278,22 @@ mod tests {
         assert_eq!(e.frames[0].hold_ms, 300);
         assert!(e.undo());
         assert_eq!(e.frames[0].hold_ms, 200);
+        assert_eq!(e.selected_frame, 1);
         assert!(e.redo());
         assert_eq!(e.frames[0].hold_ms, 300);
+        assert_eq!(e.selected_frame, 1);
 
-        // Undoing back to an empty timeline stops active playback.
+        // Undoing back to an empty timeline stops active playback and restores selection.
         e.playing = true;
         assert!(e.undo()); // revert apply_times_to_all_frames
         assert!(e.undo()); // revert duplicate_selected_frame
+        assert_eq!(e.selected_frame, 0);
+        assert!(e.redo()); // redo duplicate_selected_frame
+        assert_eq!(e.selected_frame, 1);
+        assert!(e.undo()); // revert duplicate_selected_frame
         assert!(e.undo()); // revert add_frame
         assert!(e.frames.is_empty());
+        assert_eq!(e.selected_frame, 0);
         assert!(!e.playing);
     }
 }

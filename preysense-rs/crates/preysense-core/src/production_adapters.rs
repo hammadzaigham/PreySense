@@ -763,6 +763,7 @@ fn c_bytes_to_string(buf: &[u8]) -> String {
 const NVAPI_ID_INITIALIZE: u32 = 0x0150_E828;
 const NVAPI_ID_ENUM_PHYSICAL_GPUS: u32 = 0xE5AC_921F;
 const NVAPI_ID_GPU_GET_BUS_ID: u32 = 0x1BE0_B8E5;
+const NVAPI_ID_GPU_GET_BUS_SLOT_ID: u32 = 0x2A0A_350F;
 const NVAPI_ID_PCF_V2_GET: u32 = 0x9345_6591;
 const NVAPI_ID_PCF_V2_SET: u32 = 0xB787_34AB;
 
@@ -770,6 +771,7 @@ type NvapiQueryInterfaceFn = unsafe extern "C" fn(u32) -> *const c_void;
 type NvapiInitFn = unsafe extern "C" fn() -> i32;
 type NvapiEnumPhysicalGpusFn = unsafe extern "C" fn(*mut usize, *mut u32) -> i32;
 type NvapiGpuGetBusIdFn = unsafe extern "C" fn(usize, *mut u32) -> i32;
+type NvapiGpuGetBusSlotIdFn = unsafe extern "C" fn(usize, *mut u32) -> i32;
 type NvapiPcfGateFn = unsafe extern "C" fn(i32) -> u8;
 type NvapiPcfAcquireFn = unsafe extern "C" fn(i32) -> i32;
 type NvapiPcfPacketFn = unsafe extern "C" fn(*mut u8) -> i32;
@@ -841,8 +843,7 @@ impl RawRmDispatcher for RawRmFnDispatcher {
     }
 }
 
-fn resolve_loaded_nvapi_impl()
--> Result<(usize, Option<PcfEntryPoints>, Option<RawRmContract>), String> {
+fn loaded_nvapi_module_handle() -> Option<HMODULE> {
     let try_module = |name: &str| -> Option<HMODULE> {
         let wide = to_wide_null(name);
         // SAFETY: `wide` is NUL-terminated UTF-16; GetModuleHandleW inspects already-loaded modules.
@@ -850,11 +851,14 @@ fn resolve_loaded_nvapi_impl()
             .ok()
             .filter(|h| !h.is_invalid())
     };
-    let hmod = try_module("nvapi64_impl.dll")
-        .or_else(|| try_module("nvapi64.dll"))
-        .ok_or_else(|| {
-            "Raw RM requires a loaded nvapi64_impl.dll or nvapi64.dll module.".to_string()
-        })?;
+    try_module("nvapi64_impl.dll").or_else(|| try_module("nvapi64.dll"))
+}
+
+fn resolve_loaded_nvapi_impl()
+-> Result<(usize, Option<PcfEntryPoints>, Option<RawRmContract>), String> {
+    let hmod = loaded_nvapi_module_handle().ok_or_else(|| {
+        "Raw RM requires a loaded nvapi64_impl.dll or nvapi64.dll module.".to_string()
+    })?;
 
     let mut path_buf = vec![0u16; 4096];
     // SAFETY: `hmod` is a valid loaded module handle and `path_buf` is uniquely owned writable storage.
@@ -903,6 +907,15 @@ fn ensure_d0_nvapi_impl_cached() -> Result<CachedNvapiImpl, String> {
         cache.qi_addr = qi_addr;
     }
 
+    let loaded_base = loaded_nvapi_module_handle().map(|h| h.0 as usize);
+    if let Some(base) = loaded_base
+        && let Some(existing) = cache.impl_meta
+        && existing.impl_base == base
+        && existing.qi_addr == qi_addr
+    {
+        return Ok(existing);
+    }
+
     let (impl_base, pcf, contract) = resolve_loaded_nvapi_impl()?;
     if let Some(existing) = cache.impl_meta
         && existing.impl_base == impl_base
@@ -920,22 +933,29 @@ fn ensure_d0_nvapi_impl_cached() -> Result<CachedNvapiImpl, String> {
     Ok(meta)
 }
 
-fn bind_nvapi_gpu_handle_for_bdf(qi: NvapiQueryInterfaceFn, bdf: &str) -> Result<u32, String> {
+fn parse_pci_bdf_components(bdf: &str) -> Result<(u32, u32, u32, u32), String> {
+    let invalid = || format!("Invalid PCI BDF '{bdf}' for Raw RM handle binding.");
     let mut parts = bdf.split(':');
-    let _domain = parts.next();
-    let bus_hex = parts
-        .next()
-        .ok_or_else(|| format!("Invalid PCI BDF '{bdf}' for Raw RM handle binding."))?;
-    let _dev_fn = parts
-        .next()
-        .ok_or_else(|| format!("Invalid PCI BDF '{bdf}' for Raw RM handle binding."))?;
+    let domain_hex = parts.next().ok_or_else(invalid)?;
+    let bus_hex = parts.next().ok_or_else(invalid)?;
+    let dev_fn = parts.next().ok_or_else(invalid)?;
     if parts.next().is_some() {
-        return Err(format!(
-            "Invalid PCI BDF '{bdf}' for Raw RM handle binding."
-        ));
+        return Err(invalid());
     }
-    let expected_bus = u32::from_str_radix(bus_hex.trim(), 16)
-        .map_err(|_| format!("Invalid PCI BDF '{bdf}' for Raw RM handle binding."))?;
+    let (dev_hex, fn_hex) = dev_fn.split_once('.').ok_or_else(invalid)?;
+    let domain = u32::from_str_radix(domain_hex.trim(), 16).map_err(|_| invalid())?;
+    let bus = u32::from_str_radix(bus_hex.trim(), 16).map_err(|_| invalid())?;
+    let device = u32::from_str_radix(dev_hex.trim(), 16).map_err(|_| invalid())?;
+    let function = u32::from_str_radix(fn_hex.trim(), 16).map_err(|_| invalid())?;
+    if bus > 0xFF || device > 0x1F || function > 0x07 {
+        return Err(invalid());
+    }
+    Ok((domain, bus, device, function))
+}
+
+fn bind_nvapi_gpu_handle_for_bdf(qi: NvapiQueryInterfaceFn, bdf: &str) -> Result<u32, String> {
+    let (expected_domain, expected_bus, expected_device, expected_function) =
+        parse_pci_bdf_components(bdf)?;
 
     // SAFETY: Querying standard NVAPI enumeration and bus-ID interfaces on pinned `nvapi64.dll`.
     let enum_ptr = guard_ffi_call(std::ptr::null(), || unsafe {
@@ -949,11 +969,25 @@ fn bind_nvapi_gpu_handle_for_bdf(qi: NvapiQueryInterfaceFn, bdf: &str) -> Result
     if bus_ptr.is_null() {
         return Err("NVAPI interface 0x1BE0B8E5 is unavailable.".to_string());
     }
+    // SAFETY: Querying optional `NvAPI_GPU_GetBusSlotId` on pinned `nvapi64.dll`.
+    let slot_ptr = guard_ffi_call(std::ptr::null(), || unsafe {
+        qi(NVAPI_ID_GPU_GET_BUS_SLOT_ID)
+    });
 
     // SAFETY: Non-null NVAPI function pointers matching NVIDIA C ABI.
     let enum_fn: NvapiEnumPhysicalGpusFn = unsafe { std::mem::transmute(enum_ptr) };
     // SAFETY: Non-null NVAPI function pointer matching NVIDIA C ABI.
     let bus_fn: NvapiGpuGetBusIdFn = unsafe { std::mem::transmute(bus_ptr) };
+    let slot_fn: Option<NvapiGpuGetBusSlotIdFn> = if slot_ptr.is_null() {
+        None
+    } else {
+        // SAFETY: Non-null NVAPI function pointer matching NVIDIA C ABI.
+        Some(unsafe {
+            std::mem::transmute::<*const std::ffi::c_void, unsafe extern "C" fn(usize, *mut u32) -> i32>(
+                slot_ptr,
+            )
+        })
+    };
 
     let mut handles = [0usize; 64];
     let mut count = 0u32;
@@ -982,13 +1016,28 @@ fn bind_nvapi_gpu_handle_for_bdf(qi: NvapiQueryInterfaceFn, bdf: &str) -> Result
             unsafe { bus_fn(candidate, &mut observed_bus) }
         });
         if brc == 0 && observed_bus == expected_bus {
-            selected = candidate;
-            matched += 1;
+            // NVAPI's public bus/slot getters expose bus + device/slot (not PCI domain or function).
+            // Require device/slot match whenever `NvAPI_GPU_GetBusSlotId` is exposed and succeeds.
+            let slot_ok = match slot_fn {
+                Some(get_slot) => {
+                    let mut observed_slot = 0u32;
+                    let src = guard_ffi_call(-1, || {
+                        // SAFETY: `candidate` was returned by `NvAPI_EnumPhysicalGPUs` above.
+                        unsafe { get_slot(candidate, &mut observed_slot) }
+                    });
+                    src != 0 || observed_slot == expected_device
+                }
+                None => true,
+            };
+            if slot_ok {
+                selected = candidate;
+                matched += 1;
+            }
         }
     }
     if matched != 1 || selected == 0 {
         return Err(format!(
-            "Raw RM could not uniquely bind PCI bus 0x{expected_bus:X} (matched {matched} of {count} handles)."
+            "Raw RM could not uniquely bind PCI {expected_domain:04X}:{expected_bus:02X}:{expected_device:02X}.{expected_function:X} (matched {matched} of {count} handles)."
         ));
     }
     u32::try_from(selected)
@@ -1484,6 +1533,13 @@ fn execute_d0_pcf_bank5_write(bdf: &str, target_mw: Option<u32>) -> Result<(), S
     let entry = meta
         .pcf
         .ok_or_else(|| "PCF entry points could not be resolved in nvapi64_impl.dll.".to_string())?;
+    let current_base = loaded_nvapi_module_handle().map(|h| h.0 as usize);
+    if current_base != Some(meta.impl_base) {
+        return Err(
+            "Loaded NVAPI module base changed since D0 qualification; refusing sleep-safe PCF write."
+                .to_string(),
+        );
+    }
 
     // SAFETY: Querying PCF V2 GET and SET interfaces on pinned `nvapi64.dll`.
     let get_ptr = guard_ffi_call(std::ptr::null(), || unsafe { qi(NVAPI_ID_PCF_V2_GET) });
@@ -1547,6 +1603,13 @@ fn execute_sleep_safe_pcf_bank5_write(target_mw: Option<u32>) -> Result<(), Stri
     let entry = meta
         .pcf
         .ok_or_else(|| "PCF entry points could not be resolved in nvapi64_impl.dll.".to_string())?;
+    let current_base = loaded_nvapi_module_handle().map(|h| h.0 as usize);
+    if current_base != Some(meta.impl_base) {
+        return Err(
+            "Loaded NVAPI module base changed since D0 qualification; refusing sleep-safe PCF write."
+                .to_string(),
+        );
+    }
     // SAFETY: `meta.qi_addr` was validated and pinned during prior D0 qualification.
     let qi: NvapiQueryInterfaceFn = unsafe { std::mem::transmute(meta.qi_addr as *const c_void) };
     // SAFETY: Querying PCF V2 SET interface `0xB78734AB` without touching GPU registers.
@@ -1626,6 +1689,14 @@ impl WindowsNvpcfRuntimeTransport {
     }
 
     fn read_single_gpu(&self, identity: Option<&str>) -> Result<NvmlAdapterSnapshot, String> {
+        self.read_single_gpu_with_wake(identity, self.allow_wake)
+    }
+
+    fn read_single_gpu_with_wake(
+        &self,
+        identity: Option<&str>,
+        allow_wake: bool,
+    ) -> Result<NvmlAdapterSnapshot, String> {
         let physical = self.power_gate.provider().read_windows_nvidia_adapters()?;
         if physical.is_empty() {
             return Err("Windows reported no NVIDIA adapters.".to_string());
@@ -1633,8 +1704,8 @@ impl WindowsNvpcfRuntimeTransport {
         let all_ids: Vec<AdapterIdentity> = physical.iter().map(|a| a.identity.clone()).collect();
         let mut rows = Vec::with_capacity(physical.len());
         for adapter in &physical {
-            // Passive CM_POWER_DATA gate MUST pass before any NVML call!
-            if !can_query_adapter(adapter.power_state, self.allow_wake) {
+            // Passive CM_POWER_DATA gate MUST pass unless caller authorized a one-time wake!
+            if !can_query_adapter(adapter.power_state, allow_wake) {
                 rows.push(NvmlAdapterSnapshot {
                     physical: adapter.identity.clone(),
                     binding_readable: false,
@@ -1892,7 +1963,20 @@ fn reconcile_nvml_watts(
 
 impl RuntimeTransport for WindowsNvpcfRuntimeTransport {
     fn read(&self, identity: Option<&str>) -> Result<RuntimeObservation, String> {
-        let gpu = self.read_single_gpu(identity)?;
+        self.read_with_wake(identity, self.allow_wake)
+    }
+
+    fn read_with_wake(
+        &self,
+        identity: Option<&str>,
+        allow_wake: bool,
+    ) -> Result<RuntimeObservation, String> {
+        let gpu = self.read_single_gpu_with_wake(identity, allow_wake)?;
+        if allow_wake {
+            // Refresh cached power state so NVAPI/PCF sees the freshly woken D0 state.
+            self.power_gate.invalidate_cache();
+            preysense_gpu::power_gate::invalidate_native_nvidia_power_cache();
+        }
         let driver_binding = gpu.physical.driver_binding.as_deref().unwrap_or("");
         let (
             mut raw_f7,
@@ -2676,42 +2760,6 @@ impl LiveNeo16SMacanFanAdapter {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn write_rpm_word(
-        &self,
-        driver: &DriverBackend,
-        before: &[u8],
-        desired: &[u8],
-        offset: usize,
-        expected_fanm: u8,
-        expected_group: i32,
-        expected_slot: u8,
-        raising: bool,
-    ) -> Result<(), String> {
-        let orig = u16::from_be_bytes([before[offset], before[offset + 1]]);
-        let target = u16::from_be_bytes([desired[offset], desired[offset + 1]]);
-        if orig == target || (target > orig) != raising {
-            return Ok(());
-        }
-        let inter_hi_first = u16::from_be_bytes([desired[offset], before[offset + 1]]);
-        let (first, second) = if inter_hi_first <= orig.max(target) {
-            (offset, offset + 1)
-        } else {
-            (offset + 1, offset)
-        };
-        for idx in [first, second] {
-            if before[idx] != desired[idx] {
-                self.check_active_selection(driver, expected_fanm, expected_group, expected_slot)?;
-                driver.try_write_ite_ec_xram_bytes(
-                    QUANTA_TABLE_BASE + idx as u16,
-                    &desired[idx..idx + 1],
-                    Some(EXPECTED_ITE_CHIP_ID),
-                )?;
-            }
-        }
-        Ok(())
-    }
-
     fn write_ordered_table(
         &self,
         driver: &DriverBackend,
@@ -2721,59 +2769,11 @@ impl LiveNeo16SMacanFanAdapter {
         expected_group: i32,
         expected_slot: u8,
     ) -> Result<(), String> {
-        // Validate via the canonical write planner, then raise ceiling words -> write stages 0..10
-        // atomically under one verified EC2I lock -> lower ceiling words.
-        let _ = NativeEcFanTableController::build_ordered_write_plan(before, desired)?;
-        let ceil = NativeEcFanTableController::TERMINAL_RPM_CEILING_OFFSET;
-        self.write_rpm_word(
-            driver,
-            before,
-            desired,
-            ceil,
-            expected_fanm,
-            expected_group,
-            expected_slot,
-            true,
-        )?;
-        self.write_rpm_word(
-            driver,
-            before,
-            desired,
-            ceil + 2,
-            expected_fanm,
-            expected_group,
-            expected_slot,
-            true,
-        )?;
-        let writable = NativeEcFanTableController::WRITABLE_STAGE_BYTES;
-        if before[..writable] != desired[..writable] {
+        let plan = NativeEcFanTableController::build_ordered_write_plan(before, desired)?;
+        for (addr, byte) in plan {
             self.check_active_selection(driver, expected_fanm, expected_group, expected_slot)?;
-            driver.try_write_ite_ec_xram_bytes(
-                QUANTA_TABLE_BASE,
-                &desired[..writable],
-                Some(EXPECTED_ITE_CHIP_ID),
-            )?;
+            driver.try_write_ite_ec_xram_bytes(addr, &[byte], Some(EXPECTED_ITE_CHIP_ID))?;
         }
-        self.write_rpm_word(
-            driver,
-            before,
-            desired,
-            ceil,
-            expected_fanm,
-            expected_group,
-            expected_slot,
-            false,
-        )?;
-        self.write_rpm_word(
-            driver,
-            before,
-            desired,
-            ceil + 2,
-            expected_fanm,
-            expected_group,
-            expected_slot,
-            false,
-        )?;
         Ok(())
     }
 
@@ -2879,7 +2879,25 @@ impl LiveNeo16SMacanFanAdapter {
                         fatal_mismatch = Some(msg.clone());
                         return Err(msg);
                     }
-                    Ok(ec_mode)
+                    let selector = read_it5570_xram_byte(&driver, VARIANT_SELECTOR_ADDR)?;
+                    let live_group = self.decode_cooling_group(selector)?;
+                    if live_group != variant_bit {
+                        let msg = format!(
+                            "EC cooling group mismatch before read (requested={variant_bit}, live=0x{selector:02X} decoded={live_group})."
+                        );
+                        fatal_mismatch = Some(msg.clone());
+                        return Err(msg);
+                    }
+                    let expected_slot = Self::expected_loaded_slot(live_group, ec_mode);
+                    let loaded_slot = read_it5570_xram_byte(&driver, LOADED_SLOT_ADDR)?;
+                    if loaded_slot != expected_slot {
+                        let msg = format!(
+                            "EC loaded slot mismatch before read (expected={expected_slot}, actual={loaded_slot})."
+                        );
+                        fatal_mismatch = Some(msg.clone());
+                        return Err(msg);
+                    }
+                    Ok((ec_mode, selector, loaded_slot))
                 },
                 |len| {
                     let mut buf = vec![0u8; len];
@@ -2889,7 +2907,7 @@ impl LiveNeo16SMacanFanAdapter {
                 SNAPSHOT_SIZE_BYTES,
             );
             match snap {
-                Ok((ec_mode, raw132)) => {
+                Ok(((ec_mode, _selector, _loaded_slot), raw132)) => {
                     let mut table = FactoryFanReference::try_decode_live_xram_table(
                         &raw132,
                         wmi_mode,
@@ -3217,6 +3235,7 @@ pub struct LiveCompassFanAdapter {
     identity: FanReferenceIdentity,
     get_driver: DriverResolver,
     try_get_power_mode: PowerModeReader,
+    read_both_fans_auto: Option<BothFansAutoReader>,
     has_owned_table: bool,
     owned_wmi_mode: Option<u8>,
     owned_table110: Option<Vec<u8>>,
@@ -3243,11 +3262,22 @@ impl LiveCompassFanAdapter {
             identity,
             get_driver,
             try_get_power_mode,
+            read_both_fans_auto: None,
             has_owned_table: false,
             owned_wmi_mode: None,
             owned_table110: None,
             owned_baseline_snapshot132: None,
         }
+    }
+
+    /// Attaches a lazy WMI OEM Auto fan-behavior check invoked before Compass table writes.
+    pub fn with_both_fans_auto_reader(mut self, reader: BothFansAutoReader) -> Self {
+        self.read_both_fans_auto = Some(reader);
+        self
+    }
+
+    fn both_fans_auto(&self) -> bool {
+        self.read_both_fans_auto.as_ref().is_none_or(|f| f())
     }
 
     fn is_supported_hardware(&self) -> Result<Arc<DriverBackend>, String> {
@@ -3380,6 +3410,7 @@ impl LiveCompassFanAdapter {
         driver: &DriverBackend,
         expected_wmi_mode: u8,
         target110: &[u8],
+        owned_table110: Option<&[u8]>,
     ) -> Result<Vec<u8>, CompassApplyFailure> {
         let expected_slot = CompassFanReference::factory_slot_for_mode(expected_wmi_mode)
             .ok_or_else(|| CompassApplyFailure {
@@ -3396,6 +3427,39 @@ impl LiveCompassFanAdapter {
             }
         })?;
         let baseline132 = initial.table132;
+        let slot = CompassFanReference::factory_slot_for_mode(expected_wmi_mode).ok_or_else(
+            || CompassApplyFailure {
+                detail: format!("Unsupported WMI mode 0x{expected_wmi_mode:02X}."),
+                restored: false,
+                baseline: None,
+            },
+        )?;
+        let factory_stages =
+            CompassFanReference::load_table(slot).map_err(|detail| CompassApplyFailure {
+                detail,
+                restored: false,
+                baseline: None,
+            })?;
+        let factory110 =
+            CompassFanTableCompiler::compile(&factory_stages).map_err(|detail| {
+                CompassApplyFailure {
+                    detail,
+                    restored: false,
+                    baseline: None,
+                }
+            })?;
+        let tlen = CompassFanReference::TABLE_SIZE_BYTES;
+        let matches_factory = baseline132[..tlen] == factory110[..];
+        let matches_owned = owned_table110
+            .is_some_and(|owned| baseline132[..tlen] == owned[..]);
+        if !matches_factory && !matches_owned {
+            return Err(CompassApplyFailure {
+                detail: "Live ZGRJ EC fan table does not match factory or PreySense-owned bytes; refusing to overwrite."
+                    .to_string(),
+                restored: false,
+                baseline: None,
+            });
+        }
         let expected132 = CompassFanTableCompiler::apply_to_snapshot(&baseline132, target110)
             .map_err(|detail| CompassApplyFailure {
                 detail,
@@ -3405,7 +3469,6 @@ impl LiveCompassFanAdapter {
         if baseline132 == expected132 {
             return Ok(baseline132);
         }
-        let tlen = CompassFanReference::TABLE_SIZE_BYTES;
         let write_plan = CompassFanTableCompiler::build_safe_write_order(
             &baseline132[..tlen],
             target110,
@@ -3522,9 +3585,14 @@ impl FanHardwareAdapter for LiveCompassFanAdapter {
         };
         let decoded = CompassFanReference::try_decode_table(target110)?;
         let _ = CompassFanTableCompiler::compile(&decoded)?;
+        if !self.both_fans_auto() {
+            return Err(
+                "Compass native fan-table write requires both fans in OEM Auto.".to_string(),
+            );
+        }
         let driver = self.is_supported_hardware()?;
 
-        match Self::apply_transaction(&driver, wmi_mode, target110) {
+        match Self::apply_transaction(&driver, wmi_mode, target110, self.owned_table110.as_deref()) {
             Ok(baseline) => {
                 self.has_owned_table = true;
                 self.owned_wmi_mode = Some(wmi_mode);
@@ -3539,8 +3607,14 @@ impl FanHardwareAdapter for LiveCompassFanAdapter {
                     self.has_owned_table = false;
                     self.owned_wmi_mode = None;
                     self.owned_table110 = None;
-                } else if self.owned_baseline_snapshot132.is_none() {
-                    self.owned_baseline_snapshot132 = failure.baseline;
+                } else {
+                    if failure.baseline.is_some() {
+                        self.has_owned_table = true;
+                        self.owned_wmi_mode = Some(wmi_mode);
+                    }
+                    if self.owned_baseline_snapshot132.is_none() {
+                        self.owned_baseline_snapshot132 = failure.baseline;
+                    }
                 }
                 Err(failure.detail)
             }
@@ -3550,11 +3624,21 @@ impl FanHardwareAdapter for LiveCompassFanAdapter {
     fn try_restore_factory_table(&mut self, wmi_mode: u8, _variant_bit: i32) -> Result<(), String> {
         let slot = CompassFanReference::factory_slot_for_mode(wmi_mode)
             .ok_or_else(|| format!("Unsupported WMI mode 0x{wmi_mode:02X}."))?;
+        if !self.both_fans_auto() {
+            return Err(
+                "Compass factory fan-table restoration requires both fans in OEM Auto.".to_string(),
+            );
+        }
         let driver = self.is_supported_hardware()?;
         let factory_stages = CompassFanReference::load_table(slot)?;
         let factory110 = CompassFanTableCompiler::compile(&factory_stages)?;
 
-        match Self::apply_transaction(&driver, wmi_mode, &factory110) {
+        match Self::apply_transaction(
+            &driver,
+            wmi_mode,
+            &factory110,
+            self.owned_table110.as_deref(),
+        ) {
             Ok(_) => {
                 self.has_owned_table = false;
                 self.owned_wmi_mode = None;
@@ -3572,6 +3656,42 @@ impl FanHardwareAdapter for LiveCompassFanAdapter {
         factory: &FactoryFanTable,
     ) -> Result<Vec<u8>, String> {
         CompassFanTableCompiler::compile_from_native_stages(&profile.resolve_native_stages(factory))
+    }
+
+    fn supports_software_rpm_targets(&self) -> bool {
+        CompassFanReference::matches(Some(&self.identity))
+    }
+
+    fn check_software_table_ownership(&mut self) -> bool {
+        let (Some(mode), Some(owned)) = (self.owned_wmi_mode, self.owned_table110.as_ref()) else {
+            return false;
+        };
+        let Some(driver) = (self.get_driver)().filter(|d| d.is_initialized()) else {
+            return false;
+        };
+        Self::read_coherent_snapshot(&driver, mode)
+            .is_ok_and(|snap| snap.table132[..owned.len()] == owned[..])
+    }
+
+    fn try_apply_software_rpm_targets(
+        &mut self,
+        wmi_mode: u8,
+        cpu_rpm: i32,
+        gpu_rpm: i32,
+        _stage: usize,
+        _preserve_cooling_demand: bool,
+        factory: &FactoryFanTable,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let slot = CompassFanReference::factory_slot_for_mode(wmi_mode)
+            .ok_or_else(|| format!("Unsupported ZGRJ mode 0x{wmi_mode:02X}."))?;
+        let mut stages = CompassFanReference::load_table(slot)?;
+        let cpu = cpu_rpm.clamp(0, factory.max_cpu_rpm().max(0));
+        let gpu = gpu_rpm.clamp(0, factory.max_gpu_rpm().max(0));
+        for stage in &mut stages {
+            stage.cpu_target_rpm = cpu;
+            stage.gpu_target_rpm = gpu;
+        }
+        CompassFanTableCompiler::compile(&stages).map(Some)
     }
 
     fn verify_owned_table_after_resume(
@@ -3850,6 +3970,40 @@ impl FanHardwareAdapter for LiveZpcFanAdapter {
         )
     }
 
+    fn supports_software_rpm_targets(&self) -> bool {
+        true
+    }
+
+    fn try_read_software_factory_table(
+        &mut self,
+        wmi_mode: u8,
+    ) -> Option<Result<FactoryFanTable, String>> {
+        Some(
+            self.controller
+                .read_software_factory(wmi_mode)
+                .ok_or_else(|| "ZPC Software factory table was not verified.".to_string()),
+        )
+    }
+
+    fn check_software_table_ownership(&mut self) -> bool {
+        self.controller.check_software_table_ownership()
+    }
+
+    fn try_apply_software_rpm_targets(
+        &mut self,
+        _wmi_mode: u8,
+        cpu_rpm: i32,
+        gpu_rpm: i32,
+        _stage: usize,
+        _preserve_cooling_demand: bool,
+        factory: &FactoryFanTable,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let zpc = ZpcFanTable {
+            stages: factory.stages.clone(),
+        };
+        ZpcFanTableCompiler::build_software_targets(&zpc, cpu_rpm, gpu_rpm).map(Some)
+    }
+
     fn verify_owned_table_after_resume(
         &mut self,
         _wmi_mode: u8,
@@ -3944,31 +4098,21 @@ impl DiscoveryEcTransport for DriverDiscoveryEcTransport {
         let Some(driver) = (self.get_driver)().filter(|d| d.is_initialized()) else {
             return false;
         };
-        let Ok(selector) = read_it5570_xram_byte(&driver, VARIANT_SELECTOR_ADDR) else {
-            return false;
-        };
-        if (selector & 0x03) != expected.slot / 5 {
-            return false;
-        }
-        let Ok(fanm) = read_it5570_xram_byte(&driver, FANM_ADDR) else {
-            return false;
-        };
-        if fanm != expected.fanm {
-            return false;
-        }
-        let Ok(slot) = read_it5570_xram_byte(&driver, LOADED_SLOT_ADDR) else {
-            return false;
-        };
-        if slot != expected.slot {
-            return false;
-        }
-        driver
-            .try_write_ite_ec_xram_bytes(
-                address,
-                &[value],
-                Some(DiscoveryFanReference::EXPECTED_CHIP_ID),
-            )
-            .is_ok()
+        let expected_group = expected.slot / 5;
+        let expected_fanm = expected.fanm;
+        let expected_slot = expected.slot;
+        driver.try_write_ite_ec_xram_byte_guarded(
+            address,
+            value,
+            DiscoveryFanReference::EXPECTED_CHIP_ID,
+            |ops, chip| {
+                read_xram_byte_via_device_ops(ops, chip, VARIANT_SELECTOR_ADDR)
+                    .is_some_and(|selector| (selector & 0x03) == expected_group)
+                    && read_xram_byte_via_device_ops(ops, chip, FANM_ADDR) == Some(expected_fanm)
+                    && read_xram_byte_via_device_ops(ops, chip, LOADED_SLOT_ADDR)
+                        == Some(expected_slot)
+            },
+        )
     }
 }
 
@@ -4069,6 +4213,33 @@ impl FanHardwareAdapter for LiveDiscoveryFanAdapter {
         DiscoveryFanReference::try_compile(&profile.resolve_native_stages(factory))
     }
 
+    fn supports_software_rpm_targets(&self) -> bool {
+        true
+    }
+
+    fn try_read_software_factory_table(
+        &mut self,
+        wmi_mode: u8,
+    ) -> Option<Result<FactoryFanTable, String>> {
+        Some(self.try_read_live_factory_table(wmi_mode, 0))
+    }
+
+    fn check_software_table_ownership(&mut self) -> bool {
+        self.controller.check_ownership()
+    }
+
+    fn try_apply_software_rpm_targets(
+        &mut self,
+        _wmi_mode: u8,
+        cpu_rpm: i32,
+        gpu_rpm: i32,
+        _stage: usize,
+        _preserve_cooling_demand: bool,
+        factory: &FactoryFanTable,
+    ) -> Result<Option<Vec<u8>>, String> {
+        DiscoveryFanReference::build_software_targets(factory, cpu_rpm, gpu_rpm).map(Some)
+    }
+
     fn verify_owned_table_after_resume(
         &mut self,
         _wmi_mode: u8,
@@ -4107,11 +4278,10 @@ pub fn build_production_fan_adapter(
         )
         .ok()
         .map(|a| Box::new(a) as Box<dyn FanHardwareAdapter>),
-        FanFamilyId::Compass => Some(Box::new(LiveCompassFanAdapter::new(
-            identity,
-            deps.get_driver,
-            deps.try_get_power_mode,
-        ))),
+        FanFamilyId::Compass => Some(Box::new(
+            LiveCompassFanAdapter::new(identity, deps.get_driver, deps.try_get_power_mode)
+                .with_both_fans_auto_reader(deps.read_both_fans_auto),
+        )),
         FanFamilyId::Zpc => Some(Box::new(LiveZpcFanAdapter::new(
             identity,
             deps.get_driver,
@@ -5111,6 +5281,24 @@ mod tests {
         );
     }
 
+    fn assert_software_targets_round_trip(
+        adapter: &mut dyn FanHardwareAdapter,
+        mode: u8,
+        factory: &FactoryFanTable,
+    ) {
+        assert!(adapter.supports_software_rpm_targets());
+        for rpm in [2000, 2600] {
+            let table = adapter
+                .try_apply_software_rpm_targets(mode, rpm, rpm, 0, false, factory)
+                .unwrap()
+                .expect("encoded software table");
+            adapter.try_apply_table(mode, &table).unwrap();
+            assert!(adapter.check_software_table_ownership());
+        }
+        adapter.try_restore_factory_table(mode, 0).unwrap();
+        assert!(!adapter.has_owned_table());
+    }
+
     #[test]
     fn live_compass_adapter_applies_preserves_tail_rolls_back_and_restores() {
         let mode = 0x04u8; // Performance -> balanced_first slot 2
@@ -5168,6 +5356,7 @@ mod tests {
 
         adapter.try_restore_factory_table(mode, 0).unwrap();
         assert!(!adapter.has_owned_table());
+        assert_software_targets_round_trip(&mut adapter, mode, &live);
         assert_eq!(
             read_xram_slice(&faulty.lock().unwrap().inner, QUANTA_TABLE_BASE, 132),
             initial132
@@ -5251,11 +5440,16 @@ mod tests {
 
         adapter.try_restore_factory_table(mode, 0).unwrap();
         assert!(!adapter.has_owned_table());
+        let software_factory = adapter
+            .try_read_software_factory_table(mode)
+            .unwrap()
+            .unwrap();
+        assert_eq!(software_factory, live);
+        assert_software_targets_round_trip(&mut adapter, mode, &software_factory);
         assert_eq!(
             read_xram_slice(&faulty.lock().unwrap().inner, ZPC_TABLE_BASE_ADDRESS, 132),
             factory132
         );
-        let _ = live;
     }
 
     #[test]
@@ -5320,6 +5514,11 @@ mod tests {
 
         adapter.try_restore_factory_table(mode, 0).unwrap();
         assert!(!adapter.has_owned_table());
+        let software_factory = adapter
+            .try_read_software_factory_table(mode)
+            .unwrap()
+            .unwrap();
+        assert_software_targets_round_trip(&mut adapter, mode, &software_factory);
         assert_eq!(
             read_xram_slice(&faulty.lock().unwrap().inner, QUANTA_TABLE_BASE, 132),
             initial132

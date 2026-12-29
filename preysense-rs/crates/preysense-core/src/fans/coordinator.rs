@@ -45,6 +45,75 @@ pub trait FanHardwareAdapter: Send {
         variant_bit: i32,
         expected_owned_table132: &[u8],
     ) -> bool;
+
+    /// Whether [`Self::try_apply_software_rpm_targets`] is implemented.
+    fn supports_software_rpm_targets(&self) -> bool {
+        false
+    }
+
+    /// Reads the live factory table used for native-table Software control.
+    /// `None` means the adapter relies on the static registry table.
+    fn try_read_software_factory_table(
+        &mut self,
+        _wmi_mode: u8,
+    ) -> Option<Result<FactoryFanTable, String>> {
+        None
+    }
+
+    /// Verifies that the live EC still holds the owned Software table.
+    fn check_software_table_ownership(&mut self) -> bool {
+        true
+    }
+
+    /// Encodes or applies uniform absolute-RPM software targets `(cpu_rpm, gpu_rpm)`
+    /// for native-table Software families (`ZGRJ`, `ZPC`, `Discovery`).
+    /// Returns `Ok(Some(table132))` when the caller should apply via `FanControlCoordinator`,
+    /// or `Ok(None)` when the adapter wrote and verified hardware directly (`ZGRJ`).
+    #[allow(clippy::too_many_arguments)]
+    fn try_apply_software_rpm_targets(
+        &mut self,
+        _wmi_mode: u8,
+        _cpu_rpm: i32,
+        _gpu_rpm: i32,
+        _stage: usize,
+        _preserve_cooling_demand: bool,
+        _factory: &FactoryFanTable,
+    ) -> Result<Option<Vec<u8>>, String> {
+        Err("Native-table software RPM targets are not supported on this adapter.".into())
+    }
+}
+
+fn uniform_software_native_stages(
+    factory: &FactoryFanTable,
+    cpu_rpm: i32,
+    gpu_rpm: i32,
+    writable_count: usize,
+) -> Vec<crate::fans::types::NativeEcStageConfig> {
+    let clamped_cpu = cpu_rpm.clamp(0, factory.max_cpu_rpm().max(0));
+    let clamped_gpu = gpu_rpm.clamp(0, factory.max_gpu_rpm().max(0));
+    factory
+        .stages
+        .iter()
+        .enumerate()
+        .map(|(idx, st)| crate::fans::types::NativeEcStageConfig {
+            cpu_rise_c: st.cpu_rise_c,
+            cpu_fall_c: st.cpu_fall_c,
+            gpu_rise_c: st.gpu_rise_c,
+            gpu_fall_c: st.gpu_fall_c,
+            cpu_target_rpm: if idx < writable_count {
+                clamped_cpu
+            } else {
+                st.cpu_target_rpm
+            },
+            gpu_target_rpm: if idx < writable_count {
+                clamped_gpu
+            } else {
+                st.gpu_target_rpm
+            },
+            transition_counter: st.transition_counter_raw,
+            filter_enabled: st.filter_flag_raw != 0,
+        })
+        .collect()
 }
 
 #[derive(Debug, Default)]
@@ -500,6 +569,38 @@ impl FanHardwareAdapter for ZpcFanAdapter {
     fn verify_owned_table_after_resume(&mut self, _wmi_mode: u8, _v: i32, _exp: &[u8]) -> bool {
         false
     }
+    fn supports_software_rpm_targets(&self) -> bool {
+        true
+    }
+
+    fn try_apply_software_rpm_targets(
+        &mut self,
+        _wmi_mode: u8,
+        cpu_rpm: i32,
+        gpu_rpm: i32,
+        _stage: usize,
+        _preserve_cooling_demand: bool,
+        factory: &FactoryFanTable,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let stages = uniform_software_native_stages(
+            factory,
+            cpu_rpm,
+            gpu_rpm,
+            ZpcFanTableCompiler::WRITABLE_STAGE_COUNT,
+        );
+        if stages.len() < ZpcFanTableCompiler::WRITABLE_STAGE_COUNT {
+            return Err("ZPC Software requires all normal stages.".into());
+        }
+        let zpc = ZpcFanTable {
+            stages: factory.stages.clone(),
+        };
+        ZpcFanTableCompiler::try_compile_stages(
+            &stages[..ZpcFanTableCompiler::WRITABLE_STAGE_COUNT],
+            &zpc,
+            true,
+        )
+        .map(Some)
+    }
 }
 
 /// Thin adapter for Discovery / EQS (ZGRB-E EC 1.06) 12x10 coupled tables.
@@ -574,6 +675,23 @@ impl FanHardwareAdapter for DiscoveryFanAdapter {
     }
     fn verify_owned_table_after_resume(&mut self, _wmi_mode: u8, _v: i32, _exp: &[u8]) -> bool {
         false
+    }
+    fn supports_software_rpm_targets(&self) -> bool {
+        true
+    }
+
+    fn try_apply_software_rpm_targets(
+        &mut self,
+        _wmi_mode: u8,
+        cpu_rpm: i32,
+        gpu_rpm: i32,
+        _stage: usize,
+        _preserve_cooling_demand: bool,
+        factory: &FactoryFanTable,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let writable = factory.stages.len().saturating_sub(1);
+        let stages = uniform_software_native_stages(factory, cpu_rpm, gpu_rpm, writable);
+        DiscoveryFanReference::try_compile(&stages).map(Some)
     }
 }
 
@@ -865,6 +983,36 @@ impl<T: ZgrjFanTableTransport + Send> FanHardwareAdapter for ZgrjFanAdapter<T> {
     }
     fn verify_owned_table_after_resume(&mut self, _wmi_mode: u8, _v: i32, _exp: &[u8]) -> bool {
         false
+    }
+    fn supports_software_rpm_targets(&self) -> bool {
+        true
+    }
+
+    fn try_apply_software_rpm_targets(
+        &mut self,
+        wmi_mode: u8,
+        cpu_rpm: i32,
+        gpu_rpm: i32,
+        stage: usize,
+        preserve_cooling_demand: bool,
+        factory: &FactoryFanTable,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let res = self.controller.apply_targets(
+            wmi_mode,
+            cpu_rpm,
+            gpu_rpm,
+            stage,
+            factory.max_cpu_rpm(),
+            factory.max_gpu_rpm(),
+            preserve_cooling_demand,
+        );
+        if res.succeeded {
+            Ok(None)
+        } else if res.detail.is_empty() {
+            Err("ZGRJ software fan write failed.".into())
+        } else {
+            Err(res.detail)
+        }
     }
 }
 
@@ -1329,7 +1477,6 @@ mod tests {
                 40,
                 &profile,
                 None,
-                1000,
                 false,
                 SoftwareGpuThermalPolicy::ExcludeAsleep
             ),
@@ -1728,7 +1875,6 @@ mod tests {
             6000,
             0,
             5000,
-            1000,
             SoftwareGpuThermalPolicy::ExcludeAsleep,
         );
         assert_eq!((cpu_rpm, gpu_rpm, stage), (2400, 3750, 1));
@@ -1847,5 +1993,158 @@ mod tests {
             .unwrap_err();
         assert!(auto_called);
         assert_eq!(resume_err, "restore table boom");
+    }
+
+    #[test]
+    fn native_table_software_adapters_compile_uniform_rpm_preserving_terminal_stage() {
+        let stages = (0..12)
+            .map(|i| crate::fans::types::FactoryFanStage {
+                index: i,
+                transition_counter_raw: 1,
+                cpu_rise_c: if i == 11 { 127 } else { 40 + (i as i32) * 5 },
+                cpu_fall_c: if i == 11 { 90 } else { 35 + (i as i32) * 5 },
+                gpu_rise_c: if i == 11 { 127 } else { 40 + (i as i32) * 5 },
+                gpu_fall_c: if i == 11 { 90 } else { 35 + (i as i32) * 5 },
+                cpu_target_rpm: if i == 11 { 5000 } else { (i as i32) * 400 },
+                gpu_target_rpm: if i == 11 { 5200 } else { (i as i32) * 420 },
+                filter_flag_raw: 1,
+                raw_hex: String::new(),
+            })
+            .collect();
+        let factory = FactoryFanTable {
+            mode_name: "Performance",
+            wmi_mode: 0x05,
+            variant_bit: 0,
+            ec_mode_code: 0x01,
+            ec_image_offset: 0,
+            stages,
+            layout: crate::fans::types::NativeFanTableLayout::neo16s(),
+        };
+
+        let uniform = uniform_software_native_stages(&factory, 3200, 3400, 11);
+        assert_eq!(uniform.len(), 12);
+        for st in &uniform[..11] {
+            assert_eq!(st.cpu_target_rpm, 3200);
+            assert_eq!(st.gpu_target_rpm, 3400);
+        }
+        assert_eq!(uniform[11].cpu_target_rpm, 5000);
+        assert_eq!(uniform[11].gpu_target_rpm, 5200);
+
+        let mut discovery = DiscoveryFanAdapter::new();
+        let disc_table = discovery
+            .try_apply_software_rpm_targets(0x05, 3200, 3400, 5, false, &factory)
+            .expect("discovery software compile")
+            .expect("discovery returns table");
+        assert_eq!(disc_table.len(), 120);
+
+        let mut zpc = ZpcFanAdapter::new();
+        let zpc_ref = crate::fans::references::ZpcFanReference::get_factory_table(1, 0)
+            .expect("zpc factory table");
+        let zpc_factory = zpc_ref.to_factory_fan_table(0x05, 0, 1);
+        let zpc_table = zpc
+            .try_apply_software_rpm_targets(0x05, 3200, 3400, 5, false, &zpc_factory)
+            .expect("zpc software compile")
+            .expect("zpc returns table");
+        assert_eq!(zpc_table.len(), 132);
+    }
+
+    #[test]
+    fn compal_rom_curve_evaluates_as_firmware_like_10_percent_stages() {
+        let rom = CompalFanCurve::for_unidentified_neo(0x01).expect("PHN16-72 Balanced ROM");
+        assert!(rom.max_rpm(false) >= 5000);
+        assert!(!rom.temperatures(false).is_empty());
+        assert_eq!(rom.temperatures(false).len(), rom.targets(false).len());
+
+        let mut profile = FanCurveProfile::generic_default();
+        profile.hysteresis_celsius = 3;
+        profile.rom_curve = Some(rom.clone());
+        profile.software_cooling_points = vec![
+            SoftwareCoolingPoint {
+                cpu_temp_c: 42,
+                gpu_temp_c: 55,
+                cooling_percent: 0,
+                gpu_cooling_percent: Some(0),
+                cpu_target_rpm: None,
+                gpu_target_rpm: None,
+            },
+            SoftwareCoolingPoint {
+                cpu_temp_c: 60,
+                gpu_temp_c: 65,
+                cooling_percent: 10,
+                gpu_cooling_percent: Some(20),
+                cpu_target_rpm: None,
+                gpu_target_rpm: None,
+            },
+            SoftwareCoolingPoint {
+                cpu_temp_c: 75,
+                gpu_temp_c: 75,
+                cooling_percent: 30,
+                gpu_cooling_percent: Some(30),
+                cpu_target_rpm: None,
+                gpu_target_rpm: None,
+            },
+        ];
+
+        let mut follower = FanCurveFollower::new();
+        // Below first point -> stage 0, 0% headroom (ROM floor).
+        assert_eq!(
+            follower.evaluate_profile(
+                35,
+                40,
+                &profile,
+                None,
+                false,
+                SoftwareGpuThermalPolicy::UseMeasuredTemperature,
+            ),
+            (0, 0, 0)
+        );
+        // At 59°C (just below 60°C stage) -> NO linear ramp; stays cleanly at 0% headroom!
+        assert_eq!(
+            follower.evaluate_profile(
+                59,
+                50,
+                &profile,
+                None,
+                false,
+                SoftwareGpuThermalPolicy::UseMeasuredTemperature,
+            ),
+            (0, 0, 1)
+        );
+        // Crossing 60°C steps cleanly into stage 2 (10% CPU, 20% GPU — whole tens).
+        let (cpu_60, gpu_60, stage_60) = follower.evaluate_profile(
+            60,
+            50,
+            &profile,
+            None,
+            false,
+            SoftwareGpuThermalPolicy::UseMeasuredTemperature,
+        );
+        assert_eq!(stage_60, 2);
+        assert_eq!(cpu_60, 10);
+        assert_eq!(gpu_60 % 10, 0);
+        assert!(gpu_60 >= 10);
+        // Cooling to 58°C stays in stage 2 due to 3°C hysteresis (firmware-like hysteresis).
+        let (cpu_58, _, stage_58) = follower.evaluate_profile(
+            58,
+            50,
+            &profile,
+            None,
+            false,
+            SoftwareGpuThermalPolicy::UseMeasuredTemperature,
+        );
+        assert_eq!(stage_58, 2);
+        assert_eq!(cpu_58, 10);
+        // Cooling to 57°C (60 - 3) drops back to stage 1 (0% headroom).
+        assert_eq!(
+            follower.evaluate_profile(
+                57,
+                50,
+                &profile,
+                None,
+                false,
+                SoftwareGpuThermalPolicy::UseMeasuredTemperature,
+            ),
+            (0, 0, 1)
+        );
     }
 }

@@ -17,6 +17,15 @@ pub const MAX_FREQUENCY_GUID: u128 = 0x75b0ae3f_bce0_45a7_8c89_c9611c25e100;
 pub const MAX_FREQUENCY_CLASS1_GUID: u128 = 0x75b0ae3f_bce0_45a7_8c89_c9611c25e101;
 pub const BOOST_MODE_GUID: u128 = 0xbe337238_0d82_4146_a960_4f3749d470c7;
 pub const BALANCED_SCHEME_GUID: u128 = 0x381b4222_f694_41f0_9685_ff5bb260df2e;
+pub const HIGH_PERFORMANCE_SCHEME_GUID: u128 = 0x8c5e7fda_e8bf_4a96_9a85_a6e23a8c635c;
+pub const NO_SUBGROUP_GUID: u128 = 0xfea3413e_7e05_4911_9a71_700331f1c294;
+pub const POWER_SCHEME_PERSONALITY_GUID: u128 = 0x245d8541_3943_4422_b025_13a784f679b7;
+pub const OVERLAY_EFFICIENCY_GUID: u128 = 0x961cc777_2547_4f9d_8174_7d86181b8a7a;
+pub const OVERLAY_PERFORMANCE_GUID: u128 = 0xded574b5_45a0_4f42_8737_46345c09c238;
+
+#[path = "windows_policy_powrprof.rs"]
+mod powrprof;
+pub use powrprof::PowrProfSchemeStore;
 
 /// Validates user PL1/PL2 (5–250 W) and optional Tau (`<= 449`, where `449` = Infinite).
 pub fn validate_cpu_power_limits(
@@ -73,6 +82,40 @@ impl CpuTopologyInfo {
 
 /// Detects logical/physical core counts and efficiency classes via `GetLogicalProcessorInformationEx`.
 pub fn detect_cpu_topology() -> CpuTopologyInfo {
+    read_topology(None)
+}
+
+/// Read each class's own base frequency. Windows reports MaxMhz per logical
+/// CPU. On qualified Intel parts the architectural P-core ratio takes priority.
+pub fn cpu_frequency_limits(driver: Option<&dyn preysense_driver::driver_abi::CpuDriverBackend>) -> preysense_driver::msr::CpuTurboFrequencyLimits {
+    use preysense_driver::msr::{CpuTurboFrequencyLimits, IntelTccTempMasks};
+    use preysense_platform::windows::Win32::System::Power::{
+        CallNtPowerInformation, ProcessorInformation, PROCESSOR_POWER_INFORMATION,
+    };
+    let mut classes = std::collections::HashMap::new();
+    let topology = read_topology(Some(&mut classes));
+    let hybrid = topology.is_hybrid();
+    let mut limits = driver.zip(IntelTccTempMasks::try_get_intel_family_model())
+        .map(|(drv,(family,model))| CpuTurboFrequencyLimits::read_for_family_model(drv,family,model,hybrid))
+        .unwrap_or_default();
+    let count = topology.total_logical_processors.max(classes.len());
+    let mut info = vec![PROCESSOR_POWER_INFORMATION::default(); count];
+    let Ok(bytes) = u32::try_from(std::mem::size_of_val(info.as_slice())) else { return limits; };
+    // SAFETY: no input, and the live array holds exactly bytes writable bytes.
+    let status = unsafe {
+        CallNtPowerInformation(ProcessorInformation,None,0,Some(info.as_mut_ptr().cast()),bytes)
+    };
+    if status.is_ok() {
+        let mhz = info.into_iter().filter(|p| (1..=10000).contains(&p.MaxMhz))
+            .map(|p| (p.Number as usize,p.MaxMhz)).collect();
+        let (p,e) = CpuTurboFrequencyLimits::map_base_frequencies_by_class(&classes,&mhz,hybrid);
+        limits.performance_base_mhz = limits.performance_base_mhz.or(p);
+        limits.efficiency_base_mhz = limits.efficiency_base_mhz.or(e);
+    }
+    limits
+}
+
+fn read_topology(mut logical_classes: Option<&mut std::collections::HashMap<usize,u8>>) -> CpuTopologyInfo {
     use preysense_platform::windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
     use preysense_platform::windows::Win32::System::SystemInformation::{
         GetLogicalProcessorInformationEx, RelationProcessorCore,
@@ -143,6 +186,21 @@ pub fn detect_cpu_topology() -> CpuTopologyInfo {
                 return fallback();
             }
             let eff_class = bytes[offset + EFFICIENCY_CLASS_OFFSET];
+            if let Some(classes) = logical_classes.as_deref_mut() {
+                // PROCESSOR_RELATIONSHIP has a 24-byte fixed header followed
+                // by GroupCount GROUP_AFFINITY records. One bit per thread.
+                let masks = &bytes[offset + RECORD_HEADER_SIZE + PROCESSOR_REL_HEADER_SIZE..offset+record_size];
+                let word = std::mem::size_of::<usize>();
+                let groups = u16::from_le_bytes([bytes[offset+30], bytes[offset+31]]) as usize;
+                for group in masks.chunks_exact(word+8).take(groups) {
+                    let index = u16::from_le_bytes([group[word],group[word+1]]) as usize;
+                    let mut mask = usize::from_le_bytes(group[..word].try_into().unwrap());
+                    while mask != 0 {
+                        classes.insert(index * usize::BITS as usize + mask.trailing_zeros() as usize,eff_class);
+                        mask &= mask - 1;
+                    }
+                }
+            }
             *counts.entry(eff_class).or_insert(0) += 1;
             cores += 1;
         }
@@ -201,6 +259,9 @@ pub trait PowerSchemeStore {
     fn write_ac_dc(&mut self, scheme: u128, setting: u128, ac: u32, dc: u32) -> bool;
     fn apply_active_scheme(&mut self, scheme: u128) -> bool;
     fn is_intel_epo_active(&self) -> bool;
+    fn scheme_personality(&self, scheme: u128) -> Option<u128> {
+        Some(scheme)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -440,9 +501,7 @@ impl WindowsProcessorPolicy {
 }
 
 fn is_editable_overlay(scheme: u128) -> bool {
-    const EFF: u128 = 0x961cc777_2547_4f9d_8174_7d86181b8a7a;
-    const PERF: u128 = 0xded574b5_45a0_4f42_8737_46345c09c238;
-    scheme == EFF || scheme == PERF
+    scheme == OVERLAY_EFFICIENCY_GUID || scheme == OVERLAY_PERFORMANCE_GUID
 }
 
 fn rejected(msg: &str) -> ProcessorPolicyApplyResult {

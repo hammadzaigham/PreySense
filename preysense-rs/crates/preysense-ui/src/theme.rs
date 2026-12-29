@@ -282,7 +282,7 @@ impl SpacingTokens {
     pub const WINDOW_CONTENT_ABOVE_FOOTER_MARGIN: Thickness = Thickness::new(14.0, 8.0, 14.0, 0.0);
     pub const WINDOW_FOOTER_MARGIN: Thickness = Thickness::new(14.0, 10.0, 14.0, 14.0);
     pub const MAIN_SECTION_MARGIN: f32 = 10.0;
-    pub const STANDARD_ROW_MARGIN_V: f32 = 5.0;
+    pub const STANDARD_ROW_MARGIN_V: f32 = 6.0;
     pub const CONTROL_GAP: f32 = 6.0;
     pub const FOOTER_ACTION_GAP: f32 = 8.0;
     pub const SEGMENTED_TAB_GAP: f32 = 6.0;
@@ -328,8 +328,8 @@ impl SpacingTokens {
     pub const MODAL_MAX_WIDTH: f32 = 560.0;
 }
 
-/// Complete canonical ordering of the 14 built-in themes (excluding `Custom`).
-pub const BUILTIN_THEMES: [ApplicationTheme; 14] = [
+/// Complete canonical ordering of the 13 built-in themes (excluding `Custom`).
+pub const BUILTIN_THEMES: [ApplicationTheme; 13] = [
     ApplicationTheme::Dark,
     ApplicationTheme::Light,
     ApplicationTheme::Glass,
@@ -339,7 +339,6 @@ pub const BUILTIN_THEMES: [ApplicationTheme; 14] = [
     ApplicationTheme::Predator,
     ApplicationTheme::Nord,
     ApplicationTheme::Mocha,
-    ApplicationTheme::OledBlack,
     ApplicationTheme::Obsidian,
     ApplicationTheme::Ember,
     ApplicationTheme::Forest,
@@ -526,17 +525,6 @@ fn builtin_seed(theme: ApplicationTheme) -> ThemeSeed {
             chart_cpu: rgb(0x94E2D5),
             chart_gpu: rgb(0xCBA6F7),
         },
-        ApplicationTheme::OledBlack => ThemeSeed {
-            background: rgb(0x000000),
-            surface: rgb(0x08080A),
-            control: rgb(0x121216),
-            text: rgb(0xF4F6FA),
-            secondary: rgb(0xA3ACB9),
-            border: rgb(0x24262E),
-            accent: rgb(0x38BDF8),
-            chart_cpu: rgb(0x38BDF8),
-            chart_gpu: rgb(0xA78BFA),
-        },
         ApplicationTheme::Obsidian => ThemeSeed {
             background: rgb(0x0F1014),
             surface: rgb(0x171920),
@@ -613,7 +601,15 @@ impl ThemeTokens {
     ) -> Self {
         let glass = theme == ApplicationTheme::Glass && glass_supported;
         let base_seed = if theme == ApplicationTheme::Custom {
-            if let Some(c) = custom.filter(|p| p.is_readable()) {
+            if let Some(c) = custom.filter(|p| {
+                Rgba::from_hex(&p.background).is_some()
+                    && Rgba::from_hex(&p.surface).is_some()
+                    && Rgba::from_hex(&p.control).is_some()
+                    && Rgba::from_hex(&p.text).is_some()
+                    && Rgba::from_hex(&p.secondary).is_some()
+                    && Rgba::from_hex(&p.border).is_some()
+                    && Rgba::from_hex(&p.accent).is_some()
+            }) {
                 ThemeSeed {
                     background: Rgba::from_hex(&c.background).unwrap(),
                     surface: Rgba::from_hex(&c.surface).unwrap(),
@@ -866,7 +862,7 @@ impl ThemeTokens {
             input_focus_bg,
             surface_overlay_light,
             popup_bg,
-            popup_border,
+            popup_border: Rgba::lerp_transition(popup_border, text_primary, 0.12),
             popup_item_hover: button_hover,
             popup_item_selected: control_selected,
             success: rgb(0x2ECC71),
@@ -960,8 +956,8 @@ mod tests {
     }
 
     #[test]
-    fn custom_theme_rejects_unreadable_palette_and_falls_back_to_graphite() {
-        let unreadable = CustomThemePalette {
+    fn custom_theme_accepts_valid_low_contrast_palette_and_falls_back_on_invalid_hex() {
+        let low_contrast = CustomThemePalette {
             background: "#111111".into(),
             surface: "#121212".into(),
             control: "#131313".into(),
@@ -970,11 +966,20 @@ mod tests {
             border: "#222222".into(),
             accent: "#00AEC7".into(),
         };
-        assert!(!unreadable.is_readable());
+        assert!(!low_contrast.is_readable());
         let resolved =
-            ThemeTokens::resolve(ApplicationTheme::Custom, Some(&unreadable), None, false);
-        assert_eq!(resolved.window_shell_bg, Rgba::from_hex("#181818").unwrap());
-        assert_eq!(resolved.accent, Rgba::from_hex("#C8DFC3").unwrap());
+            ThemeTokens::resolve(ApplicationTheme::Custom, Some(&low_contrast), None, false);
+        assert_eq!(resolved.window_shell_bg, Rgba::from_hex("#111111").unwrap());
+        assert_eq!(resolved.accent, Rgba::from_hex("#00AEC7").unwrap());
+
+        let invalid = CustomThemePalette {
+            text: "bad".into(),
+            ..low_contrast
+        };
+        let fallback =
+            ThemeTokens::resolve(ApplicationTheme::Custom, Some(&invalid), None, false);
+        assert_eq!(fallback.window_shell_bg, Rgba::from_hex("#181818").unwrap());
+        assert_eq!(fallback.accent, Rgba::from_hex("#C8DFC3").unwrap());
     }
 
     #[test]

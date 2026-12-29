@@ -96,7 +96,13 @@ impl<T> TelemetrySample<T> {
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CpuTelemetry {
+    pub pl1_watts: TelemetrySample<i32>,
+    pub pl2_watts: TelemetrySample<i32>,
+    pub voltage: TelemetrySample<f32>,
+    pub active_clock_mhz: TelemetrySample<i32>,
+    pub effective_clock_mhz: TelemetrySample<i32>,
     pub temp_celsius: TelemetrySample<i32>,
     pub package_power_watts: TelemetrySample<f32>,
     pub tj_max_celsius: TelemetrySample<i32>,
@@ -106,13 +112,17 @@ pub struct CpuTelemetry {
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct GpuTelemetry {
     pub supply: GpuSensorSupply,
     pub temp_celsius: TelemetrySample<i32>,
     pub power_watts: TelemetrySample<f32>,
+    pub power_limit_watts: TelemetrySample<f32>,
     pub usage_percent: TelemetrySample<f32>,
     pub core_clock_mhz: TelemetrySample<u32>,
     pub mem_clock_mhz: TelemetrySample<u32>,
+    pub mem_used_mb: TelemetrySample<u32>,
+    pub throttle_reasons: TelemetrySample<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -140,4 +150,26 @@ pub struct TelemetrySnapshot {
     pub gpu: GpuTelemetry,
     pub fans: FanTelemetry,
     pub battery: BatteryTelemetry,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gpu_telemetry_default_leaves_nvml_overlay_fields_unavailable() {
+        let gpu = GpuTelemetry::default();
+        assert_eq!(gpu.power_limit_watts.value, None);
+        assert_eq!(gpu.mem_used_mb.value, None);
+        assert_eq!(gpu.throttle_reasons.value, None);
+        assert_eq!(
+            gpu.power_limit_watts.freshness,
+            TelemetryFreshness::Unavailable
+        );
+        assert_eq!(gpu.mem_used_mb.freshness, TelemetryFreshness::Unavailable);
+        assert_eq!(
+            gpu.throttle_reasons.freshness,
+            TelemetryFreshness::Unavailable
+        );
+    }
 }

@@ -10,6 +10,7 @@ use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use crate::hotkey_codes::HotkeyTransportSource;
 use preysense_platform::hid::{
     ACER_EC_HARDWARE_ID, HidDevice, HidDeviceInfo, HidFilter, HidReportSource, HotkeyKind,
     classify_report, enumerate_hid_devices, is_chicony_special_key_caps,
@@ -252,8 +253,15 @@ impl HidModeKeyLoop {
         watcher: Arc<TurboKeyWatcher>,
         coordinator: Arc<HotkeyCoordinator>,
         on_dashboard: impl Fn() + Send + 'static,
+        on_brightness: impl Fn(i32) + Send + 'static,
     ) -> Result<Self, String> {
-        Self::with_transport(Win32HidInputTransport, watcher, coordinator, on_dashboard)
+        Self::with_transport(
+            Win32HidInputTransport,
+            watcher,
+            coordinator,
+            on_dashboard,
+            on_brightness,
+        )
     }
 
     pub fn with_transport(
@@ -261,6 +269,7 @@ impl HidModeKeyLoop {
         watcher: Arc<TurboKeyWatcher>,
         coordinator: Arc<HotkeyCoordinator>,
         on_dashboard: impl Fn() + Send + 'static,
+        on_brightness: impl Fn(i32) + Send + 'static,
     ) -> Result<Self, String> {
         let control = Arc::new(Control {
             stop: AtomicBool::new(false),
@@ -273,7 +282,14 @@ impl HidModeKeyLoop {
             .name("PreySense.HidInput".into())
             .spawn(move || {
                 let _finished = finished;
-                pump(transport, &shared, watcher, coordinator, on_dashboard);
+                pump(
+                    transport,
+                    &shared,
+                    watcher,
+                    coordinator,
+                    on_dashboard,
+                    on_brightness,
+                );
             })
             .map_err(|e| e.to_string())?;
         Ok(Self {
@@ -320,12 +336,14 @@ fn pump<T: HidInputLoopTransport>(
     watcher: Arc<TurboKeyWatcher>,
     coordinator: Arc<HotkeyCoordinator>,
     on_dashboard: impl Fn(),
+    on_brightness: impl Fn(i32),
 ) {
     let mut readers = Vec::new();
     let mut devices: Vec<(String, HidReportSource)> = Vec::new();
     let mut epoch = None;
     let mut output = Vec::new();
     let mut last_dashboard = None;
+    let mut last_brightness: [Option<i64>; 2] = [None, None];
     while !control.stop.load(Ordering::Acquire) {
         let seen = control.change.snapshot_epoch();
         if epoch != Some(seen) {
@@ -368,7 +386,8 @@ fn pump<T: HidInputLoopTransport>(
             Ok(Some(len)) if (1..=output.len()).contains(&len) => {
                 let now = Win32InputClock.tick_count_ms() as i64;
                 let report = &output[..len];
-                let activate = match classify_report(report, kind) {
+                let classified = classify_report(report, kind);
+                let activate = match classified {
                     HotkeyKind::Dashboard if kind == HidReportSource::ChiconyModeKey => {
                         coordinator.dashboard.hid_pressed(now);
                         false
@@ -391,7 +410,27 @@ fn pump<T: HidInputLoopTransport>(
                         }
                         false
                     }
-                    HotkeyKind::BrightnessDown | HotkeyKind::BrightnessUp => false,
+                    HotkeyKind::BrightnessDown | HotkeyKind::BrightnessUp => {
+                        let dir_idx = usize::from(classified == HotkeyKind::BrightnessUp);
+                        if last_brightness[dir_idx]
+                            .is_none_or(|last| now.checked_sub(last).is_some_and(|d| d >= 30))
+                        {
+                            let delta = if classified == HotkeyKind::BrightnessUp {
+                                1
+                            } else {
+                                -1
+                            };
+                            if coordinator.try_accept_brightness(
+                                HotkeyTransportSource::Hid,
+                                delta,
+                                now,
+                            ) {
+                                last_brightness[dir_idx] = Some(now);
+                                let _ = catch_unwind(AssertUnwindSafe(|| on_brightness(delta)));
+                            }
+                        }
+                        false
+                    }
                 };
                 if activate && last_dashboard.is_none_or(|last| now - last >= 80) {
                     last_dashboard = Some(now);
@@ -511,9 +550,18 @@ mod tests {
         let watcher = Arc::new(TurboKeyWatcher::new(coordinator.clone()));
         let mode = events.clone();
         watcher.set_on_turbo_key(move |_| mode.send(Event::Mode).unwrap());
-        let pump = HidModeKeyLoop::with_transport(fake, watcher, coordinator, move || {
-            events.send(Event::Dashboard).unwrap()
-        })
+        let bri_events = events.clone();
+        let pump = HidModeKeyLoop::with_transport(
+            fake,
+            watcher,
+            coordinator,
+            move || {
+                events.send(Event::Dashboard).unwrap();
+            },
+            move |_delta| {
+                let _ = bri_events;
+            },
+        )
         .unwrap();
         (pump, rx)
     }

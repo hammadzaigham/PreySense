@@ -9,6 +9,7 @@ pub use windows;
 pub use windows_core;
 
 pub mod com;
+pub mod frame_timer;
 pub mod hid;
 pub mod overlapped;
 pub mod power;

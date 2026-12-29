@@ -24,6 +24,9 @@ pub const LATEST_RELEASE_API: &str =
 pub const RELEASES_URL: &str = "https://github.com/hammadzaigham/PreySense/releases";
 pub const FAILED_CHECK_RETRY_DELAY_SECS: u64 = 15 * 60;
 pub const PROGRESS_REPORT_INTERVAL_MS: u64 = 100;
+/// Launch error that leaves a verified package ready to install (Win32 error 1223).
+pub const ELEVATION_CANCELLED_ERROR: &str =
+    "Administrator permission was cancelled. Your current installation was not changed.";
 
 const TRUSTED_HOSTS: &[&str] = &[
     "github.com",
@@ -62,11 +65,16 @@ impl ReleaseVersion {
             cleaned = &cleaned[..idx];
         }
         let mut parts = cleaned.split('.');
-        let major: u32 = parts.next()?.parse().ok()?;
-        let minor: u32 = parts.next()?.parse().ok()?;
-        let patch: u32 = parts.next()?.parse().ok()?;
+        let parse_digits = |s: &str| -> Option<u32> {
+            (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| s.parse().ok())
+                .flatten()
+        };
+        let major: u32 = parse_digits(parts.next()?)?;
+        let minor: u32 = parse_digits(parts.next()?)?;
+        let patch: u32 = parse_digits(parts.next()?)?;
         let revision: u32 = match parts.next() {
-            Some(r) => r.parse().ok()?,
+            Some(r) => parse_digits(r)?,
             None => 0,
         };
         if parts.next().is_some() {
@@ -249,12 +257,24 @@ pub trait UpdateTransport {
     fn fetch_latest_release_json(&mut self) -> Result<String, String>;
     fn download_to_path(&mut self, url: &str, dest_part_path: &Path) -> Result<u64, String>;
     fn sha256_hex_file(&mut self, path: &Path) -> Result<String, String>;
+
+    /// Called after the download finishes and before the package is verified.
+    fn on_verifying(&mut self) {}
 }
 
 /// Validates a trusted GitHub HTTPS URL without userinfo tricks.
 pub fn is_trusted_github_url(url: &str) -> bool {
     let trimmed = url.trim();
-    if trimmed.len() <= 8 || !trimmed[..8].eq_ignore_ascii_case("https://") {
+    if trimmed
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    {
+        return false;
+    }
+    let Some(prefix) = trimmed.get(..8) else {
+        return false;
+    };
+    if trimmed.len() <= 8 || !prefix.eq_ignore_ascii_case("https://") {
         return false;
     }
     let rest = &trimmed[8..];
@@ -263,8 +283,16 @@ pub fn is_trusted_github_url(url: &str) -> bool {
     if authority.is_empty() || authority.contains('@') {
         return false;
     }
-    let host = authority.split(':').next().unwrap_or("");
-    if host.is_empty() {
+    let (host, port) = match authority.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (authority, None),
+    };
+    if port.is_some_and(|p| p != "443")
+        || host.is_empty()
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || host.contains("..")
+    {
         return false;
     }
     let host_lower = host.to_ascii_lowercase();
@@ -292,16 +320,24 @@ pub fn delay_until_next_auto_check_secs(
         UpdateCheckFrequency::OnStartup => (!has_checked_on_startup).then_some(0),
         UpdateCheckFrequency::Daily | UpdateCheckFrequency::Weekly => {
             let interval = auto_check_interval_secs(settings.frequency)?;
-            let last = settings.last_update_check_utc?;
-            let prev = settings
-                .last_update_check_version
-                .as_deref()
-                .and_then(ReleaseVersion::parse)?;
-            let curr = ReleaseVersion::parse(current_version)?;
-            if prev != curr || last > now_unix_secs {
+            let Some(last) = settings.last_update_check_utc else {
+                return Some(0);
+            };
+            if !current_version.trim().is_empty() {
+                let prev = settings
+                    .last_update_check_version
+                    .as_deref()
+                    .and_then(ReleaseVersion::parse);
+                let curr = ReleaseVersion::parse(current_version);
+                if prev.is_none() || curr.is_none() || prev != curr {
+                    return Some(0);
+                }
+            }
+            if last > now_unix_secs {
                 return Some(0);
             }
-            let elapsed = (now_unix_secs - last) as u64;
+            let elapsed =
+                u64::try_from(i128::from(now_unix_secs) - i128::from(last)).unwrap_or(u64::MAX);
             Some(interval.saturating_sub(elapsed))
         }
     }
@@ -337,7 +373,7 @@ pub const fn required_download_bytes(asset_size_bytes: Option<u64>) -> u64 {
         None => 64 * MIB,
     };
     let clamped = if base < 16 * MIB { 16 * MIB } else { base };
-    clamped + 32 * MIB
+    clamped.saturating_add(32 * MIB)
 }
 
 pub fn parse_release_json(json: &str, current_version_text: &str) -> ParsedRelease {
@@ -427,7 +463,9 @@ pub fn select_compatible_asset(
         };
         let size = asset.get("size").and_then(Value::as_u64).filter(|&s| s > 0);
         let sha = asset.get("digest").and_then(Value::as_str).and_then(|d| {
-            if d.len() >= 7 && d[..7].eq_ignore_ascii_case("sha256:") {
+            if d.get(..7)
+                .is_some_and(|p| p.eq_ignore_ascii_case("sha256:"))
+            {
                 let hex = d[7..].trim().to_ascii_lowercase();
                 is_valid_sha256_hex(&hex).then_some(hex)
             } else {
@@ -452,7 +490,7 @@ pub fn verify_downloaded_package(
     }
     let meta =
         fs::metadata(path).map_err(|_| "Downloaded package could not be found.".to_string())?;
-    if meta.len() < MIN_EXECUTABLE_BYTES {
+    if !meta.is_file() || meta.len() < MIN_EXECUTABLE_BYTES {
         return Err("Downloaded package is incomplete or corrupted.".to_string());
     }
     if let Some(expected) = expected_size_bytes
@@ -498,7 +536,17 @@ pub fn build_portable_replace_script(
     digest: &str,
     inline: bool,
 ) -> String {
-    let esc = |s: &str| s.replace('\'', "''");
+    // PowerShell treats typographic single quotes as string delimiters too.
+    let esc = |s: &str| {
+        let mut out = String::with_capacity(s.len());
+        for c in s.chars() {
+            if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+                out.push(c);
+            }
+            out.push(c);
+        }
+        out
+    };
     let authorize = if inline {
         "if ([Console]::ReadLine() -ne 'install') { exit 2 }"
     } else {
@@ -648,7 +696,7 @@ impl UpdateCoordinator {
     }
 
     pub fn is_update_available(&self) -> bool {
-        self.available.is_some()
+        (self.available.is_some() || self.available_release.is_some())
             && matches!(
                 self.state,
                 UpdateState::UpdateAvailable
@@ -660,6 +708,8 @@ impl UpdateCoordinator {
 
     pub fn set_available(&mut self, pkg: UpdatePackageSpec) {
         self.available = Some(pkg);
+        self.available_release = None;
+        self.downloaded_path = None;
         self.last_error = None;
         self.state = UpdateState::UpdateAvailable;
     }
@@ -699,13 +749,36 @@ impl UpdateCoordinator {
         now_unix_secs: i64,
         user_initiated: bool,
     ) -> UpdateState {
+        self.check_now_cancellable(
+            transport,
+            current_version,
+            settings,
+            now_unix_secs,
+            user_initiated,
+            None,
+        )
+    }
+
+    /// [`Self::check_now`] that also honors an external cancellation flag.
+    pub fn check_now_cancellable<T: UpdateTransport>(
+        &mut self,
+        transport: &mut T,
+        current_version: &str,
+        settings: &mut UpdateSettings,
+        now_unix_secs: i64,
+        user_initiated: bool,
+        external_cancel: Option<&AtomicBool>,
+    ) -> UpdateState {
         if self.experimental_build {
             return self.fail_state("Updates are disabled in this experimental build.");
         }
         if self.state == UpdateState::Installing {
             return self.state;
         }
-        if self.cancelled.load(Ordering::SeqCst) {
+        let is_cancelled = |flag: &AtomicBool| {
+            flag.load(Ordering::SeqCst) || external_cancel.is_some_and(|f| f.load(Ordering::SeqCst))
+        };
+        if is_cancelled(&self.cancelled) {
             self.state = UpdateState::Cancelled;
             return self.state;
         }
@@ -715,19 +788,26 @@ impl UpdateCoordinator {
         let json = match transport.fetch_latest_release_json() {
             Ok(j) => j,
             Err(err) => {
-                if self.cancelled.load(Ordering::SeqCst) {
+                if is_cancelled(&self.cancelled) {
                     self.state = UpdateState::Cancelled;
                     return self.state;
                 }
                 return self.fail_state(&err);
             }
         };
-        if self.cancelled.load(Ordering::SeqCst) {
+        if is_cancelled(&self.cancelled) {
             self.state = UpdateState::Cancelled;
             return self.state;
         }
 
-        match parse_release_json(&json, current_version) {
+        let parsed = parse_release_json(&json, current_version);
+        if matches!(
+            parsed,
+            ParsedRelease::UpToDate | ParsedRelease::UpdateAvailable(_)
+        ) {
+            self.downloaded_path = None;
+        }
+        match parsed {
             ParsedRelease::Malformed(err) => self.fail_state(&err),
             ParsedRelease::NoCompatibleAsset => {
                 self.fail_state("No compatible PreySense.exe release package was found.")
@@ -775,6 +855,26 @@ impl UpdateCoordinator {
         now_unix_secs: i64,
         is_game_session_active: bool,
     ) -> StartupCheckOutcome {
+        self.check_on_startup_cancellable(
+            transport,
+            current_version,
+            settings,
+            now_unix_secs,
+            is_game_session_active,
+            None,
+        )
+    }
+
+    /// Automatic check flow with optional external cancellation flag for clean shutdown/abort.
+    pub fn check_on_startup_cancellable<T: UpdateTransport>(
+        &mut self,
+        transport: &mut T,
+        current_version: &str,
+        settings: &mut UpdateSettings,
+        now_unix_secs: i64,
+        is_game_session_active: bool,
+        external_cancel: Option<&AtomicBool>,
+    ) -> StartupCheckOutcome {
         let Some(delay) = delay_until_next_auto_check_secs(
             settings,
             now_unix_secs,
@@ -787,7 +887,14 @@ impl UpdateCoordinator {
             return StartupCheckOutcome::SkippedSchedule;
         }
 
-        let state = self.check_now(transport, current_version, settings, now_unix_secs, false);
+        let state = self.check_now_cancellable(
+            transport,
+            current_version,
+            settings,
+            now_unix_secs,
+            false,
+            external_cancel,
+        );
         if settings.frequency == UpdateCheckFrequency::OnStartup
             && matches!(state, UpdateState::UpToDate | UpdateState::UpdateAvailable)
         {
@@ -879,8 +986,23 @@ impl UpdateCoordinator {
             return Err("Installation is already in progress.".into());
         }
         let Some(pkg) = self.available.clone() else {
+            if let Some(release) = self.available_release.as_ref() {
+                let msg = if is_trusted_github_url(&release.download_url) {
+                    "The GitHub release did not provide a valid SHA-256 digest."
+                } else {
+                    "Release download URL is not from a trusted GitHub HTTPS host."
+                };
+                return self.fail(msg);
+            }
             return self.fail("No compatible release package was found.");
         };
+        if safe_file_name.is_empty()
+            || safe_file_name.contains(['/', '\\', ':'])
+            || safe_file_name == "."
+            || safe_file_name == ".."
+        {
+            return self.fail("Invalid update package file name.");
+        }
         if !is_trusted_github_url(&pkg.download_url) {
             return self.fail("Release download URL is not from a trusted GitHub HTTPS host.");
         }
@@ -894,10 +1016,12 @@ impl UpdateCoordinator {
             }
         }
 
-        fs::create_dir_all(update_dir)
-            .map_err(|e| format!("Failed to create update directory: {e}"))?;
+        if let Err(e) = fs::create_dir_all(update_dir) {
+            return self.fail(&format!("Failed to create update directory: {e}"));
+        }
         let final_path = update_dir.join(safe_file_name);
         let part_path = update_dir.join(format!("{safe_file_name}.part"));
+        self.downloaded_path = None;
         let _ = fs::remove_file(&part_path);
         let _ = fs::remove_file(&final_path);
 
@@ -927,6 +1051,7 @@ impl UpdateCoordinator {
         }
 
         self.state = UpdateState::Verifying;
+        transport.on_verifying();
         let digest = if use_inline_sha256 {
             match sha256_hex_file(&part_path) {
                 Ok(d) => d,
@@ -980,6 +1105,42 @@ impl UpdateCoordinator {
         L: FnMut(&Path, &Path, &str) -> Result<(), String>,
         S: FnMut() -> bool,
     {
+        self.prepare_install(preconditions, &mut launch)?;
+        if !prepare_shutdown() {
+            self.state = UpdateState::ReadyToInstall;
+            return Err("Unable to prepare PreySense for shutdown.".into());
+        }
+        self.last_error = None;
+        self.state = UpdateState::Installing;
+        Ok(())
+    }
+
+    /// Re-verifies the package, checks install preconditions, and launches the
+    /// installer while leaving the state at [`UpdateState::ReadyToInstall`].
+    /// Call [`Self::mark_installing`] once shutdown is committed.
+    pub fn prepare_install<L>(
+        &mut self,
+        preconditions: &InstallPreconditions,
+        launch: L,
+    ) -> Result<(), String>
+    where
+        L: FnMut(&Path, &Path, &str) -> Result<(), String>,
+    {
+        self.prepare_install_with_flush(preconditions, || preconditions.config_flushed, launch)
+    }
+
+    /// [`Self::prepare_install`] that flushes configuration only after the
+    /// package has been re-verified.
+    pub fn prepare_install_with_flush<F, L>(
+        &mut self,
+        preconditions: &InstallPreconditions,
+        flush_config: F,
+        mut launch: L,
+    ) -> Result<(), String>
+    where
+        F: FnOnce() -> bool,
+        L: FnMut(&Path, &Path, &str) -> Result<(), String>,
+    {
         if self.state != UpdateState::ReadyToInstall {
             return Err("The downloaded update package is missing or not verified.".into());
         }
@@ -989,7 +1150,7 @@ impl UpdateCoordinator {
         let Some(downloaded) = self.downloaded_path.clone() else {
             return Err("The downloaded update package is missing or not verified.".into());
         };
-        if !downloaded.exists() {
+        if !downloaded.is_file() {
             return Err("The downloaded update package is missing or not verified.".into());
         }
         if preconditions.is_game_session_active {
@@ -998,7 +1159,7 @@ impl UpdateCoordinator {
                     .into(),
             );
         }
-        if !preconditions.current_exe_path.exists() {
+        if !preconditions.current_exe_path.is_file() {
             return Err("Could not determine the current PreySense executable path.".into());
         }
         verify_downloaded_package_sha256(
@@ -1006,7 +1167,7 @@ impl UpdateCoordinator {
             pkg.expected_size_bytes,
             &pkg.expected_sha256_hex,
         )?;
-        if !preconditions.config_flushed {
+        if !flush_config() {
             return Err(
                 "Could not save configuration before updating. Installation was cancelled.".into(),
             );
@@ -1020,17 +1181,47 @@ impl UpdateCoordinator {
             &preconditions.current_exe_path,
             &pkg.expected_sha256_hex,
         ) {
+            if err == ELEVATION_CANCELLED_ERROR {
+                return Err(err);
+            }
             self.last_error = Some(err.clone());
             self.state = UpdateState::Failed;
             return Err(err);
         }
-        if !prepare_shutdown() {
-            self.state = UpdateState::ReadyToInstall;
-            return Err("Unable to prepare PreySense for shutdown.".into());
+        Ok(())
+    }
+
+    /// Records that a verified package is being installed after the caller
+    /// has launched the installer and committed to shutting down.
+    pub fn mark_installing(&mut self) -> bool {
+        if self.state != UpdateState::ReadyToInstall || self.downloaded_path.is_none() {
+            return false;
         }
         self.last_error = None;
         self.state = UpdateState::Installing;
-        Ok(())
+        true
+    }
+
+    /// Moves the coordinator into [`UpdateState::Failed`] with `msg`.
+    pub fn fail_with(&mut self, msg: &str) -> UpdateState {
+        if self.state == UpdateState::Installing {
+            return self.state;
+        }
+        self.fail_state(msg)
+    }
+
+    /// Marks an interrupted operation as cancelled unless installation started.
+    pub fn mark_cancelled(&mut self) -> UpdateState {
+        if self.state != UpdateState::Installing {
+            self.last_error = None;
+            self.state = UpdateState::Cancelled;
+        }
+        self.state
+    }
+
+    /// Records a completed On Startup check that joined an in-flight manual check.
+    pub fn mark_startup_checked(&mut self) {
+        self.has_checked_on_startup = true;
     }
 
     fn fail<R>(&mut self, msg: &str) -> Result<R, String> {
@@ -1292,6 +1483,45 @@ mod tests {
         assert!(launched);
         assert_eq!(coord.state(), UpdateState::Installing);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_schedule_history_is_due_and_missing_digest_fails_closed() {
+        let mut settings = UpdateSettings::default();
+        assert_eq!(
+            delay_until_next_auto_check_secs(&settings, 1_000, false, "4.0.0"),
+            Some(0)
+        );
+        settings.last_update_check_utc = Some(900);
+        assert_eq!(
+            delay_until_next_auto_check_secs(&settings, 1_000, false, "4.0.0"),
+            Some(0)
+        );
+        assert_eq!(
+            delay_until_next_auto_check_secs(&settings, 1_000, false, ""),
+            Some(86_300)
+        );
+        assert!(!is_trusted_github_url("ééééé"));
+        assert!(!is_trusted_github_url("https://github.com:8443/x"));
+        assert!(ReleaseVersion::parse("1.+2.3").is_none());
+
+        let mut transport = FakeTransport::new(Vec::new(), String::new());
+        transport.release_json = r#"{"tag_name":"v4.0.1","assets":[{"name":"PreySense.exe",
+            "browser_download_url":"https://github.com/hammadzaigham/PreySense/releases/download/v4.0.1/PreySense.exe",
+            "digest":"€€€"}]}"#
+            .into();
+        let mut coord = UpdateCoordinator::new();
+        assert_eq!(
+            coord.check_now(&mut transport, "4.0.0", &mut settings, 1_000, true),
+            UpdateState::UpdateAvailable
+        );
+        assert!(coord.is_update_available());
+        let dir = std::env::temp_dir().join("preysense_update_missing_digest");
+        let err = coord
+            .download_and_verify(&mut transport, &dir, "PreySense-4.0.1.exe")
+            .unwrap_err();
+        assert!(err.contains("SHA-256"));
+        assert_eq!(coord.state(), UpdateState::Failed);
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! - Disabling Game Profile collapses tuning while preserving all configured values.
 //! - Save is enabled only when dirty.
 
+use preysense_config::schema::WindowsPowerMode;
 use preysense_contracts::{FanControlMode, PowerMode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,12 +21,17 @@ pub struct GameConfigDraft {
     pub run_as_admin: bool,
     pub enable_game_profile: bool,
     pub power_mode: PowerMode,
+    pub windows_power_mode_override: Option<WindowsPowerMode>,
     pub cpu_boost_override: Option<u8>,
     pub cpu_pl1_watts: Option<i32>,
     pub cpu_pl2_watts: Option<i32>,
     pub cpu_tau_seconds: Option<i32>,
     pub gpu_power_limit_watts: Option<i32>,
     pub fan_mode_override: Option<FanControlMode>,
+    /// Caps stay saved while this is off. `None` follows the selected mode, `Some(0)` = Unlimited.
+    pub apply_cpu_processor_policy: bool,
+    pub p_core_max_mhz: Option<u32>,
+    pub e_core_max_mhz: Option<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -159,13 +165,29 @@ mod tests {
             run_as_admin: false,
             enable_game_profile: true,
             power_mode: PowerMode::Performance,
+            windows_power_mode_override: None,
             cpu_boost_override: None,
             cpu_pl1_watts: Some(55),
             cpu_pl2_watts: Some(85),
             cpu_tau_seconds: Some(28),
             gpu_power_limit_watts: Some(115),
             fan_mode_override: Some(FanControlMode::Custom),
+            apply_cpu_processor_policy: true,
+            p_core_max_mhz: Some(0),
+            e_core_max_mhz: None,
         }
+    }
+
+    #[test]
+    fn frequency_caps_keep_explicit_unlimited_and_survive_disabling() {
+        let mut ed = GameConfigEditor::new(sample());
+        ed.draft.apply_cpu_processor_policy = false;
+        assert!(ed.is_dirty());
+        assert_eq!(ed.draft.p_core_max_mhz, Some(0));
+        ed.draft.apply_cpu_processor_policy = true;
+        assert!(!ed.is_dirty());
+        ed.draft.p_core_max_mhz = None;
+        assert!(ed.is_dirty());
     }
 
     #[test]

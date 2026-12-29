@@ -175,8 +175,12 @@ impl GameDirectoryScanner {
                 }
             }
 
-            let existing_id =
-                find_existing_profile_id(&all_paths, &game_folder, &existing_by_exe, &existing_by_dir);
+            let existing_id = find_existing_profile_id(
+                &all_paths,
+                &game_folder,
+                &existing_by_exe,
+                &existing_by_dir,
+            );
             let display_name = if !primary.stem.trim().is_empty() {
                 primary.stem.clone()
             } else {

@@ -25,7 +25,7 @@ pub use devices::{
     LightingDiscoveryState, OemLightingController, OemUsbLightingDevice, OemUsbPerKeySink,
     PhysicalMemoryByteAccess, PipeSession, PipeTransport, PseeVerificationResult, StdTiming,
     WmiSessionEcTransport, build_darfon_cover_logo_modes, build_ec_logo_modes, ec_transport_gate,
-    validate_device_lighting_config, validate_power_mode_colors,
+    resolve_follow_mode_for_apply, validate_device_lighting_config, validate_power_mode_colors,
 };
 pub use key_hook::{
     ALTGR_FAKE_CTRL_SCAN_CODE, KEY_EVENT_RING_CAPACITY, KeyEventRing, KeyHookError, KeyHookEvent,

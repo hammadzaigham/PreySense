@@ -6,17 +6,19 @@
 //!   USB Power-Off Charging slider (0–30%, step 10 via `SettingSliderRow` + debounce).
 //! - Automatic Performance Mode: AC/Battery default mode selectors.
 //! - Subwindow links: Personalization, Hotkeys, Hardware Diagnostics.
-//! - Inset footer: equal `Check for Updates` and `Quit PreySense` actions (no duplicate version footer).
+//! - Inset footer: equal `Check for Updates` and `Quit` actions (no duplicate version footer).
 
 use std::time::Instant;
 
 use preysense_contracts::{PowerMode, UpdateCheckFrequency};
 use preysense_i18n::{Locale, StringKey};
 use preysense_ui::controls::{
-    Button, ButtonVariant, InteractionState, RectangularSwitch, ScrollViewState, SettingActionRow,
-    SettingDropdownRow, SettingSliderRow, SettingSwitchRow, WindowFooterSurface,
+    Button, ButtonVariant, DropdownPopup, DropdownPopupState, InteractionState, RectangularSwitch,
+    ScrollViewState, SettingActionRow, SettingDropdownRow, SettingSliderRow, SettingSwitchRow,
+    WindowFooterSurface,
 };
 use preysense_ui::dpi::{DipPoint, DipRect, DipSize};
+use preysense_ui::motion::{MotionEngine, animations_allowed_for};
 use preysense_ui::renderer::{Canvas, RenderError};
 use preysense_ui::theme::{RadiiTokens, SpacingTokens};
 use preysense_ui::uia::UiaRangeState;
@@ -47,9 +49,6 @@ pub struct SettingsSnapshot {
     pub usb_charging_cutoff_percent: u8,
     pub can_change_usb_charging: bool,
 
-    pub available_refresh_rates_hz: Vec<u32>,
-    pub ac_auto_refresh_hz: Option<u32>,
-    pub battery_auto_refresh_hz: Option<u32>,
     pub available_modes: Vec<PowerMode>,
     pub ac_default_mode: PowerMode,
     pub battery_default_mode: PowerMode,
@@ -71,9 +70,6 @@ impl Default for SettingsSnapshot {
             can_change_lcd_overdrive: false,
             usb_charging_cutoff_percent: 0,
             can_change_usb_charging: true,
-            available_refresh_rates_hz: vec![60, 165, 240],
-            ac_auto_refresh_hz: Some(240),
-            battery_auto_refresh_hz: Some(60),
             available_modes: PowerMode::ALL.to_vec(),
             ac_default_mode: PowerMode::Balanced,
             battery_default_mode: PowerMode::Eco,
@@ -108,6 +104,22 @@ struct SettingsLayout {
     btn_quit: DipRect,
 }
 
+const SETTINGS_POPUP_NODE_BASE: u64 = 0x2100;
+const SETTINGS_FOOTER_NODE_BASE: u64 = 0x2140;
+
+fn hash_control_id(id: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in id.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    (h & 0xFFFF_FFFF_FFFF_0000) | 0x2200
+}
+const POPUP_LANGUAGE: usize = 0;
+const POPUP_UPDATE_FREQ: usize = 1;
+const POPUP_BATTERY_MODE: usize = 2;
+const POPUP_AC_MODE: usize = 3;
+
 #[derive(Debug)]
 pub struct SettingsWindowView {
     pub snapshot: SettingsSnapshot,
@@ -116,6 +128,8 @@ pub struct SettingsWindowView {
     hovered_id: Option<String>,
     pressed_id: Option<String>,
     dragging_usb: bool,
+    popup: DropdownPopupState,
+    motion: MotionEngine,
 }
 
 impl Default for SettingsWindowView {
@@ -141,19 +155,151 @@ impl SettingsWindowView {
             hovered_id: None,
             pressed_id: None,
             dragging_usb: false,
+            popup: DropdownPopupState::default(),
+            motion: MotionEngine::default(),
         }
     }
 
-    pub fn set_snapshot(&mut self, snapshot: SettingsSnapshot) {
-        self.usb_slider
-            .set_value_from_code(snapshot.usb_charging_cutoff_percent as f64);
+    fn sync_motion_allowed(&mut self, ctx: &ViewContext) {
+        self.motion
+            .set_animations_allowed(animations_allowed_for(ctx.reduced_motion));
+    }
+
+    fn battery_modes(&self) -> impl Iterator<Item = PowerMode> + '_ {
+        self.snapshot
+            .available_modes
+            .iter()
+            .copied()
+            .filter(|mode| !mode.requires_ac())
+    }
+
+    fn popup_meta(
+        &self,
+        key: usize,
+        l: &SettingsLayout,
+        ctx: &ViewContext,
+    ) -> (DipRect, f32, Vec<String>, usize) {
+        let combo = |row: DipRect, min_w: f32| {
+            let w = min_w.max(110.0).min((row.width * 0.55).max(110.0));
+            DipRect::new(
+                row.right() - w,
+                row.center_y() - SpacingTokens::DROPDOWN_HEIGHT * 0.5,
+                w,
+                SpacingTokens::DROPDOWN_HEIGHT,
+            )
+        };
+        match key {
+            POPUP_LANGUAGE => (
+                combo(l.language_row, 155.0),
+                155.0,
+                all_locale_autonyms(),
+                ctx.locale.index(),
+            ),
+            POPUP_UPDATE_FREQ => (
+                combo(l.update_freq_row, 155.0),
+                155.0,
+                vec![
+                    ctx.tr(StringKey::Update_Frequency_On_Startup).to_string(),
+                    ctx.tr(StringKey::Update_Frequency_Daily).to_string(),
+                    ctx.tr(StringKey::Update_Frequency_Weekly).to_string(),
+                    ctx.tr(StringKey::Update_Frequency_Never).to_string(),
+                ],
+                Self::freq_index(self.snapshot.update_frequency),
+            ),
+            POPUP_BATTERY_MODE => {
+                let items: Vec<String> = self
+                    .battery_modes()
+                    .map(|m| ctx.tr(power_mode_label_key(m)).to_string())
+                    .collect();
+                let sel = self
+                    .battery_modes()
+                    .position(|m| m == self.snapshot.battery_default_mode)
+                    .unwrap_or(0);
+                (combo(l.battery_mode_row, 170.0), 170.0, items, sel)
+            }
+            _ => {
+                let items: Vec<String> = self
+                    .snapshot
+                    .available_modes
+                    .iter()
+                    .map(|m| ctx.tr(power_mode_label_key(*m)).to_string())
+                    .collect();
+                let sel = self
+                    .snapshot
+                    .available_modes
+                    .iter()
+                    .position(|&m| m == self.snapshot.ac_default_mode)
+                    .unwrap_or(0);
+                (combo(l.ac_mode_row, 170.0), 170.0, items, sel)
+            }
+        }
+    }
+
+    fn compute_popup(
+        &self,
+        key: usize,
+        l: &SettingsLayout,
+        win_size: DipSize,
+        ctx: &ViewContext,
+        scroll_y: f32,
+    ) -> (DropdownPopup, Vec<String>, usize) {
+        let (anchor, min_w, items, sel) = self.popup_meta(key, l, ctx);
+        let popup = DropdownPopup::compute(
+            anchor,
+            DipRect::new(0.0, 0.0, win_size.width, win_size.height),
+            SpacingTokens::TITLE_BAR_HEIGHT,
+            min_w,
+            items.len(),
+            scroll_y,
+        );
+        (popup, items, sel)
+    }
+
+    fn apply_popup_selection(&mut self, key: usize, idx: usize) -> Option<ViewAction> {
+        match key {
+            POPUP_LANGUAGE => Locale::ALL.get(idx).copied().map(ViewAction::SetLanguage),
+            POPUP_UPDATE_FREQ => {
+                let next = Self::freq_from_index(idx);
+                if self.snapshot.update_frequency != next {
+                    self.snapshot.update_frequency = next;
+                    Some(ViewAction::SetUpdateCheckFrequency(next))
+                } else {
+                    None
+                }
+            }
+            // The host publishes the saved selection after the active source's
+            // switch is confirmed. A queued or rejected request must not stick.
+            POPUP_BATTERY_MODE => {
+                let next = self.battery_modes().nth(idx)?;
+                (self.snapshot.battery_default_mode != next)
+                    .then_some(ViewAction::SetBatteryDefaultMode(next))
+            }
+            POPUP_AC_MODE => {
+                let next = *self.snapshot.available_modes.get(idx)?;
+                (self.snapshot.ac_default_mode != next)
+                    .then_some(ViewAction::SetAcDefaultMode(next))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn set_snapshot(&mut self, mut snapshot: SettingsSnapshot) {
+        if self.dragging_usb && snapshot.can_change_usb_charging {
+            snapshot.usb_charging_cutoff_percent = self.usb_slider.draft_value.round() as u8;
+        } else {
+            if self.dragging_usb {
+                self.cancel_pointer();
+            }
+            self.usb_slider
+                .set_value_from_code(snapshot.usb_charging_cutoff_percent as f64);
+        }
         self.snapshot = snapshot;
     }
 
     fn state_for(&self, id: &str, enabled: bool) -> InteractionState {
         InteractionState {
-            hovered: self.hovered_id.as_deref() == Some(id),
-            pressed: self.pressed_id.as_deref() == Some(id),
+            hovered: enabled && self.hovered_id.as_deref() == Some(id),
+            pressed: enabled && self.pressed_id.as_deref() == Some(id),
             disabled: !enabled,
             keyboard_focused: false,
         }
@@ -188,19 +334,21 @@ impl SettingsWindowView {
         let cp = SpacingTokens::CARD_PADDING;
         let gap = SpacingTokens::MAIN_SECTION_MARGIN;
         let row_h = 34.0_f32;
+        let row_gap = SpacingTokens::STANDARD_ROW_MARGIN_V;
         let inner_w = card_w - cp * 2.0;
 
         let mut y = 8.0_f32;
 
         // Card 1: Application (3 rows)
-        let app_h = cp * 2.0 + row_h * 3.0;
+        let app_h = cp * 2.0 + row_h * 3.0 + row_gap * 2.0;
         let app_rel = DipRect::new(pad_x, y, card_w, app_h);
         y += app_h + gap;
 
         // Card 2: Battery & Hardware
         let hw_rows_h = row_h
+            + row_gap
             + if self.snapshot.lcd_overdrive_available {
-                row_h
+                row_h + row_gap
             } else {
                 0.0
             }
@@ -210,12 +358,12 @@ impl SettingsWindowView {
         y += hw_h + gap;
 
         // Card 3: Automatic Performance Mode (2 rows)
-        let auto_h = cp * 2.0 + 24.0 + row_h * 2.0;
+        let auto_h = cp * 2.0 + 24.0 + row_gap + row_h * 2.0 + row_gap;
         let auto_rel = DipRect::new(pad_x, y, card_w, auto_h);
         y += auto_h + gap;
 
         // Card 4: Secondary links
-        let link_gap = SpacingTokens::CONTROL_GAP;
+        let link_gap = SpacingTokens::STANDARD_ROW_MARGIN_V;
         let links_h = cp * 2.0 + row_h * 3.0 + link_gap * 2.0;
         let links_rel = DipRect::new(pad_x, y, card_w, links_h);
         y += links_h;
@@ -239,18 +387,18 @@ impl SettingsWindowView {
         let app_card = shift(app_rel);
         let mut ay = app_card.y + cp;
         let run_on_startup = DipRect::new(app_card.x + cp, ay, inner_w, row_h);
-        ay += row_h;
+        ay += row_h + row_gap;
         let language_row = DipRect::new(app_card.x + cp, ay, inner_w, row_h);
-        ay += row_h;
+        ay += row_h + row_gap;
         let update_freq_row = DipRect::new(app_card.x + cp, ay, inner_w, row_h);
 
         let hw_card = shift(hw_rel);
         let mut hy = hw_card.y + cp;
         let charge_limit_row = DipRect::new(hw_card.x + cp, hy, inner_w, row_h);
-        hy += row_h;
+        hy += row_h + row_gap;
         let lcd_overdrive_row = if self.snapshot.lcd_overdrive_available {
             let r = DipRect::new(hw_card.x + cp, hy, inner_w, row_h);
-            hy += row_h;
+            hy += row_h + row_gap;
             Some(r)
         } else {
             None
@@ -265,9 +413,9 @@ impl SettingsWindowView {
 
         let auto_card = shift(auto_rel);
         let auto_header = DipRect::new(auto_card.x + cp, auto_card.y + cp, inner_w, 24.0);
-        let mut my = auto_header.bottom();
+        let mut my = auto_header.bottom() + row_gap;
         let battery_mode_row = DipRect::new(auto_card.x + cp, my, inner_w, row_h);
-        my += row_h;
+        my += row_h + row_gap;
         let ac_mode_row = DipRect::new(auto_card.x + cp, my, inner_w, row_h);
 
         let links_card = shift(links_rel);
@@ -422,7 +570,7 @@ impl NativeView for SettingsWindowView {
             ctx.tr(StringKey::On_Battery),
             l.battery_mode_row,
             ctx.tr(power_mode_label_key(self.snapshot.battery_default_mode)),
-            !self.snapshot.available_modes.is_empty(),
+            self.battery_modes().next().is_some(),
         ));
         id += 1;
         frame.controls.push(ControlRecord::combo(
@@ -519,7 +667,14 @@ impl NativeView for SettingsWindowView {
                 automation_id: "Settings.RunOnStartup".to_string(),
             },
         }
-        .draw(canvas, l.run_on_startup, &ctx.theme, ctx.locale.code())?;
+        .draw_with_motion(
+            canvas,
+            l.run_on_startup,
+            &ctx.theme,
+            ctx.locale.code(),
+            &self.motion,
+            hash_control_id("Settings.RunOnStartup"),
+        )?;
         SettingDropdownRow {
             title: ctx.tr(StringKey::Language).to_string(),
             state_text: String::new(),
@@ -527,12 +682,19 @@ impl NativeView for SettingsWindowView {
             items: all_locale_autonyms(),
             selected_index: ctx.locale.index(),
             min_dropdown_width: 155.0,
-            popup_open: false,
+            popup_open: self.popup.is_open(POPUP_LANGUAGE),
             can_reset: false,
             state: self.state_for(crate::automation_ids::personalization::LANGUAGE, true),
             automation_id: crate::automation_ids::personalization::LANGUAGE.to_string(),
         }
-        .draw(canvas, l.language_row, &ctx.theme, ctx.locale.code())?;
+        .draw_with_motion(
+            canvas,
+            l.language_row,
+            &ctx.theme,
+            ctx.locale.code(),
+            &self.motion,
+            hash_control_id(crate::automation_ids::personalization::LANGUAGE),
+        )?;
         SettingDropdownRow {
             title: ctx.tr(StringKey::Check_for_Updates).to_string(),
             state_text: String::new(),
@@ -545,12 +707,19 @@ impl NativeView for SettingsWindowView {
             ],
             selected_index: Self::freq_index(self.snapshot.update_frequency),
             min_dropdown_width: 155.0,
-            popup_open: false,
+            popup_open: self.popup.is_open(POPUP_UPDATE_FREQ),
             can_reset: false,
             state: self.state_for(ids::UPDATE_FREQUENCY, true),
             automation_id: ids::UPDATE_FREQUENCY.to_string(),
         }
-        .draw(canvas, l.update_freq_row, &ctx.theme, ctx.locale.code())?;
+        .draw_with_motion(
+            canvas,
+            l.update_freq_row,
+            &ctx.theme,
+            ctx.locale.code(),
+            &self.motion,
+            hash_control_id(ids::UPDATE_FREQUENCY),
+        )?;
 
         // Card 2: Hardware & Battery
         canvas.fill_rounded_rect(l.hw_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
@@ -566,7 +735,14 @@ impl NativeView for SettingsWindowView {
                 automation_id: "Settings.BatteryChargeLimit".to_string(),
             },
         }
-        .draw(canvas, l.charge_limit_row, &ctx.theme, ctx.locale.code())?;
+        .draw_with_motion(
+            canvas,
+            l.charge_limit_row,
+            &ctx.theme,
+            ctx.locale.code(),
+            &self.motion,
+            hash_control_id("Settings.BatteryChargeLimit"),
+        )?;
         if let Some(lcd_r) = l.lcd_overdrive_row {
             SettingSwitchRow {
                 title: ctx.tr(StringKey::LCD_Overdrive).to_string(),
@@ -583,7 +759,14 @@ impl NativeView for SettingsWindowView {
                     automation_id: "Settings.LcdOverdrive".to_string(),
                 },
             }
-            .draw(canvas, lcd_r, &ctx.theme, ctx.locale.code())?;
+            .draw_with_motion(
+                canvas,
+                lcd_r,
+                &ctx.theme,
+                ctx.locale.code(),
+                &self.motion,
+                hash_control_id("Settings.LcdOverdrive"),
+            )?;
         }
         let mut slider = self.usb_slider.clone();
         slider.title = ctx.tr(StringKey::USB_Power_Off_Charging).to_string();
@@ -611,50 +794,48 @@ impl NativeView for SettingsWindowView {
             None,
             ctx,
         )?;
-        let mode_items: Vec<String> = self
-            .snapshot
-            .available_modes
-            .iter()
-            .map(|m| ctx.tr(power_mode_label_key(*m)).to_string())
-            .collect();
-        let batt_idx = self
-            .snapshot
-            .available_modes
-            .iter()
-            .position(|&m| m == self.snapshot.battery_default_mode)
-            .unwrap_or(0);
-        let ac_idx = self
-            .snapshot
-            .available_modes
-            .iter()
-            .position(|&m| m == self.snapshot.ac_default_mode)
-            .unwrap_or(0);
+        let (_, _, battery_items, batt_idx) = self.popup_meta(POPUP_BATTERY_MODE, &l, ctx);
+        let (_, _, ac_items, ac_idx) = self.popup_meta(POPUP_AC_MODE, &l, ctx);
         SettingDropdownRow {
             title: ctx.tr(StringKey::On_Battery).to_string(),
             state_text: String::new(),
             is_overridden: false,
-            items: mode_items.clone(),
+            state: self.state_for("Settings.BatteryDefaultMode", !battery_items.is_empty()),
+            items: battery_items,
             selected_index: batt_idx,
             min_dropdown_width: 170.0,
-            popup_open: false,
+            popup_open: self.popup.is_open(POPUP_BATTERY_MODE),
             can_reset: false,
-            state: self.state_for("Settings.BatteryDefaultMode", !mode_items.is_empty()),
             automation_id: "Settings.BatteryDefaultMode".to_string(),
         }
-        .draw(canvas, l.battery_mode_row, &ctx.theme, ctx.locale.code())?;
+        .draw_with_motion(
+            canvas,
+            l.battery_mode_row,
+            &ctx.theme,
+            ctx.locale.code(),
+            &self.motion,
+            hash_control_id("Settings.BatteryDefaultMode"),
+        )?;
         SettingDropdownRow {
             title: ctx.tr(StringKey::On_AC).to_string(),
             state_text: String::new(),
             is_overridden: false,
-            items: mode_items.clone(),
+            state: self.state_for("Settings.AcDefaultMode", !ac_items.is_empty()),
+            items: ac_items,
             selected_index: ac_idx,
             min_dropdown_width: 170.0,
-            popup_open: false,
+            popup_open: self.popup.is_open(POPUP_AC_MODE),
             can_reset: false,
-            state: self.state_for("Settings.AcDefaultMode", !mode_items.is_empty()),
             automation_id: "Settings.AcDefaultMode".to_string(),
         }
-        .draw(canvas, l.ac_mode_row, &ctx.theme, ctx.locale.code())?;
+        .draw_with_motion(
+            canvas,
+            l.ac_mode_row,
+            &ctx.theme,
+            ctx.locale.code(),
+            &self.motion,
+            hash_control_id("Settings.AcDefaultMode"),
+        )?;
 
         // Card 4: Subwindow links
         canvas.fill_rounded_rect(l.links_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
@@ -677,7 +858,14 @@ impl NativeView for SettingsWindowView {
                 title: ctx.tr(title_key).to_string(),
                 button: btn,
             }
-            .draw(canvas, rect, &ctx.theme, ctx.locale.code())?;
+            .draw_with_motion(
+                canvas,
+                rect,
+                &ctx.theme,
+                ctx.locale.code(),
+                &self.motion,
+                hash_control_id(id),
+            )?;
         }
 
         canvas.pop_clip();
@@ -686,7 +874,7 @@ impl NativeView for SettingsWindowView {
         sc.content_height = l.content_height;
         draw_scrollbar_if_needed(canvas, l.scroll_viewport, sc, ctx)?;
 
-        // Pinned footer: Check for Updates + Quit PreySense (no duplicate version footer!)
+        // Pinned footer: Check for Updates + Quit (no duplicate version footer!)
         let mut check_btn = Button::new(
             if self.snapshot.update_available {
                 ctx.tr(StringKey::Update_Available)
@@ -707,10 +895,61 @@ impl NativeView for SettingsWindowView {
         let footer = WindowFooterSurface {
             buttons: vec![check_btn, quit_btn],
         };
-        footer.draw(canvas, l.footer_rect, &ctx.theme, ctx.locale.code())
+        footer.draw_with_motion(
+            canvas,
+            l.footer_rect,
+            &ctx.theme,
+            ctx.locale.code(),
+            &self.motion,
+            SETTINGS_FOOTER_NODE_BASE,
+        )?;
+
+        if let Some((key, progress, _)) = self
+            .popup
+            .render_target(&self.motion, SETTINGS_POPUP_NODE_BASE)
+        {
+            let (popup, items, sel) =
+                self.compute_popup(key, &l, frame.window_size, ctx, self.popup.scroll_y);
+            popup.draw_animated(
+                canvas,
+                &ctx.theme,
+                ctx.locale.code(),
+                &items,
+                Some(sel),
+                self.popup.hovered_index,
+                progress,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn set_motion_allowed(&mut self, allowed: bool) {
+        self.motion.set_animations_allowed(allowed);
+    }
+
+    fn has_open_popup(&self) -> bool {
+        self.popup.open_key().is_some()
+    }
+
+    fn is_popup_item_hovered(&self) -> bool {
+        self.popup.hovered_index.is_some()
+    }
+
+    fn cancel_pointer(&mut self) {
+        self.hovered_id = None;
+        self.pressed_id = None;
+        if std::mem::take(&mut self.dragging_usb) {
+            self.usb_slider.debounce.set_drag_active(false);
+            let committed = self.usb_slider.committed_value;
+            self.usb_slider.set_value_from_code(committed);
+            self.snapshot.usb_charging_cutoff_percent = committed.round() as u8;
+        }
+        self.popup = DropdownPopupState::default();
+        self.motion.clear_all();
     }
 
     fn handle_pointer_move(&mut self, pt: DipPoint, ctx: &ViewContext) -> bool {
+        self.sync_motion_allowed(ctx);
         if self.dragging_usb {
             let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
             let next = self
@@ -719,10 +958,155 @@ impl NativeView for SettingsWindowView {
             self.snapshot.usb_charging_cutoff_percent = next.round() as u8;
             return true;
         }
+        if let Some(key) = self.popup.open_key() {
+            let (win_size, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
+            let (popup, _, _) = self.compute_popup(key, &l, win_size, ctx, self.popup.scroll_y);
+            let next_h = popup.hit(pt);
+            if next_h != self.popup.hovered_index {
+                self.popup.hovered_index = next_h;
+                return true;
+            }
+            return false;
+        }
         let frame = self.build_frame(ctx, ctx.max_work_height_dip);
-        let next = frame.hit_control(pt).map(|c| c.automation_id.clone());
+        let next = frame
+            .hit_control(pt)
+            .filter(|c| c.is_enabled)
+            .map(|c| c.automation_id.clone());
         if next != self.hovered_id {
-            self.hovered_id = next;
+            let prev = std::mem::replace(&mut self.hovered_id, next.clone());
+            let now = Instant::now();
+            for id in [prev, next].into_iter().flatten() {
+                let prev_st = InteractionState {
+                    hovered: self.hovered_id.as_deref() != Some(id.as_str()),
+                    pressed: self.pressed_id.as_deref() == Some(id.as_str()),
+                    disabled: false,
+                    keyboard_focused: false,
+                };
+                let next_st = self.state_for(&id, true);
+                let node_id = hash_control_id(&id);
+                match id.as_str() {
+                    "Settings.RunOnStartup" => {
+                        let checked = self.snapshot.run_on_startup;
+                        let sw = RectangularSwitch {
+                            checked,
+                            on_text: None,
+                            off_text: None,
+                            state: next_st,
+                            automation_id: id,
+                        };
+                        sw.animate_interaction(
+                            &mut self.motion,
+                            node_id,
+                            checked,
+                            prev_st,
+                            &ctx.theme,
+                            now,
+                        );
+                    }
+                    "Settings.BatteryChargeLimit" => {
+                        let checked = self.snapshot.battery_charge_limit_enabled;
+                        let sw = RectangularSwitch {
+                            checked,
+                            on_text: Some("80%".to_string()),
+                            off_text: Some("100%".to_string()),
+                            state: next_st,
+                            automation_id: id,
+                        };
+                        sw.animate_interaction(
+                            &mut self.motion,
+                            node_id,
+                            checked,
+                            prev_st,
+                            &ctx.theme,
+                            now,
+                        );
+                    }
+                    "Settings.LcdOverdrive" => {
+                        let checked = self.snapshot.lcd_overdrive_enabled;
+                        let sw = RectangularSwitch {
+                            checked,
+                            on_text: None,
+                            off_text: None,
+                            state: next_st,
+                            automation_id: id,
+                        };
+                        sw.animate_interaction(
+                            &mut self.motion,
+                            node_id,
+                            checked,
+                            prev_st,
+                            &ctx.theme,
+                            now,
+                        );
+                    }
+                    ids::UPDATE_FREQUENCY
+                    | "Settings.BatteryDefaultMode"
+                    | "Settings.AcDefaultMode"
+                    | crate::automation_ids::personalization::LANGUAGE => {
+                        let dd = SettingDropdownRow {
+                            title: String::new(),
+                            state_text: String::new(),
+                            is_overridden: false,
+                            items: Vec::new(),
+                            selected_index: 0,
+                            min_dropdown_width: 0.0,
+                            popup_open: false,
+                            can_reset: false,
+                            state: next_st,
+                            automation_id: id,
+                        };
+                        dd.animate_interaction(&mut self.motion, node_id, prev_st, &ctx.theme, now);
+                    }
+                    ids::PERSONALIZATION | ids::HOTKEYS | ids::HARDWARE_DIAGNOSTICS => {
+                        let mut btn = Button::new("", ButtonVariant::Standard);
+                        btn.state = next_st;
+                        btn.animate_interaction(
+                            &mut self.motion,
+                            node_id,
+                            prev_st,
+                            &ctx.theme,
+                            now,
+                        );
+                    }
+                    ids::CHECK_UPDATES => {
+                        let mut btn = Button::new(
+                            "",
+                            if self.snapshot.update_available {
+                                ButtonVariant::Primary
+                            } else {
+                                ButtonVariant::Standard
+                            },
+                        );
+                        btn.state = next_st;
+                        btn.animate_interaction(
+                            &mut self.motion,
+                            preysense_ui::motion::control_child_node_id(
+                                SETTINGS_FOOTER_NODE_BASE,
+                                0,
+                            ),
+                            prev_st,
+                            &ctx.theme,
+                            now,
+                        );
+                    }
+                    ids::QUIT => {
+                        let mut btn = Button::subtle_danger("");
+                        btn.state = next_st;
+                        btn.animate_interaction(
+                            &mut self.motion,
+                            preysense_ui::motion::control_child_node_id(
+                                SETTINGS_FOOTER_NODE_BASE,
+                                1,
+                            ),
+                            prev_st,
+                            &ctx.theme,
+                            now,
+                        );
+                    }
+                    _ => {}
+                }
+            }
             true
         } else {
             false
@@ -735,11 +1119,28 @@ impl NativeView for SettingsWindowView {
         button: MouseButton,
         ctx: &ViewContext,
     ) -> Vec<ViewAction> {
+        self.sync_motion_allowed(ctx);
         if button != MouseButton::Left {
             return Vec::new();
         }
-        let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
-        if self.snapshot.can_change_usb_charging && l.usb_slider_track.contains(pt) {
+        let (win_size, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
+        if let Some(key) = self.popup.open_key() {
+            let (popup, _, _) = self.compute_popup(key, &l, win_size, ctx, self.popup.scroll_y);
+            let now = Instant::now();
+            self.popup.last_popup = Some((key, popup));
+            if let Some(idx) = popup.hit(pt) {
+                self.popup
+                    .dismiss(&mut self.motion, SETTINGS_POPUP_NODE_BASE, now);
+                return self.apply_popup_selection(key, idx).into_iter().collect();
+            }
+            self.popup
+                .dismiss(&mut self.motion, SETTINGS_POPUP_NODE_BASE, now);
+            return Vec::new();
+        }
+        if self.snapshot.can_change_usb_charging
+            && l.scroll_viewport.contains(pt)
+            && l.usb_slider_track.contains(pt)
+        {
             self.dragging_usb = true;
             let next = self
                 .usb_slider
@@ -748,7 +1149,10 @@ impl NativeView for SettingsWindowView {
             return Vec::new();
         }
         let frame = self.build_frame(ctx, ctx.max_work_height_dip);
-        self.pressed_id = frame.hit_control(pt).map(|c| c.automation_id.clone());
+        self.pressed_id = frame
+            .hit_control(pt)
+            .filter(|c| c.is_enabled)
+            .map(|c| c.automation_id.clone());
         Vec::new()
     }
 
@@ -758,6 +1162,10 @@ impl NativeView for SettingsWindowView {
         button: MouseButton,
         ctx: &ViewContext,
     ) -> Vec<ViewAction> {
+        self.sync_motion_allowed(ctx);
+        if button != MouseButton::Left {
+            return Vec::new();
+        }
         if self.dragging_usb {
             self.dragging_usb = false;
             if let Some(committed) = self.usb_slider.end_drag() {
@@ -768,9 +1176,6 @@ impl NativeView for SettingsWindowView {
             return Vec::new();
         }
         let pressed = self.pressed_id.take();
-        if button != MouseButton::Left {
-            return Vec::new();
-        }
         let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let Some(hit) = frame.hit_control(pt) else {
             return Vec::new();
@@ -779,6 +1184,7 @@ impl NativeView for SettingsWindowView {
             return Vec::new();
         }
 
+        let now = Instant::now();
         match hit.automation_id.as_str() {
             "BtnClose" => vec![ViewAction::CloseWindow(WindowSurfaceId::Settings)],
             "Settings.RunOnStartup" => {
@@ -786,14 +1192,22 @@ impl NativeView for SettingsWindowView {
                 vec![ViewAction::SetRunOnStartup(self.snapshot.run_on_startup)]
             }
             crate::automation_ids::personalization::LANGUAGE => {
-                let next_idx = (ctx.locale.index() + 1) % Locale::ALL.len();
-                vec![ViewAction::SetLanguage(Locale::ALL[next_idx])]
+                self.popup.toggle(
+                    &mut self.motion,
+                    SETTINGS_POPUP_NODE_BASE,
+                    POPUP_LANGUAGE,
+                    now,
+                );
+                Vec::new()
             }
             ids::UPDATE_FREQUENCY => {
-                let next =
-                    Self::freq_from_index(Self::freq_index(self.snapshot.update_frequency) + 1);
-                self.snapshot.update_frequency = next;
-                vec![ViewAction::SetUpdateCheckFrequency(next)]
+                self.popup.toggle(
+                    &mut self.motion,
+                    SETTINGS_POPUP_NODE_BASE,
+                    POPUP_UPDATE_FREQ,
+                    now,
+                );
+                Vec::new()
             }
             "Settings.BatteryChargeLimit" => {
                 self.snapshot.battery_charge_limit_enabled =
@@ -808,29 +1222,23 @@ impl NativeView for SettingsWindowView {
                     self.snapshot.lcd_overdrive_enabled,
                 )]
             }
-            "Settings.BatteryDefaultMode" if !self.snapshot.available_modes.is_empty() => {
-                let cur = self
-                    .snapshot
-                    .available_modes
-                    .iter()
-                    .position(|&m| m == self.snapshot.battery_default_mode)
-                    .unwrap_or(0);
-                let next =
-                    self.snapshot.available_modes[(cur + 1) % self.snapshot.available_modes.len()];
-                self.snapshot.battery_default_mode = next;
-                vec![ViewAction::SetBatteryDefaultMode(next)]
+            "Settings.BatteryDefaultMode" if self.battery_modes().next().is_some() => {
+                self.popup.toggle(
+                    &mut self.motion,
+                    SETTINGS_POPUP_NODE_BASE,
+                    POPUP_BATTERY_MODE,
+                    now,
+                );
+                Vec::new()
             }
             "Settings.AcDefaultMode" if !self.snapshot.available_modes.is_empty() => {
-                let cur = self
-                    .snapshot
-                    .available_modes
-                    .iter()
-                    .position(|&m| m == self.snapshot.ac_default_mode)
-                    .unwrap_or(0);
-                let next =
-                    self.snapshot.available_modes[(cur + 1) % self.snapshot.available_modes.len()];
-                self.snapshot.ac_default_mode = next;
-                vec![ViewAction::SetAcDefaultMode(next)]
+                self.popup.toggle(
+                    &mut self.motion,
+                    SETTINGS_POPUP_NODE_BASE,
+                    POPUP_AC_MODE,
+                    now,
+                );
+                Vec::new()
             }
             ids::PERSONALIZATION => vec![ViewAction::OpenWindow(WindowSurfaceId::Personalization)],
             ids::HOTKEYS => vec![ViewAction::OpenWindow(WindowSurfaceId::Hotkeys)],
@@ -841,19 +1249,53 @@ impl NativeView for SettingsWindowView {
         }
     }
 
-    fn handle_mouse_wheel(&mut self, _pt: DipPoint, delta_notches: f32, ctx: &ViewContext) -> bool {
-        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
-        if let Some(vp) = frame.scroll_viewport {
-            self.scroll.viewport_height = vp.height;
-            self.scroll.content_height = frame.content_height;
-            let prev = self.scroll.scroll_y;
-            self.scroll.scroll_by(-delta_notches * 48.0);
-            return (self.scroll.scroll_y - prev).abs() > 0.1;
+    fn handle_mouse_wheel(&mut self, pt: DipPoint, delta_notches: f32, ctx: &ViewContext) -> bool {
+        if self.dragging_usb {
+            return false;
         }
-        false
+        if let Some(key) = self.popup.open_key() {
+            let (win_size, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
+            let (popup, _, _) = self.compute_popup(key, &l, win_size, ctx, self.popup.scroll_y);
+            if popup.rect.contains(pt) && popup.max_scroll() > 0.5 {
+                return self.popup.scroll_by(&popup, delta_notches);
+            }
+            self.sync_motion_allowed(ctx);
+            self.popup
+                .dismiss(&mut self.motion, SETTINGS_POPUP_NODE_BASE, Instant::now());
+            return true;
+        }
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
+        frame.scroll_by_wheel(&mut self.scroll, pt, delta_notches)
     }
 
-    fn handle_key_down(&mut self, key: u16, _ctx: &ViewContext) -> Vec<ViewAction> {
+    fn handle_key_down(&mut self, key: u16, ctx: &ViewContext) -> Vec<ViewAction> {
+        self.sync_motion_allowed(ctx);
+        if let Some(pkey) = self.popup.open_key() {
+            let (win_size, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
+            let (_, items, sel) = self.compute_popup(pkey, &l, win_size, ctx, self.popup.scroll_y);
+            let cur = self.popup.hovered_index.unwrap_or(sel);
+            match key {
+                vk::ESCAPE => {
+                    self.popup
+                        .dismiss(&mut self.motion, SETTINGS_POPUP_NODE_BASE, Instant::now());
+                    return Vec::new();
+                }
+                vk::UP => {
+                    self.popup.hovered_index = Some(cur.saturating_sub(1));
+                    return Vec::new();
+                }
+                vk::DOWN => {
+                    self.popup.hovered_index = Some((cur + 1).min(items.len().saturating_sub(1)));
+                    return Vec::new();
+                }
+                vk::RETURN => {
+                    self.popup
+                        .dismiss(&mut self.motion, SETTINGS_POPUP_NODE_BASE, Instant::now());
+                    return self.apply_popup_selection(pkey, cur).into_iter().collect();
+                }
+                _ => return Vec::new(),
+            }
+        }
         match key {
             vk::ESCAPE => vec![ViewAction::CloseWindow(WindowSurfaceId::Settings)],
             _ => Vec::new(),
@@ -861,6 +1303,9 @@ impl NativeView for SettingsWindowView {
     }
 
     fn poll_pending(&mut self, now: Instant) -> Vec<ViewAction> {
+        let _ = self.motion.tick(now);
+        self.popup
+            .clear_settled(&self.motion, SETTINGS_POPUP_NODE_BASE);
         if let Some(committed) = self.usb_slider.poll_commit(now) {
             let pct = committed.round().clamp(0.0, 30.0) as u8;
             self.snapshot.usb_charging_cutoff_percent = pct;
@@ -870,7 +1315,14 @@ impl NativeView for SettingsWindowView {
     }
 
     fn next_deadline(&self) -> Option<Instant> {
-        self.usb_slider.debounce.deadline()
+        let a = self.usb_slider.debounce.deadline();
+        let b = self.motion.next_deadline(Instant::now());
+        match (a, b) {
+            (Some(x), Some(y)) => Some(x.min(y)),
+            (Some(x), None) => Some(x),
+            (None, Some(y)) => Some(y),
+            (None, None) => None,
+        }
     }
 }
 
@@ -878,6 +1330,64 @@ impl NativeView for SettingsWindowView {
 mod tests {
     use super::*;
     use preysense_ui::theme::ThemeTokens;
+
+    #[test]
+    fn mode_selectors_wait_for_confirmation_and_filter_ac_only_battery_choices() {
+        let mut view = SettingsWindowView::new(SettingsSnapshot {
+            available_modes: vec![PowerMode::Turbo, PowerMode::Eco, PowerMode::Quiet],
+            ..Default::default()
+        });
+        assert!(matches!(
+            view.apply_popup_selection(POPUP_BATTERY_MODE, 1),
+            Some(ViewAction::SetBatteryDefaultMode(PowerMode::Quiet))
+        ));
+        assert!(view.apply_popup_selection(POPUP_BATTERY_MODE, 2).is_none());
+        assert!(matches!(
+            view.apply_popup_selection(POPUP_AC_MODE, 0),
+            Some(ViewAction::SetAcDefaultMode(PowerMode::Turbo))
+        ));
+        assert_eq!(view.snapshot.battery_default_mode, PowerMode::Eco);
+        assert_eq!(view.snapshot.ac_default_mode, PowerMode::Balanced);
+    }
+
+    #[test]
+    fn usb_drag_survives_refresh_but_cancels_on_capture_or_capability_loss() {
+        let ctx = ViewContext::new(
+            WindowSurfaceId::Settings,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        let mut view = SettingsWindowView::default();
+        let (_, layout) = view.compute_layout(&ctx, ctx.max_work_height_dip);
+        let track = layout.usb_slider_track;
+        let pt = DipPoint::new(track.right() - 5.0, track.center_y());
+        let _ = view.handle_pointer_down(pt, MouseButton::Left, &ctx);
+        view.set_snapshot(SettingsSnapshot::default());
+        assert_eq!(view.usb_slider.draft_value, 30.0);
+        assert!(
+            view.handle_pointer_up(pt, MouseButton::Right, &ctx)
+                .is_empty()
+        );
+        assert!(view.dragging_usb);
+        view.cancel_pointer();
+        assert_eq!(view.usb_slider.draft_value, 0.0);
+        assert!(!view.usb_slider.debounce.has_pending());
+        assert!(
+            view.handle_pointer_up(pt, MouseButton::Left, &ctx)
+                .is_empty()
+        );
+
+        let _ = view.handle_pointer_down(pt, MouseButton::Left, &ctx);
+        view.set_snapshot(SettingsSnapshot {
+            can_change_usb_charging: false,
+            ..Default::default()
+        });
+        assert!(!view.dragging_usb);
+        assert!(
+            view.handle_pointer_up(pt, MouseButton::Left, &ctx)
+                .is_empty()
+        );
+    }
 
     #[test]
     fn settings_window_matches_spec_and_emits_toggle_slider_and_footer_actions() {
@@ -974,10 +1484,78 @@ mod tests {
         assert_eq!(clamped_frame.window_size.height, 460.0);
         let cq = clamped_frame.find_control(ids::QUIT).unwrap().rect;
         let cqp = DipPoint::new(cq.center_x(), cq.center_y());
+        assert!(!view.handle_mouse_wheel(cqp, -1.0, &clamped_ctx));
         let _ = view.handle_pointer_down(cqp, MouseButton::Left, &clamped_ctx);
         assert_eq!(
             view.handle_pointer_up(cqp, MouseButton::Left, &clamped_ctx),
             vec![ViewAction::QuitApplication]
         );
+
+        // Clicking Language opens an animated dropdown popup instead of silently cycling;
+        // picking an item emits SetLanguage and dismisses smoothly.
+        let lang_r = frame
+            .find_control(crate::automation_ids::personalization::LANGUAGE)
+            .unwrap()
+            .rect;
+        let lpt = DipPoint::new(lang_r.center_x(), lang_r.center_y());
+        let _ = view.handle_pointer_down(lpt, MouseButton::Left, &ctx);
+        assert!(
+            view.handle_pointer_up(lpt, MouseButton::Left, &ctx)
+                .is_empty()
+        );
+        assert_eq!(view.popup.open_key(), Some(POPUP_LANGUAGE));
+        let (_, l) = view.compute_layout(&ctx, 1000.0);
+        let (popup, _, _) = view.compute_popup(POPUP_LANGUAGE, &l, frame.window_size, &ctx, 0.0);
+        let item1 = popup.row_rect(1);
+        let ipt = DipPoint::new(item1.center_x(), item1.center_y());
+        assert_eq!(
+            view.handle_pointer_down(ipt, MouseButton::Left, &ctx),
+            vec![ViewAction::SetLanguage(Locale::ALL[1])]
+        );
+        assert!(view.popup.open_key().is_none());
+    }
+
+    #[test]
+    fn settings_has_single_auto_refresh_contract_and_disabled_controls_reject_input() {
+        let ctx = ViewContext::new(
+            WindowSurfaceId::Settings,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        let default_snap = SettingsSnapshot::default();
+        let mut view = SettingsWindowView::new(SettingsSnapshot {
+            can_change_run_on_startup: false,
+            lcd_overdrive_available: true,
+            can_change_lcd_overdrive: false,
+            can_change_usb_charging: false,
+            available_modes: Vec::new(),
+            ..default_snap
+        });
+        let frame = view.build_frame(&ctx, 1000.0);
+        assert!(frame.find_control("Settings.BatteryAutoRefresh").is_none());
+        assert!(frame.find_control("Settings.AcAutoRefresh").is_none());
+
+        for disabled_id in [
+            "Settings.RunOnStartup",
+            "Settings.LcdOverdrive",
+            ids::USB_CHARGING_SLIDER,
+            "Settings.BatteryDefaultMode",
+            "Settings.AcDefaultMode",
+        ] {
+            let ctrl = frame.find_control(disabled_id).unwrap();
+            assert!(!ctrl.is_enabled, "{disabled_id} should be disabled");
+            let pt = DipPoint::new(ctrl.rect.center_x(), ctrl.rect.center_y());
+            assert!(!view.handle_pointer_move(pt, &ctx));
+            assert!(
+                view.handle_pointer_down(pt, MouseButton::Left, &ctx)
+                    .is_empty()
+            );
+            assert!(view.pressed_id.is_none());
+            assert!(
+                view.handle_pointer_up(pt, MouseButton::Left, &ctx)
+                    .is_empty()
+            );
+        }
+        assert!(!view.dragging_usb);
     }
 }

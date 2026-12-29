@@ -289,6 +289,9 @@
   <data name="GPU_power_limit_control_is_unavailable" xml:space="preserve">
     <value>GPU पावर कैप नियंत्रण अभी उपलब्ध नहीं है।</value>
   </data>
+  <data name="GPU_power_limit_control_is_unavailable_on_battery" xml:space="preserve">
+    <value>बैटरी पावर पर GPU पावर कैप नियंत्रण उपलब्ध नहीं है।</value>
+  </data>
   <data name="Game_Configuration" xml:space="preserve">
     <value>गेम कॉन्फ़िगरेशन</value>
   </data>
@@ -495,6 +498,15 @@
   </data>
   <data name="Overlay_Metric_Slots" xml:space="preserve">
     <value>ओवरले मेट्रिक स्लॉट</value>
+  </data>
+  <data name="Overlay_Position" xml:space="preserve">
+    <value>स्थिति</value>
+  </data>
+  <data name="Overlay_Offset_X" xml:space="preserve">
+    <value>X ऑफ़सेट (px)</value>
+  </data>
+  <data name="Overlay_Offset_Y" xml:space="preserve">
+    <value>Y ऑफ़सेट (px)</value>
   </data>
   <data name="Overlay_Settings" xml:space="preserve">
     <value>ओवरले सेटिंग्स</value>
@@ -1395,9 +1407,7 @@
     <value>पंखे की गति घटने में देरी</value>
   </data>
   <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
-    <value>केवल iGPU पर स्विच करने से बिजली की खपत कम करने के लिए NVIDIA GPU अक्षम हो जाता है।
-
-आप स्वतः चुनकर इसे किसी भी समय फिर से सक्षम कर सकते हैं। रीस्टार्ट की आवश्यकता नहीं है।</value>
+    <value>केवल iGPU पर स्विच करने से NVIDIA GPU अक्षम हो जाता है।</value>
   </data>
   <data name="Diag_Label_DdsMux" xml:space="preserve">
     <value>DDS / BIOS MUX</value>
@@ -1724,6 +1734,18 @@
   <data name="GpuMode_ActiveAppsWarningNotice" xml:space="preserve">
     <value>निम्नलिखित अनुप्रयोग बाधित हो सकते हैं:</value>
   </data>
+  <data name="GpuMode_RestartAuto" xml:space="preserve">
+    <value>Auto पर स्विच करें और अभी पुनः आरंभ करें?</value>
+  </data>
+  <data name="GpuMode_RestartDgpuOnly" xml:space="preserve">
+    <value>dGPU Only पर स्विच करें और अभी पुनः आरंभ करें?</value>
+  </data>
+  <data name="GpuMode_ApplyAndRestart" xml:space="preserve">
+    <value>लागू करें और अभी पुनः आरंभ करें</value>
+  </data>
+  <data name="GpuMode_SwitchFailed" xml:space="preserve">
+    <value>PreySense GPU मोड परिवर्तन की पुष्टि नहीं कर सका। सक्रिय डिस्प्ले जाँचें और फिर से प्रयास करें।</value>
+  </data>
   <data name="GpuMode_IgpuOnly_ConfirmTitle" xml:space="preserve">
     <value>केवल iGPU पर स्विच करें?</value>
   </data>
@@ -1782,6 +1804,7 @@
     <value>यह प्रीसेट लागू करने से पहले पुष्टि करें कि कनेक्ट किया गया AC अडैप्टर कम से कम {0} W के लिए रेट किया गया है।</value>
   </data>
   <data name="Windows_Power_Mode" xml:space="preserve"><value>Windows पावर मोड</value></data>
+  <data name="Game_Override_Windows_Power_Mode" xml:space="preserve"><value>Windows पावर मोड बदलें</value></data>
   <data name="Windows_Power_Efficiency" xml:space="preserve"><value>सर्वोत्तम ऊर्जा दक्षता</value></data>
   <data name="Windows_Power_Performance" xml:space="preserve"><value>सर्वोत्तम प्रदर्शन</value></data>
   <data name="Battery_Live_Information" xml:space="preserve"><value>लाइव बैटरी जानकारी</value></data>
@@ -2031,6 +2054,9 @@
   <data name="CPU_Thermal_Limit" xml:space="preserve">
     <value>CPU तापमान सीमा [PROCHOT]</value>
   </data>
+  <data name="CPU_Thermal_Limit_Title" xml:space="preserve">
+    <value>CPU तापमान सीमा</value>
+  </data>
   <data name="CPU_Thermal_Limit_Target" xml:space="preserve">
     <value>PROCHOT</value>
   </data>
@@ -2038,7 +2064,7 @@
     <value>PROCHOT: {0}</value>
   </data>
   <data name="CPU_Thermal_Limit_Tj_Max_0" xml:space="preserve">
-    <value>Tj-Max: {0}</value>
+    <value>Tj-Max {0}</value>
   </data>
   <data name="CPU_Thermal_Limit_Read_Only" xml:space="preserve">
     <value>इस फ़र्मवेयर पर CPU तापमान सीमा केवल पढ़ी जा सकती है।</value>
@@ -3089,5 +3115,75 @@
   </data>
   <data name="Lighting_Fx_typing_splash" xml:space="preserve">
     <value>छींटा</value>
+  </data>
+  <data name="Confirmation_Notice" xml:space="preserve">
+    <value>सूचना</value>
+  </data>
+  <data name="Confirmation_Warning_Items" xml:space="preserve">
+    <value>चेतावनी आइटम</value>
+  </data>
+  <data name="Diag_Configured_Adapter_Limit" xml:space="preserve">
+    <value>कॉन्फ़िगर की गई एडॉप्टर सीमा</value>
+  </data>
+  <data name="Diag_Configured_Brightness" xml:space="preserve">
+    <value>कॉन्फ़िगर की गई चमक</value>
+  </data>
+  <data name="Diag_Cpu_Boost_Policy" xml:space="preserve">
+    <value>CPU बूस्ट नीति</value>
+  </data>
+  <data name="Diag_Ec_Brightness" xml:space="preserve">
+    <value>EC चमक</value>
+  </data>
+  <data name="Diag_Ec_Requested" xml:space="preserve">
+    <value>EC अनुरोधित</value>
+  </data>
+  <data name="Hotkey_Already_Assigned_Format" xml:space="preserve">
+    <value>शॉर्टकट {0} पहले से {1} को सौंपा गया है।</value>
+  </data>
+  <data name="Hotkey_Invalid_Combination" xml:space="preserve">
+    <value>अमान्य शॉर्टकट संयोजन (F12, Win+G, या केवल Shift वाली टेक्स्ट कुंजियाँ आरक्षित हैं)।</value>
+  </data>
+  <data name="Hotkey_Key_Chord_Format" xml:space="preserve">
+    <value>{0} कुंजी + {1}</value>
+  </data>
+  <data name="Hotkey_Key_Format" xml:space="preserve">
+    <value>{0} कुंजी</value>
+  </data>
+  <data name="Hotkey_Predator_Chord_Swapped" xml:space="preserve">
+    <value>Predator कॉर्ड अपडेट किया गया (टकराने वाली कुंजी बदली गई)।</value>
+  </data>
+  <data name="Hotkey_Predator_Key_Unsupported" xml:space="preserve">
+    <value>असमर्थित Predator कॉर्ड कुंजी।</value>
+  </data>
+  <data name="Lighting_Brightness" xml:space="preserve">
+    <value>लाइटिंग चमक</value>
+  </data>
+  <data name="Lighting_Fn_Brightness_Sync" xml:space="preserve">
+    <value>Fn चमक सिंक</value>
+  </data>
+  <data name="Personalization_Backdrop_Fallback" xml:space="preserve">
+    <value>Acrylic/Mica के लिए Windows 11 22H2+ (बिल्ड 22621+) आवश्यक है। सॉलिड फ़ॉलबैक का उपयोग हो रहा है।</value>
+  </data>
+  <data name="Personalization_Boot" xml:space="preserve">
+    <value>बूट</value>
+  </data>
+  <data name="Personalization_Boot_Animation_Sound" xml:space="preserve">
+    <value>बूट एनीमेशन और स्टार्टअप ध्वनि</value>
+  </data>
+  <data name="Personalization_Boot_Logo" xml:space="preserve">
+    <value>बूट लोगो</value>
+  </data>
+  <data name="Personalization_Boot_Logo_Tooltip_Format" xml:space="preserve">
+    <value>JPEG या GIF, अधिकतम {0} × {1} px
+अधिकतम 35 MB, 32-bit से कम रंग गहराई</value>
+  </data>
+  <data name="Personalization_Window_Backdrop" xml:space="preserve">
+    <value>विंडो बैकड्रॉप</value>
+  </data>
+  <data name="Theme_Low_Contrast_Warning" xml:space="preserve">
+    <value>टेक्स्ट और सतह के रंगों के बीच कम कंट्रास्ट है।</value>
+  </data>
+  <data name="Working_Directory_Default_Placeholder" xml:space="preserve">
+    <value>डिफ़ॉल्ट (एक्ज़ीक्यूटेबल फ़ोल्डर)</value>
   </data>
 </root>

@@ -11,8 +11,8 @@ use windows::Win32::System::Ole::{
     SafeArrayGetUBound, SafeArrayUnaccessData,
 };
 use windows::Win32::System::Variant::{
-    VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_ARRAY, VT_BOOL, VT_BSTR, VT_I2, VT_I4, VT_I8,
-    VT_UI1, VT_UI4, VariantToBoolean, VariantToInt32, VariantToInt64, VariantToStringAlloc,
+    VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_ARRAY, VT_BOOL, VT_BSTR, VT_I2, VT_I4,
+    VT_I8, VT_UI1, VT_UI4, VariantToBoolean, VariantToInt32, VariantToInt64, VariantToStringAlloc,
     VariantToUInt32, VariantToUInt64,
 };
 use windows_core::{BSTR, HRESULT};

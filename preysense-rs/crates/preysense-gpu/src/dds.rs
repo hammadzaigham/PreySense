@@ -8,7 +8,7 @@ use std::ffi::c_void;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use preysense_contracts::{RuntimeCapabilityDescriptor, RuntimeCapabilityState};
 
@@ -395,6 +395,13 @@ impl GpuModeCapabilityEvaluator {
             GpuModeState::unsupported(
                 "iGPU Only switching requires NVIDIA Advanced Optimus (DDS) support.",
             )
+        } else if input
+            .dds_status
+            .is_some_and(|s| s.selects(DdsDisplayMode::NvidiaGpuOnly))
+        {
+            GpuModeState::unavailable(
+                "Unavailable while dGPU mode is active. Switch to Auto or Optimus first.",
+            )
         } else {
             GpuModeState::supported()
         };
@@ -513,7 +520,13 @@ pub trait NvCplSession: Send {
 
 /// Factory opening a fresh scoped NvCplApi session per operation (closed immediately after).
 pub trait NvCplBackend: Send + Sync + fmt::Debug {
+    /// Passive session: refuses to open unless the dGPU is already in D0.
     fn open_session(&self) -> Result<Box<dyn NvCplSession>, String>;
+    /// User-initiated display switch session, which may wake the dGPU like
+    /// `NvidiaDdsService.cs` (no D0 precondition).
+    fn open_session_for_switch(&self) -> Result<Box<dyn NvCplSession>, String> {
+        self.open_session()
+    }
 }
 
 /// Production Windows `nvcpl.dll` session backend with hardened absolute path loading.
@@ -523,6 +536,7 @@ pub struct Win32NvCplBackend;
 struct Win32NvCplSession {
     _lib: SafeLibrary,
     closed: bool,
+    allow_wake: bool,
     fn_close: unsafe extern "C" fn() -> i32,
     fn_get_info: unsafe extern "C" fn(u32, u32, *mut u8, *mut u64) -> i32,
     fn_get_setting: unsafe extern "C" fn(u32, *mut u32, u32, *mut u8, u64) -> i32,
@@ -530,9 +544,15 @@ struct Win32NvCplSession {
     fn_execute: unsafe extern "C" fn(u32, u32, i32) -> i32,
 }
 
+impl Win32NvCplSession {
+    fn usable(&self) -> bool {
+        !self.closed && (self.allow_wake || native_nvidia_awake())
+    }
+}
+
 impl NvCplSession for Win32NvCplSession {
     fn get_status(&mut self) -> Result<DdsStatus, i32> {
-        if self.closed || !native_nvidia_awake() {
+        if !self.usable() {
             return Err(-1);
         }
         let mut buf = [0u8; 16];
@@ -567,11 +587,11 @@ impl NvCplSession for Win32NvCplSession {
     }
 
     fn has_blocking_apps(&mut self) -> bool {
-        self.try_has_blocking_apps().unwrap_or(true)
+        self.try_has_blocking_apps().unwrap_or(false)
     }
 
     fn try_has_blocking_apps(&mut self) -> Result<bool, (i32, u32)> {
-        if self.closed || !native_nvidia_awake() {
+        if !self.usable() {
             return Err((-1, u32::MAX));
         }
         let mut buf = [0u8; 4];
@@ -593,7 +613,7 @@ impl NvCplSession for Win32NvCplSession {
     }
 
     fn set_mode(&mut self, mode: DdsDisplayMode) -> Result<(), (i32, u32)> {
-        if self.closed || !native_nvidia_awake() {
+        if !self.usable() {
             return Err((-1, u32::MAX));
         }
         let is_auto = matches!(mode, DdsDisplayMode::Automatic);
@@ -625,7 +645,7 @@ impl NvCplSession for Win32NvCplSession {
     }
 
     fn commit(&mut self) -> Result<(), i32> {
-        if self.closed || !native_nvidia_awake() {
+        if !self.usable() {
             return Err(-1);
         }
         // SAFETY: Valid NvCplApiExecute export invoking NVCPL_COMMAND_COMMIT.
@@ -650,10 +670,21 @@ impl Drop for Win32NvCplSession {
 
 impl NvCplBackend for Win32NvCplBackend {
     fn open_session(&self) -> Result<Box<dyn NvCplSession>, String> {
+        Self::open(false)
+    }
+
+    fn open_session_for_switch(&self) -> Result<Box<dyn NvCplSession>, String> {
+        Self::open(true)
+    }
+}
+
+impl Win32NvCplBackend {
+    fn open(allow_wake: bool) -> Result<Box<dyn NvCplSession>, String> {
+        let awake = || allow_wake || native_nvidia_awake();
         let dll_path =
             resolve_nvcpl_path().ok_or_else(|| "nvcpl.dll could not be found.".to_string())?;
         let path_str = dll_path.to_string_lossy();
-        if !native_nvidia_awake() {
+        if !awake() {
             return Err("NVIDIA D0 state unconfirmed.".into());
         }
         let lib = SafeLibrary::load_absolute_validated(&path_str, true)?;
@@ -700,7 +731,7 @@ impl NvCplBackend for Win32NvCplBackend {
             )
         };
 
-        if !native_nvidia_awake() {
+        if !awake() {
             return Err("NVIDIA D0 state unconfirmed.".into());
         }
         let init_rc = guard_ffi_call(-1, || {
@@ -715,6 +746,7 @@ impl NvCplBackend for Win32NvCplBackend {
         Ok(Box::new(Win32NvCplSession {
             _lib: lib,
             closed: false,
+            allow_wake,
             fn_close,
             fn_get_info,
             fn_get_setting,
@@ -771,12 +803,22 @@ impl<B: NvCplBackend> NvidiaDdsService<B> {
         (status.is_some(), status)
     }
 
+    /// Reads DDS status for a user-initiated switch, which may wake the dGPU.
+    pub fn get_status_for_switch(&self) -> Option<DdsStatus> {
+        let _guard = self.policy_gate.enter()?;
+        let mut session = self.backend.open_session_for_switch().ok()?;
+        let status = session.get_status().ok();
+        session.close();
+        status
+    }
+
+    /// Advisory only (`NvidiaDdsService.HasBlockingApps`): an unanswered query is not a blocker.
     pub fn has_blocking_apps(&self) -> bool {
         let Some(_guard) = self.policy_gate.enter() else {
-            return true;
+            return false;
         };
         let Ok(mut session) = self.backend.open_session() else {
-            return true;
+            return false;
         };
         let blocked = session.has_blocking_apps();
         session.close();
@@ -799,7 +841,7 @@ impl<B: NvCplBackend> NvidiaDdsService<B> {
                 blocked: true,
             };
         };
-        let mut session = match self.backend.open_session() {
+        let mut session = match self.backend.open_session_for_switch() {
             Ok(s) => s,
             Err(e) => {
                 return DdsSwitchResult {
@@ -812,19 +854,8 @@ impl<B: NvCplBackend> NvidiaDdsService<B> {
         };
 
         let result = (|| {
-            let blocked_before = match session.try_has_blocking_apps() {
-                Ok(blocked) => blocked,
-                Err((ret, status)) => {
-                    return DdsSwitchResult {
-                        success: false,
-                        message: format!(
-                            "DDS blocker query failed (Code {ret}, driver status 0x{status:X})."
-                        ),
-                        status: None,
-                        blocked: true,
-                    };
-                }
-            };
+            // Advisory, as in `SetModeLocked`: a failed query never prevents the switch.
+            let blocked_before = session.try_has_blocking_apps().unwrap_or(false);
             if let Err((set_ret, status_code)) = session.set_mode(mode) {
                 let status = session.get_status().ok();
                 return DdsSwitchResult {
@@ -853,13 +884,12 @@ impl<B: NvCplBackend> NvidiaDdsService<B> {
                     blocked: blocked_before,
                 };
             }
-            const CONFIRM_TIMEOUT: Duration = Duration::from_secs(5);
-            let started = Instant::now();
+            // Every attempt runs up to a bounded wall-clock ceiling so stalled post-commit reads
+            // cannot hold `policy_gate` indefinitely.
+            const MAX_CONFIRM_DURATION: std::time::Duration = std::time::Duration::from_secs(30);
+            let confirm_start = std::time::Instant::now();
             let mut last_status = None;
             for attempt in 0..confirmation_attempts {
-                if started.elapsed() >= CONFIRM_TIMEOUT {
-                    break;
-                }
                 last_status = session.get_status().ok();
                 if last_status.is_some_and(|s| s.matches(mode)) {
                     return DdsSwitchResult {
@@ -869,10 +899,10 @@ impl<B: NvCplBackend> NvidiaDdsService<B> {
                         blocked: false,
                     };
                 }
+                if confirm_start.elapsed() >= MAX_CONFIRM_DURATION {
+                    break;
+                }
                 if attempt + 1 < confirmation_attempts && !delay.is_zero() {
-                    if delay >= CONFIRM_TIMEOUT.saturating_sub(started.elapsed()) {
-                        break;
-                    }
                     std::thread::sleep(delay);
                 }
             }
@@ -907,6 +937,8 @@ mod tests {
         fail_blocker_check: bool,
         fail_set: Option<(i32, u32)>,
         fail_commit: Option<i32>,
+        /// Confirmation reads that still report "no status" after a commit.
+        stale_reads: usize,
     }
 
     #[derive(Debug)]
@@ -921,6 +953,10 @@ mod tests {
         fn get_status(&mut self) -> Result<DdsStatus, i32> {
             let mut st = self.state.lock().unwrap();
             st.events.push("get_status".into());
+            if st.stale_reads > 0 {
+                st.stale_reads -= 1;
+                return Err(1);
+            }
             st.status.ok_or(1)
         }
         fn has_blocking_apps(&mut self) -> bool {
@@ -992,17 +1028,38 @@ mod tests {
     }
 
     #[test]
-    fn failed_blocker_check_closes_session_without_staging_or_commit() {
+    fn failed_blocker_check_is_advisory_and_the_switch_proceeds() {
         let state = Arc::new(Mutex::new(FakeNvCplState {
             fail_blocker_check: true,
             ..Default::default()
         }));
         let svc = NvidiaDdsService::new(FakeNvCplBackend(state.clone()));
-        assert!(
-            !svc.switch_mode(DdsDisplayMode::Optimus, 1, Duration::ZERO)
-                .success
+        let res = svc.switch_mode(DdsDisplayMode::Optimus, 1, Duration::ZERO);
+        assert!(res.success);
+        assert!(!res.blocked);
+        assert_eq!(
+            state.lock().unwrap().events,
+            ["open", "set_mode(Optimus)", "commit", "get_status", "close"]
         );
-        assert_eq!(state.lock().unwrap().events, ["open", "close"]);
+    }
+
+    #[test]
+    fn confirmation_runs_every_attempt_until_the_driver_reports_the_target() {
+        let state = Arc::new(Mutex::new(FakeNvCplState {
+            stale_reads: 19,
+            ..Default::default()
+        }));
+        let svc = NvidiaDdsService::new(FakeNvCplBackend(state.clone()));
+        let res = svc.switch_mode(DdsDisplayMode::Optimus, 20, Duration::from_millis(1));
+        assert!(res.success);
+        let reads = state
+            .lock()
+            .unwrap()
+            .events
+            .iter()
+            .filter(|e| *e == "get_status")
+            .count();
+        assert_eq!(reads, 20);
     }
 
     #[test]
@@ -1162,5 +1219,40 @@ mod tests {
             GpuModeAvailability::Unavailable
         );
         assert!(kmd_err.optimus.reason.unwrap().contains("driver status 9"));
+    }
+
+    #[test]
+    fn igpu_only_is_unavailable_only_while_dds_selects_dgpu() {
+        let eval = |is_automatic, active_mux| {
+            GpuModeCapabilityEvaluator::evaluate(GpuModeEvalInput {
+                is_bios_mux_supported: Some(true),
+                is_dds_available: Some(true),
+                dds_status: Some(DdsStatus {
+                    is_supported: true,
+                    is_automatic,
+                    active_mux,
+                    kmd_response: 0,
+                    sr_type: 0,
+                }),
+                was_dds_supported: Some(true),
+                nvidia_display_disabled: Some(false),
+                nvidia_adapter_present: true,
+                ..Default::default()
+            })
+        };
+        let dgpu = eval(false, DdsActiveMux::Dgpu);
+        assert_eq!(
+            dgpu.igpu_only.availability,
+            GpuModeAvailability::Unavailable
+        );
+        assert!(dgpu.igpu_only.reason.unwrap().contains("dGPU mode"));
+        assert!(dgpu.optimus.is_enabled() && dgpu.auto.is_enabled());
+        for (automatic, mux) in [
+            (false, DdsActiveMux::Optimus),
+            (true, DdsActiveMux::Dgpu),
+            (true, DdsActiveMux::Optimus),
+        ] {
+            assert!(eval(automatic, mux).igpu_only.is_enabled());
+        }
     }
 }

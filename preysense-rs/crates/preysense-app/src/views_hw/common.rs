@@ -49,6 +49,23 @@ impl Default for HwViewContext {
 }
 
 impl HwViewContext {
+    pub fn client_bounds(&self, origin_px: PxRect) -> DipRect {
+        DipRect::new(
+            0.0,
+            0.0,
+            self.dpi.px_to_dip_x(origin_px.width()),
+            self.dpi.px_to_dip_y(origin_px.height()),
+        )
+    }
+
+    pub fn backdrop_mode(&self) -> BackdropMode {
+        if self.theme.is_glass_active {
+            self.backdrop
+        } else {
+            BackdropMode::Solid
+        }
+    }
+
     pub fn locale_code(&self) -> &'static str {
         self.locale.code()
     }
@@ -63,13 +80,12 @@ impl HwViewContext {
         canvas: &mut Canvas<'_>,
         rect: DipRect,
     ) -> Result<(), RenderError> {
-        if search.inner.text().is_empty() {
-            let mut empty = search.clone();
-            empty.inner.placeholder = self.tr(StringKey::Search_games).to_string();
-            empty.draw(canvas, rect, &self.theme, self.locale_code())
-        } else {
-            search.draw(canvas, rect, &self.theme, self.locale_code())
-        }
+        let placeholder = search
+            .inner
+            .text()
+            .is_empty()
+            .then(|| self.tr(StringKey::Search_games));
+        search.draw_with_placeholder(canvas, rect, &self.theme, self.locale_code(), placeholder)
     }
 
     pub fn max_work_height_dip(&self) -> f32 {
@@ -140,6 +156,14 @@ pub struct NativeEcStageRecord {
     pub filter_enabled: bool,
 }
 
+/// Frame payload emitted by `KeyboardLightingView` Animations tab to `app_host.rs`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnimationCommitFrame {
+    pub hold_ms: u32,
+    pub fade_ms: u32,
+    pub cells: Vec<[u8; 3]>,
+}
+
 /// Typed command/intent events emitted by `views_hw` views.
 ///
 /// The app coordinator executes these asynchronously off the UI thread so views
@@ -149,6 +173,7 @@ pub enum HwViewAction {
     // Lifecycle & navigation
     CloseWindow(WindowSurfaceId),
     OpenWindow(WindowSurfaceId),
+    WindowActivated(bool),
     OpenGameConfig(String),
     OpenGameDiscovery(Option<GameStorePlatform>),
     OpenNativeEcStageEditor,
@@ -164,19 +189,20 @@ pub enum HwViewAction {
         apply_cpu_limits: bool,
         pl1_watts: Option<i32>,
         pl2_watts: Option<i32>,
-        tau_index: u8,
+        tau_seconds: Option<u32>,
         apply_cpu_processor_policy: bool,
-        p_core_max_mhz: u32,
-        e_core_max_mhz: u32,
+        p_core_max_mhz: Option<u32>,
+        e_core_max_mhz: Option<u32>,
         apply_gpu_limits: bool,
         gpu_power_cap_watts: Option<u32>,
         gpu_mode_tile: GpuModeTile,
     },
     ApplyTuningProfile {
         mode: PowerMode,
+        processor_policy: Option<crate::game_tuning::Overrides>,
         pl1_watts: Option<i32>,
         pl2_watts: Option<i32>,
-        tau_index: u8,
+        tau_seconds: Option<u32>,
         gpu_power_cap_watts: Option<u32>,
         gpu_mode_tile: GpuModeTile,
     },
@@ -206,6 +232,7 @@ pub enum HwViewAction {
         gpu_boost_pct: u8,
         cpu_curve: Vec<(i32, i32)>,
         gpu_curve: Vec<(i32, i32)>,
+        native_stages: Option<Box<preysense_contracts::CompactNativeStageTable>>,
         hysteresis_c: u8,
         response_level: u8,
     },
@@ -233,6 +260,12 @@ pub enum HwViewAction {
         device: LightingTargetDevice,
         effect_id: String,
     },
+    SetSecondaryLightingMode {
+        device: LightingTargetDevice,
+        mode: i32,
+        sync_with_keyboard: bool,
+        software_effect_id: Option<String>,
+    },
     SelectLightingDirection {
         device: LightingTargetDevice,
         direction: u8,
@@ -250,6 +283,8 @@ pub enum HwViewAction {
         device: LightingTargetDevice,
         enabled: bool,
     },
+    SetTypingOverlayAutoColor(bool),
+    SetTypingOverlayColor(Rgba),
     SetSyncAllZones(bool),
     SetSyncAllBarLeds(bool),
     SetRandomColors(bool),
@@ -260,6 +295,7 @@ pub enum HwViewAction {
         color: Option<Rgba>,
     },
     FillLightBarGradient,
+    SetLightBarLed { index: usize, color: Rgba },
     SelectStaticPreset(String),
     SaveLightingModeColor {
         mode: PowerMode,
@@ -267,8 +303,31 @@ pub enum HwViewAction {
     },
     ResetLightingModeColors,
     SetBacklightTimeoutSeconds(u16),
+    SetLightingZoneFollowsFn {
+        device: LightingTargetDevice,
+        follows: bool,
+    },
     SetDemoBeat(bool),
     CommitAnimationFrames,
+    CommitAnimation {
+        name: String,
+        frames: Vec<AnimationCommitFrame>,
+        play: bool,
+    },
+    SaveLightingFavorites(Vec<String>),
+    SaveCustomSwatches(Vec<u32>),
+    ImportAnimation,
+    ExportAnimation(String),
+    RequestRenameAnimation {
+        index: usize,
+        current_name: String,
+    },
+    RenameAnimation {
+        old_name: String,
+        new_name: String,
+    },
+    DeleteAnimation(String),
+    BrowseDiscoveryFolder,
 
     // Games, Config, Discovery & QuickGaming
     LaunchGame(String),
@@ -284,19 +343,18 @@ pub enum HwViewAction {
     RefreshArtwork(String),
     ResetArtwork(String),
     OpenGameFolder(String),
+    BrowseGameInstallDirectory(String),
+    BrowseGameExecutable(String),
+    BrowseGameWorkingDirectory(String),
+    BrowseGameLaunchTarget(String),
+    BrowseGameAdditionalExecutable(String),
     ClearArtworkCache,
     UpdateSteamGridDbApiKey(String),
     StartDirectoryScan(Vec<String>),
     CancelDiscoveryScan,
     ImportDiscoveredGames(Vec<GameProfile>),
-    SaveQuickTuningProfile {
-        game_id: String,
-        draft: Box<GameConfigDraft>,
-    },
-    ApplyQuickTuningSession {
-        game_id: String,
-        draft: Box<GameConfigDraft>,
-    },
+    SaveQuickTuningProfile(crate::game_tuning::GameEdit),
+    ApplyQuickTuningSession(crate::game_tuning::GameEdit),
 
     // Overlay & Metrics
     SetOverlayEnabled(bool),
@@ -304,18 +362,28 @@ pub enum HwViewAction {
     SetOverlayScale(u16),
     SetOverlayOpacity(u8),
     SetOverlayTextOpacity(u8),
+    SetOverlayPositionOffset { x: i32, y: i32 },
     SetOverlayPosition {
         horizontal: OverlayHorizontalAnchor,
         vertical: OverlayVerticalAnchor,
     },
     SetOverlayOrientation(OverlayOrientation),
-    SetOverlayEntryGap(u8),
     SetOverlayShowFps(bool),
-    SetOverlayShowCpu(bool),
-    SetOverlayShowGpu(bool),
-    SetOverlayShowHeaders(bool),
-    SetOverlayShowLabels(bool),
     SetOverlaySlots(Vec<OverlayMetricSlot>),
+    ApplyOverlayDesignPreset(preysense_overlay::OverlayDesignPreset),
+    ApplyCustomOverlayPreset(String),
+    SaveCustomOverlayPreset,
+    ImportOverlayPreset,
+    ExportOverlayPreset,
+    ResetOverlayDesignDefaults,
+    MoveOverlaySlot {
+        index: usize,
+        delta: isize,
+    },
+    ToggleOverlaySlotGraph {
+        index: usize,
+        show: bool,
+    },
     TriggerOverlayHotkey,
 }
 
@@ -335,12 +403,31 @@ pub trait HwViewSurface {
 
     fn register_uia(&self, store: &mut UiaTreeStore, ctx: &HwViewContext, origin_px: PxRect);
 
+    fn handle_uia_edit(&mut self, _id: &str, _value: Option<&str>) -> bool {
+        false
+    }
+
     fn draw(
         &self,
         canvas: &mut Canvas<'_>,
         bounds: DipRect,
         ctx: &HwViewContext,
     ) -> Result<(), RenderError>;
+
+    /// Returns `true` when `pt` hovers an editable text input that should use `IDC_IBEAM`.
+    fn wants_text_cursor(&self, _pt: DipPoint, _bounds: DipRect, _ctx: &HwViewContext) -> bool {
+        false
+    }
+
+    /// Optional cursor override for custom-drawn interactive controls not backed by UIA nodes.
+    fn cursor_hint(
+        &self,
+        _pt: DipPoint,
+        _bounds: DipRect,
+        _ctx: &HwViewContext,
+    ) -> Option<preysense_ui::window::CursorKind> {
+        None
+    }
 
     /// Handles pointer motion in window DIP coordinates. Return `true` to repaint.
     fn handle_pointer_move(
@@ -390,9 +477,53 @@ pub trait HwViewSurface {
         false
     }
 
+    fn handle_key_up(&mut self, _vk: u16, _ctx: &HwViewContext) -> bool {
+        false
+    }
+
+    /// Handles decoded character input (`WM_CHAR` / `WindowEvent::TextChar`).
+    /// Return `true` to repaint.
+    fn handle_char(&mut self, _ch: char) -> bool {
+        false
+    }
+
+    /// Handles pointer leaving the client window (`WM_MOUSELEAVE`).
+    fn handle_pointer_leave(&mut self) {}
+
+    /// Drop any in-flight press or drag without committing its value.
+    fn cancel_pointer(&mut self) {}
+
+    fn set_motion_allowed(&mut self, _allowed: bool) {}
+
+    /// Advances any active view-local animations (e.g., dropdown popups).
+    /// Returns `true` if a repaint is needed.
+    fn poll_motion(&mut self, _now: std::time::Instant) -> bool {
+        false
+    }
+
+    /// Returns the next demanded animation wakeup deadline, or `None` when idle.
+    fn next_deadline(&self) -> Option<std::time::Instant> {
+        None
+    }
+
+    /// Returns `true` when `pt` lies inside a non-close interactive button inside
+    /// the title bar (e.g. Lighting settings gear) so it stays clickable instead of dragging.
+    fn hit_test_title_bar_control(&self, _pt: DipPoint, _bounds: DipRect) -> bool {
+        false
+    }
+
+    /// Invoked whenever the window transitions from hidden to visible so lazy caches
+    /// released in `on_hidden()` re-activate even when re-shown directly (for example
+    /// when Dashboard restores paired companion windows).
+    fn on_shown(&mut self) {}
+
     /// Invoked whenever the window hides or closes so lazy caches/timers/surfaces drop.
-    fn on_hidden(&mut self) {}
+    fn on_hidden(&mut self) {
+        self.cancel_pointer();
+    }
 }
+
+pub(crate) use preysense_ui::controls::{is_ctrl_held, is_shift_held};
 
 /// Builds a `WindowTitleBar` with the canonical `{window_id}.BtnClose` automation ID.
 pub fn title_bar_for(window_automation_id: &str) -> preysense_ui::controls::WindowTitleBar {
@@ -478,6 +609,17 @@ pub fn draw_clamped_portrait_grid(
     Ok(())
 }
 
+/// Maps a window-local DIP rect into physical screen coordinates relative to `origin_px`.
+pub fn dip_rect_to_screen_px(rect: DipRect, origin_px: PxRect, dpi: DpiScale) -> PxRect {
+    let local = dpi.dip_to_px_rect(rect);
+    PxRect::new(
+        origin_px.left + local.left,
+        origin_px.top + local.top,
+        origin_px.left + local.right,
+        origin_px.top + local.bottom,
+    )
+}
+
 /// Registers the canonical `{window_id}.BtnClose` title-bar close button node.
 pub fn push_close_button_uia(
     store: &mut UiaTreeStore,
@@ -487,6 +629,17 @@ pub fn push_close_button_uia(
     ctx: &HwViewContext,
     origin_px: PxRect,
 ) {
+    let close_w = ctx
+        .dpi
+        .dip_to_px_x(SpacingTokens::CLOSE_BUTTON_WIDTH)
+        .max(1);
+    let close_h = ctx.dpi.dip_to_px_y(SpacingTokens::TITLE_BAR_HEIGHT).max(1);
+    let close_px = PxRect::new(
+        origin_px.right - close_w,
+        origin_px.top,
+        origin_px.right,
+        origin_px.top + close_h,
+    );
     push_uia_node(
         store,
         root_id,
@@ -495,13 +648,48 @@ pub fn push_close_button_uia(
         &format!("{window_automation_id}.BtnClose"),
         ctx.tr(StringKey::Close),
         UiaControlKind::Button,
-        origin_px,
+        close_px,
         true,
         None,
         None,
         None,
         None,
     );
+}
+
+/// Registers every button in a `WindowFooterSurface` into the UIA tree using its
+/// exact rendered rect, label, automation ID, and enabled state so centralized
+/// cursor resolution (`cursor_for_hw_view` -> `cursor_for_control`) and UIA
+/// automation stay in lockstep with what the footer draws.
+#[allow(clippy::too_many_arguments)]
+pub fn push_footer_buttons_uia(
+    store: &mut UiaTreeStore,
+    root_id: u64,
+    child_ids: &mut Vec<u64>,
+    base_node_id: u64,
+    footer: &WindowFooterSurface,
+    footer_rect: DipRect,
+    ctx: &HwViewContext,
+    origin_px: PxRect,
+) {
+    let rects = footer.action_rects(footer_rect);
+    for (i, (btn, rect)) in footer.buttons.iter().zip(rects).enumerate() {
+        push_uia_node(
+            store,
+            root_id,
+            child_ids,
+            base_node_id + i as u64,
+            &btn.automation_id,
+            &btn.label,
+            UiaControlKind::Button,
+            dip_rect_to_screen_px(rect, origin_px, ctx.dpi),
+            !btn.state.disabled,
+            None,
+            None,
+            None,
+            None,
+        );
+    }
 }
 
 /// Builds a dormant `DashboardRenderer` (allocates zero GPU/Direct2D/DirectWrite resources).
@@ -522,7 +710,7 @@ pub fn window_config_for(id: WindowSurfaceId, ctx: &HwViewContext, title: String
             .max_height_dip
             .map(|h| h as f32)
             .unwrap_or_else(|| ctx.max_work_height_dip()),
-        backdrop: ctx.backdrop,
+        backdrop: ctx.backdrop_mode(),
         is_light_theme: ctx.theme.is_light,
         solid_background: ctx.theme.window_shell_bg,
         show_in_taskbar: spec.show_in_taskbar,
@@ -609,8 +797,16 @@ impl EditorViewport {
         theme: &ThemeTokens,
     ) -> Result<(), RenderError> {
         let track = DipRect::new(self.rect.right() - 10.0, self.rect.y, 8.0, self.rect.height);
-        self.scroll
-            .draw_scrollbar(canvas, track, theme, false, false)
+        if self.scroll.max_scroll() > 0.5 {
+            crate::views::common::record_scrollbar_track(track);
+        }
+        self.scroll.draw_scrollbar_with_expand(
+            canvas,
+            track,
+            theme,
+            false,
+            crate::views::common::active_scrollbar_expand(),
+        )
     }
 }
 
@@ -678,11 +874,12 @@ pub fn push_uia_node(
         control_type,
         bounds_screen_px,
         is_enabled,
-        is_offscreen: false,
-        is_keyboard_focusable: is_enabled,
+        is_offscreen: bounds_screen_px.width() <= 0 || bounds_screen_px.height() <= 0,
+        is_keyboard_focusable: is_enabled
+            && !matches!(control_type, UiaControlKind::Text | UiaControlKind::Group),
         has_keyboard_focus: false,
         value,
-        is_read_only: false,
+        is_read_only: matches!(control_type, UiaControlKind::Text | UiaControlKind::Group),
         toggle_state,
         range_value,
         is_selected,

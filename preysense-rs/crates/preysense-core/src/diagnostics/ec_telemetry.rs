@@ -596,10 +596,27 @@ pub fn try_read_power_inlet_telemetry<M: PhysicalMemoryByteAccess + ?Sized>(
         ));
     };
     let eubc = eram_base + EUBC_OFFSET_FROM_ERAM;
-    let read_be16 = |off: u64| -> Option<u16> {
-        let hi = memory.read_physical_byte(eubc + off)?;
-        let lo = memory.read_physical_byte(eubc + off + 1)?;
-        Some(u16::from_be_bytes([hi, lo]))
+    let read_be16_stable = |off: u64| -> Option<u16> {
+        for _ in 0..3 {
+            let hi1 = memory.read_physical_byte(eubc + off)?;
+            let lo1 = memory.read_physical_byte(eubc + off + 1)?;
+            let hi2 = memory.read_physical_byte(eubc + off)?;
+            let lo2 = memory.read_physical_byte(eubc + off + 1)?;
+            if hi1 == hi2 && lo1 == lo2 {
+                return Some(u16::from_be_bytes([hi1, lo1]));
+            }
+        }
+        None
+    };
+    let read_u8_stable = |off: u64| -> Option<u8> {
+        for _ in 0..3 {
+            let a = memory.read_physical_byte(eubc + off)?;
+            let b = memory.read_physical_byte(eubc + off)?;
+            if a == b {
+                return Some(a);
+            }
+        }
+        None
     };
     let (
         Some(source),
@@ -614,17 +631,17 @@ pub fn try_read_power_inlet_telemetry<M: PhysicalMemoryByteAccess + ?Sized>(
         Some(i1),
         Some(v1),
     ) = (
-        memory.read_physical_byte(eubc + EUBC_ACTIVE_SOURCE),
-        memory.read_physical_byte(eubc + EUBC_SOURCE_MIRROR),
-        memory.read_physical_byte(eubc + EUBC_DECISION_TRACE),
-        memory.read_physical_byte(eubc + EUBC_PD0_STATUS),
-        memory.read_physical_byte(eubc + EUBC_PD1_STATUS),
-        memory.read_physical_byte(eubc + EUBC_TCP0),
-        memory.read_physical_byte(eubc + EUBC_TCP1),
-        read_be16(EUBC_PORT0_CURRENT),
-        read_be16(EUBC_PORT0_VOLTAGE),
-        read_be16(EUBC_PORT1_CURRENT),
-        read_be16(EUBC_PORT1_VOLTAGE),
+        read_u8_stable(EUBC_ACTIVE_SOURCE),
+        read_u8_stable(EUBC_SOURCE_MIRROR),
+        read_u8_stable(EUBC_DECISION_TRACE),
+        read_u8_stable(EUBC_PD0_STATUS),
+        read_u8_stable(EUBC_PD1_STATUS),
+        read_u8_stable(EUBC_TCP0),
+        read_u8_stable(EUBC_TCP1),
+        read_be16_stable(EUBC_PORT0_CURRENT),
+        read_be16_stable(EUBC_PORT0_VOLTAGE),
+        read_be16_stable(EUBC_PORT1_CURRENT),
+        read_be16_stable(EUBC_PORT1_VOLTAGE),
     )
     else {
         return Err(EcPowerInletTelemetry::unsupported(

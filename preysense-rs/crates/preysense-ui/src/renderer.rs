@@ -14,16 +14,16 @@ use preysense_platform::windows::Win32::Graphics::Direct2D::Common::{
     D2D1_PIXEL_FORMAT,
 };
 use preysense_platform::windows::Win32::Graphics::Direct2D::{
-    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_CAP_STYLE_FLAT,
-    D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_DASH, D2D1_DASH_STYLE_SOLID, D2D1_ELLIPSE,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT,
-    D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LINE_JOIN_ROUND,
-    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+    D2D1_BITMAP_PROPERTIES, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_DASH,
+    D2D1_DASH_STYLE_SOLID, D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_FEATURE_LEVEL_DEFAULT, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LAYER_OPTIONS_NONE,
+    D2D1_LAYER_PARAMETERS, D2D1_LINE_JOIN_ROUND, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
+    D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
     D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
     D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget,
-    ID2D1Factory, ID2D1Factory1, ID2D1HwndRenderTarget, ID2D1LinearGradientBrush,
+    ID2D1Factory, ID2D1Factory1, ID2D1HwndRenderTarget, ID2D1Layer, ID2D1LinearGradientBrush,
     ID2D1PathGeometry, ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
 };
 use preysense_platform::windows::Win32::Graphics::DirectWrite::{
@@ -72,6 +72,8 @@ const MAX_TEXT_LAYOUT_CACHE: usize = 256;
 const MAX_COLOR_WHEEL_CACHE: usize = 8;
 /// Maximum cached linear gradient brushes per attached surface.
 const MAX_GRADIENT_BRUSH_CACHE: usize = 8;
+/// Maximum cached user-uploaded premultiplied BGRA bitmaps per attached surface (LRU).
+const MAX_USER_BITMAP_CACHE: usize = 64;
 
 /// Enumerated DXGI adapter metadata used for integrated-GPU qualification.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -825,9 +827,12 @@ struct AttachedSurface {
     gradient_brushes: Vec<(Vec<(u32, Rgba)>, ID2D1LinearGradientBrush)>,
     geometries: HashMap<&'static str, CachedIconGeometry>,
     wheel_bitmaps: HashMap<(u32, u32, u32), ID2D1Bitmap>,
+    user_bitmaps: HashMap<u64, (u32, u32, u64, ID2D1Bitmap)>,
+    user_bitmap_tick: u64,
     app_icon_bitmap: Option<Option<ID2D1Bitmap>>,
     round_stroke: ID2D1StrokeStyle,
     dashed_stroke: ID2D1StrokeStyle,
+    opacity_layer: Option<ID2D1Layer>,
 }
 
 impl AttachedSurface {
@@ -1047,9 +1052,12 @@ impl DashboardRenderer {
             gradient_brushes: Vec::new(),
             geometries: HashMap::new(),
             wheel_bitmaps: HashMap::new(),
+            user_bitmaps: HashMap::new(),
+            user_bitmap_tick: 0,
             app_icon_bitmap: None,
             round_stroke,
             dashed_stroke,
+            opacity_layer: None,
         });
         Ok(())
     }
@@ -1143,7 +1151,11 @@ impl DashboardRenderer {
         let render_result = (|| -> Result<(), RenderError> {
             let factory = self.d2d_factory.as_ref().ok_or(RenderError::NotAttached)?;
             let props = D2D1_RENDER_TARGET_PROPERTIES {
-                r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                r#type: if self.backend_mode == RendererBackendMode::Software {
+                    D2D1_RENDER_TARGET_TYPE_SOFTWARE
+                } else {
+                    D2D1_RENDER_TARGET_TYPE_DEFAULT
+                },
                 pixelFormat: D2D1_PIXEL_FORMAT {
                     format: preysense_platform::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
                     alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
@@ -1210,9 +1222,12 @@ impl DashboardRenderer {
                 gradient_brushes: Vec::new(),
                 geometries: HashMap::new(),
                 wheel_bitmaps: HashMap::new(),
+                user_bitmaps: HashMap::new(),
+                user_bitmap_tick: 0,
                 app_icon_bitmap: None,
                 round_stroke,
                 dashed_stroke,
+                opacity_layer: None,
             };
             let text_cache = self.text_cache.as_mut().ok_or(RenderError::NotAttached)?;
             self.transform_stack.clear();
@@ -1278,6 +1293,10 @@ impl DashboardRenderer {
                 .is_some_and(|s| s.transparent != transparent || s.hwnd != hwnd)
         {
             self.attach_window(hwnd, size_px, dpi, transparent)?;
+        } else {
+            // Re-entrant `SetWindowPos` inside `on_event` can skip `WM_SIZE` via `try_borrow_mut`;
+            // keep the render target strictly matched to the live client size and DPI before draw.
+            self.resize(size_px, dpi)?;
         }
 
         let hr = self.try_draw_once(clear_color, &mut draw);
@@ -1788,6 +1807,86 @@ impl<'a> Canvas<'a> {
         Ok(true)
     }
 
+    /// Uploads and caches a premultiplied BGRA bitmap keyed by `cache_key` and draws it
+    /// stretched to `dst_rect` (caller computes uniform fit/fill destination rect).
+    /// Bounded to `MAX_USER_BITMAP_CACHE` entries with single-entry LRU eviction and
+    /// released automatically when the surface hides or drops.
+    pub fn draw_pbgra_bitmap(
+        &mut self,
+        cache_key: u64,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+        dst_rect: DipRect,
+    ) -> Result<bool, RenderError> {
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4))
+            .unwrap_or(0);
+        if width == 0 || height == 0 || expected == 0 || pixels.len() < expected || dst_rect.is_empty()
+        {
+            return Ok(false);
+        }
+        self.surface.user_bitmap_tick = self.surface.user_bitmap_tick.wrapping_add(1);
+        let tick = self.surface.user_bitmap_tick;
+        let needs_upload = match self.surface.user_bitmaps.get_mut(&cache_key) {
+            Some(entry) if entry.0 == width && entry.1 == height => {
+                entry.2 = tick;
+                false
+            }
+            _ => true,
+        };
+        if needs_upload {
+            let props = D2D1_BITMAP_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: preysense_platform::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: self.surface.dpi.dpi_x as f32,
+                dpiY: self.surface.dpi.dpi_y as f32,
+            };
+            let size = D2D_SIZE_U { width, height };
+            // SAFETY: `pixels` holds at least `width * height * 4` premultiplied BGRA bytes with pitch `width * 4`.
+            let bitmap = unsafe {
+                self.surface.target.CreateBitmap(
+                    size,
+                    Some(pixels.as_ptr().cast()),
+                    width * 4,
+                    &props,
+                )?
+            };
+            if self.surface.user_bitmaps.len() >= MAX_USER_BITMAP_CACHE
+                && !self.surface.user_bitmaps.contains_key(&cache_key)
+                && let Some(oldest_key) = self
+                    .surface
+                    .user_bitmaps
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.2)
+                    .map(|(&k, _)| k)
+            {
+                self.surface.user_bitmaps.remove(&oldest_key);
+            }
+            self.surface
+                .user_bitmaps
+                .insert(cache_key, (width, height, tick, bitmap));
+        }
+        let Some((_, _, _, bmp)) = self.surface.user_bitmaps.get(&cache_key) else {
+            return Ok(false);
+        };
+        let dst = d2d_rect(dst_rect);
+        // SAFETY: Valid cached bitmap belonging to this render target inside `BeginDraw`/`EndDraw`.
+        unsafe {
+            self.surface.target.DrawBitmap(
+                bmp,
+                Some(&dst),
+                1.0,
+                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                None,
+            );
+        }
+        Ok(true)
+    }
+
     /// Draws a build-time compiled Lucide or emblem icon scaled uniformly into `rect`.
     pub fn draw_icon(
         &mut self,
@@ -1864,10 +1963,9 @@ impl<'a> Canvas<'a> {
         let r = d2d_rect(rect);
         // SAFETY: Paired with `pop_clip`; caller guarantees balanced push/pop.
         unsafe {
-            self.surface.target.PushAxisAlignedClip(
-                &r,
-                preysense_platform::windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-            );
+            self.surface
+                .target
+                .PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         }
     }
 
@@ -1876,22 +1974,61 @@ impl<'a> Canvas<'a> {
         unsafe { self.surface.target.PopAxisAlignedClip() };
     }
 
+    /// Pushes an offscreen opacity group so composite popups fade as one solid surface
+    /// (avoiding overlapping semi-transparent border/row bleed). Returns `true` when
+    /// pushed and the caller must balance with `pop_opacity_layer()`.
+    pub fn push_opacity_layer(&mut self, rect: DipRect, opacity: f32) -> bool {
+        let alpha = opacity.clamp(0.0, 1.0);
+        if alpha >= 0.999 || rect.is_empty() {
+            return false;
+        }
+        if self.surface.opacity_layer.is_none() {
+            // SAFETY: Creates one reusable layer owned by this render target.
+            self.surface.opacity_layer = unsafe { self.surface.target.CreateLayer(None).ok() };
+        }
+        let Some(layer) = self.surface.opacity_layer.as_ref() else {
+            return false;
+        };
+        let params = D2D1_LAYER_PARAMETERS {
+            contentBounds: d2d_rect(rect),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2::identity(),
+            opacity: alpha,
+            layerOptions: D2D1_LAYER_OPTIONS_NONE,
+            ..Default::default()
+        };
+        // SAFETY: Valid stack `D2D1_LAYER_PARAMETERS` and live target-owned `ID2D1Layer`
+        // inside `BeginDraw`/`EndDraw`, paired with `pop_opacity_layer()`.
+        unsafe {
+            self.surface.target.PushLayer(&params, layer);
+        }
+        true
+    }
+
+    pub fn pop_opacity_layer(&mut self) {
+        // SAFETY: Balances a matching `push_opacity_layer()` that returned `true`.
+        unsafe { self.surface.target.PopLayer() };
+    }
+
     pub fn push_transform(&mut self, local: Matrix3x2) {
         let prev = self
             .transform_stack
             .last()
             .copied()
             .unwrap_or_else(Matrix3x2::identity);
-        let combined = prev * local;
-        self.transform_stack.push(prev);
+        // Direct2D uses row vectors (v * M): apply `local` first, then outer `prev`.
+        let combined = local * prev;
+        self.transform_stack.push(combined);
         // SAFETY: Updates transform matrix on active render target.
         unsafe { self.surface.target.SetTransform(&combined) };
     }
 
     pub fn pop_transform(&mut self) {
+        let _ = self.transform_stack.pop();
         let prev = self
             .transform_stack
-            .pop()
+            .last()
+            .copied()
             .unwrap_or_else(Matrix3x2::identity);
         // SAFETY: Restores previous transform matrix on active render target.
         unsafe { self.surface.target.SetTransform(&prev) };
@@ -2083,7 +2220,12 @@ unsafe fn extract_icon_bgra(
                 DIB_RGB_COLORS,
             );
             if mask_rows > 0 {
-                for (px, m) in bgra.as_chunks_mut::<4>().0.iter_mut().zip(mask.as_chunks::<4>().0) {
+                for (px, m) in bgra
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(mask.as_chunks::<4>().0)
+                {
                     px[3] = if m[0] == 0 { 255 } else { 0 };
                 }
             } else {

@@ -178,6 +178,27 @@ impl EffectThumbnail {
         &self.display_cells
     }
 
+    fn preview_effect_id(&self) -> &str {
+        if self.topology != ThumbnailTopology::PerKey {
+            if self.effect_id.eq_ignore_ascii_case("kb-breathing") {
+                return "hw-preview-breathing";
+            }
+            if self.effect_id.eq_ignore_ascii_case("kb-ripple") {
+                return "hw-preview-ripple";
+            }
+            if self.effect_id.eq_ignore_ascii_case("kb-zoom") {
+                return "hw-preview-zoom";
+            }
+            if self.effect_id.eq_ignore_ascii_case("kb-snake") {
+                return "hw-preview-snake";
+            }
+            if self.effect_id.eq_ignore_ascii_case("kb-disco") {
+                return "hw-preview-disco";
+            }
+        }
+        &self.effect_id
+    }
+
     /// Advances the deterministic preview simulation and projects into `topology`.
     /// Returns `true` if the displayed cell colors changed since the last frame.
     pub fn advance(
@@ -189,7 +210,8 @@ impl EffectThumbnail {
         presses: &[usize],
     ) -> bool {
         if self.effect.is_none() {
-            self.effect = EffectRegistry::create(&self.effect_id);
+            let preview_id = self.preview_effect_id();
+            self.effect = EffectRegistry::create(preview_id);
         }
         self.frame.fill(RGB_BLACK);
         if let Some(effect) = self.effect.as_deref_mut() {

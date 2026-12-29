@@ -6,12 +6,14 @@ use std::time::Instant;
 use preysense_contracts::PowerMode;
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{
-    Button, ButtonVariant, ColorSwatch, ColorSwatchPicker, ColorWheel, SettingSliderRow, TextBox,
-    WindowTitleBar,
+    Button, ButtonVariant, ColorSwatch, ColorSwatchPicker, ColorWheel, InteractionState,
+    RectangularSwitch, SettingSliderRow, SettingSwitchRow, TextBox, WindowTitleBar,
 };
 use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
-use preysense_ui::renderer::{Canvas, RenderError};
-use preysense_ui::theme::{RadiiTokens, Rgba, SpacingTokens};
+use preysense_ui::renderer::{
+    Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign,
+};
+use preysense_ui::theme::{RadiiTokens, Rgba, SpacingTokens, TypographyTokens};
 use preysense_ui::uia::{UiaControlKind, UiaRangeState, UiaTreeStore};
 use preysense_ui::window::MouseButton;
 
@@ -19,29 +21,66 @@ use crate::automation_ids;
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar, draw_separator,
-    finish_uia_root, power_mode_from_index, power_mode_label, push_close_button_uia, push_uia_node,
-    standard_content_rect,
+    HwViewAction, HwViewContext, HwViewSurface, LightingTargetDevice, draw_localized_title_bar,
+    draw_separator, finish_uia_root, power_mode_from_index, power_mode_label,
+    push_close_button_uia, push_uia_node, standard_content_rect,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SettingsDrag {
     ColorWheel,
     TimeoutSlider,
+    HexInput,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct LightingSettingsLayout {
     swatches_rect: DipRect,
     wheel_rect: DipRect,
+    color_label_rect: DipRect,
+    swatch_rect: DipRect,
     hex_rect: DipRect,
     reset_rect: DipRect,
     timeout_header: DipRect,
     timeout_track: DipRect,
     sep_y: f32,
+    fn_sep_y: f32,
+    fn_header_rect: DipRect,
+    fn_rows: Vec<(LightingTargetDevice, DipRect)>,
 }
 
-fn compute_layout(bounds: DipRect) -> (DipRect, DipRect, LightingSettingsLayout) {
+fn fn_link_section_height(device_count: usize) -> f32 {
+    let base = 12.0 + 22.0; // separator + header
+    if device_count == 0 {
+        base + 4.0
+    } else {
+        base + 6.0 + device_count as f32 * 30.0 + device_count.saturating_sub(1) as f32 * 6.0
+    }
+}
+
+fn fn_link_device_label(device: LightingTargetDevice, ctx: &HwViewContext) -> &'static str {
+    match device {
+        LightingTargetDevice::Keyboard => ctx.tr(StringKey::Lighting),
+        LightingTargetDevice::TurboKey => ctx.tr(StringKey::Turbo_Key),
+        LightingTargetDevice::CoverLogo => ctx.tr(StringKey::Cover_Logo),
+        LightingTargetDevice::LightBar => ctx.tr(StringKey::Dynamic_Bar),
+    }
+}
+
+fn fn_link_automation_id(device: LightingTargetDevice) -> &'static str {
+    match device {
+        LightingTargetDevice::Keyboard => "Lighting.FnLink.Keyboard",
+        LightingTargetDevice::TurboKey => "Lighting.FnLink.TurboKey",
+        LightingTargetDevice::CoverLogo => "Lighting.FnLink.CoverLogo",
+        LightingTargetDevice::LightBar => "Lighting.FnLink.LightBar",
+    }
+}
+
+fn compute_layout(
+    bounds: DipRect,
+    show_timeout: bool,
+    fn_devices: &[(LightingTargetDevice, bool)],
+) -> (DipRect, DipRect, LightingSettingsLayout) {
     let pad = SpacingTokens::CARD_PADDING;
     let bar = DipRect::new(
         bounds.x,
@@ -59,12 +98,21 @@ fn compute_layout(bounds: DipRect) -> (DipRect, DipRect, LightingSettingsLayout)
     let rw = card.width - pad * 2.0;
     let swatches_rect = DipRect::new(card.x + pad, card.y + pad, rw, 54.0);
     let wheel_rect = DipRect::new(card.center_x() - 70.0, card.y + pad + 64.0, 140.0, 140.0);
-    let hex_rect = DipRect::new(
-        card.center_x() - 44.0,
-        wheel_rect.bottom() + 10.0,
-        88.0,
-        30.0,
+    let row_y = wheel_rect.bottom() + 10.0;
+    let label_w = 56.0_f32;
+    let sw_size = 22.0_f32;
+    let hex_w = 88.0_f32;
+    let gap = 8.0_f32;
+    let group_w = label_w + gap + sw_size + gap + hex_w;
+    let gx = card.center_x() - group_w * 0.5;
+    let color_label_rect = DipRect::new(gx, row_y, label_w, 30.0);
+    let swatch_rect = DipRect::new(
+        color_label_rect.right() + gap,
+        row_y + (30.0 - sw_size) * 0.5,
+        sw_size,
+        sw_size,
     );
+    let hex_rect = DipRect::new(swatch_rect.right() + gap, row_y, hex_w, 30.0);
     let reset_rect = DipRect::new(
         card.center_x() - 90.0,
         wheel_rect.bottom() + 50.0,
@@ -74,17 +122,38 @@ fn compute_layout(bounds: DipRect) -> (DipRect, DipRect, LightingSettingsLayout)
     let sep_y = wheel_rect.bottom() + 94.0;
     let timeout_header = DipRect::new(card.x + pad, sep_y + 10.0, rw, 22.0);
     let timeout_track = DipRect::new(card.x + pad, sep_y + 32.0, rw, 30.0);
+    let fn_sep_y = if show_timeout {
+        timeout_track.bottom() + 10.0
+    } else {
+        sep_y
+    };
+    let mut fy = fn_sep_y + 12.0;
+    let fn_header_rect = DipRect::new(card.x + pad, fy, rw, 22.0);
+    fy += 22.0 + if fn_devices.is_empty() { 0.0 } else { 6.0 };
+    let mut fn_rows = Vec::with_capacity(fn_devices.len());
+    for (idx, &(device, _)) in fn_devices.iter().enumerate() {
+        if idx > 0 {
+            fy += 6.0;
+        }
+        fn_rows.push((device, DipRect::new(card.x + pad, fy, rw, 30.0)));
+        fy += 30.0;
+    }
     (
         bar,
         card,
         LightingSettingsLayout {
             swatches_rect,
             wheel_rect,
+            color_label_rect,
+            swatch_rect,
             hex_rect,
             reset_rect,
             timeout_header,
             timeout_track,
             sep_y,
+            fn_sep_y,
+            fn_header_rect,
+            fn_rows,
         },
     )
 }
@@ -119,9 +188,13 @@ pub struct LightingSettingsView {
     pub hex_input: TextBox,
     pub show_backlight_timeout: bool,
     pub timeout_slider: SettingSliderRow,
+    pub fn_link_devices: Vec<(LightingTargetDevice, bool)>,
+    hovered_fn_device: Option<LightingTargetDevice>,
+    pressed_fn_device: Option<LightingTargetDevice>,
     active_drag: Option<SettingsDrag>,
     hovered_reset: bool,
     pressed_reset: bool,
+    motion: preysense_ui::motion::MotionEngine,
     pending_actions: Vec<HwViewAction>,
 }
 
@@ -135,30 +208,37 @@ impl LightingSettingsView {
     pub fn new() -> Self {
         let title_bar = super::common::title_bar_for(automation_ids::lighting::SETTINGS_WINDOW);
 
+        // Canonical defaults recovered from PHN16S-71 EC firmware (`ModeKeyLighting.cs`).
         let swatches = vec![
             ColorSwatch {
                 name: String::new(),
-                color: Rgba::from_rgb(0x34, 0xD3, 0x99),
+                color: Rgba::from_hex(preysense_config::themes::MODE_COLOR_ECO)
+                    .unwrap_or(Rgba::from_rgb(0x10, 0xFF, 0x10)),
             },
             ColorSwatch {
                 name: String::new(),
-                color: Rgba::from_rgb(0x38, 0xBD, 0xF8),
+                color: Rgba::from_hex(preysense_config::themes::MODE_COLOR_QUIET)
+                    .unwrap_or(Rgba::from_rgb(0xA0, 0xFF, 0x90)),
             },
             ColorSwatch {
                 name: String::new(),
-                color: Rgba::from_rgb(0x00, 0xAE, 0xC7),
+                color: Rgba::from_hex(preysense_config::themes::MODE_COLOR_BALANCED)
+                    .unwrap_or(Rgba::from_rgb(0x00, 0xAE, 0xC7)),
             },
             ColorSwatch {
                 name: String::new(),
-                color: Rgba::from_rgb(0xF9, 0x73, 0x16),
+                color: Rgba::from_hex(preysense_config::themes::MODE_COLOR_PERFORMANCE)
+                    .unwrap_or(Rgba::from_rgb(0x2E, 0x09, 0xD0)),
             },
             ColorSwatch {
                 name: String::new(),
-                color: Rgba::from_rgb(0xEF, 0x44, 0x44),
+                color: Rgba::from_hex(preysense_config::themes::MODE_COLOR_TURBO)
+                    .unwrap_or(Rgba::from_rgb(0xC7, 0x00, 0xFF)),
             },
         ];
         let mut hex_input = TextBox::new("#00AEC7");
         hex_input.set_text("#00AEC7");
+        hex_input.text_align = TextAlign::Center;
         hex_input.automation_id = "Lighting.TextModeHexColor".to_string();
 
         let mut timeout_slider = SettingSliderRow::new("", 0.0, 120.0, 30.0);
@@ -169,6 +249,10 @@ impl LightingSettingsView {
         timeout_slider.unit = "s".to_string();
         timeout_slider.automation_id = "Lighting.SliderKbdTimeout".to_string();
 
+        let mut color_wheel = ColorWheel::default();
+        let initial_color = swatches[2].color;
+        color_wheel.selected = initial_color;
+        color_wheel.draft = initial_color;
         let mut view = Self {
             title_bar,
             mode_colors: ColorSwatchPicker {
@@ -177,13 +261,17 @@ impl LightingSettingsView {
                 selected_index: 2,
                 states: vec![Default::default(); 5],
             },
-            color_wheel: ColorWheel::default(),
+            color_wheel,
             hex_input,
             show_backlight_timeout: true,
             timeout_slider,
+            fn_link_devices: Vec::new(),
+            hovered_fn_device: None,
+            pressed_fn_device: None,
             active_drag: None,
             hovered_reset: false,
             pressed_reset: false,
+            motion: preysense_ui::motion::MotionEngine::default(),
             pending_actions: Vec::new(),
         };
         view.sync_locale(&HwViewContext::default());
@@ -234,12 +322,53 @@ impl LightingSettingsView {
         Some(next)
     }
 
+    /// Populates discovered secondary devices for Fn brightness linking.
+    /// Keyboard is excluded because it always responds to firmware Fn keys.
+    pub fn set_fn_link_devices(&mut self, devices: Vec<(LightingTargetDevice, bool)>) {
+        self.fn_link_devices = devices
+            .into_iter()
+            .filter(|(d, _)| *d != LightingTargetDevice::Keyboard)
+            .collect();
+    }
+
+    pub fn toggle_fn_link_device(&mut self, device: LightingTargetDevice) -> Option<bool> {
+        if let Some((_, follows)) = self.fn_link_devices.iter_mut().find(|(d, _)| *d == device) {
+            *follows = !*follows;
+            let next = *follows;
+            self.pending_actions
+                .push(HwViewAction::SetLightingZoneFollowsFn {
+                    device,
+                    follows: next,
+                });
+            return Some(next);
+        }
+        None
+    }
+
     pub fn sync_locale(&mut self, ctx: &HwViewContext) {
         for (idx, swatch) in self.mode_colors.swatches.iter_mut().enumerate() {
             swatch.name = power_mode_label(power_mode_from_index(idx), ctx).to_string();
         }
         self.timeout_slider.title = ctx.tr(StringKey::Backlight_Timeout).to_string();
         self.timeout_slider.zero_value_text = Some(ctx.tr(StringKey::Off).to_string());
+    }
+
+    fn sync_fn_switch_motions(&mut self, ctx: &HwViewContext) {
+        let now = Instant::now();
+        for (idx, &(device, follows)) in self.fn_link_devices.iter().enumerate() {
+            let sw = RectangularSwitch {
+                checked: follows,
+                on_text: None,
+                off_text: None,
+                state: InteractionState {
+                    hovered: self.hovered_fn_device == Some(device),
+                    pressed: self.pressed_fn_device == Some(device),
+                    ..Default::default()
+                },
+                automation_id: String::new(),
+            };
+            sw.sync_motion(&mut self.motion, 0x4700 + idx as u64, &ctx.theme, now);
+        }
     }
 }
 
@@ -255,10 +384,12 @@ impl HwViewSurface for LightingSettingsView {
     fn measure_height_dip(&self, ctx: &HwViewContext) -> f32 {
         let mut h = SpacingTokens::TITLE_BAR_HEIGHT
             + SpacingTokens::WINDOW_CONTENT_MARGIN.vertical()
-            + 310.0;
+            + 310.0
+            + SpacingTokens::CARD_PADDING;
         if self.show_backlight_timeout {
-            h += 76.0;
+            h += 72.0;
         }
+        h += fn_link_section_height(self.fn_link_devices.len());
         h.min(ctx.max_work_height_dip())
     }
 
@@ -266,17 +397,60 @@ impl HwViewSurface for LightingSettingsView {
         std::mem::take(&mut self.pending_actions)
     }
 
-    fn on_hidden(&mut self) {
-        self.active_drag = None;
+    fn cancel_pointer(&mut self) {
+        self.motion.clear_all();
+        match self.active_drag.take() {
+            Some(SettingsDrag::TimeoutSlider) => {
+                self.timeout_slider.cancel_drag();
+            }
+            Some(SettingsDrag::ColorWheel) => {
+                let color = self.color_wheel.selected;
+                self.color_wheel.draft = color;
+                let idx = self.mode_colors.selected_index;
+                if let Some(swatch) = self.mode_colors.swatches.get_mut(idx) {
+                    swatch.color = color;
+                }
+                self.hex_input.set_text(color.to_rgb_hex());
+            }
+            Some(SettingsDrag::HexInput) | None => {}
+        }
+        self.timeout_slider.state.pressed = false;
+        self.timeout_slider.state.hovered = false;
+        for state in &mut self.mode_colors.states {
+            state.hovered = false;
+        }
         self.hovered_reset = false;
         self.pressed_reset = false;
+        self.hovered_fn_device = None;
+        self.pressed_fn_device = None;
         self.hex_input.focused = false;
         self.color_wheel.dragging = false;
+    }
+
+    fn handle_uia_edit(&mut self, id: &str, value: Option<&str>) -> bool {
+        if id != "Lighting.TextModeHexColor" {
+            return false;
+        }
+        self.hex_input.focused = true;
+        if let Some(hex) = value {
+            self.hex_input.set_text(hex.to_owned());
+        }
+        true
     }
 
     fn register_uia(&self, store: &mut UiaTreeStore, ctx: &HwViewContext, origin_px: PxRect) {
         let root_id = 1601;
         let mut children = Vec::new();
+        let bounds = ctx.client_bounds(origin_px);
+        let (_, _, layout) =
+            compute_layout(bounds, self.show_backlight_timeout, &self.fn_link_devices);
+        let screen = |rect: DipRect| {
+            super::common::dip_rect_to_screen_px(
+                rect.intersect(bounds).unwrap_or(DipRect::ZERO),
+                origin_px,
+                ctx.dpi,
+            )
+        };
         push_uia_node(
             store,
             root_id,
@@ -285,7 +459,7 @@ impl HwViewSurface for LightingSettingsView {
             "Lighting.TextModeHexColor",
             ctx.tr(StringKey::Color),
             UiaControlKind::Edit,
-            origin_px,
+            screen(layout.hex_rect),
             true,
             Some(self.hex_input.text().to_string()),
             None,
@@ -300,7 +474,7 @@ impl HwViewSurface for LightingSettingsView {
             "Lighting.BtnResetModeColors",
             ctx.tr(StringKey::Reset_to_Defaults),
             UiaControlKind::Button,
-            origin_px,
+            screen(layout.reset_rect),
             true,
             None,
             None,
@@ -316,7 +490,7 @@ impl HwViewSurface for LightingSettingsView {
                 "Lighting.SliderKbdTimeout",
                 ctx.tr(StringKey::Backlight_Timeout),
                 UiaControlKind::Slider,
-                origin_px,
+                screen(layout.timeout_track),
                 true,
                 Some(self.timeout_slider.format_display_value()),
                 None,
@@ -327,6 +501,32 @@ impl HwViewSurface for LightingSettingsView {
                     small_change: 10.0,
                     large_change: 30.0,
                 }),
+                None,
+            );
+        }
+        for (idx, &(device, rect)) in layout.fn_rows.iter().enumerate() {
+            let follows = self
+                .fn_link_devices
+                .iter()
+                .find(|(d, _)| *d == device)
+                .is_some_and(|&(_, f)| f);
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1605 + idx as u64,
+                fn_link_automation_id(device),
+                &format!(
+                    "{} - {}",
+                    fn_link_device_label(device, ctx),
+                    ctx.tr(StringKey::Lighting_Fn_Brightness_Sync)
+                ),
+                UiaControlKind::CheckBox,
+                screen(rect),
+                true,
+                None,
+                Some(follows),
+                None,
                 None,
             );
         }
@@ -357,7 +557,8 @@ impl HwViewSurface for LightingSettingsView {
         let theme = &ctx.theme;
         let loc = ctx.locale_code();
         let pad = SpacingTokens::CARD_PADDING;
-        let (bar, card, layout) = compute_layout(bounds);
+        let (bar, card, layout) =
+            compute_layout(bounds, self.show_backlight_timeout, &self.fn_link_devices);
         draw_localized_title_bar(
             &self.title_bar,
             canvas,
@@ -372,22 +573,36 @@ impl HwViewSurface for LightingSettingsView {
 
         self.mode_colors
             .draw(canvas, layout.swatches_rect, theme, loc)?;
-        let wheel_rect = layout.wheel_rect;
-        canvas.draw_color_wheel(wheel_rect, ColorWheel::radius(wheel_rect))?;
-        canvas.stroke_ellipse(
-            DipPoint::new(wheel_rect.center_x(), wheel_rect.center_y()),
-            ColorWheel::radius(wheel_rect),
-            ColorWheel::radius(wheel_rect),
-            theme.border_main,
-            2.0,
+        self.color_wheel.draw(canvas, layout.wheel_rect, theme)?;
+        let color_fmt = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_BODY,
+            TextWeight::SemiBold,
+            loc,
+        )
+        .with_align(TextAlign::Trailing, VerticalAlign::Center)
+        .with_ellipsis(true);
+        canvas.draw_text(
+            ctx.tr(StringKey::Color),
+            layout.color_label_rect,
+            &color_fmt,
+            theme.text_primary,
+            None,
         )?;
-        self.color_wheel.draw_thumb(canvas, wheel_rect)?;
+        preysense_ui::controls::draw_color_swatch(
+            canvas,
+            layout.swatch_rect,
+            self.color_wheel.draft,
+            4.0,
+            theme,
+        )?;
         self.hex_input.draw(canvas, layout.hex_rect, theme, loc)?;
         let mut reset_btn = Button::new(
             ctx.tr(StringKey::Reset_to_Defaults),
             ButtonVariant::Standard,
         );
         reset_btn.icon_key = Some("Lucide.RotateCcw");
+        reset_btn.automation_id = "Lighting.BtnResetDefaults".to_string();
         reset_btn.state.hovered = self.hovered_reset;
         reset_btn.state.pressed = self.pressed_reset;
         reset_btn.draw(canvas, layout.reset_rect, theme, loc)?;
@@ -401,11 +616,99 @@ impl HwViewSurface for LightingSettingsView {
                 loc,
             )?;
         }
+        draw_separator(canvas, card.x + pad, layout.fn_sep_y, rw, theme)?;
+        let fn_hdr_fmt = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_BODY,
+            TextWeight::SemiBold,
+            loc,
+        )
+        .with_align(TextAlign::Leading, VerticalAlign::Center)
+        .with_ellipsis(true);
+        canvas.draw_text(
+            ctx.tr(StringKey::Lighting_Fn_Brightness_Sync),
+            layout.fn_header_rect,
+            &fn_hdr_fmt,
+            theme.text_primary,
+            None,
+        )?;
+        for &(device, row_rect) in &layout.fn_rows {
+            let follows = self
+                .fn_link_devices
+                .iter()
+                .find(|(d, _)| *d == device)
+                .is_some_and(|&(_, f)| f);
+            let aid = fn_link_automation_id(device);
+            SettingSwitchRow {
+                title: fn_link_device_label(device, ctx).to_string(),
+                icon_key: None,
+                warning_tooltip: None,
+                switch: RectangularSwitch {
+                    checked: follows,
+                    on_text: None,
+                    off_text: None,
+                    state: InteractionState {
+                        hovered: self.hovered_fn_device == Some(device),
+                        ..Default::default()
+                    },
+                    automation_id: aid.to_string(),
+                },
+            }
+            .draw_with_motion(
+                canvas,
+                row_rect,
+                theme,
+                loc,
+                &self.motion,
+                0x4700 + self
+                    .fn_link_devices
+                    .iter()
+                    .position(|&(d, _)| d == device)
+                    .unwrap_or(0) as u64,
+            )?;
+        }
         Ok(())
     }
 
-    fn handle_pointer_move(&mut self, pt: DipPoint, bounds: DipRect, _ctx: &HwViewContext) -> bool {
-        let (_, _, layout) = compute_layout(bounds);
+    fn wants_text_cursor(&self, pt: DipPoint, bounds: DipRect, _ctx: &HwViewContext) -> bool {
+        let (_, _, layout) =
+            compute_layout(bounds, self.show_backlight_timeout, &self.fn_link_devices);
+        layout.hex_rect.contains(pt)
+    }
+
+    fn cursor_hint(
+        &self,
+        pt: DipPoint,
+        bounds: DipRect,
+        _ctx: &HwViewContext,
+    ) -> Option<preysense_ui::window::CursorKind> {
+        let (_, _, layout) =
+            compute_layout(bounds, self.show_backlight_timeout, &self.fn_link_devices);
+        if matches!(self.active_drag, Some(SettingsDrag::ColorWheel)) {
+            return Some(preysense_ui::window::CursorKind::Hand);
+        }
+        if swatch_index_at(
+            layout.swatches_rect,
+            self.mode_colors.columns,
+            self.mode_colors.swatches.len(),
+            pt,
+        )
+        .is_some()
+        {
+            return Some(preysense_ui::window::CursorKind::Hand);
+        }
+        let radius = layout.wheel_rect.width.min(layout.wheel_rect.height) * 0.5;
+        let dx = pt.x - layout.wheel_rect.center_x();
+        let dy = pt.y - layout.wheel_rect.center_y();
+        if dx * dx + dy * dy <= radius * radius {
+            return Some(preysense_ui::window::CursorKind::Hand);
+        }
+        None
+    }
+
+    fn handle_pointer_move(&mut self, pt: DipPoint, bounds: DipRect, ctx: &HwViewContext) -> bool {
+        let (_, _, layout) =
+            compute_layout(bounds, self.show_backlight_timeout, &self.fn_link_devices);
         if let Some(drag) = self.active_drag {
             match drag {
                 SettingsDrag::ColorWheel => {
@@ -424,6 +727,9 @@ impl HwViewSurface for LightingSettingsView {
                         return true;
                     }
                     return false;
+                }
+                SettingsDrag::HexInput => {
+                    return self.hex_input.handle_pointer_drag(layout.hex_rect, pt);
                 }
             }
         }
@@ -457,6 +763,16 @@ impl HwViewSurface for LightingSettingsView {
             self.timeout_slider.state.hovered = ht;
             changed = true;
         }
+        let hf = layout
+            .fn_rows
+            .iter()
+            .find(|(_, r)| r.contains(pt))
+            .map(|&(d, _)| d);
+        if hf != self.hovered_fn_device {
+            self.hovered_fn_device = hf;
+            self.sync_fn_switch_motions(ctx);
+            changed = true;
+        }
         changed
     }
 
@@ -465,15 +781,31 @@ impl HwViewSurface for LightingSettingsView {
         pt: DipPoint,
         button: MouseButton,
         bounds: DipRect,
-        _ctx: &HwViewContext,
+        ctx: &HwViewContext,
     ) -> bool {
         if button != MouseButton::Left {
             return false;
         }
-        let (_, _, layout) = compute_layout(bounds);
+        self.active_drag = None;
+        let (_, _, layout) =
+            compute_layout(bounds, self.show_backlight_timeout, &self.fn_link_devices);
         let was_hex_focused = self.hex_input.focused;
-        self.hex_input.focused = layout.hex_rect.contains(pt);
-        if self.hex_input.focused {
+        let hit_hex = layout.hex_rect.contains(pt);
+        if was_hex_focused && !hit_hex {
+            self.hex_input.focused = false;
+            let text = self.hex_input.text().to_string();
+            if !self.commit_hex_color(&text) {
+                self.hex_input
+                    .set_text(self.color_wheel.selected.to_rgb_hex());
+            }
+        }
+        if hit_hex {
+            self.hex_input.handle_hex_pointer_down(
+                layout.hex_rect,
+                pt,
+                super::common::is_shift_held(),
+            );
+            self.active_drag = Some(SettingsDrag::HexInput);
             return true;
         }
         if let Some(idx) = swatch_index_at(
@@ -485,12 +817,7 @@ impl HwViewSurface for LightingSettingsView {
             self.select_mode_swatch(idx);
             return true;
         }
-        let cx = layout.wheel_rect.center_x();
-        let cy = layout.wheel_rect.center_y();
-        let max_r = ColorWheel::radius(layout.wheel_rect) + ColorWheel::THUMB_RADIUS + 4.0;
-        let dx = pt.x - cx;
-        let dy = pt.y - cy;
-        if dx * dx + dy * dy <= max_r * max_r {
+        if ColorWheel::hit_test(layout.wheel_rect, pt) {
             self.active_drag = Some(SettingsDrag::ColorWheel);
             self.color_wheel.dragging = true;
             let picked = self.color_wheel.pick_at(layout.wheel_rect, pt, false);
@@ -512,6 +839,11 @@ impl HwViewSurface for LightingSettingsView {
                 .drag_to_x(layout.timeout_track, pt.x, Instant::now());
             return true;
         }
+        if let Some(&(device, _)) = layout.fn_rows.iter().find(|(_, r)| r.contains(pt)) {
+            self.pressed_fn_device = Some(device);
+            self.sync_fn_switch_motions(ctx);
+            return true;
+        }
         was_hex_focused
     }
 
@@ -520,12 +852,24 @@ impl HwViewSurface for LightingSettingsView {
         pt: DipPoint,
         button: MouseButton,
         bounds: DipRect,
-        _ctx: &HwViewContext,
+        ctx: &HwViewContext,
     ) -> bool {
         if button != MouseButton::Left {
             return false;
         }
-        let (_, _, layout) = compute_layout(bounds);
+        let (_, _, layout) =
+            compute_layout(bounds, self.show_backlight_timeout, &self.fn_link_devices);
+        if let Some(pressed_dev) = self.pressed_fn_device.take() {
+            if layout
+                .fn_rows
+                .iter()
+                .any(|&(d, r)| d == pressed_dev && r.contains(pt))
+            {
+                let _ = self.toggle_fn_link_device(pressed_dev);
+            }
+            self.sync_fn_switch_motions(ctx);
+            return true;
+        }
         if let Some(drag) = self.active_drag.take() {
             match drag {
                 SettingsDrag::ColorWheel => {
@@ -552,6 +896,9 @@ impl HwViewSurface for LightingSettingsView {
                     }
                     return true;
                 }
+                SettingsDrag::HexInput => {
+                    return true;
+                }
             }
         }
         if self.pressed_reset {
@@ -569,26 +916,43 @@ impl HwViewSurface for LightingSettingsView {
             return false;
         }
         match vk {
-            0x08 => {
-                self.hex_input.backspace();
-                true
-            }
             0x0D => {
                 let text = self.hex_input.text().to_string();
                 let _ = self.commit_hex_color(&text);
                 self.hex_input.focused = false;
                 true
             }
-            0x30..=0x39 if self.hex_input.text().len() < 7 => {
-                self.hex_input.insert_char(vk as u8 as char);
+            0x1B => {
+                let cur = self.color_wheel.selected;
+                self.hex_input.set_text(cur.to_rgb_hex());
+                self.hex_input.focused = false;
                 true
             }
-            0x41..=0x46 if self.hex_input.text().len() < 7 => {
-                self.hex_input.insert_char(vk as u8 as char);
-                true
-            }
-            _ => false,
+            _ => self.hex_input.handle_hex_key_down(
+                vk,
+                super::common::is_ctrl_held(),
+                super::common::is_shift_held(),
+            ),
         }
+    }
+
+    fn poll_motion(&mut self, now: Instant) -> bool {
+        !self.motion.tick(now).is_empty()
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        self.motion.next_deadline(Instant::now())
+    }
+
+    fn set_motion_allowed(&mut self, allowed: bool) {
+        self.motion.set_animations_allowed(allowed);
+    }
+
+    fn handle_char(&mut self, ch: char) -> bool {
+        if !self.hex_input.focused {
+            return false;
+        }
+        self.hex_input.handle_hex_char(ch)
     }
 }
 
@@ -600,7 +964,7 @@ mod tests {
     fn lighting_settings_validates_hex_and_steps_timeout_by_10s() {
         let mut view = LightingSettingsView::new();
         assert_eq!(view.spec().width_dip, 500);
-        assert!(!view.spec().show_in_taskbar);
+        assert!(view.spec().show_in_taskbar);
         assert!(!view.commit_hex_color("not-a-hex"));
         assert!(view.commit_hex_color("#FF8800"));
         assert_eq!(view.step_backlight_timeout(1, Instant::now()), Some(40));
@@ -617,12 +981,17 @@ mod tests {
         let ctx = HwViewContext::default();
         let mut view = LightingSettingsView::new();
         let bounds = DipRect::new(0.0, 0.0, 500.0, 440.0);
-        let (_, _, layout) = compute_layout(bounds);
+        let (_, _, layout) =
+            compute_layout(bounds, view.show_backlight_timeout, &view.fn_link_devices);
 
-        // Select swatch 0 (Eco).
+        // Select swatch 0 (Eco) and verify pointer cursor over swatches & wheel.
         let sw0_pt = DipPoint::new(
             layout.swatches_rect.x + 20.0,
             layout.swatches_rect.center_y(),
+        );
+        assert_eq!(
+            view.cursor_hint(sw0_pt, bounds, &ctx),
+            Some(preysense_ui::window::CursorKind::Hand)
         );
         assert!(view.handle_pointer_down(sw0_pt, MouseButton::Left, bounds, &ctx));
         assert_eq!(view.mode_colors.selected_index, 0);
@@ -631,6 +1000,14 @@ mod tests {
         let pick_pt = DipPoint::new(
             layout.wheel_rect.center_x() + 24.0,
             layout.wheel_rect.center_y(),
+        );
+        assert_eq!(
+            view.cursor_hint(pick_pt, bounds, &ctx),
+            Some(preysense_ui::window::CursorKind::Hand)
+        );
+        assert_eq!(
+            view.cursor_hint(DipPoint::new(bounds.x + 4.0, bounds.y + 4.0), bounds, &ctx),
+            None
         );
         assert!(view.handle_pointer_down(pick_pt, MouseButton::Left, bounds, &ctx));
         assert!(view.handle_pointer_move(
@@ -697,5 +1074,52 @@ mod tests {
                 .iter()
                 .any(|a| matches!(a, HwViewAction::SetBacklightTimeoutSeconds(_)))
         );
+    }
+
+    #[test]
+    fn fn_link_toggles_exclude_keyboard_and_emit_per_device_actions() {
+        let ctx = HwViewContext::default();
+        let mut view = LightingSettingsView::new();
+        view.set_fn_link_devices(vec![
+            (LightingTargetDevice::Keyboard, true),
+            (LightingTargetDevice::CoverLogo, false),
+            (LightingTargetDevice::LightBar, true),
+        ]);
+        assert_eq!(view.fn_link_devices.len(), 2);
+        let bounds = DipRect::new(0.0, 0.0, 500.0, view.measure_height_dip(&ctx));
+        let (_, _, layout) =
+            compute_layout(bounds, view.show_backlight_timeout, &view.fn_link_devices);
+        assert_eq!(layout.fn_rows.len(), 2);
+        let (_, logo_rect) = layout.fn_rows[0];
+        let logo_pt = DipPoint::new(logo_rect.center_x(), logo_rect.center_y());
+        assert!(view.handle_pointer_down(logo_pt, MouseButton::Left, bounds, &ctx));
+        assert!(view.drain_actions().is_empty());
+        assert!(view.handle_pointer_up(logo_pt, MouseButton::Left, bounds, &ctx));
+        assert_eq!(
+            view.drain_actions(),
+            vec![HwViewAction::SetLightingZoneFollowsFn {
+                device: LightingTargetDevice::CoverLogo,
+                follows: true,
+            }]
+        );
+        // Dragging off cancels toggle.
+        assert!(view.handle_pointer_down(logo_pt, MouseButton::Left, bounds, &ctx));
+        assert!(view.handle_pointer_up(DipPoint::new(0.0, 0.0), MouseButton::Left, bounds, &ctx));
+        assert!(view.drain_actions().is_empty());
+        let mut store = UiaTreeStore::new(Default::default(), 1601);
+        view.register_uia(
+            &mut store,
+            &ctx,
+            PxRect::new(0, 0, 500, bounds.height.round() as i32),
+        );
+        assert_eq!(
+            store.get(1605).unwrap().automation_id,
+            "Lighting.FnLink.CoverLogo"
+        );
+        assert_eq!(
+            store.get(1606).unwrap().automation_id,
+            "Lighting.FnLink.LightBar"
+        );
+        assert!(store.get(1607).is_none());
     }
 }

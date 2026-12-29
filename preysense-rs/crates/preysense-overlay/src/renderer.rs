@@ -15,7 +15,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 
-use preysense_platform::windows::Foundation::Numerics::Vector2;
+use preysense_platform::windows::Foundation::Numerics::{Matrix3x2, Vector2};
 use preysense_platform::windows::Win32::Foundation::RECT;
 use preysense_platform::windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
@@ -23,22 +23,23 @@ use preysense_platform::windows::Win32::Graphics::Direct2D::Common::{
     D2D1_PIXEL_FORMAT,
 };
 use preysense_platform::windows::Win32::Graphics::Direct2D::{
-    D2D1_CAP_STYLE_FLAT, D2D1_DASH_STYLE_DASH, D2D1_DRAW_TEXT_OPTIONS_NONE,
+    D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_CUSTOM, D2D1_DRAW_TEXT_OPTIONS_NONE,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_LAYER_PARAMETERS,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
-    D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
-    D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1Geometry, ID2D1SolidColorBrush,
-    ID2D1StrokeStyle,
+    D2D1_LINE_JOIN_ROUND, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+    D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory,
+    ID2D1Geometry, ID2D1SolidColorBrush, ID2D1StrokeStyle,
 };
 use preysense_platform::windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD,
-    DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_METRICS,
-    DWRITE_TEXT_RANGE, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
-    IDWriteTypography,
+    DWRITE_FONT_METRICS, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT_BOLD,
+    DWRITE_LINE_METRICS, DWRITE_PIXEL_GEOMETRY_FLAT, DWRITE_RENDERING_MODE_NATURAL,
+    DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWriteCreateFactory, IDWriteFactory,
+    IDWriteFontCollection, IDWriteTextFormat, IDWriteTextLayout, IDWriteTypography,
 };
 use preysense_platform::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
-use preysense_platform::windows_core::w;
+use preysense_platform::windows_core::{BOOL, w};
 
 use crate::graphs::{
     GRAPH_HEIGHT, GRAPH_WIDTH, GraphPlotStyle, GraphStore, INLINE_GRAPH_HEIGHT, PlotScratch,
@@ -51,14 +52,26 @@ use crate::layout::{
 };
 use crate::native::DibSurface;
 use crate::themes::{
-    OVERLAY_BOTTOM_GLOW_COLOR, OVERLAY_TOP_GLOW_COLOR, ResolvedOverlayAppearance, RgbaColor,
+    ResolvedOverlayAppearance, RgbaColor,
 };
 
 const MAX_TEXT_LAYOUTS_PER_KIND: usize = 64;
 const MAX_CACHED_MASK_GEOMS: usize = 32;
+const GPU_TRACE_DASHES: [f32; 2] = [4.0, 3.0];
+const TEXT_GAMMA: f32 = 2.0;
+const TEXT_ENHANCED_CONTRAST: f32 = 1.0;
+
+#[inline]
+const fn is_overlay_device_lost(hr: i32) -> bool {
+    // D2DERR_RECREATE_TARGET, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET
+    matches!(hr as u32, 0x8899_000C | 0x887A_0005 | 0x887A_0007)
+}
 
 struct FontSet {
     scale_bits: u32,
+    fps_size_px: f32,
+    fps_cap_height_ratio: f32,
+    value_cap_height: f32,
     value: IDWriteTextFormat,
     unit: IDWriteTextFormat,
     rpm_unit: IDWriteTextFormat,
@@ -68,9 +81,9 @@ struct FontSet {
 struct CachedTextLayout {
     layout: IDWriteTextLayout,
     left: f32,
-    top: f32,
     width: f32,
     height: f32,
+    baseline: f32,
 }
 
 const fn font_kind_index(kind: OverlayFontKind) -> usize {
@@ -133,23 +146,29 @@ impl OverlayTextCache {
             self.clear_layouts();
             let value = create_text_format(
                 &self.dwrite_factory,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                DWRITE_FONT_WEIGHT_BOLD,
                 BASE_FONT_SIZE * scale,
             )?;
             let unit = create_text_format(
                 &self.dwrite_factory,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                DWRITE_FONT_WEIGHT_BOLD,
                 (BASE_FONT_SIZE - 1.0) * scale,
             )?;
             let rpm_unit = create_text_format(
                 &self.dwrite_factory,
-                DWRITE_FONT_WEIGHT_REGULAR,
+                DWRITE_FONT_WEIGHT_BOLD,
                 BASE_RPM_FONT_SIZE * scale,
             )?;
             let fps_px = (BASE_LINE_HEIGHT * 2 + BASE_LINE_SPACING) as f32 * scale / 1.15;
             let fps = create_text_format(&self.dwrite_factory, DWRITE_FONT_WEIGHT_BOLD, fps_px)?;
+            let fps_cap_height_ratio =
+                query_cap_height_ratio(&self.dwrite_factory, DWRITE_FONT_WEIGHT_BOLD);
             self.fonts = Some(FontSet {
                 scale_bits: bits,
+                fps_size_px: fps_px,
+                fps_cap_height_ratio,
+                value_cap_height: BASE_FONT_SIZE * scale
+                    * query_cap_height_ratio(&self.dwrite_factory, DWRITE_FONT_WEIGHT_BOLD),
                 value,
                 unit,
                 rpm_unit,
@@ -194,12 +213,23 @@ impl OverlayTextCache {
             }
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics).ok()?;
+            let mut line_metrics = [DWRITE_LINE_METRICS::default(); 1];
+            let mut line_count = 0u32;
+            let baseline = if layout
+                .GetLineMetrics(Some(&mut line_metrics), &mut line_count)
+                .is_ok()
+                && line_count > 0
+            {
+                line_metrics[0].baseline
+            } else {
+                metrics.height * 0.78
+            };
             Some(CachedTextLayout {
                 layout,
                 left: metrics.left,
-                top: metrics.top,
                 width: metrics.widthIncludingTrailingWhitespace,
                 height: metrics.height,
+                baseline,
             })
         }
     }
@@ -267,6 +297,7 @@ pub struct OverlayRenderer {
     d2d_factory: ID2D1Factory,
     render_target: ID2D1DCRenderTarget,
     dashed_stroke: ID2D1StrokeStyle,
+    solid_graph_stroke: ID2D1StrokeStyle,
     solid_brush: ID2D1SolidColorBrush,
     last_brush_color: Cell<Option<RgbaColor>>,
     surface: Option<DibSurface>,
@@ -298,7 +329,7 @@ impl OverlayRenderer {
                 DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
 
             let rt_props = D2D1_RENDER_TARGET_PROPERTIES {
-                r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                 pixelFormat: D2D1_PIXEL_FORMAT {
                     format: DXGI_FORMAT_B8G8R8A8_UNORM,
                     alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
@@ -310,6 +341,15 @@ impl OverlayRenderer {
             };
             let render_target = d2d_factory.CreateDCRenderTarget(&rt_props).ok()?;
             render_target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            if let Ok(params) = dwrite_factory.CreateCustomRenderingParams(
+                TEXT_GAMMA,
+                TEXT_ENHANCED_CONTRAST,
+                0.0,
+                DWRITE_PIXEL_GEOMETRY_FLAT,
+                DWRITE_RENDERING_MODE_NATURAL,
+            ) {
+                render_target.SetTextRenderingParams(Some(&params));
+            }
 
             let tabular_typography = dwrite_factory.CreateTypography().ok()?;
             tabular_typography
@@ -320,13 +360,26 @@ impl OverlayRenderer {
                 .ok()?;
 
             let stroke_props = D2D1_STROKE_STYLE_PROPERTIES {
-                dashStyle: D2D1_DASH_STYLE_DASH,
+                dashStyle: D2D1_DASH_STYLE_CUSTOM,
                 dashCap: D2D1_CAP_STYLE_FLAT,
                 startCap: D2D1_CAP_STYLE_FLAT,
                 endCap: D2D1_CAP_STYLE_FLAT,
+                lineJoin: D2D1_LINE_JOIN_ROUND,
                 ..Default::default()
             };
-            let dashed_stroke = d2d_factory.CreateStrokeStyle(&stroke_props, None).ok()?;
+            let dashed_stroke = d2d_factory
+                .CreateStrokeStyle(&stroke_props, Some(&GPU_TRACE_DASHES))
+                .ok()?;
+
+            let solid_graph_props = D2D1_STROKE_STYLE_PROPERTIES {
+                startCap: D2D1_CAP_STYLE_ROUND,
+                endCap: D2D1_CAP_STYLE_ROUND,
+                lineJoin: D2D1_LINE_JOIN_ROUND,
+                ..Default::default()
+            };
+            let solid_graph_stroke = d2d_factory
+                .CreateStrokeStyle(&solid_graph_props, None)
+                .ok()?;
 
             let initial_color = D2D1_COLOR_F {
                 r: 1.0,
@@ -342,6 +395,7 @@ impl OverlayRenderer {
                 d2d_factory,
                 render_target,
                 dashed_stroke,
+                solid_graph_stroke,
                 solid_brush,
                 last_brush_color: Cell::new(Some(RgbaColor::new(255, 255, 255, 255))),
                 surface: None,
@@ -407,26 +461,67 @@ impl OverlayRenderer {
 
     /// Renders one complete overlay frame into the owned premultiplied DIB surface.
     /// Returns `Some(&DibSurface)` ready to present via `UpdateLayeredWindow`.
-    #[allow(clippy::too_many_arguments)]
+    /// Recovers once from recoverable D2D/DXGI device-loss HRESULTs by rebuilding
+    /// the isolated render target and caches.
     pub fn render_frame(
         &mut self,
         layout: &OverlayLayoutMetrics,
         appearance: &ResolvedOverlayAppearance,
-        drag_mode_active: bool,
         fps_value: i32,
         column_cpu: &[String],
         column_gpu: &[String],
         graphs: &GraphStore,
     ) -> Option<&DibSurface> {
+        let first = self.render_frame_once(
+            layout,
+            appearance,
+            fps_value,
+            column_cpu,
+            column_gpu,
+            graphs,
+        );
+        match first {
+            Ok(()) => self.surface.as_ref(),
+            Err(Some(hr)) if is_overlay_device_lost(hr) => {
+                *self = Self::new()?;
+                self.render_frame_once(
+                    layout,
+                    appearance,
+                    fps_value,
+                    column_cpu,
+                    column_gpu,
+                    graphs,
+                )
+                .ok()?;
+                self.surface.as_ref()
+            }
+            Err(_) => None,
+        }
+    }
+
+    fn render_frame_once(
+        &mut self,
+        layout: &OverlayLayoutMetrics,
+        appearance: &ResolvedOverlayAppearance,
+        fps_value: i32,
+        column_cpu: &[String],
+        column_gpu: &[String],
+        graphs: &GraphStore,
+    ) -> Result<(), Option<i32>> {
         let width = layout.width.max(1);
         let height = layout.height.max(1);
         let sc = layout.scale;
 
-        let _ = self.text_cache.ensure_fonts(sc)?;
+        // Center the caps on the same line as the inline graph. The line already
+        // includes its padding, and smaller units share the value's baseline.
+        let cap_height = self.text_cache.ensure_fonts(sc).ok_or(None)?.value_cap_height;
+        let baseline = self.text_cache.get_or_create_static_label("CPU", sc).ok_or(None)?.baseline;
+        let text_y = layout.metrics_origin_y + layout.pad_y
+            + ((scale_px(sc, BASE_LINE_HEIGHT) as f32 + cap_height) * 0.5 - baseline).round() as i32;
         if layout.show_fps {
             let _ = self.text_cache.ensure_fps_layout(fps_value, sc);
         }
-        let surface_hdc = self.ensure_surface(width, height)?.hdc();
+        let surface_hdc = self.ensure_surface(width, height).ok_or(None)?.hdc();
 
         let sub_rect = RECT {
             left: 0,
@@ -434,7 +529,7 @@ impl OverlayRenderer {
             right: width,
             bottom: height,
         };
-        let panel_fill = appearance.panel_fill(drag_mode_active);
+        let panel_fill = appearance.background;
         let corner_radius = effective_corner_radius(
             width,
             height,
@@ -445,7 +540,9 @@ impl OverlayRenderer {
         // `ID2D1DCRenderTarget`, draws rounded panels, text, FPS glyphs, and traces,
         // and balances `BeginDraw`/`EndDraw`.
         unsafe {
-            self.render_target.BindDC(surface_hdc, &sub_rect).ok()?;
+            self.render_target
+                .BindDC(surface_hdc, &sub_rect)
+                .map_err(|e| Some(e.code().0))?;
             self.render_target.BeginDraw();
             self.render_target.Clear(Some(&D2D1_COLOR_F {
                 r: 0.0,
@@ -454,33 +551,38 @@ impl OverlayRenderer {
                 a: 0.0,
             }));
 
-            // 1. Panel backgrounds + optional specular shading.
+            // 1. Panel backgrounds (borderless).
+            let chip_border = RgbaColor::new(0, 0, 0, 0);
             if layout.separate_fps_panel() {
                 self.fill_rounded_panel(
                     layout.fps_panel_rect,
                     panel_fill,
+                    chip_border,
                     corner_radius,
-                    appearance.show_background_shading,
                 );
             }
             for &rect in &layout.text_panel_rects {
                 self.fill_rounded_panel(
                     rect,
                     panel_fill,
+                    chip_border,
                     corner_radius,
-                    appearance.show_background_shading,
                 );
             }
 
-            // 2. FPS readout centered in its panel.
+            // 2. FPS readout optically centered in its panel using font cap height.
             if layout.show_fps
+                && let Some(ref fonts) = self.text_cache.fonts
                 && let Some(ref fps_cached) = self.text_cache.cached_fps_layout
             {
                 let panel = layout.fps_panel_rect;
-                let dx = panel.x as f32 + (panel.width as f32 - fps_cached.width) / 2.0
-                    - fps_cached.left;
-                let dy = panel.y as f32 + (panel.height as f32 - fps_cached.height) / 2.0
-                    - fps_cached.top;
+                let cap_h = fonts.fps_size_px * fonts.fps_cap_height_ratio;
+                let dx = (panel.x as f32 + (panel.width as f32 - fps_cached.width) * 0.5
+                    - fps_cached.left)
+                    .round();
+                let dy = (panel.y as f32 + panel.height as f32 * 0.5
+                    - (fps_cached.baseline - cap_h * 0.5))
+                    .round();
                 draw_text_layout(
                     &self.render_target,
                     &self.solid_brush,
@@ -502,8 +604,6 @@ impl OverlayRenderer {
                 cur_x += cw;
             }
 
-            let text_y =
-                layout.metrics_origin_y + layout.pad_y + layout.inner_pad_y + 2 + sc.round() as i32;
 
             // 4. Device headers (vertical header chips).
             if layout.show_headers && layout.vertical_layout {
@@ -517,8 +617,9 @@ impl OverlayRenderer {
                         _ => continue,
                     };
                     if let Some(tl) = self.text_cache.get_or_create_static_label(header, sc) {
-                        let header_x =
-                            col_x as f32 + (layout.value_widths[c] as f32 - tl.width) / 2.0;
+                        let header_x = (col_x as f32
+                            + (layout.value_widths[c] as f32 - tl.width) * 0.5)
+                            .round();
                         draw_text_layout(
                             &self.render_target,
                             &self.solid_brush,
@@ -526,7 +627,7 @@ impl OverlayRenderer {
                             &tl.layout,
                             header_x,
                             text_y as f32,
-                            appearance.text,
+                            if has_cpu { appearance.cpu_graph } else { appearance.gpu_graph },
                             appearance.outline,
                             appearance.outline_text,
                         );
@@ -563,7 +664,8 @@ impl OverlayRenderer {
                                 - 2 * pads_x
                                 - scale_px(sc, CROSS_GAP)) as f32,
                         );
-                        let label_x = layout.left_x as f32 + (content_w - label_w) / 2.0;
+                        let label_x =
+                            (layout.left_x as f32 + (content_w - label_w) * 0.5).round();
                         draw_text_layout(
                             &self.render_target,
                             &self.solid_brush,
@@ -595,7 +697,7 @@ impl OverlayRenderer {
                             &tl.layout,
                             layout.left_x as f32,
                             band_y as f32,
-                            appearance.text,
+                            if has_cpu { appearance.cpu_graph } else { appearance.gpu_graph },
                             appearance.outline,
                             appearance.outline_text,
                         );
@@ -603,7 +705,7 @@ impl OverlayRenderer {
                 }
             }
 
-            // 6. Metric values + inline horizontal graphs.
+            // 6. Metric values + baseline-aligned units + inline horizontal graphs.
             let plot_style = GraphPlotStyle {
                 panel_fill,
                 cpu_color: appearance.cpu_graph,
@@ -615,19 +717,18 @@ impl OverlayRenderer {
                 let band_y = text_y + band_offset_y;
                 let cell_x = self.col_x_offsets[cell.col as usize];
                 let metric_text = &layout.cell_texts[i];
-                let draw_x = if layout.vertical_layout {
-                    cell_x as f32
-                        + (layout.value_widths[cell.col as usize] as f32 - metric_text.total_width)
-                            / 2.0
-                } else {
-                    cell_x as f32
-                };
+                let draw_x = (cell_x as f32
+                    + (layout.value_widths[cell.col as usize] as f32 - metric_text.total_width)
+                        * 0.5)
+                    .round();
 
+                let mut value_baseline: Option<f32> = None;
                 if let Some(tl) = self.text_cache.get_or_create_layout(
                     &metric_text.value,
                     OverlayFontKind::Value,
                     sc,
                 ) {
+                    value_baseline = Some(tl.baseline);
                     draw_text_layout(
                         &self.render_target,
                         &self.solid_brush,
@@ -650,13 +751,17 @@ impl OverlayRenderer {
                         self.text_cache
                             .get_or_create_layout(metric_text.unit, unit_kind, sc)
                     {
+                        let unit_y = match value_baseline {
+                            Some(val_base) => (band_y as f32 + val_base - tl.baseline).round(),
+                            None => band_y as f32,
+                        };
                         draw_text_layout(
                             &self.render_target,
                             &self.solid_brush,
                             &self.last_brush_color,
                             &tl.layout,
-                            draw_x + metric_text.unit_offset,
-                            band_y as f32,
+                            (draw_x + metric_text.unit_offset).round(),
+                            unit_y,
                             appearance.text,
                             appearance.outline,
                             appearance.outline_text,
@@ -677,7 +782,7 @@ impl OverlayRenderer {
                         .plot_scratch
                         .build(graphs, bounds, &[*cell], None, plot_style)
                     {
-                        self.draw_graph_plot_scratch();
+                        self.draw_graph_plot_scratch(chip_border);
                     }
                 }
             }
@@ -706,15 +811,17 @@ impl OverlayRenderer {
                         Some(r as i32),
                         plot_style,
                     ) {
-                        self.draw_graph_plot_scratch();
+                        self.draw_graph_plot_scratch(chip_border);
                     }
                 }
             }
 
-            self.render_target.EndDraw(None, None).ok()?;
+            self.render_target
+                .EndDraw(None, None)
+                .map_err(|e| Some(e.code().0))?;
         }
 
-        self.surface.as_ref()
+        Ok(())
     }
 
     unsafe fn set_brush(&self, color: RgbaColor) {
@@ -728,8 +835,8 @@ impl OverlayRenderer {
         &mut self,
         rect: RectI,
         fill: RgbaColor,
+        border: RgbaColor,
         corner_radius: f32,
-        shading: bool,
     ) {
         if rect.is_empty() {
             return;
@@ -753,46 +860,25 @@ impl OverlayRenderer {
                 self.render_target
                     .FillRoundedRectangle(&rr, &self.solid_brush);
             }
-            if shading
-                && let Some(mask_geom) = self.get_or_create_mask_geometry(rect, radius, &d2d_rect)
-            {
-                let layer_params = D2D1_LAYER_PARAMETERS {
-                    contentBounds: d2d_rect,
-                    geometricMask: std::mem::ManuallyDrop::new(Some(mask_geom)),
-                    opacity: 1.0,
-                    ..Default::default()
+            if border.a > 0 && rect.width >= 3 && rect.height >= 3 {
+                let inset = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: d2d_rect.left + 0.5,
+                        top: d2d_rect.top + 0.5,
+                        right: (d2d_rect.right - 0.5).max(d2d_rect.left + 0.5),
+                        bottom: (d2d_rect.bottom - 0.5).max(d2d_rect.top + 0.5),
+                    },
+                    radiusX: (radius - 0.5).max(0.0),
+                    radiusY: (radius - 0.5).max(0.0),
                 };
-                self.render_target.PushLayer(&layer_params, None);
-                let top_h = (rect.height / 3).max(1) as f32;
-                let top_rect = D2D_RECT_F {
-                    left: d2d_rect.left + 1.0,
-                    top: d2d_rect.top + 1.0,
-                    right: d2d_rect.right - 1.0,
-                    bottom: d2d_rect.top + 1.0 + top_h,
-                };
-                self.set_brush(OVERLAY_TOP_GLOW_COLOR);
+                self.set_brush(border);
                 self.render_target
-                    .FillRectangle(&top_rect, &self.solid_brush);
-
-                let bot_h = (rect.height / 4).max(2) as f32;
-                let bot_rect = D2D_RECT_F {
-                    left: d2d_rect.left + 1.0,
-                    top: d2d_rect.bottom - bot_h,
-                    right: d2d_rect.right - 1.0,
-                    bottom: d2d_rect.bottom,
-                };
-                self.set_brush(OVERLAY_BOTTOM_GLOW_COLOR);
-                self.render_target
-                    .FillRectangle(&bot_rect, &self.solid_brush);
-                self.render_target.PopLayer();
-                drop(std::mem::ManuallyDrop::into_inner(
-                    layer_params.geometricMask,
-                ));
+                    .DrawRoundedRectangle(&inset, &self.solid_brush, 1.0, None);
             }
         }
     }
 
-    unsafe fn draw_graph_plot_scratch(&mut self) {
+    unsafe fn draw_graph_plot_scratch(&mut self, border: RgbaColor) {
         let bounds = self.plot_scratch.bounds;
         let corner_radius = self.plot_scratch.corner_radius;
         let panel_fill = self.plot_scratch.panel_fill;
@@ -825,6 +911,7 @@ impl OverlayRenderer {
             let layer_params = D2D1_LAYER_PARAMETERS {
                 contentBounds: d2d_rect,
                 geometricMask: std::mem::ManuallyDrop::new(Some(mask_geom)),
+                maskTransform: Matrix3x2::identity(),
                 opacity: 1.0,
                 ..Default::default()
             };
@@ -914,7 +1001,7 @@ impl OverlayRenderer {
                     let _ = outline_sink.Close();
                     self.set_brush(trace.stroke_color);
                     let stroke_style = match trace.dash_style {
-                        TraceDashStyle::Solid => None,
+                        TraceDashStyle::Solid => Some(&self.solid_graph_stroke),
                         TraceDashStyle::Dashed => Some(&self.dashed_stroke),
                     };
                     self.render_target.DrawGeometry(
@@ -930,6 +1017,22 @@ impl OverlayRenderer {
             drop(std::mem::ManuallyDrop::into_inner(
                 layer_params.geometricMask,
             ));
+
+            if border.a > 0 && bounds.width >= 3 && bounds.height >= 3 {
+                let inset = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: d2d_rect.left + 0.5,
+                        top: d2d_rect.top + 0.5,
+                        right: (d2d_rect.right - 0.5).max(d2d_rect.left + 0.5),
+                        bottom: (d2d_rect.bottom - 0.5).max(d2d_rect.top + 0.5),
+                    },
+                    radiusX: (corner_radius - 0.5).max(0.0),
+                    radiusY: (corner_radius - 0.5).max(0.0),
+                };
+                self.set_brush(border);
+                self.render_target
+                    .DrawRoundedRectangle(&inset, &self.solid_brush, 1.0, None);
+            }
         }
     }
 }
@@ -964,7 +1067,11 @@ unsafe fn draw_text_layout(
     // SAFETY: Called inside an active `BeginDraw`/`EndDraw` pair.
     unsafe {
         if outline {
-            set_brush_color(brush, last_color, outline_color);
+            set_brush_color(
+                brush,
+                last_color,
+                outline_color.with_alpha(outline_color.a.min(165)),
+            );
             for (ox, oy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
                 render_target.DrawTextLayout(
                     Vector2 {
@@ -996,6 +1103,51 @@ impl TextMeasurer for OverlayRenderer {
         self.text_cache
             .ensure_fps_layout(fps_value, scale)
             .map_or((0.0, 0.0), |tl| (tl.width, tl.height))
+    }
+}
+
+fn query_cap_height_ratio(
+    factory: &IDWriteFactory,
+    weight: preysense_platform::windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT,
+) -> f32 {
+    // SAFETY: Queries read-only system font metrics for `Bahnschrift` once per scale change.
+    unsafe {
+        let mut collection: Option<IDWriteFontCollection> = None;
+        if factory
+            .GetSystemFontCollection(&mut collection, false)
+            .is_err()
+        {
+            return 0.70;
+        }
+        let Some(collection) = collection else {
+            return 0.70;
+        };
+        let mut index = 0u32;
+        let mut exists = BOOL(0);
+        if collection
+            .FindFamilyName(w!("Bahnschrift"), &mut index, &mut exists)
+            .is_err()
+            || !exists.as_bool()
+        {
+            return 0.70;
+        }
+        let Ok(family) = collection.GetFontFamily(index) else {
+            return 0.70;
+        };
+        let Ok(font) = family.GetFirstMatchingFont(
+            weight,
+            DWRITE_FONT_STRETCH_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+        ) else {
+            return 0.70;
+        };
+        let mut metrics = DWRITE_FONT_METRICS::default();
+        font.GetMetrics(&mut metrics);
+        if metrics.designUnitsPerEm == 0 || metrics.capHeight == 0 {
+            0.70
+        } else {
+            (metrics.capHeight as f32 / metrics.designUnitsPerEm as f32).clamp(0.5, 0.9)
+        }
     }
 }
 

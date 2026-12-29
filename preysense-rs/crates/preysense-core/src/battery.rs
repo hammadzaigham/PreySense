@@ -1,4 +1,4 @@
-﻿//! Battery charge-limit control, firmware calibration lifecycle, battery details,
+//! Battery charge-limit control, firmware calibration lifecycle, battery details,
 //! and signed battery power telemetry.
 //!
 //! Safety invariants:
@@ -45,6 +45,46 @@ pub const BATTERY_CHARGE_LIMIT_FUNCTION_MASK: u8 = 0x01;
 pub const BATTERY_CALIBRATION_FUNCTION_MASK: u8 = 0x02;
 /// Acer WMI event category for Battery Calibration completion/interruption.
 pub const BATTERY_CALIBRATION_EVENT_CATEGORY: u8 = 0x0B;
+
+/// `APGeAction` response bit indicating USB Power-Off Charging is disabled.
+pub const USB_CHARGING_DISABLE_BIT: u64 = 0x1000;
+
+/// Encodes a validated USB Power-Off Charging cutoff percentage (`0`, `10`, `20`, or `30`)
+/// into the `APGeAction.SetFunction` (`0x04`) payload matching `WmiController.cs`:
+/// - `0`  -> `663_300`   (`0x0A_1F04`)
+/// - `10` -> `659_204`   (`0x0A_0F04`)
+/// - `20` -> `1_314_564` (`0x14_0F04`)
+/// - `30` -> `1_969_924` (`0x1E_0F04`)
+///
+/// Returns `None` for any unsupported percentage.
+pub const fn encode_usb_charging_level(percent: u8) -> Option<u64> {
+    match percent {
+        0 => Some(663_300),
+        10 => Some(659_204),
+        20 => Some(1_314_564),
+        30 => Some(1_969_924),
+        _ => None,
+    }
+}
+
+/// Strictly decodes an `APGeAction.GetFunction(0x04)` USB Power-Off Charging status word,
+/// matching `WmiController.DecodeUsbChargingLevel`.
+///
+/// Requires `(status & !0x1000)` to match a recognized cutoff payload (`659_200`, `1_314_560`,
+/// or `1_969_920`) so errors, non-zero status bytes, or unknown packets never decode as `0` (Off).
+pub const fn decode_usb_charging_level(status: u64) -> Option<u8> {
+    let cutoff = match status & !USB_CHARGING_DISABLE_BIT {
+        659_200 => 10,
+        1_314_560 => 20,
+        1_969_920 => 30,
+        _ => return None,
+    };
+    if (status & USB_CHARGING_DISABLE_BIT) != 0 {
+        Some(0)
+    } else {
+        Some(cutoff)
+    }
+}
 
 const MILLIWATTS_PER_WATT: f64 = 1000.0;
 const ZERO_DISPLAY_EPSILON_WATTS: f64 = 0.05;
@@ -294,7 +334,9 @@ pub fn aggregate_battery_power(
             is_relative_units: any_relative,
             is_unsupported: any_relative,
             has_battery: true,
-            remaining_mwh: single_system_device.map(|d| d.remaining_mwh).unwrap_or(None),
+            remaining_mwh: single_system_device
+                .map(|d| d.remaining_mwh)
+                .unwrap_or(None),
             voltage_mv: single_system_device.map(|d| d.voltage_mv).unwrap_or(None),
             runtime_seconds: system_power.runtime_seconds,
         };
@@ -574,11 +616,7 @@ impl BatteryChargeLimitMode {
     }
 
     pub const fn from_enabled(enabled: bool) -> Self {
-        if enabled {
-            Self::Optimized
-        } else {
-            Self::Full
-        }
+        if enabled { Self::Optimized } else { Self::Full }
     }
 
     pub const fn is_enabled(self) -> bool {
@@ -622,7 +660,10 @@ pub const fn build_battery_mode_args(mode: BatteryChargeLimitMode) -> SetBattery
 
 /// Builds the exact Battery Calibration command (`SetBatteryHealthControl(1, 2, 1/0, [0; 5])`).
 pub const fn build_battery_calibration_args(enable: bool) -> SetBatteryHealthControlArgs {
-    build_set_battery_health_control_args(BATTERY_CALIBRATION_FUNCTION_MASK, if enable { 1 } else { 0 })
+    build_set_battery_health_control_args(
+        BATTERY_CALIBRATION_FUNCTION_MASK,
+        if enable { 1 } else { 0 },
+    )
 }
 
 /// Outcome reported by Acer WMI event `0x0B` (`byte1`).
@@ -835,7 +876,10 @@ pub struct BatteryCalibrationCapability {
 
 impl BatteryCalibrationCapability {
     /// Projects into the shared `preysense-contracts` capability descriptor.
-    pub fn to_contract(&self, current_state: BatteryHealthControlState) -> ContractCalibrationCapability {
+    pub fn to_contract(
+        &self,
+        current_state: BatteryHealthControlState,
+    ) -> ContractCalibrationCapability {
         let state = if !self.has_battery_control_wmi_class || !self.is_calibration_write_qualified {
             BatteryCalibrationState::Unsupported
         } else {
@@ -998,7 +1042,8 @@ pub fn evaluate_calibration_preflight(
     if !health.is_calibration_supported() {
         return BatteryCalibrationPreflightResult {
             can_start: false,
-            reason: "Firmware BatteryControl uFunctionList does not advertise bit 0x02.".to_string(),
+            reason: "Firmware BatteryControl uFunctionList does not advertise bit 0x02."
+                .to_string(),
         };
     }
     let Some(power) = power_reading else {
@@ -1176,7 +1221,9 @@ where
     /// Reads the saved charge-limit preference (defaults to `Full` on read failure).
     pub fn get_battery_limit(&self) -> BatteryChargeLimitMode {
         let inner = self.lock_inner();
-        BatteryChargeLimitMode::from_enabled(inner.config.read_charge_limit_enabled().unwrap_or(false))
+        BatteryChargeLimitMode::from_enabled(
+            inner.config.read_charge_limit_enabled().unwrap_or(false),
+        )
     }
 
     /// Saves the charge-limit preference without touching hardware.
@@ -1275,13 +1322,16 @@ where
             };
         }
 
-        let _ = inner.config.write_calibration_in_progress(true);
+        let mut message = "Firmware entered battery calibration mode.".to_string();
+        if let Err(err) = inner.config.write_calibration_in_progress(true) {
+            message.push_str(&format!(" (Failed to persist calibration state: {err})"));
+        }
         let _ = inner.sleep_guard.acquire();
         BatteryCalibrationStartResult {
             started: true,
             capability,
             reading: Some(confirmed),
-            message: "Firmware entered battery calibration mode.".to_string(),
+            message,
         }
     }
 
@@ -1291,7 +1341,8 @@ where
     pub fn try_stop_calibration(&self) -> BatteryCalibrationStartResult {
         let mut inner = self.lock_inner();
         let initial = inner.wmi.read_health_control_status();
-        let capability = evaluate_calibration_capability(&initial, initial.is_calibration_supported());
+        let capability =
+            evaluate_calibration_capability(&initial, initial.is_calibration_supported());
         if !capability.has_battery_control_wmi_class {
             return BatteryCalibrationStartResult {
                 started: false,
@@ -1330,13 +1381,18 @@ where
             };
         }
 
-        let _ = inner.config.write_calibration_in_progress(false);
+        let mut message = "Battery calibration cancelled.".to_string();
+        if let Err(err) = inner.config.write_calibration_in_progress(false) {
+            message.push_str(&format!(
+                " (Failed to clear persisted calibration state: {err})"
+            ));
+        }
         inner.sleep_guard.release();
         BatteryCalibrationStartResult {
             started: true,
             capability,
             reading: Some(confirmed),
-            message: "Battery calibration cancelled.".to_string(),
+            message,
         }
     }
 
@@ -1358,9 +1414,13 @@ where
         if inner.config.read_calibration_in_progress() != Some(true) {
             return false;
         }
-        let _ = inner.config.write_calibration_in_progress(false);
+        if inner.config.write_calibration_in_progress(false).is_err() {
+            return false;
+        }
         if outcome == BatteryCalibrationEventOutcome::Succeeded {
-            let _ = inner.config.write_last_calibrated_unix_ms(timestamp_unix_ms);
+            let _ = inner
+                .config
+                .write_last_calibrated_unix_ms(timestamp_unix_ms);
         }
         inner.sleep_guard.release();
         true
@@ -1473,7 +1533,8 @@ mod tests {
 
         fn record_concurrency(&self) {
             let current = self.active_calls.fetch_add(1, Ordering::SeqCst) + 1;
-            self.max_concurrent_calls.fetch_max(current, Ordering::SeqCst);
+            self.max_concurrent_calls
+                .fetch_max(current, Ordering::SeqCst);
             std::thread::yield_now();
             self.active_calls.fetch_sub(1, Ordering::SeqCst);
         }
@@ -1546,7 +1607,10 @@ mod tests {
         }
     }
 
-    fn supported_reading(state: BatteryHealthControlState, mask: u8) -> BatteryHealthControlReading {
+    fn supported_reading(
+        state: BatteryHealthControlState,
+        mask: u8,
+    ) -> BatteryHealthControlReading {
         BatteryHealthControlReading {
             state,
             raw_status_byte: Some(state as u8),
@@ -1563,7 +1627,10 @@ mod tests {
 
     #[test]
     fn calibration_start_stop_exact_command_and_never_mutates_charge_limit() {
-        let mut wmi = FakeWmi::new(supported_reading(BatteryHealthControlState::Optimized, 0x03));
+        let mut wmi = FakeWmi::new(supported_reading(
+            BatteryHealthControlState::Optimized,
+            0x03,
+        ));
         wmi.readings = vec![
             supported_reading(BatteryHealthControlState::Optimized, 0x03), // start initial
             supported_reading(BatteryHealthControlState::Calibration, 0x03), // start confirm
@@ -1579,7 +1646,10 @@ mod tests {
 
         let started = service.try_start_calibration(Some(&ac_power_reading()), true);
         assert!(started.started);
-        assert_eq!(started.reading.unwrap().state, BatteryHealthControlState::Calibration);
+        assert_eq!(
+            started.reading.unwrap().state,
+            BatteryHealthControlState::Calibration
+        );
 
         let stopped = service.try_stop_calibration();
         assert!(stopped.started);
@@ -1622,7 +1692,8 @@ mod tests {
         assert!(service.inner.lock().unwrap().wmi.commands.is_empty());
 
         // On battery blocks start even when 0x02 is advertised.
-        let battery_only = interpret_battery_rate(-12_500, BATTERY_SYSTEM_BATTERY, false, Some(60.0), true);
+        let battery_only =
+            interpret_battery_rate(-12_500, BATTERY_SYSTEM_BATTERY, false, Some(60.0), true);
         let service2 = BatteryService::new(
             FakeWmi::new(supported_reading(BatteryHealthControlState::Full, 0x03)),
             FakeConfig::default(),
@@ -1636,11 +1707,31 @@ mod tests {
 
     #[test]
     fn can_apply_charge_limit_guards_calibration_and_ambiguous_states() {
-        assert!(can_apply_charge_limit(&supported_reading(BatteryHealthControlState::Full, 0x03), false, false));
-        assert!(can_apply_charge_limit(&supported_reading(BatteryHealthControlState::Optimized, 0x03), true, true));
-        assert!(!can_apply_charge_limit(&supported_reading(BatteryHealthControlState::Calibration, 0x03), false, false));
-        assert!(!can_apply_charge_limit(&supported_reading(BatteryHealthControlState::Unknown, 0x03), false, false));
-        assert!(!can_apply_charge_limit(&supported_reading(BatteryHealthControlState::TemporarilyInaccessible, 0x03), false, false));
+        assert!(can_apply_charge_limit(
+            &supported_reading(BatteryHealthControlState::Full, 0x03),
+            false,
+            false
+        ));
+        assert!(can_apply_charge_limit(
+            &supported_reading(BatteryHealthControlState::Optimized, 0x03),
+            true,
+            true
+        ));
+        assert!(!can_apply_charge_limit(
+            &supported_reading(BatteryHealthControlState::Calibration, 0x03),
+            false,
+            false
+        ));
+        assert!(!can_apply_charge_limit(
+            &supported_reading(BatteryHealthControlState::Unknown, 0x03),
+            false,
+            false
+        ));
+        assert!(!can_apply_charge_limit(
+            &supported_reading(BatteryHealthControlState::TemporarilyInaccessible, 0x03),
+            false,
+            false
+        ));
 
         // Class absent: allowed even if persisted flag was stale.
         let absent = BatteryHealthControlReading::unsupported(false, "no class");
@@ -1702,21 +1793,35 @@ mod tests {
 
     #[test]
     fn power_telemetry_preserves_sign_and_never_fabricates_zero() {
-        let unknown = interpret_battery_rate(BATTERY_UNKNOWN_RATE, BATTERY_SYSTEM_BATTERY, true, Some(80.0), true);
+        let unknown = interpret_battery_rate(
+            BATTERY_UNKNOWN_RATE,
+            BATTERY_SYSTEM_BATTERY,
+            true,
+            Some(80.0),
+            true,
+        );
         assert_eq!(unknown.power_watts, None);
         assert_eq!(unknown.state, BatteryPowerState::Unavailable);
         assert_eq!(unknown.formatted_watts(), "—");
         assert_eq!(unknown.to_telemetry(42).power_watts.value, None);
 
-        let relative = interpret_battery_rate(10_000, BATTERY_SYSTEM_BATTERY | BATTERY_CAPACITY_RELATIVE, false, Some(50.0), true);
+        let relative = interpret_battery_rate(
+            10_000,
+            BATTERY_SYSTEM_BATTERY | BATTERY_CAPACITY_RELATIVE,
+            false,
+            Some(50.0),
+            true,
+        );
         assert_eq!(relative.power_watts, None);
         assert!(relative.is_relative_units);
 
-        let drain_ac = interpret_battery_rate(-8_250, BATTERY_SYSTEM_BATTERY, true, Some(90.0), true);
+        let drain_ac =
+            interpret_battery_rate(-8_250, BATTERY_SYSTEM_BATTERY, true, Some(90.0), true);
         assert_eq!(drain_ac.state, BatteryPowerState::DischargingOnAc);
         assert_eq!(drain_ac.formatted_watts(), "−8.2 W");
 
-        let charging = interpret_battery_rate(42_600, BATTERY_SYSTEM_BATTERY, true, Some(40.0), true);
+        let charging =
+            interpret_battery_rate(42_600, BATTERY_SYSTEM_BATTERY, true, Some(40.0), true);
         assert_eq!(charging.state, BatteryPowerState::Charging);
         assert_eq!(charging.formatted_watts(), "+42.6 W");
 
@@ -1758,5 +1863,112 @@ mod tests {
         assert_eq!(try_parse_calibration_event(0x0A, 1), None);
         assert_eq!(format_last_calibrated(Some(0), "Never"), "Jan 1, 1970");
         assert_eq!(format_last_calibrated(None, "Never"), "Never");
+    }
+
+    #[test]
+    fn calibration_cancel_rejects_unknown_and_temporarily_inaccessible_readbacks() {
+        for bad_state in [
+            BatteryHealthControlState::Unknown,
+            BatteryHealthControlState::TemporarilyInaccessible,
+        ] {
+            // Case 1: Stop invoked when initial firmware readback is indeterminate.
+            let service_initial = BatteryService::new(
+                FakeWmi::new(supported_reading(bad_state, 0x03)),
+                FakeConfig {
+                    charge_limit_enabled: Some(true),
+                    calibration_in_progress: Some(true),
+                    ..FakeConfig::default()
+                },
+                FakeSleepGuard {
+                    active: true,
+                    acquires: 1,
+                    releases: 0,
+                },
+            );
+            let res_initial = service_initial.try_stop_calibration();
+            assert!(!res_initial.started);
+            let inner = service_initial.inner.lock().unwrap();
+            assert!(inner.wmi.commands.is_empty());
+            assert_eq!(inner.config.calibration_in_progress, Some(true));
+            assert_eq!(inner.config.charge_limit_enabled, Some(true));
+            assert!(inner.sleep_guard.active);
+            drop(inner);
+
+            // Case 2: Stop command sent, but post-stop readback is indeterminate.
+            let mut wmi_confirm = FakeWmi::new(supported_reading(
+                BatteryHealthControlState::Calibration,
+                0x03,
+            ));
+            wmi_confirm.readings = vec![
+                supported_reading(BatteryHealthControlState::Calibration, 0x03),
+                supported_reading(bad_state, 0x03),
+            ];
+            let service_confirm = BatteryService::new(
+                wmi_confirm,
+                FakeConfig {
+                    charge_limit_enabled: Some(true),
+                    calibration_in_progress: Some(true),
+                    ..FakeConfig::default()
+                },
+                FakeSleepGuard {
+                    active: true,
+                    acquires: 1,
+                    releases: 0,
+                },
+            );
+            let res_confirm = service_confirm.try_stop_calibration();
+            assert!(!res_confirm.started);
+            assert_eq!(res_confirm.reading.unwrap().state, bad_state);
+            let inner = service_confirm.inner.lock().unwrap();
+            assert_eq!(inner.wmi.commands.len(), 1);
+            assert_eq!(inner.config.calibration_in_progress, Some(true));
+            assert_eq!(inner.config.charge_limit_enabled, Some(true));
+            assert!(inner.config.charge_limit_writes.is_empty());
+            assert!(inner.sleep_guard.active);
+            assert_eq!(inner.sleep_guard.releases, 0);
+
+            // Contract projection must report Failed (never Idle) for indeterminate states.
+            let cap = BatteryCalibrationCapability {
+                has_battery_control_wmi_class: true,
+                can_read_health_control_status: true,
+                is_calibration_write_qualified: true,
+                runtime_state: RuntimeCapabilityState::Available,
+                reason: "ok".into(),
+            };
+            assert_eq!(cap.to_contract(bad_state).state, BatteryCalibrationState::Failed);
+        }
+    }
+
+    #[test]
+    fn usb_charging_level_encode_and_strict_decode() {
+        assert_eq!(encode_usb_charging_level(0), Some(663_300));
+        assert_eq!(encode_usb_charging_level(10), Some(659_204));
+        assert_eq!(encode_usb_charging_level(20), Some(1_314_564));
+        assert_eq!(encode_usb_charging_level(30), Some(1_969_924));
+        for invalid in [1u8, 5, 15, 25, 40, 100, 255] {
+            assert_eq!(encode_usb_charging_level(invalid), None);
+        }
+
+        assert_eq!(decode_usb_charging_level(0x0A_1F00), Some(0));
+        assert_eq!(decode_usb_charging_level(0x14_1F00), Some(0));
+        assert_eq!(decode_usb_charging_level(0x1E_1F00), Some(0));
+        assert_eq!(decode_usb_charging_level(0x0A_0F00), Some(10));
+        assert_eq!(decode_usb_charging_level(0x14_0F00), Some(20));
+        assert_eq!(decode_usb_charging_level(0x1E_0F00), Some(30));
+
+        // Corrupt, unrecognized, or non-zero-status packets must never decode as Off (0).
+        for bad in [
+            0u64,
+            0x00_1F00,
+            0xFF_1F00,
+            0xFF_1F04,
+            0x0A_1F04,
+            0x0A_0F01,
+            0x0F_0F00,
+            0x010A_1F00,
+            u64::MAX,
+        ] {
+            assert_eq!(decode_usb_charging_level(bad), None, "expected None for 0x{bad:X}");
+        }
     }
 }

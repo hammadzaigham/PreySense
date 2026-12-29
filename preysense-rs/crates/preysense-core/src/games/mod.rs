@@ -14,9 +14,9 @@ pub mod store_discovery;
 
 pub use artwork::{
     ArtworkConfig, ArtworkProvider, ArtworkResolution, ArtworkSourceKind, GameArtworkService,
-    NoopArtworkProvider, build_search_title_candidates, get_stable_profile_id, is_confident_title_match,
-    is_fallback_icon_path, is_high_resolution_cover, is_landscape_image_file,
-    is_portrait_image_file, is_steam_grid_db_api_url, is_steam_icon_path,
+    NoopArtworkProvider, build_search_title_candidates, get_stable_profile_id,
+    is_confident_title_match, is_fallback_icon_path, is_high_resolution_cover,
+    is_landscape_image_file, is_portrait_image_file, is_steam_grid_db_api_url, is_steam_icon_path,
     is_trusted_steam_grid_db_image_url, is_valid_image_bytes, is_valid_image_file,
     normalize_title_for_match, parse_steam_store_portrait_urls, score_steam_grid_db_candidate,
     select_best_title_match_index, try_get_image_dimensions,

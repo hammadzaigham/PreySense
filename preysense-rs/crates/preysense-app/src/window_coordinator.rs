@@ -148,7 +148,6 @@ impl WindowCoordinator {
         if self.active_primary == Some(target) {
             let dismissed_quick_gaming = self.dismiss_quick_gaming_if_needed();
             self.hidden_primary_with_dashboard = None;
-            self.hidden_children_with_dashboard.clear();
             return OpenPrimaryOutcome::Opened {
                 target,
                 dismissed_quick_gaming,

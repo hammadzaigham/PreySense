@@ -224,6 +224,7 @@ impl GameSessionCoordinator {
             );
             s.captured_global_config = captured_global_config;
             s.has_temporary_overrides = false;
+            s.mode = GameModeSession::new();
             true
         };
         if begun && let Some(cb) = &self.on_active_changed {
@@ -260,7 +261,7 @@ impl GameSessionCoordinator {
         executable_path: Option<&str>,
     ) -> bool {
         let mut s = self.lock_state();
-        if s.phase != GameSessionPhase::Active || s.process_id != previous_process_id {
+        if s.phase != GameSessionPhase::Active || s.end_requested || s.process_id != previous_process_id {
             return false;
         }
         s.process_id = process_id;
@@ -396,7 +397,13 @@ mod tests {
             ..GlobalTuningSnapshot::default()
         };
 
-        assert!(coord.try_begin(&profile, 100, Some(1000), Some(&profile.executable_path), Some(snap.clone())));
+        assert!(coord.try_begin(
+            &profile,
+            100,
+            Some(1000),
+            Some(&profile.executable_path),
+            Some(snap.clone())
+        ));
         assert_eq!(coord.phase(), GameSessionPhase::Activating);
         assert!(!coord.try_begin(&profile, 200, Some(2000), None, None));
 
@@ -427,7 +434,13 @@ mod tests {
         assert_eq!(coord.end_mode(0x05), Some(0x01));
 
         // Concurrent end() during restore_with failure must not leave Idle session in RecoveryRequired.
-        assert!(coord.try_begin(&profile, 300, Some(3000), Some(&profile.executable_path), None));
+        assert!(coord.try_begin(
+            &profile,
+            300,
+            Some(3000),
+            Some(&profile.executable_path),
+            None
+        ));
         coord.complete_activation();
         assert!(!coord.restore_with(true, || {
             let _ = coord.end();
@@ -437,16 +450,45 @@ mod tests {
         assert!(!coord.is_active());
 
         // Concurrent end() + new try_begin() during restore_with must not corrupt the new session.
-        assert!(coord.try_begin(&profile, 400, Some(4000), Some(&profile.executable_path), None));
+        assert!(coord.try_begin(
+            &profile,
+            400,
+            Some(4000),
+            Some(&profile.executable_path),
+            None
+        ));
         coord.complete_activation();
         assert!(!coord.restore_with(true, || {
             let _ = coord.end();
-            assert!(coord.try_begin(&profile, 500, Some(5000), Some(&profile.executable_path), None));
+            assert!(coord.try_begin(
+                &profile,
+                500,
+                Some(5000),
+                Some(&profile.executable_path),
+                None
+            ));
             coord.complete_activation();
             false
         }));
         assert_eq!(coord.phase(), GameSessionPhase::Active);
         assert_eq!(coord.process_id(), 500);
+
+        // Handoff must be rejected once end has been requested.
+        coord.request_end();
+        assert!(!coord.try_handoff(500, 501, Some(5100), None));
+
+        // Stale mode state from a session that ended without end_mode must not leak into the next session.
+        assert!(coord.begin_mode(0x01, 0x05).is_ok());
+        let _ = coord.end();
+        assert!(coord.try_begin(
+            &profile,
+            600,
+            Some(6000),
+            Some(&profile.executable_path),
+            None
+        ));
+        assert!(coord.begin_mode(0x04, 0x05).is_ok());
+        assert_eq!(coord.restore_mode(0x05), Some(0x04));
         let _ = coord.end();
     }
 }

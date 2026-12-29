@@ -254,6 +254,7 @@ impl HardwareSimulator {
                 effective_thermal_limit_celsius: TelemetrySample::fresh(95, now_ns),
                 throttle_reasons: TelemetrySample::fresh(0, now_ns),
                 usage_percent: TelemetrySample::fresh(14.5, now_ns),
+                ..CpuTelemetry::default()
             }
         };
 
@@ -274,6 +275,7 @@ impl HardwareSimulator {
                 usage_percent: TelemetrySample::fresh(18.0, now_ns),
                 core_clock_mhz: TelemetrySample::fresh(1620, now_ns),
                 mem_clock_mhz: TelemetrySample::fresh(8001, now_ns),
+                ..GpuTelemetry::default()
             }
         };
 
@@ -452,6 +454,45 @@ impl HardwareSimulator {
                     })),
                 ))]
             }
+            HardwareCommand::SetGpuModeTile(tile) => {
+                use preysense_contracts::GpuModeTile;
+                match tile {
+                    GpuModeTile::DgpuOnly => {
+                        self.gpu_mux = GpuMuxMode::Discrete;
+                    }
+                    GpuModeTile::Auto => {
+                        self.gpu_mux = GpuMuxMode::Automatic;
+                    }
+                    GpuModeTile::Optimus => {
+                        if self.gpu_mux == GpuMuxMode::Discrete {
+                            return vec![HardwareEvent::CommandFinished(CommandResult::rejected(
+                                env.request_id,
+                                self.generation,
+                                "Switch to Auto and restart before changing NVIDIA DDS mode.",
+                            ))];
+                        }
+                        self.gpu_mux = GpuMuxMode::Optimus;
+                    }
+                    GpuModeTile::Dgpu | GpuModeTile::IgpuOnly => {
+                        if self.gpu_mux == GpuMuxMode::Discrete {
+                            return vec![HardwareEvent::CommandFinished(CommandResult::rejected(
+                                env.request_id,
+                                self.generation,
+                                "Switch to Auto and restart before changing NVIDIA DDS mode.",
+                            ))];
+                        }
+                    }
+                }
+                self.generation = StateGeneration(self.generation.0.saturating_add(1));
+                vec![HardwareEvent::CommandFinished(CommandResult::applied(
+                    env.request_id,
+                    self.generation,
+                    Some(serde_json::json!({
+                        "tile": format!("{tile:?}"),
+                        "requires_reboot": matches!(tile, GpuModeTile::DgpuOnly),
+                    })),
+                ))]
+            }
             HardwareCommand::SetGpuMux(mux) => {
                 if self.dgpu_asleep_d3 {
                     return vec![HardwareEvent::CommandFinished(
@@ -471,6 +512,13 @@ impl HardwareSimulator {
                 ))]
             }
             HardwareCommand::SetGpuPowerCapWatts(cap) => {
+                if cap.is_some() && self.power_source == PowerSourceKind::Battery {
+                    return vec![HardwareEvent::CommandFinished(CommandResult::rejected(
+                        env.request_id,
+                        self.generation,
+                        "GPU power cap is blocked while running on battery.",
+                    ))];
+                }
                 if self.dgpu_asleep_d3 {
                     return vec![HardwareEvent::CommandFinished(
                         CommandResult::temp_unavailable(

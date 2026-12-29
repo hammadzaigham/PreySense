@@ -11,23 +11,30 @@ use preysense_contracts::{
     TemperatureUnit, UpdateCheckFrequency,
 };
 use preysense_i18n::{Locale, StringKey};
-use preysense_platform::windows::Win32::Foundation::{HWND, RECT};
-use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, GetWindowRect};
+use preysense_platform::windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use preysense_platform::windows::Win32::Graphics::Gdi::UpdateWindow;
+use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
+    DestroyWindow, GetClientRect, GetWindowRect, PostMessageW, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos, ShowWindow, WM_NULL,
+};
 use preysense_ui::controls::{InteractionState, ScrollViewState, ThemedIcon, WindowTitleBar};
 use preysense_ui::dpi::{
     DipPoint, DipRect, DipSize, DpiScale, PxPoint, PxRect, center_in_work_area,
     monitor_work_area_for_window, primary_work_area, work_area_max_dip,
 };
 use preysense_ui::layout::LayoutTree;
+use preysense_ui::motion::{MotionEngine, WindowTransitionState, animations_allowed_for};
 use preysense_ui::renderer::{
     Canvas, RenderError, RendererBackendMode, TextAlign, TextFormatKey, TextWeight, VerticalAlign,
     invalidate_all,
 };
 use preysense_ui::theme::{RadiiTokens, Rgba, SpacingTokens, ThemeTokens, TypographyTokens};
-use preysense_ui::uia::{UiaControlKind, UiaNodeSnapshot, UiaRangeState, UiaTreeStore};
+use preysense_ui::uia::{UiaAction, UiaControlKind, UiaNodeSnapshot, UiaRangeState, UiaTreeStore};
 use preysense_ui::window::{
-    BackdropMode, MouseButton, WindowConfig, WindowEvent, WindowEventHandler, WindowHost,
-    create_window,
+    BackdropMode, CursorKind, MouseButton, WindowConfig, WindowEvent, WindowEventHandler,
+    WindowHost, bring_window_to_foreground, create_window, disarm_motion_timer_for_hwnd,
+    is_window_minimized, request_motion_tick_for_hwnd, set_theme_for_hwnd,
+    set_transition_opacity_for_hwnd,
 };
 
 use crate::diagnostics_view_state::DiagnosticsSection;
@@ -56,6 +63,7 @@ pub enum ViewAction {
     // Lifecycle
     CloseWindow(WindowSurfaceId),
     OpenWindow(WindowSurfaceId),
+    WindowActivated(bool),
     QuitApplication,
 
     // Dashboard
@@ -72,8 +80,6 @@ pub enum ViewAction {
     SetStartMinimized(bool),
     SetMinimizeToTrayOnClose(bool),
     SetUpdateCheckFrequency(UpdateCheckFrequency),
-    SetAutoRefreshOnAc(Option<u32>),
-    SetAutoRefreshOnBattery(Option<u32>),
     SetBatteryChargeLimit(bool),
     SetLcdOverdrive(bool),
     SetUsbChargingCutoff(u8),
@@ -115,6 +121,22 @@ pub enum ViewAction {
         action: HotkeyAction,
         virtual_key: u32,
     },
+    SetLightingCustomShortcutsEnabled(bool),
+    SetLightingLinkFactoryFnKeys(bool),
+    SetLightingZoneFollowsFn {
+        target: crate::hotkey_codes::LightingBrightnessTarget,
+        follows: bool,
+    },
+    SetLightingBrightnessShortcutMode(preysense_config::schema::BrightnessShortcutMode),
+    AssignLightingBrightnessShortcut {
+        target: crate::hotkey_codes::LightingBrightnessTarget,
+        increase: bool,
+        shortcut: KeyboardShortcut,
+    },
+    ClearLightingBrightnessShortcut {
+        target: crate::hotkey_codes::LightingBrightnessTarget,
+        increase: bool,
+    },
     SetModeKeyBehavior(ModeKeyBehavior),
     ResetHotkeysToDefault,
 
@@ -145,8 +167,6 @@ pub enum ViewAction {
     // Diagnostics
     RefreshDiagnostics,
     GenerateDiagnosticsReport,
-    CopySanitizedDiagnosticsReport,
-    ExportSanitizedDiagnosticsReport,
     OpenLogsFolder,
     ClearLogs,
     ToggleDiagnosticsSection(DiagnosticsSection),
@@ -160,6 +180,7 @@ pub struct ViewContext {
     pub dpi: DpiScale,
     pub spec: &'static WindowSurfaceSpec,
     pub glass_supported: bool,
+    pub preferred_backdrop: BackdropMode,
     pub reduced_motion: bool,
     pub app_version: &'static str,
     pub max_work_height_dip: f32,
@@ -174,6 +195,7 @@ impl ViewContext {
             dpi: DpiScale::STANDARD,
             spec: spec_for(surface),
             glass_supported,
+            preferred_backdrop: BackdropMode::GlassAcrylic,
             reduced_motion: false,
             app_version: preysense_defs::APP_VERSION,
             max_work_height_dip: 900.0,
@@ -204,7 +226,7 @@ impl ViewContext {
 
     pub fn backdrop_mode(&self) -> BackdropMode {
         if self.theme.is_glass_active && self.glass_supported {
-            BackdropMode::GlassAcrylic
+            self.preferred_backdrop
         } else {
             BackdropMode::Solid
         }
@@ -552,6 +574,22 @@ impl ViewFrame {
         }
     }
 
+    pub(super) fn scroll_by_wheel(
+        &self,
+        scroll: &mut ScrollViewState,
+        pt: DipPoint,
+        delta_notches: f32,
+    ) -> bool {
+        let Some(viewport) = self.scroll_viewport.filter(|vp| vp.contains(pt)) else {
+            return false;
+        };
+        scroll.viewport_height = viewport.height;
+        scroll.content_height = self.content_height;
+        let previous = scroll.scroll_y;
+        scroll.scroll_by(-delta_notches * 48.0);
+        (scroll.scroll_y - previous).abs() > 0.1
+    }
+
     pub fn find_control(&self, automation_id: &str) -> Option<&ControlRecord> {
         self.controls
             .iter()
@@ -564,6 +602,50 @@ impl ViewFrame {
             .rev()
             .find(|c| !c.is_offscreen && c.rect.contains(pt))
     }
+}
+
+/// Reuse the first batch's allocation and preserve the order of later input.
+pub(crate) fn append_actions<T>(out: &mut Vec<T>, batch: Vec<T>) {
+    if batch.is_empty() {
+        return;
+    }
+    if out.is_empty() {
+        *out = batch;
+    } else {
+        out.extend(batch);
+    }
+}
+
+/// Maps a hit-tested UIA control type to the expected client-area pointer shape.
+pub(crate) fn cursor_for_control(kind: UiaControlKind, is_enabled: bool) -> CursorKind {
+    if !is_enabled {
+        return CursorKind::Arrow;
+    }
+    match kind {
+        UiaControlKind::Edit | UiaControlKind::PasswordEdit => CursorKind::IBeam,
+        UiaControlKind::Button
+        | UiaControlKind::ComboBox
+        | UiaControlKind::CheckBox
+        | UiaControlKind::Slider
+        | UiaControlKind::ListItem
+        | UiaControlKind::TabItem => CursorKind::Hand,
+        _ => CursorKind::Arrow,
+    }
+}
+
+fn cursor_for_view<V: NativeView + ?Sized>(state: &SharedViewState<V>, pt: DipPoint) -> CursorKind {
+    if state.view.has_open_popup() {
+        return if state.view.is_popup_item_hovered() {
+            CursorKind::Hand
+        } else {
+            CursorKind::Arrow
+        };
+    }
+    state
+        .last_frame
+        .as_ref()
+        .and_then(|f| f.hit_control(pt))
+        .map_or(CursorKind::Arrow, |c| cursor_for_control(c.kind, c.is_enabled))
 }
 
 /// Core retained-mode native view contract implemented by all 10 Group-1 windows.
@@ -612,11 +694,16 @@ pub trait NativeView: Send + 'static {
     }
     fn handle_ime_composition(
         &mut self,
-        _text: &str,
-        _committed: bool,
-        _ctx: &ViewContext,
+        text: &str,
+        committed: bool,
+        ctx: &ViewContext,
     ) -> Vec<ViewAction> {
-        Vec::new()
+        if !committed {
+            return Vec::new();
+        }
+        text.chars()
+            .flat_map(|ch| self.handle_text_char(ch, ctx))
+            .collect()
     }
     fn ime_caret_rect(&self, _ctx: &ViewContext) -> Option<DipRect> {
         None
@@ -627,40 +714,339 @@ pub trait NativeView: Send + 'static {
     fn next_deadline(&self) -> Option<Instant> {
         None
     }
+    /// Returns `true` when active internal motion can change window size
+    /// (e.g. expanding/collapsing sections). Defaults to `false` so non-resizing
+    /// ticks avoid a redundant `build_frame` before `WM_PAINT`.
+    fn has_resizing_motion(&self) -> bool {
+        false
+    }
+    fn on_focus_lost(&mut self) -> Vec<ViewAction> {
+        Vec::new()
+    }
+    fn has_open_popup(&self) -> bool {
+        false
+    }
+    fn is_popup_item_hovered(&self) -> bool {
+        false
+    }
+    fn cancel_pointer(&mut self) {}
+    fn set_motion_allowed(&mut self, _allowed: bool) {}
+    fn on_hidden(&mut self) -> Vec<ViewAction> {
+        self.cancel_pointer();
+        Vec::new()
+    }
 }
+
+/// Reserved node ID for `NativeViewWindow` root-content transitions.
+const NATIVE_TRANSITION_NODE_ID: u64 = 0xFFFF_FFFE_0000_0001;
 
 /// Shared adapter binding a `NativeView` into `preysense_ui::window::WindowHost`.
-struct NativeViewHandler<V: NativeView> {
-    shared: Arc<Mutex<SharedViewState<V>>>,
+struct NativeViewHandler {
+    shared: Arc<Mutex<SharedViewState<dyn NativeView>>>,
 }
 
-struct SharedViewState<V: NativeView> {
-    view: V,
+struct SharedViewState<V: NativeView + ?Sized> {
     ctx: ViewContext,
     actions: Vec<ViewAction>,
+    uia_queue: Arc<Mutex<Vec<UiaAction>>>,
+    uia_handler_bound: bool,
+    uia_focus: Option<u64>,
     last_frame: Option<ViewFrame>,
     surface_active: bool,
     visible: bool,
+    motion: MotionEngine,
+    transition: WindowTransitionState,
+    enter_needs_rebase: bool,
+    pending_close: bool,
+    theme_dirty: bool,
+    caret_blink_deadline: Option<Instant>,
+    last_scrollbar_track: Option<DipRect>,
+    scrollbar_hovered: bool,
+    // Keep the view last so the event handler can borrow this same allocation
+    // as a trait object while the window retains typed access to the view.
+    view: V,
 }
 
-impl<V: NativeView> WindowEventHandler for NativeViewHandler<V> {
+impl<V: NativeView + ?Sized> SharedViewState<V> {
+    fn sync_animations_allowed(&mut self) {
+        let allowed = animations_allowed_for(self.ctx.reduced_motion);
+        self.motion.set_animations_allowed(allowed);
+        self.view.set_motion_allowed(allowed);
+    }
+
+    fn next_motion_deadline(&self, now: Instant) -> Option<Instant> {
+        if !self.visible && !self.transition.is_exiting {
+            return None;
+        }
+        let view_dl = self.view.next_deadline();
+        let tr_dl = self.motion.next_deadline(now);
+        let combined = match (view_dl, tr_dl) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        match (combined, self.caret_blink_deadline) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
+
+    fn sync_motion_timer(&self, host: &mut WindowHost) {
+        let now = Instant::now();
+        if let Some(deadline) = self.next_motion_deadline(now) {
+            host.arm_motion_deadline(deadline);
+        } else {
+            host.disarm_motion_timer();
+        }
+    }
+
+    fn tick_transition(&mut self, now: Instant) -> (bool, bool) {
+        if self.motion.is_idle() && !self.transition.is_exiting {
+            return (false, false);
+        }
+        let was_exiting = self.transition.is_exiting;
+        let updates = self.motion.tick(now);
+        let had_updates = !updates.is_empty();
+        for update in updates {
+            self.transition.apply_update(update);
+        }
+        let exit_finished =
+            was_exiting && !self.motion.has_active_for_node(self.transition.node_id);
+        (had_updates, exit_finished)
+    }
+
+    fn mark_hidden(&mut self) {
+        self.uia_focus = None;
+        self.enter_needs_rebase = false;
+        self.caret_blink_deadline = None;
+        self.scrollbar_hovered = false;
+        self.last_scrollbar_track = None;
+        self.transition.cancel(&mut self.motion);
+        self.motion.clear_all();
+        self.surface_active = false;
+        self.visible = false;
+        let hidden_actions = self.view.on_hidden();
+        append_actions(&mut self.actions, hidden_actions);
+    }
+
+    fn finish_exit(&mut self, host: &mut WindowHost) {
+        self.mark_hidden();
+        if std::mem::take(&mut self.pending_close) {
+            let id = self.view.surface_id();
+            self.actions.push(ViewAction::CloseWindow(id));
+        }
+        host.hide_and_release_surfaces();
+    }
+
+    fn begin_exit(&mut self, host: &mut WindowHost, emit_close_when_done: bool, now: Instant) {
+        self.sync_animations_allowed();
+        self.enter_needs_rebase = false;
+        if emit_close_when_done {
+            self.pending_close = true;
+        }
+        let hwnd = host.hwnd();
+        let minimized = !hwnd.is_invalid() && is_window_minimized(hwnd);
+        if !self.motion.animations_allowed()
+            || hwnd.is_invalid()
+            || minimized
+            || (!self.visible && !self.transition.is_exiting)
+        {
+            self.finish_exit(host);
+            return;
+        }
+        if !self.transition.is_exiting {
+            self.visible = false;
+            self.transition.play_exit(&mut self.motion, now);
+        }
+        self.sync_motion_timer(host);
+        invalidate_all(hwnd);
+    }
+
+    fn prepare_show(&mut self, now: Instant) -> bool {
+        if self.visible {
+            return self.next_motion_deadline(now).is_some();
+        }
+        if let Ok(mut queue) = self.uia_queue.lock() {
+            queue.clear();
+        }
+        self.uia_focus = None;
+        self.sync_animations_allowed();
+        self.pending_close = false;
+        let was_exiting = self.transition.is_exiting;
+        if was_exiting {
+            self.view.cancel_pointer();
+            self.enter_needs_rebase = false;
+        } else {
+            let scale_content = self.ctx.spec.id != WindowSurfaceId::ModeToast;
+            self.transition
+                .prepare_enter(&mut self.motion, scale_content);
+            self.enter_needs_rebase = self.motion.animations_allowed();
+        }
+        self.transition.play_enter(&mut self.motion, now);
+        self.visible = true;
+        self.next_motion_deadline(now).is_some()
+    }
+
+    fn request_hide(&mut self, has_live_hwnd: bool, minimized: bool, now: Instant) -> bool {
+        self.sync_animations_allowed();
+        self.enter_needs_rebase = false;
+        if !has_live_hwnd
+            || minimized
+            || !self.motion.animations_allowed()
+            || (!self.visible && !self.transition.is_exiting)
+        {
+            self.pending_close = false;
+            self.mark_hidden();
+            return false;
+        }
+        if !self.transition.is_exiting {
+            self.visible = false;
+            self.pending_close = false;
+            self.transition.play_exit(&mut self.motion, now);
+        }
+        true
+    }
+}
+
+impl SharedViewState<dyn NativeView> {
+    fn drain_actions(&mut self, hwnd: Option<HWND>) -> Vec<ViewAction> {
+        let queued: Vec<UiaAction> = self
+            .uia_queue
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default();
+        if self.visible && !queued.is_empty() {
+            let ctx = &self.ctx;
+            let mut frame = self
+                .last_frame
+                .take()
+                .unwrap_or_else(|| self.view.build_frame(ctx, ctx.max_work_height_dip));
+            let mut changed = false;
+            for act in queued {
+                let id = uia_action_id(&act);
+                let Some(ctrl) = frame
+                    .controls
+                    .iter()
+                    .find(|ctrl| ctrl.id == id && ctrl.is_enabled && !ctrl.is_offscreen)
+                else {
+                    continue;
+                };
+                let mut pt = DipPoint::new(ctrl.rect.center_x(), ctrl.rect.center_y());
+                match &act {
+                    UiaAction::SetFocus(_) => {
+                        if !ctrl.is_keyboard_focusable {
+                            continue;
+                        }
+                        self.uia_focus = Some(id);
+                        changed = true;
+                        if ctrl.kind != UiaControlKind::Edit {
+                            continue;
+                        }
+                    }
+                    UiaAction::SetValue(_, _)
+                        if ctrl.kind == UiaControlKind::Edit && !ctrl.is_read_only => {}
+                    UiaAction::SetRangeValue(..) | UiaAction::SetValue(..) => {
+                        if ctrl.kind != UiaControlKind::Slider || ctrl.is_read_only {
+                            continue;
+                        }
+                        let Some(x) = ctrl
+                            .range_value
+                            .and_then(|range| uia_slider_x(&act, range, ctrl.rect))
+                        else {
+                            continue;
+                        };
+                        pt.x = x;
+                    }
+                    _ => {}
+                }
+                let down = self.view.handle_pointer_down(pt, MouseButton::Left, ctx);
+                let up = self.view.handle_pointer_up(pt, MouseButton::Left, ctx);
+                append_actions(&mut self.actions, down);
+                append_actions(&mut self.actions, up);
+                if let UiaAction::SetValue(_, text) = act
+                    && ctrl.kind == UiaControlKind::Edit
+                {
+                    self.uia_focus = Some(id);
+                    for _ in ctrl.value.as_deref().unwrap_or_default().chars() {
+                        for key in [vk::BACK, vk::DELETE] {
+                            let actions = self.view.handle_key_down(key, ctx);
+                            append_actions(&mut self.actions, actions);
+                        }
+                    }
+                    for ch in text.chars() {
+                        let actions = self.view.handle_text_char(ch, ctx);
+                        append_actions(&mut self.actions, actions);
+                    }
+                }
+                changed = true;
+                frame = self.view.build_frame(ctx, ctx.max_work_height_dip);
+            }
+            self.last_frame = Some(frame);
+            if changed
+                && let Some(hwnd) = hwnd
+                && !hwnd.is_invalid()
+            {
+                invalidate_all(hwnd);
+            }
+        }
+        std::mem::take(&mut self.actions)
+    }
+}
+
+impl WindowEventHandler for NativeViewHandler {
     fn on_event(&mut self, host: &mut WindowHost, event: WindowEvent) {
-        let Ok(mut state) = self.shared.lock() else {
+        let Ok(mut guard) = self.shared.lock() else {
             return;
         };
+        let state = &mut *guard;
         match event {
             WindowEvent::Created { dpi } => {
+                if !state.uia_handler_bound {
+                    let q = Arc::clone(&state.uia_queue);
+                    let hwnd_raw = host.hwnd().0 as isize;
+                    if let Ok(mut store) = host.uia_store().lock() {
+                        store.set_action_handler(move |act| {
+                            if let Ok(mut v) = q.lock() {
+                                v.push(act);
+                            }
+                            // SAFETY: Posts wake-only WM_NULL to owned window so UI thread drains
+                            // the queued UIA action promptly with zero cross-thread view locking.
+                            unsafe {
+                                let _ = PostMessageW(
+                                    Some(HWND(hwnd_raw as *mut core::ffi::c_void)),
+                                    WM_NULL,
+                                    WPARAM(0),
+                                    LPARAM(0),
+                                );
+                            }
+                        });
+                        state.uia_handler_bound = true;
+                    }
+                }
                 state.ctx.dpi = dpi;
+                crate::services::window_surface_diagnostics::log_host_snapshot_if_enabled(
+                    host,
+                    "created",
+                    state.ctx.spec.automation_id,
+                    state.visible,
+                    true,
+                    f64::from(state.transition.window_alpha),
+                    state.ctx.spec.id == WindowSurfaceId::ModeToast,
+                );
                 let max_h = monitor_work_area_for_window(host.hwnd())
                     .or_else(primary_work_area)
                     .map(|w| work_area_max_dip(w, dpi, 16.0).height)
                     .unwrap_or(900.0);
                 state.ctx.max_work_height_dip = max_h;
-                let frame = state.view.build_frame(&state.ctx, max_h);
-                let win_size = frame.window_size;
-                state.last_frame = Some(frame);
-                host.set_size_dip(win_size);
-                sync_uia_from_hwnd(host, &state);
+                if state.last_frame.is_none() {
+                    let frame = state.view.build_frame(&state.ctx, max_h);
+                    let win_size = frame.window_size;
+                    state.last_frame = Some(frame);
+                    host.set_size_dip(win_size);
+                }
             }
             WindowEvent::DpiChanged { dpi } => {
                 state.ctx.dpi = dpi;
@@ -673,84 +1059,222 @@ impl<V: NativeView> WindowEventHandler for NativeViewHandler<V> {
                 let win_size = frame.window_size;
                 state.last_frame = Some(frame);
                 host.set_size_dip(win_size);
-                sync_uia_from_hwnd(host, &state);
+                sync_uia_from_hwnd(host, state);
                 invalidate_all(host.hwnd());
             }
             WindowEvent::Resized { .. } => {
-                sync_uia_from_hwnd(host, &state);
+                sync_uia_from_hwnd(host, state);
             }
             WindowEvent::CloseRequested => {
-                let id = state.view.surface_id();
-                state.actions.push(ViewAction::CloseWindow(id));
-                state.surface_active = false;
-                state.visible = false;
-                host.hide_and_release_surfaces();
+                state.begin_exit(host, true, Instant::now());
+            }
+            WindowEvent::PointerCancelled => {
+                state.view.cancel_pointer();
+                if state.scrollbar_hovered {
+                    state.scrollbar_hovered = false;
+                    ScrollViewState::sync_scrollbar_expand(
+                        &mut state.motion,
+                        SHARED_SCROLLBAR_NODE_ID,
+                        false,
+                        Instant::now(),
+                    );
+                }
+                state.last_scrollbar_track = None;
+                host.set_cursor(CursorKind::Arrow);
+                state.sync_motion_timer(host);
+                invalidate_all(host.hwnd());
             }
             WindowEvent::PointerMove { pt } => {
-                let ctx = state.ctx.clone();
-                if state.view.handle_pointer_move(pt, &ctx) {
+                if state.transition.is_exiting {
+                    host.set_cursor(CursorKind::Arrow);
+                    return;
+                }
+                let next_sb = state.last_scrollbar_track.is_some_and(|r| r.contains(pt));
+                let sb_changed = next_sb != state.scrollbar_hovered;
+                if sb_changed {
+                    state.scrollbar_hovered = next_sb;
+                    ScrollViewState::sync_scrollbar_expand(
+                        &mut state.motion,
+                        SHARED_SCROLLBAR_NODE_ID,
+                        next_sb,
+                        Instant::now(),
+                    );
+                }
+                let ctx = &state.ctx;
+                if state.view.handle_pointer_move(pt, ctx) || sb_changed {
                     invalidate_all(host.hwnd());
                 }
-                sync_motion_timer(host, &state);
+                host.set_cursor(cursor_for_view(state, pt));
+                state.sync_motion_timer(host);
             }
             WindowEvent::PointerDown { pt, button, .. } => {
-                let ctx = state.ctx.clone();
-                let emitted = state.view.handle_pointer_down(pt, button, &ctx);
-                state.actions.extend(emitted);
-                sync_uia_from_hwnd(host, &state);
+                state.uia_focus = None;
+                if state.transition.is_exiting {
+                    return;
+                }
+                let ctx = &state.ctx;
+                let emitted = state.view.handle_pointer_down(pt, button, ctx);
+                append_actions(&mut state.actions, emitted);
+                host.set_cursor(cursor_for_view(state, pt));
+                sync_uia_from_hwnd(host, state);
                 invalidate_all(host.hwnd());
-                sync_motion_timer(host, &state);
+                state.sync_motion_timer(host);
             }
             WindowEvent::PointerUp { pt, button } => {
-                let ctx = state.ctx.clone();
-                let emitted = state.view.handle_pointer_up(pt, button, &ctx);
-                state.actions.extend(emitted);
-                sync_uia_from_hwnd(host, &state);
-                invalidate_all(host.hwnd());
-                sync_motion_timer(host, &state);
+                if state.transition.is_exiting {
+                    return;
+                }
+                let ctx = &state.ctx;
+                let prev_size = state.last_frame.as_ref().map(|f| f.window_size);
+                let emitted = state.view.handle_pointer_up(pt, button, ctx);
+                append_actions(&mut state.actions, emitted);
+                let resize_px = if ctx.spec.size_policy != SizePolicy::FixedViewport {
+                    let frame = state.view.build_frame(ctx, ctx.max_work_height_dip);
+                    let new_size = frame.window_size;
+                    state.last_frame = Some(frame);
+                    let changed = prev_size.is_none_or(|p| {
+                        (new_size.height - p.height).abs() > 0.5
+                            || (new_size.width - p.width).abs() > 0.5
+                    });
+                    changed.then(|| ctx.dpi.dip_to_px_size(new_size))
+                } else {
+                    None
+                };
+                host.set_cursor(cursor_for_view(state, pt));
+                sync_uia_from_hwnd(host, state);
+                let hwnd = host.hwnd();
+                invalidate_all(hwnd);
+                state.sync_motion_timer(host);
+                drop(guard);
+                if let Some(target_px) = resize_px
+                    && !hwnd.is_invalid()
+                {
+                    // SAFETY: Resizes owned window outside `self.shared` lock so reentrant
+                    // `WM_SIZE` / `WM_WINDOWPOSCHANGING` cannot self-deadlock.
+                    unsafe {
+                        let _ = SetWindowPos(
+                            hwnd,
+                            None,
+                            0,
+                            0,
+                            target_px.width.max(1),
+                            target_px.height.max(1),
+                            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                    }
+                }
             }
             WindowEvent::MouseWheel { pt, delta_notches } => {
-                let ctx = state.ctx.clone();
-                if state.view.handle_mouse_wheel(pt, delta_notches, &ctx) {
+                if state.transition.is_exiting {
+                    return;
+                }
+                let ctx = &state.ctx;
+                if state.view.handle_mouse_wheel(pt, delta_notches, ctx) {
                     invalidate_all(host.hwnd());
                 }
             }
             WindowEvent::KeyDown { vk, .. } => {
-                let ctx = state.ctx.clone();
-                let emitted = state.view.handle_key_down(vk, &ctx);
-                state.actions.extend(emitted);
+                if state.transition.is_exiting {
+                    return;
+                }
+                let ctx = &state.ctx;
+                let emitted = state.view.handle_key_down(vk, ctx);
+                append_actions(&mut state.actions, emitted);
                 invalidate_all(host.hwnd());
-                sync_motion_timer(host, &state);
+                state.sync_motion_timer(host);
             }
             WindowEvent::TextChar { ch } => {
-                let ctx = state.ctx.clone();
-                let emitted = state.view.handle_text_char(ch, &ctx);
-                let repaint = !emitted.is_empty();
-                state.actions.extend(emitted);
-                if repaint {
-                    invalidate_all(host.hwnd());
+                if state.transition.is_exiting {
+                    return;
                 }
+                let ctx = &state.ctx;
+                let emitted = state.view.handle_text_char(ch, ctx);
+                append_actions(&mut state.actions, emitted);
+                invalidate_all(host.hwnd());
             }
             WindowEvent::ImeComposition { text, committed } => {
-                let ctx = state.ctx.clone();
-                let emitted = state.view.handle_ime_composition(&text, committed, &ctx);
-                state.actions.extend(emitted);
+                if state.transition.is_exiting {
+                    return;
+                }
+                let ctx = &state.ctx;
+                let emitted = state.view.handle_ime_composition(&text, committed, ctx);
+                append_actions(&mut state.actions, emitted);
+                state.sync_motion_timer(host);
                 invalidate_all(host.hwnd());
             }
             WindowEvent::ImeEnd => {
-                let ctx = state.ctx.clone();
-                let _ = state.view.handle_ime_composition("", true, &ctx);
+                let ctx = &state.ctx;
+                let _ = state.view.handle_ime_composition("", true, ctx);
+                state.sync_motion_timer(host);
                 invalidate_all(host.hwnd());
             }
+            WindowEvent::Paint { .. } | WindowEvent::MotionTick
+                if !state.visible && !state.transition.is_exiting => {}
             WindowEvent::MotionTick => {
-                let had_motion = state.view.next_deadline().is_some();
-                let emitted = state.view.poll_pending(Instant::now());
+                let now = Instant::now();
+                let (tr_changed, exit_finished) = state.tick_transition(now);
+                if exit_finished {
+                    state.finish_exit(host);
+                    return;
+                }
+                if state.ctx.spec.id != WindowSurfaceId::ModeToast {
+                    host.set_transition_opacity(state.transition.window_alpha);
+                }
+                let had_resizing_motion = state.view.has_resizing_motion();
+                let had_active_motion = state.motion.has_active();
+                let had_view_motion = state.view.next_deadline().is_some();
+                let prev_size = state.last_frame.as_ref().map(|f| f.window_size);
+                let emitted = state.view.poll_pending(now);
                 let had_emitted = !emitted.is_empty();
-                state.actions.extend(emitted);
-                let still_active = state.view.next_deadline().is_some();
-                sync_motion_timer(host, &state);
-                if had_emitted || had_motion || still_active {
-                    invalidate_all(host.hwnd());
+                append_actions(&mut state.actions, emitted);
+                let mut caret_blink_fired = false;
+                if let Some(dl) = state.caret_blink_deadline
+                    && now >= dl
+                {
+                    state.caret_blink_deadline = None;
+                    caret_blink_fired = true;
+                }
+                let resize_px = if (had_resizing_motion || had_emitted)
+                    && state.ctx.spec.size_policy != SizePolicy::FixedViewport
+                {
+                    let ctx = &state.ctx;
+                    let frame = state.view.build_frame(ctx, ctx.max_work_height_dip);
+                    let new_size = frame.window_size;
+                    state.last_frame = Some(frame);
+                    let changed = prev_size.is_none_or(|p| {
+                        (new_size.height - p.height).abs() > 0.5
+                            || (new_size.width - p.width).abs() > 0.5
+                    });
+                    changed.then(|| ctx.dpi.dip_to_px_size(new_size))
+                } else {
+                    None
+                };
+                state.sync_motion_timer(host);
+                let hwnd = host.hwnd();
+                if tr_changed
+                    || had_emitted
+                    || had_active_motion
+                    || had_view_motion
+                    || caret_blink_fired
+                {
+                    invalidate_all(hwnd);
+                }
+                drop(guard);
+                if let Some(target_px) = resize_px
+                    && !hwnd.is_invalid()
+                {
+                    // SAFETY: Resizes owned window outside `self.shared` lock to avoid deadlock.
+                    unsafe {
+                        let _ = SetWindowPos(
+                            hwnd,
+                            None,
+                            0,
+                            0,
+                            target_px.width.max(1),
+                            target_px.height.max(1),
+                            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                    }
                 }
             }
             WindowEvent::Paint { size_px, dpi } => {
@@ -762,33 +1286,117 @@ impl<V: NativeView> WindowEventHandler for NativeViewHandler<V> {
                 state.ctx.max_work_height_dip = max_h;
                 let frame = state.view.build_frame(&state.ctx, max_h);
                 let backdrop = state.ctx.backdrop_mode();
-                let transparent = backdrop != BackdropMode::Solid;
+                let theme_swapped = std::mem::take(&mut state.theme_dirty);
+                if theme_swapped {
+                    host.set_theme(
+                        state.ctx.theme.window_shell_bg.with_alpha(255),
+                        state.ctx.theme.is_light,
+                        backdrop,
+                    );
+                    state.motion.set_suspended_for_theme_change(true);
+                }
+                let transparent = host.backdrop_report().material_applied;
                 let clear = if transparent {
                     state.ctx.theme.window_shell_bg
                 } else {
                     state.ctx.theme.window_shell_bg.with_alpha(255)
                 };
-                let ctx_clone = state.ctx.clone();
+                let bounds = DipRect::new(
+                    0.0,
+                    0.0,
+                    dpi.px_to_dip_x(size_px.width).max(0.0),
+                    dpi.px_to_dip_y(size_px.height).max(0.0),
+                );
+                let tr = state.transition;
+                let ctx = &state.ctx;
                 let hwnd = host.hwnd();
+                let mut sb_track = None;
                 let draw_res = host.renderer_mut().render_frame(
                     hwnd,
                     size_px,
                     dpi,
                     transparent,
                     clear,
-                    |canvas| state.view.paint(canvas, &frame, &ctx_clone),
+                    |canvas| {
+                        let has_transform =
+                            (tr.scale - 1.0).abs() > 0.0005 || tr.offset_y.abs() > 0.05;
+                        if has_transform {
+                            canvas.push_transform(
+                                tr.content_transform_matrix(bounds.center_x(), bounds.center_y()),
+                            );
+                        }
+                        preysense_ui::controls::inputs::begin_caret_blink_frame();
+                        let sb_expand = scrollbar_expand_value(
+                            &state.motion,
+                            SHARED_SCROLLBAR_NODE_ID,
+                            state.scrollbar_hovered,
+                        );
+                        begin_scrollbar_frame(sb_expand);
+                        let _motion_scope =
+                            preysense_ui::motion::enter_draw_motion_scope(&mut state.motion);
+                        let res = state.view.paint(canvas, &frame, ctx);
+                        drop(_motion_scope);
+                        sb_track = take_scrollbar_track();
+                        if has_transform {
+                            canvas.pop_transform();
+                        }
+                        res?;
+                        Ok(())
+                    },
                 );
+                if theme_swapped {
+                    state.motion.set_suspended_for_theme_change(false);
+                }
+                if draw_res.is_ok() {
+                    state.last_scrollbar_track = sb_track;
+                    if std::mem::take(&mut state.enter_needs_rebase) {
+                        state
+                            .transition
+                            .play_enter(&mut state.motion, Instant::now());
+                    }
+                    if ctx.spec.id != WindowSurfaceId::ModeToast {
+                        host.set_transition_opacity(tr.window_alpha);
+                    }
+                }
                 state.surface_active = host.renderer_mut().has_surface();
                 if draw_res.is_ok() {
                     state.last_frame = Some(frame);
-                    sync_uia_from_hwnd(host, &state);
+                    state.caret_blink_deadline =
+                        preysense_ui::controls::inputs::next_caret_blink_deadline(Instant::now());
+                    if tr.window_alpha >= 0.999 && !state.transition.is_exiting {
+                        sync_uia_from_hwnd(host, state);
+                    }
                 }
-                sync_motion_timer(host, &state);
+                state.sync_motion_timer(host);
             }
             WindowEvent::ThemeChanged => {
+                state.sync_animations_allowed();
+                if !state.motion.animations_allowed() {
+                    if state.transition.is_exiting {
+                        state.finish_exit(host);
+                        return;
+                    }
+                    state.enter_needs_rebase = false;
+                    state.transition.cancel(&mut state.motion);
+                    host.clear_transition_opacity();
+                }
+                state.sync_motion_timer(host);
                 invalidate_all(host.hwnd());
             }
-            WindowEvent::Activated { .. } | WindowEvent::KeyUp { .. } => {}
+            WindowEvent::Activated { active: false } => {
+                let emitted = state.view.on_focus_lost();
+                append_actions(&mut state.actions, emitted);
+                if state.ctx.spec.id != WindowSurfaceId::ModeToast {
+                    state.actions.push(ViewAction::WindowActivated(false));
+                }
+                invalidate_all(host.hwnd());
+            }
+            WindowEvent::Activated { active: true } => {
+                if state.ctx.spec.id != WindowSurfaceId::ModeToast {
+                    state.actions.push(ViewAction::WindowActivated(true));
+                }
+            }
+            WindowEvent::KeyUp { .. } => {}
         }
     }
 
@@ -796,21 +1404,72 @@ impl<V: NativeView> WindowEventHandler for NativeViewHandler<V> {
         let state = self.shared.lock().ok()?;
         state.view.ime_caret_rect(&state.ctx)
     }
-}
 
-fn sync_motion_timer<V: NativeView>(host: &mut WindowHost, state: &SharedViewState<V>) {
-    if let Some(deadline) = state.view.next_deadline() {
-        let wait_ms = deadline
-            .saturating_duration_since(Instant::now())
-            .as_millis()
-            .clamp(16, 500) as u32;
-        host.arm_motion_timer(wait_ms);
-    } else {
-        host.disarm_motion_timer();
+    fn is_title_bar_drag_hit(&self, pt: DipPoint) -> bool {
+        let Ok(state) = self.shared.try_lock() else {
+            return false;
+        };
+        if state.ctx.spec.id == WindowSurfaceId::ModeToast {
+            return false;
+        }
+        if let Some(frame) = state.last_frame.as_ref() {
+            frame.title_bar_rect.contains(pt)
+                && !frame
+                    .controls
+                    .iter()
+                    .any(|c| c.is_enabled && !c.is_offscreen && c.rect.contains(pt))
+        } else {
+            let win_w = state.ctx.spec.width_dip as f32;
+            pt.y >= 0.0
+                && pt.y < SpacingTokens::TITLE_BAR_HEIGHT
+                && pt.x >= 0.0
+                && pt.x < (win_w - SpacingTokens::CLOSE_BUTTON_WIDTH).max(0.0)
+        }
     }
 }
 
-fn sync_uia_from_hwnd<V: NativeView>(host: &WindowHost, state: &SharedViewState<V>) {
+pub(crate) fn uia_action_id(action: &UiaAction) -> u64 {
+    match action {
+        UiaAction::Invoke(id)
+        | UiaAction::Toggle(id)
+        | UiaAction::Select(id)
+        | UiaAction::SetFocus(id)
+        | UiaAction::SetRangeValue(id, _)
+        | UiaAction::SetValue(id, _) => *id,
+    }
+}
+
+pub(crate) fn uia_slider_x(
+    action: &UiaAction,
+    range: UiaRangeState,
+    track: DipRect,
+) -> Option<f32> {
+    let value = match action {
+        UiaAction::SetRangeValue(_, value) => *value,
+        UiaAction::SetValue(_, text) => text.trim().trim_end_matches('%').trim().parse().ok()?,
+        _ => return None,
+    };
+    let inset = SpacingTokens::SLIDER_HIT_TARGET * 0.5;
+    if !value.is_finite() || range.max <= range.min || track.width <= inset * 2.0 {
+        return None;
+    }
+    let ratio = ((value - range.min) / (range.max - range.min)).clamp(0.0, 1.0);
+    Some(track.x + inset + ratio as f32 * (track.width - inset * 2.0))
+}
+
+pub(crate) fn restore_uia_focus(store: &mut UiaTreeStore, focus: Option<u64>) {
+    if let Some(mut node) = focus
+        .and_then(|id| store.get(id))
+        .filter(|node| node.is_enabled && !node.is_offscreen && node.is_keyboard_focusable)
+        .cloned()
+    {
+        node.has_keyboard_focus = true;
+        store.set_focus(Some(node.id));
+        store.upsert(node);
+    }
+}
+
+fn sync_uia_from_hwnd<V: NativeView + ?Sized>(host: &WindowHost, state: &SharedViewState<V>) {
     let Some(frame) = state.last_frame.as_ref() else {
         return;
     };
@@ -828,6 +1487,7 @@ fn sync_uia_from_hwnd<V: NativeView>(host: &WindowHost, state: &SharedViewState<
     };
     if let Ok(mut store) = host.uia_store().lock() {
         frame.sync_uia_store(&mut store, state.ctx.spec, origin, state.ctx.dpi);
+        restore_uia_focus(&mut store, state.uia_focus);
     }
 }
 
@@ -852,14 +1512,26 @@ impl<V: NativeView> core::fmt::Debug for NativeViewWindow<V> {
 impl<V: NativeView> NativeViewWindow<V> {
     /// Constructs a dormant window wrapper with ZERO Win32 HWND or GPU allocations.
     pub fn new(view: V, ctx: ViewContext) -> Self {
+        let allowed = animations_allowed_for(ctx.reduced_motion);
         Self {
             shared: Arc::new(Mutex::new(SharedViewState {
                 view,
                 ctx,
                 actions: Vec::new(),
+                uia_queue: Arc::new(Mutex::new(Vec::new())),
+                uia_handler_bound: false,
+                uia_focus: None,
                 last_frame: None,
                 surface_active: false,
                 visible: false,
+                motion: MotionEngine::new(allowed),
+                transition: WindowTransitionState::identity(NATIVE_TRANSITION_NODE_ID),
+                enter_needs_rebase: false,
+                pending_close: false,
+                theme_dirty: false,
+            caret_blink_deadline: None,
+            last_scrollbar_track: None,
+            scrollbar_hovered: false,
             })),
             hwnd: None,
         }
@@ -867,6 +1539,13 @@ impl<V: NativeView> NativeViewWindow<V> {
 
     pub fn is_visible(&self) -> bool {
         self.shared.lock().ok().is_some_and(|s| s.visible)
+    }
+
+    pub fn is_exiting(&self) -> bool {
+        self.shared
+            .lock()
+            .ok()
+            .is_some_and(|s| s.transition.is_exiting)
     }
 
     pub fn has_hwnd(&self) -> bool {
@@ -887,8 +1566,36 @@ impl<V: NativeView> NativeViewWindow<V> {
     }
 
     pub fn with_view_mut<R>(&self, f: impl FnOnce(&mut V) -> R) -> R {
-        let mut state = self.shared.lock().expect("view state mutex poisoned");
-        f(&mut state.view)
+        let (result, motion_action) = {
+            let mut state = self.shared.lock().expect("view state mutex poisoned");
+            let result = f(&mut state.view);
+            let motion_action = if let Some(hwnd) = self.hwnd.filter(|h| !h.is_invalid()) {
+                if state.visible || state.transition.is_exiting {
+                    let now = Instant::now();
+                    match state.next_motion_deadline(now) {
+                        Some(dl) => {
+                            let wait_ms =
+                                dl.saturating_duration_since(now).as_millis().clamp(1, 500) as u32;
+                            Some((hwnd, Some(wait_ms)))
+                        }
+                        None => Some((hwnd, None)),
+                    }
+                } else {
+                    Some((hwnd, None))
+                }
+            } else {
+                None
+            };
+            (result, motion_action)
+        };
+        if let Some((hwnd, wait_ms)) = motion_action {
+            if let Some(ms) = wait_ms {
+                let _ = request_motion_tick_for_hwnd(hwnd, ms);
+            } else {
+                disarm_motion_timer_for_hwnd(hwnd);
+            }
+        }
+        result
     }
 
     pub fn invalidate(&self) {
@@ -899,23 +1606,173 @@ impl<V: NativeView> NativeViewWindow<V> {
         }
     }
 
-    pub fn set_context(&self, ctx: ViewContext) {
-        if let Ok(mut state) = self.shared.lock() {
-            state.ctx = ctx;
+    /// Resizes content-sized Group-1 windows (e.g., `Battery.Window` when off-UI health
+    /// details arrive, or `Diagnostics.Window` when expanders toggle) without stealing focus.
+    pub fn sync_height_to_content(&self) {
+        self.sync_height_internal(false);
+    }
+
+    /// Resizes a content-sized window and recenters it inside its monitor work area
+    /// (used for initial population so periodic refreshes never move a user-dragged window).
+    pub fn sync_height_to_content_centered(&self) {
+        self.sync_height_internal(true);
+    }
+
+    fn sync_height_internal(&self, recenter: bool) {
+        let Some(hwnd) = self.hwnd.filter(|h| !h.is_invalid()) else {
+            return;
+        };
+        let mut client = RECT::default();
+        // SAFETY: Queries actual live client size of our owned HWND so a preceding
+        // `WM_PAINT` that cached the new desired `last_frame.window_size` never
+        // suppresses `SetWindowPos`.
+        let actual_px = unsafe {
+            GetClientRect(hwnd, &mut client)
+                .ok()
+                .map(|()| (client.right - client.left, client.bottom - client.top))
+        };
+        let work = monitor_work_area_for_window(hwnd).or_else(primary_work_area);
+        let (target_px, is_toast) = {
+            let mut state = match self.shared.lock() {
+                Ok(s) => s,
+                Err(_) => return,
+            };
+            let spec = state.ctx.spec;
+            if spec.size_policy == crate::window_specs::SizePolicy::FixedViewport {
+                return;
+            }
+            let max_h = work
+                .map(|w| work_area_max_dip(w, state.ctx.dpi, 16.0).height)
+                .unwrap_or(900.0);
+            state.ctx.max_work_height_dip = max_h;
+            let frame = state.view.build_frame(&state.ctx, max_h);
+            let target = frame.window_size;
+            let target_px = state.ctx.dpi.dip_to_px_size(target);
+            let (cur_w, cur_h) = actual_px.unwrap_or_else(|| {
+                let prev = state
+                    .last_frame
+                    .as_ref()
+                    .map(|f| state.ctx.dpi.dip_to_px_size(f.window_size))
+                    .unwrap_or(target_px);
+                (prev.width, prev.height)
+            });
+            state.last_frame = Some(frame);
+            if !recenter
+                && (target_px.height - cur_h).abs() <= 1
+                && (target_px.width - cur_w).abs() <= 1
+            {
+                return;
+            }
+            (target_px, spec.id == WindowSurfaceId::ModeToast)
+        };
+        if is_toast && let Some(w) = work {
+            let pos = crate::views::ModeToastView::bottom_center_position_px(target_px, w);
+            // SAFETY: Resizes and anchors owned ModeToast at bottom-center without activation.
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    pos.x,
+                    pos.y,
+                    target_px.width.max(1),
+                    target_px.height.max(1),
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        } else if recenter && let Some(w) = work {
+            let pos = center_in_work_area(target_px, w);
+            // SAFETY: Resizes and recenters owned window inside clamped monitor work area.
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    pos.x,
+                    pos.y,
+                    target_px.width.max(1),
+                    target_px.height.max(1),
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        } else {
+            // SAFETY: Resizes owned window in place without activating or changing Z-order.
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    0,
+                    0,
+                    target_px.width.max(1),
+                    target_px.height.max(1),
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
         }
-        if let Some(hwnd) = self.hwnd
-            && !hwnd.is_invalid()
-        {
-            invalidate_all(hwnd);
+        invalidate_all(hwnd);
+    }
+
+    pub fn set_reduced_motion(&self, reduced: bool) {
+        let (hide_now, snap, idle) = {
+            let Ok(mut state) = self.shared.lock() else {
+                return;
+            };
+            let state = &mut *state;
+            state.ctx.reduced_motion = reduced;
+            state.sync_animations_allowed();
+            let snap = !state.motion.animations_allowed();
+            let hide_now = snap && state.transition.is_exiting;
+            if hide_now {
+                state.mark_hidden();
+                if std::mem::take(&mut state.pending_close) {
+                    let id = state.view.surface_id();
+                    state.actions.push(ViewAction::CloseWindow(id));
+                }
+            } else if snap {
+                state.enter_needs_rebase = false;
+                state.transition.cancel(&mut state.motion);
+            }
+            (
+                hide_now,
+                snap,
+                snap && state.next_motion_deadline(Instant::now()).is_none(),
+            )
+        };
+        if let Some(hwnd) = self.hwnd.filter(|h| !h.is_invalid()) {
+            if idle {
+                disarm_motion_timer_for_hwnd(hwnd);
+            }
+            if hide_now {
+                // SAFETY: Immediately hides the owned window and triggers surface release.
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
+            } else {
+                if snap {
+                    set_transition_opacity_for_hwnd(hwnd, 1.0);
+                }
+                invalidate_all(hwnd);
+            }
         }
     }
 
+    pub fn set_context(&self, mut ctx: ViewContext) {
+        let reduced = ctx.reduced_motion;
+        if let Ok(mut state) = self.shared.lock() {
+            if self.hwnd.is_some() {
+                ctx.dpi = state.ctx.dpi;
+                ctx.max_work_height_dip = state.ctx.max_work_height_dip;
+            }
+            state.ctx = ctx;
+            state.theme_dirty = true;
+        }
+        self.set_reduced_motion(reduced);
+    }
+
     pub fn drain_actions(&self) -> Vec<ViewAction> {
-        self.shared
-            .lock()
-            .ok()
-            .map(|mut s| std::mem::take(&mut s.actions))
-            .unwrap_or_default()
+        let Ok(mut state) = self.shared.lock() else {
+            return Vec::new();
+        };
+        let state: &mut SharedViewState<dyn NativeView> = &mut *state;
+        state.drain_actions(self.hwnd)
     }
 
     /// Lazily constructs the native Win32 window (software D2D baseline) and shows it.
@@ -944,11 +1801,12 @@ impl<V: NativeView> NativeViewWindow<V> {
                     show_in_taskbar: spec.show_in_taskbar,
                     topmost: spec.id == WindowSurfaceId::ModeToast,
                 };
+                state.theme_dirty = false;
                 state.last_frame = Some(init_frame);
                 (cfg, spec.activates_on_show)
             };
             let handler = Box::new(NativeViewHandler {
-                shared: Arc::clone(&self.shared),
+                shared: self.shared.clone(),
             });
             let Some(hwnd) = create_window(config, RendererBackendMode::Software, handler) else {
                 return false;
@@ -956,6 +1814,7 @@ impl<V: NativeView> NativeViewWindow<V> {
             if let Some(work) = monitor_work_area_for_window(hwnd).or_else(primary_work_area)
                 && let Ok(state) = self.shared.lock()
             {
+                let is_toast = state.ctx.spec.id == WindowSurfaceId::ModeToast;
                 let px = state.ctx.dpi.dip_to_px_size(
                     state
                         .last_frame
@@ -968,102 +1827,149 @@ impl<V: NativeView> NativeViewWindow<V> {
                                 .window_size
                         }),
                 );
-                let pos = center_in_work_area(px, work);
+                drop(state);
+                let pos = if is_toast {
+                    crate::views::ModeToastView::bottom_center_position_px(px, work)
+                } else {
+                    center_in_work_area(px, work)
+                };
                 // SAFETY: Positions owned window centered inside clamped monitor work area.
                 unsafe {
-                    let _ = preysense_platform::windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
+                    let _ = SetWindowPos(
                         hwnd,
                         None,
                         pos.x,
                         pos.y,
                         px.width.max(1),
                         px.height.max(1),
-                        preysense_platform::windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
-                            | preysense_platform::windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
                     );
                 }
             }
-            // SAFETY: Shows window with `SW_SHOW` or `SW_SHOWNOACTIVATE` matching `WindowSurfaceSpec`.
-            unsafe {
-                let cmd = if activates {
-                    preysense_platform::windows::Win32::UI::WindowsAndMessaging::SW_SHOW
-                } else {
-                    preysense_platform::windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE
-                };
-                let _ = preysense_platform::windows::Win32::UI::WindowsAndMessaging::ShowWindow(
-                    hwnd, cmd,
-                );
+            let (is_toast, start_alpha, needs_tick) = self
+                .shared
+                .lock()
+                .ok()
+                .map(|mut state| {
+                    let is_toast = state.ctx.spec.id == WindowSurfaceId::ModeToast;
+                    let needs_tick = state.prepare_show(Instant::now());
+                    (is_toast, state.transition.window_alpha, needs_tick)
+                })
+                .unwrap_or((false, 1.0, false));
+            if !is_toast {
+                set_transition_opacity_for_hwnd(hwnd, start_alpha);
+            }
+            if activates {
+                bring_window_to_foreground(hwnd);
+            } else {
+                // SAFETY: Shows owned window without activating foreground focus.
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                }
             }
             self.hwnd = Some(hwnd);
-            if let Ok(mut state) = self.shared.lock() {
-                state.visible = true;
-            }
             invalidate_all(hwnd);
+            // Paint the first frame immediately instead of waiting for post-show startup work.
+            // SAFETY: Triggers synchronous `WM_PAINT` on our owned, just-shown window.
+            unsafe {
+                let _ = UpdateWindow(hwnd);
+            }
+            if needs_tick {
+                let _ = request_motion_tick_for_hwnd(hwnd, 16);
+            }
             return true;
         }
 
         if let Some(hwnd) = self.hwnd
             && !hwnd.is_invalid()
         {
-            let activates = self
-                .shared
-                .lock()
-                .ok()
-                .is_none_or(|s| s.ctx.spec.activates_on_show);
-            // SAFETY: Re-shows existing owned window handle.
-            unsafe {
-                let cmd = if activates {
-                    preysense_platform::windows::Win32::UI::WindowsAndMessaging::SW_SHOW
-                } else {
-                    preysense_platform::windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE
+            let (theme_update, activates, is_toast, start_alpha, needs_tick) = {
+                let Ok(mut state) = self.shared.lock() else {
+                    return false;
                 };
-                let _ = preysense_platform::windows::Win32::UI::WindowsAndMessaging::ShowWindow(
-                    hwnd, cmd,
-                );
+                let theme_update = std::mem::take(&mut state.theme_dirty).then(|| {
+                    (
+                        state.ctx.theme.window_shell_bg.with_alpha(255),
+                        state.ctx.theme.is_light,
+                        state.ctx.backdrop_mode(),
+                    )
+                });
+                let needs_tick = state.prepare_show(Instant::now());
+                (
+                    theme_update,
+                    state.ctx.spec.activates_on_show,
+                    state.ctx.spec.id == WindowSurfaceId::ModeToast,
+                    state.transition.window_alpha,
+                    needs_tick,
+                )
+            };
+            if let Some((bg, is_light, backdrop)) = theme_update {
+                set_theme_for_hwnd(hwnd, bg, is_light, backdrop);
             }
-            if let Ok(mut state) = self.shared.lock() {
-                state.visible = true;
+            if !is_toast {
+                set_transition_opacity_for_hwnd(hwnd, start_alpha);
+            }
+            if activates {
+                bring_window_to_foreground(hwnd);
+            } else {
+                // SAFETY: Re-shows owned window without activating foreground focus.
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                }
             }
             invalidate_all(hwnd);
+            if needs_tick {
+                let _ = request_motion_tick_for_hwnd(hwnd, 16);
+            }
             true
         } else {
             false
         }
     }
 
-    /// Hides the window and destroys all GPU/Direct2D surfaces (zero graphics retained).
+    /// Starts the smooth `120 ms` exit transition when animations are allowed, releasing
+    /// GPU/Direct2D surfaces once exit completes (or immediately under reduced motion).
     pub fn hide(&mut self) {
-        if let Some(hwnd) = self.hwnd
-            && !hwnd.is_invalid()
-        {
-            // SAFETY: `SW_HIDE` triggers `WM_SHOWWINDOW(false)` which releases D2D surfaces.
-            unsafe {
-                let _ = preysense_platform::windows::Win32::UI::WindowsAndMessaging::ShowWindow(
-                    hwnd,
-                    preysense_platform::windows::Win32::UI::WindowsAndMessaging::SW_HIDE,
-                );
+        let hwnd_opt = self.hwnd.filter(|h| !h.is_invalid());
+        let minimized = hwnd_opt.is_some_and(is_window_minimized);
+        let animate = self
+            .shared
+            .lock()
+            .ok()
+            .is_some_and(|mut s| s.request_hide(hwnd_opt.is_some(), minimized, Instant::now()));
+        if let Some(hwnd) = hwnd_opt {
+            if animate {
+                invalidate_all(hwnd);
+                let _ = request_motion_tick_for_hwnd(hwnd, 16);
+            } else {
+                disarm_motion_timer_for_hwnd(hwnd);
+                // SAFETY: `SW_HIDE` triggers `WM_SHOWWINDOW(false)` which releases D2D surfaces.
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
             }
-        }
-        if let Ok(mut state) = self.shared.lock() {
-            state.surface_active = false;
-            state.visible = false;
         }
     }
 
-    /// Destroys the native window handle and releases all graphics/DWrite resources.
+    /// Immediately cancels any transition, destroys the native window handle, and releases
+    /// all graphics/DWrite resources.
     pub fn close(&mut self) {
         if let Some(hwnd) = self.hwnd.take()
             && !hwnd.is_invalid()
         {
+            disarm_motion_timer_for_hwnd(hwnd);
             // SAFETY: Destroys owned window handle; `WM_NCDESTROY` frees all D2D resources.
             unsafe {
                 let _ = DestroyWindow(hwnd);
             }
         }
         if let Ok(mut state) = self.shared.lock() {
-            state.surface_active = false;
+            let state = &mut *state;
+            state.pending_close = false;
             state.last_frame = None;
-            state.visible = false;
+            state.uia_handler_bound = false;
+            state.uia_queue = Arc::new(Mutex::new(Vec::new()));
+            state.mark_hidden();
         }
     }
 }
@@ -1210,11 +2116,26 @@ pub fn draw_telemetry_pill(
     fg_override: Option<Rgba>,
     ctx: &ViewContext,
 ) -> Result<(), RenderError> {
-    canvas.fill_rounded_rect(
+    draw_telemetry_pill_with_bg(
+        canvas,
         rect,
-        RadiiTokens::TELEMETRY_PILL,
+        text,
+        fg_override,
         ctx.theme.elevated_card_bg,
-    )?;
+        ctx,
+    )
+}
+
+/// Draws a telemetry pill with an explicit background color (e.g. when its parent card is hovered).
+pub fn draw_telemetry_pill_with_bg(
+    canvas: &mut Canvas<'_>,
+    rect: DipRect,
+    text: &str,
+    fg_override: Option<Rgba>,
+    bg: Rgba,
+    ctx: &ViewContext,
+) -> Result<(), RenderError> {
+    canvas.fill_rounded_rect(rect, RadiiTokens::TELEMETRY_PILL, bg)?;
     let fmt = TextFormatKey::new(
         TypographyTokens::FONT_FAMILY,
         TypographyTokens::FONT_SIZE_CONTROL,
@@ -1274,20 +2195,67 @@ pub fn draw_capability_badge(
     canvas.draw_text(label, rect, &fmt, fg, None)
 }
 
-/// Draws a quiet auto-scrollbar along the right edge of `viewport` when content overflows.
+/// Draws a quiet auto-scrollbar centered inside the 14 DIP right gutter between
+/// cards and the window edge when content overflows.
+pub(super) fn scrollbar_track(viewport: DipRect) -> DipRect {
+    DipRect::new(
+        viewport.right() - 11.0,
+        viewport.y + 4.0,
+        8.0,
+        (viewport.height - 8.0).max(0.0),
+    )
+}
+
+pub(crate) const SHARED_SCROLLBAR_NODE_ID: u64 = 0xFFFF_FFFE_0000_0003;
+
+std::thread_local! {
+    static ACTIVE_SCROLLBAR_EXPAND: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+    static DRAWN_SCROLLBAR_TRACK: std::cell::Cell<Option<DipRect>> = const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn begin_scrollbar_frame(expand: f32) {
+    ACTIVE_SCROLLBAR_EXPAND.with(|s| s.set(expand.clamp(0.0, 1.0)));
+    DRAWN_SCROLLBAR_TRACK.with(|s| s.set(None));
+}
+
+pub(crate) fn active_scrollbar_expand() -> f32 {
+    ACTIVE_SCROLLBAR_EXPAND.with(std::cell::Cell::get)
+}
+
+pub(crate) fn record_scrollbar_track(track: DipRect) {
+    DRAWN_SCROLLBAR_TRACK.with(|s| s.set(Some(track)));
+}
+
+pub(crate) fn take_scrollbar_track() -> Option<DipRect> {
+    ACTIVE_SCROLLBAR_EXPAND.with(|s| s.set(0.0));
+    DRAWN_SCROLLBAR_TRACK.with(|s| s.replace(None))
+}
+
+pub(crate) fn scrollbar_expand_value(motion: &MotionEngine, node_id: u64, hovered: bool) -> f32 {
+    let resting = if hovered { 1.0 } else { 0.0 };
+    if !motion.animations_allowed() {
+        return resting;
+    }
+    motion
+        .current_float(preysense_ui::motion::TrackKey::new(
+            node_id,
+            preysense_ui::motion::AnimatedProperty::Progress,
+        ))
+        .unwrap_or(resting)
+        .clamp(0.0, 1.0)
+}
+
 pub fn draw_scrollbar_if_needed(
     canvas: &mut Canvas<'_>,
     viewport: DipRect,
     scroll: ScrollViewState,
     ctx: &ViewContext,
 ) -> Result<(), RenderError> {
-    let track = DipRect::new(
-        viewport.right() - 8.0,
-        viewport.y + 4.0,
-        8.0,
-        (viewport.height - 8.0).max(0.0),
-    );
-    scroll.draw_scrollbar(canvas, track, &ctx.theme, false, false)
+    let track = scrollbar_track(viewport);
+    if scroll.max_scroll() > 0.5 {
+        record_scrollbar_track(track);
+    }
+    scroll.draw_scrollbar_with_expand(canvas, track, &ctx.theme, false, active_scrollbar_expand())
 }
 
 /// Draws wrapped body/caption text inside `rect`.
@@ -1320,8 +2288,28 @@ pub fn estimate_wrapped_lines(text: &str, width_dip: f32, avg_char_dip: f32) -> 
     let chars_per_line = (width_dip / avg_char_dip.max(4.0)).floor().max(1.0) as usize;
     let mut lines = 0usize;
     for para in text.split('\n') {
-        let count = para.chars().count().max(1);
-        lines += count.div_ceil(chars_per_line);
+        let weighted_len: usize = para
+            .chars()
+            .map(|ch| {
+                let code = ch as u32;
+                if matches!(
+                    code,
+                    0x1100..=0x115F
+                        | 0x2E80..=0xA4CF
+                        | 0xAC00..=0xD7A3
+                        | 0xF900..=0xFAFF
+                        | 0xFE10..=0xFE6F
+                        | 0xFF00..=0xFF60
+                        | 0xFFE0..=0xFFE6
+                        | 0x20000..=0x2FFFD
+                ) {
+                    2
+                } else {
+                    1
+                }
+            })
+            .sum();
+        lines += weighted_len.max(1).div_ceil(chars_per_line);
     }
     lines.max(1)
 }
@@ -1333,8 +2321,7 @@ pub fn draw_color_swatch(
     color: Rgba,
     ctx: &ViewContext,
 ) -> Result<(), RenderError> {
-    canvas.fill_rounded_rect(rect, 3.0, color)?;
-    canvas.stroke_rounded_rect(rect, 3.0, ctx.theme.border_main, 1.0)
+    preysense_ui::controls::draw_color_swatch(canvas, rect, color, 3.0, &ctx.theme)
 }
 
 /// Helper to create a standard close-button `ControlRecord` matching `WindowTitleBar`.
@@ -1358,4 +2345,323 @@ pub fn footer_rect_for_window(win_size: DipSize) -> DipRect {
         (win_size.width - m.horizontal()).max(0.0),
         fh,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use preysense_ui::motion::DURATION_WINDOW_EXIT;
+    use std::time::Duration;
+
+    struct DummyView;
+
+    impl NativeView for DummyView {
+        fn surface_id(&self) -> WindowSurfaceId {
+            WindowSurfaceId::Settings
+        }
+        fn title(&self, _ctx: &ViewContext) -> String {
+            "Dummy".into()
+        }
+        fn build_frame(&self, _ctx: &ViewContext, _max_h: f32) -> ViewFrame {
+            ViewFrame::empty(DipSize::new(400.0, 300.0), "Dummy")
+        }
+        fn paint(
+            &self,
+            _canvas: &mut Canvas<'_>,
+            _frame: &ViewFrame,
+            _ctx: &ViewContext,
+        ) -> Result<(), RenderError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn native_view_state_handles_interruptible_enter_exit_and_reduced_motion() {
+        let ctx = ViewContext::new(
+            WindowSurfaceId::Settings,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        let mut state = SharedViewState {
+            view: DummyView,
+            ctx,
+            actions: Vec::new(),
+            last_frame: None,
+            surface_active: true,
+            visible: false,
+            motion: MotionEngine::new(true),
+            transition: WindowTransitionState::identity(NATIVE_TRANSITION_NODE_ID),
+            enter_needs_rebase: false,
+            pending_close: false,
+            theme_dirty: false,
+            caret_blink_deadline: None,
+            last_scrollbar_track: None,
+            scrollbar_hovered: false,
+            uia_queue: Arc::new(Mutex::new(Vec::new())),
+            uia_handler_bound: false,
+            uia_focus: None,
+        };
+        let t0 = Instant::now();
+
+        // Show starts the fast StrongEaseOut enter transition and requests rebase on first paint.
+        assert!(state.prepare_show(t0));
+        assert!(state.visible);
+        assert!(state.enter_needs_rebase);
+        assert_eq!(state.transition.opacity, 1.0);
+        assert_eq!(
+            state.transition.window_alpha,
+            WindowTransitionState::ENTER_START_ALPHA
+        );
+        assert_eq!(state.transition.scale, WindowTransitionState::ENTER_SCALE);
+        assert_eq!(
+            state.transition.offset_y,
+            WindowTransitionState::ENTER_OFFSET_Y
+        );
+        assert!(!state.motion.is_idle());
+
+        // Hide starts the 120ms exit transition and clears any pending enter rebase.
+        let t1 = t0 + Duration::from_millis(20);
+        assert!(state.request_hide(true, false, t1));
+        assert!(!state.enter_needs_rebase);
+        assert!(!state.visible);
+        assert!(state.transition.is_exiting);
+        let (changed, exit_done) = state.tick_transition(t1 + Duration::from_millis(40));
+        assert!(changed && !exit_done);
+        assert!(state.transition.offset_y > 0.0);
+
+        // Re-showing during exit interrupts seamlessly from current state and clears pending close.
+        state.pending_close = true;
+        let t2 = t1 + Duration::from_millis(40);
+        let mid_alpha = state.transition.window_alpha;
+        assert!(state.prepare_show(t2));
+        assert!(state.visible);
+        assert!(!state.transition.is_exiting);
+        assert!(!state.enter_needs_rebase);
+        assert!(!state.pending_close);
+        assert_eq!(state.transition.window_alpha, mid_alpha);
+        assert!(
+            !state
+                .tick_transition(t2 + preysense_ui::motion::DURATION_WINDOW_ENTER)
+                .1
+        );
+        assert!(state.transition.is_identity());
+        assert!(state.motion.is_idle());
+        assert!(!state.prepare_show(t2 + Duration::from_millis(200)));
+        assert!(state.transition.is_identity());
+
+        // Completing exit sets exit_finished after 120ms.
+        let t3 = t2 + Duration::from_millis(250);
+        assert!(state.request_hide(true, false, t3));
+        assert!(!state.tick_transition(t3 + Duration::from_millis(60)).1);
+        assert!(state.tick_transition(t3 + DURATION_WINDOW_EXIT).1);
+        assert!(state.motion.is_idle());
+
+        // Reduced motion disables deferred hide and snaps immediately.
+        state.visible = true;
+        state.ctx.reduced_motion = true;
+        assert!(!state.request_hide(true, false, t3));
+        assert!(!state.visible);
+        assert!(!state.transition.is_exiting);
+        assert!(state.motion.is_idle());
+    }
+
+    #[test]
+    fn native_view_window_reduced_motion_snaps_and_leaves_no_timer() {
+        let mut ctx = ViewContext::new(
+            WindowSurfaceId::Settings,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        ctx.reduced_motion = true;
+        let mut win = NativeViewWindow::new(DummyView, ctx);
+        assert!(win.show());
+        let hwnd = win.hwnd().expect("hwnd created");
+        assert!(win.is_visible());
+        assert!(!win.is_exiting());
+        assert!(!preysense_ui::window::is_motion_timer_armed_for_hwnd(hwnd));
+
+        win.hide();
+        assert!(!win.is_visible());
+        assert!(!win.is_exiting());
+        assert!(!win.has_graphics_surface());
+        assert!(!preysense_ui::window::is_motion_timer_armed_for_hwnd(hwnd));
+        win.close();
+    }
+
+    #[test]
+    fn native_view_title_bar_drag_excludes_close_button_body_and_toast() {
+        let ctx = ViewContext::new(
+            WindowSurfaceId::Diagnostics,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        let mut frame = ViewFrame::empty(DipSize::new(620.0, 400.0), "Diagnostics");
+        frame
+            .controls
+            .push(title_bar_close_record(1, frame.title_bar_rect, &ctx));
+        let handler = NativeViewHandler {
+            shared: Arc::new(Mutex::new(SharedViewState {
+                view: DummyView,
+                ctx,
+                actions: Vec::new(),
+                last_frame: Some(frame),
+                surface_active: false,
+                visible: true,
+                motion: MotionEngine::new(false),
+                transition: WindowTransitionState::identity(NATIVE_TRANSITION_NODE_ID),
+                enter_needs_rebase: false,
+                pending_close: false,
+                theme_dirty: false,
+            caret_blink_deadline: None,
+                last_scrollbar_track: None,
+                scrollbar_hovered: false,
+                uia_queue: Arc::new(Mutex::new(Vec::new())),
+                uia_handler_bound: false,
+                uia_focus: None,
+            })),
+        };
+        assert!(handler.is_title_bar_drag_hit(DipPoint::new(100.0, 12.0)));
+        assert!(!handler.is_title_bar_drag_hit(DipPoint::new(605.0, 12.0)));
+        assert!(!handler.is_title_bar_drag_hit(DipPoint::new(100.0, 80.0)));
+
+        let toast_ctx = ViewContext::new(
+            WindowSurfaceId::ModeToast,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        let toast_handler = NativeViewHandler {
+            shared: Arc::new(Mutex::new(SharedViewState {
+                view: DummyView,
+                ctx: toast_ctx,
+                actions: Vec::new(),
+                last_frame: None,
+                surface_active: false,
+                visible: true,
+                motion: MotionEngine::new(false),
+                transition: WindowTransitionState::identity(NATIVE_TRANSITION_NODE_ID),
+                enter_needs_rebase: false,
+                pending_close: false,
+                theme_dirty: false,
+            caret_blink_deadline: None,
+                last_scrollbar_track: None,
+                scrollbar_hovered: false,
+                uia_queue: Arc::new(Mutex::new(Vec::new())),
+                uia_handler_bound: false,
+                uia_focus: None,
+            })),
+        };
+        assert!(!toast_handler.is_title_bar_drag_hit(DipPoint::new(20.0, 12.0)));
+    }
+
+    #[test]
+    fn scrollbar_track_is_centered_in_right_gutter_without_touching_card_or_window_edge() {
+        let viewport = DipRect::new(0.0, 32.0, 620.0, 400.0);
+        let card_right = viewport.right() - 14.0;
+        let track = scrollbar_track(viewport);
+        assert_eq!(track.width, 8.0);
+        assert_eq!(track.center_x(), (card_right + viewport.right()) * 0.5);
+        assert!(track.x > card_right);
+        assert!(track.right() < viewport.right());
+    }
+
+    #[test]
+    fn shared_scrollbar_hover_motion_records_track_animates_expand_and_settles_idle() {
+        begin_scrollbar_frame(0.0);
+        let track = DipRect::new(609.0, 36.0, 8.0, 392.0);
+        record_scrollbar_track(track);
+        assert_eq!(take_scrollbar_track(), Some(track));
+        assert_eq!(take_scrollbar_track(), None);
+
+        let mut motion = MotionEngine::new(true);
+        let t0 = Instant::now();
+        ScrollViewState::sync_scrollbar_expand(&mut motion, SHARED_SCROLLBAR_NODE_ID, true, t0);
+        assert!(motion.has_active_for_node(SHARED_SCROLLBAR_NODE_ID));
+        let _ = motion.tick(t0 + std::time::Duration::from_millis(60));
+        let mid = scrollbar_expand_value(&motion, SHARED_SCROLLBAR_NODE_ID, true);
+        assert!(mid > 0.3 && mid < 1.0);
+        let _ = motion.tick(t0 + preysense_ui::motion::DURATION_HOVER);
+        assert_eq!(scrollbar_expand_value(&motion, SHARED_SCROLLBAR_NODE_ID, true), 1.0);
+        assert!(motion.is_idle());
+
+        motion.set_animations_allowed(false);
+        ScrollViewState::sync_scrollbar_expand(
+            &mut motion,
+            SHARED_SCROLLBAR_NODE_ID,
+            false,
+            t0 + std::time::Duration::from_millis(200),
+        );
+        assert_eq!(scrollbar_expand_value(&motion, SHARED_SCROLLBAR_NODE_ID, false), 0.0);
+        assert!(motion.is_idle());
+    }
+
+    #[test]
+    fn sync_height_to_content_resizes_hwnd_even_when_last_frame_is_already_new_size() {
+        struct GrowableView(Arc<Mutex<f32>>);
+        impl NativeView for GrowableView {
+            fn surface_id(&self) -> WindowSurfaceId {
+                WindowSurfaceId::Diagnostics
+            }
+            fn title(&self, _ctx: &ViewContext) -> String {
+                "Grow".into()
+            }
+            fn build_frame(&self, _ctx: &ViewContext, _max_h: f32) -> ViewFrame {
+                let h = *self.0.lock().unwrap();
+                ViewFrame::empty(DipSize::new(620.0, h), "Grow")
+            }
+            fn paint(
+                &self,
+                _canvas: &mut Canvas<'_>,
+                _frame: &ViewFrame,
+                _ctx: &ViewContext,
+            ) -> Result<(), RenderError> {
+                Ok(())
+            }
+        }
+
+        let height = Arc::new(Mutex::new(300.0_f32));
+        let mut ctx = ViewContext::new(
+            WindowSurfaceId::Diagnostics,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        ctx.reduced_motion = true;
+        let mut win = NativeViewWindow::new(GrowableView(Arc::clone(&height)), ctx);
+        assert!(win.show());
+        let hwnd = win.hwnd().expect("hwnd created");
+
+        *height.lock().unwrap() = 460.0;
+        // Simulate WM_PAINT having already stored the desired 460 DIP frame before
+        // sync_height_to_content() runs.
+        {
+            let mut st = win.shared.lock().unwrap();
+            let frame = st.view.build_frame(&st.ctx, st.ctx.max_work_height_dip);
+            st.last_frame = Some(frame);
+        }
+        win.sync_height_to_content();
+        let mut rect = RECT::default();
+        // SAFETY: Valid owned HWND.
+        assert!(unsafe { GetClientRect(hwnd, &mut rect).is_ok() });
+        let dpi = preysense_ui::dpi::dpi_for_window(hwnd);
+        let expected_h = dpi.dip_to_px_y(460.0);
+        assert!(
+            ((rect.bottom - rect.top) - expected_h).abs() <= 2,
+            "expected resized height {expected_h}px, got {}px",
+            rect.bottom - rect.top
+        );
+        win.close();
+    }
+
+    #[test]
+    fn cursor_for_control_maps_buttons_dropdowns_and_edits() {
+        assert_eq!(cursor_for_control(UiaControlKind::Button, true), CursorKind::Hand);
+        assert_eq!(cursor_for_control(UiaControlKind::ComboBox, true), CursorKind::Hand);
+        assert_eq!(cursor_for_control(UiaControlKind::ListItem, true), CursorKind::Hand);
+        assert_eq!(cursor_for_control(UiaControlKind::Edit, true), CursorKind::IBeam);
+        assert_eq!(cursor_for_control(UiaControlKind::PasswordEdit, true), CursorKind::IBeam);
+        assert_eq!(cursor_for_control(UiaControlKind::Text, true), CursorKind::Arrow);
+        assert_eq!(cursor_for_control(UiaControlKind::Group, true), CursorKind::Arrow);
+        assert_eq!(cursor_for_control(UiaControlKind::Button, false), CursorKind::Arrow);
+        assert_eq!(cursor_for_control(UiaControlKind::ComboBox, false), CursorKind::Arrow);
+        assert_eq!(cursor_for_control(UiaControlKind::Edit, false), CursorKind::Arrow);
+    }
 }

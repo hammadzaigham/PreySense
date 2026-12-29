@@ -23,6 +23,7 @@ pub mod overlay_settings;
 pub mod quick_gaming;
 pub mod secondary_device_preview;
 pub mod tuning_settings;
+pub mod tuning_workspace;
 
 pub use artwork_cache::{
     DecodedPortraitBitmap, PortraitArtworkCache, PortraitBitmapDecoder, WicBitmapDecoder,
@@ -43,7 +44,8 @@ pub use game_config::{GameConfigTab, GameConfigView};
 pub use game_discovery::{DiscoveryCandidate, GameDiscoveryView};
 pub use games::{GamesLibraryView, LibraryGameEntry};
 pub use host::{
-    HwViewWindow, clamp_hw_window_size, hit_test_title_bar_close, title_bar_close_rect,
+    HwViewWindow, clamp_hw_window_size, clamp_hw_window_size_to_work, hit_test_title_bar_close,
+    title_bar_close_rect,
 };
 pub use keyboard::KeyboardLightingView;
 pub use light_bar_artwork::{
@@ -54,7 +56,7 @@ pub use lighting_settings::LightingSettingsView;
 pub use metrics::{
     FormattedLivePower, LivePowerSnapshot, MetricsTab, MetricsView, OverlayHudFlags,
 };
-pub use mode_settings::{ModeSettingsView, TAU_STOPS_SECONDS};
+pub use mode_settings::ModeSettingsView;
 pub use native_ec_stage_editor::{
     NativeEcStageEditorView, NativeStageFirmwareProfile, StageFieldPermissions,
 };
@@ -66,6 +68,7 @@ pub use secondary_device_preview::{
     SecondaryPreviewEffectKind,
 };
 pub use tuning_settings::TuningSettingsView;
+pub use tuning_workspace::TuningWorkspace;
 
 #[cfg(test)]
 mod tests {
@@ -89,9 +92,9 @@ mod tests {
     fn all_13_hw_views_match_window_specs_taskbar_automation_and_7_locales() {
         let views: Vec<SurfaceCheck> = vec![
             SurfaceCheck {
-                view: Box::new(ModeSettingsView::new()),
+                view: Box::new(TuningWorkspace::new()),
                 id: WindowSurfaceId::ModeSettings,
-                width_dip: 540,
+                width_dip: 996,
                 show_in_taskbar: true,
                 automation_id: automation_ids::tuning::WINDOW,
                 root_uia_id: 1001,
@@ -100,7 +103,7 @@ mod tests {
                 view: Box::new(TuningSettingsView::new()),
                 id: WindowSurfaceId::TuningSettings,
                 width_dip: 460,
-                show_in_taskbar: false,
+                show_in_taskbar: true,
                 automation_id: automation_ids::tuning::SETTINGS_WINDOW,
                 root_uia_id: 1101,
             },
@@ -116,7 +119,7 @@ mod tests {
                 view: Box::new(FanSettingsView::new()),
                 id: WindowSurfaceId::FanSettings,
                 width_dip: 460,
-                show_in_taskbar: false,
+                show_in_taskbar: true,
                 automation_id: automation_ids::fans::SETTINGS_WINDOW,
                 root_uia_id: 1301,
             },
@@ -129,7 +132,7 @@ mod tests {
                 )),
                 id: WindowSurfaceId::NativeEcStageEditor,
                 width_dip: 680,
-                show_in_taskbar: false,
+                show_in_taskbar: true,
                 automation_id: automation_ids::fans::NATIVE_ADVANCED_WINDOW,
                 root_uia_id: 1401,
             },
@@ -145,7 +148,7 @@ mod tests {
                 view: Box::new(LightingSettingsView::new()),
                 id: WindowSurfaceId::LightingSettings,
                 width_dip: 500,
-                show_in_taskbar: false,
+                show_in_taskbar: true,
                 automation_id: automation_ids::lighting::SETTINGS_WINDOW,
                 root_uia_id: 1601,
             },
@@ -164,7 +167,7 @@ mod tests {
                 )),
                 id: WindowSurfaceId::GameConfig,
                 width_dip: 600,
-                show_in_taskbar: false,
+                show_in_taskbar: true,
                 automation_id: automation_ids::games::CONFIG_WINDOW,
                 root_uia_id: 1801,
             },
@@ -172,7 +175,7 @@ mod tests {
                 view: Box::new(GameDiscoveryView::new(false)),
                 id: WindowSurfaceId::GameDiscovery,
                 width_dip: 620,
-                show_in_taskbar: false,
+                show_in_taskbar: true,
                 automation_id: automation_ids::games::DISCOVERY_WINDOW,
                 root_uia_id: 1901,
             },
@@ -180,7 +183,7 @@ mod tests {
                 view: Box::new(QuickGamingView::new()),
                 id: WindowSurfaceId::QuickGaming,
                 width_dip: 576,
-                show_in_taskbar: false,
+                show_in_taskbar: true,
                 automation_id: automation_ids::games::QUICK_GAMING_WINDOW,
                 root_uia_id: 2001,
             },
@@ -279,8 +282,8 @@ mod tests {
         // Hidden WS_POPUP window (never shown on screen) for software D2D render verification.
         let hwnd = create_window(
             WindowConfig {
-                width_dip: 940.0,
-                height_dip: 900.0,
+                width_dip: 1100.0,
+                height_dip: 980.0,
                 show_in_taskbar: false,
                 ..Default::default()
             },
@@ -314,8 +317,6 @@ mod tests {
 
         let mut fan_view = FanCurveView::new();
         fan_view.select_fan_mode(FanControlMode::Custom);
-        fan_view.show_factory_reference = true;
-        fan_view.factory_reference_expanded = true;
         fan_view.settings_expanded = true;
         fan_view.supports_coolboost = true;
 
@@ -375,6 +376,7 @@ mod tests {
         disc_view.scroll_wheel(-6.0, 400.0);
 
         let overlay_settings = OverlaySettingsView::new();
+        let tuning_workspace = TuningWorkspace::new();
         let stage_editor = NativeEcStageEditorView::new(
             NativeStageFirmwareProfile::QualifiedPhn16s71Ec108,
             6800,
@@ -384,6 +386,7 @@ mod tests {
 
         let surfaces: Vec<(&str, &dyn HwViewSurface)> = vec![
             ("mode_settings", &mode_view),
+            ("tuning_workspace", &tuning_workspace),
             ("fan_curve_empty_ref", &fan_view),
             ("fan_curve_with_ref", &fan_with_ref),
             ("kb_gallery", &kb_gallery),

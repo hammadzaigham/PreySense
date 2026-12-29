@@ -35,12 +35,13 @@ impl GameStoreKind {
 }
 
 pub const PORTRAIT_CARD_WIDTH_DIP: f64 = 165.0;
-pub const PORTRAIT_CARD_HEIGHT_DIP: f64 = 248.0;
+pub const PORTRAIT_CARD_HEIGHT_DIP: f64 = 247.5;
 pub const PORTRAIT_CARD_SPACING_DIP: f64 = 12.0;
 
 pub const GAMES_WINDOW_COLUMNS: usize = 5;
 pub const GAMES_WINDOW_DEFAULT_ROWS: usize = 3;
 pub const GAMES_WINDOW_WIDTH_DIP: f64 = 920.0;
+pub const GAMES_WINDOW_BOTTOM_MARGIN_DIP: f64 = 16.0;
 
 pub const LAUNCHER_COLUMNS: usize = 3;
 pub const LAUNCHER_DEFAULT_ROWS: usize = 2;
@@ -55,18 +56,45 @@ pub struct PortraitGridMetrics {
     pub viewport_height_dip: f64,
 }
 
-/// Computes whole-row viewport sizing so no partial portrait cover peeks below
-/// the last visible row. On shorter work areas, reduces visible complete rows.
+/// DPI-snapped row pitch matching `GamesLibraryViewport.RowHeightForDpi(scale)`.
+pub fn row_height_for_dpi(scale: f64) -> f64 {
+    let one_row = PORTRAIT_CARD_HEIGHT_DIP + PORTRAIT_CARD_SPACING_DIP;
+    let effective = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    (one_row * effective).ceil() / effective
+}
+
+/// Computes whole-row viewport sizing matching `GamesLibraryViewport.FitVisibleRows`.
 pub fn compute_portrait_grid_metrics(
     columns: usize,
     desired_rows: usize,
     available_height_dip: f64,
     chrome_height_dip: f64,
 ) -> PortraitGridMetrics {
-    let slot_height = PORTRAIT_CARD_HEIGHT_DIP + PORTRAIT_CARD_SPACING_DIP;
-    let max_body = (available_height_dip - chrome_height_dip).max(slot_height);
-    let max_complete_rows = (max_body / slot_height).floor() as usize;
-    let visible_rows = desired_rows.min(max_complete_rows).max(1);
+    compute_portrait_grid_metrics_for_dpi(
+        columns,
+        desired_rows,
+        available_height_dip,
+        chrome_height_dip,
+        1.0,
+    )
+}
+
+/// DPI-aware whole-row viewport sizing matching `GamesWindow.ApplyContentBasedHeight`.
+pub fn compute_portrait_grid_metrics_for_dpi(
+    columns: usize,
+    desired_rows: usize,
+    available_height_dip: f64,
+    chrome_height_dip: f64,
+    dpi_scale: f64,
+) -> PortraitGridMetrics {
+    let slot_height = row_height_for_dpi(dpi_scale);
+    let max_body = (available_height_dip - chrome_height_dip).max(0.0);
+    let max_complete_rows = ((max_body + 0.0001) / slot_height).floor() as usize;
+    let visible_rows = max_complete_rows.min(desired_rows);
     PortraitGridMetrics {
         columns,
         visible_rows,
@@ -87,7 +115,7 @@ pub fn visible_row_range(
         return (0, 0);
     }
     let total_rows = total_items.div_ceil(columns);
-    let slot_height = PORTRAIT_CARD_HEIGHT_DIP + PORTRAIT_CARD_SPACING_DIP;
+    let slot_height = row_height_for_dpi(1.0);
     let first = (scroll_offset_dip.max(0.0) / slot_height).floor() as usize;
     let visible_count = (viewport_height_dip.max(0.0) / slot_height).ceil() as usize;
     let start = first.saturating_sub(overscan_rows).min(total_rows);
@@ -140,7 +168,10 @@ mod tests {
     fn fits_whole_portrait_rows_without_clipping() {
         let normal = compute_portrait_grid_metrics(GAMES_WINDOW_COLUMNS, 3, 1080.0, 140.0);
         assert_eq!(normal.visible_rows, 3);
-        assert_eq!(normal.viewport_height_dip, 3.0 * (248.0 + 12.0));
+        assert_eq!(normal.viewport_height_dip, 3.0 * row_height_for_dpi(1.0));
+        assert_eq!(row_height_for_dpi(1.0), 260.0);
+        assert_eq!(row_height_for_dpi(1.25), 260.0);
+        assert_eq!(row_height_for_dpi(1.5), 260.0);
 
         let tight = compute_portrait_grid_metrics(GAMES_WINDOW_COLUMNS, 3, 720.0, 140.0);
         assert_eq!(tight.visible_rows, 2);

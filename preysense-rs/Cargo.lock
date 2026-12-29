@@ -200,6 +200,8 @@ dependencies = [
  "preysense-contracts",
  "preysense-defs",
  "preysense-platform",
+ "serde",
+ "serde_json",
  "thiserror",
 ]
 

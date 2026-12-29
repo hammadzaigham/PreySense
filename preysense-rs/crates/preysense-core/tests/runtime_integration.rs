@@ -11,7 +11,8 @@ use preysense_contracts::traits::LightingTransportSink;
 use preysense_contracts::{
     BatteryCalibrationState, CommandEnvelope, CommandOutcome, FakeClock, FanCommand, GpuModeTile,
     GpuSensorSupply, HardwareBackend, HardwareCommand, PowerMode, PowerSourceKind, RequestId,
-    StateGeneration, StepRecoveryKind, SubsystemLifecycleState, TelemetryDemand,
+    RuntimeCapabilityState, StateGeneration, StepRecoveryKind, SubsystemLifecycleState,
+    TelemetryDemand,
 };
 use preysense_core::battery::{
     BATTERY_SYSTEM_BATTERY, BatteryChargeLimitMode, BatteryConfigStore, BatteryDeviceHandle,
@@ -58,7 +59,7 @@ use preysense_gpu::nvpcf::GpuPowerCap;
 use preysense_gpu::power_gate::{FakePowerStateProvider, POWER_DEVICE_D0, POWER_DEVICE_D3};
 use preysense_gpu::raw_rm::{
     FakeRuntimeRecovery, NativeGpuPowerLimits, RuntimeObservation, RuntimeQualification,
-    RuntimeTransport,
+    RuntimeState, RuntimeTransport, SleepSafePcfContext, SleepSafeWriteResult,
 };
 use preysense_lighting::audio::AudioSpectrum;
 use preysense_lighting::effects::animated::SpectrumEffect;
@@ -300,6 +301,30 @@ impl RuntimeTransport for CountingRuntimeTransport {
         self.obs.lock().unwrap().pcf_runtime_mw = Some(0);
         Ok(())
     }
+
+    fn set_pcf_runtime_sleep_safe(&self, _: &SleepSafePcfContext, mw: u32) -> SleepSafeWriteResult {
+        self.sleep_set_calls.fetch_add(1, Ordering::SeqCst);
+        self.obs.lock().unwrap().pcf_runtime_mw = Some(mw);
+        SleepSafeWriteResult {
+            state: RuntimeState::Verified,
+            details: String::new(),
+            requested_mw: Some(mw),
+            applied_in_d3: true,
+            adapter_awake: false,
+        }
+    }
+
+    fn clear_pcf_runtime_sleep_safe(&self, _: &SleepSafePcfContext) -> SleepSafeWriteResult {
+        self.sleep_clear_calls.fetch_add(1, Ordering::SeqCst);
+        self.obs.lock().unwrap().pcf_runtime_mw = Some(0);
+        SleepSafeWriteResult {
+            state: RuntimeState::Verified,
+            details: String::new(),
+            requested_mw: None,
+            applied_in_d3: true,
+            adapter_awake: false,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -440,6 +465,7 @@ impl DirectEcBoostWmiAdapter for FakeBoostWmiAdapter {
 struct SharedBatteryState {
     function_list_mask: u8,
     health_state: BatteryHealthControlState,
+    stop_readback: Option<BatteryHealthControlState>,
     commands: Vec<SetBatteryHealthControlArgs>,
     charge_limit_enabled: Option<bool>,
     charge_limit_writes: Vec<bool>,
@@ -469,7 +495,8 @@ impl BatteryWmiTransport for SharedBatteryWmi {
             st.health_state = if args.function_status == 1 {
                 BatteryHealthControlState::Calibration
             } else {
-                BatteryHealthControlState::Optimized
+                st.stop_readback
+                    .unwrap_or(BatteryHealthControlState::Optimized)
             };
         }
         true
@@ -555,6 +582,8 @@ struct FakeDisplayOs {
     active_routes: Vec<PanelRoute>,
     modes: HashMap<String, (DisplayMode, Vec<DisplayMode>)>,
     writes: Arc<Mutex<Vec<(String, u32)>>>,
+    /// Remaining enumerations that report NVIDIA detached from the desktop.
+    igpu_desktop_checks: Arc<AtomicUsize>,
 }
 
 impl DisplayOsAdapter for FakeDisplayOs {
@@ -562,6 +591,10 @@ impl DisplayOsAdapter for FakeDisplayOs {
         self.active_routes.clone()
     }
     fn enum_display_devices(&self) -> Vec<DisplayDeviceInfo> {
+        let igpu_desktop = self
+            .igpu_desktop_checks
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok();
         vec![
             DisplayDeviceInfo {
                 device_name: r"\\.\DISPLAY1".into(),
@@ -573,7 +606,7 @@ impl DisplayOsAdapter for FakeDisplayOs {
             DisplayDeviceInfo {
                 device_name: r"\\.\DISPLAY2".into(),
                 device_string: "NVIDIA GeForce".into(),
-                state_flags: 1,
+                state_flags: u32::from(!igpu_desktop),
                 device_id: r"PCI\VEN_10DE&DEV_28E0".into(),
                 device_key: String::new(),
             },
@@ -793,6 +826,50 @@ fn make_runtime(config: HardwareRuntimeConfig, subsystems: RuntimeSubsystems) ->
 // ---------------------------------------------------------------------------
 
 #[test]
+fn power_source_changes_invalidate_the_wrapped_gpu_provider_without_probing() {
+    use preysense_gpu::power_gate::{GpuPowerStateProvider, WindowsAdapterInfo};
+
+    #[derive(Debug, Default)]
+    struct CacheProbe(AtomicUsize);
+    impl GpuPowerStateProvider for CacheProbe {
+        fn invalidate_cache(&self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+        fn query_display_power_state(&self, _: &str) -> Option<i32> {
+            panic!("cache invalidation must not probe the GPU")
+        }
+        fn read_nvidia_display_disabled(&self) -> Option<bool> {
+            None
+        }
+        fn has_single_nvidia_display_adapter(&self) -> bool {
+            false
+        }
+        fn is_discrete_gpu_only_display(&self) -> bool {
+            false
+        }
+        fn read_windows_nvidia_adapters(&self) -> Result<Vec<WindowsAdapterInfo>, String> {
+            Ok(Vec::new())
+        }
+        fn set_nvidia_display_enabled(&self, _: bool) -> Result<(), String> {
+            panic!("cache invalidation must not change adapter state")
+        }
+    }
+
+    let clock = Arc::new(FakeClock::default());
+    let provider = Arc::new(CacheProbe::default());
+    let sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        provider.clone(),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    let mut rt = make_runtime(make_phn16s71_config(clock), sub);
+    rt.notify_power_source(PowerSourceKind::Battery);
+    assert_eq!(provider.0.load(Ordering::Relaxed), 1);
+    rt.notify_power_source(PowerSourceKind::Ac);
+    assert_eq!(provider.0.load(Ordering::Relaxed), 2);
+}
+
+#[test]
 fn tray_idle_startup_and_zero_demand_cause_zero_probes_and_zero_dgpu_wakes() {
     let clock = Arc::new(FakeClock::new(1_000, 1_700_000_000_000));
 
@@ -975,6 +1052,12 @@ fn sleeping_dgpu_d3_blocks_telemetry_and_power_cap_with_zero_vendor_calls() {
     assert_eq!(nvapi_api.lock().unwrap().sensor_calls, 0);
 
     // Power cap while D3 -> TemporarilyUnavailable, 0 NVPCF calls.
+    assert_eq!(
+        rt.coordinator_mut()
+            .backend_mut()
+            .probe_gpu_power_cap_range_watts(),
+        None
+    );
     let cap_res = rt.handle_command(env(2, None, HardwareCommand::SetGpuPowerCapWatts(Some(95))));
     assert_eq!(cap_res.outcome, CommandOutcome::TemporarilyUnavailable);
     assert_eq!(nvpcf_transport.total_calls(), 0);
@@ -1099,6 +1182,11 @@ fn cpu_power_limits_independent_rollback_missing_driver_and_prochot_lock() {
     // Initial PL1 = 45 W (360), PL2 = 65 W (520), both enabled.
     let orig_610: u64 = 0x0000_8208_0000_8168;
     inner.msr_registers.insert(MSR_PKG_POWER_LIMIT, orig_610);
+    inner.pci_registers.insert(0, 0x7D14_8086);
+    inner.pci_registers.insert(0x48u64 << 32, 0xFED0_0001);
+    inner.pci_registers.insert(0x4Cu64 << 32, 0);
+    inner.physical_dwords.insert(0xFED0_59A0, 0x8168);
+    inner.physical_dwords.insert(0xFED0_59A4, 0x8208);
     inner
         .msr_registers
         .insert(MSR_PLATFORM_INFO, PLATFORM_INFO_PROGRAMMABLE_TCC_OFFSET_BIT);
@@ -1132,7 +1220,8 @@ fn cpu_power_limits_independent_rollback_missing_driver_and_prochot_lock() {
     assert_eq!(ok.outcome, CommandOutcome::Applied);
     let snap = CpuPowerLimitController::read_msr_power_limits(driver.as_ref());
     assert_eq!(snap.pl1_watts, 120);
-    assert_eq!(snap.pl2_watts, 60);
+    assert_eq!(snap.pl2_watts, 65);
+    assert_eq!(ok.verified_readback.unwrap()["pl2_watts"], 60);
 
     // 3. Readback mismatch triggers rollback to previous MSR 0x610 value.
     let before_rb = driver.read_msr(MSR_PKG_POWER_LIMIT).unwrap();
@@ -1285,25 +1374,97 @@ fn fan_zero_rpm_ec_failure_partial_failure_and_restore_factory() {
 }
 
 #[test]
-fn battery_calibration_gating_and_charge_limit_preserved() {
+fn fan_direct_ec_boost_lazily_qualifies_on_phn16s71_and_gates_on_chip_id() {
     let clock = Arc::new(FakeClock::new(0, 0));
-    let batt_state = Arc::new(Mutex::new(SharedBatteryState {
-        function_list_mask: 0x01, // Missing bit 0x02 initially!
-        health_state: BatteryHealthControlState::Optimized,
-        charge_limit_enabled: Some(true),
-        calibration_in_progress: Some(false),
-        ac_connected: true,
-        ..Default::default()
-    }));
-    let source = Arc::new(Mutex::new(PowerSourceKind::Ac));
-    let src_reader = source.clone();
+    let mut inner = FakeDriverDeviceOps::new_running();
+    seed_phn16s71_eram(&mut inner);
+    inner.enable_ite_super_io(0x5570, false);
+    inner.physical_bytes.insert(ERAM_PHN16S_71_BASE + 0x63, 0x00);
+    inner.physical_bytes.insert(
+        ERAM_PHN16S_71_BASE + DirectEcFanBoostController::FAN_MODE_MIRROR_OFFSET,
+        DirectEcFanBoostController::FAN_MODE_MIRROR_CUSTOM,
+    );
+    inner.physical_bytes.insert(
+        ERAM_PHN16S_71_BASE + DirectEcFanBoostController::CACHED_CPU_BOOST_OFFSET,
+        0,
+    );
+    inner.physical_bytes.insert(
+        ERAM_PHN16S_71_BASE + DirectEcFanBoostController::CACHED_GPU_BOOST_OFFSET,
+        0,
+    );
+    let ops = Arc::new(Mutex::new(FakeDriverOps::new(inner)));
+    let driver = Arc::new(DriverBackend::new(DEFAULT_SERVICE_NAME, ops.clone(), None).unwrap());
+    driver.initialize(false).unwrap();
 
     let mut sub = RuntimeSubsystems::with_providers(
         clock.clone(),
         Arc::new(FakePowerStateProvider::with_power_state(Some(
             POWER_DEVICE_D3,
         ))),
-        Arc::new(move || *src_reader.lock().unwrap()),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.driver = Some(driver.clone());
+    sub.wmi_session = Some(Box::new(FakeWmi::new(PowerMode::Balanced)));
+    // Deliberately leave `direct_ec_fan_boost` as None (production path).
+    let mut rt = make_runtime(make_phn16s71_config(clock.clone()), sub);
+    assert!(rt.coordinator().backend().subsystems().direct_ec_fan_boost.is_none());
+
+    let res = rt.handle_command(env(
+        1,
+        None,
+        HardwareCommand::Fan(FanCommand::SetBoostPercent { cpu: 45, gpu: 45 }),
+    ));
+    assert_eq!(res.outcome, CommandOutcome::Applied);
+    assert!(rt.coordinator().backend().subsystems().direct_ec_fan_boost.is_some());
+    assert_eq!(
+        ops.lock()
+            .unwrap()
+            .inner
+            .physical_bytes
+            .get(&(ERAM_PHN16S_71_BASE + DirectEcFanBoostController::CACHED_CPU_BOOST_OFFSET))
+            .copied(),
+        Some(45)
+    );
+
+    // Wrong EC chip ID keeps `direct_ec_fan_boost` disabled and returns Unsupported.
+    let mut bad_inner = FakeDriverDeviceOps::new_running();
+    seed_phn16s71_eram(&mut bad_inner);
+    bad_inner.enable_ite_super_io(0x9999, false);
+    let bad_ops = Arc::new(Mutex::new(FakeDriverOps::new(bad_inner)));
+    let bad_driver =
+        Arc::new(DriverBackend::new(DEFAULT_SERVICE_NAME, bad_ops, None).unwrap());
+    bad_driver.initialize(false).unwrap();
+    let mut bad_sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    bad_sub.driver = Some(bad_driver);
+    bad_sub.wmi_session = Some(Box::new(FakeWmi::new(PowerMode::Balanced)));
+    let mut bad_rt = make_runtime(make_phn16s71_config(clock), bad_sub);
+    let unsupported = bad_rt.handle_command(env(
+        2,
+        None,
+        HardwareCommand::Fan(FanCommand::SetBoostPercent { cpu: 45, gpu: 45 }),
+    ));
+    assert_eq!(unsupported.outcome, CommandOutcome::Unsupported);
+    assert!(bad_rt.coordinator().backend().subsystems().direct_ec_fan_boost.is_none());
+}
+
+fn battery_runtime(
+    batt_state: &Arc<Mutex<SharedBatteryState>>,
+    source: Arc<Mutex<PowerSourceKind>>,
+    write_qualified: bool,
+) -> HardwareRuntime {
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(move || *source.lock().unwrap()),
     );
     sub.battery_service = Some(BatteryService::new(
         BoxBatteryWmiTransport(Box::new(SharedBatteryWmi(batt_state.clone()))),
@@ -1315,16 +1476,49 @@ fn battery_calibration_gating_and_charge_limit_preserved() {
     )));
 
     let mut cfg = make_phn16s71_config(clock);
-    cfg.battery_calibration_write_qualified = true;
-    let mut rt = make_runtime(cfg, sub);
+    cfg.battery_calibration_write_qualified = write_qualified;
+    make_runtime(cfg, sub)
+}
+
+#[test]
+fn battery_calibration_gating_and_charge_limit_preserved() {
+    let batt_state = Arc::new(Mutex::new(SharedBatteryState {
+        function_list_mask: 0x01, // Missing bit 0x02 initially!
+        health_state: BatteryHealthControlState::Optimized,
+        charge_limit_enabled: Some(true),
+        calibration_in_progress: Some(false),
+        ac_connected: true,
+        ..Default::default()
+    }));
+    let source = Arc::new(Mutex::new(PowerSourceKind::Ac));
+    let mut rt = battery_runtime(&batt_state, source.clone(), true);
 
     // 1. Missing uFunctionList & 0x02 -> Unsupported, zero WMI writes.
+    assert_eq!(
+        rt.battery_calibration_status(),
+        Some((0x01, RuntimeCapabilityState::Unavailable))
+    );
     let no_bit = rt.handle_command(env(1, None, HardwareCommand::SetBatteryCalibration(true)));
     assert_eq!(no_bit.outcome, CommandOutcome::Unsupported);
     assert!(batt_state.lock().unwrap().commands.is_empty());
 
     // 2. Advertise bit 0x02, switch to battery -> TemporarilyUnavailable, zero writes.
     batt_state.lock().unwrap().function_list_mask = 0x03;
+    let mut unqualified = battery_runtime(&batt_state, source.clone(), false);
+    assert_eq!(
+        unqualified.battery_calibration_status(),
+        Some((0x03, RuntimeCapabilityState::Unavailable))
+    );
+    let cap = unqualified
+        .coordinator_mut()
+        .backend_mut()
+        .battery_calibration_capability();
+    assert!(!cap.capability.is_write_qualified);
+    assert_eq!(cap.capability.state, RuntimeCapabilityState::Unavailable);
+    let blocked =
+        unqualified.handle_command(env(1, None, HardwareCommand::SetBatteryCalibration(true)));
+    assert_eq!(blocked.outcome, CommandOutcome::Unsupported);
+    assert!(batt_state.lock().unwrap().commands.is_empty());
     batt_state.lock().unwrap().ac_connected = false;
     *source.lock().unwrap() = PowerSourceKind::Battery;
     let on_batt = rt.handle_command(env(2, None, HardwareCommand::SetBatteryCalibration(true)));
@@ -1334,6 +1528,10 @@ fn battery_calibration_gating_and_charge_limit_preserved() {
     // 3. Reconnect AC -> exact (1, 2, 1, [0; 5]) start, then (1, 2, 0, [0; 5]) stop.
     batt_state.lock().unwrap().ac_connected = true;
     *source.lock().unwrap() = PowerSourceKind::Ac;
+    assert_eq!(
+        rt.battery_calibration_status(),
+        Some((0x03, RuntimeCapabilityState::Available))
+    );
     let started = rt.handle_command(env(3, None, HardwareCommand::SetBatteryCalibration(true)));
     assert_eq!(started.outcome, CommandOutcome::Applied);
     assert_eq!(
@@ -1373,6 +1571,57 @@ fn battery_calibration_gating_and_charge_limit_preserved() {
         rt.coordinator().backend().battery_charge_limit_mode(),
         Some(BatteryChargeLimitMode::Optimized)
     );
+}
+
+#[test]
+fn calibration_cancel_requires_confirmed_idle_readback() {
+    use BatteryHealthControlState::{
+        Calibration, Full, Optimized, TemporarilyInaccessible, Unknown,
+    };
+
+    for (initial, readback, outcome) in [
+        (Full, None, CommandOutcome::Applied),
+        (Optimized, None, CommandOutcome::Applied),
+        (Unknown, None, CommandOutcome::Failed),
+        (
+            TemporarilyInaccessible,
+            None,
+            CommandOutcome::TemporarilyUnavailable,
+        ),
+        (Calibration, Some(Full), CommandOutcome::Applied),
+        (Calibration, Some(Unknown), CommandOutcome::Failed),
+        (
+            Calibration,
+            Some(TemporarilyInaccessible),
+            CommandOutcome::TemporarilyUnavailable,
+        ),
+        (Calibration, Some(Calibration), CommandOutcome::Failed),
+    ] {
+        let state = Arc::new(Mutex::new(SharedBatteryState {
+            function_list_mask: 0x03,
+            health_state: initial,
+            stop_readback: readback,
+            ac_connected: true,
+            calibration_in_progress: Some(true),
+            sleep_guard_active: true,
+            ..Default::default()
+        }));
+        let mut rt = battery_runtime(&state, Arc::new(Mutex::new(PowerSourceKind::Ac)), true);
+        let result = rt.handle_command(env(1, None, HardwareCommand::SetBatteryCalibration(false)));
+        assert_eq!(result.outcome, outcome, "{initial:?} -> {readback:?}");
+        let st = state.lock().unwrap();
+        assert_eq!(st.commands.len(), usize::from(initial == Calibration));
+        if outcome == CommandOutcome::Applied {
+            assert_eq!(
+                result.verified_readback,
+                Some(serde_json::to_value(BatteryCalibrationState::Idle).unwrap())
+            );
+        } else {
+            assert!(result.verified_readback.is_none());
+            assert_eq!(st.calibration_in_progress, Some(true));
+            assert!(st.sleep_guard_active);
+        }
+    }
 }
 
 #[test]
@@ -1529,9 +1778,9 @@ fn sleep_resume_and_shutdown_preserve_external_driver_and_release_lighting() {
     );
     sub.driver = Some(driver.clone());
     sub.wmi_session = Some(Box::new(wmi));
-    sub.dds = Some(preysense_gpu::dds::NvidiaDdsService::new(
+    sub.dds = Some(Arc::new(preysense_gpu::dds::NvidiaDdsService::new(
         SharedNvCplBackend(Arc::new(FakeDdsBackend(dds_state.clone()))),
-    ));
+    )));
     sub.lighting
         .add_sink(Box::new(DummySink), Default::default());
     sub.lighting.set_audio_factory(move || {
@@ -1834,7 +2083,107 @@ fn wmi_nonzero_status_and_cool_boost_byte_offsets_enforced() {
 }
 
 #[test]
-fn gpu_power_cap_external_preservation_eco_mode_and_d3_shutdown_honesty() {
+fn sleeping_gpu_uses_one_set_no_get_then_verifies_on_natural_wake() {
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let power = Arc::new(FakePowerStateProvider::with_power_state(Some(
+        POWER_DEVICE_D3,
+    )));
+    let transport = Arc::new(CountingRuntimeTransport::new(0));
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        power.clone(),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.gpu_power_cap = Some(GpuPowerCap::new(
+        transport.clone(),
+        Arc::new(FakeRuntimeRecovery),
+        clock.clone(),
+        Box::new(|| "Running".into()),
+    ));
+    let mut config = make_phn16s71_config(clock);
+    config.allow_sleep_safe_gpu_cap_in_d3 = true;
+    let mut rt = make_runtime(config, sub);
+    let cap = |n, w| env(n, None, HardwareCommand::SetGpuPowerCapWatts(w));
+    assert_eq!(rt.probe_gpu_power_cap_range_watts(), None);
+    assert_eq!(
+        rt.handle_command(cap(1, Some(93))).outcome,
+        CommandOutcome::TemporarilyUnavailable
+    );
+    assert_eq!(transport.total_calls(), 0);
+    power.set_power_state(Some(POWER_DEVICE_D0));
+    assert_eq!(rt.probe_gpu_power_cap_range_watts(), Some((15, 150)));
+    power.set_power_state(Some(POWER_DEVICE_D3));
+    let reads = transport.read_calls.load(Ordering::SeqCst);
+    let staged = rt.handle_command(cap(2, Some(93)));
+    assert_eq!(staged.outcome, CommandOutcome::Applied);
+    assert!(staged.verified_readback.is_none());
+    assert!(rt.coordinator().backend().gpu_cap_verification_pending());
+    assert_eq!(
+        rt.handle_command(cap(3, Some(93))).outcome,
+        CommandOutcome::NoOp
+    );
+    assert_eq!(rt.probe_gpu_power_cap_range_watts(), Some((15, 150)));
+    assert_eq!(transport.sleep_set_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(transport.read_calls.load(Ordering::SeqCst), reads);
+    power.set_power_state(Some(POWER_DEVICE_D0));
+    assert_eq!(
+        rt.handle_command(cap(4, Some(93))).outcome,
+        CommandOutcome::NoOp
+    );
+    assert!(!rt.coordinator().backend().gpu_cap_verification_pending());
+    assert_eq!(transport.read_calls.load(Ordering::SeqCst), reads + 1);
+    assert_eq!(transport.set_calls.load(Ordering::SeqCst), 0);
+    power.set_power_state(Some(POWER_DEVICE_D3));
+    assert_eq!(
+        rt.handle_command(cap(5, None)).outcome,
+        CommandOutcome::Applied
+    );
+    assert_eq!(
+        rt.handle_command(cap(6, None)).outcome,
+        CommandOutcome::NoOp
+    );
+    assert_eq!(transport.sleep_clear_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(transport.read_calls.load(Ordering::SeqCst), reads + 1);
+    power.set_power_state(Some(POWER_DEVICE_D0));
+    assert_eq!(
+        rt.handle_command(cap(7, None)).outcome,
+        CommandOutcome::NoOp
+    );
+    assert!(!rt.coordinator().backend().gpu_cap_verification_pending());
+    assert_eq!(transport.clear_calls.load(Ordering::SeqCst), 0);
+
+    power.set_power_state(Some(POWER_DEVICE_D3));
+    assert_eq!(
+        rt.handle_command(cap(8, Some(96))).outcome,
+        CommandOutcome::Applied
+    );
+    transport.obs.lock().unwrap().pcf_runtime_mw = Some(82_000);
+    power.set_power_state(Some(POWER_DEVICE_D0));
+    assert_eq!(
+        rt.handle_command(cap(9, Some(96))).outcome,
+        CommandOutcome::Rejected
+    );
+    assert_eq!(transport.set_calls.load(Ordering::SeqCst), 0);
+    power.set_power_state(Some(POWER_DEVICE_D3));
+    let calls = transport.total_calls();
+    assert_eq!(
+        rt.handle_command(cap(10, Some(94))).outcome,
+        CommandOutcome::TemporarilyUnavailable
+    );
+    rt.coordinator_mut()
+        .backend_mut()
+        .note_gpu_topology_changed();
+    assert_eq!(rt.probe_gpu_power_cap_range_watts(), None);
+    assert_eq!(
+        rt.handle_command(cap(11, Some(94))).outcome,
+        CommandOutcome::TemporarilyUnavailable
+    );
+    rt.shutdown_and_restore().unwrap();
+    assert_eq!(transport.total_calls(), calls);
+}
+
+#[test]
+fn gpu_power_cap_external_preservation_in_eco_and_d3_shutdown_honesty() {
     let clock = Arc::new(FakeClock::new(0, 0));
     let power_provider = Arc::new(FakePowerStateProvider::with_power_state(Some(
         POWER_DEVICE_D0,
@@ -1863,24 +2212,7 @@ fn gpu_power_cap_external_preservation_eco_mode_and_d3_shutdown_honesty() {
         CommandOutcome::Rejected
     );
 
-    // Live Eco mode read from WMI blocks cap even before any mode write in this session.
-    assert_eq!(
-        rt.handle_command(env(2, None, HardwareCommand::SetGpuPowerCapWatts(Some(95))))
-            .outcome,
-        CommandOutcome::Rejected
-    );
-    assert_eq!(nvpcf.total_calls(), 0);
-
-    // Switch to Balanced, then external 80 W cap is preserved -> Rejected (not Applied!).
-    assert_eq!(
-        rt.handle_command(env(
-            3,
-            None,
-            HardwareCommand::SetPowerMode(PowerMode::Balanced)
-        ))
-        .outcome,
-        CommandOutcome::Applied
-    );
+    // Eco does not restrict caps, but the external 80 W cap is preserved -> Rejected (not Applied!).
     assert_eq!(
         rt.handle_command(env(4, None, HardwareCommand::SetGpuPowerCapWatts(Some(95))))
             .outcome,
@@ -1935,9 +2267,9 @@ fn gpu_mode_tile_igpu_safety_auto_recovery_and_dgpu_only_noop() {
         Arc::new(|| PowerSourceKind::Ac),
     );
     sub.wmi_session = Some(Box::new(wmi));
-    sub.dds = Some(preysense_gpu::dds::NvidiaDdsService::new(
+    sub.dds = Some(Arc::new(preysense_gpu::dds::NvidiaDdsService::new(
         SharedNvCplBackend(Arc::new(FakeDdsBackend(dds_state.clone()))),
-    ));
+    )));
     let mut rt = make_runtime(make_phn16s71_config(clock), sub);
 
     // 1. IgpuOnly without DisplayManager fails closed without disabling adapter.
@@ -1959,7 +2291,7 @@ fn gpu_mode_tile_igpu_safety_auto_recovery_and_dgpu_only_noop() {
             .is_empty()
     );
 
-    // 2. Auto while NVIDIA adapter is disabled re-enables adapter instead of calling DDS.
+    // 2. Auto while NVIDIA adapter is disabled re-enables adapter AND reconciles DDS to Automatic.
     power_provider.state.lock().unwrap().nvidia_disabled = Some(true);
     let reenable = rt.handle_command(env(
         2,
@@ -1971,9 +2303,35 @@ fn gpu_mode_tile_igpu_safety_auto_recovery_and_dgpu_only_noop() {
         power_provider.state.lock().unwrap().set_enabled_calls,
         vec![true]
     );
-    assert_eq!(dds_state.lock().unwrap().open_count, 0);
+    assert_eq!(
+        reenable
+            .verified_readback
+            .as_ref()
+            .and_then(|v| v.get("adapter_reenabled"))
+            .and_then(|v| v.as_bool()),
+        Some(true)
+    );
+    assert_eq!(
+        reenable
+            .verified_readback
+            .as_ref()
+            .and_then(|v| v.get("dds_reconciled"))
+            .and_then(|v| v.as_bool()),
+        Some(true)
+    );
+    let dds_opens_after_reenable = dds_state.lock().unwrap().open_count;
+    assert!(dds_opens_after_reenable > 0);
+    assert!(
+        dds_state
+            .lock()
+            .unwrap()
+            .status
+            .is_some_and(|s| s.matches(DdsDisplayMode::Automatic))
+    );
+    power_provider.state.lock().unwrap().nvidia_disabled = Some(false);
 
-    // 3. Auto while BIOS discrete-only MUX is active stages BIOS Automatic MUX (NonReversible).
+    // 3. Auto while BIOS discrete-only MUX is active stages BIOS Automatic MUX (NonReversible),
+    //    and a second Auto before reboot returns NoOp without a redundant WMI write.
     power_provider.state.lock().unwrap().discrete_only = true;
     let bios_auto = rt.handle_command(env(
         3,
@@ -1989,7 +2347,17 @@ fn gpu_mode_tile_igpu_safety_auto_recovery_and_dgpu_only_noop() {
             .unwrap()
             .recovery_attempted
     );
-    assert_eq!(dds_state.lock().unwrap().open_count, 0);
+    assert_eq!(
+        dds_state.lock().unwrap().open_count,
+        dds_opens_after_reenable
+    );
+    let bios_auto_noop = rt.handle_command(env(
+        30,
+        None,
+        HardwareCommand::SetGpuModeTile(GpuModeTile::Auto),
+    ));
+    assert_eq!(bios_auto_noop.outcome, CommandOutcome::NoOp);
+    assert_eq!(mux_writes.lock().unwrap().len(), 1);
 
     // 4. DgpuOnly skips redundant WMI write when read_gpu_mux already reports Discrete.
     let dgpu_res = rt.handle_command(env(
@@ -2006,6 +2374,160 @@ fn gpu_mode_tile_igpu_safety_auto_recovery_and_dgpu_only_noop() {
     ));
     assert_eq!(dgpu_noop.outcome, CommandOutcome::NoOp);
     assert_eq!(mux_writes.lock().unwrap().len(), 2);
+
+    // 5. Dual-started adapters (PHN16S-71 live behavior) with BIOS MUX Discrete:
+    // Auto must route to BIOS Automatic MUX without calling DDS, and Optimus/Dgpu/IgpuOnly must reject.
+    power_provider.state.lock().unwrap().discrete_only = false;
+    power_provider.state.lock().unwrap().nvidia_disabled = Some(false);
+    assert_eq!(
+        rt.handle_command(env(
+            6,
+            None,
+            HardwareCommand::SetGpuModeTile(GpuModeTile::Optimus)
+        ))
+        .outcome,
+        CommandOutcome::Rejected
+    );
+    assert_eq!(
+        rt.handle_command(env(
+            7,
+            None,
+            HardwareCommand::SetGpuModeTile(GpuModeTile::Dgpu)
+        ))
+        .outcome,
+        CommandOutcome::Rejected
+    );
+    assert_eq!(
+        rt.handle_command(env(
+            8,
+            None,
+            HardwareCommand::SetGpuModeTile(GpuModeTile::IgpuOnly)
+        ))
+        .outcome,
+        CommandOutcome::Rejected
+    );
+    let dual_auto = rt.handle_command(env(
+        9,
+        None,
+        HardwareCommand::SetGpuModeTile(GpuModeTile::Auto),
+    ));
+    assert_eq!(dual_auto.outcome, CommandOutcome::Applied);
+    assert_eq!(
+        dual_auto
+            .verified_readback
+            .as_ref()
+            .and_then(|v| v.get("requires_reboot"))
+            .and_then(|v| v.as_bool()),
+        Some(true)
+    );
+    assert_eq!(mux_writes.lock().unwrap().len(), 3);
+    assert_eq!(
+        dds_state.lock().unwrap().open_count,
+        dds_opens_after_reenable
+    );
+}
+
+#[test]
+fn gpu_mode_tile_igpu_only_uses_core_validation_readback_and_rollback() {
+    let optimus = DdsStatus {
+        is_supported: true,
+        is_automatic: false,
+        active_mux: DdsActiveMux::Optimus,
+        kmd_response: 0,
+        sr_type: 0,
+    };
+    let build = |status: Option<DdsStatus>, with_dds: bool| {
+        let clock = Arc::new(FakeClock::new(0, 0));
+        let power = Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        )));
+        let dds_state = Arc::new(Mutex::new(FakeDdsState {
+            status,
+            ..Default::default()
+        }));
+        let igpu_checks = Arc::new(AtomicUsize::new(usize::MAX));
+        let mut sub = RuntimeSubsystems::with_providers(
+            clock.clone(),
+            power.clone(),
+            Arc::new(|| PowerSourceKind::Ac),
+        );
+        sub.wmi_session = Some(Box::new(FakeWmi::new(PowerMode::Balanced)));
+        if with_dds {
+            sub.dds = Some(Arc::new(preysense_gpu::dds::NvidiaDdsService::new(
+                SharedNvCplBackend(Arc::new(FakeDdsBackend(dds_state.clone()))),
+            )));
+        }
+        sub.display_manager = Some(DisplayManager::new(BoxDisplayOsAdapter(Box::new(
+            FakeDisplayOs {
+                igpu_desktop_checks: igpu_checks.clone(),
+                ..Default::default()
+            },
+        ))));
+        let rt = make_runtime(make_phn16s71_config(clock), sub);
+        (rt, power, igpu_checks, dds_state)
+    };
+    let igpu_only = |rt: &mut HardwareRuntime, id: u64| {
+        rt.handle_command(env(
+            id,
+            None,
+            HardwareCommand::SetGpuModeTile(GpuModeTile::IgpuOnly),
+        ))
+    };
+    let set_calls =
+        |power: &FakePowerStateProvider| power.state.lock().unwrap().set_enabled_calls.clone();
+
+    // Validated Optimus routing on the iGPU: disable is applied and confirmed, DDS untouched.
+    let (mut rt, power, _, dds_state) = build(Some(optimus), true);
+    assert_eq!(igpu_only(&mut rt, 1).outcome, CommandOutcome::Applied);
+    assert_eq!(set_calls(&power), vec![false]);
+    assert_eq!(power.state.lock().unwrap().nvidia_disabled, Some(true));
+    assert_eq!(dds_state.lock().unwrap().status, Some(optimus));
+    assert_eq!(igpu_only(&mut rt, 2).outcome, CommandOutcome::NoOp);
+    assert_eq!(set_calls(&power), vec![false]);
+
+    // DDS dGPU, Auto routed through NVIDIA, unverifiable DDS, and missing DDS all fail closed
+    // without touching the adapter or re-routing DDS.
+    let dgpu = DdsStatus {
+        active_mux: DdsActiveMux::Dgpu,
+        ..optimus
+    };
+    let auto_on_dgpu = DdsStatus {
+        is_automatic: true,
+        active_mux: DdsActiveMux::Dgpu,
+        ..optimus
+    };
+    for (status, with_dds) in [
+        (Some(dgpu), true),
+        (Some(auto_on_dgpu), true),
+        (None, true),
+        (Some(optimus), false),
+    ] {
+        let (mut rt, power, _, dds_state) = build(status, with_dds);
+        assert_eq!(igpu_only(&mut rt, 3).outcome, CommandOutcome::Rejected);
+        assert!(set_calls(&power).is_empty());
+        assert_eq!(dds_state.lock().unwrap().status, status);
+    }
+
+    // Unknown adapter state is refused rather than assumed enabled.
+    let (mut rt, power, _, _) = build(Some(optimus), true);
+    power.state.lock().unwrap().nvidia_disabled = None;
+    assert_eq!(igpu_only(&mut rt, 4).outcome, CommandOutcome::Rejected);
+    assert!(set_calls(&power).is_empty());
+
+    // NVIDIA still owns the desktop before the switch: refused without writes.
+    let (mut rt, power, igpu_checks, _) = build(Some(optimus), true);
+    igpu_checks.store(0, Ordering::SeqCst);
+    assert_eq!(igpu_only(&mut rt, 5).outcome, CommandOutcome::Rejected);
+    assert!(set_calls(&power).is_empty());
+
+    // Desktop does not settle on the iGPU after disabling: the adapter is re-enabled and the
+    // command fails without trying another mode.
+    let (mut rt, power, igpu_checks, dds_state) = build(Some(optimus), true);
+    igpu_checks.store(1, Ordering::SeqCst);
+    assert_eq!(igpu_only(&mut rt, 6).outcome, CommandOutcome::Failed);
+    assert_eq!(set_calls(&power), vec![false, true]);
+    assert_eq!(power.state.lock().unwrap().nvidia_disabled, Some(false));
+    assert_eq!(dds_state.lock().unwrap().status, Some(optimus));
 }
 
 #[test]
@@ -2024,10 +2546,10 @@ fn cpu_tau_validation_missing_platform_info_and_failed_baseline_hygiene() {
         .msr_registers
         .insert(MSR_TEMPERATURE_TARGET, (105u64 << 16) | (5u64 << 24));
     inner.pci_registers.insert(0, 0x7D14_8086); // Arrow/Meteor layout
-    inner.pci_registers.insert(0x48u64 << 32, 0xFED1_0001);
+    inner.pci_registers.insert(0x48u64 << 32, 0xFED0_0001);
     inner.pci_registers.insert(0x4Cu64 << 32, 0);
-    inner.physical_dwords.insert(0xFED1_59A0, 0x0000_8168);
-    inner.physical_dwords.insert(0xFED1_59A4, 0x8000_8208); // locked!
+    inner.physical_dwords.insert(0xFED0_59A0, 0x0000_8168);
+    inner.physical_dwords.insert(0xFED0_59A4, 0x8000_8208); // locked!
 
     let ops = Arc::new(Mutex::new(FakeDriverOps::new(inner)));
     let driver = Arc::new(DriverBackend::new(DEFAULT_SERVICE_NAME, ops.clone(), None).unwrap());
@@ -2065,6 +2587,31 @@ fn cpu_tau_validation_missing_platform_info_and_failed_baseline_hygiene() {
         },
     ));
     assert_eq!(locked_mmio.outcome, CommandOutcome::Failed);
+    assert!(locked_mmio.detail.as_deref().unwrap().contains("locked"));
+    // An unreadable second register must also block the MSR write.
+    ops.lock()
+        .unwrap()
+        .inner
+        .physical_dwords
+        .remove(&0xFED0_59A4);
+    let unreadable = rt.handle_command(env(
+        20,
+        None,
+        HardwareCommand::SetCpuPowerLimits {
+            pl1_watts: None,
+            pl2_watts: Some(80),
+            tau_seconds: None,
+        },
+    ));
+    assert_eq!(unreadable.outcome, CommandOutcome::TemporarilyUnavailable);
+    assert!(
+        !ops.lock()
+            .unwrap()
+            .inner
+            .recorded_ioctls
+            .iter()
+            .any(|i| i.code == IOCTL_MSR_WRITE)
+    );
 
     // 3. Missing MSR_PLATFORM_INFO fails closed as TemporarilyUnavailable.
     let missing_info = rt.handle_command(env(
@@ -2954,7 +3501,7 @@ fn threaded_mta_wmi_session_is_lazy_send_serialized_and_shuts_down_on_drop() {
         assert_eq!(rows.len(), 1);
         let out = boxed
             .exec_method(
-                "AcerGamingFunction.InstanceName='ACPI\\PNP0C14\\0'",
+                r#"AcerGamingFunction.InstanceName="ACPI\\PNP0C14\\0""#,
                 "GetGamingMiscSetting",
                 &[("gmInput", WmiValue::U64(0x0B))],
             )
@@ -2980,7 +3527,7 @@ fn threaded_mta_wmi_session_is_lazy_send_serialized_and_shuts_down_on_drop() {
         vec![
             "get:ObjA",
             "query:SELECT * FROM Win32_BIOS",
-            "method:AcerGamingFunction.InstanceName='ACPI\\PNP0C14\\0'.GetGamingMiscSetting:11",
+            r#"method:AcerGamingFunction.InstanceName="ACPI\\PNP0C14\\0".GetGamingMiscSetting:11"#,
         ]
     );
     drop(tr);
@@ -3392,8 +3939,7 @@ fn native_fan_profile_skips_identical_reapply_and_cpu_limits_skip_double_mmio_re
     assert_eq!(third.outcome, CommandOutcome::Applied);
     assert_eq!(applies.load(Ordering::SeqCst), 2);
 
-    // 2. set_cpu_power_limits reads MMIO only once in backend before execute_combined_transaction
-    //    (reusing the already-applied check read for baseline capture).
+    // One snapshot serves preflight, ownership capture and the transaction itself.
     ops.lock().unwrap().mmio_reads.clear();
     let res = rt.handle_command(env(
         5,
@@ -3406,10 +3952,8 @@ fn native_fan_profile_skips_identical_reapply_and_cpu_limits_skip_double_mmio_re
     ));
     assert_eq!(res.outcome, CommandOutcome::Applied, "{res:?}");
     let reads = ops.lock().unwrap().mmio_reads.clone();
-    // Pre-transaction read (1 pair: 59A0, 59A4) + transaction internal read + write verification read:
-    // specifically, 0xFED0_59A0 must NOT have the extra redundant pre-transaction baseline read.
-    let reg1_reads = reads.iter().filter(|&&a| a == 0xFED0_59A0).count();
-    assert_eq!(reg1_reads, 3, "unexpected MMIO reads: {reads:?}");
+    // Exactly one read before mutation and one verified readback per changed register.
+    assert_eq!(reads, [0xFED0_59A0, 0xFED0_59A4, 0xFED0_59A0, 0xFED0_59A4]);
 }
 
 #[test]
@@ -3559,13 +4103,13 @@ fn acer_wmi_binds_each_class_once_and_refuses_missing_or_ambiguous_instances() {
     );
     for (path, method, key, output) in [
         (
-            r#"AcerGamingFunction.InstanceName='ACPI\\VEN\"X\\1_0'"#,
+            r#"AcerGamingFunction.InstanceName="ACPI\\VEN\"X\\1_0""#,
             "GetGamingMiscSetting",
             "gmOutput",
             " 512 ",
         ),
         (
-            r"APGeAction.InstanceName='ACPI\\OTHER\\2_0'",
+            r#"APGeAction.InstanceName="ACPI\\OTHER\\2_0""#,
             "GetFunction",
             "uiOutput",
             "0X140F00",
@@ -3949,7 +4493,7 @@ fn apge_usb_power_off_charging_uses_exact_apgeaction_class_and_payloads() {
             .lock()
             .unwrap()
             .iter()
-            .all(|p| p == r"APGeAction.InstanceName='ACPI\\USB\'B\\3_0'")
+            .all(|p| p == r#"APGeAction.InstanceName="ACPI\\USB'B\\3_0""#)
     );
     assert_eq!(queries.load(Ordering::SeqCst), 1);
     assert!(matches!(
@@ -3976,4 +4520,397 @@ fn apge_usb_power_off_charging_uses_exact_apgeaction_class_and_payloads() {
         assert!(rt.set_usb_power_off_charging_cutoff(20).is_err());
         assert!(writes.lock().unwrap().is_empty());
     }
+}
+
+#[test]
+fn gpu_power_cap_factory_survives_transient_init_failure() {
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let power_provider = Arc::new(FakePowerStateProvider::with_power_state(Some(
+        POWER_DEVICE_D0,
+    )));
+    let nvpcf = Arc::new(CountingRuntimeTransport::new(0));
+    let attempts = Arc::new(AtomicUsize::new(0));
+
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        power_provider,
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    let factory_attempts = attempts.clone();
+    let factory_nvpcf = nvpcf.clone();
+    let factory_clock = clock.clone();
+    sub.gpu_power_cap_factory = Some(Box::new(move || {
+        let attempt = factory_attempts.fetch_add(1, Ordering::SeqCst);
+        if attempt == 0 {
+            return Err("transient NVPCF initialization busy".into());
+        }
+        Ok(GpuPowerCap::new(
+            factory_nvpcf.clone(),
+            Arc::new(FakeRuntimeRecovery),
+            factory_clock.clone(),
+            Box::new(|| "Running".into()),
+        ))
+    }));
+    let mut rt = make_runtime(make_phn16s71_config(clock), sub);
+
+    // First attempt hits transient factory error -> TemporarilyUnavailable (factory retained!).
+    let first = rt.handle_command(env(
+        1,
+        None,
+        HardwareCommand::SetGpuPowerCapWatts(Some(100)),
+    ));
+    assert_eq!(first.outcome, CommandOutcome::TemporarilyUnavailable);
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+
+    // Second attempt retries the same retained factory and succeeds!
+    let second = rt.handle_command(env(
+        2,
+        None,
+        HardwareCommand::SetGpuPowerCapWatts(Some(100)),
+    ));
+    assert_eq!(second.outcome, CommandOutcome::Applied);
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn set_gpu_mode_tile_fails_closed_on_unreadable_mux_and_guards_disabled_adapter() {
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let power_provider = Arc::new(FakePowerStateProvider::with_power_state(Some(
+        POWER_DEVICE_D3,
+    )));
+    let mut wmi = FakeWmi::new(PowerMode::Balanced);
+    wmi.mux_firmware_byte = 0; // unrecognized/unreadable MUX state -> Ok(None)
+    let mux_writes = wmi.mux_writes.clone();
+    let dds_state = Arc::new(Mutex::new(FakeDdsState::default()));
+
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        power_provider.clone(),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.wmi_session = Some(Box::new(wmi));
+    sub.dds = Some(Arc::new(preysense_gpu::dds::NvidiaDdsService::new(
+        SharedNvCplBackend(Arc::new(FakeDdsBackend(dds_state.clone()))),
+    )));
+    let mut rt = make_runtime(make_phn16s71_config(clock.clone()), sub);
+
+    // 1. Unreadable MUX state fails closed (TemporarilyUnavailable) without assuming Optimus/Auto.
+    for (id, tile) in [
+        (1, GpuModeTile::Auto),
+        (2, GpuModeTile::Optimus),
+        (3, GpuModeTile::Dgpu),
+        (4, GpuModeTile::DgpuOnly),
+    ] {
+        let res = rt.handle_command(env(id, None, HardwareCommand::SetGpuModeTile(tile)));
+        assert_eq!(
+            res.outcome,
+            CommandOutcome::TemporarilyUnavailable,
+            "tile {tile:?} must fail closed on unreadable MUX"
+        );
+    }
+    assert!(mux_writes.lock().unwrap().is_empty());
+    assert_eq!(dds_state.lock().unwrap().open_count, 0);
+
+    // 2. DgpuOnly while NVIDIA adapter is disabled is Rejected with zero MUX writes.
+    let wmi_valid = FakeWmi::new(PowerMode::Balanced);
+    let valid_mux_writes = wmi_valid.mux_writes.clone();
+    let power_disabled = Arc::new(FakePowerStateProvider::with_power_state(Some(
+        POWER_DEVICE_D3,
+    )));
+    power_disabled.state.lock().unwrap().nvidia_disabled = Some(true);
+    let mut sub2 = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        power_disabled.clone(),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub2.wmi_session = Some(Box::new(wmi_valid));
+    let mut rt2 = make_runtime(make_phn16s71_config(clock.clone()), sub2);
+    let blocked_dgpu_only = rt2.handle_command(env(
+        10,
+        None,
+        HardwareCommand::SetGpuModeTile(GpuModeTile::DgpuOnly),
+    ));
+    assert_eq!(blocked_dgpu_only.outcome, CommandOutcome::Rejected);
+    assert!(valid_mux_writes.lock().unwrap().is_empty());
+
+    // 3. Disabled-adapter Auto with a failing DDS backend reports PartialFailure (adapter re-enabled, DDS failed).
+    #[derive(Debug)]
+    struct FailingDdsBackend;
+    impl NvCplBackend for FailingDdsBackend {
+        fn open_session(&self) -> Result<Box<dyn NvCplSession>, String> {
+            Err("DDS driver not ready yet".into())
+        }
+    }
+    let wmi3 = FakeWmi::new(PowerMode::Balanced);
+    let power3 = Arc::new(FakePowerStateProvider::with_power_state(Some(
+        POWER_DEVICE_D3,
+    )));
+    power3.state.lock().unwrap().nvidia_disabled = Some(true);
+    let mut sub3 = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        power3.clone(),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub3.wmi_session = Some(Box::new(wmi3));
+    sub3.dds = Some(Arc::new(preysense_gpu::dds::NvidiaDdsService::new(
+        SharedNvCplBackend(Arc::new(FailingDdsBackend)),
+    )));
+    let mut rt3 = make_runtime(make_phn16s71_config(clock), sub3);
+    let partial = rt3.handle_command(env(
+        11,
+        None,
+        HardwareCommand::SetGpuModeTile(GpuModeTile::Auto),
+    ));
+    assert_eq!(partial.outcome, CommandOutcome::PartialFailure);
+    assert_eq!(power3.state.lock().unwrap().set_enabled_calls, vec![true]);
+    assert_eq!(
+        partial
+            .verified_readback
+            .as_ref()
+            .and_then(|v| v.get("adapter_reenabled"))
+            .and_then(|v| v.as_bool()),
+        Some(true)
+    );
+    assert_eq!(
+        partial
+            .verified_readback
+            .as_ref()
+            .and_then(|v| v.get("dds_reconciled"))
+            .and_then(|v| v.as_bool()),
+        Some(false)
+    );
+}
+
+#[test]
+fn capture_global_tuning_snapshot_reads_live_state_without_waking_dgpu() {
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let power_provider = Arc::new(FakePowerStateProvider::with_power_state(Some(
+        POWER_DEVICE_D0,
+    )));
+    let mut inner = FakeDriverDeviceOps::new_running();
+    // 1/8 W power unit (bits 0..3 = 3), 1/1024 s time unit (bits 16..19 = 10)
+    inner
+        .msr_registers
+        .insert(MSR_RAPL_POWER_UNIT, (10 << 16) | 3);
+    // PL1 = 45 W (360 = 0x168), PL2 = 90 W (720 = 0x2D0), Tau raw = 0x6E (~28s)
+    let pl1_raw = 45u64 * 8;
+    let pl2_raw = 90u64 * 8;
+    let msr_610 = pl1_raw | (0x6Eu64 << 17) | (pl2_raw << 32);
+    inner.msr_registers.insert(MSR_PKG_POWER_LIMIT, msr_610);
+    let ops = Arc::new(Mutex::new(FakeDriverOps::new(inner)));
+    let driver = Arc::new(DriverBackend::new("PreySenseTest", ops, None).unwrap());
+    driver.initialize(false).unwrap();
+    let nvpcf = Arc::new(CountingRuntimeTransport::new(0));
+
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        power_provider.clone(),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.driver = Some(driver);
+    sub.wmi_session = Some(Box::new(FakeWmi::new(PowerMode::Performance)));
+    sub.gpu_power_cap = Some(GpuPowerCap::new(
+        nvpcf.clone(),
+        Arc::new(FakeRuntimeRecovery),
+        clock.clone(),
+        Box::new(|| "Running".into()),
+    ));
+    let mut rt = make_runtime(make_phn16s71_config(clock), sub);
+
+    // Apply owned 105 W GPU cap while awake in D0, then put dGPU into D3.
+    assert_eq!(
+        rt.handle_command(env(
+            1,
+            None,
+            HardwareCommand::SetGpuPowerCapWatts(Some(105))
+        ))
+        .outcome,
+        CommandOutcome::Applied
+    );
+    let nvpcf_calls_before = nvpcf.total_calls();
+    power_provider.set_power_state(Some(POWER_DEVICE_D3));
+
+    let snap = rt.capture_global_tuning_snapshot(PowerMode::Balanced, 2);
+    assert_eq!(snap.power_mode, PowerMode::Performance.to_wmi_byte());
+    assert_eq!(snap.cpu_pl1_watts, 45);
+    assert_eq!(snap.cpu_pl2_watts, 90);
+    assert!(snap.cpu_tau_seconds > 0);
+    assert_eq!(snap.cpu_boost_mode, 2);
+    assert_eq!(snap.gpu_power_limit_watts, Some(105));
+    assert_eq!(snap.fan_mode, preysense_contracts::FanControlMode::Auto);
+    // Snapshot must NEVER wake a sleeping dGPU or call NVPCF.
+    assert_eq!(nvpcf.total_calls(), nvpcf_calls_before);
+}
+
+fn software_fan_fixture() -> (FanCurveProfile, preysense_contracts::TelemetrySnapshot) {
+    use preysense_contracts::TelemetrySample;
+    use preysense_core::fans::types::SoftwareCoolingPoint;
+    let point = |temp, rpm| SoftwareCoolingPoint {
+        cpu_temp_c: temp,
+        gpu_temp_c: temp,
+        cooling_percent: 50,
+        gpu_cooling_percent: None,
+        cpu_target_rpm: Some(rpm),
+        gpu_target_rpm: Some(rpm),
+    };
+    let profile = FanCurveProfile {
+        software_cooling_points: vec![point(40, 2000), point(80, 3000)],
+        ..FanCurveProfile::generic_default()
+    };
+    let mut snap = preysense_contracts::TelemetrySnapshot {
+        captured_at_ns: 1_000_000_000,
+        ..Default::default()
+    };
+    snap.cpu.temp_celsius = TelemetrySample::fresh(60, 1);
+    snap.gpu.temp_celsius = TelemetrySample::fresh(55, 1);
+    snap.gpu.supply = GpuSensorSupply::Available;
+    (profile, snap)
+}
+
+#[test]
+fn software_fan_disarm_and_mode_changes_keep_coordinator_fan_mode_current() {
+    use preysense_contracts::FanControlMode;
+    use preysense_core::fans::curve::SoftwareFanResponseMode;
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let mut inner = FakeDriverDeviceOps::new_running();
+    seed_phn16s71_eram(&mut inner);
+    let ops = Arc::new(Mutex::new(FakeDriverOps::new(inner)));
+    let driver = Arc::new(DriverBackend::new(DEFAULT_SERVICE_NAME, ops, None).unwrap());
+    driver.initialize(false).unwrap();
+    let wmi = FakeWmi::new(PowerMode::Performance);
+    let fan_writes = wmi.fan_behavior_writes.clone();
+    let total_calls = wmi.total_calls.clone();
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.driver = Some(driver);
+    sub.wmi_session = Some(Box::new(wmi));
+    sub.direct_ec_fan_boost = Some(DirectEcFanBoostController::new(ERAM_PHN16S_71_BASE, false));
+    sub.direct_ec_wmi_adapter = Some(Box::new(FakeBoostWmiAdapter {
+        last: None,
+        identity: make_phn16s71_config(clock.clone()).fan_identity(),
+    }));
+    sub.fan_adapter = Some(Box::new(
+        Neo16SMacanFanAdapter::new(FanFamilyId::Neo16S).unwrap(),
+    ));
+    let mut rt = make_runtime(make_phn16s71_config(clock), sub);
+    let set_fan = |rt: &mut HardwareRuntime, id, mode| {
+        rt.handle_command(env(
+            id,
+            None,
+            HardwareCommand::Fan(FanCommand::SetMode(mode)),
+        ))
+        .outcome
+    };
+
+    assert_eq!(
+        set_fan(&mut rt, 1, FanControlMode::Auto),
+        CommandOutcome::Applied
+    );
+    let (profile, mut snap) = software_fan_fixture();
+    rt.configure_software_fan_curve(Some(profile), SoftwareFanResponseMode::Fast);
+    rt.coordinator_mut()
+        .backend_mut()
+        .tick_software_fan_controller(&snap);
+    let calls_after_first = total_calls.load(Ordering::SeqCst);
+    snap.captured_at_ns += 1_000_000_000;
+    rt.coordinator_mut()
+        .backend_mut()
+        .tick_software_fan_controller(&snap);
+    assert_eq!(
+        total_calls.load(Ordering::SeqCst),
+        calls_after_first,
+        "steady software ticks reuse the cached power mode"
+    );
+
+    let before_disarm = fan_writes.lock().unwrap().len();
+    rt.configure_software_fan_curve(None, SoftwareFanResponseMode::Balanced);
+    assert_eq!(fan_writes.lock().unwrap().len(), before_disarm + 1);
+    assert_eq!(*fan_writes.lock().unwrap().last().unwrap(), 0x41_0009);
+    assert_eq!(
+        rt.coordinator().state().fan_mode.confirmed,
+        Some(FanControlMode::Auto)
+    );
+
+    assert_eq!(
+        set_fan(&mut rt, 2, FanControlMode::Max),
+        CommandOutcome::Applied
+    );
+    assert_eq!(
+        rt.handle_command(env(
+            3,
+            None,
+            HardwareCommand::SetPowerMode(PowerMode::Turbo)
+        ))
+        .outcome,
+        CommandOutcome::Applied
+    );
+    assert_eq!(
+        set_fan(&mut rt, 4, FanControlMode::Max),
+        CommandOutcome::Applied
+    );
+    rt.notify_resume().unwrap();
+    assert_eq!(
+        set_fan(&mut rt, 5, FanControlMode::Max),
+        CommandOutcome::Applied
+    );
+}
+
+#[test]
+fn native_software_fans_use_live_mode_and_skip_unsupported_adapters() {
+    use preysense_core::fans::coordinator::DiscoveryFanAdapter;
+    use preysense_core::fans::curve::SoftwareFanResponseMode;
+    let build = |adapter: Box<dyn FanHardwareAdapter>| {
+        let clock = Arc::new(FakeClock::new(0, 0));
+        let mut cfg = HardwareRuntimeConfig::new("Predator PH16-71", clock.clone());
+        cfg.board_product = Some("Discovery_RTX".into());
+        cfg.ec_version = Some("1.06".into());
+        cfg.epo_config_path = None;
+        let wmi = FakeWmi::new(PowerMode::Turbo);
+        let writes = wmi.fan_behavior_writes.clone();
+        let mut sub = RuntimeSubsystems::with_providers(
+            clock,
+            Arc::new(FakePowerStateProvider::with_power_state(Some(
+                POWER_DEVICE_D3,
+            ))),
+            Arc::new(|| PowerSourceKind::Ac),
+        );
+        sub.wmi_session = Some(Box::new(wmi));
+        sub.fan_adapter = Some(adapter);
+        (make_runtime(cfg, sub), writes)
+    };
+    let (profile, snap) = software_fan_fixture();
+
+    let (mut rt, writes) = build(Box::new(DiscoveryFanAdapter::new()));
+    rt.configure_software_fan_curve(Some(profile.clone()), SoftwareFanResponseMode::Fast);
+    rt.coordinator_mut()
+        .backend_mut()
+        .tick_software_fan_controller(&snap);
+    assert_eq!(
+        rt.coordinator()
+            .backend()
+            .subsystems()
+            .fan_coordinator
+            .owned_mode(),
+        Some(PowerMode::Turbo.to_wmi_byte())
+    );
+    assert_eq!(writes.lock().unwrap().as_slice(), &[0x41_0009]);
+
+    let (mut rt, writes) = build(Box::new(CompassFanAdapter::new()));
+    rt.configure_software_fan_curve(Some(profile), SoftwareFanResponseMode::Fast);
+    rt.coordinator_mut()
+        .backend_mut()
+        .tick_software_fan_controller(&snap);
+    assert!(writes.lock().unwrap().is_empty());
+    assert!(
+        !rt.coordinator()
+            .backend()
+            .subsystems()
+            .fan_coordinator
+            .is_native_ec_table_applied()
+    );
 }

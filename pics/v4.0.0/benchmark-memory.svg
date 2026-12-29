@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="400" viewBox="0 0 1080 400" role="img" aria-labelledby="title">
+  <title id="title">PreySense Memory usage - v3.4.8.5 (C# / .NET 10) vs v4.0.0 (Native Rust)</title>
+  <rect width="1080" height="400" rx="18" fill="#181818"/>
+  <g font-family="Segoe UI, -apple-system, sans-serif" font-size="18" fill="#E5E7EB" style="font-variant-numeric:tabular-nums">
+  <text x="28" y="51" font-size="30" font-weight="600">Memory usage</text>
+  <circle cx="745" cy="30" r="6.5" fill="#94A3B8"/>
+  <text x="761" y="36" font-size="17">PreySense v3.4.8.5 (C# / .NET 10)</text>
+  <circle cx="745" cy="56" r="6.5" fill="#C8DFC3"/>
+  <text x="761" y="62" font-size="17">PreySense v4.0.0 (Native Rust)</text>
+  <g transform="translate(28 80)">
+    <rect width="502" height="140" rx="14" fill="#232323"/>
+    <text x="20" y="34" font-size="17" font-weight="600">Tray-Idle Private RAM (MiB)</text>
+    <rect x="342" y="13" width="140" height="30" rx="15" fill="#324034"/>
+    <text x="412" y="33" text-anchor="middle" font-size="15.5" font-weight="600" fill="#C8DFC3">18.6× lower</text>
+    <g transform="translate(20 56)">
+      <text y="17" fill="#94A3B8">C#</text>
+      <rect x="48" width="342.00" height="22" rx="6" fill="#94A3B8"/>
+      <text x="462" y="17" text-anchor="end" font-weight="600">92.19</text>
+    </g>
+    <g transform="translate(20 94)">
+      <text y="17" fill="#C8DFC3">Rust</text>
+      <rect x="48" width="18.36" height="22" rx="6" fill="#C8DFC3"/>
+      <text x="462" y="17" text-anchor="end" font-weight="600">4.95</text>
+    </g>
+  </g>
+  <g transform="translate(550 80)">
+    <rect width="502" height="140" rx="14" fill="#232323"/>
+    <text x="20" y="34" font-size="17" font-weight="600">Tray-Idle Working Set (MiB)</text>
+    <rect x="342" y="13" width="140" height="30" rx="15" fill="#324034"/>
+    <text x="412" y="33" text-anchor="middle" font-size="15.5" font-weight="600" fill="#C8DFC3">6.6× lower</text>
+    <g transform="translate(20 56)">
+      <text y="17" fill="#94A3B8">C#</text>
+      <rect x="48" width="342.00" height="22" rx="6" fill="#94A3B8"/>
+      <text x="462" y="17" text-anchor="end" font-weight="600">171.13</text>
+    </g>
+    <g transform="translate(20 94)">
+      <text y="17" fill="#C8DFC3">Rust</text>
+      <rect x="48" width="51.56" height="22" rx="6" fill="#C8DFC3"/>
+      <text x="462" y="17" text-anchor="end" font-weight="600">25.80</text>
+    </g>
+  </g>
+  <g transform="translate(28 236)">
+    <rect width="502" height="140" rx="14" fill="#232323"/>
+    <text x="20" y="34" font-size="17" font-weight="600">Dashboard Private RAM (MiB)</text>
+    <rect x="342" y="13" width="140" height="30" rx="15" fill="#324034"/>
+    <text x="412" y="33" text-anchor="middle" font-size="15.5" font-weight="600" fill="#C8DFC3">2.0× lower</text>
+    <g transform="translate(20 56)">
+      <text y="17" fill="#94A3B8">C#</text>
+      <rect x="48" width="342.00" height="22" rx="6" fill="#94A3B8"/>
+      <text x="462" y="17" text-anchor="end" font-weight="600">97.68</text>
+    </g>
+    <g transform="translate(20 94)">
+      <text y="17" fill="#C8DFC3">Rust</text>
+      <rect x="48" width="169.74" height="22" rx="6" fill="#C8DFC3"/>
+      <text x="462" y="17" text-anchor="end" font-weight="600">48.48</text>
+    </g>
+  </g>
+  <g transform="translate(550 236)">
+    <rect width="502" height="140" rx="14" fill="#232323"/>
+    <text x="20" y="34" font-size="17" font-weight="600">Dashboard Working Set (MiB)</text>
+    <rect x="342" y="13" width="140" height="30" rx="15" fill="#324034"/>
+    <text x="412" y="33" text-anchor="middle" font-size="15.5" font-weight="600" fill="#C8DFC3">2.5× lower</text>
+    <g transform="translate(20 56)">
+      <text y="17" fill="#94A3B8">C#</text>
+      <rect x="48" width="342.00" height="22" rx="6" fill="#94A3B8"/>
+      <text x="462" y="17" text-anchor="end" font-weight="600">190.75</text>
+    </g>
+    <g transform="translate(20 94)">
+      <text y="17" fill="#C8DFC3">Rust</text>
+      <rect x="48" width="136.35" height="22" rx="6" fill="#C8DFC3"/>
+      <text x="462" y="17" text-anchor="end" font-weight="600">76.05</text>
+    </g>
+  </g>
+  </g>
+</svg>

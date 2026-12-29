@@ -9,7 +9,7 @@
 //!   mutual exclusion, and synchronized hide/restore of active subwindows + owned children.
 //! - Releases GPU/Direct2D surfaces immediately on `hide` and drops window slots on `close`.
 
-use crate::views::common::{NativeViewWindow, ViewAction, ViewContext};
+use crate::views::common::{NativeViewWindow, ViewAction, ViewContext, append_actions};
 use crate::views::{
     BatteryWindowView, CustomModalView, CustomThemeView, DashboardView, DiagnosticsWindowView,
     HotkeysView, ModeToastView, PersonalizationView, SettingsWindowView, UpdateWindowView,
@@ -17,10 +17,9 @@ use crate::views::{
 use crate::views_hw::common::{HwViewAction, HwViewContext};
 use crate::views_hw::host::HwViewWindow;
 use crate::views_hw::{
-    FanCurveView, FanSettingsView, GameConfigView, GameDiscoveryView, GamesLibraryView,
-    KeyboardLightingView, LightingSettingsView, MetricsView, ModeSettingsView,
-    NativeEcStageEditorView, NativeStageFirmwareProfile, OverlaySettingsView, QuickGamingView,
-    TuningSettingsView,
+    FanSettingsView, GameConfigView, GameDiscoveryView, GamesLibraryView, KeyboardLightingView,
+    LightingSettingsView, MetricsView, NativeEcStageEditorView, OverlaySettingsView,
+    QuickGamingView, TuningSettingsView, TuningWorkspace,
 };
 use crate::window_coordinator::{OpenPrimaryOutcome, WindowCoordinator};
 use crate::window_specs::{WindowSurfaceId, spec_for};
@@ -41,9 +40,8 @@ pub struct WindowHostManager {
     pub diagnostics: Option<NativeViewWindow<DiagnosticsWindowView>>,
 
     // Group 2 (`HwViewWindow`)
-    pub mode_settings: Option<HwViewWindow<ModeSettingsView>>,
+    pub mode_settings: Option<HwViewWindow<TuningWorkspace>>,
     pub tuning_settings: Option<HwViewWindow<TuningSettingsView>>,
-    pub fan_curve: Option<HwViewWindow<FanCurveView>>,
     pub fan_settings: Option<HwViewWindow<FanSettingsView>>,
     pub native_ec_stage_editor: Option<HwViewWindow<NativeEcStageEditorView>>,
     pub keyboard: Option<HwViewWindow<KeyboardLightingView>>,
@@ -54,6 +52,10 @@ pub struct WindowHostManager {
     pub quick_gaming: Option<HwViewWindow<QuickGamingView>>,
     pub metrics: Option<HwViewWindow<MetricsView>>,
     pub overlay_settings: Option<HwViewWindow<OverlaySettingsView>>,
+
+    /// Child dialogs paired with Dashboard visibility when hidden via `QuickGaming`
+    /// or when `active_primary` is `None` (so `WindowCoordinator` does not drop them).
+    hidden_paired_children: Vec<WindowSurfaceId>,
 }
 
 impl std::fmt::Debug for WindowHostManager {
@@ -86,7 +88,6 @@ impl WindowHostManager {
         let g2 = [
             self.mode_settings.is_some(),
             self.tuning_settings.is_some(),
-            self.fan_curve.is_some(),
             self.fan_settings.is_some(),
             self.native_ec_stage_editor.is_some(),
             self.keyboard.is_some(),
@@ -120,7 +121,6 @@ impl WindowHostManager {
             diagnostics,
             mode_settings,
             tuning_settings,
-            fan_curve,
             fan_settings,
             native_ec_stage_editor,
             keyboard,
@@ -162,7 +162,9 @@ impl WindowHostManager {
                 .tuning_settings
                 .as_ref()
                 .is_some_and(|w| w.is_visible()),
-            WindowSurfaceId::FanCurve => self.fan_curve.as_ref().is_some_and(|w| w.is_visible()),
+            WindowSurfaceId::FanCurve => {
+                self.mode_settings.as_ref().is_some_and(|w| w.is_visible())
+            }
             WindowSurfaceId::FanSettings => {
                 self.fan_settings.as_ref().is_some_and(|w| w.is_visible())
             }
@@ -193,18 +195,21 @@ impl WindowHostManager {
         }
     }
 
-    /// Returns currently visible child dialogs owned by a primary feature window.
+    /// Returns currently visible child dialogs owned by a primary feature window or Dashboard.
     pub fn visible_owned_children(&self) -> Vec<WindowSurfaceId> {
         const OWNED_CHILDREN: &[WindowSurfaceId] = &[
+            WindowSurfaceId::Personalization,
             WindowSurfaceId::CustomTheme,
             WindowSurfaceId::Hotkeys,
             WindowSurfaceId::Diagnostics,
+            WindowSurfaceId::Update,
             WindowSurfaceId::TuningSettings,
             WindowSurfaceId::FanSettings,
             WindowSurfaceId::NativeEcStageEditor,
             WindowSurfaceId::LightingSettings,
             WindowSurfaceId::GameConfig,
             WindowSurfaceId::GameDiscovery,
+            WindowSurfaceId::OverlaySettings,
             WindowSurfaceId::CustomModalDialog,
         ];
         OWNED_CHILDREN
@@ -212,6 +217,53 @@ impl WindowHostManager {
             .copied()
             .filter(|&id| self.is_visible(id))
             .collect()
+    }
+
+    /// Returns the primary feature subwindow that owns `child`, or `None` for Dashboard-owned dialogs.
+    fn primary_owner_of(child: WindowSurfaceId) -> Option<WindowSurfaceId> {
+        match child {
+            WindowSurfaceId::Personalization
+            | WindowSurfaceId::CustomTheme
+            | WindowSurfaceId::Hotkeys
+            | WindowSurfaceId::Diagnostics => Some(WindowSurfaceId::Settings),
+            WindowSurfaceId::TuningSettings
+            | WindowSurfaceId::FanSettings
+            | WindowSurfaceId::NativeEcStageEditor => Some(WindowSurfaceId::ModeSettings),
+            WindowSurfaceId::LightingSettings => Some(WindowSurfaceId::Keyboard),
+            WindowSurfaceId::GameConfig | WindowSurfaceId::GameDiscovery => {
+                Some(WindowSurfaceId::Games)
+            }
+            WindowSurfaceId::OverlaySettings => Some(WindowSurfaceId::Metrics),
+            _ => None,
+        }
+    }
+
+    fn record_hidden_paired_children(&mut self, children: &[WindowSurfaceId]) {
+        for &child in children {
+            if !self.hidden_paired_children.contains(&child) {
+                self.hidden_paired_children.push(child);
+            }
+        }
+    }
+
+    /// Raises Dashboard along with any already-open primary subwindow and owned child
+    /// windows to the foreground (e.g. Predator key / wake activation so companion
+    /// windows are never left buried behind an external application).
+    pub fn raise_dashboard_and_open_companions(
+        &mut self,
+        coord: &mut WindowCoordinator,
+        view_ctx: impl Fn(WindowSurfaceId) -> ViewContext,
+        hw_ctx: impl Fn(WindowSurfaceId) -> HwViewContext,
+    ) {
+        let already_visible_primary = coord.active_primary().filter(|&id| self.is_visible(id));
+        let already_visible_children = self.visible_owned_children();
+        self.open_surface(WindowSurfaceId::Dashboard, coord, &view_ctx, &hw_ctx);
+        if let Some(primary) = already_visible_primary {
+            self.show_surface_raw(primary, &view_ctx, &hw_ctx);
+        }
+        for child in already_visible_children {
+            self.show_surface_raw(child, &view_ctx, &hw_ctx);
+        }
     }
 
     /// Ensures the slot for `id` exists (constructing its view lazily) and displays it,
@@ -223,6 +275,11 @@ impl WindowHostManager {
         view_ctx: impl Fn(WindowSurfaceId) -> ViewContext,
         hw_ctx: impl Fn(WindowSurfaceId) -> HwViewContext,
     ) {
+        let id = if id == WindowSurfaceId::FanCurve {
+            WindowSurfaceId::ModeSettings
+        } else {
+            id
+        };
         if id == WindowSurfaceId::Dashboard {
             let (dismiss_quick, restore) = coord.show_dashboard();
             if dismiss_quick {
@@ -232,19 +289,26 @@ impl WindowHostManager {
             if let Some(primary) = restore.restore_primary {
                 self.show_surface_raw(primary, &view_ctx, &hw_ctx);
             }
-            for child in restore.restore_children {
+            for &child in &restore.restore_children {
                 self.show_surface_raw(child, &view_ctx, &hw_ctx);
+            }
+            for child in std::mem::take(&mut self.hidden_paired_children) {
+                if !restore.restore_children.contains(&child) {
+                    self.show_surface_raw(child, &view_ctx, &hw_ctx);
+                }
             }
             return;
         }
 
         if id == WindowSurfaceId::QuickGaming {
+            let children = self.visible_owned_children();
             let hide_actions = coord.show_quick_gaming();
             self.hide_surface(WindowSurfaceId::Dashboard);
             if let Some(p) = hide_actions.hide_primary {
                 self.hide_surface(p);
             }
-            for child in self.visible_owned_children() {
+            self.record_hidden_paired_children(&children);
+            for child in children {
                 self.hide_surface(child);
             }
             self.show_surface_raw(WindowSurfaceId::QuickGaming, &view_ctx, &hw_ctx);
@@ -261,11 +325,23 @@ impl WindowHostManager {
                 } => {
                     if dismissed_quick_gaming {
                         self.hide_surface(WindowSurfaceId::QuickGaming);
+                        self.show_surface_raw(WindowSurfaceId::Dashboard, &view_ctx, &hw_ctx);
                     }
                     if let Some(prev) = closed_previous {
                         for child in self.visible_owned_children() {
-                            self.close_slot_only(child);
+                            if Self::primary_owner_of(child) == Some(prev) {
+                                self.close_slot_only(child);
+                            }
                         }
+                        let mut keep = Vec::new();
+                        for child in std::mem::take(&mut self.hidden_paired_children) {
+                            if Self::primary_owner_of(child) == Some(prev) {
+                                self.close_slot_only(child);
+                            } else {
+                                keep.push(child);
+                            }
+                        }
+                        self.hidden_paired_children = keep;
                         self.close_slot_only(prev);
                     }
                     self.show_surface_raw(target, &view_ctx, &hw_ctx);
@@ -275,7 +351,33 @@ impl WindowHostManager {
             return;
         }
 
+        self.hidden_paired_children.retain(|&c| c != id);
         self.show_surface_raw(id, &view_ctx, &hw_ctx);
+    }
+
+    /// Ensures the lazy `Keyboard` window slot exists without showing it yet so
+    /// cached device hints, zone count, and lighting config can be hydrated before
+    /// the HWND is first sized and shown (preventing a visible launch resize).
+    pub fn ensure_keyboard_slot(&mut self, ctx: HwViewContext, initial_zone_count: u8) {
+        if let Some(w) = self.keyboard.as_mut() {
+            w.set_context(ctx);
+        } else {
+            self.keyboard = Some(HwViewWindow::new(
+                KeyboardLightingView::new(initial_zone_count, true),
+                ctx,
+            ));
+        }
+    }
+
+    /// Ensures the lazy `Diagnostics` window slot exists without showing it yet so
+    /// its initial report can be populated before the HWND is first sized and shown
+    /// (preventing an empty flash and post-open resize jump).
+    pub fn ensure_diagnostics_slot(&mut self, ctx: ViewContext) {
+        if let Some(w) = self.diagnostics.as_mut() {
+            w.set_context(ctx);
+        } else {
+            self.diagnostics = Some(NativeViewWindow::new(DiagnosticsWindowView::default(), ctx));
+        }
     }
 
     fn show_surface_raw(
@@ -327,20 +429,15 @@ impl WindowHostManager {
             WindowSurfaceId::Diagnostics => {
                 show_g1!(diagnostics, DiagnosticsWindowView::default())
             }
-            WindowSurfaceId::ModeSettings => show_g2!(mode_settings, ModeSettingsView::new()),
+            WindowSurfaceId::ModeSettings => show_g2!(mode_settings, TuningWorkspace::new()),
             WindowSurfaceId::TuningSettings => {
                 show_g2!(tuning_settings, TuningSettingsView::new())
             }
-            WindowSurfaceId::FanCurve => show_g2!(fan_curve, FanCurveView::new()),
+            WindowSurfaceId::FanCurve => show_g2!(mode_settings, TuningWorkspace::new()),
             WindowSurfaceId::FanSettings => show_g2!(fan_settings, FanSettingsView::new()),
             WindowSurfaceId::NativeEcStageEditor => show_g2!(
                 native_ec_stage_editor,
-                NativeEcStageEditorView::new(
-                    NativeStageFirmwareProfile::OtherOrUnqualified,
-                    6800,
-                    6400,
-                    Vec::new(),
-                )
+                NativeEcStageEditorView::unavailable()
             ),
             WindowSurfaceId::Keyboard => {
                 show_g2!(keyboard, KeyboardLightingView::new(4, true))
@@ -373,13 +470,29 @@ impl WindowHostManager {
         if let Some(primary) = actions.hide_primary {
             self.hide_surface(primary);
         }
-        for child in actions.hide_children {
+        for &child in &actions.hide_children {
+            self.hide_surface(child);
+        }
+        // When `active_primary` is `None`, `WindowCoordinator::hide_dashboard` returns
+        // empty `hide_children`; preserve and hide any open child dialogs here so they
+        // remain paired with Dashboard visibility and restore cleanly on reopen.
+        let unpaired: Vec<WindowSurfaceId> = children
+            .into_iter()
+            .filter(|c| !actions.hide_children.contains(c))
+            .collect();
+        self.record_hidden_paired_children(&unpaired);
+        for child in unpaired {
             self.hide_surface(child);
         }
     }
 
     /// Hides a single window and releases its graphics surface without destroying its view state.
     pub fn hide_surface(&mut self, id: WindowSurfaceId) {
+        let id = if id == WindowSurfaceId::FanCurve {
+            WindowSurfaceId::ModeSettings
+        } else {
+            id
+        };
         macro_rules! hide {
             ($field:ident) => {
                 if let Some(w) = self.$field.as_mut() {
@@ -400,7 +513,7 @@ impl WindowHostManager {
             WindowSurfaceId::Diagnostics => hide!(diagnostics),
             WindowSurfaceId::ModeSettings => hide!(mode_settings),
             WindowSurfaceId::TuningSettings => hide!(tuning_settings),
-            WindowSurfaceId::FanCurve => hide!(fan_curve),
+            WindowSurfaceId::FanCurve => hide!(mode_settings),
             WindowSurfaceId::FanSettings => hide!(fan_settings),
             WindowSurfaceId::NativeEcStageEditor => hide!(native_ec_stage_editor),
             WindowSurfaceId::Keyboard => hide!(keyboard),
@@ -416,6 +529,23 @@ impl WindowHostManager {
 
     /// Closes and drops a window slot completely, freeing HWND, GPU, and view state.
     pub fn close_surface(&mut self, id: WindowSurfaceId, coord: &mut WindowCoordinator) {
+        let id = if id == WindowSurfaceId::FanCurve {
+            WindowSurfaceId::ModeSettings
+        } else {
+            id
+        };
+        self.hidden_paired_children.retain(|&c| c != id);
+        if spec_for(id).is_primary_subwindow {
+            let mut keep = Vec::new();
+            for child in std::mem::take(&mut self.hidden_paired_children) {
+                if Self::primary_owner_of(child) == Some(id) {
+                    self.close_slot_only(child);
+                } else {
+                    keep.push(child);
+                }
+            }
+            self.hidden_paired_children = keep;
+        }
         self.close_slot_only(id);
         if id == WindowSurfaceId::QuickGaming {
             coord.hide_quick_gaming();
@@ -445,7 +575,7 @@ impl WindowHostManager {
             WindowSurfaceId::Diagnostics => close!(diagnostics),
             WindowSurfaceId::ModeSettings => close!(mode_settings),
             WindowSurfaceId::TuningSettings => close!(tuning_settings),
-            WindowSurfaceId::FanCurve => close!(fan_curve),
+            WindowSurfaceId::FanCurve => close!(mode_settings),
             WindowSurfaceId::FanSettings => close!(fan_settings),
             WindowSurfaceId::NativeEcStageEditor => close!(native_ec_stage_editor),
             WindowSurfaceId::Keyboard => close!(keyboard),
@@ -491,7 +621,6 @@ impl WindowHostManager {
         sync_g1!(diagnostics, WindowSurfaceId::Diagnostics);
         sync_g2!(mode_settings, WindowSurfaceId::ModeSettings);
         sync_g2!(tuning_settings, WindowSurfaceId::TuningSettings);
-        sync_g2!(fan_curve, WindowSurfaceId::FanCurve);
         sync_g2!(fan_settings, WindowSurfaceId::FanSettings);
         sync_g2!(native_ec_stage_editor, WindowSurfaceId::NativeEcStageEditor);
         sync_g2!(keyboard, WindowSurfaceId::Keyboard);
@@ -504,21 +633,41 @@ impl WindowHostManager {
         sync_g2!(overlay_settings, WindowSurfaceId::OverlaySettings);
     }
 
+    /// Propagates the user's Reduced Motion setting to all currently instantiated Group-2 windows
+    /// (Group-1 windows receive it via `ViewContext::reduced_motion`).
+    pub fn set_reduced_motion_group2(&self, enabled: bool) {
+        macro_rules! rm_g2 {
+            ($($field:ident),* $(,)?) => {
+                $(if let Some(w) = self.$field.as_ref() { w.set_reduced_motion(enabled); })*
+            };
+        }
+        rm_g2!(
+            mode_settings,
+            tuning_settings,
+            fan_settings,
+            native_ec_stage_editor,
+            keyboard,
+            lighting_settings,
+            games,
+            game_config,
+            game_discovery,
+            quick_gaming,
+            metrics,
+            overlay_settings,
+        );
+    }
+
     /// Drains queued typed actions from every open Group-1 and Group-2 window.
     pub fn drain_actions(&mut self) -> (Vec<ViewAction>, Vec<HwViewAction>) {
         let mut g1 = Vec::new();
         let mut g2 = Vec::new();
-        macro_rules! drain_g1 {
-            ($($field:ident),* $(,)?) => {
-                $(if let Some(w) = self.$field.as_ref() { g1.extend(w.drain_actions()); })*
+        macro_rules! drain {
+            ($out:ident, $($field:ident),* $(,)?) => {
+                $(if let Some(w) = self.$field.as_ref() { append_actions(&mut $out, w.drain_actions()); })*
             };
         }
-        macro_rules! drain_g2 {
-            ($($field:ident),* $(,)?) => {
-                $(if let Some(w) = self.$field.as_mut() { g2.extend(w.drain_actions()); })*
-            };
-        }
-        drain_g1!(
+        drain!(
+            g1,
             dashboard,
             settings,
             personalization,
@@ -530,10 +679,10 @@ impl WindowHostManager {
             battery,
             diagnostics,
         );
-        drain_g2!(
+        drain!(
+            g2,
             mode_settings,
             tuning_settings,
-            fan_curve,
             fan_settings,
             native_ec_stage_editor,
             keyboard,
@@ -550,6 +699,7 @@ impl WindowHostManager {
 
     /// Closes and releases all open window slots deterministically.
     pub fn close_all(&mut self) {
+        self.hidden_paired_children.clear();
         macro_rules! close {
             ($($field:ident),* $(,)?) => {
                 $(if let Some(mut w) = self.$field.take() { w.close(); })*
@@ -568,7 +718,6 @@ impl WindowHostManager {
             diagnostics,
             mode_settings,
             tuning_settings,
-            fan_curve,
             fan_settings,
             native_ec_stage_editor,
             keyboard,
@@ -594,6 +743,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn drains_each_action_once_in_window_and_input_order() {
+        let mut mgr = WindowHostManager::new();
+        let mut metrics = MetricsView::new();
+        metrics.overlay_enabled = false;
+        metrics.set_overlay_enabled(true);
+        metrics.set_overlay_enabled(false);
+        let mut settings = OverlaySettingsView::new();
+        settings.set_show_fps(true);
+        mgr.metrics = Some(HwViewWindow::new(metrics, HwViewContext::default()));
+        mgr.overlay_settings = Some(HwViewWindow::new(settings, HwViewContext::default()));
+
+        assert_eq!(
+            mgr.drain_actions().1,
+            [
+                HwViewAction::SetOverlayEnabled(true),
+                HwViewAction::SetOverlayEnabled(false),
+                HwViewAction::SetOverlayShowFps(true),
+            ]
+        );
+        assert!(mgr.drain_actions().1.is_empty());
+    }
+
+    #[test]
     fn starts_completely_dormant_with_zero_windows_or_graphics_surfaces() {
         let mut mgr = WindowHostManager::new();
         assert_eq!(mgr.open_count(), 0);
@@ -603,5 +775,52 @@ mod tests {
         assert!(g2.is_empty());
         mgr.close_all();
         assert_eq!(mgr.open_count(), 0);
+    }
+
+    #[test]
+    fn owned_children_include_update_survive_quick_gaming_and_hide_without_active_primary() {
+        use preysense_i18n::Locale;
+        use preysense_ui::theme::ThemeTokens;
+
+        let view_ctx = |id| {
+            let mut ctx = ViewContext::new(id, ThemeTokens::default(), Locale::EnUs);
+            ctx.reduced_motion = true;
+            ctx
+        };
+        let hw_ctx = |_id| HwViewContext::default();
+
+        let mut mgr = WindowHostManager::new();
+        let mut coord = WindowCoordinator::new();
+
+        // Open Dashboard + Update child dialog with active_primary == None.
+        mgr.open_surface(WindowSurfaceId::Dashboard, &mut coord, view_ctx, hw_ctx);
+        mgr.open_surface(WindowSurfaceId::Update, &mut coord, view_ctx, hw_ctx);
+        assert!(
+            mgr.visible_owned_children()
+                .contains(&WindowSurfaceId::Update)
+        );
+
+        // Hiding Dashboard when active_primary is None still hides & pairs Update.
+        mgr.hide_dashboard(&mut coord);
+        assert!(!mgr.is_visible(WindowSurfaceId::Dashboard));
+        assert!(!mgr.is_visible(WindowSurfaceId::Update));
+
+        // Restoring Dashboard restores Update cleanly.
+        mgr.open_surface(WindowSurfaceId::Dashboard, &mut coord, view_ctx, hw_ctx);
+        assert!(mgr.is_visible(WindowSurfaceId::Dashboard));
+        assert!(mgr.is_visible(WindowSurfaceId::Update));
+
+        // Opening QuickGaming hides Dashboard + Update without losing Update on return.
+        mgr.open_surface(WindowSurfaceId::QuickGaming, &mut coord, view_ctx, hw_ctx);
+        assert!(mgr.is_visible(WindowSurfaceId::QuickGaming));
+        assert!(!mgr.is_visible(WindowSurfaceId::Update));
+
+        // Predator-key companion raise restores Dashboard + Update and dismisses QuickGaming.
+        mgr.raise_dashboard_and_open_companions(&mut coord, view_ctx, hw_ctx);
+        assert!(!mgr.is_visible(WindowSurfaceId::QuickGaming));
+        assert!(mgr.is_visible(WindowSurfaceId::Dashboard));
+        assert!(mgr.is_visible(WindowSurfaceId::Update));
+
+        mgr.close_all();
     }
 }

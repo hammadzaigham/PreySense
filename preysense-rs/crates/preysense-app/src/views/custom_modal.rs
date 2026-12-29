@@ -9,7 +9,7 @@
 
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{
-    Button, ButtonVariant, InteractionState, ModalShell, ScrollViewState, ThemedIcon,
+    Button, ButtonVariant, InteractionState, ModalShell, ScrollViewState, TextBox, ThemedIcon,
     WindowFooterSurface,
 };
 use preysense_ui::dpi::{DipPoint, DipRect, DipSize};
@@ -51,6 +51,8 @@ pub struct CustomModalSpec {
     pub cancel_label: Option<String>,
     pub show_cancel: bool,
     pub is_destructive: bool,
+    pub input_value: Option<String>,
+    pub input_placeholder: Option<String>,
 }
 
 impl Default for CustomModalSpec {
@@ -67,6 +69,8 @@ impl Default for CustomModalSpec {
             cancel_label: None,
             show_cancel: true,
             is_destructive: false,
+            input_value: None,
+            input_placeholder: None,
         }
     }
 }
@@ -77,6 +81,7 @@ struct ModalLayout {
     content_height: f32,
     footer_rect: DipRect,
     body_rect: DipRect,
+    input_rect: Option<DipRect>,
     warning_panel: Option<DipRect>,
     warning_title_rect: DipRect,
     warning_msg_rect: Option<DipRect>,
@@ -89,6 +94,7 @@ struct ModalLayout {
 #[derive(Debug)]
 pub struct CustomModalView {
     pub spec: CustomModalSpec,
+    pub input_box: TextBox,
     parsed_blocks: Vec<MarkdownBlock>,
     scroll: ScrollViewState,
     hovered_id: Option<String>,
@@ -102,19 +108,41 @@ impl Default for CustomModalView {
 }
 
 impl CustomModalView {
+    pub fn set_warning(&mut self, title: String, message: String, items: Vec<String>) {
+        self.spec.warning_title = title;
+        self.spec.warning_message = message;
+        self.spec.warning_items = items;
+    }
+
     pub fn new(spec: CustomModalSpec) -> Self {
         let parsed_blocks = if spec.message.trim().is_empty() {
             Vec::new()
         } else {
             parse_release_notes(Some(&spec.message))
         };
+        let mut input_box = TextBox::new(
+            spec.input_placeholder
+                .as_deref()
+                .unwrap_or(""),
+        );
+        input_box.automation_id = "Confirmation.InputBox".to_string();
+        if let Some(initial) = spec.input_value.as_deref() {
+            input_box.set_text(initial);
+            input_box.focused = true;
+            input_box.select_all();
+        }
         Self {
             spec,
+            input_box,
             parsed_blocks,
             scroll: ScrollViewState::default(),
             hovered_id: None,
             pressed_id: None,
         }
+    }
+
+    pub fn input_text(&self) -> &str {
+        self.input_box.text()
     }
 
     pub fn set_message(&mut self, message: impl Into<String>) {
@@ -182,9 +210,16 @@ impl CustomModalView {
         let pad_x = 14.0_f32;
         let inner_w = win_w - pad_x * 2.0;
 
+        let has_input = self.spec.input_value.is_some();
         let plain = self.message_plain_text();
-        let body_lines = estimate_wrapped_lines(&plain, inner_w, 6.2);
-        let body_h = (body_lines as f32 * 19.0).max(20.0);
+        let body_h = if has_input && plain.trim().is_empty() {
+            0.0
+        } else {
+            let body_lines = estimate_wrapped_lines(&plain, inner_w, 6.2);
+            (body_lines as f32 * 19.0).max(20.0)
+        };
+        let input_h = if has_input { 34.0 } else { 0.0 };
+        let input_gap = if has_input && body_h > 0.0 { 10.0 } else { 0.0 };
 
         let show_warn =
             !self.spec.warning_items.is_empty() || !self.spec.warning_message.trim().is_empty();
@@ -196,13 +231,14 @@ impl CustomModalView {
                     * 18.0
                     + 6.0
             };
-            let wi_h = self.spec.warning_items.len() as f32 * 20.0;
+            let wi_h: f32 = self.warning_item_heights(inner_w - 24.0).iter().sum();
             (24.0 + 22.0 + wm_h + wi_h + 6.0, wm_h, wi_h)
         } else {
             (0.0, 0.0, 0.0)
         };
 
-        let content_height = 8.0 + body_h + if show_warn { 12.0 + warn_h } else { 0.0 } + 8.0;
+        let content_height =
+            8.0 + body_h + input_gap + input_h + if show_warn { 12.0 + warn_h } else { 0.0 };
 
         let mut btn_count = 1usize; // confirm
         if self.spec.secondary_label.is_some() {
@@ -217,7 +253,7 @@ impl CustomModalView {
                 .collect(),
         };
         let shell = ModalShell {
-            title: "PreySense".to_string(),
+            title: self.spec.subtitle.clone(),
             body_height_dip: content_height,
             footer: footer.clone(),
         };
@@ -236,9 +272,18 @@ impl CustomModalView {
 
         let oy = SpacingTokens::TITLE_BAR_HEIGHT - self.scroll.scroll_y;
         let body_rect = DipRect::new(pad_x, 8.0 + oy, inner_w, body_h);
+        let input_rect = has_input.then(|| {
+            DipRect::new(
+                pad_x,
+                body_rect.bottom() + input_gap,
+                inner_w,
+                input_h,
+            )
+        });
+        let after_body_y = input_rect.map_or(body_rect.bottom(), |r| r.bottom());
         let (warning_panel, warning_title_rect, warning_msg_rect, warning_items_rect) = if show_warn
         {
-            let wp = DipRect::new(pad_x, body_rect.bottom() + 12.0, inner_w, warn_h);
+            let wp = DipRect::new(pad_x, after_body_y + 12.0, inner_w, warn_h);
             let wt = DipRect::new(wp.x + 12.0, wp.y + 12.0, wp.width - 24.0, 20.0);
             let wm = (warn_msg_h > 0.0)
                 .then(|| DipRect::new(wp.x + 12.0, wt.bottom() + 4.0, wp.width - 24.0, warn_msg_h));
@@ -274,6 +319,7 @@ impl CustomModalView {
                 content_height,
                 footer_rect,
                 body_rect,
+                input_rect,
                 warning_panel,
                 warning_title_rect,
                 warning_msg_rect,
@@ -283,6 +329,16 @@ impl CustomModalView {
                 confirm_rect,
             },
         )
+    }
+
+    fn warning_item_heights(&self, width: f32) -> Vec<f32> {
+        self.spec
+            .warning_items
+            .iter()
+            .map(|item| {
+                estimate_wrapped_lines(&format!("- {item}"), width, 7.2).max(1) as f32 * 18.0 + 2.0
+            })
+            .collect()
     }
 
     fn kind_icon_and_color(&self, ctx: &ViewContext) -> (&'static str, preysense_ui::theme::Rgba) {
@@ -315,11 +371,7 @@ impl NativeView for CustomModalView {
     }
 
     fn title(&self, _ctx: &ViewContext) -> String {
-        if self.spec.subtitle.is_empty() {
-            "PreySense".to_string()
-        } else {
-            format!("PreySense • {}", self.spec.subtitle)
-        }
+        self.spec.subtitle.clone()
     }
 
     fn build_frame(&self, ctx: &ViewContext, max_work_height_dip: f32) -> ViewFrame {
@@ -335,6 +387,26 @@ impl NativeView for CustomModalView {
             .push(title_bar_close_record(id, frame.title_bar_rect, ctx));
         id += 1;
 
+        if let Some(ir) = l.input_rect {
+            frame.controls.push(ControlRecord {
+                id,
+                automation_id: "Confirmation.InputBox".to_string(),
+                name: self.spec.subtitle.clone(),
+                help_text: String::new(),
+                kind: preysense_ui::uia::UiaControlKind::Edit,
+                rect: ir,
+                is_enabled: true,
+                is_offscreen: false,
+                is_keyboard_focusable: true,
+                has_keyboard_focus: self.input_box.focused,
+                value: Some(self.input_box.text().to_owned()),
+                is_read_only: false,
+                toggle_state: None,
+                range_value: None,
+                is_selected: None,
+            });
+            id += 1;
+        }
         if let Some(wp) = l.warning_panel {
             frame.controls.push(ControlRecord::text(
                 id,
@@ -366,7 +438,7 @@ impl NativeView for CustomModalView {
                 frame.controls.push(ControlRecord::text(
                     id,
                     ids::WARNING_ITEMS,
-                    "Warning items",
+                    ctx.tr(StringKey::Confirmation_Warning_Items),
                     l.warning_items_rect,
                     Some(self.spec.warning_items.join(", ")),
                 ));
@@ -418,31 +490,30 @@ impl NativeView for CustomModalView {
         ctx: &ViewContext,
     ) -> Result<(), RenderError> {
         let (_, l) = self.compute_layout(ctx, frame.window_size.height);
-        let subtitle = if self.spec.subtitle.is_empty() {
-            String::new()
-        } else {
-            format!(" • {}", self.spec.subtitle)
-        };
         draw_title_bar(
             canvas,
             frame.title_bar_rect,
-            "PreySense",
-            &subtitle,
+            &self.spec.subtitle,
+            "",
             self.state_for("BtnClose", true),
             ctx,
         )?;
 
         canvas.push_clip(l.scroll_viewport);
-        draw_wrapped_text(
-            canvas,
-            l.body_rect,
-            &self.message_plain_text(),
-            TypographyTokens::FONT_SIZE_BODY,
-            TextWeight::Normal,
-            ctx.theme.text_primary,
-            ctx,
-        )?;
-
+        if l.body_rect.height > 0.0 {
+            draw_wrapped_text(
+                canvas,
+                l.body_rect,
+                &self.message_plain_text(),
+                TypographyTokens::FONT_SIZE_BODY,
+                TextWeight::Normal,
+                ctx.theme.text_primary,
+                ctx,
+            )?;
+        }
+        if let Some(ir) = l.input_rect {
+            self.input_box.draw(canvas, ir, &ctx.theme, ctx.locale.code())?;
+        }
         if let Some(wp) = l.warning_panel {
             canvas.fill_rounded_rect(wp, RadiiTokens::CARD, ctx.theme.elevated_card_bg)?;
             let (icon_key, icon_color) = self.kind_icon_and_color(ctx);
@@ -465,7 +536,7 @@ impl NativeView for CustomModalView {
             .with_align(TextAlign::Leading, VerticalAlign::Center)
             .with_ellipsis(true);
             let title = if self.spec.warning_title.is_empty() {
-                "Notice"
+                ctx.tr(StringKey::Confirmation_Notice)
             } else {
                 self.spec.warning_title.as_str()
             };
@@ -492,13 +563,16 @@ impl NativeView for CustomModalView {
                     ctx,
                 )?;
             }
-            for (i, item) in self.spec.warning_items.iter().enumerate() {
+            let heights = self.warning_item_heights(l.warning_items_rect.width);
+            let mut item_y = l.warning_items_rect.y;
+            for (item, h) in self.spec.warning_items.iter().zip(heights) {
                 let ir = DipRect::new(
                     l.warning_items_rect.x,
-                    l.warning_items_rect.y + i as f32 * 20.0,
+                    item_y,
                     l.warning_items_rect.width,
-                    19.0,
+                    h,
                 );
+                item_y += h;
                 draw_wrapped_text(
                     canvas,
                     ir,
@@ -552,7 +626,18 @@ impl NativeView for CustomModalView {
         footer.draw(canvas, l.footer_rect, &ctx.theme, ctx.locale.code())
     }
 
+    fn cancel_pointer(&mut self) {
+        self.hovered_id = None;
+        self.pressed_id = None;
+    }
+
     fn handle_pointer_move(&mut self, pt: DipPoint, ctx: &ViewContext) -> bool {
+        if self.pressed_id.as_deref() == Some("Confirmation.InputBox") {
+            let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
+            if let Some(ir) = l.input_rect {
+                return self.input_box.handle_pointer_drag(ir, pt);
+            }
+        }
         let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let next = frame.hit_control(pt).map(|c| c.automation_id.clone());
         if next != self.hovered_id {
@@ -570,6 +655,20 @@ impl NativeView for CustomModalView {
         ctx: &ViewContext,
     ) -> Vec<ViewAction> {
         if button == MouseButton::Left {
+            let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
+            if let Some(ir) = l.input_rect {
+                let inside = ir.contains(pt);
+                self.input_box.focused = inside;
+                if inside {
+                    self.input_box.handle_pointer_down(
+                        ir,
+                        pt,
+                        preysense_ui::controls::is_shift_held(),
+                    );
+                    self.pressed_id = Some("Confirmation.InputBox".to_string());
+                    return Vec::new();
+                }
+            }
             let frame = self.build_frame(ctx, ctx.max_work_height_dip);
             self.pressed_id = frame.hit_control(pt).map(|c| c.automation_id.clone());
         }
@@ -610,8 +709,30 @@ impl NativeView for CustomModalView {
             } else {
                 ViewAction::ModalDismiss
             }],
+            _ if self.spec.input_value.is_some() && self.input_box.focused => {
+                let ctrl = preysense_ui::controls::is_ctrl_held();
+                let shift = preysense_ui::controls::is_shift_held();
+                let _ = self.input_box.handle_key_down(key, ctrl, shift);
+                Vec::new()
+            }
             _ => Vec::new(),
         }
+    }
+
+    fn handle_text_char(&mut self, ch: char, _ctx: &ViewContext) -> Vec<ViewAction> {
+        if self.spec.input_value.is_some() && self.input_box.focused && !ch.is_control() {
+            self.input_box.insert_char(ch);
+        }
+        Vec::new()
+    }
+
+    fn ime_caret_rect(&self, ctx: &ViewContext) -> Option<DipRect> {
+        if self.spec.input_value.is_none() || !self.input_box.focused {
+            return None;
+        }
+        let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
+        let ir = l.input_rect?;
+        Some(self.input_box.ime_caret_rect(ir))
     }
 }
 
@@ -644,6 +765,7 @@ mod tests {
             ..Default::default()
         });
         let frame = view.build_frame(&ctx, 800.0);
+        assert_eq!(view.title(&ctx), "Confirm");
         assert!(frame.window_size.width >= 380.0 && frame.window_size.width <= 560.0);
         for aid in [
             ids::WARNING_PANEL,
@@ -663,5 +785,79 @@ mod tests {
             view.handle_key_down(vk::ESCAPE, &ctx),
             vec![ViewAction::ModalCancel]
         );
+
+        let compact = CustomModalView::new(CustomModalSpec {
+            subtitle: "Keep these display settings?".to_string(),
+            message: "Reverting to previous display settings in 13 seconds.".to_string(),
+            confirm_label: Some("Revert".to_string()),
+            cancel_label: Some("Keep changes".to_string()),
+            show_cancel: true,
+            ..Default::default()
+        });
+        let (_, l) = compact.compute_layout(&ctx, 800.0);
+        assert!(
+            (l.footer_rect.y - l.body_rect.bottom() - SpacingTokens::WINDOW_FOOTER_MARGIN.top)
+                .abs()
+                < 0.01
+        );
+    }
+
+    #[test]
+    fn custom_modal_wraps_long_gpu_active_app_items_and_routes_cancel_confirm() {
+        let ctx = ViewContext::new(
+            WindowSurfaceId::CustomModalDialog,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        let long_item = "NVIDIA Broadcast — C:\\Program Files\\NVIDIA Corporation\\NVIDIA Broadcast\\NVIDIA Broadcast UI.exe (GPU accelerated effects)".to_string();
+        let mut view = CustomModalView::new(CustomModalSpec {
+            kind: ModalKind::Warning,
+            subtitle: ctx.tr(StringKey::GpuMode_RestartDgpuOnly).to_string(),
+            message: "Applications using the dGPU will be closed.".to_string(),
+            warning_title: ctx
+                .tr(StringKey::GpuMode_ActiveAppsWarningTitle)
+                .to_string(),
+            warning_message: ctx
+                .tr(StringKey::GpuMode_ActiveAppsWarningNotice)
+                .to_string(),
+            warning_items: vec![long_item.clone(), "app2.exe".to_string()],
+            confirm_label: Some(ctx.tr(StringKey::GpuMode_ApplyAndRestart).to_string()),
+            show_cancel: true,
+            ..Default::default()
+        });
+        let (_, l) = view.compute_layout(&ctx, 800.0);
+        let heights = view.warning_item_heights(l.warning_items_rect.width);
+        assert!(
+            heights[0] > heights[1],
+            "long item must wrap onto extra lines"
+        );
+        assert!((l.warning_items_rect.height - heights.iter().sum::<f32>()).abs() < 0.01);
+        let panel = l.warning_panel.expect("warning panel");
+        assert!(l.warning_items_rect.bottom() <= panel.bottom());
+
+        let frame = view.build_frame(&ctx, 800.0);
+        let items = frame
+            .find_control(ids::WARNING_ITEMS)
+            .expect("items control");
+        assert_eq!(
+            items.value.as_deref(),
+            Some(format!("{long_item}, app2.exe").as_str())
+        );
+
+        for (aid, expected) in [
+            (ids::CANCEL, ViewAction::ModalCancel),
+            (ids::CONFIRM, ViewAction::ModalConfirm),
+        ] {
+            let r = frame.find_control(aid).expect("button").rect;
+            let pt = DipPoint::new(r.x + r.width / 2.0, r.y + r.height / 2.0);
+            assert!(
+                view.handle_pointer_down(pt, MouseButton::Left, &ctx)
+                    .is_empty()
+            );
+            assert_eq!(
+                view.handle_pointer_up(pt, MouseButton::Left, &ctx),
+                vec![expected]
+            );
+        }
     }
 }

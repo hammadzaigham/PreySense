@@ -3,7 +3,9 @@
 //! - `Win32GameProcessLauncher` using `ShellExecuteW` and checking token elevation.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use preysense_config::logger::BoundedFileLogger;
 use preysense_core::games::importers::{GogRegistryReader, GogRegistryRecord};
 use preysense_core::games::launcher::{
     GameLaunchRequest, GameLaunchResult, GameProcessLauncher, LaunchPrivilegeStrategy,
@@ -11,13 +13,22 @@ use preysense_core::games::launcher::{
 use preysense_platform::win32::{
     LaunchRequest as PlatformLaunchRequest, is_current_process_elevated, launch_de_elevated,
 };
+use preysense_platform::windows::Win32::System::Com::{
+    CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    CoUninitialize, IDispatch, IServiceProvider,
+};
 use preysense_platform::windows::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY, REG_SAM_FLAGS,
     REG_VALUE_TYPE, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW,
 };
-use preysense_platform::windows::Win32::UI::Shell::ShellExecuteW;
+use preysense_platform::windows::Win32::System::Variant::VARIANT;
+use preysense_platform::windows::Win32::UI::Shell::{
+    AO_NONE, ApplicationActivationManager, IApplicationActivationManager, IShellBrowser,
+    IShellDispatch2, IShellFolderViewDual2, IShellWindows, SVGIO_BACKGROUND, SWC_DESKTOP,
+    SWFO_NEEDDISPATCH, ShellExecuteW, ShellWindows,
+};
 use preysense_platform::windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use preysense_platform::windows_core::{HSTRING, PCWSTR, PWSTR};
+use preysense_platform::windows_core::{BSTR, GUID, HSTRING, Interface, PCWSTR, PWSTR};
 
 struct HkeyGuard(HKEY);
 
@@ -165,7 +176,122 @@ impl GogRegistryReader for Win32GogRegistryReader {
 
 /// Real Win32 launcher delegating elevation decisions to `preysense_platform::win32`.
 #[derive(Debug, Default)]
-pub struct Win32GameProcessLauncher;
+pub struct Win32GameProcessLauncher {
+    logger: Option<Arc<BoundedFileLogger>>,
+}
+
+impl Win32GameProcessLauncher {
+    pub fn with_logger(logger: Arc<BoundedFileLogger>) -> Self {
+        Self {
+            logger: Some(logger),
+        }
+    }
+
+    fn log_warn(&self, msg: &str) {
+        if let Some(logger) = self.logger.as_ref() {
+            logger.warn(msg);
+        }
+    }
+}
+
+struct ComApartment {
+    uninit: bool,
+}
+
+impl ComApartment {
+    fn enter() -> Self {
+        // SAFETY: Initializes STA COM on the current thread; only uninitializes
+        // when this guard successfully increased the COM init refcount.
+        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        Self { uninit: hr.is_ok() }
+    }
+}
+
+impl Drop for ComApartment {
+    fn drop(&mut self) {
+        if self.uninit {
+            // SAFETY: Paired with a successful `CoInitializeEx` on this thread.
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+/// Activates a Store / UWP / packaged app through `IApplicationActivationManager`
+/// and returns its launched process ID.
+fn try_activate_application(aumid: &str, arguments: &str) -> Result<u32, String> {
+    let _com = ComApartment::enter();
+    // SAFETY: Creates the out-of-proc system `ApplicationActivationManager` COM object.
+    let manager: IApplicationActivationManager =
+        unsafe { CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER) }
+            .map_err(|e| format!("CoCreateInstance(ApplicationActivationManager) failed: {e}"))?;
+    let aumid_w = HSTRING::from(aumid);
+    let args_w = (!arguments.is_empty()).then(|| HSTRING::from(arguments));
+    // SAFETY: `aumid_w` and optional `args_w` outlive the activation call.
+    unsafe {
+        manager.ActivateApplication(
+            &aumid_w,
+            args_w.as_ref().map_or(PCWSTR::null(), |s| PCWSTR(s.as_ptr())),
+            AO_NONE,
+        )
+    }
+    .map_err(|e| format!("ActivateApplication failed: {e}"))
+}
+
+/// Launches a URI, shortcut, or executable at Explorer's medium integrity level
+/// through `IShellWindows -> IServiceProvider -> IShellBrowser -> IShellView ->
+/// IShellFolderViewDual2 -> IShellDispatch2::ShellExecute`.
+fn try_launch_via_explorer_shell_com(request: &GameLaunchRequest) -> Result<(), String> {
+    let _com = ComApartment::enter();
+    // SAFETY: Creates the `ShellWindows` COM proxy backed by Explorer.
+    let shell_windows: IShellWindows =
+        unsafe { CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER) }
+            .map_err(|e| format!("CoCreateInstance(ShellWindows) failed: {e}"))?;
+    let empty = VARIANT::default();
+    let mut hwnd: i32 = 0;
+    // SAFETY: Requests Explorer's desktop dispatch object.
+    let desktop_dispatch = unsafe {
+        shell_windows.FindWindowSW(
+            &empty,
+            &empty,
+            SWC_DESKTOP,
+            &mut hwnd,
+            SWFO_NEEDDISPATCH,
+        )
+    }
+    .map_err(|e| format!("FindWindowSW(SWC_DESKTOP) failed: {e}"))?;
+    let sp: IServiceProvider = desktop_dispatch
+        .cast()
+        .map_err(|e| format!("Desktop dispatch missing IServiceProvider: {e}"))?;
+    // SID_STopLevelBrowser / IID_IShellBrowser (`000214E2-0000-0000-C000-000000000046`).
+    let sid_top_level_browser = GUID::from_u128(0x0002_14E2_0000_0000_C000_0000_0000_0046);
+    // SAFETY: Queries Explorer's top-level `IShellBrowser` service.
+    let browser: IShellBrowser = unsafe { sp.QueryService(&sid_top_level_browser) }
+        .map_err(|e| format!("QueryService(IShellBrowser) failed: {e}"))?;
+    // SAFETY: Queries the active desktop `IShellView`.
+    let shell_view = unsafe { browser.QueryActiveShellView() }
+        .map_err(|e| format!("QueryActiveShellView failed: {e}"))?;
+    // SAFETY: Explorer's desktop `IShellView` expects `IID_IDispatch` for `SVGIO_BACKGROUND`
+    // and then exposes `IShellFolderViewDual2` via `QueryInterface` (matching C# GameLauncher).
+    let folder_view_dispatch: IDispatch = unsafe { shell_view.GetItemObject(SVGIO_BACKGROUND) }
+        .map_err(|e| format!("GetItemObject(IDispatch) failed: {e}"))?;
+    let folder_view: IShellFolderViewDual2 = folder_view_dispatch
+        .cast()
+        .map_err(|e| format!("Desktop background dispatch missing IShellFolderViewDual2: {e}"))?;
+    // SAFETY: Retrieves the Explorer-hosted `Shell.Application` dispatch object.
+    let app_dispatch = unsafe { folder_view.Application() }
+        .map_err(|e| format!("IShellFolderViewDual2::Application failed: {e}"))?;
+    let shell_dispatch: IShellDispatch2 = app_dispatch
+        .cast()
+        .map_err(|e| format!("Application dispatch missing IShellDispatch2: {e}"))?;
+    let file = BSTR::from(request.target.as_str());
+    let args = VARIANT::from(request.arguments.as_str());
+    let dir = VARIANT::from(request.working_directory.as_deref().unwrap_or(""));
+    let op = VARIANT::from("");
+    let show = VARIANT::from(SW_SHOWNORMAL.0);
+    // SAFETY: All `BSTR`/`VARIANT` arguments outlive `IShellDispatch2::ShellExecute`.
+    unsafe { shell_dispatch.ShellExecute(&file, &args, &dir, &op, &show) }
+        .map_err(|e| format!("IShellDispatch2::ShellExecute failed: {e}"))
+}
 
 impl GameProcessLauncher for Win32GameProcessLauncher {
     fn is_current_process_elevated(&self) -> bool {
@@ -176,40 +302,134 @@ impl GameProcessLauncher for Win32GameProcessLauncher {
         &mut self,
         strategy: LaunchPrivilegeStrategy,
         request: &GameLaunchRequest,
-        _apps_folder_aumid: Option<&str>,
+        apps_folder_aumid: Option<&str>,
     ) -> GameLaunchResult {
-        // When dropping elevation on direct executables, delegate to Explorer's duplicated
-        // medium-integrity primary token via `preysense_platform::win32::launch_de_elevated`.
-        if matches!(
-            strategy,
-            LaunchPrivilegeStrategy::ExplorerShellToken | LaunchPrivilegeStrategy::ExplorerShellCom
-        ) && !request.is_uri_or_shortcut
-            && !request.run_as_administrator
-        {
-            let platform_req = PlatformLaunchRequest {
-                executable: PathBuf::from(&request.target),
-                arguments: request.arguments.clone(),
-                working_dir: request.working_directory.as_ref().map(PathBuf::from),
-                allow_elevation: false,
-            };
-            match launch_de_elevated(&platform_req) {
-                Ok(pid) => {
-                    return GameLaunchResult {
-                        success: true,
-                        was_cancelled: false,
-                        error_message: None,
-                        process_id: Some(pid),
-                    };
-                }
-                Err(err) => {
-                    return GameLaunchResult {
-                        success: false,
-                        was_cancelled: false,
-                        error_message: Some(err.to_string()),
-                        process_id: None,
-                    };
+        let is_direct_exe = !request.is_uri_or_shortcut
+            && request
+                .target
+                .len()
+                .checked_sub(4)
+                .and_then(|start| request.target.get(start..))
+                .is_some_and(|s| s.eq_ignore_ascii_case(".exe"));
+
+        if strategy == LaunchPrivilegeStrategy::AppsFolderActivation {
+            if let Some(aumid) = apps_folder_aumid.filter(|s| !s.trim().is_empty()) {
+                match try_activate_application(aumid, &request.arguments) {
+                    Ok(pid) => {
+                        return GameLaunchResult {
+                            success: true,
+                            was_cancelled: false,
+                            error_message: None,
+                            process_id: (pid != 0).then_some(pid),
+                        };
+                    }
+                    Err(err) if !request.run_as_administrator => {
+                        // Fall through to non-elevated shell launch matching `GameLauncher.cs`.
+                        self.log_warn(&format!(
+                            "AppsFolder activation failed; falling back to shell launch: {err}"
+                        ));
+                    }
+                    Err(err) => {
+                        return GameLaunchResult {
+                            success: false,
+                            was_cancelled: false,
+                            error_message: Some(err),
+                            process_id: None,
+                        };
+                    }
                 }
             }
+            if is_current_process_elevated().unwrap_or(false) {
+                match try_launch_via_explorer_shell_com(request) {
+                    Ok(()) => {
+                        return GameLaunchResult {
+                            success: true,
+                            was_cancelled: false,
+                            error_message: None,
+                            process_id: None,
+                        };
+                    }
+                    Err(err) => {
+                        self.log_warn(&format!(
+                            "Explorer shell COM fallback failed for packaged game: {err}"
+                        ));
+                        return GameLaunchResult {
+                            success: false,
+                            was_cancelled: false,
+                            error_message: Some(err),
+                            process_id: None,
+                        };
+                    }
+                }
+            }
+        }
+
+        if matches!(
+            strategy,
+            LaunchPrivilegeStrategy::ExplorerShellCom | LaunchPrivilegeStrategy::ExplorerShellToken
+        ) && !request.run_as_administrator
+        {
+            if strategy == LaunchPrivilegeStrategy::ExplorerShellCom {
+                match try_launch_via_explorer_shell_com(request) {
+                    Ok(()) => {
+                        return GameLaunchResult {
+                            success: true,
+                            was_cancelled: false,
+                            error_message: None,
+                            process_id: None,
+                        };
+                    }
+                    Err(err) => {
+                        self.log_warn(&format!("Explorer shell COM launch failed: {err}"));
+                        // For direct `.exe` launches, `GameLauncher` invokes `ExplorerShellToken`
+                        // as the fallback strategy; do not call `launch_de_elevated` twice.
+                        if is_direct_exe || request.is_uri_or_shortcut {
+                            return GameLaunchResult {
+                                success: false,
+                                was_cancelled: false,
+                                error_message: Some(err),
+                                process_id: None,
+                            };
+                        }
+                    }
+                }
+            }
+            if !request.is_uri_or_shortcut {
+                let platform_req = PlatformLaunchRequest {
+                    executable: PathBuf::from(&request.target),
+                    arguments: request.arguments.clone(),
+                    working_dir: request.working_directory.as_ref().map(PathBuf::from),
+                    allow_elevation: false,
+                };
+                match launch_de_elevated(&platform_req) {
+                    Ok(pid) => {
+                        return GameLaunchResult {
+                            success: true,
+                            was_cancelled: false,
+                            error_message: None,
+                            process_id: Some(pid),
+                        };
+                    }
+                    Err(err) => {
+                        self.log_warn(&format!("De-elevated game launch failed: {err}"));
+                        return GameLaunchResult {
+                            success: false,
+                            was_cancelled: false,
+                            error_message: Some(err.to_string()),
+                            process_id: None,
+                        };
+                    }
+                }
+            }
+            return GameLaunchResult {
+                success: false,
+                was_cancelled: false,
+                error_message: Some(
+                    "Failed to launch game without elevation (Explorer shell unavailable)."
+                        .to_owned(),
+                ),
+                process_id: None,
+            };
         }
 
         let verb = match strategy {
@@ -264,7 +484,7 @@ mod tests {
 
     #[test]
     fn launcher_elevation_query_runs_safely() {
-        let launcher = Win32GameProcessLauncher;
+        let launcher = Win32GameProcessLauncher::default();
         let _ = launcher.is_current_process_elevated();
     }
 }

@@ -14,15 +14,6 @@ use preysense_config::themes::ApplicationPalette;
 use preysense_contracts::{ApplicationTheme, OverlayTheme};
 use preysense_platform::windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
-/// Minimum background alpha enforced while Ctrl+Shift+Alt drag mode is active.
-pub const DRAG_MIN_ALPHA: u8 = 110;
-
-/// Top specular edge glow for shaded overlay panels (`Color.FromArgb(8, 255, 255, 255)`).
-pub const OVERLAY_TOP_GLOW_COLOR: RgbaColor = RgbaColor::new(255, 255, 255, 8);
-
-/// Bottom shade for shaded overlay panels (`Color.FromArgb(20, 0, 0, 0)`).
-pub const OVERLAY_BOTTOM_GLOW_COLOR: RgbaColor = RgbaColor::new(0, 0, 0, 20);
-
 /// All 12 supported overlay appearance presets in canonical order.
 pub const ALL_OVERLAY_THEMES: [OverlayTheme; 12] = [
     OverlayTheme::MatchApplication,
@@ -218,14 +209,12 @@ pub struct ResolvedOverlayAppearance {
     pub bg_alpha: u8,
     pub text_alpha: u8,
     pub background: RgbaColor,
-    pub drag_background: RgbaColor,
     pub text: RgbaColor,
     pub outline: RgbaColor,
     pub cpu_graph: RgbaColor,
     pub gpu_graph: RgbaColor,
     pub outline_text: bool,
     pub corner_radius_px: u32,
-    pub show_background_shading: bool,
 }
 
 impl ResolvedOverlayAppearance {
@@ -242,9 +231,11 @@ impl ResolvedOverlayAppearance {
         let text_alpha = (f64::from(prefs.text_opacity_percent.min(100)) * 2.55)
             .round()
             .clamp(0.0, 255.0) as u8;
-        let corner_radius_px = prefs.corner_radius_pixels.min(16);
-        let show_background_shading =
-            prefs.theme != OverlayTheme::Minimal && prefs.show_background_shading;
+        let corner_radius_px = if crate::presets::is_preysense_grid(prefs) {
+            crate::presets::OverlayDesignPreset::PreySenseDefault.spec().corner_radius_pixels
+        } else {
+            prefs.corner_radius_pixels.min(16)
+        };
 
         let palette = config_themes::overlay_palette(prefs.theme, app_theme, custom_app_palette);
         let has_palette = palette.is_some();
@@ -279,22 +270,12 @@ impl ResolvedOverlayAppearance {
             bg_alpha,
             text_alpha,
             background: base_bg.with_alpha(bg_alpha),
-            drag_background: base_bg.with_alpha(DRAG_MIN_ALPHA),
             text: base_text.with_alpha(text_alpha),
             outline: base_outline.with_alpha(text_alpha),
             cpu_graph: base_cpu_graph.with_alpha(text_alpha),
             gpu_graph: base_gpu_graph.with_alpha(text_alpha),
-            outline_text: has_palette && bg_alpha < 210,
+            outline_text: has_palette && bg_alpha < 150,
             corner_radius_px,
-            show_background_shading,
-        }
-    }
-
-    pub const fn panel_fill(&self, drag_mode_active: bool) -> RgbaColor {
-        if drag_mode_active && self.bg_alpha < DRAG_MIN_ALPHA {
-            self.drag_background
-        } else {
-            self.background
         }
     }
 }

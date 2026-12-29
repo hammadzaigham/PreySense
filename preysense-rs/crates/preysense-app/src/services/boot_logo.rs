@@ -554,9 +554,14 @@ fn restore_backup(
     }
 }
 
-/// Read-only probe checking SMBIOS Type 172 (`0x0D == 1` and header `>= 2.96` boot sound switch),
-/// unique genuine GPT EFI System Partition (`{C12A7328-F81F-11D2-BA4B-00A0C93EC93B}`),
-/// existing `\EFI\OEM` directory, and current `AcerLogo.{gif,jpg}` presence.
+/// Read-only probe checking Acer SMBIOS Type 172 presence (including header `>= 2.96`
+/// boot sound switch), unique genuine GPT EFI System Partition
+/// (`{C12A7328-F81F-11D2-BA4B-00A0C93EC93B}`) containing `\EFI\OEM` or Windows EFI boot
+/// markers (`\EFI\Microsoft\Boot\BCD` / `bootmgfw.efi`), and current `AcerLogo.{gif,jpg}` presence.
+///
+/// Supports both PredatorSense V1 (`Customize_POST_Support`, Type 172 `0x0D == 1`) and
+/// V2 (`SUPPORT_CUSTOM_BOOT_LOGO_V2` / `ESP_Directory_Support`, where Insyde firmware
+/// loads `\EFI\OEM\AcerLogo.{gif,jpg}` even when Type 172 `0x0D == 0x00FF`).
 pub fn probe_boot_logo_capability() -> BootLogoProbeResult {
     let (screen_w, screen_h) = current_screen_dimensions();
     let (max_width, max_height) = max_dimensions_for_screen(screen_w, screen_h);
@@ -569,14 +574,15 @@ pub fn probe_boot_logo_capability() -> BootLogoProbeResult {
             ..BootLogoProbeResult::default()
         };
     };
+    let has_acer_type172 = find_smbios_type172_struct(&raw_rsmb).is_some();
     let (customize_post_supported, boot_sound_switch_supported) =
         probe_smbios_capabilities(&raw_rsmb);
-    if !customize_post_supported {
+    if !has_acer_type172 && !customize_post_supported {
         return BootLogoProbeResult {
             max_width,
             max_height,
             boot_sound_switch_supported,
-            reason: Some("Firmware does not advertise custom boot logo support.".to_string()),
+            reason: Some("Firmware does not advertise Acer SMBIOS Type 172 support.".to_string()),
             ..BootLogoProbeResult::default()
         };
     }
@@ -588,7 +594,7 @@ pub fn probe_boot_logo_capability() -> BootLogoProbeResult {
                 max_width,
                 max_height,
                 boot_sound_switch_supported,
-                reason: Some(r"ESP \EFI\OEM directory not present.".to_string()),
+                reason: Some(r"No Windows EFI System Partition found.".to_string()),
                 ..BootLogoProbeResult::default()
             };
         }
@@ -623,7 +629,8 @@ pub fn probe_boot_logo_capability() -> BootLogoProbeResult {
 }
 
 /// Validates and applies a user-selected image path onto the verified ESP `\EFI\OEM`
-/// directory, then best-effort syncs existing Acer OEM staging/recovery directories.
+/// directory (creating `\EFI\OEM` if missing on clean installs), then best-effort syncs
+/// existing Acer OEM staging/recovery directories.
 pub fn apply_custom_boot_logo_file(
     source_path: &Path,
     boot_animation_enabled: Option<bool>,
@@ -654,6 +661,10 @@ pub fn apply_custom_boot_logo_file(
     let bytes = fs::read(source_path).map_err(|e| format!("Could not read image: {e}"))?;
     let info = validate_boot_logo_bytes(ext, &bytes, probe.max_width, probe.max_height)?;
 
+    if !oem_dir.is_dir() {
+        fs::create_dir_all(&oem_dir)
+            .map_err(|e| format!(r"Could not create ESP \EFI\OEM directory: {e}"))?;
+    }
     let storage = FsBootLogoStorage::new(oem_dir);
     apply_boot_logo_transactional(&storage, &info, &bytes)?;
 
@@ -884,6 +895,13 @@ fn esp_oem_dir_for_volume(device_id: &str) -> PathBuf {
     PathBuf::from(format!("{}\\EFI\\OEM", device_id.trim_end_matches('\\')))
 }
 
+fn has_windows_efi_boot_marker(device_id: &str) -> bool {
+    let root = PathBuf::from(device_id.trim_end_matches('\\'));
+    let boot_dir = root.join("EFI").join("Microsoft").join("Boot");
+    boot_dir.join("BCD").is_file() || boot_dir.join("bootmgfw.efi").is_file()
+}
+
+#[cfg(test)]
 fn select_unique_verified_esp_oem_dir<F>(
     candidates: &[EspVolumeCandidate],
     has_oem_dir: F,
@@ -891,8 +909,21 @@ fn select_unique_verified_esp_oem_dir<F>(
 where
     F: Fn(&Path) -> bool,
 {
+    select_unique_verified_esp_oem_dir_with_markers(candidates, has_oem_dir, |_| false)
+}
+
+fn select_unique_verified_esp_oem_dir_with_markers<F, M>(
+    candidates: &[EspVolumeCandidate],
+    has_oem_dir: F,
+    has_windows_boot: M,
+) -> Result<PathBuf, EspLookupError>
+where
+    F: Fn(&Path) -> bool,
+    M: Fn(&str) -> bool,
+{
     let mut genuine_esps: Vec<PathBuf> = Vec::new();
     let mut with_oem: Vec<PathBuf> = Vec::new();
+    let mut with_windows_boot: Vec<PathBuf> = Vec::new();
     for candidate in candidates {
         if extract_volume_guid(&candidate.device_id).is_none() {
             continue;
@@ -908,6 +939,9 @@ where
         if has_oem_dir(&oem_dir) {
             with_oem.push(oem_dir.clone());
         }
+        if has_windows_boot(&candidate.device_id) {
+            with_windows_boot.push(oem_dir.clone());
+        }
         genuine_esps.push(oem_dir);
     }
 
@@ -917,11 +951,17 @@ where
         ));
     }
     match with_oem.len() {
-        0 => Err(EspLookupError::OemDirMissing),
         1 => Ok(with_oem.remove(0)),
-        _ => Err(EspLookupError::TemporarilyInaccessible(
+        n if n > 1 => Err(EspLookupError::TemporarilyInaccessible(
             "Ambiguous ESP volumes detected; refusing write.".to_string(),
         )),
+        _ => match with_windows_boot.len() {
+            1 => Ok(with_windows_boot.remove(0)),
+            n if n > 1 => Err(EspLookupError::TemporarilyInaccessible(
+                "Ambiguous Windows ESP volumes detected; refusing write.".to_string(),
+            )),
+            _ => Err(EspLookupError::OemDirMissing),
+        },
     }
 }
 
@@ -983,7 +1023,11 @@ fn find_unique_esp_oem_dir() -> Result<PathBuf, EspLookupError> {
             gpt_type_guid,
         });
     }
-    select_unique_verified_esp_oem_dir(&candidates, |oem_dir| oem_dir.is_dir())
+    select_unique_verified_esp_oem_dir_with_markers(
+        &candidates,
+        |oem_dir| oem_dir.is_dir(),
+        has_windows_efi_boot_marker,
+    )
 }
 
 #[cfg(test)]

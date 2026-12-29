@@ -1,12 +1,14 @@
 //! `GameDiscovery.Window` — multi-store & directory scan discovery dialog
 //! (width 620, min 480, max 620, max_height 560, `ShowInTaskbar = false`).
 
-use preysense_core::games::{GameImportIdentity, GameProfile};
+use preysense_core::games::{GameImportIdentity, GameProfile, GameStorePlatform};
 use preysense_i18n::{Locale, StringKey};
 use preysense_ui::controls::{
-    Button, ButtonVariant, Checkbox, ScrollViewState, WindowFooterSurface, WindowTitleBar,
+    Button, ButtonVariant, Checkbox, InteractionState, ScrollViewState, ThemedIcon,
+    WindowFooterSurface, WindowTitleBar,
 };
 use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
+use preysense_ui::motion::MotionEngine;
 use preysense_ui::renderer::{
     Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign,
 };
@@ -79,12 +81,19 @@ pub struct DiscoveryCandidate {
 pub struct GameDiscoveryView {
     pub title_bar: WindowTitleBar,
     pub folder_scan_mode: bool,
+    pub target_store: Option<GameStorePlatform>,
     pub scan_directories: Vec<String>,
     pub selected_directory_index: Option<usize>,
     pub scanning: bool,
     pub status_text: String,
     pub candidates: Vec<DiscoveryCandidate>,
     pub scroll: ScrollViewState,
+    hovered_confirm: bool,
+    pressed_confirm: bool,
+    pressed_browse: bool,
+    hovered_browse: bool,
+    hovered_candidate: Option<usize>,
+    motion: MotionEngine,
     status_kind: DiscoveryStatus,
     last_auto_status: String,
     pending_actions: Vec<HwViewAction>,
@@ -103,16 +112,55 @@ impl GameDiscoveryView {
         Self {
             title_bar,
             folder_scan_mode,
+            target_store: None,
             scan_directories: Vec::new(),
             selected_directory_index: None,
             scanning: false,
             status_text: ready.clone(),
             candidates: Vec::new(),
             scroll: ScrollViewState::default(),
+            hovered_confirm: false,
+            pressed_confirm: false,
+            pressed_browse: false,
+            hovered_browse: false,
+            hovered_candidate: None,
+            motion: MotionEngine::default(),
             status_kind: DiscoveryStatus::Ready,
             last_auto_status: ready,
             pending_actions: Vec::new(),
         }
+    }
+
+    /// Re-hydrates discovery mode for a requested store filter (or folder scan when `Standalone`).
+    pub fn open_for_store(&mut self, store: Option<GameStorePlatform>) {
+        self.target_store = store;
+        self.folder_scan_mode = store == Some(GameStorePlatform::Standalone);
+        self.scanning = false;
+        self.candidates.clear();
+        self.scroll.scroll_y = 0.0;
+        self.hovered_confirm = false;
+        self.pressed_confirm = false;
+        self.set_status_kind(DiscoveryStatus::Ready);
+    }
+
+    fn folder_toolbar_rects(&self, bounds: DipRect) -> Option<DipRect> {
+        if !self.folder_scan_mode {
+            return None;
+        }
+        let bar_y = bounds.y + SpacingTokens::TITLE_BAR_HEIGHT + 10.0;
+        let row = standard_content_rect(bounds, bar_y, 32.0);
+        let btn_w = 148.0_f32;
+        Some(DipRect::new(row.right() - btn_w, row.y, btn_w, row.height))
+    }
+
+    fn folder_summary_rect(bounds: DipRect, browse: DipRect) -> DipRect {
+        let left = bounds.x + SpacingTokens::WINDOW_CONTENT_MARGIN.left;
+        DipRect::new(
+            left,
+            browse.y,
+            (browse.x - left - 8.0).max(0.0),
+            browse.height,
+        )
     }
 
     pub fn localized_status(&self, ctx: &HwViewContext) -> String {
@@ -145,9 +193,17 @@ impl GameDiscoveryView {
             && self.status_text == self.last_auto_status
     }
 
+    fn hide_status_row(&self) -> bool {
+        matches!(
+            self.status_kind,
+            DiscoveryStatus::Ready | DiscoveryStatus::NoGamesFound
+        ) && self.status_text == self.last_auto_status
+    }
+
     pub fn candidate_list_rect(&self, bounds: DipRect) -> DipRect {
-        let status_h = if self.empty_result() { 0.0 } else { 28.0 };
-        let y = bounds.y + SpacingTokens::TITLE_BAR_HEIGHT + 10.0 + status_h;
+        let status_h = if self.hide_status_row() { 0.0 } else { 28.0 };
+        let folder_h = if self.folder_scan_mode { 40.0 } else { 0.0 };
+        let y = bounds.y + SpacingTokens::TITLE_BAR_HEIGHT + 10.0 + folder_h + status_h;
         let footer_h = WindowFooterSurface::desired_height();
         let list_h =
             (bounds.bottom() - y - footer_h - SpacingTokens::WINDOW_FOOTER_MARGIN.vertical())
@@ -339,7 +395,9 @@ impl HwViewSurface for GameDiscoveryView {
     fn register_uia(&self, store: &mut UiaTreeStore, ctx: &HwViewContext, origin_px: PxRect) {
         let root_id = 1901;
         let mut children = Vec::new();
-        if self.folder_scan_mode {
+        let bounds = ctx.client_bounds(origin_px);
+        let screen = |rect| super::common::dip_rect_to_screen_px(rect, origin_px, ctx.dpi);
+        if let Some(browse) = self.folder_toolbar_rects(bounds) {
             push_uia_node(
                 store,
                 root_id,
@@ -348,7 +406,7 @@ impl HwViewSurface for GameDiscoveryView {
                 "GameDiscovery.FoldersListBox",
                 ctx.tr(StringKey::Scan_Directories),
                 UiaControlKind::Group,
-                origin_px,
+                screen(Self::folder_summary_rect(bounds, browse)),
                 true,
                 None,
                 None,
@@ -360,17 +418,18 @@ impl HwViewSurface for GameDiscoveryView {
                 root_id,
                 &mut children,
                 1903,
-                "GameDiscovery.ScanNowButton",
-                ctx.tr(StringKey::Scan_Now),
+                "GameDiscovery.BrowseScanButton",
+                ctx.tr(StringKey::Scan_Folder),
                 UiaControlKind::Button,
-                origin_px,
-                !self.scan_directories.is_empty(),
+                screen(browse),
+                true,
                 None,
                 None,
                 None,
                 None,
             );
         }
+        let list_rect = self.candidate_list_rect(bounds);
         push_uia_node(
             store,
             root_id,
@@ -379,13 +438,51 @@ impl HwViewSurface for GameDiscoveryView {
             "GameDiscovery.CandidatesListBox",
             ctx.tr(StringKey::Discover_Games),
             UiaControlKind::Group,
-            origin_px,
+            screen(list_rect),
             true,
             Some(self.localized_status(ctx)),
             None,
             None,
             None,
         );
+        let content_h = self.candidate_content_height();
+        let max_scroll = (content_h - list_rect.height).max(0.0);
+        let sy = self.scroll.scroll_y.clamp(0.0, max_scroll);
+        let right_gutter = if max_scroll > 0.5 { 12.0 } else { 0.0 };
+        let range = self.visible_candidate_range(list_rect.height);
+        for (slot_i, i) in range.enumerate() {
+            let c = &self.candidates[i];
+            let row = DipRect::new(
+                list_rect.x + 12.0,
+                list_rect.y + CANDIDATE_LIST_PAD_V_DIP + i as f32 * CANDIDATE_ROW_STRIDE_DIP - sy,
+                (list_rect.width - 24.0 - right_gutter).max(0.0),
+                CANDIDATE_ROW_HEIGHT_DIP,
+            );
+            let label = if c.already_exists {
+                format!(
+                    "{}  ({})",
+                    c.profile.display_name,
+                    ctx.tr(StringKey::Already_Added)
+                )
+            } else {
+                c.profile.display_name.clone()
+            };
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1920 + slot_i as u64,
+                &format!("GameDiscovery.Candidate.{i}"),
+                &label,
+                UiaControlKind::CheckBox,
+                screen(row.intersect(list_rect).unwrap_or(DipRect::ZERO)),
+                true,
+                None,
+                Some(c.selected),
+                None,
+                None,
+            );
+        }
         push_uia_node(
             store,
             root_id,
@@ -394,7 +491,7 @@ impl HwViewSurface for GameDiscoveryView {
             "GameDiscovery.ConfirmButton",
             ctx.tr(StringKey::Add_Selected),
             UiaControlKind::Button,
-            origin_px,
+            screen(self.confirm_button_rect(bounds)),
             self.selected_count() > 0,
             None,
             None,
@@ -434,6 +531,64 @@ impl HwViewSurface for GameDiscoveryView {
         }
     }
 
+    fn handle_pointer_move(&mut self, pt: DipPoint, bounds: DipRect, ctx: &HwViewContext) -> bool {
+        let confirm_enabled = self.selected_count() > 0;
+        let next_confirm = confirm_enabled && self.confirm_button_rect(bounds).contains(pt);
+        let next_browse = self
+            .folder_toolbar_rects(bounds)
+            .is_some_and(|browse| browse.contains(pt));
+        let list_rect = self.candidate_list_rect(bounds);
+        let next_candidate = if list_rect.contains(pt) {
+            let content_h = self.candidate_content_height();
+            let max_scroll = (content_h - list_rect.height).max(0.0);
+            let sy = self.scroll.scroll_y.clamp(0.0, max_scroll);
+            let rel_y = pt.y - list_rect.y - CANDIDATE_LIST_PAD_V_DIP + sy;
+            if rel_y >= 0.0 {
+                let idx = (rel_y / CANDIDATE_ROW_STRIDE_DIP).floor() as usize;
+                let off = rel_y - idx as f32 * CANDIDATE_ROW_STRIDE_DIP;
+                (idx < self.candidates.len() && off <= CANDIDATE_ROW_HEIGHT_DIP).then_some(idx)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let cand_changed = self.hovered_candidate != next_candidate;
+        if cand_changed {
+            let now = std::time::Instant::now();
+            let prev_cand = std::mem::replace(&mut self.hovered_candidate, next_candidate);
+            for idx in [prev_cand, next_candidate].into_iter().flatten() {
+                if let Some(c) = self.candidates.get(idx) {
+                    let cb = Checkbox {
+                        label: String::new(),
+                        checked: Some(c.selected),
+                        state: InteractionState {
+                            hovered: next_candidate == Some(idx),
+                            ..Default::default()
+                        },
+                        automation_id: String::new(),
+                    };
+                    let prev_st = InteractionState {
+                        hovered: prev_cand == Some(idx),
+                        ..Default::default()
+                    };
+                    cb.animate_interaction(
+                        &mut self.motion,
+                        0x5100 + idx as u64,
+                        prev_st,
+                        &ctx.theme,
+                        now,
+                    );
+                }
+            }
+        }
+        let changed =
+            self.hovered_confirm != next_confirm || self.hovered_browse != next_browse || cand_changed;
+        self.hovered_confirm = next_confirm;
+        self.hovered_browse = next_browse;
+        changed
+    }
+
     fn handle_pointer_down(
         &mut self,
         pt: DipPoint,
@@ -444,10 +599,19 @@ impl HwViewSurface for GameDiscoveryView {
         if button != MouseButton::Left {
             return false;
         }
-        let confirm_rect = self.confirm_button_rect(bounds);
-        if confirm_rect.contains(pt) && self.selected_count() > 0 {
-            self.click_import_selected();
+        if let Some(browse) = self.folder_toolbar_rects(bounds)
+            && browse.contains(pt)
+        {
+            self.pressed_browse = true;
             return true;
+        }
+        let confirm_rect = self.confirm_button_rect(bounds);
+        if confirm_rect.contains(pt) {
+            if self.selected_count() > 0 {
+                self.pressed_confirm = true;
+                return true;
+            }
+            return false;
         }
         let list_rect = self.candidate_list_rect(bounds);
         if !list_rect.contains(pt) {
@@ -463,10 +627,89 @@ impl HwViewSurface for GameDiscoveryView {
         let idx = (rel_y / CANDIDATE_ROW_STRIDE_DIP).floor() as usize;
         let offset_in_stride = rel_y - idx as f32 * CANDIDATE_ROW_STRIDE_DIP;
         if idx < self.candidates.len() && offset_in_stride <= CANDIDATE_ROW_HEIGHT_DIP {
+            let prev_checked = Some(self.candidates[idx].selected);
             self.toggle_candidate(idx);
+            let next_checked = Some(self.candidates[idx].selected);
+            let cb = Checkbox {
+                label: String::new(),
+                checked: next_checked,
+                state: InteractionState {
+                    hovered: self.hovered_candidate == Some(idx),
+                    ..Default::default()
+                },
+                automation_id: String::new(),
+            };
+            cb.animate_toggle(
+                &mut self.motion,
+                0x5100 + idx as u64,
+                prev_checked,
+                &_ctx.theme,
+                std::time::Instant::now(),
+            );
             return true;
         }
         false
+    }
+
+    fn handle_pointer_up(
+        &mut self,
+        pt: DipPoint,
+        button: MouseButton,
+        bounds: DipRect,
+        _ctx: &HwViewContext,
+    ) -> bool {
+        if button != MouseButton::Left {
+            return false;
+        }
+        if self.pressed_browse {
+            self.pressed_browse = false;
+            if self
+                .folder_toolbar_rects(bounds)
+                .is_some_and(|r| r.contains(pt))
+            {
+                self.pending_actions
+                    .push(HwViewAction::BrowseDiscoveryFolder);
+            }
+            return true;
+        }
+        if self.pressed_confirm {
+            self.pressed_confirm = false;
+            if self.confirm_button_rect(bounds).contains(pt) && self.selected_count() > 0 {
+                self.click_import_selected();
+            }
+            return true;
+        }
+        false
+    }
+
+    fn handle_key_down(&mut self, vk: u16, _ctx: &HwViewContext) -> bool {
+        if vk == 0x1B {
+            self.pending_actions
+                .push(HwViewAction::CloseWindow(WindowSurfaceId::GameDiscovery));
+            return true;
+        }
+        false
+    }
+
+    fn cancel_pointer(&mut self) {
+        self.hovered_confirm = false;
+        self.pressed_confirm = false;
+        self.hovered_browse = false;
+        self.pressed_browse = false;
+        self.hovered_candidate = None;
+        self.motion.clear_all();
+    }
+
+    fn set_motion_allowed(&mut self, allowed: bool) {
+        self.motion.set_animations_allowed(allowed);
+    }
+
+    fn poll_motion(&mut self, now: std::time::Instant) -> bool {
+        !self.motion.tick(now).is_empty()
+    }
+
+    fn next_deadline(&self) -> Option<std::time::Instant> {
+        self.motion.next_deadline(std::time::Instant::now())
     }
 
     fn draw(
@@ -492,7 +735,37 @@ impl HwViewSurface for GameDiscoveryView {
             ctx.tr(StringKey::Discover_Games),
         )?;
 
-        let status_y = bar.bottom() + 10.0;
+        if let Some(browse_rect) = self.folder_toolbar_rects(bounds) {
+            let folder_summary = if self.scan_directories.is_empty() {
+                ctx.tr(StringKey::Scan_Directories).to_string()
+            } else {
+                self.scan_directories.join("; ")
+            };
+            let label_fmt = TextFormatKey::new(
+                TypographyTokens::FONT_FAMILY,
+                TypographyTokens::FONT_SIZE_CONTROL,
+                TextWeight::Normal,
+                loc,
+            )
+            .with_align(TextAlign::Leading, VerticalAlign::Center)
+            .with_ellipsis(true);
+            canvas.draw_text(
+                &folder_summary,
+                Self::folder_summary_rect(bounds, browse_rect),
+                &label_fmt,
+                theme.text_secondary,
+                None,
+            )?;
+            let mut browse_btn =
+                Button::new(ctx.tr(StringKey::Scan_Folder), ButtonVariant::Primary);
+            browse_btn.icon_key = Some("Lucide.FolderOpen");
+            browse_btn.automation_id = "GameDiscovery.ScanFolderButton".to_string();
+            browse_btn.state.hovered = self.hovered_browse;
+            browse_btn.state.pressed = self.pressed_browse;
+            browse_btn.draw(canvas, browse_rect, theme, loc)?;
+        }
+
+        let status_y = bar.bottom() + 12.0 + if self.folder_scan_mode { 40.0 } else { 0.0 };
         let status_fmt = TextFormatKey::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_BODY,
@@ -502,10 +775,10 @@ impl HwViewSurface for GameDiscoveryView {
         .with_align(TextAlign::Leading, VerticalAlign::Center)
         .with_ellipsis(true);
         let status_label = self.localized_status(ctx);
-        if !self.empty_result() {
+        if !self.hide_status_row() {
             canvas.draw_text(
                 &status_label,
-                standard_content_rect(bounds, status_y, 22.0),
+                standard_content_rect(bounds, status_y, 20.0),
                 &status_fmt,
                 theme.text_secondary,
                 None,
@@ -524,10 +797,30 @@ impl HwViewSurface for GameDiscoveryView {
 
         canvas.push_clip(list_rect);
         if self.candidates.is_empty() && !self.scanning {
-            let empty_fmt = TextFormatKey::new(
+            let badge_size = 52.0_f32;
+            let group_h = badge_size + 10.0 + 22.0;
+            let top_y = list_rect.y + (list_rect.height - group_h) * 0.5;
+            let badge = DipRect::new(
+                list_rect.center_x() - badge_size * 0.5,
+                top_y,
+                badge_size,
+                badge_size,
+            );
+            canvas.fill_rounded_rect(badge, badge_size * 0.5, theme.elevated_card_bg)?;
+            let icon_key = if self.empty_result() {
+                "Lucide.Search"
+            } else {
+                "Lucide.Gamepad2"
+            };
+            ThemedIcon::stroke(icon_key).draw(
+                canvas,
+                DipRect::new(badge.center_x() - 12.0, badge.center_y() - 12.0, 24.0, 24.0),
+                theme.text_muted,
+            )?;
+            let empty_title_fmt = TextFormatKey::new(
                 TypographyTokens::FONT_FAMILY,
-                TypographyTokens::FONT_SIZE_BODY,
-                TextWeight::Medium,
+                TypographyTokens::FONT_SIZE_SECTION,
+                TextWeight::SemiBold,
                 loc,
             )
             .with_align(TextAlign::Center, VerticalAlign::Center);
@@ -537,9 +830,14 @@ impl HwViewSurface for GameDiscoveryView {
                 } else {
                     ctx.tr(StringKey::No_games_found)
                 },
-                list_rect,
-                &empty_fmt,
-                theme.text_muted,
+                DipRect::new(
+                    list_rect.x + 24.0,
+                    badge.bottom() + 10.0,
+                    (list_rect.width - 48.0).max(40.0),
+                    22.0,
+                ),
+                &empty_title_fmt,
+                theme.text_primary,
                 None,
             )?;
         } else {
@@ -565,10 +863,13 @@ impl HwViewSurface for GameDiscoveryView {
                 let cb = Checkbox {
                     label,
                     checked: Some(c.selected),
-                    state: Default::default(),
+                    state: InteractionState {
+                        hovered: self.hovered_candidate == Some(i),
+                        ..Default::default()
+                    },
                     automation_id: format!("GameDiscovery.Candidate.{i}"),
                 };
-                cb.draw(canvas, row, theme, loc)?;
+                cb.draw_with_motion(canvas, row, theme, loc, &self.motion, 0x5100 + i as u64)?;
             }
         }
         canvas.pop_clip();
@@ -580,12 +881,21 @@ impl HwViewSurface for GameDiscoveryView {
                 8.0,
                 (list_rect.height - 8.0).max(0.0),
             );
-            scroll.draw_scrollbar(canvas, track, theme, false, false)?;
+            crate::views::common::record_scrollbar_track(track);
+            scroll.draw_scrollbar_with_expand(
+                canvas,
+                track,
+                theme,
+                false,
+                crate::views::common::active_scrollbar_expand(),
+            )?;
         }
 
         let mut confirm = Button::new(ctx.tr(StringKey::Add_Selected), ButtonVariant::Primary);
         confirm.automation_id = "GameDiscovery.ConfirmButton".to_string();
         confirm.state.disabled = self.selected_count() == 0;
+        confirm.state.hovered = !confirm.state.disabled && self.hovered_confirm;
+        confirm.state.pressed = !confirm.state.disabled && self.pressed_confirm;
         let footer = WindowFooterSurface {
             buttons: vec![confirm],
         };
@@ -638,7 +948,7 @@ mod tests {
         ];
         let mut view = GameDiscoveryView::new(false);
         assert_eq!(view.spec().width_dip, 620);
-        assert!(!view.spec().show_in_taskbar);
+        assert!(view.spec().show_in_taskbar);
         view.set_results(discovered, &existing);
         assert!(view.candidates[0].already_exists);
         assert!(!view.candidates[0].selected);
@@ -662,7 +972,6 @@ mod tests {
     fn scrolls_past_10_candidates_toggles_scrolled_row_and_localizes_status() {
         let mut view = GameDiscoveryView::new(false);
         let bounds = DipRect::new(0.0, 0.0, 620.0, 560.0);
-        let list_rect = view.candidate_list_rect(bounds);
 
         let discovered: Vec<GameProfile> = (0..25)
             .map(|i| GameProfile {
@@ -675,6 +984,7 @@ mod tests {
             })
             .collect();
         view.set_results(discovered, &[]);
+        let list_rect = view.candidate_list_rect(bounds);
 
         // Content height exceeds viewport height, enabling scrolling well past row 10.
         view.sync_scroll_metrics(list_rect.height);
@@ -721,5 +1031,37 @@ mod tests {
             }),
             "Custom error"
         );
+    }
+
+    #[test]
+    fn disabled_confirm_ignores_hover_and_merged_browse_scan_triggers_folder_picker() {
+        let ctx = HwViewContext::default();
+        let bounds = DipRect::new(0.0, 0.0, 620.0, 560.0);
+        let mut view = GameDiscoveryView::new(false);
+        view.open_for_store(Some(GameStorePlatform::Standalone));
+        assert!(view.folder_scan_mode);
+        assert!(view.hide_status_row());
+
+        let confirm = view.confirm_button_rect(bounds);
+        let cpt = DipPoint::new(confirm.center_x(), confirm.center_y());
+        assert!(!view.handle_pointer_move(cpt, bounds, &ctx));
+        assert!(!view.hovered_confirm);
+        assert!(!view.handle_pointer_down(cpt, MouseButton::Left, bounds, &ctx));
+
+        let browse = view.folder_toolbar_rects(bounds).unwrap();
+        let bpt = DipPoint::new(browse.center_x(), browse.center_y());
+        assert!(view.handle_pointer_move(bpt, bounds, &ctx));
+        assert!(view.hovered_browse);
+        assert!(view.handle_pointer_down(bpt, MouseButton::Left, bounds, &ctx));
+        assert!(view.drain_actions().is_empty());
+        assert!(view.handle_pointer_up(bpt, MouseButton::Left, bounds, &ctx));
+        assert_eq!(
+            view.drain_actions(),
+            vec![HwViewAction::BrowseDiscoveryFolder]
+        );
+        // Dragging off cancels the action.
+        assert!(view.handle_pointer_down(bpt, MouseButton::Left, bounds, &ctx));
+        assert!(view.handle_pointer_up(DipPoint::new(0.0, 0.0), MouseButton::Left, bounds, &ctx));
+        assert!(view.drain_actions().is_empty());
     }
 }

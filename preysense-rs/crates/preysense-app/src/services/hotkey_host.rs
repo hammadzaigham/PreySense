@@ -41,6 +41,24 @@ pub enum HotkeySyncError {
     Unavailable(HotkeyAction),
 }
 
+impl std::fmt::Display for HotkeySyncError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Invalid(action) => write!(f, "invalid shortcut for {action:?}"),
+            Self::Duplicate {
+                action,
+                conflict_owner,
+            } => write!(
+                f,
+                "shortcut conflict between {action:?} and {conflict_owner:?}"
+            ),
+            Self::Unavailable(action) => {
+                write!(f, "shortcut unavailable (already in use) for {action:?}")
+            }
+        }
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct HotkeySyncReport {
     pub registered: Vec<HotkeyAction>,
@@ -73,18 +91,20 @@ impl HotkeyHostSync {
         use HotkeyAction::*;
         let mut report = HotkeySyncReport::default();
         let mut pending = Vec::new();
-        for (action, field) in [
-            (Dashboard, &prefs.dashboard),
-            (Games, &prefs.games),
-            (Overlay, &prefs.overlay),
-            (Eco, &prefs.eco),
-            (Quiet, &prefs.quiet),
-            (Balanced, &prefs.balanced),
-            (Performance, &prefs.performance),
-            (Turbo, &prefs.turbo),
-            (ModeKey, &prefs.mode_key),
-        ] {
-            if let SparseField::Value(raw) = field
+        let entries: Vec<(HotkeyAction, Option<&SparseField<String>>)> = vec![
+            (Dashboard, Some(&prefs.dashboard)),
+            (Games, Some(&prefs.games)),
+            (Overlay, Some(&prefs.overlay)),
+            (Eco, Some(&prefs.eco)),
+            (Quiet, Some(&prefs.quiet)),
+            (Balanced, Some(&prefs.balanced)),
+            (Performance, Some(&prefs.performance)),
+            (Turbo, Some(&prefs.turbo)),
+            (ModeKey, Some(&prefs.mode_key)),
+        ];
+
+        for (action, field_opt) in entries {
+            if let Some(SparseField::Value(raw)) = field_opt
                 && !raw.trim().is_empty()
             {
                 if let Some(key) = KeyboardShortcut::parse(raw) {
@@ -123,6 +143,8 @@ impl HotkeyHostSync {
 
         // Move to free keys first so a reassignment chain needs no temporary
         // unregistration. Only a cycle (e.g. a swap) needs an explicit transfer.
+        let mut transfers: Vec<(HotkeyAction, Option<KeyboardShortcut>, HotkeyAction, KeyboardShortcut)> =
+            Vec::new();
         while !pending.is_empty() {
             let index = pending
                 .iter()
@@ -140,13 +162,36 @@ impl HotkeyHostSync {
                     action,
                     conflict_owner,
                 });
-            } else if backend.try_set(action, key, owner) {
-                self.active
-                    .retain(|&(a, _)| a != action && Some(a) != owner);
-                self.active.push((action, key));
-                report.registered.push(action);
             } else {
-                report.errors.push(HotkeySyncError::Unavailable(action));
+                let prev_action_key = self.shortcut_for(action);
+                if backend.try_set(action, key, owner) {
+                    if let Some(displaced) = owner {
+                        transfers.push((action, prev_action_key, displaced, key));
+                    }
+                    self.active
+                        .retain(|&(a, _)| a != action && Some(a) != owner);
+                    self.active.push((action, key));
+                    report.registered.push(action);
+                } else {
+                    report.errors.push(HotkeySyncError::Unavailable(action));
+                }
+            }
+        }
+        // Roll back any evicted binding whose owner failed to acquire its new key.
+        for (taker, taker_prev_key, displaced, displaced_key) in transfers.into_iter().rev() {
+            if self.shortcut_for(displaced).is_none()
+                && backend.try_set(displaced, displaced_key, Some(taker))
+            {
+                self.active
+                    .retain(|&(a, _)| a != taker && a != displaced);
+                self.active.push((displaced, displaced_key));
+                report.registered.retain(|&a| a != taker);
+                if let Some(prev_key) = taker_prev_key
+                    && self.owner(prev_key).is_none()
+                    && backend.try_set(taker, prev_key, None)
+                {
+                    self.active.push((taker, prev_key));
+                }
             }
         }
         report
@@ -331,5 +376,79 @@ mod tests {
             (Dashboard, KeyboardShortcut::parse("Ctrl+G"), Some(Games))
         );
         assert_eq!(host.shortcut_for(Games), KeyboardShortcut::parse("Ctrl+D"));
+    }
+
+    #[test]
+    fn lighting_brightness_shortcuts_are_not_registered_as_os_hotkeys() {
+        let (mut host, mut os) = (HotkeyHostSync::default(), Fake::default());
+        let mut prefs = HotkeyPreferences {
+            dashboard: key("Ctrl+D"),
+            ..Default::default()
+        };
+        prefs.lighting.custom_enabled = true;
+        prefs.lighting.linked.decrease = key("Ctrl+Alt+PageDown");
+        prefs.lighting.linked.increase = key("Ctrl+Alt+PageUp");
+        prefs
+            .lighting
+            .set_device_shortcut("light_bar", false, key("Ctrl+Alt+End"));
+        prefs
+            .lighting
+            .set_device_shortcut("light_bar", true, key("Ctrl+Alt+Home"));
+
+        let report = host.sync_from_preferences(&prefs, &mut os);
+        assert_eq!(report.registered, [Dashboard]);
+        assert!(report.errors.is_empty());
+        assert_eq!(os.calls.len(), 1);
+        host.unregister_all(&mut os);
+        assert!(host.active.is_empty());
+    }
+
+    #[test]
+    fn three_way_cycle_rollback_does_not_duplicate_active_key() {
+        struct RejectKey {
+            fail_key: KeyboardShortcut,
+            calls: Vec<(HotkeyAction, KeyboardShortcut, Option<HotkeyAction>)>,
+        }
+        impl HotkeyBackend for RejectKey {
+            fn try_set(
+                &mut self,
+                action: HotkeyAction,
+                shortcut: KeyboardShortcut,
+                owner: Option<HotkeyAction>,
+            ) -> bool {
+                self.calls.push((action, shortcut, owner));
+                !(action == Overlay && shortcut == self.fail_key)
+            }
+            fn unregister_action(&mut self, _action: HotkeyAction) {}
+        }
+        let (mut host, mut fake) = (HotkeyHostSync::default(), Fake::default());
+        let initial = HotkeyPreferences {
+            dashboard: key("Ctrl+1"),
+            games: key("Ctrl+2"),
+            overlay: key("Ctrl+3"),
+            ..Default::default()
+        };
+        assert!(host.sync_from_preferences(&initial, &mut fake).errors.is_empty());
+
+        let rotated = HotkeyPreferences {
+            dashboard: key("Ctrl+2"),
+            games: key("Ctrl+3"),
+            overlay: key("Ctrl+1"),
+            ..Default::default()
+        };
+        let mut backend = RejectKey {
+            fail_key: KeyboardShortcut::parse("Ctrl+1").unwrap(),
+            calls: Vec::new(),
+        };
+        let report = host.sync_from_preferences(&rotated, &mut backend);
+        assert!(report.errors.contains(&HotkeySyncError::Unavailable(Overlay)));
+        // Rollback must restore the displaced bindings with no duplicate shortcuts.
+        assert_eq!(host.shortcut_for(Dashboard), KeyboardShortcut::parse("Ctrl+1"));
+        assert_eq!(host.shortcut_for(Games), KeyboardShortcut::parse("Ctrl+2"));
+        assert_eq!(host.shortcut_for(Overlay), KeyboardShortcut::parse("Ctrl+3"));
+        let mut keys: Vec<_> = host.active.iter().map(|&(_, k)| k).collect();
+        keys.sort_by_key(|k| format!("{k:?}"));
+        keys.dedup();
+        assert_eq!(keys.len(), host.active.len());
     }
 }

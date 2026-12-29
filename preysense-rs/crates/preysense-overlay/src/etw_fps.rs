@@ -20,7 +20,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use preysense_platform::windows::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, ERROR_SUCCESS, ERROR_WMI_INSTANCE_NOT_FOUND, SYSTEMTIME, WIN32_ERROR,
+    ERROR_ALREADY_EXISTS, ERROR_SUCCESS, ERROR_WMI_INSTANCE_NOT_FOUND, GetLastError, SYSTEMTIME,
+    WIN32_ERROR,
 };
 use preysense_platform::windows::Win32::System::Diagnostics::Etw::{
     CONTROLTRACE_HANDLE, CloseTrace, ControlTraceW, ENABLE_TRACE_PARAMETERS,
@@ -64,6 +65,7 @@ pub struct FrameRateSample {
     pub frame_time_ms: f64,
     pub avg_frame_time_ms: f64,
     pub one_percent_low_fps: Option<f64>,
+    pub point_one_percent_low_fps: Option<f64>,
     pub sample_count: usize,
 }
 
@@ -249,11 +251,25 @@ impl FrameTimestampBuffer {
             None
         };
 
+        let point_one_percent_low_fps = if deltas.len() >= 100 {
+            let idx = ((((deltas.len() - 1) as f64) * 0.999).ceil() as usize).min(deltas.len() - 1);
+            let (_, &mut p999_ticks, _) = deltas.select_nth_unstable(idx);
+            let p999_ms = (p999_ticks as f64) * inv_freq_ms;
+            if p999_ms.is_finite() && p999_ms > 0.0 {
+                Some(1000.0 / p999_ms)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
         Some(FrameRateSample {
             fps,
             frame_time_ms,
             avg_frame_time_ms,
             one_percent_low_fps,
+            point_one_percent_low_fps,
             sample_count: count,
         })
     }
@@ -422,6 +438,7 @@ pub struct EtwFpsMonitor {
     shared: Arc<EtwSharedState>,
     session_gate: Mutex<SessionHandles>,
     running: AtomicBool,
+    last_enable_error: AtomicU32,
 }
 
 impl std::fmt::Debug for EtwFpsMonitor {
@@ -451,7 +468,14 @@ impl EtwFpsMonitor {
             }),
             session_gate: Mutex::new(SessionHandles::default()),
             running: AtomicBool::new(false),
+            last_enable_error: AtomicU32::new(0),
         }
+    }
+
+    /// Returns the most recent non-zero `EnableTraceEx2` failure status, if any.
+    pub fn last_enable_error(&self) -> Option<u32> {
+        let code = self.last_enable_error.load(Ordering::Acquire);
+        (code != 0).then_some(code)
     }
 
     pub fn is_running(&self) -> bool {
@@ -482,9 +506,11 @@ impl EtwFpsMonitor {
             return;
         }
         if pid != 0 {
-            apply_kernel_filters(handles.session_handle, pid);
+            let err = apply_kernel_filters(handles.session_handle, pid).err().unwrap_or(0);
+            self.last_enable_error.store(err, Ordering::Release);
         } else {
             disable_providers(handles.session_handle);
+            self.last_enable_error.store(0, Ordering::Release);
         }
     }
 
@@ -564,7 +590,12 @@ impl EtwFpsMonitor {
 
             let active_pid = self.shared.target_pid.load(Ordering::Acquire);
             if active_pid != 0 {
-                apply_kernel_filters(session_handle, active_pid);
+                let err = apply_kernel_filters(session_handle, active_pid)
+                    .err()
+                    .unwrap_or(0);
+                self.last_enable_error.store(err, Ordering::Release);
+            } else {
+                self.last_enable_error.store(0, Ordering::Release);
             }
 
             let mut logger_name_w = SESSION_NAME_WIDE;
@@ -583,6 +614,8 @@ impl EtwFpsMonitor {
             // alive until reclaimed after `ProcessTrace` returns.
             let trace_handle = unsafe { OpenTraceW(&mut logfile) };
             if trace_handle.Value == 0 || trace_handle.Value == INVALID_PROCESSTRACE_HANDLE {
+                // SAFETY: Reads the last Win32 error immediately after `OpenTraceW` fails.
+                let open_err = unsafe { GetLastError().0 };
                 // SAFETY: `OpenTraceW` failed so no callback will ever observe `raw_ctx`.
                 unsafe {
                     drop(Arc::from_raw(raw_ctx as *const EtwSharedState));
@@ -592,7 +625,11 @@ impl EtwFpsMonitor {
                 unsafe {
                     let _ = StopTraceW(session_handle, SESSION_NAME_PCWSTR, &mut props_buf.props);
                 }
-                return Err(ERROR_WMI_INSTANCE_NOT_FOUND.0);
+                return Err(if open_err != 0 {
+                    open_err
+                } else {
+                    ERROR_WMI_INSTANCE_NOT_FOUND.0
+                });
             }
 
             // Spawn the worker while holding `session_gate` so `stop()` cannot race
@@ -722,6 +759,7 @@ impl EtwFpsMonitor {
         if let Some(join) = worker {
             let _ = join.join();
         }
+        self.last_enable_error.store(0, Ordering::Release);
         self.running.store(false, Ordering::Release);
     }
 }
@@ -755,6 +793,13 @@ unsafe extern "system" fn event_record_callback(record: *mut EVENT_RECORD) {
             return;
         };
         if let Ok(mut ring) = state.ring.lock() {
+            // Re-check target PID while holding `ring` so a concurrent `set_target_pid`
+            // reset cannot let an in-flight event from the previous process repopulate it.
+            if state.stopped.load(Ordering::Acquire)
+                || state.target_pid.load(Ordering::Acquire) != target_pid
+            {
+                return;
+            }
             ring.record_present(target_pid, is_dxgi, timestamp);
         }
     }));
@@ -786,15 +831,23 @@ fn disable_providers(session_handle: CONTROLTRACE_HANDLE) {
     }
 }
 
-fn apply_kernel_filters(session_handle: CONTROLTRACE_HANDLE, pid: u32) {
-    enable_provider_with_filters(session_handle, &DXGI_PROVIDER_ID, 0, pid, true);
-    enable_provider_with_filters(
+fn apply_kernel_filters(session_handle: CONTROLTRACE_HANDLE, pid: u32) -> Result<(), u32> {
+    let dxgi_status =
+        enable_provider_with_filters(session_handle, &DXGI_PROVIDER_ID, 0, pid, true);
+    let dxgkrnl_status = enable_provider_with_filters(
         session_handle,
         &DXGKRNL_PROVIDER_ID,
         DXGKRNL_KEYWORD_PRESENT,
         pid,
         false,
     );
+    if dxgi_status != ERROR_SUCCESS.0 {
+        Err(dxgi_status)
+    } else if dxgkrnl_status != ERROR_SUCCESS.0 {
+        Err(dxgkrnl_status)
+    } else {
+        Ok(())
+    }
 }
 
 #[repr(C)]
@@ -815,7 +868,7 @@ fn enable_provider_with_filters(
     keyword: u64,
     pid: u32,
     apply_dxgi_event_id_filter: bool,
-) {
+) -> u32 {
     let pid_val = pid;
     let event_id_filter = EventFilterEventId {
         filter_in: 1,
@@ -853,7 +906,7 @@ fn enable_provider_with_filters(
     // SAFETY: `pid_val`, `event_id_buf`, `descs`, and `params` remain live for the entire
     // synchronous `EnableTraceEx2` call.
     unsafe {
-        let _ = EnableTraceEx2(
+        EnableTraceEx2(
             session_handle,
             provider_id,
             EVENT_CONTROL_CODE_ENABLE_PROVIDER.0,
@@ -862,7 +915,8 @@ fn enable_provider_with_filters(
             0,
             0,
             Some(&params),
-        );
+        )
+        .0
     }
 }
 

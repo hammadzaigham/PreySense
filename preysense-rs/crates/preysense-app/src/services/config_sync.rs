@@ -10,7 +10,7 @@ use preysense_config::atomic::AtomicWriteOutcome;
 use preysense_config::schema::{
     CONFIG_FILE_NAME, ConfigError, ConfigurationStore, PreySenseConfigV5,
 };
-use preysense_contracts::{ConfigMigrationReport, PowerMode, PowerSourceKind};
+use preysense_contracts::{ConfigMigrationReport, PowerMode};
 use preysense_defs::CONFIG_SCHEMA_VERSION;
 
 use crate::app_state::{AppState, DirtySections};
@@ -55,15 +55,8 @@ pub fn sync_app_state_to_config(state: &AppState, cfg: &mut PreySenseConfigV5) {
     cfg.general.theme = state.theme;
     cfg.general.temperature_unit = state.temperature_unit;
     cfg.session.active_power_mode = state.active_mode.to_wmi_byte();
-    match state.power_source {
-        PowerSourceKind::Ac => {
-            cfg.session.ac_power_mode = state.active_mode.to_wmi_byte();
-        }
-        PowerSourceKind::Battery => {
-            cfg.session.battery_power_mode = state.active_mode.to_wmi_byte();
-        }
-        PowerSourceKind::Unknown => {}
-    }
+    // Only explicit selections change AC/battery preferences. The live mode can
+    // also reflect an automatic fallback or a temporary game profile.
     cfg.overlay.theme = state.overlay_appearance.theme;
 }
 
@@ -95,7 +88,7 @@ impl ConfigSession {
 
     /// Loads the current sparse v5 snapshot into `state`.
     pub fn hydrate(&self, state: &mut AppState) {
-        let snapshot = self.store.snapshot();
+        let snapshot = self.store.shared_snapshot();
         apply_config_to_app_state(&snapshot, state);
     }
 
@@ -123,7 +116,7 @@ impl ConfigSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use preysense_contracts::{ApplicationTheme, OverlayTheme, TemperatureUnit};
+    use preysense_contracts::{ApplicationTheme, OverlayTheme, PowerSourceKind, TemperatureUnit};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -173,7 +166,14 @@ mod tests {
             snap.session.active_power_mode,
             PowerMode::Turbo.to_wmi_byte()
         );
-        assert_eq!(snap.session.ac_power_mode, PowerMode::Turbo.to_wmi_byte());
+        assert_eq!(
+            snap.session.ac_power_mode,
+            PowerMode::Balanced.to_wmi_byte()
+        );
+        assert_eq!(
+            snap.session.battery_power_mode,
+            PowerMode::Eco.to_wmi_byte()
+        );
         assert_eq!(snap.overlay.theme, OverlayTheme::Amber);
         assert_eq!(snap.calibration.gpu_base_power_watts, Some(115));
 

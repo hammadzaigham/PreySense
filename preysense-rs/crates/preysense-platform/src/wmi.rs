@@ -16,7 +16,7 @@ use windows::Win32::System::Com::{
 const RPC_C_AUTHN_WINNT: u32 = 10;
 const RPC_C_AUTHZ_NONE: u32 = 0;
 use windows::Win32::System::Variant::{
-    VT_ARRAY, VT_BOOL, VT_BSTR, VT_I4, VT_I8, VT_NULL, VT_UI1, VT_UI4, VT_UI8,
+    VT_ARRAY, VT_BOOL, VT_BSTR, VT_I1, VT_I2, VT_I4, VT_I8, VT_NULL, VT_UI1, VT_UI4, VT_UI8,
 };
 use windows::Win32::System::Wmi::{
     IWbemCallResult, IWbemClassObject, IWbemLocator, IWbemServices, WBEM_FLAG_CONNECT_USE_MAX_WAIT,
@@ -125,7 +125,7 @@ impl WmiValue {
             Self::Null
         } else if vt == VT_BOOL.0 {
             variant.to_bool().map_or(Self::Null, Self::Bool)
-        } else if vt == VT_I4.0 {
+        } else if vt == VT_I1.0 || vt == VT_I2.0 || vt == VT_I4.0 {
             variant.to_i32().map_or(Self::Null, Self::I32)
         } else if vt == VT_I8.0 {
             variant.to_i64().map_or(Self::Null, Self::I64)
@@ -184,15 +184,14 @@ pub trait WmiSession {
 }
 
 /// Build a relative object path from a trusted class and a raw provider key.
+/// Uses CIM/WMI double-quoted `__RELPATH` syntax (`Class.InstanceName="ACPI\\..."`)
+/// because Windows WMI does not unescape `\\` inside single-quoted literals.
 pub fn instance_path(class: &str, instance_name: &str) -> Result<String, WmiError> {
     if instance_name.trim().is_empty() || instance_name.chars().any(char::is_control) {
         return Err(WmiError::InvalidArgument("Invalid WMI InstanceName".into()));
     }
-    let escaped = instance_name
-        .replace('\\', "\\\\")
-        .replace('\'', "\\'")
-        .replace('"', "\\\"");
-    Ok(format!("{class}.InstanceName='{escaped}'"))
+    let escaped = instance_name.replace('\\', "\\\\").replace('"', "\\\"");
+    Ok(format!("{class}.InstanceName=\"{escaped}\""))
 }
 
 pub const WMI_TIMEOUT: Duration = Duration::from_secs(5);
@@ -595,7 +594,9 @@ fn encode_variant_for_cimtype(value: &WmiValue, cim_type: i32) -> Result<OwnedVa
                 .as_u64()
                 .and_then(|v| u16::try_from(v).ok())
                 .ok_or_else(|| {
-                    WmiError::InvalidArgument(format!("Value {value:?} out of range for CIM_UINT16"))
+                    WmiError::InvalidArgument(format!(
+                        "Value {value:?} out of range for CIM_UINT16"
+                    ))
                 })?;
             Ok(OwnedVariant::from_i32(i32::from(n)))
         }
@@ -615,7 +616,9 @@ fn encode_variant_for_cimtype(value: &WmiValue, cim_type: i32) -> Result<OwnedVa
                 .as_u64()
                 .and_then(|v| u32::try_from(v).ok())
                 .ok_or_else(|| {
-                    WmiError::InvalidArgument(format!("Value {value:?} out of range for CIM_UINT32"))
+                    WmiError::InvalidArgument(format!(
+                        "Value {value:?} out of range for CIM_UINT32"
+                    ))
                 })?;
             // WMI stores unsigned 32-bit integers in VT_I4 (bit-preserving for >= 0x8000_0000).
             Ok(OwnedVariant::from_i32(n as i32))
@@ -626,13 +629,11 @@ fn encode_variant_for_cimtype(value: &WmiValue, cim_type: i32) -> Result<OwnedVa
                 WmiValue::I64(v) => v.to_string(),
                 WmiValue::U8(v) => v.to_string(),
                 WmiValue::U32(v) => v.to_string(),
-                WmiValue::U64(v) => i64::try_from(*v)
-                    .map(|n| n.to_string())
-                    .map_err(|_| {
-                        WmiError::InvalidArgument(format!(
-                            "Value {value:?} out of range for CIM_SINT64"
-                        ))
-                    })?,
+                WmiValue::U64(v) => i64::try_from(*v).map(|n| n.to_string()).map_err(|_| {
+                    WmiError::InvalidArgument(format!(
+                        "Value {value:?} out of range for CIM_SINT64"
+                    ))
+                })?,
                 WmiValue::String(s) => s.trim().to_owned(),
                 _ => {
                     return Err(WmiError::InvalidArgument(format!(
@@ -917,7 +918,7 @@ mod tests {
     fn instance_keys_are_escaped_once_and_empty_or_control_keys_are_rejected() {
         assert_eq!(
             instance_path("AcerGamingFunction", r#"ACPI\A'B"C\1_0"#).unwrap(),
-            r#"AcerGamingFunction.InstanceName='ACPI\\A\'B\"C\\1_0'"#
+            r#"AcerGamingFunction.InstanceName="ACPI\\A'B\"C\\1_0""#
         );
         for key in ["", "  ", "A\0B", "A\nB"] {
             assert!(instance_path("APGeAction", key).is_err());
@@ -999,14 +1000,14 @@ mod tests {
             .insert("gmOutput".into(), WmiValue::U64(0x0001_0000));
         session.method_responses.insert(
             (
-                "AcerGamingFunction.InstanceName='ACPI\\PNP0C14\\0'".into(),
+                r#"AcerGamingFunction.InstanceName="ACPI\\PNP0C14\\0""#.into(),
                 wmi_defs::METHOD_GET_MISC_SETTING.into(),
             ),
             out,
         );
         let res = session
             .exec_method(
-                "AcerGamingFunction.InstanceName='ACPI\\PNP0C14\\0'",
+                r#"AcerGamingFunction.InstanceName="ACPI\\PNP0C14\\0""#,
                 wmi_defs::METHOD_GET_MISC_SETTING,
                 &[("gmInput", WmiValue::U32(0x0A))],
             )
@@ -1139,8 +1140,7 @@ mod tests {
 
         assert!(encode_variant_for_cimtype(&WmiValue::U64(u64::from(u32::MAX) + 1), 19).is_err());
 
-        let u64_var =
-            encode_variant_for_cimtype(&WmiValue::U64(0x0A1F04), 21).expect("CIM_UINT64");
+        let u64_var = encode_variant_for_cimtype(&WmiValue::U64(0x0A1F04), 21).expect("CIM_UINT64");
         assert_eq!(u64_var.vt(), VT_BSTR.0);
         assert_eq!(u64_var.to_string_value().as_deref(), Some("663300"));
 

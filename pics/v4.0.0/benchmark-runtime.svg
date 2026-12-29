@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="424" viewBox="0 0 1080 424" role="img" aria-labelledby="title">
+  <title id="title">PreySense Startup and runtime - v3.4.8.5 (C# / .NET 10) vs v4.0.0 (Native Rust)</title>
+  <rect width="1080" height="424" rx="18" fill="#181818"/>
+  <g font-family="Segoe UI, -apple-system, sans-serif" font-size="18" fill="#E5E7EB" style="font-variant-numeric:tabular-nums">
+  <text x="28" y="51" font-size="30" font-weight="600">Startup and runtime</text>
+  <circle cx="745" cy="30" r="6.5" fill="#94A3B8"/>
+  <text x="761" y="36" font-size="17">PreySense v3.4.8.5 (C# / .NET 10)</text>
+  <circle cx="745" cy="56" r="6.5" fill="#C8DFC3"/>
+  <text x="761" y="62" font-size="17">PreySense v4.0.0 (Native Rust)</text>
+  <g transform="translate(28 80)">
+    <rect width="502" height="140" rx="14" fill="#232323"/>
+    <text x="20" y="34" font-size="17" font-weight="600">Startup to First Window (ms)</text>
+    <rect x="342" y="13" width="140" height="30" rx="15" fill="#324034"/>
+    <text x="412" y="33" text-anchor="middle" font-size="15.5" font-weight="600" fill="#C8DFC3">79× faster</text>
+    <g transform="translate(20 56)">
+      <text y="17" fill="#94A3B8">C#</text>
+      <rect x="48" width="342.00" height="22" rx="6" fill="#94A3B8"/>
+      <text x="462" y="17" text-anchor="end" font-weight="600">1500.4</text>
+    </g>
+    <g transform="translate(20 94)">
+      <text y="17" fill="#C8DFC3">Rust</text>
+      <rect x="48" width="5.00" height="22" rx="6" fill="#C8DFC3"/>
+      <text x="462" y="17" text-anchor="end" font-weight="600">18.9</text>
+    </g>
+  </g>
+  <g transform="translate(550 80)">
+    <rect width="502" height="140" rx="14" fill="#232323"/>
+    <text x="20" y="34" font-size="17" font-weight="600">Tray-Idle Threads</text>
+    <rect x="342" y="13" width="140" height="30" rx="15" fill="#324034"/>
+    <text x="412" y="33" text-anchor="middle" font-size="15.5" font-weight="600" fill="#C8DFC3">2.3× lower</text>
+    <g transform="translate(20 56)">
+      <text y="17" fill="#94A3B8">C#</text>
+      <rect x="48" width="342.00" height="22" rx="6" fill="#94A3B8"/>
+      <text x="462" y="17" text-anchor="end" font-weight="600">38.3</text>
+    </g>
+    <g transform="translate(20 94)">
+      <text y="17" fill="#C8DFC3">Rust</text>
+      <rect x="48" width="146.44" height="22" rx="6" fill="#C8DFC3"/>
+      <text x="462" y="17" text-anchor="end" font-weight="600">16.4</text>
+    </g>
+  </g>
+  <g transform="translate(28 236)">
+    <rect width="502" height="140" rx="14" fill="#232323"/>
+    <text x="20" y="34" font-size="17" font-weight="600">Tray-Idle Handles</text>
+    <rect x="342" y="13" width="140" height="30" rx="15" fill="#324034"/>
+    <text x="412" y="33" text-anchor="middle" font-size="15.5" font-weight="600" fill="#C8DFC3">1.9× lower</text>
+    <g transform="translate(20 56)">
+      <text y="17" fill="#94A3B8">C#</text>
+      <rect x="48" width="342.00" height="22" rx="6" fill="#94A3B8"/>
+      <text x="462" y="17" text-anchor="end" font-weight="600">793.2</text>
+    </g>
+    <g transform="translate(20 94)">
+      <text y="17" fill="#C8DFC3">Rust</text>
+      <rect x="48" width="180.83" height="22" rx="6" fill="#C8DFC3"/>
+      <text x="462" y="17" text-anchor="end" font-weight="600">419.4</text>
+    </g>
+  </g>
+  <g transform="translate(550 236)">
+    <rect width="502" height="140" rx="14" fill="#232323"/>
+    <text x="20" y="34" font-size="17" font-weight="600">Tray-Idle CPU (%)</text>
+    <rect x="342" y="13" width="140" height="30" rx="15" fill="#324034"/>
+    <text x="412" y="33" text-anchor="middle" font-size="15.5" font-weight="600" fill="#C8DFC3">44× lower</text>
+    <g transform="translate(20 56)">
+      <text y="17" fill="#94A3B8">C#</text>
+      <rect x="48" width="342.00" height="22" rx="6" fill="#94A3B8"/>
+      <text x="462" y="17" text-anchor="end" font-weight="600">0.44%</text>
+    </g>
+    <g transform="translate(20 94)">
+      <text y="17" fill="#C8DFC3">Rust</text>
+      <rect x="48" width="7.77" height="22" rx="6" fill="#C8DFC3"/>
+      <text x="462" y="17" text-anchor="end" font-weight="600">0.01%</text>
+    </g>
+  </g>
+  <text x="28" y="403" font-size="16" fill="#C1C7CF">C# requires .NET 10 Desktop Runtime separately    |    Native Rust: standalone single file, no runtime needed</text>
+  </g>
+</svg>

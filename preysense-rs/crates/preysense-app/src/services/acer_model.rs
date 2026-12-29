@@ -30,6 +30,7 @@ const RAW_SMBIOS_HEADER_LEN: usize = 8;
 const SMBIOS_TYPE_BIOS: u8 = 0;
 const SMBIOS_TYPE_SYSTEM: u8 = 1;
 const SMBIOS_TYPE_BASEBOARD: u8 = 2;
+const SMBIOS_TYPE_MEMORY_DEVICE: u8 = 17;
 const SMBIOS_TYPE_END_OF_TABLE: u8 = 127;
 
 const BIOS_REGISTRY_PATH: &str = r"HARDWARE\DESCRIPTION\System\BIOS";
@@ -166,6 +167,99 @@ pub fn format_ec_version(major: u8, minor: u8) -> Option<String> {
     } else {
         Some(format!("{major}.{minor:02}"))
     }
+}
+
+/// Parses populated SMBIOS Type 17 (`Memory Device`) speed in MT/s (MHz label parity).
+/// Prefers `ConfiguredMemoryClockSpeed` (offset `0x20`) and falls back to `Speed` (offset `0x15`).
+pub fn parse_raw_smbios_ram_speed_mhz(raw: &[u8]) -> Option<i32> {
+    if raw.len() < RAW_SMBIOS_HEADER_LEN {
+        return None;
+    }
+    let table_len = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]) as usize;
+    let table_end = RAW_SMBIOS_HEADER_LEN.checked_add(table_len)?;
+    if table_end > raw.len() {
+        return None;
+    }
+    let tables = &raw[RAW_SMBIOS_HEADER_LEN..table_end];
+    let mut pos = 0usize;
+    let mut best: Option<i32> = None;
+
+    while pos + 4 <= tables.len() {
+        let entry_type = tables[pos];
+        let length = tables[pos + 1] as usize;
+        if length < 4 {
+            break;
+        }
+        let Some(strings_start) = pos.checked_add(length) else {
+            break;
+        };
+        if strings_start > tables.len() {
+            break;
+        }
+        let Some(strings_end) = find_smbios_strings_end(tables, strings_start) else {
+            break;
+        };
+        if entry_type == SMBIOS_TYPE_END_OF_TABLE {
+            break;
+        }
+        if entry_type == SMBIOS_TYPE_MEMORY_DEVICE {
+            let formatted = &tables[pos..strings_start];
+            let populated = formatted.len() >= 0x0E
+                && u16::from_le_bytes([formatted[0x0C], formatted[0x0D]]) != 0;
+            if populated {
+                let configured = (formatted.len() >= 0x22)
+                    .then(|| u16::from_le_bytes([formatted[0x20], formatted[0x21]]))
+                    .filter(|&v| (1..=20_000).contains(&v));
+                let rated = (formatted.len() >= 0x17)
+                    .then(|| u16::from_le_bytes([formatted[0x15], formatted[0x16]]))
+                    .filter(|&v| (1..=20_000).contains(&v));
+                if let Some(speed) = configured.or(rated).map(i32::from) {
+                    best = Some(best.map_or(speed, |prev| prev.max(speed)));
+                }
+            }
+        }
+        let Some(next_pos) = strings_end.checked_add(2) else {
+            break;
+        };
+        pos = next_pos;
+    }
+    best
+}
+
+struct CachedSmbiosSnapshot {
+    identity: AcerSystemIdentity,
+    ram_speed_mhz: Option<i32>,
+}
+
+fn cached_smbios() -> &'static CachedSmbiosSnapshot {
+    static CACHED: OnceLock<CachedSmbiosSnapshot> = OnceLock::new();
+    CACHED.get_or_init(|| {
+        let raw = read_raw_smbios_bytes();
+        let ram_speed_mhz = raw.as_deref().and_then(parse_raw_smbios_ram_speed_mhz);
+        let mut identity = raw
+            .as_deref()
+            .and_then(parse_raw_smbios_data)
+            .unwrap_or_default();
+        let needs_fallback = identity.manufacturer.is_empty()
+            || identity.product_name.is_empty()
+            || identity.bios_version.is_empty()
+            || identity.board_product.is_empty();
+        if needs_fallback {
+            let reg = read_bios_registry_identity();
+            identity.merge_missing_from(&reg);
+        }
+        CachedSmbiosSnapshot {
+            identity,
+            ram_speed_mhz,
+        }
+    })
+}
+
+/// Returns the RAM speed cached once per process from raw SMBIOS Type 17 tables.
+/// Shares the single `GetSystemFirmwareTable('RSMB')` read with [`cached_identity`].
+/// Zero WMI calls, zero retained raw SMBIOS buffer, zero background polling.
+pub fn cached_ram_speed_mhz() -> Option<i32> {
+    cached_smbios().ram_speed_mhz
 }
 
 /// Parses a Win32 `RawSMBIOSData` envelope returned by `GetSystemFirmwareTable('RSMB', 0, ...)`.
@@ -470,34 +564,17 @@ fn read_bios_registry_string(value_name: &str) -> Option<String> {
     }
 }
 
-/// Reads live system identity strictly read-only from SMBIOS `RSMB`, filling any
-/// missing fields from `HKLM\HARDWARE\DESCRIPTION\System\BIOS` without initializing COM.
-pub fn read_live_identity() -> AcerSystemIdentity {
-    let mut identity = read_raw_smbios_bytes()
-        .and_then(|raw| parse_raw_smbios_data(&raw))
-        .unwrap_or_default();
-    let needs_fallback = identity.manufacturer.is_empty()
-        || identity.product_name.is_empty()
-        || identity.bios_version.is_empty()
-        || identity.board_product.is_empty();
-    if needs_fallback {
-        let reg = read_bios_registry_identity();
-        identity.merge_missing_from(&reg);
-    }
-    identity
-}
-
 /// Reads live system identity through native COM WMI (`root\cimv2`).
-/// Prefer `read_live_identity` on UI threads to avoid unnecessary COM initialization.
+/// Prefer `cached_identity` on UI threads to avoid unnecessary COM initialization.
 pub fn read_wmi_identity() -> Result<AcerSystemIdentity, String> {
     let mut client = NativeWmiClient::connect(r"root\cimv2").map_err(|e| e.to_string())?;
     Ok(parse_wmi_identity(&mut client))
 }
 
 /// Process-wide lazily cached read-only identity mirroring `AcerModel`'s `Lazy<string>` fields.
+/// Shares the single `GetSystemFirmwareTable('RSMB')` read with [`cached_ram_speed_mhz`].
 pub fn cached_identity() -> &'static AcerSystemIdentity {
-    static CACHED: OnceLock<AcerSystemIdentity> = OnceLock::new();
-    CACHED.get_or_init(read_live_identity)
+    &cached_smbios().identity
 }
 
 #[cfg(test)]
@@ -685,5 +762,49 @@ mod tests {
         assert_eq!(id.bios_version, "V1.26");
         assert_eq!(id.ec_version, "1.08");
         assert_eq!(id.board_product, "ZBJ-KQ");
+    }
+
+    #[test]
+    fn parse_raw_smbios_ram_speed_skips_empty_and_prefers_configured() {
+        let mut t17_empty = [0u8; 0x22];
+        t17_empty[0x15..0x17].copy_from_slice(&4800u16.to_le_bytes());
+        t17_empty[0x20..0x22].copy_from_slice(&5600u16.to_le_bytes());
+
+        let mut t17_rated_only = [0u8; 0x22];
+        t17_rated_only[0x0C..0x0E].copy_from_slice(&16384u16.to_le_bytes());
+        t17_rated_only[0x15..0x17].copy_from_slice(&5600u16.to_le_bytes());
+
+        let mut t17_configured = [0u8; 0x22];
+        t17_configured[0x0C..0x0E].copy_from_slice(&16384u16.to_le_bytes());
+        t17_configured[0x15..0x17].copy_from_slice(&5600u16.to_le_bytes());
+        t17_configured[0x20..0x22].copy_from_slice(&6400u16.to_le_bytes());
+
+        let mut tables = Vec::new();
+        tables.extend_from_slice(&build_smbios_entry(
+            SMBIOS_TYPE_MEMORY_DEVICE,
+            &t17_empty,
+            &[],
+        ));
+        tables.extend_from_slice(&build_smbios_entry(
+            SMBIOS_TYPE_MEMORY_DEVICE,
+            &t17_rated_only,
+            &[],
+        ));
+        tables.extend_from_slice(&build_smbios_entry(
+            SMBIOS_TYPE_MEMORY_DEVICE,
+            &t17_configured,
+            &[],
+        ));
+        let mut raw = vec![0u8; RAW_SMBIOS_HEADER_LEN];
+        raw[4..8].copy_from_slice(&(tables.len() as u32).to_le_bytes());
+        raw.extend_from_slice(&tables);
+        assert_eq!(parse_raw_smbios_ram_speed_mhz(&raw), Some(6400));
+
+        // Empty-only table returns None.
+        let empty_only = build_smbios_entry(SMBIOS_TYPE_MEMORY_DEVICE, &t17_empty, &[]);
+        let mut raw_empty = vec![0u8; RAW_SMBIOS_HEADER_LEN];
+        raw_empty[4..8].copy_from_slice(&(empty_only.len() as u32).to_le_bytes());
+        raw_empty.extend_from_slice(&empty_only);
+        assert_eq!(parse_raw_smbios_ram_speed_mhz(&raw_empty), None);
     }
 }

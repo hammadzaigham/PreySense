@@ -15,7 +15,7 @@ use crate::telemetry::{OverlayTelemetrySnapshot, read_graph_value};
 use crate::themes::RgbaColor;
 
 /// Base graph width in horizontal inline mode (before scaling).
-pub const GRAPH_WIDTH: i32 = 64;
+pub const GRAPH_WIDTH: i32 = 40;
 /// Base graph height in vertical row-graph mode (before scaling).
 pub const GRAPH_HEIGHT: i32 = 18;
 /// Base graph height in horizontal inline mode (before scaling).
@@ -308,6 +308,7 @@ impl PlotScratch {
         }
 
         let mut peak = 0.0_f32;
+        let mut span = 2;
         for cell in cells {
             if let Some(target_row) = row_filter
                 && cell.row != target_row
@@ -321,6 +322,7 @@ impl PlotScratch {
                 continue;
             };
             peak = accumulate_peak(peak, key, history);
+            span = span.max(history.len());
             self.matched_slots.push(cell.slot);
         }
 
@@ -336,7 +338,7 @@ impl PlotScratch {
         let height_span = (bounds.height - 1) as f32;
         let width_f = bounds.width as f32;
         let left_f = bounds.x as f32;
-        let denom = (GRAPH_SAMPLE_COUNT - 1) as f32;
+        let denom = (span - 1) as f32;
 
         self.bounds = bounds;
         self.corner_radius = corner_radius;
@@ -354,7 +356,7 @@ impl PlotScratch {
             let segment_start = self.segments.len();
             let mut active_seg: Option<(usize, f32)> = None;
 
-            for (index, value) in (GRAPH_SAMPLE_COUNT - history.len()..).zip(history.iter()) {
+            for (index, value) in (span - history.len()..).zip(history.iter()) {
                 let x = left_f + (index as f32) * width_f / denom;
                 if !value.is_finite() {
                     if let Some((pt_start, first_x)) = active_seg.take() {
@@ -452,6 +454,7 @@ pub fn build_graph_plot(
 
     let mut matched_keys = Vec::with_capacity(cells.len());
     let mut peak = 0.0_f32;
+    let mut span = 2;
 
     for cell in cells {
         if let Some(target_row) = row_filter
@@ -466,6 +469,7 @@ pub fn build_graph_plot(
             continue;
         };
         peak = accumulate_peak(peak, key, history);
+        span = span.max(history.len());
         matched_keys.push(key);
     }
 
@@ -481,7 +485,7 @@ pub fn build_graph_plot(
     let height_span = (bounds.height - 1) as f32;
     let width_f = bounds.width as f32;
     let left_f = bounds.x as f32;
-    let denom = (GRAPH_SAMPLE_COUNT - 1) as f32;
+    let denom = (span - 1) as f32;
 
     let mut traces = Vec::with_capacity(series_count);
     for key in matched_keys {
@@ -491,10 +495,10 @@ pub fn build_graph_plot(
         let (stroke_color, fill_color, dash_style) =
             trace_style_for(key.is_gpu, series_count, style);
 
-        let mut segments = Vec::new();
+        let mut segments = Vec::with_capacity(1);
         let mut current: Option<TraceSegment> = None;
 
-        for (index, value) in (GRAPH_SAMPLE_COUNT - history.len()..).zip(history.iter()) {
+        for (index, value) in (span - history.len()..).zip(history.iter()) {
             let x = left_f + (index as f32) * width_f / denom;
 
             if !value.is_finite() {
@@ -511,10 +515,10 @@ pub fn build_graph_plot(
                 seg.points.push(point);
             } else {
                 let first_x = (x - 0.5).max(left_f);
-                current = Some(TraceSegment {
-                    points: vec![TracePoint { x: first_x, y }, point],
-                    first_x,
-                });
+                let mut points = Vec::with_capacity(history.len() + 1);
+                points.push(TracePoint { x: first_x, y });
+                points.push(point);
+                current = Some(TraceSegment { points, first_x });
             }
         }
         if let Some(seg) = current.take() {

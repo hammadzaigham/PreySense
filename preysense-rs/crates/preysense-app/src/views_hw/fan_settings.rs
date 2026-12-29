@@ -1,11 +1,15 @@
 //! `FanSettings.Window` — standalone Fan Settings dialog (width 460, `ShowInTaskbar = false`).
 
+use std::time::Instant;
 use super::mode_settings::switch_rect;
 use preysense_i18n::StringKey;
-use preysense_ui::controls::{RectangularSwitch, SettingSwitchRow, WindowTitleBar};
+use preysense_ui::controls::{RectangularSwitch, SettingSwitchRow, ThemedIcon, WindowTitleBar};
 use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
-use preysense_ui::renderer::{Canvas, RenderError};
-use preysense_ui::theme::{RadiiTokens, SpacingTokens};
+use preysense_ui::motion::MotionEngine;
+use preysense_ui::renderer::{
+    Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign,
+};
+use preysense_ui::theme::{RadiiTokens, SpacingTokens, TypographyTokens};
 use preysense_ui::uia::{UiaControlKind, UiaTreeStore};
 use preysense_ui::window::MouseButton;
 
@@ -13,9 +17,11 @@ use crate::automation_ids;
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar, finish_uia_root,
-    push_close_button_uia, push_uia_node, standard_content_rect,
+    HwViewAction, HwViewContext, HwViewSurface, dip_rect_to_screen_px, draw_localized_title_bar,
+    finish_uia_root, push_close_button_uia, push_uia_node, standard_content_rect,
 };
+
+const NODE_FAN_SETTINGS_COOLBOOST: u64 = 0x4100;
 
 /// View state for `FanSettings.Window`.
 #[derive(Debug, Clone)]
@@ -25,6 +31,7 @@ pub struct FanSettingsView {
     pub coolboost_enabled: bool,
     hovered: bool,
     pressed: bool,
+    motion: MotionEngine,
     pending_actions: Vec<HwViewAction>,
 }
 
@@ -43,8 +50,21 @@ impl FanSettingsView {
             coolboost_enabled: false,
             hovered: false,
             pressed: false,
+            motion: MotionEngine::default(),
             pending_actions: Vec::new(),
         }
+    }
+
+    fn sync_switch_motion(&mut self, ctx: &HwViewContext) {
+        let disabled = !ctx.can_write_hardware || !self.supports_coolboost;
+        self.motion.sync_switch(
+            NODE_FAN_SETTINGS_COOLBOOST,
+            self.coolboost_enabled,
+            !disabled && self.pressed,
+            disabled,
+            None,
+            Instant::now(),
+        );
     }
 
     fn layout(bounds: DipRect) -> (DipRect, DipRect) {
@@ -91,7 +111,11 @@ impl HwViewSurface for FanSettingsView {
 
     fn handle_pointer_move(&mut self, pt: DipPoint, bounds: DipRect, ctx: &HwViewContext) -> bool {
         let hit = self.hit(pt, bounds, ctx);
-        std::mem::replace(&mut self.hovered, hit) != hit
+        let changed = std::mem::replace(&mut self.hovered, hit) != hit;
+        if changed {
+            self.sync_switch_motion(ctx);
+        }
+        changed
     }
 
     fn handle_pointer_down(
@@ -105,6 +129,7 @@ impl HwViewSurface for FanSettingsView {
             return false;
         }
         self.pressed = self.hit(pt, bounds, ctx);
+        self.sync_switch_motion(ctx);
         self.pressed
     }
 
@@ -121,7 +146,20 @@ impl HwViewSurface for FanSettingsView {
         if self.hit(pt, bounds, ctx) {
             self.set_coolboost(!self.coolboost_enabled);
         }
+        self.sync_switch_motion(ctx);
         true
+    }
+
+    fn poll_motion(&mut self, now: Instant) -> bool {
+        !self.motion.tick(now).is_empty()
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        self.motion.next_deadline(Instant::now())
+    }
+
+    fn set_motion_allowed(&mut self, allowed: bool) {
+        self.motion.set_animations_allowed(allowed);
     }
 
     fn handle_key_down(&mut self, vk: u16, _: &HwViewContext) -> bool {
@@ -133,9 +171,10 @@ impl HwViewSurface for FanSettingsView {
         true
     }
 
-    fn on_hidden(&mut self) {
+    fn cancel_pointer(&mut self) {
         self.hovered = false;
         self.pressed = false;
+        self.motion.clear_all();
     }
 
     fn drain_actions(&mut self) -> Vec<HwViewAction> {
@@ -146,6 +185,14 @@ impl HwViewSurface for FanSettingsView {
         let root_id = 1301;
         let mut children = Vec::new();
         if self.supports_coolboost {
+            let bounds = DipRect::new(
+                0.0,
+                0.0,
+                ctx.dpi.px_to_dip_x(origin_px.width()),
+                ctx.dpi.px_to_dip_y(origin_px.height()),
+            );
+            let switch_px =
+                dip_rect_to_screen_px(switch_rect(Self::layout(bounds).1), origin_px, ctx.dpi);
             push_uia_node(
                 store,
                 root_id,
@@ -154,8 +201,8 @@ impl HwViewSurface for FanSettingsView {
                 "FanSettings.CoolBoostSwitch",
                 ctx.tr(StringKey::CoolBoost),
                 UiaControlKind::CheckBox,
-                origin_px,
-                true,
+                switch_px,
+                ctx.can_write_hardware,
                 None,
                 Some(self.coolboost_enabled),
                 None,
@@ -205,6 +252,7 @@ impl HwViewSurface for FanSettingsView {
         let (card, row) = Self::layout(bounds);
         canvas.fill_rounded_rect(card, RadiiTokens::CARD, theme.card_bg)?;
         if self.supports_coolboost {
+            let disabled = !ctx.can_write_hardware;
             let sw = SettingSwitchRow {
                 title: ctx.tr(StringKey::CoolBoost).to_string(),
                 icon_key: Some("Lucide.Fan"),
@@ -214,15 +262,63 @@ impl HwViewSurface for FanSettingsView {
                     on_text: None,
                     off_text: None,
                     state: preysense_ui::controls::InteractionState {
-                        hovered: self.hovered,
-                        pressed: self.pressed,
-                        disabled: !ctx.can_write_hardware,
+                        hovered: !disabled && self.hovered,
+                        pressed: !disabled && self.pressed,
+                        disabled,
                         ..Default::default()
                     },
                     automation_id: "FanSettings.CoolBoostSwitch".to_string(),
                 },
             };
-            sw.draw(canvas, row, theme, loc)?;
+            sw.draw_with_motion(
+                canvas,
+                row,
+                theme,
+                loc,
+                &self.motion,
+                NODE_FAN_SETTINGS_COOLBOOST,
+            )?;
+        } else {
+            let icon_rect = DipRect::new(row.x, row.center_y() - 8.0, 16.0, 16.0);
+            ThemedIcon::stroke("Lucide.Fan").draw(canvas, icon_rect, theme.text_muted)?;
+            let status_w = 110.0_f32;
+            let title_rect = DipRect::new(
+                icon_rect.right() + 8.0,
+                row.y,
+                (row.width - 24.0 - status_w - 8.0).max(40.0),
+                row.height,
+            );
+            let status_rect = DipRect::new(row.right() - status_w, row.y, status_w, row.height);
+            let title_fmt = TextFormatKey::new(
+                TypographyTokens::FONT_FAMILY,
+                TypographyTokens::FONT_SIZE_BODY,
+                TextWeight::Medium,
+                loc,
+            )
+            .with_align(TextAlign::Leading, VerticalAlign::Center)
+            .with_ellipsis(true);
+            let status_fmt = TextFormatKey::new(
+                TypographyTokens::FONT_FAMILY,
+                TypographyTokens::FONT_SIZE_CONTROL,
+                TextWeight::Normal,
+                loc,
+            )
+            .with_align(TextAlign::Trailing, VerticalAlign::Center)
+            .with_ellipsis(true);
+            canvas.draw_text(
+                ctx.tr(StringKey::CoolBoost),
+                title_rect,
+                &title_fmt,
+                theme.text_secondary,
+                None,
+            )?;
+            canvas.draw_text(
+                ctx.tr(StringKey::Diag_Unsupported),
+                status_rect,
+                &status_fmt,
+                theme.text_muted,
+                None,
+            )?;
         }
         Ok(())
     }
@@ -254,7 +350,7 @@ mod tests {
     fn fan_settings_spec_and_capability_gate() {
         let mut view = FanSettingsView::new();
         assert_eq!(view.spec().width_dip, 460);
-        assert!(!view.spec().show_in_taskbar);
+        assert!(view.spec().show_in_taskbar);
         view.set_coolboost(true);
         assert!(view.drain_actions().is_empty());
 

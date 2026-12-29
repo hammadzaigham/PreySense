@@ -2,9 +2,13 @@
 //! (`goggame-*.info` + registry seam), and Xbox (`.GamingRoot` + `MicrosoftGame.Config` XML).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Maximum size for game manifest files (VDF, ACF, Epic `.item`, GOG `.info`, Xbox config).
+const MAX_MANIFEST_BYTES: u64 = 4 * 1024 * 1024;
 
 use serde_json::Value;
 
@@ -144,6 +148,20 @@ impl ExistingLookups {
     }
 }
 
+fn read_bounded_utf8(path: &Path, max_bytes: u64) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > max_bytes {
+        return None;
+    }
+    let file = File::open(path).ok()?;
+    let mut content = String::new();
+    file.take(max_bytes + 1).read_to_string(&mut content).ok()?;
+    if content.is_empty() || (content.len() as u64) > max_bytes {
+        return None;
+    }
+    Some(content)
+}
+
 fn discover_executables_in_dir(
     install_dir: &Path,
     preferred_exe: Option<&str>,
@@ -171,6 +189,9 @@ fn discover_executables_in_dir(
             continue;
         };
         for entry in read_dir.flatten() {
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                return results;
+            }
             let path = entry.path();
             let Ok(meta) = fs::symlink_metadata(&path) else {
                 continue;
@@ -576,7 +597,7 @@ pub fn import_steam_games(
     }
 
     let vdf_path = steam_path.join("steamapps").join("libraryfolders.vdf");
-    if let Ok(vdf) = fs::read_to_string(&vdf_path) {
+    if let Some(vdf) = read_bounded_utf8(&vdf_path, MAX_MANIFEST_BYTES) {
         for lib in parse_library_folders_vdf(&vdf) {
             let p = PathBuf::from(&lib);
             if p.is_dir() && seen_libs.insert(normalize_executable_path(&lib).to_ascii_lowercase())
@@ -627,7 +648,7 @@ pub fn import_steam_games(
             if !has_ascii_prefix_and_suffix(name, "appmanifest_", ".acf") {
                 continue;
             }
-            let Ok(acf) = fs::read_to_string(&path) else {
+            let Some(acf) = read_bounded_utf8(&path, MAX_MANIFEST_BYTES) else {
                 continue;
             };
             let Some(parsed) = parse_app_manifest_acf(&acf, Some(&lib_str)) else {
@@ -651,6 +672,9 @@ pub fn import_steam_games(
                         }
                     }
                 }
+            }
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                break;
             }
             let primary_executable_path = candidates.first().cloned();
             let existing_id = existing_by_app_id
@@ -781,7 +805,7 @@ pub fn import_epic_games(
         {
             continue;
         }
-        let Ok(json) = fs::read_to_string(&path) else {
+        let Some(json) = read_bounded_utf8(&path, MAX_MANIFEST_BYTES) else {
             continue;
         };
         let Some(parsed) = parse_epic_manifest_item(&json) else {
@@ -802,6 +826,9 @@ pub fn import_epic_games(
             preferred_exe.as_deref(),
             cancel,
         );
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            break;
+        }
         let primary_exe = preferred_exe.or_else(|| candidates.first().cloned());
         let existing_id = lookups.find(
             &parsed.install_location,
@@ -935,12 +962,15 @@ pub fn import_gog_from_directories(
         if norm_dir.is_empty() || !seen.insert(norm_dir.to_ascii_lowercase()) {
             continue;
         }
-        let Some(info) = find_and_parse_gog_info(dir, None) else {
+        let Some(info) = find_and_parse_gog_info(dir, None, cancel) else {
             continue;
         };
         let resolved_exe =
             resolve_gog_exe_path(dir, None, info.relative_executable_path.as_deref());
         let candidates = discover_executables_in_dir(dir, resolved_exe.as_deref(), cancel);
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            break;
+        }
         let primary_exe = resolved_exe.or_else(|| candidates.first().cloned());
         let icon_path = find_gog_icon(dir, Some(&info.game_id));
         let launch_target = primary_exe.clone().unwrap_or_default();
@@ -1014,7 +1044,10 @@ pub fn import_gog_from_registry(
         }
 
         let norm_dir = normalize_executable_path(install_raw);
-        let info = find_and_parse_gog_info(install_path, Some(&game_id));
+        let info = find_and_parse_gog_info(install_path, Some(&game_id), cancel);
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            break;
+        }
         let name = rec
             .game_name
             .as_deref()
@@ -1051,6 +1084,9 @@ pub fn import_gog_from_registry(
             .or_else(|| Some(norm_dir.clone()));
 
         let candidates = discover_executables_in_dir(install_path, resolved_exe.as_deref(), cancel);
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            break;
+        }
         let primary_exe = resolved_exe.or_else(|| candidates.first().cloned());
         let icon_path = find_gog_icon(install_path, Some(&game_id));
         let launch_target = primary_exe.clone().unwrap_or_default();
@@ -1122,7 +1158,7 @@ pub fn recover_legacy_gog_store_identity(profile: &mut GameProfile) {
         if !has_ascii_prefix_and_suffix(fname, "goggame-", ".info") {
             continue;
         }
-        let Ok(json) = fs::read_to_string(&path) else {
+        let Some(json) = read_bounded_utf8(&path, MAX_MANIFEST_BYTES) else {
             continue;
         };
         let Some(info) = parse_gog_info_json(&json) else {
@@ -1176,10 +1212,14 @@ fn resolve_gog_exe_path(
     None
 }
 
-fn find_and_parse_gog_info(install_dir: &Path, game_id: Option<&str>) -> Option<GogGameInfo> {
+fn find_and_parse_gog_info(
+    install_dir: &Path,
+    game_id: Option<&str>,
+    cancel: Option<&AtomicBool>,
+) -> Option<GogGameInfo> {
     if let Some(id) = game_id.map(str::trim).filter(|s| !s.is_empty()) {
         let exact = install_dir.join(format!("goggame-{id}.info"));
-        if let Ok(json) = fs::read_to_string(&exact)
+        if let Some(json) = read_bounded_utf8(&exact, MAX_MANIFEST_BYTES)
             && let Some(parsed) = parse_gog_info_json(&json)
         {
             return Some(parsed);
@@ -1187,12 +1227,15 @@ fn find_and_parse_gog_info(install_dir: &Path, game_id: Option<&str>) -> Option<
     }
     let read_dir = fs::read_dir(install_dir).ok()?;
     for entry in read_dir.flatten() {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return None;
+        }
         let path = entry.path();
         let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
         if has_ascii_prefix_and_suffix(fname, "goggame-", ".info")
-            && let Ok(json) = fs::read_to_string(&path)
+            && let Some(json) = read_bounded_utf8(&path, MAX_MANIFEST_BYTES)
             && let Some(parsed) = parse_gog_info_json(&json)
         {
             return Some(parsed);
@@ -1202,9 +1245,12 @@ fn find_and_parse_gog_info(install_dir: &Path, game_id: Option<&str>) -> Option<
 }
 
 fn find_gog_icon(install_dir: &Path, game_id: Option<&str>) -> Option<String> {
+    let is_non_empty_file = |p: &Path| {
+        fs::metadata(p).is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+    };
     if let Some(id) = game_id.map(str::trim).filter(|s| !s.is_empty()) {
         let exact = install_dir.join(format!("goggame-{id}.ico"));
-        if exact.is_file() {
+        if is_non_empty_file(&exact) {
             return Some(normalize_executable_path(&exact.to_string_lossy()));
         }
     }
@@ -1214,7 +1260,7 @@ fn find_gog_icon(install_dir: &Path, game_id: Option<&str>) -> Option<String> {
         let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if has_ascii_prefix_and_suffix(fname, "goggame-", ".ico") && path.is_file() {
+        if has_ascii_prefix_and_suffix(fname, "goggame-", ".ico") && is_non_empty_file(&path) {
             return Some(normalize_executable_path(&path.to_string_lossy()));
         }
     }
@@ -1363,7 +1409,7 @@ pub fn import_xbox_games(
             let Some(config_path) = find_microsoft_game_config(&game_dir) else {
                 continue;
             };
-            let Ok(xml) = fs::read_to_string(&config_path) else {
+            let Some(xml) = read_bounded_utf8(&config_path, MAX_MANIFEST_BYTES) else {
                 continue;
             };
             let Some(parsed) = parse_microsoft_game_config(&xml) else {
@@ -1379,6 +1425,9 @@ pub fn import_xbox_games(
             });
             let candidates =
                 discover_executables_in_dir(config_dir, preferred_exe.as_deref(), cancel);
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                break;
+            }
             let primary_exe = preferred_exe.or_else(|| candidates.first().cloned());
 
             let family_name = resolve_package_family_name(
@@ -1777,5 +1826,56 @@ mod tests {
             "appmanifest_",
             ".acf"
         ));
+    }
+
+    #[test]
+    fn bounded_read_rejects_empty_and_oversized_files_and_gog_identity_is_exact() {
+        let dir = std::env::temp_dir().join(format!(
+            "preysense_importers_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let empty = dir.join("empty.info");
+        fs::write(&empty, b"").unwrap();
+        assert_eq!(read_bounded_utf8(&empty, 64), None);
+
+        let large = dir.join("large.info");
+        fs::write(&large, vec![b'a'; 65]).unwrap();
+        assert_eq!(read_bounded_utf8(&large, 64), None);
+
+        let ok_file = dir.join("ok.info");
+        fs::write(&ok_file, "hello").unwrap();
+        assert_eq!(read_bounded_utf8(&ok_file, 64).as_deref(), Some("hello"));
+
+        // Exact executable GOG legacy recovery and 0-byte icon skip.
+        let exe_dir = dir.join("bin");
+        fs::create_dir_all(&exe_dir).unwrap();
+        let exe_path = exe_dir.join("game.exe");
+        fs::write(&exe_path, b"mz").unwrap();
+        fs::write(dir.join("goggame-42.ico"), b"").unwrap();
+        fs::write(
+            dir.join("goggame-42.info"),
+            r#"{"gameId":"42","name":"Test","playTasks":[{"type":"FileTask","isPrimary":true,"path":"bin\\game.exe"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(find_gog_icon(&dir, Some("42")), None);
+
+        let mut profile = GameProfile {
+            executable_path: exe_path.to_string_lossy().into_owned(),
+            launch_target: Some(exe_path.to_string_lossy().into_owned()),
+            install_directory: Some(dir.to_string_lossy().into_owned()),
+            ..GameProfile::default()
+        };
+        recover_legacy_gog_store_identity(&mut profile);
+        assert_eq!(profile.store, Some(GameStorePlatform::Gog));
+        assert_eq!(profile.store_id.as_deref(), Some("42"));
+
+        // Cancellation returns no entries when already cancelled.
+        let cancelled = AtomicBool::new(true);
+        assert!(import_gog_from_directories(std::slice::from_ref(&dir), &[], Some(&cancelled)).is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

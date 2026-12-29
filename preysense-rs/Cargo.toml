@@ -56,7 +56,7 @@ undocumented_unsafe_blocks = "warn"
 # Keep unwinding enabled (default) so explicit transactional cleanup and FFI
 # catch_unwind boundaries remain sound. Do NOT switch to panic = "abort".
 [profile.release]
-opt-level = "s"
+opt-level = "z"
 lto = "fat"
 codegen-units = 1
 strip = "symbols"

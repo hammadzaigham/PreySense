@@ -5,7 +5,7 @@
 //! All formatted strings pass through [`sanitize_diagnostic_text`] so personal
 //! paths, usernames, machine names, serial numbers, GUIDs, and secrets never leak.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use preysense_config::logger::BoundedFileLogger;
 use preysense_ui::dpi::DpiScale;
@@ -145,6 +145,7 @@ pub fn format_window_surface_diagnostic_with_context(
         BackdropMode::Solid => "Solid",
         BackdropMode::GlassAcrylic => "GlassAcrylic",
         BackdropMode::Mica => "Mica",
+        BackdropMode::MicaAlt => "MicaAlt",
     };
     let material = match snapshot.backdrop_report {
         Some(r) if r.material_applied => "applied",
@@ -217,6 +218,53 @@ pub fn format_window_surface_error(phase: &str, message: &str) -> String {
         local_app_data.as_deref(),
         app_data.as_deref(),
     )
+}
+
+/// Weak reference to the active app logger for opt-in `PREYSENSE_WINDOW_DIAG=1` output.
+static DIAG_LOGGER: Mutex<Option<Weak<BoundedFileLogger>>> = Mutex::new(None);
+
+/// Installs the active [`BoundedFileLogger`] for opt-in surface diagnostics without
+/// extending its lifetime. No-op work when `PREYSENSE_WINDOW_DIAG` is unset.
+pub fn install_logger(logger: Arc<BoundedFileLogger>) {
+    if !is_enabled_from_env() {
+        return;
+    }
+    if let Ok(mut slot) = DIAG_LOGGER.lock() {
+        *slot = Some(Arc::downgrade(&logger));
+    }
+}
+
+/// Captures and logs a sanitized `[WindowDiag]` line only when `PREYSENSE_WINDOW_DIAG=1`
+/// and a live logger is installed. Zero allocations and zero syscalls when disabled.
+pub fn log_host_snapshot_if_enabled(
+    host: &WindowHost,
+    phase: &str,
+    window_name: &str,
+    visible: bool,
+    loaded: bool,
+    opacity: f64,
+    topmost: bool,
+) -> bool {
+    if !is_enabled_from_env() {
+        return false;
+    }
+    let Some(logger) = DIAG_LOGGER
+        .lock()
+        .ok()
+        .and_then(|slot| slot.as_ref().and_then(Weak::upgrade))
+    else {
+        return false;
+    };
+    let snap = capture_surface_snapshot_non_blocking(
+        host,
+        phase,
+        window_name,
+        visible,
+        loaded,
+        opacity,
+        topmost,
+    );
+    record_surface_diagnostic(&logger, true, &snap)
 }
 
 /// Enqueues a sanitized diagnostic snapshot onto the non-blocking [`BoundedFileLogger`]

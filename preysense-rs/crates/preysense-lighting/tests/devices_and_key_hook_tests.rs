@@ -656,7 +656,7 @@ fn acer_ec_device_psee_recovery_replay_and_lightbar_commits() {
 
     // Black frame during recovery must NOT trigger visible-frame replay yet.
     kb.apply_frame_colors(&[0, 0, 0, 0], 100).unwrap();
-    assert_eq!(timing.sleep_ms_list(), [30; 6]); // mask, brightness, four zones
+    assert!(timing.sleep_ms_list().is_empty()); // v3.4.8.5: no unconditional 30 ms EC write sleep
     timing.sleeps.lock().unwrap().clear();
     let calls_after_black = ec_tx.calls.lock().unwrap().len();
     assert!(calls_after_black > 0);
@@ -665,7 +665,7 @@ fn acer_ec_device_psee_recovery_replay_and_lightbar_commits() {
     ec_tx.drop_psee_once.store(true, Ordering::Relaxed);
     let red = 0x00_00_00_FF;
     kb.apply_frame_colors(&[red, 0, 0, 0], 100).unwrap();
-    assert_eq!(timing.sleep_ms_list(), [30; 12]); // replay is paced too
+    assert!(timing.sleep_ms_list().is_empty()); // replay completes without unconditional sleeps
     let total_calls = ec_tx.calls.lock().unwrap().len();
     assert!(
         total_calls - calls_after_black >= 12,
@@ -681,8 +681,8 @@ fn acer_ec_device_psee_recovery_replay_and_lightbar_commits() {
         Some(0x00)
     );
 
-    // Lightbar multi-round commit performs 3 rounds with 30 ms per-write settle and two 65 ms gaps;
-    // frame update performs 1 round with 30 ms per-write settle and no multi-round gaps.
+    // Lightbar multi-round commit performs 3 rounds with two 65 ms gaps (v3.4.8.5 PH16-71 workaround);
+    // continuous frame updates perform 1 round with zero sleep.
     let bar_tx = Arc::new(FakeEcTransport::default());
     let bar_timing = Arc::new(FakeTiming::default());
     let bar = Arc::new(
@@ -701,17 +701,14 @@ fn acer_ec_device_psee_recovery_replay_and_lightbar_commits() {
     );
     bar.apply_colors(&[0x00_11_22_33, 0x00_44_55_66], 80)
         .unwrap();
-    assert_eq!(
-        bar_timing.sleep_ms_list(),
-        vec![30, 30, 30, 30, 65, 30, 30, 30, 30, 65, 30, 30, 30, 30]
-    );
+    assert_eq!(bar_timing.sleep_ms_list(), vec![65, 65]);
     assert_eq!(bar_tx.calls.lock().unwrap().len(), 12); // 3 * (mask + bri + 2 colors)
 
     let mut sink = AcerEcTransportSink::new(Arc::clone(&bar), None);
     bar_timing.sleeps.lock().unwrap().clear();
     let frame = [LightingRgb::PREDATOR_TEAL; FRAME_CELL_COUNT];
     assert!(sink.apply_frame(&frame, 70));
-    assert_eq!(bar_timing.sleep_ms_list(), vec![30, 30, 30, 30]);
+    assert!(bar_timing.sleep_ms_list().is_empty());
 
     // Rejection from EC surfaces as Rejected error.
     *bar_tx.reject_method.lock().unwrap() = Some("SetGamingLED".into());
@@ -728,13 +725,13 @@ fn acer_ec_device_psee_recovery_replay_and_lightbar_commits() {
         .insert("gmOutput".into(), WmiValue::U64(0));
     mock_wmi.method_responses.insert(
         (
-            "AcerGamingFunction.InstanceName='ACPI\\PNP0C14\\0'".into(),
+            r#"AcerGamingFunction.InstanceName="ACPI\\PNP0C14\\0""#.into(),
             "SetGamingLED".into(),
         ),
         ok_out,
     );
     let wmi_tx = WmiSessionEcTransport::new(
-        "AcerGamingFunction.InstanceName='ACPI\\PNP0C14\\0'",
+        r#"AcerGamingFunction.InstanceName="ACPI\\PNP0C14\\0""#,
         mock_wmi,
     );
     assert_eq!(
@@ -870,14 +867,14 @@ fn darfon_cover_logo_caches_header_recovers_on_error_and_resets_on_resume() {
     let mut init = vec![0; 65];
     init[..3].copy_from_slice(&[0, 0x41, 1]);
     assert_eq!(opener.log.lock().unwrap().outputs, [(path.clone(), init)]);
-    assert_eq!(timing.sleep_ms_list(), [2, 50, 50, 50, 50]);
+    assert_eq!(timing.sleep_ms_list(), [2]);
     assert_eq!(opener.log.lock().unwrap().set_features.len(), 4);
 
-    // Same brightness with force_header=false skips brightness header (3 reports).
+    // Same brightness with force_header=false skips brightness header (3 reports, zero per-frame sleep).
     timing.sleeps.lock().unwrap().clear();
     opener.log.lock().unwrap().set_features.clear();
     logo.apply_uniform_color(40, 50, 60, 80, false).unwrap();
-    assert_eq!(timing.sleep_ms_list(), [50; 3]);
+    assert!(timing.sleep_ms_list().is_empty());
     assert_eq!(opener.log.lock().unwrap().outputs.len(), 1);
     assert_eq!(opener.log.lock().unwrap().set_features.len(), 3);
 
@@ -891,7 +888,7 @@ fn darfon_cover_logo_caches_header_recovers_on_error_and_resets_on_resume() {
     assert!(opener.log.lock().unwrap().set_features.is_empty());
     assert!(timing.sleep_ms_list().is_empty());
     logo.apply_uniform_color(40, 50, 60, 80, false).unwrap();
-    assert_eq!(timing.sleep_ms_list(), [2, 50, 50, 50, 50]);
+    assert_eq!(timing.sleep_ms_list(), [2]);
     assert_eq!(opener.log.lock().unwrap().outputs.len(), 3);
     assert_eq!(opener.log.lock().unwrap().set_features.len(), 4);
 
@@ -981,14 +978,14 @@ fn oem_usb_device_handles_init_batch_mutex_backoff_and_resume() {
     assert_eq!(opener.mutex_lookups.load(Ordering::Relaxed), 1);
     dev.apply_colors(&[LightingRgb::PREDATOR_TEAL], 100)
         .unwrap();
-    assert_eq!(timing.sleep_ms_list(), [2, 20, 2, 2, 2, 2, 2, 2, 2, 2, 20]);
+    assert_eq!(timing.sleep_ms_list(), [2]); // one-time 2 ms USB init only (v3.4.8.5)
     assert_eq!(opener.mutex_lookups.load(Ordering::Relaxed), 1);
     // First apply sent 1 init output + 8 body output chunks = 9 outputs, plus begin + commit features = 2 features.
     assert_eq!(opener.log.lock().unwrap().outputs.len(), 9);
     assert_eq!(opener.log.lock().unwrap().set_features.len(), 3); // 0x88 query + begin + commit
     timing.sleeps.lock().unwrap().clear();
     dev.apply_packed_rgb_colors(&[0x123456], 80).unwrap();
-    assert_eq!(timing.sleep_ms_list(), [20, 2, 2, 2, 2, 2, 2, 2, 2, 20]);
+    assert!(timing.sleep_ms_list().is_empty()); // zero per-frame inter-report sleep
 
     // Resume reset re-sends initialization output report on next frame.
     opener.log.lock().unwrap().outputs.clear();
@@ -1002,7 +999,7 @@ fn oem_usb_device_handles_init_batch_mutex_backoff_and_resume() {
     timing.sleeps.lock().unwrap().clear();
     opener.log.lock().unwrap().short_output = Some(10);
     assert!(dev.apply_colors(&[LightingRgb::BLACK], 0).is_err());
-    assert_eq!(timing.sleep_ms_list(), [20]);
+    assert!(timing.sleep_ms_list().is_empty());
 
     // A denied mutex must not silently disable coordination on later frames.
     timing.advance(2500);
@@ -1074,11 +1071,11 @@ fn stalled_0117_chunk_stops_before_delay_next_chunk_or_commit() {
     assert_eq!(log.outputs.len(), 1);
     assert_eq!(log.set_features.len(), 1);
     assert_eq!(log.set_features[0].1[1], 0x12);
-    assert_eq!(timing.sleep_ms_list(), [20]);
+    assert!(timing.sleep_ms_list().is_empty());
 }
 
 #[test]
-fn other_acer_layouts_use_oem_chicony_pacing_and_brightness_recovery() {
+fn other_acer_layouts_use_completion_driven_streaming_and_brightness_recovery() {
     for pid in [0x0119, 0x011A] {
         let opener = FakeHidOpener::default();
         let timing = Arc::new(FakeTiming::default());
@@ -1093,10 +1090,7 @@ fn other_acer_layouts_use_oem_chicony_pacing_and_brightness_recovery() {
         .unwrap();
         dev.apply_colors(&[], 0).unwrap();
         assert_eq!(dev.try_read_brightness(), None);
-        assert_eq!(
-            timing.sleep_ms_list(),
-            [2, 20, 2, 2, 2, 2, 2, 2, 2, 2, 20, 20]
-        );
+        assert_eq!(timing.sleep_ms_list(), [2, 20]); // 2 ms one-time init + 20 ms 0x88 readback
         assert_eq!(opener.log.lock().unwrap().closes, 1);
     }
 }
@@ -1547,7 +1541,7 @@ fn acer_ec_logo_verifies_readback_and_restores_psee_on_failure() {
     )
     .unwrap();
     assert!(logo.apply_mode(1, 0, 100, 0, 10, 20, 30).is_err());
-    assert_eq!(timing.sleep_ms_list(), [30; 4]); // color + behavior, twice
+    assert!(timing.sleep_ms_list().is_empty());
     timing.sleeps.lock().unwrap().clear();
     // PSEE must have been restored to 0x00 since we owned it before failure.
     assert_eq!(
@@ -1565,7 +1559,7 @@ fn acer_ec_logo_verifies_readback_and_restores_psee_on_failure() {
     *ec_tx.logo_behavior.lock().unwrap() = Some(4); // Neon zeroes RGB
     *ec_tx.logo_color.lock().unwrap() = Some(expected);
     logo.apply_mode(4, 5, 80, 0, 255, 255, 255).unwrap();
-    assert_eq!(timing.sleep_ms_list(), [30, 30]);
+    assert!(timing.sleep_ms_list().is_empty());
     assert_eq!(
         mem.read_physical_byte(AcerEcLightingProtocol::CLUBMAN_PSEE_PHYSICAL_ADDRESS),
         Some(AcerEcLightingProtocol::CLUBMAN_PSEE_BIT_MASK)
@@ -1629,7 +1623,7 @@ fn acer_ec_keyboard_rolls_back_psee_on_partial_write_failure() {
         kb.apply_colors(&[0xFF, 0, 0, 0], 100),
         Err(LightingDeviceError::Rejected(_))
     ));
-    assert_eq!(timing.sleep_ms_list(), [30, 30]); // no delay on the rejected zone
+    assert!(timing.sleep_ms_list().is_empty()); // no unconditional EC write delay
     assert_eq!(
         mem.read_physical_byte(AcerEcLightingProtocol::CLUBMAN_PSEE_PHYSICAL_ADDRESS),
         Some(0x00)

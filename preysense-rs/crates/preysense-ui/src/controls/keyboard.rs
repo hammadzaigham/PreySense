@@ -29,6 +29,51 @@ pub struct KeyCapPlacement {
     pub emblem_key: Option<&'static str>,
 }
 
+// The preview uses the US legends of the physical layout. OEM names distinguish
+// the number row and punctuation from the keypad's matching primary legends.
+fn shifted_symbol(oem: &str) -> Option<&'static str> {
+    Some(match oem {
+        "`" => "~",
+        "1" => "!",
+        "2" => "@",
+        "3" => "#",
+        "4" => "$",
+        "5" => "%",
+        "6" => "^",
+        "7" => "&",
+        "8" => "*",
+        "9" => "(",
+        "0" => ")",
+        "-" => "_",
+        "=" => "+",
+        "[" => "{",
+        "]" => "}",
+        "\\" => "|",
+        ";" => ":",
+        "'" => "\"",
+        "," => "<",
+        "." => ">",
+        "/" => "?",
+        _ => return None,
+    })
+}
+
+fn keypad_legend(oem: &str) -> Option<&'static str> {
+    Some(match oem {
+        "NUMBER PAD 7" => "Home",
+        "NUMBER PAD 8" => "△",
+        "NUMBER PAD 9" => "PgUp",
+        "NUMBER PAD 4" => "◁",
+        "NUMBER PAD 6" => "▷",
+        "NUMBER PAD 1" => "End",
+        "NUMBER PAD 2" => "▽",
+        "NUMBER PAD 3" => "PgDn",
+        "NUMBER PAD 0" => "Ins",
+        "NUMBER PAD ." => "Del",
+        _ => return None,
+    })
+}
+
 /// Active keyboard edit tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum KeyboardEditTool {
@@ -95,6 +140,21 @@ impl RgbKeyboardCanvas {
 
     pub fn placements(&self) -> &[KeyCapPlacement] {
         &self.placements
+    }
+
+    /// Updates keyboard topology (`0` = per-key, `3` = 3-zone, `4` = 4-zone) and clears stale hover/selection.
+    pub fn set_zone_count(&mut self, zone_count: u8) {
+        if self.zone_count != zone_count {
+            self.zone_count = zone_count;
+            self.hovered_zone = None;
+            self.hovered_cell = None;
+            self.clear_selection();
+        }
+    }
+
+    /// Returns a read-only view of the current 128-cell live frame buffer.
+    pub fn live_frame(&self) -> &[LightingRgb; CELL_COUNT] {
+        &self.live_frame
     }
 
     /// Currently selected key cells (populated by Select / Shift+drag marquee).
@@ -431,6 +491,13 @@ impl RgbKeyboardCanvas {
         }
     }
 
+    /// Central cursor rule for the keyboard preview: only returns a pointer
+    /// cursor when direct clicking/painting is enabled (`self.interactive`)
+    /// and the pointer is inside `canvas_rect`.
+    pub fn cursor_at(&self, pt: DipPoint, canvas_rect: DipRect) -> Option<crate::window::CursorKind> {
+        (self.interactive && canvas_rect.contains(pt)).then_some(crate::window::CursorKind::Hand)
+    }
+
     /// Returns the natural height that fills `available_width` without excess side gutters.
     pub fn preferred_height(&self, available_width: f32) -> f32 {
         const PAD: f32 = 8.0;
@@ -467,30 +534,56 @@ impl RgbKeyboardCanvas {
             ),
             rect,
         );
-        canvas.fill_rounded_rect(tray, RadiiTokens::CARD, theme.window_shell_bg.with_alpha(255))?;
+        canvas.fill_rounded_rect(
+            tray,
+            RadiiTokens::CARD,
+            theme.window_shell_bg.with_alpha(255),
+        )?;
         canvas.stroke_rounded_rect(tray, RadiiTokens::CARD, theme.border_subtle, 1.0)?;
 
         let key_fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
-            (10.0 * scale).clamp(6.5, 11.0),
+            (11.0 * scale).clamp(8.0, 11.5),
             TextWeight::Medium,
             locale,
         )
-        .with_align(TextAlign::Center, VerticalAlign::Center);
+        .with_align(TextAlign::Center, VerticalAlign::Center)
+        .with_ellipsis(true);
         let compact_fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
-            (8.2 * scale).clamp(6.0, 9.0),
+            (9.0 * scale).clamp(7.0, 9.5),
+            TextWeight::Medium,
+            locale,
+        )
+        .with_align(TextAlign::Center, VerticalAlign::Center)
+        .with_ellipsis(true);
+        let keypad_hint_fmt = TextFormatSpec::new(
+            TypographyTokens::FONT_FAMILY,
+            (7.25 * scale).clamp(6.0, 7.75),
             TextWeight::Medium,
             locale,
         )
         .with_align(TextAlign::Center, VerticalAlign::Center);
+        let f_row_fmt = TextFormatSpec::new(
+            TypographyTokens::FONT_FAMILY,
+            (8.5 * scale).clamp(6.5, 9.0),
+            TextWeight::Medium,
+            locale,
+        )
+        .with_align(TextAlign::Center, VerticalAlign::Center)
+        .with_ellipsis(true);
+        let text_pad_x = (2.0 * scale).clamp(1.0, 2.5);
 
         for p in &self.placements {
             let kr = self.key_screen_rect(rect, p);
             let rgb = self.cell_color(p.cell);
-            let lit = rgb.r != 0 || rgb.g != 0 || rgb.b != 0;
+            let peak = f64::from(rgb.r.max(rgb.g).max(rgb.b)) / 255.0;
+            let lit = peak > 0.0;
+            // Physical RGB LEDs cannot emit black light; dim/dark RGB fades smoothly into the off keycap.
             let fill = if lit {
-                Rgba::from_rgb(rgb.r, rgb.g, rgb.b)
+                theme
+                    .button_main
+                    .mix(Rgba::from_rgb(rgb.r, rgb.g, rgb.b), peak)
             } else {
                 theme.button_main
             };
@@ -531,12 +624,8 @@ impl RgbKeyboardCanvas {
                 theme.text_primary
             };
             if let Some(emblem) = p.emblem_key {
-                let ratio = match emblem {
-                    "Key.Windows" | "Key.Menu" => 0.40,
-                    "Key.Copilot" => 0.38,
-                    _ => 0.58,
-                };
-                let esz = (kr.width.min(kr.height) * ratio).max(8.0);
+                let ratio = emblem_size_ratio(emblem);
+                let esz = (kr.width.min(kr.height) * ratio).max(7.0);
                 let er = DipRect::new(
                     kr.center_x() - esz * 0.5,
                     kr.center_y() - esz * 0.5,
@@ -554,17 +643,39 @@ impl RgbKeyboardCanvas {
                 );
                 ThemedIcon {
                     icon_key: emblem,
-                    stroke_thickness: if filled { 0.0 } else { 1.6 },
+                    stroke_thickness: if filled { 0.0 } else { 1.8 },
                     filled,
                 }
                 .draw(canvas, er, fg)?;
             } else {
-                let fmt = if p.label.len() >= 5 && kr.width < 48.0 {
-                    compact_fmt
-                } else {
-                    key_fmt
+                let fmt = match key_text_tier(p.label, p.bounds.height) {
+                    KeyTextTier::FRow => f_row_fmt,
+                    KeyTextTier::Compact => compact_fmt,
+                    KeyTextTier::Normal => key_fmt,
                 };
-                canvas.draw_text_spec(p.label, kr, fmt, fg, None)?;
+                let text_pad_x = if p.label == "NumLk" { 0.0 } else { text_pad_x };
+                let tr = DipRect::new(
+                    kr.x + text_pad_x,
+                    kr.y,
+                    (kr.width - text_pad_x * 2.0).max(1.0),
+                    kr.height,
+                );
+                if let Some(symbol) = shifted_symbol(p.oem_name).or_else(|| keypad_legend(p.oem_name)) {
+                    let half = tr.height * 0.5;
+                    let upper = DipRect::new(tr.x, tr.y + 1.0, tr.width, half);
+                    let lower = DipRect::new(tr.x, tr.y + half - 1.0, tr.width, half);
+                    if p.oem_name.starts_with("NUMBER PAD") {
+                        canvas.draw_text_spec(p.label, upper, fmt, fg, None)?;
+                        let hint = if symbol.is_ascii() { keypad_hint_fmt } else { compact_fmt };
+                        canvas.draw_text_spec(symbol, lower, hint, fg, None)?;
+                    } else {
+                        canvas.draw_text_spec(symbol, upper, compact_fmt, fg, None)?;
+                        let base = if p.oem_name == "5" { "5 €" } else { p.label };
+                        canvas.draw_text_spec(base, lower, fmt, fg, None)?;
+                    }
+                } else {
+                    canvas.draw_text_spec(p.label, tr, fmt, fg, None)?;
+                }
             }
         }
 
@@ -579,6 +690,38 @@ impl RgbKeyboardCanvas {
         }
 
         Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyTextTier {
+    Normal,
+    Compact,
+    FRow,
+}
+
+/// Selects keycap font tier matching `RgbKeyboardLayout.cs`:
+/// F-row keys (`bounds.height < 26.0` DIP, i.e. `F_ROW_H * PH1671_SCALE = 23.54`) use
+/// `FRow`; longer or multiline labels (`>= 5` chars such as `← Backspace`) use `Compact`.
+fn key_text_tier(label: &str, unscaled_height_dip: f32) -> KeyTextTier {
+    if unscaled_height_dip < 26.0 {
+        KeyTextTier::FRow
+    } else if label.chars().count() >= 5 || label.contains('\n') {
+        KeyTextTier::Compact
+    } else {
+        KeyTextTier::Normal
+    }
+}
+
+/// Special-key icon size fractions matching `PreySense.Frontend/Controls/RgbKeyboardLayout.cs`.
+fn emblem_size_ratio(emblem: &str) -> f32 {
+    match emblem {
+        "Brand.PredatorLogo" => 0.48,
+        "Key.MediaPrev" | "Key.MediaPlayPause" | "Key.MediaNext" => 0.44,
+        "Key.Power" => 0.42,
+        "Key.Windows" | "Key.Menu" => 0.34,
+        "Key.Copilot" => 0.38,
+        _ => 0.44,
     }
 }
 
@@ -671,7 +814,7 @@ fn build_ph1671_placements(include_numpad: bool) -> Vec<KeyCapPlacement> {
         );
     }
 
-    push(4, "`", "`", 0.0, ROW1, 50.0, ROW_H, None);
+    push(4, "`", "`", 0.0, ROW1, 57.0 - (PITCH - KEY_W), ROW_H, None);
     let r1: &[(usize, &str)] = &[
         (10, "1"),
         (16, "2"),
@@ -698,9 +841,9 @@ fn build_ph1671_placements(include_numpad: bool) -> Vec<KeyCapPlacement> {
             None,
         );
     }
-    push(82, "Bksp", "BACKSPACE", 828.0, ROW1, 117.0, ROW_H, None);
+    push(82, "← Backspace", "BACKSPACE", 828.0, ROW1, 117.0, ROW_H, None);
 
-    push(3, "Tab", "TAB", 0.0, ROW2, 75.0, ROW_H, None);
+    push(3, "Tab ↹", "TAB", 0.0, ROW2, 75.0, ROW_H, None);
     let r2: &[(usize, &str)] = &[
         (15, "Q"),
         (21, "W"),
@@ -729,7 +872,7 @@ fn build_ph1671_placements(include_numpad: bool) -> Vec<KeyCapPlacement> {
     }
     push(13, "\\", "\\", 859.0, ROW2, 86.0, ROW_H, None);
 
-    push(2, "Caps", "CAPS LOCK", 0.0, ROW3, 87.0, ROW_H, None);
+    push(2, "Caps Lock", "CAPS LOCK", 0.0, ROW3, 87.0, ROW_H, None);
     let r3: &[(usize, &str)] = &[
         (20, "A"),
         (26, "S"),
@@ -755,9 +898,9 @@ fn build_ph1671_placements(include_numpad: bool) -> Vec<KeyCapPlacement> {
             None,
         );
     }
-    push(86, "Enter", "ENTER", 805.0, ROW3, 140.0, ROW_H, None);
+    push(86, "↵ Enter", "ENTER", 805.0, ROW3, 140.0, ROW_H, None);
 
-    push(1, "Shift", "LEFT SHIFT", 0.0, ROW4, 117.0, ROW_H, None);
+    push(1, "↑ Shift", "LEFT SHIFT", 0.0, ROW4, 117.0, ROW_H, None);
     let r4: &[(usize, &str)] = &[
         (19, "Z"),
         (25, "X"),
@@ -782,7 +925,7 @@ fn build_ph1671_placements(include_numpad: bool) -> Vec<KeyCapPlacement> {
             None,
         );
     }
-    push(85, "Shift", "RIGHT SHIFT", 773.0, ROW4, 112.0, ROW_H, None);
+    push(85, "↑ Shift", "RIGHT SHIFT", 773.0, ROW4, 112.0, ROW_H, None);
     push(90, "▲", "UP ARROW", 897.0, ROW4, 50.0, ROW_H, None);
 
     push(0, "Ctrl", "LEFT CONTROL", 0.0, ROW5, KEY_W, ROW_H, None);
@@ -1210,5 +1353,56 @@ mod tests {
         kb.update_drag(rect, end, LightingRgb::PREDATOR_TEAL);
         assert!(kb.selected_keys().contains(&kb.placements()[1].cell));
         assert_eq!(kb.end_drag(), Some(KeyboardEditTool::Select));
+    }
+
+    #[test]
+    fn emblem_size_ratios_match_csharp_rgb_keyboard_layout() {
+        assert_eq!(emblem_size_ratio("Brand.PredatorLogo"), 0.48);
+        assert_eq!(emblem_size_ratio("Key.MediaPrev"), 0.44);
+        assert_eq!(emblem_size_ratio("Key.MediaPlayPause"), 0.44);
+        assert_eq!(emblem_size_ratio("Key.MediaNext"), 0.44);
+        assert_eq!(emblem_size_ratio("Key.Power"), 0.42);
+        assert_eq!(emblem_size_ratio("Key.Windows"), 0.34);
+        assert_eq!(emblem_size_ratio("Key.Menu"), 0.34);
+        assert_eq!(emblem_size_ratio("Key.Copilot"), 0.38);
+    }
+
+    #[test]
+    fn key_text_tiers_and_backspace_label_match_csharp_sizing_rules() {
+        let kb = RgbKeyboardCanvas::new(0, true);
+        let by_cell = |cell: usize| {
+            kb.placements()
+                .iter()
+                .find(|p| p.cell == cell)
+                .expect("keycell present")
+        };
+
+        let bksp = by_cell(82);
+        assert_eq!(bksp.label, "← Backspace");
+        assert_eq!(key_text_tier(bksp.label, bksp.bounds.height), KeyTextTier::Compact);
+
+        for cell in [5, 11, 17, 23, 29, 35, 41, 47, 53, 59, 65, 71, 77, 83, 89, 95] {
+            let p = by_cell(cell);
+            assert!(p.bounds.height < 26.0, "{} height {}", p.label, p.bounds.height);
+            assert_eq!(key_text_tier(p.label, p.bounds.height), KeyTextTier::FRow);
+        }
+
+        for cell in [1, 2, 3, 60, 85, 86, 112] {
+            let p = by_cell(cell);
+            assert_eq!(key_text_tier(p.label, p.bounds.height), KeyTextTier::Compact);
+        }
+
+        assert_eq!(by_cell(112).label, "NumLk");
+        assert_eq!(keypad_legend(by_cell(99).oem_name), Some("Home"));
+        for cell in [1, 85] {
+            assert_eq!(by_cell(cell).label, "↑ Shift");
+        }
+        assert_eq!(shifted_symbol(by_cell(52).oem_name), Some("*"));
+        assert_eq!(shifted_symbol(by_cell(73).oem_name), Some("?"));
+        assert_eq!(shifted_symbol(by_cell(13).oem_name), Some("|"));
+        for cell in [0, 6, 10, 15, 18, 20] {
+            let p = by_cell(cell);
+            assert_eq!(key_text_tier(p.label, p.bounds.height), KeyTextTier::Normal);
+        }
     }
 }

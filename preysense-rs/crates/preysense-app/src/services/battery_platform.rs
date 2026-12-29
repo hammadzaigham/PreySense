@@ -45,7 +45,18 @@ const GUID_DEVINTERFACE_BATTERY: GUID = GUID::from_u128(0x72631e54_78a4_11d0_bcf
 const IOCTL_BATTERY_QUERY_TAG: u32 = 0x0029_4040;
 const IOCTL_BATTERY_QUERY_INFORMATION: u32 = 0x0029_4044;
 const IOCTL_BATTERY_QUERY_STATUS: u32 = 0x0029_404C;
+const BATTERY_CAPACITY_RELATIVE: u32 = 0x4000_0000;
+const BATTERY_POWER_ON_LINE: u32 = 0x0000_0001;
+const BATTERY_DISCHARGING: u32 = 0x0000_0002;
+const BATTERY_CHARGING: u32 = 0x0000_0004;
 const BATTERY_CONTROL_QUERY: &str = "SELECT * FROM BatteryControl";
+const WMI_BATTERY_FULL_CAPACITY_QUERY: &str =
+    "SELECT FullChargedCapacity FROM BatteryFullChargedCapacity";
+const WMI_BATTERY_CYCLE_COUNT_QUERY: &str = "SELECT CycleCount FROM BatteryCycleCount";
+const WMI_BATTERY_STATUS_QUERY: &str = "SELECT Voltage, RemainingCapacity, ChargeRate, DischargeRate, Charging, Discharging, PowerOnline FROM BatteryStatus";
+const WMI_BATTERY_STATIC_DATA_QUERY: &str =
+    "SELECT ManufactureName, DeviceName, DesignedCapacity FROM BatteryStaticData";
+const CIMV2_WIN32_BATTERY_QUERY: &str = "SELECT Name, Chemistry, DesignCapacity, FullChargeCapacity, EstimatedChargeRemaining, BatteryStatus FROM Win32_Battery";
 const METHOD_GET_HEALTH_CONTROL_STATUS: &str = "GetBatteryHealthControlStatus";
 const METHOD_SET_HEALTH_CONTROL: &str = "SetBatteryHealthControl";
 const WBEM_E_INVALID_CLASS_HEX: &str = "80041010";
@@ -342,8 +353,12 @@ impl BatteryTelemetrySource for Win32BatteryTelemetrySource {
 /// Live Windows battery details read lazily when `Battery.Window` opens or refreshes.
 #[derive(Debug, Clone, Default)]
 pub struct LiveBatteryDetails {
+    pub has_battery: bool,
+    pub is_relative_capacity: bool,
     pub charge_percent: Option<u8>,
     pub power_source: Option<preysense_contracts::PowerSourceKind>,
+    pub is_charging: Option<bool>,
+    pub is_discharging: Option<bool>,
     pub design_mwh: Option<u32>,
     pub full_charge_mwh: Option<u32>,
     pub remaining_mwh: Option<u32>,
@@ -356,6 +371,308 @@ pub struct LiveBatteryDetails {
     pub manufacturer: Option<String>,
     pub model: Option<String>,
     pub chemistry: Option<String>,
+}
+
+/// Maps 4-byte ASCII battery chemistry codes (`LION`, `LIP`, `PBAC`, etc.) to display labels.
+pub fn decode_chemistry_code(raw: &[u8]) -> Option<String> {
+    let trimmed = String::from_utf8_lossy(raw)
+        .trim_matches(|c: char| c == '\0' || c.is_ascii_whitespace())
+        .to_owned();
+    if trimmed.is_empty() || !trimmed.chars().all(|c| c.is_ascii_graphic()) {
+        return None;
+    }
+    let mapped = match trimmed.to_ascii_uppercase().as_str() {
+        "LION" | "LI-I" | "LIIN" => "Li-ion",
+        "LIP" | "LIPO" | "LI-P" | "PLMN" => "Li-poly",
+        "PBAC" => "Pb-acid",
+        "NICD" => "NiCd",
+        "NIMH" => "NiMH",
+        "ZAIR" => "Zn-air",
+        _ => return Some(trimmed),
+    };
+    Some(mapped.to_owned())
+}
+
+/// Maps `Win32_Battery.Chemistry` SMBIOS codes to display labels (`BatteryDetails.cs`).
+pub fn decode_win32_chemistry(code: u64) -> Option<String> {
+    let label = match code {
+        3 => "Pb-acid",
+        4 => "NiCd",
+        5 => "NiMH",
+        6 => "Li-ion",
+        7 => "Zn-air",
+        8 => "Li-poly",
+        _ => return None,
+    };
+    Some(label.to_owned())
+}
+
+fn read_wmi_u32(obj: &WmiObject, name: &str) -> Option<u32> {
+    let raw = read_prop_ci(obj, name)?.as_u64()?;
+    let val = u32::try_from(raw).ok()?;
+    (val < u32::MAX).then_some(val)
+}
+
+fn read_wmi_bool(obj: &WmiObject, name: &str) -> Option<bool> {
+    match read_prop_ci(obj, name)? {
+        WmiValue::Bool(b) => Some(*b),
+        other => other.as_u64().map(|v| v != 0),
+    }
+}
+
+fn read_wmi_nonempty_str(obj: &WmiObject, name: &str) -> Option<String> {
+    let s = read_prop_ci(obj, name)?.as_str()?.trim();
+    (!s.is_empty()).then(|| s.to_owned())
+}
+
+fn derive_current_ma(watts: f64, voltage_mv: Option<u32>) -> Option<i32> {
+    let mv = voltage_mv.filter(|&v| v > 0)?;
+    let ma = (watts * 1_000_000.0) / f64::from(mv);
+    if !ma.is_finite() {
+        return None;
+    }
+    Some(ma.round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32)
+}
+
+fn apply_root_wmi_fallbacks(
+    out: &mut LiveBatteryDetails,
+    session: &mut dyn SendWmiSession,
+    static_data_failed: &mut bool,
+) {
+    if !out.is_relative_capacity
+        && out.full_charge_mwh.is_none()
+        && let Ok(rows) = session.exec_query(WMI_BATTERY_FULL_CAPACITY_QUERY)
+        && let Some(row) = rows.first()
+        && let Some(full) = read_wmi_u32(row, "FullChargedCapacity").filter(|&v| v > 0)
+    {
+        out.full_charge_mwh = Some(full);
+        out.has_battery = true;
+    }
+
+    if out.cycle_count.is_none()
+        && let Ok(rows) = session.exec_query(WMI_BATTERY_CYCLE_COUNT_QUERY)
+        && let Some(row) = rows.first()
+        && let Some(cycles) = read_wmi_u32(row, "CycleCount").filter(|&v| v > 0)
+    {
+        out.cycle_count = Some(cycles);
+        out.has_battery = true;
+    }
+
+    if (out.voltage_mv.is_none()
+        || out.remaining_mwh.is_none()
+        || out.signed_power_watts.is_none()
+        || out.is_charging.is_none()
+        || out.is_discharging.is_none()
+        || out.power_source.is_none())
+        && let Ok(rows) = session.exec_query(WMI_BATTERY_STATUS_QUERY)
+        && let Some(row) = rows.first()
+    {
+        out.has_battery = true;
+        if out.voltage_mv.is_none() {
+            out.voltage_mv = read_wmi_u32(row, "Voltage").filter(|&v| v > 0);
+        }
+        if !out.is_relative_capacity && out.remaining_mwh.is_none() {
+            out.remaining_mwh = read_wmi_u32(row, "RemainingCapacity");
+        }
+        let charging = read_wmi_bool(row, "Charging");
+        let discharging = read_wmi_bool(row, "Discharging");
+        let power_online = read_wmi_bool(row, "PowerOnline");
+        if out.is_charging.is_none() {
+            out.is_charging = charging;
+        }
+        if out.is_discharging.is_none() {
+            out.is_discharging = discharging;
+        }
+        if out.power_source.is_none()
+            && let Some(online) = power_online
+        {
+            out.power_source = Some(if online {
+                preysense_contracts::PowerSourceKind::Ac
+            } else {
+                preysense_contracts::PowerSourceKind::Battery
+            });
+        }
+        if out.signed_power_watts.is_none() {
+            let charge_mw = read_wmi_u32(row, "ChargeRate");
+            let discharge_mw = read_wmi_u32(row, "DischargeRate");
+            let watts = if let Some(c) = charge_mw.filter(|&v| v > 0) {
+                Some(f64::from(c) / 1000.0)
+            } else if let Some(d) = discharge_mw.filter(|&v| v > 0) {
+                Some(-(f64::from(d) / 1000.0))
+            } else if matches!((charge_mw, discharge_mw), (Some(0), Some(0)))
+                && (charging.is_some() || discharging.is_some() || power_online.is_some())
+            {
+                Some(0.0)
+            } else {
+                None
+            };
+            out.signed_power_watts = watts;
+        }
+    }
+
+    if !*static_data_failed
+        && (out.manufacturer.is_none()
+            || out.model.is_none()
+            || (!out.is_relative_capacity && out.design_mwh.is_none()))
+    {
+        match session.exec_query(WMI_BATTERY_STATIC_DATA_QUERY) {
+            Ok(rows) => {
+                if let Some(row) = rows.first() {
+                    out.has_battery = true;
+                    if out.manufacturer.is_none() {
+                        out.manufacturer = read_wmi_nonempty_str(row, "ManufactureName");
+                    }
+                    if out.model.is_none() {
+                        out.model = read_wmi_nonempty_str(row, "DeviceName");
+                    }
+                    if !out.is_relative_capacity && out.design_mwh.is_none() {
+                        out.design_mwh = read_wmi_u32(row, "DesignedCapacity").filter(|&v| v > 0);
+                    }
+                }
+            }
+            Err(_) => {
+                // BIOSes such as AP24A7Q return WBEM_E_FAILED (0x80041001) on BatteryStaticData;
+                // cache failure so 2 s refreshes do not repeatedly query an unsupported class.
+                *static_data_failed = true;
+            }
+        }
+    }
+}
+
+fn apply_cimv2_fallbacks(out: &mut LiveBatteryDetails, session: &mut dyn SendWmiSession) {
+    if !(out.model.is_none()
+        || out.chemistry.is_none()
+        || (!out.is_relative_capacity && out.design_mwh.is_none())
+        || (!out.is_relative_capacity && out.full_charge_mwh.is_none())
+        || out.charge_percent.is_none()
+        || out.power_source.is_none())
+    {
+        return;
+    }
+    let Ok(rows) = session.exec_query(CIMV2_WIN32_BATTERY_QUERY) else {
+        return;
+    };
+    let Some(row) = rows.first() else {
+        return;
+    };
+    out.has_battery = true;
+    if out.model.is_none() {
+        out.model = read_wmi_nonempty_str(row, "Name");
+    }
+    if out.chemistry.is_none()
+        && let Some(code) = read_prop_ci(row, "Chemistry").and_then(WmiValue::as_u64)
+    {
+        out.chemistry = decode_win32_chemistry(code);
+    }
+    if !out.is_relative_capacity && out.design_mwh.is_none() {
+        out.design_mwh = read_wmi_u32(row, "DesignCapacity").filter(|&v| v > 0);
+    }
+    if !out.is_relative_capacity && out.full_charge_mwh.is_none() {
+        out.full_charge_mwh = read_wmi_u32(row, "FullChargeCapacity").filter(|&v| v > 0);
+    }
+    if out.charge_percent.is_none()
+        && let Some(pct) = read_wmi_u32(row, "EstimatedChargeRemaining")
+        && pct <= 100
+    {
+        out.charge_percent = Some(pct as u8);
+    }
+    if out.power_source.is_none()
+        && let Some(status) = read_wmi_u32(row, "BatteryStatus")
+    {
+        match status {
+            1 => out.power_source = Some(preysense_contracts::PowerSourceKind::Battery),
+            2 | 6 | 7 | 8 | 9 => out.power_source = Some(preysense_contracts::PowerSourceKind::Ac),
+            _ => {}
+        }
+    }
+}
+
+/// Reusable off-UI battery details reader retaining lazy `root\wmi` and `root\cimv2`
+/// sessions while `Battery.Window` is open and caching `BatteryStaticData` failures.
+pub struct BatteryDetailsReader {
+    wmi_session: Option<ThreadedMtaWmiSession>,
+    cimv2_session: Option<ThreadedMtaWmiSession>,
+    static_data_failed: bool,
+}
+
+impl Default for BatteryDetailsReader {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for BatteryDetailsReader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BatteryDetailsReader")
+            .field("wmi_initialized", &self.wmi_session.is_some())
+            .field("cimv2_initialized", &self.cimv2_session.is_some())
+            .field("static_data_failed", &self.static_data_failed)
+            .finish()
+    }
+}
+
+impl BatteryDetailsReader {
+    pub const fn new() -> Self {
+        Self {
+            wmi_session: None,
+            cimv2_session: None,
+            static_data_failed: false,
+        }
+    }
+
+    /// Reads IOCTL battery details first, then fills any missing fields via WMI/CIMV2.
+    pub fn read(&mut self) -> LiveBatteryDetails {
+        let mut out = read_ioctl_battery_details();
+
+        let needs_wmi = (!out.is_relative_capacity
+            && (out.full_charge_mwh.is_none()
+                || (!self.static_data_failed && out.design_mwh.is_none())))
+            || out.cycle_count.is_none()
+            || out.voltage_mv.is_none()
+            || out.remaining_mwh.is_none()
+            || out.signed_power_watts.is_none()
+            || out.is_charging.is_none()
+            || out.is_discharging.is_none()
+            || out.power_source.is_none()
+            || (!self.static_data_failed && (out.manufacturer.is_none() || out.model.is_none()));
+        if needs_wmi {
+            let session = self
+                .wmi_session
+                .get_or_insert_with(|| ThreadedMtaWmiSession::new("root\\wmi"));
+            apply_root_wmi_fallbacks(&mut out, session, &mut self.static_data_failed);
+        }
+
+        let needs_cimv2 = out.model.is_none()
+            || out.chemistry.is_none()
+            || (!out.is_relative_capacity
+                && (out.design_mwh.is_none() || out.full_charge_mwh.is_none()))
+            || out.charge_percent.is_none()
+            || out.power_source.is_none();
+        if needs_cimv2 {
+            let session = self
+                .cimv2_session
+                .get_or_insert_with(|| ThreadedMtaWmiSession::new("root\\cimv2"));
+            apply_cimv2_fallbacks(&mut out, session);
+        }
+
+        if out.current_ma.is_none()
+            && let Some(watts) = out.signed_power_watts
+        {
+            out.current_ma = derive_current_ma(watts, out.voltage_mv);
+        }
+        if !out.is_relative_capacity
+            && out.charge_percent.is_none()
+            && let (Some(rem), Some(full)) = (out.remaining_mwh, out.full_charge_mwh)
+            && full > 0
+        {
+            out.charge_percent = Some(
+                ((rem as f64 * 100.0) / full as f64)
+                    .clamp(0.0, 100.0)
+                    .round() as u8,
+            );
+        }
+        out
+    }
 }
 
 fn query_battery_string_info(handle: HANDLE, tag: u32, level: i32) -> Option<String> {
@@ -390,6 +707,10 @@ fn query_battery_string_info(handle: HANDLE, tag: u32, level: i32) -> Option<Str
 
 /// Passively reads live battery health, electrical, and identification fields from Windows.
 pub fn read_live_battery_details() -> LiveBatteryDetails {
+    BatteryDetailsReader::new().read()
+}
+
+fn read_ioctl_battery_details() -> LiveBatteryDetails {
     let mut out = LiveBatteryDetails::default();
     let mut src = Win32BatteryTelemetrySource::new();
     let sys = src.system_power_info();
@@ -443,6 +764,7 @@ pub fn read_live_battery_details() -> LiveBatteryDetails {
         if tag_ok.is_err() || tag == 0 {
             continue;
         }
+        out.has_battery = true;
 
         // Level 0: BatteryInformation
         let info_q = BatteryQueryInformation {
@@ -467,20 +789,17 @@ pub fn read_live_battery_details() -> LiveBatteryDetails {
         .is_ok()
             && bytes_returned >= std::mem::size_of::<BatteryInformation>() as u32
         {
-            out.design_mwh = (info.designed_capacity > 0 && info.designed_capacity < u32::MAX)
-                .then_some(info.designed_capacity);
-            out.full_charge_mwh = (info.full_charged_capacity > 0
-                && info.full_charged_capacity < u32::MAX)
-                .then_some(info.full_charged_capacity);
+            out.is_relative_capacity = (info.capabilities & BATTERY_CAPACITY_RELATIVE) != 0;
+            if !out.is_relative_capacity {
+                out.design_mwh = (info.designed_capacity > 0 && info.designed_capacity < u32::MAX)
+                    .then_some(info.designed_capacity);
+                out.full_charge_mwh = (info.full_charged_capacity > 0
+                    && info.full_charged_capacity < u32::MAX)
+                    .then_some(info.full_charged_capacity);
+            }
             out.cycle_count =
                 (info.cycle_count > 0 && info.cycle_count < u32::MAX).then_some(info.cycle_count);
-            let chem_bytes = info.chemistry.to_le_bytes();
-            let chem = String::from_utf8_lossy(&chem_bytes)
-                .trim_matches(|c: char| c == '\0' || c.is_ascii_whitespace())
-                .to_owned();
-            if !chem.is_empty() && chem.chars().all(|c| c.is_ascii_graphic()) {
-                out.chemistry = Some(chem);
-            }
+            out.chemistry = decode_chemistry_code(&info.chemistry.to_le_bytes());
         }
 
         // Level 2: BatteryTemperature (tenths of Kelvin)
@@ -543,25 +862,23 @@ pub fn read_live_battery_details() -> LiveBatteryDetails {
         .is_ok()
             && bytes_returned >= std::mem::size_of::<BatteryStatus>() as u32
         {
-            out.remaining_mwh = (st.capacity != u32::MAX).then_some(st.capacity);
+            out.is_charging = Some((st.power_state & BATTERY_CHARGING) != 0);
+            out.is_discharging = Some((st.power_state & BATTERY_DISCHARGING) != 0);
+            if out.power_source.is_none() {
+                out.power_source = Some(if (st.power_state & BATTERY_POWER_ON_LINE) != 0 {
+                    preysense_contracts::PowerSourceKind::Ac
+                } else {
+                    preysense_contracts::PowerSourceKind::Battery
+                });
+            }
+            if !out.is_relative_capacity {
+                out.remaining_mwh = (st.capacity != u32::MAX).then_some(st.capacity);
+            }
             out.voltage_mv = (st.voltage > 0 && st.voltage < u32::MAX).then_some(st.voltage);
             if st.rate != i32::MIN {
-                out.signed_power_watts = Some(st.rate as f64 / 1000.0);
-                if let Some(mv) = out.voltage_mv
-                    && mv > 0
-                {
-                    out.current_ma = Some(((st.rate as i64 * 1000) / mv as i64) as i32);
-                }
-            }
-            if out.charge_percent.is_none()
-                && let (Some(rem), Some(full)) = (out.remaining_mwh, out.full_charge_mwh)
-                && full > 0
-            {
-                out.charge_percent = Some(
-                    ((rem as f64 * 100.0) / full as f64)
-                        .clamp(0.0, 100.0)
-                        .round() as u8,
-                );
+                let watts = st.rate as f64 / 1000.0;
+                out.signed_power_watts = Some(watts);
+                out.current_ma = derive_current_ma(watts, out.voltage_mv);
             }
         }
         break;
@@ -635,9 +952,8 @@ impl WmiBatteryTransport {
                 read_prop_ci(first, "InstanceName")
                     .and_then(WmiValue::as_str)
                     .filter(|s| !s.trim().is_empty())
-                    .map(|inst| {
-                        let escaped = inst.replace('\\', "\\\\").replace('\'', "\\'");
-                        format!("BatteryControl.InstanceName='{escaped}'")
+                    .and_then(|inst| {
+                        preysense_platform::wmi::instance_path("BatteryControl", inst).ok()
                     })
             });
         self.cached_object_path = path.clone();
@@ -865,7 +1181,7 @@ impl ConfigBatteryStore {
 
 impl BatteryConfigStore for ConfigBatteryStore {
     fn read_charge_limit_enabled(&self) -> Option<bool> {
-        Some(self.store.snapshot().battery.charge_limit_enabled)
+        Some(self.store.read(|cfg| cfg.battery.charge_limit_enabled))
     }
 
     fn write_charge_limit_enabled(&mut self, enabled: bool) -> Result<(), String> {
@@ -878,7 +1194,7 @@ impl BatteryConfigStore for ConfigBatteryStore {
     }
 
     fn read_calibration_in_progress(&self) -> Option<bool> {
-        Some(self.store.snapshot().battery.calibration_in_progress)
+        Some(self.store.read(|cfg| cfg.battery.calibration_in_progress))
     }
 
     fn write_calibration_in_progress(&mut self, active: bool) -> Result<(), String> {
@@ -1075,7 +1391,7 @@ mod tests {
         get_out
             .properties
             .insert("uFunctionList".to_owned(), WmiValue::U64(0x03));
-        let path = r"BatteryControl.InstanceName='ACPI\\PNP0C14\\0'".to_owned();
+        let path = r#"BatteryControl.InstanceName="ACPI\\PNP0C14\\0""#.to_owned();
         mock.method_responses.insert(
             (path.clone(), METHOD_GET_HEALTH_CONTROL_STATUS.to_owned()),
             get_out,
@@ -1129,5 +1445,108 @@ mod tests {
                 ("uReservedIn".to_owned(), WmiValue::ByteArray(vec![0; 5])),
             ]
         );
+    }
+
+    #[test]
+    fn decodes_chemistry_codes_and_applies_wmi_cimv2_fallbacks() {
+        use preysense_platform::wmi::{MockWmiSession, WmiSession};
+
+        struct SendMock(MockWmiSession);
+        impl WmiSession for SendMock {
+            fn namespace(&self) -> &str {
+                self.0.namespace()
+            }
+            fn get_object(&mut self, path: &str) -> Result<WmiObject, WmiError> {
+                self.0.get_object(path)
+            }
+            fn exec_query(&mut self, wql: &str) -> Result<Vec<WmiObject>, WmiError> {
+                if wql == WMI_BATTERY_STATIC_DATA_QUERY {
+                    return Err(WmiError::Operation {
+                        operation: "exec_query",
+                        message: "HRESULT 0x80041001 Generic failure".to_owned(),
+                    });
+                }
+                self.0.exec_query(wql)
+            }
+            fn exec_method(
+                &mut self,
+                path: &str,
+                method: &str,
+                inputs: &[(&str, WmiValue)],
+            ) -> Result<WmiObject, WmiError> {
+                self.0.exec_method(path, method, inputs)
+            }
+        }
+
+        assert_eq!(decode_chemistry_code(b"LION").as_deref(), Some("Li-ion"));
+        assert_eq!(decode_chemistry_code(b"LIP\0").as_deref(), Some("Li-poly"));
+        assert_eq!(decode_chemistry_code(b"NiMH").as_deref(), Some("NiMH"));
+        assert_eq!(decode_chemistry_code(b"    "), None);
+        assert_eq!(decode_win32_chemistry(6).as_deref(), Some("Li-ion"));
+        assert_eq!(decode_win32_chemistry(8).as_deref(), Some("Li-poly"));
+        assert_eq!(decode_win32_chemistry(99), None);
+
+        let mut wmi = MockWmiSession::new("root\\wmi");
+        let mut cap = WmiObject::default();
+        cap.properties
+            .insert("FullChargedCapacity".to_owned(), WmiValue::U32(74_443));
+        wmi.query_results
+            .insert(WMI_BATTERY_FULL_CAPACITY_QUERY.to_owned(), vec![cap]);
+        let mut cyc = WmiObject::default();
+        cyc.properties
+            .insert("CycleCount".to_owned(), WmiValue::U32(78));
+        wmi.query_results
+            .insert(WMI_BATTERY_CYCLE_COUNT_QUERY.to_owned(), vec![cyc]);
+        let mut st = WmiObject::default();
+        st.properties
+            .insert("Voltage".to_owned(), WmiValue::U32(16_830));
+        st.properties
+            .insert("RemainingCapacity".to_owned(), WmiValue::U32(59_226));
+        st.properties
+            .insert("ChargeRate".to_owned(), WmiValue::U32(0));
+        st.properties
+            .insert("DischargeRate".to_owned(), WmiValue::U32(0));
+        st.properties
+            .insert("Charging".to_owned(), WmiValue::Bool(false));
+        st.properties
+            .insert("Discharging".to_owned(), WmiValue::Bool(false));
+        st.properties
+            .insert("PowerOnline".to_owned(), WmiValue::Bool(true));
+        wmi.query_results
+            .insert(WMI_BATTERY_STATUS_QUERY.to_owned(), vec![st]);
+        // Omit BatteryStaticData to emulate Generic failure.
+        let mut wmi_send = SendMock(wmi);
+
+        let mut cim = MockWmiSession::new("root\\cimv2");
+        let mut wb = WmiObject::default();
+        wb.properties
+            .insert("Name".to_owned(), WmiValue::String("AP24A7Q".to_owned()));
+        wb.properties
+            .insert("Chemistry".to_owned(), WmiValue::U32(6));
+        wb.properties
+            .insert("EstimatedChargeRemaining".to_owned(), WmiValue::U32(79));
+        cim.query_results
+            .insert(CIMV2_WIN32_BATTERY_QUERY.to_owned(), vec![wb]);
+        let mut cim_send = SendMock(cim);
+
+        let mut out = LiveBatteryDetails::default();
+        let mut static_failed = false;
+        apply_root_wmi_fallbacks(&mut out, &mut wmi_send, &mut static_failed);
+        apply_cimv2_fallbacks(&mut out, &mut cim_send);
+
+        assert!(out.has_battery);
+        assert!(static_failed);
+        assert_eq!(out.full_charge_mwh, Some(74_443));
+        assert_eq!(out.cycle_count, Some(78));
+        assert_eq!(out.voltage_mv, Some(16_830));
+        assert_eq!(out.remaining_mwh, Some(59_226));
+        assert_eq!(out.signed_power_watts, Some(0.0));
+        assert_eq!(
+            out.power_source,
+            Some(preysense_contracts::PowerSourceKind::Ac)
+        );
+        assert_eq!(out.model.as_deref(), Some("AP24A7Q"));
+        assert_eq!(out.chemistry.as_deref(), Some("Li-ion"));
+        assert_eq!(out.charge_percent, Some(79));
     }
 }

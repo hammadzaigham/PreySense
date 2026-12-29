@@ -6,41 +6,592 @@
 //! - **0 RPM allowed on every fan** (zero artificial minimum RPM clamps).
 //! - **Software**: no mandatory zero-RPM anchor; first point freely editable and
 //!   removable while >= 1 other point remains; visual flat lead-in from 0°C;
-//!   hysteresis (0–5°C) and decrease-delay response level (0–2) settings.
+//!   hysteresis (0–5°C) and EMA response level (Fast / Balanced / Smooth) settings.
 //! - **Firmware**: Stage 0 vertical-only non-deletable diamond handle at 0°C;
 //!   Stages 1–10 editable; **Stage 11 excluded from main graph** (edited only
 //!   via `Advanced Stage Editor` button -> `native_ec_stage_editor`).
 //! - Top-right `X` close only; 2-action footer (Reset / Save).
+//! - The curve editor stays visible in Auto and Max so layout does not jump;
+//!   those modes mute and disable the panel (no pointer, keyboard, or UIA writes).
+//! - Slider-only models reveal boost sliders under Custom.
+//! - `embedded` hides the local title bar and profile selector for the merged
+//!   Tuning workspace.
+
+mod firmware;
 
 use super::mode_settings::{
-    DropdownPopup, card_row, combo_rect, segment_at, slider_header, switch_rect,
+    DropdownPopup, card_row, draw_animated_chevron, segment_at, slider_header, switch_rect,
 };
-use super::tuning_settings::{cancel_slider, finish_slider};
+use super::tuning_settings::{draw_index_slider, finish_slider};
 use preysense_contracts::{FanControlMethod, FanControlMode, PowerMode};
+use preysense_core::fans::references::CompalFanCurve;
+use preysense_core::fans::types::{
+    DISABLED_TRIP_CELSIUS as CORE_DISABLED_TRIP_CELSIUS, FactoryFanTable, FanBoostReference,
+    FanCurveProfile as CoreFanCurveProfile, FanHardwareCapabilities, SoftwareCoolingPoint,
+};
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{
-    Button, ButtonVariant, FanCurveCanvas, FanCurveMode, FanGraphPoint, LabeledTabSwitcher,
-    RectangularSwitch, SegmentedTabs, SettingDropdownRow, SettingSliderRow, SettingSwitchRow,
-    ThemedIcon, WindowFooterSurface, WindowTitleBar,
+    Button, ButtonVariant, DiscreteHeadroomTable, FanCurveCanvas, FanCurveMode, FanGraphPoint,
+    InteractionState, LabeledTabSwitcher, RectangularSwitch, SegmentedTabs, SettingDropdownRow,
+    SettingSliderRow, SettingSwitchRow, WindowFooterSurface, WindowTitleBar,
 };
 use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
+use preysense_ui::motion::{MotionEngine, animations_allowed_for};
 use preysense_ui::renderer::{
     Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign,
 };
-use preysense_ui::theme::{RadiiTokens, SpacingTokens, TypographyTokens};
+use preysense_ui::theme::{RadiiTokens, SpacingTokens, ThemeTokens, TypographyTokens};
 use preysense_ui::uia::{UiaControlKind, UiaRangeState, UiaTreeStore};
 use preysense_ui::window::MouseButton;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use crate::automation_ids;
-use crate::formatting::{format_rpm, format_temperature};
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
-    EditorViewport, HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar,
-    finish_uia_root, power_mode_from_index, power_mode_label, power_mode_to_index,
-    push_close_button_uia, push_uia_node, standard_content_rect,
+    EditorViewport, HwViewAction, HwViewContext, HwViewSurface, dip_rect_to_screen_px,
+    draw_localized_title_bar, finish_uia_root, power_mode_from_index, power_mode_label,
+    power_mode_to_index, push_close_button_uia, push_uia_node, standard_content_rect,
 };
+
+const NODE_PROFILE_POPUP: u64 = 0x3200;
+const NODE_FAN_SETTINGS_REVEAL: u64 = 0x3211;
+const NODE_FAN_PROFILE_COMBO: u64 = 0x3240;
+const NODE_FAN_MODE_TABS: u64 = 0x3242;
+const NODE_FAN_SENSOR_TABS: u64 = 0x3243;
+const NODE_FAN_METHOD_SW: u64 = 0x3245;
+const NODE_FAN_COOLBOOST_SW: u64 = 0x3246;
+const NODE_FAN_HANDLE_CPU_BASE: u64 = 0x3300;
+const NODE_FAN_HANDLE_GPU_BASE: u64 = 0x3400;
+
+/// Derives coordinated default Software cooling points from a verified factory fan table,
+/// matching C# `FanCurveProfile.CreateDefaultSoftwareCoolingPoints`.
+///
+/// Preserves 0 RPM allowed, coupled CPU/GPU stages, and non-zero-anchored Software points.
+pub fn create_default_software_cooling_points(
+    factory_table: Option<&FactoryFanTable>,
+    capabilities: Option<&FanHardwareCapabilities>,
+) -> Vec<SoftwareCoolingPoint> {
+    let generic = || {
+        CoreFanCurveProfile::GENERIC_DEFAULT_TEMPS
+            .into_iter()
+            .map(|t| SoftwareCoolingPoint {
+                cpu_temp_c: t,
+                gpu_temp_c: t,
+                cooling_percent: 0,
+                gpu_cooling_percent: None,
+                cpu_target_rpm: None,
+                gpu_target_rpm: None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let Some(table) = factory_table else {
+        return generic();
+    };
+    if table.layout.uses_factory_boost() {
+        let mut union = BTreeSet::new();
+        for t in table.get_editable_control_temperatures(false) {
+            union.insert(t);
+        }
+        for t in table.get_editable_control_temperatures(true) {
+            union.insert(t);
+        }
+        if union.is_empty() {
+            return generic();
+        }
+        return union
+            .into_iter()
+            .map(|t| SoftwareCoolingPoint {
+                cpu_temp_c: t,
+                gpu_temp_c: t,
+                cooling_percent: 0,
+                gpu_cooling_percent: None,
+                cpu_target_rpm: None,
+                gpu_target_rpm: None,
+            })
+            .collect();
+    }
+
+    let cpu_thresholds = table.get_editable_control_temperatures(false);
+    let gpu_thresholds = table.get_editable_control_temperatures(true);
+    if cpu_thresholds.is_empty() || gpu_thresholds.is_empty() {
+        return generic();
+    }
+
+    let build_channel = |thresholds: &[i32], gpu: bool| -> Vec<(i32, i32)> {
+        let min_rpm = capabilities.map_or(0, |c| c.selectable_software_min_rpm(gpu));
+        let max_rpm = capabilities
+            .map(|c| c.selectable_max_rpm(gpu))
+            .filter(|&m| m > 0)
+            .unwrap_or_else(|| table.max_rpm(gpu).max(1));
+        let clamp_rpm = |rpm: i32| rpm.clamp(min_rpm, max_rpm);
+
+        let mut samples = BTreeMap::new();
+        let anchor_temp = (thresholds[0] - 1).max(1);
+        samples.insert(anchor_temp, clamp_rpm(table.factory_target_rpm(0, gpu)));
+
+        for (i, &threshold) in thresholds.iter().enumerate().skip(1) {
+            let rpm = if i == thresholds.len() - 1 {
+                table.get_selectable_rpm_range(threshold, gpu).0
+            } else {
+                table.get_selectable_rpm_range(threshold - 1, gpu).0
+            };
+            samples.insert(threshold, clamp_rpm(rpm));
+        }
+
+        if thresholds.len() == 1 {
+            let threshold = thresholds[0];
+            let rpm = table.get_selectable_rpm_range(threshold, gpu).0;
+            samples.insert(threshold, clamp_rpm(rpm));
+        }
+
+        samples.into_iter().collect()
+    };
+
+    let cpu = build_channel(&cpu_thresholds, false);
+    let gpu = build_channel(&gpu_thresholds, true);
+    let count = ((CORE_DISABLED_TRIP_CELSIUS - 1) as usize).min(cpu.len().max(gpu.len()));
+    let mut result: Vec<SoftwareCoolingPoint> = Vec::with_capacity(count);
+    for i in 0..count {
+        let upper = CORE_DISABLED_TRIP_CELSIUS - count as i32 + i as i32;
+        let cpu_idx = i.min(cpu.len() - 1);
+        let gpu_idx = i.min(gpu.len() - 1);
+        let min_cpu = if i == 0 {
+            1
+        } else {
+            result[i - 1].cpu_temp_c + 1
+        };
+        let min_gpu = if i == 0 {
+            1
+        } else {
+            result[i - 1].gpu_temp_c + 1
+        };
+        let cpu_temp = cpu[cpu_idx].0.clamp(min_cpu, upper);
+        let gpu_temp = gpu[gpu_idx].0.clamp(min_gpu, upper);
+        let cpu_rpm = cpu[cpu_idx].1;
+        let gpu_rpm = gpu[gpu_idx].1;
+        let cooling_percent = table
+            .estimate_absolute_boost_percent(cpu_rpm, false)
+            .max(table.estimate_absolute_boost_percent(gpu_rpm, true));
+        result.push(SoftwareCoolingPoint {
+            cpu_temp_c: cpu_temp,
+            gpu_temp_c: gpu_temp,
+            cooling_percent,
+            gpu_cooling_percent: None,
+            cpu_target_rpm: Some(cpu_rpm),
+            gpu_target_rpm: Some(gpu_rpm),
+        });
+    }
+    result
+}
+
+/// Ten equal divisions match the temperature grid. Only the labels round to whole RPM.
+const RPM_DIVISIONS: usize = 10;
+
+fn rpm_grid(max_y: i32) -> impl Iterator<Item = (f32, i32)> {
+    (0..=RPM_DIVISIONS).map(move |i| {
+        let fraction = i as f32 / RPM_DIVISIONS as f32;
+        (fraction, (max_y as f32 * fraction).round() as i32)
+    })
+}
+
+/// Extracts stepped dashed factory reference points from a verified `FactoryFanTable`
+/// matching C# `FanCurveWindow.SyncCurve`.
+pub fn discrete_headroom_from_rom(rom: &CompalFanCurve, gpu: bool) -> DiscreteHeadroomTable {
+    let mut rpm_at_step = [[0i32; 11]; 101];
+    for (t, row) in rpm_at_step.iter_mut().enumerate() {
+        for (step, slot) in row.iter_mut().enumerate() {
+            *slot = rom.estimate_target_rpm_at_temp(t as i32, (step as i32) * 10, gpu);
+        }
+    }
+    DiscreteHeadroomTable::new(rpm_at_step)
+}
+
+fn rom_factory_points(rom: &CompalFanCurve, gpu: bool) -> Vec<FanGraphPoint> {
+    rom.temperatures(gpu)
+        .into_iter()
+        .zip(rom.targets(gpu))
+        .enumerate()
+        .map(|(i, (temp, rpm))| FanGraphPoint::software(i as i32, temp, rpm))
+        .collect()
+}
+
+fn rom_default_graph_points(rom: &CompalFanCurve, gpu: bool) -> Vec<FanGraphPoint> {
+    rom.create_default_points()
+        .into_iter()
+        .enumerate()
+        .map(|(i, pt)| {
+            let temp = pt.temperature(gpu);
+            let rpm = rom.estimate_target_rpm_at_temp(temp, 0, gpu);
+            FanGraphPoint::software(i as i32, temp, rpm)
+        })
+        .collect()
+}
+
+fn factory_points_from_table(table: &FactoryFanTable, gpu: bool) -> Vec<FanGraphPoint> {
+    let mut pts = Vec::new();
+    let lead_in = table.factory_target_rpm(0, gpu).max(0);
+    pts.push(FanGraphPoint::software(0, 0, lead_in));
+    let last_normal = table.last_normal_stage_index();
+    for i in 1..=last_normal {
+        let rise = if gpu {
+            table.stages[i - 1].gpu_rise_c
+        } else {
+            table.stages[i - 1].cpu_rise_c
+        };
+        if rise >= CORE_DISABLED_TRIP_CELSIUS {
+            break;
+        }
+        pts.push(FanGraphPoint::software(
+            i as i32,
+            rise.clamp(0, 100),
+            table.factory_target_rpm(i, gpu).max(0),
+        ));
+    }
+    pts
+}
+
+fn software_points_to_graph_points(
+    points: &[SoftwareCoolingPoint],
+    gpu: bool,
+) -> Vec<FanGraphPoint> {
+    points
+        .iter()
+        .enumerate()
+        .map(|(i, pt)| {
+            let temp = pt.temperature(gpu).clamp(0, 100);
+            let value = pt.target_rpm(gpu).unwrap_or_else(|| pt.demand(gpu)).max(0);
+            FanGraphPoint::software(i as i32, temp, value)
+        })
+        .collect()
+}
+
+/// Renders `FanCurveCanvas` with clean uniform RPM Y-axis ticks (preserving `max_y` ceiling)
+/// and stepped dashed factory reference curves matching C# `WpfFanCurveControl`.
+fn draw_fan_curve_graph(
+    graph: &FanCurveCanvas,
+    canvas: &mut Canvas<'_>,
+    bounds: DipRect,
+    theme: &ThemeTokens,
+    locale: &str,
+    motion: Option<(&MotionEngine, u64)>,
+) -> Result<(), RenderError> {
+    const TEMP_LABELS: [&str; 11] = [
+        "0", "10°C", "20°C", "30°C", "40°C", "50°C", "60°C", "70°C", "80°C", "90°C", "100°C",
+    ];
+    const PCT_TICKS: [i32; 6] = [0, 20, 40, 60, 80, 100];
+
+    let plot = graph.plot_rect(bounds);
+    let max_y = graph.max_y();
+    let label_fmt = TextFormatKey::new(
+        TypographyTokens::FONT_FAMILY,
+        TypographyTokens::FONT_SIZE_CHART_LABEL,
+        TextWeight::Normal,
+        locale,
+    )
+    .with_tabular(true)
+    .with_align(TextAlign::Trailing, VerticalAlign::Center);
+    let x_fmt = TextFormatKey::new(
+        TypographyTokens::FONT_FAMILY,
+        TypographyTokens::FONT_SIZE_CHART_LABEL,
+        TextWeight::Normal,
+        locale,
+    )
+    .with_tabular(true)
+    .with_align(TextAlign::Center, VerticalAlign::Top);
+
+    // Clean uniform Y-axis gridlines & labels preserving exact `max_y` ceiling.
+    match graph.mode {
+        FanCurveMode::Software { use_rpm: false, .. } => {
+            for pct in PCT_TICKS {
+                let y = graph.value_to_y(plot, pct);
+                canvas.draw_line(
+                    DipPoint::new(plot.x, y),
+                    DipPoint::new(plot.right(), y),
+                    theme.separator,
+                    1.0,
+                    false,
+                )?;
+                if pct == 0 {
+                    continue;
+                }
+                let label_rect =
+                    DipRect::new(bounds.x, y - 7.0, (plot.x - bounds.x - 6.0).max(0.0), 14.0);
+                canvas.draw_text(
+                    &format!("{pct}%"),
+                    label_rect,
+                    &label_fmt,
+                    theme.text_secondary,
+                    None,
+                )?;
+            }
+        }
+        _ => {
+            for (fraction, rpm) in rpm_grid(max_y) {
+                let y = plot.bottom() - fraction * plot.height;
+                canvas.draw_line(
+                    DipPoint::new(plot.x, y),
+                    DipPoint::new(plot.right(), y),
+                    theme.separator,
+                    1.0,
+                    false,
+                )?;
+                if rpm == 0 {
+                    continue;
+                }
+                let label_rect =
+                    DipRect::new(bounds.x, y - 7.0, (plot.x - bounds.x - 6.0).max(0.0), 14.0);
+                canvas.draw_text(
+                    &rpm.to_string(),
+                    label_rect,
+                    &label_fmt,
+                    theme.text_secondary,
+                    None,
+                )?;
+            }
+        }
+    }
+
+    // Fixed 0–100°C horizontal temperature axis.
+    for (step_idx, &temp_label) in TEMP_LABELS.iter().enumerate() {
+        let temp = (step_idx as i32) * 10;
+        let x = graph.temp_to_x(plot, temp);
+        canvas.draw_line(
+            DipPoint::new(x, plot.y),
+            DipPoint::new(x, plot.bottom()),
+            theme.separator,
+            1.0,
+            false,
+        )?;
+        // One shared zero sits diagonally outside the axes, clear of a 0 RPM handle;
+        // 100°C right-aligns flush with the plot / GPU Fan right edge.
+        let (label, fmt) = if step_idx == 0 {
+            (
+                DipRect::new(x - 26.0, plot.bottom() + 3.0, 36.0, 14.0),
+                &x_fmt,
+            )
+        } else if step_idx == TEMP_LABELS.len() - 1 {
+            let right_fmt = TextFormatKey::new(
+                TypographyTokens::FONT_FAMILY,
+                TypographyTokens::FONT_SIZE_CHART_LABEL,
+                TextWeight::Normal,
+                locale,
+            )
+            .with_tabular(true)
+            .with_align(TextAlign::Trailing, VerticalAlign::Top);
+            canvas.draw_text(
+                temp_label,
+                DipRect::new(x - 36.0, plot.bottom() + 6.0, 36.0, 14.0),
+                &right_fmt,
+                theme.text_secondary,
+                None,
+            )?;
+            continue;
+        } else {
+            (
+                DipRect::new(x - 18.0, plot.bottom() + 6.0, 36.0, 14.0),
+                &x_fmt,
+            )
+        };
+        canvas.draw_text(temp_label, label, fmt, theme.text_secondary, None)?;
+    }
+
+    // Dashed stepped factory reference curve (+ shaded floor when below-factory is restricted).
+    let factory_visible: Vec<FanGraphPoint> = graph
+        .factory_points
+        .iter()
+        .copied()
+        .filter(|p| graph.is_plottable(p))
+        .collect();
+    if !factory_visible.is_empty() {
+        canvas.push_clip(plot);
+        let mut segments: Vec<(f32, f32, f32)> = Vec::with_capacity(factory_visible.len() + 1);
+        let mut cur_x = plot.x;
+        let lead_rpm = graph
+            .lead_in_factory_rpm
+            .unwrap_or(factory_visible[0].value);
+        let lead_y = graph.value_to_y(plot, lead_rpm);
+        let mut cur_y = lead_y;
+        for pt in &factory_visible {
+            let next_x = if pt.is_lead_in {
+                plot.x
+            } else {
+                graph.temp_to_x(plot, pt.temperature_c)
+            };
+            if next_x > cur_x {
+                segments.push((cur_x, next_x, cur_y));
+            }
+            cur_x = next_x;
+            cur_y = graph.value_to_y(plot, pt.value);
+        }
+        if cur_x < plot.right() {
+            segments.push((cur_x, plot.right(), cur_y));
+        }
+
+        if graph.restrict_below_factory {
+            let shade = theme.text_secondary.with_alpha(0x18);
+            for &(x0, x1, y) in &segments {
+                let h = (plot.bottom() - y).max(0.0);
+                if h > 0.5 && x1 > x0 {
+                    canvas.fill_rect(DipRect::new(x0, y, x1 - x0, h), shade)?;
+                }
+            }
+        }
+
+        let mut dashed = Vec::with_capacity(segments.len() * 2);
+        for &(x0, x1, y) in &segments {
+            dashed.push(DipPoint::new(x0, y));
+            dashed.push(DipPoint::new(x1, y));
+        }
+        if dashed.len() >= 2 {
+            canvas.draw_polyline(&dashed, theme.text_secondary.with_alpha(0x91), 1.5, true)?;
+        }
+        canvas.pop_clip();
+    }
+
+    // Active curve + handles inside generous plot clip.
+    let clip = DipRect::new(
+        plot.x - 10.0,
+        plot.y - 10.0,
+        plot.width + 20.0,
+        plot.height + 20.0,
+    );
+    canvas.push_clip(clip);
+
+    if graph.discrete_headroom.is_some() {
+        let active_line = graph.build_discrete_curve_polyline(plot, graph.max_y());
+        if active_line.len() >= 2 {
+            canvas.draw_polyline(&active_line, theme.accent, 2.25, false)?;
+        }
+    } else {
+        let mut visible_pts = graph.points.iter().filter(|p| graph.is_plottable(p));
+        if let Some(first_pt) = visible_pts.next() {
+            let mut active_line = Vec::with_capacity(graph.points.len() * 2 + 2);
+            let first = graph.point_position(plot, first_pt);
+            match graph.mode {
+                FanCurveMode::Firmware => {
+                    active_line.push(first);
+                    let mut prev = first;
+                    for p in visible_pts {
+                        let cur = graph.point_position(plot, p);
+                        active_line.push(DipPoint::new(cur.x, prev.y));
+                        active_line.push(cur);
+                        prev = cur;
+                    }
+                    active_line.push(DipPoint::new(plot.right(), prev.y));
+                }
+                FanCurveMode::Software { linear, .. } => {
+                    // Visual flat lead-in from 0°C to the first point (no "Initial" marker).
+                    active_line.push(DipPoint::new(plot.x, first.y));
+                    active_line.push(first);
+                    let mut prev = first;
+                    for p in visible_pts {
+                        let cur = graph.point_position(plot, p);
+                        if !linear {
+                            active_line.push(DipPoint::new(cur.x, prev.y));
+                        }
+                        active_line.push(cur);
+                        prev = cur;
+                    }
+                    if prev.x < plot.right() {
+                        active_line.push(DipPoint::new(plot.right(), prev.y));
+                    }
+                }
+            }
+            if active_line.len() >= 2 {
+                canvas.draw_polyline(&active_line, theme.accent, 2.25, false)?;
+            }
+        }
+    }
+
+    for p in &graph.points {
+        if !graph.is_plottable(p) {
+            continue;
+        }
+        let pos = graph.handle_position(plot, p);
+        let selected = graph.selected_stage == Some(p.stage);
+        let emphasis = graph.handle_emphasis(p.stage, motion);
+        let active = graph.active_stage == Some(p.stage);
+        if p.is_lead_in {
+            let r = 4.5 + 1.0 * emphasis;
+            let diamond = [
+                DipPoint::new(pos.x, pos.y - r),
+                DipPoint::new(pos.x + r, pos.y),
+                DipPoint::new(pos.x, pos.y + r),
+                DipPoint::new(pos.x - r, pos.y),
+                DipPoint::new(pos.x, pos.y - r),
+            ];
+            if active {
+                canvas.stroke_ellipse(pos, r + 4.5, r + 4.5, theme.text_primary, 1.0)?;
+            }
+            if emphasis > 0.01 {
+                let halo_a = (emphasis * 255.0).round().clamp(0.0, 255.0) as u8;
+                canvas.stroke_ellipse(
+                    pos,
+                    r + 2.0 + 1.0 * emphasis,
+                    r + 2.0 + 1.0 * emphasis,
+                    theme.accent.with_alpha(halo_a),
+                    if selected { 1.5 } else { 1.0 },
+                )?;
+            }
+            canvas.draw_polyline(&diamond, theme.accent, 2.0, false)?;
+        } else {
+            let r = 4.5 + 1.0 * emphasis;
+            if active {
+                canvas.stroke_ellipse(pos, 9.0, 9.0, theme.text_primary, 1.0)?;
+            }
+            if emphasis > 0.01 {
+                let halo_r = 6.5 + 1.5 * emphasis;
+                let halo_a = (emphasis * 255.0).round().clamp(0.0, 255.0) as u8;
+                canvas.stroke_ellipse(
+                    pos,
+                    halo_r,
+                    halo_r,
+                    theme.accent.with_alpha(halo_a),
+                    if selected { 1.5 } else { 1.0 },
+                )?;
+            }
+            canvas.fill_ellipse(pos, r, r, theme.accent)?;
+        }
+    }
+    canvas.pop_clip();
+
+    // Selected / hovered point readout badge (`N°C · … RPM` / `%`).
+    if let Some(sel_stage) = graph.selected_stage.or(graph.hover_stage)
+        && let Some(sel_pt) = graph
+            .points
+            .iter()
+            .find(|p| p.stage == sel_stage && graph.is_plottable(p))
+    {
+        let text = graph.format_point_readout(sel_pt);
+        let badge_fmt = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_CHART_LABEL,
+            TextWeight::Medium,
+            locale,
+        )
+        .with_tabular(true)
+        .with_align(TextAlign::Center, VerticalAlign::Center);
+        let est_w = (text.chars().count() as f32 * 6.5 + 16.0).clamp(64.0, 180.0);
+        let bh = 18.0;
+        let anchor = graph.handle_position(plot, sel_pt);
+        let bx = (anchor.x - est_w * 0.5)
+            .clamp(plot.x + 2.0, (plot.right() - est_w - 2.0).max(plot.x + 2.0));
+        let by = if anchor.y - bh - 12.0 >= plot.y {
+            anchor.y - bh - 12.0
+        } else {
+            (anchor.y + 12.0).min(plot.bottom() - bh - 2.0)
+        };
+        let br = DipRect::new(bx, by, est_w, bh);
+        canvas.fill_rounded_rect(br, 4.0, theme.elevated_card_bg)?;
+        canvas.stroke_rounded_rect(br, 4.0, theme.separator, 1.0)?;
+        canvas.draw_text(&text, br, &badge_fmt, theme.text_primary, None)?;
+    }
+
+    Ok(())
+}
 
 /// Active tab inside `Custom` fan editor (`CPU Fan` / `GPU Fan`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -66,13 +617,25 @@ enum FanHit {
     Sensor(FanSensorTab),
     Graph,
     Advanced,
-    Reference,
-    ReferenceMode(PowerMode),
-    ReferenceSensor(FanSensorTab),
     Settings,
+    Method(FanControlMethod),
+    ResponseStop(u8),
     CoolBoost,
     Slider(FanSlider),
     Footer(usize),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FanSlots {
+    pub controls: DipRect,
+    pub clip: DipRect,
+    pub right: DipRect,
+}
+
+impl FanSlots {
+    pub fn contains(self, pt: DipPoint) -> bool {
+        self.clip.contains(pt) && self.controls.contains(pt)
+    }
 }
 
 struct FanLayout {
@@ -84,12 +647,14 @@ struct FanLayout {
     sensors: DipRect,
     graph: DipRect,
     advanced: DipRect,
-    reference: DipRect,
-    reference_header: DipRect,
-    reference_modes: DipRect,
-    reference_sensors: DipRect,
     settings: DipRect,
+    settings_clip: DipRect,
     settings_header: DipRect,
+    gear: DipRect,
+    heading: DipRect,
+    method_row: DipRect,
+    method_tabs: DipRect,
+    response_labels: [DipRect; 3],
     coolboost: DipRect,
     tracks: [(FanSlider, DipRect); 4],
 }
@@ -104,6 +669,16 @@ impl FanLayout {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct GraphDrag {
+    start: FanGraphPoint,
+    graph: DipRect,
+    origin: DipPoint,
+    last: DipPoint,
+    moved: bool,
+    snap: bool,
+}
+
 /// View state for `Fans.Window` (`FanCurveWindow`).
 #[derive(Debug, Clone)]
 pub struct FanCurveView {
@@ -116,17 +691,11 @@ pub struct FanCurveView {
     pub supports_software_curve: bool,
     pub supports_coolboost: bool,
     pub coolboost_enabled: bool,
-    pub show_factory_reference: bool,
-    pub factory_reference_expanded: bool,
-    pub factory_reference_mode: PowerMode,
-    pub factory_reference_tab: FanSensorTab,
     pub settings_expanded: bool,
-
-    // Live read-only telemetry (always visible regardless of Auto/Max/Custom)
-    pub cpu_temp_c: Option<f64>,
-    pub cpu_rpm: Option<u32>,
-    pub gpu_temp_c: Option<f64>,
-    pub gpu_rpm: Option<u32>,
+    /// When true, the merged Tuning workspace owns the title bar and profile selector.
+    pub embedded: bool,
+    method_switch_width: f32,
+    pub(super) slots: std::cell::Cell<Option<FanSlots>>,
 
     // Coupled CPU/GPU editing state (one cooling profile)
     pub sensor_tab: FanSensorTab,
@@ -142,12 +711,22 @@ pub struct FanCurveView {
     pub response_slider: SettingSliderRow,
 
     pub error_text: Option<String>,
+    factory_table: Option<FactoryFanTable>,
+    firmware_draft: Option<FactoryFanTable>,
+    factory_tables_by_mode: [Option<FactoryFanTable>; 5],
+    factory_capabilities: Option<FanHardwareCapabilities>,
+    rom_curve: Option<CompalFanCurve>,
+    rom_curves_by_mode: [Option<CompalFanCurve>; 5],
+    default_curve_hydrated: bool,
+    // The inactive method owns a separate paired draft for this performance mode.
+    other_curve: Option<[Vec<FanGraphPoint>; 2]>,
     hover: Option<FanHit>,
     pressed: Option<FanHit>,
     graph_focused: bool,
     last_click: Option<(Instant, DipPoint)>,
-    drag_start: Option<FanGraphPoint>,
+    graph_drag: Option<GraphDrag>,
     scroll_y: f32,
+    motion: MotionEngine,
     pending_actions: Vec<HwViewAction>,
 }
 
@@ -161,6 +740,7 @@ impl FanCurveView {
     pub fn new() -> Self {
         let title_bar = super::common::title_bar_for(automation_ids::fans::WINDOW);
 
+        let default_pts = create_default_software_cooling_points(None, None);
         let mut cpu_canvas = FanCurveCanvas::new(
             FanCurveMode::Software {
                 use_rpm: true,
@@ -168,11 +748,8 @@ impl FanCurveView {
             },
             6800,
         );
-        cpu_canvas.points = vec![
-            FanGraphPoint::software(0, 45, 0),
-            FanGraphPoint::software(1, 65, 2800),
-            FanGraphPoint::software(2, 85, 5800),
-        ];
+        cpu_canvas.restrict_below_factory = false;
+        cpu_canvas.points = software_points_to_graph_points(&default_pts, false);
         let mut gpu_canvas = FanCurveCanvas::new(
             FanCurveMode::Software {
                 use_rpm: true,
@@ -180,11 +757,8 @@ impl FanCurveView {
             },
             6400,
         );
-        gpu_canvas.points = vec![
-            FanGraphPoint::software(0, 45, 0),
-            FanGraphPoint::software(1, 65, 2600),
-            FanGraphPoint::software(2, 85, 5400),
-        ];
+        gpu_canvas.restrict_below_factory = false;
+        gpu_canvas.points = software_points_to_graph_points(&default_pts, true);
 
         let mut cpu_boost_slider = SettingSliderRow::new("", 0.0, 100.0, 50.0);
         cpu_boost_slider.unit = "%".to_string();
@@ -196,7 +770,7 @@ impl FanCurveView {
         gpu_boost_slider.drag_snap_step = 1.0;
         gpu_boost_slider.automation_id = "Fans.GpuBoost".to_string();
 
-        let mut hysteresis_slider = SettingSliderRow::new("", 0.0, 5.0, 2.0);
+        let mut hysteresis_slider = SettingSliderRow::new("", 0.0, 5.0, 3.0);
         hysteresis_slider.unit = "°C".to_string();
         hysteresis_slider.drag_snap_step = 1.0;
         hysteresis_slider.automation_id = "Fans.HysteresisSlider".to_string();
@@ -228,15 +802,10 @@ impl FanCurveView {
             supports_software_curve: true,
             supports_coolboost: false,
             coolboost_enabled: false,
-            show_factory_reference: false,
-            factory_reference_expanded: false,
-            factory_reference_mode: PowerMode::Balanced,
-            factory_reference_tab: FanSensorTab::Cpu,
             settings_expanded: false,
-            cpu_temp_c: None,
-            cpu_rpm: None,
-            gpu_temp_c: None,
-            gpu_rpm: None,
+            embedded: false,
+            method_switch_width: 148.0,
+            slots: Default::default(),
             sensor_tab: FanSensorTab::Cpu,
             cpu_canvas,
             gpu_canvas,
@@ -245,16 +814,413 @@ impl FanCurveView {
             hysteresis_slider,
             response_slider,
             error_text: None,
+            factory_table: None,
+            firmware_draft: None,
+            factory_tables_by_mode: [None, None, None, None, None],
+            factory_capabilities: None,
+            rom_curve: None,
+            rom_curves_by_mode: [None, None, None, None, None],
+            default_curve_hydrated: false,
+            other_curve: None,
             hover: None,
             pressed: None,
             graph_focused: false,
             last_click: None,
-            drag_start: None,
+            graph_drag: None,
             scroll_y: 0.0,
+            motion: MotionEngine::default(),
             pending_actions: Vec::new(),
         };
         view.sync_locale(&HwViewContext::default());
         view
+    }
+
+    /// Applies verified fan capability flags. Unknown or missing capabilities hide
+    /// curve editors instead of inventing Software/Firmware support.
+    ///
+    /// Mapping:
+    /// - `supports_native_ec` = `firmware_table_supported`
+    /// - `supports_software_curve` = `absolute_rpm_supported` and at least one of
+    ///   hybrid absolute, native-table software, or firmware table
+    /// - slider-only editor when both curve flags are false
+    /// - `supports_coolboost` is independent (`IsCoolBoostSupported` / APGE 0x0007)
+    pub fn apply_hardware_capabilities(
+        &mut self,
+        caps: Option<&FanHardwareCapabilities>,
+        supports_coolboost: bool,
+    ) {
+        self.supports_native_ec = caps.is_some_and(|c| c.firmware_table_supported);
+        self.supports_software_curve = caps.is_some_and(|c| {
+            c.absolute_rpm_supported
+                && (c.hybrid_absolute_software_supported
+                    || c.native_table_software_supported
+                    || c.firmware_table_supported)
+        });
+        self.supports_coolboost = supports_coolboost;
+        if self.inline_coolboost() {
+            self.settings_expanded = false;
+        }
+        if !self.supports_native_ec && self.fan_method == FanControlMethod::NativeEc {
+            self.fan_method = FanControlMethod::Software;
+        }
+        if !self.supports_software_curve
+            && self.supports_native_ec
+            && self.fan_method == FanControlMethod::Software
+        {
+            self.fan_method = FanControlMethod::NativeEc;
+        }
+        if self.supports_software_curve || self.supports_native_ec {
+            self.select_fan_method_silent(self.fan_method);
+        }
+    }
+
+    fn select_fan_method_silent(&mut self, method: FanControlMethod) {
+        let supported = match method {
+            FanControlMethod::Software => self.supports_software_curve,
+            FanControlMethod::NativeEc => self.supports_native_ec,
+        };
+        if !supported {
+            return;
+        }
+        self.fan_method = method;
+        let canvas_mode = match method {
+            FanControlMethod::Software => FanCurveMode::Software {
+                use_rpm: true,
+                linear: self.rom_curve.is_none(),
+            },
+            FanControlMethod::NativeEc => FanCurveMode::Firmware,
+        };
+        let restrict = method == FanControlMethod::Software
+            && (self
+                .factory_table
+                .as_ref()
+                .is_some_and(|t| t.layout.uses_factory_boost())
+                || self.rom_curve.is_some());
+        for (gpu, canvas) in [(false, &mut self.cpu_canvas), (true, &mut self.gpu_canvas)] {
+            canvas.max_editable_y = match (&self.firmware_draft, method) {
+                (Some(table), FanControlMethod::NativeEc) => Some(table.max_rpm(gpu)),
+                _ => Some(canvas.max_rpm),
+            };
+            canvas.mode = canvas_mode;
+            canvas.restrict_below_factory = restrict;
+            canvas.end_drag();
+            canvas.selected_stage = None;
+            canvas.hover_stage = None;
+            canvas.active_stage = None;
+        }
+        self.graph_drag = None;
+        self.last_click = None;
+    }
+
+    /// Updates reduced-motion preference; when enabled, all reveal/popup tracks snap
+    /// immediately with zero active timers.
+    pub fn set_reduced_motion(&mut self, reduced: bool) {
+        self.motion
+            .set_animations_allowed(animations_allowed_for(reduced));
+    }
+
+    /// Hydrates read-only dashed factory reference curves (and optional max RPM ceilings)
+    /// from the coordinator (`app_host.rs`).
+    pub fn set_factory_points(
+        &mut self,
+        cpu_points: Vec<FanGraphPoint>,
+        gpu_points: Vec<FanGraphPoint>,
+        max_cpu_rpm: Option<i32>,
+        max_gpu_rpm: Option<i32>,
+    ) {
+        self.cpu_canvas.factory_points = cpu_points;
+        self.gpu_canvas.factory_points = gpu_points;
+        if let Some(max_cpu) = max_cpu_rpm.filter(|&m| m > 0) {
+            self.cpu_canvas.max_rpm = max_cpu;
+            self.cpu_canvas.max_editable_y = Some(max_cpu);
+        }
+        if let Some(max_gpu) = max_gpu_rpm.filter(|&m| m > 0) {
+            self.gpu_canvas.max_rpm = max_gpu;
+            self.gpu_canvas.max_editable_y = Some(max_gpu);
+        }
+    }
+
+    /// Hydrates factory reference curves and reset defaults from a verified `FactoryFanTable`.
+    pub fn set_factory_table(
+        &mut self,
+        table: Option<&FactoryFanTable>,
+        capabilities: Option<&FanHardwareCapabilities>,
+    ) {
+        self.factory_table = table.cloned();
+        self.factory_capabilities = capabilities.cloned();
+        if let Some(t) = table {
+            let max_cpu = capabilities
+                .map(|c| c.selectable_max_rpm(false))
+                .filter(|&m| m > 0)
+                .unwrap_or_else(|| t.max_cpu_rpm().max(1000));
+            let max_gpu = capabilities
+                .map(|c| c.selectable_max_rpm(true))
+                .filter(|&m| m > 0)
+                .unwrap_or_else(|| t.max_gpu_rpm().max(1000));
+            let cpu_ref = factory_points_from_table(t, false);
+            let gpu_ref = factory_points_from_table(t, true);
+            self.set_factory_points(cpu_ref, gpu_ref, Some(max_cpu), Some(max_gpu));
+            self.cpu_canvas.lead_in_factory_rpm = Some(t.factory_target_rpm(0, false));
+            self.gpu_canvas.lead_in_factory_rpm = Some(t.factory_target_rpm(0, true));
+            self.cpu_canvas.discrete_headroom = None;
+            self.gpu_canvas.discrete_headroom = None;
+            let restrict =
+                self.fan_method == FanControlMethod::Software && t.layout.uses_factory_boost();
+            self.cpu_canvas.restrict_below_factory = restrict;
+            self.gpu_canvas.restrict_below_factory = restrict;
+            // Replace the initial placeholder 0 RPM software curve once a verified factory
+            // table arrives, without overwriting any user-authored 0 RPM curve later.
+            let is_placeholder_zero = self.fan_method == FanControlMethod::Software
+                && !self.default_curve_hydrated
+                && self.cpu_canvas.points.iter().all(|p| p.value == 0)
+                && self.gpu_canvas.points.iter().all(|p| p.value == 0);
+            if is_placeholder_zero {
+                let defaults = create_default_software_cooling_points(Some(t), capabilities);
+                if defaults
+                    .iter()
+                    .any(|p| p.cpu_target_rpm.unwrap_or(0) > 0 || p.gpu_target_rpm.unwrap_or(0) > 0)
+                {
+                    self.cpu_canvas.points = software_points_to_graph_points(&defaults, false);
+                    self.gpu_canvas.points = software_points_to_graph_points(&defaults, true);
+                    self.default_curve_hydrated = true;
+                }
+            }
+        } else if self.rom_curve.is_none() {
+            self.cpu_canvas.factory_points.clear();
+            self.gpu_canvas.factory_points.clear();
+            self.cpu_canvas.lead_in_factory_rpm = None;
+            self.gpu_canvas.lead_in_factory_rpm = None;
+            self.cpu_canvas.discrete_headroom = None;
+            self.gpu_canvas.discrete_headroom = None;
+            self.cpu_canvas.restrict_below_factory = false;
+            self.gpu_canvas.restrict_below_factory = false;
+        }
+    }
+
+    /// Hydrates factory reference tables across all 5 power modes so the dashed
+    /// factory overlay on the main graph renders the active mode's exact curve.
+    pub fn set_factory_tables_by_mode(
+        &mut self,
+        tables: [Option<FactoryFanTable>; 5],
+        capabilities: Option<&FanHardwareCapabilities>,
+    ) {
+        let active_idx = power_mode_to_index(self.selected_mode);
+        let active_table = tables.get(active_idx).and_then(|t| t.clone());
+        self.factory_tables_by_mode = tables;
+        self.set_factory_table(active_table.as_ref(), capabilities);
+    }
+
+    /// Hydrates Compal ROM-only reference curve + 10%-headroom discrete quantization
+    /// (`PHN16-72` & `PT314-51s`). Points cannot be dragged below the ROM curve and
+    /// strictly snap to achievable 10% headroom increments.
+    pub fn set_rom_curve(&mut self, rom: Option<&CompalFanCurve>) {
+        self.rom_curve = rom.cloned();
+        if self.factory_table.is_some() {
+            return;
+        }
+        if let Some(rom) = rom {
+            self.supports_software_curve = true;
+            self.supports_native_ec = false;
+            self.fan_method = FanControlMethod::Software;
+            let max_cpu = rom.max_rpm(false).max(1000);
+            let max_gpu = rom.max_rpm(true).max(1000);
+            self.set_factory_points(
+                rom_factory_points(rom, false),
+                rom_factory_points(rom, true),
+                Some(max_cpu),
+                Some(max_gpu),
+            );
+            self.cpu_canvas.lead_in_factory_rpm = Some(0);
+            self.gpu_canvas.lead_in_factory_rpm = Some(0);
+            self.cpu_canvas.discrete_headroom = Some(discrete_headroom_from_rom(rom, false));
+            self.gpu_canvas.discrete_headroom = Some(discrete_headroom_from_rom(rom, true));
+            self.cpu_canvas.restrict_below_factory = true;
+            self.gpu_canvas.restrict_below_factory = true;
+            self.select_fan_method_silent(FanControlMethod::Software);
+            let is_placeholder_zero = !self.default_curve_hydrated
+                && self.cpu_canvas.points.iter().all(|p| p.value == 0)
+                && self.gpu_canvas.points.iter().all(|p| p.value == 0);
+            if is_placeholder_zero {
+                self.cpu_canvas.points = rom_default_graph_points(rom, false);
+                self.gpu_canvas.points = rom_default_graph_points(rom, true);
+                self.default_curve_hydrated = true;
+            }
+        } else {
+            self.cpu_canvas.factory_points.clear();
+            self.gpu_canvas.factory_points.clear();
+            self.cpu_canvas.lead_in_factory_rpm = None;
+            self.gpu_canvas.lead_in_factory_rpm = None;
+            self.cpu_canvas.discrete_headroom = None;
+            self.gpu_canvas.discrete_headroom = None;
+            self.cpu_canvas.restrict_below_factory = false;
+            self.gpu_canvas.restrict_below_factory = false;
+        }
+    }
+
+    /// Hydrates Compal ROM reference curves across all 5 power modes.
+    pub fn set_rom_curves_by_mode(&mut self, curves: [Option<CompalFanCurve>; 5]) {
+        let active_idx = power_mode_to_index(self.selected_mode);
+        let active_rom = curves.get(active_idx).and_then(|c| c.clone());
+        self.rom_curves_by_mode = curves;
+        self.set_rom_curve(active_rom.as_ref());
+    }
+
+    fn software_points(
+        &self,
+        fan: &preysense_config::schema::ModeFanProfile,
+    ) -> [Vec<FanGraphPoint>; 2] {
+        if let Some(table) = fan.software_curve.as_ref()
+            && let Ok(points) = preysense_config::schema::unpack_software_curve(table)
+            && !points.is_empty()
+        {
+            if let Some(rom) = self.rom_curve.as_ref()
+                && self.factory_table.is_none()
+            {
+                return [false, true].map(|gpu| {
+                    points
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| {
+                            let temp = i32::from(if gpu { p.gpu_temp_c } else { p.cpu_temp_c });
+                            let boost = match if gpu {
+                                p.gpu_target_rpm
+                            } else {
+                                p.cpu_target_rpm
+                            } {
+                                Some(rpm) => {
+                                    rom.estimate_boost_percent_at_temp(temp, i32::from(rpm), gpu)
+                                }
+                                None => {
+                                    let raw = if gpu {
+                                        p.gpu_cooling_percent.unwrap_or(p.cooling_percent)
+                                    } else {
+                                        p.cooling_percent
+                                    };
+                                    (i32::from(raw).clamp(0, 100) / 10) * 10
+                                }
+                            };
+                            let rpm = rom.estimate_target_rpm_at_temp(temp, boost, gpu);
+                            FanGraphPoint::software(i as i32, temp, rpm)
+                        })
+                        .collect()
+                });
+            }
+            if points
+                .iter()
+                .all(|p| p.cpu_target_rpm.is_some() && p.gpu_target_rpm.is_some())
+            {
+                return [false, true].map(|gpu| {
+                    points
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| {
+                            let (temp, rpm) = if gpu {
+                                (p.gpu_temp_c, p.gpu_target_rpm)
+                            } else {
+                                (p.cpu_temp_c, p.cpu_target_rpm)
+                            };
+                            FanGraphPoint::software(
+                                i as i32,
+                                i32::from(temp),
+                                i32::from(rpm.unwrap()),
+                            )
+                        })
+                        .collect()
+                });
+            }
+            if let Some(factory) = self.factory_table.as_ref() {
+                return [false, true].map(|gpu| {
+                    points
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| {
+                            let temp = i32::from(if gpu { p.gpu_temp_c } else { p.cpu_temp_c });
+                            let demand = i32::from(if gpu {
+                                p.gpu_cooling_percent.unwrap_or(p.cooling_percent)
+                            } else {
+                                p.cooling_percent
+                            });
+                            let rpm = factory.estimate_target_rpm_at_temp(temp, demand, gpu);
+                            FanGraphPoint::software(i as i32, temp, rpm)
+                        })
+                        .collect()
+                });
+            }
+        }
+        if let Some(rom) = self.rom_curve.as_ref()
+            && self.factory_table.is_none()
+        {
+            return [
+                rom_default_graph_points(rom, false),
+                rom_default_graph_points(rom, true),
+            ];
+        }
+        let defaults = create_default_software_cooling_points(
+            self.factory_table.as_ref(),
+            self.factory_capabilities.as_ref(),
+        );
+        [false, true].map(|gpu| software_points_to_graph_points(&defaults, gpu))
+    }
+
+    fn firmware_points(&self) -> [Vec<FanGraphPoint>; 2] {
+        [false, true].map(|gpu| {
+            let mut points = match &self.firmware_draft {
+                Some(table) => factory_points_from_table(table, gpu),
+                None if gpu => self.gpu_canvas.factory_points.clone(),
+                None => self.cpu_canvas.factory_points.clone(),
+            };
+            if let Some(first) = points.first_mut().filter(|p| p.stage == 0) {
+                *first = FanGraphPoint::firmware_lead_in(first.value);
+            }
+            points
+        })
+    }
+
+    /// Replace both drafts so no edit can leak across performance modes.
+    pub(crate) fn load_profile_points(&mut self, fan: &preysense_config::schema::ModeFanProfile) {
+        self.other_curve = None;
+        self.firmware_draft = self.firmware_table(fan.native_stages.as_ref());
+        if !self.curve_editor_supported() {
+            return;
+        }
+        let mut software = self
+            .supports_software_curve
+            .then(|| self.software_points(fan));
+        let mut firmware = self.supports_native_ec.then(|| self.firmware_points());
+        let active = match self.fan_method {
+            FanControlMethod::Software => software.take(),
+            FanControlMethod::NativeEc => firmware.take(),
+        };
+        if let Some(points) = active {
+            [self.cpu_canvas.points, self.gpu_canvas.points] = points;
+            self.other_curve = software.or(firmware);
+            self.default_curve_hydrated = self.factory_table.is_some() || self.rom_curve.is_some();
+            self.select_fan_method_silent(self.fan_method);
+        }
+    }
+
+    pub fn reset_to_factory_defaults(&mut self) {
+        self.load_profile_points(&Default::default());
+        if !self.curve_editor_supported() {
+            self.cpu_boost_slider.set_value_from_code(0.0);
+            self.gpu_boost_slider.set_value_from_code(0.0);
+            return;
+        }
+        self.hysteresis_slider
+            .set_value_from_code(f64::from(CoreFanCurveProfile::DEFAULT_HYSTERESIS_CELSIUS));
+        self.response_slider.set_value_from_code(1.0);
+    }
+
+    pub fn response_label(&self, ctx: &HwViewContext) -> &'static str {
+        Self::response_label_for(self.response_slider.draft_value.round() as i32, ctx)
+    }
+
+    fn response_label_for(index: i32, ctx: &HwViewContext) -> &'static str {
+        match index {
+            0 => ctx.tr(StringKey::Fan_Response_Fast),
+            2 => ctx.tr(StringKey::Fan_Response_Smooth),
+            _ => ctx.tr(StringKey::Balanced),
+        }
     }
 
     pub fn active_canvas(&self) -> &FanCurveCanvas {
@@ -281,26 +1247,18 @@ impl FanCurveView {
             FanControlMethod::Software => self.supports_software_curve,
             FanControlMethod::NativeEc => self.supports_native_ec,
         };
-        if !supported {
+        if !supported || self.fan_method == method {
             return;
         }
-        self.fan_method = method;
-        let canvas_mode = match method {
-            FanControlMethod::Software => FanCurveMode::Software {
-                use_rpm: true,
-                linear: true,
-            },
-            FanControlMethod::NativeEc => FanCurveMode::Firmware,
-        };
-        for canvas in [&mut self.cpu_canvas, &mut self.gpu_canvas] {
-            if let Some(first) = canvas.points.iter_mut().find(|point| point.stage == 0) {
-                first.is_lead_in = method == FanControlMethod::NativeEc;
-            }
-        }
-        self.cpu_canvas.mode = canvas_mode;
-        self.gpu_canvas.mode = canvas_mode;
-        self.cpu_canvas.restrict_below_factory = method == FanControlMethod::Software;
-        self.gpu_canvas.restrict_below_factory = method == FanControlMethod::Software;
+        let [cpu, gpu] = self.other_curve.take().unwrap_or_else(|| match method {
+            FanControlMethod::Software => self.software_points(&Default::default()),
+            FanControlMethod::NativeEc => self.firmware_points(),
+        });
+        self.other_curve = Some([
+            std::mem::replace(&mut self.cpu_canvas.points, cpu),
+            std::mem::replace(&mut self.gpu_canvas.points, gpu),
+        ]);
+        self.select_fan_method_silent(method);
         self.pending_actions
             .push(HwViewAction::SelectFanMethod(method));
     }
@@ -314,7 +1272,7 @@ impl FanCurveView {
     }
 
     pub fn open_advanced_stage_editor(&mut self) {
-        if !self.supports_native_ec || self.fan_method != FanControlMethod::NativeEc {
+        if !self.show_advanced_editor() {
             return;
         }
         self.pending_actions
@@ -350,26 +1308,37 @@ impl FanCurveView {
             return false;
         }
         let t = temp.clamp(min, max);
-        let value = match (left, right) {
-            (Some(a), Some(b)) => {
-                let fraction =
-                    (t - a.temperature_c) as f64 / (b.temperature_c - a.temperature_c) as f64;
-                (a.value as f64 + fraction * (b.value - a.value) as f64).round() as i32
+        let value = if let Some(table) = &other.discrete_headroom {
+            table.evaluate_curve_rpm(&other.points, t)
+        } else {
+            match (left, right) {
+                (Some(a), Some(b)) => {
+                    let fraction =
+                        (t - a.temperature_c) as f64 / (b.temperature_c - a.temperature_c) as f64;
+                    (a.value as f64 + fraction * (b.value - a.value) as f64).round() as i32
+                }
+                (Some(p), None) | (None, Some(p)) => p.value,
+                (None, None) => 0,
             }
-            (Some(p), None) | (None, Some(p)) => p.value,
-            (None, None) => 0,
         };
         if !active.add_software_point(temp, rpm.max(0)) {
             return false;
         }
         other.add_software_point(t, value);
+        active.selected_stage = Some(i as i32);
         other.selected_stage = None;
         true
     }
 
     pub fn remove_point(&mut self, stage: i32) -> bool {
         if self.fan_method == FanControlMethod::NativeEc {
-            return (1..=10).contains(&stage) && self.active_canvas_mut().remove_point(stage);
+            if !(1..=10).contains(&stage) || !self.active_canvas_mut().remove_point(stage) {
+                return false;
+            }
+            for (i, point) in self.active_canvas_mut().points.iter_mut().enumerate() {
+                point.stage = i as i32;
+            }
+            return true;
         }
         let (active, other) = self.paired_canvases();
         if !other.can_remove || active.points.len() != other.points.len() {
@@ -393,26 +1362,50 @@ impl FanCurveView {
     }
 
     pub fn click_reset(&mut self) {
+        self.reset_to_factory_defaults();
         self.pending_actions
             .push(HwViewAction::ResetFanProfile(self.selected_mode));
     }
 
     pub fn click_save(&mut self) {
         let curves = self.supports_software_curve || self.supports_native_ec;
-        let cpu_curve = self
-            .cpu_canvas
-            .points
-            .iter()
-            .filter(|p| curves && self.cpu_canvas.is_plottable(p))
-            .map(|p| (p.temperature_c, p.value.max(0)))
-            .collect();
-        let gpu_curve = self
-            .gpu_canvas
-            .points
-            .iter()
-            .filter(|p| curves && self.gpu_canvas.is_plottable(p))
-            .map(|p| (p.temperature_c, p.value.max(0)))
-            .collect();
+        let (cpu_curve, gpu_curve) = if curves
+            && self.fan_method == FanControlMethod::Software
+            && self.cpu_canvas.points.len() == self.gpu_canvas.points.len()
+        {
+            // Software rows are stored as CPU/GPU pairs, so keep both sides together
+            // even when one temperature lies beyond the plotted range.
+            self.cpu_canvas
+                .points
+                .iter()
+                .zip(&self.gpu_canvas.points)
+                .filter(|(cpu, gpu)| {
+                    (0..=125).contains(&cpu.temperature_c) && (0..=125).contains(&gpu.temperature_c)
+                })
+                .map(|(cpu, gpu)| {
+                    (
+                        (cpu.temperature_c, cpu.value.max(0)),
+                        (gpu.temperature_c, gpu.value.max(0)),
+                    )
+                })
+                .unzip()
+        } else {
+            let cpu_curve = self
+                .cpu_canvas
+                .points
+                .iter()
+                .filter(|p| curves && self.cpu_canvas.is_plottable(p))
+                .map(|p| (p.temperature_c, p.value.max(0)))
+                .collect();
+            let gpu_curve = self
+                .gpu_canvas
+                .points
+                .iter()
+                .filter(|p| curves && self.gpu_canvas.is_plottable(p))
+                .map(|p| (p.temperature_c, p.value.max(0)))
+                .collect();
+            (cpu_curve, gpu_curve)
+        };
         self.pending_actions.push(HwViewAction::SaveFanProfile {
             mode: self.selected_mode,
             fan_mode: self.fan_mode,
@@ -421,6 +1414,11 @@ impl FanCurveView {
             gpu_boost_pct: self.gpu_boost_slider.draft_value.round() as u8,
             cpu_curve,
             gpu_curve,
+            native_stages: if self.fan_mode == FanControlMode::Custom {
+                self.packed_firmware_draft()
+            } else {
+                None
+            },
             hysteresis_c: self.hysteresis_slider.draft_value.round() as u8,
             response_level: self.response_slider.draft_value.round() as u8,
         });
@@ -433,50 +1431,144 @@ impl FanCurveView {
         save.automation_id = "Fans.SaveButton".to_string();
         let mut buttons = vec![reset, save];
         for (i, button) in buttons.iter_mut().enumerate() {
-            button.state.disabled = !ctx.can_write_hardware;
-            button.state.hovered = self.hover == Some(FanHit::Footer(i));
-            button.state.pressed = self.pressed == Some(FanHit::Footer(i));
+            let disabled = !ctx.can_write_hardware;
+            button.state.disabled = disabled;
+            button.state.hovered = !disabled && self.hover == Some(FanHit::Footer(i));
+            button.state.pressed = !disabled && self.pressed == Some(FanHit::Footer(i));
         }
         WindowFooterSurface { buttons }
     }
 
-    const TOP_CARD_HEIGHT: f32 = 2.0 * SpacingTokens::CARD_PADDING + 42.0 + 36.0 + 38.0;
+    const TOP_CARD_HEIGHT: f32 = 2.0 * SpacingTokens::CARD_PADDING + 42.0 + 38.0;
+    const GEAR_GAP: f32 = 10.0;
+    const INLINE_COOLBOOST_GAP: f32 = 10.0;
+    const INLINE_COOLBOOST_HEIGHT: f32 = 28.0;
+    const MUTED_EDITOR_OPACITY: f32 = 0.48;
+
+    fn reveal_for(&self, node_id: u64, expanded: bool, animated: bool) -> f32 {
+        if animated {
+            self.motion.reveal_progress(node_id, expanded)
+        } else if expanded {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    fn show_custom_method_row(&self) -> bool {
+        self.supports_native_ec
+    }
+
+    fn show_software_settings(&self) -> bool {
+        self.supports_software_curve && self.fan_method == FanControlMethod::Software
+    }
+
+    fn inline_coolboost(&self) -> bool {
+        self.embedded && !self.curve_editor_supported() && self.supports_coolboost
+    }
+
+    fn show_fan_settings_card(&self) -> bool {
+        self.show_custom_method_row()
+            || self.show_software_settings()
+            || (self.supports_coolboost && !self.inline_coolboost())
+    }
+
+    pub(super) fn curve_editor_supported(&self) -> bool {
+        self.supports_software_curve || self.supports_native_ec
+    }
+
+    fn editor_interactive(&self) -> bool {
+        self.fan_mode == FanControlMode::Custom
+    }
+
+    fn body_top(&self) -> f32 {
+        if self.embedded { 0.0 } else { Self::BODY_TOP }
+    }
+
+    fn top_card_height(&self) -> f32 {
+        if self.embedded {
+            let coolboost = if self.inline_coolboost() {
+                Self::INLINE_COOLBOOST_GAP + Self::INLINE_COOLBOOST_HEIGHT
+            } else {
+                0.0
+            };
+            SpacingTokens::CARD_PADDING + 22.0 + 8.0 + 38.0 + coolboost + SpacingTokens::CARD_PADDING
+        } else {
+            Self::TOP_CARD_HEIGHT
+        }
+    }
+
+    fn graph_height(&self) -> f32 {
+        if self.embedded { 372.0 } else { 340.0 }
+    }
 
     fn editor_height(&self) -> f32 {
-        let rows = if self.supports_software_curve || self.supports_native_ec {
-            let advanced = self.fan_method == FanControlMethod::NativeEc && self.supports_native_ec;
-            48.0 + 340.0
+        if !self.curve_editor_supported() && !self.editor_interactive() {
+            return 0.0;
+        }
+        let rows = if self.curve_editor_supported() {
+            let advanced = self.show_advanced_editor();
+            48.0 + self.graph_height()
                 + if advanced {
                     8.0 + SpacingTokens::STANDARD_ACTION_HEIGHT
                 } else {
                     0.0
                 }
         } else {
-            134.0 + 30.0
+            22.0 + 30.0 + 8.0 + 22.0 + 30.0
         };
         2.0 * SpacingTokens::CARD_PADDING + rows
     }
 
-    fn factory_reference_card_height(&self) -> f32 {
-        48.0 + if self.factory_reference_expanded {
-            248.0
-        } else {
+    pub(super) fn left_height(&self) -> f32 {
+        let sliders = if self.curve_editor_supported() || !self.editor_interactive() {
             0.0
+        } else {
+            self.editor_height() - SpacingTokens::CARD_PADDING
+        };
+        self.top_card_height() + sliders
+    }
+
+    fn fan_settings_body_height(&self) -> f32 {
+        if !self.show_fan_settings_card() {
+            return 0.0;
         }
+        let mut h = 8.0;
+        if self.show_custom_method_row() {
+            h += 44.0;
+        }
+        if self.show_software_settings() {
+            // Hysteresis (58 DIP) + Fan Response header/track/ticks/labels (78 DIP)
+            h += 58.0 + 78.0;
+        }
+        if self.supports_coolboost {
+            h += 34.0;
+        }
+        h + SpacingTokens::CARD_PADDING
+    }
+
+    fn fan_settings_card_height_for(&self, animated: bool) -> f32 {
+        if !self.show_fan_settings_card() {
+            return 0.0;
+        }
+        let p = self.reveal_for(NODE_FAN_SETTINGS_REVEAL, self.settings_expanded, animated);
+        50.0 + self.fan_settings_body_height() * p
     }
 
     fn fan_settings_card_height(&self) -> f32 {
-        let mut h = 50.0;
-        if self.settings_expanded {
-            h += 130.0;
-            if self.supports_coolboost {
-                h += 36.0;
-            }
-        }
-        h
+        self.fan_settings_card_height_for(false)
     }
 
     pub fn sync_locale(&mut self, ctx: &HwViewContext) {
+        let longest = [
+            StringKey::Fan_Method_Software,
+            StringKey::Fan_Method_NativeEc,
+        ]
+        .into_iter()
+        .map(|key| ctx.tr(key).chars().count())
+        .max()
+        .unwrap_or(0);
+        self.method_switch_width = (148.0 + longest.saturating_sub(8) as f32 * 10.0).min(216.0);
         self.profile_dropdown.selected_index = power_mode_to_index(self.selected_mode);
         self.profile_dropdown.title = ctx.tr(StringKey::Profile_Mode).to_string();
         self.profile_dropdown.items = PowerMode::ALL
@@ -490,50 +1582,194 @@ impl FanCurveView {
     }
 
     fn layout(&self, bounds: DipRect) -> FanLayout {
+        self.layout_for(bounds, false)
+    }
+
+    #[cfg(test)]
+    pub(super) fn graph_rect(&self, bounds: DipRect) -> DipRect {
+        self.layout(bounds).graph
+    }
+
+    fn layout_for(&self, bounds: DipRect, animated: bool) -> FanLayout {
         use FanSlider::*;
+        let slots = self.slots.get();
+        let bounds = slots.map_or(bounds, |s| s.right);
         let viewport = self.viewport(bounds);
         let pad = SpacingTokens::CARD_PADDING;
         let top = standard_content_rect(
             bounds,
             viewport.rect.y - viewport.scroll.scroll_y,
-            Self::TOP_CARD_HEIGHT,
+            self.top_card_height(),
         );
-        let profile = card_row(top, pad, 34.0);
-        let modes = card_row(top, pad + 78.0, 38.0);
+        let profile = if self.embedded {
+            DipRect::ZERO
+        } else {
+            card_row(top, pad, 34.0)
+        };
+        let top = slots.map_or(top, |s| s.controls);
+        let modes = if self.embedded {
+            card_row(top, pad + 22.0 + 8.0, 38.0)
+        } else {
+            card_row(top, self.top_card_height() - pad - 38.0, 38.0)
+        };
+        let inline_coolboost_rect = if self.inline_coolboost() {
+            card_row(
+                top,
+                modes.bottom() - top.y + Self::INLINE_COOLBOOST_GAP,
+                Self::INLINE_COOLBOOST_HEIGHT,
+            )
+        } else {
+            DipRect::ZERO
+        };
         let mut y = top.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
-        let mut section = |visible: bool, height| {
-            if !visible {
+        let mut section = |visible: bool, height: f32| {
+            if !visible || height <= 0.0 {
                 return DipRect::ZERO;
             }
             let card = standard_content_rect(bounds, y, height);
             y = card.bottom() + SpacingTokens::MAIN_SECTION_MARGIN;
             card
         };
-        let custom = self.fan_mode == FanControlMode::Custom;
-        let editor = section(custom, self.editor_height());
-        let sensors = card_row(editor, pad, 38.0);
-        let graph = card_row(editor, pad + 48.0, 340.0);
-        let advanced = card_row(
-            editor,
-            graph.bottom() - editor.y + 8.0,
-            SpacingTokens::STANDARD_ACTION_HEIGHT,
+        let editor = match slots {
+            Some(_) if self.curve_editor_supported() => DipRect::new(
+                bounds.x,
+                viewport.rect.y - viewport.scroll.scroll_y,
+                (bounds.width - SpacingTokens::WINDOW_CONTENT_MARGIN.right).max(0.0),
+                self.editor_height().max(viewport.rect.height),
+            ),
+            Some(_) => DipRect::new(
+                top.x,
+                if self.inline_coolboost() {
+                    inline_coolboost_rect.bottom()
+                } else {
+                    modes.bottom()
+                },
+                top.width,
+                self.editor_height(),
+            ),
+            None => section(true, self.editor_height()),
+        };
+        let embedded_gear_with_tabs =
+            self.embedded && self.curve_editor_supported() && self.show_fan_settings_card();
+        let heading = card_row(top, pad, 22.0);
+        let (sensors, graph) = if self.curve_editor_supported() {
+            let mut sensors = card_row(editor, pad, 38.0);
+            if embedded_gear_with_tabs {
+                sensors.width = (sensors.width - sensors.height - 8.0).max(0.0);
+            }
+            let mut graph = card_row(editor, pad + 48.0, self.graph_height());
+            if self.embedded {
+                // Size the plot itself (excluding RPM and temperature label gutters),
+                // clamped to the available editor height so the X-axis and 0 RPM row never clip.
+                let advanced_reserve = if self.show_advanced_editor() {
+                    8.0 + SpacingTokens::STANDARD_ACTION_HEIGHT
+                } else {
+                    0.0
+                };
+                let max_graph_h = (editor.bottom() - pad - graph.y - advanced_reserve).max(160.0);
+                let plot = self.active_canvas().plot_rect(graph);
+                let desired_h = (graph.height + (plot.width - plot.height)).min(max_graph_h);
+                graph.height = desired_h.max(160.0);
+            }
+            (sensors, graph)
+        } else {
+            (DipRect::ZERO, DipRect::ZERO)
+        };
+        let advanced = if self.curve_editor_supported() {
+            card_row(
+                editor,
+                graph.bottom() - editor.y + 8.0,
+                SpacingTokens::STANDARD_ACTION_HEIGHT,
+            )
+        } else {
+            DipRect::ZERO
+        };
+        let settings = section(
+            self.show_fan_settings_card(),
+            self.fan_settings_card_height_for(animated),
         );
-        let reference = section(
-            self.show_factory_reference,
-            self.factory_reference_card_height(),
+        let gear = if embedded_gear_with_tabs {
+            let gear_size = sensors.height;
+            DipRect::new(sensors.right() + 8.0, sensors.y, gear_size, gear_size)
+        } else {
+            DipRect::ZERO
+        };
+        // The gear sits at the right end of GPU Fan on curve-editor models.
+        let settings_clip = slots.map_or(viewport.rect, |s| s.clip.union(viewport.rect));
+        let settings = if let Some(s) = slots {
+            if self.settings_expanded && self.show_fan_settings_card() {
+                let width = s.controls.width.min(416.0);
+                let height = 40.0 + self.fan_settings_body_height();
+                let below = gear.bottom() + Self::GEAR_GAP;
+                let above = gear.y - height - Self::GEAR_GAP;
+                let y = if below + height <= settings_clip.bottom() {
+                    below
+                } else {
+                    above
+                };
+                let x = gear.right() - width;
+                DipRect::new(
+                    x.clamp(
+                        settings_clip.x + pad,
+                        (settings_clip.right() - pad - width).max(settings_clip.x + pad),
+                    ),
+                    y.clamp(
+                        settings_clip.y,
+                        (settings_clip.bottom() - height).max(settings_clip.y),
+                    ),
+                    width,
+                    height,
+                )
+            } else {
+                DipRect::ZERO
+            }
+        } else {
+            settings
+        };
+        let settings_header = DipRect::new(
+            settings.x,
+            settings.y,
+            settings.width,
+            if self.embedded { 40.0 } else { 50.0 },
         );
-        let reference_header = DipRect::new(reference.x, reference.y, reference.width, 48.0);
-        let reference_modes = card_row(reference, reference_header.height, 38.0);
-        let reference_sensors = card_row(reference, reference_header.height + 44.0, 38.0);
-        let settings = section(true, self.fan_settings_card_height());
-        let settings_header = DipRect::new(settings.x, settings.y, settings.width, 50.0);
-        let sy = settings_header.height + 8.0;
-        let coolboost = card_row(settings, sy + 116.0, 28.0);
+        let mut sy = settings_header.height + 8.0;
+        let (method_row, method_tabs) = if self.show_custom_method_row() {
+            let row = card_row(settings, sy, 34.0);
+            let tabs_w = self.method_switch_width.min(row.width * 0.56).max(128.0);
+            let tabs = DipRect::new(row.right() - tabs_w, row.y, tabs_w, row.height);
+            sy += 44.0;
+            (row, tabs)
+        } else {
+            (DipRect::ZERO, DipRect::ZERO)
+        };
+        let (hyst_track, resp_track, response_labels) = if self.show_software_settings() {
+            let hyst = card_row(settings, sy + 22.0, 30.0);
+            sy += 58.0;
+            let resp = card_row(settings, sy + 22.0, 30.0);
+            let third = resp.width / 3.0;
+            let labels_y = resp.bottom() + 4.0;
+            let labels = [
+                DipRect::new(resp.x, labels_y, third, 18.0),
+                DipRect::new(resp.x + third, labels_y, third, 18.0),
+                DipRect::new(resp.x + third * 2.0, labels_y, third, 18.0),
+            ];
+            sy += 78.0;
+            (hyst, resp, labels)
+        } else {
+            (DipRect::ZERO, DipRect::ZERO, [DipRect::ZERO; 3])
+        };
+        let coolboost = if self.inline_coolboost() {
+            inline_coolboost_rect
+        } else if self.supports_coolboost {
+            card_row(settings, sy, 28.0)
+        } else {
+            DipRect::ZERO
+        };
         let tracks = [
-            (CpuBoost, card_row(editor, pad + 74.0, 30.0)),
-            (GpuBoost, card_row(editor, pad + 134.0, 30.0)),
-            (Hysteresis, card_row(settings, sy + 22.0, 30.0)),
-            (Response, card_row(settings, sy + 80.0, 30.0)),
+            (CpuBoost, card_row(editor, pad + 22.0, 30.0)),
+            (GpuBoost, card_row(editor, pad + 82.0, 30.0)),
+            (Hysteresis, hyst_track),
+            (Response, resp_track),
         ];
         FanLayout {
             viewport,
@@ -544,12 +1780,14 @@ impl FanCurveView {
             sensors,
             graph,
             advanced,
-            reference,
-            reference_header,
-            reference_modes,
-            reference_sensors,
             settings,
+            settings_clip,
             settings_header,
+            gear,
+            heading,
+            method_row,
+            method_tabs,
+            response_labels,
             coolboost,
             tracks,
         }
@@ -557,7 +1795,7 @@ impl FanCurveView {
 
     fn popup(&self, l: &FanLayout) -> DropdownPopup {
         DropdownPopup::new(
-            combo_rect(l.profile, self.profile_dropdown.min_dropdown_width),
+            self.profile_dropdown.combo_rect(l.profile),
             l.viewport.rect,
             PowerMode::ALL.len(),
         )
@@ -597,14 +1835,14 @@ impl FanCurveView {
 
     fn hit(&self, pt: DipPoint, l: &FanLayout, ctx: &HwViewContext) -> Option<FanHit> {
         use FanHit::*;
-        if self.profile_dropdown.popup_open {
+        if !self.embedded && self.profile_dropdown.popup_open {
             return self
                 .popup(l)
                 .hit(pt)
                 .filter(|_| ctx.can_write_hardware)
                 .map(Item);
         }
-        if ctx.can_write_hardware && l.viewport.footer.contains(pt) {
+        if !self.embedded && ctx.can_write_hardware && l.viewport.footer.contains(pt) {
             return self
                 .footer_surface(ctx)
                 .action_rects(l.viewport.footer)
@@ -612,28 +1850,43 @@ impl FanCurveView {
                 .position(|r| r.contains(pt))
                 .map(Footer);
         }
-        if !l.viewport.rect.contains(pt) {
+        if let Some(slots) = self.slots.get() {
+            let gear_clip = if self.curve_editor_supported() {
+                l.viewport.rect
+            } else {
+                slots.clip
+            };
+            if self.show_fan_settings_card() && gear_clip.contains(pt) && l.gear.contains(pt) {
+                return Some(Settings);
+            }
+            if self.settings_expanded {
+                if !l.settings_clip.contains(pt)
+                    || !l.settings.contains(pt)
+                    || !ctx.can_write_hardware
+                {
+                    return None;
+                }
+                return self.hit_settings(pt, l);
+            }
+            if !slots.contains(pt)
+                && !(self.curve_editor_supported() && l.viewport.rect.contains(pt))
+            {
+                return None;
+            }
+        } else if !l.viewport.rect.contains(pt) {
             return None;
         }
         let sensor =
             |row| segment_at(row, 2, pt).map(|i| [FanSensorTab::Cpu, FanSensorTab::Gpu][i]);
-        if self.show_factory_reference {
-            if l.reference_header.contains(pt) {
-                return Some(Reference);
-            }
-            if self.factory_reference_expanded {
-                if let Some(i) = segment_at(l.reference_modes, PowerMode::ALL.len(), pt) {
-                    return Some(ReferenceMode(PowerMode::ALL[i]));
-                }
-                if let Some(tab) = sensor(l.reference_sensors) {
-                    return Some(ReferenceSensor(tab));
-                }
-            }
-        }
-        if l.settings_header.contains(pt) {
+        if !self.embedded
+            && self.show_fan_settings_card()
+            && l.settings.contains(pt)
+            && l.settings_header.contains(pt)
+        {
             return Some(Settings);
         }
-        if self.fan_mode == FanControlMode::Custom
+        if self.editor_interactive()
+            && self.curve_editor_supported()
             && let Some(tab) = sensor(l.sensors)
         {
             return Some(Sensor(tab));
@@ -641,8 +1894,9 @@ impl FanCurveView {
         if !ctx.can_write_hardware {
             return None;
         }
-        if !self.profile_dropdown.state.disabled
-            && combo_rect(l.profile, self.profile_dropdown.min_dropdown_width).contains(pt)
+        if !self.embedded
+            && !self.profile_dropdown.state.disabled
+            && self.profile_dropdown.combo_rect(l.profile).contains(pt)
         {
             return Some(Profile);
         }
@@ -655,30 +1909,78 @@ impl FanCurveView {
                 ][i],
             ));
         }
+        if self.inline_coolboost() && switch_rect(l.coolboost).contains(pt) {
+            return Some(CoolBoost);
+        }
         if self.graph_editable() {
             if l.graph.contains(pt) {
                 return Some(Graph);
             }
-            if self.fan_method == FanControlMethod::NativeEc && l.advanced.contains(pt) {
+            if self.show_advanced_editor() && l.advanced.contains(pt) {
                 return Some(Advanced);
             }
         }
-        if self.settings_expanded
-            && self.supports_coolboost
-            && switch_rect(l.coolboost).contains(pt)
-        {
-            return Some(CoolBoost);
+        if self.settings_expanded && l.settings.contains(pt) {
+            return self.hit_settings(pt, l);
         }
         l.tracks
             .iter()
-            .find(|(id, r)| r.contains(pt) && self.slider_enabled(*id))
+            .find(|(id, r)| {
+                matches!(id, FanSlider::CpuBoost | FanSlider::GpuBoost)
+                    && r.contains(pt)
+                    && self.slider_enabled(*id)
+            })
+            .map(|(id, _)| Slider(*id))
+    }
+
+    fn hit_settings(&self, pt: DipPoint, l: &FanLayout) -> Option<FanHit> {
+        use FanHit::*;
+        {
+            if self.show_custom_method_row()
+                && self.supports_software_curve
+                && l.method_tabs.contains(pt)
+            {
+                let method = if pt.x < l.method_tabs.center_x() {
+                    FanControlMethod::Software
+                } else {
+                    FanControlMethod::NativeEc
+                };
+                let supported = match method {
+                    FanControlMethod::Software => self.supports_software_curve,
+                    FanControlMethod::NativeEc => self.supports_native_ec,
+                };
+                if supported {
+                    return Some(Method(method));
+                }
+            }
+            if self.slider_enabled(FanSlider::Response)
+                && let Some(stop) = l.response_labels.iter().position(|r| r.contains(pt))
+            {
+                return Some(ResponseStop(stop as u8));
+            }
+            if self.supports_coolboost && switch_rect(l.coolboost).contains(pt) {
+                return Some(CoolBoost);
+            }
+        }
+        l.tracks
+            .iter()
+            .find(|(id, r)| {
+                r.contains(pt)
+                    && self.slider_enabled(*id)
+                    && matches!(id, FanSlider::Hysteresis | FanSlider::Response)
+            })
             .map(|(id, _)| Slider(*id))
     }
 
     fn activate(&mut self, hit: FanHit) {
         use FanHit::*;
+        let now = Instant::now();
         match hit {
-            Profile => self.profile_dropdown.popup_open = true,
+            Profile => {
+                self.profile_dropdown.popup_open = true;
+                self.motion
+                    .trigger_popup_open(NODE_PROFILE_POPUP, true, now);
+            }
             Item(i) => {
                 self.profile_dropdown.popup_open = false;
                 if self.selected_mode != PowerMode::ALL[i] {
@@ -692,10 +1994,31 @@ impl FanCurveView {
             }
             Sensor(tab) => self.sensor_tab = tab,
             Advanced => self.open_advanced_stage_editor(),
-            Reference => self.factory_reference_expanded = !self.factory_reference_expanded,
-            ReferenceMode(mode) => self.factory_reference_mode = mode,
-            ReferenceSensor(tab) => self.factory_reference_tab = tab,
-            Settings => self.settings_expanded = !self.settings_expanded,
+            Settings => {
+                self.settings_expanded = !self.settings_expanded;
+                if self.embedded {
+                    return;
+                }
+                self.motion.trigger_content_reveal(
+                    NODE_FAN_SETTINGS_REVEAL,
+                    self.settings_expanded,
+                    now,
+                );
+            }
+            Method(method) => {
+                if self.fan_method != method {
+                    self.select_fan_method(method);
+                }
+            }
+            ResponseStop(stop) => {
+                let clamped = stop.min(2);
+                let prev = self.response_slider.committed_value.round() as u8;
+                self.response_slider.set_value_from_code(f64::from(clamped));
+                if clamped != prev {
+                    self.pending_actions
+                        .push(HwViewAction::SetFanResponseLevel(clamped));
+                }
+            }
             CoolBoost => {
                 self.coolboost_enabled = !self.coolboost_enabled;
                 self.pending_actions
@@ -708,42 +2031,106 @@ impl FanCurveView {
     }
 
     fn graph_press(&mut self, graph: DipRect, pt: DipPoint) {
+        let snap = super::common::is_shift_held();
+        let prev_sel = self.active_canvas().selected_stage;
+        let prev_hover = self.active_canvas().hover_stage;
         let canvas = self.active_canvas_mut();
         if canvas.begin_drag(graph, pt) {
-            self.drag_start = canvas
+            self.graph_drag = canvas
                 .points
                 .iter()
                 .find(|p| Some(p.stage) == canvas.selected_stage)
-                .copied();
+                .map(|&start| GraphDrag {
+                    start,
+                    graph,
+                    origin: pt,
+                    last: pt,
+                    moved: false,
+                    snap,
+                });
+            let (c, motion, base) = match self.sensor_tab {
+                FanSensorTab::Cpu => (&self.cpu_canvas, &mut self.motion, NODE_FAN_HANDLE_CPU_BASE),
+                FanSensorTab::Gpu => (&self.gpu_canvas, &mut self.motion, NODE_FAN_HANDLE_GPU_BASE),
+            };
+            c.sync_handle_motion(
+                motion,
+                base,
+                prev_sel,
+                prev_hover,
+                Instant::now(),
+            );
             self.last_click = None;
             return;
         }
+        let next_sel = self.active_canvas().selected_stage;
+        if next_sel != prev_sel {
+            let (c, motion, base) = match self.sensor_tab {
+                FanSensorTab::Cpu => (&self.cpu_canvas, &mut self.motion, NODE_FAN_HANDLE_CPU_BASE),
+                FanSensorTab::Gpu => (&self.gpu_canvas, &mut self.motion, NODE_FAN_HANDLE_GPU_BASE),
+            };
+            c.sync_handle_motion(
+                motion,
+                base,
+                prev_sel,
+                prev_hover,
+                Instant::now(),
+            );
+        }
+        let canvas = self.active_canvas_mut();
         let plot = canvas.plot_rect(graph);
         if canvas.mode == FanCurveMode::Firmware || !plot.contains(pt) {
             self.last_click = None;
             return;
         }
-        let temp = canvas.x_to_temp(plot, pt.x);
-        let value = ((plot.bottom() - pt.y) / plot.height * canvas.max_y() as f32).round() as i32;
         if let Some((last, origin)) = self.last_click.take()
             && last.elapsed().as_millis() <= 500
             && (origin.x - pt.x).abs() <= 4.0
             && (origin.y - pt.y).abs() <= 4.0
         {
+            let canvas = self.active_canvas();
+            let (temp, value) = canvas.insertion_point(canvas.x_to_temp(plot, pt.x), snap);
             self.add_software_point(temp, value);
         } else {
             self.last_click = Some((Instant::now(), pt));
         }
     }
 
+    fn drag_graph(&mut self, pt: DipPoint) -> bool {
+        let Some(drag) = &mut self.graph_drag else {
+            return false;
+        };
+        drag.last = pt;
+        drag.moved |= (pt.x - drag.origin.x).abs() >= 4.0 || (pt.y - drag.origin.y).abs() >= 4.0;
+        if !drag.moved {
+            return false;
+        }
+        let (graph, snap) = (drag.graph, drag.snap);
+        self.active_canvas_mut().drag_to(graph, pt, snap).is_some()
+    }
+
+    fn change_snap(&mut self, snap: bool, ctx: &HwViewContext) -> bool {
+        if !ctx.can_write_hardware || !self.graph_editable() {
+            return false;
+        }
+        let Some(drag) = &mut self.graph_drag else {
+            return false;
+        };
+        if drag.snap == snap {
+            return false;
+        }
+        drag.snap = snap;
+        let last = drag.last;
+        self.drag_graph(last)
+    }
+
     fn cancel_press(&mut self) {
         match self.pressed.take() {
             Some(FanHit::Slider(id)) => {
                 let slider = self.slider_mut(id);
-                cancel_slider(slider);
+                slider.cancel_drag();
             }
             Some(FanHit::Graph) => {
-                if let Some(start) = self.drag_start.take()
+                if let Some(GraphDrag { start, .. }) = self.graph_drag.take()
                     && let Some(point) = self
                         .active_canvas_mut()
                         .points
@@ -761,18 +2148,212 @@ impl FanCurveView {
     const BODY_TOP: f32 = SpacingTokens::TITLE_BAR_HEIGHT + 8.0;
 
     fn body_height(&self) -> f32 {
-        let mut h = Self::TOP_CARD_HEIGHT + SpacingTokens::MAIN_SECTION_MARGIN;
-        if self.fan_mode == FanControlMode::Custom {
-            h += self.editor_height() + SpacingTokens::MAIN_SECTION_MARGIN;
+        if self.embedded {
+            return self.editor_height();
         }
-        if self.show_factory_reference {
-            h += self.factory_reference_card_height() + SpacingTokens::MAIN_SECTION_MARGIN;
+        let mut h = self.top_card_height();
+        h += SpacingTokens::MAIN_SECTION_MARGIN + self.editor_height();
+        if self.show_fan_settings_card() {
+            h += SpacingTokens::MAIN_SECTION_MARGIN + self.fan_settings_card_height();
         }
-        h + self.fan_settings_card_height()
+        h
+    }
+
+    fn draw_coolboost_switch(
+        &self,
+        canvas: &mut Canvas<'_>,
+        rect: DipRect,
+        ctx: &HwViewContext,
+        state: InteractionState,
+    ) -> Result<(), RenderError> {
+        let sw = SettingSwitchRow {
+            title: ctx.tr(StringKey::CoolBoost).to_string(),
+            icon_key: None,
+            warning_tooltip: None,
+            switch: RectangularSwitch {
+                checked: self.coolboost_enabled,
+                on_text: None,
+                off_text: None,
+                state,
+                automation_id: "Fans.CoolBoostSwitch".to_string(),
+            },
+        };
+        sw.draw_with_motion(
+            canvas,
+            rect,
+            &ctx.theme,
+            ctx.locale_code(),
+            &self.motion,
+            NODE_FAN_COOLBOOST_SW,
+        )
     }
 
     fn viewport(&self, bounds: DipRect) -> EditorViewport {
-        EditorViewport::new(bounds, Self::BODY_TOP, self.body_height(), self.scroll_y)
+        EditorViewport::new(bounds, self.body_top(), self.body_height(), self.scroll_y)
+    }
+
+    fn method_switch(&self, hover: Option<FanHit>, ctx: &HwViewContext) -> RectangularSwitch {
+        RectangularSwitch {
+            off_text: Some(ctx.tr(StringKey::Fan_Method_Software).to_owned()),
+            on_text: Some(ctx.tr(StringKey::Fan_Method_NativeEc).to_owned()),
+            checked: self.fan_method == FanControlMethod::NativeEc,
+            state: InteractionState {
+                hovered: matches!(hover, Some(FanHit::Method(_))),
+                pressed: matches!(self.pressed, Some(FanHit::Method(_))),
+                disabled: !ctx.can_write_hardware
+                    || !self.supports_software_curve
+                    || !self.supports_native_ec,
+                keyboard_focused: false,
+            },
+            automation_id: "Fans.CustomMethod".into(),
+        }
+    }
+
+    fn animate_hover_change(
+        &mut self,
+        prev: Option<FanHit>,
+        next: Option<FanHit>,
+        ctx: &HwViewContext,
+    ) {
+        let now = Instant::now();
+        for hit in [prev, next].into_iter().flatten() {
+            let st = |h: Option<FanHit>, dis: bool| InteractionState {
+                hovered: !dis && h == Some(hit),
+                pressed: !dis && self.pressed == Some(hit),
+                disabled: dis,
+                keyboard_focused: false,
+            };
+            match hit {
+                FanHit::Profile if !self.embedded => {
+                    let dis = !ctx.can_write_hardware || self.profile_dropdown.state.disabled;
+                    let mut dd = self.profile_dropdown.clone();
+                    dd.state = st(next, dis);
+                    dd.animate_interaction(
+                        &mut self.motion,
+                        NODE_FAN_PROFILE_COMBO,
+                        st(prev, dis),
+                        &ctx.theme,
+                        now,
+                    );
+                }
+                FanHit::Mode(mode) => {
+                    let i = match mode {
+                        FanControlMode::Auto => 0,
+                        FanControlMode::Max => 1,
+                        FanControlMode::Custom => 2,
+                    };
+                    let dis = !ctx.can_write_hardware;
+                    let mut tabs = SegmentedTabs::new(vec![String::new(); 3]);
+                    tabs.selected_index = match self.fan_mode {
+                        FanControlMode::Auto => 0,
+                        FanControlMode::Max => 1,
+                        FanControlMode::Custom => 2,
+                    };
+                    tabs.states = [
+                        FanControlMode::Auto,
+                        FanControlMode::Max,
+                        FanControlMode::Custom,
+                    ]
+                    .map(|m| InteractionState {
+                        hovered: !dis && next == Some(FanHit::Mode(m)),
+                        pressed: !dis && self.pressed == Some(FanHit::Mode(m)),
+                        disabled: dis,
+                        keyboard_focused: false,
+                    })
+                    .to_vec();
+                    tabs.animate_segment_interaction(
+                        &mut self.motion,
+                        NODE_FAN_MODE_TABS,
+                        i,
+                        st(prev, dis),
+                        &ctx.theme,
+                        now,
+                    );
+                }
+                FanHit::Sensor(tab) => {
+                    let i = usize::from(tab == FanSensorTab::Gpu);
+                    let dis = !self.editor_interactive() || !ctx.can_write_hardware;
+                    let sw = LabeledTabSwitcher {
+                        left_text: String::new(),
+                        right_text: String::new(),
+                        left_icon: None,
+                        right_icon: None,
+                        selected_index: usize::from(self.sensor_tab == FanSensorTab::Gpu),
+                        left_state: InteractionState {
+                            hovered: !dis && next == Some(FanHit::Sensor(FanSensorTab::Cpu)),
+                            pressed: !dis
+                                && self.pressed == Some(FanHit::Sensor(FanSensorTab::Cpu)),
+                            disabled: dis,
+                            keyboard_focused: false,
+                        },
+                        right_state: InteractionState {
+                            hovered: !dis && next == Some(FanHit::Sensor(FanSensorTab::Gpu)),
+                            pressed: !dis
+                                && self.pressed == Some(FanHit::Sensor(FanSensorTab::Gpu)),
+                            disabled: dis,
+                            keyboard_focused: false,
+                        },
+                    };
+                    sw.animate_segment_interaction(
+                        &mut self.motion,
+                        NODE_FAN_SENSOR_TABS,
+                        i,
+                        st(prev, dis),
+                        &ctx.theme,
+                        now,
+                    );
+                }
+                FanHit::Method(_) => {
+                    // The two click targets share a single labeled track.
+                    let was_inside = matches!(prev, Some(FanHit::Method(_)));
+                    let inside = matches!(next, Some(FanHit::Method(_)));
+                    if was_inside == inside {
+                        continue;
+                    }
+                    let sw = self.method_switch(next, ctx);
+                    let before = InteractionState {
+                        hovered: was_inside,
+                        ..sw.state
+                    };
+                    if self.embedded {
+                        let from = sw.target_popup_track_bg(sw.checked, before, &ctx.theme);
+                        let to = sw.target_popup_track_bg(sw.checked, sw.state, &ctx.theme);
+                        if from != to {
+                            self.motion
+                                .trigger_hover_color(NODE_FAN_METHOD_SW, from, to, now);
+                        }
+                    } else {
+                        sw.animate_interaction(
+                            &mut self.motion,
+                            NODE_FAN_METHOD_SW,
+                            sw.checked,
+                            before,
+                            &ctx.theme,
+                            now,
+                        );
+                    }
+                }
+                FanHit::CoolBoost => {
+                    let dis = !ctx.can_write_hardware;
+                    let sw = RectangularSwitch {
+                        checked: self.coolboost_enabled,
+                        on_text: None,
+                        off_text: None,
+                        state: st(next, dis),
+                        automation_id: String::new(),
+                    };
+                    sw.animate_interaction(
+                        &mut self.motion,
+                        NODE_FAN_COOLBOOST_SW,
+                        self.coolboost_enabled,
+                        st(prev, dis),
+                        &ctx.theme,
+                        now,
+                    );
+                }
+                _ => {}
+            }
+        }
     }
 }
 
@@ -786,7 +2367,33 @@ impl HwViewSurface for FanCurveView {
     }
 
     fn measure_height_dip(&self, ctx: &HwViewContext) -> f32 {
-        EditorViewport::height(Self::BODY_TOP, self.body_height()).min(ctx.max_work_height_dip())
+        EditorViewport::height(self.body_top(), self.body_height()).min(ctx.max_work_height_dip())
+    }
+
+    fn cursor_hint(
+        &self,
+        pt: DipPoint,
+        bounds: DipRect,
+        ctx: &HwViewContext,
+    ) -> Option<preysense_ui::window::CursorKind> {
+        if !self.curve_editor_supported()
+            || !self.graph_editable()
+            || !ctx.can_write_hardware
+            || self.settings_expanded
+            || (!self.embedded && self.profile_dropdown.popup_open)
+        {
+            return None;
+        }
+        let l = self.layout(bounds);
+        let canvas = self.active_canvas();
+        if canvas.is_dragging()
+            || (l.viewport.rect.contains(pt)
+                && l.graph.contains(pt)
+                && canvas.hit_test_handle(l.graph, pt).is_some())
+        {
+            return Some(preysense_ui::window::CursorKind::Hand);
+        }
+        None
     }
 
     fn handle_pointer_move(&mut self, pt: DipPoint, bounds: DipRect, ctx: &HwViewContext) -> bool {
@@ -797,14 +2404,7 @@ impl HwViewSurface for FanCurveView {
                     self.cancel_press();
                     return true;
                 }
-                let canvas = self.active_canvas_mut();
-                if canvas.mode == FanCurveMode::Firmware
-                    && canvas.selected_stage == Some(0)
-                    && let Some(first) = canvas.points.iter_mut().find(|p| p.stage == 0)
-                {
-                    first.is_lead_in = true;
-                }
-                return canvas.drag_to(l.graph, pt, false).is_some();
+                return self.drag_graph(pt);
             }
             Some(FanHit::Slider(id)) => {
                 if !ctx.can_write_hardware || !self.slider_enabled(id) {
@@ -823,8 +2423,27 @@ impl HwViewSurface for FanCurveView {
         } else {
             None
         };
+        let prev_stage = self.active_canvas().hover_stage;
+        let prev_sel = self.active_canvas().selected_stage;
         let changed = std::mem::replace(&mut self.active_canvas_mut().hover_stage, stage) != stage;
-        std::mem::replace(&mut self.hover, hit) != hit || changed
+        if changed {
+            let (canvas, motion, base) = match self.sensor_tab {
+                FanSensorTab::Cpu => (&self.cpu_canvas, &mut self.motion, NODE_FAN_HANDLE_CPU_BASE),
+                FanSensorTab::Gpu => (&self.gpu_canvas, &mut self.motion, NODE_FAN_HANDLE_GPU_BASE),
+            };
+            canvas.sync_handle_motion(
+                motion,
+                base,
+                prev_sel,
+                prev_stage,
+                Instant::now(),
+            );
+        }
+        let prev = std::mem::replace(&mut self.hover, hit);
+        if prev != hit {
+            self.animate_hover_change(prev, hit, ctx);
+        }
+        prev != hit || changed
     }
 
     fn handle_pointer_down(
@@ -836,15 +2455,24 @@ impl HwViewSurface for FanCurveView {
     ) -> bool {
         let l = self.layout(bounds);
         let hit = self.hit(pt, &l, ctx);
+        if self.embedded
+            && self.settings_expanded
+            && !l.settings.contains(pt)
+            && hit != Some(FanHit::Settings)
+        {
+            self.cancel_pointer();
+            return true;
+        }
         if button == MouseButton::Right {
             if self.pressed.is_some() {
                 return false;
             }
-            if self.profile_dropdown.popup_open {
+            if !self.embedded && self.profile_dropdown.popup_open {
                 self.profile_dropdown.popup_open = false;
                 return true;
             }
-            return hit == Some(FanHit::Graph)
+            return self.editor_interactive()
+                && hit == Some(FanHit::Graph)
                 && self
                     .active_canvas()
                     .hit_test_handle(l.graph, pt)
@@ -863,7 +2491,9 @@ impl HwViewSurface for FanCurveView {
                 self.slider_mut(id)
                     .drag_to_x(l.track(id), pt.x, Instant::now());
             }
-            None => return std::mem::take(&mut self.profile_dropdown.popup_open),
+            None => {
+                return !self.embedded && std::mem::take(&mut self.profile_dropdown.popup_open);
+            }
             _ => {}
         }
         true
@@ -883,7 +2513,7 @@ impl HwViewSurface for FanCurveView {
         match self.pressed.take() {
             Some(FanHit::Graph) => {
                 self.active_canvas_mut().end_drag();
-                self.drag_start = None;
+                self.graph_drag = None;
             }
             Some(FanHit::Slider(id)) => {
                 if let Some(value) = finish_slider(self.slider_mut(id)) {
@@ -901,24 +2531,53 @@ impl HwViewSurface for FanCurveView {
             Some(hit) if self.hover == Some(hit) => self.activate(hit),
             _ => self.profile_dropdown.popup_open = false,
         }
-        self.hover = None;
+        if matches!(self.hover, Some(FanHit::Method(_))) {
+            // Changing method can resize the popup and move the switch away from the pointer.
+            self.handle_pointer_move(pt, bounds, ctx);
+        } else {
+            self.hover = None;
+        }
         true
     }
 
+    fn handle_pointer_leave(&mut self) {
+        self.motion.cancel_node(NODE_FAN_METHOD_SW);
+        self.hover = None;
+    }
+
     fn handle_key_down(&mut self, vk: u16, ctx: &HwViewContext) -> bool {
+        if matches!(vk, 0x10 | 0xa0 | 0xa1) {
+            return self.change_snap(true, ctx);
+        }
+        if vk == 0x08 && self.graph_focused && !self.settings_expanded {
+            if self.pressed == Some(FanHit::Graph) {
+                self.cancel_press();
+                self.last_click = None;
+                return true;
+            }
+            return self.active_canvas_mut().selected_stage.take().is_some();
+        }
         if vk == 0x1b {
-            if self.profile_dropdown.popup_open || self.pressed.is_some() {
-                self.on_hidden();
-            } else {
+            if self.profile_dropdown.popup_open
+                || (self.pressed.is_some() && self.pressed != Some(FanHit::Graph))
+            {
+                self.cancel_press();
+                self.profile_dropdown.popup_open = false;
+            } else if !self.embedded {
                 self.pending_actions
                     .push(HwViewAction::CloseWindow(self.surface_id()));
+            } else {
+                return false;
             }
             return true;
         }
         if !ctx.can_write_hardware || self.pressed.is_some() {
             return false;
         }
-        if self.profile_dropdown.popup_open {
+        if !self.embedded && self.profile_dropdown.popup_open {
+            if self.profile_dropdown.state.disabled {
+                return false;
+            }
             let i = if let Some(FanHit::Item(i)) = self.hover {
                 i
             } else {
@@ -932,17 +2591,51 @@ impl HwViewSurface for FanCurveView {
             }
             return true;
         }
-        vk == 0x2e
-            && self.graph_focused
-            && self.graph_editable()
-            && self
+        if !self.graph_focused || !self.graph_editable() || self.settings_expanded {
+            return false;
+        }
+        match vk {
+            0x25 | 0x27 => {
+                let prev_sel = self.active_canvas().selected_stage;
+                let prev_hover = self.active_canvas().hover_stage;
+                let moved = self.active_canvas_mut().navigate_point(vk == 0x27);
+                if moved {
+                    let (c, motion, base) = match self.sensor_tab {
+                        FanSensorTab::Cpu => (&self.cpu_canvas, &mut self.motion, NODE_FAN_HANDLE_CPU_BASE),
+                        FanSensorTab::Gpu => (&self.gpu_canvas, &mut self.motion, NODE_FAN_HANDLE_GPU_BASE),
+                    };
+                    c.sync_handle_motion(
+                        motion,
+                        base,
+                        prev_sel,
+                        prev_hover,
+                        Instant::now(),
+                    );
+                }
+                moved
+            }
+            0x26 | 0x28 => self.active_canvas_mut().nudge_selected(vk == 0x26),
+            0x2e => self
                 .active_canvas()
                 .selected_stage
-                .is_some_and(|stage| self.remove_point(stage))
+                .is_some_and(|stage| self.remove_point(stage)),
+            _ => false,
+        }
     }
 
-    fn on_hidden(&mut self) {
+    fn handle_key_up(&mut self, vk: u16, ctx: &HwViewContext) -> bool {
+        matches!(vk, 0x10 | 0xa0 | 0xa1) && self.change_snap(false, ctx)
+    }
+
+    fn set_motion_allowed(&mut self, allowed: bool) {
+        self.motion.set_animations_allowed(allowed);
+    }
+
+    fn cancel_pointer(&mut self) {
         self.cancel_press();
+        if self.embedded {
+            self.settings_expanded = false;
+        }
         self.hover = None;
         self.graph_focused = false;
         self.last_click = None;
@@ -963,10 +2656,18 @@ impl HwViewSurface for FanCurveView {
         }
         self.hover = None;
         self.last_click = None;
-        if std::mem::take(&mut self.profile_dropdown.popup_open) {
+        if !self.embedded && std::mem::take(&mut self.profile_dropdown.popup_open) {
             return true;
         }
         self.viewport(bounds).wheel(pt, delta, &mut self.scroll_y)
+    }
+
+    fn poll_motion(&mut self, now: Instant) -> bool {
+        !self.motion.tick(now).is_empty()
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        self.motion.next_deadline(Instant::now())
     }
 
     fn drain_actions(&mut self) -> Vec<HwViewAction> {
@@ -976,21 +2677,58 @@ impl HwViewSurface for FanCurveView {
     fn register_uia(&self, store: &mut UiaTreeStore, ctx: &HwViewContext, origin_px: PxRect) {
         let root_id = 1201;
         let mut children = Vec::new();
-        push_uia_node(
-            store,
-            root_id,
-            &mut children,
-            1202,
-            "Fans.ProfileRow",
-            ctx.tr(StringKey::Profile_Mode),
-            UiaControlKind::ComboBox,
-            origin_px,
-            true,
-            Some(power_mode_label(self.selected_mode, ctx).to_string()),
-            None,
-            None,
-            None,
-        );
+        let layout = self.layout(DipRect::new(
+            0.0,
+            0.0,
+            ctx.dpi.px_to_dip_x(origin_px.width()),
+            ctx.dpi.px_to_dip_y(origin_px.height()),
+        ));
+        let screen = |rect| dip_rect_to_screen_px(rect, origin_px, ctx.dpi);
+        let body = |rect: DipRect| {
+            let clip = match self.slots.get() {
+                Some(s) if rect.x < s.right.x || !self.curve_editor_supported() => s.clip,
+                _ => layout.viewport.rect,
+            };
+            screen(rect.intersect(clip).unwrap_or(DipRect::ZERO))
+        };
+        let footer = self
+            .footer_surface(ctx)
+            .action_rects(layout.viewport.footer);
+        let modes = SegmentedTabs::new(vec![String::new(); 3]).segment_rects(layout.modes);
+        if self.embedded {
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1230,
+                "Fans.ControlHeading",
+                ctx.tr(StringKey::Fan_Control),
+                UiaControlKind::Text,
+                body(layout.heading),
+                true,
+                None,
+                None,
+                None,
+                None,
+            );
+        }
+        if !self.embedded {
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1202,
+                "Fans.ProfileRow",
+                ctx.tr(StringKey::Profile_Mode),
+                UiaControlKind::ComboBox,
+                body(self.profile_dropdown.combo_rect(layout.profile)),
+                ctx.can_write_hardware && !self.profile_dropdown.state.disabled,
+                Some(power_mode_label(self.selected_mode, ctx).to_string()),
+                None,
+                None,
+                None,
+            );
+        }
         for (i, (id, key, mode)) in [
             ("Fans.AutoOption", StringKey::Auto, FanControlMode::Auto),
             ("Fans.MaxOption", StringKey::Max, FanControlMode::Max),
@@ -1011,15 +2749,33 @@ impl HwViewSurface for FanCurveView {
                 id,
                 ctx.tr(key),
                 UiaControlKind::TabItem,
-                origin_px,
-                true,
+                body(modes[i]),
+                ctx.can_write_hardware,
                 None,
                 None,
                 None,
                 Some(self.fan_mode == mode),
             );
         }
-        if self.fan_mode == FanControlMode::Custom {
+        let editor_enabled = ctx.can_write_hardware && self.editor_interactive();
+        if self.inline_coolboost() {
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1227,
+                "Fans.CoolBoostSwitch",
+                ctx.tr(StringKey::CoolBoost),
+                UiaControlKind::CheckBox,
+                body(switch_rect(layout.coolboost)),
+                ctx.can_write_hardware,
+                None,
+                Some(self.coolboost_enabled),
+                None,
+                None,
+            );
+        }
+        if self.curve_editor_supported() {
             let tabs_id = if self.fan_method == FanControlMethod::NativeEc {
                 "Fans.FirmwareFanTabs"
             } else {
@@ -1033,14 +2789,44 @@ impl HwViewSurface for FanCurveView {
                 tabs_id,
                 ctx.tr(StringKey::CPU_Fan),
                 UiaControlKind::Tab,
-                origin_px,
-                true,
+                body(layout.sensors),
+                editor_enabled,
                 None,
                 None,
                 None,
                 None,
             );
-            if self.fan_method == FanControlMethod::NativeEc && self.supports_native_ec {
+            for (index, (key, sensor)) in [
+                (StringKey::CPU_Fan, FanSensorTab::Cpu),
+                (StringKey::GPU_Fan, FanSensorTab::Gpu),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let width = layout.sensors.width * 0.5;
+                let rect = DipRect::new(
+                    layout.sensors.x + width * index as f32,
+                    layout.sensors.y,
+                    width,
+                    layout.sensors.height,
+                );
+                push_uia_node(
+                    store,
+                    root_id,
+                    &mut children,
+                    1223 + index as u64,
+                    &format!("{tabs_id}.{index}"),
+                    ctx.tr(key),
+                    UiaControlKind::TabItem,
+                    body(rect),
+                    editor_enabled,
+                    None,
+                    None,
+                    None,
+                    Some(self.sensor_tab == sensor),
+                );
+            }
+            if self.show_advanced_editor() {
                 push_uia_node(
                     store,
                     root_id,
@@ -1049,79 +2835,33 @@ impl HwViewSurface for FanCurveView {
                     "Fans.OpenNativeAdvancedButton",
                     ctx.tr(StringKey::Advanced_Stage_Editor),
                     UiaControlKind::Button,
-                    origin_px,
-                    true,
+                    body(layout.advanced),
+                    editor_enabled,
                     None,
                     None,
                     None,
                     None,
                 );
             }
-            if !self.supports_software_curve && !self.supports_native_ec {
-                push_uia_node(
-                    store,
-                    root_id,
-                    &mut children,
-                    1212,
-                    "Fans.CpuBoost",
-                    ctx.tr(StringKey::CPU_Fan_Boost),
-                    UiaControlKind::Slider,
-                    origin_px,
-                    true,
-                    Some(self.cpu_boost_slider.format_display_value()),
-                    None,
-                    Some(UiaRangeState {
-                        value: self.cpu_boost_slider.draft_value,
-                        min: 0.0,
-                        max: 100.0,
-                        small_change: 1.0,
-                        large_change: 5.0,
-                    }),
-                    None,
-                );
-                push_uia_node(
-                    store,
-                    root_id,
-                    &mut children,
-                    1213,
-                    "Fans.GpuBoost",
-                    ctx.tr(StringKey::GPU_Fan_Boost),
-                    UiaControlKind::Slider,
-                    origin_px,
-                    true,
-                    Some(self.gpu_boost_slider.format_display_value()),
-                    None,
-                    Some(UiaRangeState {
-                        value: self.gpu_boost_slider.draft_value,
-                        min: 0.0,
-                        max: 100.0,
-                        small_change: 1.0,
-                        large_change: 5.0,
-                    }),
-                    None,
-                );
-            }
-        }
-        if self.settings_expanded {
-            let sw_enabled = self.fan_method == FanControlMethod::Software;
+        } else if self.editor_interactive() {
             push_uia_node(
                 store,
                 root_id,
                 &mut children,
-                1214,
-                "Fans.HysteresisSlider",
-                ctx.tr(StringKey::Temperature_Hysteresis),
+                1212,
+                "Fans.CpuBoost",
+                ctx.tr(StringKey::CPU_Fan_Boost),
                 UiaControlKind::Slider,
-                origin_px,
-                sw_enabled,
-                Some(self.hysteresis_slider.format_display_value()),
+                body(layout.track(FanSlider::CpuBoost)),
+                editor_enabled && self.slider_enabled(FanSlider::CpuBoost),
+                Some(self.cpu_boost_slider.format_display_value()),
                 None,
                 Some(UiaRangeState {
-                    value: self.hysteresis_slider.draft_value,
-                    min: self.hysteresis_slider.min,
-                    max: self.hysteresis_slider.max,
+                    value: self.cpu_boost_slider.draft_value,
+                    min: 0.0,
+                    max: 100.0,
                     small_change: 1.0,
-                    large_change: 1.0,
+                    large_change: 5.0,
                 }),
                 None,
             );
@@ -1129,102 +2869,226 @@ impl HwViewSurface for FanCurveView {
                 store,
                 root_id,
                 &mut children,
-                1215,
-                "Fans.FanResponseSlider",
-                ctx.tr(StringKey::Fan_Response),
+                1213,
+                "Fans.GpuBoost",
+                ctx.tr(StringKey::GPU_Fan_Boost),
                 UiaControlKind::Slider,
-                origin_px,
-                sw_enabled,
-                Some(self.response_slider.format_display_value()),
+                body(layout.track(FanSlider::GpuBoost)),
+                editor_enabled && self.slider_enabled(FanSlider::GpuBoost),
+                Some(self.gpu_boost_slider.format_display_value()),
                 None,
                 Some(UiaRangeState {
-                    value: self.response_slider.draft_value,
-                    min: self.response_slider.min,
-                    max: self.response_slider.max,
+                    value: self.gpu_boost_slider.draft_value,
+                    min: 0.0,
+                    max: 100.0,
                     small_change: 1.0,
-                    large_change: 1.0,
+                    large_change: 5.0,
                 }),
                 None,
             );
         }
-        if self.show_factory_reference {
+        if self.settings_expanded && !layout.settings.is_empty() {
+            let settings_body = |rect: DipRect| {
+                screen(
+                    rect.intersect(layout.settings_clip)
+                        .unwrap_or(DipRect::ZERO),
+                )
+            };
+            if self.show_custom_method_row() {
+                let half = layout.method_tabs.width / 2.0;
+                let segs = [0.0, half].map(|x| {
+                    DipRect::new(
+                        layout.method_tabs.x + x,
+                        layout.method_tabs.y,
+                        half,
+                        layout.method_tabs.height,
+                    )
+                });
+                for (i, (id, key, method, supported)) in [
+                    (
+                        "Fans.SoftwareMethodOption",
+                        StringKey::Fan_Method_Software,
+                        FanControlMethod::Software,
+                        self.supports_software_curve,
+                    ),
+                    (
+                        "Fans.NativeEcMethodOption",
+                        StringKey::Fan_Method_NativeEc,
+                        FanControlMethod::NativeEc,
+                        self.supports_native_ec,
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    push_uia_node(
+                        store,
+                        root_id,
+                        &mut children,
+                        1225 + i as u64,
+                        id,
+                        ctx.tr(key),
+                        UiaControlKind::TabItem,
+                        settings_body(segs[i]),
+                        ctx.can_write_hardware && self.supports_software_curve && supported,
+                        None,
+                        None,
+                        None,
+                        Some(self.fan_method == method),
+                    );
+                }
+            }
+            if self.show_software_settings() {
+                push_uia_node(
+                    store,
+                    root_id,
+                    &mut children,
+                    1214,
+                    "Fans.HysteresisSlider",
+                    ctx.tr(StringKey::Temperature_Hysteresis),
+                    UiaControlKind::Slider,
+                    settings_body(layout.track(FanSlider::Hysteresis)),
+                    ctx.can_write_hardware && self.slider_enabled(FanSlider::Hysteresis),
+                    Some(self.hysteresis_slider.format_display_value()),
+                    None,
+                    Some(UiaRangeState {
+                        value: self.hysteresis_slider.draft_value,
+                        min: self.hysteresis_slider.min,
+                        max: self.hysteresis_slider.max,
+                        small_change: 1.0,
+                        large_change: 1.0,
+                    }),
+                    None,
+                );
+                push_uia_node(
+                    store,
+                    root_id,
+                    &mut children,
+                    1215,
+                    "Fans.FanResponseSlider",
+                    ctx.tr(StringKey::Fan_Response),
+                    UiaControlKind::Slider,
+                    settings_body(layout.track(FanSlider::Response)),
+                    ctx.can_write_hardware && self.slider_enabled(FanSlider::Response),
+                    Some(self.response_label(ctx).to_string()),
+                    None,
+                    Some(UiaRangeState {
+                        value: self.response_slider.draft_value,
+                        min: self.response_slider.min,
+                        max: self.response_slider.max,
+                        small_change: 1.0,
+                        large_change: 1.0,
+                    }),
+                    None,
+                );
+            }
+            if self.supports_coolboost && !self.inline_coolboost() {
+                push_uia_node(
+                    store,
+                    root_id,
+                    &mut children,
+                    1227,
+                    "Fans.CoolBoostSwitch",
+                    ctx.tr(StringKey::CoolBoost),
+                    UiaControlKind::CheckBox,
+                    settings_body(switch_rect(layout.coolboost)),
+                    ctx.can_write_hardware,
+                    None,
+                    Some(self.coolboost_enabled),
+                    None,
+                    None,
+                );
+            }
+        }
+        if self.show_fan_settings_card() {
             push_uia_node(
                 store,
                 root_id,
                 &mut children,
-                1216,
-                "Fans.FactoryReferenceExpander",
-                ctx.tr(StringKey::Fan_Compass_Reference),
+                1220,
+                "Fans.ExpanderSettings",
+                ctx.tr(StringKey::Fan_Settings),
                 UiaControlKind::Button,
-                origin_px,
+                body(if self.embedded {
+                    layout.gear
+                } else {
+                    layout.settings_header
+                }),
                 true,
                 None,
-                Some(self.factory_reference_expanded),
+                Some(self.settings_expanded),
                 None,
                 None,
             );
         }
-        push_uia_node(
-            store,
-            root_id,
-            &mut children,
-            1220,
-            "Fans.ExpanderSettings",
-            ctx.tr(StringKey::Fan_Settings),
-            UiaControlKind::Button,
-            origin_px,
-            true,
-            None,
-            Some(self.settings_expanded),
-            None,
-            None,
-        );
-        push_uia_node(
-            store,
-            root_id,
-            &mut children,
-            1221,
-            "Fans.ResetButton",
-            ctx.tr(StringKey::Reset),
-            UiaControlKind::Button,
-            origin_px,
-            true,
-            None,
-            None,
-            None,
-            None,
-        );
-        push_uia_node(
-            store,
-            root_id,
-            &mut children,
-            1222,
-            "Fans.SaveButton",
-            ctx.tr(StringKey::Save),
-            UiaControlKind::Button,
-            origin_px,
-            true,
-            None,
-            None,
-            None,
-            None,
-        );
-        push_close_button_uia(
-            store,
-            root_id,
-            &mut children,
-            automation_ids::fans::WINDOW,
-            ctx,
-            origin_px,
-        );
-        finish_uia_root(
-            store,
-            root_id,
-            automation_ids::fans::WINDOW,
-            &self.title(ctx),
-            origin_px,
-            children,
-        );
+        if !self.embedded {
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1221,
+                "Fans.ResetButton",
+                ctx.tr(StringKey::Reset),
+                UiaControlKind::Button,
+                screen(footer[0]),
+                ctx.can_write_hardware,
+                None,
+                None,
+                None,
+                None,
+            );
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1222,
+                "Fans.SaveButton",
+                ctx.tr(StringKey::Save),
+                UiaControlKind::Button,
+                screen(footer[1]),
+                ctx.can_write_hardware,
+                None,
+                None,
+                None,
+                None,
+            );
+            push_close_button_uia(
+                store,
+                root_id,
+                &mut children,
+                automation_ids::fans::WINDOW,
+                ctx,
+                origin_px,
+            );
+            finish_uia_root(
+                store,
+                root_id,
+                automation_ids::fans::WINDOW,
+                &self.title(ctx),
+                origin_px,
+                children,
+            );
+        } else {
+            store.upsert(preysense_ui::uia::UiaNodeSnapshot {
+                id: root_id,
+                parent_id: Some(super::tuning_workspace::ROOT_UIA_ID),
+                child_ids: children,
+                automation_id: "Fans.Pane".to_string(),
+                name: self.title(ctx),
+                help_text: String::new(),
+                control_type: UiaControlKind::Group,
+                bounds_screen_px: origin_px,
+                is_enabled: true,
+                is_offscreen: false,
+                is_keyboard_focusable: false,
+                has_keyboard_focus: false,
+                value: None,
+                is_read_only: true,
+                toggle_state: None,
+                range_value: None,
+                is_selected: None,
+            });
+        }
     }
 
     fn draw(
@@ -1236,69 +3100,76 @@ impl HwViewSurface for FanCurveView {
         let theme = &ctx.theme;
         let loc = ctx.locale_code();
         let pad = SpacingTokens::CARD_PADDING;
-        let bar = DipRect::new(
-            bounds.x,
-            bounds.y,
-            bounds.width,
-            SpacingTokens::TITLE_BAR_HEIGHT,
-        );
-        draw_localized_title_bar(
-            &self.title_bar,
-            canvas,
-            bar,
-            theme,
-            loc,
-            ctx.tr(StringKey::Fans),
-        )?;
+        if !self.embedded {
+            let bar = DipRect::new(
+                bounds.x,
+                bounds.y,
+                bounds.width,
+                SpacingTokens::TITLE_BAR_HEIGHT,
+            );
+            draw_localized_title_bar(
+                &self.title_bar,
+                canvas,
+                bar,
+                theme,
+                loc,
+                ctx.tr(StringKey::Fans),
+            )?;
+        }
 
-        // Profile + live CPU/GPU telemetry pills + Auto/Max/Custom
-        let l = self.layout(bounds);
+        // Profile + Auto/Max/Custom
+        let l = self.layout_for(bounds, true);
         let viewport = &l.viewport;
-        let state = |hit| preysense_ui::controls::InteractionState {
-            hovered: self.hover == Some(hit),
-            pressed: self.pressed == Some(hit),
-            ..Default::default()
+        let state_for = |hit, disabled: bool| InteractionState {
+            hovered: !disabled && self.hover == Some(hit),
+            pressed: !disabled && self.pressed == Some(hit),
+            disabled,
+            keyboard_focused: false,
         };
-        canvas.push_clip(viewport.rect);
+        let left_clip = self.slots.get().map_or(viewport.rect, |s| s.clip);
+        canvas.push_clip(left_clip);
         let top_card = l.top;
         canvas.fill_rounded_rect(top_card, RadiiTokens::CARD, theme.card_bg)?;
-        let iw = top_card.width - pad * 2.0;
+        let card = l.editor;
         let mut profile = self.profile_dropdown.clone();
-        profile.state = state(FanHit::Profile);
-        profile.state.disabled = !ctx.can_write_hardware || self.profile_dropdown.state.disabled;
-        profile.draw(canvas, l.profile, theme, loc)?;
-        let pill_w = (iw - 8.0) * 0.5;
-        let pill_y = top_card.y + pad + 42.0;
-        let pill_fmt = TextFormatKey::new(
-            TypographyTokens::FONT_FAMILY,
-            TypographyTokens::FONT_SIZE_CONTROL,
-            TextWeight::Medium,
-            loc,
-        )
-        .with_tabular(true)
-        .with_align(TextAlign::Center, VerticalAlign::Center);
-        for (i, label, temp, rpm) in [
-            (
-                0.0_f32,
-                ctx.tr(StringKey::CPU_Model),
-                self.cpu_temp_c,
-                self.cpu_rpm,
-            ),
-            (
-                1.0_f32,
-                ctx.tr(StringKey::GPU_Models),
-                self.gpu_temp_c,
-                self.gpu_rpm,
-            ),
-        ] {
-            let pr = DipRect::new(top_card.x + pad + i * (pill_w + 8.0), pill_y, pill_w, 28.0);
-            canvas.fill_rounded_rect(pr, RadiiTokens::CONTROL, theme.elevated_card_bg)?;
-            let text = format!(
-                "{label}: {}  •  {}",
-                format_temperature(temp, ctx.temperature_unit, true),
-                format_rpm(rpm)
-            );
-            canvas.draw_text(&text, pr, &pill_fmt, theme.text_primary, None)?;
+        profile.state = state_for(
+            FanHit::Profile,
+            !ctx.can_write_hardware || self.profile_dropdown.state.disabled,
+        );
+        if !self.embedded {
+            profile.draw_with_motion(
+                canvas,
+                l.profile,
+                theme,
+                loc,
+                &self.motion,
+                NODE_FAN_PROFILE_COMBO,
+            )?;
+        } else {
+            let header = l.heading;
+            preysense_ui::controls::ThemedIcon::stroke("Lucide.Fan").draw(
+                canvas,
+                DipRect::new(header.x, header.center_y() - 7.0, 14.0, 14.0),
+                theme.text_primary,
+            )?;
+            canvas.draw_text(
+                ctx.tr(StringKey::Fan_Control),
+                DipRect::new(
+                    header.x + 20.0,
+                    header.y,
+                    header.width - 20.0,
+                    header.height,
+                ),
+                &TextFormatKey::new(
+                    TypographyTokens::FONT_FAMILY,
+                    TypographyTokens::FONT_SIZE_CONTROL,
+                    TextWeight::SemiBold,
+                    loc,
+                )
+                .with_align(TextAlign::Leading, VerticalAlign::Center),
+                theme.text_primary,
+                None,
+            )?;
         }
         let mut tabs = SegmentedTabs::new(vec![
             ctx.tr(StringKey::Auto).to_string(),
@@ -1315,74 +3186,174 @@ impl HwViewSurface for FanCurveView {
             FanControlMode::Max,
             FanControlMode::Custom,
         ]
-        .map(|mode| preysense_ui::controls::InteractionState {
-            disabled: !ctx.can_write_hardware,
-            ..state(FanHit::Mode(mode))
-        })
+        .map(|mode| state_for(FanHit::Mode(mode), !ctx.can_write_hardware))
         .to_vec();
-        tabs.draw(canvas, l.modes, theme, loc)?;
-
-        if self.fan_mode == FanControlMode::Custom {
-            let card = l.editor;
+        tabs.draw_with_motion(
+            canvas,
+            l.modes,
+            theme,
+            loc,
+            &self.motion,
+            NODE_FAN_MODE_TABS,
+        )?;
+        if self.inline_coolboost() {
+            self.draw_coolboost_switch(
+                canvas,
+                l.coolboost,
+                ctx,
+                state_for(FanHit::CoolBoost, !ctx.can_write_hardware),
+            )?;
+        }
+        canvas.pop_clip();
+        canvas.push_clip(if self.curve_editor_supported() {
+            viewport.rect
+        } else {
+            left_clip
+        });
+        if !self.embedded || self.curve_editor_supported() {
             canvas.fill_rounded_rect(card, RadiiTokens::CARD, theme.card_bg)?;
+        }
+
+        let muted = !self.editor_interactive();
+        let opacity_pushed = muted
+            && self.curve_editor_supported()
+            && canvas.push_opacity_layer(card, Self::MUTED_EDITOR_OPACITY);
+        let editor_disabled = muted || !ctx.can_write_hardware;
+        if self.curve_editor_supported() {
             let switch = LabeledTabSwitcher {
                 left_text: ctx.tr(StringKey::CPU_Fan).to_string(),
                 right_text: ctx.tr(StringKey::GPU_Fan).to_string(),
                 left_icon: Some("Lucide.Cpu"),
                 right_icon: Some("Lucide.CircuitBoard"),
                 selected_index: usize::from(self.sensor_tab == FanSensorTab::Gpu),
-                left_state: state(FanHit::Sensor(FanSensorTab::Cpu)),
-                right_state: state(FanHit::Sensor(FanSensorTab::Gpu)),
+                left_state: state_for(FanHit::Sensor(FanSensorTab::Cpu), editor_disabled),
+                right_state: state_for(FanHit::Sensor(FanSensorTab::Gpu), editor_disabled),
             };
-            switch.draw(canvas, l.sensors, theme, loc)?;
-
-            if self.supports_software_curve || self.supports_native_ec {
-                let graph_rect = l.graph;
-                self.active_canvas().draw(canvas, graph_rect, theme, loc)?;
-                if self.fan_method == FanControlMethod::NativeEc && self.supports_native_ec {
-                    let mut adv = Button::new(
-                        ctx.tr(StringKey::Advanced_Stage_Editor),
-                        ButtonVariant::Standard,
-                    );
-                    adv.icon_key = Some("Lucide.ChevronRight");
-                    adv.state = state(FanHit::Advanced);
-                    adv.state.disabled = !ctx.can_write_hardware;
-                    adv.draw(canvas, l.advanced, theme, loc)?;
+            switch.draw_with_motion(
+                canvas,
+                l.sensors,
+                theme,
+                loc,
+                &self.motion,
+                NODE_FAN_SENSOR_TABS,
+            )?;
+            let handle_base = match self.sensor_tab {
+                FanSensorTab::Cpu => NODE_FAN_HANDLE_CPU_BASE,
+                FanSensorTab::Gpu => NODE_FAN_HANDLE_GPU_BASE,
+            };
+            draw_fan_curve_graph(
+                self.active_canvas(),
+                canvas,
+                l.graph,
+                theme,
+                loc,
+                Some((&self.motion, handle_base)),
+            )?;
+            if self.show_advanced_editor() {
+                let mut adv = Button::new(
+                    ctx.tr(StringKey::Advanced_Stage_Editor),
+                    ButtonVariant::Standard,
+                );
+                adv.icon_key = Some("Lucide.ChevronRight");
+                adv.automation_id = "Fans.AdvancedStageEditor".to_string();
+                adv.state = state_for(FanHit::Advanced, editor_disabled);
+                adv.draw(canvas, l.advanced, theme, loc)?;
+            }
+        } else if self.editor_interactive() {
+            for (id, slider) in [
+                (FanSlider::CpuBoost, &self.cpu_boost_slider),
+                (FanSlider::GpuBoost, &self.gpu_boost_slider),
+            ] {
+                let mut slider = slider.clone();
+                slider.automation_id = match id {
+                    FanSlider::CpuBoost => "Fans.SliderCpuBoost",
+                    FanSlider::GpuBoost => "Fans.SliderGpuBoost",
+                    FanSlider::Hysteresis => "Fans.SliderHysteresis",
+                    FanSlider::Response => "Fans.SliderResponse",
                 }
-            } else {
-                for (id, slider) in [
-                    (FanSlider::CpuBoost, &self.cpu_boost_slider),
-                    (FanSlider::GpuBoost, &self.gpu_boost_slider),
-                ] {
-                    let mut slider = slider.clone();
-                    slider.state = state(FanHit::Slider(id));
-                    slider.state.disabled = !ctx.can_write_hardware || !self.slider_enabled(id);
-                    let track = l.track(id);
-                    slider.draw(canvas, slider_header(track), track, theme, loc)?;
-                }
+                .to_string();
+                slider.state = state_for(
+                    FanHit::Slider(id),
+                    editor_disabled || !self.slider_enabled(id),
+                );
+                let track = l.track(id);
+                slider.draw(canvas, slider_header(track), track, theme, loc)?;
             }
         }
+        if opacity_pushed {
+            canvas.pop_opacity_layer();
+        }
+        if self.embedded && self.curve_editor_supported() && self.show_fan_settings_card() {
+            let mut gear = Button::new("", ButtonVariant::IconOnly);
+            gear.icon_key = Some("Lucide.Settings");
+            gear.automation_id = "Fans.SettingsGear".to_string();
+            gear.state = state_for(FanHit::Settings, false);
+            gear.state.hovered |= self.settings_expanded;
+            gear.draw(canvas, l.gear, theme, loc)?;
+        }
 
-        if self.show_factory_reference {
-            let ref_card = l.reference;
-            canvas.fill_rounded_rect(ref_card, RadiiTokens::CARD, theme.card_bg)?;
-            let rw = ref_card.width - pad * 2.0;
-            let chevron = if self.factory_reference_expanded {
-                "Lucide.ChevronDown"
+        canvas.pop_clip();
+        canvas.push_clip(l.settings_clip);
+        // Collapsible Fan Settings card (Custom Fan Control method / Hysteresis / Fan Response / CoolBoost)
+        if self.show_fan_settings_card() && !l.settings.is_empty() {
+            let settings_card = l.settings;
+            if self.embedded {
+                preysense_ui::controls::DropdownPopup::draw_shadow(
+                    canvas,
+                    settings_card,
+                    theme,
+                    1.0,
+                )?;
+            }
+            canvas.push_clip(settings_card);
+            if self.embedded {
+                canvas.fill_rounded_rect(settings_card, RadiiTokens::POPUP, theme.popup_bg)?;
             } else {
-                "Lucide.ChevronRight"
-            };
-            ThemedIcon::stroke(chevron).draw(
-                canvas,
-                DipRect::new(
-                    ref_card.x + pad,
-                    l.reference_header.center_y() - 7.0,
-                    14.0,
-                    14.0,
-                ),
-                theme.text_muted,
-            )?;
-            let hdr_fmt = TextFormatKey::new(
+                canvas.fill_rounded_rect(settings_card, RadiiTokens::CARD, theme.card_bg)?;
+            }
+            let srw = settings_card.width - pad * 2.0;
+            let settings_p =
+                self.reveal_for(NODE_FAN_SETTINGS_REVEAL, self.settings_expanded, true);
+            if !self.embedded {
+                if self.pressed == Some(FanHit::Settings) {
+                    canvas.fill_rounded_rect(
+                        l.settings_header
+                            .inset(preysense_ui::dpi::Thickness::uniform(4.0)),
+                        RadiiTokens::CONTROL,
+                        theme.button_second,
+                    )?;
+                } else if self.hover == Some(FanHit::Settings) {
+                    canvas.fill_rounded_rect(
+                        l.settings_header
+                            .inset(preysense_ui::dpi::Thickness::uniform(4.0)),
+                        RadiiTokens::CONTROL,
+                        theme.button_hover,
+                    )?;
+                }
+                draw_animated_chevron(
+                    canvas,
+                    DipRect::new(
+                        settings_card.x + pad,
+                        l.settings_header.center_y() - 7.0,
+                        14.0,
+                        14.0,
+                    ),
+                    settings_p,
+                    theme.text_muted,
+                )?;
+            } else {
+                preysense_ui::controls::ThemedIcon::stroke("Lucide.Fan").draw(
+                    canvas,
+                    DipRect::new(
+                        settings_card.x + pad,
+                        l.settings_header.center_y() - 7.0,
+                        14.0,
+                        14.0,
+                    ),
+                    theme.text_primary,
+                )?;
+            }
+            let shdr_fmt = TextFormatKey::new(
                 TypographyTokens::FONT_FAMILY,
                 TypographyTokens::FONT_SIZE_SECTION,
                 TextWeight::SemiBold,
@@ -1391,186 +3362,188 @@ impl HwViewSurface for FanCurveView {
             .with_align(TextAlign::Leading, VerticalAlign::Center)
             .with_ellipsis(true);
             canvas.draw_text(
-                ctx.tr(StringKey::Fan_Compass_Reference),
+                ctx.tr(StringKey::Fan_Settings),
                 DipRect::new(
-                    ref_card.x + pad + 20.0,
-                    l.reference_header.center_y() - 12.0,
-                    rw - 20.0,
+                    settings_card.x + pad + 20.0,
+                    l.settings_header.center_y() - 12.0,
+                    srw - 20.0,
                     24.0,
                 ),
-                &hdr_fmt,
+                &shdr_fmt,
                 theme.text_primary,
                 None,
             )?;
-            if self.factory_reference_expanded {
-                let mut mode_tabs = SegmentedTabs::new(
-                    PowerMode::ALL
-                        .iter()
-                        .map(|&m| power_mode_label(m, ctx).to_string())
-                        .collect(),
+            if settings_p > 0.001 {
+                let sy = l.settings_header.bottom();
+                let clip_h = (settings_card.bottom() - sy).max(0.0);
+                let tx = preysense_ui::controls::CollapsibleSection::push_body_transition(
+                    canvas,
+                    DipRect::new(settings_card.x, sy, settings_card.width, clip_h),
+                    settings_p,
                 );
-                mode_tabs.selected_index = power_mode_to_index(self.factory_reference_mode);
-                mode_tabs.states = PowerMode::ALL
-                    .map(|mode| state(FanHit::ReferenceMode(mode)))
-                    .to_vec();
-                mode_tabs.draw(canvas, l.reference_modes, theme, loc)?;
+                super::common::draw_separator(canvas, settings_card.x + pad, sy, srw, theme)?;
 
-                let ref_switch = LabeledTabSwitcher {
-                    left_text: ctx.tr(StringKey::CPU_Fan).to_string(),
-                    right_text: ctx.tr(StringKey::GPU_Fan).to_string(),
-                    left_icon: Some("Lucide.Cpu"),
-                    right_icon: Some("Lucide.CircuitBoard"),
-                    selected_index: usize::from(self.factory_reference_tab == FanSensorTab::Gpu),
-                    left_state: state(FanHit::ReferenceSensor(FanSensorTab::Cpu)),
-                    right_state: state(FanHit::ReferenceSensor(FanSensorTab::Gpu)),
-                };
-                ref_switch.draw(canvas, l.reference_sensors, theme, loc)?;
-
-                let plot_card =
-                    DipRect::new(ref_card.x + pad, l.reference_sensors.y + 44.0, rw, 140.0);
-                canvas.fill_rounded_rect(
-                    plot_card,
-                    RadiiTokens::CONTROL,
-                    theme.elevated_card_bg,
-                )?;
-                let ref_canvas = match self.factory_reference_tab {
-                    FanSensorTab::Cpu => &self.cpu_canvas,
-                    FanSensorTab::Gpu => &self.gpu_canvas,
-                };
-                if ref_canvas.factory_points.is_empty() {
-                    let msg_fmt = TextFormatKey::new(
+                if self.show_custom_method_row() {
+                    let lbl_fmt = TextFormatKey::new(
                         TypographyTokens::FONT_FAMILY,
-                        TypographyTokens::FONT_SIZE_CAPTION,
-                        TextWeight::Normal,
+                        TypographyTokens::FONT_SIZE_BODY,
+                        TextWeight::Medium,
                         loc,
                     )
-                    .with_align(TextAlign::Center, VerticalAlign::Center)
-                    .with_wrap(true);
+                    .with_align(TextAlign::Leading, VerticalAlign::Center)
+                    .with_ellipsis(true);
+                    let lbl_rect = DipRect::new(
+                        l.method_row.x,
+                        l.method_row.y,
+                        (l.method_tabs.x - l.method_row.x - 10.0).max(0.0),
+                        l.method_row.height,
+                    );
+                    let lbl_color = if ctx.can_write_hardware {
+                        theme.text_primary
+                    } else {
+                        theme.text_muted
+                    };
                     canvas.draw_text(
-                        ctx.tr(StringKey::Fan_Factory_Curve_Unavailable),
-                        DipRect::new(
-                            plot_card.x + 12.0,
-                            plot_card.y + 8.0,
-                            (plot_card.width - 24.0).max(0.0),
-                            (plot_card.height - 16.0).max(0.0),
-                        ),
-                        &msg_fmt,
-                        theme.text_muted,
+                        ctx.tr(StringKey::Custom_Fan_Control),
+                        lbl_rect,
+                        &lbl_fmt,
+                        lbl_color,
                         None,
                     )?;
-                } else {
-                    let mut preview = FanCurveCanvas::new(
-                        FanCurveMode::Software {
-                            use_rpm: true,
-                            linear: true,
-                        },
-                        ref_canvas.max_rpm,
-                    );
-                    preview.factory_points = ref_canvas.factory_points.clone();
-                    preview.points = ref_canvas.factory_points.clone();
-                    preview.can_add = false;
-                    preview.can_remove = false;
-                    preview.draw(canvas, plot_card, theme, loc)?;
+                    let method_tabs = self.method_switch(self.hover, ctx);
+                    if self.embedded {
+                        method_tabs.draw_on_popup_with_motion(
+                            canvas,
+                            l.method_tabs,
+                            theme,
+                            loc,
+                            &self.motion,
+                            NODE_FAN_METHOD_SW,
+                        )?;
+                    } else {
+                        method_tabs.draw_with_motion(
+                            canvas,
+                            l.method_tabs,
+                            theme,
+                            loc,
+                            &self.motion,
+                            NODE_FAN_METHOD_SW,
+                        )?;
+                    }
                 }
+
+                if self.show_software_settings() {
+                    let mut hyst = self.hysteresis_slider.clone();
+                    hyst.title = ctx.tr(StringKey::Temperature_Hysteresis).to_string();
+                    hyst.automation_id = "Fans.SliderHysteresis".to_string();
+                    hyst.state = state_for(
+                        FanHit::Slider(FanSlider::Hysteresis),
+                        !ctx.can_write_hardware || !self.slider_enabled(FanSlider::Hysteresis),
+                    );
+                    let track = l.track(FanSlider::Hysteresis);
+                    hyst.draw(canvas, slider_header(track), track, theme, loc)?;
+
+                    let mut resp = self.response_slider.clone();
+                    resp.title = ctx.tr(StringKey::Fan_Response).to_string();
+                    resp.automation_id = "Fans.SliderResponse".to_string();
+                    let resp_disabled =
+                        !ctx.can_write_hardware || !self.slider_enabled(FanSlider::Response);
+                    resp.state = state_for(FanHit::Slider(FanSlider::Response), resp_disabled);
+                    let resp_idx = resp.draft_value.round().clamp(0.0, 2.0) as u8;
+                    let resp_label = Self::response_label_for(i32::from(resp_idx), ctx);
+                    let track = l.track(FanSlider::Response);
+                    draw_index_slider(canvas, ctx, &resp, slider_header(track), track, resp_label)?;
+
+                    // Discrete stop ticks at 0, 1, 2 aligned to exact slider rail thumb centers.
+                    let inset = SpacingTokens::SLIDER_HIT_TARGET * 0.5;
+                    let rail_left = track.x + inset;
+                    let rail_width = (track.width - inset * 2.0).max(0.0);
+                    let tick_y = track.bottom() - 2.0;
+                    for stop in 0..3u8 {
+                        let cx = rail_left + rail_width * (f32::from(stop) / 2.0);
+                        let is_selected = stop == resp_idx;
+                        let tick_color = if resp_disabled {
+                            theme.text_muted.with_alpha(120)
+                        } else if is_selected {
+                            theme.accent
+                        } else {
+                            theme.text_muted
+                        };
+                        canvas.fill_rounded_rect(
+                            DipRect::new(cx - 1.0, tick_y, 2.0, 5.0),
+                            1.0,
+                            tick_color,
+                        )?;
+                    }
+
+                    // Clickable stop labels ("Fast", "Balanced", "Smooth") underneath each stop.
+                    let stop_aligns = [
+                        (0u8, TextAlign::Leading),
+                        (1u8, TextAlign::Center),
+                        (2u8, TextAlign::Trailing),
+                    ];
+                    for (stop, align) in stop_aligns {
+                        let is_selected = stop == resp_idx;
+                        let is_hovered =
+                            !resp_disabled && self.hover == Some(FanHit::ResponseStop(stop));
+                        let fg = if resp_disabled {
+                            theme.text_muted
+                        } else if is_selected || is_hovered {
+                            theme.text_primary
+                        } else {
+                            theme.text_muted
+                        };
+                        let fmt = TextFormatKey::new(
+                            TypographyTokens::FONT_FAMILY,
+                            TypographyTokens::FONT_SIZE_CAPTION,
+                            if is_selected {
+                                TextWeight::SemiBold
+                            } else {
+                                TextWeight::Normal
+                            },
+                            loc,
+                        )
+                        .with_align(align, VerticalAlign::Center);
+                        canvas.draw_text(
+                            Self::response_label_for(i32::from(stop), ctx),
+                            l.response_labels[usize::from(stop)],
+                            &fmt,
+                            fg,
+                            None,
+                        )?;
+                    }
+                }
+
+                if self.supports_coolboost && !self.inline_coolboost() {
+                    self.draw_coolboost_switch(
+                        canvas,
+                        l.coolboost,
+                        ctx,
+                        state_for(FanHit::CoolBoost, !ctx.can_write_hardware),
+                    )?;
+                }
+                preysense_ui::controls::CollapsibleSection::pop_body_transition(canvas, tx);
             }
+            canvas.pop_clip();
         }
 
-        // Collapsible Fan Settings card (hysteresis / response / CoolBoost)
-        let settings_card = l.settings;
-        canvas.fill_rounded_rect(settings_card, RadiiTokens::CARD, theme.card_bg)?;
-        let srw = settings_card.width - pad * 2.0;
-        let s_chevron = if self.settings_expanded {
-            "Lucide.ChevronDown"
-        } else {
-            "Lucide.ChevronRight"
-        };
-        ThemedIcon::stroke(s_chevron).draw(
-            canvas,
-            DipRect::new(
-                settings_card.x + pad,
-                l.settings_header.center_y() - 7.0,
-                14.0,
-                14.0,
-            ),
-            theme.text_muted,
-        )?;
-        let shdr_fmt = TextFormatKey::new(
-            TypographyTokens::FONT_FAMILY,
-            TypographyTokens::FONT_SIZE_SECTION,
-            TextWeight::SemiBold,
-            loc,
-        )
-        .with_align(TextAlign::Leading, VerticalAlign::Center)
-        .with_ellipsis(true);
-        canvas.draw_text(
-            ctx.tr(StringKey::Fan_Settings),
-            DipRect::new(
-                settings_card.x + pad + 20.0,
-                l.settings_header.center_y() - 12.0,
-                srw - 20.0,
-                24.0,
-            ),
-            &shdr_fmt,
-            theme.text_primary,
-            None,
-        )?;
-        if self.settings_expanded {
-            let sy = l.settings_header.bottom();
-            super::common::draw_separator(canvas, settings_card.x + pad, sy, srw, theme)?;
-
-            let mut hyst = self.hysteresis_slider.clone();
-            hyst.title = ctx.tr(StringKey::Temperature_Hysteresis).to_string();
-            hyst.state = state(FanHit::Slider(FanSlider::Hysteresis));
-            hyst.state.disabled =
-                !ctx.can_write_hardware || !self.slider_enabled(FanSlider::Hysteresis);
-            let track = l.track(FanSlider::Hysteresis);
-            hyst.draw(canvas, slider_header(track), track, theme, loc)?;
-
-            let mut resp = self.response_slider.clone();
-            resp.title = ctx.tr(StringKey::Fan_Response).to_string();
-            resp.state = state(FanHit::Slider(FanSlider::Response));
-            resp.state.disabled =
-                !ctx.can_write_hardware || !self.slider_enabled(FanSlider::Response);
-            let resp_idx = resp.draft_value.round() as i32;
-            let resp_label = match resp_idx {
-                0 => ctx.tr(StringKey::Fan_Response_Fast),
-                2 => ctx.tr(StringKey::Fan_Response_Smooth),
-                _ => ctx.tr(StringKey::Balanced),
-            };
-            resp.unit = format!("· {resp_label}");
-            let track = l.track(FanSlider::Response);
-            resp.draw(canvas, slider_header(track), track, theme, loc)?;
-
-            if self.supports_coolboost {
-                let sw = SettingSwitchRow {
-                    title: ctx.tr(StringKey::CoolBoost).to_string(),
-                    icon_key: None,
-                    warning_tooltip: None,
-                    switch: RectangularSwitch {
-                        checked: self.coolboost_enabled,
-                        on_text: None,
-                        off_text: None,
-                        state: preysense_ui::controls::InteractionState {
-                            disabled: !ctx.can_write_hardware,
-                            ..state(FanHit::CoolBoost)
-                        },
-                        automation_id: "Fans.CoolBoostSwitch".to_string(),
-                    },
-                };
-                sw.draw(canvas, l.coolboost, theme, loc)?;
-            }
-        }
-
-        if profile.popup_open {
+        canvas.pop_clip();
+        if !self.embedded && profile.popup_open {
             let hover = if let Some(FanHit::Item(i)) = self.hover {
                 Some(i)
             } else {
                 None
             };
-            self.popup(&l).draw(canvas, ctx, &profile, hover)?;
+            let progress = self.motion.popup_progress(NODE_PROFILE_POPUP, true);
+            self.popup(&l)
+                .draw_animated(canvas, ctx, &profile, hover, progress)?;
         }
-        canvas.pop_clip();
-        viewport.draw_scrollbar(canvas, theme)?;
+        if !self.embedded || self.curve_editor_supported() {
+            viewport.draw_scrollbar(canvas, theme)?;
+        }
+        if self.embedded {
+            return Ok(());
+        }
         self.footer_surface(ctx)
             .draw(canvas, viewport.footer, theme, loc)
     }
@@ -1607,12 +3580,49 @@ mod tests {
         );
     }
     #[test]
+    fn profile_width_and_uia_follow_the_interactive_rectangles() {
+        let mut view = FanCurveView::new();
+        let ctx = HwViewContext::default();
+        let origin = PxRect::new(40, 90, 600, 990);
+        view.profile_dropdown
+            .items
+            .push("A long translated fan performance profile".to_owned());
+        let layout = view.layout(DipRect::new(0.0, 0.0, 560.0, 900.0));
+        let combo = view.profile_dropdown.combo_rect(layout.profile);
+        assert!(combo.width > 180.0);
+        let mut store = UiaTreeStore::new(Default::default(), 1);
+        view.register_uia(&mut store, &ctx, origin);
+        assert_eq!(
+            store.get(1202).unwrap().bounds_screen_px,
+            dip_rect_to_screen_px(combo, origin, ctx.dpi)
+        );
+        assert!(
+            store.get(1203).unwrap().bounds_screen_px.right
+                <= store.get(1204).unwrap().bounds_screen_px.left
+        );
+        assert!(
+            store.get(1221).unwrap().bounds_screen_px.right
+                < store.get(1222).unwrap().bounds_screen_px.left
+        );
+    }
+
+    #[test]
     fn custom_graph_drag_and_save_use_same_profile_and_rendered_coordinates() {
         let ctx = HwViewContext::default();
         let mut v = FanCurveView::new();
+        v.cpu_canvas.points = vec![
+            FanGraphPoint::software(0, 45, 0),
+            FanGraphPoint::software(1, 65, 2800),
+            FanGraphPoint::software(2, 85, 5800),
+        ];
+        v.gpu_canvas.points = vec![
+            FanGraphPoint::software(0, 45, 0),
+            FanGraphPoint::software(1, 65, 2600),
+            FanGraphPoint::software(2, 85, 5400),
+        ];
         let bounds = DipRect::new(0.0, 0.0, 560.0, 900.0);
         let l = v.layout(bounds);
-        let combo = combo_rect(l.profile, v.profile_dropdown.min_dropdown_width);
+        let combo = v.profile_dropdown.combo_rect(l.profile);
         click(&mut v, bounds, combo);
         assert!(v.profile_dropdown.popup_open);
         let first = DipRect::new(
@@ -1669,7 +3679,8 @@ mod tests {
             v.handle_pointer_down(new_point, MouseButton::Left, bounds, &ctx);
             v.handle_pointer_up(new_point, MouseButton::Left, bounds, &ctx);
         }
-        assert_eq!(v.cpu_canvas.points[1], FanGraphPoint::software(1, 75, 3400));
+        // As in C#, insertion preserves the current curve regardless of pointer height.
+        assert_eq!(v.cpu_canvas.points[1], FanGraphPoint::software(1, 75, 4300));
         assert_eq!(v.gpu_canvas.points[1], FanGraphPoint::software(1, 75, 4000));
         click(
             &mut v,
@@ -1682,6 +3693,57 @@ mod tests {
             ),
         );
         assert_eq!(v.sensor_tab, FanSensorTab::Gpu);
+    }
+
+    #[test]
+    fn graph_shortcuts_snap_restore_deselect_and_edit_only_the_focused_curve() {
+        let ctx = HwViewContext::default();
+        let mut view = FanCurveView::new();
+        view.embedded = true;
+        view.fan_mode = FanControlMode::Custom;
+        let original = FanGraphPoint::software(0, 34, 1250);
+        view.cpu_canvas.points = vec![original, FanGraphPoint::software(1, 80, 4000)];
+        view.gpu_canvas.points = view.cpu_canvas.points.clone();
+        let bounds = DipRect::new(0.0, 0.0, 560.0, 900.0);
+        let graph = view.layout(bounds).graph;
+        let plot = view.cpu_canvas.plot_rect(graph);
+        let start = view.cpu_canvas.handle_position(plot, &original);
+        let end = DipPoint::new(
+            view.cpu_canvas.temp_to_x(plot, 47),
+            view.cpu_canvas.value_to_y(plot, 1900),
+        );
+        assert!(!view.handle_key_down(0x27, &ctx));
+        assert!(view.handle_pointer_down(start, MouseButton::Left, bounds, &ctx));
+        view.change_snap(false, &ctx);
+        assert!(view.handle_pointer_move(end, bounds, &ctx));
+        let free = view.cpu_canvas.points[0];
+        assert!(view.handle_key_down(0x10, &ctx));
+        assert_eq!(
+            view.cpu_canvas.points[0],
+            FanGraphPoint::software(0, 50, 2040)
+        );
+        assert!(view.handle_key_up(0x10, &ctx));
+        assert_eq!(view.cpu_canvas.points[0], free);
+        assert!(view.handle_key_down(0x08, &ctx));
+        view.handle_pointer_up(end, MouseButton::Left, bounds, &ctx);
+        assert_eq!(view.cpu_canvas.points[0], original);
+        assert_eq!(view.cpu_canvas.selected_stage, Some(0));
+        assert!(!view.handle_key_down(0x1b, &ctx));
+        assert_eq!(view.cpu_canvas.selected_stage, Some(0));
+        assert!(view.handle_key_down(0x08, &ctx));
+        assert_eq!(view.cpu_canvas.selected_stage, None);
+        assert!(view.handle_key_down(0x27, &ctx));
+        assert!(view.handle_key_down(0x27, &ctx));
+        assert!(view.handle_key_down(0x26, &ctx));
+        assert_eq!(view.cpu_canvas.points[1].value, 4050);
+        assert!(view.handle_key_down(0x25, &ctx));
+        assert!(view.handle_key_down(0x28, &ctx));
+        assert_eq!(view.cpu_canvas.points[0].value, 1200);
+        assert_eq!(view.gpu_canvas.points[0], original);
+        assert!(view.handle_key_down(0x2e, &ctx));
+        assert_eq!(view.cpu_canvas.points.len(), 1);
+        assert_eq!(view.gpu_canvas.points.len(), 1);
+        assert!(view.drain_actions().is_empty());
     }
 
     #[test]
@@ -1714,23 +3776,14 @@ mod tests {
     }
 
     #[test]
-    fn fan_settings_emit_on_release_and_reference_is_read_only() {
+    fn fan_settings_emit_on_release() {
         let ctx = HwViewContext::default();
         let mut v = FanCurveView::new();
         v.supports_coolboost = true;
-        v.show_factory_reference = true;
         let bounds = DipRect::new(0.0, 0.0, 560.0, 900.0);
         let l = v.layout(bounds);
-        click(&mut v, bounds, l.reference_header);
-        let l = v.layout(bounds);
-        click(
-            &mut v,
-            bounds,
-            DipRect::new(l.reference_modes.x, l.reference_modes.y, 40.0, 30.0),
-        );
-        assert_eq!(v.factory_reference_mode, PowerMode::Eco);
-        assert_eq!(v.selected_mode, PowerMode::Balanced);
         click(&mut v, bounds, l.settings_header);
+        assert!(v.handle_mouse_wheel(DipPoint::new(100.0, 300.0), -20.0, bounds, &ctx));
         let l = v.layout(bounds);
         for id in [FanSlider::Hysteresis, FanSlider::Response] {
             let r = l.track(id);
@@ -1810,6 +3863,38 @@ mod tests {
     }
 
     #[test]
+    fn save_keeps_software_pairs_aligned_above_100c() {
+        let mut view = FanCurveView::new();
+        view.supports_software_curve = true;
+        view.fan_method = FanControlMethod::Software;
+        view.cpu_canvas.points = vec![
+            FanGraphPoint::software(0, 50, 1000),
+            FanGraphPoint::software(1, 105, 3000),
+            FanGraphPoint::software(2, 110, 4000),
+        ];
+        view.gpu_canvas.points = vec![
+            FanGraphPoint::software(0, 45, 900),
+            FanGraphPoint::software(1, 80, 2500),
+            FanGraphPoint::software(2, 90, 3500),
+        ];
+        view.click_save();
+        let (cpu, gpu) = view
+            .drain_actions()
+            .into_iter()
+            .find_map(|a| match a {
+                HwViewAction::SaveFanProfile {
+                    cpu_curve,
+                    gpu_curve,
+                    ..
+                } => Some((cpu_curve, gpu_curve)),
+                _ => None,
+            })
+            .expect("SaveFanProfile emitted");
+        assert_eq!(cpu, vec![(50, 1000), (105, 3000), (110, 4000)]);
+        assert_eq!(gpu, vec![(45, 900), (80, 2500), (90, 3500)]);
+    }
+
+    #[test]
     fn gates_native_ec_method_and_editor_on_capability_and_locks_stage_0() {
         let mut view = FanCurveView::new();
         view.supports_native_ec = false;
@@ -1833,5 +3918,432 @@ mod tests {
             FanGraphPoint::firmware_stage(1, 50, 2200),
         ];
         assert!(!view.remove_point(0));
+    }
+
+    #[test]
+    fn default_software_cooling_points_and_clean_rpm_ticks_match_contract() {
+        // Generic defaults match C# FanCurveProfile.GenericDefaultTemperatures ([50,60,70,80,90], 0% / 0 RPM).
+        let generic = create_default_software_cooling_points(None, None);
+        assert_eq!(generic.len(), 5);
+        assert_eq!(
+            generic.iter().map(|p| p.cpu_temp_c).collect::<Vec<_>>(),
+            vec![50, 60, 70, 80, 90]
+        );
+        assert!(generic.iter().all(|p| p.cooling_percent == 0));
+
+        // Verified PHN16S-71 EC 1.08 factory table produces coupled points with 0 RPM lead-in allowed.
+        let table = preysense_core::fans::references::FactoryFanReference::get_table(1, 0)
+            .expect("PHN16S-71 Balanced table");
+        let caps = FanHardwareCapabilities::phn16s71_ec108();
+        let pts = create_default_software_cooling_points(Some(&table), Some(&caps));
+        assert!(pts.len() >= 4);
+        assert_eq!(pts[0].cpu_target_rpm, Some(0));
+        assert_eq!(pts[0].gpu_target_rpm, Some(0));
+        assert!(pts.windows(2).all(|w| w[0].cpu_temp_c < w[1].cpu_temp_c));
+        assert!(pts.windows(2).all(|w| w[0].gpu_temp_c < w[1].gpu_temp_c));
+    }
+
+    #[test]
+    fn rpm_sections_are_equal_for_every_ceiling() {
+        for ceiling in [3000, 6000, 6100, 6400, 6800, 6733] {
+            let ticks: Vec<_> = rpm_grid(ceiling).collect();
+            assert_eq!(ticks.first(), Some(&(0.0, 0)));
+            assert_eq!(ticks.last(), Some(&(1.0, ceiling)));
+            for pair in ticks.windows(2) {
+                assert!((pair[1].0 - pair[0].0 - 0.1).abs() < 0.00001);
+                assert!(((pair[1].1 - pair[0].1) as f32 - ceiling as f32 / 10.0).abs() < 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn method_switch_keeps_paired_drafts_separate_until_profile_reload() {
+        let mut view = FanCurveView::new();
+        let table = preysense_core::fans::references::FactoryFanReference::get_table(1, 0).unwrap();
+        view.set_factory_table(
+            Some(&table),
+            Some(&FanHardwareCapabilities::phn16s71_ec108()),
+        );
+        view.load_profile_points(&Default::default());
+        view.cpu_canvas.points[0] = FanGraphPoint::software(0, 29, 1550);
+        view.gpu_canvas.points[0] = FanGraphPoint::software(0, 33, 1850);
+        view.cpu_canvas.selected_stage = Some(0);
+        view.select_fan_method(FanControlMethod::NativeEc);
+        assert_eq!(view.cpu_canvas.selected_stage, None);
+        assert_eq!(
+            view.cpu_canvas.points[0],
+            FanGraphPoint::firmware_lead_in(0)
+        );
+        view.gpu_canvas.points[0].value = 900;
+        view.select_fan_method(FanControlMethod::Software);
+        assert_eq!(
+            view.cpu_canvas.points[0],
+            FanGraphPoint::software(0, 29, 1550)
+        );
+        assert_eq!(
+            view.gpu_canvas.points[0],
+            FanGraphPoint::software(0, 33, 1850)
+        );
+        view.select_fan_method(FanControlMethod::NativeEc);
+        assert_eq!(
+            view.gpu_canvas.points[0],
+            FanGraphPoint::firmware_lead_in(900)
+        );
+        view.load_profile_points(&Default::default());
+        assert_eq!(
+            view.gpu_canvas.points[0],
+            FanGraphPoint::firmware_lead_in(0)
+        );
+        view.select_fan_method(FanControlMethod::Software);
+        assert_ne!(
+            view.cpu_canvas.points[0],
+            FanGraphPoint::software(0, 29, 1550)
+        );
+    }
+
+    #[test]
+    fn embedded_curve_plot_is_square_and_aligned_with_the_sensor_switch() {
+        let mut view = FanCurveView::new();
+        view.embedded = true;
+        for width in [353.0, 404.0] {
+            let right = DipRect::new(480.0, 112.0, width, 580.0);
+            view.slots.set(Some(FanSlots {
+                controls: DipRect::ZERO,
+                clip: DipRect::ZERO,
+                right,
+            }));
+            let l = view.layout(right);
+            let plot = view.active_canvas().plot_rect(l.graph);
+            assert_eq!(plot.width, plot.height);
+            assert!(l.sensors.x <= plot.x);
+            assert!(l.gear.x >= l.sensors.right());
+            assert!(l.graph.bottom() <= l.editor.bottom());
+        }
+    }
+
+    #[test]
+    fn fan_method_hover_uses_one_labeled_track_across_both_halves() {
+        use preysense_ui::motion::{AnimatedProperty, TrackKey};
+        let ctx = HwViewContext::default();
+        let mut view = FanCurveView::new();
+        view.embedded = true;
+        view.set_motion_allowed(true);
+        let left = Some(FanHit::Method(FanControlMethod::Software));
+        let right = Some(FanHit::Method(FanControlMethod::NativeEc));
+        let sw = view.method_switch(left, &ctx);
+        assert!(sw.has_option_labels());
+        let key = TrackKey::new(NODE_FAN_METHOD_SW, AnimatedProperty::Background);
+        let rest = sw.target_popup_track_bg(sw.checked, InteractionState::default(), &ctx.theme);
+        let hover = sw.target_popup_track_bg(sw.checked, sw.state, &ctx.theme);
+        assert_ne!(rest, hover);
+        view.animate_hover_change(None, left, &ctx);
+        assert_eq!(view.motion.current_color(key), Some(rest));
+        view.poll_motion(Instant::now() + std::time::Duration::from_millis(200));
+        for _ in 0..4 {
+            view.animate_hover_change(left, right, &ctx);
+            view.animate_hover_change(right, left, &ctx);
+            assert_eq!(view.motion.active_count(), 0);
+        }
+        view.animate_hover_change(left, None, &ctx);
+        assert_eq!(view.motion.current_color(key), Some(hover));
+        view.handle_pointer_leave();
+        assert!(view.next_deadline().is_none());
+    }
+
+    #[test]
+    fn method_selector_response_stops_factory_setter_and_expander_motion_work() {
+        let ctx = HwViewContext::default();
+        let mut v = FanCurveView::new();
+        v.motion.set_animations_allowed(true);
+        let table = preysense_core::fans::references::FactoryFanReference::get_table(1, 0)
+            .expect("PHN16S-71 Balanced table");
+        let caps = FanHardwareCapabilities::phn16s71_ec108();
+        assert!(v.cpu_canvas.points.iter().all(|p| p.value == 0));
+        v.set_factory_table(Some(&table), Some(&caps));
+        assert!(!v.cpu_canvas.factory_points.is_empty());
+        assert!(!v.gpu_canvas.factory_points.is_empty());
+        assert!(
+            v.cpu_canvas.points.iter().any(|p| p.value > 0),
+            "default software curve should hydrate from factory RPM table instead of staying flat 0%"
+        );
+        assert!(v.gpu_canvas.points.iter().any(|p| p.value > 0));
+        // Once hydrated, subsequent factory syncs must preserve an explicit user 0 RPM curve.
+        for p in &mut v.cpu_canvas.points {
+            p.value = 0;
+        }
+        for p in &mut v.gpu_canvas.points {
+            p.value = 0;
+        }
+        v.set_factory_table(Some(&table), Some(&caps));
+        assert!(v.cpu_canvas.points.iter().all(|p| p.value == 0));
+
+        let bounds = DipRect::new(0.0, 0.0, 560.0, 960.0);
+
+        // Expand Fan Settings -> animates smoothly over 165ms ease-out, then settles idle.
+        let l = v.layout(bounds);
+        click(&mut v, bounds, l.settings_header);
+        assert!(v.settings_expanded);
+        assert!(v.next_deadline().is_some());
+        assert!(v.poll_motion(Instant::now() + std::time::Duration::from_millis(200)));
+        assert!(v.next_deadline().is_none());
+
+        // Fan Response label is friendly ("Balanced", never "1 · Balanced") and stop labels are clickable.
+        assert_eq!(v.response_label(&ctx), ctx.tr(StringKey::Balanced));
+        let l = v.layout(bounds);
+        click(&mut v, bounds, l.response_labels[0]);
+        assert_eq!(v.response_label(&ctx), ctx.tr(StringKey::Fan_Response_Fast));
+        click(&mut v, bounds, l.response_labels[2]);
+        assert_eq!(
+            v.response_label(&ctx),
+            ctx.tr(StringKey::Fan_Response_Smooth)
+        );
+        assert_eq!(
+            v.drain_actions(),
+            [
+                HwViewAction::SetFanResponseLevel(0),
+                HwViewAction::SetFanResponseLevel(2),
+            ]
+        );
+
+        // Click Firmware segment in Custom Fan Control selector inside Fan Settings.
+        let fw_seg = DipRect::new(
+            l.method_tabs.center_x() + 2.0,
+            l.method_tabs.y,
+            l.method_tabs.width * 0.5 - 2.0,
+            l.method_tabs.height,
+        );
+        click(&mut v, bounds, fw_seg);
+        assert_eq!(v.fan_method, FanControlMethod::NativeEc);
+        assert_eq!(
+            v.drain_actions(),
+            [HwViewAction::SelectFanMethod(FanControlMethod::NativeEc)]
+        );
+
+        // Reduced motion snaps Fan Settings collapse immediately with zero timers.
+        v.set_reduced_motion(true);
+        let l = v.layout(bounds);
+        click(&mut v, bounds, l.settings_header);
+        assert!(!v.settings_expanded);
+        assert!(v.next_deadline().is_none());
+
+        // Read-only context blocks hover/press/click on disabled controls.
+        let ro = HwViewContext {
+            can_write_hardware: false,
+            ..HwViewContext::default()
+        };
+        let l = v.layout(bounds);
+        let sw_seg = DipPoint::new(l.method_tabs.x + 8.0, l.method_tabs.center_y());
+        assert!(!v.handle_pointer_down(sw_seg, MouseButton::Left, bounds, &ro));
+        assert!(v.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn auto_and_max_keep_editor_footprint_but_block_curve_interaction_and_uia_writes() {
+        let ctx = HwViewContext::default();
+        let mut view = FanCurveView::new();
+        view.fan_mode = FanControlMode::Custom;
+        let custom_h = view.measure_height_dip(&ctx);
+        let bounds = DipRect::new(0.0, 0.0, 560.0, custom_h.max(900.0));
+        let custom_layout = view.layout(bounds);
+        assert!(!custom_layout.editor.is_empty());
+        assert!(!custom_layout.graph.is_empty());
+
+        for mode in [FanControlMode::Auto, FanControlMode::Max] {
+            view.fan_mode = mode;
+            assert_eq!(view.measure_height_dip(&ctx), custom_h);
+            let layout = view.layout(bounds);
+            assert_eq!(layout.editor.height, custom_layout.editor.height);
+            assert_eq!(layout.graph.height, custom_layout.graph.height);
+
+            let plot = view.cpu_canvas.plot_rect(layout.graph);
+            let handle = view
+                .cpu_canvas
+                .handle_position(plot, &view.cpu_canvas.points[0]);
+            assert!(!view.handle_pointer_down(handle, MouseButton::Left, bounds, &ctx));
+            assert!(!view.handle_pointer_down(
+                DipPoint::new(layout.sensors.x + 8.0, layout.sensors.center_y()),
+                MouseButton::Left,
+                bounds,
+                &ctx
+            ));
+            assert!(!view.handle_key_down(0x2e, &ctx));
+            assert!(view.drain_actions().is_empty());
+
+            let mut store = UiaTreeStore::new(Default::default(), 1);
+            view.register_uia(&mut store, &ctx, PxRect::new(0, 0, 560, 900));
+            let tabs = store.get(1210).expect("fan tabs stay registered");
+            assert!(!tabs.is_enabled);
+            let cpu_tab = store.get(1223).expect("CPU tab stays registered");
+            assert!(!cpu_tab.is_enabled);
+        }
+    }
+
+    #[test]
+    fn slider_only_panel_shows_boost_sliders_without_inventing_curves() {
+        let ctx = HwViewContext::default();
+        let mut view = FanCurveView::new();
+        view.apply_hardware_capabilities(Some(&FanHardwareCapabilities::etron_ec105()), false);
+        assert!(!view.supports_software_curve);
+        assert!(!view.supports_native_ec);
+        assert!(!view.supports_coolboost);
+        view.fan_mode = FanControlMode::Auto;
+        let auto_h = view.measure_height_dip(&ctx);
+        let bounds = DipRect::new(0.0, 0.0, 560.0, auto_h.max(720.0));
+        let auto_layout = view.layout(bounds);
+        assert!(auto_layout.graph.is_empty());
+        assert!(auto_layout.editor.is_empty());
+
+        view.fan_mode = FanControlMode::Custom;
+        assert!(view.measure_height_dip(&ctx) > auto_h);
+        let custom_layout = view.layout(bounds);
+        assert!(!custom_layout.editor.is_empty());
+
+        let cpu = custom_layout.track(FanSlider::CpuBoost);
+        click(
+            &mut view,
+            bounds,
+            DipRect::new(cpu.x, cpu.y, 10.0, cpu.height),
+        );
+        assert!(view.drain_actions().is_empty());
+
+        view.fan_mode = FanControlMode::Max;
+        let max_layout = view.layout(bounds);
+        let gpu = max_layout.track(FanSlider::GpuBoost);
+        assert!(!view.handle_pointer_down(
+            DipPoint::new(gpu.center_x(), gpu.center_y()),
+            MouseButton::Left,
+            bounds,
+            &ctx
+        ));
+        let mut store = UiaTreeStore::new(Default::default(), 1);
+        view.register_uia(&mut store, &ctx, PxRect::new(0, 0, 560, 720));
+        assert!(store.get(1212).is_none());
+        assert!(store.get(1213).is_none());
+        assert!(store.get(1210).is_none());
+    }
+
+    #[test]
+    fn hardware_capability_flags_follow_verified_firmware_and_coolboost() {
+        let mut view = FanCurveView::new();
+        view.apply_hardware_capabilities(Some(&FanHardwareCapabilities::phn16s71_ec108()), true);
+        assert!(view.supports_software_curve);
+        assert!(view.supports_native_ec);
+        assert!(view.supports_coolboost);
+
+        view.apply_hardware_capabilities(None, false);
+        assert!(!view.supports_software_curve);
+        assert!(!view.supports_native_ec);
+        assert!(!view.supports_coolboost);
+    }
+
+    #[test]
+    fn embedded_fans_omit_title_profile_and_close_button() {
+        let ctx = HwViewContext::default();
+        let mut view = FanCurveView::new();
+        view.embedded = true;
+        let standalone = {
+            let other = FanCurveView::new();
+            other.measure_height_dip(&ctx)
+        };
+        assert!(view.measure_height_dip(&ctx) < standalone);
+        let bounds = DipRect::new(0.0, 0.0, 540.0, 800.0);
+        let layout = view.layout(bounds);
+        assert!(layout.profile.is_empty());
+        assert!(!layout.modes.is_empty());
+
+        let mut store = UiaTreeStore::new(Default::default(), 1);
+        view.register_uia(&mut store, &ctx, PxRect::new(10, 20, 550, 820));
+        assert!(store.get(1202).is_none());
+        assert!(store.get(1291).is_none());
+        assert_eq!(store.get(1201).unwrap().automation_id, "Fans.Pane");
+        assert!(!view.handle_key_down(0x1b, &ctx));
+        assert!(view.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn compal_rom_curve_hydrates_stepped_10_percent_graph_and_blocks_below_rom_edits() {
+        let rom = CompalFanCurve::for_unidentified_neo(PowerMode::Balanced.to_wmi_byte())
+            .expect("PHN16-72 Balanced ROM");
+        let mut view = FanCurveView::new();
+        view.selected_mode = PowerMode::Balanced;
+        view.fan_mode = FanControlMode::Custom;
+        view.apply_hardware_capabilities(None, false);
+        view.set_factory_tables_by_mode([None, None, None, None, None], None);
+        view.set_rom_curves_by_mode([
+            CompalFanCurve::for_unidentified_neo(PowerMode::Eco.to_wmi_byte()),
+            CompalFanCurve::for_unidentified_neo(PowerMode::Quiet.to_wmi_byte()),
+            Some(rom.clone()),
+            CompalFanCurve::for_unidentified_neo(PowerMode::Performance.to_wmi_byte()),
+            CompalFanCurve::for_unidentified_neo(PowerMode::Turbo.to_wmi_byte()),
+        ]);
+
+        assert!(view.supports_software_curve);
+        assert!(!view.supports_native_ec);
+        assert_eq!(
+            view.cpu_canvas.mode,
+            FanCurveMode::Software {
+                use_rpm: true,
+                linear: false
+            }
+        );
+        assert_eq!(view.cpu_canvas.lead_in_factory_rpm, Some(0));
+        assert!(view.cpu_canvas.restrict_below_factory);
+        assert!(view.cpu_canvas.discrete_headroom.is_some());
+        assert_eq!(
+            view.cpu_canvas.factory_points.len(),
+            rom.temperatures(false).len()
+        );
+
+        // Loading a saved headroom-boost config reconstructs exact 10%-step RPMs.
+        let saved = preysense_config::schema::ModeFanProfile {
+            software_curve: Some(
+                preysense_config::schema::pack_software_curve(&[
+                    preysense_config::schema::V4SoftwareCoolingPoint {
+                        cpu_temp_c: 42,
+                        gpu_temp_c: 55,
+                        cooling_percent: 0,
+                        gpu_cooling_percent: Some(0),
+                        cpu_target_rpm: None,
+                        gpu_target_rpm: None,
+                    },
+                    preysense_config::schema::V4SoftwareCoolingPoint {
+                        cpu_temp_c: 60,
+                        gpu_temp_c: 65,
+                        cooling_percent: 10,
+                        gpu_cooling_percent: Some(20),
+                        cpu_target_rpm: None,
+                        gpu_target_rpm: None,
+                    },
+                ])
+                .expect("pack rom curve"),
+            ),
+            ..Default::default()
+        };
+        view.load_profile_points(&saved);
+        assert_eq!(
+            view.cpu_canvas.points[0].value,
+            rom.estimate_target_rpm_at_temp(42, 0, false)
+        );
+        assert_eq!(
+            view.cpu_canvas.points[1].value,
+            rom.estimate_target_rpm_at_temp(60, 10, false)
+        );
+        assert_eq!(
+            view.gpu_canvas.points[1].value,
+            rom.estimate_target_rpm_at_temp(65, 20, true)
+        );
+
+        // Dragging 60°C handle all the way down cannot go below the ROM floor at 60°C.
+        let bounds = DipRect::new(0.0, 0.0, 560.0, 420.0);
+        let plot = view.cpu_canvas.plot_rect(bounds);
+        let handle = view
+            .cpu_canvas
+            .point_position(plot, &view.cpu_canvas.points[1]);
+        assert!(view.cpu_canvas.begin_drag(bounds, handle));
+        let clamped = view
+            .cpu_canvas
+            .drag_to(bounds, DipPoint::new(handle.x, plot.bottom()), false)
+            .unwrap();
+        assert_eq!(clamped.value, rom.estimate_target_rpm_at_temp(60, 0, false));
     }
 }

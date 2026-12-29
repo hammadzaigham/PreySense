@@ -111,6 +111,18 @@ impl ManualModeSchedulerState {
         self.take_next_action(now_ms)
     }
 
+    /// Event handlers cannot dispatch hardware work inline. Keep an immediate follow-up
+    /// available to the host's next poll, including after a failed or no-op first write.
+    pub fn complete_for_poll(&mut self, mode: PowerMode, switched: bool, ok: bool, now_ms: u64) {
+        if matches!(
+            self.complete_apply(mode, switched, ok, now_ms),
+            ModeSchedulerAction::ApplyNow { .. }
+        ) {
+            self.in_flight = None;
+            self.cooldown_until_ms = Some(now_ms);
+        }
+    }
+
     pub fn complete_apply(
         &mut self,
         mode: PowerMode,

@@ -147,11 +147,13 @@ pub fn write_untouched_backup(
     Ok(candidate)
 }
 
-/// Removes stale `{temp_prefix}.*.tmp` files in `directory` on a best-effort basis.
+/// Removes stale `{temp_prefix}.*.tmp` files in `directory` older than a grace window.
 pub fn cleanup_orphan_temps(directory: &Path, temp_prefix: &str) {
+    const ORPHAN_GRACE: Duration = Duration::from_secs(60);
     let Ok(entries) = fs::read_dir(directory) else {
         return;
     };
+    let now = SystemTime::now();
     let head = format!("{temp_prefix}.");
     for entry in entries.flatten() {
         let name = entry.file_name();
@@ -159,7 +161,15 @@ pub fn cleanup_orphan_temps(directory: &Path, temp_prefix: &str) {
             continue;
         };
         if name_str.starts_with(&head) && name_str.ends_with(".tmp") {
-            let _ = fs::remove_file(entry.path());
+            let is_old = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|modified| now.duration_since(modified).ok())
+                .is_some_and(|age| age >= ORPHAN_GRACE);
+            if is_old {
+                let _ = fs::remove_file(entry.path());
+            }
         }
     }
 }

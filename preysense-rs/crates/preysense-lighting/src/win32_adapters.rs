@@ -915,11 +915,11 @@ pub const fn decode_cim_type(cim_type: i32) -> (EcWmiCimType, bool) {
     (base, is_array)
 }
 
-/// Formats a WMI instance path `ClassName.InstanceName='...'` with proper WMI
-/// single-quote and backslash escaping.
+/// Formats a WMI instance path `ClassName.InstanceName="..."` matching Windows
+/// `__RELPATH` syntax (double quotes with backslash and quote escaping).
 pub fn format_wmi_instance_path(class_name: &str, instance_name: &str) -> String {
-    let escaped = instance_name.replace('\\', "\\\\").replace('\'', "\\'");
-    format!("{class_name}.InstanceName='{escaped}'")
+    let escaped = instance_name.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("{class_name}.InstanceName=\"{escaped}\"")
 }
 
 /// Extracts non-PII `(product_name, board_product)` from a raw SMBIOS structure
@@ -2129,7 +2129,7 @@ mod tests {
 
         assert_eq!(
             format_wmi_instance_path("AcerGamingFunction", r"ACPI\PNP0C14\0_0"),
-            r"AcerGamingFunction.InstanceName='ACPI\\PNP0C14\\0_0'"
+            r#"AcerGamingFunction.InstanceName="ACPI\\PNP0C14\\0_0""#
         );
     }
 
@@ -2243,7 +2243,7 @@ mod tests {
             Some("Raptor_RPL"),
             &build_smbios_type_172(2, 91, 4, true, true),
         );
-        let inst_path = r"AcerGamingFunction.InstanceName='ACPI\\PNP0C14\\0_0'";
+        let inst_path = r#"AcerGamingFunction.InstanceName="ACPI\\PNP0C14\\0_0""#;
 
         let mut mock = MockWmiSession::new(r"root\WMI");
         let mut smbios_row = WmiObject::default();
@@ -2457,7 +2457,7 @@ mod tests {
         ));
 
         // 4. EC logo-only discovery on PHN16-72 / EQE_RTX activates logo PSEE + readback flags.
-        let inst_path = r"AcerGamingFunction.InstanceName='ACPI\\PNP0C14\\0'";
+        let inst_path = r#"AcerGamingFunction.InstanceName="ACPI\\PNP0C14\\0""#;
         let mut logo_mock = MockWmiSession::new(r"root\WMI");
         let inst_row = WmiObject {
             path: Some(inst_path.into()),

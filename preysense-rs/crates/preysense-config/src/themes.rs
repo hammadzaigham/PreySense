@@ -12,8 +12,8 @@ pub const DEFAULT_APPLICATION_THEME: ApplicationTheme = ApplicationTheme::Graphi
 /// Default custom accent color used when `General.CustomAccentColor` is unset or invalid.
 pub const DEFAULT_ACCENT_HEX: &str = "#00AEC7";
 
-/// All 14 built-in application themes (excluding `Custom`).
-pub const BUILTIN_APPLICATION_THEMES: [ApplicationTheme; 14] = [
+/// All 13 built-in application themes (excluding `Custom`).
+pub const BUILTIN_APPLICATION_THEMES: [ApplicationTheme; 13] = [
     ApplicationTheme::Dark,
     ApplicationTheme::Light,
     ApplicationTheme::Glass,
@@ -23,7 +23,6 @@ pub const BUILTIN_APPLICATION_THEMES: [ApplicationTheme; 14] = [
     ApplicationTheme::Predator,
     ApplicationTheme::Nord,
     ApplicationTheme::Mocha,
-    ApplicationTheme::OledBlack,
     ApplicationTheme::Obsidian,
     ApplicationTheme::Ember,
     ApplicationTheme::Forest,
@@ -186,9 +185,6 @@ pub fn application_palette(
         ApplicationTheme::Mocha => ApplicationPalette::from_static(
             "#181825", "#1E1E2E", "#313244", "#CDD6F4", "#BAC2DE", "#585B70", "#F5C2B8",
         ),
-        ApplicationTheme::OledBlack => ApplicationPalette::from_static(
-            "#000000", "#08080A", "#121216", "#F4F6FA", "#A3ACB9", "#24262E", "#38BDF8",
-        ),
         ApplicationTheme::Obsidian => ApplicationPalette::from_static(
             "#0F1014", "#171920", "#222530", "#F0F2F7", "#A9B1C2", "#343948", "#A78BFA",
         ),
@@ -234,10 +230,6 @@ pub const fn chart_colors(theme: ApplicationTheme) -> ThemeChartColors {
         ApplicationTheme::Mocha => ThemeChartColors {
             cpu: "#94E2D5",
             gpu: "#CBA6F7",
-        },
-        ApplicationTheme::OledBlack => ThemeChartColors {
-            cpu: "#38BDF8",
-            gpu: "#A78BFA",
         },
         ApplicationTheme::Obsidian => ThemeChartColors {
             cpu: "#A78BFA",

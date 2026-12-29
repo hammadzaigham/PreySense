@@ -10,7 +10,7 @@
 
 use std::fmt::Write as _;
 
-use preysense_contracts::{GpuSensorSupply, TelemetrySnapshot, TemperatureUnit};
+use preysense_contracts::{GpuSensorSupply, PowerSourceKind, TelemetrySnapshot, TemperatureUnit};
 
 use crate::config::OverlayTelemetrySelection;
 
@@ -265,7 +265,14 @@ pub struct OverlayTelemetrySnapshot {
 
     pub frames_per_second: Option<f64>,
     pub frame_time_ms: Option<f64>,
+    pub avg_frame_time_ms: Option<f64>,
+    pub one_percent_low_fps: Option<f64>,
+    pub point_one_percent_low_fps: Option<f64>,
     pub frame_process_id: Option<u32>,
+
+    pub battery_percent: Option<f64>,
+    pub battery_power_watts: Option<f64>,
+    pub battery_is_discharging: Option<bool>,
 }
 
 impl From<&TelemetrySnapshot> for OverlayTelemetrySnapshot {
@@ -284,11 +291,11 @@ impl From<&TelemetrySnapshot> for OverlayTelemetrySnapshot {
                 .filter(|v| v.is_finite())
                 .map(|v| v.round() as i32),
             cpu_pkg_power_watts: snap.cpu.package_power_watts.value,
-            cpu_pl1_watts: None,
-            cpu_pl2_watts: None,
-            cpu_voltage: None,
-            cpu_active_freq_mhz: None,
-            cpu_effective_freq_mhz: None,
+            cpu_pl1_watts: snap.cpu.pl1_watts.value,
+            cpu_pl2_watts: snap.cpu.pl2_watts.value,
+            cpu_voltage: snap.cpu.voltage.value,
+            cpu_active_freq_mhz: snap.cpu.active_clock_mhz.value,
+            cpu_effective_freq_mhz: snap.cpu.effective_clock_mhz.value,
             cpu_rpm: snap.fans.cpu_rpm.value.map(|v| v as i32),
             cpu_throttle_reasons: snap.cpu.throttle_reasons.value,
             ram_usage: None,
@@ -313,7 +320,11 @@ impl From<&TelemetrySnapshot> for OverlayTelemetrySnapshot {
             } else {
                 None
             },
-            gpu_power_limit_watts: None,
+            gpu_power_limit_watts: if gpu_in_use {
+                snap.gpu.power_limit_watts.value
+            } else {
+                None
+            },
             gpu_voltage: None,
             gpu_active_clock_mhz: if gpu_in_use {
                 snap.gpu.core_clock_mhz.value.map(|v| v as i32)
@@ -321,8 +332,19 @@ impl From<&TelemetrySnapshot> for OverlayTelemetrySnapshot {
                 None
             },
             gpu_rpm: snap.fans.gpu_rpm.value.map(|v| v as i32),
-            gpu_throttle_reasons: None,
-            vram_used_mb: None,
+            gpu_throttle_reasons: if gpu_in_use {
+                snap.gpu.throttle_reasons.value
+            } else {
+                None
+            },
+            vram_used_mb: if gpu_in_use {
+                snap.gpu
+                    .mem_used_mb
+                    .value
+                    .and_then(|v| i32::try_from(v).ok())
+            } else {
+                None
+            },
             vram_speed_mhz: if gpu_in_use {
                 snap.gpu.mem_clock_mhz.value.map(|v| v as i32)
             } else {
@@ -330,7 +352,17 @@ impl From<&TelemetrySnapshot> for OverlayTelemetrySnapshot {
             },
             frames_per_second: None,
             frame_time_ms: None,
+            avg_frame_time_ms: None,
+            one_percent_low_fps: None,
+            point_one_percent_low_fps: None,
             frame_process_id: None,
+            battery_percent: snap.battery.percent.value.map(f64::from),
+            battery_power_watts: snap.battery.power_watts.value.map(f64::from),
+            battery_is_discharging: match snap.battery.power_source {
+                PowerSourceKind::Battery => Some(true),
+                PowerSourceKind::Ac => Some(false),
+                PowerSourceKind::Unknown => None,
+            },
         }
     }
 }
@@ -340,6 +372,9 @@ impl From<&TelemetrySnapshot> for OverlayTelemetrySnapshot {
 pub struct FrameTelemetry {
     pub frames_per_second: Option<f64>,
     pub frame_time_ms: Option<f64>,
+    pub avg_frame_time_ms: Option<f64>,
+    pub one_percent_low_fps: Option<f64>,
+    pub point_one_percent_low_fps: Option<f64>,
     pub process_id: Option<u32>,
 }
 
@@ -772,5 +807,77 @@ fn opt_f32_ne(a: Option<f32>, b: Option<f32>) -> bool {
             }
         }
         _ => true,
+    }
+}
+
+#[cfg(test)]
+mod gpu_overlay_mapping_tests {
+    use super::*;
+    use preysense_contracts::{GpuTelemetry, TelemetrySample};
+
+    fn live_gpu_snapshot() -> TelemetrySnapshot {
+        TelemetrySnapshot {
+            gpu: GpuTelemetry {
+                supply: GpuSensorSupply::Available,
+                temp_celsius: TelemetrySample::fresh(71, 10),
+                power_watts: TelemetrySample::fresh(85.4, 10),
+                power_limit_watts: TelemetrySample::fresh(115.0, 10),
+                usage_percent: TelemetrySample::fresh(92.0, 10),
+                core_clock_mhz: TelemetrySample::fresh(2100, 10),
+                mem_clock_mhz: TelemetrySample::fresh(9000, 10),
+                mem_used_mb: TelemetrySample::fresh(2048, 10),
+                throttle_reasons: TelemetrySample::fresh(0x004, 10),
+            },
+            ..Default::default()
+        }
+
+    }
+
+    #[test]
+    fn contract_gpu_nvml_fields_map_into_overlay_snapshot() {
+        let converted = OverlayTelemetrySnapshot::from(&live_gpu_snapshot());
+        assert!(converted.gpu_in_use);
+        assert_eq!(converted.vram_used_mb, Some(2048));
+        assert_eq!(converted.gpu_power_limit_watts, Some(115.0));
+        assert_eq!(converted.gpu_throttle_reasons, Some(0x004));
+        assert_eq!(read_graph_value(&converted, "Memory", true), 2048.0);
+        assert_eq!(read_graph_value(&converted, "Power Limit", true), 115.0);
+
+        let mut state = OverlayHardwareState::default();
+        state.apply_snapshot(&converted);
+        assert_eq!(state.vram_used_mb, Some(2048));
+        assert_eq!(state.gpu_power_limit, Some(115.0));
+        assert_eq!(state.gpu_throttle_reasons, Some(0x004));
+        assert_eq!(
+            state.metric_text_parts("Memory", true, TemperatureUnit::Celsius),
+            ("2.0".to_owned(), "GB")
+        );
+    }
+
+    #[test]
+    fn missing_or_asleep_gpu_nvml_fields_stay_unavailable() {
+        let mut missing = live_gpu_snapshot();
+        missing.gpu.mem_used_mb = TelemetrySample::unavailable(10);
+        missing.gpu.power_limit_watts = TelemetrySample::unavailable(10);
+        missing.gpu.throttle_reasons = TelemetrySample::unavailable(10);
+        let converted_missing = OverlayTelemetrySnapshot::from(&missing);
+        assert_eq!(converted_missing.vram_used_mb, None);
+        assert_eq!(converted_missing.gpu_power_limit_watts, None);
+        assert_eq!(converted_missing.gpu_throttle_reasons, None);
+
+        let mut asleep = live_gpu_snapshot();
+        asleep.gpu.supply = GpuSensorSupply::ConfirmedAsleep;
+        let converted_asleep = OverlayTelemetrySnapshot::from(&asleep);
+        assert!(!converted_asleep.gpu_in_use);
+        assert_eq!(converted_asleep.vram_used_mb, None);
+        assert_eq!(converted_asleep.gpu_power_limit_watts, None);
+        assert_eq!(converted_asleep.gpu_throttle_reasons, None);
+
+        let mut zero_vram = live_gpu_snapshot();
+        zero_vram.gpu.mem_used_mb = TelemetrySample::fresh(0, 10);
+        zero_vram.gpu.throttle_reasons = TelemetrySample::fresh(0, 10);
+        let converted_zero = OverlayTelemetrySnapshot::from(&zero_vram);
+        assert_eq!(converted_zero.vram_used_mb, Some(0));
+        assert_eq!(converted_zero.gpu_throttle_reasons, Some(0));
     }
 }

@@ -56,6 +56,11 @@ mod tests {
             assets::DRIVER_SHA256_HEX,
             "16f83f056177c4ec24c7e99d01ca9d9d6713bd0497eeedb777a3ffefa99c97f0"
         );
-        assert!(assets::OEM_USB_KEYBOARD_LAYOUTS_JSON.starts_with('{'));
+        assert!(!oem_layouts::KEY_NAMES.is_empty());
+        assert!(oem_layouts::KEY_TABLES.len() <= 16);
+        assert_eq!(oem_layouts::SUNREX_PIDS.len(), 29);
+        assert_eq!(oem_layouts::ACER_MODES.len(), 14);
+        assert_eq!(oem_layouts::DARFON_MODES.len(), 14);
+        assert_eq!(oem_layouts::SUNREX_MODES.len(), 21);
     }
 }

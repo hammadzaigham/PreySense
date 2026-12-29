@@ -316,17 +316,14 @@ impl SoftwareGpuThermalPolicyResolver {
 
 /// Coupled fan curve evaluator supporting stepped legacy stages, absolute RPM
 /// linear Software curves, factory-headroom RPM-first linear interpolation,
-/// cooling hysteresis, and decrease delay (`FanCurveFollower.cs`).
+/// and cooling hysteresis (`FanCurveFollower.cs`). Ramp-down pacing comes solely from the
+/// Software temperature EMA filters.
 #[derive(Debug, Default)]
 pub struct FanCurveFollower {
     cpu_stage: usize,
     gpu_stage: usize,
     cpu_effective_temp: Option<i32>,
     gpu_effective_temp: Option<i32>,
-    cpu_last_applied: Option<i32>,
-    gpu_last_applied: Option<i32>,
-    cpu_decrease_pending_ms: Option<i64>,
-    gpu_decrease_pending_ms: Option<i64>,
 }
 
 impl FanCurveFollower {
@@ -349,14 +346,11 @@ impl FanCurveFollower {
     }
 
     /// Evaluates discrete stepped stages (legacy migrated curves).
-    #[allow(clippy::too_many_arguments)]
     pub fn evaluate_stepped(
         &mut self,
         cpu_temp: i32,
         gpu_temp: i32,
         stages: &[FanStage],
-        delay_seconds: i32,
-        now_ms: i64,
         hysteresis_celsius: i32,
         gpu_policy: SoftwareGpuThermalPolicy,
     ) -> (i32, i32, usize) {
@@ -370,46 +364,19 @@ impl FanCurveFollower {
         if exclude_gpu {
             self.gpu_stage = self.cpu_stage;
             self.gpu_effective_temp = None;
-            let cpu = apply_decrease_delay(
-                stages[self.cpu_stage].cpu_boost_percent,
-                0,
-                100,
-                delay_seconds,
-                now_ms,
-                &mut self.cpu_last_applied,
-                &mut self.cpu_decrease_pending_ms,
+            let stage = &stages[self.cpu_stage];
+            return (
+                stage.cpu_boost_percent.clamp(0, 100),
+                stage.gpu_boost_percent.clamp(0, 100),
+                self.cpu_stage,
             );
-            let gpu = apply_decrease_delay(
-                stages[self.cpu_stage].gpu_boost_percent,
-                0,
-                100,
-                delay_seconds,
-                now_ms,
-                &mut self.gpu_last_applied,
-                &mut self.gpu_decrease_pending_ms,
-            );
-            return (cpu, gpu, self.cpu_stage);
         }
         self.gpu_stage = follow_stage(actual_gpu, stages, true, self.gpu_stage, hyst);
-        let cpu = apply_decrease_delay(
-            stages[self.cpu_stage].cpu_boost_percent,
-            0,
-            100,
-            delay_seconds,
-            now_ms,
-            &mut self.cpu_last_applied,
-            &mut self.cpu_decrease_pending_ms,
-        );
-        let gpu = apply_decrease_delay(
-            stages[self.gpu_stage].gpu_boost_percent,
-            0,
-            100,
-            delay_seconds,
-            now_ms,
-            &mut self.gpu_last_applied,
-            &mut self.gpu_decrease_pending_ms,
-        );
-        (cpu, gpu, self.cpu_stage.max(self.gpu_stage))
+        (
+            stages[self.cpu_stage].cpu_boost_percent.clamp(0, 100),
+            stages[self.gpu_stage].gpu_boost_percent.clamp(0, 100),
+            self.cpu_stage.max(self.gpu_stage),
+        )
     }
 
     /// Evaluates a Software Custom curve directly in absolute RPM (no 0..100 quantization).
@@ -423,7 +390,6 @@ impl FanCurveFollower {
         max_cpu_rpm: i32,
         min_gpu_rpm: i32,
         max_gpu_rpm: i32,
-        now_ms: i64,
         gpu_policy: SoftwareGpuThermalPolicy,
     ) -> (i32, i32, usize) {
         let safe_min_cpu = min_cpu_rpm.max(0);
@@ -438,9 +404,6 @@ impl FanCurveFollower {
         let hyst = profile
             .hysteresis_celsius
             .clamp(0, FanCurveProfile::MAX_HYSTERESIS_CELSIUS);
-        let delay = profile
-            .decrease_delay_seconds
-            .clamp(0, FanCurveProfile::MAX_DECREASE_DELAY_SECONDS);
         let actual_cpu = cpu_temp.clamp(0, 125);
         let (exclude_gpu, actual_gpu) = resolve_gpu_channel(actual_cpu, gpu_temp, gpu_policy);
         let eff_cpu = update_effective_temp(actual_cpu, &mut self.cpu_effective_temp, hyst);
@@ -521,38 +484,22 @@ impl FanCurveFollower {
             }
         };
 
-        let cpu_rpm = apply_decrease_delay(
-            raw_cpu,
-            safe_min_cpu,
-            safe_max_cpu,
-            delay,
-            now_ms,
-            &mut self.cpu_last_applied,
-            &mut self.cpu_decrease_pending_ms,
-        );
-        let gpu_rpm = apply_decrease_delay(
-            raw_gpu,
-            safe_min_gpu,
-            safe_max_gpu,
-            delay,
-            now_ms,
-            &mut self.gpu_last_applied,
-            &mut self.gpu_decrease_pending_ms,
-        );
         self.cpu_stage = stage;
         self.gpu_stage = stage;
-        (cpu_rpm, gpu_rpm, stage)
+        (
+            raw_cpu.clamp(safe_min_cpu, safe_max_cpu),
+            raw_gpu.clamp(safe_min_gpu, safe_max_gpu),
+            stage,
+        )
     }
 
     /// Evaluates coordinated Software cooling percentage requests (`FanCurveFollower.EvaluateProfile`).
-    #[allow(clippy::too_many_arguments)]
     pub fn evaluate_profile(
         &mut self,
         cpu_temp: i32,
         gpu_temp: i32,
         profile: &FanCurveProfile,
         factory_table: Option<&FactoryFanTable>,
-        now_ms: i64,
         absolute_of_max_rpm: bool,
         gpu_policy: SoftwareGpuThermalPolicy,
     ) -> (i32, i32, usize) {
@@ -563,15 +510,55 @@ impl FanCurveFollower {
         let hyst = profile
             .hysteresis_celsius
             .clamp(0, FanCurveProfile::MAX_HYSTERESIS_CELSIUS);
-        let delay = profile
-            .decrease_delay_seconds
-            .clamp(0, FanCurveProfile::MAX_DECREASE_DELAY_SECONDS);
         let actual_cpu = cpu_temp.clamp(0, 125);
         let (exclude_gpu, actual_gpu) = resolve_gpu_channel(actual_cpu, gpu_temp, gpu_policy);
         let eff_cpu = update_effective_temp(actual_cpu, &mut self.cpu_effective_temp, hyst);
 
         let factory_boost =
             !absolute_of_max_rpm && factory_table.is_some_and(|t| t.layout.uses_factory_boost());
+        let rom_curve = (!absolute_of_max_rpm && !factory_boost)
+            .then_some(profile.rom_curve.as_ref())
+            .flatten();
+        if let Some(rom) = rom_curve {
+            // Compal ROM-boost curves execute discrete 10% headroom stages above immutable
+            // ROM tables; evaluate them as coupled firmware-like stepped stages (no linear
+            // ramp interpolation between points).
+            let cpu_stage = evaluate_rom_stage_index(shared, eff_cpu, false);
+            let gpu_stage = if exclude_gpu {
+                self.gpu_effective_temp = None;
+                0
+            } else {
+                let eff_gpu = update_effective_temp(actual_gpu, &mut self.gpu_effective_temp, hyst);
+                evaluate_rom_stage_index(shared, eff_gpu, true)
+            };
+            let stage = cpu_stage.max(gpu_stage);
+            let eval_rom_side = |gpu: bool| -> i32 {
+                if stage == 0 {
+                    return 0;
+                }
+                let pt = &shared[stage - 1];
+                let pt_boost = (pt.demand(gpu).clamp(0, 100) / 10) * 10;
+                if pt_boost == 0 {
+                    return 0;
+                }
+                let temp = if gpu {
+                    self.gpu_effective_temp.unwrap_or(eff_cpu)
+                } else {
+                    eff_cpu
+                };
+                let stage_rpm = rom.estimate_target_rpm_at_temp(pt.temperature(gpu), pt_boost, gpu);
+                let floor = rom.estimate_target_rpm_at_temp(temp, 0, gpu);
+                rom.estimate_boost_percent_at_temp(temp, stage_rpm.max(floor), gpu)
+            };
+            self.cpu_stage = stage;
+            self.gpu_stage = stage;
+            return (
+                eval_rom_side(false).clamp(0, 100),
+                eval_rom_side(true).clamp(0, 100),
+                stage,
+            );
+        }
+
         if factory_boost || (shared[0].cpu_target_rpm.is_none() && has_separate_demand(shared)) {
             if exclude_gpu {
                 self.gpu_effective_temp = None;
@@ -603,24 +590,8 @@ impl FanCurveFollower {
             self.cpu_stage = stage;
             self.gpu_stage = stage;
             return (
-                apply_decrease_delay(
-                    eval_side(false),
-                    0,
-                    100,
-                    delay,
-                    now_ms,
-                    &mut self.cpu_last_applied,
-                    &mut self.cpu_decrease_pending_ms,
-                ),
-                apply_decrease_delay(
-                    eval_side(true),
-                    0,
-                    100,
-                    delay,
-                    now_ms,
-                    &mut self.gpu_last_applied,
-                    &mut self.gpu_decrease_pending_ms,
-                ),
+                eval_side(false).clamp(0, 100),
+                eval_side(true).clamp(0, 100),
                 stage,
             );
         }
@@ -646,27 +617,7 @@ impl FanCurveFollower {
                 evaluate_shared_target_rpm(shared, pos, true, table.max_rpm(true), 0),
                 true,
             );
-            return (
-                apply_decrease_delay(
-                    cpu_req,
-                    0,
-                    100,
-                    delay,
-                    now_ms,
-                    &mut self.cpu_last_applied,
-                    &mut self.cpu_decrease_pending_ms,
-                ),
-                apply_decrease_delay(
-                    gpu_req,
-                    0,
-                    100,
-                    delay,
-                    now_ms,
-                    &mut self.gpu_last_applied,
-                    &mut self.gpu_decrease_pending_ms,
-                ),
-                stage,
-            );
+            return (cpu_req.clamp(0, 100), gpu_req.clamp(0, 100), stage);
         }
 
         let (cd, cp) = evaluate_cooling_demand(shared, eff_cpu, false);
@@ -687,21 +638,48 @@ impl FanCurveFollower {
                 },
             )
         };
-        let boost = apply_decrease_delay(
-            demand,
-            0,
-            100,
-            delay,
-            now_ms,
-            &mut self.cpu_last_applied,
-            &mut self.cpu_decrease_pending_ms,
-        );
-        self.gpu_last_applied = Some(boost);
-        self.gpu_decrease_pending_ms = None;
+        let boost = demand.clamp(0, 100);
         self.cpu_stage = stage;
         self.gpu_stage = stage;
         (boost, boost, stage)
     }
+}
+
+/// Evaluates firmware-like stepped ROM target RPM at `temperature` (10%-headroom quantized,
+/// no linear interpolation between control points).
+pub fn rom_curve_target(
+    points: &[SoftwareCoolingPoint],
+    rom: &dyn FanBoostReference,
+    temperature: i32,
+    gpu: bool,
+) -> i32 {
+    let floor = rom.estimate_target_rpm_at_temp(temperature, 0, gpu);
+    if points.is_empty() {
+        return floor;
+    }
+    let stage = evaluate_rom_stage_index(points, temperature, gpu);
+    if stage == 0 {
+        return floor;
+    }
+    let pt = &points[stage - 1];
+    let pt_boost = (pt.demand(gpu).clamp(0, 100) / 10) * 10;
+    if pt_boost == 0 {
+        return floor;
+    }
+    let stage_rpm = rom.estimate_target_rpm_at_temp(pt.temperature(gpu), pt_boost, gpu);
+    let boost = rom.estimate_boost_percent_at_temp(temperature, stage_rpm.max(floor), gpu);
+    rom.estimate_target_rpm_at_temp(temperature, boost, gpu)
+}
+
+fn evaluate_rom_stage_index(points: &[SoftwareCoolingPoint], temp: i32, gpu: bool) -> usize {
+    if points.is_empty() || temp < points[0].temperature(gpu) {
+        return 0;
+    }
+    let mut stage = 1usize;
+    while stage < points.len() && temp >= points[stage].temperature(gpu) {
+        stage += 1;
+    }
+    stage
 }
 
 /// Interpolates RPM endpoints first so factory-headroom curves stay visually linear.
@@ -776,39 +754,6 @@ fn update_effective_temp(current: i32, eff: &mut Option<i32>, hyst: i32) -> i32 
             *eff = Some(current);
             current
         }
-    }
-}
-
-fn apply_decrease_delay(
-    target: i32,
-    min_val: i32,
-    max_val: i32,
-    delay_seconds: i32,
-    now_ms: i64,
-    last_applied: &mut Option<i32>,
-    pending_since_ms: &mut Option<i64>,
-) -> i32 {
-    let clamped = target.clamp(min_val, max_val);
-    let Some(last) = *last_applied else {
-        *last_applied = Some(clamped);
-        *pending_since_ms = None;
-        return clamped;
-    };
-    if clamped >= last || delay_seconds <= 0 {
-        *last_applied = Some(clamped);
-        *pending_since_ms = None;
-        return clamped;
-    }
-    let Some(start) = *pending_since_ms else {
-        *pending_since_ms = Some(now_ms);
-        return last;
-    };
-    if now_ms.saturating_sub(start) >= (delay_seconds as i64) * 1000 {
-        *last_applied = Some(clamped);
-        *pending_since_ms = None;
-        clamped
-    } else {
-        last
     }
 }
 

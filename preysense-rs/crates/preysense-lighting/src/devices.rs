@@ -325,7 +325,11 @@ impl DeviceCancellation {
             started_ms.saturating_add(TransportHealthThresholds::default().stall_after_ms);
         let remaining = deadline.saturating_sub(timing.now_ms());
         if remaining > 0 {
-            self.wait(timing, ms.min(remaining))?;
+            if ms > 0 {
+                self.wait(timing, ms.min(remaining))?;
+            } else {
+                self.check()?;
+            }
             if remaining >= ms && timing.now_ms() < deadline {
                 return Ok(());
             }
@@ -525,6 +529,35 @@ pub fn validate_power_mode_colors(
         check_color_hex(hex)?;
     }
     Ok(())
+}
+
+/// Resolves a follow-mode profile to the operating mode's shared palette color,
+/// matching `ModeKeyLighting.ResolveForApply` but keeping the device's own brightness,
+/// which brightness hotkeys update. Other profiles are returned unchanged.
+pub fn resolve_follow_mode_for_apply(
+    settings: &DeviceLightingConfig,
+    power_mode: u8,
+    shared_colors: &BTreeMap<String, String>,
+) -> DeviceLightingConfig {
+    if !settings.enabled
+        || settings.software_effect_id.as_deref().is_some_and(|id| !id.is_empty())
+        || !ModeKeyLighting::is_follow_mode(settings.mode)
+    {
+        return settings.clone();
+    }
+    let shared: HashMap<String, String> = shared_colors
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let color = ModeKeyLighting::shared_color_for(Some(&shared), power_mode);
+    DeviceLightingConfig {
+        mode: ModeKeyLighting::FOLLOW_OPERATING_MODE,
+        color_hex: color.clone(),
+        individual_colors: false,
+        random_colors: false,
+        led_colors: (0..4).map(|i| (i, color.clone())).collect(),
+        ..settings.clone()
+    }
 }
 
 /// Builds the Darfon USB Cover Logo mode list matching `OemLightingController.BuildDarfonCoverLogoModes`.
@@ -2549,16 +2582,16 @@ impl AcerEcLightingDevice {
     fn invoke_checked(&self, method: &str, input: EcWmiPayload) -> Result<(), LightingDeviceError> {
         self.cancellation.check()?;
         let fmt_in = input.format_for_error();
-        let started = self.timing.now_ms();
         let result = self.transport.invoke(method, input)?;
         if (result & 0xFF) != 0 {
             return Err(LightingDeviceError::Rejected(format!(
                 "Acer EC {method} rejected the lighting update (gmOutput=0x{result:08X}, gmInput={fmt_in})."
             )));
         }
-        // PredatorSense 5.2.109 (AcerECKeyboardController & AcerECLightbarController)
-        // settles 30 ms after every accepted EC WMI write, including per-side lightbars.
-        self.cancellation.pace(self.timing.as_ref(), started, 30)?;
+        // Matches published PreySense v3.4.8.5 (`AcerEcLightingDevice.cs`): no unconditional
+        // 30 ms per-write sleep holding the EC transport gate. Continuous EC streaming is
+        // capped at 10 FPS by `UnifiedLightingEngine`, and PH16-71 static lightbar commits
+        // retain their verified 3x65 ms workaround.
         Ok(())
     }
 }
@@ -3568,12 +3601,10 @@ impl DarfonCoverLogoDevice {
         inner: &mut DarfonInner,
         report: [u8; DarfonCoverLogoProtocol::FEATURE_REPORT_LENGTH],
     ) -> Result<(), LightingDeviceError> {
-        let started = self.timing.now_ms();
-        if let Err(e) = inner.transport.set_feature(&report).and_then(|()| {
-            self.inner
-                .cancellation
-                .pace(self.timing.as_ref(), started, 50)
-        }) {
+        self.inner.cancellation.check()?;
+        // Matches published PreySense v3.4.8.5: zero unconditional per-report sleep on
+        // Darfon Cover Logo streaming so updates run completion-driven up to 60 FPS.
+        if let Err(e) = inner.transport.set_feature(&report) {
             inner.static_header_synced = false;
             inner.last_error = Some(e.to_string());
             return Err(e);
@@ -3811,9 +3842,14 @@ impl LightingTransportSink for DarfonCoverLogoSink {
         if led_colors.is_empty() {
             return false;
         }
-        for i in 0..DarfonCoverLogoProtocol::SEGMENT_COUNT {
+        for (i, dst) in self
+            .packed_scratch
+            .iter_mut()
+            .enumerate()
+            .take(DarfonCoverLogoProtocol::SEGMENT_COUNT)
+        {
             let c = led_colors.get(i).copied().unwrap_or(led_colors[0]);
-            self.packed_scratch[i] = LightingSinkHelpers::pack_bbggrr(c);
+            *dst = LightingSinkHelpers::pack_bbggrr(c);
         }
         self.device
             .apply_packed_bbggrr_colors(&self.packed_scratch, brightness_percent.min(100), true)
@@ -4617,20 +4653,15 @@ impl OemUsbLightingDevice {
         let level = OemUsbLightingProtocol::map_brightness_percent(brightness);
         let _mutex_guard = self.try_acquire_acer_mutex(inner)?;
         self.ensure_initialized(inner)?;
-        // PredatorSense 5.2.109 OEM SendColors pacing across all verified keyboard families:
-        // Chicony (04F2:0117/0119/011A) & Darfon -> 20 / 2x8 / 20 ms; Sunrex (05AF:*) -> 15 / 2x8 / 15 ms.
-        // Keep the entire paced frame under the vendor mutex, including the final pre-commit gap.
+        // Matches published PreySense v3.4.8.5 (`OemUsbLightingProtocol.cs:145`):
+        // zero artificial per-frame inter-report sleeps (completion-driven 60 FPS).
         let (before_body_ms, between_writes_ms, before_commit_ms) =
             OemUsbLightingProtocol::frame_pacing_ms(self.family);
         let started = self.timing.now_ms();
         let pace = |ms: u32| {
-            if ms > 0 {
-                self.inner
-                    .cancellation
-                    .pace(self.timing.as_ref(), started, ms as u64)
-            } else {
-                self.inner.cancellation.check()
-            }
+            self.inner
+                .cancellation
+                .pace(self.timing.as_ref(), started, ms as u64)
         };
         inner.feature_buffer = OemUsbLightingProtocol::BEGIN_FEATURE_REPORT;
         let begin = inner.feature_buffer;
@@ -5418,8 +5449,8 @@ impl LightingTransportSink for EnekZoneKeyboardSink {
         if led_colors.is_empty() {
             return false;
         }
-        for i in 0..4 {
-            self.zones_scratch[i] = led_colors.get(i).copied().unwrap_or(led_colors[0]);
+        for (i, dst) in self.zones_scratch.iter_mut().enumerate() {
+            *dst = led_colors.get(i).copied().unwrap_or(led_colors[0]);
         }
         let bri = brightness_percent.min(100);
         let ok = self.client.set_zone_colors(&self.zones_scratch, bri);
@@ -5941,9 +5972,10 @@ impl OemLightingController {
         Ok(self.discover(false)?.iter().any(|d| d.kind == "Keyboard"))
     }
 
-    /// Runs one-shot hardware discovery (`refresh` is ignored after initial discovery
-    /// so animation/sync paths never re-scan). Never writes lighting state.
-    pub fn discover(&self, _refresh: bool) -> Result<Vec<LightingDeviceInfo>, LightingDeviceError> {
+    /// Runs hardware discovery (`refresh = true` forces a re-scan after initial discovery;
+    /// `refresh = false` returns the cached snapshot so animation/sync paths never re-scan).
+    /// Never writes lighting state.
+    pub fn discover(&self, refresh: bool) -> Result<Vec<LightingDeviceInfo>, LightingDeviceError> {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if st.disposed {
             return Err(LightingDeviceError::Closed("OemLightingController"));
@@ -5953,7 +5985,7 @@ impl OemLightingController {
                 "Lighting discovery in progress.".into(),
             ));
         }
-        if !st.discovered {
+        if !st.discovered || refresh {
             st.discovering = true;
             drop(st);
             // Publish one complete snapshot. Enumeration, WMI and service
@@ -6306,7 +6338,7 @@ impl OemLightingController {
                     value: ModeKeyLighting::FOLLOW_OPERATING_MODE,
                     name: "Mode".into(),
                     supports_speed: false,
-                    supports_color: true,
+                    supports_color: false,
                     supports_random_colors: false,
                     speed_min: 1,
                     speed_max: 9,
@@ -6336,7 +6368,9 @@ impl OemLightingController {
                             hid.maximum_speed,
                             m.value,
                         ),
-                        supports_color: true,
+                        // Static (2), Breathing (4), Shifting (8), and Meteor (10) accept RGB;
+                        // Neon (5), Wave (7), Zoom (9), and Twinkling (11) are multi-color/rainbow.
+                        supports_color: matches!(m.value, 2 | 4 | 8 | 10),
                         supports_random_colors: false,
                         speed_min: 1,
                         speed_max: hid.maximum_speed as i32,
@@ -7961,11 +7995,11 @@ mod verified_52109_tests {
         assert_eq!(off_sets[0].1[1..8], [0x14, 0x00, 0x00, 0, 0, 0, 0x00]);
         assert_eq!(off_sets[1].1[1..8], [0x08, 0x00, 0x00, 0x05, 0, 0x00, 0x01]);
 
-        // Static color sends brightness + 3 segments, each followed by 50 ms settle.
+        // Static color sends brightness + 3 segments with zero unconditional per-report sleep (v3.4.8.5).
         timing.clear_sleeps();
         logo.apply_uniform_color(0x11, 0x22, 0x33, 80, true)
             .unwrap();
-        assert_eq!(timing.sleeps(), vec![50, 50, 50, 50]);
+        assert!(timing.sleeps().is_empty());
     }
 
     #[test]
@@ -8049,33 +8083,13 @@ mod verified_52109_tests {
     }
 
     #[test]
-    fn oem_usb_pacing_enforces_chicony_sunrex_and_darfon_timings() {
-        for (family, pid, expected) in [
-            (
-                OemUsbKeyboardFamily::Acer,
-                0x0117,
-                vec![20, 2, 2, 2, 2, 2, 2, 2, 2, 20],
-            ),
-            (
-                OemUsbKeyboardFamily::Acer,
-                0x0119,
-                vec![20, 2, 2, 2, 2, 2, 2, 2, 2, 20],
-            ),
-            (
-                OemUsbKeyboardFamily::Acer,
-                0x011A,
-                vec![20, 2, 2, 2, 2, 2, 2, 2, 2, 20],
-            ),
-            (
-                OemUsbKeyboardFamily::Sunrex,
-                0x667B,
-                vec![15, 2, 2, 2, 2, 2, 2, 2, 2, 15],
-            ),
-            (
-                OemUsbKeyboardFamily::Darfon,
-                0xBA51,
-                vec![20, 2, 2, 2, 2, 2, 2, 2, 2, 20],
-            ),
+    fn oem_usb_streaming_uses_one_time_2ms_init_and_zero_per_frame_delays() {
+        for (family, pid) in [
+            (OemUsbKeyboardFamily::Acer, 0x0117),
+            (OemUsbKeyboardFamily::Acer, 0x0119),
+            (OemUsbKeyboardFamily::Acer, 0x011A),
+            (OemUsbKeyboardFamily::Sunrex, 0x667B),
+            (OemUsbKeyboardFamily::Darfon, 0xBA51),
         ] {
             let opener = Arc::new(MockHidOpener::default());
             let timing = Arc::new(MockTiming::default());
@@ -8091,29 +8105,22 @@ mod verified_52109_tests {
             )
             .unwrap();
 
-            // First call includes 2 ms init wait.
+            // First call includes only the one-time 2 ms USB initialization pause (v3.4.8.5).
             dev.apply_colors(&[], 50).unwrap();
-            let mut expected_first = vec![2];
-            expected_first.extend_from_slice(&expected);
-            assert_eq!(
-                timing.sleeps(),
-                expected_first,
-                "first frame {family:?}:{pid:04X}"
-            );
+            assert_eq!(timing.sleeps(), vec![2], "first frame {family:?}:{pid:04X}");
 
-            // Steady-state frame uses exact family pacing.
+            // Steady-state frame has zero artificial per-frame sleep delays.
             timing.clear_sleeps();
             dev.apply_colors(&[], 50).unwrap();
-            assert_eq!(
-                timing.sleeps(),
-                expected,
+            assert!(
+                timing.sleeps().is_empty(),
                 "steady frame {family:?}:{pid:04X}"
             );
         }
     }
 
     #[test]
-    fn ec_lightbar_settles_30ms_after_every_wmi_write() {
+    fn ec_lightbar_uses_3x65ms_static_commit_and_zero_per_write_or_frame_delay() {
         let tx = Arc::new(MockEcTransport::default());
         let timing = Arc::new(MockTiming::default());
         let caps = AcerEcLightingCapabilities {
@@ -8155,20 +8162,17 @@ mod verified_52109_tests {
         run_uncontended(Box::new(|| {
             bar.apply_colors(&[0x00_11_22_33, 0x00_44_55_66], 90)
         }));
-        assert_eq!(
-            timing.sleeps(),
-            vec![30, 30, 30, 30, 65, 30, 30, 30, 30, 65, 30, 30, 30, 30]
-        );
+        assert_eq!(timing.sleeps(), vec![65, 65]);
 
         timing.clear_sleeps();
         run_uncontended(Box::new(|| {
             bar.apply_frame_colors(&[0x00_11_22_33, 0x00_44_55_66], 90)
         }));
-        assert_eq!(timing.sleeps(), vec![30, 30, 30, 30]);
+        assert!(timing.sleeps().is_empty());
 
         timing.clear_sleeps();
         run_uncontended(Box::new(|| bar.apply_mode(2, 5, 80, 1, 0x10, 0x20, 0x30)));
-        assert_eq!(timing.sleeps(), vec![30, 30, 65, 30, 30, 65, 30, 30]);
+        assert_eq!(timing.sleeps(), vec![65, 65]);
     }
 
     #[test]

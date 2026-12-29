@@ -44,6 +44,10 @@ impl AppLogSession {
         &self.logger
     }
 
+    pub fn logger_arc(&self) -> Arc<BoundedFileLogger> {
+        Arc::clone(&self.logger)
+    }
+
     pub fn active_log_path(&self) -> PathBuf {
         self.logger.active_log_path()
     }
@@ -94,8 +98,8 @@ impl AppLogSession {
                     std::env::consts::OS,
                     &log_path,
                 );
-                logger.critical(&entry);
-                let _ = logger.flush(Duration::from_secs(1));
+                logger.try_critical(&entry);
+                let _ = logger.try_flush(Duration::from_secs(1));
             }
             previous(info);
         }));

@@ -11,9 +11,13 @@
 //!   excluded from main graph** (Advanced Stage Editor only).
 
 use core::fmt::Write as _;
+use std::time::{Duration, Instant};
 
 use crate::controls::StackText;
 use crate::dpi::{DipPoint, DipRect};
+use crate::motion::{
+    AnimatedProperty, Easing, MotionEngine, TrackKey, control_child_node_id,
+};
 use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatSpec, TextWeight, VerticalAlign};
 use crate::theme::{ThemeTokens, TypographyTokens};
 
@@ -71,12 +75,93 @@ impl FanGraphPoint {
     }
 }
 
+/// Precomputed RPM values across temperatures `0..=100°C` and discrete 10% headroom
+/// steps (`0%, 10%, ..., 100%`, 11 steps) for 10%-increment ROM-boost controllers
+/// (Compal `PHN16-72` and `PT314-51s`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscreteHeadroomTable {
+    /// `rpm_at_step[temp_c][step]` where `temp_c in 0..=100` and `step in 0..=10` (`boost = step * 10%`).
+    pub rpm_at_step: Box<[[i32; 11]; 101]>,
+}
+
+impl DiscreteHeadroomTable {
+    pub fn new(rpm_at_step: [[i32; 11]; 101]) -> Self {
+        Self {
+            rpm_at_step: Box::new(rpm_at_step),
+        }
+    }
+
+    pub fn target_rpm(&self, temp_c: i32, step: usize) -> i32 {
+        let t = temp_c.clamp(MIN_CELSIUS, MAX_CELSIUS) as usize;
+        let s = step.min(10);
+        self.rpm_at_step[t][s]
+    }
+
+    pub fn floor_rpm(&self, temp_c: i32) -> i32 {
+        self.target_rpm(temp_c, 0)
+    }
+
+    /// Snaps `requested_rpm` at `temp_c` to the nearest achievable 10% headroom step
+    /// (`0..=10`), never falling below the immutable factory ROM floor (`step 0`).
+    /// Matches `CompalFanCurve::estimate_boost_percent_at_temp`.
+    pub fn quantize_step(&self, temp_c: i32, requested_rpm: i32) -> (usize, i32) {
+        let t = temp_c.clamp(MIN_CELSIUS, MAX_CELSIUS) as usize;
+        let row = &self.rpm_at_step[t];
+        let mut previous = row[0];
+        if requested_rpm <= previous {
+            return (0, previous);
+        }
+        for (step, &next) in row.iter().enumerate().skip(1) {
+            if requested_rpm <= next {
+                return if next - requested_rpm < requested_rpm - previous {
+                    (step, next)
+                } else {
+                    (step - 1, previous)
+                };
+            }
+            previous = next;
+        }
+        (10, row[10])
+    }
+
+    /// Steps from `current_rpm` at `temp_c` by `delta` 10%-headroom increments (`+1` / `-1`).
+    pub fn step_from_rpm(&self, temp_c: i32, current_rpm: i32, delta: i32) -> (usize, i32) {
+        let (cur_step, _) = self.quantize_step(temp_c, current_rpm);
+        let next_step = (cur_step as i32 + delta).clamp(0, 10) as usize;
+        (next_step, self.target_rpm(temp_c, next_step))
+    }
+
+    /// Evaluates the firmware-like stepped 10%-headroom hardware RPM at `temp_c` for `points`
+    /// (no linear ramp interpolation between control points; matches `FanCurveFollower` ROM evaluation).
+    pub fn evaluate_curve_rpm(&self, points: &[FanGraphPoint], temp_c: i32) -> i32 {
+        let floor = self.floor_rpm(temp_c);
+        if points.is_empty() || temp_c < points[0].temperature_c {
+            return floor;
+        }
+        let mut idx = 0usize;
+        while idx + 1 < points.len() && points[idx + 1].temperature_c <= temp_c {
+            idx += 1;
+        }
+        let pt = points[idx];
+        let (pt_step, stage_rpm) = self.quantize_step(pt.temperature_c, pt.value);
+        if pt_step == 0 {
+            return floor;
+        }
+        self.quantize_step(temp_c, stage_rpm.max(floor)).1
+    }
+}
+
 /// Retained state and math for `FanCurveCanvas`.
 #[derive(Debug, Clone)]
 pub struct FanCurveCanvas {
     pub mode: FanCurveMode,
     pub points: Vec<FanGraphPoint>,
     pub factory_points: Vec<FanGraphPoint>,
+    /// Optional lead-in factory RPM used from `0°C` up to the first factory point
+    /// (e.g., `Some(0)` for Compal ROM curves whose first threshold starts at 42–65°C).
+    pub lead_in_factory_rpm: Option<i32>,
+    /// Optional 10%-headroom quantization table for Compal ROM-boost systems (`PHN16-72` / `PT314-51s`).
+    pub discrete_headroom: Option<DiscreteHeadroomTable>,
     pub max_rpm: i32,
     pub max_editable_y: Option<i32>,
     pub restrict_below_factory: bool,
@@ -94,6 +179,8 @@ impl FanCurveCanvas {
             mode,
             points: Vec::new(),
             factory_points: Vec::new(),
+            lead_in_factory_rpm: None,
+            discrete_headroom: None,
             max_rpm: max_rpm.max(1000),
             max_editable_y: None,
             restrict_below_factory: matches!(mode, FanCurveMode::Software { .. }),
@@ -133,12 +220,12 @@ impl FanCurveCanvas {
     pub fn plot_rect(&self, bounds: DipRect) -> DipRect {
         let left_gutter = match self.mode {
             FanCurveMode::Software { use_rpm: false, .. } => 34.0,
-            _ => 46.0,
+            _ => 30.0,
         };
         DipRect::new(
             bounds.x + left_gutter,
             bounds.y + 12.0,
-            (bounds.width - left_gutter - 16.0).max(1.0),
+            (bounds.width - left_gutter).max(1.0),
             (bounds.height - 38.0).max(1.0),
         )
     }
@@ -218,6 +305,10 @@ impl FanCurveCanvas {
         (MIN_CELSIUS as f32 + frac * (MAX_CELSIUS - MIN_CELSIUS) as f32).round() as i32
     }
 
+    pub fn is_dragging(&self) -> bool {
+        self.dragging.is_some()
+    }
+
     pub fn hit_test_handle(&self, bounds: DipRect, pt: DipPoint) -> Option<i32> {
         let plot = self.plot_rect(bounds);
         let mut best: Option<(i32, f32)> = None;
@@ -249,9 +340,139 @@ impl FanCurveCanvas {
         true
     }
 
+    pub fn snap_target(&self, value: i32) -> i32 {
+        let step = match self.mode {
+            FanCurveMode::Software { use_rpm: false, .. } => 5,
+            _ => ((self.max_y() as f32 * 0.05).round() as i32).max(1),
+        };
+        ((value as f32 / step as f32).round() as i32) * step
+    }
+
+    pub fn insertion_point(&self, temperature: i32, snap: bool) -> (i32, i32) {
+        let t = if snap {
+            // Match nearest visible tick, breaking ties toward the lower tick.
+            (temperature + (TEMP_GRID_STEP_CELSIUS - 1) / 2) / TEMP_GRID_STEP_CELSIUS
+                * TEMP_GRID_STEP_CELSIUS
+        } else {
+            temperature
+        }
+        .clamp(MIN_CELSIUS, MAX_CELSIUS);
+        let value = if let Some(table) = &self.discrete_headroom {
+            table.evaluate_curve_rpm(&self.points, t)
+        } else {
+            let i = self.points.partition_point(|p| p.temperature_c < t);
+            match (i.checked_sub(1).map(|j| self.points[j]), self.points.get(i)) {
+                (Some(a), Some(b))
+                    if matches!(self.mode, FanCurveMode::Software { linear: true, .. }) =>
+                {
+                    let f = f64::from(t - a.temperature_c)
+                        / f64::from(b.temperature_c - a.temperature_c);
+                    (f64::from(a.value) + f * f64::from(b.value - a.value)).round() as i32
+                }
+                (_, Some(b)) if t == b.temperature_c => b.value,
+                (Some(a), _) => a.value,
+                (_, Some(b)) => b.value,
+                _ => 0,
+            }
+        };
+        let value = if snap && self.discrete_headroom.is_none() {
+            self.snap_target(value)
+        } else {
+            value
+        };
+        (t, self.bounded_value(t, value))
+    }
+
+    /// Returns the immutable factory/ROM floor RPM at `temp` (respecting `lead_in_factory_rpm`
+    /// and `discrete_headroom`).
+    pub fn factory_rpm_at(&self, temp: i32) -> i32 {
+        if let Some(table) = &self.discrete_headroom {
+            return table.floor_rpm(temp);
+        }
+        self.factory_points
+            .iter()
+            .rev()
+            .find(|p| p.is_lead_in || p.temperature_c <= temp)
+            .map_or_else(|| self.lead_in_factory_rpm.unwrap_or(0), |p| p.value)
+    }
+
+    fn bounded_value(&self, temp: i32, value: i32) -> i32 {
+        let cap = self.max_editable_y.unwrap_or_else(|| self.max_y()).max(0);
+        let floor = if self.restrict_below_factory {
+            self.factory_rpm_at(temp).clamp(0, cap)
+        } else {
+            0
+        };
+        let clamped = value.clamp(floor, cap);
+        if let Some(table) = &self.discrete_headroom {
+            table.quantize_step(temp, clamped).1.clamp(floor, cap)
+        } else {
+            clamped
+        }
+    }
+
+    fn set_point_value(&mut self, i: usize, value: i32) {
+        let mut target = self.bounded_value(self.points[i].temperature_c, value);
+        if self.mode == FanCurveMode::Firmware {
+            let low = i.checked_sub(1).map_or(0, |j| self.points[j].value);
+            let high = self.points.get(i + 1).map_or(self.max_rpm, |p| p.value);
+            if low <= high {
+                target = target.clamp(low, high);
+            }
+        }
+        self.points[i].value = target;
+    }
+
+    pub fn navigate_point(&mut self, forward: bool) -> bool {
+        let current = self
+            .selected_stage
+            .and_then(|stage| self.points.iter().position(|p| p.stage == stage));
+        let mut visible = self
+            .points
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| self.is_plottable(p));
+        let next = match current {
+            None => visible.next(),
+            Some(i) if forward => visible.find(|(j, _)| *j > i),
+            Some(i) => visible.rfind(|(j, _)| *j < i),
+        };
+        if let Some((_, point)) = next {
+            self.selected_stage = Some(point.stage);
+            true
+        } else {
+            current.is_some()
+        }
+    }
+
+    pub fn nudge_selected(&mut self, up: bool) -> bool {
+        let Some(i) = self
+            .points
+            .iter()
+            .position(|p| Some(p.stage) == self.selected_stage && self.is_plottable(p))
+        else {
+            return false;
+        };
+        if let Some(table) = self.discrete_headroom.clone() {
+            let temp = self.points[i].temperature_c;
+            let cur = self.points[i].value;
+            let (_, next_rpm) = table.step_from_rpm(temp, cur, if up { 1 } else { -1 });
+            self.set_point_value(i, next_rpm);
+            return true;
+        }
+        let step = match self.mode {
+            FanCurveMode::Software { use_rpm: false, .. } => 1,
+            _ => 50,
+        };
+        self.set_point_value(i, self.points[i].value + if up { step } else { -step });
+        true
+    }
+
     /// Updates dragged handle respecting mode rules:
     /// - Firmware Stage 0 is **vertical-only** (`temperature_c` stays untouched).
     /// - Software first point is **freely editable** in both temperature and RPM/%.
+    /// - On 10%-headroom ROM systems (`discrete_headroom`), vertical position snaps strictly
+    ///   to achievable 10% headroom steps and never drops below the ROM factory curve.
     pub fn drag_to(
         &mut self,
         bounds: DipRect,
@@ -267,17 +488,13 @@ impl FanCurveCanvas {
         let mut next_val = (start_val
             + ((dy / plot.height.max(1.0)) * max_y as f32).round() as i32)
             .clamp(0, edit_cap);
-        if snap_to_grid {
-            let step = match self.mode {
-                FanCurveMode::Software { use_rpm: false, .. } => 5,
-                _ => ((max_y as f32 * 0.05).round() as i32).max(50),
-            };
-            next_val = ((next_val as f32 / step as f32).round() as i32 * step).clamp(0, edit_cap);
+        if snap_to_grid && self.discrete_headroom.is_none() {
+            next_val = self.snap_target(next_val).clamp(0, edit_cap);
         }
 
         if self.points[idx].is_lead_in && self.mode == FanCurveMode::Firmware {
             // Stage 0 lead-in is vertical-only: NEVER rewrite its temperature threshold!
-            self.points[idx].value = next_val;
+            self.set_point_value(idx, next_val);
             return Some(self.points[idx]);
         }
 
@@ -291,11 +508,12 @@ impl FanCurveCanvas {
                 .clamp(MIN_CELSIUS, MAX_CELSIUS);
         }
 
-        if matches!(self.mode, FanCurveMode::Software { .. }) {
+        {
             let min_t = if idx == 0 {
                 MIN_CELSIUS
             } else {
-                self.points[idx - 1].temperature_c + 1
+                (self.points[idx - 1].temperature_c + 1)
+                    .max(i32::from(self.mode == FanCurveMode::Firmware))
             };
             let max_t = if idx + 1 == self.points.len() {
                 MAX_CELSIUS
@@ -310,7 +528,7 @@ impl FanCurveCanvas {
         }
 
         self.points[idx].temperature_c = next_temp;
-        self.points[idx].value = next_val;
+        self.set_point_value(idx, next_val);
         Some(self.points[idx])
     }
 
@@ -350,14 +568,48 @@ impl FanCurveCanvas {
         if self.points.iter().any(|p| p.temperature_c == t) {
             return false;
         }
-        let cap = self.max_editable_y.unwrap_or_else(|| self.max_y());
-        let v = value.clamp(0, cap);
+        let v = self.bounded_value(t, value);
         self.points.push(FanGraphPoint::software(0, t, v));
         self.points.sort_by_key(|p| p.temperature_c);
         for (i, p) in self.points.iter_mut().enumerate() {
             p.stage = i as i32;
         }
         true
+    }
+
+    /// Builds the stepped polyline for a 10%-headroom ROM-boost curve (`0..=100°C`) so the
+    /// rendered line reflects the exact discrete EC steps rather than unattainable ramps.
+    pub fn build_discrete_curve_polyline(&self, plot: DipRect, max_y: i32) -> Vec<DipPoint> {
+        let Some(table) = &self.discrete_headroom else {
+            return Vec::new();
+        };
+        let visible: Vec<FanGraphPoint> = self
+            .points
+            .iter()
+            .copied()
+            .filter(|p| self.is_plottable(p))
+            .collect();
+        if visible.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(64);
+        let first_rpm = table.evaluate_curve_rpm(&visible, MIN_CELSIUS);
+        let mut prev_rpm = first_rpm;
+        let mut prev_y = self.value_to_y_with_max(plot, first_rpm, max_y);
+        out.push(DipPoint::new(plot.x, prev_y));
+        for temp in (MIN_CELSIUS + 1)..=MAX_CELSIUS {
+            let rpm = table.evaluate_curve_rpm(&visible, temp);
+            if rpm != prev_rpm {
+                let x = self.temp_to_x(plot, temp);
+                let y = self.value_to_y_with_max(plot, rpm, max_y);
+                out.push(DipPoint::new(x, prev_y));
+                out.push(DipPoint::new(x, y));
+                prev_rpm = rpm;
+                prev_y = y;
+            }
+        }
+        out.push(DipPoint::new(plot.right(), prev_y));
+        out
     }
 
     /// Formats selected point readout (`N°C · … RPM` / `N°C · …%`), never adding an "Initial" label.
@@ -375,12 +627,116 @@ impl FanCurveCanvas {
         }
     }
 
+    /// Animates hover/selection emphasis for every plottable fan-curve handle (`110 ms` `StrongEaseOut`).
+    /// Dragged handle `(x, y)` coordinates remain strictly immediate.
+    pub fn sync_handle_motion(
+        &self,
+        motion: &mut MotionEngine,
+        base_node_id: u64,
+        prev_selected: Option<i32>,
+        prev_hover: Option<i32>,
+        now: Instant,
+    ) {
+        if !motion.animations_allowed() {
+            for p in &self.points {
+                motion.cancel_node(control_child_node_id(base_node_id, p.stage.max(0) as usize));
+            }
+            return;
+        }
+        let target_for = |stage: i32| -> f32 {
+            if self.selected_stage == Some(stage) {
+                1.0
+            } else if self.hover_stage == Some(stage) {
+                0.65
+            } else {
+                0.0
+            }
+        };
+        let prev_for = |stage: i32| -> f32 {
+            if prev_selected == Some(stage) {
+                1.0
+            } else if prev_hover == Some(stage) {
+                0.65
+            } else {
+                0.0
+            }
+        };
+        for p in &self.points {
+            if !self.is_plottable(p) {
+                continue;
+            }
+            let from = prev_for(p.stage);
+            let to = target_for(p.stage);
+            if (from - to).abs() > 0.001 {
+                let child = control_child_node_id(base_node_id, p.stage.max(0) as usize);
+                motion.start_float(
+                    TrackKey::new(child, AnimatedProperty::Radius),
+                    from,
+                    to,
+                    Duration::from_millis(110),
+                    Easing::StrongEaseOut,
+                    now,
+                );
+            }
+        }
+    }
+
+    /// Returns `(emphasis 0..=1)` for a handle stage (used by both `FanCurveCanvas` and `views_hw`).
+    pub fn handle_emphasis(
+        &self,
+        stage: i32,
+        motion: Option<(&MotionEngine, u64)>,
+    ) -> f32 {
+        let rest = if self.selected_stage == Some(stage) {
+            1.0
+        } else if self.hover_stage == Some(stage) {
+            0.65
+        } else {
+            0.0
+        };
+        let Some((engine, base_node_id)) = motion else {
+            return rest;
+        };
+        if !engine.animations_allowed() {
+            return rest;
+        }
+        let child = control_child_node_id(base_node_id, stage.max(0) as usize);
+        engine
+            .current_float(TrackKey::new(child, AnimatedProperty::Radius))
+            .unwrap_or(rest)
+            .clamp(0.0, 1.0)
+    }
+
     pub fn draw(
         &self,
         canvas: &mut Canvas<'_>,
         bounds: DipRect,
         theme: &ThemeTokens,
         locale: &str,
+    ) -> Result<(), RenderError> {
+        self.draw_inner(canvas, bounds, theme, locale, None)
+    }
+
+    /// Draws the graph with smooth animated handle radius pop and selection halo opacity.
+    pub fn draw_with_motion(
+        &self,
+        canvas: &mut Canvas<'_>,
+        bounds: DipRect,
+        theme: &ThemeTokens,
+        locale: &str,
+        motion: &MotionEngine,
+        base_node_id: u64,
+    ) -> Result<(), RenderError> {
+        self.draw_inner(canvas, bounds, theme, locale, Some((motion, base_node_id)))
+    }
+
+    fn draw_inner(
+        &self,
+        canvas: &mut Canvas<'_>,
+        bounds: DipRect,
+        theme: &ThemeTokens,
+        locale: &str,
+        motion_ctx: Option<(&MotionEngine, u64)>,
     ) -> Result<(), RenderError> {
         const TEMP_LABELS: [&str; 11] = [
             "0°C", "10°C", "20°C", "30°C", "40°C", "50°C", "60°C", "70°C", "80°C", "90°C", "100°C",
@@ -481,29 +837,72 @@ impl FanCurveCanvas {
         );
         canvas.push_clip(clip);
 
-        // Dashed factory reference curve (stack buffer avoids per-frame Vec allocation).
+        // Dashed stepped factory/ROM reference curve (+ shaded floor when restricted).
         let mut poly_stack = [DipPoint::default(); 64];
         let mut poly_heap = Vec::new();
         {
-            let factory_line = self.fill_polyline_slice(
-                plot,
-                &self.factory_points,
-                max_y,
-                &mut poly_stack,
-                &mut poly_heap,
-            );
-            if factory_line.len() >= 2 {
-                canvas.draw_polyline(
-                    factory_line,
-                    theme.text_secondary.with_alpha(0x8C),
-                    1.5,
-                    true,
-                )?;
+            let factory_visible: Vec<FanGraphPoint> = self
+                .factory_points
+                .iter()
+                .copied()
+                .filter(|p| self.is_plottable(p))
+                .collect();
+            if !factory_visible.is_empty() {
+                let lead_rpm = self
+                    .lead_in_factory_rpm
+                    .unwrap_or(factory_visible[0].value);
+                let mut segments: Vec<(f32, f32, f32)> =
+                    Vec::with_capacity(factory_visible.len() + 1);
+                let mut cur_x = plot.x;
+                let mut cur_y = self.value_to_y_with_max(plot, lead_rpm, max_y);
+                for pt in &factory_visible {
+                    let next_x = if pt.is_lead_in {
+                        plot.x
+                    } else {
+                        self.temp_to_x(plot, pt.temperature_c)
+                    };
+                    if next_x > cur_x {
+                        segments.push((cur_x, next_x, cur_y));
+                    }
+                    cur_x = next_x;
+                    cur_y = self.value_to_y_with_max(plot, pt.value, max_y);
+                }
+                if cur_x < plot.right() {
+                    segments.push((cur_x, plot.right(), cur_y));
+                }
+                if self.restrict_below_factory {
+                    let shade = theme.text_secondary.with_alpha(0x18);
+                    for &(x0, x1, y) in &segments {
+                        let h = (plot.bottom() - y).max(0.0);
+                        if h > 0.5 && x1 > x0 {
+                            canvas.fill_rect(DipRect::new(x0, y, x1 - x0, h), shade)?;
+                        }
+                    }
+                }
+                let mut dashed = Vec::with_capacity(segments.len() * 2);
+                for &(x0, x1, y) in &segments {
+                    dashed.push(DipPoint::new(x0, y));
+                    dashed.push(DipPoint::new(x1, y));
+                }
+                if dashed.len() >= 2 {
+                    canvas.draw_polyline(
+                        &dashed,
+                        theme.text_secondary.with_alpha(0x8C),
+                        1.5,
+                        true,
+                    )?;
+                }
             }
         }
 
-        // Active user curve (with visual lead-in from 0°C for Software curves; no "Initial" marker).
-        {
+        // Active user curve (discrete 10% headroom staircase when `discrete_headroom` is set;
+        // otherwise standard Software/Firmware polyline).
+        if self.discrete_headroom.is_some() {
+            let active_line = self.build_discrete_curve_polyline(plot, max_y);
+            if active_line.len() >= 2 {
+                canvas.draw_polyline(&active_line, theme.accent, 2.25, false)?;
+            }
+        } else {
             let active_line = self.fill_polyline_slice(
                 plot,
                 &self.points,
@@ -523,11 +922,11 @@ impl FanCurveCanvas {
             }
             let pos = self.handle_position_with_max(plot, p, max_y);
             let selected = self.selected_stage == Some(p.stage);
-            let hovered = self.hover_stage == Some(p.stage);
+            let emphasis = self.handle_emphasis(p.stage, motion_ctx);
             let active = self.active_stage == Some(p.stage);
             if p.is_lead_in {
                 // Diamond handle drawn at 0°C for Firmware Stage 0 lead-in.
-                let r = if selected { 5.5 } else { 4.5 };
+                let r = 4.5 + 1.0 * emphasis;
                 let diamond = [
                     DipPoint::new(pos.x, pos.y - r),
                     DipPoint::new(pos.x + r, pos.y),
@@ -538,33 +937,30 @@ impl FanCurveCanvas {
                 if active {
                     canvas.stroke_ellipse(pos, r + 4.5, r + 4.5, theme.text_primary, 1.0)?;
                 }
-                if selected || hovered {
+                if emphasis > 0.01 {
+                    let halo_a = (emphasis * 255.0).round().clamp(0.0, 255.0) as u8;
                     canvas.stroke_ellipse(
                         pos,
-                        r + 2.5,
-                        r + 2.5,
-                        theme.accent,
+                        r + 2.0 + 1.0 * emphasis,
+                        r + 2.0 + 1.0 * emphasis,
+                        theme.accent.with_alpha(halo_a),
                         if selected { 1.5 } else { 1.0 },
                     )?;
                 }
                 canvas.draw_polyline(&diamond, theme.accent, 2.0, false)?;
             } else {
-                let r = if selected {
-                    5.0
-                } else if hovered {
-                    4.0
-                } else {
-                    3.5
-                };
+                let r = 3.5 + 1.5 * emphasis;
                 if active {
                     canvas.stroke_ellipse(pos, 9.0, 9.0, theme.text_primary, 1.0)?;
                 }
-                if selected || hovered {
+                if emphasis > 0.01 {
+                    let halo_r = 6.0 + 2.0 * emphasis;
+                    let halo_a = (emphasis * 255.0).round().clamp(0.0, 255.0) as u8;
                     canvas.stroke_ellipse(
                         pos,
-                        if selected { 8.0 } else { 6.5 },
-                        if selected { 8.0 } else { 6.5 },
-                        theme.accent,
+                        halo_r,
+                        halo_r,
+                        theme.accent.with_alpha(halo_a),
                         if selected { 1.5 } else { 1.0 },
                     )?;
                 }
@@ -824,5 +1220,127 @@ mod tests {
         assert_eq!(graph.points.len(), 1);
         // Last remaining point cannot be deleted.
         assert!(!graph.remove_point(1));
+    }
+
+    #[test]
+    fn discrete_headroom_enforces_rom_floor_10_percent_steps_and_firmware_like_curve() {
+        let mut table = [[0i32; 11]; 101];
+        for (t, row) in table.iter_mut().enumerate() {
+            let floor = if t < 42 {
+                0
+            } else if t < 57 {
+                1900
+            } else if t < 69 {
+                2000
+            } else {
+                2400
+            };
+            for (step, slot) in row.iter_mut().enumerate() {
+                *slot = floor + ((6000 - floor) * step as i32) / 10;
+            }
+        }
+        let headroom = DiscreteHeadroomTable::new(table);
+
+        let mut graph = FanCurveCanvas::new(
+            FanCurveMode::Software {
+                use_rpm: true,
+                linear: false,
+            },
+            6000,
+        );
+        graph.lead_in_factory_rpm = Some(0);
+        graph.restrict_below_factory = true;
+        graph.discrete_headroom = Some(headroom.clone());
+        graph.factory_points = vec![
+            FanGraphPoint::software(0, 42, 1900),
+            FanGraphPoint::software(1, 57, 2000),
+            FanGraphPoint::software(2, 69, 2400),
+        ];
+        graph.points = vec![
+            FanGraphPoint::software(0, 42, 1900),
+            FanGraphPoint::software(1, 60, 2000),
+            FanGraphPoint::software(2, 69, 2400),
+        ];
+
+        let bounds = DipRect::new(0.0, 0.0, 500.0, 240.0);
+        let plot = graph.plot_rect(bounds);
+
+        // Dragging 60°C handle below ROM floor (e.g. down to 500 RPM) clamps at 2000 RPM (step 0).
+        let handle_60 = graph.point_position(plot, &graph.points[1]);
+        assert!(graph.begin_drag(bounds, handle_60));
+        let below_rom = graph
+            .drag_to(bounds, DipPoint::new(handle_60.x, plot.bottom()), false)
+            .unwrap();
+        assert_eq!(below_rom.value, headroom.target_rpm(60, 0));
+
+        // Dragging 60°C handle to an intermediate value (2300 RPM) snaps strictly to step 1 (2400) or step 0 (2000),
+        // never allowing an unachievable intermediate RPM.
+        let mid_y = graph.value_to_y(plot, 2300);
+        let snapped = graph
+            .drag_to(bounds, DipPoint::new(handle_60.x, mid_y), false)
+            .unwrap();
+        assert_eq!(snapped.value, headroom.target_rpm(60, 1));
+        graph.end_drag();
+
+        // Keyboard Up/Down steps by exact 10% headroom increments (not stuck at +50 RPM).
+        graph.selected_stage = Some(1);
+        assert!(graph.nudge_selected(true));
+        assert_eq!(graph.points[1].value, headroom.target_rpm(60, 2));
+        assert!(graph.nudge_selected(false));
+        assert_eq!(graph.points[1].value, headroom.target_rpm(60, 1));
+
+        // Firmware-like stepped curve evaluation:
+        // - Below first point (30°C) follows ROM floor = 0 RPM.
+        // - At 59°C (before 60°C stage) holds 42°C stage's 0% ROM floor = 2000 RPM (no linear ramp!).
+        // - At 60°C steps cleanly to step 1.
+        assert_eq!(headroom.evaluate_curve_rpm(&graph.points, 30), 0);
+        assert_eq!(headroom.evaluate_curve_rpm(&graph.points, 50), 1900);
+        assert_eq!(headroom.evaluate_curve_rpm(&graph.points, 59), 2000);
+        assert_eq!(
+            headroom.evaluate_curve_rpm(&graph.points, 60),
+            headroom.target_rpm(60, 1)
+        );
+
+        // Inserted point at 50°C lands on the stepped ROM curve (1900) and cannot be inserted below ROM.
+        let (ins_t, ins_v) = graph.insertion_point(50, false);
+        assert_eq!((ins_t, ins_v), (50, 1900));
+        assert!(graph.add_software_point(55, 100));
+        let added = graph.points.iter().find(|p| p.temperature_c == 55).unwrap();
+        assert_eq!(added.value, 1900);
+    }
+
+    #[test]
+    fn handle_motion_animates_emphasis_and_keeps_drag_coordinates_immediate() {
+        let mut graph = FanCurveCanvas::new(
+            FanCurveMode::Software {
+                use_rpm: true,
+                linear: true,
+            },
+            6000,
+        );
+        graph.points = vec![FanGraphPoint::software(0, 50, 3000)];
+        let mut motion = MotionEngine::new(true);
+        let t0 = Instant::now();
+
+        graph.hover_stage = Some(0);
+        graph.sync_handle_motion(&mut motion, 0x900, None, None, t0);
+        assert!(motion.has_active());
+        let _ = motion.tick(t0 + Duration::from_millis(55));
+        let mid = graph.handle_emphasis(0, Some((&motion, 0x900)));
+        assert!(mid > 0.2 && mid < 0.65);
+        let _ = motion.tick(t0 + Duration::from_millis(110));
+        assert!((graph.handle_emphasis(0, Some((&motion, 0x900))) - 0.65).abs() < 0.001);
+        assert!(motion.is_idle());
+
+        // Dragging updates temperature/value immediately regardless of emphasis track.
+        let bounds = DipRect::new(0.0, 0.0, 500.0, 240.0);
+        let plot = graph.plot_rect(bounds);
+        let pos = graph.point_position(plot, &graph.points[0]);
+        assert!(graph.begin_drag(bounds, pos));
+        let moved = graph
+            .drag_to(bounds, DipPoint::new(pos.x + 60.0, pos.y - 30.0), false)
+            .unwrap();
+        assert!(moved.temperature_c > 50);
+        assert!(moved.value > 3000);
     }
 }

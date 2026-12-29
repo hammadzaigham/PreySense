@@ -319,6 +319,15 @@ impl<T: ZpcEcTransport> ZpcFirmwareFanController<T> {
         )
     }
 
+    /// Factory table for Software control, including while a Software table is owned.
+    pub fn read_software_factory(&mut self, mode: u8) -> Option<FactoryFanTable> {
+        let (s, table) = self.factory_baseline(mode)?;
+        if s.is_zpd && !self.transport.is_ac_powered() {
+            return None;
+        }
+        Some(table.to_factory_fan_table(mode, s.probe.variant_bit, s.probe.fanm))
+    }
+
     pub fn try_apply(&mut self, mode: u8, candidate: &[u8]) -> Result<(), String> {
         if !self.transport.both_fans_auto() {
             return Err("ZPC fan edits require both fans in OEM Auto.".into());

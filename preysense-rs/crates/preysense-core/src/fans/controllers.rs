@@ -518,6 +518,35 @@ impl ZpcFanTableCompiler {
         )
     }
 
+    /// Encodes uniform Software targets (`ZpcFanTableCompiler.BuildSoftwareTargets`).
+    /// Stage 0 keeps its factory stop targets and the terminal record stays intact.
+    pub fn build_software_targets(
+        reference: &ZpcFanTable,
+        cpu_rpm: i32,
+        gpu_rpm: i32,
+    ) -> Result<Vec<u8>, String> {
+        if reference.stages.len() != ZpcFanReference::STAGE_COUNT {
+            return Err("Baseline ZPC table must contain 11 stages.".into());
+        }
+        let size = ZpcFanReference::RECORD_SIZE;
+        let mut table = Self::encode_table(reference, true);
+        table[2] = 0;
+        table[4] = 0;
+        table[size + 3] = 0;
+        table[size + 5] = 0;
+        let cpu = (cpu_rpm.clamp(0, reference.cpu_custom_ceiling_rpm().max(0)) as u16)
+            .to_be_bytes();
+        let gpu = (gpu_rpm.clamp(0, reference.gpu_custom_ceiling_rpm().max(0)) as u16)
+            .to_be_bytes();
+        for stage in 1..Self::WRITABLE_STAGE_COUNT {
+            let off = stage * size;
+            table[off + 6..off + 8].copy_from_slice(&cpu);
+            table[off + 8..off + 10].copy_from_slice(&gpu);
+        }
+        Self::validate_compiled(&table, reference)?;
+        Ok(table)
+    }
+
     pub fn try_compile_stages(
         stages: &[NativeEcStageConfig],
         baseline: &ZpcFanTable,

@@ -10,15 +10,18 @@ use preysense_contracts::PowerSourceKind;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_DEVNODE_STATUS_FLAGS, CM_Get_DevNode_PropertyW, CM_Get_DevNode_Status, CM_Get_Device_IDW,
     CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW, CM_PROB, CR_SUCCESS, DIGCF_PRESENT, DN_STARTED,
-    SETUP_DI_REGISTRY_PROPERTY, SP_DEVINFO_DATA, SPDRP_HARDWAREID, SetupDiEnumDeviceInfo,
-    SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW,
+    HDEVINFO, SETUP_DI_REGISTRY_PROPERTY, SP_DEVINFO_DATA, SPDRP_HARDWAREID,
+    SetupDiEnumDeviceInfo, SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW,
 };
 use windows::Win32::Devices::Properties::DEVPROPTYPE;
-use windows::Win32::Foundation::{DEVPROPKEY, HANDLE, HWND};
+use windows::Win32::Foundation::{
+    DEVPROPKEY, ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_ITEMS, HANDLE, HWND,
+};
 use windows::Win32::System::Power::{
     GetSystemPowerStatus, HPOWERNOTIFY, RegisterPowerSettingNotification, SYSTEM_POWER_STATUS,
     UnregisterPowerSettingNotification,
 };
+use windows::Win32::System::Registry::REG_MULTI_SZ;
 use windows::Win32::UI::WindowsAndMessaging::{
     DEVICE_NOTIFY_WINDOW_HANDLE, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
     PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE,
@@ -28,7 +31,331 @@ const SPDRP_DEVICE_POWER_DATA: SETUP_DI_REGISTRY_PROPERTY = SETUP_DI_REGISTRY_PR
 use windows_core::{GUID, PCWSTR};
 
 use crate::hid::OwnedDevInfoSet;
-use crate::win32::{PlatformError, from_wide_multi_sz, from_wide_null, to_wide_null};
+use crate::win32::{PlatformError, from_wide_null, to_wide_null};
+
+/// Initial stack buffer size for `SPDRP_HARDWAREID` reads.
+pub const HARDWARE_ID_INITIAL_BUFFER_BYTES: usize = 2048;
+/// Maximum permitted `SPDRP_HARDWAREID` buffer size (16 KiB, matching `DeviceHelper.cs`).
+pub const HARDWARE_ID_MAX_BUFFER_BYTES: usize = 16 * 1024;
+const HARDWARE_ID_MAX_RETRIES: usize = 2;
+
+/// Failure returned when reading or validating a display adapter's `SPDRP_HARDWAREID` list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HardwareIdReadError {
+    /// Win32 property read failed or returned an unexpected error code.
+    ReadFailed(u32),
+    /// Property exceeded `HARDWARE_ID_MAX_BUFFER_BYTES` or kept growing past retry limits.
+    Oversized(usize),
+    /// Property type was not `REG_MULTI_SZ` or UTF-16 `MULTI_SZ` framing/encoding was invalid.
+    Malformed,
+}
+
+/// Raw result of a single `SetupDiGetDeviceRegistryPropertyW(SPDRP_HARDWAREID)` read attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RawPropertyRead {
+    Ok { reg_type: u32, bytes_read: usize },
+    InsufficientBuffer { required_bytes: usize },
+    Error(u32),
+}
+
+/// Single step yielded while passively enumerating present display-class devnodes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DisplayEnumStep<T> {
+    Item {
+        value: T,
+        hardware_ids: Result<Vec<String>, HardwareIdReadError>,
+    },
+    End,
+    Error(u32),
+}
+
+/// Outcome of resolving a unique present display adapter by hardware-ID substring.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SingleDisplayMatch<T> {
+    /// Enumeration completed cleanly with no read errors and exactly one matching adapter.
+    Unique(T),
+    /// Enumeration completed cleanly with no read errors and zero matching adapters.
+    None,
+    /// Two or more adapters matched the requested hardware-ID substring.
+    Ambiguous,
+    /// Enumeration or `SPDRP_HARDWAREID` validation failed; uniqueness could not be proven.
+    ReadError,
+}
+
+fn win32_error_code(err: &windows_core::Error) -> u32 {
+    let raw = err.code().0 as u32;
+    if (raw & 0xFFFF_0000) == 0x8007_0000 {
+        raw & 0xFFFF
+    } else {
+        raw
+    }
+}
+
+/// Strictly parses a Windows `REG_MULTI_SZ` UTF-16LE byte buffer for `SPDRP_HARDWAREID`.
+/// Rejects empty, odd-length, unterminated, trailing-data, embedded-empty, and lone-surrogate inputs.
+pub fn parse_hardware_id_multi_sz(bytes: &[u8]) -> Result<Vec<String>, HardwareIdReadError> {
+    if bytes.len() < 4 || !bytes.len().is_multiple_of(2) {
+        return Err(HardwareIdReadError::Malformed);
+    }
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&chunk| u16::from_le_bytes(chunk))
+        .collect();
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    while start < units.len() {
+        let Some(rel_end) = units[start..].iter().position(|&c| c == 0) else {
+            return Err(HardwareIdReadError::Malformed);
+        };
+        if rel_end == 0 {
+            if start + 1 != units.len() || out.is_empty() {
+                return Err(HardwareIdReadError::Malformed);
+            }
+            return Ok(out);
+        }
+        let s = String::from_utf16(&units[start..start + rel_end])
+            .map_err(|_| HardwareIdReadError::Malformed)?;
+        out.push(s);
+        start += rel_end + 1;
+    }
+    Err(HardwareIdReadError::Malformed)
+}
+
+/// Returns `true` when any parsed hardware ID contains `needle_upper` (ASCII case-insensitive).
+pub fn hardware_ids_contain_ascii_ignore_case(hardware_ids: &[String], needle_upper: &str) -> bool {
+    hardware_ids
+        .iter()
+        .any(|id| id.to_ascii_uppercase().contains(needle_upper))
+}
+
+/// Reads and strictly validates `SPDRP_HARDWAREID` using a bounded retry loop up to 16 KiB.
+pub fn read_hardware_ids_with<F>(mut read_prop: F) -> Result<Vec<String>, HardwareIdReadError>
+where
+    F: FnMut(&mut [u8]) -> RawPropertyRead,
+{
+    let mut stack_buf = [0u8; HARDWARE_ID_INITIAL_BUFFER_BYTES];
+    let mut required = match read_prop(&mut stack_buf) {
+        RawPropertyRead::Ok {
+            reg_type,
+            bytes_read,
+        } => {
+            if reg_type != REG_MULTI_SZ.0 || bytes_read > stack_buf.len() {
+                return Err(HardwareIdReadError::Malformed);
+            }
+            return parse_hardware_id_multi_sz(&stack_buf[..bytes_read]);
+        }
+        RawPropertyRead::InsufficientBuffer { required_bytes } => required_bytes,
+        RawPropertyRead::Error(code) => return Err(HardwareIdReadError::ReadFailed(code)),
+    };
+
+    let mut current_capacity = stack_buf.len();
+    for _ in 0..HARDWARE_ID_MAX_RETRIES {
+        if required == 0 || required <= current_capacity {
+            return Err(HardwareIdReadError::ReadFailed(ERROR_INSUFFICIENT_BUFFER.0));
+        }
+        if required > HARDWARE_ID_MAX_BUFFER_BYTES {
+            return Err(HardwareIdReadError::Oversized(required));
+        }
+        let mut heap_buf = vec![0u8; required];
+        current_capacity = heap_buf.len();
+        match read_prop(&mut heap_buf) {
+            RawPropertyRead::Ok {
+                reg_type,
+                bytes_read,
+            } => {
+                if reg_type != REG_MULTI_SZ.0 || bytes_read > heap_buf.len() {
+                    return Err(HardwareIdReadError::Malformed);
+                }
+                return parse_hardware_id_multi_sz(&heap_buf[..bytes_read]);
+            }
+            RawPropertyRead::InsufficientBuffer { required_bytes } => {
+                required = required_bytes;
+            }
+            RawPropertyRead::Error(code) => return Err(HardwareIdReadError::ReadFailed(code)),
+        }
+    }
+    Err(HardwareIdReadError::Oversized(required))
+}
+
+/// Reads and strictly validates a devnode's `SPDRP_HARDWAREID` `REG_MULTI_SZ` list passively.
+pub fn read_devnode_hardware_ids(
+    dev_set: HDEVINFO,
+    info: &SP_DEVINFO_DATA,
+) -> Result<Vec<String>, HardwareIdReadError> {
+    read_hardware_ids_with(|buf| {
+        let mut reg_type = 0u32;
+        let mut required = 0u32;
+        // SAFETY: `dev_set` and `info` reference a live enumerated devnode; `buf` is writable.
+        let result = unsafe {
+            SetupDiGetDeviceRegistryPropertyW(
+                dev_set,
+                info,
+                SPDRP_HARDWAREID,
+                Some(&mut reg_type),
+                Some(buf),
+                Some(&mut required),
+            )
+        };
+        match result {
+            Ok(()) => RawPropertyRead::Ok {
+                reg_type,
+                bytes_read: required as usize,
+            },
+            Err(err) => {
+                if err.code() == ERROR_INSUFFICIENT_BUFFER.to_hresult() {
+                    RawPropertyRead::InsufficientBuffer {
+                        required_bytes: required as usize,
+                    }
+                } else {
+                    RawPropertyRead::Error(win32_error_code(&err))
+                }
+            }
+        }
+    })
+}
+
+/// Scans all display enumeration steps and returns `Unique` only when enumeration completes
+/// with zero read/validation errors and exactly one adapter matching `needle_upper`.
+pub fn select_single_display_adapter<T, F>(
+    needle_upper: &str,
+    mut next: F,
+) -> SingleDisplayMatch<T>
+where
+    F: FnMut() -> DisplayEnumStep<T>,
+{
+    let mut found: Option<T> = None;
+    loop {
+        match next() {
+            DisplayEnumStep::Item {
+                value,
+                hardware_ids,
+            } => {
+                let Ok(ids) = hardware_ids else {
+                    return SingleDisplayMatch::ReadError;
+                };
+                if hardware_ids_contain_ascii_ignore_case(&ids, needle_upper) {
+                    if found.is_some() {
+                        return SingleDisplayMatch::Ambiguous;
+                    }
+                    found = Some(value);
+                }
+            }
+            DisplayEnumStep::End => {
+                return match found {
+                    Some(value) => SingleDisplayMatch::Unique(value),
+                    None => SingleDisplayMatch::None,
+                };
+            }
+            DisplayEnumStep::Error(_) => return SingleDisplayMatch::ReadError,
+        }
+    }
+}
+
+/// Passively enumerates present display-class devnodes and invokes `map_match` only when
+/// every enumerated adapter's `SPDRP_HARDWAREID` was validly read and exactly one matched.
+pub fn find_single_present_display_device<R>(
+    needle_upper: &str,
+    map_match: impl FnOnce(HDEVINFO, &SP_DEVINFO_DATA) -> Option<R>,
+) -> SingleDisplayMatch<R> {
+    // SAFETY: Enumerates present display-class devnodes passively.
+    let Ok(raw_set) = (unsafe {
+        SetupDiGetClassDevsW(
+            Some(&DISPLAY_CLASS_GUID),
+            PCWSTR::null(),
+            None,
+            DIGCF_PRESENT,
+        )
+    }) else {
+        return SingleDisplayMatch::ReadError;
+    };
+    let Some(dev_set) = OwnedDevInfoSet::new(raw_set) else {
+        return SingleDisplayMatch::ReadError;
+    };
+
+    let mut index = 0u32;
+    let selection = select_single_display_adapter(needle_upper, || {
+        let mut info = SP_DEVINFO_DATA {
+            cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `info.cbSize` is initialized properly.
+        if let Err(err) = unsafe { SetupDiEnumDeviceInfo(dev_set.as_raw(), index, &mut info) } {
+            return if err.code() == ERROR_NO_MORE_ITEMS.to_hresult() {
+                DisplayEnumStep::End
+            } else {
+                DisplayEnumStep::Error(win32_error_code(&err))
+            };
+        }
+        index += 1;
+        let hardware_ids = read_devnode_hardware_ids(dev_set.as_raw(), &info);
+        DisplayEnumStep::Item {
+            value: info,
+            hardware_ids,
+        }
+    });
+
+    match selection {
+        SingleDisplayMatch::Unique(info) => match map_match(dev_set.as_raw(), &info) {
+            Some(value) => SingleDisplayMatch::Unique(value),
+            None => SingleDisplayMatch::ReadError,
+        },
+        SingleDisplayMatch::None => SingleDisplayMatch::None,
+        SingleDisplayMatch::Ambiguous => SingleDisplayMatch::Ambiguous,
+        SingleDisplayMatch::ReadError => SingleDisplayMatch::ReadError,
+    }
+}
+
+/// Fail-closed discrete-GPU-only evaluator over display enumeration steps.
+/// Any hardware-ID read error or unexpected enumeration error conservatively returns `false`.
+pub fn evaluate_discrete_gpu_only<T, FNext, FRunning>(
+    mut next: FNext,
+    mut is_running: FRunning,
+) -> bool
+where
+    FNext: FnMut() -> DisplayEnumStep<T>,
+    FRunning: FnMut(&T) -> bool,
+{
+    let mut integrated_running = false;
+    let mut discrete_running = false;
+    let mut has_integrated = false;
+    let mut has_discrete = false;
+
+    loop {
+        match next() {
+            DisplayEnumStep::Item {
+                value,
+                hardware_ids,
+            } => {
+                let Ok(ids) = hardware_ids else {
+                    return false;
+                };
+                let is_integrated = hardware_ids_contain_ascii_ignore_case(&ids, "VEN_8086")
+                    || hardware_ids_contain_ascii_ignore_case(&ids, "VEN_1002");
+                let is_discrete =
+                    !is_integrated && hardware_ids_contain_ascii_ignore_case(&ids, "VEN_10DE");
+                if !is_integrated && !is_discrete {
+                    continue;
+                }
+                has_integrated |= is_integrated;
+                has_discrete |= is_discrete;
+                if is_running(&value) {
+                    integrated_running |= is_integrated;
+                    discrete_running |= is_discrete;
+                }
+            }
+            DisplayEnumStep::End => break,
+            DisplayEnumStep::Error(_) => return false,
+        }
+    }
+
+    if discrete_running || integrated_running {
+        discrete_running && !integrated_running
+    } else {
+        has_discrete && !has_integrated
+    }
+}
 
 /// Display adapter class GUID `{4d36e968-e325-11ce-bfc1-08002be10318}`.
 pub const DISPLAY_CLASS_GUID: GUID = GUID::from_u128(0x4d36e968_e325_11ce_bfc1_08002be10318);
@@ -190,46 +517,16 @@ fn try_read_power_state_by_instance_id(instance_id: &str) -> Option<DevicePowerS
             0,
         )
     };
-    if status != CR_SUCCESS {
+    if status != CR_SUCCESS || buf_len as usize > buf.len() {
         return None;
     }
-    decode_display_device_power_state(&buf[..buf_len.min(buf.len() as u32) as usize])
+    decode_display_device_power_state(&buf[..buf_len as usize])
 }
 
 fn query_display_device_power_state(
     hw_id_upper: &str,
 ) -> (Option<String>, Option<DevicePowerState>) {
-    // SAFETY: Enumerates present display class devnodes passively.
-    let Ok(raw_set) = (unsafe {
-        SetupDiGetClassDevsW(
-            Some(&DISPLAY_CLASS_GUID),
-            PCWSTR::null(),
-            None,
-            DIGCF_PRESENT,
-        )
-    }) else {
-        return (None, None);
-    };
-    let Some(dev_set) = OwnedDevInfoSet::new(raw_set) else {
-        return (None, None);
-    };
-
-    let mut index = 0u32;
-    loop {
-        let mut info = SP_DEVINFO_DATA {
-            cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: `info.cbSize` is initialized properly.
-        if unsafe { SetupDiEnumDeviceInfo(dev_set.as_raw(), index, &mut info) }.is_err() {
-            break;
-        }
-        index += 1;
-
-        if !devnode_contains_hw_id(dev_set.as_raw(), &info, hw_id_upper) {
-            continue;
-        }
-
+    match find_single_present_display_device(hw_id_upper, |dev_set, info| {
         let mut id_buf = [0u16; 512];
         // SAFETY: Reads the devnode instance ID string passively.
         let instance_id =
@@ -245,59 +542,29 @@ fn query_display_device_power_state(
         // SAFETY: Reads `SPDRP_DEVICE_POWER_DATA` maintained by Configuration Manager.
         let ok = unsafe {
             SetupDiGetDeviceRegistryPropertyW(
-                dev_set.as_raw(),
-                &info,
+                dev_set,
+                info,
                 SPDRP_DEVICE_POWER_DATA,
                 None,
                 Some(&mut power_buf),
                 Some(&mut required),
             )
         };
-        let state = if ok.is_ok() {
-            let len = (required as usize).min(power_buf.len());
-            decode_display_device_power_state(&power_buf[..len])
+        let state = if ok.is_ok() && (required as usize) <= power_buf.len() {
+            decode_display_device_power_state(&power_buf[..required as usize])
         } else {
             None
         };
-        return (instance_id, state);
+        Some((instance_id, state))
+    }) {
+        SingleDisplayMatch::Unique(result) => result,
+        SingleDisplayMatch::None
+        | SingleDisplayMatch::Ambiguous
+        | SingleDisplayMatch::ReadError => (None, None),
     }
-    (None, None)
 }
 
-fn devnode_contains_hw_id(
-    dev_set: windows::Win32::Devices::DeviceAndDriverInstallation::HDEVINFO,
-    info: &SP_DEVINFO_DATA,
-    needle_upper: &str,
-) -> bool {
-    let mut buf = [0u8; 2048];
-    let mut required = 0u32;
-    // SAFETY: `SPDRP_HARDWAREID` reads the UTF-16 MULTI_SZ hardware ID list.
-    let ok = unsafe {
-        SetupDiGetDeviceRegistryPropertyW(
-            dev_set,
-            info,
-            SPDRP_HARDWAREID,
-            None,
-            Some(&mut buf),
-            Some(&mut required),
-        )
-    };
-    if ok.is_err() {
-        return false;
-    }
-    let len = (required as usize).min(buf.len());
-    let units: Vec<u16> = buf[..len]
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&chunk| u16::from_le_bytes(chunk))
-        .collect();
-    from_wide_multi_sz(&units)
-        .iter()
-        .any(|id| id.to_ascii_uppercase().contains(needle_upper))
-}
-
-/// Passive check returning true when NVIDIA (`VEN_10DE`) is present in the display class.
+/// Passive check returning true when a matching device (e.g. `VEN_10DE`) is present in the display class.
 pub fn has_present_display_device(hw_id_substring: &str) -> bool {
     let needle_upper = hw_id_substring.to_ascii_uppercase();
     // SAFETY: Enumerates present display class devnodes passively.
@@ -326,7 +593,9 @@ pub fn has_present_display_device(hw_id_substring: &str) -> bool {
             break;
         }
         index += 1;
-        if devnode_contains_hw_id(dev_set.as_raw(), &info, &needle_upper) {
+        if let Ok(ids) = read_devnode_hardware_ids(dev_set.as_raw(), &info)
+            && hardware_ids_contain_ascii_ignore_case(&ids, &needle_upper)
+        {
             return true;
         }
     }
@@ -351,89 +620,46 @@ pub fn is_discrete_gpu_only_display() -> bool {
         return false;
     };
 
-    let mut integrated_running = false;
-    let mut discrete_running = false;
-    let mut has_integrated = false;
-    let mut has_discrete = false;
     let mut index = 0u32;
-
-    loop {
-        let mut info = SP_DEVINFO_DATA {
-            cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: `info.cbSize` is initialized.
-        if unsafe { SetupDiEnumDeviceInfo(dev_set.as_raw(), index, &mut info) }.is_err() {
-            break;
-        }
-        index += 1;
-
-        let is_integrated = devnode_contains_hw_id(dev_set.as_raw(), &info, "VEN_8086")
-            || devnode_contains_hw_id(dev_set.as_raw(), &info, "VEN_1002");
-        let is_discrete =
-            !is_integrated && devnode_contains_hw_id(dev_set.as_raw(), &info, "VEN_10DE");
-        if !is_integrated && !is_discrete {
-            continue;
-        }
-        has_integrated |= is_integrated;
-        has_discrete |= is_discrete;
-
-        let mut status = CM_DEVNODE_STATUS_FLAGS(0);
-        let mut problem = CM_PROB(0);
-        // SAFETY: Reads CM status flags passively.
-        if unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, info.DevInst, 0) }
-            == CR_SUCCESS
-            && problem.0 == 0
-            && (status.0 & DN_STARTED.0) != 0
-        {
-            integrated_running |= is_integrated;
-            discrete_running |= is_discrete;
-        }
-    }
-
-    if discrete_running || integrated_running {
-        discrete_running && !integrated_running
-    } else {
-        has_discrete && !has_integrated
-    }
+    evaluate_discrete_gpu_only(
+        || {
+            let mut info = SP_DEVINFO_DATA {
+                cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: `info.cbSize` is initialized.
+            if let Err(err) = unsafe { SetupDiEnumDeviceInfo(dev_set.as_raw(), index, &mut info) } {
+                return if err.code() == ERROR_NO_MORE_ITEMS.to_hresult() {
+                    DisplayEnumStep::End
+                } else {
+                    DisplayEnumStep::Error(win32_error_code(&err))
+                };
+            }
+            index += 1;
+            let hardware_ids = read_devnode_hardware_ids(dev_set.as_raw(), &info);
+            DisplayEnumStep::Item {
+                value: info.DevInst,
+                hardware_ids,
+            }
+        },
+        |&dev_inst| {
+            let mut status = CM_DEVNODE_STATUS_FLAGS(0);
+            let mut problem = CM_PROB(0);
+            // SAFETY: Reads CM status flags passively.
+            (unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, dev_inst, 0) }) == CR_SUCCESS
+                && problem.0 == 0
+                && (status.0 & DN_STARTED.0) != 0
+        },
+    )
 }
 
 /// Passive query of whether a single NVIDIA display adapter is disabled (`CM_PROB_DISABLED = 22`).
 pub fn read_nvidia_display_disabled() -> Option<bool> {
-    // SAFETY: Passive Configuration Manager devnode status query.
-    let raw_set = unsafe {
-        SetupDiGetClassDevsW(
-            Some(&DISPLAY_CLASS_GUID),
-            PCWSTR::null(),
-            None,
-            DIGCF_PRESENT,
-        )
-    }
-    .ok()?;
-    let dev_set = OwnedDevInfoSet::new(raw_set)?;
-
-    let mut found: Option<u32> = None;
-    let mut index = 0u32;
-    loop {
-        let mut info = SP_DEVINFO_DATA {
-            cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: `info.cbSize` is initialized.
-        if unsafe { SetupDiEnumDeviceInfo(dev_set.as_raw(), index, &mut info) }.is_err() {
-            break;
-        }
-        index += 1;
-        if !devnode_contains_hw_id(dev_set.as_raw(), &info, "VEN_10DE") {
-            continue;
-        }
-        if found.is_some() {
-            return None;
-        }
-        found = Some(info.DevInst);
-    }
-
-    let dev_inst = found?;
+    let SingleDisplayMatch::Unique(dev_inst) =
+        find_single_present_display_device("VEN_10DE", |_, info| Some(info.DevInst))
+    else {
+        return None;
+    };
     let mut status = CM_DEVNODE_STATUS_FLAGS(0);
     let mut problem = CM_PROB(0);
     // SAFETY: Reads CM status flags passively.
@@ -715,5 +941,375 @@ mod tests {
         );
         drop(lease);
         assert!(gate.enter_display_switch(Duration::ZERO).is_ok());
+    }
+
+    fn encode_multi_sz(entries: &[&str]) -> Vec<u8> {
+        let mut units = Vec::new();
+        for entry in entries {
+            units.extend(entry.encode_utf16());
+            units.push(0);
+        }
+        units.push(0);
+        units.into_iter().flat_map(u16::to_le_bytes).collect()
+    }
+
+    fn build_oversized_multi_sz(target_bytes: usize, tail: &str) -> Vec<u8> {
+        let pad_entry = "PCI\\VEN_0000&DEV_0000&SUBSYS_00000000&REV_00";
+        let mut entries: Vec<String> = Vec::new();
+        let tail_bytes = (tail.encode_utf16().count() + 2) * 2;
+        let mut current_bytes = tail_bytes;
+        while current_bytes < target_bytes {
+            let remaining = target_bytes - current_bytes;
+            let entry_bytes = (pad_entry.encode_utf16().count() + 1) * 2;
+            if remaining >= entry_bytes {
+                entries.push(pad_entry.to_string());
+                current_bytes += entry_bytes;
+            } else {
+                let chars = remaining / 2 - 1;
+                entries.push("X".repeat(chars));
+                current_bytes += (chars + 1) * 2;
+            }
+        }
+        entries.push(tail.to_string());
+        let refs: Vec<&str> = entries.iter().map(String::as_str).collect();
+        encode_multi_sz(&refs)
+    }
+
+    #[test]
+    fn parse_hardware_id_multi_sz_accepts_valid_and_rejects_malformed() {
+        let valid = encode_multi_sz(&["PCI\\VEN_8086&DEV_7D55", "PCI\\VEN_8086"]);
+        assert_eq!(
+            parse_hardware_id_multi_sz(&valid).unwrap(),
+            vec!["PCI\\VEN_8086&DEV_7D55", "PCI\\VEN_8086"]
+        );
+
+        let single = encode_multi_sz(&["PCI\\VEN_10DE&DEV_2860"]);
+        assert_eq!(
+            parse_hardware_id_multi_sz(&single).unwrap(),
+            vec!["PCI\\VEN_10DE&DEV_2860"]
+        );
+
+        // Empty and too short.
+        assert_eq!(
+            parse_hardware_id_multi_sz(&[]),
+            Err(HardwareIdReadError::Malformed)
+        );
+        assert_eq!(
+            parse_hardware_id_multi_sz(&[0, 0]),
+            Err(HardwareIdReadError::Malformed)
+        );
+        assert_eq!(
+            parse_hardware_id_multi_sz(&[0, 0, 0, 0]),
+            Err(HardwareIdReadError::Malformed)
+        );
+
+        // Odd byte length.
+        let mut odd = single.clone();
+        odd.push(0);
+        assert_eq!(
+            parse_hardware_id_multi_sz(&odd),
+            Err(HardwareIdReadError::Malformed)
+        );
+
+        // Missing final NUL terminator (only single NUL).
+        let single_nul = &single[..single.len() - 2];
+        assert_eq!(
+            parse_hardware_id_multi_sz(single_nul),
+            Err(HardwareIdReadError::Malformed)
+        );
+
+        // No NUL terminator at all.
+        let no_nul: Vec<u8> = "PCI\\VEN_10DE"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(
+            parse_hardware_id_multi_sz(&no_nul),
+            Err(HardwareIdReadError::Malformed)
+        );
+
+        // Embedded empty string before hidden VEN_10DE entry.
+        let mut embedded_empty = encode_multi_sz(&["PCI\\VEN_8086"]);
+        embedded_empty.extend(encode_multi_sz(&["PCI\\VEN_10DE"]));
+        assert_eq!(
+            parse_hardware_id_multi_sz(&embedded_empty),
+            Err(HardwareIdReadError::Malformed)
+        );
+
+        // Extra trailing NUL after double-NUL terminator.
+        let mut extra_nul = single.clone();
+        extra_nul.extend_from_slice(&0u16.to_le_bytes());
+        assert_eq!(
+            parse_hardware_id_multi_sz(&extra_nul),
+            Err(HardwareIdReadError::Malformed)
+        );
+
+        // Leading empty string.
+        let mut leading_nul = vec![0u8, 0u8];
+        leading_nul.extend_from_slice(&single);
+        assert_eq!(
+            parse_hardware_id_multi_sz(&leading_nul),
+            Err(HardwareIdReadError::Malformed)
+        );
+
+        // Lone UTF-16 surrogate.
+        let lone_surrogate: Vec<u8> = [0x0041u16, 0xD800u16, 0, 0]
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(
+            parse_hardware_id_multi_sz(&lone_surrogate),
+            Err(HardwareIdReadError::Malformed)
+        );
+    }
+
+    #[test]
+    fn read_hardware_ids_with_retries_up_to_16k_and_bounds_failures() {
+        // 4 KiB valid oversized list succeeds on retry.
+        let four_kib = build_oversized_multi_sz(4096, "PCI\\VEN_10DE&DEV_2860");
+        let mut calls = 0usize;
+        let parsed = read_hardware_ids_with(|buf| {
+            calls += 1;
+            if buf.len() < four_kib.len() {
+                RawPropertyRead::InsufficientBuffer {
+                    required_bytes: four_kib.len(),
+                }
+            } else {
+                buf[..four_kib.len()].copy_from_slice(&four_kib);
+                RawPropertyRead::Ok {
+                    reg_type: REG_MULTI_SZ.0,
+                    bytes_read: four_kib.len(),
+                }
+            }
+        })
+        .expect("4 KiB MULTI_SZ must succeed via bounded retry");
+        assert_eq!(calls, 2);
+        assert!(hardware_ids_contain_ascii_ignore_case(&parsed, "VEN_10DE"));
+
+        // Exact 16 KiB boundary succeeds.
+        let exact_16k = build_oversized_multi_sz(HARDWARE_ID_MAX_BUFFER_BYTES, "PCI\\VEN_10DE");
+        assert_eq!(exact_16k.len(), HARDWARE_ID_MAX_BUFFER_BYTES);
+        let parsed_16k = read_hardware_ids_with(|buf| {
+            if buf.len() < exact_16k.len() {
+                RawPropertyRead::InsufficientBuffer {
+                    required_bytes: exact_16k.len(),
+                }
+            } else {
+                buf[..exact_16k.len()].copy_from_slice(&exact_16k);
+                RawPropertyRead::Ok {
+                    reg_type: REG_MULTI_SZ.0,
+                    bytes_read: exact_16k.len(),
+                }
+            }
+        })
+        .expect("exact 16 KiB MULTI_SZ must succeed");
+        assert!(hardware_ids_contain_ascii_ignore_case(
+            &parsed_16k,
+            "VEN_10DE"
+        ));
+
+        // 16 KiB + 2 bytes is rejected immediately without heap retry.
+        let mut oversized_calls = 0usize;
+        let err = read_hardware_ids_with(|_| {
+            oversized_calls += 1;
+            RawPropertyRead::InsufficientBuffer {
+                required_bytes: HARDWARE_ID_MAX_BUFFER_BYTES + 2,
+            }
+        });
+        assert_eq!(
+            err,
+            Err(HardwareIdReadError::Oversized(
+                HARDWARE_ID_MAX_BUFFER_BYTES + 2
+            ))
+        );
+        assert_eq!(oversized_calls, 1);
+
+        // Wrong registry type (e.g. REG_SZ = 1) is rejected.
+        let wrong_type = read_hardware_ids_with(|buf| {
+            let bytes = encode_multi_sz(&["PCI\\VEN_10DE"]);
+            buf[..bytes.len()].copy_from_slice(&bytes);
+            RawPropertyRead::Ok {
+                reg_type: 1,
+                bytes_read: bytes.len(),
+            }
+        });
+        assert_eq!(wrong_type, Err(HardwareIdReadError::Malformed));
+
+        // Reported bytes_read exceeding buffer length is rejected.
+        let overflow_len = read_hardware_ids_with(|buf| RawPropertyRead::Ok {
+            reg_type: REG_MULTI_SZ.0,
+            bytes_read: buf.len() + 2,
+        });
+        assert_eq!(overflow_len, Err(HardwareIdReadError::Malformed));
+
+        // Property that keeps growing past retry limit terminates cleanly.
+        let mut grow_calls = 0usize;
+        let mut next_size = 3000usize;
+        let growing = read_hardware_ids_with(|_| {
+            grow_calls += 1;
+            let req = next_size;
+            next_size += 1024;
+            RawPropertyRead::InsufficientBuffer {
+                required_bytes: req,
+            }
+        });
+        assert_eq!(growing, Err(HardwareIdReadError::Oversized(5048)));
+        assert_eq!(grow_calls, HARDWARE_ID_MAX_RETRIES + 1);
+
+        // Unreadable property error is propagated.
+        let read_err = read_hardware_ids_with(|_| RawPropertyRead::Error(5));
+        assert_eq!(read_err, Err(HardwareIdReadError::ReadFailed(5)));
+
+        // Bogus insufficient buffer with required <= current capacity stops immediately.
+        let bogus_req = read_hardware_ids_with(|_| RawPropertyRead::InsufficientBuffer {
+            required_bytes: 512,
+        });
+        assert_eq!(
+            bogus_req,
+            Err(HardwareIdReadError::ReadFailed(ERROR_INSUFFICIENT_BUFFER.0))
+        );
+    }
+
+    #[test]
+    fn select_single_display_adapter_fails_closed_on_errors_and_ambiguity() {
+        let run = |steps: Vec<DisplayEnumStep<u32>>| {
+            let mut iter = steps.into_iter();
+            select_single_display_adapter("VEN_10DE", || iter.next().unwrap_or(DisplayEnumStep::End))
+        };
+
+        // Unique match after iGPU.
+        assert_eq!(
+            run(vec![
+                DisplayEnumStep::Item {
+                    value: 1,
+                    hardware_ids: Ok(vec!["PCI\\VEN_8086&DEV_7D55".into()]),
+                },
+                DisplayEnumStep::Item {
+                    value: 2,
+                    hardware_ids: Ok(vec!["PCI\\VEN_10DE&DEV_2860".into()]),
+                },
+                DisplayEnumStep::End,
+            ]),
+            SingleDisplayMatch::Unique(2)
+        );
+
+        // Two matching adapters -> Ambiguous.
+        assert_eq!(
+            run(vec![
+                DisplayEnumStep::Item {
+                    value: 1,
+                    hardware_ids: Ok(vec!["PCI\\VEN_10DE&DEV_2860".into()]),
+                },
+                DisplayEnumStep::Item {
+                    value: 2,
+                    hardware_ids: Ok(vec!["PCI\\VEN_10DE&DEV_28E0".into()]),
+                },
+                DisplayEnumStep::End,
+            ]),
+            SingleDisplayMatch::Ambiguous
+        );
+
+        // Unreadable, malformed, or oversized sibling invalidates uniqueness.
+        for bad in [
+            HardwareIdReadError::ReadFailed(5),
+            HardwareIdReadError::Malformed,
+            HardwareIdReadError::Oversized(HARDWARE_ID_MAX_BUFFER_BYTES + 2),
+        ] {
+            assert_eq!(
+                run(vec![
+                    DisplayEnumStep::Item {
+                        value: 1,
+                        hardware_ids: Ok(vec!["PCI\\VEN_10DE&DEV_2860".into()]),
+                    },
+                    DisplayEnumStep::Item {
+                        value: 2,
+                        hardware_ids: Err(bad),
+                    },
+                    DisplayEnumStep::End,
+                ]),
+                SingleDisplayMatch::ReadError
+            );
+        }
+
+        // Unexpected enumeration error after finding one NVIDIA adapter -> ReadError.
+        assert_eq!(
+            run(vec![
+                DisplayEnumStep::Item {
+                    value: 1,
+                    hardware_ids: Ok(vec!["PCI\\VEN_10DE&DEV_2860".into()]),
+                },
+                DisplayEnumStep::Error(13),
+            ]),
+            SingleDisplayMatch::ReadError
+        );
+
+        // No matches with clean end -> None.
+        assert_eq!(
+            run(vec![
+                DisplayEnumStep::Item {
+                    value: 1,
+                    hardware_ids: Ok(vec!["PCI\\VEN_8086&DEV_7D55".into()]),
+                },
+                DisplayEnumStep::End,
+            ]),
+            SingleDisplayMatch::None
+        );
+    }
+
+    #[test]
+    fn evaluate_discrete_gpu_only_fails_closed_on_errors() {
+        let run = |steps: Vec<DisplayEnumStep<bool>>| {
+            let mut iter = steps.into_iter();
+            evaluate_discrete_gpu_only(
+                || iter.next().unwrap_or(DisplayEnumStep::End),
+                |&running| running,
+            )
+        };
+
+        assert!(run(vec![
+            DisplayEnumStep::Item {
+                value: true,
+                hardware_ids: Ok(vec!["PCI\\VEN_10DE&DEV_2860".into()]),
+            },
+            DisplayEnumStep::Item {
+                value: false,
+                hardware_ids: Ok(vec!["PCI\\VEN_8086&DEV_7D55".into()]),
+            },
+            DisplayEnumStep::End,
+        ]));
+
+        assert!(!run(vec![
+            DisplayEnumStep::Item {
+                value: true,
+                hardware_ids: Ok(vec!["PCI\\VEN_10DE&DEV_2860".into()]),
+            },
+            DisplayEnumStep::Item {
+                value: true,
+                hardware_ids: Ok(vec!["PCI\\VEN_8086&DEV_7D55".into()]),
+            },
+            DisplayEnumStep::End,
+        ]));
+
+        // Unreadable iGPU must NOT falsely report discrete-only.
+        assert!(!run(vec![
+            DisplayEnumStep::Item {
+                value: true,
+                hardware_ids: Ok(vec!["PCI\\VEN_10DE&DEV_2860".into()]),
+            },
+            DisplayEnumStep::Item {
+                value: true,
+                hardware_ids: Err(HardwareIdReadError::Malformed),
+            },
+            DisplayEnumStep::End,
+        ]));
+
+        // Unexpected enum error must NOT falsely report discrete-only.
+        assert!(!run(vec![
+            DisplayEnumStep::Item {
+                value: true,
+                hardware_ids: Ok(vec!["PCI\\VEN_10DE&DEV_2860".into()]),
+            },
+            DisplayEnumStep::Error(87),
+        ]));
     }
 }

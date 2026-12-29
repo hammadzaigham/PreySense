@@ -467,6 +467,7 @@ impl HardwareBackend for MockHardwareBackend {
                 usage_percent: TelemetrySample::fresh(12.0, now_ns),
                 core_clock_mhz: TelemetrySample::fresh(1410, now_ns),
                 mem_clock_mhz: TelemetrySample::fresh(7000, now_ns),
+                ..GpuTelemetry::default()
             }
         } else {
             GpuTelemetry {
@@ -476,6 +477,7 @@ impl HardwareBackend for MockHardwareBackend {
                 usage_percent: TelemetrySample::fresh(12.0, now_ns),
                 core_clock_mhz: TelemetrySample::fresh(1410, now_ns),
                 mem_clock_mhz: TelemetrySample::fresh(7000, now_ns),
+                ..GpuTelemetry::default()
             }
         };
         let battery = if demand.needs_battery() {
@@ -511,6 +513,7 @@ impl HardwareBackend for MockHardwareBackend {
                 effective_thermal_limit_celsius: TelemetrySample::fresh(100, now_ns),
                 throttle_reasons: TelemetrySample::fresh(0, now_ns),
                 usage_percent: TelemetrySample::fresh(5.5, now_ns),
+                ..CpuTelemetry::default()
             },
             gpu,
             fans: FanTelemetry {

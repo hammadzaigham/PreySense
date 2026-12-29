@@ -30,11 +30,6 @@ pub(super) fn finish_slider(slider: &mut SettingSliderRow) -> Option<f64> {
     slider.end_drag().filter(|value| *value != initial)
 }
 
-pub(super) fn cancel_slider(slider: &mut SettingSliderRow) {
-    slider.debounce.set_drag_active(false);
-    slider.set_value_from_code(slider.committed_value);
-}
-
 // Preset and Tau sliders store an index, while their readouts show physical units.
 pub(super) fn draw_index_slider(
     canvas: &mut Canvas<'_>,
@@ -134,7 +129,7 @@ impl TuningSettingsView {
             && !self.adapter_limit_slider.state.disabled
     }
 
-    // The coordinator reserves command index zero for the default preset.
+    // Zero-based preset index matching `ModeSettingsView` and `app_host.rs`.
     pub fn select_preset_index(&mut self, idx: usize) {
         if self.adapter_limit_presets_watts.is_empty() {
             return;
@@ -144,9 +139,12 @@ impl TuningSettingsView {
         self.adapter_limit_slider.max = max_idx as f64;
         self.adapter_limit_slider
             .set_value_from_code(clamped as f64);
-        if self.can_change_adapter_limit && !self.usb_c_pd_active {
+        if self.can_change_adapter_limit
+            && !self.usb_c_pd_active
+            && !self.adapter_limit_slider.state.disabled
+        {
             self.pending_actions
-                .push(HwViewAction::SetAdapterPowerLimitPreset(clamped + 1));
+                .push(HwViewAction::SetAdapterPowerLimitPreset(clamped));
         }
     }
 
@@ -154,6 +152,7 @@ impl TuningSettingsView {
         if !self.can_change_adapter_limit
             || self.usb_c_pd_active
             || self.adapter_limit_presets_watts.is_empty()
+            || self.adapter_limit_slider.state.disabled
         {
             return None;
         }
@@ -166,7 +165,7 @@ impl TuningSettingsView {
         let next = self.adapter_limit_slider.step_by(delta, now, true)?.round() as usize;
         let clamped = next.min(max_idx);
         self.pending_actions
-            .push(HwViewAction::SetAdapterPowerLimitPreset(clamped + 1));
+            .push(HwViewAction::SetAdapterPowerLimitPreset(clamped));
         Some(clamped)
     }
 
@@ -269,10 +268,10 @@ impl HwViewSurface for TuningSettingsView {
         }
     }
 
-    fn on_hidden(&mut self) {
+    fn cancel_pointer(&mut self) {
         let slider = &mut self.adapter_limit_slider;
         if std::mem::take(&mut slider.state.pressed) {
-            cancel_slider(slider);
+            slider.cancel_drag();
         }
         slider.state.hovered = false;
     }
@@ -293,8 +292,12 @@ impl HwViewSurface for TuningSettingsView {
                 &self.adapter_limit_slider.automation_id,
                 ctx.tr(StringKey::AC_Adapter_Power_Limit),
                 UiaControlKind::Slider,
-                origin_px,
-                self.can_change_adapter_limit,
+                super::common::dip_rect_to_screen_px(
+                    Self::layout(ctx.client_bounds(origin_px)).2,
+                    origin_px,
+                    ctx.dpi,
+                ),
+                self.editable(ctx),
                 Some(self.active_preset_label()),
                 None,
                 Some(UiaRangeState {
@@ -369,6 +372,10 @@ impl HwViewSurface for TuningSettingsView {
             let mut slider = self.adapter_limit_slider.clone();
             slider.title = ctx.tr(StringKey::AC_Adapter_Power_Limit).to_string();
             slider.state.disabled = !self.editable(ctx);
+            if slider.state.disabled {
+                slider.state.hovered = false;
+                slider.state.pressed = false;
+            }
             slider.max = self.adapter_limit_presets_watts.len().saturating_sub(1) as f64;
             draw_index_slider(
                 canvas,
@@ -402,7 +409,7 @@ mod tests {
         v.handle_pointer_up(end, MouseButton::Left, bounds, &ctx);
         assert_eq!(
             v.drain_actions(),
-            [HwViewAction::SetAdapterPowerLimitPreset(4)]
+            [HwViewAction::SetAdapterPowerLimitPreset(3)]
         );
         v.usb_c_pd_active = true;
         assert!(!v.handle_pointer_down(start, MouseButton::Left, bounds, &ctx));
@@ -412,7 +419,7 @@ mod tests {
     fn tuning_settings_spec_and_usbc_pd_hide_slider() {
         let mut view = TuningSettingsView::new();
         assert_eq!(view.spec().width_dip, 460);
-        assert!(!view.spec().show_in_taskbar);
+        assert!(view.spec().show_in_taskbar);
         assert_eq!(
             view.spec().automation_id,
             automation_ids::tuning::SETTINGS_WINDOW
@@ -421,7 +428,7 @@ mod tests {
         assert_eq!(view.active_preset_label(), "230 W");
         assert_eq!(
             view.drain_actions(),
-            vec![HwViewAction::SetAdapterPowerLimitPreset(3)]
+            vec![HwViewAction::SetAdapterPowerLimitPreset(2)]
         );
 
         for locale in preysense_i18n::Locale::ALL {
@@ -438,6 +445,14 @@ mod tests {
             );
             assert_eq!(slider.name, ctx.tr(StringKey::AC_Adapter_Power_Limit));
             assert_eq!(slider.value.as_deref(), Some("230 W"));
+            let track = TuningSettingsView::layout(DipRect::new(0.0, 0.0, 460.0, 140.0)).2;
+            assert_eq!(slider.bounds_screen_px, ctx.dpi.dip_to_px_rect(track));
+            let read_only = HwViewContext {
+                can_write_hardware: false,
+                ..ctx
+            };
+            view.register_uia(&mut store, &read_only, PxRect::new(0, 0, 460, 140));
+            assert!(!store.get(1102).unwrap().is_enabled);
         }
         view.usb_c_pd_active = true;
         let mut store = UiaTreeStore::new(Default::default(), 1);

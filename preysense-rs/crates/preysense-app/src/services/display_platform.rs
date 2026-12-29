@@ -3,8 +3,8 @@
 //! `EnumDisplaySettingsExW`, `ChangeDisplaySettingsExW`).
 
 use preysense_core::display::{
-    DisplayDeviceInfo, DisplayMode, DisplayOsAdapter, PanelRoute, adapter_key,
-    extract_monitor_enum_instance,
+    DisplayDeviceInfo, DisplayManager, DisplayMode, DisplayOsAdapter, DisplayTarget,
+    DisplayWriteBlock, PanelRoute, adapter_key, extract_monitor_enum_instance,
 };
 use preysense_platform::windows::Win32::Devices::Display::{
     DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
@@ -271,10 +271,7 @@ impl DisplayOsAdapter for Win32DisplayOsAdapter {
             return Err(-1);
         }
         let current = devmode_to_model(&dm);
-        if current.width != mode.width
-            || current.height != mode.height
-            || current.bits_per_pel != mode.bits_per_pel
-        {
+        if !preysense_core::display::is_same_display_mode(&current, mode) {
             return Err(-2);
         }
         dm.dmFields = DM_DISPLAYFREQUENCY;
@@ -363,65 +360,125 @@ impl DisplayOsAdapter for Win32DisplayOsAdapter {
     }
 }
 
-/// Passive snapshot of the active primary display adapter and refresh rates.
-#[derive(Debug, Clone, Default)]
+/// Selection id for the verified built-in panel, as accepted by `apply_display_refresh`.
+pub const INTERNAL_DISPLAY_ID: &str = "internal";
+
+/// Passive snapshot of the verified built-in panel and every active display target.
+///
+/// `adapter_name`, `refresh_rates_hz`, and `current_refresh_hz` describe only the
+/// verified built-in panel and stay empty when that panel cannot be verified.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ActiveDisplaySummary {
     pub adapter_name: Option<String>,
     pub refresh_rates_hz: Vec<u32>,
     pub current_refresh_hz: Option<u32>,
+    /// Every active CCD display target from `DisplayManager::read_display_targets`.
+    pub targets: Vec<DisplayTarget>,
 }
 
-/// Reads the GPU adapter currently driving the primary attached display along with
-/// supported refresh rates for its current resolution (zero dGPU wakeup).
-pub fn read_active_display_summary() -> ActiveDisplaySummary {
-    const DISPLAY_DEVICE_ATTACHED_TO_DESKTOP: u32 = 0x0000_0001;
-    const DISPLAY_DEVICE_PRIMARY_DEVICE: u32 = 0x0000_0004;
-
-    let adapter = Win32DisplayOsAdapter;
-    let devices = adapter.enum_display_devices();
-    let chosen = devices
-        .iter()
-        .find(|d| {
-            (d.state_flags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0
-                && (d.state_flags & DISPLAY_DEVICE_PRIMARY_DEVICE) != 0
-        })
-        .or_else(|| {
-            devices
-                .iter()
-                .find(|d| (d.state_flags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0)
-        });
-    let Some(dev) = chosen else {
-        return ActiveDisplaySummary::default();
-    };
-    let name = dev.device_string.trim();
-    let adapter_name = (!name.is_empty()).then(|| name.to_owned());
-    let current = adapter.current_display_mode(&dev.device_name);
-    let current_refresh_hz = current
-        .as_ref()
-        .map(|m| m.display_frequency)
-        .filter(|&hz| hz > 0);
-    let mut rates: Vec<u32> = if let Some(ref cur) = current {
-        adapter
-            .enumerate_display_modes(&dev.device_name)
-            .into_iter()
-            .filter(|m| {
-                m.width == cur.width
-                    && m.height == cur.height
-                    && m.bits_per_pel == cur.bits_per_pel
-                    && m.display_frequency > 0
-            })
-            .map(|m| m.display_frequency)
-            .collect()
-    } else {
-        Vec::new()
-    };
-    rates.sort_unstable();
-    rates.dedup();
-    ActiveDisplaySummary {
-        adapter_name,
-        refresh_rates_hz: rates,
-        current_refresh_hz,
+impl ActiveDisplaySummary {
+    pub fn from_targets(targets: Vec<DisplayTarget>) -> Self {
+        let mut summary = Self {
+            targets,
+            ..Self::default()
+        };
+        if let Some(panel) = summary.verified_internal_target() {
+            let adapter_name = panel.gpu_name.clone();
+            let refresh_rates_hz = panel.compatible_rates.clone();
+            let current_refresh_hz = Some(panel.current_rate);
+            summary.adapter_name = adapter_name;
+            summary.refresh_rates_hz = refresh_rates_hz;
+            summary.current_refresh_hz = current_refresh_hz;
+        }
+        summary
     }
+
+    /// The single built-in panel when its identity, route, and mode are verified.
+    pub fn verified_internal_target(&self) -> Option<&DisplayTarget> {
+        self.target(INTERNAL_DISPLAY_ID)
+            .filter(|t| manual_write_block(t) == DisplayWriteBlock::None)
+    }
+
+    /// Stable id for `targets[index]`: `"internal"` for the unique built-in panel,
+    /// otherwise the monitor device path. `None` when the target has no unique identity.
+    pub fn display_id(&self, index: usize) -> Option<&str> {
+        display_id_at(&self.targets, index)
+    }
+
+    /// Looks up the target uniquely identified by `display_id`.
+    pub fn target(&self, display_id: &str) -> Option<&DisplayTarget> {
+        find_display_target(&self.targets, display_id).map(|i| &self.targets[i])
+    }
+
+    /// Resolves the Dashboard selection: the preferred target when still present,
+    /// then the built-in panel, then the primary or first identified active display.
+    /// Returns the index into `targets` and its canonical id.
+    pub fn resolve_selection(&self, preferred_id: &str) -> Option<(usize, &str)> {
+        let index = find_display_target(&self.targets, preferred_id)
+            .or_else(|| find_display_target(&self.targets, INTERNAL_DISPLAY_ID))
+            .or_else(|| {
+                (0..self.targets.len())
+                    .find(|&i| self.targets[i].is_primary && self.display_id(i).is_some())
+            })
+            .or_else(|| (0..self.targets.len()).find(|&i| self.display_id(i).is_some()))?;
+        Some((index, self.display_id(index)?))
+    }
+}
+
+fn display_id_at(targets: &[DisplayTarget], index: usize) -> Option<&str> {
+    let target = targets.get(index)?;
+    let binding = target.binding.as_ref()?;
+    let path = binding.monitor_path.as_str();
+    if path.trim().is_empty() || path.eq_ignore_ascii_case(INTERNAL_DISPLAY_ID) {
+        return None;
+    }
+    // `apply_display_refresh` matches either field, so the id must name one target only.
+    let collides = targets.iter().enumerate().any(|(i, other)| {
+        i != index
+            && other.binding.as_ref().is_some_and(|b| {
+                b.monitor_path.eq_ignore_ascii_case(path)
+                    || b.source_name.eq_ignore_ascii_case(path)
+            })
+    });
+    if collides {
+        return None;
+    }
+    if target.is_internal {
+        let internals = targets.iter().filter(|t| t.is_internal).count();
+        return (internals == 1).then_some(INTERNAL_DISPLAY_ID);
+    }
+    Some(path)
+}
+
+fn find_display_target(targets: &[DisplayTarget], display_id: &str) -> Option<usize> {
+    (0..targets.len())
+        .find(|&i| display_id_at(targets, i).is_some_and(|id| id.eq_ignore_ascii_case(display_id)))
+}
+
+/// Effective write block for a manual refresh-rate change on `target`.
+pub fn manual_write_block(target: &DisplayTarget) -> DisplayWriteBlock {
+    if target.write_block != DisplayWriteBlock::None {
+        target.write_block
+    } else if target.binding.is_none() {
+        DisplayWriteBlock::IdentityUnavailable
+    } else if target.current_rate <= 1 || !target.compatible_rates.contains(&target.current_rate) {
+        DisplayWriteBlock::ModeUnavailable
+    } else {
+        DisplayWriteBlock::None
+    }
+}
+
+/// Reads the verified built-in panel and all active display targets through CCD
+/// (zero dGPU wakeup).
+pub fn read_active_display_summary() -> ActiveDisplaySummary {
+    read_display_summary_with(&mut DisplayManager::new(Win32DisplayOsAdapter))
+}
+
+/// Builds an [`ActiveDisplaySummary`] from an existing display manager.
+pub fn read_display_summary_with<A: DisplayOsAdapter>(
+    mgr: &mut DisplayManager<A>,
+) -> ActiveDisplaySummary {
+    ActiveDisplaySummary::from_targets(mgr.read_display_targets())
 }
 
 #[cfg(test)]
@@ -437,5 +494,151 @@ mod tests {
     #[test]
     fn display_change_flags_match_csharp_transient_zero() {
         assert_eq!(DISPLAY_CHANGE_FLAGS.0, 0);
+    }
+
+    const EXT_SRC: &str = r"\\.\DISPLAY1";
+    const INT_SRC: &str = r"\\.\DISPLAY2";
+    const EXT_PATH: &str = r"\\?\DISPLAY#EXT#1#{g}";
+    const INT_PATH: &str = r"\\?\DISPLAY#INT#2#{g}";
+
+    struct FakeDisplayOs {
+        routes: Vec<PanelRoute>,
+        devices: Vec<DisplayDeviceInfo>,
+        modes: Vec<(&'static str, DisplayMode, Vec<DisplayMode>)>,
+    }
+
+    impl DisplayOsAdapter for FakeDisplayOs {
+        fn read_panel_routes(&self, _include_inactive: bool) -> Vec<PanelRoute> {
+            self.routes.clone()
+        }
+        fn enum_display_devices(&self) -> Vec<DisplayDeviceInfo> {
+            self.devices.clone()
+        }
+        fn enum_monitor_interfaces(&self, _: &str) -> Vec<DisplayDeviceInfo> {
+            Vec::new()
+        }
+        fn current_display_mode(&self, device_name: &str) -> Option<DisplayMode> {
+            self.modes
+                .iter()
+                .find(|(s, _, _)| *s == device_name)
+                .map(|(_, m, _)| *m)
+        }
+        fn enumerate_display_modes(&self, device_name: &str) -> Vec<DisplayMode> {
+            self.modes
+                .iter()
+                .find(|(s, _, _)| *s == device_name)
+                .map(|(_, _, all)| all.clone())
+                .unwrap_or_default()
+        }
+        fn change_display_frequency(
+            &mut self,
+            _: &str,
+            _: &DisplayMode,
+            _: u32,
+        ) -> Result<(), i32> {
+            panic!("display summary must not write");
+        }
+        fn read_monitor_edid(&self, _: &str) -> Option<Vec<u8>> {
+            None
+        }
+        fn read_active_internal_monitor_instances(&self) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    fn mode(hz: u32) -> DisplayMode {
+        DisplayMode {
+            width: 2560,
+            height: 1600,
+            bits_per_pel: 32,
+            display_frequency: hz,
+            ..DisplayMode::default()
+        }
+    }
+
+    fn route(source: &str, technology: u32, path: &str, id: u32) -> PanelRoute {
+        PanelRoute {
+            source: Some(source.into()),
+            technology,
+            base_technology: technology,
+            device_path: Some(path.into()),
+            friendly_name: None,
+            source_adapter: u64::from(id),
+            source_id: id,
+            target_adapter: u64::from(id),
+            target_id: id,
+            target_available: true,
+        }
+    }
+
+    fn device(source: &str, gpu: &str, flags: u32) -> DisplayDeviceInfo {
+        DisplayDeviceInfo {
+            device_name: source.into(),
+            device_string: gpu.into(),
+            state_flags: flags,
+            ..DisplayDeviceInfo::default()
+        }
+    }
+
+    fn external_primary_os() -> FakeDisplayOs {
+        FakeDisplayOs {
+            routes: vec![
+                route(EXT_SRC, 5, EXT_PATH, 1),
+                route(INT_SRC, 11, INT_PATH, 2),
+            ],
+            devices: vec![device(EXT_SRC, "dGPU", 5), device(INT_SRC, "iGPU", 1)],
+            modes: vec![
+                (EXT_SRC, mode(144), vec![mode(60), mode(144)]),
+                (INT_SRC, mode(240), vec![mode(60), mode(240)]),
+            ],
+        }
+    }
+
+    #[test]
+    fn summary_reports_internal_panel_when_external_display_is_primary() {
+        let summary = read_display_summary_with(&mut DisplayManager::new(external_primary_os()));
+        assert_eq!(summary.adapter_name.as_deref(), Some("iGPU"));
+        assert_eq!(summary.current_refresh_hz, Some(240));
+        assert_eq!(summary.refresh_rates_hz, vec![240, 60]);
+        assert_eq!(summary.targets.len(), 2);
+        assert!(summary.targets[0].is_primary && !summary.targets[0].is_internal);
+
+        assert_eq!(
+            summary.resolve_selection(INTERNAL_DISPLAY_ID),
+            Some((1, INTERNAL_DISPLAY_ID))
+        );
+        assert_eq!(
+            summary.resolve_selection(""),
+            Some((1, INTERNAL_DISPLAY_ID))
+        );
+        assert_eq!(summary.resolve_selection(EXT_PATH), Some((0, EXT_PATH)));
+        assert_eq!(summary.target(EXT_PATH).map(|t| t.current_rate), Some(144));
+        assert!(summary.target("Panel").is_none());
+    }
+
+    #[test]
+    fn summary_has_no_primary_fallback_without_verified_internal_panel() {
+        let mut os = external_primary_os();
+        os.routes.truncate(1);
+        let summary = read_display_summary_with(&mut DisplayManager::new(os));
+        assert_eq!(summary.adapter_name, None);
+        assert_eq!(summary.current_refresh_hz, None);
+        assert!(summary.refresh_rates_hz.is_empty());
+        assert!(summary.verified_internal_target().is_none());
+        assert_eq!(
+            summary.resolve_selection(INTERNAL_DISPLAY_ID),
+            Some((0, EXT_PATH))
+        );
+
+        let mut shared = external_primary_os();
+        shared.routes[0] = route(INT_SRC, 5, EXT_PATH, 2);
+        let summary = read_display_summary_with(&mut DisplayManager::new(shared));
+        assert!(summary.refresh_rates_hz.is_empty());
+        assert_eq!(summary.current_refresh_hz, None);
+        let internal = summary.target(INTERNAL_DISPLAY_ID).unwrap();
+        assert_eq!(
+            manual_write_block(internal),
+            DisplayWriteBlock::SharedSource
+        );
     }
 }

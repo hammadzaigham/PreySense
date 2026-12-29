@@ -28,6 +28,7 @@ use crate::updater::sha256::{bytes_to_hex_lower, sha256_bytes};
 
 const RETRY_INTERVAL_MS: i64 = 10 * 60 * 1000;
 const RETRY_MAP_MAX: usize = 512;
+const MAX_LOCAL_ICON_BYTES: u64 = 4 * 1024 * 1024;
 
 const SEQUEL_TOKENS: &[&str] = &[
     "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii",
@@ -513,7 +514,7 @@ impl<P: ArtworkProvider> GameArtworkService<P> {
             let target = self
                 .cache_directory
                 .join(format!("{stable_id}_steam_icon.jpg"));
-            if let Ok(bytes) = fs::read(&steam_icon)
+            if let Some(bytes) = read_bounded_bytes(Path::new(&steam_icon), MAX_LOCAL_ICON_BYTES)
                 && self.atomic_write_if_valid(&target, &bytes)
             {
                 return ArtworkResolution {
@@ -612,19 +613,23 @@ impl<P: ArtworkProvider> GameArtworkService<P> {
             return Some(hit);
         }
 
-        let title = profile.display_name.trim();
-        if !title.is_empty() {
+        for title in build_search_title_candidates(profile) {
             let search_url = format!(
                 "https://www.steamgriddb.com/api/v2/search/autocomplete/{}",
-                uri_encode_component(title)
+                uri_encode_component(&title)
             );
-            if is_steam_grid_db_api_url(&search_url)
-                && let Some(doc) = self
-                    .lock_provider()
-                    .sgdb_search_autocomplete(&search_url, api_key)
-                && let Some(game_id) = select_sgdb_game_id(&doc, title)
+            if !is_steam_grid_db_api_url(&search_url) {
+                continue;
+            }
+            // Drop the provider guard before `try_provider` re-locks it (avoid self-deadlock).
+            let doc = self
+                .lock_provider()
+                .sgdb_search_autocomplete(&search_url, api_key);
+            if let Some(doc) = doc
+                && let Some(game_id) = select_sgdb_game_id(&doc, &title)
+                && let Some(hit) = try_provider("game", game_id)
             {
-                return try_provider("game", game_id);
+                return Some(hit);
             }
         }
         None
@@ -678,6 +683,28 @@ impl<P: ArtworkProvider> GameArtworkService<P> {
         min_h: u32,
     ) -> Option<(String, ArtworkSourceKind)> {
         let target = self.cache_directory.join(format!("{stable_id}.jpg"));
+        // Query IStoreBrowseService first: modern Steam games return 404 on the
+        // legacy unhashed URLs, so trying Browse first avoids 4 wasted round trips.
+        let input_json = format!(
+            r#"{{"ids":[{{"appid":{app_id}}}],"context":{{"language":"english","country_code":"US"}},"data_request":{{"include_assets":true}}}}"#
+        );
+        let browse_url = format!(
+            "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json={}",
+            uri_encode_component(&input_json)
+        );
+        // Drop the provider guard before `try_download_and_save` re-locks it (avoid self-deadlock).
+        let browse_doc = self.lock_provider().steam_store_browse_items(&browse_url);
+        if let Some(doc) = browse_doc {
+            for url in parse_steam_store_portrait_urls(&doc, app_id) {
+                if self.try_download_and_save(&url, &target, stable_id, true, min_w, min_h) {
+                    return Some((
+                        target.to_string_lossy().into_owned(),
+                        ArtworkSourceKind::SteamStorefrontCover,
+                    ));
+                }
+            }
+        }
+
         let cdn_urls = [
             format!(
                 "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app_id}/library_600x900_2x.jpg"
@@ -697,23 +724,6 @@ impl<P: ArtworkProvider> GameArtworkService<P> {
                 return Some((
                     target.to_string_lossy().into_owned(),
                     ArtworkSourceKind::SteamCdnCover,
-                ));
-            }
-        }
-
-        let input_json = format!(
-            r#"{{"ids":[{{"appid":{app_id}}}],"context":{{"language":"english","country_code":"US"}},"data_request":{{"include_assets":true}}}}"#
-        );
-        let browse_url = format!(
-            "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json={}",
-            uri_encode_component(&input_json)
-        );
-        let doc = self.lock_provider().steam_store_browse_items(&browse_url)?;
-        for url in parse_steam_store_portrait_urls(&doc, app_id) {
-            if self.try_download_and_save(&url, &target, stable_id, true, min_w, min_h) {
-                return Some((
-                    target.to_string_lossy().into_owned(),
-                    ArtworkSourceKind::SteamStorefrontCover,
                 ));
             }
         }
@@ -1105,37 +1115,159 @@ fn is_sequel_token(token: &str) -> bool {
         || (!token.is_empty() && token.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Builds deduplicated search-title candidates from display name, install folder, and exe stem.
+const IGNORABLE_SEARCH_DIRS: &[&str] = &[
+    "win64",
+    "win32",
+    "wingdk",
+    "binaries",
+    "bin",
+    "bin32",
+    "bin64",
+    "x64",
+    "x86",
+    "shipping",
+    "release",
+    "retail",
+    "engine",
+    "game",
+    "content",
+    "pc",
+    "windows",
+    "steamapps",
+    "common",
+    "epic games",
+    "games",
+    "gog games",
+    "xboxgames",
+    "program files",
+    "program files (x86)",
+];
+
+fn is_generic_install_dir(name: &str) -> bool {
+    let trimmed = name.trim();
+    trimmed.len() < 2
+        || trimmed.ends_with(':')
+        || IGNORABLE_SEARCH_DIRS
+            .iter()
+            .any(|g| trimmed.eq_ignore_ascii_case(g))
+}
+
+fn clean_search_title(raw: &str) -> Option<String> {
+    let mut cleaned = raw.trim().to_string();
+    if cleaned.is_empty() {
+        return None;
+    }
+    for suffix in IGNORABLE_SEARCH_SUFFIXES {
+        if cleaned.len() > suffix.len() + 2
+            && let Some(start) = cleaned.len().checked_sub(suffix.len())
+            && cleaned
+                .get(start..)
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix))
+        {
+            cleaned = cleaned[..start]
+                .trim_end_matches([' ', '-', '_', ':'])
+                .to_string();
+        }
+    }
+    (cleaned.len() >= 2).then_some(cleaned)
+}
+
+fn ancestor_contains_stem_as_broader_title(ancestor: &str, stem: &str) -> bool {
+    let anc_norm = normalize_title_for_match(ancestor);
+    let stem_norm = normalize_title_for_match(stem);
+    if anc_norm.is_empty() || stem_norm.is_empty() || anc_norm == stem_norm {
+        return false;
+    }
+    let anc_words: Vec<&str> = anc_norm.split_whitespace().collect();
+    let stem_words: Vec<&str> = stem_norm.split_whitespace().collect();
+    if anc_words.len() <= stem_words.len() || stem_words.is_empty() {
+        return false;
+    }
+    anc_words
+        .windows(stem_words.len())
+        .any(|window| window == stem_words.as_slice())
+}
+
+/// Builds deduplicated search-title candidates from display name, meaningful ancestor
+/// install folders (skipping engine/binary directories like `Binaries\Win64`), and exe stem.
+/// When `display_name` is just the exe stem and an ancestor folder contains it as a broader
+/// title (e.g. `The Blood of Dawnwalker\Dawnwalker\Binaries\Win64\Dawnwalker.exe`), that
+/// broader folder title is tried first so lookup succeeds on the first request.
 pub fn build_search_title_candidates(profile: &GameProfile) -> Vec<String> {
     let mut results: Vec<String> = Vec::new();
-    let mut add = |raw: &str| {
-        let mut cleaned = raw.trim().to_string();
-        if cleaned.is_empty() {
-            return;
-        }
-        for suffix in IGNORABLE_SEARCH_SUFFIXES {
-            if cleaned.len() > suffix.len() + 2
-                && let Some(start) = cleaned.len().checked_sub(suffix.len())
-                && cleaned
-                    .get(start..)
-                    .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix))
-            {
-                cleaned = cleaned[..start]
-                    .trim_end_matches([' ', '-', '_', ':'])
-                    .to_string();
-            }
-        }
-        if cleaned.len() >= 2 && !results.iter().any(|r| r.eq_ignore_ascii_case(&cleaned)) {
-            results.push(cleaned);
+    let push_unique = |list: &mut Vec<String>, title: String| {
+        if !list.iter().any(|r| r.eq_ignore_ascii_case(&title)) {
+            list.push(title);
         }
     };
 
-    add(&profile.display_name);
-    if let Some(dir) = profile.install_directory.as_deref() {
-        add(file_name_any_sep(dir));
+    let stem = if !profile.executable_path.trim().is_empty() {
+        clean_search_title(file_stem_any_sep(&profile.executable_path))
+    } else {
+        None
+    };
+    let display = clean_search_title(&profile.display_name);
+
+    let mut ancestors: Vec<String> = Vec::new();
+    let start_dir = profile
+        .install_directory
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            let exe = profile.executable_path.trim();
+            if exe.is_empty() {
+                None
+            } else {
+                Path::new(exe)
+                    .parent()
+                    .map(|p| p.to_string_lossy().into_owned())
+            }
+        });
+    if let Some(dir) = start_dir {
+        let mut cursor = dir.as_str();
+        for _ in 0..4 {
+            let seg = file_name_any_sep(cursor);
+            if !is_generic_install_dir(seg)
+                && let Some(cleaned) = clean_search_title(seg)
+            {
+                push_unique(&mut ancestors, cleaned);
+            }
+            let trimmed = cursor.trim_end_matches(['\\', '/']);
+            let Some(sep) = trimmed.rfind(['\\', '/']) else {
+                break;
+            };
+            if sep <= 2 && trimmed.as_bytes().get(1) == Some(&b':') {
+                break;
+            }
+            cursor = &trimmed[..sep];
+        }
     }
-    if !profile.executable_path.trim().is_empty() {
-        add(file_stem_any_sep(&profile.executable_path));
+
+    let display_is_bare_stem = match (display.as_deref(), stem.as_deref()) {
+        (Some(d), Some(s)) => d.eq_ignore_ascii_case(s),
+        _ => false,
+    };
+    if display_is_bare_stem
+        && let Some(ref s) = stem
+    {
+        // Promote broader ancestor titles (furthest meaningful folder last -> iterate in reverse
+        // so `The Blood of Dawnwalker` precedes `Dawnwalker`).
+        for anc in ancestors.iter().rev() {
+            if ancestor_contains_stem_as_broader_title(anc, s) {
+                push_unique(&mut results, anc.clone());
+            }
+        }
+    }
+
+    if let Some(d) = display {
+        push_unique(&mut results, d);
+    }
+    for anc in ancestors {
+        push_unique(&mut results, anc);
+    }
+    if let Some(s) = stem {
+        push_unique(&mut results, s);
     }
     results
 }
@@ -1438,19 +1570,34 @@ const fn is_icon_source(source: ArtworkSourceKind) -> bool {
     )
 }
 
+fn read_bounded_bytes(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > max_bytes {
+        return None;
+    }
+    let file = File::open(path).ok()?;
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(max_bytes + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.is_empty() || (bytes.len() as u64) > max_bytes {
+        return None;
+    }
+    Some(bytes)
+}
+
+fn has_ascii_suffix(s: &str, suffix: &str) -> bool {
+    s.len()
+        .checked_sub(suffix.len())
+        .and_then(|start| s.get(start..))
+        .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix))
+}
+
 fn image_extension_for_url(url: &str, icon: bool) -> &'static str {
     let path_only = url.split(['?', '#']).next().unwrap_or(url);
-    if path_only.len() >= 4 && path_only[path_only.len() - 4..].eq_ignore_ascii_case(".png") {
+    if has_ascii_suffix(path_only, ".png") {
         ".png"
-    } else if !icon
-        && path_only.len() >= 5
-        && path_only[path_only.len() - 5..].eq_ignore_ascii_case(".webp")
-    {
+    } else if !icon && has_ascii_suffix(path_only, ".webp") {
         ".webp"
-    } else if icon
-        && path_only.len() >= 4
-        && path_only[path_only.len() - 4..].eq_ignore_ascii_case(".ico")
-    {
+    } else if icon && has_ascii_suffix(path_only, ".ico") {
         ".ico"
     } else {
         ".jpg"
@@ -1496,8 +1643,11 @@ mod tests {
 
     #[derive(Default)]
     struct FakeArtworkProvider {
+        sgdb_search: Option<Value>,
         sgdb_assets: Option<Value>,
         sgdb_bytes: Option<Vec<u8>>,
+        steam_search: Option<Value>,
+        steam_browse: Option<Value>,
         steam_bytes: Option<Vec<u8>>,
         exe_icon: Option<Vec<u8>>,
         steam_path: Option<String>,
@@ -1507,8 +1657,17 @@ mod tests {
         fn steam_path(&self, _force_refresh: bool) -> Option<String> {
             self.steam_path.clone()
         }
+        fn sgdb_search_autocomplete(&mut self, _url: &str, _api_key: &str) -> Option<Value> {
+            self.sgdb_search.clone()
+        }
         fn sgdb_query_assets(&mut self, _url: &str, _api_key: &str) -> Option<Value> {
             self.sgdb_assets.clone()
+        }
+        fn steam_store_search(&mut self, _url: &str) -> Option<Value> {
+            self.steam_search.clone()
+        }
+        fn steam_store_browse_items(&mut self, _url: &str) -> Option<Value> {
+            self.steam_browse.clone()
         }
         fn download_image(&mut self, url: &str) -> Option<Vec<u8>> {
             if is_trusted_steam_grid_db_image_url(url) {
@@ -1551,6 +1710,18 @@ mod tests {
         assert_eq!(urls.len(), 1);
         assert!(urls[0].contains(hash));
 
+        // Unreal layout exe path promotes broader meaningful ancestor folder ahead of bare stem.
+        let dawnwalker = GameProfile {
+            display_name: "Dawnwalker".to_string(),
+            executable_path: r"D:\Games\The Blood of Dawnwalker\Dawnwalker\Binaries\Win64\Dawnwalker.exe".to_string(),
+            install_directory: Some(r"D:\Games\The Blood of Dawnwalker\Dawnwalker\Binaries\Win64".to_string()),
+            ..GameProfile::default()
+        };
+        assert_eq!(
+            build_search_title_candidates(&dawnwalker),
+            vec!["The Blood of Dawnwalker", "Dawnwalker"]
+        );
+
         // Known FIPS 180-4 vector check via empty key stability.
         assert_eq!(
             get_stable_profile_id(&GameProfile {
@@ -1579,6 +1750,7 @@ mod tests {
             steam_bytes: Some(png_bytes(600, 900)),
             exe_icon: Some(vec![0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x20, 0x20]),
             steam_path: None,
+            ..FakeArtworkProvider::default()
         };
         let service = GameArtworkService::new(dir.clone(), provider);
         let cfg = ArtworkConfig {
@@ -1687,5 +1859,85 @@ mod tests {
         ))
         .unwrap();
         assert!(parse_steam_store_portrait_urls(&browse, 620).is_empty());
+    }
+
+    #[test]
+    fn image_extension_for_url_handles_non_ascii_utf8_without_panicking() {
+        assert_eq!(
+            image_extension_for_url("https://cdn2.steamgriddb.com/grid/ééééé", false),
+            ".jpg"
+        );
+        assert_eq!(
+            image_extension_for_url("https://cdn2.steamgriddb.com/grid/café.WEBP?v=1", false),
+            ".webp"
+        );
+        assert_eq!(
+            image_extension_for_url("https://cdn2.steamgriddb.com/icon/café.ICO", true),
+            ".ico"
+        );
+    }
+
+    #[test]
+    fn steam_browse_and_sgdb_search_do_not_self_deadlock_provider_mutex() {
+        let dir_steam = temp_dir("steam_browse_no_deadlock");
+        let hash = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+        let steam_svc = GameArtworkService::new(
+            dir_steam.clone(),
+            FakeArtworkProvider {
+                steam_search: Some(
+                    serde_json::from_str(
+                        r#"{"items":[{"type":"app","id":3751260,"name":"The Blood of Dawnwalker"}]}"#,
+                    )
+                    .unwrap(),
+                ),
+                steam_browse: Some(
+                    serde_json::from_str(&format!(
+                        r#"{{"response":{{"store_items":[{{"appid":3751260,"assets":{{"library_capsule_2x":"{hash}/library_capsule_2x.jpg"}}}}]}}}}"#
+                    ))
+                    .unwrap(),
+                ),
+                steam_bytes: Some(png_bytes(600, 900)),
+                ..FakeArtworkProvider::default()
+            },
+        );
+        let profile = GameProfile {
+            id: "g1".into(),
+            display_name: "The Blood of Dawnwalker".into(),
+            ..GameProfile::default()
+        };
+        let steam_res =
+            steam_svc.resolve_artwork(&profile, &ArtworkConfig::default(), false, Some(1_000));
+        assert_eq!(steam_res.source, ArtworkSourceKind::SteamStorefrontCover);
+        assert!(steam_res.path.is_some());
+        let _ = fs::remove_dir_all(&dir_steam);
+
+        let dir_sgdb = temp_dir("sgdb_search_no_deadlock");
+        let sgdb_svc = GameArtworkService::new(
+            dir_sgdb.clone(),
+            FakeArtworkProvider {
+                sgdb_search: Some(
+                    serde_json::from_str(
+                        r#"{"success":true,"data":[{"id":42,"name":"The Blood of Dawnwalker"}]}"#,
+                    )
+                    .unwrap(),
+                ),
+                sgdb_assets: Some(
+                    serde_json::from_str(
+                        r#"{"success":true,"data":[{"url":"https://cdn2.steamgriddb.com/grid/dawn.png","score":10,"width":600,"height":900}]}"#,
+                    )
+                    .unwrap(),
+                ),
+                sgdb_bytes: Some(png_bytes(600, 900)),
+                ..FakeArtworkProvider::default()
+            },
+        );
+        let sgdb_cfg = ArtworkConfig {
+            artwork_cache_enabled: true,
+            steam_grid_db_api_key: Some("test-key".into()),
+        };
+        let sgdb_res = sgdb_svc.resolve_artwork(&profile, &sgdb_cfg, false, Some(2_000));
+        assert_eq!(sgdb_res.source, ArtworkSourceKind::SteamGridDbCover);
+        assert!(sgdb_res.path.is_some());
+        let _ = fs::remove_dir_all(&dir_sgdb);
     }
 }

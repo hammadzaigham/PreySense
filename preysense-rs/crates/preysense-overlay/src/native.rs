@@ -26,16 +26,12 @@ use preysense_platform::windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use preysense_platform::windows::Win32::UI::Accessibility::{
     HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent,
 };
-use preysense_platform::windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, ReleaseCapture, SetCapture, VK_CONTROL, VK_MENU, VK_SHIFT,
-};
 use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDPREV, GWL_EXSTYLE, GetCursorPos,
-    GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowThreadProcessId, HWND_TOPMOST,
-    LoadCursorW, PostMessageW, RegisterClassExW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetCursor, SetWindowLongW, SetWindowPos, ShowWindow,
-    ULW_ALPHA, UpdateLayeredWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETCURSOR, WNDCLASSEXW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDPREV, GetForegroundWindow,
+    GetWindow, GetWindowThreadProcessId, HWND_TOPMOST, PostMessageW, RegisterClassExW,
+    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SetWindowPos, ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WINDOW_EX_STYLE, WINDOW_STYLE,
+    WM_NCDESTROY, WNDCLASSEXW,
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use preysense_platform::windows_core::{PCWSTR, w};
@@ -145,6 +141,9 @@ impl DibSurface {
                 return None;
             };
             if bitmap.is_invalid() || bits.is_null() {
+                if !bitmap.is_invalid() {
+                    let _ = DeleteObject(bitmap.into());
+                }
                 let _ = DeleteDC(mem_dc);
                 return None;
             }
@@ -271,12 +270,6 @@ pub enum OverlayWindowMessage {
     DisplaySettingsChanged,
     ForegroundChanged,
     NcDestroy,
-    SetCursor,
-    MouseWheel { delta: i16 },
-    MiddleButtonDown,
-    LeftButtonDown,
-    MouseMove,
-    LeftButtonUp,
 }
 
 type MessageHandler = Box<dyn FnMut(OverlayWindowMessage) -> Option<LRESULT>>;
@@ -438,22 +431,6 @@ impl OsdWindow {
         self.size = (width, height);
     }
 
-    pub fn set_transparent_style(&self, transparent: bool) {
-        if !self.has_handle() {
-            return;
-        }
-        // SAFETY: Toggles only `WS_EX_TRANSPARENT` while preserving all other ex-style bits.
-        unsafe {
-            let style = GetWindowLongW(self.hwnd, GWL_EXSTYLE);
-            let next = if transparent {
-                style | WS_EX_TRANSPARENT.0 as i32
-            } else {
-                style & !(WS_EX_TRANSPARENT.0 as i32)
-            };
-            let _ = SetWindowLongW(self.hwnd, GWL_EXSTYLE, next);
-        }
-    }
-
     pub fn ensure_topmost(&self) {
         if !self.has_handle() {
             return;
@@ -471,41 +448,6 @@ impl OsdWindow {
                     0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                 );
-            }
-        }
-    }
-
-    pub fn capture_mouse(&self) {
-        if self.has_handle() {
-            // SAFETY: Captures mouse input during explicit Ctrl+Shift+Alt drag.
-            unsafe {
-                let _ = SetCapture(self.hwnd);
-            }
-        }
-    }
-
-    pub fn release_mouse() {
-        // SAFETY: Releases active mouse capture when drag ends.
-        unsafe {
-            let _ = ReleaseCapture();
-        }
-    }
-
-    pub fn set_cursor_shape(size_all: bool) {
-        use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
-            IDC_ARROW, IDC_HAND, IDC_SIZEALL,
-        };
-        let id = if size_all {
-            IDC_SIZEALL
-        } else if are_drag_keys_down() {
-            IDC_HAND
-        } else {
-            IDC_ARROW
-        };
-        // SAFETY: Loads a standard system cursor and applies it immediately.
-        unsafe {
-            if let Ok(cursor) = LoadCursorW(None, id) {
-                let _ = SetCursor(Some(cursor));
             }
         }
     }
@@ -570,6 +512,8 @@ impl OsdWindow {
             if !user_data.is_null() {
                 let _ = set_window_user_data(hwnd, user_data as isize);
             }
+            // Do NOT set WDA_EXCLUDEFROMCAPTURE: match C# HardwareOverlay so users can
+            // capture the overlay in screenshots while SCREENSHOT_APPS focus hides it.
             self.hwnd = hwnd;
             true
         }
@@ -613,15 +557,6 @@ unsafe extern "system" fn overlay_wnd_proc(
             WM_OVERLAY_DISPLAY_CHANGED => Some(OverlayWindowMessage::DisplaySettingsChanged),
             WM_OVERLAY_FOREGROUND_CHANGED => Some(OverlayWindowMessage::ForegroundChanged),
             WM_NCDESTROY => Some(OverlayWindowMessage::NcDestroy),
-            WM_SETCURSOR => Some(OverlayWindowMessage::SetCursor),
-            WM_MOUSEWHEEL => {
-                let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16;
-                Some(OverlayWindowMessage::MouseWheel { delta })
-            }
-            WM_MBUTTONDOWN => Some(OverlayWindowMessage::MiddleButtonDown),
-            WM_LBUTTONDOWN => Some(OverlayWindowMessage::LeftButtonDown),
-            WM_MOUSEMOVE => Some(OverlayWindowMessage::MouseMove),
-            WM_LBUTTONUP => Some(OverlayWindowMessage::LeftButtonUp),
             _ => None,
         };
 
@@ -646,26 +581,6 @@ unsafe extern "system" fn overlay_wnd_proc(
     }));
 
     result.unwrap_or(LRESULT(0))
-}
-
-/// Returns `true` when `Ctrl+Shift+Alt` are all held simultaneously.
-pub fn are_drag_keys_down() -> bool {
-    // SAFETY: Queries current keyboard async key state without mutating state.
-    unsafe {
-        (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0
-            && (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0
-            && (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0
-    }
-}
-
-/// Returns the current cursor position in virtual-screen coordinates.
-pub fn cursor_position() -> crate::layout::PointI {
-    let mut pt = POINT::default();
-    // SAFETY: Writes into valid stack-allocated `POINT`.
-    unsafe {
-        let _ = GetCursorPos(&mut pt);
-    }
-    crate::layout::PointI::new(pt.x, pt.y)
 }
 
 /// Returns the bounding rectangle of the monitor containing `point` (falling back
@@ -697,6 +612,44 @@ pub fn primary_monitor_bounds() -> crate::layout::RectI {
     monitor_bounds_at(crate::layout::PointI::new(0, 0))
 }
 
+/// Returns the effective DPI scale factor (`dpi / 96.0`) for the monitor containing
+/// `point`, falling back to `1.0` when HiDPI queries are unavailable.
+pub fn monitor_dpi_scale_at(point: crate::layout::PointI) -> f32 {
+    use preysense_platform::windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    // SAFETY: Queries the effective DPI of the monitor containing `point`.
+    unsafe {
+        let hmon = MonitorFromPoint(
+            POINT {
+                x: point.x,
+                y: point.y,
+            },
+            MONITOR_DEFAULTTOPRIMARY,
+        );
+        let mut dpi_x = 96u32;
+        let mut dpi_y = 96u32;
+        if GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y).is_ok() && dpi_x > 0 {
+            return (dpi_x as f32 / 96.0).clamp(0.5, 4.0);
+        }
+    }
+    1.0
+}
+
+/// Returns the effective DPI scale factor (`dpi / 96.0`) for a valid window handle,
+/// falling back to the primary monitor DPI when the handle is invalid or reports `0`.
+pub fn window_dpi_scale(hwnd: HWND) -> f32 {
+    use preysense_platform::windows::Win32::UI::HiDpi::GetDpiForWindow;
+    if hwnd.is_invalid() || hwnd.0.is_null() {
+        return monitor_dpi_scale_at(crate::layout::PointI::new(0, 0));
+    }
+    // SAFETY: `hwnd` is checked non-null; `GetDpiForWindow` returns 0 on stale handles.
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    if dpi > 0 {
+        (dpi as f32 / 96.0).clamp(0.5, 4.0)
+    } else {
+        monitor_dpi_scale_at(crate::layout::PointI::new(0, 0))
+    }
+}
+
 /// Queries the current foreground window and its owning process ID.
 pub fn foreground_window_and_pid() -> (isize, u32) {
     // SAFETY: Reads the current foreground HWND and its process ID.
@@ -713,50 +666,14 @@ pub fn foreground_window_and_pid() -> (isize, u32) {
 
 /// Looks up a process base name (without `.exe` extension) for a given PID.
 pub fn process_name_for_pid(pid: u32) -> Option<String> {
-    use preysense_platform::windows::Win32::Foundation::CloseHandle;
-    use preysense_platform::windows::Win32::System::Threading::{
-        OpenProcess, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
-        QueryFullProcessImageNameW,
+    let path = preysense_platform::win32::query_process_image_path_by_pid(pid)?;
+    let name = path.file_name()?.to_string_lossy();
+    let stem = if name.len() >= 4 && name[name.len() - 4..].eq_ignore_ascii_case(".exe") {
+        &name[..name.len() - 4]
+    } else {
+        &name
     };
-    if pid == 0 {
-        return None;
-    }
-    // SAFETY: Opens process with minimal query rights, reads image path, always closes handle.
-    unsafe {
-        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return None;
-        };
-        let mut buf = [0u16; 512];
-        let mut len = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(
-            handle,
-            PROCESS_NAME_FORMAT(0),
-            preysense_platform::windows_core::PWSTR(buf.as_mut_ptr()),
-            &mut len,
-        )
-        .is_ok();
-        let _ = CloseHandle(handle);
-        if !ok || len == 0 {
-            return None;
-        }
-        let slice = &buf[..len as usize];
-        let start = slice
-            .iter()
-            .rposition(|&c| c == b'\\' as u16 || c == b'/' as u16)
-            .map_or(0, |pos| pos + 1);
-        let file = &slice[start..];
-        let stem = if file.len() >= 4
-            && file[file.len() - 4] == b'.' as u16
-            && (file[file.len() - 3] | 0x20) == b'e' as u16
-            && (file[file.len() - 2] | 0x20) == b'x' as u16
-            && (file[file.len() - 1] | 0x20) == b'e' as u16
-        {
-            &file[..file.len() - 4]
-        } else {
-            file
-        };
-        Some(String::from_utf16_lossy(stem))
-    }
+    Some(stem.to_owned())
 }
 
 // ---------------------------------------------------------------------------

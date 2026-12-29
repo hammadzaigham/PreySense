@@ -289,6 +289,9 @@
   <data name="GPU_power_limit_control_is_unavailable" xml:space="preserve">
     <value>無法使用 GPU 功率上限控制。</value>
   </data>
+  <data name="GPU_power_limit_control_is_unavailable_on_battery" xml:space="preserve">
+    <value>使用電池供電時無法使用 GPU 功率上限控制。</value>
+  </data>
   <data name="Game_Configuration" xml:space="preserve">
     <value>遊戲設定</value>
   </data>
@@ -495,6 +498,15 @@
   </data>
   <data name="Overlay_Metric_Slots" xml:space="preserve">
     <value>疊加顯示指標欄位</value>
+  </data>
+  <data name="Overlay_Position" xml:space="preserve">
+    <value>位置</value>
+  </data>
+  <data name="Overlay_Offset_X" xml:space="preserve">
+    <value>X 位移 (px)</value>
+  </data>
+  <data name="Overlay_Offset_Y" xml:space="preserve">
+    <value>Y 位移 (px)</value>
   </data>
   <data name="Overlay_Settings" xml:space="preserve">
     <value>疊加顯示設定</value>
@@ -1406,15 +1418,25 @@
     <value>要切換為僅使用內顯嗎？</value>
   </data>
   <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
-    <value>切換後會停用 NVIDIA GPU，以降低耗電。
-
-隨時可選擇「自動」重新啟用，無須重新啟動。</value>
+    <value>切換至僅內顯會停用 NVIDIA GPU。</value>
   </data>
   <data name="GpuMode_ActiveAppsWarningTitle" xml:space="preserve">
     <value>正在使用 NVIDIA GPU 的應用程式</value>
   </data>
   <data name="GpuMode_ActiveAppsWarningNotice" xml:space="preserve">
     <value>下列應用程式可能會中斷：</value>
+  </data>
+  <data name="GpuMode_RestartAuto" xml:space="preserve">
+    <value>切換至 Auto 並立即重新啟動？</value>
+  </data>
+  <data name="GpuMode_RestartDgpuOnly" xml:space="preserve">
+    <value>切換至 dGPU Only 並立即重新啟動？</value>
+  </data>
+  <data name="GpuMode_ApplyAndRestart" xml:space="preserve">
+    <value>套用並立即重新啟動</value>
+  </data>
+  <data name="GpuMode_SwitchFailed" xml:space="preserve">
+    <value>PreySense 無法確認 GPU 模式已變更。請檢查目前的顯示器後再試一次。</value>
   </data>
   <data name="Switch" xml:space="preserve">
     <value>切換</value>
@@ -1788,6 +1810,9 @@
   <data name="Windows_Power_Mode" xml:space="preserve">
     <value>Windows 電源模式</value>
   </data>
+  <data name="Game_Override_Windows_Power_Mode" xml:space="preserve">
+    <value>覆寫 Windows 電源模式</value>
+  </data>
   <data name="Windows_Power_Efficiency" xml:space="preserve">
     <value>最佳電源效率</value>
   </data>
@@ -2103,6 +2128,9 @@
   <data name="CPU_Thermal_Limit" xml:space="preserve">
     <value>CPU 溫度上限 [PROCHOT]</value>
   </data>
+  <data name="CPU_Thermal_Limit_Title" xml:space="preserve">
+    <value>CPU 溫度上限</value>
+  </data>
   <data name="CPU_Thermal_Limit_Target" xml:space="preserve">
     <value>PROCHOT</value>
   </data>
@@ -2110,7 +2138,7 @@
     <value>PROCHOT：{0}</value>
   </data>
   <data name="CPU_Thermal_Limit_Tj_Max_0" xml:space="preserve">
-    <value>Tj-Max：{0}</value>
+    <value>Tj-Max {0}</value>
   </data>
   <data name="CPU_Thermal_Limit_Read_Only" xml:space="preserve">
     <value>此韌體的 CPU 溫度上限為唯讀。</value>
@@ -3161,5 +3189,75 @@
   </data>
   <data name="Lighting_Fx_typing_splash" xml:space="preserve">
     <value>水花飛濺</value>
+  </data>
+  <data name="Confirmation_Notice" xml:space="preserve">
+    <value>提示</value>
+  </data>
+  <data name="Confirmation_Warning_Items" xml:space="preserve">
+    <value>警告項目</value>
+  </data>
+  <data name="Diag_Configured_Adapter_Limit" xml:space="preserve">
+    <value>已設定的變壓器限制</value>
+  </data>
+  <data name="Diag_Configured_Brightness" xml:space="preserve">
+    <value>已設定的亮度</value>
+  </data>
+  <data name="Diag_Cpu_Boost_Policy" xml:space="preserve">
+    <value>CPU 加速原則</value>
+  </data>
+  <data name="Diag_Ec_Brightness" xml:space="preserve">
+    <value>EC 亮度</value>
+  </data>
+  <data name="Diag_Ec_Requested" xml:space="preserve">
+    <value>EC 要求值</value>
+  </data>
+  <data name="Hotkey_Already_Assigned_Format" xml:space="preserve">
+    <value>快速鍵 {0} 已指派給 {1}。</value>
+  </data>
+  <data name="Hotkey_Invalid_Combination" xml:space="preserve">
+    <value>無效的快速鍵組合（F12、Win+G 或僅 Shift 的文字鍵已保留）。</value>
+  </data>
+  <data name="Hotkey_Key_Chord_Format" xml:space="preserve">
+    <value>{0} 鍵 + {1}</value>
+  </data>
+  <data name="Hotkey_Key_Format" xml:space="preserve">
+    <value>{0} 鍵</value>
+  </data>
+  <data name="Hotkey_Predator_Chord_Swapped" xml:space="preserve">
+    <value>已更新 Predator 組合鍵（已交換衝突按鍵）。</value>
+  </data>
+  <data name="Hotkey_Predator_Key_Unsupported" xml:space="preserve">
+    <value>不支援的 Predator 組合鍵。</value>
+  </data>
+  <data name="Lighting_Brightness" xml:space="preserve">
+    <value>燈效亮度</value>
+  </data>
+  <data name="Lighting_Fn_Brightness_Sync" xml:space="preserve">
+    <value>Fn 亮度同步</value>
+  </data>
+  <data name="Personalization_Backdrop_Fallback" xml:space="preserve">
+    <value>Acrylic/Mica 需要 Windows 11 22H2+（組建 22621+）。目前使用純色後備方案。</value>
+  </data>
+  <data name="Personalization_Boot" xml:space="preserve">
+    <value>開機</value>
+  </data>
+  <data name="Personalization_Boot_Animation_Sound" xml:space="preserve">
+    <value>開機動畫與啟動音效</value>
+  </data>
+  <data name="Personalization_Boot_Logo" xml:space="preserve">
+    <value>開機標誌</value>
+  </data>
+  <data name="Personalization_Boot_Logo_Tooltip_Format" xml:space="preserve">
+    <value>JPEG 或 GIF，最大 {0} × {1} px
+最大 35 MB，色彩深度低於 32-bit</value>
+  </data>
+  <data name="Personalization_Window_Backdrop" xml:space="preserve">
+    <value>視窗背景材質</value>
+  </data>
+  <data name="Theme_Low_Contrast_Warning" xml:space="preserve">
+    <value>文字與表面顏色之間的對比度較低。</value>
+  </data>
+  <data name="Working_Directory_Default_Placeholder" xml:space="preserve">
+    <value>預設（可執行檔資料夾）</value>
   </data>
 </root>

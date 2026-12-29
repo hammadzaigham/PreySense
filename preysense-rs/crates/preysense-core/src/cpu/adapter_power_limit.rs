@@ -893,7 +893,46 @@ impl AdapterPowerLimitService {
             }
         }
 
+        let had_supported_inlet = inlet.is_some_and(|i| i.supported);
+        let read_live_inlet = |mem: &dyn PhysicalMemoryByteAccess| -> Option<(PowerInletKind, bool)> {
+            struct MemBridge<'a>(&'a dyn PhysicalMemoryByteAccess);
+            impl crate::diagnostics::ec_telemetry::PhysicalMemoryByteAccess for MemBridge<'_> {
+                fn read_physical_byte(&self, address: u64) -> Option<u8> {
+                    self.0.read_physical_byte(address)
+                }
+            }
+            let live = crate::diagnostics::ec_telemetry::try_read_power_inlet_telemetry(
+                &MemBridge(mem),
+                profile.model_id,
+            )
+            .ok()?;
+            let mapped = match live.inlet {
+                crate::diagnostics::ec_telemetry::PowerInletKind::Unknown => {
+                    PowerInletKind::Unknown
+                }
+                crate::diagnostics::ec_telemetry::PowerInletKind::Battery => {
+                    PowerInletKind::Battery
+                }
+                crate::diagnostics::ec_telemetry::PowerInletKind::Barrel => PowerInletKind::Barrel,
+                crate::diagnostics::ec_telemetry::PowerInletKind::UsbCPd => PowerInletKind::UsbCPd,
+            };
+            Some((mapped, live.source_mirror_matches))
+        };
+        let initial_eubc_readable =
+            profile.is_predator_actp() && had_supported_inlet && read_live_inlet(memory).is_some();
+        let live_inlet_matches = |mem: &dyn PhysicalMemoryByteAccess| -> bool {
+            if !initial_eubc_readable {
+                return true;
+            }
+            matches!(
+                read_live_inlet(mem),
+                Some((kind, mirror_ok)) if kind == applicability.inlet && mirror_ok
+            )
+        };
         let matches_live_policy = |mem: &dyn PhysicalMemoryByteAccess, code: u8| -> bool {
+            if !live_inlet_matches(mem) {
+                return false;
+            }
             if mem.read_physical_byte(profile.physical_address) != Some(code) {
                 return false;
             }
@@ -914,7 +953,7 @@ impl AdapterPowerLimitService {
         };
         let wait_for_policy = |mem: &dyn PhysicalMemoryByteAccess, code: u8| -> bool {
             let mut consecutive = 0u8;
-            for _ in 0..8 {
+            for attempt in 0..8 {
                 if matches_live_policy(mem, code) {
                     consecutive += 1;
                     if consecutive >= required_matches {
@@ -922,6 +961,13 @@ impl AdapterPowerLimitService {
                     }
                 } else {
                     consecutive = 0;
+                    // Abort immediately if the live inlet changed mid-apply.
+                    if !live_inlet_matches(mem) {
+                        return false;
+                    }
+                }
+                if attempt + 1 < 8 {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
                 }
             }
             false
@@ -970,9 +1016,12 @@ impl AdapterPowerLimitService {
         }
 
         // Verify baseline policy or roll back (even if the transport reported a write error,
-        // because a failed call may still have mutated the ACTP register).
+        // because a failed call may still have mutated the ACTP register). Never roll back if
+        // the live inlet changed away from the baseline inlet snapshot.
+        let same_inlet_for_rollback = live_inlet_matches(memory);
         let restored_code = if matches_live_policy(memory, before_code)
-            || (memory.read_physical_byte(profile.physical_address) == Some(requested_code)
+            || (same_inlet_for_rollback
+                && memory.read_physical_byte(profile.physical_address) == Some(requested_code)
                 && memory.write_physical_byte(profile.physical_address, before_code)
                 && wait_for_policy(memory, before_code))
         {
@@ -1059,7 +1108,7 @@ where
     }
 
     let mut consecutive = 0u8;
-    for _ in 0..30 {
+    for attempt in 0..30 {
         if let Some(obs) = read_snapshot(memory)
             && obs.raw_actp_code == journal.baseline_code
             && obs.power_inlet.inlet == PowerInletKind::Barrel
@@ -1080,6 +1129,9 @@ where
             }
         } else {
             break;
+        }
+        if attempt + 1 < 30 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
 

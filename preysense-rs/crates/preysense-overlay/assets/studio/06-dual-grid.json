@@ -1,0 +1,249 @@
+{
+  "preset_version": 1,
+  "id": "06-dual-grid",
+  "name": "Dual Grid",
+  "category": "Detailed",
+  "description": "Symmetric hardware cards with utilization, clocks, temperatures and power.",
+  "size_dip": {
+    "width": 348,
+    "height": 206
+  },
+  "anchor": "top_right",
+  "margin_dip": 14,
+  "theme_id": "minimal",
+  "font_family": "Segoe UI",
+  "font_fallback": "Arial",
+  "background": true,
+  "corner_radius_dip": 8,
+  "unavailable_policy": "dash",
+  "elements": [
+    {
+      "kind": "panel",
+      "x": 9,
+      "y": 9,
+      "color": "panel",
+      "w": 161,
+      "h": 155,
+      "radius": 6
+    },
+    {
+      "kind": "text",
+      "x": 20,
+      "y": 19,
+      "color": "cpu",
+      "text": "CPU",
+      "size": 11,
+      "weight": "semibold",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 20,
+      "y": 34,
+      "color": "cpu",
+      "metric": "cpu_load",
+      "size": 25,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "bar",
+      "x": 20,
+      "y": 67,
+      "color": "cpu",
+      "w": 139,
+      "h": 5,
+      "metric": "cpu_load",
+      "max": 100
+    },
+    {
+      "kind": "text",
+      "x": 20,
+      "y": 84,
+      "color": "muted",
+      "text": "TEMP",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 20,
+      "y": 98,
+      "color": "text",
+      "metric": "cpu_temp",
+      "size": 15,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "text",
+      "x": 96,
+      "y": 84,
+      "color": "muted",
+      "text": "POWER",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 96,
+      "y": 98,
+      "color": "text",
+      "metric": "cpu_power",
+      "size": 15,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "metric",
+      "x": 20,
+      "y": 135,
+      "color": "text",
+      "metric": "cpu_clock",
+      "size": 14,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "panel",
+      "x": 178,
+      "y": 9,
+      "color": "panel",
+      "w": 161,
+      "h": 155,
+      "radius": 6
+    },
+    {
+      "kind": "text",
+      "x": 189,
+      "y": 19,
+      "color": "gpu",
+      "text": "GPU",
+      "size": 11,
+      "weight": "semibold",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 189,
+      "y": 34,
+      "color": "gpu",
+      "metric": "gpu_load",
+      "size": 25,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "bar",
+      "x": 189,
+      "y": 67,
+      "color": "gpu",
+      "w": 139,
+      "h": 5,
+      "metric": "gpu_load",
+      "max": 100
+    },
+    {
+      "kind": "text",
+      "x": 189,
+      "y": 84,
+      "color": "muted",
+      "text": "TEMP",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 189,
+      "y": 98,
+      "color": "text",
+      "metric": "gpu_temp",
+      "size": 15,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "text",
+      "x": 265,
+      "y": 84,
+      "color": "muted",
+      "text": "POWER",
+      "size": 9,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 265,
+      "y": 98,
+      "color": "text",
+      "metric": "gpu_power",
+      "size": 15,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "metric",
+      "x": 189,
+      "y": 135,
+      "color": "text",
+      "metric": "gpu_clock",
+      "size": 14,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": true
+    },
+    {
+      "kind": "text",
+      "x": 13,
+      "y": 181,
+      "color": "muted",
+      "text": "FPS",
+      "size": 10,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 51,
+      "y": 170,
+      "color": "accent",
+      "metric": "fps",
+      "size": 23,
+      "weight": "semibold",
+      "align": "left",
+      "show_unit": false
+    },
+    {
+      "kind": "text",
+      "x": 170,
+      "y": 181,
+      "color": "muted",
+      "text": "FRAME TIME",
+      "size": 10,
+      "weight": "regular",
+      "align": "left"
+    },
+    {
+      "kind": "metric",
+      "x": 335,
+      "y": 176,
+      "color": "text",
+      "metric": "frame_ms",
+      "size": 16,
+      "weight": "semibold",
+      "align": "right",
+      "show_unit": true
+    }
+  ]
+}

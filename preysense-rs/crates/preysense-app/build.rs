@@ -57,7 +57,7 @@ fn main() {
         .unwrap_or_else(|e| panic!("Failed to read {}: {e}", icon_path.display()));
     fs::write(out_dir.join("appicon.ico"), icon_bytes).expect("Failed to write appicon.ico copy");
 
-    let pkg_version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "4.0.0".to_owned());
+    let _pkg_version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "4.0.0".to_owned());
     // Embed icon, VERSIONINFO, and PerMonitorV2 + requireAdministrator manifest into PreySense.exe.
     let rc_content = format!(
         r#"1 ICON "{icon}"
@@ -76,13 +76,13 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName", "PreySense contributors"
-            VALUE "FileDescription", "PreySense native hardware and gaming utility"
+            VALUE "FileDescription", "PreySense"
             VALUE "FileVersion", "4.0.0.0"
             VALUE "InternalName", "PreySense.exe"
             VALUE "LegalCopyright", "GPL-3.0-or-later"
             VALUE "OriginalFilename", "PreySense.exe"
             VALUE "ProductName", "PreySense"
-            VALUE "ProductVersion", "{product_version}"
+            VALUE "ProductVersion", "4.0.0.0"
         END
     END
     BLOCK "VarFileInfo"
@@ -93,7 +93,6 @@ END
 "#,
         icon = rc_escape(&icon_path),
         manifest = rc_escape(&app_manifest),
-        product_version = pkg_version,
     );
 
     let rc_path = out_dir.join("PreySense.rc");
@@ -114,4 +113,11 @@ END
     );
 
     println!("cargo:rustc-link-arg-bin=PreySense={}", res_path.display());
+    println!("cargo:rerun-if-env-changed=PREYSENSE_EMIT_PDB");
+    if env::var("PROFILE").as_deref() == Ok("release")
+        && env::var_os("PREYSENSE_EMIT_PDB").is_none()
+    {
+        // Suppress standalone PreySense.pdb beside the single-file release executable.
+        println!("cargo:rustc-link-arg-bin=PreySense=/DEBUG:NONE");
+    }
 }

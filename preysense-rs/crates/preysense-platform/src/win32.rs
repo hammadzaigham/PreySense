@@ -27,7 +27,8 @@ use windows::Win32::System::LibraryLoader::{
 };
 use windows::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessWithTokenW, GetCurrentProcess, OpenProcess,
-    OpenProcessToken, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW,
+    OpenProcessToken, PROCESS_INFORMATION, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    QueryFullProcessImageNameW, STARTUPINFOW,
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::HiDpi::{
@@ -678,6 +679,54 @@ pub fn launch_de_elevated(request: &LaunchRequest) -> Result<u32, PlatformError>
     // Ensure invalid-handle sentinel isn't accidentally leaked.
     let _ = INVALID_HANDLE_VALUE;
     Ok(proc_info.dwProcessId)
+}
+
+/// Queries the full Win32 executable path for an open process handle, growing the UTF-16
+/// buffer on `ERROR_INSUFFICIENT_BUFFER` up to 32 Ki code units.
+pub fn query_process_image_path_for_handle(handle: HANDLE) -> Option<PathBuf> {
+    let mut cap = 1024usize;
+    loop {
+        let mut buffer = vec![0u16; cap];
+        let mut len = buffer.len() as u32;
+        // SAFETY: `buffer` is valid writable UTF-16 storage for `len` code units.
+        match unsafe {
+            QueryFullProcessImageNameW(
+                handle,
+                PROCESS_NAME_WIN32,
+                PWSTR(buffer.as_mut_ptr()),
+                &mut len,
+            )
+        } {
+            Ok(()) => {
+                if len == 0 {
+                    return None;
+                }
+                return Some(PathBuf::from(String::from_utf16_lossy(
+                    &buffer[..len as usize],
+                )));
+            }
+            Err(err)
+                if err.code().0 as u32 == 0x8007_007A /* ERROR_INSUFFICIENT_BUFFER */
+                    && cap < 32_768 =>
+            {
+                cap = (cap * 2).min(32_768);
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
+/// Queries the full Win32 executable path for a process ID using
+/// `PROCESS_QUERY_LIMITED_INFORMATION`.
+pub fn query_process_image_path_by_pid(process_id: u32) -> Option<PathBuf> {
+    if process_id == 0 {
+        return None;
+    }
+    // SAFETY: Opens process with minimal query rights, wraps in RAII `OwnedHandle`.
+    let handle = OwnedHandle::new(unsafe {
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id).ok()?
+    })?;
+    query_process_image_path_for_handle(handle.as_raw())
 }
 
 #[cfg(test)]

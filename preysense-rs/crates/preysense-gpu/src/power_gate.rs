@@ -10,18 +10,22 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fmt;
 use std::path::Path;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use preysense_platform::hid::OwnedDevInfoSet;
+use preysense_platform::power::{
+    SingleDisplayMatch, find_single_present_display_device,
+    is_discrete_gpu_only_display as platform_is_discrete_gpu_only_display,
+    read_nvidia_display_disabled as platform_read_nvidia_display_disabled,
+};
 use preysense_platform::windows::Win32::Devices::DeviceAndDriverInstallation::{
-    CM_DEVNODE_STATUS_FLAGS, CM_DISABLE_UI_NOT_OK, CM_Disable_DevNode, CM_Enable_DevNode,
-    CM_Get_DevNode_PropertyW, CM_Get_DevNode_Status, CM_Get_Device_IDW, CM_LOCATE_DEVNODE_NORMAL,
-    CM_Locate_DevNodeW, CM_PROB, CR_SUCCESS,
+    CM_DISABLE_UI_NOT_OK, CM_Disable_DevNode, CM_Enable_DevNode, CM_Get_DevNode_PropertyW,
+    CM_Get_Device_IDW, CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW, CR_SUCCESS,
 };
 use preysense_platform::windows::Win32::Devices::DeviceAndDriverInstallation::{
     DIGCF_PRESENT, SP_DEVINFO_DATA, SPDRP_ADDRESS, SPDRP_BUSNUMBER, SPDRP_DEVICEDESC,
-    SPDRP_FRIENDLYNAME, SPDRP_HARDWAREID, SPDRP_SERVICE, SetupDiDestroyDeviceInfoList,
-    SetupDiEnumDeviceInfo, SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW,
+    SPDRP_FRIENDLYNAME, SPDRP_SERVICE, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
+    SetupDiGetDeviceRegistryPropertyW,
 };
 use preysense_platform::windows::Win32::Devices::Properties::{
     DEVPKEY_Device_PowerData, DEVPROP_TYPE_BINARY, DEVPROPTYPE,
@@ -49,9 +53,6 @@ pub const POWER_DEVICE_D0: i32 = 1;
 pub const POWER_DEVICE_D1: i32 = 2;
 pub const POWER_DEVICE_D2: i32 = 3;
 pub const POWER_DEVICE_D3: i32 = 4;
-
-const DN_STARTED: u32 = 0x0000_0008;
-const CM_PROB_DISABLED: u32 = 22;
 
 fn to_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -571,32 +572,40 @@ impl WindowsPowerStateProvider {
         }
     }
 
-    fn contains_hw_id(
-        dev_set: preysense_platform::windows::Win32::Devices::DeviceAndDriverInstallation::HDEVINFO,
-        info: &SP_DEVINFO_DATA,
-        needle_upper: &str,
-    ) -> bool {
-        let mut buf = [0u8; 2048];
-        let Some(len) = Self::read_reg_prop(dev_set, info, SPDRP_HARDWAREID.0, &mut buf) else {
-            return false;
-        };
-        let words: Vec<u16> = buf[..len & !1]
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
-            .collect();
-        let text = String::from_utf16_lossy(&words);
-        text.to_ascii_uppercase().contains(needle_upper)
-    }
-
     fn read_utf16_prop(
         dev_set: preysense_platform::windows::Win32::Devices::DeviceAndDriverInstallation::HDEVINFO,
         info: &SP_DEVINFO_DATA,
         prop: u32,
     ) -> Option<String> {
-        let mut buf = [0u8; 2048];
-        let len = Self::read_reg_prop(dev_set, info, prop, &mut buf)?;
+        const MAX_PROP_BYTES: usize = 16 * 1024;
+        let mut buf = vec![0u8; 2048];
+        let len = loop {
+            let mut required = 0u32;
+            // SAFETY: Valid HDEVINFO, SP_DEVINFO_DATA, and writable byte buffer.
+            let ok = unsafe {
+                SetupDiGetDeviceRegistryPropertyW(
+                    dev_set,
+                    info,
+                    preysense_platform::windows::Win32::Devices::DeviceAndDriverInstallation::SETUP_DI_REGISTRY_PROPERTY(prop),
+                    None,
+                    Some(&mut buf),
+                    Some(&mut required),
+                )
+            };
+            if ok.is_ok() && (required as usize) <= buf.len() {
+                break required as usize;
+            }
+            let need = required as usize;
+            if ok.is_err()
+                && need > buf.len()
+                && need <= MAX_PROP_BYTES
+            {
+                let grown = need.max(buf.len().saturating_mul(2)).min(MAX_PROP_BYTES);
+                buf.resize(grown, 0);
+                continue;
+            }
+            return None;
+        };
         let words: Vec<u16> = buf[..len & !1]
             .as_chunks::<2>()
             .0
@@ -643,48 +652,53 @@ impl WindowsPowerStateProvider {
         }
         Some(decode_display_device_power_state(&buf[..size as usize]))
     }
+}
 
-    fn with_single_nvidia_dev_inst<R>(f: impl FnOnce(u32) -> Option<R>) -> Option<R> {
-        // SAFETY: Enumerating present Display-class devices passively.
-        let dev_set =
-            unsafe { SetupDiGetClassDevsW(Some(&DISPLAY_CLASS_GUID), None, None, DIGCF_PRESENT) }
-                .ok()?;
-        let mut found: Option<u32> = None;
-        let mut ambiguous = false;
-        let mut index = 0u32;
-        loop {
-            let mut info = SP_DEVINFO_DATA {
-                cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
-                ..Default::default()
-            };
-            // SAFETY: Valid HDEVINFO and properly initialized cbSize.
-            if unsafe { SetupDiEnumDeviceInfo(dev_set, index, &mut info) }.is_err() {
-                break;
-            }
-            index += 1;
-            if Self::contains_hw_id(dev_set, &info, NVIDIA_VENDOR_TOKEN) {
-                if found.is_some() {
-                    ambiguous = true;
-                    break;
-                }
-                found = Some(info.DevInst);
-            }
+fn apply_to_unique_nvidia_target<T, R>(
+    selection: SingleDisplayMatch<T>,
+    apply: impl FnOnce(T) -> Result<R, String>,
+) -> Result<R, String> {
+    match selection {
+        SingleDisplayMatch::Unique(target) => apply(target),
+        SingleDisplayMatch::ReadError => Err(
+            "Windows display adapter identification failed; refusing to change NVIDIA adapter state."
+                .to_string(),
+        ),
+        SingleDisplayMatch::None | SingleDisplayMatch::Ambiguous => {
+            Err("Windows did not report exactly one NVIDIA display adapter.".to_string())
         }
-        // SAFETY: Valid HDEVINFO returned by SetupDiGetClassDevsW.
-        let _ = unsafe { SetupDiDestroyDeviceInfoList(dev_set) };
-        if ambiguous {
-            return None;
-        }
-        f(found?)
+    }
+}
+
+fn query_unique_display_power_state<T>(
+    selection: SingleDisplayMatch<T>,
+    read_power: impl FnOnce(&T) -> Option<i32>,
+) -> Option<i32> {
+    match selection {
+        SingleDisplayMatch::Unique(target) => read_power(&target),
+        SingleDisplayMatch::None
+        | SingleDisplayMatch::Ambiguous
+        | SingleDisplayMatch::ReadError => None,
+    }
+}
+
+static NATIVE_NVIDIA_POWER_PROVIDER: OnceLock<WindowsPowerStateProvider> = OnceLock::new();
+
+/// Clears the cached instance path used by [`native_nvidia_awake`] if initialized.
+pub fn invalidate_native_nvidia_power_cache() {
+    if let Some(provider) = NATIVE_NVIDIA_POWER_PROVIDER.get() {
+        provider.cached_instance_ids
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 }
 
 /// Revalidate inside multi-step native initialization, including after DLL load.
 /// Only the instance path is cached, never the D0 decision itself.
 pub(crate) fn native_nvidia_awake() -> bool {
-    static PROVIDER: LazyLock<WindowsPowerStateProvider> =
-        LazyLock::new(WindowsPowerStateProvider::new);
-    PROVIDER.query_display_power_state(NVIDIA_VENDOR_TOKEN) == Some(POWER_DEVICE_D0)
+    let provider = NATIVE_NVIDIA_POWER_PROVIDER.get_or_init(WindowsPowerStateProvider::new);
+    provider.query_display_power_state(NVIDIA_VENDOR_TOKEN) == Some(POWER_DEVICE_D0)
 }
 
 impl GpuPowerStateProvider for WindowsPowerStateProvider {
@@ -693,6 +707,7 @@ impl GpuPowerStateProvider for WindowsPowerStateProvider {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
+        invalidate_native_nvidia_power_cache();
     }
 
     fn query_display_power_state(&self, hardware_id_substring: &str) -> Option<i32> {
@@ -715,12 +730,59 @@ impl GpuPowerStateProvider for WindowsPowerStateProvider {
             return power;
         }
 
+        // The D0 state of a second NVIDIA adapter cannot authorize a query of an
+        // unbound device index on a sleeping adapter, nor can an unreadable or
+        // malformed sibling hardware-ID list prove uniqueness.
+        let selection = find_single_present_display_device(key.as_ref(), |_, info| {
+            let mut id_buf = [0u16; 512];
+            // SAFETY: Valid devinst and writable UTF-16 buffer.
+            if unsafe { CM_Get_Device_IDW(info.DevInst, &mut id_buf, 0) } != CR_SUCCESS {
+                return None;
+            }
+            let end = id_buf.iter().position(|&c| c == 0)?;
+            if end == 0 {
+                return None;
+            }
+            Some(Arc::<[u16]>::from(&id_buf[..=end]))
+        });
+        let result = query_unique_display_power_state(selection.clone(), |id| {
+            Self::read_power_by_instance_id(id).flatten()
+        });
+        let mut cache = self
+            .cached_instance_ids
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let SingleDisplayMatch::Unique(id) = selection {
+            cache.insert(key.into_owned(), id);
+        } else {
+            cache.remove(key.as_ref());
+        }
+        result
+    }
+
+    fn read_nvidia_display_disabled(&self) -> Option<bool> {
+        platform_read_nvidia_display_disabled()
+    }
+
+    fn has_single_nvidia_display_adapter(&self) -> bool {
+        matches!(
+            find_single_present_display_device(NVIDIA_VENDOR_TOKEN, |_, info| Some(info.DevInst)),
+            SingleDisplayMatch::Unique(_)
+        )
+    }
+
+    fn is_discrete_gpu_only_display(&self) -> bool {
+        platform_is_discrete_gpu_only_display()
+    }
+
+    fn read_windows_nvidia_adapters(&self) -> Result<Vec<WindowsAdapterInfo>, String> {
         // SAFETY: Enumerating present Display-class devices passively.
-        let dev_set =
+        let raw_set =
             unsafe { SetupDiGetClassDevsW(Some(&DISPLAY_CLASS_GUID), None, None, DIGCF_PRESENT) }
-                .ok()?;
-        let devices = OwnedDevInfoSet::new(dev_set)?;
-        let mut found_id: Option<Arc<[u16]>> = None;
+                .map_err(|e| format!("Windows display enumeration unavailable: {e}"))?;
+        let devices = OwnedDevInfoSet::new(raw_set)
+            .ok_or_else(|| "Windows display enumeration returned an invalid handle.".to_string())?;
+        let mut rows = Vec::new();
         let mut index = 0u32;
         loop {
             let mut info = SP_DEVINFO_DATA {
@@ -731,146 +793,26 @@ impl GpuPowerStateProvider for WindowsPowerStateProvider {
             if let Err(error) = unsafe { SetupDiEnumDeviceInfo(devices.as_raw(), index, &mut info) }
             {
                 if error.code() != ERROR_NO_MORE_ITEMS.to_hresult() {
-                    return None;
+                    return Err(format!("Windows display enumeration failed: {error}"));
                 }
-                break;
-            }
-            index += 1;
-            if !Self::contains_hw_id(devices.as_raw(), &info, &key) {
-                continue;
-            }
-            // The D0 state of a second NVIDIA adapter cannot authorize a
-            // query of an unbound device index on a sleeping adapter.
-            if found_id.is_some() {
-                return None;
-            }
-            let mut id_buf = [0u16; 512];
-            // SAFETY: Valid devinst and writable UTF-16 buffer.
-            if unsafe { CM_Get_Device_IDW(info.DevInst, &mut id_buf, 0) } != CR_SUCCESS {
-                return None;
-            }
-            let end = id_buf.iter().position(|&c| c == 0)?;
-            if end == 0 {
-                return None;
-            }
-            found_id = Some(Arc::from(&id_buf[..=end]));
-        }
-        let result = found_id
-            .as_deref()
-            .and_then(Self::read_power_by_instance_id)
-            .flatten();
-        let mut cache = self
-            .cached_instance_ids
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if let Some(id) = found_id {
-            cache.insert(key.into_owned(), id);
-        } else {
-            cache.remove(key.as_ref());
-        }
-        result
-    }
-
-    fn read_nvidia_display_disabled(&self) -> Option<bool> {
-        Self::with_single_nvidia_dev_inst(|dev_inst| {
-            let mut status = CM_DEVNODE_STATUS_FLAGS::default();
-            let mut problem = CM_PROB::default();
-            // SAFETY: Valid devinst and stack out pointers.
-            if unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, dev_inst, 0) }
-                != CR_SUCCESS
-            {
-                return None;
-            }
-            match problem.0 {
-                0 => Some(false),
-                CM_PROB_DISABLED => Some(true),
-                _ => None,
-            }
-        })
-    }
-
-    fn has_single_nvidia_display_adapter(&self) -> bool {
-        Self::with_single_nvidia_dev_inst(|_| Some(true)) == Some(true)
-    }
-
-    fn is_discrete_gpu_only_display(&self) -> bool {
-        // SAFETY: Enumerating present Display-class devices passively.
-        let Ok(dev_set) =
-            (unsafe { SetupDiGetClassDevsW(Some(&DISPLAY_CLASS_GUID), None, None, DIGCF_PRESENT) })
-        else {
-            return false;
-        };
-        let (mut igpu_run, mut dgpu_run, mut has_igpu, mut has_dgpu) = (false, false, false, false);
-        let mut index = 0u32;
-        loop {
-            let mut info = SP_DEVINFO_DATA {
-                cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
-                ..Default::default()
-            };
-            // SAFETY: Valid HDEVINFO and initialized cbSize.
-            if unsafe { SetupDiEnumDeviceInfo(dev_set, index, &mut info) }.is_err() {
-                break;
-            }
-            index += 1;
-            let is_igpu = Self::contains_hw_id(dev_set, &info, "VEN_8086")
-                || Self::contains_hw_id(dev_set, &info, "VEN_1002");
-            let is_dgpu = !is_igpu && Self::contains_hw_id(dev_set, &info, NVIDIA_VENDOR_TOKEN);
-            if !is_igpu && !is_dgpu {
-                continue;
-            }
-            has_igpu |= is_igpu;
-            has_dgpu |= is_dgpu;
-            let mut status = CM_DEVNODE_STATUS_FLAGS::default();
-            let mut problem = CM_PROB::default();
-            // SAFETY: Valid devinst and stack out pointers.
-            if unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, info.DevInst, 0) }
-                == CR_SUCCESS
-                && problem.0 == 0
-                && (status.0 & DN_STARTED) != 0
-            {
-                igpu_run |= is_igpu;
-                dgpu_run |= is_dgpu;
-            }
-        }
-        // SAFETY: Valid HDEVINFO returned by SetupDiGetClassDevsW.
-        let _ = unsafe { SetupDiDestroyDeviceInfoList(dev_set) };
-        if dgpu_run || igpu_run {
-            dgpu_run && !igpu_run
-        } else {
-            has_dgpu && !has_igpu
-        }
-    }
-
-    fn read_windows_nvidia_adapters(&self) -> Result<Vec<WindowsAdapterInfo>, String> {
-        // SAFETY: Enumerating present Display-class devices passively.
-        let dev_set =
-            unsafe { SetupDiGetClassDevsW(Some(&DISPLAY_CLASS_GUID), None, None, DIGCF_PRESENT) }
-                .map_err(|e| format!("Windows display enumeration unavailable: {e}"))?;
-        let mut rows = Vec::new();
-        let mut index = 0u32;
-        loop {
-            let mut info = SP_DEVINFO_DATA {
-                cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
-                ..Default::default()
-            };
-            // SAFETY: Valid HDEVINFO and initialized cbSize.
-            if unsafe { SetupDiEnumDeviceInfo(dev_set, index, &mut info) }.is_err() {
                 break;
             }
             index += 1;
             let mut id_buf = [0u16; 1024];
             // SAFETY: Valid devinst and writable UTF-16 buffer.
             if unsafe { CM_Get_Device_IDW(info.DevInst, &mut id_buf, 0) } != CR_SUCCESS {
-                continue;
+                return Err("Windows display adapter identity unavailable.".into());
             }
-            let end = id_buf.iter().position(|&c| c == 0).unwrap_or(id_buf.len());
-            let instance = String::from_utf16_lossy(&id_buf[..end]);
+            let end = id_buf.iter().position(|&c| c == 0).filter(|&n| n != 0)
+                .ok_or("Windows display adapter identity missing or truncated.")?;
+            let instance = String::from_utf16(&id_buf[..end])
+                .map_err(|_| "Malformed Windows display adapter identity.")?;
             if !instance.to_ascii_uppercase().contains(NVIDIA_VENDOR_TOKEN) {
                 continue;
             }
             let read_u32 = |prop: u32| -> Option<u32> {
                 let mut b = [0u8; 8];
-                let len = Self::read_reg_prop(dev_set, &info, prop, &mut b)?;
+                let len = Self::read_reg_prop(devices.as_raw(), &info, prop, &mut b)?;
                 (len >= 4).then(|| u32::from_le_bytes(b[0..4].try_into().unwrap()))
             };
             let bus = read_u32(SPDRP_BUSNUMBER.0);
@@ -880,11 +822,11 @@ impl GpuPowerStateProvider for WindowsPowerStateProvider {
                 _ => String::new(),
             };
             let mut pwr = [0u8; 256];
-            let power_state = Self::read_reg_prop(dev_set, &info, 0x1E, &mut pwr)
+            let power_state = Self::read_reg_prop(devices.as_raw(), &info, 0x1E, &mut pwr)
                 .and_then(|n| decode_display_device_power_state(&pwr[..n]));
-            let driver_binding = Self::read_utf16_prop(dev_set, &info, SPDRP_SERVICE.0);
-            let name = Self::read_utf16_prop(dev_set, &info, SPDRP_FRIENDLYNAME.0)
-                .or_else(|| Self::read_utf16_prop(dev_set, &info, SPDRP_DEVICEDESC.0))
+            let driver_binding = Self::read_utf16_prop(devices.as_raw(), &info, SPDRP_SERVICE.0);
+            let name = Self::read_utf16_prop(devices.as_raw(), &info, SPDRP_FRIENDLYNAME.0)
+                .or_else(|| Self::read_utf16_prop(devices.as_raw(), &info, SPDRP_DEVICEDESC.0))
                 .unwrap_or_else(|| "NVIDIA GPU".to_string());
             let hash = sha256_upper_hex_fips(instance.as_bytes()).unwrap_or_default();
             let device = extract_token(&instance, "DEV_", 4);
@@ -906,13 +848,13 @@ impl GpuPowerStateProvider for WindowsPowerStateProvider {
                 power_state,
             });
         }
-        // SAFETY: Valid HDEVINFO returned by SetupDiGetClassDevsW.
-        let _ = unsafe { SetupDiDestroyDeviceInfoList(dev_set) };
         Ok(rows)
     }
 
     fn set_nvidia_display_enabled(&self, enabled: bool) -> Result<(), String> {
-        let result = Self::with_single_nvidia_dev_inst(|dev_inst| {
+        let selection =
+            find_single_present_display_device(NVIDIA_VENDOR_TOKEN, |_, info| Some(info.DevInst));
+        let result = apply_to_unique_nvidia_target(selection, |dev_inst| {
             // SAFETY: Valid single NVIDIA devinst.
             let cr = unsafe {
                 if enabled {
@@ -921,17 +863,17 @@ impl GpuPowerStateProvider for WindowsPowerStateProvider {
                     CM_Disable_DevNode(dev_inst, CM_DISABLE_UI_NOT_OK)
                 }
             };
-            Some(cr)
+            if cr == CR_SUCCESS {
+                Ok(())
+            } else {
+                Err(format!(
+                    "Windows Configuration Manager returned 0x{:X}.",
+                    cr.0
+                ))
+            }
         });
         self.invalidate_cache();
-        match result {
-            Some(cr) if cr == CR_SUCCESS => Ok(()),
-            Some(cr) => Err(format!(
-                "Windows Configuration Manager returned 0x{:X}.",
-                cr.0
-            )),
-            None => Err("Windows did not report exactly one NVIDIA display adapter.".to_string()),
-        }
+        result
     }
 }
 
@@ -1043,5 +985,198 @@ mod tests {
         assert_eq!(extract_token("DEV_2860&SUBSYS_1", "DEV_", 4), "2860");
         // Multi-byte UTF-8 following the matched key must not panic.
         assert_eq!(extract_token("DEV_ééé", "DEV_", 3), "");
+    }
+
+    fn encode_multi_sz(entries: &[&str]) -> Vec<u8> {
+        let mut units = Vec::new();
+        for entry in entries {
+            units.extend(entry.encode_utf16());
+            units.push(0);
+        }
+        units.push(0);
+        units.into_iter().flat_map(u16::to_le_bytes).collect()
+    }
+
+    fn oversized_multi_sz(target_bytes: usize, tail: &str) -> Vec<u8> {
+        let pad_entry = "PCI\\VEN_0000&DEV_0000&SUBSYS_00000000&REV_00";
+        let mut entries: Vec<String> = Vec::new();
+        let mut current_bytes = (tail.encode_utf16().count() + 2) * 2;
+        while current_bytes < target_bytes {
+            let entry_bytes = (pad_entry.encode_utf16().count() + 1) * 2;
+            let remaining = target_bytes - current_bytes;
+            if remaining >= entry_bytes {
+                entries.push(pad_entry.to_string());
+                current_bytes += entry_bytes;
+            } else {
+                let chars = remaining / 2 - 1;
+                entries.push("X".repeat(chars));
+                current_bytes += (chars + 1) * 2;
+            }
+        }
+        entries.push(tail.to_string());
+        let refs: Vec<&str> = entries.iter().map(String::as_str).collect();
+        encode_multi_sz(&refs)
+    }
+
+    fn read_mock_multi_sz(
+        bytes: &[u8],
+        reg_type: u32,
+    ) -> Result<Vec<String>, preysense_platform::power::HardwareIdReadError> {
+        use preysense_platform::power::{RawPropertyRead, read_hardware_ids_with};
+        read_hardware_ids_with(|buf| {
+            if buf.len() < bytes.len() {
+                RawPropertyRead::InsufficientBuffer {
+                    required_bytes: bytes.len(),
+                }
+            } else {
+                buf[..bytes.len()].copy_from_slice(bytes);
+                RawPropertyRead::Ok {
+                    reg_type,
+                    bytes_read: bytes.len(),
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn mocked_enumeration_protects_target_selection_and_passive_power_gating() {
+        use preysense_platform::power::{
+            DisplayEnumStep, HARDWARE_ID_MAX_BUFFER_BYTES, HardwareIdReadError,
+            select_single_display_adapter,
+        };
+        const REG_MULTI_SZ_TYPE: u32 = 7;
+
+        let run_selection = |steps: Vec<DisplayEnumStep<u32>>| {
+            let mut iter = steps.into_iter();
+            select_single_display_adapter(NVIDIA_VENDOR_TOKEN, || {
+                iter.next().unwrap_or(DisplayEnumStep::End)
+            })
+        };
+
+        // Valid oversized (4 KiB) NVIDIA property resolves uniquely and permits target action.
+        let oversized_valid = oversized_multi_sz(4096, "PCI\\VEN_10DE&DEV_2860");
+        let sel = run_selection(vec![
+            DisplayEnumStep::Item {
+                value: 1,
+                hardware_ids: read_mock_multi_sz(
+                    &encode_multi_sz(&["PCI\\VEN_8086&DEV_7D55"]),
+                    REG_MULTI_SZ_TYPE,
+                ),
+            },
+            DisplayEnumStep::Item {
+                value: 2,
+                hardware_ids: read_mock_multi_sz(&oversized_valid, REG_MULTI_SZ_TYPE),
+            },
+            DisplayEnumStep::End,
+        ]);
+        let mut applied = Vec::new();
+        assert!(
+            apply_to_unique_nvidia_target(sel, |dev| {
+                applied.push(dev);
+                Ok(())
+            })
+            .is_ok()
+        );
+        assert_eq!(applied, vec![2]);
+
+        // Passive power gating still refuses to query a sleeping D3 adapter.
+        let power = query_unique_display_power_state(sel, |_| Some(POWER_DEVICE_D3));
+        assert_eq!(power, Some(POWER_DEVICE_D3));
+        assert!(!can_query_adapter(power, false));
+        assert!(can_query_adapter(power, true));
+
+        // Oversized second NVIDIA adapter (4 KiB) must make selection ambiguous and block writes.
+        let sel_ambiguous = run_selection(vec![
+            DisplayEnumStep::Item {
+                value: 1,
+                hardware_ids: read_mock_multi_sz(
+                    &encode_multi_sz(&["PCI\\VEN_10DE&DEV_2860"]),
+                    REG_MULTI_SZ_TYPE,
+                ),
+            },
+            DisplayEnumStep::Item {
+                value: 2,
+                hardware_ids: read_mock_multi_sz(&oversized_valid, REG_MULTI_SZ_TYPE),
+            },
+            DisplayEnumStep::End,
+        ]);
+        let mut write_called = false;
+        assert!(
+            apply_to_unique_nvidia_target(sel_ambiguous, |_| {
+                write_called = true;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert!(!write_called);
+        assert_eq!(
+            query_unique_display_power_state(sel_ambiguous, |_| Some(POWER_DEVICE_D0)),
+            None
+        );
+
+        // Unreadable, >16 KiB oversized, or malformed sibling must block writes and power D0 trust.
+        let mut embedded_empty = encode_multi_sz(&["PCI\\VEN_8086"]);
+        embedded_empty.extend(encode_multi_sz(&["PCI\\VEN_10DE"]));
+        let cases = [
+            Err(HardwareIdReadError::ReadFailed(5)),
+            Err(HardwareIdReadError::Oversized(
+                HARDWARE_ID_MAX_BUFFER_BYTES + 2,
+            )),
+            read_mock_multi_sz(&embedded_empty, REG_MULTI_SZ_TYPE),
+            read_mock_multi_sz(&encode_multi_sz(&["PCI\\VEN_10DE"]), 1),
+        ];
+        for bad_ids in cases {
+            let sel_bad = run_selection(vec![
+                DisplayEnumStep::Item {
+                    value: 1,
+                    hardware_ids: read_mock_multi_sz(
+                        &encode_multi_sz(&["PCI\\VEN_10DE&DEV_2860"]),
+                        REG_MULTI_SZ_TYPE,
+                    ),
+                },
+                DisplayEnumStep::Item {
+                    value: 2,
+                    hardware_ids: bad_ids,
+                },
+                DisplayEnumStep::End,
+            ]);
+            let mut called = false;
+            let res = apply_to_unique_nvidia_target(sel_bad, |_| {
+                called = true;
+                Ok(())
+            });
+            assert!(res.is_err());
+            assert!(res.unwrap_err().contains("identification failed"));
+            assert!(!called);
+            assert_eq!(
+                query_unique_display_power_state(sel_bad, |_| {
+                    called = true;
+                    Some(POWER_DEVICE_D0)
+                }),
+                None
+            );
+            assert!(!called);
+        }
+
+        // Unexpected enumeration error after seeing one NVIDIA adapter blocks target selection.
+        let sel_enum_err = run_selection(vec![
+            DisplayEnumStep::Item {
+                value: 1,
+                hardware_ids: read_mock_multi_sz(
+                    &encode_multi_sz(&["PCI\\VEN_10DE&DEV_2860"]),
+                    REG_MULTI_SZ_TYPE,
+                ),
+            },
+            DisplayEnumStep::Error(13),
+        ]);
+        let mut called = false;
+        assert!(
+            apply_to_unique_nvidia_target(sel_enum_err, |_| {
+                called = true;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert!(!called);
     }
 }

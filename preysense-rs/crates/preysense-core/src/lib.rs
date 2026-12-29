@@ -9,6 +9,7 @@ pub mod diagnostics;
 pub mod display;
 pub mod fans;
 pub mod games;
+pub mod gpu_switch;
 pub mod hardware_runtime;
 pub mod mock;
 pub mod orchestrator;

@@ -4,6 +4,15 @@
 
 use preysense_contracts::TelemetryDemand;
 
+pub(crate) mod cpu_details;
+pub mod display_return;
+
+pub use display_return::{
+    DISPLAY_RETURN_SAFETY_CEILING, DisplayReturnContext, DisplayReturnGuard, DisplayReturnRouting,
+    DisplayReturnTransition, manual_mode_needs_display_return_protection,
+    may_need_automatic_display_return,
+};
+
 pub const DEFAULT_MIN_CPU_SAMPLE_SECS: f64 = 0.5;
 pub const DEFAULT_STALE_SNAPSHOT_SECS: f64 = 4.0;
 pub const DEFAULT_MAX_THERMAL_STALENESS_SECS: f64 = 3.0;
@@ -45,6 +54,12 @@ impl TelemetryMetrics {
     pub const EC_HYBRID_THROTTLE: Self = Self(1 << 28);
 
     pub const TEMPERATURES: Self = Self(Self::CPU_TEMPERATURE.0 | Self::GPU_TEMPERATURE.0);
+    pub(crate) const GPU_SENSORS: Self = Self(
+        Self::GPU_TEMPERATURE.0 | Self::GPU_USAGE.0 | Self::GPU_POWER.0
+            | Self::GPU_VOLTAGE.0 | Self::GPU_MEMORY.0 | Self::GPU_MEMORY_CLOCK.0
+            | Self::GPU_ACTIVE_CLOCK.0 | Self::GPU_THROTTLE_REASONS.0
+            | Self::GPU_POWER_LIMIT.0 | Self::GPU_MEMORY_TEMPERATURE.0 | Self::GPU_HOTSPOT.0,
+    );
     pub const HARDWARE: Self = Self(
         0x007F_FFFF
             | Self::CPU_THROTTLE_REASONS.0
@@ -75,6 +90,10 @@ impl TelemetryMetrics {
 
     pub const fn contains(self, other: Self) -> bool {
         (self.0 & other.0) == other.0
+    }
+
+    pub const fn intersects(self, other: Self) -> bool {
+        (self.0 & other.0) != 0
     }
 
     pub const fn is_empty(self) -> bool {
@@ -444,6 +463,39 @@ impl TelemetryDemandTracker {
         self.overlay_metrics = metrics.intersect(TelemetryMetrics::HARDWARE);
     }
 
+    pub(crate) fn matches_overlay_selection(&self, metrics: TelemetryMetrics) -> bool {
+        self.overlay_active && self.overlay_metrics == metrics.intersect(TelemetryMetrics::HARDWARE)
+    }
+
+    pub(crate) fn has_overlay_selection(&self) -> bool {
+        self.overlay_active
+    }
+
+    pub(crate) const fn demand(&self) -> TelemetryDemand {
+        self.demand
+    }
+
+    /// Overlay metrics replace the legacy overlay fallback only after a selection is provided.
+    /// Non-overlay consumers keep their existing metric unions either way.
+    pub fn resolved_metrics(&self, demand: TelemetryDemand) -> TelemetryMetrics {
+        let mut metrics = self.requested_metrics();
+        if self.has_overlay_selection() {
+            metrics = metrics.union(legacy_demand_metrics(
+                demand.without(TelemetryDemand::OVERLAY),
+            ));
+            if demand.contains(TelemetryDemand::OVERLAY)
+                || self.demand.contains(TelemetryDemand::OVERLAY)
+            {
+                metrics = metrics
+                    .union(TelemetryMetrics::FRAME_RATE)
+                    .union(self.overlay_metrics);
+            }
+        } else {
+            metrics = metrics.union(legacy_demand_metrics(demand));
+        }
+        metrics
+    }
+
     pub const fn has_active_demand(&self) -> bool {
         !self.demand.is_empty() || self.overlay_active
     }
@@ -493,6 +545,42 @@ impl TelemetryDemandTracker {
         }
         m
     }
+}
+
+/// Legacy consumer unions used when overlay demand is active without an explicit selection.
+pub fn legacy_demand_metrics(demand: TelemetryDemand) -> TelemetryMetrics {
+    let mut m = TelemetryMetrics::NONE;
+    if demand.contains(TelemetryDemand::MAIN_WINDOW) {
+        m = m.union(TelemetryMetrics::MAIN_WINDOW_METRICS);
+    }
+    if demand.contains(TelemetryDemand::OVERLAY) {
+        m = m
+            .union(TelemetryMetrics::TEMPERATURES)
+            .union(TelemetryMetrics::CPU_POWER)
+            .union(TelemetryMetrics::CPU_USAGE)
+            .union(TelemetryMetrics::GPU_POWER);
+    }
+    if demand.contains(TelemetryDemand::FAN_CONTROLLER) {
+        m = m
+            .union(TelemetryMetrics::TEMPERATURES)
+            .union(TelemetryMetrics::CPU_POWER)
+            .union(TelemetryMetrics::CPU_THROTTLE_REASONS);
+    }
+    if demand.contains(TelemetryDemand::FAN_WINDOW) {
+        m = m
+            .union(TelemetryMetrics::TEMPERATURES)
+            .union(TelemetryMetrics::CPU_FAN_RPM)
+            .union(TelemetryMetrics::GPU_FAN_RPM);
+    }
+    if demand.contains(TelemetryDemand::METRICS_WINDOW) {
+        m = m
+            .union(TelemetryMetrics::METRICS_WINDOW_METRICS)
+            .union(TelemetryMetrics::CPU_USAGE);
+    }
+    if demand.contains(TelemetryDemand::BATTERY_WINDOW) {
+        m = m.union(TelemetryMetrics::BATTERY_POWER);
+    }
+    m
 }
 
 #[cfg(test)]
@@ -585,6 +673,47 @@ mod tests {
             dt.requested_metrics()
                 .contains(TelemetryMetrics::FRAME_RATE)
         );
+    }
+
+    #[test]
+    fn overlay_selection_replaces_legacy_fallback_and_ram_only_skips_hardware() {
+        let mut dt = TelemetryDemandTracker::new();
+        dt.set_consumer(TelemetryDemand::OVERLAY, true);
+
+        let legacy = dt.resolved_metrics(TelemetryDemand::OVERLAY);
+        assert!(legacy.contains(TelemetryMetrics::CPU_POWER));
+        assert!(legacy.contains(TelemetryMetrics::GPU_POWER));
+        assert!(cpu_details::metrics_need_driver(legacy));
+        assert!(cpu_details::metrics_need_gpu_sensors(legacy));
+
+        dt.set_overlay(
+            true,
+            TelemetryMetrics::RAM_USAGE.union(TelemetryMetrics::RAM_SPEED),
+        );
+        let ram = dt.resolved_metrics(TelemetryDemand::OVERLAY);
+        assert!(ram.contains(TelemetryMetrics::RAM_USAGE));
+        assert!(ram.contains(TelemetryMetrics::FRAME_RATE));
+        assert!(!ram.contains(TelemetryMetrics::CPU_POWER));
+        assert!(!ram.contains(TelemetryMetrics::GPU_POWER));
+        assert!(cpu_details::metrics_are_ram_or_fps_only(ram));
+        assert!(!cpu_details::metrics_need_driver(ram));
+        assert!(!cpu_details::metrics_need_gpu_sensors(ram));
+
+        dt.set_overlay(true, TelemetryMetrics::CPU_EFFECTIVE_CLOCK);
+        let clocks = dt.resolved_metrics(TelemetryDemand::OVERLAY);
+        assert!(clocks.contains(TelemetryMetrics::CPU_EFFECTIVE_CLOCK));
+        assert!(!clocks.contains(TelemetryMetrics::GPU_POWER));
+        assert!(cpu_details::metrics_need_cpu_clocks(clocks));
+        assert!(!cpu_details::metrics_need_gpu_sensors(clocks));
+
+        dt.set_consumer(TelemetryDemand::FAN_CONTROLLER, true);
+        let mixed = dt.resolved_metrics(
+            TelemetryDemand::OVERLAY.union(TelemetryDemand::FAN_CONTROLLER),
+        );
+        assert!(mixed.contains(TelemetryMetrics::CPU_EFFECTIVE_CLOCK));
+        assert!(mixed.contains(TelemetryMetrics::TEMPERATURES));
+        assert!(mixed.contains(TelemetryMetrics::CPU_POWER));
+        assert!(mixed.contains(TelemetryMetrics::CPU_THROTTLE_REASONS));
     }
 
     #[test]

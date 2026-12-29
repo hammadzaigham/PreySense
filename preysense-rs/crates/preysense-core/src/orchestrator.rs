@@ -306,6 +306,19 @@ impl<B: HardwareBackend + 'static> HardwareCoordinator<B> {
         &mut self.backend
     }
 
+    /// Records a fan mode observed outside coordinator commands. `None` invalidates
+    /// the cached mode so the next `SetMode` reaches the backend.
+    pub fn sync_fan_mode(&mut self, actual: Option<FanControlMode>) {
+        self.state.fan_mode.pending = None;
+        self.state.fan_mode.confirmed = actual;
+    }
+
+    /// Firmware may have changed the active profile independently during sleep.
+    pub fn sync_power_mode(&mut self, actual: Option<PowerMode>) {
+        self.state.power_mode.pending = None;
+        self.state.power_mode.confirmed = actual;
+    }
+
     pub fn set_active_policy(&mut self, policy: ResolvedHardwarePolicy) {
         self.state.active_policy = Some(policy);
     }

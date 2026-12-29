@@ -27,7 +27,7 @@ use preysense_platform::windows::Win32::Foundation::{
 use preysense_platform::windows::Win32::UI::Input::{
     GetRawInputData, GetRawInputDeviceInfoW, GetRawInputDeviceList, HRAWINPUT, RAWINPUT,
     RAWINPUTDEVICE, RAWINPUTDEVICELIST, RAWINPUTHEADER, RAWKEYBOARD, RID_INPUT, RIDEV_DEVNOTIFY,
-    RIDEV_INPUTSINK, RIDI_DEVICENAME, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
+    RIDEV_INPUTSINK, RIDEV_REMOVE, RIDI_DEVICENAME, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
 };
 use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
     RI_KEY_BREAK, RI_KEY_E0, WM_INPUT, WM_INPUT_DEVICE_CHANGE,
@@ -89,6 +89,9 @@ pub struct BuiltInTransitionEvent {
 pub trait RawInputTransport: Send + Sync {
     /// Registers a background keyboard Raw Input sink targeting `hwnd`.
     fn register_keyboard_sink(&self, hwnd: isize) -> Result<(), String>;
+    /// Removes a previously registered background keyboard Raw Input sink.
+    /// Defaults to a no-op so custom/test transports remain source-compatible.
+    fn unregister_keyboard_sink(&self) {}
     /// Reads a keyboard Raw Input record identified by `h_raw_input` (`WM_INPUT` `lparam`).
     fn read_keyboard_input(&self, h_raw_input: isize) -> Option<RawKeyboardInput>;
     /// Enumerates Raw Input devices currently attached to the system.
@@ -123,6 +126,19 @@ impl RawInputTransport for Win32RawInputTransport {
         unsafe { RegisterRawInputDevices(&devices, cb_size) }.map_err(|err| {
             format!("RegisterRawInputDevices failed ({err}); falling back to global keyboard wake.")
         })
+    }
+
+    fn unregister_keyboard_sink(&self) {
+        let devices = [RAWINPUTDEVICE {
+            usUsagePage: HID_USAGE_PAGE_GENERIC,
+            usUsage: HID_USAGE_GENERIC_KEYBOARD,
+            dwFlags: RIDEV_REMOVE,
+            // Win32 requires `hwndTarget` to be NULL when `RIDEV_REMOVE` is specified.
+            hwndTarget: HWND::default(),
+        }];
+        let cb_size = core::mem::size_of::<RAWINPUTDEVICE>() as u32;
+        // SAFETY: `devices` is initialized with `RIDEV_REMOVE` and null `hwndTarget`.
+        let _ = unsafe { RegisterRawInputDevices(&devices, cb_size) };
     }
 
     fn read_keyboard_input(&self, h_raw_input: isize) -> Option<RawKeyboardInput> {
@@ -618,29 +634,43 @@ impl<C: InputClock, T: RawInputTransport> BuiltInKeyboardWatcher<C, T> {
             return Ok(false);
         }
         if let Err(err) = self.transport.register_keyboard_sink(hwnd) {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            st.registered = false;
+            let was_registered = {
+                let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                let prev = st.registered;
+                st.registered = false;
+                prev
+            };
             self.monitor.set_built_in_wake_isolation_active(false);
+            if was_registered {
+                self.transport.unregister_keyboard_sink();
+            }
             return Err(err);
         }
-        {
+        let disposed_during_register = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if st.disposed {
-                self.monitor.set_built_in_wake_isolation_active(false);
-                return Ok(false);
+                st.registered = false;
+                true
+            } else {
+                st.registered = true;
+                false
             }
-            st.registered = true;
+        };
+        if disposed_during_register {
+            self.monitor.set_built_in_wake_isolation_active(false);
+            self.transport.unregister_keyboard_sink();
+            return Ok(false);
         }
         Ok(self.refresh_isolation_state())
     }
 
-    /// Clears held scan keys and device cache after resume, notifies listeners,
+    /// Clears idle timers, held scan keys, and device cache after resume, notifies listeners,
     /// and renews the Raw Input registration on `hwnd`.
     pub fn recover_after_wake(&self, hwnd: isize) -> Result<bool, String> {
         if self.is_disposed() {
             return Ok(false);
         }
-        self.monitor.reset_held_scan_keys();
+        self.monitor.reset_on_wake();
         let on_reset = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if st.disposed {
@@ -757,19 +787,27 @@ impl<C: InputClock, T: RawInputTransport> BuiltInKeyboardWatcher<C, T> {
         found
     }
 
-    /// Disposes watcher state idempotently and disables built-in wake isolation.
+    /// Disposes watcher state idempotently, disables built-in wake isolation,
+    /// and removes the OS Raw Input sink registration if active.
     pub fn dispose(&self) {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if st.disposed {
-            return;
-        }
-        st.disposed = true;
-        st.registered = false;
-        st.cache_generation = st.cache_generation.wrapping_add(1);
-        st.device_built_in_cache.clear();
-        st.on_built_in_transition = None;
-        st.on_devices_reset = None;
+        let was_registered = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if st.disposed {
+                return;
+            }
+            let prev = st.registered;
+            st.disposed = true;
+            st.registered = false;
+            st.cache_generation = st.cache_generation.wrapping_add(1);
+            st.device_built_in_cache.clear();
+            st.on_built_in_transition = None;
+            st.on_devices_reset = None;
+            prev
+        };
         self.monitor.set_built_in_wake_isolation_active(false);
+        if was_registered {
+            self.transport.unregister_keyboard_sink();
+        }
     }
 
     fn is_built_in_keyboard_device(&self, h_device: isize) -> bool {
@@ -836,6 +874,7 @@ mod tests {
     #[derive(Debug, Default)]
     struct FakeRawState {
         register_calls: usize,
+        unregister_calls: usize,
         fail_register: bool,
         devices: Vec<RawKeyboardDevice>,
         names: HashMap<isize, String>,
@@ -856,6 +895,10 @@ mod tests {
             } else {
                 Ok(())
             }
+        }
+
+        fn unregister_keyboard_sink(&self) {
+            self.0.lock().unwrap().unregister_calls += 1;
         }
 
         fn read_keyboard_input(&self, h_raw_input: isize) -> Option<RawKeyboardInput> {
@@ -1099,8 +1142,13 @@ mod tests {
         assert_eq!(resets.load(Ordering::Relaxed), 1);
         assert_eq!(watcher.is_built_in_cached(1), None);
 
-        // Wake recovery clears held keys, resets cache, and re-registers Raw Input.
+        // Wake recovery clears idle timers, held keys, resets cache, and re-registers Raw Input.
+        clock.0.store(90_000, Ordering::Release);
+        assert!(monitor.idle_duration_ms() == 0); // FakeClock reports last_input == now
+        assert!(monitor.key_idle_duration_ms() >= 80_000);
         assert!(watcher.recover_after_wake(42).expect("recover ok"));
+        assert_eq!(monitor.last_key_tick_ms(), 90_000);
+        assert_eq!(monitor.key_idle_duration_ms(), 0);
         assert_eq!(resets.load(Ordering::Relaxed), 2);
         assert_eq!(transport.0.lock().unwrap().register_calls, 2);
 
@@ -1136,15 +1184,44 @@ mod tests {
         assert!(watcher.handle_window_message(WM_INPUT_DEVICE_CHANGE, 0));
         assert!(watcher.process_raw_input(100).is_some());
 
-        // Registration failure disables isolation safely.
+        // Registration failure after prior success disables isolation so the global
+        // hook stream can update idle and wake a dimmed backlight.
         transport.0.lock().unwrap().fail_register = true;
+        let unreg_before = transport.0.lock().unwrap().unregister_calls;
         assert!(watcher.initialize(42).is_err());
         assert!(!monitor.is_built_in_wake_isolation_active());
+        assert!(monitor.uses_global_keyboard_fallback());
+        clock.0.store(120_000, Ordering::Release);
+        assert!(monitor.key_idle_duration_ms() >= 30_000);
+        let fallback = monitor.note_global_hook_transition(0x1E, true, 0x41, 0, false, false);
+        assert!(fallback.published_built_in);
+        assert_eq!(monitor.key_idle_duration_ms(), 0);
         assert!(!watcher.is_registered());
+        assert_eq!(
+            transport.0.lock().unwrap().unregister_calls,
+            unreg_before + 1
+        );
 
+        // Dispose after failed registration does not issue a redundant unregister.
         watcher.dispose();
         assert!(watcher.is_disposed());
         assert!(!watcher.handle_window_message(WM_INPUT, 100));
+        assert_eq!(
+            transport.0.lock().unwrap().unregister_calls,
+            unreg_before + 1
+        );
+
+        // Disposing an actively registered watcher unregisters once and is idempotent.
+        transport.0.lock().unwrap().fail_register = false;
+        let watcher2 =
+            BuiltInKeyboardWatcher::with_transport(Arc::clone(&monitor), transport.clone());
+        assert!(watcher2.initialize(42).expect("init watcher2"));
+        watcher2.dispose();
+        watcher2.dispose();
+        assert_eq!(
+            transport.0.lock().unwrap().unregister_calls,
+            unreg_before + 2
+        );
     }
 
     #[test]

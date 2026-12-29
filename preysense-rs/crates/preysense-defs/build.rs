@@ -489,7 +489,8 @@ fn main() {
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     fs::write(out_dir.join("PreySenseDriver.sys"), &driver_bytes).expect("write driver copy");
 
-    // Decompress OemUsbKeyboardLayouts.json.gz once at build time to eliminate runtime gzip deps.
+    // Decompress OemUsbKeyboardLayouts.json.gz once at build time and emit deduplicated
+    // static Rust tables (~5 KB total) instead of embedding 338 KB of raw JSON.
     let gz_file = File::open(&layouts_gz_path)
         .unwrap_or_else(|e| panic!("Failed to open {}: {e}", layouts_gz_path.display()));
     let mut decoder = GzDecoder::new(gz_file);
@@ -497,14 +498,137 @@ fn main() {
     decoder
         .read_to_string(&mut layouts_json)
         .expect("Failed to decompress OemUsbKeyboardLayouts.json.gz");
-    // Validate JSON well-formedness at build time.
-    let _: Value = serde_json::from_str(&layouts_json)
+    let layouts_val: Value = serde_json::from_str(&layouts_json)
         .expect("Decompressed OemUsbKeyboardLayouts.json is invalid JSON");
-    fs::write(
-        out_dir.join("OemUsbKeyboardLayouts.json"),
-        layouts_json.as_bytes(),
-    )
-    .expect("write layouts json");
+
+    let mut key_names: Vec<String> = Vec::new();
+    let mut key_name_map: std::collections::BTreeMap<String, u16> =
+        std::collections::BTreeMap::new();
+    let mut intern_name = |name: &str| -> u16 {
+        if let Some(&idx) = key_name_map.get(name) {
+            return idx;
+        }
+        let idx = u16::try_from(key_names.len()).expect("OEM key name table exceeds u16");
+        key_names.push(name.to_string());
+        key_name_map.insert(name.to_string(), idx);
+        idx
+    };
+
+    let mut key_tables: Vec<Vec<(u8, u16, i16)>> = Vec::new();
+    let mut key_table_map: std::collections::BTreeMap<Vec<(u8, u16, i16)>, usize> =
+        std::collections::BTreeMap::new();
+    let mut intern_table = |arr: &[Value]| -> usize {
+        let mut table = Vec::with_capacity(arr.len());
+        for k in arr {
+            let idx_raw = k.get("index").and_then(Value::as_i64).unwrap_or(0);
+            let index = u8::try_from(idx_raw).expect("OEM key index exceeds u8");
+            let name = k.get("name").and_then(Value::as_str).unwrap_or("");
+            let name_idx = intern_name(name);
+            let slot_raw = k.get("slot").and_then(Value::as_i64).unwrap_or(-1);
+            let slot = i16::try_from(slot_raw).expect("OEM key slot exceeds i16");
+            table.push((index, name_idx, slot));
+        }
+        if let Some(&tid) = key_table_map.get(&table) {
+            return tid;
+        }
+        let tid = key_tables.len();
+        key_table_map.insert(table.clone(), tid);
+        key_tables.push(table);
+        tid
+    };
+
+    let acer_keys = layouts_val
+        .get("Acer")
+        .and_then(|v| v.get("keys"))
+        .and_then(Value::as_array)
+        .expect("Acer keys array");
+    let acer_table_idx = intern_table(acer_keys);
+
+    let darfon_keys = layouts_val
+        .get("Darfon")
+        .and_then(|v| v.get("keys"))
+        .and_then(Value::as_array)
+        .expect("Darfon keys array");
+    let darfon_table_idx = intern_table(darfon_keys);
+
+    let mut sunrex_pids: Vec<(u16, usize)> = Vec::new();
+    if let Some(sunrex) = layouts_val.get("Sunrex").and_then(Value::as_object) {
+        let mut sorted: Vec<(&String, &Value)> = sunrex.iter().collect();
+        sorted.sort_by_key(|(pid, _)| u16::from_str_radix(pid, 16).expect("Sunrex PID hex"));
+        for (pid_str, val) in sorted {
+            let pid = u16::from_str_radix(pid_str, 16).expect("Sunrex PID hex");
+            let arr = val.as_array().expect("Sunrex PID keys array");
+            let tid = intern_table(arr);
+            sunrex_pids.push((pid, tid));
+        }
+    }
+
+    let emit_modes = |out: &mut String, const_name: &str, items: &[Value]| {
+        out.push_str(&format!("    pub const {const_name}: &[OemModeDef] = &[\n"));
+        for m in items {
+            let num = |k: &str| m.get(k).and_then(Value::as_i64).unwrap_or(0);
+            let name = m.get("name").and_then(Value::as_str).unwrap_or("");
+            out.push_str(&format!(
+                "        OemModeDef {{ id: {}, name: {name:?}, flags: {}, speed_min: {}, speed_max: {}, brightness_min: {}, brightness_max: {}, default_speed: {}, default_brightness: {}, default_direction: {}, color_mode: {} }},\n",
+                num("id") as u8,
+                num("flags") as u32,
+                num("speedMin") as i32,
+                num("speedMax") as i32,
+                num("brightnessMin") as i32,
+                num("brightnessMax") as i32,
+                num("defaultSpeed") as i32,
+                num("defaultBrightness") as i32,
+                num("defaultDirection") as i32,
+                num("colorMode") as i32,
+            ));
+        }
+        out.push_str("    ];\n");
+    };
+
+    out.push_str("pub mod oem_layouts {\n");
+    out.push_str("    #[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
+    out.push_str("    pub struct OemKeyDef { pub index: u8, pub name_idx: u16, pub slot: i16 }\n");
+    out.push_str("    #[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
+    out.push_str("    pub struct OemModeDef { pub id: u8, pub name: &'static str, pub flags: u32, pub speed_min: i32, pub speed_max: i32, pub brightness_min: i32, pub brightness_max: i32, pub default_speed: i32, pub default_brightness: i32, pub default_direction: i32, pub color_mode: i32 }\n");
+    out.push_str("    pub const KEY_NAMES: &[&str] = &[\n");
+    for name in &key_names {
+        out.push_str(&format!("        {name:?},\n"));
+    }
+    out.push_str("    ];\n");
+    out.push_str("    pub const KEY_TABLES: &[&[OemKeyDef]] = &[\n");
+    for table in &key_tables {
+        out.push_str("        &[");
+        for &(index, name_idx, slot) in table {
+            out.push_str(&format!(
+                "OemKeyDef{{index:{index},name_idx:{name_idx},slot:{slot}}},"
+            ));
+        }
+        out.push_str("],\n");
+    }
+    out.push_str("    ];\n");
+    out.push_str(&format!(
+        "    pub const ACER_TABLE_IDX: usize = {acer_table_idx};\n"
+    ));
+    out.push_str(&format!(
+        "    pub const DARFON_TABLE_IDX: usize = {darfon_table_idx};\n"
+    ));
+    out.push_str("    pub const SUNREX_PIDS: &[(u16, usize)] = &[\n");
+    for &(pid, tid) in &sunrex_pids {
+        out.push_str(&format!("        (0x{pid:04X}, {tid}),\n"));
+    }
+    out.push_str("    ];\n");
+    let modes_obj = layouts_val.get("Modes").and_then(Value::as_object);
+    let mode_slice = |key: &str| -> &[Value] {
+        modes_obj
+            .and_then(|o| o.get(key))
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    };
+    emit_modes(&mut out, "ACER_MODES", mode_slice("Acer"));
+    emit_modes(&mut out, "DARFON_MODES", mode_slice("Darfon"));
+    emit_modes(&mut out, "SUNREX_MODES", mode_slice("Sunrex"));
+    out.push_str("}\n");
 
     out.push_str("pub mod assets {\n");
     out.push_str(&format!(
@@ -515,7 +639,6 @@ fn main() {
         "    pub const DRIVER_SHA256_HEX: &str = {driver_sha:?};\n"
     ));
     out.push_str("    pub const PREYSENSE_DRIVER_SYS: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/PreySenseDriver.sys\"));\n");
-    out.push_str("    pub const OEM_USB_KEYBOARD_LAYOUTS_JSON: &str = include_str!(concat!(env!(\"OUT_DIR\"), \"/OemUsbKeyboardLayouts.json\"));\n");
     out.push_str("}\n");
 
     fs::write(out_dir.join("generated_hardware_defs.rs"), out)

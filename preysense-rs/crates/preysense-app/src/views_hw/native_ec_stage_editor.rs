@@ -1,7 +1,7 @@
 //! `Fans.NativeAdvancedWindow` — NativeEcStageEditorWindow (width 680, `ShowInTaskbar = false`).
 //!
 //! Contracts enforced (`DESIGN.md` §3 + AGENTS.md):
-//! - Stage 0 lead-in: rise/fall thresholds protected read-only; RPM editable `0..ceiling`.
+//! - Stage 0 lead-in: rise and delay editable, fall protected; RPM editable `0..ceiling`.
 //! - Stages 1–10: editable thresholds & RPM bounded by the configured Stage 11 ceiling.
 //! - Stage 11 terminal: independent CPU/GPU ceiling RPM fields editable from `0` through
 //!   factory maximum **ONLY on qualified PHN16S-71 EC 1.08 firmware**!
@@ -9,9 +9,11 @@
 //!   `transition_counter_raw`, `filter_enabled`) are ALWAYS protected read-only.
 //! - Zero artificial min RPM clamps (`0 RPM` allowed on every fan).
 
+use preysense_core::fans::types::{NativeFanTableLayout, NativeFieldAccess};
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{
-    Button, ButtonVariant, SettingSliderRow, SettingValueRow, WindowFooterSurface, WindowTitleBar,
+    Button, ButtonVariant, SettingSliderRow, SettingValueRow,
+    WindowFooterSurface, WindowTitleBar,
 };
 use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
 use preysense_ui::renderer::{
@@ -31,7 +33,7 @@ use super::common::{
     draw_localized_title_bar, finish_uia_root, push_close_button_uia, push_uia_node,
     standard_content_rect,
 };
-use super::tuning_settings::{cancel_slider, finish_slider};
+use super::tuning_settings::finish_slider;
 
 /// Firmware qualification gate controlling Stage 11 independent ceiling editability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -46,7 +48,7 @@ pub enum NativeStageFirmwareProfile {
 }
 
 /// Per-field edit permissions matching `NativeStageFieldPermissions`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct StageFieldPermissions {
     pub cpu_rise: bool,
     pub cpu_fall: bool,
@@ -79,7 +81,7 @@ pub fn encode_delay_counter(seconds: u8) -> u8 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StageHit {
     Row(usize),
-    Rpm(usize),
+    Field(usize),
     Delay,
     Reset,
     Save,
@@ -88,29 +90,88 @@ enum StageHit {
 struct StageLayout {
     viewport: EditorViewport,
     table: DipRect,
-    rpm: [DipRect; 2],
+    controls_card: DipRect,
+    fields: [DipRect; 6],
     delay: DipRect,
+}
+
+const TABLE_HEADER_H: f32 = 42.0;
+const TABLE_ROW_H: f32 = 24.0;
+const TABLE_COL_WIDTHS: [f32; 7] = [92.0, 58.0, 58.0, 74.0, 58.0, 58.0, 74.0];
+const CONTROLS_CARD_H: f32 = 2.0 * SpacingTokens::CARD_PADDING + 2.0 * 40.0 + 34.0 + 12.0 + 50.0;
+
+// Visual order is also the UI Automation order, with CPU/GPU paired in each row.
+const FIELDS: [(&str, StringKey); 6] = [
+    ("Fans.NativeCpuRiseRow", StringKey::Native_Cpu_Rise),
+    ("Fans.NativeGpuRiseRow", StringKey::Native_Gpu_Rise),
+    ("Fans.NativeCpuFallRow", StringKey::Native_Cpu_Fall),
+    ("Fans.NativeGpuFallRow", StringKey::Native_Gpu_Fall),
+    ("Fans.NativeCpuRpmRow", StringKey::Native_Cpu_Rpm),
+    ("Fans.NativeGpuRpmRow", StringKey::Native_Gpu_Rpm),
+];
+
+fn field_values(s: &NativeEcStageRecord) -> [i32; 6] {
+    [
+        s.cpu_rise_c,
+        s.gpu_rise_c,
+        s.cpu_fall_c,
+        s.gpu_fall_c,
+        s.cpu_target_rpm,
+        s.gpu_target_rpm,
+    ]
+}
+
+impl StageFieldPermissions {
+    fn editable(self) -> [bool; 6] {
+        [
+            self.cpu_rise,
+            self.gpu_rise,
+            self.cpu_fall,
+            self.gpu_fall,
+            self.cpu_rpm,
+            self.gpu_rpm,
+        ]
+    }
 }
 
 impl StageLayout {
     fn row(&self, i: usize) -> DipRect {
         DipRect::new(
             self.table.x + 8.0,
-            self.table.y + 4.0 + i as f32 * 24.0,
+            self.table.y + TABLE_HEADER_H + 4.0 + i as f32 * TABLE_ROW_H,
             self.table.width - 16.0,
             22.0,
         )
     }
 
-    // SettingValueRow reserves a 28 DIP unit label after its 72 x 30 edit box.
+    /// Computes `[x, width]` for columns `0..=7` inside `row_rect`.
+    fn column_spans(row_rect: DipRect) -> [(f32, f32); 8] {
+        let mut x = row_rect.x + 8.0;
+        let mut out = [(0.0, 0.0); 8];
+        for (i, w) in TABLE_COL_WIDTHS.into_iter().enumerate() {
+            out[i] = (x, w);
+            x += w;
+        }
+        let rem = (row_rect.right() - 8.0 - x).max(48.0);
+        out[7] = (x, rem);
+        out
+    }
+
+    // All six value boxes reserve the same trailing space for their units.
     fn field(&self, i: usize) -> DipRect {
-        let row = self.rpm[i];
-        DipRect::new(row.right() - 100.0, row.center_y() - 15.0, 72.0, 30.0)
+        let row = self.fields[i];
+        let unit_w = SettingValueRow::unit_width(if i < 4 { "°C" } else { "RPM" });
+        DipRect::new(
+            row.right() - unit_w - 72.0,
+            row.center_y() - 15.0,
+            72.0,
+            30.0,
+        )
     }
 }
 
 #[derive(Debug, Clone)]
-struct RpmEdit {
+struct StageEdit {
     stage: usize,
     column: usize,
     initial: i32,
@@ -123,6 +184,7 @@ struct RpmEdit {
 pub struct NativeEcStageEditorView {
     pub title_bar: WindowTitleBar,
     pub firmware_profile: NativeStageFirmwareProfile,
+    pub(crate) source_mode: Option<preysense_contracts::PowerMode>,
     pub factory_max_cpu_rpm: i32,
     pub factory_max_gpu_rpm: i32,
     pub stages: Vec<NativeEcStageRecord>,
@@ -131,14 +193,33 @@ pub struct NativeEcStageEditorView {
     pub transition_delay_slider: SettingSliderRow,
     pub validation_error: Option<String>,
     loaded_stages: Vec<NativeEcStageRecord>,
-    edit: Option<RpmEdit>,
+    pub(super) factory_filters: [bool; 11],
+    edit: Option<StageEdit>,
     hover: Option<StageHit>,
     pressed: Option<StageHit>,
     scroll_y: f32,
+    motion: preysense_ui::motion::MotionEngine,
     pending_actions: Vec<HwViewAction>,
 }
 
 impl NativeEcStageEditorView {
+    pub fn unavailable() -> Self {
+        Self::new(
+            NativeStageFirmwareProfile::OtherOrUnqualified,
+            0,
+            0,
+            Vec::new(),
+        )
+    }
+
+    pub fn has_qualified_table(&self) -> bool {
+        self.firmware_profile == NativeStageFirmwareProfile::QualifiedPhn16s71Ec108
+            && self.factory_max_cpu_rpm > 0
+            && self.factory_max_gpu_rpm > 0
+            && self.loaded_stages.len() == 12
+            && self.stages.len() == 12
+    }
+
     pub fn new(
         firmware_profile: NativeStageFirmwareProfile,
         factory_max_cpu_rpm: i32,
@@ -148,43 +229,11 @@ impl NativeEcStageEditorView {
         let title_bar = super::common::title_bar_for(automation_ids::fans::NATIVE_ADVANCED_WINDOW);
         let max_cpu = factory_max_cpu_rpm.max(0);
         let max_gpu = factory_max_gpu_rpm.max(0);
-        while stages.len() < 12 {
-            let idx = stages.len();
-            stages.push(NativeEcStageRecord {
-                cpu_rise_c: if idx == 11 {
-                    DISABLED_TRIP_CELSIUS
-                } else {
-                    40 + idx as i32 * 5
-                },
-                cpu_fall_c: if idx == 0 {
-                    0
-                } else if idx == 11 {
-                    DISABLED_TRIP_CELSIUS
-                } else {
-                    38 + idx as i32 * 5
-                },
-                cpu_target_rpm: if idx == 11 { max_cpu } else { 0 },
-                gpu_rise_c: if idx == 11 {
-                    DISABLED_TRIP_CELSIUS
-                } else {
-                    40 + idx as i32 * 5
-                },
-                gpu_fall_c: if idx == 0 {
-                    0
-                } else if idx == 11 {
-                    DISABLED_TRIP_CELSIUS
-                } else {
-                    38 + idx as i32 * 5
-                },
-                gpu_target_rpm: if idx == 11 { max_gpu } else { 0 },
-                transition_counter_raw: 0xFF,
-                filter_enabled: false,
-            });
-        }
-        stages.truncate(12);
-        if firmware_profile == NativeStageFirmwareProfile::QualifiedPhn16s71Ec108
-            && let Some(term) = stages.get_mut(11)
-        {
+        if stages.len() != 12 {
+            // A partial or differently shaped table cannot establish the terminal record.
+            stages.clear();
+        } else if firmware_profile == NativeStageFirmwareProfile::QualifiedPhn16s71Ec108 {
+            let term = &mut stages[11];
             term.cpu_target_rpm = clamp_stage_11_ceiling(term.cpu_target_rpm, max_cpu);
             term.gpu_target_rpm = clamp_stage_11_ceiling(term.gpu_target_rpm, max_gpu);
         }
@@ -199,8 +248,12 @@ impl NativeEcStageEditorView {
         Self {
             title_bar,
             firmware_profile,
+            source_mode: None,
             factory_max_cpu_rpm: max_cpu,
             factory_max_gpu_rpm: max_gpu,
+            factory_filters: std::array::from_fn(|i| {
+                stages.get(i).is_some_and(|s| s.filter_enabled)
+            }),
             loaded_stages: stages.clone(),
             stages,
             edit: None,
@@ -211,49 +264,30 @@ impl NativeEcStageEditorView {
             transition_delay_slider,
             validation_error: None,
             scroll_y: 0.0,
+            motion: preysense_ui::motion::MotionEngine::default(),
             pending_actions: Vec::new(),
         }
     }
 
     pub fn stage_permissions(&self, index: usize) -> StageFieldPermissions {
-        if index == 0 {
-            // Stage 0 is lead-in: rise/fall thresholds protected; RPM 0..ceiling editable.
-            StageFieldPermissions {
-                cpu_rise: false,
-                cpu_fall: false,
-                cpu_rpm: true,
-                gpu_rise: false,
-                gpu_fall: false,
-                gpu_rpm: true,
-                transition_delay: false,
-                is_terminal_custom_ceiling: false,
-            }
-        } else if (1..=10).contains(&index) {
-            StageFieldPermissions {
-                cpu_rise: true,
-                cpu_fall: true,
-                cpu_rpm: true,
-                gpu_rise: true,
-                gpu_fall: true,
-                gpu_rpm: true,
-                transition_delay: true,
-                is_terminal_custom_ceiling: false,
-            }
-        } else {
-            // Stage 11 terminal: independent 0..=factory_max CPU/GPU ceilings ONLY on qualified
-            // PHN16S-71 EC 1.08 firmware. Structural terminal fields are ALWAYS protected.
-            let allow_ceiling_edit =
-                self.firmware_profile == NativeStageFirmwareProfile::QualifiedPhn16s71Ec108;
-            StageFieldPermissions {
-                cpu_rise: false,
-                cpu_fall: false,
-                cpu_rpm: allow_ceiling_edit,
-                gpu_rise: false,
-                gpu_fall: false,
-                gpu_rpm: allow_ceiling_edit,
-                transition_delay: false,
-                is_terminal_custom_ceiling: allow_ceiling_edit,
-            }
+        if !self.has_qualified_table() || index >= self.stages.len() {
+            return StageFieldPermissions::default();
+        }
+        let layout = NativeFanTableLayout::neo16s();
+        let fields = match index {
+            0 => layout.lead_in_permissions,
+            1..=10 => layout.normal_permissions,
+            _ => layout.terminal_permissions,
+        };
+        StageFieldPermissions {
+            cpu_rise: fields.cpu_rise == NativeFieldAccess::Editable,
+            gpu_rise: fields.gpu_rise == NativeFieldAccess::Editable,
+            cpu_fall: fields.cpu_fall == NativeFieldAccess::Editable,
+            gpu_fall: fields.gpu_fall == NativeFieldAccess::Editable,
+            cpu_rpm: fields.cpu_target_rpm == NativeFieldAccess::Editable,
+            gpu_rpm: fields.gpu_target_rpm == NativeFieldAccess::Editable,
+            transition_delay: fields.transition_counter == NativeFieldAccess::Editable,
+            is_terminal_custom_ceiling: fields.is_terminal_custom_ceiling,
         }
     }
 
@@ -286,7 +320,11 @@ impl NativeEcStageEditorView {
         if let Some(v) = cpu_rise_c
             && perms.cpu_rise
         {
-            stage.cpu_rise_c = v.clamp(0, DISABLED_TRIP_CELSIUS);
+            let rise = v.clamp(0, DISABLED_TRIP_CELSIUS);
+            if rise != stage.cpu_rise_c {
+                stage.cpu_rise_c = rise;
+                stage.filter_enabled = rise < DISABLED_TRIP_CELSIUS || self.factory_filters[index];
+            }
             changed = true;
         }
         if let Some(v) = cpu_fall_c
@@ -421,28 +459,17 @@ impl NativeEcStageEditorView {
     }
 
     pub fn click_save(&mut self) {
+        if !self.has_qualified_table() {
+            return;
+        }
         self.validation_error = None;
         let (max_cpu, max_gpu) = self.normal_stage_ceilings();
-        let (custom_cpu, custom_gpu) = if self.firmware_profile
-            == NativeStageFirmwareProfile::QualifiedPhn16s71Ec108
-            && let Some(term) = self.stages.get(11)
-        {
-            let eff_cpu = clamp_stage_11_ceiling(term.cpu_target_rpm, self.factory_max_cpu_rpm);
-            let eff_gpu = clamp_stage_11_ceiling(term.gpu_target_rpm, self.factory_max_gpu_rpm);
-            (
-                (eff_cpu != self.factory_max_cpu_rpm).then_some(eff_cpu),
-                (eff_gpu != self.factory_max_gpu_rpm).then_some(eff_gpu),
-            )
-        } else {
-            (None, None)
-        };
-        let end = self.stages.len().min(11);
-        let mut writable = self.stages[..end].to_vec();
-        if self.firmware_profile == NativeStageFirmwareProfile::QualifiedPhn16s71Ec108 {
-            for s in &mut writable {
-                s.cpu_target_rpm = clamp_stage_11_ceiling(s.cpu_target_rpm, max_cpu);
-                s.gpu_target_rpm = clamp_stage_11_ceiling(s.gpu_target_rpm, max_gpu);
-            }
+        let custom_cpu = (max_cpu != self.factory_max_cpu_rpm).then_some(max_cpu);
+        let custom_gpu = (max_gpu != self.factory_max_gpu_rpm).then_some(max_gpu);
+        let mut writable = self.stages[..11].to_vec();
+        for s in &mut writable {
+            s.cpu_target_rpm = clamp_stage_11_ceiling(s.cpu_target_rpm, max_cpu);
+            s.gpu_target_rpm = clamp_stage_11_ceiling(s.gpu_target_rpm, max_gpu);
         }
         self.pending_actions.push(HwViewAction::SaveNativeEcStages {
             stages: writable,
@@ -453,25 +480,39 @@ impl NativeEcStageEditorView {
 
     fn layout(&self, bounds: DipRect) -> StageLayout {
         let viewport = self.viewport(bounds);
+        let pad = SpacingTokens::CARD_PADDING;
         let table = standard_content_rect(
             bounds,
             viewport.rect.y - viewport.scroll.scroll_y,
-            self.stages.len() as f32 * 24.0 + 8.0,
+            TABLE_HEADER_H + self.stages.len() as f32 * TABLE_ROW_H + 8.0,
         );
-        let width = (table.width - 16.0) * 0.5;
-        let rpm = [0.0, 1.0].map(|i| {
+        let controls_card = standard_content_rect(
+            bounds,
+            table.bottom() + SpacingTokens::MAIN_SECTION_MARGIN,
+            CONTROLS_CARD_H,
+        );
+        let inner_x = controls_card.x + pad;
+        let inner_w = (controls_card.width - pad * 2.0).max(0.0);
+        let width = (inner_w - 16.0) * 0.5;
+        let fields = std::array::from_fn(|i| {
+            let unit_inset = if i < 4 {
+                SettingValueRow::unit_width("RPM") - SettingValueRow::unit_width("°C")
+            } else {
+                0.0
+            };
             DipRect::new(
-                table.x + i * (width + 16.0),
-                table.bottom() + 10.0,
-                width,
+                inner_x + (i % 2) as f32 * (width + 16.0),
+                controls_card.y + pad + (i / 2) as f32 * 40.0,
+                width - unit_inset,
                 34.0,
             )
         });
-        let delay = DipRect::new(table.x, rpm[0].y + 62.0, table.width, 30.0);
+        let delay = DipRect::new(inner_x, fields[4].bottom() + 12.0 + 20.0, inner_w, 30.0);
         StageLayout {
             viewport,
             table,
-            rpm,
+            controls_card,
+            fields,
             delay,
         }
     }
@@ -479,12 +520,14 @@ impl NativeEcStageEditorView {
     fn footer(&self, ctx: &HwViewContext) -> WindowFooterSurface {
         let mut reset = Button::new(ctx.tr(StringKey::Reset), ButtonVariant::Standard);
         reset.automation_id = "Fans.NativeResetButton".to_string();
+        reset.state.disabled = !self.has_qualified_table();
         let mut save = Button::primary(ctx.tr(StringKey::Save));
         save.automation_id = "Fans.NativeSaveButton".to_string();
-        save.state.disabled = !ctx.can_write_hardware;
+        save.state.disabled = !ctx.can_write_hardware || !self.has_qualified_table();
         for (button, hit) in [(&mut reset, StageHit::Reset), (&mut save, StageHit::Save)] {
-            button.state.hovered = self.hover == Some(hit);
-            button.state.pressed = self.pressed == Some(hit);
+            let disabled = button.state.disabled;
+            button.state.hovered = !disabled && self.hover == Some(hit);
+            button.state.pressed = !disabled && self.pressed == Some(hit);
         }
         WindowFooterSurface {
             buttons: vec![reset, save],
@@ -492,6 +535,9 @@ impl NativeEcStageEditorView {
     }
 
     fn hit(&self, pt: DipPoint, l: &StageLayout, ctx: &HwViewContext) -> Option<StageHit> {
+        if !self.has_qualified_table() {
+            return None;
+        }
         if l.viewport.footer.contains(pt) {
             let rects = self.footer(ctx).action_rects(l.viewport.footer);
             if rects[0].contains(pt) {
@@ -511,9 +557,9 @@ impl NativeEcStageEditorView {
             return None;
         }
         let perms = self.stage_permissions(self.selected_index);
-        for (i, enabled) in [perms.cpu_rpm, perms.gpu_rpm].into_iter().enumerate() {
+        for (i, enabled) in perms.editable().into_iter().enumerate() {
             if enabled && l.field(i).contains(pt) {
-                return Some(StageHit::Rpm(i));
+                return Some(StageHit::Field(i));
             }
         }
         (perms.transition_delay
@@ -522,7 +568,22 @@ impl NativeEcStageEditorView {
         .then_some(StageHit::Delay)
     }
 
-    fn rpm_cap(&self, column: usize) -> i32 {
+    fn apply_field(&mut self, index: usize, column: usize, value: i32) -> bool {
+        match column {
+            0 => self.set_stage_temperatures(index, Some(value), None, None, None),
+            1 => self.set_stage_temperatures(index, None, None, Some(value), None),
+            2 => self.set_stage_temperatures(index, None, Some(value), None, None),
+            3 => self.set_stage_temperatures(index, None, None, None, Some(value)),
+            4 => self.set_stage_rpm(index, Some(value), None),
+            5 => self.set_stage_rpm(index, None, Some(value)),
+            _ => false,
+        }
+    }
+
+    fn field_cap(&self, column: usize) -> i32 {
+        if column < 4 {
+            return DISABLED_TRIP_CELSIUS;
+        }
         let (cpu, gpu) = if self
             .stage_permissions(self.selected_index)
             .is_terminal_custom_ceiling
@@ -531,7 +592,7 @@ impl NativeEcStageEditorView {
         } else {
             self.normal_stage_ceilings()
         };
-        [cpu, gpu][column]
+        [cpu, gpu][column - 4]
     }
 
     // Only apply a completed number. Typing the first digit of a ceiling must
@@ -542,19 +603,22 @@ impl NativeEcStageEditorView {
             && edit.stage == self.selected_index
             && let Some(value) = edit.text.and_then(|s| s.parse::<i32>().ok())
         {
-            self.set_stage_rpm(
-                edit.stage,
-                (edit.column == 0).then_some(value),
-                (edit.column == 1).then_some(value),
-            );
+            self.apply_field(edit.stage, edit.column, value);
         }
     }
 
     const BODY_TOP: f32 = SpacingTokens::TITLE_BAR_HEIGHT + 12.0;
 
     fn body_height(&self) -> f32 {
-        // Stage table, RPM controls and transition delay.
-        self.stages.len() as f32 * 24.0 + 8.0 + 10.0 + 42.0 + 50.0
+        if !self.has_qualified_table() {
+            return CONTROLS_CARD_H;
+        }
+        // Stage table headers + rows, plus padded card for RPM controls and transition delay.
+        TABLE_HEADER_H
+            + self.stages.len() as f32 * TABLE_ROW_H
+            + 8.0
+            + SpacingTokens::MAIN_SECTION_MARGIN
+            + CONTROLS_CARD_H
     }
 
     fn viewport(&self, bounds: DipRect) -> EditorViewport {
@@ -583,8 +647,8 @@ impl HwViewSurface for NativeEcStageEditorView {
                 let old = slider.draft_value;
                 return slider.drag_to_x(l.delay, pt.x, Instant::now()) != old;
             }
-            Some(StageHit::Rpm(i)) if ctx.can_write_hardware => {
-                let cap = self.rpm_cap(i);
+            Some(StageHit::Field(i)) if ctx.can_write_hardware => {
+                let cap = self.field_cap(i);
                 if let Some(edit) = self.edit.as_mut() {
                     let dx = pt.x - edit.origin_x;
                     if dx.abs() >= 2.0 || edit.text.is_some() {
@@ -598,7 +662,8 @@ impl HwViewSurface for NativeEcStageEditorView {
             _ => {}
         }
         let hit = self.hit(pt, &l, ctx);
-        std::mem::replace(&mut self.hover, hit) != hit
+        let prev = std::mem::replace(&mut self.hover, hit);
+        prev != hit
     }
 
     fn handle_pointer_down(
@@ -617,12 +682,12 @@ impl HwViewSurface for NativeEcStageEditorView {
         self.pressed = self.hit(pt, &l, ctx);
         self.hover = self.pressed;
         match self.pressed {
-            Some(StageHit::Rpm(column)) => {
+            Some(StageHit::Field(column)) => {
                 let stage = self.stages[self.selected_index];
-                self.edit = Some(RpmEdit {
+                self.edit = Some(StageEdit {
                     stage: self.selected_index,
                     column,
-                    initial: [stage.cpu_target_rpm, stage.gpu_target_rpm][column],
+                    initial: field_values(&stage)[column],
                     origin_x: pt.x,
                     text: None,
                 });
@@ -652,7 +717,7 @@ impl HwViewSurface for NativeEcStageEditorView {
         }
         self.handle_pointer_move(pt, bounds, ctx);
         match self.pressed.take() {
-            Some(StageHit::Rpm(_)) => {
+            Some(StageHit::Field(_)) => {
                 if self.edit.as_ref().is_some_and(|e| e.text.is_some()) {
                     self.finish_edit(ctx);
                 }
@@ -664,7 +729,7 @@ impl HwViewSurface for NativeEcStageEditorView {
                 {
                     self.set_stage_delay_seconds(self.selected_index, value as u8);
                 } else {
-                    cancel_slider(&mut self.transition_delay_slider);
+                    self.transition_delay_slider.cancel_drag();
                     self.select_stage(self.selected_index);
                 }
             }
@@ -693,7 +758,7 @@ impl HwViewSurface for NativeEcStageEditorView {
             self.on_hidden();
             return true;
         }
-        if self.pressed.is_some() {
+        if !self.has_qualified_table() || self.pressed.is_some() {
             return false;
         }
         let Some(edit) = self.edit.as_ref() else {
@@ -711,15 +776,9 @@ impl HwViewSurface for NativeEcStageEditorView {
             self.edit = None;
             return true;
         }
-        let cap = self.rpm_cap(edit.column);
-        let edit = self.edit.as_mut().expect("focused RPM field");
+        let cap = self.field_cap(edit.column);
+        let edit = self.edit.as_mut().expect("focused stage field");
         match vk {
-            0x30..=0x39 | 0x60..=0x69 => {
-                let text = edit.text.get_or_insert_with(String::new);
-                if text.len() < 6 {
-                    text.push(char::from(b'0' + (vk & 0xf) as u8));
-                }
-            }
             0x08 => {
                 edit.text.get_or_insert_with(String::new).pop();
             }
@@ -741,13 +800,58 @@ impl HwViewSurface for NativeEcStageEditorView {
         true
     }
 
-    fn on_hidden(&mut self) {
+    fn wants_text_cursor(&self, pt: DipPoint, bounds: DipRect, ctx: &HwViewContext) -> bool {
+        if !self.has_qualified_table() || !ctx.can_write_hardware {
+            return false;
+        }
+        let l = self.layout(bounds);
+        if !l.viewport.rect.contains(pt) {
+            return false;
+        }
+        let perms = self.stage_permissions(self.selected_index);
+        perms
+            .editable()
+            .into_iter()
+            .enumerate()
+            .any(|(i, enabled)| enabled && l.field(i).contains(pt))
+    }
+
+    fn handle_char(&mut self, ch: char) -> bool {
+        if !self.has_qualified_table() || self.pressed.is_some() || !ch.is_ascii_digit() {
+            return false;
+        }
+        let Some(edit) = self.edit.as_mut() else {
+            return false;
+        };
+        let text = edit.text.get_or_insert_with(String::new);
+        if text.len() < 6 {
+            text.push(ch);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn cancel_pointer(&mut self) {
         self.edit = None;
         self.hover = None;
+        self.motion.clear_all();
         if self.pressed.take() == Some(StageHit::Delay) {
-            cancel_slider(&mut self.transition_delay_slider);
+            self.transition_delay_slider.cancel_drag();
             self.select_stage(self.selected_index);
         }
+    }
+
+    fn set_motion_allowed(&mut self, allowed: bool) {
+        self.motion.set_animations_allowed(allowed);
+    }
+
+    fn poll_motion(&mut self, now: Instant) -> bool {
+        !self.motion.tick(now).is_empty()
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        self.motion.next_deadline(Instant::now())
     }
 
     fn handle_mouse_wheel(
@@ -768,118 +872,153 @@ impl HwViewSurface for NativeEcStageEditorView {
         std::mem::take(&mut self.pending_actions)
     }
 
+    fn handle_uia_edit(&mut self, id: &str, value: Option<&str>) -> bool {
+        let perms = self.stage_permissions(self.selected_index);
+        let Some(column) = FIELDS.iter().position(|(name, _)| *name == id) else {
+            return false;
+        };
+        if !perms.editable()[column] || self.pressed.is_some() {
+            return false;
+        }
+        if let Some(text) = value {
+            let text = text.trim();
+            if text.is_empty() || text.len() > 6 || !text.bytes().all(|b| b.is_ascii_digit()) {
+                return false;
+            }
+            let Ok(value) = text.parse::<i32>() else {
+                return false;
+            };
+            // Like pointer edits, UI Automation changes the draft until Save.
+            self.apply_field(self.selected_index, column, value);
+        } else if self
+            .edit
+            .as_ref()
+            .is_some_and(|edit| edit.column == column && edit.stage == self.selected_index)
+        {
+            return true;
+        }
+        let stage = self.stages[self.selected_index];
+        self.edit = Some(StageEdit {
+            stage: self.selected_index,
+            column,
+            initial: field_values(&stage)[column],
+            origin_x: 0.0,
+            text: None,
+        });
+        true
+    }
+
     fn register_uia(&self, store: &mut UiaTreeStore, ctx: &HwViewContext, origin_px: PxRect) {
         let root_id = 1401;
         let mut children = Vec::new();
-        let perms = self.stage_permissions(self.selected_index);
-        let stage = &self.stages[self.selected_index.min(self.stages.len() - 1)];
+        let l = self.layout(ctx.client_bounds(origin_px));
+        let screen = |r| super::common::dip_rect_to_screen_px(r, origin_px, ctx.dpi);
+        let body = |r: DipRect| screen(r.intersect(l.viewport.rect).unwrap_or(DipRect::ZERO));
+        let footer = self.footer(ctx).action_rects(l.viewport.footer);
+        let available = self.has_qualified_table();
+        if available {
+            let sel = self.selected_index.min(self.stages.len() - 1);
+            let perms = self.stage_permissions(sel);
+            let stage = &self.stages[sel];
 
-        push_uia_node(
-            store,
-            root_id,
-            &mut children,
-            1402,
-            "Fans.NativeStageList",
-            ctx.tr(StringKey::Native_Stage_Header),
-            UiaControlKind::Group,
-            origin_px,
-            true,
-            Some(preysense_i18n::format_key(
-                ctx.locale,
-                StringKey::Native_Stage_Row_Format,
-                &[&self.selected_index.to_string()],
-            )),
-            None,
-            None,
-            None,
-        );
-        for (idx, id, key, enabled, val) in [
-            (
-                0,
-                "Fans.NativeCpuRiseRow",
-                StringKey::Native_Cpu_Rise,
-                perms.cpu_rise,
-                stage.cpu_rise_c,
-            ),
-            (
-                1,
-                "Fans.NativeGpuRiseRow",
-                StringKey::Native_Gpu_Rise,
-                perms.gpu_rise,
-                stage.gpu_rise_c,
-            ),
-            (
-                2,
-                "Fans.NativeCpuFallRow",
-                StringKey::Native_Cpu_Fall,
-                perms.cpu_fall,
-                stage.cpu_fall_c,
-            ),
-            (
-                3,
-                "Fans.NativeGpuFallRow",
-                StringKey::Native_Gpu_Fall,
-                perms.gpu_fall,
-                stage.gpu_fall_c,
-            ),
-            (
-                4,
-                "Fans.NativeCpuRpmRow",
-                StringKey::Native_Cpu_Rpm,
-                perms.cpu_rpm,
-                stage.cpu_target_rpm,
-            ),
-            (
-                5,
-                "Fans.NativeGpuRpmRow",
-                StringKey::Native_Gpu_Rpm,
-                perms.gpu_rpm,
-                stage.gpu_target_rpm,
-            ),
-        ] {
             push_uia_node(
                 store,
                 root_id,
                 &mut children,
-                1403 + idx,
-                id,
-                ctx.tr(key),
-                UiaControlKind::Edit,
-                origin_px,
-                enabled,
-                Some(val.to_string()),
+                1402,
+                "Fans.NativeStageList",
+                ctx.tr(StringKey::Native_Stage_Header),
+                UiaControlKind::Group,
+                body(l.table),
+                true,
+                Some(preysense_i18n::format_key(
+                    ctx.locale,
+                    StringKey::Native_Stage_Row_Format,
+                    &[&self.selected_index.to_string()],
+                )),
+                None,
+                None,
+                None,
+            );
+            for (column, (id, key)) in FIELDS.into_iter().enumerate() {
+                let enabled = perms.editable()[column] && ctx.can_write_hardware;
+                push_uia_node(
+                    store,
+                    root_id,
+                    &mut children,
+                    1403 + column as u64,
+                    id,
+                    ctx.tr(key),
+                    if enabled {
+                        UiaControlKind::Edit
+                    } else {
+                        UiaControlKind::Text
+                    },
+                    body(l.field(column)),
+                    enabled,
+                    Some(
+                        self.edit
+                            .as_ref()
+                            .filter(|edit| edit.column == column && edit.stage == sel)
+                            .and_then(|edit| edit.text.clone())
+                            .unwrap_or_else(|| field_values(stage)[column].to_string()),
+                    ),
+                    None,
+                    None,
+                    None,
+                );
+            }
+            let delay_enabled = perms.transition_delay
+                && ctx.can_write_hardware
+                && !self.transition_delay_slider.state.disabled;
+            let delay_sec = if delay_enabled && self.pressed == Some(StageHit::Delay) {
+                self.transition_delay_slider.draft_value as u8
+            } else {
+                decode_delay_seconds(stage.transition_counter_raw)
+            };
+            let delay_text = if delay_sec == 0 {
+                ctx.tr(StringKey::Off).to_string()
+            } else {
+                format!("{delay_sec} s")
+            };
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1410,
+                "Fans.NativeTransitionDelaySlider",
+                ctx.tr(StringKey::Native_Transition_Delay),
+                UiaControlKind::Slider,
+                body(l.delay),
+                delay_enabled,
+                Some(delay_text),
+                None,
+                Some(UiaRangeState {
+                    value: delay_sec as f64,
+                    min: 0.0,
+                    max: 254.0,
+                    small_change: 1.0,
+                    large_change: 10.0,
+                }),
+                None,
+            );
+        } else {
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1402,
+                "Fans.NativeStageList",
+                ctx.tr(StringKey::Fan_Factory_Curve_Unavailable),
+                UiaControlKind::Group,
+                screen(l.viewport.rect),
+                false,
+                None,
                 None,
                 None,
                 None,
             );
         }
-        let delay_sec = decode_delay_seconds(stage.transition_counter_raw);
-        let delay_text = if delay_sec == 0 {
-            ctx.tr(StringKey::Off).to_string()
-        } else {
-            format!("{delay_sec} s")
-        };
-        push_uia_node(
-            store,
-            root_id,
-            &mut children,
-            1410,
-            "Fans.NativeTransitionDelaySlider",
-            ctx.tr(StringKey::Native_Transition_Delay),
-            UiaControlKind::Slider,
-            origin_px,
-            perms.transition_delay,
-            Some(delay_text),
-            None,
-            Some(UiaRangeState {
-                value: delay_sec as f64,
-                min: 0.0,
-                max: 254.0,
-                small_change: 1.0,
-                large_change: 10.0,
-            }),
-            None,
-        );
         push_uia_node(
             store,
             root_id,
@@ -888,8 +1027,8 @@ impl HwViewSurface for NativeEcStageEditorView {
             "Fans.NativeSaveButton",
             ctx.tr(StringKey::Save),
             UiaControlKind::Button,
-            origin_px,
-            true,
+            screen(footer[1]),
+            available && ctx.can_write_hardware,
             None,
             None,
             None,
@@ -903,8 +1042,8 @@ impl HwViewSurface for NativeEcStageEditorView {
             "Fans.NativeResetButton",
             ctx.tr(StringKey::Reset),
             UiaControlKind::Button,
-            origin_px,
-            true,
+            screen(footer[0]),
+            available,
             None,
             None,
             None,
@@ -953,85 +1092,292 @@ impl HwViewSurface for NativeEcStageEditorView {
 
         let l = self.layout(bounds);
         let viewport = &l.viewport;
+        if !self.has_qualified_table() {
+            let format = TextFormatKey::new(
+                TypographyTokens::FONT_FAMILY,
+                TypographyTokens::FONT_SIZE_CONTROL,
+                TextWeight::Normal,
+                loc,
+            )
+            .with_align(TextAlign::Center, VerticalAlign::Center)
+            .with_wrap(true);
+            canvas.draw_text(
+                ctx.tr(StringKey::Fan_Factory_Curve_Unavailable),
+                viewport.rect,
+                &format,
+                theme.text_secondary,
+                None,
+            )?;
+            return self.footer(ctx).draw(canvas, viewport.footer, theme, loc);
+        }
         canvas.push_clip(viewport.rect);
         let table_rect = l.table;
         canvas.fill_rounded_rect(table_rect, RadiiTokens::CARD, theme.elevated_card_bg)?;
-        let fmt = TextFormatKey::new(
+
+        // Group header pills ("CPU" / "GPU") and aligned column headers matching XAML.
+        let hdr_row = DipRect::new(
+            table_rect.x + 8.0,
+            table_rect.y + 4.0,
+            table_rect.width - 16.0,
+            18.0,
+        );
+        let cols = StageLayout::column_spans(hdr_row);
+        let group_fmt = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_CAPTION,
+            TextWeight::SemiBold,
+            loc,
+        )
+        .with_align(TextAlign::Center, VerticalAlign::Center);
+        let col_hdr_left = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_CAPTION,
+            TextWeight::SemiBold,
+            loc,
+        )
+        .with_align(TextAlign::Leading, VerticalAlign::Center);
+        let col_hdr_right = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_CAPTION,
+            TextWeight::SemiBold,
+            loc,
+        )
+        .with_align(TextAlign::Trailing, VerticalAlign::Center)
+        .with_ellipsis(true);
+
+        let cpu_pill = DipRect::new(
+            cols[1].0 + 16.0,
+            table_rect.y + 6.0,
+            cols[1].1 + cols[2].1 + cols[3].1 - 16.0,
+            16.0,
+        );
+        let gpu_pill = DipRect::new(
+            cols[4].0 + 16.0,
+            table_rect.y + 6.0,
+            cols[4].1 + cols[5].1 + cols[6].1 - 16.0,
+            16.0,
+        );
+        canvas.fill_rounded_rect(cpu_pill, 4.0, theme.card_bg)?;
+        canvas.fill_rounded_rect(gpu_pill, 4.0, theme.card_bg)?;
+        canvas.draw_text("CPU", cpu_pill, &group_fmt, theme.text_primary, None)?;
+        canvas.draw_text("GPU", gpu_pill, &group_fmt, theme.text_primary, None)?;
+
+        let sub_y = table_rect.y + 23.0;
+        let sub_h = 17.0;
+        let rise_lbl = ctx.tr(StringKey::Native_Rising_Temperature);
+        let fall_lbl = ctx.tr(StringKey::Native_Falling_Temperature);
+        let rpm_lbl = ctx.tr(StringKey::RPM);
+        let delay_lbl = ctx.tr(StringKey::Native_Transition_Delay);
+        canvas.draw_text(
+            ctx.tr(StringKey::Native_Stage_Header),
+            DipRect::new(cols[0].0 + 4.0, sub_y, (cols[0].1 - 4.0).max(20.0), sub_h),
+            &col_hdr_left,
+            theme.text_secondary,
+            None,
+        )?;
+        for (col_idx, label) in [
+            (1, rise_lbl),
+            (2, fall_lbl),
+            (3, rpm_lbl),
+            (4, rise_lbl),
+            (5, fall_lbl),
+            (6, rpm_lbl),
+            (7, delay_lbl),
+        ] {
+            canvas.draw_text(
+                label,
+                DipRect::new(cols[col_idx].0, sub_y, cols[col_idx].1, sub_h),
+                &col_hdr_right,
+                theme.text_secondary,
+                None,
+            )?;
+        }
+
+        // Subtle divider below headers.
+        canvas.fill_rect(
+            DipRect::new(
+                table_rect.x + 8.0,
+                table_rect.y + TABLE_HEADER_H,
+                table_rect.width - 16.0,
+                1.0,
+            ),
+            theme.border_subtle,
+        )?;
+
+        let cell_left = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_CONTROL,
+            TextWeight::SemiBold,
+            loc,
+        )
+        .with_tabular(true)
+        .with_align(TextAlign::Leading, VerticalAlign::Center);
+        let cell_left_bold = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_CONTROL,
+            TextWeight::Bold,
+            loc,
+        )
+        .with_tabular(true)
+        .with_align(TextAlign::Leading, VerticalAlign::Center);
+        let cell_right = TextFormatKey::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_CONTROL,
             TextWeight::Normal,
             loc,
         )
         .with_tabular(true)
-        .with_align(TextAlign::Leading, VerticalAlign::Center)
-        .with_ellipsis(true);
+        .with_align(TextAlign::Trailing, VerticalAlign::Center);
+
+        let off_str = ctx.tr(StringKey::Off);
         for (idx, s) in self.stages.iter().enumerate() {
             let row_rect = l.row(idx);
-            if idx == self.selected_index {
-                canvas.fill_rounded_rect(row_rect, 4.0, theme.card_bg)?;
+            let is_selected = idx == self.selected_index;
+            let is_active = self.active_stage_index == Some(idx);
+            if is_selected {
+                canvas.fill_rounded_rect(row_rect, 5.0, theme.card_bg)?;
+                canvas.fill_rounded_rect(
+                    DipRect::new(row_rect.x + 2.0, row_rect.center_y() - 7.0, 3.0, 14.0),
+                    1.5,
+                    theme.accent,
+                )?;
             } else if self.hover == Some(StageHit::Row(idx)) {
-                canvas.fill_rounded_rect(row_rect, 4.0, theme.button_hover)?;
+                canvas.fill_rounded_rect(row_rect, 5.0, theme.button_hover)?;
             }
-            let text = Self::format_stage_row_text(idx, s, ctx);
-            let fg = if self.active_stage_index == Some(idx) {
+            let rcols = StageLayout::column_spans(row_rect);
+            let stage_label = preysense_i18n::format_key(
+                ctx.locale,
+                StringKey::Native_Stage_Row_Format,
+                &[&idx.to_string()],
+            );
+            let mut label_x = rcols[0].0 + 4.0;
+            let mut label_w = (rcols[0].1 - 4.0).max(20.0);
+            if is_active {
+                canvas.fill_ellipse(
+                    DipPoint::new(label_x + 3.5, row_rect.center_y()),
+                    3.5,
+                    3.5,
+                    theme.accent,
+                )?;
+                label_x += 12.0;
+                label_w = (label_w - 12.0).max(20.0);
+            }
+            let stage_fg = if is_active {
                 theme.accent
             } else {
                 theme.text_primary
             };
-            canvas.draw_text(&text, row_rect, &fmt, fg, None)?;
+            canvas.draw_text(
+                &stage_label,
+                DipRect::new(label_x, row_rect.y, label_w, row_rect.height),
+                if is_active {
+                    &cell_left_bold
+                } else {
+                    &cell_left
+                },
+                stage_fg,
+                None,
+            )?;
+
+            let perms = self.stage_permissions(idx);
+            let rise_fg = if !perms.cpu_rise {
+                theme.text_secondary
+            } else {
+                theme.text_primary
+            };
+            let cpu_rpm_fg = if perms.cpu_rpm {
+                theme.text_primary
+            } else {
+                theme.text_secondary
+            };
+            let gpu_rpm_fg = if perms.gpu_rpm {
+                theme.text_primary
+            } else {
+                theme.text_secondary
+            };
+            let delay_s = if is_selected && self.pressed == Some(StageHit::Delay) {
+                self.transition_delay_slider.draft_value as u8
+            } else {
+                decode_delay_seconds(s.transition_counter_raw)
+            };
+            let delay_text = if delay_s == 0 {
+                off_str.to_string()
+            } else {
+                format!("{delay_s}s")
+            };
+
+            let fmt_ec_temp = |temp_c: i32| -> String {
+                if temp_c >= DISABLED_TRIP_CELSIUS {
+                    off_str.to_string()
+                } else {
+                    format!("{temp_c}°C")
+                }
+            };
+            let cells: [(usize, String, _); 7] = [
+                (1, fmt_ec_temp(s.cpu_rise_c), rise_fg),
+                (2, fmt_ec_temp(s.cpu_fall_c), theme.text_secondary),
+                (3, s.cpu_target_rpm.to_string(), cpu_rpm_fg),
+                (4, fmt_ec_temp(s.gpu_rise_c), rise_fg),
+                (5, fmt_ec_temp(s.gpu_fall_c), theme.text_secondary),
+                (6, s.gpu_target_rpm.to_string(), gpu_rpm_fg),
+                (7, delay_text, theme.text_secondary),
+            ];
+            for (ci, text, color) in cells {
+                canvas.draw_text(
+                    &text,
+                    DipRect::new(rcols[ci].0, row_rect.y, rcols[ci].1, row_rect.height),
+                    &cell_right,
+                    color,
+                    None,
+                )?;
+            }
         }
 
         let sel = self.selected_index.min(self.stages.len() - 1);
         let stage = &self.stages[sel];
         let perms = self.stage_permissions(sel);
 
-        let rows = [
-            (
-                ctx.tr(StringKey::Native_Cpu_Rpm),
-                stage.cpu_target_rpm.to_string(),
-                ctx.tr(StringKey::RPM),
-                perms.cpu_rpm,
-                "Fans.NativeCpuRpmRow",
-            ),
-            (
-                ctx.tr(StringKey::Native_Gpu_Rpm),
-                stage.gpu_target_rpm.to_string(),
-                ctx.tr(StringKey::RPM),
-                perms.gpu_rpm,
-                "Fans.NativeGpuRpmRow",
-            ),
-        ];
-        for (i, (label, val, unit, editable, aid)) in rows.into_iter().enumerate() {
+        canvas.fill_rounded_rect(l.controls_card, RadiiTokens::CARD, theme.card_bg)?;
+
+        for (i, (aid, key)) in FIELDS.into_iter().enumerate() {
+            let editable = perms.editable()[i];
+            let label = ctx.tr(key);
+            let unit = if i < 4 { "°C" } else { ctx.tr(StringKey::RPM) };
+            let val = field_values(stage)[i].to_string();
             let edit = self
                 .edit
                 .as_ref()
                 .filter(|e| e.column == i && e.stage == sel);
+            let disabled = !editable || !ctx.can_write_hardware;
             let vr = SettingValueRow {
                 title: label.to_string(),
                 value_text: edit.and_then(|e| e.text.clone()).unwrap_or(val),
                 unit: unit.to_string(),
                 show_stepper: editable,
                 state: preysense_ui::controls::InteractionState {
-                    keyboard_focused: edit.is_some(),
-                    hovered: self.hover == Some(StageHit::Rpm(i)),
-                    disabled: !editable || !ctx.can_write_hardware,
+                    keyboard_focused: !disabled && edit.is_some(),
+                    hovered: !disabled && self.hover == Some(StageHit::Field(i)),
+                    disabled,
                     ..Default::default()
                 },
                 automation_id: aid.to_string(),
             };
-            vr.draw(canvas, l.rpm[i], theme, loc)?;
+            vr.draw(canvas, l.fields[i], theme, loc)?;
         }
 
         let mut delay_slider = self.transition_delay_slider.clone();
         delay_slider.title = ctx.tr(StringKey::Native_Transition_Delay).to_string();
         delay_slider.zero_value_text = Some(ctx.tr(StringKey::Off).to_string());
-        delay_slider.state.pressed = self.pressed == Some(StageHit::Delay);
-        delay_slider.state.hovered = self.hover == Some(StageHit::Delay);
+        delay_slider.state.disabled |= !perms.transition_delay || !ctx.can_write_hardware;
+        delay_slider.state.pressed =
+            !delay_slider.state.disabled && self.pressed == Some(StageHit::Delay);
+        delay_slider.state.hovered =
+            !delay_slider.state.disabled && self.hover == Some(StageHit::Delay);
         if !delay_slider.state.pressed {
             delay_slider
                 .set_value_from_code(decode_delay_seconds(stage.transition_counter_raw) as f64);
         }
-        delay_slider.state.disabled |= !perms.transition_delay || !ctx.can_write_hardware;
+        delay_slider.automation_id = "Fans.NativeDelaySlider".to_string();
         delay_slider.draw(
             canvas,
             DipRect::new(l.delay.x, l.delay.y - 20.0, l.delay.width, 20.0),
@@ -1053,6 +1399,83 @@ mod tests {
 
     use crate::views_hw::mode_settings::click;
 
+    fn factory_stages() -> Vec<NativeEcStageRecord> {
+        (0..12)
+            .map(|i| NativeEcStageRecord {
+                cpu_rise_c: if i == 11 {
+                    DISABLED_TRIP_CELSIUS
+                } else {
+                    40 + i
+                },
+                cpu_fall_c: if i == 11 {
+                    DISABLED_TRIP_CELSIUS
+                } else {
+                    38 + i
+                },
+                cpu_target_rpm: if i == 11 { 6800 } else { 0 },
+                gpu_rise_c: if i == 11 {
+                    DISABLED_TRIP_CELSIUS
+                } else {
+                    40 + i
+                },
+                gpu_fall_c: if i == 11 {
+                    DISABLED_TRIP_CELSIUS
+                } else {
+                    38 + i
+                },
+                gpu_target_rpm: if i == 11 { 6400 } else { 0 },
+                transition_counter_raw: 0xFF,
+                filter_enabled: false,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn uia_stage_cells_and_footer_match_hit_targets_after_scrolling() {
+        let ctx = HwViewContext::default();
+        let mut v = NativeEcStageEditorView::new(
+            NativeStageFirmwareProfile::QualifiedPhn16s71Ec108,
+            6800,
+            6400,
+            factory_stages(),
+        );
+        v.select_stage(1);
+        v.scroll_y = 500.0;
+        let origin = PxRect::new(70, 100, 750, 470);
+        let l = v.layout(ctx.client_bounds(origin));
+        let mut store = UiaTreeStore::new(Default::default(), 1401);
+        v.register_uia(&mut store, &ctx, origin);
+        let temp = store.get(1403).unwrap();
+        assert!(!temp.is_read_only && !temp.is_offscreen);
+        for (id, hit) in [
+            (1403, StageHit::Field(0)),
+            (1404, StageHit::Field(1)),
+            (1405, StageHit::Field(2)),
+            (1406, StageHit::Field(3)),
+            (1407, StageHit::Field(4)),
+            (1408, StageHit::Field(5)),
+            (1410, StageHit::Delay),
+            (1411, StageHit::Save),
+            (1412, StageHit::Reset),
+        ] {
+            let r = store.get(id).unwrap().bounds_screen_px;
+            let pt = DipPoint::new(
+                (r.left + r.width() / 2 - origin.left) as f32,
+                (r.top + r.height() / 2 - origin.top) as f32,
+            );
+            assert_eq!(v.hit(pt, &l, &ctx), Some(hit));
+        }
+        assert!(v.handle_uia_edit("Fans.NativeCpuRiseRow", Some("50")));
+        assert_eq!(v.stages[1].cpu_rise_c, 50);
+        assert!(v.stages[1].filter_enabled);
+        assert!(v.handle_uia_edit("Fans.NativeCpuRiseRow", Some("127")));
+        assert!(!v.stages[1].filter_enabled);
+        assert!(!v.handle_uia_edit("Fans.NativeCpuRpmRow", Some("-1")));
+        assert!(v.handle_uia_edit("Fans.NativeCpuRpmRow", Some("2400")));
+        assert_eq!(v.stages[1].cpu_target_rpm, 2400);
+        assert!(v.drain_actions().is_empty());
+    }
+
     #[test]
     fn stage_click_edit_drag_reset_and_save_keep_terminal_structure() {
         let ctx = HwViewContext::default();
@@ -1060,24 +1483,36 @@ mod tests {
             NativeStageFirmwareProfile::QualifiedPhn16s71Ec108,
             6800,
             6400,
-            vec![],
+            factory_stages(),
         );
         let bounds = DipRect::new(0.0, 0.0, 680.0, v.measure_height_dip(&ctx));
         let l = v.layout(bounds);
         let footer = v.footer(&ctx).action_rects(l.viewport.footer);
         click(&mut v, bounds, l.row(4));
         assert_eq!(v.selected_index, 4);
+        for (column, digits) in ["79", "70", "65", "57"].iter().enumerate() {
+            click(&mut v, bounds, l.field(column));
+            for digit in digits.bytes() {
+                assert!(v.handle_char(char::from(digit)));
+            }
+            assert!(v.handle_key_down(0x0d, &ctx));
+        }
+        assert_eq!(field_values(&v.stages[4])[..4], [79, 70, 65, 57]);
+        v.click_save();
+        assert!(matches!(v.drain_actions().as_slice(),
+            [HwViewAction::SaveNativeEcStages { stages, .. }]
+            if field_values(&stages[4])[..4] == [79, 70, 65, 57]));
         click(&mut v, bounds, l.delay);
         assert_eq!(v.stages[4].transition_counter_raw, 127);
         click(&mut v, bounds, l.row(11));
         let original = v.stages[11];
-        click(&mut v, bounds, l.field(0));
-        v.handle_key_down(0x30, &ctx);
+        click(&mut v, bounds, l.field(4));
+        assert!(v.handle_char('0'));
         v.handle_key_down(0x0d, &ctx);
         assert_eq!(v.normal_stage_ceilings(), (0, 6400));
         click(&mut v, bounds, footer[0]);
         assert_eq!(v.stages[11], original);
-        let r = l.field(1);
+        let r = l.field(5);
         let start = DipPoint::new(r.center_x(), r.center_y());
         let end = DipPoint::new(start.x - 200.0, start.y);
         v.handle_pointer_down(start, MouseButton::Left, bounds, &ctx);
@@ -1105,40 +1540,62 @@ mod tests {
     }
 
     #[test]
-    fn unqualified_terminal_rejects_pointer_edits() {
+    fn missing_or_unqualified_tables_cannot_be_edited_or_saved() {
+        use NativeStageFirmwareProfile::{OtherOrUnqualified, QualifiedPhn16s71Ec108};
+
         let ctx = HwViewContext::default();
-        let mut v = NativeEcStageEditorView::new(
-            NativeStageFirmwareProfile::OtherOrUnqualified,
-            6800,
-            6400,
-            vec![],
-        );
-        let bounds = DipRect::new(0.0, 0.0, 680.0, v.measure_height_dip(&ctx));
-        let l = v.layout(bounds);
-        click(&mut v, bounds, l.row(11));
-        for r in [l.field(0), l.field(1), l.delay] {
-            assert!(!v.handle_pointer_down(
-                DipPoint::new(r.center_x(), r.center_y()),
-                MouseButton::Left,
-                bounds,
-                &ctx
-            ));
+        let mut partial = factory_stages();
+        partial.pop();
+        let mut oversized = factory_stages();
+        oversized.push(oversized[11]);
+        for mut v in [
+            NativeEcStageEditorView::unavailable(),
+            NativeEcStageEditorView::new(QualifiedPhn16s71Ec108, 6800, 6400, vec![]),
+            NativeEcStageEditorView::new(QualifiedPhn16s71Ec108, 6800, 6400, partial),
+            NativeEcStageEditorView::new(QualifiedPhn16s71Ec108, 6800, 6400, oversized),
+            NativeEcStageEditorView::new(QualifiedPhn16s71Ec108, 0, 6400, factory_stages()),
+            NativeEcStageEditorView::new(OtherOrUnqualified, 6800, 6400, factory_stages()),
+        ] {
+            assert!(!v.has_qualified_table());
+            assert!(!v.set_stage_rpm(1, Some(0), Some(0)));
+            assert!(!v.set_stage_delay_seconds(1, 10));
+            assert!(v.footer(&ctx).buttons[1].state.disabled);
+            let bounds = DipRect::new(0.0, 0.0, 680.0, v.measure_height_dip(&ctx));
+            let l = v.layout(bounds);
+            let save = v.footer(&ctx).action_rects(l.viewport.footer)[1];
+            for r in [save, l.field(4), l.field(5), l.delay] {
+                assert!(!v.handle_pointer_down(
+                    DipPoint::new(r.center_x(), r.center_y()),
+                    MouseButton::Left,
+                    bounds,
+                    &ctx
+                ));
+            }
+            let mut store = UiaTreeStore::new(Default::default(), 1401);
+            v.register_uia(&mut store, &ctx, PxRect::new(0, 0, 680, 600));
+            assert!(!store.get(1411).unwrap().is_enabled);
+            assert!(store.get(1403).is_none());
+            v.click_save();
+            assert!(v.drain_actions().is_empty());
         }
-        assert!(v.drain_actions().is_empty());
+        assert!(NativeEcStageEditorView::unavailable().stages.is_empty());
     }
+
     #[test]
     fn stage_11_ceiling_is_editable_only_on_qualified_phn16s71_ec108_and_protects_structure() {
         let mut qualified = NativeEcStageEditorView::new(
             NativeStageFirmwareProfile::QualifiedPhn16s71Ec108,
             6800,
             6400,
-            Vec::new(),
+            factory_stages(),
         );
         assert_eq!(qualified.spec().width_dip, 680);
-        assert!(!qualified.spec().show_in_taskbar);
+        assert!(qualified.spec().show_in_taskbar);
 
-        // Stage 0 lead-in: thresholds protected, 0 RPM allowed.
-        assert!(!qualified.set_stage_temperatures(0, Some(30), None, None, None));
+        // Stage 0 cannot fall to a lower stage.
+        assert!(qualified.set_stage_temperatures(0, Some(30), None, Some(35), None));
+        assert!(qualified.set_stage_delay_seconds(0, 3));
+        assert!(!qualified.set_stage_temperatures(0, None, Some(10), None, Some(12)));
         assert!(qualified.set_stage_rpm(0, Some(0), Some(0)));
 
         // Stage 11 structural fields ALWAYS protected.
@@ -1159,7 +1616,7 @@ mod tests {
             NativeStageFirmwareProfile::OtherOrUnqualified,
             6800,
             6400,
-            Vec::new(),
+            factory_stages(),
         );
         assert!(!other.set_stage_rpm(11, Some(4000), Some(4000)));
         assert_eq!(other.stages[11].cpu_target_rpm, 6800);
@@ -1238,5 +1695,35 @@ mod tests {
             assert!(row.contains(ctx.tr(StringKey::Native_Transition_Delay)));
             assert!(row.contains(ctx.tr(StringKey::Off)));
         }
+    }
+
+    #[test]
+    fn table_columns_fit_five_digit_rpm_without_clipping_and_unqualified_blocks_keys() {
+        let mut unqualified = NativeEcStageEditorView::new(
+            NativeStageFirmwareProfile::OtherOrUnqualified,
+            6800,
+            6400,
+            factory_stages(),
+        );
+        let ctx = HwViewContext::default();
+        // Disabled/unqualified table must ignore keyboard stage selection.
+        assert!(!unqualified.handle_key_down(0x28, &ctx));
+        assert_eq!(unqualified.selected_index, 0);
+
+        let qualified = NativeEcStageEditorView::new(
+            NativeStageFirmwareProfile::QualifiedPhn16s71Ec108,
+            6800,
+            6400,
+            factory_stages(),
+        );
+        let bounds = DipRect::new(0.0, 0.0, 680.0, qualified.measure_height_dip(&ctx));
+        let layout = qualified.layout(bounds);
+        let row = layout.row(0);
+        let spans = StageLayout::column_spans(row);
+        // CPU RPM (col 3) and GPU RPM (col 6) each have >= 72 DIP for up to 5-digit RPM values,
+        // and all 8 columns fit strictly inside the row with right padding.
+        assert!(spans[3].1 >= 72.0);
+        assert!(spans[6].1 >= 72.0);
+        assert!(spans[7].0 + spans[7].1 <= row.right() - 7.5);
     }
 }

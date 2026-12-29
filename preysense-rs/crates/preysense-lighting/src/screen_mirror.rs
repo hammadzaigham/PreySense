@@ -281,6 +281,10 @@ fn lerp_rgb(a: LightingRgb, b: LightingRgb, t: f64) -> LightingRgb {
 }
 
 /// Native Windows DXGI Desktop Duplication + D3D11 compute shader capture session.
+///
+/// Dynamically loads `d3d11.dll` and `d3dcompiler_47.dll` from `System32` only when
+/// Screen Mirror opens so the main binary carries zero static imports for either DLL
+/// and tray/dashboard startup never maps them when Screen Mirror is inactive.
 #[cfg(windows)]
 pub struct WindowsScreenCapture {
     device: preysense_platform::windows::Win32::Graphics::Direct3D11::ID3D11Device,
@@ -290,9 +294,47 @@ pub struct WindowsScreenCapture {
     readback_tex: preysense_platform::windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
     uav: preysense_platform::windows::Win32::Graphics::Direct3D11::ID3D11UnorderedAccessView,
     shader: Option<preysense_platform::windows::Win32::Graphics::Direct3D11::ID3D11ComputeShader>,
+    shader_linear_scrgb: Option<bool>,
     copy_tex: Option<preysense_platform::windows::Win32::Graphics::Direct3D11::ID3D11Texture2D>,
+    copy_tex_key: Option<(
+        u32,
+        u32,
+        preysense_platform::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT,
+    )>,
     rotation: DisplayRotation,
+    // Keep d3d11.dll loaded until after all COM interfaces above are dropped.
+    _d3d11_lib: preysense_platform::win32::OwnedLibrary,
 }
+
+#[cfg(windows)]
+type D3D11CreateDeviceFn = unsafe extern "system" fn(
+    p_adapter: *mut core::ffi::c_void,
+    driver_type: i32,
+    software: *mut core::ffi::c_void,
+    flags: u32,
+    p_feature_levels: *const i32,
+    feature_levels: u32,
+    sdk_version: u32,
+    pp_device: *mut Option<preysense_platform::windows::Win32::Graphics::Direct3D11::ID3D11Device>,
+    p_feature_level: *mut i32,
+    pp_immediate_context:
+        *mut Option<preysense_platform::windows::Win32::Graphics::Direct3D11::ID3D11DeviceContext>,
+) -> preysense_platform::windows_core::HRESULT;
+
+#[cfg(windows)]
+type D3DCompileFn = unsafe extern "system" fn(
+    p_src_data: *const core::ffi::c_void,
+    src_data_size: usize,
+    p_source_name: *const u8,
+    p_defines: *const core::ffi::c_void,
+    p_include: *mut core::ffi::c_void,
+    p_entrypoint: *const u8,
+    p_target: *const u8,
+    flags1: u32,
+    flags2: u32,
+    pp_code: *mut Option<preysense_platform::windows::Win32::Graphics::Direct3D::ID3DBlob>,
+    pp_error_msgs: *mut Option<preysense_platform::windows::Win32::Graphics::Direct3D::ID3DBlob>,
+) -> preysense_platform::windows_core::HRESULT;
 
 #[cfg(windows)]
 impl fmt::Debug for WindowsScreenCapture {
@@ -307,12 +349,13 @@ impl fmt::Debug for WindowsScreenCapture {
 impl WindowsScreenCapture {
     /// Opens duplication strictly on the adapter driving the primary desktop output (`0,0`).
     pub fn open() -> Result<Self, String> {
+        use preysense_platform::win32::OwnedLibrary;
         use preysense_platform::windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
         use preysense_platform::windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
         use preysense_platform::windows::Win32::Graphics::Direct3D11::{
             D3D11_BIND_UNORDERED_ACCESS, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
             D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
-            D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext,
+            ID3D11Device, ID3D11DeviceContext,
         };
         use preysense_platform::windows::Win32::Graphics::Dxgi::Common::{
             DXGI_FORMAT_R32_UINT, DXGI_MODE_ROTATION_ROTATE90, DXGI_MODE_ROTATION_ROTATE180,
@@ -322,6 +365,16 @@ impl WindowsScreenCapture {
             CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput1,
         };
         use preysense_platform::windows_core::Interface;
+
+        let d3d11_lib = OwnedLibrary::load_system("d3d11.dll")
+            .map_err(|e| format!("LoadLibraryExW(d3d11.dll): {e}"))?;
+        let d3d11_create_addr = d3d11_lib
+            .get_proc_address("D3D11CreateDevice")
+            .ok_or_else(|| "D3D11CreateDevice export not found in d3d11.dll".to_string())?;
+        // SAFETY: `d3d11_create_addr` resolves the documented Windows x64 `D3D11CreateDevice`
+        // entry point from System32 `d3d11.dll`.
+        let d3d11_create_device: D3D11CreateDeviceFn =
+            unsafe { core::mem::transmute(d3d11_create_addr) };
 
         // SAFETY: Standard DXGI factory creation.
         let factory: IDXGIFactory1 =
@@ -360,24 +413,26 @@ impl WindowsScreenCapture {
                 let primary: IDXGIOutput1 = output
                     .cast()
                     .map_err(|e| format!("IDXGIOutput1 cast failed: {e}"))?;
-                let levels = [D3D_FEATURE_LEVEL_11_0];
+                let levels = [D3D_FEATURE_LEVEL_11_0.0];
                 let mut device: Option<ID3D11Device> = None;
                 let mut context: Option<ID3D11DeviceContext> = None;
                 // SAFETY: Create D3D11 device strictly on the adapter owning the primary output.
-                unsafe {
-                    D3D11CreateDevice(
-                        &adapter,
-                        D3D_DRIVER_TYPE_UNKNOWN,
-                        Default::default(),
-                        D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                        Some(&levels),
+                let hr = unsafe {
+                    d3d11_create_device(
+                        adapter.as_raw(),
+                        D3D_DRIVER_TYPE_UNKNOWN.0,
+                        core::ptr::null_mut(),
+                        D3D11_CREATE_DEVICE_BGRA_SUPPORT.0,
+                        levels.as_ptr(),
+                        levels.len() as u32,
                         D3D11_SDK_VERSION,
-                        Some(&mut device),
-                        None,
-                        Some(&mut context),
+                        &mut device,
+                        core::ptr::null_mut(),
+                        &mut context,
                     )
-                }
-                .map_err(|e| format!("D3D11CreateDevice failed: {e}"))?;
+                };
+                hr.ok()
+                    .map_err(|e| format!("D3D11CreateDevice failed: {e}"))?;
                 let device = device.ok_or_else(|| "D3D11 device was null".to_string())?;
                 let context = context.ok_or_else(|| "D3D11 context was null".to_string())?;
 
@@ -433,8 +488,11 @@ impl WindowsScreenCapture {
                     readback_tex,
                     uav,
                     shader: None,
+                    shader_linear_scrgb: None,
                     copy_tex: None,
+                    copy_tex_key: None,
                     rotation,
+                    _d3d11_lib: d3d11_lib,
                 });
             }
         }
@@ -447,29 +505,40 @@ impl WindowsScreenCapture {
         linear_scrgb: bool,
     ) -> Result<preysense_platform::windows::Win32::Graphics::Direct3D11::ID3D11ComputeShader, String>
     {
-        use preysense_platform::windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
-        use preysense_platform::windows_core::PCSTR;
+        use preysense_platform::win32::OwnedLibrary;
+        use preysense_platform::windows::Win32::Graphics::Direct3D::ID3DBlob;
+
+        let compiler_lib = OwnedLibrary::load_system("d3dcompiler_47.dll")
+            .map_err(|e| format!("LoadLibraryExW(d3dcompiler_47.dll): {e}"))?;
+        let d3d_compile_addr = compiler_lib
+            .get_proc_address("D3DCompile")
+            .ok_or_else(|| "D3DCompile export not found in d3dcompiler_47.dll".to_string())?;
+        // SAFETY: `d3d_compile_addr` resolves the documented Windows x64 `D3DCompile`
+        // entry point from System32 `d3dcompiler_47.dll`.
+        let d3d_compile: D3DCompileFn = unsafe { core::mem::transmute(d3d_compile_addr) };
 
         let source = build_compute_shader_hlsl(self.rotation, linear_scrgb);
-        let mut blob = None;
-        let mut err_blob = None;
+        let mut blob: Option<ID3DBlob> = None;
+        let mut err_blob: Option<ID3DBlob> = None;
         // SAFETY: Valid UTF-8/ASCII HLSL source buffer and null-terminated entry/target strings.
         let hr = unsafe {
-            D3DCompile(
+            d3d_compile(
                 source.as_ptr().cast(),
                 source.len(),
-                PCSTR(c"ScreenMirror".as_ptr().cast()),
-                None,
-                None,
-                PCSTR(c"main".as_ptr().cast()),
-                PCSTR(c"cs_5_0".as_ptr().cast()),
+                c"ScreenMirror".as_ptr().cast(),
+                core::ptr::null(),
+                core::ptr::null_mut(),
+                c"main".as_ptr().cast(),
+                c"cs_5_0".as_ptr().cast(),
                 0,
                 0,
                 &mut blob,
-                Some(&mut err_blob),
+                &mut err_blob,
             )
         };
-        if let Err(e) = hr {
+        drop(err_blob);
+        if let Err(e) = hr.ok() {
+            drop(blob);
             return Err(format!("HLSL compile failed: {e}"));
         }
         let blob = blob.ok_or_else(|| "D3DCompile returned null blob".to_string())?;
@@ -479,11 +548,14 @@ impl WindowsScreenCapture {
         };
         let mut shader = None;
         // SAFETY: Valid cs_5_0 bytecode on D3D11.0 device.
-        unsafe {
+        let create_res = unsafe {
             self.device
                 .CreateComputeShader(bytes, None, Some(&mut shader))
-        }
-        .map_err(|e| format!("CreateComputeShader failed: {e}"))?;
+        };
+        // Drop COM blobs before `compiler_lib` unloads `d3dcompiler_47.dll`.
+        drop(blob);
+        drop(compiler_lib);
+        create_res.map_err(|e| format!("CreateComputeShader failed: {e}"))?;
         shader.ok_or_else(|| "CreateComputeShader returned null".to_string())
     }
 }
@@ -542,14 +614,17 @@ impl ScreenCapture for WindowsScreenCapture {
         // SAFETY: Reads texture description from live surface.
         unsafe { texture.GetDesc(&mut desc) };
 
-        if self.shader.is_none() {
-            let shader = self.compile_sampler(desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT)?;
+        let linear_scrgb = desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+        if self.shader.is_none() || self.shader_linear_scrgb != Some(linear_scrgb) {
+            let shader = self.compile_sampler(linear_scrgb)?;
             self.shader = Some(shader);
+            self.shader_linear_scrgb = Some(linear_scrgb);
         }
 
         let srv_source: &ID3D11Texture2D =
             if (desc.BindFlags & (D3D11_BIND_SHADER_RESOURCE.0 as u32)) == 0 {
-                if self.copy_tex.is_none() {
+                let copy_key = (desc.Width, desc.Height, desc.Format);
+                if self.copy_tex.is_none() || self.copy_tex_key != Some(copy_key) {
                     let copy_desc = D3D11_TEXTURE2D_DESC {
                         Width: desc.Width,
                         Height: desc.Height,
@@ -570,6 +645,7 @@ impl ScreenCapture for WindowsScreenCapture {
                     }
                     .map_err(|e| format!("CreateTexture2D copy failed: {e}"))?;
                     self.copy_tex = copy;
+                    self.copy_tex_key = Some(copy_key);
                 }
                 let copy = self.copy_tex.as_ref().expect("copy texture initialized");
                 // SAFETY: Copy desktop surface to shader-readable texture.

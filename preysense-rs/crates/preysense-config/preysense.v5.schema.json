@@ -44,6 +44,16 @@
     },
     "Lighting": {
       "$ref": "#/$defs/LightingSection"
+    },
+    "AdvancedCpuTuning": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/AdvancedCpuTuningSettings"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "$defs": {
@@ -117,7 +127,6 @@
             "Predator",
             "Nord",
             "Mocha",
-            "OledBlack",
             "Obsidian",
             "Ember",
             "Forest",
@@ -420,6 +429,126 @@
       },
       "additionalProperties": false
     },
+    "OverlayDesignOverride": {
+      "type": "object",
+      "properties": {
+        "Theme": {
+          "type": "string",
+          "enum": [
+            "MatchApplication",
+            "Dark",
+            "Light",
+            "Grey",
+            "Predator",
+            "Cyberpunk",
+            "Terminal",
+            "Nord",
+            "Mocha",
+            "Amber",
+            "Ice",
+            "Minimal"
+          ]
+        },
+        "ScalePercent": {
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 200
+        },
+        "BackgroundOpacityPercent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "TextOpacityPercent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "CornerRadiusPixels": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16
+        },
+        "ShowBackgroundShading": {
+          "type": "boolean"
+        },
+        "ShowFps": {
+          "type": "boolean"
+        },
+        "ShowCpuMetrics": {
+          "type": "boolean"
+        },
+        "ShowGpuMetrics": {
+          "type": "boolean"
+        },
+        "ShowHeaders": {
+          "type": "boolean"
+        },
+        "ShowLabels": {
+          "type": "boolean"
+        },
+        "EntryGapPixels": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 24
+        },
+        "PositionHorizontal": {
+          "type": "string",
+          "enum": [
+            "Left",
+            "Center",
+            "Right"
+          ]
+        },
+        "PositionVertical": {
+          "type": "string",
+          "enum": [
+            "Top",
+            "Center",
+            "Bottom"
+          ]
+        },
+        "Orientation": {
+          "type": "string",
+          "enum": [
+            "Horizontal",
+            "Vertical"
+          ]
+        },
+        "Slots": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/OverlaySlot"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "CustomOverlayPreset": {
+      "type": "object",
+      "required": [
+        "Id",
+        "Name",
+        "BasePreset"
+      ],
+      "properties": {
+        "Id": {
+          "type": "string"
+        },
+        "Name": {
+          "type": "string"
+        },
+        "BasePreset": {
+          "type": "string"
+        },
+        "Overrides": {
+          "$ref": "#/$defs/OverlayDesignOverride"
+        }
+      },
+      "additionalProperties": false
+    },
     "OverlayPreferences": {
       "type": "object",
       "properties": {
@@ -522,6 +651,14 @@
           "type": "integer",
           "default": 10
         },
+        "PositionOffsetX": {
+          "type": "integer",
+          "default": 0
+        },
+        "PositionOffsetY": {
+          "type": "integer",
+          "default": 0
+        },
         "Orientation": {
           "type": "string",
           "enum": [
@@ -534,7 +671,7 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 8,
-          "default": 6
+          "default": 8
         },
         "Rows": {
           "type": "integer",
@@ -570,6 +707,24 @@
           "maxItems": 8,
           "items": {
             "$ref": "#/$defs/OverlaySlot"
+          }
+        },
+        "ActivePreset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "PresetOverrides": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/OverlayDesignOverride"
+          }
+        },
+        "CustomPresets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CustomOverlayPreset"
           }
         }
       },
@@ -1160,12 +1315,6 @@
           "minimum": 0,
           "maximum": 126,
           "default": 3
-        },
-        "DecreaseDelaySeconds": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 30,
-          "default": 0
         },
         "SoftwareResponseMode": {
           "type": "string",
@@ -1776,6 +1925,23 @@
           ],
           "format": "date-time"
         },
+        "ApplyWindowsPowerMode": {
+          "type": "boolean",
+          "default": false
+        },
+        "WindowsPowerMode": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "Efficiency",
+            "Balanced",
+            "Performance",
+            "Unchanged",
+            null
+          ]
+        },
         "ApplyFanOverride": {
           "type": "boolean",
           "default": false
@@ -2333,6 +2499,40 @@
         }
       },
       "additionalProperties": true
+    },
+    "CoreRatioSettings": {
+      "type": "object",
+      "required": [
+        "MaxRatio"
+      ],
+      "properties": {
+        "MaxRatio": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 255
+        }
+      },
+      "additionalProperties": false
+    },
+    "AdvancedCpuTuningSettings": {
+      "type": "object",
+      "required": [
+        "PCores"
+      ],
+      "properties": {
+        "PCores": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 16,
+          "patternProperties": {
+            "^([0-9]|1[0-5])$": {
+              "$ref": "#/$defs/CoreRatioSettings"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

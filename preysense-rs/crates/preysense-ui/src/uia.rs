@@ -28,7 +28,7 @@ use preysense_platform::windows::Win32::UI::Accessibility::{
     IToggleProvider, IToggleProvider_Vtbl, IValueProvider, IValueProvider_Vtbl, NavigateDirection,
     NavigateDirection_FirstChild, NavigateDirection_LastChild, NavigateDirection_NextSibling,
     NavigateDirection_Parent, NavigateDirection_PreviousSibling, ProviderOptions,
-    ProviderOptions_ServerSideProvider, ProviderOptions_UseClientCoordinates, ToggleState,
+    ProviderOptions_ServerSideProvider, ToggleState,
     ToggleState_Off, ToggleState_On, UIA_AutomationIdPropertyId, UIA_ButtonControlTypeId,
     UIA_CheckBoxControlTypeId, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId,
     UIA_CustomControlTypeId, UIA_EditControlTypeId, UIA_GroupControlTypeId,
@@ -132,7 +132,10 @@ impl UiaNodeSnapshot {
 
     pub fn supports_pattern(&self, pattern_id: UIA_PATTERN_ID) -> bool {
         if pattern_id == UIA_InvokePatternId {
-            matches!(self.control_type, UiaControlKind::Button)
+            matches!(
+                self.control_type,
+                UiaControlKind::Button | UiaControlKind::ComboBox
+            )
         } else if pattern_id == UIA_TogglePatternId {
             self.toggle_state.is_some()
         } else if pattern_id == UIA_RangeValuePatternId {
@@ -222,6 +225,25 @@ impl UiaTreeStore {
     pub fn clear(&mut self) {
         self.nodes.clear();
         self.focused_id = None;
+    }
+
+    /// A move without a resize need not trigger a paint or a new UIA tree.
+    pub(crate) fn move_to(&mut self, left: i32, top: i32) {
+        let Some(root) = self.nodes.get(&self.root_id) else {
+            return;
+        };
+        let dx = left - root.bounds_screen_px.left;
+        let dy = top - root.bounds_screen_px.top;
+        if dx == 0 && dy == 0 {
+            return;
+        }
+        for node in self.nodes.values_mut() {
+            let rect = &mut node.bounds_screen_px;
+            rect.left += dx;
+            rect.right += dx;
+            rect.top += dy;
+            rect.bottom += dy;
+        }
     }
 
     pub fn set_focus(&mut self, id: Option<u64>) {
@@ -486,13 +508,8 @@ const fn root_unknown_vtbl<const SLOT: usize>() -> IUnknown_Vtbl {
 
 static ROOT_SIMPLE_VTBL: IRawElementProviderSimple_Vtbl = {
     unsafe extern "system" fn options(_this: *mut c_void, out: *mut ProviderOptions) -> HRESULT {
-        // SAFETY: Writes server-side client-coordinate flags to validated `out`.
-        guard_hr(|| unsafe {
-            write_out(
-                out,
-                ProviderOptions_ServerSideProvider | ProviderOptions_UseClientCoordinates,
-            )
-        })
+        // SAFETY: Bounds and ElementProviderFromPoint use physical screen coordinates.
+        guard_hr(|| unsafe { write_out(out, ProviderOptions_ServerSideProvider) })
     }
     unsafe extern "system" fn get_pattern(
         _this: *mut c_void,
@@ -834,13 +851,8 @@ const fn elem_unknown_vtbl<const SLOT: usize>() -> IUnknown_Vtbl {
 
 static ELEM_SIMPLE_VTBL: IRawElementProviderSimple_Vtbl = {
     unsafe extern "system" fn options(_this: *mut c_void, out: *mut ProviderOptions) -> HRESULT {
-        // SAFETY: Writes server-side client-coordinate flags to validated `out`.
-        guard_hr(|| unsafe {
-            write_out(
-                out,
-                ProviderOptions_ServerSideProvider | ProviderOptions_UseClientCoordinates,
-            )
-        })
+        // SAFETY: Child bounds use the same screen coordinates as the root.
+        guard_hr(|| unsafe { write_out(out, ProviderOptions_ServerSideProvider) })
     }
     unsafe extern "system" fn get_pattern(
         this: *mut c_void,
@@ -1493,6 +1505,17 @@ mod tests {
     }
 
     #[test]
+    fn move_repositions_uia_hits_without_rebuilding_the_tree() {
+        let store = sample_store();
+        let mut g = store.lock().unwrap();
+        g.move_to(-1000, 200);
+        assert_eq!(g.hit_test_screen(470.0, 10.0), None);
+        assert_eq!(g.hit_test_screen(-530.0, 210.0), Some(2));
+        g.move_to(45, 80);
+        assert_eq!(g.hit_test_screen(145.0, 195.0), Some(3));
+    }
+
+    #[test]
     fn uia_tree_navigation_and_screen_hit_testing() {
         let store = sample_store();
         let g = store.lock().unwrap();
@@ -1523,10 +1546,12 @@ mod tests {
         let root_frag: IRawElementProviderFragmentRoot = root_simple.cast().unwrap();
         // SAFETY: Exercising our live in-process UIA COM provider vtables.
         unsafe {
+            assert_eq!(root_simple.ProviderOptions().unwrap(), ProviderOptions_ServerSideProvider);
             let name = root_simple.GetPropertyValue(UIA_NamePropertyId).unwrap();
             assert_eq!(name.to_string(), "PreySense");
             let child = root_frag.ElementProviderFromPoint(100.0, 115.0).unwrap();
             let child_simple: IRawElementProviderSimple = child.cast().unwrap();
+            assert_eq!(child_simple.ProviderOptions().unwrap(), ProviderOptions_ServerSideProvider);
             let auto_id = child_simple
                 .GetPropertyValue(UIA_AutomationIdPropertyId)
                 .unwrap();

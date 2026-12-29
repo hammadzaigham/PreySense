@@ -112,12 +112,21 @@ impl LightBarTransform {
             0.0
         };
         let target_w = LIGHT_BAR_MAX_TARGET_WIDTH.min((bw - LIGHT_BAR_HORIZONTAL_PADDING).max(1.0));
-        let scale = (target_w / svg_w).max(0.001);
+        let scale_w = target_w / svg_w;
+        let scale = if svg_h > 0.0 && bh > 0.0 {
+            let max_h = (bh - 8.0).max(1.0);
+            scale_w.min(max_h / svg_h)
+        } else {
+            scale_w
+        }
+        .max(0.001);
         let draw_width = svg_w * scale;
         let draw_height = svg_h * scale;
+        let max_offset = ((bh - draw_height) * 0.5).max(0.0);
+        let vert_offset = LIGHT_BAR_VERTICAL_OFFSET.min(max_offset);
         Self {
             origin_x: bx + (bw - draw_width) * 0.5,
-            origin_y: by + (bh - draw_height) * 0.5 + LIGHT_BAR_VERTICAL_OFFSET,
+            origin_y: by + (bh - draw_height) * 0.5 + vert_offset,
             scale,
             draw_width,
             draw_height,

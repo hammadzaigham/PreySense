@@ -289,6 +289,9 @@
   <data name="GPU_power_limit_control_is_unavailable" xml:space="preserve">
     <value>GPU power limit control is unavailable.</value>
   </data>
+  <data name="GPU_power_limit_control_is_unavailable_on_battery" xml:space="preserve">
+    <value>GPU power limit control is unavailable on battery power.</value>
+  </data>
   <data name="Game_Configuration" xml:space="preserve">
     <value>Game Configuration</value>
   </data>
@@ -495,6 +498,15 @@
   </data>
   <data name="Overlay_Metric_Slots" xml:space="preserve">
     <value>Overlay Metric Slots</value>
+  </data>
+  <data name="Overlay_Position" xml:space="preserve">
+    <value>Position</value>
+  </data>
+  <data name="Overlay_Offset_X" xml:space="preserve">
+    <value>X Offset (px)</value>
+  </data>
+  <data name="Overlay_Offset_Y" xml:space="preserve">
+    <value>Y Offset (px)</value>
   </data>
   <data name="Overlay_Settings" xml:space="preserve">
     <value>Overlay Settings</value>
@@ -1398,15 +1410,25 @@
     <value>Switch to iGPU Only?</value>
   </data>
   <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
-    <value>Switching to iGPU Only disables the NVIDIA GPU to reduce power consumption.
-
-You can re-enable it at any time by selecting Auto. No restart is required.</value>
+    <value>Switching to iGPU Only disables the NVIDIA GPU.</value>
   </data>
   <data name="GpuMode_ActiveAppsWarningTitle" xml:space="preserve">
     <value>Active NVIDIA GPU Applications</value>
   </data>
   <data name="GpuMode_ActiveAppsWarningNotice" xml:space="preserve">
     <value>The following applications may be interrupted:</value>
+  </data>
+  <data name="GpuMode_RestartAuto" xml:space="preserve">
+    <value>Switch to Auto and restart now?</value>
+  </data>
+  <data name="GpuMode_RestartDgpuOnly" xml:space="preserve">
+    <value>Switch to dGPU Only and restart now?</value>
+  </data>
+  <data name="GpuMode_ApplyAndRestart" xml:space="preserve">
+    <value>Apply and restart now</value>
+  </data>
+  <data name="GpuMode_SwitchFailed" xml:space="preserve">
+    <value>PreySense could not confirm the GPU mode change. Check the active display and try again.</value>
   </data>
   <data name="Switch" xml:space="preserve">
     <value>Switch</value>
@@ -1778,6 +1800,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Confirm that the connected AC adapter is rated for at least {0} W before applying this nominal preset.</value>
   </data>
   <data name="Windows_Power_Mode" xml:space="preserve"><value>Windows Power Mode</value></data>
+  <data name="Game_Override_Windows_Power_Mode" xml:space="preserve"><value>Override Windows Power Mode</value></data>
   <data name="Windows_Power_Efficiency" xml:space="preserve"><value>Best Power Efficiency</value></data>
   <data name="Windows_Power_Performance" xml:space="preserve"><value>Best Performance</value></data>
   <data name="Battery_Live_Information" xml:space="preserve"><value>Live Battery Information</value></data>
@@ -2027,6 +2050,9 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="CPU_Thermal_Limit" xml:space="preserve">
     <value>CPU Thermal Limit [PROCHOT]</value>
   </data>
+  <data name="CPU_Thermal_Limit_Title" xml:space="preserve">
+    <value>CPU Thermal Limit</value>
+  </data>
   <data name="CPU_Thermal_Limit_Target" xml:space="preserve">
     <value>PROCHOT</value>
   </data>
@@ -2034,7 +2060,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>PROCHOT: {0}</value>
   </data>
   <data name="CPU_Thermal_Limit_Tj_Max_0" xml:space="preserve">
-    <value>Tj-Max: {0}</value>
+    <value>Tj-Max {0}</value>
   </data>
   <data name="CPU_Thermal_Limit_Read_Only" xml:space="preserve">
     <value>The CPU thermal limit is read-only on this firmware.</value>
@@ -2316,7 +2342,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>One Frame per Beat</value>
   </data>
   <data name="Lighting_Anim_Loop_Seconds_0" xml:space="preserve">
-    <value>{0:0.##} s loop</value>
+    <value>{0:0.##} s Loop</value>
   </data>
   <data name="Lighting_Anim_Load_Failed_0" xml:space="preserve">
     <value>Could not read animation '{0}'.</value>
@@ -2661,10 +2687,10 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Twinkling Stars</value>
   </data>
   <data name="Lighting_Fx_wave" xml:space="preserve">
-    <value>Colour Wave</value>
+    <value>Color Wave</value>
   </data>
   <data name="Lighting_Fx_nitro_drift" xml:space="preserve">
-    <value>Colour Drift</value>
+    <value>Color Drift</value>
   </data>
   <data name="Lighting_Fx_nitro_sweep" xml:space="preserve">
     <value>Two-Tone Sweep</value>
@@ -2688,7 +2714,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Breathing Wave</value>
   </data>
   <data name="Lighting_Fx_nitro_chase" xml:space="preserve">
-    <value>Colour Chase</value>
+    <value>Color Chase</value>
   </data>
   <data name="Lighting_Fx_nitro_pastel" xml:space="preserve">
     <value>Pastel Dream</value>
@@ -2721,7 +2747,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Music Zones</value>
   </data>
   <data name="Lighting_Fx_nitro_beat" xml:space="preserve">
-    <value>Beat Colour</value>
+    <value>Beat Color</value>
   </data>
   <data name="Lighting_Fx_nitro_music_meter" xml:space="preserve">
     <value>Level Meter</value>
@@ -2793,7 +2819,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Candy Cane</value>
   </data>
   <data name="Lighting_Fx_cel_colour_festival" xml:space="preserve">
-    <value>Colour Festival</value>
+    <value>Color Festival</value>
   </data>
   <data name="Lighting_Fx_cel_diyas" xml:space="preserve">
     <value>Diyas</value>
@@ -2847,10 +2873,10 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Mirrored Spectrum</value>
   </data>
   <data name="Lighting_Fx_mus_mood" xml:space="preserve">
-    <value>Mood Colour</value>
+    <value>Mood Color</value>
   </data>
   <data name="Lighting_Fx_mus_row_eq" xml:space="preserve">
-    <value>Row Equaliser</value>
+    <value>Row Equalizer</value>
   </data>
   <data name="Lighting_Fx_mus_spectrogram" xml:space="preserve">
     <value>Spectrogram</value>
@@ -3085,5 +3111,75 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Lighting_Fx_typing_splash" xml:space="preserve">
     <value>Splash</value>
+  </data>
+  <data name="Confirmation_Notice" xml:space="preserve">
+    <value>Notice</value>
+  </data>
+  <data name="Confirmation_Warning_Items" xml:space="preserve">
+    <value>Warning items</value>
+  </data>
+  <data name="Diag_Configured_Adapter_Limit" xml:space="preserve">
+    <value>Configured Adapter Limit</value>
+  </data>
+  <data name="Diag_Configured_Brightness" xml:space="preserve">
+    <value>Configured Brightness</value>
+  </data>
+  <data name="Diag_Cpu_Boost_Policy" xml:space="preserve">
+    <value>CPU Boost Policy</value>
+  </data>
+  <data name="Diag_Ec_Brightness" xml:space="preserve">
+    <value>EC Brightness</value>
+  </data>
+  <data name="Diag_Ec_Requested" xml:space="preserve">
+    <value>EC Requested</value>
+  </data>
+  <data name="Hotkey_Already_Assigned_Format" xml:space="preserve">
+    <value>Shortcut {0} is already assigned to {1}.</value>
+  </data>
+  <data name="Hotkey_Invalid_Combination" xml:space="preserve">
+    <value>Invalid shortcut combination (F12, Win+G, or Shift-only text keys are reserved).</value>
+  </data>
+  <data name="Hotkey_Key_Chord_Format" xml:space="preserve">
+    <value>{0} Key + {1}</value>
+  </data>
+  <data name="Hotkey_Key_Format" xml:space="preserve">
+    <value>{0} Key</value>
+  </data>
+  <data name="Hotkey_Predator_Chord_Swapped" xml:space="preserve">
+    <value>Updated Predator chord (conflicting key swapped).</value>
+  </data>
+  <data name="Hotkey_Predator_Key_Unsupported" xml:space="preserve">
+    <value>Unsupported Predator chord key.</value>
+  </data>
+  <data name="Lighting_Brightness" xml:space="preserve">
+    <value>Lighting Brightness</value>
+  </data>
+  <data name="Lighting_Fn_Brightness_Sync" xml:space="preserve">
+    <value>Fn Brightness Sync</value>
+  </data>
+  <data name="Personalization_Backdrop_Fallback" xml:space="preserve">
+    <value>Acrylic/Mica requires Windows 11 22H2+ (build 22621+). Using solid fallback.</value>
+  </data>
+  <data name="Personalization_Boot" xml:space="preserve">
+    <value>Boot</value>
+  </data>
+  <data name="Personalization_Boot_Animation_Sound" xml:space="preserve">
+    <value>Boot Animation &amp; Startup Sound</value>
+  </data>
+  <data name="Personalization_Boot_Logo" xml:space="preserve">
+    <value>Boot Logo</value>
+  </data>
+  <data name="Personalization_Boot_Logo_Tooltip_Format" xml:space="preserve">
+    <value>JPEG or GIF, up to {0} × {1} px
+Max 35 MB, under 32-bit color</value>
+  </data>
+  <data name="Personalization_Window_Backdrop" xml:space="preserve">
+    <value>Window Backdrop</value>
+  </data>
+  <data name="Theme_Low_Contrast_Warning" xml:space="preserve">
+    <value>Low contrast between text and surface colors.</value>
+  </data>
+  <data name="Working_Directory_Default_Placeholder" xml:space="preserve">
+    <value>Default (executable folder)</value>
   </data>
 </root>

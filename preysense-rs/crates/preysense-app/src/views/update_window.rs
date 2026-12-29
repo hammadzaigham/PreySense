@@ -4,7 +4,7 @@
 //! - Status & progress bar card.
 //! - Release notes rendered from `markdown_notes::parse_release_notes` blocks
 //!   (clickable HTTPS links ONLY; non-HTTPS / `javascript:` dropped completely).
-//! - Check / Download / Install / Skip / Later / Retry / Cancel actions.
+//! - Check / Download / Install / Later / Retry / Cancel actions.
 
 use preysense_core::updater::UpdateState;
 use preysense_i18n::StringKey;
@@ -19,7 +19,10 @@ use preysense_ui::theme::{RadiiTokens, SpacingTokens, TypographyTokens};
 use preysense_ui::window::MouseButton;
 
 use crate::markdown_notes::{MarkdownBlock, MarkdownInline, parse_release_notes};
-use crate::update_policy::{RELEASES_URL, UpdateReleaseInfo, is_trusted_github_url};
+use crate::update_policy::{
+    RELEASES_URL, UpdateError, UpdateReleaseInfo, civil_from_days, display_version,
+    is_trusted_github_url, parse_timestamp,
+};
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
@@ -45,6 +48,8 @@ pub struct UpdateSnapshot {
     pub speed_bytes_per_sec: f64,
     pub eta_seconds: Option<u64>,
     pub error_message: Option<String>,
+    /// Typed failure localized at render time; takes precedence over `error_message`.
+    pub error: Option<UpdateError>,
 }
 
 impl Default for UpdateSnapshot {
@@ -58,6 +63,7 @@ impl Default for UpdateSnapshot {
             speed_bytes_per_sec: 0.0,
             eta_seconds: None,
             error_message: None,
+            error: None,
         }
     }
 }
@@ -80,7 +86,6 @@ struct UpdateLayout {
     progress_card: Option<DipRect>,
     progress_bar_rect: DipRect,
     secondary_rect: Option<DipRect>,
-    skip_rect: Option<DipRect>,
     primary_rect: Option<DipRect>,
 }
 
@@ -88,6 +93,11 @@ struct UpdateLayout {
 pub struct UpdateWindowView {
     pub snapshot: UpdateSnapshot,
     parsed_blocks: Vec<MarkdownBlock>,
+    notes_source: Option<String>,
+    notes_text: String,
+    notes_links: Vec<(String, String)>,
+    #[cfg(test)]
+    notes_render_count: usize,
     scroll: ScrollViewState,
     hovered_id: Option<String>,
     pressed_id: Option<String>,
@@ -101,26 +111,36 @@ impl Default for UpdateWindowView {
 
 impl UpdateWindowView {
     pub fn new(snapshot: UpdateSnapshot) -> Self {
-        let parsed_blocks = snapshot
-            .release
-            .as_ref()
-            .map(|r| parse_release_notes(Some(&r.release_notes)))
-            .unwrap_or_default();
-        Self {
-            snapshot,
-            parsed_blocks,
+        let mut view = Self {
+            snapshot: UpdateSnapshot::default(),
+            parsed_blocks: Vec::new(),
+            notes_source: None,
+            notes_text: String::new(),
+            notes_links: Vec::new(),
+            #[cfg(test)]
+            notes_render_count: 0,
             scroll: ScrollViewState::default(),
             hovered_id: None,
             pressed_id: None,
-        }
+        };
+        view.set_snapshot(snapshot);
+        view
     }
 
     pub fn set_snapshot(&mut self, snapshot: UpdateSnapshot) {
-        self.parsed_blocks = snapshot
-            .release
-            .as_ref()
-            .map(|r| parse_release_notes(Some(&r.release_notes)))
-            .unwrap_or_default();
+        let notes = snapshot.release.as_ref().map(|r| r.release_notes.as_str());
+        if notes != self.notes_source.as_deref() {
+            self.notes_source = notes.map(ToOwned::to_owned);
+            self.parsed_blocks = notes
+                .map(|n| parse_release_notes(Some(n)))
+                .unwrap_or_default();
+            self.notes_text = render_blocks_text(&self.parsed_blocks);
+            self.notes_links = self.safe_links();
+            #[cfg(test)]
+            if notes.is_some() {
+                self.notes_render_count += 1;
+            }
+        }
         self.snapshot = snapshot;
     }
 
@@ -182,6 +202,13 @@ impl UpdateWindowView {
             .filter(|&total| self.snapshot.state == UpdateState::Downloading && total > 0)
     }
 
+    fn error_text(&self, ctx: &ViewContext) -> Option<String> {
+        self.snapshot
+            .error
+            .map(|e| e.localize(ctx.locale))
+            .or_else(|| self.snapshot.error_message.clone())
+    }
+
     fn status_copy(&self, ctx: &ViewContext) -> (&'static str, &'static str, String) {
         match self.snapshot.state {
             UpdateState::Idle | UpdateState::Checking => (
@@ -192,7 +219,7 @@ impl UpdateWindowView {
             UpdateState::UpToDate => (
                 "Lucide.Check",
                 ctx.tr(StringKey::Update_Up_To_Date),
-                self.snapshot.current_version.clone(),
+                display_version(&self.snapshot.current_version),
             ),
             UpdateState::UpdateAvailable => (
                 "Lucide.Download",
@@ -213,11 +240,18 @@ impl UpdateWindowView {
                 ctx.tr(StringKey::Update_Verifying),
                 ctx.tr(StringKey::Update_Verifying_Subtitle).to_string(),
             ),
-            UpdateState::ReadyToInstall | UpdateState::Installing => (
-                "Lucide.Check",
-                ctx.tr(StringKey::Update_Ready),
-                ctx.tr(StringKey::Update_Ready_Subtitle).to_string(),
-            ),
+            UpdateState::ReadyToInstall | UpdateState::Installing => match self.error_text(ctx) {
+                Some(error) => (
+                    "Lucide.TriangleAlert",
+                    ctx.tr(StringKey::Update_Failed),
+                    error,
+                ),
+                None => (
+                    "Lucide.Check",
+                    ctx.tr(StringKey::Update_Ready),
+                    ctx.tr(StringKey::Update_Ready_Subtitle).to_string(),
+                ),
+            },
             UpdateState::Cancelled => (
                 "Lucide.X",
                 ctx.tr(StringKey::Update_Cancelled),
@@ -226,40 +260,117 @@ impl UpdateWindowView {
             UpdateState::Failed => (
                 "Lucide.TriangleAlert",
                 ctx.tr(StringKey::Update_Failed),
-                self.snapshot
-                    .error_message
-                    .clone()
+                self.error_text(ctx)
                     .unwrap_or_else(|| ctx.tr(StringKey::Update_Error_Generic).to_string()),
             ),
         }
     }
 
-    fn footer_labels(&self, ctx: &ViewContext) -> (Option<String>, Option<String>, Option<String>) {
-        // (secondary, skip, primary)
+    fn footer_labels(&self, ctx: &ViewContext) -> (Option<String>, Option<String>) {
+        // (secondary, primary)
+        let label = |key| Some(ctx.tr(key).to_string());
         match self.snapshot.state {
             UpdateState::Idle | UpdateState::Checking | UpdateState::Downloading => {
-                (Some(ctx.tr(StringKey::Cancel).to_string()), None, None)
+                (label(StringKey::Cancel), None)
             }
-            UpdateState::UpToDate => (
-                None,
-                None,
-                Some(ctx.tr(StringKey::Update_Check_Again).to_string()),
-            ),
-            UpdateState::UpdateAvailable => (
-                Some(ctx.tr(StringKey::Later).to_string()),
-                Some("Skip".to_string()),
-                Some(ctx.tr(StringKey::Update_Now).to_string()),
-            ),
-            UpdateState::Verifying | UpdateState::Installing => (None, None, None),
+            UpdateState::UpToDate => (None, label(StringKey::Update_Check_Again)),
+            UpdateState::UpdateAvailable => (label(StringKey::Later), label(StringKey::Update_Now)),
+            UpdateState::Verifying | UpdateState::Installing => (None, None),
             UpdateState::ReadyToInstall => (
-                Some(ctx.tr(StringKey::Later).to_string()),
-                None,
-                Some(ctx.tr(StringKey::Update_Restart_Install).to_string()),
+                label(StringKey::Later),
+                label(StringKey::Update_Restart_Install),
             ),
-            UpdateState::Cancelled | UpdateState::Failed => {
-                (None, None, Some(ctx.tr(StringKey::Retry).to_string()))
-            }
+            UpdateState::Cancelled | UpdateState::Failed => (None, label(StringKey::Retry)),
         }
+    }
+
+    fn meta_text(&self, rel: &UpdateReleaseInfo, ctx: &ViewContext) -> String {
+        let mut meta = format!(
+            "{}  →  v{}",
+            display_version(&self.snapshot.current_version),
+            rel.version.format_display()
+        );
+        if let Some(bytes) = rel.asset_size_bytes.filter(|&b| b > 0) {
+            meta.push_str("  ·  ");
+            meta.push_str(&Self::format_bytes(bytes));
+        }
+        if let Some(date) = rel
+            .published_at
+            .as_deref()
+            .and_then(parse_timestamp)
+            .and_then(|ts| format_local_short_date(ts, ctx.locale.code()))
+        {
+            meta.push_str("  ·  ");
+            meta.push_str(&date);
+        }
+        meta
+    }
+
+    fn progress_text(&self) -> (String, String) {
+        let received = self.snapshot.bytes_received;
+        let left = match self.download_total() {
+            Some(total) => {
+                let pct = (received as f64 * 100.0 / total as f64).clamp(0.0, 100.0);
+                format!(
+                    "{} / {} ({pct:.0}%)",
+                    Self::format_bytes(received),
+                    Self::format_bytes(total)
+                )
+            }
+            None => Self::format_bytes(received),
+        };
+        let mut right = Vec::new();
+        if self.snapshot.speed_bytes_per_sec > 1024.0 {
+            right.push(format!(
+                "{}/s",
+                Self::format_bytes(self.snapshot.speed_bytes_per_sec as u64)
+            ));
+        }
+        if let Some(eta) = self.snapshot.eta_seconds.filter(|&s| s >= 1) {
+            right.push(format!("{eta}s"));
+        }
+        (left, right.join(" · "))
+    }
+
+    fn action_for(&self, id: &str, links: &[UpdateLinkTarget]) -> Vec<ViewAction> {
+        if id == "BtnClose" {
+            return vec![ViewAction::CloseWindow(WindowSurfaceId::Update)];
+        }
+        if id == "Update.BtnViewFullNotes" {
+            let url = self
+                .snapshot
+                .release
+                .as_ref()
+                .map(|r| r.html_url.as_str())
+                .unwrap_or(RELEASES_URL);
+            if is_trusted_github_url(url) {
+                return vec![ViewAction::OpenTrustedHttpsUrl(url.to_string())];
+            }
+            return Vec::new();
+        }
+        if let Some(rest) = id.strip_prefix("Update.Link.")
+            && let Ok(idx) = rest.parse::<usize>()
+            && let Some(link) = links.get(idx)
+            && is_safe_https_url(&link.url)
+        {
+            return vec![ViewAction::OpenTrustedHttpsUrl(link.url.clone())];
+        }
+        if id == "Update.SecondaryAction" {
+            return match self.snapshot.state {
+                UpdateState::Checking | UpdateState::Downloading => vec![ViewAction::UpdateCancel],
+                _ => vec![ViewAction::UpdateLater],
+            };
+        }
+        if id == "Update.PrimaryAction" {
+            return match self.snapshot.state {
+                UpdateState::UpToDate | UpdateState::Failed => vec![ViewAction::UpdateCheckNow],
+                UpdateState::UpdateAvailable => vec![ViewAction::UpdateDownload],
+                UpdateState::Cancelled => vec![ViewAction::UpdateRetry],
+                UpdateState::ReadyToInstall => vec![ViewAction::UpdateInstallAndRestart],
+                _ => Vec::new(),
+            };
+        }
+        Vec::new()
     }
 
     fn compute_layout(
@@ -295,13 +406,13 @@ impl UpdateWindowView {
             estimate_wrapped_lines(&detail, status_w, 7.2) as f32 * 20.0
         };
         let status_h = cp * 2.0 + 22.0 + detail_h + if show_meta { 22.0 } else { 0.0 };
-        let notes_text = render_blocks_text(&self.parsed_blocks);
-        let notes_text_h = if notes_text.trim().is_empty() {
+        let notes_text = &self.notes_text;
+        let notes_text_h = if !show_notes || notes_text.trim().is_empty() {
             0.0
         } else {
-            estimate_wrapped_lines(&notes_text, inner_w, 6.8) as f32 * 18.0
+            estimate_wrapped_lines(notes_text, inner_w, 6.8) as f32 * 18.0
         };
-        let links = self.safe_links();
+        let links = &self.notes_links;
         let links_h = if links.is_empty() {
             0.0
         } else {
@@ -321,7 +432,7 @@ impl UpdateWindowView {
         };
         let progress_h = if show_progress {
             cp * 2.0
-                + if self.download_total().is_some() {
+                + if self.snapshot.state == UpdateState::Downloading {
                     30.0
                 } else {
                     6.0
@@ -339,10 +450,8 @@ impl UpdateWindowView {
         }
         content_height += 10.0;
 
-        let (sec_lbl, skip_lbl, pri_lbl) = self.footer_labels(ctx);
-        let btn_count = usize::from(sec_lbl.is_some())
-            + usize::from(skip_lbl.is_some())
-            + usize::from(pri_lbl.is_some());
+        let (sec_lbl, pri_lbl) = self.footer_labels(ctx);
+        let btn_count = usize::from(sec_lbl.is_some()) + usize::from(pri_lbl.is_some());
         let has_footer = btn_count > 0;
         let footer_h = if has_footer {
             WindowFooterSurface::desired_height() + SpacingTokens::WINDOW_FOOTER_MARGIN.vertical()
@@ -391,10 +500,10 @@ impl UpdateWindowView {
                 notes_text_h,
             );
             let mut lrs = Vec::with_capacity(links.len());
-            for (i, (label, url)) in links.into_iter().enumerate() {
+            for (i, (label, url)) in links.iter().enumerate() {
                 lrs.push(UpdateLinkTarget {
-                    label,
-                    url,
+                    label: label.clone(),
+                    url: url.clone(),
                     rect: DipRect::new(nc.x + cp, nb.bottom() + i as f32 * 24.0, inner_w, 22.0),
                 });
             }
@@ -419,7 +528,7 @@ impl UpdateWindowView {
             (None, DipRect::ZERO)
         };
 
-        let (secondary_rect, skip_rect, primary_rect) = if let Some(fr) = footer_rect {
+        let (secondary_rect, primary_rect) = if let Some(fr) = footer_rect {
             let footer = WindowFooterSurface {
                 buttons: (0..btn_count)
                     .map(|_| Button::new("", ButtonVariant::Standard))
@@ -432,15 +541,10 @@ impl UpdateWindowView {
                 idx += 1;
                 r
             });
-            let sk = skip_lbl.map(|_| {
-                let r = rects[idx];
-                idx += 1;
-                r
-            });
             let pr = pri_lbl.map(|_| rects[idx]);
-            (sr, sk, pr)
+            (sr, pr)
         } else {
-            (None, None, None)
+            (None, None)
         };
 
         (
@@ -462,11 +566,61 @@ impl UpdateWindowView {
                 progress_card,
                 progress_bar_rect,
                 secondary_rect,
-                skip_rect,
                 primary_rect,
             },
         )
     }
+}
+
+/// Formats a Unix timestamp as a short date in the local time zone.
+fn format_local_short_date(unix_secs: i64, locale: &str) -> Option<String> {
+    use preysense_platform::windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use preysense_platform::windows::Win32::Globalization::{DATE_SHORTDATE, GetDateFormatEx};
+    use preysense_platform::windows::Win32::Storage::FileSystem::FileTimeToLocalFileTime;
+    use preysense_platform::windows_core::{HSTRING, PCWSTR};
+
+    const UNIX_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
+    let ticks = unix_secs
+        .checked_mul(10_000_000)?
+        .checked_add(UNIX_EPOCH_TICKS)?;
+    if ticks < 0 {
+        return None;
+    }
+    let utc = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let mut local = FILETIME::default();
+    // SAFETY: Both pointers refer to valid `FILETIME` values for this call.
+    unsafe { FileTimeToLocalFileTime(&utc, &mut local) }.ok()?;
+    let local_ticks = (i64::from(local.dwHighDateTime) << 32) | i64::from(local.dwLowDateTime);
+    let local_secs = (local_ticks - UNIX_EPOCH_TICKS).div_euclid(10_000_000);
+    let (year, month, day) = civil_from_days(local_secs.div_euclid(86_400));
+    let date = SYSTEMTIME {
+        wYear: u16::try_from(year).ok()?,
+        wMonth: month as u16,
+        wDay: day as u16,
+        ..SYSTEMTIME::default()
+    };
+    let locale_w = HSTRING::from(locale);
+    let mut buf = [0u16; 80];
+    // SAFETY: `locale_w` and `date` are valid and `buf` is a writable UTF-16 buffer.
+    let len = unsafe {
+        GetDateFormatEx(
+            PCWSTR(locale_w.as_ptr()),
+            DATE_SHORTDATE,
+            Some(&date),
+            PCWSTR::null(),
+            Some(&mut buf),
+            PCWSTR::null(),
+        )
+    };
+    if len <= 1 {
+        return Some(format!("{year:04}-{month:02}-{day:02}"));
+    }
+    Some(String::from_utf16_lossy(
+        &buf[..(len as usize - 1).min(buf.len())],
+    ))
 }
 
 fn is_safe_https_url(url: &str) -> bool {
@@ -589,23 +743,13 @@ impl NativeView for UpdateWindowView {
         }
 
         frame.clip_content_controls(l.scroll_viewport);
-        let (sec_lbl, skip_lbl, pri_lbl) = self.footer_labels(ctx);
+        let (sec_lbl, pri_lbl) = self.footer_labels(ctx);
         if let (Some(sr), Some(lbl)) = (l.secondary_rect, sec_lbl) {
             frame.controls.push(ControlRecord::button(
                 id,
                 "Update.SecondaryAction",
                 lbl,
                 sr,
-                true,
-            ));
-            id += 1;
-        }
-        if let (Some(skr), Some(lbl)) = (l.skip_rect, skip_lbl) {
-            frame.controls.push(ControlRecord::button(
-                id,
-                "Update.SkipAction",
-                lbl,
-                skr,
                 true,
             ));
             id += 1;
@@ -643,7 +787,14 @@ impl NativeView for UpdateWindowView {
         // Status card
         canvas.fill_rounded_rect(l.status_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
         let icon_color = match self.snapshot.state {
-            UpdateState::UpToDate | UpdateState::ReadyToInstall => ctx.theme.success_text,
+            UpdateState::ReadyToInstall
+                if self.snapshot.error.is_some() || self.snapshot.error_message.is_some() =>
+            {
+                ctx.theme.warning_text
+            }
+            UpdateState::UpToDate | UpdateState::ReadyToInstall | UpdateState::Installing => {
+                ctx.theme.success_text
+            }
             UpdateState::Failed => ctx.theme.warning_text,
             UpdateState::Cancelled => ctx.theme.text_secondary,
             _ => ctx.theme.accent,
@@ -684,21 +835,15 @@ impl NativeView for UpdateWindowView {
             )?;
         }
         if let (Some(mr), Some(rel)) = (l.meta_rect, self.snapshot.release.as_ref()) {
-            let meta = format!(
-                "{}  →  v{}{}",
-                self.snapshot.current_version,
-                rel.version.format_display(),
-                rel.asset_size_bytes
-                    .map(|b| format!("  ·  {}", Self::format_bytes(b)))
-                    .unwrap_or_default()
-            );
+            let meta = self.meta_text(rel, ctx);
             let m_fmt = TextFormatKey::new(
                 TypographyTokens::FONT_FAMILY,
                 TypographyTokens::FONT_SIZE_CONTROL,
                 TextWeight::SemiBold,
                 ctx.locale.code(),
             )
-            .with_tabular(true);
+            .with_tabular(true)
+            .with_ellipsis(true);
             canvas.draw_text(&meta, mr, &m_fmt, ctx.theme.accent, None)?;
         }
 
@@ -727,6 +872,8 @@ impl NativeView for UpdateWindowView {
             )
             .with_align(TextAlign::Trailing, VerticalAlign::Center)
             .with_ellipsis(true);
+            let view_full_hovered =
+                self.hovered_id.as_deref() == Some("Update.BtnViewFullNotes");
             canvas.draw_text(
                 ctx.tr(StringKey::Update_View_Full_Notes),
                 l.view_full_btn,
@@ -734,11 +881,22 @@ impl NativeView for UpdateWindowView {
                 ctx.theme.accent,
                 None,
             )?;
+            if view_full_hovered {
+                canvas.fill_rect(
+                    DipRect::new(
+                        l.view_full_btn.x,
+                        l.view_full_btn.bottom() - 2.0,
+                        l.view_full_btn.width,
+                        1.0,
+                    ),
+                    ctx.theme.accent,
+                )?;
+            }
             if !l.notes_body.is_empty() {
                 draw_wrapped_text(
                     canvas,
                     l.notes_body,
-                    &render_blocks_text(&self.parsed_blocks),
+                    &self.notes_text,
                     TypographyTokens::FONT_SIZE_BODY,
                     TextWeight::Normal,
                     ctx.theme.text_primary,
@@ -753,14 +911,32 @@ impl NativeView for UpdateWindowView {
             )
             .with_align(TextAlign::Leading, VerticalAlign::Center)
             .with_ellipsis(true);
-            for link in &l.link_rects {
+            for (i, link) in l.link_rects.iter().enumerate() {
+                let hovered = self
+                    .hovered_id
+                    .as_deref()
+                    .and_then(|id| id.strip_prefix("Update.Link."))
+                    .and_then(|rest| rest.parse::<usize>().ok())
+                    == Some(i);
+                let color = ctx.theme.accent;
                 canvas.draw_text(
                     &format!("↗ {}", link.label),
                     link.rect,
                     &row_link_fmt,
-                    ctx.theme.accent,
+                    color,
                     None,
                 )?;
+                if hovered {
+                    canvas.fill_rect(
+                        DipRect::new(
+                            link.rect.x,
+                            link.rect.bottom() - 2.0,
+                            link.rect.width,
+                            1.0,
+                        ),
+                        color,
+                    )?;
+                }
             }
         }
 
@@ -782,32 +958,44 @@ impl NativeView for UpdateWindowView {
                 3.0,
                 ctx.theme.accent,
             )?;
-            if let Some(total) = self.download_total() {
-                let left_txt = format!(
-                    "{} / {} ({:.0}%)",
-                    Self::format_bytes(self.snapshot.bytes_received),
-                    Self::format_bytes(total),
-                    frac * 100.0
-                );
+            if self.snapshot.state == UpdateState::Downloading {
+                let (left_txt, right_txt) = self.progress_text();
                 let p_fmt = TextFormatKey::new(
                     TypographyTokens::FONT_FAMILY,
                     TypographyTokens::FONT_SIZE_CAPTION,
                     TextWeight::Normal,
                     ctx.locale.code(),
                 )
-                .with_tabular(true);
+                .with_tabular(true)
+                .with_ellipsis(true);
+                let row = DipRect::new(
+                    l.progress_bar_rect.x,
+                    l.progress_bar_rect.bottom() + 6.0,
+                    l.progress_bar_rect.width,
+                    18.0,
+                );
+                let right_w = if right_txt.is_empty() {
+                    0.0
+                } else {
+                    row.width * 0.4
+                };
                 canvas.draw_text(
                     &left_txt,
-                    DipRect::new(
-                        l.progress_bar_rect.x,
-                        l.progress_bar_rect.bottom() + 6.0,
-                        l.progress_bar_rect.width,
-                        18.0,
-                    ),
+                    DipRect::new(row.x, row.y, row.width - right_w, row.height),
                     &p_fmt,
                     ctx.theme.text_secondary,
                     None,
                 )?;
+                if !right_txt.is_empty() {
+                    let r_fmt = p_fmt.with_align(TextAlign::Trailing, VerticalAlign::Center);
+                    canvas.draw_text(
+                        &right_txt,
+                        DipRect::new(row.right() - right_w, row.y, right_w, row.height),
+                        &r_fmt,
+                        ctx.theme.text_secondary,
+                        None,
+                    )?;
+                }
             }
         }
 
@@ -819,16 +1007,11 @@ impl NativeView for UpdateWindowView {
         draw_scrollbar_if_needed(canvas, l.scroll_viewport, sc, ctx)?;
 
         if let Some(fr) = l.footer_rect {
-            let (sec_lbl, skip_lbl, pri_lbl) = self.footer_labels(ctx);
+            let (sec_lbl, pri_lbl) = self.footer_labels(ctx);
             let mut buttons = Vec::new();
             if let Some(lbl) = sec_lbl {
                 let mut b = Button::new(lbl, ButtonVariant::Standard);
                 b.state = self.state_for("Update.SecondaryAction", true);
-                buttons.push(b);
-            }
-            if let Some(lbl) = skip_lbl {
-                let mut b = Button::new(lbl, ButtonVariant::Standard);
-                b.state = self.state_for("Update.SkipAction", true);
                 buttons.push(b);
             }
             if let Some(lbl) = pri_lbl {
@@ -840,6 +1023,11 @@ impl NativeView for UpdateWindowView {
             footer.draw(canvas, fr, &ctx.theme, ctx.locale.code())?;
         }
         Ok(())
+    }
+
+    fn cancel_pointer(&mut self) {
+        self.hovered_id = None;
+        self.pressed_id = None;
     }
 
     fn handle_pointer_move(&mut self, pt: DipPoint, ctx: &ViewContext) -> bool {
@@ -884,66 +1072,12 @@ impl NativeView for UpdateWindowView {
         if pressed.as_deref() != Some(hit.automation_id.as_str()) {
             return Vec::new();
         }
-        let id = hit.automation_id.as_str();
-        if id == "BtnClose" {
-            return vec![ViewAction::CloseWindow(WindowSurfaceId::Update)];
-        }
-        if id == "Update.BtnViewFullNotes" {
-            let url = self
-                .snapshot
-                .release
-                .as_ref()
-                .map(|r| r.html_url.as_str())
-                .unwrap_or(RELEASES_URL);
-            if is_trusted_github_url(url) {
-                return vec![ViewAction::OpenTrustedHttpsUrl(url.to_string())];
-            }
-            return Vec::new();
-        }
-        if let Some(rest) = id.strip_prefix("Update.Link.")
-            && let Ok(idx) = rest.parse::<usize>()
-            && let Some(link) = l.link_rects.get(idx)
-            && is_safe_https_url(&link.url)
-        {
-            return vec![ViewAction::OpenTrustedHttpsUrl(link.url.clone())];
-        }
-        if id == "Update.SkipAction"
-            && let Some(rel) = self.snapshot.release.as_ref()
-        {
-            return vec![ViewAction::UpdateSkipVersion(rel.tag_name.clone())];
-        }
-        if id == "Update.SecondaryAction" {
-            return match self.snapshot.state {
-                UpdateState::Checking | UpdateState::Downloading => vec![ViewAction::UpdateCancel],
-                _ => vec![ViewAction::UpdateLater],
-            };
-        }
-        if id == "Update.PrimaryAction" {
-            return match self.snapshot.state {
-                UpdateState::UpToDate | UpdateState::Failed => vec![ViewAction::UpdateCheckNow],
-                UpdateState::UpdateAvailable => vec![ViewAction::UpdateDownload],
-                UpdateState::Cancelled => vec![if self.snapshot.release.is_some() {
-                    ViewAction::UpdateDownload
-                } else {
-                    ViewAction::UpdateRetry
-                }],
-                UpdateState::ReadyToInstall => vec![ViewAction::UpdateInstallAndRestart],
-                _ => Vec::new(),
-            };
-        }
-        Vec::new()
+        self.action_for(hit.automation_id.as_str(), &l.link_rects)
     }
 
-    fn handle_mouse_wheel(&mut self, _pt: DipPoint, delta_notches: f32, ctx: &ViewContext) -> bool {
+    fn handle_mouse_wheel(&mut self, pt: DipPoint, delta_notches: f32, ctx: &ViewContext) -> bool {
         let frame = self.build_frame(ctx, ctx.max_work_height_dip);
-        if let Some(vp) = frame.scroll_viewport {
-            self.scroll.viewport_height = vp.height;
-            self.scroll.content_height = frame.content_height;
-            let prev = self.scroll.scroll_y;
-            self.scroll.scroll_by(-delta_notches * 48.0);
-            return (self.scroll.scroll_y - prev).abs() > 0.1;
-        }
-        false
+        frame.scroll_by_wheel(&mut self.scroll, pt, delta_notches)
     }
 
     fn handle_key_down(&mut self, key: u16, _ctx: &ViewContext) -> Vec<ViewAction> {
@@ -1048,7 +1182,7 @@ mod tests {
         assert!(short.find_control("Update.Link.0").unwrap().is_offscreen);
         assert!(
             !short
-                .find_control("Update.SkipAction")
+                .find_control("Update.SecondaryAction")
                 .unwrap()
                 .is_offscreen
         );
@@ -1061,6 +1195,95 @@ mod tests {
         assert!(frame.find_control("Update.Link.0").is_some());
         assert!(frame.find_control("Update.Link.1").is_none());
         assert!(frame.find_control("Update.PrimaryAction").is_some());
-        assert!(frame.find_control("Update.SkipAction").is_some());
+        assert!(frame.find_control("Update.SkipAction").is_none());
+        assert_eq!(
+            frame.find_control("Update.SecondaryAction").unwrap().name,
+            ctx.tr(StringKey::Later)
+        );
+    }
+
+    fn release() -> UpdateReleaseInfo {
+        UpdateReleaseInfo {
+            version: ReleaseVersion::parse("4.0.1").unwrap(),
+            tag_name: "v4.0.1".to_string(),
+            published_at: Some("2026-11-30T12:00:00Z".to_string()),
+            html_url: RELEASES_URL.to_string(),
+            release_notes: "## Notes\n- Fix".to_string(),
+            asset_name: "PreySense.exe".to_string(),
+            download_url:
+                "https://github.com/hammadzaigham/PreySense/releases/download/v4.0.1/PreySense.exe"
+                    .to_string(),
+            asset_size_bytes: Some(8 * 1024 * 1024),
+            expected_sha256: None,
+        }
+    }
+
+    #[test]
+    fn download_progress_keeps_notes_and_shows_speed_and_eta() {
+        let ctx = ViewContext::new(
+            WindowSurfaceId::Update,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        let mut snap = UpdateSnapshot {
+            state: UpdateState::Downloading,
+            current_version: "4.0.0".to_string(),
+            release: Some(release()),
+            bytes_received: 4 * 1024 * 1024,
+            total_bytes: Some(8 * 1024 * 1024),
+            speed_bytes_per_sec: 2.0 * 1024.0 * 1024.0,
+            eta_seconds: Some(2),
+            ..Default::default()
+        };
+        let mut view = UpdateWindowView::new(snap.clone());
+        for _ in 0..10 {
+            view.set_snapshot(snap.clone());
+        }
+        assert_eq!(view.notes_render_count, 1);
+        assert_eq!(
+            view.progress_text(),
+            (
+                "4.0 MB / 8.0 MB (50%)".to_string(),
+                "2.0 MB/s · 2s".to_string()
+            )
+        );
+        let meta = view.meta_text(view.snapshot.release.as_ref().unwrap(), &ctx);
+        assert!(meta.starts_with("v4.0.0"));
+        assert!(meta.contains("v4.0.1  ·  8.0 MB  ·  "));
+        assert_eq!(
+            view.action_for("Update.SecondaryAction", &[]),
+            vec![ViewAction::UpdateCancel]
+        );
+
+        snap.total_bytes = None;
+        view.set_snapshot(snap.clone());
+        assert_eq!(view.progress_text().0, "4.0 MB");
+        let (_, layout) = view.compute_layout(&ctx, 900.0);
+        assert_eq!(
+            layout.progress_card.unwrap().height,
+            SpacingTokens::CARD_PADDING * 2.0 + 30.0
+        );
+
+        snap.state = UpdateState::Cancelled;
+        view.set_snapshot(snap.clone());
+        assert_eq!(
+            view.action_for("Update.PrimaryAction", &[]),
+            vec![ViewAction::UpdateRetry]
+        );
+
+        snap.state = UpdateState::ReadyToInstall;
+        snap.error = Some(UpdateError::GameActive);
+        view.set_snapshot(snap);
+        let (_, title, detail) = view.status_copy(&ctx);
+        assert_eq!(title, ctx.tr(StringKey::Update_Failed));
+        assert_eq!(detail, ctx.tr(StringKey::Update_Error_GameActive));
+        assert_eq!(
+            view.action_for("Update.PrimaryAction", &[]),
+            vec![ViewAction::UpdateInstallAndRestart]
+        );
+        assert_eq!(
+            view.action_for("Update.SecondaryAction", &[]),
+            vec![ViewAction::UpdateLater]
+        );
     }
 }

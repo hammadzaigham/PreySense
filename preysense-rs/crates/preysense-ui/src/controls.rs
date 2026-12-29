@@ -6,26 +6,37 @@ pub mod focus;
 pub mod game_card;
 pub mod inputs;
 pub mod keyboard;
+pub mod odometer;
 pub mod primitives;
 pub mod settings;
 pub mod tabs;
 
-pub use color_picker::{ColorSwatch, ColorSwatchPicker, ColorWheel};
-pub use fan_curve::{FanCurveCanvas, FanCurveMode, FanGraphPoint};
+pub use color_picker::{ColorSwatch, ColorSwatchPicker, ColorWheel, draw_color_swatch};
+pub use fan_curve::{DiscreteHeadroomTable, FanCurveCanvas, FanCurveMode, FanGraphPoint};
 pub use focus::{InputModalityTracker, NAVIGATION_GESTURE_WINDOW, NavigationKey};
-pub use game_card::{CardAction, GameCardItem, PortraitGameCard, VirtualPortraitGrid};
-pub use inputs::{PasswordBox, SearchBox, TextBox};
+pub use game_card::{
+    CARD_HOVER_SCALE, CARD_PRESS_SCALE, CardAction, CardArtworkBitmap, CardMotionState,
+    GameCardItem, PortraitGameCard, VirtualPortraitGrid, sample_portrait_card_motion,
+    sync_portrait_card_motion,
+};
+pub use inputs::{
+    PasswordBox, SearchBox, TextBox, caret_index_from_x, input_surface_colors, is_ctrl_held,
+    is_shift_held, scroll_to_keep_caret,
+};
 pub use keyboard::{
     FOUR_ZONE_STARTS, KeyCapPlacement, KeyboardEditTool, RgbKeyboardCanvas, THREE_ZONE_STARTS,
 };
+pub use odometer::{ODOMETER_DURATION, OdometerState};
 pub use primitives::{
-    BatteryMeter, Button, ButtonVariant, Card, Checkbox, CollapsibleSection,
+    BatteryMeter, BatteryMeterState, Button, ButtonVariant, Card, Checkbox, CollapsibleSection,
     DashboardNavigationGrid, InteractionState, ModalShell, ScrollViewState, ThemedIcon, Tooltip,
-    WindowFooterSurface, WindowTitleBar, draw_focus_ring,
+    TooltipMotionState, WindowFooterSurface, WindowTitleBar, draw_focus_ring,
 };
 pub use settings::{
-    CpuPowerLimitSliderRow, RectangularSwitch, SettingActionRow, SettingDropdownRow,
-    SettingProgressIndicator, SettingSliderRow, SettingSwitchRow, SettingValueRow,
+    CpuFrequencySliderRow, CpuPowerLimitSliderRow, DropdownPopup, DropdownPopupState,
+    RectangularSwitch, SettingActionRow,
+    SettingDropdownRow, SettingProgressIndicator, SettingSliderRow, SettingSwitchRow,
+    SettingValueRow,
 };
 pub use tabs::{CompactModeTile, LabeledTabSwitcher, ModeTile, SegmentedTabs};
 

@@ -142,9 +142,8 @@ impl ExecutableMetadataReader for Win32ExecutableMetadataReader {
         Some((product, description, company))
     }
 
-    fn extract_icon_bytes(&self, _executable_path: &str, _desired_size: u32) -> Option<Vec<u8>> {
-        // Icon rasterization integrates with `views_hw::artwork_cache` WIC pipeline.
-        None
+    fn extract_icon_bytes(&self, executable_path: &str, _desired_size: u32) -> Option<Vec<u8>> {
+        crate::services::artwork_http::extract_exe_icon_ico_bytes(executable_path)
     }
 }
 

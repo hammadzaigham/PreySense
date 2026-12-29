@@ -12,6 +12,7 @@ pub mod discovery_controller;
 pub mod quanta;
 pub mod references;
 pub mod registry;
+pub mod software_loop;
 pub mod types;
 pub mod zpc_controller;
 
@@ -43,6 +44,11 @@ pub use references::{
 pub use registry::{
     FactoryFanPreviewCurve, FanHardwareProfile, FanHardwareProfileRegistry, FanReferenceResolution,
     FanReferenceResolver, FanRpmEstimate, FanVariantSource,
+};
+pub use software_loop::{
+    SOFTWARE_AUTO_RESTORE_RETRY_BACKOFF_MS, SOFTWARE_RECOVERY_REQUIRED_SAMPLES,
+    SOFTWARE_SMOOTHING_THERMAL_STATUS_MASK, SoftwareFanActuatorMode, SoftwareFanLoop,
+    SoftwareFanLoopPhase, SoftwareFanTickDecision, has_active_thermal_status,
 };
 pub use types::{
     DISABLED_TRIP_CELSIUS, EcFanPolicy, FactoryFanStage, FactoryFanTable, FanBoostReference,

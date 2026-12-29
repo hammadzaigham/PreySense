@@ -758,7 +758,6 @@ mod fans {
             factory.max_cpu_rpm(),
             0,
             factory.max_gpu_rpm(),
-            1000,
             policy,
         );
         assert_eq!((cpu, gpu), (2400, 2200));
@@ -767,7 +766,6 @@ mod fans {
             60,
             &profile,
             Some(&factory),
-            1000,
             true,
             policy,
         );

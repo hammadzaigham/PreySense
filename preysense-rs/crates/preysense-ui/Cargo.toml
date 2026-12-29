@@ -9,8 +9,10 @@ authors.workspace = true
 preysense-defs.workspace = true
 preysense-contracts.workspace = true
 preysense-platform.workspace = true
-preysense-i18n.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+preysense-i18n.workspace = true
 
 [lints]
 workspace = true

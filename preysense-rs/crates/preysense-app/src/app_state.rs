@@ -75,6 +75,7 @@ pub struct AppState {
     pub dashboard_model: DashboardHeaderModel,
     pub battery_model: BatteryWindowModel,
     pub mode_scheduler: ManualModeSchedulerState,
+    pub(crate) mode_request_id: Option<RequestId>,
     pub window_coordinator: WindowCoordinator,
     pub nav_focus: NavigationFocusTracker,
     pub mode_toast: ModeToastState,
@@ -132,6 +133,7 @@ impl AppState {
             dashboard_model,
             battery_model,
             mode_scheduler: ManualModeSchedulerState::new(),
+            mode_request_id: None,
             window_coordinator: WindowCoordinator::new(),
             nav_focus: NavigationFocusTracker::new(),
             mode_toast: ModeToastState::new(),
@@ -169,7 +171,9 @@ impl AppState {
     pub fn request_power_mode(&mut self, mode: PowerMode, now_ms: u64) -> Option<CommandEnvelope> {
         match self.mode_scheduler.request(mode, now_ms) {
             ModeSchedulerAction::ApplyNow { mode: target, .. } => {
-                Some(self.envelope(HardwareCommand::SetPowerMode(target), Some("power_mode")))
+                let env = self.envelope(HardwareCommand::SetPowerMode(target), Some("power_mode"));
+                self.mode_request_id = Some(env.request_id);
+                Some(env)
             }
             ModeSchedulerAction::Idle | ModeSchedulerAction::WaitCooldown { .. } => None,
         }
@@ -282,9 +286,8 @@ impl AppState {
                 }
                 self.state_generation = generation;
                 let switched = self.active_mode != mode;
-                let _ = self
-                    .mode_scheduler
-                    .complete_apply(mode, switched, true, now_ms);
+                self.mode_scheduler
+                    .complete_for_poll(mode, switched, true, now_ms);
                 if switched {
                     self.active_mode = mode;
                     self.dashboard_model.active_mode = mode;
@@ -317,12 +320,12 @@ impl AppState {
                     return;
                 }
                 self.state_generation = result.state_generation;
-                if result.outcome != CommandOutcome::Applied
+                if self.mode_request_id == Some(result.request_id)
+                    && result.outcome != CommandOutcome::Applied
                     && let Some(in_flight) = self.mode_scheduler.in_flight_mode()
                 {
-                    let _ = self
-                        .mode_scheduler
-                        .complete_apply(in_flight, false, false, now_ms);
+                    self.mode_scheduler
+                        .complete_for_poll(in_flight, false, false, now_ms);
                 }
                 self.dirty = self
                     .dirty
@@ -347,6 +350,41 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unrelated_failure_cannot_finish_mode_and_noop_does_not_lose_pending_click() {
+        let mut state = AppState::new();
+        let first = state.request_power_mode(PowerMode::Balanced, 1000).unwrap();
+        assert!(state.request_power_mode(PowerMode::Quiet, 1001).is_none());
+        state.apply_hardware_event(
+            HardwareEvent::CommandFinished(preysense_contracts::CommandResult::failed(
+                RequestId(98),
+                StateGeneration(1),
+                "fan failure",
+            )),
+            1002,
+        );
+        assert_eq!(
+            state.mode_scheduler.in_flight_mode(),
+            Some(PowerMode::Balanced)
+        );
+        state.apply_hardware_event(
+            HardwareEvent::CommandFinished(preysense_contracts::CommandResult::no_op(
+                first.request_id,
+                StateGeneration(1),
+                None,
+            )),
+            1003,
+        );
+        assert_eq!(state.mode_scheduler.cooldown_deadline_ms(), Some(1003));
+        assert!(matches!(
+            state.mode_scheduler.poll(1003),
+            ModeSchedulerAction::ApplyNow {
+                mode: PowerMode::Quiet,
+                ..
+            }
+        ));
+    }
 
     #[test]
     fn coalesces_mode_commands_and_marks_only_changed_sections_dirty() {
@@ -446,10 +484,10 @@ mod tests {
         ));
 
         // A failed or no-op CommandFinished must release in_flight so future clicks aren't locked out.
-        assert!(state.request_power_mode(PowerMode::Eco, 5000).is_some());
+        let eco = state.request_power_mode(PowerMode::Eco, 5000).unwrap();
         state.apply_hardware_event(
             HardwareEvent::CommandFinished(preysense_contracts::CommandResult::failed(
-                RequestId(9),
+                eco.request_id,
                 StateGeneration(6),
                 "simulated WMI failure",
             )),

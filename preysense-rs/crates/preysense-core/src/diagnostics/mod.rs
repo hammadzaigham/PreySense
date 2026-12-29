@@ -106,6 +106,37 @@ pub struct DiagnosticCapabilityItem {
     pub details: Option<String>,
 }
 
+/// Structured initialization or read-only probe failure observed during diagnostics collection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiagnosticProbeFailure {
+    pub subsystem: String,
+    pub message: String,
+    pub is_warning: bool,
+}
+
+impl DiagnosticProbeFailure {
+    pub fn error(subsystem: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            subsystem: subsystem.into(),
+            message: message.into(),
+            is_warning: false,
+        }
+    }
+
+    pub fn warning(subsystem: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            subsystem: subsystem.into(),
+            message: message.into(),
+            is_warning: true,
+        }
+    }
+
+    pub fn format_sanitized(&self) -> String {
+        let prefix = if self.is_warning { "[WRN] " } else { "" };
+        sanitize_default(&format!("{prefix}{}: {}", self.subsystem, self.message))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FactoryModePowerLimit {
     pub mode: String,
@@ -143,6 +174,21 @@ pub struct CpuPowerDiagnosticsSection {
     pub ec_requested_pl2_raw: Option<u16>,
     pub ec_requested_pl1_status: EramPowerReadingStatus,
     pub ec_requested_pl2_status: EramPowerReadingStatus,
+    pub msr_status: Option<String>,
+    pub mmio_status: Option<String>,
+    pub prochot_tj_max_celsius: Option<i32>,
+    pub prochot_effective_celsius: Option<i32>,
+    pub prochot_factory_celsius: Option<i32>,
+    pub prochot_tcc_offset_celsius: Option<i32>,
+    pub prochot_locked: Option<bool>,
+    pub prochot_writable: Option<bool>,
+    pub cpu_p_core_base_mhz: Option<u32>,
+    pub cpu_p_core_turbo_mhz: Option<u32>,
+    pub cpu_e_core_base_mhz: Option<u32>,
+    pub cpu_e_core_turbo_mhz: Option<u32>,
+    pub intel_epo_config_valid: Option<bool>,
+    pub intel_epo_status: Option<String>,
+    pub factory_mode_tau_seconds: Vec<(String, Option<i32>)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -162,6 +208,9 @@ pub struct GpuDisplayDiagnosticsSection {
     pub ec_vgaf_dgpu_active: Option<bool>,
     pub vbios_default_power_limit_watts: Option<i32>,
     pub gpu_power_range_status: Option<String>,
+    pub dgpu_power_state: Option<String>,
+    pub nvapi_hotspot_celsius: Option<i32>,
+    pub nvapi_memory_celsius: Option<i32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -231,6 +280,9 @@ pub struct BatteryAcDiagnosticsSection {
     pub ec_requested_pl2_raw: Option<u16>,
     pub ec_requested_pl1_status: EramPowerReadingStatus,
     pub ec_requested_pl2_status: EramPowerReadingStatus,
+    pub battery_power_watts: Option<f64>,
+    pub calibration_state: Option<String>,
+    pub calibration_function_mask: Option<u8>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -354,6 +406,25 @@ pub struct DiagnosticHardwareContext {
     pub gpu_temperature_c: Option<i32>,
     pub supported_performance_modes: Vec<String>,
     pub recent_diagnostic_message: Option<String>,
+    pub probe_failures: Vec<DiagnosticProbeFailure>,
+    pub prochot_tj_max_celsius: Option<i32>,
+    pub prochot_effective_celsius: Option<i32>,
+    pub prochot_factory_celsius: Option<i32>,
+    pub prochot_tcc_offset_celsius: Option<i32>,
+    pub prochot_locked: Option<bool>,
+    pub prochot_writable: Option<bool>,
+    pub cpu_p_core_base_mhz: Option<u32>,
+    pub cpu_p_core_turbo_mhz: Option<u32>,
+    pub cpu_e_core_base_mhz: Option<u32>,
+    pub cpu_e_core_turbo_mhz: Option<u32>,
+    pub intel_epo_config_valid: Option<bool>,
+    pub intel_epo_status: Option<String>,
+    pub factory_mode_tau_seconds: Vec<(String, Option<i32>)>,
+    pub nvapi_hotspot_celsius: Option<i32>,
+    pub nvapi_memory_celsius: Option<i32>,
+    pub battery_power_watts: Option<f64>,
+    pub battery_calibration_state: Option<String>,
+    pub battery_calibration_function_mask: Option<u8>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1204,6 +1275,11 @@ fn collect_issues<P: HardwareDiagnosticsProbe>(
             raw.push(msg.to_string());
         }
     }
+    for f in &ctx.probe_failures {
+        if !f.message.trim().is_empty() {
+            raw.push(f.format_sanitized());
+        }
+    }
     for line in probe.recent_errors() {
         if !line.trim().is_empty() {
             raw.push(line);
@@ -1249,6 +1325,20 @@ fn build_cpu_power_section(
     if cpu_boost_available {
         interfaces.push("Windows Power Plan (Boost Policy)");
     }
+    let msr_status = if msr.pl1_watts.is_some() || msr.pl2_watts.is_some() {
+        "Available"
+    } else if !driver.is_initialized {
+        "Driver unavailable"
+    } else {
+        "Unavailable"
+    };
+    let mmio_status = if mmio.pl1_watts.is_some() || mmio.pl2_watts.is_some() {
+        "Available"
+    } else if !driver.is_initialized {
+        "Driver unavailable"
+    } else {
+        "Unavailable"
+    };
     CpuPowerDiagnosticsSection {
         configured_pl1_watts: ctx.configured_pl1_watts,
         configured_pl2_watts: ctx.configured_pl2_watts,
@@ -1282,6 +1372,21 @@ fn build_cpu_power_section(
         ec_requested_pl2_raw: ec.ec_requested_pl2_raw,
         ec_requested_pl1_status: ec.ec_requested_pl1_status,
         ec_requested_pl2_status: ec.ec_requested_pl2_status,
+        msr_status: Some(msr_status.into()),
+        mmio_status: Some(mmio_status.into()),
+        prochot_tj_max_celsius: ctx.prochot_tj_max_celsius,
+        prochot_effective_celsius: ctx.prochot_effective_celsius,
+        prochot_factory_celsius: ctx.prochot_factory_celsius,
+        prochot_tcc_offset_celsius: ctx.prochot_tcc_offset_celsius,
+        prochot_locked: ctx.prochot_locked,
+        prochot_writable: ctx.prochot_writable,
+        cpu_p_core_base_mhz: ctx.cpu_p_core_base_mhz,
+        cpu_p_core_turbo_mhz: ctx.cpu_p_core_turbo_mhz,
+        cpu_e_core_base_mhz: ctx.cpu_e_core_base_mhz,
+        cpu_e_core_turbo_mhz: ctx.cpu_e_core_turbo_mhz,
+        intel_epo_config_valid: ctx.intel_epo_config_valid,
+        intel_epo_status: ctx.intel_epo_status.clone(),
+        factory_mode_tau_seconds: ctx.factory_mode_tau_seconds.clone(),
     }
 }
 
@@ -1342,6 +1447,9 @@ fn build_gpu_display_section(
         ec_vgaf_dgpu_active: ec.vgaf_dgpu_active,
         vbios_default_power_limit_watts: details.default_power_limit_watts,
         gpu_power_range_status: Some(range_status.into()),
+        dgpu_power_state: Some(format_dgpu_power_state(has_nv, nv_d)),
+        nvapi_hotspot_celsius: ctx.nvapi_hotspot_celsius,
+        nvapi_memory_celsius: ctx.nvapi_memory_celsius,
     }
 }
 
@@ -1371,13 +1479,13 @@ fn build_fans_thermal_section(
     }
     let cool_boost = ctx.cool_boost_supported.map(|supported| {
         if supported {
-            if ctx.cool_boost_enabled == Some(true) {
-                "Supported (On)".into()
-            } else {
-                "Supported (Off)".into()
+            match ctx.cool_boost_enabled {
+                Some(true) => "Supported (On)".into(),
+                Some(false) => "Supported (Off)".into(),
+                None => "Supported (Unknown)".into(),
             }
         } else {
-            "Native firmware table unsupported".into()
+            "Unsupported".into()
         }
     });
     let live_status = if ctx.live_table_available {
@@ -1395,7 +1503,7 @@ fn build_fans_thermal_section(
                 "Disabled".into()
             }
         } else {
-            "Native firmware table unsupported".into()
+            "Unsupported".into()
         }
     });
 
@@ -1548,6 +1656,9 @@ fn build_battery_ac_section(
         ec_requested_pl2_raw: ec.ec_requested_pl2_raw,
         ec_requested_pl1_status: ec.ec_requested_pl1_status,
         ec_requested_pl2_status: ec.ec_requested_pl2_status,
+        battery_power_watts: ctx.battery_power_watts,
+        calibration_state: ctx.battery_calibration_state.clone(),
+        calibration_function_mask: ctx.battery_calibration_function_mask,
     }
 }
 
@@ -1650,6 +1761,228 @@ fn opt_bool_label(v: Option<bool>) -> &'static str {
         Some(true) => "Supported",
         Some(false) => "Unsupported",
         None => "Unknown",
+    }
+}
+
+/// Converts a driver-layer ERAM/XRAM diagnostics snapshot into the core diagnostics model
+/// without promoting unavailable or out-of-range power words into valid wattage readings.
+pub fn ec_diagnostics_from_driver(
+    src: &preysense_driver::eram::EcDiagnosticsSnapshot,
+) -> EcDiagnosticsSnapshot {
+    let map_status = |s: preysense_driver::eram::EramPowerReadingStatus| match s {
+        preysense_driver::eram::EramPowerReadingStatus::Unavailable => {
+            EramPowerReadingStatus::Unavailable
+        }
+        preysense_driver::eram::EramPowerReadingStatus::Valid => EramPowerReadingStatus::Valid,
+        preysense_driver::eram::EramPowerReadingStatus::OutOfRange => {
+            EramPowerReadingStatus::OutOfRange
+        }
+    };
+    let s1 = map_status(src.ec_requested_pl1_status);
+    let s2 = map_status(src.ec_requested_pl2_status);
+    let ec_requested_pl1_watts = (s1 == EramPowerReadingStatus::Valid)
+        .then_some(src.ec_requested_pl1_watts)
+        .flatten();
+    let ec_requested_pl2_watts = (s2 == EramPowerReadingStatus::Valid)
+        .then_some(src.ec_requested_pl2_watts)
+        .flatten();
+    let backlight_registers = src.backlight_registers.map(|r| EcBacklightRegisters {
+        enabled_flag: r.enabled_flag,
+        active_flag: r.active_flag,
+        brightness_step: i32::from(r.brightness_step),
+        pwm_brightness_percent: i32::from(r.pwm_brightness_percent),
+        configured_timeout_seconds: i32::from(r.configured_timeout_seconds),
+        remaining_countdown_seconds: i32::from(r.remaining_countdown_seconds),
+        wake_reload_flag: r.wake_reload_flag,
+    });
+    let power_inlet = src.power_inlet.as_ref().map(|inlet| {
+        let kind = match inlet.inlet {
+            preysense_driver::eram::PowerInletKind::Unknown => PowerInletKind::Unknown,
+            preysense_driver::eram::PowerInletKind::Battery => PowerInletKind::Battery,
+            preysense_driver::eram::PowerInletKind::UsbCPd => PowerInletKind::UsbCPd,
+            preysense_driver::eram::PowerInletKind::Barrel => PowerInletKind::Barrel,
+        };
+        EcPowerInletTelemetry {
+            supported: inlet.supported,
+            inlet: kind,
+            raw_source_code: inlet.raw_source_code,
+            raw_source_mirror: inlet.raw_source_mirror,
+            source_mirror_matches: inlet.source_mirror_matches,
+            decision_trace_code: inlet.decision_trace_code,
+            port0_attached: inlet.port0_attached,
+            port1_attached: inlet.port1_attached,
+            contract: UsbCPdContractTelemetry {
+                active_port: inlet.contract.active_port.map(i32::from),
+                voltage_volts: inlet.contract.voltage_volts,
+                current_amps: inlet.contract.current_amps,
+                negotiated_watts: inlet
+                    .contract
+                    .negotiated_watts
+                    .and_then(|v| i32::try_from(v).ok()),
+                is_valid: inlet.contract.is_valid,
+                invalid_reason: inlet.contract.invalid_reason.clone(),
+            },
+            detail: inlet.detail.clone(),
+        }
+    });
+
+    EcDiagnosticsSnapshot {
+        vgaf_dgpu_active: src.vgaf_dgpu_active,
+        umas_flag: src.umas_flag,
+        raw_actp_code: src.raw_actp_code,
+        adapter_wattage_watts: src
+            .adapter_wattage_watts
+            .and_then(|v| i32::try_from(v).ok()),
+        firmware_calculated_adapter_watts: src.firmware_calculated_adapter_watts.map(i32::from),
+        charger_input_current_register: src.charger_input_current_register.map(i32::from),
+        ec_requested_pl1_watts,
+        ec_requested_pl2_watts,
+        platform_peci_limit_08c2_raw: src.platform_peci_limit_08c2_raw.map(i32::from),
+        platform_peci_limit_08c4_raw: src.platform_peci_limit_08c4_raw.map(i32::from),
+        platform_peci_limit_08c6_raw: src.platform_peci_limit_08c6_raw.map(i32::from),
+        hybrid_peci_limit_05a4_raw: src.hybrid_peci_limit_05a4_raw.map(i32::from),
+        hybrid_power_throttled: src.hybrid_power_throttled,
+        active_fan_stage: src.active_fan_stage.map(i32::from),
+        cpu_temperature_c: src.cpu_temperature_c,
+        gpu_temperature_c: src.gpu_temperature_c,
+        cpu_fan_rpm: src.cpu_fan_rpm.and_then(|v| i32::try_from(v).ok()),
+        gpu_fan_rpm: src.gpu_fan_rpm.and_then(|v| i32::try_from(v).ok()),
+        battery_temperature_c: src.battery_temperature_c,
+        battery_voltage_mv: src.battery_voltage_mv.map(i32::from),
+        battery_current_ma: src.battery_current_ma.map(i32::from),
+        battery_cell_voltages_mv: src
+            .battery_cell_voltages_mv
+            .iter()
+            .copied()
+            .map(i32::from)
+            .collect(),
+        ec_chip_id: src.ec_chip_id.clone(),
+        access_mechanism: src.access_mechanism.clone(),
+        backlight_registers,
+        power_inlet,
+        ec_requested_pl1_raw: src.ec_requested_pl1_raw,
+        ec_requested_pl2_raw: src.ec_requested_pl2_raw,
+        ec_requested_pl1_status: s1,
+        ec_requested_pl2_status: s2,
+    }
+}
+
+/// Formats Windows `PERFBOOSTMODE` AC/DC indices matching C# `SystemHardwareDiagnosticsProbe.FormatCpuBoostPolicy`.
+pub fn format_cpu_boost_policy(ac: Option<u32>, dc: Option<u32>) -> String {
+    let name = |mode: Option<u32>| match mode {
+        Some(0) => "Disabled".to_string(),
+        Some(1) => "Enabled".to_string(),
+        Some(2) => "Aggressive".to_string(),
+        Some(3) => "Efficient Enabled".to_string(),
+        Some(4) => "Efficient Aggressive".to_string(),
+        Some(5) => "Aggressive at Guaranteed".to_string(),
+        Some(6) => "Efficient Aggressive at Guaranteed".to_string(),
+        None => "Unavailable".to_string(),
+        Some(other) => format!("Mode {other}"),
+    };
+    if ac == dc {
+        name(ac)
+    } else {
+        format!("AC: {} / Battery: {}", name(ac), name(dc))
+    }
+}
+
+/// Formats Windows version metadata matching C# `SystemHardwareDiagnosticsProbe.ReadWindowsVersion`.
+pub fn format_windows_version(
+    product_name: &str,
+    display_version: Option<&str>,
+    current_build: Option<&str>,
+    ubr: Option<u32>,
+) -> String {
+    let mut product = product_name.trim().to_string();
+    if product.is_empty() {
+        product = "Windows".to_string();
+    }
+    let build = current_build.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(b) = build
+        && let Ok(build_num) = b.parse::<u32>()
+        && build_num >= 22_000
+        && product.to_ascii_lowercase().contains("windows 10")
+        && let Some(idx) = product.to_ascii_lowercase().find("windows 10")
+    {
+        product.replace_range(idx..idx + 10, "Windows 11");
+    }
+    let display = display_version.map(str::trim).filter(|s| !s.is_empty());
+    match (display, build) {
+        (Some(dv), Some(b)) => match ubr {
+            Some(u) => format!("{product} {dv} (Build {b}.{u})"),
+            None => format!("{product} {dv} (Build {b})"),
+        },
+        (None, Some(b)) => match ubr {
+            Some(u) => format!("{product} (Build {b}.{u})"),
+            None => format!("{product} (Build {b})"),
+        },
+        (Some(dv), None) => format!("{product} {dv}"),
+        (None, None) => product,
+    }
+}
+
+/// Formats a passive Windows `DEVICE_POWER_STATE` code (`1=D0`, `2=D1`, `3=D2`, `4=D3`).
+pub fn format_dgpu_power_state(has_nvidia: bool, power_state: Option<u32>) -> String {
+    if !has_nvidia {
+        return "Unsupported".into();
+    }
+    match power_state {
+        Some(1) => "D0 (Awake)".into(),
+        Some(2) => "D1 (Asleep)".into(),
+        Some(3) => "D2 (Asleep)".into(),
+        Some(4) => "D3 (Asleep)".into(),
+        Some(other) => format!("Power state {other}"),
+        None => "Unknown".into(),
+    }
+}
+
+/// Formats SMBIOS `Win32_BIOS` EC major/minor bytes (`255` sentinel returns `None`).
+pub fn parse_ec_fw_version(major: u8, minor: u8) -> Option<String> {
+    (major != u8::MAX && minor != u8::MAX).then(|| format!("{major}.{minor:02}"))
+}
+
+/// Converts a Unix timestamp in seconds into `"YYYY-MM-DD HH:MM:SS UTC"`.
+pub fn format_utc_timestamp(unix_secs: u64) -> String {
+    let days = (unix_secs / 86_400) as i64;
+    let secs_of_day = unix_secs % 86_400;
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    if month <= 2 {
+        year += 1;
+    }
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
+}
+
+/// Translates a read-only Intel DTT/EPO `.config` header check into `(valid, status)` without
+/// leaking local filesystem paths.
+pub fn describe_intel_epo_check(
+    result: Result<bool, &str>,
+    file_exists: Option<bool>,
+) -> (Option<bool>, Option<String>) {
+    match result {
+        Ok(true) => (Some(true), Some("Config header valid".into())),
+        Ok(false) => {
+            if file_exists == Some(false) {
+                (None, Some("Config file absent".into()))
+            } else {
+                (
+                    Some(false),
+                    Some("Config header invalid or unrecognized".into()),
+                )
+            }
+        }
+        Err(_) => (None, Some("Unavailable".into())),
     }
 }
 
@@ -1834,26 +2167,97 @@ pub fn format_diagnostics_markdown(report: &HardwareDiagnosticsReport) -> String
         escape_md_cell(cpu.software_tau_range.as_deref().unwrap_or("—"))
     ));
     out.push_str(&format!(
-        "| Available Interfaces | {} |\n\n",
+        "| Available Interfaces | {} |\n",
         escape_md_cell(&cpu.available_interfaces)
     ));
+    if cpu.msr_status.is_some() || cpu.mmio_status.is_some() {
+        out.push_str(&format!(
+            "| MSR / MMIO Status | {} / {} |\n",
+            escape_md_cell(cpu.msr_status.as_deref().unwrap_or("—")),
+            escape_md_cell(cpu.mmio_status.as_deref().unwrap_or("—"))
+        ));
+    }
+    if cpu.prochot_tj_max_celsius.is_some() || cpu.prochot_effective_celsius.is_some() {
+        let tj = cpu
+            .prochot_tj_max_celsius
+            .map_or_else(|| "—".into(), |v| format!("{v} °C"));
+        let eff = cpu
+            .prochot_effective_celsius
+            .map_or_else(|| "—".into(), |v| format!("{v} °C"));
+        let off = cpu
+            .prochot_tcc_offset_celsius
+            .map_or_else(|| "—".into(), |v| format!("{v} °C"));
+        let lock = cpu
+            .prochot_locked
+            .map_or("—", |l| if l { "Locked" } else { "Unlocked" });
+        out.push_str(&format!(
+            "| PROCHOT / TjMax / TCC Offset (Lock) | {eff} / {tj} / {off} ({lock}) |\n"
+        ));
+    }
+    if cpu.cpu_p_core_base_mhz.is_some()
+        || cpu.cpu_p_core_turbo_mhz.is_some()
+        || cpu.cpu_e_core_base_mhz.is_some()
+        || cpu.cpu_e_core_turbo_mhz.is_some()
+    {
+        let fmt_mhz = |v: Option<u32>| v.map_or_else(|| "—".into(), |m| format!("{m} MHz"));
+        out.push_str(&format!(
+            "| CPU Frequencies (P Base/Turbo, E Base/Turbo) | {} / {}, {} / {} |\n",
+            fmt_mhz(cpu.cpu_p_core_base_mhz),
+            fmt_mhz(cpu.cpu_p_core_turbo_mhz),
+            fmt_mhz(cpu.cpu_e_core_base_mhz),
+            fmt_mhz(cpu.cpu_e_core_turbo_mhz)
+        ));
+    }
+    if let Some(epo) = &cpu.intel_epo_status {
+        out.push_str(&format!(
+            "| Intel EPO Override | {} |\n",
+            escape_md_cell(epo)
+        ));
+    }
+    out.push('\n');
     if !cpu.factory_mode_limits.is_empty() {
         out.push_str("#### Factory Mode Limits\n");
-        out.push_str(&format!(
-            "Captured source: {}.\n\n| Mode | PL1 | PL2 |\n| --- | ---: | ---: |\n",
-            escape_md_cell(
-                cpu.factory_mode_limit_source
-                    .as_deref()
-                    .unwrap_or("Unknown")
-            )
-        ));
-        for m in &cpu.factory_mode_limits {
+        let has_tau = !cpu.factory_mode_tau_seconds.is_empty();
+        if has_tau {
             out.push_str(&format!(
-                "| {} | {} | {} |\n",
-                escape_md_cell(&m.mode),
-                fmt_watts(m.pl1_watts),
-                fmt_watts(m.pl2_watts)
+                "Captured source: {}.\n\n| Mode | PL1 | PL2 | Tau |\n| --- | ---: | ---: | ---: |\n",
+                escape_md_cell(
+                    cpu.factory_mode_limit_source
+                        .as_deref()
+                        .unwrap_or("Unknown")
+                )
             ));
+            for m in &cpu.factory_mode_limits {
+                let tau_cell = cpu
+                    .factory_mode_tau_seconds
+                    .iter()
+                    .find(|(mode, _)| mode.eq_ignore_ascii_case(&m.mode))
+                    .and_then(|(_, t)| *t)
+                    .map_or_else(|| "—".into(), |t| format!("{t} s"));
+                out.push_str(&format!(
+                    "| {} | {} | {} | {tau_cell} |\n",
+                    escape_md_cell(&m.mode),
+                    fmt_watts(m.pl1_watts),
+                    fmt_watts(m.pl2_watts)
+                ));
+            }
+        } else {
+            out.push_str(&format!(
+                "Captured source: {}.\n\n| Mode | PL1 | PL2 |\n| --- | ---: | ---: |\n",
+                escape_md_cell(
+                    cpu.factory_mode_limit_source
+                        .as_deref()
+                        .unwrap_or("Unknown")
+                )
+            ));
+            for m in &cpu.factory_mode_limits {
+                out.push_str(&format!(
+                    "| {} | {} | {} |\n",
+                    escape_md_cell(&m.mode),
+                    fmt_watts(m.pl1_watts),
+                    fmt_watts(m.pl2_watts)
+                ));
+            }
         }
         out.push('\n');
     }
@@ -1905,6 +2309,20 @@ pub fn format_diagnostics_markdown(report: &HardwareDiagnosticsReport) -> String
         gpu.ec_vgaf_dgpu_active
             .map_or("—", |v| if v { "Awake (1)" } else { "Asleep (0)" })
     ));
+    if let Some(dstate) = &gpu.dgpu_power_state {
+        out.push_str(&format!(
+            "| dGPU Power State (Passive) | {} |\n",
+            escape_md_cell(dstate)
+        ));
+    }
+    if gpu.nvapi_hotspot_celsius.is_some() || gpu.nvapi_memory_celsius.is_some() {
+        let fmt_c = |v: Option<i32>| v.map_or_else(|| "—".into(), |c| format!("{c} °C"));
+        out.push_str(&format!(
+            "| NVAPI Hotspot / Memory Temp | {} / {} |\n",
+            fmt_c(gpu.nvapi_hotspot_celsius),
+            fmt_c(gpu.nvapi_memory_celsius)
+        ));
+    }
     if let Some(panel) = &gpu.display_panel {
         out.push_str(&format!(
             "| Display Panel ID | {} |\n",
@@ -2094,6 +2512,18 @@ pub fn format_diagnostics_markdown(report: &HardwareDiagnosticsReport) -> String
         bat.battery_charge_limit_percent
             .map_or_else(|| "—".into(), |c| format!("{c}%"))
     ));
+    if let Some(pw) = bat.battery_power_watts {
+        out.push_str(&format!("| Battery Power | {pw:.1} W |\n"));
+    }
+    if let Some(cal) = &bat.calibration_state {
+        let mask_suffix = bat
+            .calibration_function_mask
+            .map_or_else(String::new, |m| format!(" (uFunctionList 0x{m:02X})"));
+        out.push_str(&format!(
+            "| Battery Calibration | {}{mask_suffix} |\n",
+            escape_md_cell(cal)
+        ));
+    }
     out.push_str(&format!(
         "| Design / Full Charge / Health | {} / {} / {} |\n",
         bat.design_capacity_mwh
@@ -2418,7 +2848,7 @@ pub fn format_diagnostics_json(report: &HardwareDiagnosticsReport) -> Result<Str
             })
         })
         .collect();
-    let cpu_power = json!({
+    let mut cpu_power = json!({
         "configuredPl1Watts": report.cpu_power.configured_pl1_watts,
         "configuredPl2Watts": report.cpu_power.configured_pl2_watts,
         "configuredTauSeconds": report.cpu_power.configured_tau_seconds,
@@ -2445,14 +2875,70 @@ pub fn format_diagnostics_json(report: &HardwareDiagnosticsReport) -> Result<Str
         "softwarePl2Range": report.cpu_power.software_pl2_range,
         "softwareTauRange": report.cpu_power.software_tau_range,
         "factoryModeLimits": factory_limits,
+        "factoryModeTauSeconds": report.cpu_power.factory_mode_tau_seconds.iter().map(|(m, t)| json!({"mode": m, "tauSeconds": t})).collect::<Vec<_>>(),
         "factoryModeLimitSource": report.cpu_power.factory_mode_limit_source,
         "availableInterfaces": report.cpu_power.available_interfaces,
     });
+    if let Some(obj) = cpu_power.as_object_mut() {
+        obj.insert("msrStatus".to_owned(), json!(report.cpu_power.msr_status));
+        obj.insert("mmioStatus".to_owned(), json!(report.cpu_power.mmio_status));
+        obj.insert(
+            "prochotTjMaxCelsius".to_owned(),
+            json!(report.cpu_power.prochot_tj_max_celsius),
+        );
+        obj.insert(
+            "prochotEffectiveCelsius".to_owned(),
+            json!(report.cpu_power.prochot_effective_celsius),
+        );
+        obj.insert(
+            "prochotFactoryCelsius".to_owned(),
+            json!(report.cpu_power.prochot_factory_celsius),
+        );
+        obj.insert(
+            "prochotTccOffsetCelsius".to_owned(),
+            json!(report.cpu_power.prochot_tcc_offset_celsius),
+        );
+        obj.insert(
+            "prochotLocked".to_owned(),
+            json!(report.cpu_power.prochot_locked),
+        );
+        obj.insert(
+            "prochotWritable".to_owned(),
+            json!(report.cpu_power.prochot_writable),
+        );
+        obj.insert(
+            "cpuPCoreBaseMhz".to_owned(),
+            json!(report.cpu_power.cpu_p_core_base_mhz),
+        );
+        obj.insert(
+            "cpuPCoreTurboMhz".to_owned(),
+            json!(report.cpu_power.cpu_p_core_turbo_mhz),
+        );
+        obj.insert(
+            "cpuECoreBaseMhz".to_owned(),
+            json!(report.cpu_power.cpu_e_core_base_mhz),
+        );
+        obj.insert(
+            "cpuECoreTurboMhz".to_owned(),
+            json!(report.cpu_power.cpu_e_core_turbo_mhz),
+        );
+        obj.insert(
+            "intelEpoConfigValid".to_owned(),
+            json!(report.cpu_power.intel_epo_config_valid),
+        );
+        obj.insert(
+            "intelEpoStatus".to_owned(),
+            json!(report.cpu_power.intel_epo_status),
+        );
+    }
     let gpu_display = json!({
         "currentGpuMode": report.gpu_display.current_gpu_mode,
         "availableModes": report.gpu_display.available_modes,
         "gpuPowerRange": report.gpu_display.gpu_power_range,
         "gpuPowerRangeStatus": report.gpu_display.gpu_power_range_status,
+        "dgpuPowerState": report.gpu_display.dgpu_power_state,
+        "nvapiHotspotCelsius": report.gpu_display.nvapi_hotspot_celsius,
+        "nvapiMemoryCelsius": report.gpu_display.nvapi_memory_celsius,
         "factoryGpuPowerLimitWatts": report.gpu_display.factory_gpu_power_limit_watts,
         "configuredGpuPowerLimitWatts": report.gpu_display.configured_gpu_power_limit_watts,
         "enforcedGpuPowerLimitWatts": report.gpu_display.enforced_gpu_power_limit_watts,
@@ -2523,6 +3009,9 @@ pub fn format_diagnostics_json(report: &HardwareDiagnosticsReport) -> Result<Str
         "usbCContractSummary": report.battery_ac.usb_c_contract_summary,
         "barrelAdapterPresetWritable": report.battery_ac.barrel_adapter_preset_writable,
         "barrelAdapterPresetStatus": report.battery_ac.barrel_adapter_preset_status,
+        "batteryPowerWatts": report.battery_ac.battery_power_watts,
+        "calibrationState": report.battery_ac.calibration_state,
+        "calibrationFunctionMask": report.battery_ac.calibration_function_mask.map(|m| format!("0x{m:02X}")),
     });
     let lighting_ec = json!({
         "ecChipId": report.lighting_ec.ec_chip_id,
@@ -3183,5 +3672,201 @@ Serial Number: NX9876543210 GUID={12345678-1234-1234-1234-123456789abc}";
         let report = build_readonly_actp_diagnostic_report(&sig, None, "2026-12-27T00:00:00Z");
         assert_eq!(report["isWritable"], false);
         assert_eq!(report["readOnlyProfile"]["allowWrites"], false);
+    }
+
+    #[test]
+    fn converts_driver_ec_snapshot_and_formats_pure_diagnostics_helpers() {
+        let driver_snap = preysense_driver::eram::EcDiagnosticsSnapshot {
+            ec_requested_pl1_watts: Some(1536.25),
+            ec_requested_pl1_raw: Some(0x3002),
+            ec_requested_pl1_status: preysense_driver::eram::EramPowerReadingStatus::OutOfRange,
+            ec_requested_pl2_watts: Some(115.0),
+            ec_requested_pl2_raw: Some(0x0398),
+            ec_requested_pl2_status: preysense_driver::eram::EramPowerReadingStatus::Valid,
+            battery_voltage_mv: Some(16_400),
+            battery_current_ma: Some(-1_250),
+            battery_cell_voltages_mv: vec![4_100, 4_112, 4_098, 4_105],
+            active_fan_stage: Some(3),
+            cpu_fan_rpm: Some(2_800),
+            gpu_fan_rpm: Some(2_900),
+            backlight_registers: Some(preysense_driver::eram::EcBacklightRegisters {
+                enabled_flag: true,
+                active_flag: true,
+                brightness_step: 3,
+                pwm_brightness_percent: 75,
+                configured_timeout_seconds: 30,
+                remaining_countdown_seconds: 12,
+                wake_reload_flag: false,
+            }),
+            power_inlet: Some(preysense_driver::eram::EcPowerInletTelemetry {
+                supported: true,
+                inlet: preysense_driver::eram::PowerInletKind::UsbCPd,
+                raw_source_code: Some(1),
+                raw_source_mirror: Some(1),
+                source_mirror_matches: true,
+                decision_trace_code: Some(0),
+                port0_attached: true,
+                port1_attached: false,
+                contract: preysense_driver::eram::UsbCPdContractTelemetry {
+                    active_port: Some(0),
+                    voltage_volts: Some(20.0),
+                    current_amps: Some(5.0),
+                    negotiated_watts: Some(100),
+                    is_valid: true,
+                    invalid_reason: None,
+                },
+                detail: None,
+            }),
+            ..Default::default()
+        };
+        let converted = ec_diagnostics_from_driver(&driver_snap);
+        // Out-of-range Panther Lake reading MUST NOT retain wattage!
+        assert_eq!(
+            converted.ec_requested_pl1_status,
+            EramPowerReadingStatus::OutOfRange
+        );
+        assert_eq!(converted.ec_requested_pl1_watts, None);
+        assert_eq!(converted.ec_requested_pl1_raw, Some(0x3002));
+        assert_eq!(
+            converted.ec_requested_pl2_status,
+            EramPowerReadingStatus::Valid
+        );
+        assert_eq!(converted.ec_requested_pl2_watts, Some(115.0));
+        assert_eq!(converted.battery_voltage_mv, Some(16_400));
+        assert_eq!(converted.battery_current_ma, Some(-1_250));
+        assert_eq!(
+            converted.battery_cell_voltages_mv,
+            vec![4_100, 4_112, 4_098, 4_105]
+        );
+        assert_eq!(
+            converted
+                .backlight_registers
+                .as_ref()
+                .map(|r| r.pwm_brightness_percent),
+            Some(75)
+        );
+        assert_eq!(
+            converted.power_inlet.as_ref().map(|i| i.inlet),
+            Some(PowerInletKind::UsbCPd)
+        );
+        assert_eq!(
+            converted
+                .power_inlet
+                .as_ref()
+                .and_then(|i| i.contract.negotiated_watts),
+            Some(100)
+        );
+
+        assert_eq!(format_cpu_boost_policy(Some(2), Some(2)), "Aggressive");
+        assert_eq!(
+            format_cpu_boost_policy(Some(4), Some(0)),
+            "AC: Efficient Aggressive / Battery: Disabled"
+        );
+        assert_eq!(format_cpu_boost_policy(None, None), "Unavailable");
+
+        assert_eq!(
+            format_windows_version("Windows 10 Pro", Some("24H2"), Some("26100"), Some(1742)),
+            "Windows 11 Pro 24H2 (Build 26100.1742)"
+        );
+        assert_eq!(
+            format_windows_version("Windows 10 Home", Some("22H2"), Some("19045"), None),
+            "Windows 10 Home 22H2 (Build 19045)"
+        );
+
+        assert_eq!(format_dgpu_power_state(false, None), "Unsupported");
+        assert_eq!(format_dgpu_power_state(true, Some(1)), "D0 (Awake)");
+        assert_eq!(format_dgpu_power_state(true, Some(4)), "D3 (Asleep)");
+        assert_eq!(format_dgpu_power_state(true, None), "Unknown");
+
+        assert_eq!(parse_ec_fw_version(1, 8), Some("1.08".into()));
+        assert_eq!(parse_ec_fw_version(255, 0), None);
+        assert_eq!(format_utc_timestamp(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(
+            format_utc_timestamp(1_735_689_600),
+            "2025-01-01 00:00:00 UTC"
+        );
+
+        assert_eq!(
+            describe_intel_epo_check(Ok(true), Some(true)),
+            (Some(true), Some("Config header valid".into()))
+        );
+        assert_eq!(
+            describe_intel_epo_check(Ok(false), Some(false)),
+            (None, Some("Config file absent".into()))
+        );
+        assert_eq!(
+            describe_intel_epo_check(Ok(false), Some(true)),
+            (
+                Some(false),
+                Some("Config header invalid or unrecognized".into())
+            )
+        );
+        assert_eq!(
+            describe_intel_epo_check(Err("no path"), None),
+            (None, Some("Unavailable".into()))
+        );
+
+        // Structured probe failure routes warning vs error accurately.
+        let ctx = DiagnosticHardwareContext {
+            probe_failures: vec![
+                DiagnosticProbeFailure::error("Driver", "open failed"),
+                DiagnosticProbeFailure::warning("Transport", "WMI slow (1200 ms)"),
+            ],
+            prochot_tj_max_celsius: Some(105),
+            prochot_effective_celsius: Some(95),
+            prochot_tcc_offset_celsius: Some(10),
+            prochot_locked: Some(false),
+            cpu_p_core_base_mhz: Some(2700),
+            cpu_p_core_turbo_mhz: Some(5400),
+            intel_epo_config_valid: Some(true),
+            intel_epo_status: Some("Config header valid".into()),
+            battery_calibration_state: Some("Idle (Optimized)".into()),
+            battery_calibration_function_mask: Some(0x03),
+            factory_mode_limits: vec![FactoryModePowerLimit {
+                mode: "Balanced".into(),
+                pl1_watts: Some(55),
+                pl2_watts: Some(115),
+            }],
+            factory_mode_tau_seconds: vec![("Balanced".into(), Some(28))],
+            cool_boost_supported: Some(true),
+            cool_boost_enabled: None,
+            ..Default::default()
+        };
+        let report = collect_diagnostics(&FakeProbe { nvidia_d: Some(4) }, &ctx);
+        assert!(
+            report
+                .failures
+                .iter()
+                .any(|f| f.contains("Driver: open failed"))
+        );
+        assert!(
+            report
+                .runtime_warnings
+                .iter()
+                .any(|w| w.contains("Transport: WMI slow"))
+        );
+        assert_eq!(
+            report.fans_thermal.cool_boost_status.as_deref(),
+            Some("Supported (Unknown)")
+        );
+        assert_eq!(
+            report.gpu_display.dgpu_power_state.as_deref(),
+            Some("D3 (Asleep)")
+        );
+        assert_eq!(
+            report.battery_ac.calibration_state.as_deref(),
+            Some("Idle (Optimized)")
+        );
+        let md = format_diagnostics_markdown(&report);
+        assert!(md.contains("PROCHOT / TjMax / TCC Offset"));
+        assert!(md.contains("CPU Frequencies"));
+        assert!(md.contains("Intel EPO Override"));
+        assert!(md.contains("Battery Calibration"));
+        assert!(md.contains("28 s"));
+        let js = format_diagnostics_json(&report).unwrap();
+        let parsed: Value = serde_json::from_str(&js).unwrap();
+        assert_eq!(parsed["cpuPower"]["prochotTccOffsetCelsius"], 10);
+        assert_eq!(parsed["batteryAc"]["calibrationFunctionMask"], "0x03");
+        assert_eq!(parsed["gpuDisplay"]["dgpuPowerState"], "D3 (Asleep)");
     }
 }

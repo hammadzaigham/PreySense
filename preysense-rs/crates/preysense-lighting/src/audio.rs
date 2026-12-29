@@ -236,7 +236,7 @@ pub fn fft_in_place(re: &mut [f64], im: &mut [f64]) {
 /// Converts mono PCM samples into log-spaced normalized frequency bands with automatic gain.
 pub struct SpectrumAnalyzer {
     sample_rate: u32,
-    ring_state: Mutex<SampleRing>,
+    ring_state: Arc<Mutex<SampleRing>>,
     fft_re: Vec<f64>,
     fft_im: Vec<f64>,
     window: Vec<f64>,
@@ -280,10 +280,10 @@ impl SpectrumAnalyzer {
         }
         Self {
             sample_rate: sample_rate.max(1),
-            ring_state: Mutex::new(SampleRing {
+            ring_state: Arc::new(Mutex::new(SampleRing {
                 samples: vec![0.0; Self::FFT_SIZE],
                 pos: 0,
-            }),
+            })),
             fft_re: vec![0.0; Self::FFT_SIZE],
             fft_im: vec![0.0; Self::FFT_SIZE],
             window,
@@ -299,6 +299,24 @@ impl SpectrumAnalyzer {
 
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
+    }
+
+    fn ring_handle(&self) -> Arc<Mutex<SampleRing>> {
+        Arc::clone(&self.ring_state)
+    }
+
+    fn replace_ring_and_rate(&mut self, sample_rate: u32, ring: Arc<Mutex<SampleRing>>) {
+        self.sample_rate = sample_rate.max(1);
+        self.ring_state = ring;
+        if let Ok(mut r) = self.ring_state.lock() {
+            r.samples.fill(0.0);
+            r.pos = 0;
+        }
+        self.peak = 1e-6;
+        self.bass_peak = 1e-6;
+        self.bass = 0.0;
+        self.level = 0.0;
+        self.volume = 0.0;
     }
 
     pub fn bass(&self) -> f32 {
@@ -404,7 +422,7 @@ impl SpectrumAnalyzer {
 
         let mut sum = 0.0_f64;
         for (&raw_band, smoothed) in raw.iter().zip(self.smoothed.iter_mut()).take(count) {
-            let target = if self.peak < 1e-4 {
+            let target = if self.peak < 1e-3 {
                 0.0_f32
             } else {
                 (raw_band / self.peak).clamp(0.0, 1.0).sqrt() as f32
@@ -421,7 +439,7 @@ impl SpectrumAnalyzer {
 
         self.bass_peak = (self.bass_peak * 0.997).max(raw_bass);
         let bass_gain = self.bass_peak.max(self.peak * Self::BASS_FLOOR);
-        let bass_target = if bass_gain < 1e-4 {
+        let bass_target = if bass_gain < 1e-3 {
             0.0_f32
         } else {
             (raw_bass / bass_gain).clamp(0.0, 1.0).sqrt() as f32
@@ -441,8 +459,11 @@ impl SpectrumAnalyzer {
 /// Shared silence state between the WASAPI capture thread and the spectrum reader.
 struct CaptureShared {
     analyzer: Arc<Mutex<SpectrumAnalyzer>>,
+    ring: Arc<Mutex<SampleRing>>,
     last_data: Mutex<Instant>,
+    has_data: AtomicBool,
     running: AtomicBool,
+    last_error: Mutex<Option<String>>,
     lifecycle: Mutex<SubsystemLifecycleState>,
 }
 
@@ -473,12 +494,20 @@ impl LoopbackSpectrum {
 
     /// Creates a stopped `LoopbackSpectrum` with zero threads or COM handles allocated.
     pub fn new_inactive() -> Self {
-        let analyzer = Arc::new(Mutex::new(SpectrumAnalyzer::new(48_000)));
+        let spectrum = SpectrumAnalyzer::new(48_000);
+        let ring = spectrum.ring_handle();
+        let analyzer = Arc::new(Mutex::new(spectrum));
+        let stale = Instant::now()
+            .checked_sub(Self::SILENCE_TIMEOUT * 2)
+            .unwrap_or_else(Instant::now);
         Self {
             shared: Arc::new(CaptureShared {
                 analyzer,
-                last_data: Mutex::new(Instant::now() - Self::SILENCE_TIMEOUT * 2),
+                ring,
+                last_data: Mutex::new(stale),
+                has_data: AtomicBool::new(false),
                 running: AtomicBool::new(false),
+                last_error: Mutex::new(None),
                 lifecycle: Mutex::new(SubsystemLifecycleState::Uninitialized),
             }),
             thread: None,
@@ -490,14 +519,23 @@ impl LoopbackSpectrum {
 
     /// Starts WASAPI loopback capture on demand.
     pub fn start(&mut self) -> Result<(), String> {
-        if self.thread.is_some() {
+        if self.thread.as_ref().is_some_and(|t| !t.is_finished()) {
             return Ok(());
+        }
+        if let Some(dead) = self.thread.take() {
+            let _ = dead.join();
         }
         *self
             .shared
             .lifecycle
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = SubsystemLifecycleState::Starting;
+        *self
+            .shared
+            .last_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+        self.shared.has_data.store(false, Ordering::Release);
         self.shared.running.store(true, Ordering::Release);
 
         let shared = Arc::clone(&self.shared);
@@ -510,20 +548,29 @@ impl LoopbackSpectrum {
                     run_wasapi_loopback(&shared, &tx);
                 }));
                 if res.is_err() {
-                    let _ = tx.send(Err("WASAPI loopback thread panicked".into()));
+                    let msg = "WASAPI loopback thread panicked".to_owned();
+                    *shared.last_error.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(msg.clone());
+                    let _ = tx.send(Err(msg));
                 }
                 shared.running.store(false, Ordering::Release);
                 *shared.lifecycle.lock().unwrap_or_else(|e| e.into_inner()) =
                     SubsystemLifecycleState::Stopped;
             })
             .map_err(|e| {
+                let msg = format!("Failed to spawn WASAPI loopback thread: {e}");
                 self.shared.running.store(false, Ordering::Release);
+                *self
+                    .shared
+                    .last_error
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = Some(msg.clone());
                 *self
                     .shared
                     .lifecycle
                     .lock()
                     .unwrap_or_else(|e| e.into_inner()) = SubsystemLifecycleState::Stopped;
-                format!("Failed to spawn WASAPI loopback thread: {e}")
+                msg
             })?;
 
         match rx.recv_timeout(Duration::from_secs(3)) {
@@ -533,13 +580,24 @@ impl LoopbackSpectrum {
             }
             Ok(Err(err)) => {
                 self.shared.running.store(false, Ordering::Release);
+                *self
+                    .shared
+                    .last_error
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = Some(err.clone());
                 let _ = handle.join();
                 Err(err)
             }
             Err(_) => {
+                let msg = "Timed out initializing WASAPI loopback capture".to_owned();
                 self.shared.running.store(false, Ordering::Release);
+                *self
+                    .shared
+                    .last_error
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = Some(msg.clone());
                 let _ = handle.join();
-                Err("Timed out initializing WASAPI loopback capture".into())
+                Err(msg)
             }
         }
     }
@@ -557,6 +615,18 @@ impl LoopbackSpectrum {
             .unwrap_or_else(|e| e.into_inner()) = SubsystemLifecycleState::Stopped;
     }
 
+    pub fn is_running(&self) -> bool {
+        self.shared.running.load(Ordering::Acquire)
+    }
+
+    pub fn last_error(&self) -> Option<String> {
+        self.shared
+            .last_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     pub fn state(&self) -> SubsystemLifecycleState {
         *self
             .shared
@@ -568,12 +638,13 @@ impl LoopbackSpectrum {
 
 impl AudioSpectrum for LoopbackSpectrum {
     fn copy_bands(&mut self, destination: &mut [f32]) {
-        let silent = self
-            .shared
-            .last_data
-            .lock()
-            .map(|t| t.elapsed() > Self::SILENCE_TIMEOUT)
-            .unwrap_or(true);
+        let silent = !self.shared.has_data.load(Ordering::Acquire)
+            || self
+                .shared
+                .last_data
+                .lock()
+                .map(|t| t.elapsed() > Self::SILENCE_TIMEOUT)
+                .unwrap_or(true);
         if let Ok(mut analyzer) = self.shared.analyzer.lock() {
             analyzer.copy_bands(destination, silent);
             self.cached_bass = analyzer.bass();
@@ -601,7 +672,85 @@ impl Drop for LoopbackSpectrum {
     }
 }
 
-/// Converts interleaved PCM (32-bit float or 16-bit signed integer) into mono `f32`.
+const WAVE_FORMAT_PCM: u16 = 0x0001;
+const WAVE_FORMAT_IEEE_FLOAT: u16 = 0x0003;
+const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
+// KSDATAFORMAT_SUBTYPE_PCM = {00000001-0000-0010-8000-00aa00389b71}
+const KSDATAFORMAT_SUBTYPE_PCM_U128: u128 = 0x0000_0001_0000_0010_8000_00aa_0038_9b71;
+// KSDATAFORMAT_SUBTYPE_IEEE_FLOAT = {00000003-0000-0010-8000-00aa00389b71}
+const KSDATAFORMAT_SUBTYPE_IEEE_FLOAT_U128: u128 = 0x0000_0003_0000_0010_8000_00aa_0038_9b71;
+
+/// Validated WASAPI PCM/float mix format descriptor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PcmFormat {
+    pub(crate) sample_rate: u32,
+    pub(crate) channels: usize,
+    pub(crate) bits_per_sample: usize,
+    pub(crate) frame_bytes: usize,
+    pub(crate) is_float: bool,
+}
+
+pub(crate) fn decode_wave_format_spec(
+    format_tag: u16,
+    cb_size: u16,
+    sub_format_u128: Option<u128>,
+    sample_rate: u32,
+    channels: u16,
+    bits_per_sample: u16,
+    block_align: u16,
+) -> Result<PcmFormat, String> {
+    if sample_rate == 0 || channels == 0 || block_align == 0 {
+        return Err(format!(
+            "Invalid WASAPI mix format (rate={sample_rate}, channels={channels}, block_align={block_align})"
+        ));
+    }
+    let is_float = match format_tag {
+        WAVE_FORMAT_IEEE_FLOAT => true,
+        WAVE_FORMAT_PCM => false,
+        WAVE_FORMAT_EXTENSIBLE => {
+            if cb_size < 22 {
+                return Err(format!(
+                    "Invalid WAVEFORMATEXTENSIBLE cbSize ({cb_size} < 22)"
+                ));
+            }
+            match sub_format_u128 {
+                Some(KSDATAFORMAT_SUBTYPE_IEEE_FLOAT_U128) => true,
+                Some(KSDATAFORMAT_SUBTYPE_PCM_U128) => false,
+                _ => {
+                    return Err("Unsupported WAVEFORMATEXTENSIBLE SubFormat".into());
+                }
+            }
+        }
+        other => {
+            return Err(format!("Unsupported WASAPI mix format tag 0x{other:04X}"));
+        }
+    };
+    let bits = usize::from(bits_per_sample);
+    if is_float {
+        if bits != 32 {
+            return Err(format!("Unsupported IEEE float sample width: {bits}-bit"));
+        }
+    } else if !matches!(bits, 16 | 24 | 32) {
+        return Err(format!("Unsupported PCM sample width: {bits}-bit"));
+    }
+    let ch = usize::from(channels);
+    let expected_frame_bytes = (bits / 8).saturating_mul(ch);
+    let frame_bytes = usize::from(block_align);
+    if frame_bytes != expected_frame_bytes {
+        return Err(format!(
+            "WASAPI mix format block align mismatch (block_align={frame_bytes}, expected={expected_frame_bytes})"
+        ));
+    }
+    Ok(PcmFormat {
+        sample_rate,
+        channels: ch,
+        bits_per_sample: bits,
+        frame_bytes,
+        is_float,
+    })
+}
+
+/// Converts interleaved PCM (32-bit float or 16/24/32-bit signed integer) into mono `f32`.
 pub(crate) fn decode_pcm_to_mono(
     raw: &[u8],
     channels: usize,
@@ -609,6 +758,9 @@ pub(crate) fn decode_pcm_to_mono(
     is_float: bool,
     mono_scratch: &mut Vec<f32>,
 ) -> usize {
+    if channels == 0 || !bits_per_sample.is_multiple_of(8) {
+        return 0;
+    }
     let bytes_per_sample = bits_per_sample / 8;
     let frame_bytes = bytes_per_sample.saturating_mul(channels);
     if frame_bytes == 0 || raw.is_empty() {
@@ -626,13 +778,17 @@ pub(crate) fn decode_pcm_to_mono(
                 f32::from_le_bytes([raw[at], raw[at + 1], raw[at + 2], raw[at + 3]])
             } else if !is_float && bits_per_sample == 16 {
                 i16::from_le_bytes([raw[at], raw[at + 1]]) as f32 / 32_768.0
+            } else if !is_float && bits_per_sample == 24 {
+                i32::from_le_bytes([0, raw[at], raw[at + 1], raw[at + 2]]) as f32 / 2_147_483_648.0
             } else if !is_float && bits_per_sample == 32 {
                 i32::from_le_bytes([raw[at], raw[at + 1], raw[at + 2], raw[at + 3]]) as f32
                     / 2_147_483_648.0
             } else {
                 0.0
             };
-            sum += sample;
+            if sample.is_finite() {
+                sum += sample;
+            }
         }
         *out = sum / channels as f32;
     }
@@ -649,17 +805,15 @@ fn run_wasapi_loopback(
         IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX,
         WAVEFORMATEXTENSIBLE, eMultimedia, eRender,
     };
-    const WAVE_FORMAT_IEEE_FLOAT: u16 = 0x0003;
-    const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
     use preysense_platform::windows::Win32::System::Com::{
         CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
         CoUninitialize,
     };
     use preysense_platform::windows_core::GUID;
 
-    // KSDATAFORMAT_SUBTYPE_IEEE_FLOAT = {00000003-0000-0010-8000-00aa00389b71}
+    const KSDATAFORMAT_SUBTYPE_PCM: GUID = GUID::from_u128(KSDATAFORMAT_SUBTYPE_PCM_U128);
     const KSDATAFORMAT_SUBTYPE_IEEE_FLOAT: GUID =
-        GUID::from_u128(0x0000_0003_0000_0010_8000_00aa_0038_9b71);
+        GUID::from_u128(KSDATAFORMAT_SUBTYPE_IEEE_FLOAT_U128);
 
     struct ComGuard(bool);
     impl Drop for ComGuard {
@@ -675,91 +829,103 @@ fn run_wasapi_loopback(
     let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let _com = ComGuard(hr.is_ok());
 
-    let init =
-        (|| -> Result<(IAudioClient, IAudioCaptureClient, u32, usize, usize, bool), String> {
-            // SAFETY: Standard COM activation of MMDeviceEnumerator.
-            let enumerator: IMMDeviceEnumerator =
-                unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
-                    .map_err(|e| format!("MMDeviceEnumerator failed: {e}"))?;
-            // SAFETY: Query default multimedia render endpoint for loopback.
-            let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) }
-                .map_err(|e| format!("GetDefaultAudioEndpoint failed: {e}"))?;
-            // SAFETY: Activate IAudioClient on the endpoint.
-            let client: IAudioClient = unsafe { device.Activate(CLSCTX_ALL, None) }
-                .map_err(|e| format!("IAudioClient Activate failed: {e}"))?;
-            // SAFETY: Retrieve system mix format; freed via CoTaskMemFree below.
-            let fmt_ptr: *mut WAVEFORMATEX = unsafe { client.GetMixFormat() }
-                .map_err(|e| format!("GetMixFormat failed: {e}"))?;
-            struct FormatGuard(*mut WAVEFORMATEX);
-            impl Drop for FormatGuard {
-                fn drop(&mut self) {
-                    if !self.0.is_null() {
-                        // SAFETY: Pointer returned by IAudioClient::GetMixFormat.
-                        unsafe { CoTaskMemFree(Some(self.0.cast())) };
-                    }
+    let init = (|| -> Result<(IAudioClient, IAudioCaptureClient, PcmFormat), String> {
+        // SAFETY: Standard COM activation of MMDeviceEnumerator.
+        let enumerator: IMMDeviceEnumerator =
+            unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
+                .map_err(|e| format!("MMDeviceEnumerator failed: {e}"))?;
+        // SAFETY: Query default multimedia render endpoint for loopback.
+        let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) }
+            .map_err(|e| format!("GetDefaultAudioEndpoint failed: {e}"))?;
+        // SAFETY: Activate IAudioClient on the endpoint.
+        let client: IAudioClient = unsafe { device.Activate(CLSCTX_ALL, None) }
+            .map_err(|e| format!("IAudioClient Activate failed: {e}"))?;
+        // SAFETY: Retrieve system mix format; freed via CoTaskMemFree below.
+        let fmt_ptr: *mut WAVEFORMATEX =
+            unsafe { client.GetMixFormat() }.map_err(|e| format!("GetMixFormat failed: {e}"))?;
+        struct FormatGuard(*mut WAVEFORMATEX);
+        impl Drop for FormatGuard {
+            fn drop(&mut self) {
+                if !self.0.is_null() {
+                    // SAFETY: Pointer returned by IAudioClient::GetMixFormat.
+                    unsafe { CoTaskMemFree(Some(self.0.cast())) };
                 }
             }
-            let _fmt_guard = FormatGuard(fmt_ptr);
+        }
+        let _fmt_guard = FormatGuard(fmt_ptr);
 
-            // SAFETY: fmt_ptr is non-null and initialized by GetMixFormat.
-            let wfx = unsafe { *fmt_ptr };
-            let sample_rate = wfx.nSamplesPerSec;
-            let channels = wfx.nChannels as usize;
-            let bits = wfx.wBitsPerSample as usize;
-            let is_float = if wfx.wFormatTag == WAVE_FORMAT_IEEE_FLOAT {
-                true
-            } else if wfx.wFormatTag == WAVE_FORMAT_EXTENSIBLE && wfx.cbSize as usize >= 22 {
-                // SAFETY: cbSize >= 22 guarantees WAVEFORMATEXTENSIBLE layout.
-                let ext = unsafe { *(fmt_ptr as *const WAVEFORMATEXTENSIBLE) };
-                // SAFETY: Reading packed/unaligned SubFormat GUID from WAVEFORMATEXTENSIBLE.
-                let sub = unsafe { std::ptr::addr_of!(ext.SubFormat).read_unaligned() };
-                sub == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT
-            } else {
-                false
+        // SAFETY: fmt_ptr is non-null and initialized by GetMixFormat.
+        let wfx = unsafe { fmt_ptr.read_unaligned() };
+        let sub_format_u128 = if wfx.wFormatTag == WAVE_FORMAT_EXTENSIBLE && wfx.cbSize >= 22 {
+            // SAFETY: cbSize >= 22 guarantees WAVEFORMATEXTENSIBLE layout; read_unaligned
+            // avoids misaligned packed-field reads.
+            let sub = unsafe {
+                let ext_ptr = fmt_ptr as *const WAVEFORMATEXTENSIBLE;
+                std::ptr::addr_of!((*ext_ptr).SubFormat).read_unaligned()
             };
-
-            // 30 ms buffer duration in 100-ns units (~33–50 updates/sec).
-            const BUFFER_100NS: i64 = 30 * 10_000;
-            // SAFETY: Shared-mode loopback initialization with validated mix format.
-            unsafe {
-                client.Initialize(
-                    AUDCLNT_SHAREMODE_SHARED,
-                    AUDCLNT_STREAMFLAGS_LOOPBACK,
-                    BUFFER_100NS,
-                    0,
-                    fmt_ptr,
-                    None,
-                )
+            if sub == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT {
+                Some(KSDATAFORMAT_SUBTYPE_IEEE_FLOAT_U128)
+            } else if sub == KSDATAFORMAT_SUBTYPE_PCM {
+                Some(KSDATAFORMAT_SUBTYPE_PCM_U128)
+            } else {
+                Some(0)
             }
-            .map_err(|e| format!("IAudioClient::Initialize failed: {e}"))?;
+        } else {
+            None
+        };
+        let pcm_format = decode_wave_format_spec(
+            wfx.wFormatTag,
+            wfx.cbSize,
+            sub_format_u128,
+            wfx.nSamplesPerSec,
+            wfx.nChannels,
+            wfx.wBitsPerSample,
+            wfx.nBlockAlign,
+        )?;
 
-            // SAFETY: Acquire capture service after Initialize succeeds.
-            let capture: IAudioCaptureClient = unsafe { client.GetService() }
-                .map_err(|e| format!("GetService<IAudioCaptureClient> failed: {e}"))?;
+        // 100 ms shared-mode loopback buffer gives ample headroom over Windows' 15.6 ms
+        // default timer resolution so polling never overflows and induces audio glitches.
+        const BUFFER_100NS: i64 = 100 * 10_000;
+        // SAFETY: Shared-mode loopback initialization with validated mix format.
+        unsafe {
+            client.Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                AUDCLNT_STREAMFLAGS_LOOPBACK,
+                BUFFER_100NS,
+                0,
+                fmt_ptr,
+                None,
+            )
+        }
+        .map_err(|e| format!("IAudioClient::Initialize failed: {e}"))?;
 
-            // SAFETY: Start loopback stream.
-            unsafe { client.Start() }.map_err(|e| format!("IAudioClient::Start failed: {e}"))?;
+        // SAFETY: Acquire capture service after Initialize succeeds.
+        let capture: IAudioCaptureClient = unsafe { client.GetService() }
+            .map_err(|e| format!("GetService<IAudioCaptureClient> failed: {e}"))?;
 
-            Ok((client, capture, sample_rate, channels, bits, is_float))
-        })();
+        // SAFETY: Start loopback stream.
+        unsafe { client.Start() }.map_err(|e| format!("IAudioClient::Start failed: {e}"))?;
 
-    let (client, capture, sample_rate, channels, bits, is_float) = match init {
+        Ok((client, capture, pcm_format))
+    })();
+
+    let (client, capture, pcm_format) = match init {
         Ok(tuple) => tuple,
         Err(err) => {
+            *shared.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(err.clone());
             let _ = ready.send(Err(err));
             return;
         }
     };
 
     if let Ok(mut analyzer) = shared.analyzer.lock()
-        && analyzer.sample_rate() != sample_rate
+        && analyzer.sample_rate() != pcm_format.sample_rate
     {
-        *analyzer = SpectrumAnalyzer::new(sample_rate);
+        analyzer.replace_ring_and_rate(pcm_format.sample_rate, Arc::clone(&shared.ring));
     }
     *shared.lifecycle.lock().unwrap_or_else(|e| e.into_inner()) = SubsystemLifecycleState::Active;
     let _ = ready.send(Ok(()));
 
-    let frame_bytes = (bits / 8).saturating_mul(channels);
     let mut mono_scratch = Vec::with_capacity(2048);
 
     while shared.running.load(Ordering::Acquire) {
@@ -768,7 +934,9 @@ fn run_wasapi_loopback(
             // SAFETY: Query available packet length on active capture client.
             let packet_frames = match unsafe { capture.GetNextPacketSize() } {
                 Ok(n) => n,
-                Err(_) => {
+                Err(e) => {
+                    *shared.last_error.lock().unwrap_or_else(|p| p.into_inner()) =
+                        Some(format!("WASAPI GetNextPacketSize failed: {e}"));
                     shared.running.store(false, Ordering::Release);
                     break;
                 }
@@ -780,23 +948,40 @@ fn run_wasapi_loopback(
             let mut frames_to_read = 0u32;
             let mut flags = 0u32;
             // SAFETY: GetBuffer pairs with ReleaseBuffer below.
-            if unsafe {
+            if let Err(e) = unsafe {
                 capture.GetBuffer(&mut data_ptr, &mut frames_to_read, &mut flags, None, None)
-            }
-            .is_err()
-            {
+            } {
+                *shared.last_error.lock().unwrap_or_else(|p| p.into_inner()) =
+                    Some(format!("WASAPI GetBuffer failed: {e}"));
                 shared.running.store(false, Ordering::Release);
                 break;
             }
             let silent_flag = (flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)) != 0;
-            if frames_to_read > 0 && !silent_flag && !data_ptr.is_null() && frame_bytes > 0 {
-                let byte_len = frames_to_read as usize * frame_bytes;
+            // DATA_DISCONTINUITY indicates a gap *before* this packet; its audio samples remain valid.
+            if frames_to_read > 0
+                && !silent_flag
+                && !data_ptr.is_null()
+                && pcm_format.frame_bytes > 0
+            {
+                let byte_len = frames_to_read as usize * pcm_format.frame_bytes;
                 // SAFETY: WASAPI guarantees data_ptr is valid for frames_to_read * frame_bytes until ReleaseBuffer.
                 let slice = unsafe { std::slice::from_raw_parts(data_ptr, byte_len) };
-                let count = decode_pcm_to_mono(slice, channels, bits, is_float, &mut mono_scratch);
+                let count = decode_pcm_to_mono(
+                    slice,
+                    pcm_format.channels,
+                    pcm_format.bits_per_sample,
+                    pcm_format.is_float,
+                    &mut mono_scratch,
+                );
                 if count > 0 {
-                    if let Ok(analyzer) = shared.analyzer.lock() {
-                        analyzer.add(&mono_scratch[..count]);
+                    // Lock only the tiny PCM ring (microseconds), never blocking behind the FFT.
+                    if let Ok(mut ring) = shared.ring.lock() {
+                        let len = SpectrumAnalyzer::FFT_SIZE;
+                        for &s in &mono_scratch[..count] {
+                            let p = ring.pos;
+                            ring.samples[p] = if s.is_finite() { s } else { 0.0 };
+                            ring.pos = (p + 1) % len;
+                        }
                     }
                     received_any = true;
                 }
@@ -804,10 +989,13 @@ fn run_wasapi_loopback(
             // SAFETY: Always pair ReleaseBuffer with successful GetBuffer.
             let _ = unsafe { capture.ReleaseBuffer(frames_to_read) };
         }
-        if received_any && let Ok(mut last) = shared.last_data.lock() {
-            *last = Instant::now();
+        if received_any {
+            if let Ok(mut last) = shared.last_data.lock() {
+                *last = Instant::now();
+            }
+            shared.has_data.store(true, Ordering::Release);
         }
-        thread::sleep(Duration::from_millis(10));
+        thread::sleep(Duration::from_millis(15));
     }
 
     // SAFETY: Stop loopback stream before releasing client.
@@ -984,5 +1172,173 @@ impl OutputMeter {
 impl Drop for OutputMeter {
     fn drop(&mut self) {
         self.release();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wave_format_spec_validates_pcm_float_and_extensible() {
+        let f32_fmt =
+            decode_wave_format_spec(WAVE_FORMAT_IEEE_FLOAT, 0, None, 48_000, 2, 32, 8).unwrap();
+        assert!(f32_fmt.is_float);
+        assert_eq!(f32_fmt.frame_bytes, 8);
+
+        let ext_f32 = decode_wave_format_spec(
+            WAVE_FORMAT_EXTENSIBLE,
+            22,
+            Some(KSDATAFORMAT_SUBTYPE_IEEE_FLOAT_U128),
+            48_000,
+            2,
+            32,
+            8,
+        )
+        .unwrap();
+        assert!(ext_f32.is_float);
+
+        let ext_pcm24 = decode_wave_format_spec(
+            WAVE_FORMAT_EXTENSIBLE,
+            22,
+            Some(KSDATAFORMAT_SUBTYPE_PCM_U128),
+            48_000,
+            2,
+            24,
+            6,
+        )
+        .unwrap();
+        assert!(!ext_pcm24.is_float);
+        assert_eq!(ext_pcm24.bits_per_sample, 24);
+        assert_eq!(ext_pcm24.frame_bytes, 6);
+
+        let pcm16 = decode_wave_format_spec(WAVE_FORMAT_PCM, 0, None, 44_100, 2, 16, 4).unwrap();
+        assert!(!pcm16.is_float);
+
+        assert!(
+            decode_wave_format_spec(WAVE_FORMAT_EXTENSIBLE, 10, None, 48_000, 2, 32, 8).is_err()
+        );
+        assert!(
+            decode_wave_format_spec(WAVE_FORMAT_EXTENSIBLE, 22, Some(0x99), 48_000, 2, 32, 8)
+                .is_err()
+        );
+        assert!(decode_wave_format_spec(WAVE_FORMAT_IEEE_FLOAT, 0, None, 0, 2, 32, 8).is_err());
+        assert!(decode_wave_format_spec(WAVE_FORMAT_PCM, 0, None, 48_000, 2, 16, 8).is_err());
+        assert!(decode_wave_format_spec(0x0055, 0, None, 48_000, 2, 16, 4).is_err());
+    }
+
+    #[test]
+    fn decode_pcm_to_mono_handles_float_16_24_32_and_sanitizes_nan() {
+        let mut mono = Vec::new();
+
+        // Stereo f32 with NaN on right channel -> only finite left contributes / 2.
+        let mut f32_bytes = Vec::new();
+        f32_bytes.extend_from_slice(&0.5_f32.to_le_bytes());
+        f32_bytes.extend_from_slice(&(-0.5_f32).to_le_bytes());
+        f32_bytes.extend_from_slice(&0.8_f32.to_le_bytes());
+        f32_bytes.extend_from_slice(&f32::NAN.to_le_bytes());
+        assert_eq!(decode_pcm_to_mono(&f32_bytes, 2, 32, true, &mut mono), 2);
+        assert!(mono[0].abs() < 1e-6);
+        assert!((mono[1] - 0.4).abs() < 1e-6);
+
+        // Stereo 16-bit PCM.
+        let mut i16_bytes = Vec::new();
+        i16_bytes.extend_from_slice(&16_384_i16.to_le_bytes());
+        i16_bytes.extend_from_slice(&16_384_i16.to_le_bytes());
+        assert_eq!(decode_pcm_to_mono(&i16_bytes, 2, 16, false, &mut mono), 1);
+        assert!((mono[0] - 0.5).abs() < 1e-4);
+
+        // Stereo 24-bit packed signed LE PCM (+0.5, -0.5).
+        let pos24: i32 = 4_194_304;
+        let neg24: i32 = -4_194_304;
+        let mut i24_bytes = Vec::new();
+        i24_bytes.extend_from_slice(&pos24.to_le_bytes()[..3]);
+        i24_bytes.extend_from_slice(&pos24.to_le_bytes()[..3]);
+        i24_bytes.extend_from_slice(&neg24.to_le_bytes()[..3]);
+        i24_bytes.extend_from_slice(&neg24.to_le_bytes()[..3]);
+        assert_eq!(decode_pcm_to_mono(&i24_bytes, 2, 24, false, &mut mono), 2);
+        assert!((mono[0] - 0.5).abs() < 1e-4);
+        assert!((mono[1] + 0.5).abs() < 1e-4);
+
+        // Stereo 32-bit signed LE PCM.
+        let mut i32_bytes = Vec::new();
+        i32_bytes.extend_from_slice(&(1_073_741_824_i32).to_le_bytes());
+        i32_bytes.extend_from_slice(&(1_073_741_824_i32).to_le_bytes());
+        assert_eq!(decode_pcm_to_mono(&i32_bytes, 2, 32, false, &mut mono), 1);
+        assert!((mono[0] - 0.5).abs() < 1e-4);
+
+        assert_eq!(decode_pcm_to_mono(&[], 2, 32, true, &mut mono), 0);
+        assert_eq!(decode_pcm_to_mono(&f32_bytes, 0, 32, true, &mut mono), 0);
+    }
+
+    #[test]
+    fn loopback_spectrum_decodes_bands_and_enforces_silence_timeout() {
+        let mut loopback = LoopbackSpectrum::new_inactive();
+        let mut bands = [0.0_f32; 16];
+
+        // Before any packet arrives, output remains silent.
+        loopback.copy_bands(&mut bands);
+        assert_eq!(loopback.volume(), 0.0);
+        assert!(bands.iter().all(|&b| b == 0.0));
+
+        // Feed a decoded 100 Hz stereo float sine wave.
+        let sample_rate = 48_000u32;
+        let mut raw = Vec::with_capacity(SpectrumAnalyzer::FFT_SIZE * 8);
+        for i in 0..SpectrumAnalyzer::FFT_SIZE {
+            let s = (2.0 * PI * 100.0 * i as f64 / sample_rate as f64).sin() as f32 * 0.8;
+            raw.extend_from_slice(&s.to_le_bytes());
+            raw.extend_from_slice(&s.to_le_bytes());
+        }
+        let mut mono = Vec::new();
+        let count = decode_pcm_to_mono(&raw, 2, 32, true, &mut mono);
+        assert_eq!(count, SpectrumAnalyzer::FFT_SIZE);
+        loopback.shared.analyzer.lock().unwrap().add(&mono[..count]);
+        *loopback.shared.last_data.lock().unwrap() = Instant::now();
+        loopback.shared.has_data.store(true, Ordering::Release);
+
+        for _ in 0..6 {
+            loopback.copy_bands(&mut bands);
+        }
+        assert!(loopback.volume() > 0.5);
+        assert!(loopback.bass() > 0.5);
+        assert!(loopback.level() > 0.0);
+        assert!(bands[0..4].iter().sum::<f32>() > bands[12..16].iter().sum::<f32>());
+
+        // Match get_bands output shape and finiteness.
+        let vec_bands = loopback.get_bands(16);
+        assert_eq!(vec_bands.len(), 16);
+        assert!(
+            vec_bands
+                .iter()
+                .all(|b| b.is_finite() && (0.0..=1.0).contains(b))
+        );
+
+        // Age last_data past SILENCE_TIMEOUT -> volume drops to zero and bands decay.
+        let prev_bass = loopback.bass();
+        *loopback.shared.last_data.lock().unwrap() =
+            Instant::now() - (LoopbackSpectrum::SILENCE_TIMEOUT + Duration::from_millis(50));
+        loopback.copy_bands(&mut bands);
+        assert_eq!(loopback.volume(), 0.0);
+        assert!(loopback.bass() < prev_bass);
+
+        // Feed 4 kHz stereo 24-bit PCM -> high bands dominate low bands.
+        let mut fresh = LoopbackSpectrum::new_inactive();
+        let mut raw24 = Vec::with_capacity(SpectrumAnalyzer::FFT_SIZE * 6);
+        for i in 0..SpectrumAnalyzer::FFT_SIZE {
+            let v = ((2.0 * PI * 4_000.0 * i as f64 / sample_rate as f64).sin() * 6_000_000.0)
+                .round() as i32;
+            raw24.extend_from_slice(&v.to_le_bytes()[..3]);
+            raw24.extend_from_slice(&v.to_le_bytes()[..3]);
+        }
+        let n24 = decode_pcm_to_mono(&raw24, 2, 24, false, &mut mono);
+        assert_eq!(n24, SpectrumAnalyzer::FFT_SIZE);
+        fresh.shared.analyzer.lock().unwrap().add(&mono[..n24]);
+        *fresh.shared.last_data.lock().unwrap() = Instant::now();
+        fresh.shared.has_data.store(true, Ordering::Release);
+        for _ in 0..6 {
+            fresh.copy_bands(&mut bands);
+        }
+        assert!(bands[10..16].iter().sum::<f32>() > bands[0..4].iter().sum::<f32>());
+        assert!(fresh.bass() < 0.25);
     }
 }

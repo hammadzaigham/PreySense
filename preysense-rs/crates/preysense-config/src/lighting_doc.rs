@@ -354,6 +354,60 @@ impl LightingDocumentStore {
         Ok(cleaned)
     }
 
+    /// Removes an animation by case-insensitive name. Returns `true` if removed.
+    pub fn delete_animation(&self, name: &str) -> Result<bool, LightingDocError> {
+        let target = name.trim();
+        if target.is_empty() {
+            return Ok(false);
+        }
+        let Some(mut doc) = self.load()? else {
+            return Ok(false);
+        };
+        let before = doc.animations.len();
+        doc.animations
+            .retain(|a| !a.name.eq_ignore_ascii_case(target));
+        if doc.animations.len() == before {
+            return Ok(false);
+        }
+        self.save(&doc)?;
+        Ok(true)
+    }
+
+    /// Renames an existing animation (case-insensitive match), removing the old key.
+    pub fn rename_animation(
+        &self,
+        old_name: &str,
+        new_name: &str,
+    ) -> Result<Option<LightingAnimation>, LightingDocError> {
+        let old = old_name.trim();
+        let next = clean_animation_name(new_name);
+        if old.is_empty() || next.is_empty() {
+            return Err(LightingDocError::EmptyName);
+        }
+        let Some(mut doc) = self.load()? else {
+            return Ok(None);
+        };
+        let Some(idx) = doc
+            .animations
+            .iter()
+            .position(|a| a.name.eq_ignore_ascii_case(old))
+        else {
+            return Ok(None);
+        };
+        if doc
+            .animations
+            .iter()
+            .enumerate()
+            .any(|(i, a)| i != idx && a.name.eq_ignore_ascii_case(&next))
+        {
+            return Ok(None);
+        }
+        doc.animations[idx].name = next;
+        let updated = doc.animations[idx].clone();
+        self.save(&doc)?;
+        Ok(Some(updated))
+    }
+
     /// Imports an animation JSON text, assigning a unique name without overwriting existing entries.
     pub fn import_animation_json(
         &self,

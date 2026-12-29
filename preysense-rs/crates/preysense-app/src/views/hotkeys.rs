@@ -6,13 +6,16 @@
 //! - Mode Key behavior selector (`Cycle Modes` / `Toggle Turbo` / `Toggle Performance`).
 //! - Footer: `Reset to Default`.
 
+use std::time::Instant;
+
 use preysense_contracts::ModeKeyBehavior;
-use preysense_i18n::StringKey;
+use preysense_i18n::{Locale, StringKey};
 use preysense_ui::controls::{
-    Button, ButtonVariant, InteractionState, ScrollViewState, SettingDropdownRow,
-    WindowFooterSurface,
+    Button, ButtonVariant, DropdownPopup, DropdownPopupState, InteractionState, ScrollViewState,
+    SettingDropdownRow, WindowFooterSurface,
 };
 use preysense_ui::dpi::{DipPoint, DipRect, DipSize};
+use preysense_ui::motion::{MotionEngine, animations_allowed_for};
 use preysense_ui::renderer::{
     Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign,
 };
@@ -102,13 +105,73 @@ struct HotkeysLayout {
     btn_reset: DipRect,
 }
 
+const HOTKEYS_POPUP_NODE_BASE: u64 = 0x2300;
+const HOTKEYS_MODE_KEY_POPUP_KEY: usize = 0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RecordingTarget {
+    action: HotkeyAction,
+    predator_chord: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum HotkeyStatusBanner {
+    PredatorChordSwapped,
+    PredatorKeyUnsupported,
+    InvalidCombination,
+    AlreadyAssigned {
+        shortcut: String,
+        action: HotkeyAction,
+    },
+}
+
+impl HotkeyStatusBanner {
+    fn format(&self, locale: Locale) -> String {
+        match self {
+            Self::PredatorChordSwapped => {
+                preysense_i18n::get(locale, StringKey::Hotkey_Predator_Chord_Swapped).to_string()
+            }
+            Self::PredatorKeyUnsupported => {
+                preysense_i18n::get(locale, StringKey::Hotkey_Predator_Key_Unsupported).to_string()
+            }
+            Self::InvalidCombination => {
+                preysense_i18n::get(locale, StringKey::Hotkey_Invalid_Combination).to_string()
+            }
+            Self::AlreadyAssigned { shortcut, action } => {
+                let owner_key = match action {
+                    HotkeyAction::Dashboard => StringKey::Hotkey_Dashboard,
+                    HotkeyAction::Games => StringKey::Games,
+                    HotkeyAction::Overlay => StringKey::Overlay,
+                    HotkeyAction::ModeKey => StringKey::Mode_Key,
+                    HotkeyAction::Eco => StringKey::Eco,
+                    HotkeyAction::Quiet => StringKey::Quiet,
+                    HotkeyAction::Balanced => StringKey::Balanced,
+                    HotkeyAction::Performance => StringKey::Performance,
+                    HotkeyAction::Turbo => StringKey::Turbo,
+                    HotkeyAction::LightingBrightness { .. } => StringKey::Lighting_Brightness,
+                };
+                preysense_i18n::format_key(
+                    locale,
+                    StringKey::Hotkey_Already_Assigned_Format,
+                    &[shortcut, preysense_i18n::get(locale, owner_key)],
+                )
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct HotkeysView {
     pub snapshot: HotkeysSnapshot,
-    recording: Option<(HotkeyAction, bool)>, // (action, predator_chord)
+    banner_kind: Option<HotkeyStatusBanner>,
+    last_auto_banner: Option<String>,
+    recording: Option<RecordingTarget>,
     scroll: ScrollViewState,
+    thumb_offset: Option<f32>,
     hovered_id: Option<String>,
     pressed_id: Option<String>,
+    popup: DropdownPopupState,
+    motion: MotionEngine,
 }
 
 impl Default for HotkeysView {
@@ -121,11 +184,47 @@ impl HotkeysView {
     pub fn new(snapshot: HotkeysSnapshot) -> Self {
         Self {
             snapshot,
+            banner_kind: None,
+            last_auto_banner: None,
             recording: None,
             scroll: ScrollViewState::default(),
+            thumb_offset: None,
             hovered_id: None,
             pressed_id: None,
+            popup: DropdownPopupState::default(),
+            motion: MotionEngine::default(),
         }
+    }
+
+    fn mode_key_items(ctx: &ViewContext) -> Vec<String> {
+        vec![
+            ctx.tr(StringKey::Cycle_Modes).to_string(),
+            ctx.tr(StringKey::Toggle_Turbo).to_string(),
+            ctx.tr(StringKey::Toggle_Performance).to_string(),
+        ]
+    }
+
+    fn mode_key_popup(&self, l: &HotkeysLayout, win_size: DipSize, scroll_y: f32) -> DropdownPopup {
+        let combo_w = 180.0_f32.min((l.mode_key_row.width * 0.55).max(110.0));
+        let anchor = DipRect::new(
+            l.mode_key_row.right() - combo_w,
+            l.mode_key_row.center_y() - SpacingTokens::DROPDOWN_HEIGHT * 0.5,
+            combo_w,
+            SpacingTokens::DROPDOWN_HEIGHT,
+        );
+        DropdownPopup::compute(
+            anchor,
+            DipRect::new(0.0, 0.0, win_size.width, win_size.height),
+            SpacingTokens::TITLE_BAR_HEIGHT,
+            180.0,
+            3,
+            scroll_y,
+        )
+    }
+
+    fn sync_motion_allowed(&mut self, ctx: &ViewContext) {
+        self.motion
+            .set_animations_allowed(animations_allowed_for(ctx.reduced_motion));
     }
 
     pub fn predator_key_for(&self, action: HotkeyAction) -> Option<u32> {
@@ -142,6 +241,43 @@ impl HotkeysView {
         }
     }
 
+    pub fn is_recording(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Resets any active hotkey capture cleanly. Returns `true` if a capture was in progress.
+    pub fn cancel_recording(&mut self) -> bool {
+        self.pressed_id = None;
+        self.hovered_id = None;
+        self.recording.take().is_some()
+    }
+
+    /// Called when the Hotkeys window loses focus (e.g. Alt+Tab / external click) so capture
+    /// never remains stuck waiting for input.
+    pub fn on_focus_lost(&mut self) -> Option<ViewAction> {
+        self.cancel_recording()
+            .then_some(ViewAction::CancelHotkeyCapture)
+    }
+
+    /// Called when the Hotkeys window is hidden or closed so any active capture is aborted.
+    pub fn on_hidden(&mut self) -> Option<ViewAction> {
+        self.cancel_recording()
+            .then_some(ViewAction::CancelHotkeyCapture)
+    }
+
+    fn set_banner_kind(&mut self, kind: HotkeyStatusBanner) {
+        let text = kind.format(Locale::EnUs);
+        self.banner_kind = Some(kind);
+        self.last_auto_banner = Some(text.clone());
+        self.snapshot.status_banner = Some(text);
+    }
+
+    fn clear_banner(&mut self) {
+        self.banner_kind = None;
+        self.last_auto_banner = None;
+        self.snapshot.status_banner = None;
+    }
+
     /// Applies a captured shortcut or Predator chord key, surfacing conflict/swap messages.
     pub fn apply_captured_key(
         &mut self,
@@ -155,49 +291,47 @@ impl HotkeysView {
             if let Some(swapped) = reassign_predator_key(prev, action, shortcut.virtual_key) {
                 if swapped != prev {
                     self.snapshot.predator_bindings = swapped;
-                    self.snapshot.status_banner =
-                        Some("Updated Predator chord (conflicting key swapped).".to_string());
+                    self.set_banner_kind(HotkeyStatusBanner::PredatorChordSwapped);
                 }
                 return Some(ViewAction::AssignPredatorKey {
                     action,
                     virtual_key: shortcut.virtual_key,
                 });
             }
-            self.snapshot.status_banner = Some("Unsupported Predator chord key.".to_string());
+            self.set_banner_kind(HotkeyStatusBanner::PredatorKeyUnsupported);
             return None;
         }
         if shortcut.modifiers == 0 && shortcut.virtual_key == vk::ESCAPE as u32 {
             return Some(ViewAction::CancelHotkeyCapture);
         }
         if !shortcut.is_valid() {
-            self.snapshot.status_banner = Some(
-                "Invalid shortcut combination (F12, Win+G, or Shift-only text keys are reserved)."
-                    .to_string(),
-            );
+            self.set_banner_kind(HotkeyStatusBanner::InvalidCombination);
             return None;
         }
-        // Detect global shortcut conflict against existing rows.
+        // Reject duplicate global shortcuts instead of creating conflicting duplicates.
         if let Some(other) = self
             .snapshot
             .rows
             .iter()
             .find(|r| r.action != action && r.global_shortcut == Some(shortcut))
         {
-            self.snapshot.status_banner = Some(format!(
-                "Shortcut {} conflicts with {:?} and will be reassigned.",
-                shortcut.format_display(),
-                other.action
-            ));
-        } else {
-            self.snapshot.status_banner = None;
+            self.set_banner_kind(HotkeyStatusBanner::AlreadyAssigned {
+                shortcut: shortcut.format_display(),
+                action: other.action,
+            });
+            return None;
         }
+        if let Some(row) = self.snapshot.rows.iter_mut().find(|r| r.action == action) {
+            row.global_shortcut = Some(shortcut);
+        }
+        self.clear_banner();
         Some(ViewAction::AssignHotkey { action, shortcut })
     }
 
     fn state_for(&self, id: &str, enabled: bool) -> InteractionState {
         InteractionState {
-            hovered: self.hovered_id.as_deref() == Some(id),
-            pressed: self.pressed_id.as_deref() == Some(id),
+            hovered: enabled && self.hovered_id.as_deref() == Some(id),
+            pressed: enabled && self.pressed_id.as_deref() == Some(id),
             disabled: !enabled,
             keyboard_focused: false,
         }
@@ -222,7 +356,32 @@ impl HotkeysView {
             HotkeyAction::Performance => "Performance",
             HotkeyAction::Turbo => "Turbo",
             HotkeyAction::ModeKey => "ModeKey",
+            HotkeyAction::LightingBrightness { .. } => "LightingBrightness",
         }
+    }
+
+    fn status(&self, ctx: &ViewContext) -> Option<String> {
+        if let Some(raw) = self.snapshot.status_banner.as_deref() {
+            if self.last_auto_banner.as_deref() == Some(raw)
+                && let Some(kind) = self.banner_kind.as_ref()
+            {
+                return Some(kind.format(ctx.locale));
+            }
+            return Some(raw.to_string());
+        }
+        self.snapshot
+            .rows
+            .iter()
+            .any(|row| !row.registered && row.global_shortcut.is_some())
+            .then(|| ctx.tr(StringKey::Hotkey_Unavailable).to_string())
+    }
+
+    fn sync_scroll(&mut self, ctx: &ViewContext) -> DipRect {
+        let (_, layout) = self.compute_layout(ctx, ctx.max_work_height_dip);
+        self.scroll.viewport_height = layout.scroll_viewport.height;
+        self.scroll.content_height = layout.content_height;
+        self.scroll.scroll_by(0.0);
+        super::common::scrollbar_track(layout.scroll_viewport)
     }
 
     fn compute_layout(
@@ -236,16 +395,20 @@ impl HotkeysView {
         let cp = SpacingTokens::CARD_PADDING;
         let inner_w = card_w - cp * 2.0;
         let row_h = 34.0_f32;
-        let status_h = if self.snapshot.status_banner.is_some() {
+        let status_h = if self.status(ctx).is_some() {
             34.0
         } else {
             0.0
         };
 
-        let rows_card_h = cp * 2.0 + row_h * self.snapshot.rows.len() as f32 + status_h;
+        let row_gap = SpacingTokens::STANDARD_ROW_MARGIN_V;
+        let row_count = self.snapshot.rows.len();
+        let rows_card_h = cp * 2.0
+            + row_h * row_count as f32
+            + row_gap * row_count.saturating_sub(1) as f32
+            + status_h;
         let mode_card_h = cp * 2.0 + row_h;
-        let content_height =
-            8.0 + rows_card_h + SpacingTokens::MAIN_SECTION_MARGIN + mode_card_h + 10.0;
+        let content_height = 8.0 + rows_card_h + SpacingTokens::MAIN_SECTION_MARGIN + mode_card_h;
 
         let footer_h = WindowFooterSurface::desired_height();
         let total = SpacingTokens::TITLE_BAR_HEIGHT
@@ -260,29 +423,27 @@ impl HotkeysView {
             .max(0.0);
         let scroll_viewport = DipRect::new(0.0, SpacingTokens::TITLE_BAR_HEIGHT, win_w, scroll_h);
 
-        let oy = SpacingTokens::TITLE_BAR_HEIGHT - self.scroll.scroll_y;
+        let oy = SpacingTokens::TITLE_BAR_HEIGHT
+            - self
+                .scroll
+                .scroll_y
+                .clamp(0.0, (content_height - scroll_h).max(0.0));
         let rows_card = DipRect::new(pad_x, 8.0 + oy, card_w, rows_card_h);
         let mut rows = Vec::with_capacity(self.snapshot.rows.len());
         let mut y = rows_card.y + cp;
         for row in &self.snapshot.rows {
             let row_rect = DipRect::new(rows_card.x + cp, y, inner_w, row_h);
-            let record_btn = DipRect::new(
-                row_rect.right() - 168.0,
-                row_rect.center_y() - 15.0,
-                168.0,
-                30.0,
-            );
-            let clear_btn = row.global_shortcut.map(|_| {
-                DipRect::new(
-                    record_btn.right() - 26.0,
-                    record_btn.center_y() - 11.0,
-                    22.0,
-                    22.0,
-                )
-            });
+            let slot_x = row_rect.right() - 148.0;
+            let btn_y = row_rect.center_y() - 15.0;
+            let (record_btn, clear_btn) = if row.global_shortcut.is_some() {
+                let clear = DipRect::new(row_rect.right() - 28.0, btn_y, 28.0, 30.0);
+                let rec = DipRect::new(slot_x, btn_y, (clear.x - slot_x - 4.0).max(40.0), 30.0);
+                (rec, Some(clear))
+            } else {
+                (DipRect::new(slot_x, btn_y, 148.0, 30.0), None)
+            };
             let has_pred = !matches!(row.action, HotkeyAction::Dashboard | HotkeyAction::ModeKey);
-            let predator_btn = has_pred
-                .then(|| DipRect::new(record_btn.x - 94.0, row_rect.center_y() - 15.0, 86.0, 30.0));
+            let predator_btn = has_pred.then(|| DipRect::new(slot_x - 144.0, btn_y, 136.0, 30.0));
             rows.push(RowLayout {
                 action: row.action,
                 row_rect,
@@ -290,13 +451,11 @@ impl HotkeysView {
                 record_btn,
                 clear_btn,
             });
-            y += row_h;
+            y += row_h + row_gap;
         }
         let status_rect = self
-            .snapshot
-            .status_banner
-            .as_ref()
-            .map(|_| DipRect::new(rows_card.x + cp, y + 4.0, inner_w, 28.0));
+            .status(ctx)
+            .map(|_| DipRect::new(rows_card.x + cp, (y - row_gap) + 4.0, inner_w, 28.0));
 
         let mode_key_card = DipRect::new(
             pad_x,
@@ -337,6 +496,15 @@ impl NativeView for HotkeysView {
         ctx.tr(StringKey::Hotkeys).to_string()
     }
 
+    fn on_focus_lost(&mut self) -> Vec<ViewAction> {
+        HotkeysView::on_focus_lost(self).into_iter().collect()
+    }
+
+    fn on_hidden(&mut self) -> Vec<ViewAction> {
+        self.cancel_pointer();
+        HotkeysView::on_hidden(self).into_iter().collect()
+    }
+
     fn build_frame(&self, ctx: &ViewContext, max_work_height_dip: f32) -> ViewFrame {
         let (win_size, l) = self.compute_layout(ctx, max_work_height_dip);
         let mut frame = ViewFrame::empty(win_size, ctx.tr(StringKey::Hotkeys));
@@ -358,22 +526,40 @@ impl NativeView for HotkeysView {
                     ctx.tr(Self::row_label_key(rl.action)),
                     ctx.tr(StringKey::Predator)
                 );
-                frame.controls.push(ControlRecord::button(
+                let chord = self
+                    .predator_key_for(rl.action)
+                    .and_then(key_name)
+                    .map(|k| {
+                        ctx.tr_fmt(
+                            StringKey::Hotkey_Key_Chord_Format,
+                            &[ctx.tr(StringKey::Predator), &k],
+                        )
+                    });
+                let mut rec = ControlRecord::button(
                     id,
                     format!("Hotkeys.Predator.{slug}"),
                     name,
                     pb,
                     data.can_edit,
-                ));
+                );
+                rec.value = chord;
+                frame.controls.push(rec);
                 id += 1;
             }
-            frame.controls.push(ControlRecord::button(
+            let mut global = ControlRecord::button(
                 id,
                 format!("Hotkeys.Global.{slug}"),
                 ctx.tr(Self::row_label_key(rl.action)),
                 rl.record_btn,
                 data.can_edit,
-            ));
+            );
+            global.value = data
+                .global_shortcut
+                .map(|shortcut| shortcut.format_display());
+            if !data.registered && data.global_shortcut.is_some() {
+                global.help_text = ctx.tr(StringKey::Hotkey_Unavailable).to_string();
+            }
+            frame.controls.push(global);
             id += 1;
             if let Some(cb) = rl.clear_btn {
                 frame.controls.push(ControlRecord::button(
@@ -381,7 +567,7 @@ impl NativeView for HotkeysView {
                     format!("Hotkeys.Clear.{slug}"),
                     ctx.tr(StringKey::Clear),
                     cb,
-                    true,
+                    data.can_edit,
                 ));
                 id += 1;
             }
@@ -401,6 +587,8 @@ impl NativeView for HotkeysView {
             true,
         ));
         id += 1;
+
+        frame.clip_content_controls(l.scroll_viewport);
 
         frame.controls.push(ControlRecord::button(
             id,
@@ -446,7 +634,7 @@ impl NativeView for HotkeysView {
             TextWeight::Normal,
             ctx.locale.code(),
         )
-        .with_align(TextAlign::Trailing, VerticalAlign::Center);
+        .with_align(TextAlign::Center, VerticalAlign::Center);
 
         for (rl, data) in l.rows.iter().zip(&self.snapshot.rows) {
             let slug = Self::action_slug(rl.action);
@@ -473,13 +661,22 @@ impl NativeView for HotkeysView {
             )?;
 
             if let Some(pb) = rl.predator_btn {
-                let is_rec = self.recording == Some((rl.action, true));
+                let is_rec = self.recording
+                    == Some(RecordingTarget {
+                        action: rl.action,
+                        predator_chord: true,
+                    });
                 let k_text = if is_rec {
                     ctx.tr(StringKey::Hotkey_Record_Key).to_string()
                 } else {
                     self.predator_key_for(rl.action)
                         .and_then(key_name)
-                        .map(|k| format!("P+{k}"))
+                        .map(|k| {
+                            ctx.tr_fmt(
+                                StringKey::Hotkey_Key_Chord_Format,
+                                &[ctx.tr(StringKey::Predator), &k],
+                            )
+                        })
                         .unwrap_or_default()
                 };
                 let mut b = Button::new(
@@ -490,20 +687,21 @@ impl NativeView for HotkeysView {
                         ButtonVariant::Standard
                     },
                 );
-                b.state = self.state_for(&format!("Hotkeys.Predator.{slug}"), data.can_edit);
+                b.automation_id = format!("Hotkeys.Predator.{slug}");
+                b.state = self.state_for(&b.automation_id, data.can_edit);
                 b.draw(canvas, pb, &ctx.theme, ctx.locale.code())?;
             } else {
                 let fixed = if rl.action == HotkeyAction::Dashboard {
-                    ctx.tr(StringKey::Predator)
+                    ctx.tr_fmt(StringKey::Hotkey_Key_Format, &[ctx.tr(StringKey::Predator)])
                 } else {
-                    ctx.tr(StringKey::Chassis_Key)
+                    ctx.tr(StringKey::Chassis_Key).to_string()
                 };
                 canvas.draw_text(
-                    fixed,
+                    &fixed,
                     DipRect::new(
-                        rl.record_btn.x - 94.0,
+                        rl.record_btn.x - 144.0,
                         rl.row_rect.y,
-                        86.0,
+                        136.0,
                         rl.row_rect.height,
                     ),
                     &hint_fmt,
@@ -512,7 +710,11 @@ impl NativeView for HotkeysView {
                 )?;
             }
 
-            let is_rec_g = self.recording == Some((rl.action, false));
+            let is_rec_g = self.recording
+                == Some(RecordingTarget {
+                    action: rl.action,
+                    predator_chord: false,
+                });
             let g_text = if is_rec_g {
                 ctx.tr(StringKey::Hotkey_Record).to_string()
             } else if let Some(s) = data.global_shortcut {
@@ -528,22 +730,32 @@ impl NativeView for HotkeysView {
                     ButtonVariant::Standard
                 },
             );
-            rec_btn.state = self.state_for(&format!("Hotkeys.Global.{slug}"), data.can_edit);
+            rec_btn.automation_id = format!("Hotkeys.Global.{slug}");
+            rec_btn.state = self.state_for(&rec_btn.automation_id, data.can_edit);
             rec_btn.draw(canvas, rl.record_btn, &ctx.theme, ctx.locale.code())?;
+            if !data.registered && data.global_shortcut.is_some() && !is_rec_g {
+                canvas.stroke_rounded_rect(
+                    rl.record_btn,
+                    RadiiTokens::CONTROL,
+                    ctx.theme.warning_border,
+                    1.5,
+                )?;
+            }
 
             if let Some(cb) = rl.clear_btn {
                 let mut clear = Button::new("", ButtonVariant::IconOnly);
                 clear.icon_key = Some("Lucide.X");
-                clear.state = self.state_for(&format!("Hotkeys.Clear.{slug}"), true);
+                clear.automation_id = format!("Hotkeys.Clear.{slug}");
+                clear.state = self.state_for(&clear.automation_id, data.can_edit);
                 clear.draw(canvas, cb, &ctx.theme, ctx.locale.code())?;
             }
         }
 
-        if let (Some(sr), Some(msg)) = (l.status_rect, self.snapshot.status_banner.as_deref()) {
+        if let (Some(sr), Some(msg)) = (l.status_rect, self.status(ctx)) {
             draw_wrapped_text(
                 canvas,
                 sr,
-                msg,
+                &msg,
                 TypographyTokens::FONT_SIZE_CAPTION,
                 TextWeight::Normal,
                 ctx.theme.warning_text,
@@ -552,18 +764,15 @@ impl NativeView for HotkeysView {
         }
 
         canvas.fill_rounded_rect(l.mode_key_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
+        let mode_items = Self::mode_key_items(ctx);
         SettingDropdownRow {
             title: ctx.tr(StringKey::Mode_Key_Behavior).to_string(),
             state_text: String::new(),
             is_overridden: false,
-            items: vec![
-                ctx.tr(StringKey::Cycle_Modes).to_string(),
-                ctx.tr(StringKey::Toggle_Turbo).to_string(),
-                ctx.tr(StringKey::Toggle_Performance).to_string(),
-            ],
+            items: mode_items.clone(),
             selected_index: self.snapshot.mode_key_behavior as usize,
             min_dropdown_width: 180.0,
-            popup_open: false,
+            popup_open: self.popup.is_open(HOTKEYS_MODE_KEY_POPUP_KEY),
             can_reset: false,
             state: self.state_for(ids::MODE_KEY_BEHAVIOR, true),
             automation_id: ids::MODE_KEY_BEHAVIOR.to_string(),
@@ -574,20 +783,76 @@ impl NativeView for HotkeysView {
         let mut sc = self.scroll;
         sc.viewport_height = l.scroll_viewport.height;
         sc.content_height = l.content_height;
+        sc.scroll_by(0.0);
         draw_scrollbar_if_needed(canvas, l.scroll_viewport, sc, ctx)?;
 
         let mut btn_reset =
             Button::new(ctx.tr(StringKey::Reset_To_Default), ButtonVariant::Standard);
+        btn_reset.automation_id = "Hotkeys.Reset".to_string();
         btn_reset.state = self.state_for("Hotkeys.Reset", true);
         let footer = WindowFooterSurface {
             buttons: vec![btn_reset],
         };
-        footer.draw(canvas, l.footer_rect, &ctx.theme, ctx.locale.code())
+        footer.draw(canvas, l.footer_rect, &ctx.theme, ctx.locale.code())?;
+
+        if let Some((_, progress, _)) = self
+            .popup
+            .render_target(&self.motion, HOTKEYS_POPUP_NODE_BASE)
+        {
+            let popup = self.mode_key_popup(&l, frame.window_size, self.popup.scroll_y);
+            popup.draw_animated(
+                canvas,
+                &ctx.theme,
+                ctx.locale.code(),
+                &mode_items,
+                Some(self.snapshot.mode_key_behavior as usize),
+                self.popup.hovered_index,
+                progress,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn set_motion_allowed(&mut self, allowed: bool) {
+        self.motion.set_animations_allowed(allowed);
+    }
+
+    fn has_open_popup(&self) -> bool {
+        self.popup.open_key().is_some()
+    }
+
+    fn is_popup_item_hovered(&self) -> bool {
+        self.popup.hovered_index.is_some()
+    }
+
+    fn cancel_pointer(&mut self) {
+        self.hovered_id = None;
+        self.pressed_id = None;
+        self.popup = DropdownPopupState::default();
+        self.motion.clear_all();
     }
 
     fn handle_pointer_move(&mut self, pt: DipPoint, ctx: &ViewContext) -> bool {
+        if let Some(offset) = self.thumb_offset {
+            let track = self.sync_scroll(ctx);
+            return self.scroll.scroll_to_pointer_y(track, pt.y - offset);
+        }
+        self.sync_motion_allowed(ctx);
+        if self.popup.is_open(HOTKEYS_MODE_KEY_POPUP_KEY) {
+            let (win_size, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
+            let popup = self.mode_key_popup(&l, win_size, self.popup.scroll_y);
+            let next_h = popup.hit(pt);
+            if next_h != self.popup.hovered_index {
+                self.popup.hovered_index = next_h;
+                return true;
+            }
+            return false;
+        }
         let frame = self.build_frame(ctx, ctx.max_work_height_dip);
-        let next = frame.hit_control(pt).map(|c| c.automation_id.clone());
+        let next = frame
+            .hit_control(pt)
+            .filter(|c| c.is_enabled)
+            .map(|c| c.automation_id.clone());
         if next != self.hovered_id {
             self.hovered_id = next;
             true
@@ -602,9 +867,50 @@ impl NativeView for HotkeysView {
         button: MouseButton,
         ctx: &ViewContext,
     ) -> Vec<ViewAction> {
+        self.sync_motion_allowed(ctx);
         if button == MouseButton::Left {
+            if self.popup.is_open(HOTKEYS_MODE_KEY_POPUP_KEY) {
+                let (win_size, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
+                let popup = self.mode_key_popup(&l, win_size, self.popup.scroll_y);
+                let now = Instant::now();
+                if let Some(idx) = popup.hit(pt) {
+                    let next = match idx {
+                        0 => ModeKeyBehavior::Cycle,
+                        1 => ModeKeyBehavior::ToggleTurbo,
+                        _ => ModeKeyBehavior::TogglePerformance,
+                    };
+                    self.popup.last_popup = Some((HOTKEYS_MODE_KEY_POPUP_KEY, popup));
+                    self.popup
+                        .dismiss(&mut self.motion, HOTKEYS_POPUP_NODE_BASE, now);
+                    if self.snapshot.mode_key_behavior != next {
+                        self.snapshot.mode_key_behavior = next;
+                        return vec![ViewAction::SetModeKeyBehavior(next)];
+                    }
+                    return Vec::new();
+                }
+                self.popup.last_popup = Some((HOTKEYS_MODE_KEY_POPUP_KEY, popup));
+                self.popup
+                    .dismiss(&mut self.motion, HOTKEYS_POPUP_NODE_BASE, now);
+                return Vec::new();
+            }
+            let track = self.sync_scroll(ctx);
+            if track.contains(pt)
+                && let Some(thumb) = self.scroll.thumb_rect(track)
+            {
+                self.pressed_id = None;
+                self.thumb_offset = Some(if (thumb.y..=thumb.bottom()).contains(&pt.y) {
+                    pt.y - thumb.center_y()
+                } else {
+                    self.scroll.scroll_to_pointer_y(track, pt.y);
+                    0.0
+                });
+                return Vec::new();
+            }
             let frame = self.build_frame(ctx, ctx.max_work_height_dip);
-            self.pressed_id = frame.hit_control(pt).map(|c| c.automation_id.clone());
+            self.pressed_id = frame
+                .hit_control(pt)
+                .filter(|c| c.is_enabled)
+                .map(|c| c.automation_id.clone());
         }
         Vec::new()
     }
@@ -615,12 +921,21 @@ impl NativeView for HotkeysView {
         button: MouseButton,
         ctx: &ViewContext,
     ) -> Vec<ViewAction> {
+        self.sync_motion_allowed(ctx);
         let pressed = self.pressed_id.take();
+        if let Some(offset) = self.thumb_offset.take() {
+            let track = self.sync_scroll(ctx);
+            self.scroll.scroll_to_pointer_y(track, pt.y - offset);
+            return Vec::new();
+        }
         if button != MouseButton::Left {
             return Vec::new();
         }
         let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let Some(hit) = frame.hit_control(pt) else {
+            if self.recording.take().is_some() {
+                return vec![ViewAction::CancelHotkeyCapture];
+            }
             return Vec::new();
         };
         if pressed.as_deref() != Some(hit.automation_id.as_str()) || !hit.is_enabled {
@@ -628,23 +943,31 @@ impl NativeView for HotkeysView {
         }
         let id = hit.automation_id.as_str();
         if id == "BtnClose" {
-            self.recording = None;
-            return vec![ViewAction::CloseWindow(WindowSurfaceId::Hotkeys)];
+            let mut acts = Vec::new();
+            if self.recording.take().is_some() {
+                acts.push(ViewAction::CancelHotkeyCapture);
+            }
+            acts.push(ViewAction::CloseWindow(WindowSurfaceId::Hotkeys));
+            return acts;
         }
         if id == "Hotkeys.Reset" {
             self.recording = None;
-            self.snapshot.status_banner = None;
+            self.clear_banner();
             self.snapshot.predator_bindings = PredatorShortcutBindings::default();
+            self.scroll.scroll_y = 0.0;
             return vec![ViewAction::ResetHotkeysToDefault];
         }
         if id == ids::MODE_KEY_BEHAVIOR {
-            let next = match self.snapshot.mode_key_behavior {
-                ModeKeyBehavior::Cycle => ModeKeyBehavior::ToggleTurbo,
-                ModeKeyBehavior::ToggleTurbo => ModeKeyBehavior::TogglePerformance,
-                ModeKeyBehavior::TogglePerformance => ModeKeyBehavior::Cycle,
-            };
-            self.snapshot.mode_key_behavior = next;
-            return vec![ViewAction::SetModeKeyBehavior(next)];
+            let (win_size, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
+            let popup = self.mode_key_popup(&l, win_size, 0.0);
+            self.popup.last_popup = Some((HOTKEYS_MODE_KEY_POPUP_KEY, popup));
+            self.popup.toggle(
+                &mut self.motion,
+                HOTKEYS_POPUP_NODE_BASE,
+                HOTKEYS_MODE_KEY_POPUP_KEY,
+                Instant::now(),
+            );
+            return Vec::new();
         }
         for (action, _) in HOTKEY_ROW_ORDER {
             let slug = Self::action_slug(action);
@@ -656,22 +979,30 @@ impl NativeView for HotkeysView {
                 return vec![ViewAction::ClearHotkey(action)];
             }
             if id == format!("Hotkeys.Predator.{slug}") {
-                if self.recording == Some((action, true)) {
+                let rec = RecordingTarget {
+                    action,
+                    predator_chord: true,
+                };
+                if self.recording == Some(rec) {
                     self.recording = None;
                     return vec![ViewAction::CancelHotkeyCapture];
                 }
-                self.recording = Some((action, true));
+                self.recording = Some(rec);
                 return vec![ViewAction::BeginHotkeyCapture {
                     action,
                     predator_chord: true,
                 }];
             }
             if id == format!("Hotkeys.Global.{slug}") {
-                if self.recording == Some((action, false)) {
+                let rec = RecordingTarget {
+                    action,
+                    predator_chord: false,
+                };
+                if self.recording == Some(rec) {
                     self.recording = None;
                     return vec![ViewAction::CancelHotkeyCapture];
                 }
-                self.recording = Some((action, false));
+                self.recording = Some(rec);
                 return vec![ViewAction::BeginHotkeyCapture {
                     action,
                     predator_chord: false,
@@ -681,19 +1012,55 @@ impl NativeView for HotkeysView {
         Vec::new()
     }
 
-    fn handle_mouse_wheel(&mut self, _pt: DipPoint, delta_notches: f32, ctx: &ViewContext) -> bool {
-        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
-        if let Some(vp) = frame.scroll_viewport {
-            self.scroll.viewport_height = vp.height;
-            self.scroll.content_height = frame.content_height;
-            let prev = self.scroll.scroll_y;
-            self.scroll.scroll_by(-delta_notches * 48.0);
-            return (self.scroll.scroll_y - prev).abs() > 0.1;
+    fn handle_mouse_wheel(&mut self, pt: DipPoint, delta_notches: f32, ctx: &ViewContext) -> bool {
+        if self.popup.any_open() {
+            self.sync_motion_allowed(ctx);
+            self.popup
+                .dismiss(&mut self.motion, HOTKEYS_POPUP_NODE_BASE, Instant::now());
+            return true;
         }
-        false
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
+        frame.scroll_by_wheel(&mut self.scroll, pt, delta_notches)
     }
 
-    fn handle_key_down(&mut self, key: u16, _ctx: &ViewContext) -> Vec<ViewAction> {
+    fn handle_key_down(&mut self, key: u16, ctx: &ViewContext) -> Vec<ViewAction> {
+        self.sync_motion_allowed(ctx);
+        if self.popup.is_open(HOTKEYS_MODE_KEY_POPUP_KEY) {
+            let cur = self
+                .popup
+                .hovered_index
+                .unwrap_or(self.snapshot.mode_key_behavior as usize);
+            match key {
+                vk::ESCAPE => {
+                    self.popup
+                        .dismiss(&mut self.motion, HOTKEYS_POPUP_NODE_BASE, Instant::now());
+                    return Vec::new();
+                }
+                vk::UP => {
+                    self.popup.hovered_index = Some(cur.saturating_sub(1));
+                    return Vec::new();
+                }
+                vk::DOWN => {
+                    self.popup.hovered_index = Some((cur + 1).min(2));
+                    return Vec::new();
+                }
+                vk::RETURN => {
+                    let next = match cur {
+                        0 => ModeKeyBehavior::Cycle,
+                        1 => ModeKeyBehavior::ToggleTurbo,
+                        _ => ModeKeyBehavior::TogglePerformance,
+                    };
+                    self.popup
+                        .dismiss(&mut self.motion, HOTKEYS_POPUP_NODE_BASE, Instant::now());
+                    if self.snapshot.mode_key_behavior != next {
+                        self.snapshot.mode_key_behavior = next;
+                        return vec![ViewAction::SetModeKeyBehavior(next)];
+                    }
+                    return Vec::new();
+                }
+                _ => return Vec::new(),
+            }
+        }
         if key == vk::ESCAPE {
             if self.recording.is_some() {
                 self.recording = None;
@@ -702,6 +1069,17 @@ impl NativeView for HotkeysView {
             return vec![ViewAction::CloseWindow(WindowSurfaceId::Hotkeys)];
         }
         Vec::new()
+    }
+
+    fn poll_pending(&mut self, now: Instant) -> Vec<ViewAction> {
+        let _ = self.motion.tick(now);
+        self.popup
+            .clear_settled(&self.motion, HOTKEYS_POPUP_NODE_BASE);
+        Vec::new()
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        self.motion.next_deadline(Instant::now())
     }
 }
 
@@ -712,6 +1090,35 @@ mod tests {
     use preysense_ui::theme::ThemeTokens;
 
     #[test]
+    fn unregistered_global_hotkey_has_localized_feedback() {
+        let ctx = ViewContext::new(
+            WindowSurfaceId::Hotkeys,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        let mut view = HotkeysView::default();
+        view.snapshot.rows[0].global_shortcut = Some(KeyboardShortcut {
+            modifiers: 2,
+            virtual_key: 0x70,
+        });
+        view.snapshot.rows[0].registered = false;
+        let frame = view.build_frame(&ctx, 900.0);
+        assert_eq!(
+            frame
+                .find_control("Hotkeys.Global.Dashboard")
+                .unwrap()
+                .help_text,
+            ctx.tr(StringKey::Hotkey_Unavailable)
+        );
+        assert_eq!(
+            view.status(&ctx).as_deref(),
+            Some(ctx.tr(StringKey::Hotkey_Unavailable))
+        );
+        view.snapshot.rows[0].registered = true;
+        assert!(view.status(&ctx).is_none());
+    }
+
+    #[test]
     fn hotkeys_view_supports_capture_swap_warning_and_reset() {
         let ctx = ViewContext::new(
             WindowSurfaceId::Hotkeys,
@@ -719,7 +1126,7 @@ mod tests {
             Locale::EnUs,
         );
         assert_eq!(ctx.spec.width_dip, 510);
-        assert!(!ctx.spec.show_in_taskbar);
+        assert!(ctx.spec.show_in_taskbar);
         assert_eq!(ctx.spec.automation_id, "Hotkeys.Window");
 
         let mut view = HotkeysView::default();
@@ -759,5 +1166,92 @@ mod tests {
             )
             .is_none()
         );
+
+        // Footer top gap equals exactly WINDOW_FOOTER_MARGIN.top (no double 20 DIP gap).
+        let (win_size, l) = view.compute_layout(&ctx, 900.0);
+        let post_frame = view.build_frame(&ctx, 900.0);
+        assert_eq!(win_size.height, post_frame.window_size.height);
+        let gap = l.footer_rect.y - l.mode_key_card.bottom();
+        assert!(
+            (gap - SpacingTokens::WINDOW_FOOTER_MARGIN.top).abs() < 0.1,
+            "expected footer gap {}, got {gap}",
+            SpacingTokens::WINDOW_FOOTER_MARGIN.top
+        );
+
+        // Clicking Mode Key Behavior opens popup and selecting item emits action.
+        let mk_r = post_frame
+            .find_control(ids::MODE_KEY_BEHAVIOR)
+            .unwrap()
+            .rect;
+        let mpt = DipPoint::new(mk_r.center_x(), mk_r.center_y());
+        let _ = view.handle_pointer_down(mpt, MouseButton::Left, &ctx);
+        assert!(
+            view.handle_pointer_up(mpt, MouseButton::Left, &ctx)
+                .is_empty()
+        );
+        assert!(view.popup.is_open(HOTKEYS_MODE_KEY_POPUP_KEY));
+        let popup = view.mode_key_popup(&l, win_size, 0.0);
+        let r1 = popup.row_rect(1);
+        let r1pt = DipPoint::new(r1.center_x(), r1.center_y());
+        assert_eq!(
+            view.handle_pointer_down(r1pt, MouseButton::Left, &ctx),
+            vec![ViewAction::SetModeKeyBehavior(ModeKeyBehavior::ToggleTurbo)]
+        );
+        assert!(!view.popup.any_open());
+    }
+
+    #[test]
+    fn hotkeys_view_omits_lighting_shortcuts_and_clears_capture_on_focus_loss() {
+        let ctx = ViewContext::new(
+            WindowSurfaceId::Hotkeys,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        let mut view = HotkeysView::default();
+        let frame = view.build_frame(&ctx, 1200.0);
+        assert!(
+            frame
+                .find_control("Hotkeys.Lighting.CustomEnabled")
+                .is_none()
+        );
+        assert!(
+            frame
+                .find_control("Hotkeys.Lighting.Keyboard.FollowFn")
+                .is_none()
+        );
+        assert!(
+            frame
+                .find_control("Hotkeys.Lighting.Linked.Increase")
+                .is_none()
+        );
+        assert!(
+            frame
+                .find_control("Hotkeys.Lighting.DynamicBar.Increase")
+                .is_none()
+        );
+
+        let sc = KeyboardShortcut::parse("Ctrl+Alt+G").unwrap();
+        assert_eq!(
+            view.apply_captured_key(HotkeyAction::Games, false, sc),
+            Some(ViewAction::AssignHotkey {
+                action: HotkeyAction::Games,
+                shortcut: sc,
+            })
+        );
+        assert!(
+            view.apply_captured_key(HotkeyAction::Overlay, false, sc)
+                .is_none()
+        );
+        let frame = view.build_frame(&ctx, 1200.0);
+        let rec_g = frame.find_control("Hotkeys.Global.Games").unwrap().rect;
+        let clr_g = frame.find_control("Hotkeys.Clear.Games").unwrap().rect;
+        assert!(rec_g.right() <= clr_g.x);
+        let games_pt = DipPoint::new(rec_g.center_x(), rec_g.center_y());
+        let _ = view.handle_pointer_down(games_pt, MouseButton::Left, &ctx);
+        let _ = view.handle_pointer_up(games_pt, MouseButton::Left, &ctx);
+        assert!(view.is_recording());
+        assert_eq!(view.on_focus_lost(), Some(ViewAction::CancelHotkeyCapture));
+        assert!(!view.is_recording());
+        assert_eq!(view.on_hidden(), None);
     }
 }

@@ -493,9 +493,19 @@ impl GpuPowerCap {
     }
 
     pub fn read_for_discovery(&self) -> Result<Option<GpuPowerCapState>, String> {
+        self.read_for_discovery_with_wake(false)
+    }
+
+    /// Reads GPU power-cap state and qualifies the sleep-safe PCF context.
+    /// Pass `allow_wake = true` only for a one-time session qualification check when
+    /// the NVIDIA adapter is present and not disabled (matching C# `ReadForDiscovery(allowWake: true)`).
+    pub fn read_for_discovery_with_wake(
+        &self,
+        allow_wake: bool,
+    ) -> Result<Option<GpuPowerCapState>, String> {
         let _guard =
             try_lock_unpoisoned(&self.operation).ok_or("GPU power operation already in flight.")?;
-        let obs = self.transport.read(None)?;
+        let obs = self.transport.read_with_wake(None, allow_wake)?;
         self.update_qualification(&obs, false);
         if !obs.qualification.can_write
             && let Some(rc) = obs.qualification.pcf_initialization_status

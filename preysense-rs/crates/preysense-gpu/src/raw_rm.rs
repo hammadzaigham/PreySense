@@ -623,6 +623,16 @@ pub enum RuntimePath {
 /// Transport contract consumed by [`RuntimeCoordinator`] and [`RuntimeClient`].
 pub trait RuntimeTransport: Send + Sync + fmt::Debug {
     fn read(&self, identity: Option<&str>) -> Result<RuntimeObservation, String>;
+    /// Explicit one-time qualification read permitting a sleeping dGPU wake only when
+    /// `allow_wake` is `true`; all routine reads must call [`Self::read`] (`allow_wake = false`).
+    fn read_with_wake(
+        &self,
+        identity: Option<&str>,
+        allow_wake: bool,
+    ) -> Result<RuntimeObservation, String> {
+        let _ = allow_wake;
+        self.read(identity)
+    }
     fn get_native_gpu_power_limits(
         &self,
         identity: Option<&str>,

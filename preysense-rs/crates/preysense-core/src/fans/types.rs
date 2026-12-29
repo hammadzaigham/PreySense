@@ -189,7 +189,6 @@ pub struct FanCurveProfile {
     pub custom_method: FanControlMethod,
     pub interpolation_mode: FanCurveInterpolationMode,
     pub hysteresis_celsius: i32,
-    pub decrease_delay_seconds: i32,
     pub software_cooling_points: Vec<SoftwareCoolingPoint>,
     pub native_lead_in_percent: i32,
     pub native_hysteresis_celsius: i32,
@@ -198,6 +197,7 @@ pub struct FanCurveProfile {
     pub native_stages: Option<Vec<NativeEcStageConfig>>,
     pub native_custom_cpu_ceiling_rpm: Option<i32>,
     pub native_custom_gpu_ceiling_rpm: Option<i32>,
+    pub rom_curve: Option<crate::fans::references::CompalFanCurve>,
     pub stages: Vec<FanStage>,
 }
 
@@ -205,8 +205,6 @@ impl FanCurveProfile {
     pub const DEFAULT_HYSTERESIS_CELSIUS: i32 = 3;
     pub const MAX_HYSTERESIS_CELSIUS: i32 = DISABLED_TRIP_CELSIUS - 1;
     pub const MAX_SOFTWARE_HYSTERESIS_CELSIUS: i32 = 5;
-    pub const MAX_DECREASE_DELAY_SECONDS: i32 = 30;
-    pub const MAX_SOFTWARE_DECREASE_DELAY_SECONDS: i32 = 5;
     pub const MAX_NATIVE_TRANSITION_COUNTER: i32 = 0xFF;
     pub const GENERIC_DEFAULT_TEMPS: [i32; 5] = [50, 60, 70, 80, 90];
 
@@ -216,7 +214,6 @@ impl FanCurveProfile {
             custom_method: FanControlMethod::Software,
             interpolation_mode: FanCurveInterpolationMode::Linear,
             hysteresis_celsius: Self::DEFAULT_HYSTERESIS_CELSIUS,
-            decrease_delay_seconds: 0,
             software_cooling_points: Self::GENERIC_DEFAULT_TEMPS
                 .into_iter()
                 .map(|t| SoftwareCoolingPoint {
@@ -235,6 +232,7 @@ impl FanCurveProfile {
             native_stages: None,
             native_custom_cpu_ceiling_rpm: None,
             native_custom_gpu_ceiling_rpm: None,
+            rom_curve: None,
             stages: Vec::new(),
         }
     }

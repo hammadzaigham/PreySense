@@ -35,12 +35,18 @@ impl GameProfileMatcher {
         let mut seen_dirs = HashSet::new();
 
         for profile in profiles {
-            if !include_untuned && (!profile.enabled || !is_supported_power_mode(profile.power_mode))
+            if !include_untuned
+                && (!profile.enabled || !is_supported_power_mode(profile.power_mode))
             {
                 continue;
             }
 
-            Self::register_path(&mut by_full_path, &mut by_file_name, &profile.executable_path, profile);
+            Self::register_path(
+                &mut by_full_path,
+                &mut by_file_name,
+                &profile.executable_path,
+                profile,
+            );
             for runtime_exe in &profile.runtime_executables {
                 Self::register_path(&mut by_full_path, &mut by_file_name, runtime_exe, profile);
             }
@@ -116,7 +122,10 @@ impl GameProfileMatcher {
         None
     }
 
-    pub fn match_once(executable_path: Option<&str>, profiles: &[GameProfile]) -> Option<GameProfile> {
+    pub fn match_once(
+        executable_path: Option<&str>,
+        profiles: &[GameProfile],
+    ) -> Option<GameProfile> {
         Self::new(profiles, false)
             .match_executable(executable_path)
             .cloned()

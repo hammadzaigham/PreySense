@@ -140,7 +140,6 @@ fn software_curve_follower_accepts_zero_rpm_and_couples_cpu_gpu_thermal_stages()
     let mut follower = FanCurveFollower::new();
     let mut profile = FanCurveProfile::generic_default();
     profile.hysteresis_celsius = 3;
-    profile.decrease_delay_seconds = 0;
     profile.software_cooling_points = vec![
         SoftwareCoolingPoint {
             cpu_temp_c: 40,
@@ -174,7 +173,6 @@ fn software_curve_follower_accepts_zero_rpm_and_couples_cpu_gpu_thermal_stages()
         35,
         &profile,
         None,
-        1_000,
         true,
         SoftwareGpuThermalPolicy::UseMeasuredTemperature,
     );
@@ -187,7 +185,6 @@ fn software_curve_follower_accepts_zero_rpm_and_couples_cpu_gpu_thermal_stages()
         85,
         &profile,
         None,
-        2_000,
         true,
         SoftwareGpuThermalPolicy::UseMeasuredTemperature,
     );
@@ -284,8 +281,6 @@ fn stepped_fan_stages_respect_hysteresis_without_chatter() {
         60,
         50,
         &stages,
-        0,
-        1_000,
         3,
         SoftwareGpuThermalPolicy::UseMeasuredTemperature,
     );
@@ -297,8 +292,6 @@ fn stepped_fan_stages_respect_hysteresis_without_chatter() {
         53,
         50,
         &stages,
-        0,
-        2_000,
         3,
         SoftwareGpuThermalPolicy::UseMeasuredTemperature,
     );
@@ -309,8 +302,6 @@ fn stepped_fan_stages_respect_hysteresis_without_chatter() {
         52,
         50,
         &stages,
-        0,
-        3_000,
         3,
         SoftwareGpuThermalPolicy::UseMeasuredTemperature,
     );

@@ -303,6 +303,43 @@ impl BoundedFileLogger {
         self.log(LogLevel::Critical, message);
     }
 
+    /// Best-effort non-blocking log for panic hooks; skips writing if the worker mutex is held
+    /// by the current thread to avoid self-deadlock.
+    pub fn try_critical(&self, message: &str) {
+        if self.disposed.load(Ordering::Acquire) || !self.is_enabled(LogLevel::Critical) {
+            return;
+        }
+        if message.trim().is_empty() {
+            return;
+        }
+        let Ok(mut guard) = self.worker.try_lock() else {
+            return;
+        };
+        if self.disposed.load(Ordering::Acquire) {
+            return;
+        }
+        if guard.is_none() {
+            *guard = Some(self.spawn_worker());
+        }
+        let handle = guard.as_ref().expect("worker initialized");
+        let seq = self.enqueued_seq.load(Ordering::Acquire) + 1;
+        let msg = WorkerMsg::Entry {
+            seq,
+            timestamp: format_local_timestamp(),
+            level: LogLevel::Critical,
+            message: message.to_owned(),
+        };
+        match handle.sender.try_send(msg) {
+            Ok(()) => {
+                self.enqueued_seq.store(seq, Ordering::Release);
+            }
+            Err(TrySendError::Full(_)) => {
+                self.shared.dropped_count.fetch_add(1, Ordering::Relaxed);
+            }
+            Err(TrySendError::Disconnected(_)) => {}
+        }
+    }
+
     pub fn log(&self, level: LogLevel, message: &str) {
         if self.disposed.load(Ordering::Acquire) || !self.is_enabled(level) {
             return;
@@ -353,6 +390,23 @@ impl BoundedFileLogger {
         if !self.is_worker_started() {
             return true;
         }
+        self.flush_started(timeout)
+    }
+
+    /// Non-reentrant flush for panic hooks; skips if the worker mutex cannot be acquired.
+    pub fn try_flush(&self, timeout: Duration) -> bool {
+        let Ok(guard) = self.worker.try_lock() else {
+            return false;
+        };
+        let started = guard.is_some();
+        drop(guard);
+        if !started {
+            return true;
+        }
+        self.flush_started(timeout)
+    }
+
+    fn flush_started(&self, timeout: Duration) -> bool {
         let target = self.enqueued_seq.load(Ordering::Acquire);
         let deadline = Instant::now() + timeout;
         let mut progress = self
@@ -994,29 +1048,62 @@ fn push_redacted(out: &mut Option<String>, input: &str, last_copied: &mut usize,
 }
 
 fn replace_word_ci<'a>(haystack: &'a str, word: &str, replacement: &str) -> Cow<'a, str> {
-    if word.is_empty() || haystack.len() < word.len() {
+    if word.is_empty() || haystack.is_empty() {
         return Cow::Borrowed(haystack);
     }
+    let word_folded: String = word.chars().flat_map(char::to_lowercase).collect();
+    let word_chars: Vec<char> = word_folded.chars().collect();
     let mut out = None::<String>;
     let mut last_copied = 0;
-    let bytes = haystack.as_bytes();
-    let w_bytes = word.as_bytes();
     let mut i = 0;
-    while i < bytes.len() {
-        if i + w_bytes.len() <= bytes.len()
-            && bytes[i..i + w_bytes.len()].eq_ignore_ascii_case(w_bytes)
-            && (i == 0 || !is_word_byte(bytes[i - 1]))
-            && (i + w_bytes.len() == bytes.len() || !is_word_byte(bytes[i + w_bytes.len()]))
-        {
-            let buf = out.get_or_insert_with(|| String::with_capacity(haystack.len()));
-            buf.push_str(&haystack[last_copied..i]);
-            buf.push_str(replacement);
-            i += w_bytes.len();
-            last_copied = i;
-        } else {
-            let ch = haystack[i..].chars().next().unwrap();
-            i += ch.len_utf8();
+    while i < haystack.len() {
+        let prev_is_word = haystack[..i]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_');
+        if !prev_is_word {
+            let mut cursor = haystack[i..].char_indices();
+            let mut matched_len = None;
+            let mut wi = 0usize;
+            let mut end_rel = 0usize;
+            let mut ok = true;
+            while wi < word_chars.len() {
+                let Some((off, ch)) = cursor.next() else {
+                    ok = false;
+                    break;
+                };
+                end_rel = off + ch.len_utf8();
+                for lc in ch.to_lowercase() {
+                    if wi >= word_chars.len() || lc != word_chars[wi] {
+                        ok = false;
+                        break;
+                    }
+                    wi += 1;
+                }
+                if !ok {
+                    break;
+                }
+            }
+            if ok && wi == word_chars.len() {
+                let next_is_word = haystack[i + end_rel..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_alphanumeric() || c == '_');
+                if !next_is_word {
+                    matched_len = Some(end_rel);
+                }
+            }
+            if let Some(len) = matched_len {
+                let buf = out.get_or_insert_with(|| String::with_capacity(haystack.len()));
+                buf.push_str(&haystack[last_copied..i]);
+                buf.push_str(replacement);
+                i += len;
+                last_copied = i;
+                continue;
+            }
         }
+        let ch = haystack[i..].chars().next().unwrap();
+        i += ch.len_utf8();
     }
     finish_cow(haystack, out, last_copied)
 }
@@ -1165,16 +1252,22 @@ fn redact_named_values<'a>(
                 while j < bytes.len() && bytes[j].is_ascii_whitespace() {
                     j += 1;
                 }
-                if j < bytes.len() && matches!(bytes[j], b'"' | b'\'') {
+                let quote = if j < bytes.len() && matches!(bytes[j], b'"' | b'\'') {
+                    let q = bytes[j];
                     j += 1;
-                }
+                    Some(q)
+                } else {
+                    None
+                };
                 let val_start = j;
                 while j < bytes.len() {
                     let b = bytes[j];
-                    let stop = if allow_any_value_char {
+                    let stop = if let Some(q) = quote {
+                        b == q
+                    } else if allow_any_value_char {
                         b.is_ascii_whitespace() || matches!(b, b'"' | b'\'' | b',' | b';')
                     } else {
-                        !(b.is_ascii_alphanumeric() || matches!(b, b'-' | b'{' | b'}'))
+                        !(b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'{' | b'}'))
                     };
                     if stop {
                         break;

@@ -10,8 +10,9 @@ use serde_json::{Map, Number, Value};
 
 use crate::schema::{
     CANONICAL_MODE_ORDER, DISABLED_TRIP_CELSIUS, FACTORY_POWER_LIMIT_MAX_WATTS,
-    FACTORY_POWER_LIMIT_MIN_WATTS, MAX_DECREASE_DELAY_SECONDS, MAX_GAME_PROFILES,
-    MAX_HYSTERESIS_CELSIUS, MAX_LIGHTING_DEVICES, MAX_OVERLAY_SLOTS, MAX_TAU_SECONDS,
+    FACTORY_POWER_LIMIT_MIN_WATTS, MAX_ADVANCED_CPU_PCORES,
+    MAX_GAME_PROFILES, MAX_HYSTERESIS_CELSIUS, MAX_LIGHTING_DEVICES, MAX_OVERLAY_SLOTS,
+    MAX_TAU_SECONDS,
 };
 use crate::themes;
 use preysense_defs::{
@@ -22,6 +23,7 @@ const DRAFT_2020_12: &str = "https://json-schema.org/draft/2020-12/schema";
 const SCHEMA_ID: &str = "urn:preysense:config:schema:v5";
 const HEX_COLOR_PATTERN: &str = "^#[0-9a-fA-F]{6}$";
 const LED_INDEX_KEY_PATTERN: &str = "^([0-9]|[1-9][0-9]{1,2}|[1-3][0-9]{3}|40([0-8][0-9]|9[0-5]))$";
+const PCORE_ORDINAL_KEY_PATTERN: &str = "^([0-9]|1[0-5])$";
 const FORBIDDEN_API_KEY_PATTERN: &str =
     "^[Ss][Tt][Ee][Aa][Mm][Gg][Rr][Ii][Dd][Dd][Bb][Aa][Pp][Ii][Kk][Ee][Yy]$";
 
@@ -38,7 +40,7 @@ const KNOWN_ROOT_SECTIONS: [&str; 10] = [
     "Lighting",
 ];
 
-const APP_THEMES: [&str; 15] = [
+const APP_THEMES: [&str; 14] = [
     "Dark",
     "Light",
     "Glass",
@@ -48,7 +50,6 @@ const APP_THEMES: [&str; 15] = [
     "Predator",
     "Nord",
     "Mocha",
-    "OledBlack",
     "Obsidian",
     "Ember",
     "Forest",
@@ -141,6 +142,26 @@ const PREDATOR_KEY_FIELDS: [&str; 7] = [
 ];
 
 const OVERLAY_SLOT_KEYS: [&str; 5] = ["Row", "Column", "CpuMetric", "GpuMetric", "ShowGraph"];
+const OVERLAY_DESIGN_OVERRIDE_KEYS: [&str; 16] = [
+    "Theme",
+    "ScalePercent",
+    "BackgroundOpacityPercent",
+    "TextOpacityPercent",
+    "CornerRadiusPixels",
+    "ShowBackgroundShading",
+    "ShowFps",
+    "ShowCpuMetrics",
+    "ShowGpuMetrics",
+    "ShowHeaders",
+    "ShowLabels",
+    "EntryGapPixels",
+    "PositionHorizontal",
+    "PositionVertical",
+    "Orientation",
+    "Slots",
+];
+const CUSTOM_OVERLAY_PRESET_KEYS: [&str; 4] = ["Id", "Name", "BasePreset", "Overrides"];
+const CUSTOM_OVERLAY_PRESET_REQUIRED_KEYS: [&str; 3] = ["Id", "Name", "BasePreset"];
 const CPU_THERMAL_BASELINE_KEYS: [&str; 3] = ["HardwareKey", "TjMaxCelsius", "OffsetCelsius"];
 const CPU_THERMAL_SETTINGS_KEYS: [&str; 4] =
     ["Enabled", "TargetCelsius", "Baseline", "RestorePending"];
@@ -226,6 +247,10 @@ pub fn generate_v5_json_schema() -> Value {
     props.insert("Session".to_owned(), ref_schema("SessionSection"));
     props.insert("Games".to_owned(), ref_schema("GamesSection"));
     props.insert("Lighting".to_owned(), ref_schema("LightingSection"));
+    props.insert(
+        "AdvancedCpuTuning".to_owned(),
+        nullable_ref("AdvancedCpuTuningSettings"),
+    );
     root.insert("properties".to_owned(), Value::Object(props));
 
     let mut defs = Map::new();
@@ -254,6 +279,14 @@ pub fn generate_v5_json_schema() -> Value {
         build_hotkey_preferences_schema(),
     );
     defs.insert("OverlaySlot".to_owned(), build_overlay_slot_schema());
+    defs.insert(
+        "OverlayDesignOverride".to_owned(),
+        build_overlay_design_override_schema(),
+    );
+    defs.insert(
+        "CustomOverlayPreset".to_owned(),
+        build_custom_overlay_preset_schema(),
+    );
     defs.insert(
         "OverlayPreferences".to_owned(),
         build_overlay_preferences_schema(),
@@ -338,6 +371,14 @@ pub fn generate_v5_json_schema() -> Value {
     defs.insert(
         "LightingSection".to_owned(),
         build_lighting_section_schema(),
+    );
+    defs.insert(
+        "CoreRatioSettings".to_owned(),
+        build_core_ratio_settings_schema(),
+    );
+    defs.insert(
+        "AdvancedCpuTuningSettings".to_owned(),
+        build_advanced_cpu_tuning_schema(),
     );
     root.insert("$defs".to_owned(), Value::Object(defs));
 
@@ -484,6 +525,57 @@ fn build_overlay_slot_schema() -> Value {
     obj_schema(props, None, false)
 }
 
+fn build_overlay_slots_array_schema() -> Value {
+    let mut slots = Map::new();
+    slots.insert("type".to_owned(), Value::from("array"));
+    slots.insert("minItems".to_owned(), Value::from(1));
+    slots.insert("maxItems".to_owned(), Value::from(MAX_OVERLAY_SLOTS));
+    slots.insert("items".to_owned(), ref_schema("OverlaySlot"));
+    Value::Object(slots)
+}
+
+fn build_overlay_design_override_schema() -> Value {
+    let mut props = Map::new();
+    props.insert("Theme".to_owned(), enum_str_schema(&OVERLAY_THEMES, None));
+    props.insert("ScalePercent".to_owned(), int_range(50, 200, None));
+    props.insert(
+        "BackgroundOpacityPercent".to_owned(),
+        int_range(0, 100, None),
+    );
+    props.insert("TextOpacityPercent".to_owned(), int_range(0, 100, None));
+    props.insert("CornerRadiusPixels".to_owned(), int_range(0, 16, None));
+    props.insert("ShowBackgroundShading".to_owned(), bool_schema(None));
+    props.insert("ShowFps".to_owned(), bool_schema(None));
+    props.insert("ShowCpuMetrics".to_owned(), bool_schema(None));
+    props.insert("ShowGpuMetrics".to_owned(), bool_schema(None));
+    props.insert("ShowHeaders".to_owned(), bool_schema(None));
+    props.insert("ShowLabels".to_owned(), bool_schema(None));
+    props.insert("EntryGapPixels".to_owned(), int_range(0, 24, None));
+    props.insert(
+        "PositionHorizontal".to_owned(),
+        enum_str_schema(&POSITIONS_HORIZONTAL, None),
+    );
+    props.insert(
+        "PositionVertical".to_owned(),
+        enum_str_schema(&POSITIONS_VERTICAL, None),
+    );
+    props.insert(
+        "Orientation".to_owned(),
+        enum_str_schema(&OVERLAY_ORIENTATIONS, None),
+    );
+    props.insert("Slots".to_owned(), build_overlay_slots_array_schema());
+    obj_schema(props, None, false)
+}
+
+fn build_custom_overlay_preset_schema() -> Value {
+    let mut props = Map::new();
+    props.insert("Id".to_owned(), string_schema(None, None, None));
+    props.insert("Name".to_owned(), string_schema(None, None, None));
+    props.insert("BasePreset".to_owned(), string_schema(None, None, None));
+    props.insert("Overrides".to_owned(), ref_schema("OverlayDesignOverride"));
+    obj_schema(props, Some(&CUSTOM_OVERLAY_PRESET_REQUIRED_KEYS), false)
+}
+
 fn build_overlay_preferences_schema() -> Value {
     let mut props = Map::new();
     props.insert(
@@ -526,13 +618,15 @@ fn build_overlay_preferences_schema() -> Value {
     props.insert("Anchor".to_owned(), int_unbounded(Some(-1)));
     props.insert("OffsetX".to_owned(), int_unbounded(Some(10)));
     props.insert("OffsetY".to_owned(), int_unbounded(Some(10)));
+    props.insert("PositionOffsetX".to_owned(), int_unbounded(Some(0)));
+    props.insert("PositionOffsetY".to_owned(), int_unbounded(Some(0)));
     props.insert(
         "Orientation".to_owned(),
         enum_str_schema(&OVERLAY_ORIENTATIONS, Some("Horizontal")),
     );
     props.insert(
         "Columns".to_owned(),
-        int_range(1, MAX_OVERLAY_SLOTS as i64, Some(6)),
+        int_range(1, MAX_OVERLAY_SLOTS as i64, Some(8)),
     );
     props.insert("Rows".to_owned(), int_range(2, 2, Some(2)));
     props.insert("ShowHeaders".to_owned(), bool_schema(Some(true)));
@@ -540,12 +634,19 @@ fn build_overlay_preferences_schema() -> Value {
     props.insert("ShowCpuMetrics".to_owned(), bool_schema(Some(true)));
     props.insert("ShowGpuMetrics".to_owned(), bool_schema(Some(true)));
     props.insert("EntryGapPixels".to_owned(), int_range(0, 24, Some(6)));
-    let mut slots = Map::new();
-    slots.insert("type".to_owned(), Value::from("array"));
-    slots.insert("minItems".to_owned(), Value::from(1));
-    slots.insert("maxItems".to_owned(), Value::from(MAX_OVERLAY_SLOTS));
-    slots.insert("items".to_owned(), ref_schema("OverlaySlot"));
-    props.insert("Slots".to_owned(), Value::Object(slots));
+    props.insert("Slots".to_owned(), build_overlay_slots_array_schema());
+    props.insert("ActivePreset".to_owned(), nullable_string(None));
+    let mut overrides_map = Map::new();
+    overrides_map.insert("type".to_owned(), Value::from("object"));
+    overrides_map.insert(
+        "additionalProperties".to_owned(),
+        ref_schema("OverlayDesignOverride"),
+    );
+    props.insert("PresetOverrides".to_owned(), Value::Object(overrides_map));
+    let mut custom_presets = Map::new();
+    custom_presets.insert("type".to_owned(), Value::from("array"));
+    custom_presets.insert("items".to_owned(), ref_schema("CustomOverlayPreset"));
+    props.insert("CustomPresets".to_owned(), Value::Object(custom_presets));
     obj_schema(props, None, true)
 }
 
@@ -816,10 +917,6 @@ fn build_profiles_section_schema() -> Value {
     props.insert(
         "HysteresisCelsius".to_owned(),
         int_range(0, i64::from(MAX_HYSTERESIS_CELSIUS), Some(3)),
-    );
-    props.insert(
-        "DecreaseDelaySeconds".to_owned(),
-        int_range(0, i64::from(MAX_DECREASE_DELAY_SECONDS), Some(0)),
     );
     props.insert(
         "SoftwareResponseMode".to_owned(),
@@ -1124,6 +1221,14 @@ fn build_game_profile_schema() -> Value {
         "LastPlayedUtc".to_owned(),
         nullable_string(Some("date-time")),
     );
+    props.insert(
+        "ApplyWindowsPowerMode".to_owned(),
+        bool_schema(Some(false)),
+    );
+    props.insert(
+        "WindowsPowerMode".to_owned(),
+        nullable_enum_str_schema(&WINDOWS_POWER_MODES),
+    );
     props.insert("ApplyFanOverride".to_owned(), bool_schema(Some(false)));
     props.insert(
         "FanMode".to_owned(),
@@ -1423,6 +1528,33 @@ fn build_lighting_section_schema() -> Value {
     obj_schema(props, None, true)
 }
 
+fn build_core_ratio_settings_schema() -> Value {
+    let mut props = Map::new();
+    props.insert("MaxRatio".to_owned(), int_range(1, 255, None));
+    obj_schema(props, Some(&["MaxRatio"]), false)
+}
+
+fn build_advanced_cpu_tuning_schema() -> Value {
+    let mut p_cores = Map::new();
+    p_cores.insert("type".to_owned(), Value::from("object"));
+    p_cores.insert("minProperties".to_owned(), Value::from(1));
+    p_cores.insert(
+        "maxProperties".to_owned(),
+        Value::from(MAX_ADVANCED_CPU_PCORES),
+    );
+    let mut pattern_props = Map::new();
+    pattern_props.insert(
+        PCORE_ORDINAL_KEY_PATTERN.to_owned(),
+        ref_schema("CoreRatioSettings"),
+    );
+    p_cores.insert("patternProperties".to_owned(), Value::Object(pattern_props));
+    p_cores.insert("additionalProperties".to_owned(), Value::Bool(false));
+
+    let mut props = Map::new();
+    props.insert("PCores".to_owned(), Value::Object(p_cores));
+    obj_schema(props, Some(&["PCores"]), false)
+}
+
 // ---------------------------------------------------------------------------
 // Schema JSON primitive helpers
 // ---------------------------------------------------------------------------
@@ -1684,8 +1816,62 @@ pub fn validate_v5_document(value: &Value) -> Vec<String> {
     if let Some(obj) = root.get("Lighting").and_then(Value::as_object) {
         validate_lighting(obj, &mut errors);
     }
+    if let Some(val) = root.get("AdvancedCpuTuning")
+        && !val.is_null()
+    {
+        validate_advanced_cpu_tuning(val, &mut errors);
+    }
 
     errors
+}
+
+fn validate_advanced_cpu_tuning(value: &Value, errors: &mut Vec<String>) {
+    let Some(obj) = value.as_object() else {
+        errors.push("AdvancedCpuTuning: must be a JSON object or null".to_owned());
+        return;
+    };
+    reject_unknown_keys(obj, &["PCores"], "AdvancedCpuTuning", errors);
+    let Some(p_cores_val) = obj.get("PCores") else {
+        errors.push("AdvancedCpuTuning.PCores: required property is missing".to_owned());
+        return;
+    };
+    let Some(p_cores) = p_cores_val.as_object() else {
+        errors.push("AdvancedCpuTuning.PCores: must be a JSON object".to_owned());
+        return;
+    };
+    if p_cores.is_empty() || p_cores.len() > MAX_ADVANCED_CPU_PCORES {
+        errors.push(format!(
+            "AdvancedCpuTuning.PCores: must contain 1..={MAX_ADVANCED_CPU_PCORES} entries"
+        ));
+    }
+    for (ordinal, entry_val) in p_cores {
+        let valid_ord = ordinal
+            .parse::<usize>()
+            .ok()
+            .is_some_and(|idx| idx < MAX_ADVANCED_CPU_PCORES && ordinal == &idx.to_string());
+        if !valid_ord {
+            errors.push(format!(
+                "AdvancedCpuTuning.PCores.{ordinal}: invalid ordinal (expected canonical '0'..'15')"
+            ));
+            continue;
+        }
+        let Some(entry) = entry_val.as_object() else {
+            errors.push(format!(
+                "AdvancedCpuTuning.PCores.{ordinal}: must be a JSON object"
+            ));
+            continue;
+        };
+        let path = format!("AdvancedCpuTuning.PCores.{ordinal}");
+        reject_unknown_keys(entry, &["MaxRatio"], &path, errors);
+        match entry.get("MaxRatio") {
+            None => errors.push(format!("{path}.MaxRatio: required property is missing")),
+            Some(v) => match exact_i64(v) {
+                Some(r) if (1..=255).contains(&r) => {}
+                Some(r) => errors.push(format!("{path}.MaxRatio: expected 1..=255, got {r}")),
+                None => errors.push(format!("{path}.MaxRatio: must be an integer")),
+            },
+        }
+    }
 }
 
 fn validate_general(obj: &Map<String, Value>, errors: &mut Vec<String>) {
@@ -1859,6 +2045,162 @@ fn validate_hotkeys(obj: &Map<String, Value>, errors: &mut Vec<String>) {
     }
 }
 
+fn validate_overlay_slots(
+    obj: &Map<String, Value>,
+    path_prefix: &str,
+    errors: &mut Vec<String>,
+) {
+    if let Some(val) = obj.get("Slots") {
+        match val.as_array() {
+            Some(slots) => {
+                if slots.is_empty() || slots.len() > MAX_OVERLAY_SLOTS {
+                    errors.push(format!(
+                        "{path_prefix}.Slots: length must be 1..={MAX_OVERLAY_SLOTS}, got {}",
+                        slots.len()
+                    ));
+                }
+                for (idx, item) in slots.iter().enumerate() {
+                    let path = format!("{path_prefix}.Slots[{idx}]");
+                    match item.as_object() {
+                        Some(slot) => {
+                            reject_unknown_keys(slot, &OVERLAY_SLOT_KEYS, &path, errors);
+                            check_opt_nullable_int_min(
+                                slot,
+                                "Row",
+                                0,
+                                &format!("{path}.Row"),
+                                errors,
+                            );
+                            check_opt_nullable_int_min(
+                                slot,
+                                "Column",
+                                0,
+                                &format!("{path}.Column"),
+                                errors,
+                            );
+                            check_opt_enum(
+                                slot,
+                                "CpuMetric",
+                                &CPU_METRICS,
+                                &format!("{path}.CpuMetric"),
+                                errors,
+                            );
+                            check_opt_enum(
+                                slot,
+                                "GpuMetric",
+                                &GPU_METRICS,
+                                &format!("{path}.GpuMetric"),
+                                errors,
+                            );
+                            check_opt_bool(slot, "ShowGraph", &format!("{path}.ShowGraph"), errors);
+                        }
+                        None => errors.push(format!("{path}: must be an object")),
+                    }
+                }
+            }
+            None => errors.push(format!("{path_prefix}.Slots: must be an array")),
+        }
+    }
+}
+
+fn validate_overlay_design_override(
+    obj: &Map<String, Value>,
+    prefix: &str,
+    errors: &mut Vec<String>,
+) {
+    reject_unknown_keys(obj, &OVERLAY_DESIGN_OVERRIDE_KEYS, prefix, errors);
+    check_opt_enum(
+        obj,
+        "Theme",
+        &OVERLAY_THEMES,
+        &format!("{prefix}.Theme"),
+        errors,
+    );
+    check_opt_int_range(
+        obj,
+        "ScalePercent",
+        50,
+        200,
+        &format!("{prefix}.ScalePercent"),
+        errors,
+    );
+    check_opt_int_range(
+        obj,
+        "BackgroundOpacityPercent",
+        0,
+        100,
+        &format!("{prefix}.BackgroundOpacityPercent"),
+        errors,
+    );
+    check_opt_int_range(
+        obj,
+        "TextOpacityPercent",
+        0,
+        100,
+        &format!("{prefix}.TextOpacityPercent"),
+        errors,
+    );
+    check_opt_int_range(
+        obj,
+        "CornerRadiusPixels",
+        0,
+        16,
+        &format!("{prefix}.CornerRadiusPixels"),
+        errors,
+    );
+    check_opt_bool(
+        obj,
+        "ShowBackgroundShading",
+        &format!("{prefix}.ShowBackgroundShading"),
+        errors,
+    );
+    check_opt_bool(obj, "ShowFps", &format!("{prefix}.ShowFps"), errors);
+    check_opt_bool(
+        obj,
+        "ShowCpuMetrics",
+        &format!("{prefix}.ShowCpuMetrics"),
+        errors,
+    );
+    check_opt_bool(
+        obj,
+        "ShowGpuMetrics",
+        &format!("{prefix}.ShowGpuMetrics"),
+        errors,
+    );
+    check_opt_bool(obj, "ShowHeaders", &format!("{prefix}.ShowHeaders"), errors);
+    check_opt_bool(obj, "ShowLabels", &format!("{prefix}.ShowLabels"), errors);
+    check_opt_int_range(
+        obj,
+        "EntryGapPixels",
+        0,
+        24,
+        &format!("{prefix}.EntryGapPixels"),
+        errors,
+    );
+    check_opt_enum(
+        obj,
+        "PositionHorizontal",
+        &POSITIONS_HORIZONTAL,
+        &format!("{prefix}.PositionHorizontal"),
+        errors,
+    );
+    check_opt_enum(
+        obj,
+        "PositionVertical",
+        &POSITIONS_VERTICAL,
+        &format!("{prefix}.PositionVertical"),
+        errors,
+    );
+    check_opt_enum(
+        obj,
+        "Orientation",
+        &OVERLAY_ORIENTATIONS,
+        &format!("{prefix}.Orientation"),
+        errors,
+    );
+    validate_overlay_slots(obj, prefix, errors);
+}
+
 fn validate_overlay(obj: &Map<String, Value>, errors: &mut Vec<String>) {
     check_opt_enum(obj, "Theme", &OVERLAY_THEMES, "Overlay.Theme", errors);
     check_opt_bool(obj, "Enabled", "Overlay.Enabled", errors);
@@ -1919,6 +2261,8 @@ fn validate_overlay(obj: &Map<String, Value>, errors: &mut Vec<String>) {
     check_opt_int(obj, "Anchor", "Overlay.Anchor", errors);
     check_opt_int(obj, "OffsetX", "Overlay.OffsetX", errors);
     check_opt_int(obj, "OffsetY", "Overlay.OffsetY", errors);
+    check_opt_int(obj, "PositionOffsetX", "Overlay.PositionOffsetX", errors);
+    check_opt_int(obj, "PositionOffsetY", "Overlay.PositionOffsetY", errors);
     check_opt_enum(
         obj,
         "Orientation",
@@ -1947,55 +2291,64 @@ fn validate_overlay(obj: &Map<String, Value>, errors: &mut Vec<String>) {
         "Overlay.EntryGapPixels",
         errors,
     );
-    if let Some(val) = obj.get("Slots") {
-        match val.as_array() {
-            Some(slots) => {
-                if slots.is_empty() || slots.len() > MAX_OVERLAY_SLOTS {
-                    errors.push(format!(
-                        "Overlay.Slots: length must be 1..={MAX_OVERLAY_SLOTS}, got {}",
-                        slots.len()
-                    ));
+    validate_overlay_slots(obj, "Overlay", errors);
+    check_opt_nullable_string(obj, "ActivePreset", "Overlay.ActivePreset", errors);
+    if let Some(val) = obj.get("PresetOverrides") {
+        match val.as_object() {
+            Some(map) => {
+                for (id, ov_val) in map {
+                    let path = format!("Overlay.PresetOverrides.{id}");
+                    match ov_val.as_object() {
+                        Some(ov) => validate_overlay_design_override(ov, &path, errors),
+                        None => errors.push(format!("{path}: must be an object")),
+                    }
                 }
-                for (idx, item) in slots.iter().enumerate() {
-                    let path = format!("Overlay.Slots[{idx}]");
+            }
+            None => errors.push("Overlay.PresetOverrides: must be an object".to_owned()),
+        }
+    }
+    if let Some(val) = obj.get("CustomPresets") {
+        match val.as_array() {
+            Some(list) => {
+                for (idx, item) in list.iter().enumerate() {
+                    let path = format!("Overlay.CustomPresets[{idx}]");
                     match item.as_object() {
-                        Some(slot) => {
-                            reject_unknown_keys(slot, &OVERLAY_SLOT_KEYS, &path, errors);
-                            check_opt_nullable_int_min(
-                                slot,
-                                "Row",
-                                0,
-                                &format!("{path}.Row"),
+                        Some(preset) => {
+                            reject_unknown_keys(
+                                preset,
+                                &CUSTOM_OVERLAY_PRESET_KEYS,
+                                &path,
                                 errors,
                             );
-                            check_opt_nullable_int_min(
-                                slot,
-                                "Column",
-                                0,
-                                &format!("{path}.Column"),
-                                errors,
-                            );
-                            check_opt_enum(
-                                slot,
-                                "CpuMetric",
-                                &CPU_METRICS,
-                                &format!("{path}.CpuMetric"),
-                                errors,
-                            );
-                            check_opt_enum(
-                                slot,
-                                "GpuMetric",
-                                &GPU_METRICS,
-                                &format!("{path}.GpuMetric"),
-                                errors,
-                            );
-                            check_opt_bool(slot, "ShowGraph", &format!("{path}.ShowGraph"), errors);
+                            for req in CUSTOM_OVERLAY_PRESET_REQUIRED_KEYS {
+                                match preset.get(req) {
+                                    Some(v) if v.is_string() => {}
+                                    Some(_) => {
+                                        errors.push(format!("{path}.{req}: must be a string"));
+                                    }
+                                    None => {
+                                        errors.push(format!("{path}.{req}: required"));
+                                    }
+                                }
+                            }
+                            if let Some(ov_val) = preset.get("Overrides") {
+                                match ov_val.as_object() {
+                                    Some(ov) => validate_overlay_design_override(
+                                        ov,
+                                        &format!("{path}.Overrides"),
+                                        errors,
+                                    ),
+                                    None => {
+                                        errors.push(format!("{path}.Overrides: must be an object"));
+                                    }
+                                }
+                            }
                         }
                         None => errors.push(format!("{path}: must be an object")),
                     }
                 }
             }
-            None => errors.push("Overlay.Slots: must be an array".to_owned()),
+            None => errors.push("Overlay.CustomPresets: must be an array".to_owned()),
         }
     }
 }
@@ -2021,14 +2374,6 @@ fn validate_profiles(obj: &Map<String, Value>, errors: &mut Vec<String>) {
         0,
         i64::from(MAX_HYSTERESIS_CELSIUS),
         "Profiles.HysteresisCelsius",
-        errors,
-    );
-    check_opt_int_range(
-        obj,
-        "DecreaseDelaySeconds",
-        0,
-        i64::from(MAX_DECREASE_DELAY_SECONDS),
-        "Profiles.DecreaseDelaySeconds",
         errors,
     );
     check_opt_enum(
@@ -3010,6 +3355,7 @@ fn validate_game_profile(obj: &Map<String, Value>, path: &str, errors: &mut Vec<
     for b in [
         "Enabled",
         "IsFavorite",
+        "ApplyWindowsPowerMode",
         "ApplyFanOverride",
         "ApplyCpuLimits",
         "ApplyGpuLimits",
@@ -3019,6 +3365,13 @@ fn validate_game_profile(obj: &Map<String, Value>, path: &str, errors: &mut Vec<
     ] {
         check_opt_bool(obj, b, &format!("{path}.{b}"), errors);
     }
+    check_opt_enum(
+        obj,
+        "WindowsPowerMode",
+        &WINDOWS_POWER_MODES,
+        &format!("{path}.WindowsPowerMode"),
+        errors,
+    );
     check_opt_enum(
         obj,
         "FanMode",

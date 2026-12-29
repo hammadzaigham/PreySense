@@ -40,8 +40,8 @@ use preysense_platform::windows_core::{BSTR, PCWSTR};
 use preysense_platform::wmi::{WmiValue, try_parse_acer_power_event};
 
 use crate::hotkey_codes::{
-    ACPI_MODE_KEY_CATEGORY, ACPI_MODE_KEY_ID, HotkeyCoordinator, HotkeyTransportSource,
-    KEYBOARD_HOLD_TIMEOUT_MS, is_acpi_brightness_event, is_acpi_mode_key_event,
+    ACPI_MODE_KEY_CATEGORY, ACPI_MODE_KEY_ID, DEFAULT_MODE_COOLDOWN_MS, HotkeyCoordinator,
+    HotkeyTransportSource, is_acpi_brightness_event, is_acpi_mode_key_event,
 };
 
 pub const MODE_KEY_CATEGORY: u8 = ACPI_MODE_KEY_CATEGORY;
@@ -212,7 +212,7 @@ struct LifecycleState {
     disposed: bool,
     stop_flag: Option<Arc<AtomicBool>>,
     subscription: Option<Box<dyn TurboKeySubscription>>,
-    hid_mode_held_since_ms: Option<i64>,
+    hid_last_mode_report_ms: Option<i64>,
 }
 
 /// Demand-driven Acer ACPI/WMI + HID Mode/Turbo key watcher and state machine.
@@ -250,7 +250,7 @@ impl TurboKeyWatcher {
                 disposed: false,
                 stop_flag: None,
                 subscription: None,
-                hid_mode_held_since_ms: None,
+                hid_last_mode_report_ms: None,
             }),
         }
     }
@@ -359,7 +359,7 @@ impl TurboKeyWatcher {
     pub fn stop(&self) {
         let (flag, mut sub) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            st.hid_mode_held_since_ms = None;
+            st.hid_last_mode_report_ms = None;
             (st.stop_flag.take(), st.subscription.take())
         };
         if let Some(f) = flag {
@@ -426,19 +426,18 @@ impl TurboKeyWatcher {
 
         match classify_report(report, source) {
             HotkeyKind::Mode => {
+                // Match C# HidModeKeyWatcher: press-only / non-zero-release Mode keys must never
+                // lock out for 5 s. Suppress rapid auto-repeats within a sliding cooldown gap
+                // while refreshing the timestamp so a sustained hold still fires once.
                 let duplicate_hold = {
                     let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                    let is_held = st.hid_mode_held_since_ms.is_some_and(|since| {
+                    let is_repeat = st.hid_last_mode_report_ms.is_some_and(|last| {
                         now_ms
-                            .checked_sub(since)
-                            .is_some_and(|d| (0..=KEYBOARD_HOLD_TIMEOUT_MS).contains(&d))
+                            .checked_sub(last)
+                            .is_some_and(|d| (0..DEFAULT_MODE_COOLDOWN_MS).contains(&d))
                     });
-                    if is_held {
-                        true
-                    } else {
-                        st.hid_mode_held_since_ms = Some(now_ms);
-                        false
-                    }
+                    st.hid_last_mode_report_ms = Some(now_ms);
+                    is_repeat
                 };
                 if duplicate_hold {
                     out.suppressed = Some(SuppressionReason::DuplicateHeldEdge);
@@ -458,7 +457,7 @@ impl TurboKeyWatcher {
                 self.state
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .hid_mode_held_since_ms = None;
+                    .hid_last_mode_report_ms = None;
             }
             HotkeyKind::Dashboard => {}
         }
@@ -527,6 +526,7 @@ pub struct WmiTurboKeyBackend;
 
 struct WmiThreadSubscription {
     stop_flag: Arc<AtomicBool>,
+    done: std::sync::mpsc::Receiver<()>,
     join: Option<JoinHandle<()>>,
 }
 
@@ -536,7 +536,15 @@ impl TurboKeySubscription for WmiThreadSubscription {
         if let Some(join) = self.join.take()
             && join.thread().id() != thread::current().id()
         {
-            let _ = join.join();
+            // Wait slightly past the WMI Next(500 ms) poll timeout so the MTA thread exits cleanly.
+            if matches!(
+                self.done.recv_timeout(std::time::Duration::from_millis(600)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            ) {
+                self.join = Some(join);
+            } else {
+                let _ = join.join();
+            }
         }
     }
 }
@@ -554,14 +562,17 @@ impl TurboKeyEventBackend for WmiTurboKeyBackend {
         on_event: RawHotKeyCallback,
     ) -> Result<Box<dyn TurboKeySubscription>, String> {
         let flag_bg = Arc::clone(&stop_flag);
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
         let join = thread::Builder::new()
             .name("PreySense.TurboKey".to_owned())
             .spawn(move || {
                 run_wmi_event_loop(&flag_bg, &on_event);
+                let _ = done_tx.send(());
             })
             .map_err(|e| format!("Failed to spawn TurboKey WMI thread: {e}"))?;
         Ok(Box::new(WmiThreadSubscription {
             stop_flag,
+            done: done_rx,
             join: Some(join),
         }))
     }
@@ -927,23 +938,33 @@ mod tests {
         // Press -> fires once.
         let r1 = watcher.process_hid_report(&[0x04, 0x85, 0xFF], HidReportSource::AcerEc, 1000);
         assert!(r1.mode_key_triggered);
-        // Repeated held report after cooldown still suppressed by edge detection.
-        let r2 = watcher.process_hid_report(&[0x04, 0x85, 0xFF], HidReportSource::AcerEc, 1500);
+        // Rapid held auto-repeat within sliding cooldown gap stays suppressed and slides window.
+        let r2 = watcher.process_hid_report(&[0x04, 0x85, 0xFF], HidReportSource::AcerEc, 1200);
         assert_eq!(r2.suppressed, Some(SuppressionReason::DuplicateHeldEdge));
-        // Release resets edge; re-press after the 350 ms cooldown fires again.
-        let _ =
-            watcher.process_hid_report(&[0x04, 0x00, 0x00], HidReportSource::ChiconyModeKey, 1600);
-        let r3 = watcher.process_hid_report(&[0x04, 0x85, 0xFF], HidReportSource::AcerEc, 1650);
+        let r2b = watcher.process_hid_report(&[0x04, 0x85, 0xFF], HidReportSource::AcerEc, 1450);
+        assert_eq!(r2b.suppressed, Some(SuppressionReason::DuplicateHeldEdge));
+        // Second distinct press WITHOUT any neutral release report fires once gap elapses.
+        let r3 = watcher.process_hid_report(
+            &[0x04, 0x85, 0xFF],
+            HidReportSource::AcerEc,
+            1450 + DEFAULT_MODE_COOLDOWN_MS,
+        );
         assert!(r3.mode_key_triggered);
-        // Release then bounce within 350 ms -> suppressed by cooldown.
-        let _ = watcher.process_hid_report(&[0x00, 0x00, 0x00], HidReportSource::AcerEc, 1700);
-        let r4 = watcher.process_hid_report(&[0x04, 0x85, 0xFF], HidReportSource::AcerEc, 1800);
+        // Release resets edge; re-press within 350 ms coordinator cooldown stays suppressed.
+        let base = 1450 + DEFAULT_MODE_COOLDOWN_MS;
+        let _ = watcher.process_hid_report(
+            &[0x04, 0x00, 0x00],
+            HidReportSource::ChiconyModeKey,
+            base + 50,
+        );
+        let r4 =
+            watcher.process_hid_report(&[0x04, 0x85, 0xFF], HidReportSource::AcerEc, base + 100);
         assert_eq!(r4.suppressed, Some(SuppressionReason::DebounceOrCooldown));
-        // Held-key timeout recovers missed release.
+        // Re-press after coordinator cooldown fires immediately (never locked out for 5 s).
         let r5 = watcher.process_hid_report(
             &[0x04, 0x85, 0xFF],
             HidReportSource::AcerEc,
-            1800 + KEYBOARD_HOLD_TIMEOUT_MS + 1,
+            base + 100 + DEFAULT_MODE_COOLDOWN_MS,
         );
         assert!(r5.mode_key_triggered);
     }
@@ -1082,8 +1103,10 @@ mod tests {
             let _ = done_tx.send(());
         });
 
+        let (_sub_done_tx, sub_done_rx) = std::sync::mpsc::channel();
         *slot.lock().unwrap() = Some(WmiThreadSubscription {
             stop_flag,
+            done: sub_done_rx,
             join: Some(join),
         });
         ready_tx.send(()).expect("signal worker");

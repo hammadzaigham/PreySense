@@ -39,7 +39,7 @@ use preysense_overlay::telemetry::{
     TelemetryText, UNAVAILABLE_TEXT, decode_package_throttle_reasons, read_graph_value,
 };
 use preysense_overlay::themes::{
-    ALL_OVERLAY_THEMES, DRAG_MIN_ALPHA, ResolvedOverlayAppearance, RgbaColor, apply_overlay_theme,
+    ALL_OVERLAY_THEMES, ResolvedOverlayAppearance, RgbaColor, apply_overlay_theme,
     effective_background_alpha_percent, overlay_graph_colors, resolve_overlay_theme,
     resolve_overlay_theme_numeric,
 };
@@ -300,9 +300,8 @@ fn minimal_theme_makes_panel_transparent_while_preserving_saved_opacity() {
     let minimal_resolved =
         ResolvedOverlayAppearance::resolve(&prefs, ApplicationTheme::Graphite, None);
     assert_eq!(minimal_resolved.bg_alpha, 0);
-    assert!(!minimal_resolved.show_background_shading);
     assert_eq!(minimal_resolved.text_alpha, (78.0_f64 * 2.55).round() as u8);
-    assert_eq!(minimal_resolved.panel_fill(true).a, DRAG_MIN_ALPHA);
+    assert_eq!(minimal_resolved.background.a, 0);
     assert_eq!(prefs.slots, original_slots);
     assert!(prefs.enabled);
     assert!(!prefs.show_fps);
@@ -318,7 +317,6 @@ fn minimal_theme_makes_panel_transparent_while_preserving_saved_opacity() {
     let dark_resolved =
         ResolvedOverlayAppearance::resolve(&prefs, ApplicationTheme::Graphite, None);
     assert_eq!(dark_resolved.bg_alpha, (63.0_f64 * 2.55).round() as u8);
-    assert!(dark_resolved.show_background_shading);
 }
 
 #[test]
@@ -471,6 +469,9 @@ fn graph_ring_buffer_wraps_oldest_to_newest_and_gpu_trace_is_dashed_when_shared(
         assert_eq!(plot.traces[0].stroke_color, cpu_color);
         assert_eq!(plot.traces[0].fill_color.a, 51);
         assert_eq!(plot.traces[0].segments.len(), 2);
+        // A half-full history should already use the complete plot width.
+        assert_eq!(plot.traces[0].segments[0].points[0].x, 0.0);
+        assert_eq!(plot.traces[0].segments[1].points.last().unwrap().x, 128.0);
         // GPU dashed violet whenever sharing a plot in BOTH orientations.
         assert_eq!(plot.traces[1].dash_style, TraceDashStyle::Dashed);
         assert_eq!(plot.traces[1].stroke_color, gpu_color);
@@ -589,7 +590,7 @@ fn layout_horizontal_vertical_graph_spacing_and_dpi_scaling() {
         );
 
         if orientation == OverlayOrientation::Horizontal {
-            assert_eq!(with_graph.width, base.width + 140);
+            assert_eq!(with_graph.width, base.width + 2 * (preysense_overlay::GRAPH_WIDTH + 6));
             assert_eq!(with_graph.height, base.height);
         } else {
             assert_eq!(with_graph.width, base.width);
@@ -867,6 +868,7 @@ fn etw_monitor_new_is_idle_and_stop_is_idempotent() {
 fn foreground_tracker_handles_own_desktop_and_screenshot_apps() {
     assert!(is_desktop_app("CHROME"));
     assert!(is_screenshot_app("snippingtool"));
+    assert!(is_screenshot_app("Facet"));
 
     let mut tracker = ForegroundStateTracker::new(1000);
     let game = tracker.evaluate(2000, Some(0), |_| Some("Cyberpunk2077".to_owned()));
@@ -914,6 +916,31 @@ fn manager_reposition_while_stopped_does_not_allocate_overlay() {
 }
 
 #[test]
+fn outline_text_skips_semi_opaque_panels_and_dpi_helper_is_bounded() {
+    let op75 = OverlayPreferences {
+        theme: OverlayTheme::Dark,
+        background_opacity_percent: 75,
+        ..Default::default()
+    };
+    let resolved_75 =
+        ResolvedOverlayAppearance::resolve(&op75, ApplicationTheme::Graphite, None);
+    assert!(!resolved_75.outline_text);
+
+    let op40 = OverlayPreferences {
+        theme: OverlayTheme::Dark,
+        background_opacity_percent: 40,
+        ..Default::default()
+    };
+    let resolved_40 =
+        ResolvedOverlayAppearance::resolve(&op40, ApplicationTheme::Graphite, None);
+    assert!(resolved_40.outline_text);
+
+    let dpi_scale = preysense_overlay::native::monitor_dpi_scale_at(PointI::new(0, 0));
+    assert!(dpi_scale.is_finite());
+    assert!((0.5..=4.0).contains(&dpi_scale));
+}
+
+#[test]
 fn independent_d2d_renderer_keeps_rounded_corners_transparent_when_available() {
     let Some(mut renderer) = OverlayRenderer::new() else {
         // Headless environment without Direct2D factory; skip safely.
@@ -946,7 +973,6 @@ fn independent_d2d_renderer_keeps_rounded_corners_transparent_when_available() {
         .render_frame(
             &layout,
             overlay.appearance(),
-            false,
             -1,
             &["Usage".to_owned()],
             &["None".to_owned()],
@@ -975,7 +1001,7 @@ fn independent_d2d_renderer_keeps_rounded_corners_transparent_when_available() {
 }
 
 #[test]
-fn d2d_renderer_handles_shading_and_graph_layer_masks_repeatedly() {
+fn d2d_renderer_ignores_legacy_shading_and_keeps_graph_layer_masks() {
     let Some(mut renderer) = OverlayRenderer::new() else {
         return;
     };
@@ -1028,13 +1054,12 @@ fn d2d_renderer_handles_shading_and_graph_layer_masks_repeatedly() {
             .render_frame(
                 &layout,
                 overlay.appearance(),
-                false,
                 -1,
                 &["Usage".to_owned(), "None".to_owned()],
                 &["None".to_owned(), "Usage".to_owned()],
                 overlay.graph_store(),
             )
-            .expect("D2D shaded graph frame rendered");
+            .expect("D2D graph frame rendered");
         assert_eq!(surface.pixel_bgra(0, 0).unwrap().3, 0);
     }
 }

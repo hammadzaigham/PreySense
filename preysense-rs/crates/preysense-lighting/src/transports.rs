@@ -15,7 +15,6 @@ use preysense_contracts::lighting::{LightingRgb, LightingSinkKind};
 use preysense_contracts::traits::LightingTransportSink;
 
 use crate::effects::{BuiltInEffect, LedCurve, rgb_format_hex, rgb_parse_hex};
-use crate::layouts::mini_json;
 
 // ── Shared Transport Gate ─────────────────────────────────────────────────────
 
@@ -1598,18 +1597,15 @@ struct OemCatalog {
 fn load_oem_catalog() -> &'static OemCatalog {
     static CATALOG: OnceLock<OemCatalog> = OnceLock::new();
     CATALOG.get_or_init(|| {
-        let root = mini_json::parse(preysense_defs::assets::OEM_USB_KEYBOARD_LAYOUTS_JSON)
-            .expect("Embedded OEM USB keyboard layouts JSON must be valid");
-        let read_keys = |arr: &[mini_json::Value]| -> Vec<OemUsbKey> {
-            arr.iter()
+        use preysense_defs::oem_layouts;
+
+        let read_keys = |table_idx: usize| -> Vec<OemUsbKey> {
+            oem_layouts::KEY_TABLES[table_idx]
+                .iter()
                 .map(|k| OemUsbKey {
-                    index: k.get("index").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
-                    name: k
-                        .get("name")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                    slot: k.get("slot").and_then(|v| v.as_i64()).unwrap_or(-1) as i32,
+                    index: i32::from(k.index),
+                    name: oem_layouts::KEY_NAMES[k.name_idx as usize].to_string(),
+                    slot: i32::from(k.slot),
                 })
                 .collect()
         };
@@ -1634,80 +1630,53 @@ fn load_oem_catalog() -> &'static OemCatalog {
         };
 
         let mut layouts = HashMap::new();
-        let acer_keys = read_keys(
-            root.get("Acer")
-                .and_then(|v| v.get("keys"))
-                .and_then(|v| v.as_array())
-                .expect("Acer keys array"),
-        );
+        let acer_keys = read_keys(oem_layouts::ACER_TABLE_IDX);
         for pid in [0x0117, 0x011A, 0x0119] {
             layouts.insert(
                 (OemUsbKeyboardFamily::Acer, pid),
                 build_entry(OemUsbKeyboardFamily::Acer, acer_keys.clone()),
             );
         }
-        let darfon_keys = read_keys(
-            root.get("Darfon")
-                .and_then(|v| v.get("keys"))
-                .and_then(|v| v.as_array())
-                .expect("Darfon keys array"),
-        );
+        let darfon_keys = read_keys(oem_layouts::DARFON_TABLE_IDX);
         layouts.insert(
             (OemUsbKeyboardFamily::Darfon, 0xBA51),
             build_entry(OemUsbKeyboardFamily::Darfon, darfon_keys),
         );
-        if let Some(sunrex) = root.get("Sunrex").and_then(|v| v.as_object()) {
-            for (pid, arr) in sunrex {
-                if let Some(items) = arr.as_array() {
-                    layouts.insert(
-                        (
-                            OemUsbKeyboardFamily::Sunrex,
-                            u16::from_str_radix(pid, 16).expect("embedded Sunrex PID"),
-                        ),
-                        build_entry(OemUsbKeyboardFamily::Sunrex, read_keys(items)),
-                    );
-                }
-            }
+        for &(pid, table_idx) in oem_layouts::SUNREX_PIDS {
+            layouts.insert(
+                (OemUsbKeyboardFamily::Sunrex, pid),
+                build_entry(OemUsbKeyboardFamily::Sunrex, read_keys(table_idx)),
+            );
         }
 
+        let map_modes = |items: &[oem_layouts::OemModeDef]| -> Vec<OemUsbHardwareMode> {
+            items
+                .iter()
+                .map(|m| OemUsbHardwareMode {
+                    id: m.id,
+                    name: m.name.to_string(),
+                    flags: m.flags,
+                    speed_min: m.speed_min,
+                    speed_max: m.speed_max,
+                    brightness_min: m.brightness_min,
+                    brightness_max: m.brightness_max,
+                    default_speed: m.default_speed,
+                    default_brightness: m.default_brightness,
+                    default_direction: m.default_direction,
+                    color_mode: m.color_mode,
+                })
+                .collect()
+        };
         let mut modes = HashMap::new();
-        if let Some(mode_obj) = root.get("Modes").and_then(|v| v.as_object()) {
-            for (fam_name, arr) in mode_obj {
-                let family = match fam_name.as_str() {
-                    "Acer" => OemUsbKeyboardFamily::Acer,
-                    "Darfon" => OemUsbKeyboardFamily::Darfon,
-                    "Sunrex" => OemUsbKeyboardFamily::Sunrex,
-                    _ => continue,
-                };
-                if let Some(items) = arr.as_array() {
-                    let parsed = items
-                        .iter()
-                        .map(|m| {
-                            let num =
-                                |k: &str| m.get(k).and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-                            OemUsbHardwareMode {
-                                id: num("id") as u8,
-                                name: m
-                                    .get("name")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string(),
-                                flags: num("flags") as u32,
-                                speed_min: num("speedMin"),
-                                speed_max: num("speedMax"),
-                                brightness_min: num("brightnessMin"),
-                                brightness_max: num("brightnessMax"),
-                                default_speed: num("defaultSpeed"),
-                                default_brightness: num("defaultBrightness"),
-                                default_direction: num("defaultDirection"),
-                                color_mode: num("colorMode"),
-                            }
-                        })
-                        .collect();
-                    modes.insert(family, parsed);
-                }
-            }
-        }
+        modes.insert(OemUsbKeyboardFamily::Acer, map_modes(oem_layouts::ACER_MODES));
+        modes.insert(
+            OemUsbKeyboardFamily::Darfon,
+            map_modes(oem_layouts::DARFON_MODES),
+        );
+        modes.insert(
+            OemUsbKeyboardFamily::Sunrex,
+            map_modes(oem_layouts::SUNREX_MODES),
+        );
 
         OemCatalog { layouts, modes }
     })
@@ -1936,16 +1905,12 @@ impl OemUsbLightingProtocol {
         Ok(length)
     }
 
-    /// OEM `SendColors` inter-report pacing `(before_body_ms, between_writes_ms, before_commit_ms)`
-    /// verified against PredatorSense 5.2.109 controller DLLs:
-    /// - Chicony (`04F2:0117/0119/011A`): `20 ms / 2 ms x8 / 20 ms`
-    /// - Sunrex (`05AF:*`): `15 ms / 2 ms x8 / 15 ms`
-    /// - Darfon keyboards (`0D62:*`): `20 ms / 2 ms x8 / 20 ms`
-    pub const fn frame_pacing_ms(family: OemUsbKeyboardFamily) -> (u32, u32, u32) {
-        match family {
-            OemUsbKeyboardFamily::Acer | OemUsbKeyboardFamily::Darfon => (20, 2, 20),
-            OemUsbKeyboardFamily::Sunrex => (15, 2, 15),
-        }
+    /// Completion-driven per-key USB frame pacing `(before_body_ms, between_writes_ms, before_commit_ms)`.
+    /// Matches published PreySense v3.4.8.5 (`OemUsbLightingProtocol.cs:145`): zero artificial
+    /// per-frame delays across Acer/Chicony, Darfon, and Sunrex so streaming runs at the
+    /// engine's 60 FPS phase-locked cadence (one-time 2 ms init and 15 ms mode spacing remain).
+    pub const fn frame_pacing_ms(_family: OemUsbKeyboardFamily) -> (u32, u32, u32) {
+        (0, 0, 0)
     }
 
     pub fn build_transfer(
@@ -2566,7 +2531,7 @@ pub fn build_ec_modes(is_keyboard: bool, led_count: usize) -> Vec<LightingModeIn
                 value: value as i32,
                 name: (*name).into(),
                 supports_speed: value != 0,
-                supports_color: true,
+                supports_color: matches!(value, 0 | 1 | 4 | 6),
                 supports_random_colors: false,
                 speed_min: 1,
                 speed_max: 9,
@@ -3073,34 +3038,34 @@ mod tests {
     }
 
     #[test]
-    fn oem_usb_frame_pacing_matches_predatorsense_52109_families() {
+    fn oem_usb_frame_pacing_is_completion_driven_zero_for_all_families() {
         assert_eq!(
             OemUsbLightingProtocol::frame_pacing_ms(OemUsbKeyboardFamily::Acer),
-            (20, 2, 20)
+            (0, 0, 0)
         );
         assert_eq!(
             OemUsbLightingProtocol::frame_pacing_ms(OemUsbKeyboardFamily::Sunrex),
-            (15, 2, 15)
+            (0, 0, 0)
         );
         assert_eq!(
             OemUsbLightingProtocol::frame_pacing_ms(OemUsbKeyboardFamily::Darfon),
-            (20, 2, 20)
+            (0, 0, 0)
         );
 
         let sunrex =
             OemUsbLightingProtocol::build_transfer(OemUsbKeyboardFamily::Sunrex, 0x667B, &[], 25)
                 .unwrap();
-        assert_eq!(sunrex.before_body_delay_ms, 15);
-        assert_eq!(sunrex.between_writes_delay_ms, 2);
-        assert_eq!(sunrex.before_commit_delay_ms, 15);
+        assert_eq!(sunrex.before_body_delay_ms, 0);
+        assert_eq!(sunrex.between_writes_delay_ms, 0);
+        assert_eq!(sunrex.before_commit_delay_ms, 0);
         assert_eq!(sunrex.body_write_reports.len(), 8);
 
         let darfon =
             OemUsbLightingProtocol::build_transfer(OemUsbKeyboardFamily::Darfon, 0xBA51, &[], 25)
                 .unwrap();
-        assert_eq!(darfon.before_body_delay_ms, 20);
-        assert_eq!(darfon.between_writes_delay_ms, 2);
-        assert_eq!(darfon.before_commit_delay_ms, 20);
+        assert_eq!(darfon.before_body_delay_ms, 0);
+        assert_eq!(darfon.between_writes_delay_ms, 0);
+        assert_eq!(darfon.before_commit_delay_ms, 0);
     }
 
     #[test]
